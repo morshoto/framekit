@@ -348,6 +348,17 @@ test("basic titles retain contrast over bright and dark footage", async () => {
         }
         assert.ok(positionedVisible > 25, `positioned text must retain its dark outline: ${positionedVisible}`);
         assert.equal(positionedOutside, 0);
+        positioned.sequence.titles![0]!.style = { fontSize: 11 };
+        const sizedOutput = join(directory, "positioned-sized-title.mp4");
+        const sizedRequest = createFramekitRenderRequest({ timeline: positioned, target: { projectId: positioned.project.id, sequenceId: positioned.sequence.id }, parameters: parameters(sizedOutput) });
+        await renderer.render(createFramekitRenderPlan(sizedRequest, renderer.capabilities(sizedRequest)));
+        const sizedActive = await frameAt(sizedOutput, 0.4, directory, "positioned-sized-active");
+        let sizedVisible = 0;
+        for (let y = 115; y < 165; y++) for (let x = 40; x < 280; x++) {
+          const pixel = ppmPixel(sizedActive, x, y);
+          if (Math.max(pixel.r, pixel.g, pixel.b) < 120) sizedVisible++;
+        }
+        assert.ok(sizedVisible > 25, `positioned size-only text must retain its dark outline: ${sizedVisible}`);
         const storyboard = await new FfmpegStoryboardRenderer().render(source, { width: 320, height: 180 });
         const index = storyboard.samples.findIndex((sample) => sample.kind === "title");
         assert.ok(index >= 0);
