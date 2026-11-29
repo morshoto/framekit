@@ -368,3 +368,20 @@ test("reviewed word omissions preserve pinned evidence and exclude only selected
     assert.equal((await planCaptionGroups(request, f.ref, f.current, f.artifacts, verifyLocalMediaSource)).status, "unavailable");
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
+
+test("omissions outside an occurrence fail and omitting every word proposes no titles", async () => {
+  const f = await fixture();
+  try {
+    const all = await planCaptionGroups({ ...f.request, emphasisWordIndices: [], omitWordIndices: [0, 1, 2] }, f.ref, f.current, f.artifacts, verifyLocalMediaSource);
+    assert.equal(all.status, "available");
+    if (all.status === "available") {
+      assert.deepEqual(all.plan.groups, []); assert.equal(all.plan.omittedWords?.length, 3);
+      assert.ok(all.plan.warnings.some((warning) => /all mapped.*omitted/i.test(warning)));
+    }
+    const trimmed = { ...f.snapshot.timeline.clips[0]!, sourceStart: 3, sourceStartTime: { value: "3", timescale: "1" }, duration: 1, durationTime: { value: "1", timescale: "1" } };
+    const snapshot = { ...f.snapshot, timeline: { ...f.snapshot.timeline, clips: [trimmed] } };
+    const outside = await planCaptionGroups({ ...f.request, snapshot, emphasisWordIndices: [], omitWordIndices: [0] }, f.ref, f.current, f.artifacts, verifyLocalMediaSource);
+    assert.equal(outside.status, "unavailable");
+    if (outside.status === "unavailable") assert.match(outside.reason, /omitted word.*outside/i);
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
