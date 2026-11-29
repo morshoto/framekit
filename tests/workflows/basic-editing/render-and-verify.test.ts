@@ -16,7 +16,7 @@ import {
   type FramekitRenderParameters,
   type TimelineIr,
 } from "@framekit/runtime";
-import { FfmpegRenderVerifier, FfmpegTimelineRenderer } from "../../../adapters/headless/typescript/src/index.js";
+import { FfmpegRenderVerifier, FfmpegTimelineRenderer, inspectSourceSignal } from "../../../adapters/headless/typescript/src/index.js";
 
 const execFileAsync = promisify(execFile);
 const repositoryRoot = process.cwd();
@@ -491,6 +491,53 @@ test("duration tolerance follows the output frame rate and cannot be widened", a
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
+test("reverified artifact distinguishes total output silence from unknown music audibility", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-output-silence-"));
+  try {
+    for (const kind of ["silent", "absent", "non-silent"] as const) {
+      const outputPath = join(directory, `${kind}.mp4`);
+      const args = ["-v", "error", "-f", "lavfi", "-i", "color=red:s=320x180:r=30:d=2"];
+      if (kind !== "absent") args.push("-f", "lavfi", "-i", kind === "silent" ? "anullsrc=r=48000:cl=mono:d=2" : "sine=frequency=440:sample_rate=48000:duration=2");
+      args.push("-c:v", "libx264", "-threads", "1", "-pix_fmt", "yuv420p");
+      if (kind !== "absent") args.push("-c:a", "aac"); else args.push("-an");
+      args.push("-y", outputPath); await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", args);
+      const timeline = minimalTimeline();
+      if (kind === "absent") timeline.resources[0]!.metadata!.streams = timeline.resources[0]!.metadata!.streams.filter((stream) => stream.kind === "video");
+      const request = createFramekitRenderRequest({ timeline, target: { projectId: timeline.project.id, sequenceId: timeline.sequence.id }, parameters: renderParameters(outputPath) });
+      const plan = createFramekitRenderPlan(request, { renderer: { id: "ffmpeg-headless", version: "1" }, features: { "local-media": "supported", "structural-edits": "supported" } });
+      const render = createFramekitRenderResult(plan, { path: outputPath, format: "mp4" });
+      const verifier = new FfmpegRenderVerifier(); const verification = await verifier.verify(plan, render);
+      assert.equal(verification.status, "passed", JSON.stringify(verification));
+      const observation = await reverifyBriefArtifactObservation({ status: "passed", plan, render, verification }, verifier);
+      assert.ok(observation);
+      assert.equal(observation.outputAudio, kind === "non-silent" ? undefined : kind);
+      if (kind === "silent") {
+        const changed = structuredClone(verification);
+        changed.checks.find((check) => check.name === "audio-true-peak")!.observed = -20;
+        assert.equal(await reverifyBriefArtifactObservation({ status: "passed", plan, render, verification }, { verify: async () => changed }), undefined,
+          "conflicting original and current audio evidence must fail closed");
+        const ambiguous = structuredClone(verification);
+        ambiguous.checks.push(structuredClone(ambiguous.checks.find((check) => check.name === "audio-true-peak")!));
+        const uncertain = await reverifyBriefArtifactObservation({ status: "passed", plan, render, verification: ambiguous }, { verify: async () => ambiguous });
+        assert.equal(uncertain?.outputAudio, undefined, "duplicate peak checks cannot establish silence");
+      }
+    }
+    const multiPath = join(directory, "multiple-audio.mp4");
+    await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=red:s=320x180:r=30:d=2",
+      "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono:d=2", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=2",
+      "-map", "0:v", "-map", "1:a", "-map", "2:a", "-c:v", "libx264", "-threads", "1", "-pix_fmt", "yuv420p", "-c:a", "aac", "-y", multiPath]);
+    const multiTimeline = minimalTimeline();
+    const multiRequest = createFramekitRenderRequest({ timeline: multiTimeline, target: { projectId: multiTimeline.project.id, sequenceId: multiTimeline.sequence.id }, parameters: renderParameters(multiPath) });
+    const multiPlan = createFramekitRenderPlan(multiRequest, { renderer: { id: "ffmpeg-headless", version: "1" }, features: { "local-media": "supported", "structural-edits": "supported" } });
+    const multiRender = createFramekitRenderResult(multiPlan, { path: multiPath, format: "mp4" });
+    const multiVerifier = new FfmpegRenderVerifier(); const multiVerification = await multiVerifier.verify(multiPlan, multiRender);
+    assert.equal(multiVerification.status, "passed");
+    assert.equal(multiVerification.artifact?.streams.filter((stream) => stream.kind === "audio").length, 2);
+    const multiObservation = await reverifyBriefArtifactObservation({ status: "passed", plan: multiPlan, render: multiRender, verification: multiVerification }, multiVerifier);
+    assert.ok(multiObservation); assert.equal(multiObservation.outputAudio, undefined, "a silent first stream does not establish silence in other streams");
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
 test("ffprobe verifier requires decoded frame count despite matching rate metadata", async () => {
   const directory = await mkdtemp(join(tmpdir(), "framekit-frame-count-"));
   try {
@@ -527,6 +574,36 @@ test("ffprobe verifier requires decoded frame count despite matching rate metada
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test("source signal checks exact sample ranges and source identity", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-source-signal-"));
+  try {
+    const path = join(directory, "source.wav");
+    await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono:d=1",
+      "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1", "-filter_complex", "[0:a][1:a]concat=n=2:v=0:a=1[out]",
+      "-map", "[out]", "-c:a", "pcm_s16le", "-y", path]);
+    const source = { mediaId: "source", source: path, sourceDigest: createHash("sha256").update(await readFile(path)).digest("hex"), mediaKind: "audio" as const };
+    const request = { source, startTime: { value: "0", timescale: "1" }, durationTime: { value: "1", timescale: "1" }, sampleRate: 48000, channels: 1 };
+    assert.equal(await inspectSourceSignal(request), "silent");
+    assert.equal(await inspectSourceSignal({ ...request, startTime: { value: "1", timescale: "1" } }), "nonzero");
+    assert.equal(await inspectSourceSignal({ ...request, durationTime: { value: "2", timescale: "1" } }), "nonzero");
+    assert.equal(await inspectSourceSignal({ ...request, startTime: { value: "1", timescale: "96000" } }), "unavailable");
+    assert.equal(await inspectSourceSignal({ ...request, durationTime: { value: "3", timescale: "1" } }), "unavailable");
+    assert.equal(await inspectSourceSignal({ ...request, channels: 2 }), "unavailable");
+    assert.equal(await inspectSourceSignal({ ...request, durationTime: { value: "300", timescale: "1" } }), "unavailable");
+    const wrapper = join(directory, "mutating-ffmpeg.mjs");
+    const ffmpeg = (await execFileAsync("which", [process.env.FFMPEG_BIN || "ffmpeg"])).stdout.trim();
+    await writeFile(wrapper, `#!${process.execPath}\n` + [
+      'import { execFileSync } from "node:child_process";', 'import { appendFileSync } from "node:fs";',
+      `const output = execFileSync(${JSON.stringify(ffmpeg)}, process.argv.slice(2), { maxBuffer: 1048576 });`,
+      `appendFileSync(${JSON.stringify(path)}, "changed");`, 'process.stdout.write(output);',
+    ].join("\n"));
+    await chmod(wrapper, 0o755);
+    assert.equal(await inspectSourceSignal(request, { ffmpegPath: wrapper }), "unavailable", "source changes during decoding invalidate the result");
+    await appendFile(path, "changed");
+    assert.equal(await inspectSourceSignal(request), "unavailable", "changed source bytes cannot support a signal claim");
+  } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
 test("ffprobe verifier requires AAC for FFmpeg headless renders", async () => {

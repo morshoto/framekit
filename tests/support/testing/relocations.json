@@ -2618,6 +2618,7 @@
       "\"render verification measures decoded mix true peak\"",
       "\"ffprobe verifier rejects a sparse video despite its nominal frame rate\"",
       "\"ffprobe verifier requires decoded frame count despite matching rate metadata\"",
+      "\"source signal checks exact sample ranges and source identity\"",
       "\"ffprobe verifier requires AAC for FFmpeg headless renders\"",
       "\"ffprobe verifier rejects output identity or bytes changing during verification\"",
       "\"render-and-verify preserves explicit unavailable state\""
@@ -3074,6 +3075,7 @@
   "recordedAtCommit": "37a92fa1",
   "addedTestNames": {
     "tests/integration/render-and-verify.test.ts": [
+      "\"reverified artifact distinguishes total output silence from unknown music audibility\"",
       "\"a valid 60 fps render satisfies the output-frame duration bound\"",
       "\"ffprobe verifier rejects a container tail over one requested output frame\"",
       "\"duration tolerance follows the output frame rate and cannot be widened\""
@@ -3152,6 +3154,7 @@
     ],
     "tests/integration/headless-project-mcp.test.ts": [
       "\"production MCP keeps an independent cut reviewable when short captions cannot be grouped\"",
+      "\"production brief verification fails silent and absent output without guessing masked music\"",
       "\"trimming the final primary clip warns about a trailing gap\"",
       "\"production MCP rejects a trailing gap created by trimming over music\"",
       "\"production MCP rejects sparse video from a same-session render\"",
