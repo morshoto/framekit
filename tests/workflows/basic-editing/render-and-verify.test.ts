@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
-import { appendFile, chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, chmod, copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { promisify } from "node:util";
@@ -422,6 +422,15 @@ test("verification rejects a fully black replacement of a bright source but perm
     const bad = await verifier.verify(badPlan, createFramekitRenderResult(badPlan, { path: black, format: "mp4" }));
     assert.equal(bad.status, "failed");
     assert.equal(bad.checks.find((check) => check.name === "unexpected-black")?.passed, false);
+    if (process.platform !== "win32") {
+      const replacedSource = join(directory, "replaced-source.mp4");
+      await copyFile(source, replacedSource);
+      const replacedPlan = await makePlan(replacedSource, black);
+      await rm(replacedSource);
+      await execFileAsync("mkfifo", [replacedSource]);
+      const replaced = await verifier.verify(replacedPlan, createFramekitRenderResult(replacedPlan, { path: black, format: "mp4" }));
+      assert.equal(replaced.status, "unavailable", "a source replaced by a FIFO must not block verification");
+    }
     const blackTail = join(directory, "red-then-black.mp4");
     await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-y", "-i", source, "-vf", "drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill:enable=gte(t\\,1)", "-c:v", "libx264", "-c:a", "copy", blackTail]);
     const tailPlan = await makePlan(source, blackTail);

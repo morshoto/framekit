@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { execFile, spawn } from "node:child_process";
-import { createReadStream } from "node:fs";
+import { constants, createReadStream } from "node:fs";
 import { lstat, stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
@@ -354,7 +354,9 @@ async function digestFile(path: string, deadline?: number): Promise<string> {
   const digest = createHash("sha256");
   const remaining = deadline === undefined ? undefined : deadline - Date.now();
   if (remaining !== undefined && remaining <= 0) throw new Error("visual verification deadline exceeded");
-  const stream = createReadStream(path);
+  // A source may be replaced after rendering; never block opening a substituted FIFO.
+  const flags = deadline === undefined ? "r" : constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW;
+  const stream = createReadStream(path, { flags: flags as string });
   const timer = remaining === undefined ? undefined : setTimeout(() => stream.destroy(new Error("visual verification deadline exceeded")), remaining);
   try {
     for await (const chunk of stream) digest.update(chunk as Buffer);
