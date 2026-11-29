@@ -128,11 +128,8 @@ export class FfmpegRenderVerifier implements FramekitRenderArtifactVerifier {
       if (source) {
         try {
           const deadline = Date.now() + 30000;
-          const frameDuration = 1 / rationalSeconds(plan.parameters.frameRate);
           const outputIntervals = await this.blackIntervals(outputPath, 0, source.duration, 0.999, deadline);
-          const candidates = outputIntervals.map(({ start, end }) => ({ start, end: Math.min(source.duration,
-            end + (source.duration - end <= frameDuration * 1.5 ? frameDuration : 0)) }))
-            .filter(({ start, end }) => end - start >= 0.2 - 1e-7);
+          const candidates = outputIntervals.filter(({ start, end }) => end - start >= 0.2 - 1e-7);
           if (candidates.length) {
             const pieces = candidates.flatMap((interval) => source.clips.flatMap((clip) => {
               const start = Math.max(interval.start, clip.timelineStart); const end = Math.min(interval.end, clip.timelineStart + clip.duration);
@@ -149,7 +146,7 @@ export class FfmpegRenderVerifier implements FramekitRenderArtifactVerifier {
               if (identities.has(clip.path) && identities.get(clip.path) !== clip.digest) return unavailable("conflicting registered source identities", "RENDER_SOURCE_CHANGED");
               identities.set(clip.path, clip.digest);
             }
-            for (const [path, digest] of identities) if (await digestFile(path) !== digest) return unavailable("registered source changed during visual verification", "RENDER_SOURCE_CHANGED");
+            for (const [path, digest] of identities) if (await digestFile(path, deadline) !== digest) return unavailable("registered source changed during visual verification", "RENDER_SOURCE_CHANGED");
             let mismatch: { start: number; end: number } | undefined;
             for (const piece of comparable) {
               const duration = piece.end - piece.start;
@@ -157,7 +154,7 @@ export class FfmpegRenderVerifier implements FramekitRenderArtifactVerifier {
               const blackSource = sourceIntervals.reduce((sum, item) => sum + item.end - item.start, 0);
               if (blackSource < duration / 2) { mismatch = { start: piece.start, end: piece.end }; break; }
             }
-            for (const [path, digest] of identities) if (await digestFile(path) !== digest) return unavailable("registered source changed during visual verification", "RENDER_SOURCE_CHANGED");
+            for (const [path, digest] of identities) if (await digestFile(path, deadline) !== digest) return unavailable("registered source changed during visual verification", "RENDER_SOURCE_CHANGED");
             if (mismatch) {
               checks.push({ name: "unexpected-black", passed: false, detail: "A black output interval corresponds to a substantially non-black bound, untransformed source range; review the rendered content.", observed: mismatch });
             } else if (shortPiece) return unavailable("black intervals cannot be compared within the visual verification bounds", "RENDER_VISUAL_CHECK_UNAVAILABLE");
@@ -197,17 +194,22 @@ export class FfmpegRenderVerifier implements FramekitRenderArtifactVerifier {
   }
 
   private async blackIntervals(path: string, start: number, duration: number, pictureThreshold: number, deadline: number): Promise<Array<{ start: number; end: number }>> {
-    const filter = `trim=start=${start}:duration=${duration},setpts=PTS-STARTPTS,blackdetect=d=0:pix_th=0.01:pic_th=${pictureThreshold}`;
+    const filter = `trim=start=${start}:duration=${duration},setpts=PTS-STARTPTS,blackdetect=d=0:pix_th=0.01:pic_th=${pictureThreshold},metadata=mode=print:key=lavfi.black_end`;
     const remaining = deadline - Date.now();
     if (remaining <= 0) throw new Error("visual verification deadline exceeded");
     const result = await execFileAsync(this.ffmpegPath, ["-hide_banner", "-nostats", "-v", "info", "-i", path, "-map", "0:v:0", "-an", "-vf", filter, "-progress", "pipe:1", "-f", "null", "-"], { env: this.environment, timeout: remaining, maxBuffer: 4 * 1024 * 1024 });
     const times = [...result.stdout.matchAll(/^out_time_us=(\d+)$/gm)].map((match) => Number(match[1]) / 1_000_000);
     if (!times.length || Math.max(...times) < duration - 0.1) throw new Error("incomplete visual decode");
     const intervals: Array<{ start: number; end: number }> = [];
+    // blackdetect emits black_end metadata only when a later non-black frame closes the interval.
+    // An interval still open at EOF includes the duration of its final decoded frame.
+    const closedEnds = [...result.stderr.matchAll(/lavfi\.black_end=([\d.]+)/g)].map((match) => Number(match[1]));
+    const decodedEnd = Math.min(duration, Math.max(...times));
     for (const match of result.stderr.matchAll(/black_start:([\d.]+)\s+black_end:([\d.]+)\s+black_duration:([\d.]+)/g)) {
       const begin = Number(match[1]); const end = Number(match[2]);
       if (!Number.isFinite(begin) || !Number.isFinite(end) || end < begin) throw new Error("invalid black interval");
-      intervals.push({ start: begin, end });
+      const closedByFrame = closedEnds.some((closed) => Math.abs(closed - end) < 1e-5);
+      intervals.push({ start: begin, end: closedByFrame ? end : decodedEnd });
     }
     return intervals;
   }
@@ -348,14 +350,19 @@ function gcd(left: bigint, right: bigint): bigint {
   return left || 1n;
 }
 
-async function digestFile(path: string): Promise<string> {
+async function digestFile(path: string, deadline?: number): Promise<string> {
   const digest = createHash("sha256");
-  await new Promise<void>((resolvePromise, reject) => {
-    const stream = createReadStream(path);
-    stream.on("data", (chunk: string | Buffer) => digest.update(chunk));
-    stream.once("error", reject);
-    stream.once("end", resolvePromise);
-  });
+  const remaining = deadline === undefined ? undefined : deadline - Date.now();
+  if (remaining !== undefined && remaining <= 0) throw new Error("visual verification deadline exceeded");
+  const stream = createReadStream(path);
+  const timer = remaining === undefined ? undefined : setTimeout(() => stream.destroy(new Error("visual verification deadline exceeded")), remaining);
+  try {
+    for await (const chunk of stream) digest.update(chunk as Buffer);
+    if (deadline !== undefined && Date.now() >= deadline) throw new Error("visual verification deadline exceeded");
+  } finally {
+    if (timer) clearTimeout(timer);
+    stream.destroy();
+  }
   return digest.digest("hex");
 }
 

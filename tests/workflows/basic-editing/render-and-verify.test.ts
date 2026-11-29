@@ -431,6 +431,18 @@ test("verification rejects a fully black replacement of a bright source but perm
     const intendedTailPlan = await makePlan(blackTail, blackTail);
     const intendedTail = await verifier.verify(intendedTailPlan, createFramekitRenderResult(intendedTailPlan, { path: blackTail, format: "mp4" }));
     assert.equal(intendedTail.status, "passed", "a black tail present in the source must remain valid");
+    const shortClosed = join(directory, "short-closed-black.mp4");
+    await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-y", "-i", source, "-vf", "drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill:enable=between(n\\,54\\,58)", "-c:v", "libx264", "-c:a", "copy", shortClosed]);
+    const shortClosedPlan = await makePlan(source, shortClosed);
+    const shortClosedResult = await verifier.verify(shortClosedPlan, createFramekitRenderResult(shortClosedPlan, { path: shortClosed, format: "mp4" }));
+    assert.equal(shortClosedResult.status, "passed", "five black frames followed by a bright final frame are shorter than 0.2 seconds");
+    const slowSource = join(directory, "five-fps-intended-tail.mp4");
+    const slowRendered = join(directory, "five-to-thirty-fps.mp4");
+    await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "color=red:s=320x180:r=5:d=2", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=2", "-vf", "drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill:enable=gte(n\\,9)", "-c:v", "libx264", "-threads", "1", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "48000", "-ac", "1", "-t", "2", slowSource]);
+    await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-y", "-i", slowSource, "-vf", "fps=30", "-c:v", "libx264", "-c:a", "copy", slowRendered]);
+    const slowPlan = await makePlan(slowSource, slowRendered);
+    const slowResult = await verifier.verify(slowPlan, createFramekitRenderResult(slowPlan, { path: slowRendered, format: "mp4" }));
+    assert.equal(slowResult.status, "passed", `one intentionally black source frame must cover its 0.2-second interval: ${JSON.stringify(slowResult)}`);
     const splitPlan = async (sourcePath: string, outputPath = blackTail, secondSourcePath?: string) => {
       const base = await makePlan(sourcePath, outputPath);
       const timeline = structuredClone(base.timeline);
@@ -478,7 +490,7 @@ test("verification rejects a fully black replacement of a bright source but perm
     const normalPlan = await makePlan(source, source);
     const normal = await verifier.verify(normalPlan, createFramekitRenderResult(normalPlan, { path: source, format: "mp4" }));
     assert.equal(normal.status, "passed");
-    const realFfmpeg = (await execFileAsync("which", ["ffmpeg"])).stdout.trim();
+    const realFfmpeg = process.env.FFMPEG_BIN || (await execFileAsync("which", ["ffmpeg"])).stdout.trim();
     const failingFfmpeg = join(directory, "failing-visual-check.mjs");
     await writeFile(failingFfmpeg, `#!${process.execPath}\n` + [
       'import { spawnSync } from "node:child_process";',

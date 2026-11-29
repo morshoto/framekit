@@ -3482,7 +3482,7 @@ function rationalSeconds(time: { value: string; timescale: string }): number {
 test("production MCP rejects a black replacement of a non-black source", async () => {
   const directory = await mkdtemp(join(tmpdir(), "framekit-black-replacement-mcp-"));
   const here = dirname(fileURLToPath(import.meta.url));
-  const ffmpeg = (await execFileAsync("which", ["ffmpeg"])).stdout.trim();
+  const ffmpeg = process.env.FFMPEG_BIN || (await execFileAsync("which", ["ffmpeg"])).stdout.trim();
   const wrapper = join(directory, "black-ffmpeg.mjs");
   await writeFile(wrapper, `#!${process.execPath}\n` + [
     'import { spawnSync } from "node:child_process";',
@@ -3520,7 +3520,7 @@ test("production MCP rejects a black replacement of a non-black source", async (
     const record = JSON.parse(toolErrorText(result));
     assert.equal(record.status, "failed");
     assert.equal(record.outcome.verification.checks.find((check: any) => check.name === "unexpected-black")?.passed, false);
-    const probe = JSON.parse((await execFileAsync("ffprobe", ["-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries", "stream=nb_read_frames,avg_frame_rate,duration", "-of", "json", outputPath])).stdout);
+    const probe = JSON.parse((await execFileAsync(process.env.FFPROBE_BIN || "ffprobe", ["-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries", "stream=nb_read_frames,avg_frame_rate,duration", "-of", "json", outputPath])).stdout);
     assert.equal(Number(probe.streams[0].nb_read_frames), 60);
     assert.equal(probe.streams[0].avg_frame_rate, "30/1");
     const reverified = payload(await client.callTool({ name: "headless.render.reverify", arguments: { renderId: record.renderId } }));
@@ -3533,7 +3533,7 @@ test("production MCP rejects a black replacement of a non-black source", async (
     const tailRecord = JSON.parse(toolErrorText(tailResult));
     assert.equal(tailRecord.status, "failed");
     assert.equal(tailRecord.outcome.verification.checks.find((check: any) => check.name === "unexpected-black")?.passed, false);
-    const tailProbe = JSON.parse((await execFileAsync("ffprobe", ["-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries", "stream=nb_read_frames,avg_frame_rate,duration", "-of", "json", tailOutputPath])).stdout);
+    const tailProbe = JSON.parse((await execFileAsync(process.env.FFPROBE_BIN || "ffprobe", ["-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries", "stream=nb_read_frames,avg_frame_rate,duration", "-of", "json", tailOutputPath])).stdout);
     assert.equal(Number(tailProbe.streams[0].nb_read_frames), 60);
     assert.equal(tailProbe.streams[0].avg_frame_rate, "30/1");
     const tailReverified = payload(await client.callTool({ name: "headless.render.reverify", arguments: { renderId: tailRecord.renderId } }));
