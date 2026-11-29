@@ -3153,6 +3153,7 @@
       "\"a scoped lock reports a failed unawaited save\""
     ],
     "tests/integration/headless-project-mcp.test.ts": [
+      "\"production MCP rebinds source speech after split reorder and restart\"",
       "\"production brief verification fails silent and absent output without guessing masked music\"",
       "\"trimming the final primary clip warns about a trailing gap\"",
       "\"production MCP rejects a trailing gap created by trimming over music\"",
