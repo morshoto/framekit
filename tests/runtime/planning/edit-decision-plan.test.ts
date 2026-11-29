@@ -1233,5 +1233,11 @@ test("agent edge cuts cannot remove required source coverage", async () => {
     const result=await createEditDecisionPlan({...f.request,brief,accepted:acceptCreativeBrief(brief),agentCutProposals:[{startTime:{value:"0",timescale:"1"},durationTime:{value:"1",timescale:"2"},rationale:"Remove beginning"}]},f.artifacts,verifyLocalMediaSource,store);
     assert.equal(result.status,"unavailable");
     if(result.status==="unavailable") assert.match(result.reason,/required source coverage/i);
+    await f.index.save({ ...f.record, speech: { ...f.record.speech, protectedSegments: [{kind:"speech" as const,start:0,end:0.5}] } });
+    const speechRef=await pinAnalysisEvidence(f.index,f.artifacts,f.request.speechContext,verifyLocalMediaSource);
+    const vadRef=await pinAnalysisEvidence(f.index,f.artifacts,f.request.vadContext,verifyLocalMediaSource);
+    const protectedResult=await createEditDecisionPlan({...f.request,speechRef,vadRef,agentCutProposals:[{startTime:{value:"0",timescale:"1"},durationTime:{value:"1",timescale:"2"},rationale:"Remove beginning"}]},f.artifacts,verifyLocalMediaSource,f.briefStore);
+    assert.equal(protectedResult.status,"unavailable");
+    if(protectedResult.status==="unavailable") assert.match(protectedResult.reason,/protected/i);
   } finally {await rm(f.dir,{recursive:true,force:true});}
 });
