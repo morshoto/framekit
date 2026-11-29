@@ -223,6 +223,25 @@ test("headless edit reports primary gaps in preview and execution", async () => 
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
+test("trimming the final primary clip warns about a trailing gap", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-trailing-gap-"));
+  try {
+    const service = new HeadlessProjectService({ directory });
+    const timeline = emptyTimeline();
+    timeline.resources.push({ id: "media", name: "media", mediaKind: "video" });
+    timeline.sequence.occurrences = [occurrence("a", "media"), { ...occurrence("b", "media"), startTime: { value: "1", timescale: "1" } }];
+    timeline.resources.push({ id: "music", name: "music", mediaKind: "audio" });
+    timeline.sequence.occurrences.push({ ...occurrence("bed", "music"), role: "music" as const, track: 1, durationTime: { value: "2", timescale: "1" } });
+    timeline.sequence.durationTime = { value: "2", timescale: "1" };
+    const initial = await service.create(timeline);
+    const command = { schemaVersion: 1 as const, expectedRevision: initial.timeline.revision, operations: [{ type: "trim-occurrence" as const, occurrenceId: "b", durationTime: { value: "1", timescale: "2" }, sourceStartTime: { value: "0", timescale: "1" } }] };
+    const preview = await service.previewEdit(timeline.project.id, command, timeline.sequence.id);
+    assert.match(JSON.stringify(preview.warnings), /HEADLESS_RENDER_UNSUPPORTED.*trailing.*gap/i);
+    const executed = await service.executeEdit(timeline.project.id, command, timeline.sequence.id);
+    assert.deepEqual(executed.warnings, preview.warnings);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
 test("an approved headless edit commits under its scoped project lock", async () => {
   const directory = await mkdtemp(join(tmpdir(), "framekit-locked-approved-edit-"));
   try {
@@ -2200,6 +2219,59 @@ test("production rough-cut MCP workflow previews and commits B-A-C video, title,
     await transport?.close();
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test("production MCP rejects a trailing gap created by trimming over music", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-trailing-gap-mcp-"));
+  const here = dirname(fileURLToPath(import.meta.url));
+  const environment = { ...Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)),
+    FRAMEKIT_EDITOR: "final-cut-live", FRAMEKIT_AUTO_CONNECT: "0", FRAMEKIT_FINAL_CUT_HEADLESS: "1", FRAMEKIT_FINAL_CUT_NATIVE_WRITES: "0",
+    FRAMEKIT_FINAL_CUT_SOCKET: join(directory, "missing.sock"), FRAMEKIT_STATE_DIR: join(directory, "state") };
+  let connection: Awaited<ReturnType<typeof connectProductionClient>> | undefined;
+  try {
+    await execFileAsync(process.execPath, ["scripts/generate-headless-render-fixtures.mjs", directory]);
+    const musicPath = join(directory, "music.wav");
+    await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "sine=frequency=220:duration=2", "-y", musicPath]);
+    connection = await connectProductionClient(here, environment);
+    const { client } = connection;
+    const created = payload(await client.callTool({ name: "headless.project.create", arguments: { timeline: emptyTimeline() } }));
+    const projectId = created.timeline.project.id; const sequenceId = created.timeline.sequence.id;
+    const video = payload(await client.callTool({ name: "headless.media.register", arguments: { projectId, sourcePath: join(directory, "fixture-red-440hz.mp4"), expectedRevision: created.timeline.revision } }));
+    const music = payload(await client.callTool({ name: "headless.media.register", arguments: { projectId, sourcePath: musicPath, expectedRevision: video.project.timeline.revision } }));
+    const placed = payload(await client.callTool({ name: "headless.edit.execute", arguments: { projectId, sequenceId, expectedRevision: music.project.timeline.revision, operations: [
+      { type: "insert-occurrence", occurrence: { ...occurrence("first", video.resource.id), durationTime: { value: "2", timescale: "1" } } },
+      { type: "insert-occurrence", occurrence: { ...occurrence("bed", music.resource.id), role: "music", track: 1, durationTime: { value: "2", timescale: "1" } } },
+    ] } }));
+    const split = payload(await client.callTool({ name: "headless.edit.execute", arguments: { projectId, sequenceId, expectedRevision: placed.after.timeline.revision,
+      operations: [{ type: "split-occurrence", occurrenceId: "first", newOccurrenceId: "last", splitOffsetTime: { value: "1", timescale: "1" } }] } }));
+    const args = { projectId, sequenceId, expectedRevision: split.after.timeline.revision, operations: [
+      { type: "trim-occurrence", occurrenceId: "last", durationTime: { value: "1", timescale: "2" }, sourceStartTime: { value: "1", timescale: "1" } },
+    ] };
+    const preview = payload(await client.callTool({ name: "headless.edit.preview", arguments: args }));
+    assert.match(JSON.stringify(preview.warnings), /HEADLESS_RENDER_UNSUPPORTED.*trailing.*gap/i);
+    const edited = payload(await client.callTool({ name: "headless.edit.execute", arguments: args }));
+    assert.deepEqual(edited.warnings, preview.warnings);
+    const outputPath = join(directory, "gap.mp4");
+    const result = await client.callTool({ name: "headless.render", arguments: { projectId, sequenceId, expectedRevision: edited.after.timeline.revision,
+      parameters: { outputPath, format: "mp4", width: 320, height: 180, frameRate: { value: "30", timescale: "1" } } } });
+    assert.equal(result.isError, true);
+    const record = JSON.parse(toolErrorText(result));
+    assert.equal(record.status, "unavailable");
+    assert.equal(record.outcome.error.code, "HEADLESS_RENDER_UNSUPPORTED");
+    assert.match(record.outcome.error.message, /trailing.*gap/i);
+    assert.equal(existsSync(outputPath), false);
+    const restored = payload(await client.callTool({ name: "headless.edit.undo", arguments: { projectId, sequenceId, undoId: edited.undoId, expectedRevision: edited.after.timeline.revision } }));
+    const validPath = join(directory, "restored.mp4");
+    const valid = payload(await client.callTool({ name: "headless.render", arguments: { projectId, sequenceId, expectedRevision: restored.project.timeline.revision,
+      parameters: { outputPath: validPath, format: "mp4", width: 320, height: 180, frameRate: { value: "30", timescale: "1" } } } }));
+    assert.equal(valid.status, "passed");
+    const probe = JSON.parse((await execFileAsync("ffprobe", ["-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries", "stream=nb_read_frames,avg_frame_rate,duration", "-of", "json", validPath])).stdout);
+    assert.equal(Number(probe.streams[0].nb_read_frames), 60);
+    assert.equal(probe.streams[0].avg_frame_rate, "30/1");
+    assert.ok(Math.abs(Number(probe.streams[0].duration) - 2) < 0.001);
+    assertPixelDominates(await readVideoFrame(validPath, 1.75), "red");
+    assert.ok(toneAmplitude(await readAudioWindow(validPath, 1.5), 220) > 0.002, "music is present in the restored output");
+  } finally { await connection?.client.close(); await connection?.transport.close(); await rm(directory, { recursive: true, force: true }); }
 });
 
 test("production MCP reports an unavailable render as an error", async () => {

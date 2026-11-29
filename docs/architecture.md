@@ -332,6 +332,10 @@ The artifact-first workflow uses separate capability and evidence boundaries:
 An unavailable native surface does not disable a side-effect-free headless
 operation. Evidence from one row does not establish the result of another.
 
+FFmpeg headless rendering requires primary video to cover the sequence through its
+end. A trailing primary gap is reported in edit preview and execution warnings,
+and rendering it is unavailable, including when music continues through the gap.
+
 FFmpeg headless renders normalize audio to AAC at 48 kHz mono. Verification
 checks this emitted format while preserving registered source metadata; other
 renderer backends are checked against their source audio metadata.
