@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
-import { appendFile, chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, chmod, copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { promisify } from "node:util";
@@ -395,6 +395,148 @@ test("render verification measures decoded mix true peak", async () => {
         assert.match(missingProbe.error!.message, /ffprobe.*install/i);
       }
     }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("verification rejects a fully black replacement of a bright source but permits intended black", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-black-source-check-"));
+  try {
+    await execFileAsync(process.execPath, ["scripts/generate-headless-render-fixtures.mjs", directory], { cwd: repositoryRoot, env: process.env });
+    const source = join(directory, "fixture-red-440hz.mp4");
+    const black = join(directory, "black.mp4");
+    await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-y", "-i", source, "-vf", "drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill", "-c:v", "libx264", "-c:a", "copy", black]);
+    const makePlan = async (sourcePath: string, outputPath: string, seconds = 2, sourceStart = 0) => {
+      const timeline = minimalTimeline();
+      timeline.sequence.durationTime = { value: String(seconds), timescale: "1" };
+      timeline.sequence.occurrences[0]!.durationTime = { value: String(seconds), timescale: "1" };
+      timeline.sequence.occurrences[0]!.sourceStartTime = { value: String(sourceStart), timescale: "1" };
+      timeline.resources = [fixtureResource("media-source", sourcePath, await digest(sourcePath))];
+      timeline.resources[0]!.metadata!.durationTime = { value: String(Math.max(2, seconds + sourceStart)), timescale: "1" };
+      const request = createFramekitRenderRequest({ timeline, target: { projectId: timeline.project.id, sequenceId: timeline.sequence.id }, parameters: renderParameters(outputPath) });
+      return createFramekitRenderPlan(request, { renderer: { id: "ffmpeg-headless", version: "1" }, features: { "local-media": "supported", "structural-edits": "supported" } });
+    };
+    const verifier = new FfmpegRenderVerifier();
+    const badPlan = await makePlan(source, black);
+    const bad = await verifier.verify(badPlan, createFramekitRenderResult(badPlan, { path: black, format: "mp4" }));
+    assert.equal(bad.status, "failed");
+    assert.equal(bad.checks.find((check) => check.name === "unexpected-black")?.passed, false);
+    if (process.platform !== "win32") {
+      const replacedSource = join(directory, "replaced-source.mp4");
+      await copyFile(source, replacedSource);
+      const replacedPlan = await makePlan(replacedSource, black);
+      await rm(replacedSource);
+      await execFileAsync("mkfifo", [replacedSource]);
+      const replaced = await verifier.verify(replacedPlan, createFramekitRenderResult(replacedPlan, { path: black, format: "mp4" }));
+      assert.equal(replaced.status, "unavailable", "a source replaced by a FIFO must not block verification");
+    }
+    const blackTail = join(directory, "red-then-black.mp4");
+    await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-y", "-i", source, "-vf", "drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill:enable=gte(t\\,1)", "-c:v", "libx264", "-c:a", "copy", blackTail]);
+    const tailPlan = await makePlan(source, blackTail);
+    const tail = await verifier.verify(tailPlan, createFramekitRenderResult(tailPlan, { path: blackTail, format: "mp4" }));
+    assert.equal(tail.status, "failed", "a black tail replacing a bright source interval must fail");
+    assert.equal(tail.checks.find((check) => check.name === "unexpected-black")?.passed, false);
+    const intendedTailPlan = await makePlan(blackTail, blackTail);
+    const intendedTail = await verifier.verify(intendedTailPlan, createFramekitRenderResult(intendedTailPlan, { path: blackTail, format: "mp4" }));
+    assert.equal(intendedTail.status, "passed", "a black tail present in the source must remain valid");
+    const shortClosed = join(directory, "short-closed-black.mp4");
+    await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-y", "-i", source, "-vf", "drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill:enable=between(n\\,54\\,58)", "-c:v", "libx264", "-c:a", "copy", shortClosed]);
+    const shortClosedPlan = await makePlan(source, shortClosed);
+    const shortClosedResult = await verifier.verify(shortClosedPlan, createFramekitRenderResult(shortClosedPlan, { path: shortClosed, format: "mp4" }));
+    assert.equal(shortClosedResult.status, "passed", "five black frames followed by a bright final frame are shorter than 0.2 seconds");
+    const slowSource = join(directory, "five-fps-intended-tail.mp4");
+    const slowRendered = join(directory, "five-to-thirty-fps.mp4");
+    await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "color=red:s=320x180:r=5:d=2", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=2", "-vf", "drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill:enable=gte(n\\,9)", "-c:v", "libx264", "-threads", "1", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "48000", "-ac", "1", "-t", "2", slowSource]);
+    await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-y", "-i", slowSource, "-vf", "fps=30", "-c:v", "libx264", "-c:a", "copy", slowRendered]);
+    const slowPlan = await makePlan(slowSource, slowRendered);
+    const slowResult = await verifier.verify(slowPlan, createFramekitRenderResult(slowPlan, { path: slowRendered, format: "mp4" }));
+    assert.equal(slowResult.status, "passed", `one intentionally black source frame must cover its 0.2-second interval: ${JSON.stringify(slowResult)}`);
+    const splitPlan = async (sourcePath: string, outputPath = blackTail, secondSourcePath?: string) => {
+      const base = await makePlan(sourcePath, outputPath);
+      const timeline = structuredClone(base.timeline);
+      const clip = timeline.sequence.occurrences[0]!;
+      if (secondSourcePath) timeline.resources.push(fixtureResource("media-second", secondSourcePath, await digest(secondSourcePath)));
+      timeline.sequence.occurrences = [
+        { ...clip, id: "first", durationTime: { value: "1", timescale: "1" } },
+        { ...clip, id: "second", ...(secondSourcePath ? { mediaId: "media-second" } : {}), startTime: { value: "1", timescale: "1" }, sourceStartTime: { value: "1", timescale: "1" }, durationTime: { value: "1", timescale: "1" } },
+      ];
+      const request = createFramekitRenderRequest({ timeline, target: base.target, parameters: renderParameters(outputPath) });
+      return createFramekitRenderPlan(request, { renderer: { id: "ffmpeg-headless", version: "1" }, features: { "local-media": "supported", "structural-edits": "supported" } });
+    };
+    const splitBadPlan = await splitPlan(source);
+    const splitBad = await verifier.verify(splitBadPlan, createFramekitRenderResult(splitBadPlan, { path: blackTail, format: "mp4" }));
+    assert.equal(splitBad.status, "failed", "black tail in a second bright clip must fail");
+    const splitIntendedPlan = await splitPlan(blackTail);
+    const splitIntended = await verifier.verify(splitIntendedPlan, createFramekitRenderResult(splitIntendedPlan, { path: blackTail, format: "mp4" }));
+    assert.equal(splitIntended.status, "passed", "black tail in the selected second source range must remain valid");
+    const distinctPlan = await splitPlan(source, blackTail, join(directory, "fixture-blue-880hz.mp4"));
+    const distinct = await verifier.verify(distinctPlan, createFramekitRenderResult(distinctPlan, { path: blackTail, format: "mp4" }));
+    assert.equal(distinct.status, "failed", "the second clip must be checked against its own source");
+    const distinctIntendedPlan = await splitPlan(source, blackTail, blackTail);
+    const distinctIntended = await verifier.verify(distinctIntendedPlan, createFramekitRenderResult(distinctIntendedPlan, { path: blackTail, format: "mp4" }));
+    assert.equal(distinctIntended.status, "passed", "an intentional black tail from the second source must remain valid");
+    const spanning = join(directory, "spanning-black.mp4");
+    await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-y", "-i", source, "-vf", "drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill:enable=between(t\\,0.5\\,1.5)", "-c:v", "libx264", "-c:a", "copy", spanning]);
+    const spanningPlan = await splitPlan(source, spanning);
+    const spanningResult = await verifier.verify(spanningPlan, createFramekitRenderResult(spanningPlan, { path: spanning, format: "mp4" }));
+    assert.equal(spanningResult.status, "failed", "a black interval spanning two bright clips must fail");
+    const intendedSpanningPlan = await splitPlan(spanning, spanning);
+    const intendedSpanning = await verifier.verify(intendedSpanningPlan, createFramekitRenderResult(intendedSpanningPlan, { path: spanning, format: "mp4" }));
+    assert.equal(intendedSpanning.status, "passed", "black intervals matching both source ranges remain valid");
+    const shortPiece = join(directory, "short-boundary-piece.mp4");
+    await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-y", "-i", source, "-vf", "drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill:enable=between(t\\,0.9\\,1.3)", "-c:v", "libx264", "-c:a", "copy", shortPiece]);
+    const shortPiecePlan = await splitPlan(source, shortPiece);
+    const shortPieceResult = await verifier.verify(shortPiecePlan, createFramekitRenderResult(shortPiecePlan, { path: shortPiece, format: "mp4" }));
+    assert.equal(shortPieceResult.status, "failed", "a comparable bright source piece must fail even when another piece is too short");
+    const shortIntendedPlan = await splitPlan(spanning, shortPiece);
+    const shortIntendedResult = await verifier.verify(shortIntendedPlan, createFramekitRenderResult(shortIntendedPlan, { path: shortPiece, format: "mp4" }));
+    assert.equal(shortIntendedResult.status, "unavailable", "an unresolved short boundary piece must fail closed");
+    assert.equal(shortIntendedResult.error?.code, "RENDER_VISUAL_CHECK_UNAVAILABLE");
+    const intendedPlan = await makePlan(black, black);
+    const intended = await verifier.verify(intendedPlan, createFramekitRenderResult(intendedPlan, { path: black, format: "mp4" }));
+    assert.equal(intended.status, "passed");
+    const normalPlan = await makePlan(source, source);
+    const normal = await verifier.verify(normalPlan, createFramekitRenderResult(normalPlan, { path: source, format: "mp4" }));
+    assert.equal(normal.status, "passed");
+    const realFfmpeg = process.env.FFMPEG_BIN || (await execFileAsync("which", ["ffmpeg"])).stdout.trim();
+    const failingFfmpeg = join(directory, "failing-visual-check.mjs");
+    await writeFile(failingFfmpeg, `#!${process.execPath}\n` + [
+      'import { spawnSync } from "node:child_process";',
+      'const args = process.argv.slice(2);',
+      'if (args.some((value) => value.includes("blackdetect"))) process.exit(42);',
+      `process.exit(spawnSync(${JSON.stringify(realFfmpeg)}, args, { stdio: "inherit" }).status ?? 1);`,
+    ].join("\n"));
+    await chmod(failingFfmpeg, 0o755);
+    const unavailable = await new FfmpegRenderVerifier({ ffmpegPath: failingFfmpeg }).verify(normalPlan, createFramekitRenderResult(normalPlan, { path: source, format: "mp4" }));
+    assert.equal(unavailable.status, "unavailable");
+    assert.equal(unavailable.error?.code, "RENDER_VISUAL_CHECK_UNAVAILABLE");
+    const mixedSource = join(directory, "black-then-red.mp4");
+    const firstSecond = join(directory, "intended-first-second.mp4");
+    await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-y", "-i", source, "-vf", "drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill:enable=lt(t\\,1)", "-c:v", "libx264", "-c:a", "copy", mixedSource]);
+    await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-y", "-i", mixedSource, "-t", "1", "-c:v", "libx264", "-c:a", "aac", "-ar", "48000", "-ac", "1", firstSecond]);
+    const rangePlan = await makePlan(mixedSource, firstSecond, 1);
+    const rangeResult = await verifier.verify(rangePlan, createFramekitRenderResult(rangePlan, { path: firstSecond, format: "mp4" }));
+    assert.equal(rangeResult.status, "passed", `non-black source outside the selected range must not invalidate intended black: ${JSON.stringify(rangeResult)}`);
+    const brightRangePlan = await makePlan(mixedSource, firstSecond, 1, 1);
+    const brightRange = await verifier.verify(brightRangePlan, createFramekitRenderResult(brightRangePlan, { path: firstSecond, format: "mp4" }));
+    assert.equal(brightRange.status, "failed", "source comparison must use the selected nonzero source offset");
+    assert.equal(brightRange.checks.find((check) => check.name === "unexpected-black")?.passed, false);
+    const fourSeconds = join(directory, "four-seconds.mp4");
+    const manyIntervals = join(directory, "many-black-intervals.mp4");
+    await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "color=red:s=320x180:r=30:d=4", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=4", "-c:v", "libx264", "-threads", "1", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "48000", "-ac", "1", "-t", "4", fourSeconds]);
+    await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-y", "-i", fourSeconds, "-vf", "drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill:enable=lt(mod(t\\,0.4)\\,0.2)", "-c:v", "libx264", "-c:a", "copy", manyIntervals]);
+    const manyPlan = await makePlan(fourSeconds, manyIntervals, 4);
+    const many = await verifier.verify(manyPlan, createFramekitRenderResult(manyPlan, { path: manyIntervals, format: "mp4" }));
+    assert.equal(many.status, "unavailable", `excess black intervals must not bypass the bounded visual check: ${JSON.stringify(many)}`);
+    assert.equal(many.error?.code, "RENDER_VISUAL_CHECK_UNAVAILABLE");
+    const original = await readFile(source);
+    try {
+      await appendFile(source, Buffer.from([0]));
+      const changed = await verifier.verify(badPlan, createFramekitRenderResult(badPlan, { path: black, format: "mp4" }));
+      assert.equal(changed.status, "unavailable");
+      assert.equal(changed.error?.code, "RENDER_SOURCE_CHANGED");
+    } finally { await writeFile(source, original); }
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

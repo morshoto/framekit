@@ -3075,6 +3075,7 @@
   "recordedAtCommit": "37a92fa1",
   "addedTestNames": {
     "tests/integration/render-and-verify.test.ts": [
+      "\"verification rejects a fully black replacement of a bright source but permits intended black\"",
       "\"reverified artifact distinguishes total output silence from unknown music audibility\"",
       "\"a valid 60 fps render satisfies the output-frame duration bound\"",
       "\"ffprobe verifier rejects a container tail over one requested output frame\"",
@@ -3153,6 +3154,7 @@
       "\"a scoped lock reports a failed unawaited save\""
     ],
     "tests/integration/headless-project-mcp.test.ts": [
+      "\"production MCP rejects a black replacement of a non-black source\"",
       "\"production MCP previews and applies reviewed word omissions without altering speech evidence\"",
       "\"production MCP keeps an independent cut reviewable when short captions cannot be grouped\"",
       "\"production MCP rebinds source speech after split reorder and restart\"",
