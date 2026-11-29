@@ -2201,14 +2201,14 @@ test("production brief verification fails silent and absent output without guess
     await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=green:s=320x180:r=30:d=2", "-c:v", "libx264", "-threads", "1", "-pix_fmt", "yuv420p", "-an", "-y", silentVideo]);
     await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono:d=2", "-c:a", "pcm_s16le", "-y", silentMusic]);
     connection = await connectProductionClient(here, environment); const { client } = connection;
-    for (const kind of ["silent", "absent", "masked"] as const) {
+    for (const kind of ["silent", "absent", "masked", "omitted"] as const) {
       const timeline = emptyTimeline(); timeline.project.id = `brief-${kind}`;
       const created = payload(await client.callTool({ name: "headless.project.create", arguments: { timeline } }));
       const projectId = created.timeline.project.id; const sequenceId = created.timeline.sequence.id;
-      const videoPath = kind === "masked" ? join(directory, "fixture-red-440hz.mp4") : silentVideo;
+      const videoPath = kind === "masked" || kind === "omitted" ? join(directory, "fixture-red-440hz.mp4") : silentVideo;
       const video = payload(await client.callTool({ name: "headless.media.register", arguments: { projectId, sourcePath: videoPath, expectedRevision: created.timeline.revision } }));
       let revision = video.project.timeline.revision; let music: any;
-      if (kind !== "absent") {
+      if (kind !== "absent" && kind !== "omitted") {
         music = payload(await client.callTool({ name: "headless.media.register", arguments: { projectId, sourcePath: silentMusic, expectedRevision: revision } }));
         revision = music.project.timeline.revision;
       }
@@ -2235,7 +2235,9 @@ test("production brief verification fails silent and absent output without guess
       }
       const inspection = payload(await client.callTool({ name: "headless.brief.inspect-render", arguments: { ...target, renderId: rendered.renderId } }));
       const musicCheck = inspection.checks.find((check: any) => check.name === "music");
-      if (kind === "masked") {
+      if (kind === "masked" || kind === "omitted") {
+        const samples = await readAudioWindow(outputPath, 0.5);
+        assert.ok(toneAmplitude(samples, 440) > 0.01, "non-silent source audio must not be mistaken for audible music");
         assert.equal(inspection.status, "incomplete"); assert.equal(musicCheck.status, "unavailable");
       } else {
         assert.equal(inspection.status, "failed"); assert.equal(musicCheck.status, "does-not-match"); assert.equal(musicCheck.observed, kind);
