@@ -77,7 +77,7 @@ export function planMusic(request: MusicPlanRequest): MusicPlan {
     const existing = actual.timeline.clips.filter((clip) => clip.role === "music");
     const sourceWarning = "Source audio may contain music; absence of a music occurrence does not verify the rendered mix.";
     if (existing.length) return { ...base, decision: "needs-review", reason: "The accepted brief requests no music, but existing music occurrences require review.",
-      warnings: [...existing.map((clip) => Number.isFinite(clip.start) && Number.isFinite(clip.duration)
+      warnings: [...existing.map((clip) => Number.isFinite(clip.start) && Number.isFinite(clip.duration) && clip.duration > 0
         ? `Existing music occurrence ${clip.id} spans ${clip.start}–${clip.start + clip.duration} seconds; review its state and any proposed removal.`
         : `Existing music occurrence ${clip.id} has unavailable timing; inspect it before deciding.`), sourceWarning] };
     return { ...base, decision: "omit-music", reason: "The accepted brief explicitly requests no music.", warnings: [sourceWarning] };
