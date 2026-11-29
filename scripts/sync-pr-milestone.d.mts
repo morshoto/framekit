@@ -7,7 +7,7 @@ export interface IssueMilestone {
 export type MilestoneDecision =
 	| { action: 'update'; milestone: IssueMilestone }
 	| { action: 'unchanged'; milestone: IssueMilestone }
-	| { action: 'skip'; reason: 'no-linked-issues' | 'no-linked-milestone' | 'conflicting-milestones' };
+	| { action: 'skip'; reason: 'no-linked-issues' | 'no-linked-milestone' | 'conflicting-milestones' | 'pull-request-not-open' };
 
 export function extractIssueReferences(body: string): number[];
 export function resolvePullRequestMilestone(
@@ -21,6 +21,7 @@ export function syncPullRequestMilestone(options: {
 	token: string;
 	apiUrl: string;
 	fetchImpl?: typeof fetch;
+	requireOpen?: boolean;
 	timelineRetryDelaysMs?: number[];
 	sleepImpl?: (milliseconds: number) => Promise<void>;
 }): Promise<{ action: 'updated'; milestoneNumber: number } | MilestoneDecision>;

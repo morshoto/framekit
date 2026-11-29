@@ -115,7 +115,7 @@ test('manual milestone repair uses current PR state after a missed event', async
   const url = String(input);
   if (url.endsWith('/pulls/22')) return new Response(JSON.stringify({ number: 22, state: 'open', body: 'Refs #123', head: { repo: { full_name: 'acme/framekit' } } }));
   if (url.endsWith('/issues/22') && init.method === 'PATCH') { writes.push(JSON.parse(init.body)); return new Response('{}'); }
-  if (url.endsWith('/issues/22')) return new Response(JSON.stringify({ pull_request: {}, milestone: null }));
+  if (url.endsWith('/issues/22')) return new Response(JSON.stringify({ pull_request: {}, state: 'open', milestone: null }));
   if (url.endsWith('/issues/123')) return new Response(JSON.stringify({ milestone: { number: 21 } }));
   if (url.includes('/timeline?')) return new Response(JSON.stringify([{ event: 'cross-referenced', source: { issue: { number: 22, pull_request: {} } } }]));
   throw new Error(`unexpected ${url}`);

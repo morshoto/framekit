@@ -37,6 +37,7 @@ export async function syncPullRequestMilestone({
 	fetchImpl = fetch,
 	timelineRetryDelaysMs = DEFAULT_TIMELINE_RETRY_DELAYS_MS,
 	sleepImpl = (milliseconds) => new Promise((resolvePromise) => setTimeout(resolvePromise, milliseconds)),
+	requireOpen = false,
 }) {
 	if (!/^[^/]+\/[^/]+$/.test(repository)) throw new Error('GITHUB_REPOSITORY_INVALID');
 	if (!Number.isInteger(pullRequestNumber) || pullRequestNumber <= 0) throw new Error('PULL_REQUEST_NUMBER_INVALID');
@@ -89,6 +90,7 @@ export async function syncPullRequestMilestone({
 
 	const pullRequest = await request(`/issues/${pullRequestNumber}`);
 	if (!pullRequest?.pull_request) throw new Error('PULL_REQUEST_NOT_FOUND');
+	if (requireOpen && pullRequest.state !== 'open') return { action: 'skip', reason: 'pull-request-not-open' };
 	const linkedIssues = [];
 	for (const issueNumber of extractIssueReferences(body).filter((number) => number !== pullRequestNumber)) {
 		const issue = await request(`/issues/${issueNumber}`, { allowNotFound: true });
@@ -120,7 +122,7 @@ export async function repairPullRequestMilestone({ repository, pullRequestNumber
 	const pr = await response.json();
 	if (pr.state !== 'open') return { action: 'skip', reason: 'pull-request-not-open' };
 	if (pr.head?.repo?.full_name !== repository) return { action: 'skip', reason: 'pull-request-not-same-repository' };
-	return syncPullRequestMilestone({ repository, pullRequestNumber, body: pr.body ?? '', token, apiUrl, fetchImpl });
+	return syncPullRequestMilestone({ repository, pullRequestNumber, body: pr.body ?? '', token, apiUrl, fetchImpl, requireOpen: true });
 }
 
 function nextPageUrl(linkHeader) {
