@@ -1083,3 +1083,34 @@ test("a cut touching but not crossing a required interval remains available", as
     if (result.status === "available") assert.ok(result.plan.decisions.some((decision) => decision.kind === "cut"));
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
+
+test("agent cut proposals report pinned speech overlap without mutation", async () => {
+  const f = await fixture();
+  try {
+    const before = structuredClone(f.request.snapshot);
+    const input = { ...f.request, agentCutProposals: [{ startTime: { value: "12", timescale: "10" }, durationTime: { value: "3", timescale: "10" }, rationale: "Remove a false start." }] };
+    const result = await createEditDecisionPlan(input, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    assert.equal(result.status, "available");
+    if (result.status !== "available") return;
+    const decision = result.plan.decisions.find((item) => item.kind === "agent-cut");
+    assert.ok(decision && decision.kind === "agent-cut");
+    assert.equal(decision.reviewRequired, true);
+    assert.equal(decision.support, "unavailable");
+    assert.equal(decision.candidate.rationale, "Remove a false start.");
+    assert.ok(decision.candidate.evidence.some((e) => /hello/i.test(e)));
+    assert.ok(decision.candidate.evidence.some((e) => /VAD.*speech/i.test(e)));
+    assert.deepEqual(f.request.snapshot, before);
+    const changed = await createEditDecisionPlan({ ...input, agentCutProposals: [{ ...input.agentCutProposals[0]!, rationale: "Different editorial rationale." }] }, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    assert.equal(changed.status, "available");
+    if (changed.status === "available") assert.notEqual(changed.plan.planDigest, result.plan.planDigest);
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
+
+test("agent cut proposals require verified speech and VAD evidence", async () => {
+  const f = await fixture();
+  try {
+    const input = { ...f.request, vadRef: undefined, vadContext: undefined, agentCutProposals: [{ startTime: { value: "12", timescale: "10" }, durationTime: { value: "3", timescale: "10" }, rationale: "Remove a false start." }] };
+    const result = await createEditDecisionPlan(input, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    assert.equal(result.status, "unavailable");
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
