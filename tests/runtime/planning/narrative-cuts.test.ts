@@ -322,3 +322,17 @@ test("explicit pause margin offers a shorter reviewed pause without crossing spe
     assert.throws(() => rankNarrativeCuts({ ...input, pauseMarginSeconds: margin }), /INVALID_PAUSE_MARGIN/);
   }
 });
+
+test("reports a possible spoken correction for review without proposing its removal", () => {
+  const words = [
+    { text: "Tuesday,", start: 1, end: 1.5, confidence: 0.99 },
+    { text: "no", start: 1.6, end: 1.8, confidence: 0.72 },
+    { text: "Wednesday", start: 1.9, end: 2.5, confidence: 0.99 },
+  ];
+  const analysis = { ...input.analysis, words, vadSegments: [{ kind: "speech" as const, start: 0.8, end: 2.6 }] };
+  const result = rankNarrativeCuts({ ...input, analysis });
+  assert.equal(result.candidates.length, 0);
+  assert.ok(result.warnings.some((warning) => /possible spoken correction/i.test(warning) && /21\.6/.test(warning) && /review/i.test(warning)));
+  const negation = rankNarrativeCuts({ ...input, analysis: { ...analysis, words: [{ ...words[0]!, text: "is" }, words[1]!, { ...words[2]!, text: "problem" }] } });
+  assert.equal(negation.warnings.some((warning) => /possible spoken correction/i.test(warning)), false);
+});

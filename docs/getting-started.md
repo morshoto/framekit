@@ -138,7 +138,8 @@ seconds in the decision input. The default is 0.2 seconds on each speech
 boundary. A smaller value reduces the cushion and adds a listening warning;
 the requested value changes the plan digest and must be included in the
 separate preview. Transcript, VAD and protected ranges remain excluded, but
-their timing estimates can be wrong and require human review.
+their timing estimates can be wrong and require human review. A warning may also flag a possible spoken correction when a recognized “no” follows a comma; it is a heuristic for review, can be wrong, and does not propose a correction cut.
+
 Set `includeFillerObservations: true` with a pinned `speechRef` to list
 potential fillers in the target occurrence. These observations report the
 recognized word, confidence and source/timeline ranges; they are not safe
