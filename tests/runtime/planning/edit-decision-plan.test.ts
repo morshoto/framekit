@@ -1084,6 +1084,88 @@ test("filler observations map the selected repeated occurrence without editing i
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
 
+test("agent cut proposals report pinned speech overlap without mutation", async () => {
+  const f = await fixture();
+  try {
+    const before = structuredClone(f.request.snapshot);
+    const input = { ...f.request, agentCutProposals: [{ startTime: { value: "12", timescale: "10" }, durationTime: { value: "3", timescale: "10" }, rationale: "Remove a false start." }] };
+    const result = await createEditDecisionPlan(input, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    assert.equal(result.status, "available");
+    if (result.status !== "available") return;
+    const decision = result.plan.decisions.find((item) => item.kind === "agent-cut");
+    assert.ok(decision && decision.kind === "agent-cut");
+    assert.equal(decision.reviewRequired, true);
+    assert.equal(decision.support, "unavailable");
+    assert.equal(decision.candidate.rationale, "Remove a false start.");
+    assert.ok(decision.candidate.evidence.some((e) => /hello/i.test(e)));
+    assert.ok(decision.candidate.evidence.some((e) => /VAD.*speech/i.test(e)));
+    assert.ok(decision.candidate.evidence.some((e) => /confidence.*unavailable/i.test(e)));
+    assert.ok(result.plan.warnings.some((warning) => /word confidence.*(text|timing)/i.test(warning)));
+    assert.deepEqual(f.request.snapshot, before);
+    const { prepareNativeCutHandoff } = await import("../../../packages/runtime/src/planning/native-plan-handoff.js");
+    const native = await prepareNativeCutHandoff(input, result.plan, result.plan.decisions.indexOf(decision),
+      { libraryId: "library", eventId: "event", projectId: "p", sequenceId: "t" }, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    assert.equal(native.status, "unavailable");
+    const changed = await createEditDecisionPlan({ ...input, agentCutProposals: [{ ...input.agentCutProposals[0]!, rationale: "Different editorial rationale." }] }, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    assert.equal(changed.status, "available");
+    if (changed.status === "available") assert.notEqual(changed.plan.planDigest, result.plan.planDigest);
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
+
+test("agent cut proposals require verified speech and VAD evidence", async () => {
+  const f = await fixture();
+  try {
+    const input = { ...f.request, vadRef: undefined, vadContext: undefined, agentCutProposals: [{ startTime: { value: "12", timescale: "10" }, durationTime: { value: "3", timescale: "10" }, rationale: "Remove a false start." }] };
+    const result = await createEditDecisionPlan(input, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    assert.equal(result.status, "unavailable");
+    const speechContext = { ...f.request.speechContext, range: { start: 0, end: 3 } };
+    const vadContext = { ...f.request.vadContext, range: { start: 0, end: 3 } };
+    const speechRef = await pinAnalysisEvidence(f.index, f.artifacts, speechContext, verifyLocalMediaSource);
+    const vadRef = await pinAnalysisEvidence(f.index, f.artifacts, vadContext, verifyLocalMediaSource);
+    const partial = await createEditDecisionPlan({ ...input, speechContext, vadContext, speechRef, vadRef }, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    assert.equal(partial.status, "unavailable");
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
+
+test("agent cuts reject protected speech, stale source and malformed timing", async () => {
+  const f = await fixture();
+  try {
+    const speech = { ...f.record.speech, protectedSegments: [{ kind: "speech" as const, start: 1.1, end: 1.6 }] };
+    await f.index.save({ ...f.record, speech });
+    const speechRef = await pinAnalysisEvidence(f.index, f.artifacts, f.request.speechContext, verifyLocalMediaSource);
+    const vadRef = await pinAnalysisEvidence(f.index, f.artifacts, f.request.vadContext, verifyLocalMediaSource);
+    const proposal = { startTime: { value: "12", timescale: "10" }, durationTime: { value: "3", timescale: "10" }, rationale: "Remove a false start." };
+    const request = { ...f.request, speechRef, vadRef, agentCutProposals: [proposal] };
+    const protectedResult = await createEditDecisionPlan(request, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    assert.equal(protectedResult.status, "unavailable");
+    if (protectedResult.status === "unavailable") assert.match(protectedResult.reason, /protected/i);
+    const badFrame = await createEditDecisionPlan({ ...request, agentCutProposals: [{ ...proposal, startTime: { value: "121", timescale: "100" } }] }, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    assert.equal(badFrame.status, "unavailable");
+    await f.index.save({ ...f.record, speech: { ...f.record.speech, protectedSegments: [{ kind: "speech" as const, start: 1.5, end: 1.6 }] } });
+    const touchingSpeechRef = await pinAnalysisEvidence(f.index, f.artifacts, f.request.speechContext, verifyLocalMediaSource);
+    const touchingVadRef = await pinAnalysisEvidence(f.index, f.artifacts, f.request.vadContext, verifyLocalMediaSource);
+    const touching = await createEditDecisionPlan({ ...request, speechRef: touchingSpeechRef, vadRef: touchingVadRef }, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    assert.equal(touching.status, "unavailable");
+    if (touching.status === "unavailable") assert.match(touching.reason, /protected/i);
+    await writeFile(f.path, "changed source");
+    const stale = await createEditDecisionPlan(request, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    assert.equal(stale.status, "unavailable");
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
+
+test("agent cuts cannot remove required source coverage", async () => {
+  const f = await fixture();
+  try {
+    const brief = { ...f.request.brief, requiredContent: ["opening"], sourceCoverage: [{ requirement: "opening", sourceId: "m", sourceDigest: f.request.speechContext.source.sourceDigest, start: 0, end: 2 }] };
+    const store = new JsonCreativeBriefStore(join(f.dir, "agent-coverage-brief.json"));
+    const draft = await store.create("p", brief); await store.accept("p", draft.digest);
+    const proposal = { startTime: { value: "12", timescale: "10" }, durationTime: { value: "3", timescale: "10" }, rationale: "Remove a false start." };
+    const result = await createEditDecisionPlan({ ...f.request, brief, accepted: acceptCreativeBrief(brief), agentCutProposals: [proposal] }, f.artifacts, verifyLocalMediaSource, store);
+    assert.equal(result.status, "unavailable");
+    if (result.status === "unavailable") assert.match(result.reason, /required source coverage/i);
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
+
 test("filler observations and custom pause margins coexist in a single reviewed plan", async () => {
   const f = await fixture();
   try {
