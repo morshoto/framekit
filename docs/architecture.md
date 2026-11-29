@@ -332,12 +332,23 @@ The artifact-first workflow uses separate capability and evidence boundaries:
 An unavailable native surface does not disable a side-effect-free headless
 operation. Evidence from one row does not establish the result of another.
 
+FFmpeg headless rendering requires primary video to cover the sequence through its
+end. A trailing primary gap is reported in edit preview and execution warnings,
+and rendering it is unavailable, including when music continues through the gap.
+
 FFmpeg headless renders normalize audio to AAC at 48 kHz mono. Verification
 checks this emitted format while preserving registered source metadata; other
 renderer backends are checked against their source audio metadata.
-When `headless.render` records a failed render or verification, its MCP result
+The FFmpeg verifier rejects a container duration more than one requested output
+frame away from the sequence duration; an explicit tolerance can only tighten
+that bound. Frame count and nominal/average frame rates are checked separately.
+When `headless.render` records a failed or unavailable render or verification, its MCP result
 sets `isError` and includes the failed record. `headless.render.inspect` can
 retrieve that record later using its `renderId`.
+`headless.render.inspect` returns historical evidence and does not recheck the
+file. `headless.render.reverify` compares the current artifact with that record
+using the configured verifier; its point-in-time result does not authenticate
+the record, editing approvals, brief conformance, or native execution.
 
 For `ripple-delete`, preview rejects ranges outside the active sequence bounds
 before issuing a preview token. The structured error reports the requested

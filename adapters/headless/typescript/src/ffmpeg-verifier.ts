@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { execFile, spawn } from "node:child_process";
-import { createReadStream } from "node:fs";
+import { constants, createReadStream } from "node:fs";
 import { lstat, stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
@@ -82,6 +82,88 @@ export class FfmpegRenderVerifier implements FramekitRenderArtifactVerifier {
         checks.push({ name: "audio-true-peak", passed: false, detail: `could not measure decoded audio true peak: ${detail}` });
       }
     }
+    const video = probe.streams.find((stream) => stream.codec_type === "video");
+    if (!video || video.width === undefined || video.height === undefined || !video.r_frame_rate) {
+      return failed(checks, "render output has no complete video stream", "RENDER_OUTPUT_UNPLAYABLE");
+    }
+    const expectedFrameRate = parseRational(plan.parameters.frameRate);
+    const expectedAudio = expectedAudioStream(plan);
+    const audio = probe.streams.find((stream) => stream.codec_type === "audio");
+    const observedFrameRate = parseFfmpegRate(video.r_frame_rate);
+    const averageFrameRate = parseFfmpegRate(video.avg_frame_rate);
+    const expectedDuration = rationalSeconds(plan.timeline.sequence.durationTime);
+    const outputRate = rationalSeconds(expectedFrameRate);
+    const frameTolerance = Number.isFinite(outputRate) && outputRate > 0 ? 1 / outputRate : 0;
+    const tolerance = this.durationToleranceSeconds === undefined ? frameTolerance : Math.min(frameTolerance, this.durationToleranceSeconds);
+    const durationPassed = Number.isFinite(probe.format.duration)
+      && Math.abs(probe.format.duration - expectedDuration) <= tolerance;
+    const frameRatePassed = observedFrameRate !== undefined && sameRational(observedFrameRate, expectedFrameRate)
+      && averageFrameRate !== undefined
+      && Math.abs(rationalSeconds(averageFrameRate) - rationalSeconds(expectedFrameRate)) * probe.format.duration <= 1.01;
+    const decodedFrames = video.nb_read_frames && /^\d+$/.test(video.nb_read_frames) ? Number(video.nb_read_frames) : undefined;
+    const expectedFrames = expectedDuration * rationalSeconds(expectedFrameRate);
+    const countNumerator = BigInt(plan.timeline.sequence.durationTime.value) * BigInt(expectedFrameRate.value);
+    const countDenominator = BigInt(plan.timeline.sequence.durationTime.timescale) * BigInt(expectedFrameRate.timescale);
+    const floorCount = countNumerator / countDenominator;
+    const ceilCount = (countNumerator + countDenominator - 1n) / countDenominator;
+    const frameCountPassed = decodedFrames !== undefined && Number.isSafeInteger(decodedFrames)
+      && decodedFrames > 0 && Number.isFinite(expectedFrames)
+      && BigInt(decodedFrames) >= floorCount && BigInt(decodedFrames) <= ceilCount;
+    const formatPassed = probe.format.format_name.split(",").some((format) => format === plan.parameters.format);
+    checks.push({ name: "playable", passed: true, detail: "ffprobe read the output streams and duration" });
+    checks.push({ name: "format", passed: formatPassed, detail: "output container matches the explicit request", expected: plan.parameters.format, observed: probe.format.format_name });
+    checks.push({ name: "dimensions", passed: video.width === plan.parameters.width && video.height === plan.parameters.height, detail: "output dimensions match the explicit request", expected: { width: plan.parameters.width, height: plan.parameters.height }, observed: { width: video.width, height: video.height } });
+    checks.push({ name: "frame-rate", passed: frameRatePassed, detail: "nominal and average output frame rates match the explicit request within one frame", expected: expectedFrameRate, observed: averageFrameRate });
+    checks.push({ name: "frame-count", passed: frameCountPassed, detail: "decoded video frame count matches the canonical duration and requested frame rate, rounded only for fractional frames", expected: expectedFrames, observed: decodedFrames });
+    const audioPassed = expectedAudio === undefined || (
+      audio !== undefined
+      && (expectedAudio.sampleRate === undefined || Number(audio.sample_rate) === expectedAudio.sampleRate)
+      && (expectedAudio.channels === undefined || audio.channels === expectedAudio.channels)
+      && (expectedAudio.codec === undefined || audio.codec_name === expectedAudio.codec)
+    );
+    checks.push({ name: "audio-stream", passed: audioPassed, detail: "audio stream matches the expected output contract", expected: expectedAudio ?? { kind: "none" }, observed: audio ?? { kind: "none" } });
+    checks.push({ name: "duration", passed: durationPassed, detail: `output duration is within ${tolerance} seconds of the canonical sequence`, expected: expectedDuration, observed: probe.format.duration });
+    if (checks.every((check) => check.passed)) {
+      const source = untransformedSources(plan);
+      if (source) {
+        try {
+          const deadline = Date.now() + 30000;
+          const outputIntervals = await this.blackIntervals(outputPath, 0, source.duration, 0.999, deadline);
+          const candidates = outputIntervals.filter(({ start, end }) => end - start >= 0.2 - 1e-7);
+          if (candidates.length) {
+            const pieces = candidates.flatMap((interval) => source.clips.flatMap((clip) => {
+              const start = Math.max(interval.start, clip.timelineStart); const end = Math.min(interval.end, clip.timelineStart + clip.duration);
+              return end > start ? [{ start, end, clip }] : [];
+            }));
+            if (pieces.length > 8) {
+              return unavailable("black intervals cannot be compared within the visual verification bounds", "RENDER_VISUAL_CHECK_UNAVAILABLE");
+            }
+            const shortPiece = pieces.some((piece) => piece.end - piece.start < 0.2 - 1e-7);
+            const comparable = pieces.filter((piece) => piece.end - piece.start >= 0.2 - 1e-7);
+            if (!comparable.length) return unavailable("black intervals cannot be compared within the visual verification bounds", "RENDER_VISUAL_CHECK_UNAVAILABLE");
+            const identities = new Map<string, string>();
+            for (const { clip } of comparable) {
+              if (identities.has(clip.path) && identities.get(clip.path) !== clip.digest) return unavailable("conflicting registered source identities", "RENDER_SOURCE_CHANGED");
+              identities.set(clip.path, clip.digest);
+            }
+            for (const [path, digest] of identities) if (await digestFile(path, deadline) !== digest) return unavailable("registered source changed during visual verification", "RENDER_SOURCE_CHANGED");
+            let mismatch: { start: number; end: number } | undefined;
+            for (const piece of comparable) {
+              const duration = piece.end - piece.start;
+              const sourceIntervals = await this.blackIntervals(piece.clip.path, piece.clip.sourceStart + piece.start - piece.clip.timelineStart, duration, 0.5, deadline);
+              const blackSource = sourceIntervals.reduce((sum, item) => sum + item.end - item.start, 0);
+              if (blackSource < duration / 2) { mismatch = { start: piece.start, end: piece.end }; break; }
+            }
+            for (const [path, digest] of identities) if (await digestFile(path, deadline) !== digest) return unavailable("registered source changed during visual verification", "RENDER_SOURCE_CHANGED");
+            if (mismatch) {
+              checks.push({ name: "unexpected-black", passed: false, detail: "A black output interval corresponds to a substantially non-black bound, untransformed source range; review the rendered content.", observed: mismatch });
+            } else if (shortPiece) return unavailable("black intervals cannot be compared within the visual verification bounds", "RENDER_VISUAL_CHECK_UNAVAILABLE");
+          }
+        } catch {
+          return unavailable("could not inspect output and source for unexpected black intervals", "RENDER_VISUAL_CHECK_UNAVAILABLE");
+        }
+      }
+    }
     let finalDetails;
     try {
       finalDetails = await lstat(outputPath);
@@ -96,40 +178,6 @@ export class FfmpegRenderVerifier implements FramekitRenderArtifactVerifier {
       return failed(checks, "render output bytes or file identity changed during verification", "RENDER_OUTPUT_CHANGED");
     }
     checks.push({ name: "output-stability", passed: true, detail: "the verified metadata and digest refer to one unchanged output file" });
-    const video = probe.streams.find((stream) => stream.codec_type === "video");
-    if (!video || video.width === undefined || video.height === undefined || !video.r_frame_rate) {
-      return failed(checks, "render output has no complete video stream", "RENDER_OUTPUT_UNPLAYABLE");
-    }
-    const expectedFrameRate = parseRational(plan.parameters.frameRate);
-    const expectedAudio = expectedAudioStream(plan);
-    const audio = probe.streams.find((stream) => stream.codec_type === "audio");
-    const observedFrameRate = parseFfmpegRate(video.r_frame_rate);
-    const averageFrameRate = parseFfmpegRate(video.avg_frame_rate);
-    const expectedDuration = rationalSeconds(plan.timeline.sequence.durationTime);
-    const tolerance = this.durationToleranceSeconds ?? Math.max(0.05, rationalSeconds(plan.timeline.sequence.frameDuration) * 1.5);
-    const durationPassed = Number.isFinite(probe.format.duration)
-      && Math.abs(probe.format.duration - expectedDuration) <= tolerance;
-    const frameRatePassed = observedFrameRate !== undefined && sameRational(observedFrameRate, expectedFrameRate)
-      && averageFrameRate !== undefined
-      && Math.abs(rationalSeconds(averageFrameRate) - rationalSeconds(expectedFrameRate)) * probe.format.duration <= 1.01;
-    const decodedFrames = video.nb_read_frames && /^\d+$/.test(video.nb_read_frames) ? Number(video.nb_read_frames) : undefined;
-    const expectedFrames = expectedDuration * rationalSeconds(expectedFrameRate);
-    const frameCountPassed = decodedFrames !== undefined && Number.isSafeInteger(decodedFrames)
-      && decodedFrames > 0 && Number.isFinite(expectedFrames) && Math.abs(decodedFrames - expectedFrames) <= 1.01;
-    const formatPassed = probe.format.format_name.split(",").some((format) => format === plan.parameters.format);
-    checks.push({ name: "playable", passed: true, detail: "ffprobe read the output streams and duration" });
-    checks.push({ name: "format", passed: formatPassed, detail: "output container matches the explicit request", expected: plan.parameters.format, observed: probe.format.format_name });
-    checks.push({ name: "dimensions", passed: video.width === plan.parameters.width && video.height === plan.parameters.height, detail: "output dimensions match the explicit request", expected: { width: plan.parameters.width, height: plan.parameters.height }, observed: { width: video.width, height: video.height } });
-    checks.push({ name: "frame-rate", passed: frameRatePassed, detail: "nominal and average output frame rates match the explicit request within one frame", expected: expectedFrameRate, observed: averageFrameRate });
-    checks.push({ name: "frame-count", passed: frameCountPassed, detail: "decoded video frame count matches the canonical duration and requested frame rate within one frame", expected: expectedFrames, observed: decodedFrames });
-    const audioPassed = expectedAudio === undefined || (
-      audio !== undefined
-      && (expectedAudio.sampleRate === undefined || Number(audio.sample_rate) === expectedAudio.sampleRate)
-      && (expectedAudio.channels === undefined || audio.channels === expectedAudio.channels)
-      && (expectedAudio.codec === undefined || audio.codec_name === expectedAudio.codec)
-    );
-    checks.push({ name: "audio-stream", passed: audioPassed, detail: "audio stream matches the expected output contract", expected: expectedAudio ?? { kind: "none" }, observed: audio ?? { kind: "none" } });
-    checks.push({ name: "duration", passed: durationPassed, detail: `output duration is within ${tolerance} seconds of the canonical sequence`, expected: expectedDuration, observed: probe.format.duration });
     const artifact: FramekitRenderArtifactMetadata = {
       path: result.output.path,
       format: probe.format.format_name,
@@ -143,6 +191,27 @@ export class FfmpegRenderVerifier implements FramekitRenderArtifactVerifier {
     };
     const passed = checks.every((check) => check.passed);
     return { status: passed ? "passed" : "failed", checks, artifact };
+  }
+
+  private async blackIntervals(path: string, start: number, duration: number, pictureThreshold: number, deadline: number): Promise<Array<{ start: number; end: number }>> {
+    const filter = `trim=start=${start}:duration=${duration},setpts=PTS-STARTPTS,blackdetect=d=0:pix_th=0.01:pic_th=${pictureThreshold},metadata=mode=print:key=lavfi.black_end`;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw new Error("visual verification deadline exceeded");
+    const result = await execFileAsync(this.ffmpegPath, ["-hide_banner", "-nostats", "-v", "info", "-i", path, "-map", "0:v:0", "-an", "-vf", filter, "-progress", "pipe:1", "-f", "null", "-"], { env: this.environment, timeout: remaining, maxBuffer: 4 * 1024 * 1024 });
+    const times = [...result.stdout.matchAll(/^out_time_us=(\d+)$/gm)].map((match) => Number(match[1]) / 1_000_000);
+    if (!times.length || Math.max(...times) < duration - 0.1) throw new Error("incomplete visual decode");
+    const intervals: Array<{ start: number; end: number }> = [];
+    // blackdetect emits black_end metadata only when a later non-black frame closes the interval.
+    // An interval still open at EOF includes the duration of its final decoded frame.
+    const closedEnds = [...result.stderr.matchAll(/lavfi\.black_end=([\d.]+)/g)].map((match) => Number(match[1]));
+    const decodedEnd = Math.min(duration, Math.max(...times));
+    for (const match of result.stderr.matchAll(/black_start:([\d.]+)\s+black_end:([\d.]+)\s+black_duration:([\d.]+)/g)) {
+      const begin = Number(match[1]); const end = Number(match[2]);
+      if (!Number.isFinite(begin) || !Number.isFinite(end) || end < begin) throw new Error("invalid black interval");
+      const closedByFrame = closedEnds.some((closed) => Math.abs(closed - end) < 1e-5);
+      intervals.push({ start: begin, end: closedByFrame ? end : decodedEnd });
+    }
+    return intervals;
   }
 
   private async truePeak(path: string): Promise<number | "-inf"> {
@@ -197,6 +266,30 @@ interface ProbeStream {
 interface ProbeResult {
   streams: ProbeStream[];
   format: { format_name: string; duration: number };
+}
+
+/** Compare black intervals only when no supported visual edit can explain them. */
+function untransformedSources(plan: FramekitRenderPlan): { duration: number; clips: Array<{ path: string; digest: string; timelineStart: number; sourceStart: number; duration: number }> } | undefined {
+  if (plan.renderer.id !== "ffmpeg-headless" || plan.timeline.sequence.titles?.length || plan.timeline.sequence.transitions?.length) return undefined;
+  const clips = plan.timeline.sequence.occurrences.filter((item) => item.track === 0 && (item.role === undefined || item.role === "video"));
+  if (clips.length === 0 || clips.length > 32) return undefined;
+  const sequenceDuration = rationalSeconds(plan.timeline.sequence.durationTime);
+  if (!Number.isFinite(sequenceDuration) || sequenceDuration < 0.2 || sequenceDuration > 120) return undefined;
+  const mapped: Array<{ path: string; digest: string; timelineStart: number; sourceStart: number; duration: number }> = [];
+  let nextStart = 0;
+  for (const clip of clips.sort((left, right) => rationalSeconds(left.startTime) - rationalSeconds(right.startTime))) {
+    if (clip.enabled === false || clip.attachedTo || clip.transform) return undefined;
+    const resource = plan.timeline.resources.find((item) => item.id === clip.mediaId);
+    if (resource?.mediaKind !== "video" || resource.sourceKind !== "local-file" || !resource.source || !resource.sourceDigest) return undefined;
+    const timelineStart = rationalSeconds(clip.startTime); const sourceStart = clip.sourceStartTime ? rationalSeconds(clip.sourceStartTime) : 0;
+    const duration = rationalSeconds(clip.durationTime);
+    if (!Number.isFinite(timelineStart) || Math.abs(timelineStart - nextStart) > 1e-7 || !Number.isFinite(sourceStart) || sourceStart < 0
+      || !Number.isFinite(duration) || duration <= 0) return undefined;
+    mapped.push({ path: resolve(resource.source), digest: resource.sourceDigest, timelineStart, sourceStart, duration });
+    nextStart = timelineStart + duration;
+  }
+  if (Math.abs(nextStart - sequenceDuration) > 1e-7) return undefined;
+  return { duration: sequenceDuration, clips: mapped };
 }
 
 function expectedAudioStream(plan: FramekitRenderPlan): { sampleRate?: number; channels?: number; codec?: string } | undefined {
@@ -257,14 +350,21 @@ function gcd(left: bigint, right: bigint): bigint {
   return left || 1n;
 }
 
-async function digestFile(path: string): Promise<string> {
+async function digestFile(path: string, deadline?: number): Promise<string> {
   const digest = createHash("sha256");
-  await new Promise<void>((resolvePromise, reject) => {
-    const stream = createReadStream(path);
-    stream.on("data", (chunk: string | Buffer) => digest.update(chunk));
-    stream.once("error", reject);
-    stream.once("end", resolvePromise);
-  });
+  const remaining = deadline === undefined ? undefined : deadline - Date.now();
+  if (remaining !== undefined && remaining <= 0) throw new Error("visual verification deadline exceeded");
+  // A source may be replaced after rendering; never block opening a substituted FIFO.
+  const flags = deadline === undefined ? "r" : constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW;
+  const stream = createReadStream(path, { flags: flags as string });
+  const timer = remaining === undefined ? undefined : setTimeout(() => stream.destroy(new Error("visual verification deadline exceeded")), remaining);
+  try {
+    for await (const chunk of stream) digest.update(chunk as Buffer);
+    if (deadline !== undefined && Date.now() >= deadline) throw new Error("visual verification deadline exceeded");
+  } finally {
+    if (timer) clearTimeout(timer);
+    stream.destroy();
+  }
   return digest.digest("hex");
 }
 

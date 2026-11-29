@@ -52,6 +52,18 @@ test("known words produce read-only frame-mapped caption groups and traceable em
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
 
+test("high confidence does not remove the transcription and timing review warning", async () => {
+  const f = await fixture([{text:"Hello",start:1,end:1.4,confidence:0.99}]);
+  try {
+    const result=await planCaptionGroups(f.request,f.ref,f.current,f.artifacts,verifyLocalMediaSource);
+    assert.equal(result.status,"available");
+    if(result.status!=="available") return;
+    assert.ok(result.plan.warnings.some((warning)=>/confidence does not verify.*text.*timing/i.test(warning)));
+    assert.equal(result.plan.warnings.some((warning)=>/low-confidence/i.test(warning)),false);
+    assert.equal(result.plan.reviewRequired,true);
+  } finally { await rm(f.dir,{recursive:true,force:true}); }
+});
+
 test("caption planning cannot swap pinned evidence during source verification", async () => {
   const f = await fixture();
   try {
@@ -155,6 +167,43 @@ test("sampled frame boundaries preserve readable adjacent caption groups", async
     assert.equal(first!.words[0]!.sequenceRange.start, 21.01);
     assert.equal(first!.words[0]!.frameAlignedRange.start, 21);
     assert.ok(result.plan.warnings.some((warning) => /sampled.*frame/i.test(warning)));
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
+
+test("sample-free words remain visible with neighboring sampled speech", async () => {
+  const words = [{ text: "First.", start: 1.01, end: 1.24, confidence: 0.9 },
+    { text: "brief", start: 1.24, end: 1.25, confidence: 0.9 },
+    { text: "next", start: 1.25, end: 1.48, confidence: 0.9 }];
+  const f = await fixture(words);
+  try {
+    const result = await planCaptionGroups({ ...f.request, maxWordsPerGroup: 2 }, f.ref, f.current, f.artifacts, verifyLocalMediaSource);
+    assert.equal(result.status, "available", JSON.stringify(result));
+    if (result.status !== "available") return;
+    const groups = result.plan.groups;
+    assert.deepEqual(groups.flatMap((group) => group.words.map((word) => word.text)), words.map((word) => word.text));
+    assert.ok(groups.every((group) => group.sequenceRange.end > group.sequenceRange.start));
+    assert.ok(groups.some((group) => group.words.some((word) => word.text === "brief") && group.words.length > 1));
+    for (let n = 210; n < 215; n++) {
+      const time = n / 10;
+      const active = groups.filter((group) => time >= group.sequenceRange.start - 1e-9 && time < group.sequenceRange.end - 1e-9);
+      assert.ok(active.length <= 1);
+      for (const [index, word] of words.entries()) if (time >= 20 + word.start - 1e-9 && time < 20 + word.end - 1e-9) {
+        assert.ok(active[0]?.words.some((item) => item.wordIndex === index));
+      }
+    }
+    assert.ok(result.plan.warnings.some((warning) => /sample/i.test(warning)));
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
+
+test("sample-free words alone cannot manufacture a caption frame", async () => {
+  const f = await fixture([{ text: "First.", start: 1.01, end: 1.24, confidence: 0.9 },
+    { text: "Second.", start: 1.24, end: 1.48, confidence: 0.9 },
+    { text: "Bridge", start: 1.48, end: 1.64, confidence: 0.9 },
+    { text: "Third", start: 2.01, end: 2.02, confidence: 0.9 },
+    { text: "Fourth", start: 2.21, end: 2.22, confidence: 0.9 }]);
+  try {
+    const result = await planCaptionGroups({ ...f.request, maxWordsPerGroup: 2 }, f.ref, f.current, f.artifacts, verifyLocalMediaSource);
+    assert.equal(result.status, "unavailable");
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
 
@@ -278,6 +327,8 @@ test("reviewers can correct caption words without changing transcript evidence o
     assert.notEqual(corrected.plan.inputDigest, original.plan.inputDigest);
     assert.ok(corrected.plan.warnings.some((warning) => /correction.*review/i.test(warning)));
     assert.ok(corrected.plan.warnings.some((warning) => /confidence.*original/i.test(warning)));
+    const regenerated = await planCaptionGroups(f.request, f.ref, f.current, f.artifacts, verifyLocalMediaSource);
+    assert.deepEqual(regenerated, original, "omitting a correction on regeneration uses unchanged ASR evidence");
     for (const wordCorrections of [[{ wordIndex: 99, text: "bad" }], [{ wordIndex: 0, text: "" }],
       [{ wordIndex: 0, text: "one" }, { wordIndex: 0, text: "two" }], [{ wordIndex: 0, text: "bad\ntext" }]]) {
       assert.notEqual((await planCaptionGroups({ ...f.request, wordCorrections }, f.ref, f.current, f.artifacts, verifyLocalMediaSource)).status, "available");
@@ -289,5 +340,50 @@ test("reviewers can correct caption words without changing transcript evidence o
     if (outside.status === "unavailable") assert.match(outside.reason, /corrected word.*outside/i);
     await writeFile(f.path, "changed source");
     assert.equal((await planCaptionGroups(request, f.ref, f.current, f.artifacts, verifyLocalMediaSource)).status, "unavailable");
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
+
+test("reviewed word omissions preserve pinned evidence and exclude only selected words", async () => {
+  const f = await fixture();
+  try {
+    const before = await f.artifacts.get(f.ref.artifactDigest);
+    const original = await planCaptionGroups(f.request, f.ref, f.current, f.artifacts, verifyLocalMediaSource);
+    const request = { ...f.request, omitWordIndices: [1] };
+    const result = await planCaptionGroups(request, f.ref, f.current, f.artifacts, verifyLocalMediaSource);
+    assert.equal(original.status, "available"); assert.equal(result.status, "available");
+    if (original.status !== "available" || result.status !== "available") return;
+    assert.deepEqual(result.plan.groups.flatMap((group) => group.words.map((word) => word.text)), ["Hello", "Again"]);
+    assert.deepEqual(result.plan.omittedWords, [original.plan.groups[0]!.words[1]]);
+    assert.equal(result.plan.analysisRef.artifactDigest, f.ref.artifactDigest);
+    assert.notEqual(result.plan.inputDigest, original.plan.inputDigest);
+    assert.ok(result.plan.warnings.some((warning) => /omission.*review/i.test(warning)));
+    assert.deepEqual(await f.artifacts.get(f.ref.artifactDigest), before);
+    assert.deepEqual(await planCaptionGroups(f.request, f.ref, f.current, f.artifacts, verifyLocalMediaSource), original);
+    for (const omitWordIndices of [[1, 1], [-1], [99], [1.5]]) {
+      assert.notEqual((await planCaptionGroups({ ...f.request, omitWordIndices }, f.ref, f.current, f.artifacts, verifyLocalMediaSource)).status, "available");
+    }
+    const conflicting = { ...request, wordCorrections: [{ wordIndex: 1, text: "corrected" }] };
+    assert.notEqual((await planCaptionGroups(conflicting, f.ref, f.current, f.artifacts, verifyLocalMediaSource)).status, "available");
+    const emphasized = { ...request, emphasisWordIndices: [1] };
+    assert.notEqual((await planCaptionGroups(emphasized, f.ref, f.current, f.artifacts, verifyLocalMediaSource)).status, "available");
+    await writeFile(f.path, "changed source");
+    assert.equal((await planCaptionGroups(request, f.ref, f.current, f.artifacts, verifyLocalMediaSource)).status, "unavailable");
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
+
+test("omissions outside an occurrence fail and omitting every word proposes no titles", async () => {
+  const f = await fixture();
+  try {
+    const all = await planCaptionGroups({ ...f.request, emphasisWordIndices: [], omitWordIndices: [0, 1, 2] }, f.ref, f.current, f.artifacts, verifyLocalMediaSource);
+    assert.equal(all.status, "available");
+    if (all.status === "available") {
+      assert.deepEqual(all.plan.groups, []); assert.equal(all.plan.omittedWords?.length, 3);
+      assert.ok(all.plan.warnings.some((warning) => /all mapped.*omitted/i.test(warning)));
+    }
+    const trimmed = { ...f.snapshot.timeline.clips[0]!, sourceStart: 3, sourceStartTime: { value: "3", timescale: "1" }, duration: 1, durationTime: { value: "1", timescale: "1" } };
+    const snapshot = { ...f.snapshot, timeline: { ...f.snapshot.timeline, clips: [trimmed] } };
+    const outside = await planCaptionGroups({ ...f.request, snapshot, emphasisWordIndices: [], omitWordIndices: [0] }, f.ref, f.current, f.artifacts, verifyLocalMediaSource);
+    assert.equal(outside.status, "unavailable");
+    if (outside.status === "unavailable") assert.match(outside.reason, /omitted word.*outside/i);
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });

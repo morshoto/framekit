@@ -73,7 +73,15 @@ export function planMusic(request: MusicPlanRequest): MusicPlan {
   const policy = request.brief.musicPolicy;
   if (policy.kind === "no-preference") return { ...base, decision: "needs-review", reason: "Music preference was not specified; review whether music is appropriate." };
   const value = policy.value.trim().toLowerCase();
-  if (value === "none") return { ...base, decision: "omit-music", reason: "The accepted brief explicitly requests no music." };
+  if (value === "none") {
+    const existing = actual.timeline.clips.filter((clip) => clip.role === "music");
+    const sourceWarning = "Source audio may contain music; absence of a music occurrence does not verify the rendered mix.";
+    if (existing.length) return { ...base, decision: "needs-review", reason: "The accepted brief requests no music, but existing music occurrences require review.",
+      warnings: [...existing.map((clip) => Number.isFinite(clip.start) && clip.start >= 0 && Number.isFinite(clip.duration) && clip.duration > 0 && Number.isFinite(clip.start + clip.duration)
+        ? `Existing music occurrence ${clip.id} spans ${clip.start}–${clip.start + clip.duration} seconds; review its state and any proposed removal.`
+        : `Existing music occurrence ${clip.id} has unavailable timing; inspect it before deciding.`), sourceWarning] };
+    return { ...base, decision: "omit-music", reason: "The accepted brief explicitly requests no music.", warnings: [sourceWarning] };
+  }
   if (value !== "background") return { ...base, decision: "needs-review", reason: "The music policy needs a concrete placement decision." };
   if (request.requestedDucking || request.requestedFades) return { ...base, decision: "unsupported", reason: "Requested dynamic mixing or transitions require a separately supported workflow." };
   if (!request.capabilities?.staticMusicPreview) return { ...base, decision: "unsupported", reason: "Static music placement preview is unavailable for this target." };
@@ -94,7 +102,15 @@ export function planMusic(request: MusicPlanRequest): MusicPlan {
   if (request.gainDb === undefined) return { ...base, decision: "needs-review", reason: "An explicit music gain is required for review." };
   if (!Number.isFinite(request.gainDb) || request.gainDb > 0) return { ...base, decision: "unsupported", reason: "The requested music gain is invalid or amplifies the source." };
   const speechOverlap = request.speechMapping ? reviewSpeechOverlap(request.speechMapping, actual, range) : undefined;
-  const warnings = ["Verify rendered dialogue audibility and the resulting mix after any separately approved edit."];
+  const warnings = ["Music gain is relative to the music source, not dialogue; compare levels and listen to the resulting mix.", "Verify rendered dialogue audibility and the resulting mix after any separately approved edit."];
+  warnings.push("Source audio may already contain music; analyze and listen before adding another track.");
+  for (const clip of actual.timeline.clips.filter((item) => item.role === "music")) {
+    if (!Number.isFinite(clip.start) || clip.start < 0 || !Number.isFinite(clip.duration) || clip.duration <= 0 || !Number.isFinite(clip.start + clip.duration)) {
+      warnings.push(`Existing music occurrence ${clip.id} has unavailable timing; inspect it for overlap.`);
+    } else if (clip.start < range.end && clip.start + clip.duration > range.start) {
+      warnings.push(`Existing music occurrence ${clip.id} overlaps the proposed range at ${Math.max(clip.start, range.start)}–${Math.min(clip.start + clip.duration, range.end)} seconds; review the combined mix.`);
+    }
+  }
   if (request.context.audioEvidence === "unavailable") warnings.push("Audio analysis is unavailable; no mix quality is inferred.");
   else warnings.push("Supplied audio context is unverified by this music planner; no mix quality is inferred.");
   if (request.context.speech === "unknown") warnings.push("Speech presence is unknown; preserve the source mix until reviewed.");
