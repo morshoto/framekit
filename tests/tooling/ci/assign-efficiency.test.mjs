@@ -152,3 +152,17 @@ test('manual repair dispatch targets a PR without starting project backfill', as
  assert.equal(evaluate('sync-project-status', ''), true);
  assert.equal(evaluate('warn-future-blockers', ''), true);
 });
+
+test('manual milestone repair stops when a PR closes after its initial lookup', async () => {
+ const { repairPullRequestMilestone } = await import('../../../scripts/sync-pr-milestone.mjs');
+ const calls = [];
+ const fetchImpl = async (input, init = {}) => {
+  const url = String(input);
+  calls.push([url, init.method ?? 'GET']);
+  if (url.endsWith('/pulls/22')) return new Response(JSON.stringify({ number: 22, state: 'open', body: 'Refs #123', head: { repo: { full_name: 'acme/framekit' } } }));
+  if (url.endsWith('/issues/22')) return new Response(JSON.stringify({ pull_request: {}, state: 'closed', milestone: null }));
+  throw new Error(`unexpected write or issue lookup: ${url}`);
+ };
+ assert.deepEqual(await repairPullRequestMilestone({ repository: 'acme/framekit', pullRequestNumber: 22, token: 'fixture', fetchImpl }), { action: 'skip', reason: 'pull-request-not-open' });
+ assert.deepEqual(calls.map(([, method]) => method), ['GET', 'GET']);
+});
