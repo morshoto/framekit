@@ -116,6 +116,32 @@ test("brief render inspection binds current project and reverified artifact with
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
 
+test("a required music policy fails when the verified output has no audible signal", async () => {
+  const f = await fixture();
+  try {
+    const current = structuredClone(project);
+    const stored = { renderId: "render-fixture", projectId: "p", sequenceId: "t", requestedRevision: revision, status: "passed", outcome: { plan: { timeline: current.timeline } } };
+    const observation: any = { status: "passed", target: { projectId: "p", sequenceId: "t" }, revision, fileDigest: "b".repeat(64), durationSeconds: 45, width: 1080, height: 1920 };
+    const service = f.withRender({ inspect: async () => structuredClone(stored), reverify: async () => ({ renderId: "render-fixture", status: "verified", observation: structuredClone(observation) }) });
+    const required = { ...brief, musicPolicy: { kind: "specified" as const, value: "background" } };
+    const draft = await service.create({ ...target, brief: required });
+    await service.accept({ ...target, expectedDigest: draft.record.digest, confirmed: true });
+    for (const outputAudio of ["absent", "silent"]) {
+      observation.outputAudio = outputAudio;
+      const result = await service.inspectRender({ ...target, renderId: "render-fixture" });
+      assert.equal(result.status, "failed");
+      const music = result.checks.find((check) => check.name === "music");
+      assert.equal(music?.status, "does-not-match");
+      assert.match(music?.detail ?? "", /audio|silent/i);
+      assert.match(music?.nextStep ?? "", /review/i);
+    }
+    delete observation.outputAudio;
+    const unknown = await service.inspectRender({ ...target, renderId: "render-fixture" });
+    assert.equal(unknown.status, "incomplete");
+    assert.equal(unknown.checks.find((check) => check.name === "music")?.status, "unavailable");
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
+
 test("source drift and stale targets cannot accept an old brief", async () => {
   const f = await fixture();
   try {
