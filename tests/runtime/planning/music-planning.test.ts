@@ -49,6 +49,47 @@ test("explicit no music is honored and preference ambiguity is exposed", () => {
   assert.equal(planMusic({ ...request, brief: unspecified, accepted: acceptCreativeBrief(unspecified) }).decision, "needs-review");
 });
 
+test("no-music policy requires review when timeline already contains music", () => {
+  const silentBrief = { ...brief, musicPolicy: { kind: "specified" as const, value: "none" } };
+  const existing = { id: "existing-bed", mediaId: "music", name: "Existing bed", start: 5, duration: 10, track: 1,
+    role: "music" as const, startTime: { value: "5", timescale: "1" }, durationTime: { value: "10", timescale: "1" } };
+  const current = { ...snapshot, timeline: { ...snapshot.timeline, clips: [existing] } };
+  const plan = planMusic({ ...request, snapshot: current, brief: silentBrief, accepted: acceptCreativeBrief(silentBrief) });
+  assert.equal(plan.decision, "needs-review");
+  assert.match(plan.reason, /existing.*music/i);
+  assert.ok(plan.warnings.some((warning) => /existing-bed/.test(warning) && /5/.test(warning) && /15/.test(warning)));
+  assert.equal(plan.placement, undefined);
+  assert.equal(plan.reviewRequired, true);
+  for (const start of [-1, Number.NaN, Number.MAX_VALUE]) {
+    const invalid = { ...current, timeline: { ...current.timeline, clips: [{ ...existing, start, ...(start === Number.MAX_VALUE ? { duration: Number.MAX_VALUE } : {}) }] } };
+    const result = planMusic({ ...request, snapshot: invalid, brief: silentBrief, accepted: acceptCreativeBrief(silentBrief) });
+    assert.ok(result.warnings.some((warning) => /existing-bed.*unavailable timing/i.test(warning)));
+  }
+  for (const duration of [0, -2, Number.NaN]) {
+    const invalid = { ...current, timeline: { ...current.timeline, clips: [{ ...existing, duration }] } };
+    const result = planMusic({ ...request, snapshot: invalid, brief: silentBrief, accepted: acceptCreativeBrief(silentBrief) });
+    assert.equal(result.decision, "needs-review");
+    assert.ok(result.warnings.some((warning) => /existing-bed.*unavailable timing/i.test(warning)));
+  }
+});
+
+test("a music proposal identifies existing overlapping music", () => {
+  const existing = { id: "prior-bed", mediaId: "music", name: "Prior bed", start: 5, duration: 10, track: 2,
+    role: "music" as const, startTime: { value: "5", timescale: "1" }, durationTime: { value: "10", timescale: "1" } };
+  const current = { ...snapshot, timeline: { ...snapshot.timeline, clips: [existing] } };
+  const plan = planMusic({ ...request, snapshot: current });
+  assert.equal(plan.decision, "propose-music");
+  assert.ok(plan.warnings.some((warning) => /prior-bed/.test(warning) && /overlap/i.test(warning)));
+  assert.ok(plan.warnings.some((warning) => /source audio.*music/i.test(warning)));
+  assert.equal(plan.reviewRequired, true);
+  const adjacent = { ...current, timeline: { ...current.timeline, clips: [{ ...existing, start: 30, duration: 1 }] } };
+  assert.equal(planMusic({ ...request, snapshot: adjacent }).warnings.some((warning) => /prior-bed.*overlap/i.test(warning)), false);
+  const negativeStart = { ...current, timeline: { ...current.timeline, clips: [{ ...existing, start: -1 }] } };
+  assert.ok(planMusic({ ...request, snapshot: negativeStart }).warnings.some((warning) => /prior-bed.*unavailable timing/i.test(warning)));
+  const uncertain = { ...current, timeline: { ...current.timeline, clips: [{ ...existing, duration: Number.NaN }] } };
+  assert.ok(planMusic({ ...request, snapshot: uncertain }).warnings.some((warning) => /prior-bed.*unavailable timing/i.test(warning)));
+});
+
 test("rejects changed briefs and reports unavailable or unsupported decisions", () => {
   assert.throws(() => planMusic({ ...request, brief: { ...brief, theme: "changed" } }), /STALE_BRIEF/);
   assert.equal(planMusic({ ...request, music: undefined }).decision, "unavailable");

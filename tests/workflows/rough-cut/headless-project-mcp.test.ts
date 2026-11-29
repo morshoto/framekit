@@ -162,6 +162,8 @@ test("reviewed music decision previews the exact headless placement without chan
     const newInput = { ...input, revision: newTarget.expectedRevision, audioRef: refreshedAudio, music: { ...input.music, occurrenceId: "music-track-2" } };
     const newPlan = payload(await client.callTool({ name: "headless.decision.plan", arguments: newInput }));
     assert.equal(newPlan.status, "available", newPlan.reason);
+    assert.ok(newPlan.plan.warnings.some((warning: string) => /music-track.*overlap/i.test(warning)), JSON.stringify(newPlan.plan.warnings));
+    assert.ok(newPlan.plan.warnings.some((warning: string) => /source audio.*music/i.test(warning)));
     const newApproval = payload(await client.callTool({ name: "headless.decision.approved-preview-music", arguments: { ...newInput, planDigest: newPlan.plan.planDigest } }));
     const rejectedStaleBrief = await client.callTool({ name: "headless.decision.approved-execute-music", arguments: { projectId, sequenceId, previewToken: newApproval.previewToken, approved: true } });
     assert.equal(rejectedStaleBrief.isError, true);
@@ -173,6 +175,18 @@ test("reviewed music decision previews the exact headless placement without chan
     const refreshedApproval = payload(await client.callTool({ name: "headless.decision.approved-preview-music", arguments: { ...newInput, planDigest: refreshedPlan.plan.planDigest } }));
     const secondEdit = payload(await client.callTool({ name: "headless.decision.approved-execute-music", arguments: { projectId, sequenceId, previewToken: refreshedApproval.previewToken, approved: true } }));
     assert.equal(secondEdit.status, "applied");
+    const finalTarget = { ...target, expectedRevision: secondEdit.edit.after.timeline.revision };
+    const noMusicBrief = { ...revised.record.brief, musicPolicy: { kind: "specified", value: "none" } };
+    const noMusicDraftResult = await client.callTool({ name: "headless.brief.revise", arguments: { ...finalTarget, expectedDigest: revised.record.digest, brief: noMusicBrief } });
+    assert.notEqual(noMusicDraftResult.isError, true, toolErrorText(noMusicDraftResult));
+    const noMusicDraft = payload(noMusicDraftResult);
+    payload(await client.callTool({ name: "headless.brief.accept", arguments: { ...finalTarget, expectedDigest: noMusicDraft.record.digest, confirmed: true } }));
+    const finalAudio = payload(await client.callTool({ name: "headless.analysis.pin", arguments: { ...finalTarget, mediaId: video.resource.id, kind: "audio", range: { start: 0, end: 2 } } })).ref;
+    const noMusicPlan = payload(await client.callTool({ name: "headless.decision.plan", arguments: { ...newInput, revision: finalTarget.expectedRevision, audioRef: finalAudio } }));
+    assert.equal(noMusicPlan.status, "available", noMusicPlan.reason);
+    assert.equal(noMusicPlan.plan.decisions.some((item: any) => item.kind === "music-omission"), false);
+    assert.ok(noMusicPlan.plan.warnings.some((warning: string) => /music-track/.test(warning)));
+    assert.deepEqual(payload(await client.callTool({ name: "headless.project.inspect", arguments: { projectId } })).timeline, secondEdit.edit.after.timeline);
   } finally { await connection?.client.close(); await connection?.transport.close(); await rm(directory, { recursive: true, force: true }); }
 });
 

@@ -56,6 +56,21 @@ test("integrates verified speech cuts, captions and explicit music omission with
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
 
+test("decision plan does not treat existing music as an omission", async () => {
+  const f = await fixture();
+  try {
+    const existing = { ...f.request.snapshot.timeline.clips[0]!, id: "existing-bed", role: "music" as const, track: 2 };
+    const request = { ...f.request, snapshot: { ...f.request.snapshot, timeline: { ...f.request.snapshot.timeline, clips: [...f.request.snapshot.timeline.clips, existing] } } };
+    const result = await createEditDecisionPlan(request, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    assert.equal(result.status, "available");
+    if (result.status !== "available") return;
+    assert.equal(result.plan.decisions.some((item) => item.kind === "music-omission"), false);
+    const music = result.plan.decisions.find((item) => item.kind === "music-proposal");
+    assert.equal(music?.support, "unavailable");
+    assert.ok(result.plan.warnings.some((warning) => /existing-bed/.test(warning)));
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
+
 test("music overlap is derived from pinned VAD instead of caller speech context", async () => {
   const f = await fixture();
   try {
