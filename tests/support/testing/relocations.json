@@ -3163,6 +3163,8 @@
     ],
     "tests/integration/headless-project-mcp.test.ts": [
       "\"production MCP keeps an independent cut reviewable when short captions cannot be grouped\"",
+      "\"reviewed agent cuts can trim either occurrence edge with verified ripple\"",
+
       "\"production MCP reports an unavailable render as an error\"",
       "\"production decision planning pins real FFmpeg source audio\"",
       "\"a lost save acknowledgement preserves recovery information for a committed headless edit\"",
