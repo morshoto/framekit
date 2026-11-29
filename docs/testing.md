@@ -453,3 +453,26 @@ range support. The dataset-viewer alternative `editorial-subset.mjs` only works
 while its upstream row response still refers to the pinned revision; it fails
 closed if that revision changes. Neither path establishes editorial quality or
 native acceptance.
+
+### Exploratory transcription screening
+
+For the exploratory, non-held-out AMI windows in
+`scripts/benchmarks/ai-editing/transcription-windows.json`, place the pinned
+meeting WAV files and `ami-manual.zip` in an asset directory. Use a local MLX
+Whisper environment and a local model directory; model downloads are disabled.
+For each configuration, choose a new output directory:
+
+```sh
+node --import tsx scripts/benchmarks/ai-editing/run-transcription-ami.mjs \
+  ASSET_DIR EN2002a 60 PYTHON MODEL_DIR NEW_OUTPUT_DIR
+```
+
+A final optional argument supplies the model's initial prompt. The runner
+checks source and annotation hashes, records the decoded window and model
+hashes, and reports filler matches and unmatched predictions, non-filler word
+errors, insertion and repetition screening, and matched-word timing errors
+separately. Its reference text is manually transcribed but timestamps are
+machine-aligned; mixed speakers and selected windows limit comparison. Unmatched
+predictions are not confirmed hallucinations or false positives, and measured
+timing differences do not establish safe edit boundaries. The output contains
+local audio and transcripts and should not be committed.
