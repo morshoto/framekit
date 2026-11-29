@@ -25,6 +25,11 @@
     "description": ""
   },
   {
+    "name": "Type: Epic",
+    "color": "0052CC",
+    "description": "Strategic initiative spanning multiple issues or releases."
+  },
+  {
     "name": "Type: Design",
     "color": "0052CC",
     "description": ""
