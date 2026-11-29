@@ -117,6 +117,33 @@ or bind it to an edit approval. The guard is a foundation for a downstream
 integration, not a gate on those tools. Cooperating headless project writers are
 excluded during a guarded operation; external source changes and native operations
 require their own verification and operation-specific authorization.
+For a project-bound accepted brief, `headless.brief.inspect-timeline-coverage`
+reports whether each required source range appears in the current headless
+timeline, including across split occurrences. It checks source identity and
+timeline placement at that moment; it does not establish the meaning, visibility,
+audibility, rendered output, or native acceptance of that content.
+`headless.brief.inspect-render` compares a reverified render's duration and
+aspect ratio to an accepted brief bound to the same project revision and
+timeline. It reports source, music and caption conformance as unavailable and
+does not authenticate the editing approval chain or establish native acceptance.
+When the artifact is bound and reverified, the response also includes per-source
+`timelineCoverage` for that exact render plan. A `missing` range identifies a
+timeline gap for review; `present` only means the source range is placed in the
+timeline and does not establish what is visible or audible in the output.
+For same-process headless tracking, `headless.evidence.begin` starts at an
+explicitly confirmed, accepted brief and current revision; previous project
+history is outside its scope. After separately approving edits and rendering,
+reaccept the unchanged brief at the final revision and call
+`headless.evidence.inspect` with the session and render IDs. An observed chain
+requires contiguous tracked edits including a decision-bound edit, a render
+produced in the same process, and current artifact reverification. Untracked
+changes, unavailable verification, process restart, or session expiry make the
+chain unavailable. This is not tamper-proof, human authentication, complete
+brief conformance, content review, or evidence of a Final Cut operation.
+For an aspect-ratio mismatch, `headless.brief.preview-render-correction` can
+propose smaller even output dimensions for review. It does not render or edit,
+and the sizing change can stretch or distort footage. Duration correction is
+not generated; choose and separately approve any editorial change.
 If acceptance is interrupted, the brief may report
 `BRIEF_RECONCILIATION_REQUIRED` and remains unavailable until the interrupted
 state is inspected and reconciled; do not treat it as approval for an edit.
@@ -148,6 +175,13 @@ segment is marked, while other protection is not evaluated. Partial or missing
 speech evidence does not produce observations. Transcription may omit fillers,
 so an empty list does not establish that no fillers were spoken. Review the
 actual speech, protection and context separately before considering any edit.
+To review an agent-suggested range, provide `agentCutProposals` with exact
+sequence `startTime`, `durationTime`, and a rationale, plus complete pinned
+`speechRef` and `vadRef`. The plan reports overlapping recognized words and
+VAD speech, withholds protected or required source coverage, and keeps these
+proposals distinct from native cuts. Missing or uncertain speech is not proof
+of safety. Use the headless decision preview and separate approval only after
+reviewing the speech and intended edit; this does not authorize native edits.
 To correct a recognized word in the caption proposal, supply
 `caption.wordCorrections` entries with the transcript `wordIndex` and replacement
 `text`. The plan keeps the original text, timing and analysis reference visible;

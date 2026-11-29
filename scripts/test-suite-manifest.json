@@ -2530,6 +2530,23 @@
       "network": "none"
     },
     {
+      "path": "tests/runtime/planning/brief-timeline-coverage.test.ts",
+      "owner": "packages/runtime",
+      "tags": [
+        "unit"
+      ],
+      "requires": [],
+      "reviewed": true,
+      "evidence": "fixture",
+      "dependsOn": [
+        "packages/runtime"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/runtime/planning/caption-planning.test.ts",
       "owner": "packages/runtime",
       "tags": [
@@ -3175,6 +3192,21 @@
       "dependsOn": ["scripts/benchmarks"],
       "requires": [],
       "platforms": ["any"],
+      "network": "none"
+    },
+    {
+      "path": "tests/tooling/benchmarks/ai-evidence-quality.test.mjs",
+      "owner": "scripts/benchmarks",
+      "reviewed": true,
+      "tags": [
+        "unit"
+      ],
+      "evidence": "fixture",
+      "dependsOn": ["scripts/benchmarks", "packages/runtime"],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
       "network": "none"
     },
     {
@@ -4029,6 +4061,21 @@
         "packages/runtime",
         "packages/testkit"
       ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/workflows/creative-brief/session-evidence.test.ts",
+      "owner": "apps/mcp-server",
+      "reviewed": true,
+      "tags": [
+        "unit"
+      ],
+      "evidence": "fixture",
+      "dependsOn": ["apps/mcp-server", "packages/headless-application", "packages/runtime"],
+      "requires": [],
       "platforms": [
         "any"
       ],

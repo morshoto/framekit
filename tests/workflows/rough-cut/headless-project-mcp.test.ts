@@ -2252,6 +2252,7 @@ test("production stdio MCP persists and reopens the headless project and render 
     const listedTools = await client.listTools();
     assert.ok(listedTools.tools.some((tool) => tool.name === "headless.project.create"));
     assert.ok(listedTools.tools.some((tool) => tool.name === "headless.render.inspect"));
+    assert.ok(listedTools.tools.some((tool) => tool.name === "headless.render.reverify"));
     assert.match(client.getInstructions() ?? "", /headless Framekit-owned project/i);
 
     const supportedRoute = payload(await client.callTool({ name: "editing.route", arguments: {
@@ -2356,6 +2357,39 @@ test("production stdio MCP persists and reopens the headless project and render 
     const reopenedRender = payload(await client.callTool({ name: "headless.render.inspect", arguments: { renderId: render.renderId } }));
     assert.equal(reopenedRender.status, "passed");
     assert.equal(reopenedRender.outcome.render.projectRevision.id, finished.after.timeline.revision.id);
+    const missingRenderId = "render-00000000-0000-4000-8000-000000000000";
+    const missing = payload(await client.callTool({ name: "headless.render.reverify", arguments: { renderId: missingRenderId } }));
+    assert.equal(missing.status, "unavailable");
+    assert.equal((await client.callTool({ name: "headless.render.inspect", arguments: { renderId: missingRenderId } })).isError, true);
+    const invalid = await client.callTool({ name: "headless.render.reverify", arguments: { renderId: "invalid" } });
+    assert.equal(invalid.isError, true);
+    assert.match(toolErrorText(invalid), /HEADLESS_RENDER_INVALID/);
+    const reverified = payload(await client.callTool({ name: "headless.render.reverify", arguments: { renderId: render.renderId } }));
+    assert.equal(reverified.status, "verified");
+    assert.equal(reverified.observation.fileDigest, render.outcome.verification.artifact.fileDigest);
+    const recordPath = join(directory, "state", "projects", `${render.renderId}.json`);
+    const originalRecord = await readFile(recordPath, "utf8");
+    await writeFile(recordPath, JSON.stringify({ ...render, projectId: "different-project" }));
+    const mismatched = payload(await client.callTool({ name: "headless.render.reverify", arguments: { renderId: render.renderId } }));
+    assert.equal(mismatched.status, "unavailable");
+    await writeFile(recordPath, originalRecord);
+    const realVerifier = new FfmpegRenderVerifier();
+    const racingService = new HeadlessProjectService({ directory: join(directory, "state", "projects"), verifier: {
+      verify: async (plan, providerResult) => {
+        const result = await realVerifier.verify(plan, providerResult);
+        await writeFile(recordPath, JSON.stringify({ ...render, createdAt: "changed" }));
+        return result;
+      },
+    } });
+    assert.equal((await racingService.reverifyRender(render.renderId)).status, "unavailable");
+    await writeFile(recordPath, originalRecord);
+    const outputPath = join(directory, "mcp-final.mp4");
+    await writeFile(outputPath, Buffer.concat([await readFile(outputPath), Buffer.from([0])]));
+    const changed = payload(await client.callTool({ name: "headless.render.reverify", arguments: { renderId: render.renderId } }));
+    assert.equal(changed.status, "unavailable");
+    assert.equal(changed.observation, undefined);
+    const historic = payload(await client.callTool({ name: "headless.render.inspect", arguments: { renderId: render.renderId } }));
+    assert.equal(historic.status, "passed", "inspection remains historical");
   } finally {
     await client?.close();
     await transport?.close();
@@ -4002,6 +4036,52 @@ test("approved reviewed headless cut executes once and independently reads back"
     assert.ok(fillerPlan.plan.warnings.some((warning: string) => /not safe removals/i.test(warning)));
     assert.notEqual(fillerPlan.plan.planDigest, plan.plan.planDigest);
     assert.deepEqual(payload(await client.callTool({ name: "headless.project.inspect", arguments: { projectId } })).timeline, beforeFillerPlan.timeline);
+    const agentInput = { ...input, agentCutProposals: [{ startTime: { value: "18", timescale: "30" }, durationTime: { value: "6", timescale: "30" }, rationale: "Review this spoken false start." }] };
+    const agentPlan = payload(await client.callTool({ name: "headless.decision.plan", arguments: agentInput }));
+    assert.equal(agentPlan.status, "available", agentPlan.reason);
+    const agentIndex = agentPlan.plan.decisions.findIndex((item: any) => item.kind === "agent-cut");
+    assert.ok(agentIndex >= 0);
+    assert.ok(agentPlan.plan.decisions[agentIndex].candidate.evidence.some((entry: string) => /VAD.*speech/i.test(entry)));
+    const agentArgs = { ...agentInput, planDigest: agentPlan.plan.planDigest, candidateIndex: agentIndex };
+    const agentPreview = payload(await client.callTool({ name: "headless.decision.approved-preview-cut", arguments: agentArgs }));
+    assert.equal(agentPreview.scope, "headless-preview");
+    assert.equal((await client.callTool({ name: "headless.decision.approved-execute-cut", arguments: { projectId, sequenceId, previewToken: agentPreview.previewToken, approved: false } })).isError, true);
+    assert.equal((await client.callTool({ name: "headless.decision.preview-cut", arguments: { ...agentArgs, agentCutProposals: [{ ...agentInput.agentCutProposals[0], rationale: "Changed rationale." }] } })).isError, true);
+    assert.deepEqual(payload(await client.callTool({ name: "headless.project.inspect", arguments: { projectId } })).timeline, beforeFillerPlan.timeline);
+    const agentTimeline = emptyTimeline(); agentTimeline.project.id = "agent-cut-disposable";
+    const agentCreated = payload(await client.callTool({ name: "headless.project.create", arguments: { timeline: agentTimeline } }));
+    const agentProjectId = agentCreated.timeline.project.id;
+    const agentMedia = payload(await client.callTool({ name: "headless.media.register", arguments: { projectId: agentProjectId, sourcePath, expectedRevision: agentCreated.timeline.revision } }));
+    const agentPlaced = payload(await client.callTool({ name: "headless.edit.execute", arguments: { projectId: agentProjectId, sequenceId, expectedRevision: agentMedia.project.timeline.revision,
+      operations: [{ type: "insert-occurrence", occurrence: { id: "agent-clip", name: "Agent clip", mediaId: agentMedia.resource.id, role: "video", track: 0,
+        startTime: { value: "0", timescale: "1" }, durationTime: { value: "5", timescale: "1" }, sourceStartTime: { value: "0", timescale: "1" } } }] } }));
+    const agentRevision = agentPlaced.after.timeline.revision;
+    const agentTarget = { projectId: agentProjectId, sequenceId, expectedRevision: agentRevision };
+    payload(await client.callTool({ name: "media.understand", arguments: { projectId: agentProjectId, mediaId: agentMedia.resource.id } }));
+    const agentBrief = { ...brief, musicPolicy: { kind: "specified", value: "none" }, captionPolicy: { kind: "specified", value: "none" } };
+    const agentDraft = payload(await client.callTool({ name: "headless.brief.create", arguments: { ...agentTarget, brief: agentBrief } }));
+    payload(await client.callTool({ name: "headless.brief.accept", arguments: { ...agentTarget, expectedDigest: agentDraft.record.digest, confirmed: true } }));
+    const agentPin = { ...agentTarget, mediaId: agentMedia.resource.id, range: { start: 0, end: 5 } };
+    const agentSpeechRef = payload(await client.callTool({ name: "headless.analysis.pin", arguments: { ...agentPin, kind: "speech" } })).ref;
+    const agentVadRef = payload(await client.callTool({ name: "headless.analysis.pin", arguments: { ...agentPin, kind: "vad" } })).ref;
+    const disposableInput = { ...agentInput, projectId: agentProjectId, revision: agentRevision, occurrenceId: "agent-clip", speechRef: agentSpeechRef, vadRef: agentVadRef };
+    const disposablePlan = payload(await client.callTool({ name: "headless.decision.plan", arguments: disposableInput }));
+    assert.equal(disposablePlan.status, "available", disposablePlan.reason);
+    const disposableIndex = disposablePlan.plan.decisions.findIndex((item: any) => item.kind === "agent-cut");
+    assert.ok(disposableIndex >= 0);
+    const staleAgentPreview = payload(await client.callTool({ name: "headless.decision.approved-preview-cut", arguments: { ...disposableInput, planDigest: disposablePlan.plan.planDigest, candidateIndex: disposableIndex } }));
+    const agentArtifactPath = join(stateDirectory, "analysis-artifacts", agentSpeechRef.artifactDigest.slice(7));
+    const agentArtifactBytes = await readFile(agentArtifactPath); await writeFile(agentArtifactPath, "changed agent evidence");
+    assert.equal((await client.callTool({ name: "headless.decision.approved-execute-cut", arguments: { projectId: agentProjectId, sequenceId, previewToken: staleAgentPreview.previewToken, approved: true } })).isError, true);
+    await writeFile(agentArtifactPath, agentArtifactBytes);
+    assert.equal((await client.callTool({ name: "headless.decision.approved-execute-cut", arguments: { projectId: agentProjectId, sequenceId, previewToken: staleAgentPreview.previewToken, approved: true } })).isError, true);
+    const disposablePreview = payload(await client.callTool({ name: "headless.decision.approved-preview-cut", arguments: { ...disposableInput, planDigest: disposablePlan.plan.planDigest, candidateIndex: disposableIndex } }));
+    const agentExecuted = payload(await client.callTool({ name: "headless.decision.approved-execute-cut", arguments: { projectId: agentProjectId, sequenceId, previewToken: disposablePreview.previewToken, approved: true } }));
+    assert.equal(agentExecuted.status, "applied");
+    assert.equal((await client.callTool({ name: "headless.decision.approved-execute-cut", arguments: { projectId: agentProjectId, sequenceId, previewToken: disposablePreview.previewToken, approved: true } })).isError, true);
+    const agentUndo = payload(await client.callTool({ name: "headless.edit.undo", arguments: { projectId: agentProjectId, sequenceId, undoId: agentExecuted.edit.undoId, expectedRevision: agentExecuted.edit.after.timeline.revision } }));
+    assert.equal(agentUndo.verification.verified, true);
+    assert.deepEqual(agentUndo.project.timeline.sequence, agentPlaced.after.timeline.sequence);
     const musicDecision = plan.plan.decisions.find((item: any) => item.kind === "music-proposal");
     assert.deepEqual(musicDecision.vadRef, vadRef);
     assert.deepEqual(musicDecision.musicPlan.dialogueProtection.speechOverlap, { occurrenceId: "interview", coverage: "complete",
@@ -4045,6 +4125,7 @@ test("approved reviewed headless cut executes once and independently reads back"
     assert.equal((await client.callTool({ name: "headless.decision.approved-execute-cut", arguments: execute })).isError, true);
     assert.deepEqual(payload(await client.callTool({ name: "headless.project.inspect", arguments: { projectId } })).timeline, before.timeline);
     const approved = payload(await client.callTool({ name: "headless.decision.approved-preview-cut", arguments: args }));
+    const evidence = payload(await client.callTool({ name: "headless.evidence.begin", arguments: { ...target, confirmed: true } }));
     const concurrent = await Promise.all([0, 1].map(() => client.callTool({ name: "headless.decision.approved-execute-cut", arguments: { ...execute, previewToken: approved.previewToken } })));
     assert.equal(concurrent.filter((result) => result.isError).length, 1);
     const applied = payload(concurrent.find((result) => !result.isError));
@@ -4056,10 +4137,18 @@ test("approved reviewed headless cut executes once and independently reads back"
     const sourceStart = cut.candidate.sourceRange.startTime; const removedDuration = cut.candidate.sourceRange.durationTime;
     assert.equal(BigInt(rightStart.value) * BigInt(sourceStart.timescale) * BigInt(removedDuration.timescale),
       (BigInt(sourceStart.value) * BigInt(removedDuration.timescale) + BigInt(removedDuration.value) * BigInt(sourceStart.timescale)) * BigInt(rightStart.timescale));
+    const observedTarget = { projectId, sequenceId, expectedRevision: observed.timeline.revision };
+    payload(await client.callTool({ name: "headless.brief.accept", arguments: { ...observedTarget, expectedDigest: draft.record.digest, confirmed: true } }));
     const outputPath = join(directory, "approved-cut.mp4");
     const rendered = payload(await client.callTool({ name: "headless.render", arguments: { projectId, sequenceId, expectedRevision: observed.timeline.revision,
       parameters: { outputPath, format: "mp4", width: 320, height: 180, frameRate: { value: "30", timescale: "1" } } } }));
     assert.equal(rendered.status, "passed", JSON.stringify(rendered));
+    const evidenceResult = payload(await client.callTool({ name: "headless.evidence.inspect", arguments: { ...observedTarget, sessionId: evidence.sessionId, renderId: rendered.renderId } }));
+    assert.equal(evidenceResult.status, "observed", JSON.stringify(evidenceResult));
+    assert.equal(evidenceResult.steps.length, 1);
+    assert.equal(evidenceResult.steps[0].kind, "approved-decision");
+    assert.equal(evidenceResult.nativeAcceptance, "unavailable");
+    assert.equal(evidenceResult.conformance, "incomplete");
     const probe = await execFileAsync(process.env.FFPROBE_BIN || "ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", outputPath]);
     const expectedDuration = 10 - Number(removedDuration.value) / Number(removedDuration.timescale);
     assert.ok(Math.abs(Number(probe.stdout.trim()) - expectedDuration) < 0.05);
@@ -4076,9 +4165,11 @@ test("approved reviewed headless cut executes once and independently reads back"
     // Brief acceptance is revision-bound. Reapprove the same brief and repin
     // source analysis at each new revision before a second reviewed cut.
     let current = undone.project;
+    let continuedEvidence: any;
     for (const occurrenceId of ["interview", "next"]) {
       const currentTarget = { projectId, sequenceId, expectedRevision: current.timeline.revision };
       payload(await client.callTool({ name: "headless.brief.accept", arguments: { ...currentTarget, expectedDigest: draft.record.digest, confirmed: true } }));
+      continuedEvidence ??= payload(await client.callTool({ name: "headless.evidence.begin", arguments: { ...currentTarget, confirmed: true } }));
       const currentPin = { ...currentTarget, mediaId: media.resource.id, range: { start: 0, end: 5 } };
       const currentSpeech = payload(await client.callTool({ name: "headless.analysis.pin", arguments: { ...currentPin, kind: "speech" } })).ref;
       const currentVad = payload(await client.callTool({ name: "headless.analysis.pin", arguments: { ...currentPin, kind: "vad" } })).ref;
@@ -4127,10 +4218,17 @@ test("approved reviewed headless cut executes once and independently reads back"
     assert.equal(musicApplied.status, "applied");
     const musicFinal = payload(await client.callTool({ name: "headless.project.inspect", arguments: { projectId } }));
     assert.deepEqual(musicFinal.timeline, musicApplied.edit.after.timeline);
+    const finalTarget = { projectId, sequenceId, expectedRevision: musicFinal.timeline.revision };
+    payload(await client.callTool({ name: "headless.brief.accept", arguments: { ...finalTarget, expectedDigest: draft.record.digest, confirmed: true } }));
     const finalPath = join(directory, "approved-cuts-caption-music.mp4");
     const finalRender = payload(await client.callTool({ name: "headless.render", arguments: { projectId, sequenceId, expectedRevision: musicFinal.timeline.revision,
       parameters: { outputPath: finalPath, format: "mp4", width: 320, height: 180, frameRate: { value: "30", timescale: "1" } } } }));
     assert.equal(finalRender.status, "passed", JSON.stringify(finalRender));
+    const chain = payload(await client.callTool({ name: "headless.evidence.inspect", arguments: { ...finalTarget, sessionId: continuedEvidence.sessionId, renderId: finalRender.renderId } }));
+    assert.equal(chain.status, "observed", JSON.stringify(chain));
+    assert.equal(chain.steps.length, 4);
+    const interrupted = payload(await client.callTool({ name: "headless.evidence.inspect", arguments: { ...finalTarget, sessionId: evidence.sessionId, renderId: finalRender.renderId } }));
+    assert.equal(interrupted.status, "unavailable");
     assertAudioMix(await readAudioWindow(finalPath, 0.25), 440);
     // Each five-second occurrence loses the same source pause. The second
     // occurrence's word at source 3 s therefore starts at 8 s minus both cuts.
