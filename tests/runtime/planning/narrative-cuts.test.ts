@@ -76,7 +76,7 @@ test("explains withheld candidates without claiming cut safety", () => {
   assert.equal(result.candidates.length, 0);
   assert.ok(result.warnings.some((warning) => /pause.*short/i.test(warning)));
   assert.ok(result.warnings.every((warning) => !/safe candidates/i.test(warning)));
-  assert.equal(rankNarrativeCuts(input).warnings.some((warning) => /no safe candidates/i.test(warning)), false);
+  assert.equal(rankNarrativeCuts(input).warnings.some((warning) => /no candidates were issued/i.test(warning)), false);
 });
 
 test("requires exact timeline identity and reports unavailable evidence", () => {
