@@ -194,6 +194,9 @@ export class HeadlessCreativeBriefService {
         const finalSourceVerification = await render.reverify(input.renderId);
         if (finalSourceVerification.renderId !== input.renderId || finalSourceVerification.status !== "verified"
           || !isDeepStrictEqual(observation, finalSourceVerification.observation)) return unavailable();
+        const afterReverification = await this.openTarget(input);
+        assertCreativeBriefProjectBinding(record.projectBinding!, afterReverification);
+        if (!isDeepStrictEqual(before.timeline, afterReverification.timeline) || !isDeepStrictEqual(original, await readRecord())) return unavailable();
       }
       if (checks[3]!.status === "unavailable" && timelineMusic && record.brief.musicPolicy.kind === "specified"
         && record.brief.musicPolicy.value.trim().toLowerCase() === "background") {

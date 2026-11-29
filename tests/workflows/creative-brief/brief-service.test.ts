@@ -118,6 +118,30 @@ test("brief render inspection binds current project and reverified artifact with
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
 
+test("brief render inspection rejects project drift during final artifact reverification", async () => {
+  const f = await fixture();
+  try {
+    const current = structuredClone(project);
+    current.timeline.sequence.occurrences = [];
+    f.setProject(current);
+    const stored = { renderId: "render-fixture", projectId: "p", sequenceId: "t", requestedRevision: revision, status: "passed", outcome: { plan: { timeline: current.timeline } } };
+    const observation = { status: "passed", target: { projectId: "p", sequenceId: "t" }, revision, fileDigest: "b".repeat(64), durationSeconds: 45, width: 1080, height: 1920 };
+    let count = 0;
+    const service = f.withRender({ inspect: async () => structuredClone(stored), reverify: async () => {
+      if (++count === 3) {
+        const changed = structuredClone(current);
+        changed.timeline.resources[0]!.sourceDigest = "c".repeat(64);
+        f.setProject(changed);
+      }
+      return { renderId: "render-fixture", status: "verified", observation: structuredClone(observation) };
+    } }, async () => "nonzero");
+    const draft = await service.create({ ...target, brief });
+    await service.accept({ ...target, expectedDigest: draft.record.digest, confirmed: true });
+    await assert.rejects(() => service.inspectRender({ ...target, renderId: "render-fixture" }), /STALE|BRIEF_TARGET/);
+    assert.equal(count, 3);
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
+
 test("a required music policy fails when the verified output has no audible signal", async () => {
   const f = await fixture();
   try {
