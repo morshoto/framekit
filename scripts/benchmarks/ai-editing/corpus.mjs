@@ -38,9 +38,20 @@ export function summarizeProductionCutPreviews(cuts, previews, sourceOffset) {
   return {status:candidates.length ? 'screened' : 'unavailable',candidates,speechSafety:'unverified'};
 }
 
+function decodeXmlReferences(text) {
+  const named = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+  return text.replace(/&(#x[0-9a-f]+|#[0-9]+|amp|lt|gt|quot|apos);/gi, (_match, entity) => {
+    if (!entity.startsWith('#')) return named[entity.toLowerCase()];
+    const digits = entity.slice(1);
+    const value = digits[0].toLowerCase() === 'x' ? Number.parseInt(digits.slice(1), 16) : Number.parseInt(digits, 10);
+    if (!Number.isSafeInteger(value) || value <= 0 || value > 0x10ffff || (value >= 0xd800 && value <= 0xdfff)) throw new Error('Invalid XML character reference');
+    return String.fromCodePoint(value);
+  });
+}
+
 export async function parseAmiWords(xml, speaker) {
   const { XMLParser } = await import('fast-xml-parser');
-  const parsed = new XMLParser({ ignoreAttributes: false, parseTagValue: false }).parse(xml);
+  const parsed = new XMLParser({ ignoreAttributes: false, parseTagValue: false, processEntities: false }).parse(xml);
   const root = parsed['nite:root'];
   if (!root || !Array.isArray(root.w) && !root.w) throw new Error('Invalid AMI annotation');
   const words = Array.isArray(root.w) ? root.w : [root.w];
@@ -50,7 +61,7 @@ export async function parseAmiWords(xml, speaker) {
     if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end < start
       || word['@_starttime'] === undefined || word['@_endtime'] === undefined) throw new Error('Invalid AMI word timing');
     if (start === end) return [];
-    return [{ start, end, text: String(word['#text'] ?? ''), speaker, verification: 'automatic-alignment' }];
+    return [{ start, end, text: decodeXmlReferences(String(word['#text'] ?? '')), speaker, verification: 'automatic-alignment' }];
   });
 }
 
