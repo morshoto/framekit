@@ -73,7 +73,15 @@ export function planMusic(request: MusicPlanRequest): MusicPlan {
   const policy = request.brief.musicPolicy;
   if (policy.kind === "no-preference") return { ...base, decision: "needs-review", reason: "Music preference was not specified; review whether music is appropriate." };
   const value = policy.value.trim().toLowerCase();
-  if (value === "none") return { ...base, decision: "omit-music", reason: "The accepted brief explicitly requests no music." };
+  if (value === "none") {
+    const existing = actual.timeline.clips.filter((clip) => clip.role === "music");
+    const sourceWarning = "Source audio may contain music; absence of a music occurrence does not verify the rendered mix.";
+    if (existing.length) return { ...base, decision: "needs-review", reason: "The accepted brief requests no music, but existing music occurrences require review.",
+      warnings: [...existing.map((clip) => Number.isFinite(clip.start) && Number.isFinite(clip.duration)
+        ? `Existing music occurrence ${clip.id} spans ${clip.start}–${clip.start + clip.duration} seconds; review its state and any proposed removal.`
+        : `Existing music occurrence ${clip.id} has unavailable timing; inspect it before deciding.`), sourceWarning] };
+    return { ...base, decision: "omit-music", reason: "The accepted brief explicitly requests no music.", warnings: [sourceWarning] };
+  }
   if (value !== "background") return { ...base, decision: "needs-review", reason: "The music policy needs a concrete placement decision." };
   if (request.requestedDucking || request.requestedFades) return { ...base, decision: "unsupported", reason: "Requested dynamic mixing or transitions require a separately supported workflow." };
   if (!request.capabilities?.staticMusicPreview) return { ...base, decision: "unsupported", reason: "Static music placement preview is unavailable for this target." };

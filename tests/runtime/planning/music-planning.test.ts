@@ -62,6 +62,17 @@ test("no-music policy requires review when timeline already contains music", () 
   assert.equal(plan.reviewRequired, true);
 });
 
+test("a music proposal identifies existing overlapping music", () => {
+  const existing = { id: "prior-bed", mediaId: "music", name: "Prior bed", start: 5, duration: 10, track: 2,
+    role: "music" as const, startTime: { value: "5", timescale: "1" }, durationTime: { value: "10", timescale: "1" } };
+  const current = { ...snapshot, timeline: { ...snapshot.timeline, clips: [existing] } };
+  const plan = planMusic({ ...request, snapshot: current });
+  assert.equal(plan.decision, "propose-music");
+  assert.ok(plan.warnings.some((warning) => /prior-bed/.test(warning) && /overlap/i.test(warning)));
+  assert.ok(plan.warnings.some((warning) => /source audio.*music/i.test(warning)));
+  assert.equal(plan.reviewRequired, true);
+});
+
 test("rejects changed briefs and reports unavailable or unsupported decisions", () => {
   assert.throws(() => planMusic({ ...request, brief: { ...brief, theme: "changed" } }), /STALE_BRIEF/);
   assert.equal(planMusic({ ...request, music: undefined }).decision, "unavailable");
