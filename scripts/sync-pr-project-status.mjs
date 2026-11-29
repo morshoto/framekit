@@ -149,6 +149,9 @@ export function createPullRequestStatusSource({ repository, token, apiUrl = 'htt
 					const selections = batch.map((_, i) => `pr_${i}: pullRequest(number:$n${i}) { ${PULL_REQUEST_FIELDS.replaceAll('$number', `$n${i}`)} }`).join('\n');
 					const variables = { owner, name, after: null, ...Object.fromEntries(batch.map((number, i) => [`n${i}`, number])) };
 					const data = await graphql(`query($owner:String!,$name:String!,$after:String,${params}) { repository(owner:$owner,name:$name) { ${selections} } }`, variables);
+					if (!data.repository || batch.some((number, i) => !Object.hasOwn(data.repository, `pr_${i}`) || (data.repository[`pr_${i}`] && data.repository[`pr_${i}`].number !== number))) {
+						throw new Error('PR_BATCH_INCOMPLETE: pull request batch did not match the requested numbers');
+					}
 					items = batch.map((_, i) => data.repository[`pr_${i}`]);
 				}
 				for (const item of items) {

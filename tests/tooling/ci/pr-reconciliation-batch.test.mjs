@@ -24,3 +24,12 @@ test('full reconciliation reads all PR snapshots with bounded GraphQL batches', 
  assert.deepEqual(snapshots.map((snapshot) => snapshot.isDraft), [false, true, false, true, false, true, false, true]);
  assert.ok(calls.length <= 3, `expected at most 3 GraphQL requests, got ${calls.length}`);
 });
+
+test('an incomplete GraphQL batch fails rather than dropping PRs', async () => {
+ const source = createPullRequestStatusSource({ repository: 'acme/framekit', token: 'fixture', fetchImpl: async (_url, init) => {
+  const { query } = JSON.parse(init.body);
+  if (query.includes('pullRequests(first:')) return Response.json({ data: { repository: { pullRequests: { nodes: [1, 2, 3, 4, 5].map((number) => ({ number })), pageInfo: { hasNextPage: false } } } } });
+  return Response.json({ data: { repository: {} } });
+ } });
+ await assert.rejects(source.readOpenPullRequests(), /PR_BATCH_INCOMPLETE/);
+});
