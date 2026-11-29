@@ -191,14 +191,16 @@ export function compileTimelineIrToFcpxml(
     elementIds.add(element.id);
   }
   const formatId = "r1";
-  const projectVideo = resources.flatMap((resource) => resource.metadata?.streams.filter((stream) =>
+  const positionedTitles = titles.some((title) => title.position !== undefined);
+  const primaryMediaIds = new Set(timeline.sequence.occurrences.filter((occurrence) => occurrence.track === 0
+    && (occurrence.role === undefined || occurrence.role === "video")).map((occurrence) => occurrence.mediaId));
+  const formatResources = positionedTitles ? resources.filter((resource) => primaryMediaIds.has(resource.id)) : resources;
+  const projectVideo = formatResources.flatMap((resource) => resource.metadata?.streams.filter((stream) =>
     stream.kind === "video" && stream.width !== undefined && stream.height !== undefined) ?? [])[0];
-  if (titles.some((title) => title.position !== undefined) && (!projectVideo?.width || !projectVideo.height)) {
+  if (positionedTitles && (!projectVideo?.width || !projectVideo.height)) {
     throw new Error("FCPXML_TITLE_POSITION_DIMENSIONS_UNAVAILABLE: positioned titles require an explicit project video format");
   }
-  if (titles.some((title) => title.position !== undefined)) {
-    const primaryMediaIds = new Set(timeline.sequence.occurrences.filter((occurrence) => occurrence.track === 0
-      && (occurrence.role === undefined || occurrence.role === "video")).map((occurrence) => occurrence.mediaId));
+  if (positionedTitles) {
     for (const mediaId of primaryMediaIds) {
       const video = resources.find((resource) => resource.id === mediaId)?.metadata?.streams.find((stream) => stream.kind === "video");
       if (!video?.width || !video.height) {

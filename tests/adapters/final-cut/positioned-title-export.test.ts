@@ -68,3 +68,16 @@ test("positioned title export reports missing dimensions on any primary source",
     assert.throws(() => compileTimelineIrToFcpxml(timeline, { target }), /FCPXML_TITLE_POSITION_DIMENSIONS_UNAVAILABLE/);
   }
 });
+
+test("positioned titles use primary video dimensions rather than unused resources", () => {
+  const timeline = fixture();
+  timeline.resources.push({ ...structuredClone(timeline.resources[0]!), id: "a-unused", metadata: {
+    durationTime: { value: "2", timescale: "1" }, streams: [{ kind: "video", width: 640, height: 480, frameRate: { value: "30", timescale: "1" } }],
+  } });
+  const positioned = compileTimelineIrToFcpxml(timeline, { target });
+  assert.match(positioned.xml, /<format id="r1"[^>]*width="1920" height="1080"/);
+  assert.match(positioned.xml, /<adjust-transform position="44\.444444 -25"\s*\/>/);
+  delete timeline.sequence.titles![0]!.position;
+  const unpositioned = compileTimelineIrToFcpxml(timeline, { target });
+  assert.match(unpositioned.xml, /<format id="r1"[^>]*width="640" height="480"/);
+});
