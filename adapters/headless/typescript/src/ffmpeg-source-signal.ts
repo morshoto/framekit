@@ -47,8 +47,8 @@ export async function inspectSourceSignal(request: SourceSignalRequest, options:
     const data = stdout as unknown as Buffer;
     if (data.length !== Number(expectedBytes)) return "unavailable";
     let nonzero = false;
-    for (let offset = 0; offset < data.length; offset += 4) {
-      const sample = data.readFloatLE(offset);
+    for (let byteOffset = 0; byteOffset < data.length; byteOffset += 4) {
+      const sample = data.readFloatLE(byteOffset);
       if (!Number.isFinite(sample)) return "unavailable";
       if (sample !== 0) nonzero = true;
     }
