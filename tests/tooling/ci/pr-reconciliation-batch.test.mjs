@@ -33,3 +33,26 @@ test('an incomplete GraphQL batch fails rather than dropping PRs', async () => {
  } });
  await assert.rejects(source.readOpenPullRequests(), /PR_BATCH_INCOMPLETE/);
 });
+
+test('batched snapshots retain paginated links and required checks', async () => {
+ const done = { hasNextPage: false, endCursor: null };
+ const more = { hasNextPage: true, endCursor: 'next' };
+ const seen = [];
+ const source = createPullRequestStatusSource({ repository: 'acme/framekit', token: 'fixture', fetchImpl: async (_url, init) => {
+  const { query, variables } = JSON.parse(init.body);
+  seen.push({ query, variables });
+  if (query.includes('pullRequests(first:')) return Response.json({ data: { repository: { pullRequests: { nodes: [1, 2, 3, 4, 5].map((number) => ({ number })), pageInfo: done } } } });
+  if (query.includes('node(id:$id)')) return Response.json({ data: { node: { contexts: { nodes: [{ __typename: 'CheckRun', name: 'ci', databaseId: 2, status: 'COMPLETED', conclusion: 'FAILURE', required: true }], pageInfo: done } } } });
+  if (query.includes('closingIssuesReferences(first:100,after:$after)')) return Response.json({ data: { repository: { pullRequest: { closingIssuesReferences: { nodes: [{ number: 42, repository: { nameWithOwner: 'acme/framekit' } }], pageInfo: done } } } } });
+  const repository = {};
+  for (const [, alias, key] of query.matchAll(/(pr_\d+):\s*pullRequest\(number:\s*\$(n\d+)\)/g)) {
+   const number = variables[key];
+   repository[alias] = { number, body: '', state: 'OPEN', isDraft: false, mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN', closingIssuesReferences: { nodes: [], pageInfo: number === 1 ? more : done }, commits: { nodes: number === 1 ? [{ commit: { statusCheckRollup: { id: 'rollup', contexts: { nodes: [], pageInfo: more } } } }] : [] }, potentialMergeCommit: null };
+  }
+  return Response.json({ data: { repository } });
+ } });
+ const snapshots = await source.readOpenPullRequests();
+ assert.deepEqual(snapshots[0].issueNumbers, [42]);
+ assert.equal(snapshots[0].checks[0].conclusion, 'FAILURE');
+ assert.equal(seen.length, 4);
+});
