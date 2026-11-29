@@ -52,6 +52,15 @@ and project revision. `CAPABILITY_UNAVAILABLE` or an unavailable analyzer is a
 real limitation; do not fill in missing analysis. Headless rendering and
 FCPXML generation do not contact Final Cut.
 
+After a headless render, inspect the actual rendered picture before judging
+visual quality. Call `headless.render.frames` with its render ID and
+`titleOffset: 0`, then follow `nextTitleOffset` until every title midpoint is
+shown. For sequences without titles, request representative `times` including
+cut boundaries. Inspect the returned images for overlapping faces, clipping,
+contrast and layout; revise through a separately approved preview and repeat
+on the new render when needed. Images are sampled frames, not proof of motion,
+audio quality, unexamined frames, or native editing.
+
 ## Optional native handoff (experimental; not guaranteed in v0.1.18)
 
 The plugin's server cannot import into Final Cut because it starts with native

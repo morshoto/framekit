@@ -287,6 +287,17 @@ and its `planDigest` to commit and render without an FCPXML artifact. To export,
 include `fcpxml` with a path and explicit target in both calls; adding or removing
 the target requires a new preview because the digest binds the output intent.
 
+To visually review a completed headless render, call `headless.render.frames`
+with its `renderId` and either `times` (1–12 seconds values) or `titleOffset`
+(start with `0`) to sample the midpoint of each title in pages of up to 12.
+The result contains ordered PNG images and matching title IDs, text and times;
+use `nextTitleOffset` while `hasMore` is true. The tool checks the render before
+and after extraction and returns no images if the artifact changed. Inspect
+all pages for face overlap and contrast, revise the edit through the normal
+preview and approval flow when needed, then inspect the new render again. These
+images sample the actual output, but do not show motion, audio, all frames or
+native Final Cut behavior; seeking may select a nearby frame.
+
 For a semantic rough-cut plan, `headless.rough-cut.preview` also returns an MCP
 PNG image and storyboard metadata alongside the existing JSON preview. The
 sheet samples each primary shot start and each title midpoint in chronological
