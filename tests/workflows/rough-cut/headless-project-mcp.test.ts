@@ -3812,8 +3812,14 @@ test("same-session and fresh-session renders retain all frames after JSON and ga
       let startFrame = 0;
       for (const [index, clip] of clips.entries()) {
         const durationFrames = Number(clip.durationTime.value);
-        const sample = (startFrame + Math.floor(durationFrames / 2)) / 30;
-        assertPixelDominates(await readVideoFrame(outputPath, sample), index % 2 ? "blue" : "red");
+        const expected = index % 2 ? "blue" : "red";
+        for (const frame of [startFrame, startFrame + Math.floor(durationFrames / 2), startFrame + durationFrames - 1]) {
+          // Seek just before the intended frame PTS: input seeking selects the next frame.
+          const sample = Math.max(0, frame / 30 - 0.000001);
+          const image = await readVideoFrame(outputPath, sample);
+          assertPixelDominates(image, expected);
+          if (frame === startFrame) assert.throws(() => assertPixelDominates(image, expected === "red" ? "blue" : "red"));
+        }
         startFrame += durationFrames;
       }
     }
