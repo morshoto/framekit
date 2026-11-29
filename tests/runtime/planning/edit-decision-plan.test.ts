@@ -1203,3 +1203,29 @@ test("invalid pause margins fail closed even without VAD evidence", async () => 
     }
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
+
+test("unrepresentable short words leave independent decisions reviewable", async () => {
+  const f = await fixture();
+  try {
+    const words = [
+      { text: "First.", start: 1.01, end: 1.24, confidence: 0.9 },
+      { text: "Second.", start: 1.24, end: 1.48, confidence: 0.9 },
+      { text: "Bridge", start: 1.48, end: 1.64, confidence: 0.9 },
+      { text: "Third", start: 2.01, end: 2.02, confidence: 0.9 },
+      { text: "Fourth", start: 2.21, end: 2.22, confidence: 0.9 },
+    ];
+    await f.index.save({ ...f.record, speech: { ...f.record.speech, words } });
+    const speechRef = await pinAnalysisEvidence(f.index, f.artifacts, f.request.speechContext, verifyLocalMediaSource);
+    const vadRef = await pinAnalysisEvidence(f.index, f.artifacts, f.request.vadContext, verifyLocalMediaSource);
+    const request = { ...f.request, speechRef, vadRef, caption: { ...f.request.caption, maxWordsPerGroup: 2 } };
+    const before = structuredClone(request.snapshot);
+    const result = await createEditDecisionPlan(request, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    assert.equal(result.status, "available", JSON.stringify(result));
+    if (result.status !== "available") return;
+    const unavailable = result.plan.decisions.find((decision) => decision.kind === "caption-unavailable");
+    assert.match(unavailable?.rationale ?? "", /Third|Fourth/);
+    assert.ok(result.plan.decisions.some((decision) => decision.kind === "music-omission"));
+    assert.equal(result.plan.decisions.some((decision) => decision.kind === "caption"), false);
+    assert.deepEqual(request.snapshot, before);
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
