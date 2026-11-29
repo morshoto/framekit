@@ -36,7 +36,7 @@ import { HeadlessDecisionPlanService } from "./headless-decision-plan.js";
 import { projectSnapshotFromTimelineIr } from "./headless-project-snapshot.js";
 import { createCanonicalSessionChangeSource } from "./headless-sessions.js";
 import { createCanonicalNativeSnapshotReader } from "./canonical-native-snapshot.js";
-import { FfmpegMediaMetadataProbe, FfmpegRenderVerifier, FfmpegTimelineRenderer, FfmpegStoryboardRenderer, FfmpegRenderFrameExtractor } from "@framekit/headless-renderer";
+import { FfmpegMediaMetadataProbe, FfmpegRenderVerifier, FfmpegTimelineRenderer, FfmpegStoryboardRenderer, FfmpegRenderFrameExtractor, inspectSourceSignal } from "@framekit/headless-renderer";
 import { shouldConfigureFinalCutProjectPublisher } from "./final-cut-runtime-config.js";
 
 const fixture = new InMemoryEditorAdapter({
@@ -352,6 +352,7 @@ const server = createMcpServer(runtime, {
     openProject: (projectId) => headlessProjects.open(projectId),
     withProjectLock: (projectId, operation) => headlessProjects.withProjectLock(projectId, operation),
     storeForProject: briefStoreForProject,
+    inspectSourceSignal,
     render: { inspect: (renderId) => headlessProjects.inspectRender(renderId), reverify: (renderId) => headlessProjects.reverifyRender(renderId) },
   }),
   analysisEvidence: { index: semanticMediaIndexStore, artifacts: analysisArtifacts,

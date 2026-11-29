@@ -27,7 +27,7 @@ async function fixture() {
   }));
   const service = new HeadlessCreativeBriefService({ openProject: async () => structuredClone(current), withProjectLock: async (_projectId, operation) => operation(), storeForProject: () => store });
   return { dir, store, service, setProject: (value: FramekitProjectDocument) => { current = structuredClone(value); },
-    withRender: (render: any) => new HeadlessCreativeBriefService({ openProject: async () => structuredClone(current), withProjectLock: async (_id, operation) => operation(), storeForProject: () => store, render }) };
+    withRender: (render: any, inspectSourceSignal?: () => Promise<"silent" | "nonzero" | "unavailable">) => new HeadlessCreativeBriefService({ openProject: async () => structuredClone(current), withProjectLock: async (_id, operation) => operation(), storeForProject: () => store, render, inspectSourceSignal }) };
 }
 const target = { projectId: "p", sequenceId: "t", expectedRevision: revision };
 
@@ -81,6 +81,7 @@ test("brief render inspection binds current project and reverified artifact with
     assert.match(result.notice, /not.*(approval|execution)/i);
     observation.durationSeconds = 20; observation.width = 1920; observation.height = 1080;
     const mismatch = await service.inspectRender({ ...target, renderId: "render-fixture" });
+    assert.equal(mismatch.status, "failed", "a measured brief mismatch is a failure even while other checks are unavailable");
     assert.deepEqual(mismatch.checks.slice(0, 2).map((check) => check.status), ["does-not-match", "does-not-match"]);
     assert.ok(mismatch.checks.slice(0, 2).every((check) => check.nextStep));
     const initialProject = structuredClone(current);
@@ -101,7 +102,9 @@ test("brief render inspection binds current project and reverified artifact with
     assert.equal((await service.inspectRender({ ...target, renderId: "render-fixture" })).status, "unavailable");
     driftOnSecond = false;
     verified = false;
-    assert.equal((await service.inspectRender({ ...target, renderId: "render-fixture" })).status, "unavailable");
+    const unavailableRender = await service.inspectRender({ ...target, renderId: "render-fixture" });
+    assert.equal(unavailableRender.status, "unavailable");
+    assert.equal(unavailableRender.timelineMusic, undefined, "unbound render must not expose timeline observations as render evidence");
     assert.equal((await service.previewRenderCorrection({ ...target, renderId: "render-fixture" })).status, "unavailable");
     verified = true;
     missingRecord = true;
@@ -112,6 +115,64 @@ test("brief render inspection binds current project and reverified artifact with
     badRecord = false;
     record.outcome.plan.timeline.sequence.id = "other";
     assert.equal((await service.inspectRender({ ...target, renderId: "render-fixture" })).status, "unavailable");
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
+
+test("a required music policy fails when the verified output has no audible signal", async () => {
+  const f = await fixture();
+  try {
+    const current = structuredClone(project);
+    current.timeline.sequence.occurrences = [{ id: "muted-bed", name: "Bed", role: "music", mediaId: "music-source", track: 1,
+      startTime: { value: "1", timescale: "1" }, durationTime: { value: "2", timescale: "1" }, enabled: false, gainDb: -24 }];
+    current.timeline.resources.push({ id: "music-source", name: "Music", source: "/fixture/music.wav", sourceKind: "local-file", sourceDigest: "c".repeat(64), mediaKind: "audio",
+      metadata: { durationTime: { value: "2", timescale: "1" }, streams: [{ kind: "audio", sampleRate: 48000, channels: 1,
+        sourceRange: { start: { value: "0", timescale: "1" }, duration: { value: "2", timescale: "1" } } }] } });
+    f.setProject(current);
+    const stored = { renderId: "render-fixture", projectId: "p", sequenceId: "t", requestedRevision: revision, status: "passed", outcome: { plan: { timeline: current.timeline } } };
+    const observation: any = { status: "passed", target: { projectId: "p", sequenceId: "t" }, revision, fileDigest: "b".repeat(64), durationSeconds: 45, width: 1080, height: 1920 };
+    let drift = false;
+    const service = f.withRender({ inspect: async () => structuredClone(stored), reverify: async () => ({ renderId: "render-fixture", status: "verified", observation: structuredClone(observation) }) }, async () => {
+      if (drift) { const changed = structuredClone(current); changed.timeline.sequence.occurrences[0]!.enabled = true; f.setProject(changed); }
+      return "silent";
+    });
+    const required = { ...brief, musicPolicy: { kind: "specified" as const, value: "background" } };
+    const draft = await service.create({ ...target, brief: required });
+    await service.accept({ ...target, expectedDigest: draft.record.digest, confirmed: true });
+    for (const outputAudio of ["absent", "silent"]) {
+      observation.outputAudio = outputAudio;
+      const result = await service.inspectRender({ ...target, renderId: "render-fixture" });
+      assert.equal(result.status, "failed");
+      const music = result.checks.find((check) => check.name === "music");
+      assert.equal(music?.status, "does-not-match");
+      assert.match(music?.detail ?? "", /audio|silent/i);
+      assert.match(music?.nextStep ?? "", /review/i);
+    }
+    delete observation.outputAudio;
+    const unknown = await service.inspectRender({ ...target, renderId: "render-fixture" });
+    assert.equal(unknown.status, "incomplete");
+    assert.equal(unknown.checks.find((check) => check.name === "music")?.status, "unavailable");
+    assert.deepEqual(unknown.timelineMusic?.occurrences, [{ occurrenceId: "muted-bed", mediaId: "music-source", sourceDigest: "c".repeat(64), sourceSignal: "silent",
+      startTime: { value: "1", timescale: "1" }, durationTime: { value: "2", timescale: "1" }, enabled: false, gainDb: -24 }]);
+    assert.match(unknown.checks.find((check) => check.name === "music")?.detail ?? "", /all music-role occurrences are disabled/i);
+    drift = true;
+    await assert.rejects(() => service.inspectRender({ ...target, renderId: "render-fixture" }), /STALE/);
+    drift = false; f.setProject(current);
+    const stale = { ...target, expectedRevision: { ...revision, sequence: 2 } };
+    await assert.rejects(() => service.inspectRender({ ...stale, renderId: "render-fixture" }), /STALE/);
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
+
+test("silent output does not contradict a brief that omits music", async () => {
+  const f = await fixture();
+  try {
+    const current = structuredClone(project);
+    const stored = { renderId: "render-fixture", projectId: "p", sequenceId: "t", requestedRevision: revision, status: "passed", outcome: { plan: { timeline: current.timeline } } };
+    const observation = { status: "passed", target: { projectId: "p", sequenceId: "t" }, revision, fileDigest: "b".repeat(64), durationSeconds: 45, width: 1080, height: 1920, outputAudio: "silent" };
+    const service = f.withRender({ inspect: async () => structuredClone(stored), reverify: async () => ({ renderId: "render-fixture", status: "verified", observation: structuredClone(observation) }) });
+    const draft = await service.create({ ...target, brief }); await service.accept({ ...target, expectedDigest: draft.record.digest, confirmed: true });
+    const result = await service.inspectRender({ ...target, renderId: "render-fixture" });
+    assert.equal(result.status, "incomplete");
+    assert.equal(result.checks.find((check) => check.name === "music")?.status, "unavailable");
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
 
@@ -419,6 +480,7 @@ test("render inspection binds source coverage gaps to the verified timeline with
       const draft = await service.create({ ...target, brief });
       await service.accept({ ...target, expectedDigest: draft.record.digest, confirmed: true });
       const result = await service.inspectRender({ ...target, renderId: "render-fixture" });
+      assert.equal(result.status, expected === "missing" ? "failed" : "incomplete");
       assert.equal(result.timelineCoverage?.checks[0]?.status, expected);
       assert.equal(result.timelineCoverage?.checks[0]?.sourceDigest, digest);
       if (expected === "missing") assert.match(result.timelineCoverage?.checks[0]?.nextStep ?? "", /review/i);

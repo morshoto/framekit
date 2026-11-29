@@ -2221,6 +2221,75 @@ test("production rough-cut MCP workflow previews and commits B-A-C video, title,
   }
 });
 
+test("production brief verification fails silent and absent output without guessing masked music", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-brief-silent-output-"));
+  const here = dirname(fileURLToPath(import.meta.url));
+  const environment = { ...Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)),
+    FRAMEKIT_EDITOR: "final-cut-live", FRAMEKIT_AUTO_CONNECT: "0", FRAMEKIT_FINAL_CUT_HEADLESS: "1", FRAMEKIT_FINAL_CUT_NATIVE_WRITES: "0",
+    FRAMEKIT_FINAL_CUT_SOCKET: join(directory, "missing.sock"), FRAMEKIT_STATE_DIR: join(directory, "state") };
+  let connection: Awaited<ReturnType<typeof connectProductionClient>> | undefined;
+  try {
+    await execFileAsync(process.execPath, ["scripts/generate-headless-render-fixtures.mjs", directory]);
+    const silentVideo = join(directory, "silent-video.mp4"); const silentMusic = join(directory, "silent-music.wav");
+    await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=green:s=320x180:r=30:d=2", "-c:v", "libx264", "-threads", "1", "-pix_fmt", "yuv420p", "-an", "-y", silentVideo]);
+    await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono:d=2", "-c:a", "pcm_s16le", "-y", silentMusic]);
+    connection = await connectProductionClient(here, environment); const { client } = connection;
+    for (const kind of ["silent", "absent", "masked", "omitted"] as const) {
+      const timeline = emptyTimeline(); timeline.project.id = `brief-${kind}`;
+      const created = payload(await client.callTool({ name: "headless.project.create", arguments: { timeline } }));
+      const projectId = created.timeline.project.id; const sequenceId = created.timeline.sequence.id;
+      const videoPath = kind === "masked" || kind === "omitted" ? join(directory, "fixture-red-440hz.mp4") : silentVideo;
+      const video = payload(await client.callTool({ name: "headless.media.register", arguments: { projectId, sourcePath: videoPath, expectedRevision: created.timeline.revision } }));
+      let revision = video.project.timeline.revision; let music: any;
+      if (kind !== "absent" && kind !== "omitted") {
+        music = payload(await client.callTool({ name: "headless.media.register", arguments: { projectId, sourcePath: silentMusic, expectedRevision: revision } }));
+        revision = music.project.timeline.revision;
+      }
+      const edit = { schemaVersion: 1, clips: [{ id: "video", mediaId: video.resource.id, sourceStartTime: { value: "0", timescale: "1" }, durationTime: { value: "2", timescale: "1" } }],
+        ...(music ? { music: { id: "bed", mediaId: music.resource.id, sourceStartTime: { value: "0", timescale: "1" }, startTime: { value: "0", timescale: "1" }, durationTime: { value: "2", timescale: "1" }, gainDb: -24 } } : {}) };
+      const args = { projectId, sequenceId, expectedRevision: revision, edit };
+      const preview = payload(await client.callTool({ name: "headless.edit-json.preview", arguments: args }));
+      const applied = payload(await client.callTool({ name: "headless.edit-json.execute", arguments: { ...args, approved: true, planDigest: preview.planDigest } }));
+      revision = applied.after.timeline.revision; const target = { projectId, sequenceId, expectedRevision: revision };
+      const brief = { schemaVersion: 1, id: `brief-${kind}`, version: 1, purpose: { kind: "specified", value: "interview" }, audience: { kind: "no-preference" },
+        durationSeconds: { min: 1, max: 3 }, aspectRatio: "16:9", theme: "natural", visualDirection: "natural", requiredContent: [], excludedContent: [], sourceCoverage: [],
+        speechPolicy: { kind: "specified", value: "preserve" }, musicPolicy: { kind: "specified", value: "background" }, captionPolicy: { kind: "specified", value: "none" }, inferences: [], reviewPrompts: [] };
+      const draft = payload(await client.callTool({ name: "headless.brief.create", arguments: { ...target, brief } }));
+      payload(await client.callTool({ name: "headless.brief.accept", arguments: { ...target, expectedDigest: draft.record.digest, confirmed: true } }));
+      const outputPath = join(directory, `${kind}.mp4`);
+      const rendered = payload(await client.callTool({ name: "headless.render", arguments: { ...target, parameters: { outputPath, format: "mp4", width: 320, height: 180, frameRate: { value: "30", timescale: "1" } } } }));
+      assert.equal(rendered.status, "passed", JSON.stringify(rendered));
+      const probe = JSON.parse((await execFileAsync("ffprobe", ["-v", "error", "-count_frames", "-show_entries", "stream=codec_type,nb_read_frames", "-of", "json", outputPath])).stdout);
+      assert.equal(Number(probe.streams.find((stream: any) => stream.codec_type === "video").nb_read_frames), 60);
+      assert.equal(probe.streams.some((stream: any) => stream.codec_type === "audio"), kind !== "absent");
+      if (kind === "silent") {
+        const output = await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-i", outputPath, "-map", "0:a:0", "-f", "s16le", "pipe:1"], { encoding: "buffer", maxBuffer: 1024 * 1024 });
+        assert.ok((output.stdout as unknown as Buffer).every((byte) => byte === 0), "independently decoded audio must be digital zero");
+      }
+      const inspection = payload(await client.callTool({ name: "headless.brief.inspect-render", arguments: { ...target, renderId: rendered.renderId } }));
+      const musicCheck = inspection.checks.find((check: any) => check.name === "music");
+      assert.match(inspection.timelineMusic.notice, /not.*(audib|render)/i);
+      assert.equal(inspection.timelineMusic.occurrences.length, kind === "silent" || kind === "masked" ? 1 : 0);
+      if (kind === "silent" || kind === "masked") {
+        assert.equal(inspection.timelineMusic.occurrences[0].occurrenceId, "bed");
+        assert.equal(inspection.timelineMusic.occurrences[0].mediaId, music.resource.id);
+        assert.equal(inspection.timelineMusic.occurrences[0].sourceDigest, music.resource.sourceDigest);
+        assert.equal(inspection.timelineMusic.occurrences[0].sourceSignal, "silent", "the exact placed source range is digital silence");
+        assert.deepEqual(inspection.timelineMusic.occurrences[0].durationTime, { value: "2", timescale: "1" });
+      }
+      if (kind === "masked" || kind === "omitted") {
+        const samples = await readAudioWindow(outputPath, 0.5);
+        assert.ok(toneAmplitude(samples, 440) > 0.01, "non-silent source audio must not be mistaken for audible music");
+        assert.equal(inspection.status, "incomplete"); assert.equal(musicCheck.status, "unavailable");
+        assert.match(musicCheck.detail, kind === "masked" ? /source range.*digital silence/i : /no music-role occurrence/i);
+        assert.match(musicCheck.nextStep, /review/i);
+      } else {
+        assert.equal(inspection.status, "failed"); assert.equal(musicCheck.status, "does-not-match"); assert.equal(musicCheck.observed, kind);
+      }
+    }
+  } finally { await connection?.client.close(); await connection?.transport.close(); await rm(directory, { recursive: true, force: true }); }
+});
+
 test("production MCP rejects a trailing gap created by trimming over music", async () => {
   const directory = await mkdtemp(join(tmpdir(), "framekit-trailing-gap-mcp-"));
   const here = dirname(fileURLToPath(import.meta.url));
@@ -4441,10 +4510,24 @@ test("approved reviewed headless cut executes once and independently reads back"
     assert.equal(evidenceResult.steps.length, 1);
     assert.equal(evidenceResult.steps[0].kind, "approved-decision");
     assert.equal(evidenceResult.nativeAcceptance, "unavailable");
-    assert.equal(evidenceResult.conformance, "incomplete");
-    const probe = await execFileAsync(process.env.FFPROBE_BIN || "ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", outputPath]);
+    assert.equal(evidenceResult.conformance, "failed");
+    assert.equal(evidenceResult.briefChecks.find((check: any) => check.name === "duration").status, "does-not-match");
+    assert.equal(evidenceResult.briefChecks.find((check: any) => check.name === "aspect-ratio").status, "does-not-match");
+    assert.equal(evidenceResult.briefChecks.find((check: any) => check.name === "music").status, "unavailable");
+    assert.deepEqual(evidenceResult.timelineMusic.occurrences, []);
+    assert.match(evidenceResult.timelineMusic.notice, /not.*(audib|render)/i);
+    const directInspection = payload(await client.callTool({ name: "headless.brief.inspect-render", arguments: { ...observedTarget, renderId: rendered.renderId } }));
+    assert.equal(directInspection.status, "failed");
+    assert.ok(directInspection.checks.filter((check: any) => check.status === "does-not-match").every((check: any) => check.nextStep));
+    const correction = payload(await client.callTool({ name: "headless.brief.preview-render-correction", arguments: { ...observedTarget, renderId: rendered.renderId } }));
+    assert.equal(correction.status, "available");
+    assert.equal(correction.reviewRequired, true);
+    const probe = JSON.parse((await execFileAsync(process.env.FFPROBE_BIN || "ffprobe", ["-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries", "stream=width,height,nb_read_frames,duration:format=duration", "-of", "json", outputPath])).stdout);
     const expectedDuration = 10 - Number(removedDuration.value) / Number(removedDuration.timescale);
-    assert.ok(Math.abs(Number(probe.stdout.trim()) - expectedDuration) < 0.05);
+    assert.ok(Math.abs(Number(probe.format.duration) - expectedDuration) < 0.05);
+    assert.equal(probe.streams[0].width, 320);
+    assert.equal(probe.streams[0].height, 180);
+    assert.ok(Math.abs(Number(probe.streams[0].nb_read_frames) - expectedDuration * 30) <= 1);
     const sample = async (at: number, path = outputPath) => (await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-hide_banner", "-loglevel", "error", "-ss", String(at), "-i", path, "-frames:v", "1", "-vf", "scale=1:1", "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"], { encoding: "buffer" })).stdout;
     const first = await sample(0.5); const sourceAtCut = await sample(1.7, sourcePath); const afterCut = await sample(1.7); const last = await sample(expectedDuration - 0.5);
     assert.ok(sourceAtCut[0]! > sourceAtCut[1]! + 50 && sourceAtCut[0]! > sourceAtCut[2]! + 50, "uncut source is red at the checked position");
@@ -4520,6 +4603,7 @@ test("approved reviewed headless cut executes once and independently reads back"
     const chain = payload(await client.callTool({ name: "headless.evidence.inspect", arguments: { ...finalTarget, sessionId: continuedEvidence.sessionId, renderId: finalRender.renderId } }));
     assert.equal(chain.status, "observed", JSON.stringify(chain));
     assert.equal(chain.steps.length, 4);
+    assert.equal(chain.conformance, "failed");
     const interrupted = payload(await client.callTool({ name: "headless.evidence.inspect", arguments: { ...finalTarget, sessionId: evidence.sessionId, renderId: finalRender.renderId } }));
     assert.equal(interrupted.status, "unavailable");
     assertAudioMix(await readAudioWindow(finalPath, 0.25), 440);
