@@ -174,7 +174,7 @@ export interface HeadlessProjectWorkflow {
   ): Promise<HeadlessRenderRecord>;
   inspectRender(renderId: string): Promise<HeadlessRenderRecord>;
   reverifyRender(renderId: string): Promise<HeadlessRenderReverification>;
-  renderFrames(renderId: string, selection: { times?: number[]; titleOffset?: number }, signal?: AbortSignal): Promise<{ renderId: string; artifactDigest: string; samples: Array<{ requestedSeconds: number; titleId?: string; text?: string; startSeconds?: number; endSeconds?: number }>; images: Array<{ data: string; mimeType: "image/png" }>; totalTitles?: number; hasMore?: boolean; nextTitleOffset?: number; revision: ContextRevision; durationSeconds: number; notice: string }>;
+  renderFrames(renderId: string, selection: { times?: number[]; titleOffset?: number; titlePhase?: "early" | "middle" | "late" }, signal?: AbortSignal): Promise<{ renderId: string; artifactDigest: string; samples: Array<{ requestedSeconds: number; titleId?: string; text?: string; startSeconds?: number; endSeconds?: number; titlePhase?: "early" | "middle" | "late" }>; images: Array<{ data: string; mimeType: "image/png" }>; totalTitles?: number; hasMore?: boolean; nextTitleOffset?: number; revision: ContextRevision; durationSeconds: number; notice: string }>;
 }
 
 export interface HeadlessProjectSummary {
@@ -1118,12 +1118,13 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
   }
 
   /** Inspect actual rendered frames without editing the project or trusting a stale artifact. */
-  public async renderFrames(renderId: string, selection: { times?: number[]; titleOffset?: number }, signal?: AbortSignal) {
+  public async renderFrames(renderId: string, selection: { times?: number[]; titleOffset?: number; titlePhase?: "early" | "middle" | "late" }, signal?: AbortSignal) {
     selection = structuredClone(selection);
-    const { times: requested, titleOffset } = selection;
+    const { times: requested, titleOffset, titlePhase } = selection;
     if ((requested === undefined) === (titleOffset === undefined)
       || (requested !== undefined && (!Array.isArray(requested) || requested.length < 1 || requested.length > 12 || requested.some((time) => !Number.isFinite(time) || time < 0)))
-      || (titleOffset !== undefined && (!Number.isSafeInteger(titleOffset) || titleOffset < 0))) {
+      || (titleOffset !== undefined && (!Number.isSafeInteger(titleOffset) || titleOffset < 0))
+      || (titlePhase !== undefined && (titleOffset === undefined || !["early", "middle", "late"].includes(titlePhase)))) {
       throw new Error("HEADLESS_RENDER_FRAMES_INVALID: provide times or a title offset");
     }
     if (!this.frameExtractor) throw new Error("HEADLESS_RENDER_FRAMES_UNAVAILABLE: frame extraction is not configured");
@@ -1139,7 +1140,9 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
     const titles = [...(outcome.plan.timeline.sequence.titles ?? [])].sort((a, b) => seconds(a.startTime) - seconds(b.startTime) || a.id.localeCompare(b.id));
     if (titleOffset !== undefined && titleOffset >= titles.length) throw new Error("HEADLESS_RENDER_FRAMES_INVALID: title offset is outside the render");
     const selected = titleOffset === undefined ? undefined : titles.slice(titleOffset, titleOffset + 12);
-    const samples = selected ? selected.map((title) => ({ requestedSeconds: seconds(title.startTime) + seconds(title.durationTime) / 2, titleId: title.id, text: title.text, startSeconds: seconds(title.startTime), endSeconds: seconds(title.startTime) + seconds(title.durationTime) }))
+    const phase = titlePhase ?? "middle";
+    const fraction = phase === "early" ? 0.1 : phase === "late" ? 0.9 : 0.5;
+    const samples = selected ? selected.map((title) => ({ requestedSeconds: seconds(title.startTime) + seconds(title.durationTime) * fraction, titleId: title.id, text: title.text, startSeconds: seconds(title.startTime), endSeconds: seconds(title.startTime) + seconds(title.durationTime), titlePhase: phase }))
       : requested!.map((requestedSeconds) => ({ requestedSeconds }));
     if (samples.some(({ requestedSeconds }) => !Number.isFinite(requestedSeconds) || requestedSeconds < 0 || requestedSeconds >= before.observation!.durationSeconds)) {
       throw new Error("HEADLESS_RENDER_FRAMES_INVALID: time is outside the rendered duration");

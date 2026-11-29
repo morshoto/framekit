@@ -2540,6 +2540,15 @@ test("production stdio MCP persists and reopens the headless project and render 
     assert.equal(titleMetadata.samples[0].endSeconds, 0.5);
     assert.deepEqual(titleMetadata.revision, finished.after.timeline.revision);
     assert.equal((titleFrames.content as Array<any>).filter((item) => item.type === "image").length, 1);
+    for (const [titlePhase, expected] of [["early", 0.05], ["late", 0.45]] as const) {
+      const result = await client.callTool({ name: "headless.render.frames", arguments: { renderId: render.renderId, titleOffset: 0, titlePhase } });
+      assert.equal(result.isError, undefined);
+      const sample: { titlePhase: string; requestedSeconds: number } = payload(result).samples[0];
+      assert.equal(sample.titlePhase, titlePhase);
+      assert.ok(Math.abs(sample.requestedSeconds - expected) < 1e-9);
+    }
+    const invalidPhase = await client.callTool({ name: "headless.render.frames", arguments: { renderId: render.renderId, times: [0.25], titlePhase: "early" } });
+    assert.equal(invalidPhase.isError, true);
     const mixedSelection = await client.callTool({ name: "headless.render.frames", arguments: { renderId: render.renderId, times: [0.25], titleOffset: 0 } });
     assert.equal(mixedSelection.isError, true);
     for (const selection of [{ titleOffset: 1 }, { times: [] }, { times: Array(13).fill(0.1) }, {}]) {

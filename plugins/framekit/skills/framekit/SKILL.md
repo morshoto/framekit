@@ -11,6 +11,15 @@ repeatable production run, follow the [Codex video production runbook](../../ref
 
 ## Headless video production
 
+Before adding captions or titles, establish their intended appearance. Use the
+user's stated preferences or an explicitly selected reference project or
+visual; describe the evidence and propose placement, font, size, color,
+background or outline, and wrapping. If the choice is unclear, ask the user.
+Do not infer a subtitle style from an unrelated information card. Inspect an
+existing Final Cut project only through available read capabilities, and do
+not claim an unavailable style was observed. Present a representative image
+when available and distinguish a mockup from a rendered timeline.
+
 The plugin starts Framekit with `--headless`. Call `connection.status` to report
 live Final Cut readiness, but a non-ready connection does not block a
 Framekit-owned headless project. Continue through headless tools; do not invent
@@ -54,11 +63,16 @@ FCPXML generation do not contact Final Cut.
 
 After a headless render, inspect the actual rendered picture before judging
 visual quality. Call `headless.render.frames` with its render ID and
-`titleOffset: 0`, then follow `nextTitleOffset` until every title midpoint is
-shown. For sequences without titles, request representative `times` including
-cut boundaries. Inspect the returned images for overlapping faces, clipping,
-contrast and layout; revise through a separately approved preview and repeat
-on the new render when needed. Images are sampled frames, not proof of motion,
+`titleOffset: 0`, then follow `nextTitleOffset` for each `titlePhase` (early,
+middle and late). Request additional `times` around shot or background
+changes, including cuts within a title. Inspect the images for face and
+existing graphic overlap, safe margins, contrast, wrapping and layout. Record
+the render ID and digest, sampled times, observed problems and reasoning, and
+the proposed changes. Revise through an approved preview, render and inspect
+again; record what changed and any unresolved problems. Do not call the result
+visually accepted until those problems are resolved and the user has reviewed
+subjective style choices. For sequences without titles, request representative
+`times` including cut boundaries. Images are sampled frames, not proof of motion,
 audio quality, unexamined frames, or native editing.
 
 ## Optional native handoff (experimental; not guaranteed in v0.1.18)

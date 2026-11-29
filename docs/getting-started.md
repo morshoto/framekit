@@ -312,7 +312,10 @@ the target requires a new preview because the digest binds the output intent.
 
 To visually review a completed headless render, call `headless.render.frames`
 with its `renderId` and either `times` (1–12 seconds values) or `titleOffset`
-(start with `0`) to sample the midpoint of each title in pages of up to 12.
+(start with `0`) to sample each title in pages of up to 12. With `titleOffset`,
+`titlePhase` selects `early`, `middle` (the default), or `late`, at 10%, 50%,
+or 90% of each title's duration. Request all three and additional `times` at
+cuts or background changes; these are still samples, not continuous coverage.
 The result contains ordered PNG images and matching title IDs, text and times;
 use `nextTitleOffset` while `hasMore` is true. The tool checks the render before
 and after extraction and returns no images if the artifact changed. Inspect
