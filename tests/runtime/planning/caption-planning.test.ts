@@ -340,3 +340,31 @@ test("reviewers can correct caption words without changing transcript evidence o
     assert.equal((await planCaptionGroups(request, f.ref, f.current, f.artifacts, verifyLocalMediaSource)).status, "unavailable");
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
+
+test("reviewed word omissions preserve pinned evidence and exclude only selected words", async () => {
+  const f = await fixture();
+  try {
+    const before = await f.artifacts.get(f.ref.artifactDigest);
+    const original = await planCaptionGroups(f.request, f.ref, f.current, f.artifacts, verifyLocalMediaSource);
+    const request = { ...f.request, omitWordIndices: [1] };
+    const result = await planCaptionGroups(request, f.ref, f.current, f.artifacts, verifyLocalMediaSource);
+    assert.equal(original.status, "available"); assert.equal(result.status, "available");
+    if (original.status !== "available" || result.status !== "available") return;
+    assert.deepEqual(result.plan.groups.flatMap((group) => group.words.map((word) => word.text)), ["Hello", "Again"]);
+    assert.deepEqual(result.plan.omittedWords, [original.plan.groups[0]!.words[1]]);
+    assert.equal(result.plan.analysisRef.artifactDigest, f.ref.artifactDigest);
+    assert.notEqual(result.plan.inputDigest, original.plan.inputDigest);
+    assert.ok(result.plan.warnings.some((warning) => /omission.*review/i.test(warning)));
+    assert.deepEqual(await f.artifacts.get(f.ref.artifactDigest), before);
+    assert.deepEqual(await planCaptionGroups(f.request, f.ref, f.current, f.artifacts, verifyLocalMediaSource), original);
+    for (const omitWordIndices of [[1, 1], [-1], [99], [1.5]]) {
+      assert.notEqual((await planCaptionGroups({ ...f.request, omitWordIndices }, f.ref, f.current, f.artifacts, verifyLocalMediaSource)).status, "available");
+    }
+    const conflicting = { ...request, wordCorrections: [{ wordIndex: 1, text: "corrected" }] };
+    assert.notEqual((await planCaptionGroups(conflicting, f.ref, f.current, f.artifacts, verifyLocalMediaSource)).status, "available");
+    const emphasized = { ...request, emphasisWordIndices: [1] };
+    assert.notEqual((await planCaptionGroups(emphasized, f.ref, f.current, f.artifacts, verifyLocalMediaSource)).status, "available");
+    await writeFile(f.path, "changed source");
+    assert.equal((await planCaptionGroups(request, f.ref, f.current, f.artifacts, verifyLocalMediaSource)).status, "unavailable");
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
