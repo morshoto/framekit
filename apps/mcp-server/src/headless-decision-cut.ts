@@ -93,7 +93,7 @@ export function reviewedCutOperations(timeline: TimelineIr, candidate: Range, pl
   if (duration.value <= 0n || offset.value < 0n || compare(end, clipDuration) > 0 || (offset.value === 0n && compare(end, clipDuration) === 0) || frame.value <= 0n
     || (subtract(start, origin).value * frame.scale) % (subtract(start, origin).scale * frame.value) !== 0n
     || (duration.value * frame.scale) % (duration.scale * frame.value) !== 0n) {
-    throw new Error("CUT_PREVIEW_UNAVAILABLE: cut must be inside the clip and frame aligned");
+    throw new Error("CUT_PREVIEW_UNAVAILABLE: cut must lie within the clip and be frame aligned");
   }
   if (compare(sourceCut, add(sourceStart, offset)) !== 0 || compare(sourceDuration, duration) !== 0) {
     throw new Error("CUT_PREVIEW_UNAVAILABLE: source range does not match the occurrence");

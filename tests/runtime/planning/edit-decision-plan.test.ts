@@ -1209,35 +1209,35 @@ test("invalid pause margins fail closed even without VAD evidence", async () => 
 });
 
 test("agent cut proposals accept occurrence edges while preserving evidence gates", async () => {
-  const f=await fixture();
+  const f = await fixture();
   try {
-    for(const start of [0,9]) {
-      const proposal={startTime:{value:String(start),timescale:"1"},durationTime:{value:"1",timescale:"1"},rationale:"Review this boundary trim."};
-      const result=await createEditDecisionPlan({...f.request,agentCutProposals:[proposal]},f.artifacts,verifyLocalMediaSource,f.briefStore);
-      assert.equal(result.status,"available");
-      if(result.status === "available") assert.ok(result.plan.decisions.some(d=>d.kind === "agent-cut"));
+    for (const start of [0, 9]) {
+      const proposal = { startTime: { value: String(start), timescale: "1" }, durationTime: { value: "1", timescale: "1" }, rationale: "Review this boundary trim." };
+      const result = await createEditDecisionPlan({ ...f.request, agentCutProposals: [proposal] }, f.artifacts, verifyLocalMediaSource, f.briefStore);
+      assert.equal(result.status, "available");
+      if (result.status === "available") assert.ok(result.plan.decisions.some((d) => d.kind === "agent-cut"));
     }
-    const full=await createEditDecisionPlan({...f.request,agentCutProposals:[{startTime:{value:"0",timescale:"1"},durationTime:{value:"10",timescale:"1"},rationale:"Entire clip"}]},f.artifacts,verifyLocalMediaSource,f.briefStore);
-    assert.equal(full.status,"unavailable");
-    const missing=await createEditDecisionPlan({...f.request,vadRef:undefined,vadContext:undefined,agentCutProposals:[{startTime:{value:"0",timescale:"1"},durationTime:{value:"1",timescale:"1"},rationale:"Boundary"}]},f.artifacts,verifyLocalMediaSource,f.briefStore);
-    assert.equal(missing.status,"unavailable");
-  } finally {await rm(f.dir,{recursive:true,force:true});}
+    const full = await createEditDecisionPlan({ ...f.request, agentCutProposals: [{ startTime: { value: "0", timescale: "1" }, durationTime: { value: "10", timescale: "1" }, rationale: "Entire clip" }] }, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    assert.equal(full.status, "unavailable");
+    const missing = await createEditDecisionPlan({ ...f.request, vadRef: undefined, vadContext: undefined, agentCutProposals: [{ startTime: { value: "0", timescale: "1" }, durationTime: { value: "1", timescale: "1" }, rationale: "Boundary" }] }, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    assert.equal(missing.status, "unavailable");
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
 
 test("agent edge cuts cannot remove required source coverage", async () => {
-  const f=await fixture();
+  const f = await fixture();
   try {
-    const brief={...f.request.brief,requiredContent:["opening"],sourceCoverage:[{requirement:"opening",sourceId:"m",sourceDigest:f.request.speechContext.source.sourceDigest,start:0,end:1}]};
-    const store=new JsonCreativeBriefStore(join(f.dir,"edge-coverage-brief.json"));
-    const draft=await store.create("p",brief);await store.accept("p",draft.digest);
-    const result=await createEditDecisionPlan({...f.request,brief,accepted:acceptCreativeBrief(brief),agentCutProposals:[{startTime:{value:"0",timescale:"1"},durationTime:{value:"1",timescale:"2"},rationale:"Remove beginning"}]},f.artifacts,verifyLocalMediaSource,store);
-    assert.equal(result.status,"unavailable");
-    if(result.status==="unavailable") assert.match(result.reason,/required source coverage/i);
-    await f.index.save({ ...f.record, speech: { ...f.record.speech, protectedSegments: [{kind:"speech" as const,start:0,end:0.5}] } });
-    const speechRef=await pinAnalysisEvidence(f.index,f.artifacts,f.request.speechContext,verifyLocalMediaSource);
-    const vadRef=await pinAnalysisEvidence(f.index,f.artifacts,f.request.vadContext,verifyLocalMediaSource);
-    const protectedResult=await createEditDecisionPlan({...f.request,speechRef,vadRef,agentCutProposals:[{startTime:{value:"0",timescale:"1"},durationTime:{value:"1",timescale:"2"},rationale:"Remove beginning"}]},f.artifacts,verifyLocalMediaSource,f.briefStore);
-    assert.equal(protectedResult.status,"unavailable");
-    if(protectedResult.status==="unavailable") assert.match(protectedResult.reason,/protected/i);
-  } finally {await rm(f.dir,{recursive:true,force:true});}
+    const brief = { ...f.request.brief, requiredContent: ["opening"], sourceCoverage: [{ requirement: "opening", sourceId: "m", sourceDigest: f.request.speechContext.source.sourceDigest, start: 0, end: 1 }] };
+    const store = new JsonCreativeBriefStore(join(f.dir, "edge-coverage-brief.json"));
+    const draft = await store.create("p", brief); await store.accept("p", draft.digest);
+    const result = await createEditDecisionPlan({ ...f.request, brief, accepted: acceptCreativeBrief(brief), agentCutProposals: [{ startTime: { value: "0", timescale: "1" }, durationTime: { value: "1", timescale: "2" }, rationale: "Remove beginning" }] }, f.artifacts, verifyLocalMediaSource, store);
+    assert.equal(result.status, "unavailable");
+    if (result.status === "unavailable") assert.match(result.reason, /required source coverage/i);
+    await f.index.save({ ...f.record, speech: { ...f.record.speech, protectedSegments: [{ kind: "speech" as const, start: 0, end: 0.5 }] } });
+    const speechRef = await pinAnalysisEvidence(f.index, f.artifacts, f.request.speechContext, verifyLocalMediaSource);
+    const vadRef = await pinAnalysisEvidence(f.index, f.artifacts, f.request.vadContext, verifyLocalMediaSource);
+    const protectedResult = await createEditDecisionPlan({ ...f.request, speechRef, vadRef, agentCutProposals: [{ startTime: { value: "0", timescale: "1" }, durationTime: { value: "1", timescale: "2" }, rationale: "Remove beginning" }] }, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    assert.equal(protectedResult.status, "unavailable");
+    if (protectedResult.status === "unavailable") assert.match(protectedResult.reason, /protected/i);
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
 });

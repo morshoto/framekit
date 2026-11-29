@@ -284,7 +284,7 @@ export async function createEditDecisionPlan(request: EditDecisionPlanRequest, a
         if (duration.value <= 0n || coverageCompare(start, clipStart) < 0 || coverageCompare(coverageAdd(start, duration), clipEnd) > 0
           || (coverageCompare(start, clipStart) === 0 && coverageCompare(coverageAdd(start, duration), clipEnd) === 0)
           || frame.value <= 0n || (start.value * frame.timescale) % (start.timescale * frame.value) !== 0n
-          || (duration.value * frame.timescale) % (duration.timescale * frame.value) !== 0n) throw new Error("AGENT_CUT_INVALID: range must be inside the occurrence and frame aligned");
+          || (duration.value * frame.timescale) % (duration.timescale * frame.value) !== 0n) throw new Error("AGENT_CUT_INVALID: range must lie within the occurrence and be frame aligned");
         const sourceTime = addRationalTimes(sourceStartTime, subtractRationalTimes(proposal.startTime, clip.startTime));
         const sourceRange = { start: seconds(sourceTime), end: seconds(addRationalTimes(sourceTime, proposal.durationTime)), startTime: sourceTime, durationTime: structuredClone(proposal.durationTime) };
         const sequenceRange = { start: seconds(proposal.startTime), end: seconds(addRationalTimes(proposal.startTime, proposal.durationTime)), startTime: structuredClone(proposal.startTime), durationTime: structuredClone(proposal.durationTime) };
