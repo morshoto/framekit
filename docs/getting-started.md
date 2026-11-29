@@ -139,6 +139,14 @@ boundary. A smaller value reduces the cushion and adds a listening warning;
 the requested value changes the plan digest and must be included in the
 separate preview. Transcript, VAD and protected ranges remain excluded, but
 their timing estimates can be wrong and require human review.
+Set `includeFillerObservations: true` with a pinned `speechRef` to list
+potential fillers in the target occurrence. These observations report the
+recognized word, confidence and source/timeline ranges; they are not safe
+removals or executable edits. A detected overlap with a speech-protected
+segment is marked, while other protection is not evaluated. Partial or missing
+speech evidence does not produce observations. Transcription may omit fillers,
+so an empty list does not establish that no fillers were spoken. Review the
+actual speech, protection and context separately before considering any edit.
 To correct a recognized word in the caption proposal, supply
 `caption.wordCorrections` entries with the transcript `wordIndex` and replacement
 `text`. The plan keeps the original text, timing and analysis reference visible;
