@@ -1,10 +1,12 @@
+import { prepareCaptionOperations } from "./caption-conflict.js";
 import { reviewedCutOperations, verifyReviewedCutReadback } from "./headless-decision-cut.js";
+import { HeadlessSessionEvidenceLedger } from "./headless-session-evidence.js";
 import { registerValidatedTool } from "./tools/validated-tool.js";
 import type { SessionSqliteObservationProvider } from "./headless-sessions.js";
 import { McpServer } from "@modelcontextprotocol/server";
 import { createHash, randomUUID } from "node:crypto";
 import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs";
-import { types as utilTypes } from "node:util";
+import { isDeepStrictEqual, types as utilTypes } from "node:util";
 import { isAbsolute, resolve as resolvePath } from "node:path";
 import { z } from "zod/v4";
 import {
@@ -178,9 +180,12 @@ const analysisRefSchema = z.object({ schemaVersion: z.literal(1), kind: z.enum([
 const decisionPlanSchema = {
   projectId: z.string().min(1), timelineId: z.string().min(1), revision: revisionValueSchema, occurrenceId: z.string().min(1),
   speechRef: analysisRefSchema.optional(), vadRef: analysisRefSchema.optional(), audioRef: analysisRefSchema.optional(),
+  pauseMarginSeconds: z.number().min(0.1).max(0.2).optional(),
   includeFillerObservations: z.boolean().optional(),
+  agentCutProposals: z.array(z.object({ startTime: rationalTimeSchema, durationTime: rationalTimeSchema, rationale: z.string().trim().min(1).max(400), intent: z.enum(["silence", "filler", "semantic"]) }).strict().refine((value) => [value.startTime.value, value.startTime.timescale, value.durationTime.value, value.durationTime.timescale].every((part) => part.length <= 30))).max(10).optional(),
   caption: z.object({ style: z.string(), maxWordsPerGroup: z.number().int(), maxCharsPerLine: z.number().int(), maxLines: z.number().int(),
     emphasisWordIndices: z.array(z.number().int()).optional(), wordSeparator: z.enum([" ", ""]).optional(),
+    omitWordIndices: z.array(z.number().int().nonnegative()).max(500).optional(),
     wordCorrections: z.array(z.object({ wordIndex: z.number().int().nonnegative(), text: z.string().min(1).max(400) }).strict()).max(500).optional() }).strict(),
   music: z.object({ occurrenceId: z.string().min(1), music: evidenceSourceSchema.optional(), placement: evidenceRangeSchema,
     gainDb: z.number().finite().optional(), targetLane: z.number().int(), context: z.object({ speech: z.enum(["present", "absent", "unknown"]),
@@ -1009,6 +1014,7 @@ export interface McpServerOptions {
 }
 
 export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOptions = {}): McpServer {
+  const sessionEvidence = new HeadlessSessionEvidenceLedger();
   // Inspect only inert descriptors before wrapping. Unknown providers remain
   // guarded rather than being executed to determine whether dispatch is safe.
   const builtinImportUnavailable = isBuiltinImportObservationUnavailable(options.nativeEditor);
@@ -1102,6 +1108,17 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   const requireHeadlessBriefs = (): HeadlessCreativeBriefService => {
     if (!options.headlessBriefs) throw new Error("BRIEF_STORAGE_UNAVAILABLE: headless brief storage is not configured");
     return options.headlessBriefs;
+  };
+
+  const trackApprovedEdit = async (projectId: string, sequenceId: string,
+    edit: Awaited<ReturnType<HeadlessProjectWorkflow["executeApprovedEdit"]>>,
+    kind: "approved-edit" | "approved-decision", planDigest?: string) => {
+    if (!sessionEvidence.hasTarget(projectId, sequenceId)) return;
+    try {
+      const observed = await requireHeadlessProjects().open(projectId);
+      if (!isDeepStrictEqual(observed.timeline, edit.after.timeline)) { sessionEvidence.invalidate(projectId, sequenceId); return; }
+      sessionEvidence.recordEdit(projectId, sequenceId, { ...edit, after: { ...edit.after, timeline: observed.timeline } }, kind, planDigest);
+    } catch { sessionEvidence.invalidate(projectId, sequenceId); }
   };
 
   const prepareSessionReadback = async (sessionId: string, requestedCanonical: boolean, finalVerification: boolean) => {
@@ -1436,6 +1453,47 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     inputSchema: briefTargetSchema,
   }, async (input) => sessionResult(() => requireHeadlessBriefs().inspect(input)));
 
+  registerValidatedTool(server, "headless.brief.inspect-timeline-coverage", {
+    description: "Inspect exact source-range placement in the accepted headless timeline. This does not verify rendered output, content meaning, visibility, audibility, or native edits.",
+    inputSchema: briefTargetSchema,
+  }, async (input) => sessionResult(() => requireHeadlessBriefs().inspectTimelineCoverage(input)));
+
+  registerValidatedTool(server, "headless.brief.inspect-render", {
+    description: "Compare a reverified headless artifact's duration and aspect ratio with an accepted brief at the same revision. This does not authenticate the edit chain or establish complete brief or native acceptance.",
+    inputSchema: { ...briefTargetSchema, renderId: z.string().min(1) },
+  }, async (input) => sessionResult(() => requireHeadlessBriefs().inspectRender(input)));
+
+  registerValidatedTool(server, "headless.brief.preview-render-correction", {
+    description: "Propose review-only dimensions for an aspect-ratio mismatch on a reverified render. This may stretch footage and does not authorize a render or edit.",
+    inputSchema: { ...briefTargetSchema, renderId: z.string().min(1) },
+  }, async (input) => sessionResult(() => requireHeadlessBriefs().previewRenderCorrection(input)));
+
+  registerValidatedTool(server, "headless.evidence.begin", {
+    description: "Start a same-process headless evidence segment from a caller-confirmed, accepted brief and exact project revision. This does not authorize any edit.",
+    inputSchema: { ...briefTargetSchema, confirmed: z.literal(true) },
+  }, async ({ confirmed, ...target }) => sessionResult(async () => {
+    const current = await requireHeadlessBriefs().inspectTimelineCoverage(target);
+    return { sessionId: sessionEvidence.begin(current.binding, confirmed), binding: current.binding,
+      notice: "Headless same-process tracking only; this does not authenticate a human or authorize an edit." };
+  }));
+
+  registerValidatedTool(server, "headless.evidence.inspect", {
+    description: "Inspect a same-process chain of caller-approved headless edits and a captured, reverified render. This is not native acceptance or complete brief conformance.",
+    inputSchema: { ...briefTargetSchema, sessionId: z.string().min(1), renderId: z.string().min(1) },
+  }, async ({ sessionId, renderId, ...target }) => sessionResult(async () => {
+    const inspection = await requireHeadlessBriefs().inspectRender({ ...target, renderId });
+    if (inspection.status === "unavailable" || !inspection.binding) return { status: "unavailable", notice: "Current brief or artifact evidence is unavailable." };
+    const render = await requireHeadlessProjects().inspectRender(renderId);
+    const { artifactDigest, ...binding } = inspection.binding;
+    const tracked = sessionEvidence.inspect(sessionId, binding, render);
+    if (tracked.status !== "observed") return tracked;
+    const current = await requireHeadlessBriefs().inspectTimelineCoverage(target);
+    if (!isDeepStrictEqual(current.binding, binding)) return { status: "unavailable", notice: "Project or brief changed during evidence inspection." };
+    return { ...tracked, artifactDigest, briefChecks: inspection.checks, ...(inspection.timelineCoverage ? { timelineCoverage: inspection.timelineCoverage } : {}),
+      ...(inspection.timelineMusic ? { timelineMusic: inspection.timelineMusic } : {}),
+      nativeAcceptance: "unavailable", conformance: inspection.status };
+  }));
+
   registerValidatedTool(server, "headless.brief.revise", {
     description: "Revise a brief from its reviewed digest; this invalidates its previous acceptance and does not edit the timeline.",
     inputSchema: { ...briefTargetSchema, expectedDigest: z.string().min(1), brief: creativeBriefSchema },
@@ -1549,7 +1607,16 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       previewToken: z.string().min(1),
       approved: z.literal(true),
     },
-  }, async ({ projectId, sequenceId, previewToken }) => sessionResult(() => requireHeadlessProjects().executeApprovedEdit(projectId, sequenceId, previewToken)));
+  }, async ({ projectId, sequenceId, previewToken }) => sessionResult(async () => {
+    try {
+      const edit = await requireHeadlessProjects().executeApprovedEdit(projectId, sequenceId, previewToken);
+      await trackApprovedEdit(projectId, sequenceId, edit, "approved-edit");
+      return edit;
+    } catch (error) {
+      if (error instanceof HeadlessEditUncertainError) sessionEvidence.invalidate(projectId, sequenceId);
+      throw error;
+    }
+  }));
 
   registerValidatedTool(server, "headless.edit.execute", {
     description: "Execute supported Framekit Timeline IR edits against the expected canonical revision and persist exactly one revision.",
@@ -1657,7 +1724,8 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   }, async ({ projectId, sequenceId, expectedRevision, parameters }) => {
     try {
       const record = await requireHeadlessProjects().render(projectId, sequenceId, parameters, expectedRevision);
-      return { ...jsonResult(record), ...(record.status === "failed" ? { isError: true } : {}) };
+      sessionEvidence.recordRender(projectId, sequenceId, record);
+      return { ...jsonResult(record), ...(record.status !== "passed" ? { isError: true } : {}) };
     } catch (error) {
       return sessionResult(async () => { throw error; });
     }
@@ -1694,6 +1762,21 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     description: "Inspect a persisted headless render record, provenance, and independent verification evidence.",
     inputSchema: { renderId: z.string().min(1) },
   }, async ({ renderId }) => sessionResult(() => requireHeadlessProjects().inspectRender(renderId)));
+
+  registerValidatedTool(server, "headless.render.reverify", {
+    description: "Recheck current artifact bytes against a historical headless render record. This does not authenticate the record, approved edits, brief conformance, or native execution.",
+    inputSchema: { renderId: z.string().min(1) },
+  }, async ({ renderId }) => sessionResult(() => requireHeadlessProjects().reverifyRender(renderId)));
+
+  registerValidatedTool(server, "headless.render.frames", {
+    description: "Return actual frames from a reverified headless render for visual review; this does not edit or render a video.",
+    inputSchema: { renderId: z.string().min(1), times: z.array(z.number().finite().nonnegative()).min(1).max(12).optional(), titleOffset: z.number().int().nonnegative().optional(), titlePhase: z.enum(["early", "middle", "late"]).optional() },
+  }, async ({ renderId, times, titleOffset, titlePhase }, extra) => {
+    try {
+      const { images, ...metadata } = await requireHeadlessProjects().renderFrames(renderId, { times, titleOffset, titlePhase }, extra.mcpReq.signal);
+      return { content: [{ type: "text" as const, text: JSON.stringify(metadata) }, ...images.map((image) => ({ type: "image" as const, ...image }))] };
+    } catch (error) { return sessionResult(async () => { throw error; }); }
+  });
 
   server.registerTool("editor.inspect", {
     description: "Read editor identity and machine-readable capabilities before selecting an editing path.",
@@ -2460,7 +2543,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     const initial = await plans.plan(input);
     if (initial.status !== "available" || initial.plan.planDigest !== planDigest) throw new Error("STALE_DECISION_PLAN: review the current plan before previewing");
     const decision = initial.plan.decisions[candidateIndex];
-    if (!decision || decision.kind !== "cut") throw new Error("CUT_PREVIEW_UNAVAILABLE: select a reviewed cut decision");
+    if (!decision || (decision.kind !== "cut" && decision.kind !== "agent-cut")) throw new Error("CUT_PREVIEW_UNAVAILABLE: select a reviewed cut decision");
     const service = requireHeadlessProjects();
     const before = await service.open(input.projectId);
     if (before.timeline.project.id !== input.projectId || before.timeline.sequence.id !== input.timelineId) throw new Error("STALE_DECISION_PLAN: target changed");
@@ -2506,7 +2589,8 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     decisionCutApprovals.delete(previewToken);
     const plans = options.headlessDecisionPlans;
     if (!plans) throw new Error("DECISION_PLAN_UNAVAILABLE: headless planning is not configured");
-    return plans.executeAcceptedPlan(entry.input, entry.planDigest, (lockedProject) =>
+    try {
+    const result = await plans.executeAcceptedPlan(entry.input, entry.planDigest, (lockedProject) =>
       requireHeadlessProjects().executeApprovedEdit(projectId, sequenceId, entry.editToken, lockedProject), async (edit, plan) => {
       const observed = await requireHeadlessProjects().open(projectId);
       const revision = observed.timeline.revision; const expected = edit.after.timeline.revision;
@@ -2516,9 +2600,16 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
         throw new Error("HEADLESS_DECISION_READBACK_MISMATCH: committed project differs from independent readback");
       }
       const decision = plan.decisions[entry.candidateIndex];
-      if (!decision || decision.kind !== "cut") throw new Error("HEADLESS_DECISION_READBACK_MISMATCH: reviewed cut is unavailable");
+      if (!decision || (decision.kind !== "cut" && decision.kind !== "agent-cut")) throw new Error("HEADLESS_DECISION_READBACK_MISMATCH: reviewed cut is unavailable");
       verifyReviewedCutReadback(edit.before.timeline, observed.timeline, decision.candidate, entry.planDigest);
     });
+    if (result.status === "applied") await trackApprovedEdit(projectId, sequenceId, result.edit, "approved-decision", entry.planDigest);
+    else sessionEvidence.invalidate(projectId, sequenceId);
+    return result;
+    } catch (error) {
+      if (error instanceof HeadlessEditUncertainError) sessionEvidence.invalidate(projectId, sequenceId);
+      throw error;
+    }
   }));
 
   const decisionMusicApprovals = new Map<string, { input: HeadlessDecisionRequest; planDigest: string; editToken: string; expiresAt: number }>();
@@ -2587,7 +2678,8 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     decisionMusicApprovals.delete(previewToken);
     const plans = options.headlessDecisionPlans;
     if (!plans) throw new Error("DECISION_PLAN_UNAVAILABLE: headless planning is not configured");
-    return plans.executeAcceptedPlan(entry.input, entry.planDigest, async (lockedProject) => {
+    try {
+    const result = await plans.executeAcceptedPlan(entry.input, entry.planDigest, async (lockedProject) => {
       if (!entry.input.music.music) throw new Error("MUSIC_PREVIEW_UNAVAILABLE: registered music is required");
       await verifyLocalMediaSource(entry.input.music.music);
       return requireHeadlessProjects().executeApprovedEdit(projectId, sequenceId, entry.editToken, lockedProject);
@@ -2600,10 +2692,17 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
         throw new Error("HEADLESS_DECISION_READBACK_MISMATCH: committed project differs from independent readback");
       }
     });
+    if (result.status === "applied") await trackApprovedEdit(projectId, sequenceId, result.edit, "approved-decision", entry.planDigest);
+    else sessionEvidence.invalidate(projectId, sequenceId);
+    return result;
+    } catch (error) {
+      if (error instanceof HeadlessEditUncertainError) sessionEvidence.invalidate(projectId, sequenceId);
+      throw error;
+    }
   }));
 
   const decisionCaptionApprovals = new Map<string, { input: HeadlessDecisionRequest; planDigest: string; editToken: string; expiresAt: number }>();
-  const previewDecisionCaptions = async (input: HeadlessDecisionRequest, planDigest: string) => {
+  const previewDecisionCaptions = async (input: HeadlessDecisionRequest, planDigest: string, replaceTitleIds: string[] = []) => {
     const plans = options.headlessDecisionPlans;
     if (!plans) throw new Error("DECISION_PLAN_UNAVAILABLE: headless planning is not configured");
     const initial = await plans.plan(input);
@@ -2614,38 +2713,41 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     }
     const service = requireHeadlessProjects();
     const font = service.selectTitleFont(captions.map((item) => item.group.lines.join("\n")));
-    const operations = captions.map((item, index) => ({ type: "add-title" as const, title: {
+    const proposed = captions.map((item, index) => ({
       id: `decision-caption-${planDigest.slice(7, 23)}-${index}`, text: item.group.lines.join("\n"),
       startTime: item.range.startTime!, durationTime: item.range.durationTime!, lane: 1, font: structuredClone(font),
-    } }));
+    }));
+    const opened = await service.open(input.projectId);
+    const { operations, replacedTitleIds } = prepareCaptionOperations(opened.timeline.sequence.titles ?? [], proposed, replaceTitleIds);
     const preview = await service.previewEdit(input.projectId, { schemaVersion: 1, expectedRevision: input.revision, operations }, input.timelineId);
+    if (!samePreviewBase(opened.timeline, preview.before.timeline)) throw new Error("STALE_DECISION_PLAN: project changed during caption replacement preview");
     const frame = preview.before.timeline.sequence.frameDuration;
     const aligned = (time: { value: string; timescale: string }) =>
       (BigInt(time.value) * BigInt(frame.timescale)) % (BigInt(time.timescale) * BigInt(frame.value)) === 0n;
-    if (operations.some((operation) => !aligned(operation.title.startTime) || !aligned(operation.title.durationTime))) {
+    if (proposed.some((title) => !aligned(title.startTime) || !aligned(title.durationTime))) {
       throw new Error("CAPTION_PREVIEW_UNAVAILABLE: captions must align to the sequence frame grid");
     }
     const current = await plans.plan(input);
     if (current.status !== "available" || current.plan.planDigest !== planDigest) throw new Error("STALE_DECISION_PLAN: inputs changed during preview");
     const after = await service.open(input.projectId);
     if (!samePreviewBase(after.timeline, preview.before.timeline)) throw new Error("STALE_DECISION_PLAN: project changed during preview");
-    return { scope: "headless-preview", planDigest, preview, notice: "Basic text only; emphasis is a review suggestion. This is not approval or native title proof." };
+    return { scope: "headless-preview", planDigest, preview, replacedTitleIds, notice: "Basic text only; replacements preserve selected title timing and style. The outline is headless-only and is not encoded in FCPXML; native appearance is unverified. This is not approval." };
   };
   registerValidatedTool(server, "headless.decision.preview-captions", {
     description: "Preview reviewed basic captions in a Framekit-owned headless timeline without executing edits.",
-    inputSchema: { ...decisionPlanSchema, planDigest: z.string().regex(/^sha256:[a-f0-9]{64}$/) },
-  }, async ({ planDigest, ...input }) => sessionResult(() => previewDecisionCaptions(input, planDigest)));
+    inputSchema: { ...decisionPlanSchema, planDigest: z.string().regex(/^sha256:[a-f0-9]{64}$/), replaceTitleIds: z.array(z.string().min(1)).max(500).optional() },
+  }, async ({ planDigest, replaceTitleIds, ...input }) => sessionResult(() => previewDecisionCaptions(input, planDigest, replaceTitleIds)));
   registerValidatedTool(server, "headless.decision.approved-preview-captions", {
     description: "Prepare a single-use headless caption preview bound to the reviewed decision plan.",
-    inputSchema: { ...decisionPlanSchema, planDigest: z.string().regex(/^sha256:[a-f0-9]{64}$/) },
-  }, async ({ planDigest, ...input }) => sessionResult(async () => {
-    const reviewed = await previewDecisionCaptions(input, planDigest);
+    inputSchema: { ...decisionPlanSchema, planDigest: z.string().regex(/^sha256:[a-f0-9]{64}$/), replaceTitleIds: z.array(z.string().min(1)).max(500).optional() },
+  }, async ({ planDigest, replaceTitleIds, ...input }) => sessionResult(async () => {
+    const reviewed = await previewDecisionCaptions(input, planDigest, replaceTitleIds);
     const approved = await requireHeadlessProjects().previewApprovedEdit(input.projectId, {
       schemaVersion: 1, expectedRevision: input.revision, operations: reviewed.preview.command.operations,
     }, input.timelineId);
     if (!samePreviewBase(approved.before.timeline, reviewed.preview.before.timeline)
       || timelineIrDigest(approved.after.timeline) !== timelineIrDigest(reviewed.preview.after.timeline)) throw new Error("STALE_DECISION_PLAN: approved preview differs from the reviewed proposal");
-    await previewDecisionCaptions(input, planDigest);
+    await previewDecisionCaptions(input, planDigest, replaceTitleIds);
     const now = Date.now();
     for (const [token, entry] of decisionCaptionApprovals) if (entry.expiresAt <= now) decisionCaptionApprovals.delete(token);
     while (decisionCaptionApprovals.size >= 256) decisionCaptionApprovals.delete(decisionCaptionApprovals.keys().next().value!);
@@ -2664,7 +2766,8 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     decisionCaptionApprovals.delete(previewToken);
     const plans = options.headlessDecisionPlans;
     if (!plans) throw new Error("DECISION_PLAN_UNAVAILABLE: headless planning is not configured");
-    return plans.executeAcceptedPlan(entry.input, entry.planDigest, (lockedProject) =>
+    try {
+    const result = await plans.executeAcceptedPlan(entry.input, entry.planDigest, (lockedProject) =>
       requireHeadlessProjects().executeApprovedEdit(projectId, sequenceId, entry.editToken, lockedProject), async (edit) => {
       const observed = await requireHeadlessProjects().open(projectId);
       const revision = observed.timeline.revision; const expected = edit.after.timeline.revision;
@@ -2674,6 +2777,13 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
         throw new Error("HEADLESS_DECISION_READBACK_MISMATCH: committed project differs from independent readback");
       }
     });
+    if (result.status === "applied") await trackApprovedEdit(projectId, sequenceId, result.edit, "approved-decision", entry.planDigest);
+    else sessionEvidence.invalidate(projectId, sequenceId);
+    return result;
+    } catch (error) {
+      if (error instanceof HeadlessEditUncertainError) sessionEvidence.invalidate(projectId, sequenceId);
+      throw error;
+    }
   }));
 
   registerValidatedTool(server, "headless.analysis.pin", {

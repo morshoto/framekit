@@ -22,6 +22,8 @@ export interface CaptionPlanRequest {
   emphasisWordIndices?: number[];
   /** Review-supplied text, keyed to the pinned transcript; never changes source evidence or timing. */
   wordCorrections?: Array<{ wordIndex: number; text: string }>;
+  /** Review-supplied omissions refer to pinned transcript words and do not alter speech evidence. */
+  omitWordIndices?: number[];
   /** Explicit separator allows scripts that do not use spaces between words. */
   wordSeparator?: " " | "";
 }
@@ -48,13 +50,14 @@ export interface CaptionPlan {
   analysisRef: AnalysisRef;
   inputDigest: string;
   groups: CaptionGroup[];
+  omittedWords?: CaptionWord[];
   warnings: string[];
   reviewRequired: true;
   nativeTitleStatus: "unavailable";
 }
 export type CaptionPlanResult =
   | { status: "available"; plan: CaptionPlan }
-  | { status: "unavailable" | "unsupported"; reason: string };
+  | { status: "unavailable" | "unsupported"; reason: string; code?: "UNREPRESENTABLE_WORDS"; omittedWords?: CaptionWord[] };
 
 function sameRevision(a: ContextRevision, b: ContextRevision): boolean {
   return !!a && !!b && a.id === b.id && a.sequence === b.sequence && a.timestamp === b.timestamp;
@@ -139,15 +142,25 @@ export async function planCaptionGroups(
       || new Set(corrections.map((item) => item.wordIndex)).size !== corrections.length) {
       return { status: "unsupported", reason: "Caption corrections must identify unique transcript words and valid replacement text." };
     }
+    const omissions = request.omitWordIndices ?? [];
+    if (!Array.isArray(omissions) || omissions.length > 500 || new Set(omissions).size !== omissions.length
+      || omissions.some((index) => !Number.isSafeInteger(index) || index < 0 || index >= analysis.words.length)
+      || corrections.some((item) => omissions.includes(item.wordIndex))) {
+      return { status: "unsupported", reason: "Caption omissions must identify unique transcript words and cannot also correct them." };
+    }
     const selected = request.emphasisWordIndices ?? [];
     if (!Array.isArray(selected) || new Set(selected).size !== selected.length || selected.some((n) => !Number.isSafeInteger(n) || n < 0 || n >= analysis.words.length)) return { status: "unsupported", reason: "Emphasis must identify unique transcript words." };
-    const mapped = mapping.words.map((item) => {
+    if (selected.some((index) => omissions.includes(index))) return { status: "unsupported", reason: "An omitted word cannot also be emphasized." };
+    const allMapped = mapping.words.map((item) => {
       const index = analysis.words.findIndex((word) => sameWord(word, item.word));
       if (index < 0) throw new Error("ANALYSIS_INVALID: transcript word identity is ambiguous");
       const correction = corrections.find((entry) => entry.wordIndex === index);
       return { wordIndex: index, text: correction?.text ?? item.word.text, ...(correction ? { originalText: item.word.text } : {}),
         confidence: item.word.confidence, sourceRange: item.sourceRange, sequenceRange: item.sequenceRange, frameAlignedRange: item.frameAlignedRange };
     }).sort((a, b) => a.sequenceRange.start - b.sequenceRange.start);
+    if (omissions.some((index) => !allMapped.some((word) => word.wordIndex === index))) return { status: "unavailable", reason: "An omitted word is outside the mapped occurrence." };
+    const omittedWords = allMapped.filter((word) => omissions.includes(word.wordIndex));
+    const mapped = allMapped.filter((word) => !omissions.includes(word.wordIndex));
     if (selected.some((index) => !mapped.some((word) => word.wordIndex === index))) return { status: "unavailable", reason: "An emphasized word is outside the mapped occurrence." };
     if (corrections.some((item) => !mapped.some((word) => word.wordIndex === item.wordIndex))) return { status: "unavailable", reason: "A corrected word is outside the mapped occurrence." };
     const separator = request.wordSeparator ?? " ";
@@ -163,7 +176,7 @@ export async function planCaptionGroups(
       } else currentWords = trial;
     }
     if (currentWords.length) grouped.push(currentWords);
-    const warnings = ["Transcript and emphasis require human review; native editable title support is not established."];
+    const warnings = ["Transcript and emphasis require human review; recognition confidence does not verify text or timing; native editable title support is not established."];
     let sampledTiming = false;
     if (grouped.some((words, i) => i > 0 && grouped[i - 1]![grouped[i - 1]!.length - 1]!.frameAlignedRange.end > words[0]!.frameAlignedRange.start + 1e-9)) {
       const alternative = frameSafeGroups(mapped, separator, request.maxWordsPerGroup, request.maxCharsPerLine, request.maxLines);
@@ -175,17 +188,23 @@ export async function planCaptionGroups(
           const range = sampledFrameRange(word.sequenceRange, snapshot.timeline.frameDuration!);
           return range && { ...word, frameAlignedRange: range };
         });
-        if (sampled.some((word) => !word)) return { status: "unavailable", reason: "Frame rounding causes caption groups to overlap and some words have no sampled frame." };
-        const sampledGroups = frameSafeGroups(sampled as CaptionWord[], separator, request.maxWordsPerGroup, request.maxCharsPerLine, request.maxLines);
-        if (!sampledGroups) return { status: "unavailable", reason: "Frame rounding causes caption groups to overlap." };
+        if (sampled.some((word) => !word)) return { status: "unavailable", reason: "Caption timing cannot be mapped to the sequence frame grid." };
+        const sampledGroups = frameSafeGroups(sampled as CaptionWord[], separator, request.maxWordsPerGroup, request.maxCharsPerLine, request.maxLines, true);
+        if (!sampledGroups) {
+          const sampleFree = (sampled as CaptionWord[]).filter((word) => word.frameAlignedRange.end <= word.frameAlignedRange.start);
+          if (sampleFree.length) return { status: "unavailable", code: "UNREPRESENTABLE_WORDS", ...(omittedWords.length ? { omittedWords } : {}), reason: `Cannot form nonoverlapping caption groups, including sample-free transcript words: ${sampleFree.map((word) => `${word.wordIndex} (${JSON.stringify(word.text)})`).join(", ")}.` };
+          return { status: "unavailable", reason: "Frame rounding causes caption groups to overlap." };
+        }
         grouped = sampledGroups;
         sampledTiming = true;
-        warnings.push("Caption group timing uses sampled frames rather than outward rounding and may start up to one frame after a word begins; review timing.");
+        warnings.push("Caption group timing uses sampled frames rather than outward rounding and may start up to one frame after a word begins; words without sampled frames share a caption with neighboring speech. Review timing.");
       }
     }
+    if (omissions.length) warnings.push("User-supplied caption omissions require review and do not alter the pinned transcript or speech evidence.");
     if (corrections.length) warnings.push("User-supplied caption corrections require review and do not alter the pinned transcript; confidence refers to the original recognition.");
     if (mapped.some((word) => Math.abs(word.sequenceRange.start - word.frameAlignedRange.start) > 1e-9 || Math.abs(word.sequenceRange.end - word.frameAlignedRange.end) > 1e-9)) warnings.push("Word timing was rounded outward to the sequence frame grid.");
-    if (mapped.length === 0) warnings.push("No transcript words are available in this occurrence.");
+    if (allMapped.length === 0) warnings.push("No transcript words are available in this occurrence.");
+    else if (mapped.length === 0) warnings.push("All mapped transcript words were omitted; no caption titles are proposed.");
     if (mapped.some((word) => word.confidence < 0.8)) warnings.push("Low-confidence transcript words require correction before use.");
     const groups: CaptionGroup[] = [];
     for (const words of grouped) {
@@ -201,7 +220,7 @@ export async function planCaptionGroups(
       groups.push({ lines, words: evidenceWords, sequenceRange: range, emphasis: words.filter((word) => selected.includes(word.wordIndex)).map((word) => ({ wordIndex: word.wordIndex, reason: "Requested for human review; not automatic styling." })) });
     }
     return { status: "available", plan: { projectId: request.projectId, timelineId: request.timelineId, occurrenceId: request.occurrenceId,
-      revision: structuredClone(request.revision), analysisRef: structuredClone(ref), inputDigest: digest({ request, ref }), groups, warnings, reviewRequired: true, nativeTitleStatus: "unavailable" } };
+      revision: structuredClone(request.revision), analysisRef: structuredClone(ref), inputDigest: digest({ request, ref }), groups, ...(omittedWords.length ? { omittedWords } : {}), warnings, reviewRequired: true, nativeTitleStatus: "unavailable" } };
   } catch (error) {
     return { status: "unavailable", reason: error instanceof Error ? error.message : "Caption evidence or mapping is unavailable." };
   }
@@ -219,7 +238,7 @@ function sampledFrameRange(range: TimeRange, frame: { value: string; timescale: 
   };
   const start = indexAtOrAfter(range.startTime);
   const end = indexAtOrAfter(addRationalTimes(range.startTime, range.durationTime));
-  if (end <= start) return undefined;
+  if (end < start) return undefined;
   const startTime = { value: String(start * step.value), timescale: String(step.timescale) };
   const durationTime = { value: String((end - start) * step.value), timescale: String(step.timescale) };
   return { start: seconds(startTime), end: seconds(addRationalTimes(startTime, durationTime)), startTime, durationTime };
@@ -228,13 +247,16 @@ function sampledFrameRange(range: TimeRange, frame: { value: string; timescale: 
 function sameWord(a: SpeechWord, b: SpeechWord): boolean {
   return a.text === b.text && a.start === b.start && a.end === b.end && a.confidence === b.confidence;
 }
-function frameSafeGroups(words: CaptionWord[], separator: string, maxWords: number, maxChars: number, maxLines: number): CaptionWord[][] | undefined {
+function frameSafeGroups(words: CaptionWord[], separator: string, maxWords: number, maxChars: number, maxLines: number, requireSample = false): CaptionWord[][] | undefined {
   const next = new Array<number | undefined>(words.length + 1);
   next[words.length] = words.length;
   for (let start = words.length - 1; start >= 0; start--) {
+    let hasSample = false;
     for (let end = start + 1; end <= Math.min(words.length, start + maxWords); end++) {
+      hasSample ||= words[end - 1]!.frameAlignedRange.end > words[end - 1]!.frameAlignedRange.start + 1e-9;
       if (!wrap(words.slice(start, end), separator, maxChars, maxLines)) break;
-      if (next[end] !== undefined && (end === words.length || words[end - 1]!.frameAlignedRange.end <= words[end]!.frameAlignedRange.start + 1e-9)) next[start] = end;
+      if (next[end] !== undefined && (!requireSample || hasSample)
+        && (end === words.length || words[end - 1]!.frameAlignedRange.end <= words[end]!.frameAlignedRange.start + 1e-9)) next[start] = end;
     }
   }
   if (next[0] === undefined) return undefined;

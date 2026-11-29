@@ -13,12 +13,36 @@ import {
   type FramekitRenderParameters,
   type TimelineIr,
 } from "@framekit/runtime";
-import { FfmpegMediaMetadataProbe, FfmpegRenderVerifier, FfmpegStoryboardRenderer, FfmpegTimelineRenderer } from "../../../adapters/headless/typescript/src/index.js";
+import { FfmpegMediaMetadataProbe, FfmpegRenderVerifier, FfmpegStoryboardRenderer, FfmpegTimelineRenderer, FfmpegRenderFrameExtractor } from "../../../adapters/headless/typescript/src/index.js";
 import { resolveFontFile } from "../../../adapters/headless/typescript/src/ffmpeg-renderer.js";
 import { compileTimelineIrToFcpxml, FcpxmlDocumentAdapter } from "@framekit/final-cut/fcpxml";
 
 const execFileAsync = promisify(execFile);
 const mediaFixtures = createMediaFixturePool();
+
+test("render review selects the containing frame for one-frame titles and the final frame", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-frame-interval-"));
+  try {
+    const video = join(directory, "frames.mp4");
+    const ffmpeg = process.env.FFMPEG_BIN || "ffmpeg";
+    await execFileAsync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "color=red:s=64x64:r=30:d=0.1", "-vf", "drawbox=color=blue:t=fill:enable='eq(n,1)',drawbox=color=green:t=fill:enable='eq(n,2)'", "-c:v", "libx264", "-threads", "1", "-pix_fmt", "yuv420p", video]);
+    const times = [0.1 / 30, 0.5 / 30, 0.9 / 30, 1.1 / 30, 1.5 / 30, 1.9 / 30, 2.1 / 30, 2.5 / 30, 2.9 / 30];
+    const frames = await new FfmpegRenderFrameExtractor().extract(video, times);
+    for (let index = 0; index < frames.length; index++) {
+      const image = join(directory, `${index}.png`);
+      await writeFile(image, Buffer.from(frames[index]!.data, "base64"));
+      const pixel = await execFileAsync(ffmpeg, ["-v", "error", "-i", image, "-vf", "crop=2:2:0:0,format=rgb24", "-frames:v", "1", "-f", "rawvideo", "pipe:1"], { encoding: "buffer" });
+      const [r, g, b] = pixel.stdout;
+      if (index < 3) assert.ok(r! > 180 && g! < 50 && b! < 50, `frame ${index} is not red`);
+      else if (index < 6) assert.ok(b! > 180 && r! < 50 && g! < 50, `frame ${index} is not blue`);
+      else assert.ok(g! > 80 && r! < 50 && b! < 50, `frame ${index} is not green`);
+    }
+    const wrongTimestamp = join(directory, "wrong-timestamp.sh");
+    await writeFile(wrongTimestamp, "#!/bin/sh\nprintf 'n: 0 pts: 999\\n' >&2\n");
+    await chmod(wrongTimestamp, 0o755);
+    await assert.rejects(new FfmpegRenderFrameExtractor({ ffmpegPath: wrongTimestamp }).extract(video, [0.1 / 30]), /HEADLESS_RENDER_FRAMES_FAILED/);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
 
 test("media probe retains declared video color metadata", async () => {
   const directory = await mkdtemp(join(tmpdir(), "framekit-color-probe-"));
@@ -280,6 +304,86 @@ test("FFmpeg renders a supported mixed-script title without tofu", async () => {
     assert.deepEqual(title?.durationTime, { value: "1", timescale: "2" });
   } finally {
     await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("basic titles retain contrast over bright and dark footage", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-basic-title-contrast-"));
+  try {
+    for (const color of ["white", "black"]) {
+      const media = join(directory, `${color}.mp4`);
+      await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-f", "lavfi", "-i", `color=${color}:s=320x180:r=30:d=2`,
+        "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-t", "2", "-c:v", "libx264", "-threads", "1", "-c:a", "aac", media]);
+      const source = await timeline(media, media);
+      source.sequence.transitions = [];
+      delete source.sequence.occurrences[0]!.transform;
+      source.sequence.titles = [{ id: "caption", text: "READABLE WORDS", startTime: { value: "1", timescale: "4" }, durationTime: { value: "1", timescale: "2" }, lane: 1 }];
+      const output = join(directory, `${color}-title.mp4`);
+      const renderer = new FfmpegTimelineRenderer();
+      const request = createFramekitRenderRequest({ timeline: source, target: { projectId: source.project.id, sequenceId: source.sequence.id }, parameters: parameters(output) });
+      await renderer.render(createFramekitRenderPlan(request, renderer.capabilities(request)));
+      const active = await frameAt(output, 0.4, directory, `${color}-active`);
+      const inactive = await frameAt(output, 0.8, directory, `${color}-inactive`);
+      let visible = 0; let outside = 0;
+      for (let y = 55; y < 95; y++) for (let x = 60; x < 260; x++) {
+        const a = ppmPixel(active, x, y); const b = ppmPixel(inactive, x, y);
+        if (color === "white" ? Math.max(a.r, a.g, a.b) < 120 : Math.min(a.r, a.g, a.b) > 180) visible++;
+        if (color === "white" ? Math.max(b.r, b.g, b.b) < 120 : Math.min(b.r, b.g, b.b) > 180) outside++;
+      }
+      assert.ok(visible > 25, `${color} footage must show contrasting title pixels: ${visible}`);
+      assert.equal(outside, 0, "title contrast must disappear outside its interval");
+      if (color === "white") {
+        const positioned = structuredClone(source);
+        positioned.sequence.titles![0]!.position = { x: 0, y: -0.55 };
+        const positionedOutput = join(directory, "positioned-title.mp4");
+        const positionedRequest = createFramekitRenderRequest({ timeline: positioned, target: { projectId: positioned.project.id, sequenceId: positioned.sequence.id }, parameters: parameters(positionedOutput) });
+        await renderer.render(createFramekitRenderPlan(positionedRequest, renderer.capabilities(positionedRequest)));
+        const positionedActive = await frameAt(positionedOutput, 0.4, directory, "positioned-active");
+        const positionedInactive = await frameAt(positionedOutput, 1.4, directory, "positioned-inactive");
+        let positionedVisible = 0; let positionedOutside = 0;
+        for (let y = 115; y < 165; y++) for (let x = 40; x < 280; x++) {
+          const a = ppmPixel(positionedActive, x, y); const b = ppmPixel(positionedInactive, x, y);
+          if (Math.max(a.r, a.g, a.b) < 120) positionedVisible++;
+          if (Math.max(b.r, b.g, b.b) < 120) positionedOutside++;
+        }
+        assert.ok(positionedVisible > 25, `positioned text must retain its dark outline: ${positionedVisible}`);
+        assert.equal(positionedOutside, 0);
+        positioned.sequence.titles![0]!.style = { fontSize: 11 };
+        const sizedOutput = join(directory, "positioned-sized-title.mp4");
+        const sizedRequest = createFramekitRenderRequest({ timeline: positioned, target: { projectId: positioned.project.id, sequenceId: positioned.sequence.id }, parameters: parameters(sizedOutput) });
+        await renderer.render(createFramekitRenderPlan(sizedRequest, renderer.capabilities(sizedRequest)));
+        const sizedActive = await frameAt(sizedOutput, 0.4, directory, "positioned-sized-active");
+        let sizedVisible = 0;
+        for (let y = 115; y < 165; y++) for (let x = 40; x < 280; x++) {
+          const pixel = ppmPixel(sizedActive, x, y);
+          if (Math.max(pixel.r, pixel.g, pixel.b) < 120) sizedVisible++;
+        }
+        assert.ok(sizedVisible > 25, `positioned size-only text must retain its dark outline: ${sizedVisible}`);
+        const storyboard = await new FfmpegStoryboardRenderer().render(source, { width: 320, height: 180 });
+        const index = storyboard.samples.findIndex((sample) => sample.kind === "title");
+        assert.ok(index >= 0);
+        const sheet = join(directory, "storyboard.png"); const cropped = join(directory, "storyboard.ppm");
+        await writeFile(sheet, Buffer.from(storyboard.data, "base64"));
+        await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-i", sheet, "-vf", `crop=640:360:${index * 640}:0`, "-frames:v", "1", cropped]);
+        const sample = await readFile(cropped); let dark = 0;
+        for (let y = 110; y < 190; y++) for (let x = 120; x < 520; x++) {
+          const pixel = ppmPixel(sample, x, y); if (Math.max(pixel.r, pixel.g, pixel.b) < 120) dark++;
+        }
+        assert.ok(dark > 100, `storyboard must show contrasting title pixels: ${dark}`);
+        assert.ok(storyboard.limitations.some((text) => /outline.*headless.*FCPXML/i.test(text)));
+      }
+    }
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test("changed basic title rendering rejects old renderer plans", async () => {
+  const timeline = timelineWithoutMedia();
+  const request = createFramekitRenderRequest({ timeline, target: { projectId: timeline.project.id, sequenceId: timeline.sequence.id }, parameters: parameters("/tmp/framekit-title-old-plan.mp4") });
+  const current = new FfmpegTimelineRenderer();
+  for (const version of ["0.1.0", "0.2.0"]) {
+    const previous = new FfmpegTimelineRenderer({ version });
+    const oldPlan = createFramekitRenderPlan(request, previous.capabilities(request));
+    await assert.rejects(current.render(oldPlan), /HEADLESS_RENDER_PLAN_MISMATCH.*renderer version/);
   }
 });
 
@@ -707,7 +811,21 @@ test("FFmpeg Timeline IR renderer honors explicit output frame rate without muta
   }
 });
 
-test("FFmpeg renderer fills a trailing video gap with black while music continues", async () => {
+test("FFmpeg renderer rejects a trailing primary video gap", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-reject-tail-"));
+  try {
+    await mediaFixtures.copyTo(directory);
+    const source = await timeline(join(directory, "fixture-red-440hz.mp4"), join(directory, "fixture-blue-880hz.mp4"));
+    source.sequence.durationTime = { value: "5", timescale: "2" };
+    const output = join(directory, "output.mp4");
+    const renderer = new FfmpegTimelineRenderer();
+    const request = createFramekitRenderRequest({ timeline: source, target: { projectId: source.project.id, sequenceId: source.sequence.id }, parameters: parameters(output) });
+    await assert.rejects(renderer.render(createFramekitRenderPlan(request, renderer.capabilities(request))), /HEADLESS_RENDER_UNSUPPORTED.*trailing.*gap/i);
+    await assert.rejects(readFile(output), /ENOENT/);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test("FFmpeg renderer rejects a trailing gap even when music continues", async () => {
   const directory = await mkdtemp(join(tmpdir(), "framekit-ffmpeg-renderer-tail-"));
   try {
     await mediaFixtures.copyTo(directory);
@@ -743,30 +861,8 @@ test("FFmpeg renderer fills a trailing video gap with black while music continue
     });
     const plan = createFramekitRenderPlan(request, renderer.capabilities(request));
 
-    await renderer.render(plan);
-
-    const probe = await execFileAsync(process.env.FFPROBE_BIN || "ffprobe", [
-      "-v", "error",
-      "-show_entries", "stream=codec_type,width,height,r_frame_rate,sample_rate,channels",
-      "-show_entries", "format=duration",
-      "-of", "json",
-      outputPath,
-    ], { cwd: repositoryRoot, env: process.env });
-    const metadata = JSON.parse(probe.stdout) as {
-      streams: Array<Record<string, string | number>>;
-      format: { duration: string };
-    };
-    assert.ok(Number(metadata.format.duration) > 2.45 && Number(metadata.format.duration) < 2.55);
-
-    const tailFrame = await frameAt(outputPath, 2.25, directory, "black-tail");
-    const tailPixel = ppmPixel(tailFrame, 160, 90);
-    assert.ok(tailPixel.r < 20 && tailPixel.g < 20 && tailPixel.b < 20, `expected black video after the final clip, got ${JSON.stringify(tailPixel)}`);
-
-    const tailAudio = await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", [
-      "-v", "error", "-ss", "2", "-t", "0.4", "-i", outputPath,
-      "-vn", "-ac", "1", "-ar", "48000", "-f", "f32le", "pipe:1",
-    ], { cwd: repositoryRoot, env: process.env, encoding: "buffer", maxBuffer: 2 * 1024 * 1024 });
-    assert.ok(frequencyAmplitude(tailAudio.stdout as unknown as Buffer, 1_760, 48_000) > 0.002, "independent music should continue through the black video tail");
+    await assert.rejects(renderer.render(plan), /HEADLESS_RENDER_UNSUPPORTED.*trailing.*gap/i);
+    await assert.rejects(readFile(outputPath), /ENOENT/);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -782,7 +878,7 @@ test("FFmpeg preserves a silent tail after short music ends", async () => {
       "sine=frequency=1760:sample_rate=48000:duration=0.5", "-c:a", "pcm_s16le", "-y", musicPath,
     ], { cwd: repositoryRoot, env: process.env });
     const source = await timeline(join(directory, "fixture-red-440hz.mp4"), join(directory, "fixture-blue-880hz.mp4"));
-    source.sequence.durationTime = { value: "5", timescale: "2" };
+    source.sequence.durationTime = { value: "2", timescale: "1" };
     const music = audioResource("short-music", musicPath, await digest(musicPath));
     music.metadata.durationTime = { value: "1", timescale: "2" };
     source.resources.push(music);
@@ -794,10 +890,10 @@ test("FFmpeg preserves a silent tail after short music ends", async () => {
     const request = createFramekitRenderRequest({ timeline: source, target: { projectId: source.project.id, sequenceId: source.sequence.id }, parameters: parameters(outputPath) });
     await renderer.render(createFramekitRenderPlan(request, renderer.capabilities(request)));
     const duration = await execFileAsync(process.env.FFPROBE_BIN || "ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", outputPath], { cwd: repositoryRoot, env: process.env });
-    assert.ok(Math.abs(Number(duration.stdout) - 2.5) < 0.05, "short music must not shorten the timeline");
+    assert.ok(Math.abs(Number(duration.stdout) - 2) < 0.05, "short music must not shorten the timeline");
     const samples = async (start: string) => (await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-ss", start, "-t", "0.3", "-i", outputPath, "-vn", "-ac", "1", "-ar", "48000", "-f", "f32le", "pipe:1"], { cwd: repositoryRoot, env: process.env, encoding: "buffer", maxBuffer: 2 * 1024 * 1024 })).stdout as unknown as Buffer;
     assert.ok(frequencyAmplitude(await samples("0.1"), 1760, 48000) > 0.002, "short music should be audible in its window");
-    assert.ok(frequencyAmplitude(await samples("2.1"), 1760, 48000) < 0.0002, "music should not extend into the silent tail");
+    assert.ok(frequencyAmplitude(await samples("1.5"), 1760, 48000) < 0.0002, "music should not extend into the silent tail");
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

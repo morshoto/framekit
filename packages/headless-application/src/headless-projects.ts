@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { constants } from "node:fs";
 import { readdir, readFile, rename, writeFile, mkdir, link, unlink, realpath, stat, lstat, open } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -10,6 +11,7 @@ import {
   ProjectTransactionService,
   createFramekitRenderRequest,
   renderAndVerifyFramekitProject,
+  reverifyBriefArtifactObservation,
   type ContextRevision,
   type FramekitProjectDocument,
   type FramekitRenderArtifactVerifier,
@@ -66,7 +68,12 @@ export interface HeadlessProjectServiceOptions {
   renderer?: FramekitRenderProvider;
   verifier?: FramekitRenderArtifactVerifier;
   storyboard?: StoryboardRenderer;
+  renderFrames?: RenderedFrameExtractor;
   clock?: () => string;
+}
+
+export interface RenderedFrameExtractor {
+  extract(path: string, times: number[], signal?: AbortSignal): Promise<Array<{ data: string; mimeType: "image/png" }>>;
 }
 
 export interface StoryboardRenderer {
@@ -97,6 +104,9 @@ function editConsequences(timeline: TimelineIr): string[] {
       warnings.push(`HEADLESS_RENDER_UNSUPPORTED: primary lane ${start > end ? "gap" : "overlap"} at ${item.id}; render requires contiguous primary occurrences`);
     }
     end = start + seconds(item.durationTime);
+  }
+  if (primary.length && seconds(timeline.sequence.durationTime) - end > 1e-7) {
+    warnings.push("HEADLESS_RENDER_UNSUPPORTED: trailing primary lane gap; render requires video through the sequence end");
   }
   if (timeline.sequence.transitions?.length) {
     try {
@@ -163,6 +173,8 @@ export interface HeadlessProjectWorkflow {
     expectedRevision?: ContextRevision,
   ): Promise<HeadlessRenderRecord>;
   inspectRender(renderId: string): Promise<HeadlessRenderRecord>;
+  reverifyRender(renderId: string): Promise<HeadlessRenderReverification>;
+  renderFrames(renderId: string, selection: { times?: number[]; titleOffset?: number; titlePhase?: "early" | "middle" | "late" }, signal?: AbortSignal): Promise<{ renderId: string; artifactDigest: string; samples: Array<{ requestedSeconds: number; titleId?: string; text?: string; startSeconds?: number; endSeconds?: number; titlePhase?: "early" | "middle" | "late" }>; images: Array<{ data: string; mimeType: "image/png" }>; totalTitles?: number; hasMore?: boolean; nextTitleOffset?: number; revision: ContextRevision; durationSeconds: number; notice: string }>;
 }
 
 export interface HeadlessProjectSummary {
@@ -199,6 +211,17 @@ export interface HeadlessRenderRecord {
   createdAt: string;
   status: "passed" | "failed" | "unavailable";
   outcome: unknown;
+}
+
+export function isMissingHeadlessRenderRecord(error: unknown): boolean {
+  return error instanceof Error && error.message.startsWith("HEADLESS_RENDER_NOT_FOUND: ");
+}
+
+export interface HeadlessRenderReverification {
+  renderId: string;
+  status: "verified" | "unavailable";
+  observation?: NonNullable<Awaited<ReturnType<typeof reverifyBriefArtifactObservation>>>;
+  notice: string;
 }
 
 export interface HeadlessRoughCutRequest {
@@ -359,6 +382,7 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
   private readonly renderer?: FramekitRenderProvider;
   private readonly verifier?: FramekitRenderArtifactVerifier;
   private readonly storyboard?: StoryboardRenderer;
+  private readonly frameExtractor?: RenderedFrameExtractor;
   private readonly clock: () => string;
   private readonly approvedEdits = new Map<string, { projectId: string; sequenceId: string; command: HeadlessProjectEditCommand; baseDigest: string; resultDigest: string; expiresAt: number }>();
 
@@ -369,6 +393,7 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
     this.renderer = options.renderer;
     this.verifier = options.verifier;
     this.storyboard = options.storyboard;
+    this.frameExtractor = options.renderFrames;
     this.clock = options.clock ?? (() => new Date().toISOString());
   }
 
@@ -1069,6 +1094,66 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new Error(`HEADLESS_RENDER_NOT_FOUND: render record does not exist: ${renderId}`);
       throw error;
     }
+  }
+
+  /** Recheck current bytes against a historical record; this does not authenticate that record. */
+  public async reverifyRender(renderId: string): Promise<HeadlessRenderReverification> {
+    const notice = "Point-in-time artifact check against a historical record; it does not authenticate the record, editing approvals, brief conformance, or native execution.";
+    const unavailable = (): HeadlessRenderReverification => ({ renderId, status: "unavailable", notice });
+    validateRenderId(renderId);
+    if (!this.verifier) return unavailable();
+    let record: HeadlessRenderRecord;
+    try { record = await this.inspectRender(renderId); }
+    catch (error) { if (isMissingHeadlessRenderRecord(error)) return unavailable(); throw error; }
+    if (!record || record.renderId !== renderId || record.status !== "passed" || !record.outcome || typeof record.outcome !== "object") return unavailable();
+    const outcome = record.outcome as FramekitRenderAndVerifyResult;
+    if (!outcome.plan || record.projectId !== outcome.plan.target?.projectId || record.sequenceId !== outcome.plan.target?.sequenceId
+      || !isDeepStrictEqual(record.requestedRevision, outcome.plan.projectRevision)) return unavailable();
+    const observation = await reverifyBriefArtifactObservation(outcome, this.verifier);
+    if (!observation) return unavailable();
+    try {
+      if (!isDeepStrictEqual(record, await this.inspectRender(renderId))) return unavailable();
+    } catch (error) { if (isMissingHeadlessRenderRecord(error)) return unavailable(); throw error; }
+    return { renderId, status: "verified", observation, notice };
+  }
+
+  /** Inspect actual rendered frames without editing the project or trusting a stale artifact. */
+  public async renderFrames(renderId: string, selection: { times?: number[]; titleOffset?: number; titlePhase?: "early" | "middle" | "late" }, signal?: AbortSignal) {
+    selection = structuredClone(selection);
+    const { times: requested, titleOffset, titlePhase } = selection;
+    if ((requested === undefined) === (titleOffset === undefined)
+      || (requested !== undefined && (!Array.isArray(requested) || requested.length < 1 || requested.length > 12 || requested.some((time) => !Number.isFinite(time) || time < 0)))
+      || (titleOffset !== undefined && (!Number.isSafeInteger(titleOffset) || titleOffset < 0))
+      || (titlePhase !== undefined && (titleOffset === undefined || !["early", "middle", "late"].includes(titlePhase)))) {
+      throw new Error("HEADLESS_RENDER_FRAMES_INVALID: provide times or a title offset");
+    }
+    if (!this.frameExtractor) throw new Error("HEADLESS_RENDER_FRAMES_UNAVAILABLE: frame extraction is not configured");
+    const record = await this.inspectRender(renderId);
+    const before = await this.reverifyRender(renderId);
+    if (before.status !== "verified" || !before.observation || !isDeepStrictEqual(record, await this.inspectRender(renderId))) {
+      throw new Error("HEADLESS_RENDER_FRAMES_UNAVAILABLE: artifact could not be reverified");
+    }
+    const outcome = record.outcome as FramekitRenderAndVerifyResult;
+    const path = outcome.render?.output?.path;
+    if (!path || !outcome.plan) throw new Error("HEADLESS_RENDER_FRAMES_UNAVAILABLE: rendered output path or plan is unavailable");
+    const seconds = (value: { value: string; timescale: string }) => Number(value.value) / Number(value.timescale);
+    const titles = [...(outcome.plan.timeline.sequence.titles ?? [])].sort((a, b) => seconds(a.startTime) - seconds(b.startTime) || a.id.localeCompare(b.id));
+    if (titleOffset !== undefined && titleOffset >= titles.length) throw new Error("HEADLESS_RENDER_FRAMES_INVALID: title offset is outside the render");
+    const selected = titleOffset === undefined ? undefined : titles.slice(titleOffset, titleOffset + 12);
+    const phase = titlePhase ?? "middle";
+    const fraction = phase === "early" ? 0.1 : phase === "late" ? 0.9 : 0.5;
+    const samples = selected ? selected.map((title) => ({ requestedSeconds: seconds(title.startTime) + seconds(title.durationTime) * fraction, titleId: title.id, text: title.text, startSeconds: seconds(title.startTime), endSeconds: seconds(title.startTime) + seconds(title.durationTime), titlePhase: phase }))
+      : requested!.map((requestedSeconds) => ({ requestedSeconds }));
+    if (samples.some(({ requestedSeconds }) => !Number.isFinite(requestedSeconds) || requestedSeconds < 0 || requestedSeconds >= before.observation!.durationSeconds)) {
+      throw new Error("HEADLESS_RENDER_FRAMES_INVALID: time is outside the rendered duration");
+    }
+    const images = await this.frameExtractor.extract(path, samples.map((sample) => sample.requestedSeconds), signal);
+    const after = await this.reverifyRender(renderId);
+    if (images.length !== samples.length || after.status !== "verified" || !isDeepStrictEqual(before.observation, after.observation)
+      || !isDeepStrictEqual(record, await this.inspectRender(renderId))) throw new Error("HEADLESS_RENDER_FRAMES_UNAVAILABLE: artifact changed during frame extraction");
+    return { renderId, artifactDigest: before.observation.fileDigest, revision: structuredClone(before.observation.revision), durationSeconds: before.observation.durationSeconds, samples, images,
+      ...(selected ? { totalTitles: titles.length, hasMore: titleOffset! + selected.length < titles.length, ...(titleOffset! + selected.length < titles.length ? { nextTitleOffset: titleOffset! + selected.length } : {}) } : {}),
+      notice: "Actual rendered frames are sampled for the requested times; they do not assess motion, audio, unsampled frames, or native editing." };
   }
 
   private async assertOutputSeparation(project: FramekitProjectDocument, paths: string[]): Promise<void> {

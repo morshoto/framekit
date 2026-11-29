@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { InMemoryEditorAdapter } from "@framekit/testkit";
 import {
   createCommandAnalyzers,
+  selectAnalyzerEnvironment,
   createFinalCutLiveAdapter,
   FcpxmlDocumentAdapter,
   FinalCutAssetRegistry,
@@ -35,7 +36,7 @@ import { HeadlessDecisionPlanService } from "./headless-decision-plan.js";
 import { projectSnapshotFromTimelineIr } from "./headless-project-snapshot.js";
 import { createCanonicalSessionChangeSource } from "./headless-sessions.js";
 import { createCanonicalNativeSnapshotReader } from "./canonical-native-snapshot.js";
-import { FfmpegMediaMetadataProbe, FfmpegRenderVerifier, FfmpegTimelineRenderer, FfmpegStoryboardRenderer } from "@framekit/headless-renderer";
+import { FfmpegMediaMetadataProbe, FfmpegRenderVerifier, FfmpegTimelineRenderer, FfmpegStoryboardRenderer, FfmpegRenderFrameExtractor, inspectSourceSignal } from "@framekit/headless-renderer";
 import { shouldConfigureFinalCutProjectPublisher } from "./final-cut-runtime-config.js";
 
 const fixture = new InMemoryEditorAdapter({
@@ -215,6 +216,8 @@ const analyzers = liveMode
       speechVadModelAssetSha256: process.env.FRAMEKIT_SILERO_VAD_MODEL?.trim() && process.env.FRAMEKIT_SILERO_VAD_SHA256?.trim()
         ? process.env.FRAMEKIT_SILERO_VAD_SHA256.trim().toLowerCase() : undefined,
       speechRequireVad: process.env.FRAMEKIT_SPEECH_REQUIRE_VAD === "1",
+      ...(process.env.FRAMEKIT_SPEECH_ENV_ALLOWLIST !== undefined
+        ? { speechEnvironment: selectAnalyzerEnvironment(process.env.FRAMEKIT_SPEECH_ENV_ALLOWLIST, process.env) } : {}),
       audioCommand: process.env.FRAMEKIT_AUDIO_ANALYZER,
       audioProviderVersion: process.env.FRAMEKIT_AUDIO_ANALYZER_VERSION,
       visualCommand: process.env.FRAMEKIT_VISUAL_ANALYZER,
@@ -239,6 +242,7 @@ const headlessProjects = new HeadlessProjectService({
   mediaProbe: new FfmpegMediaMetadataProbe(),
   renderer: new FfmpegTimelineRenderer(),
   storyboard: new FfmpegStoryboardRenderer(),
+  renderFrames: new FfmpegRenderFrameExtractor(),
   verifier: new FfmpegRenderVerifier(),
 });
 const disposableNative = liveMode && !headlessFinalCut && !fcpxmlPath && nativeEditor
@@ -348,6 +352,8 @@ const server = createMcpServer(runtime, {
     openProject: (projectId) => headlessProjects.open(projectId),
     withProjectLock: (projectId, operation) => headlessProjects.withProjectLock(projectId, operation),
     storeForProject: briefStoreForProject,
+    inspectSourceSignal,
+    render: { inspect: (renderId) => headlessProjects.inspectRender(renderId), reverify: (renderId) => headlessProjects.reverifyRender(renderId) },
   }),
   analysisEvidence: { index: semanticMediaIndexStore, artifacts: analysisArtifacts,
     currentProvider: currentAnalysisProvider },

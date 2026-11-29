@@ -951,6 +951,17 @@
       "network": "none"
     },
     {
+      "path": "tests/adapters/final-cut/positioned-title-export.test.ts",
+      "owner": "adapters/final-cut/typescript",
+      "reviewed": true,
+      "tags": ["unit"],
+      "evidence": "fixture",
+      "dependsOn": ["adapters/final-cut/typescript", "packages/runtime"],
+      "requires": [],
+      "platforms": ["any"],
+      "network": "none"
+    },
+    {
       "path": "tests/adapters/final-cut/project-catalog-reconciliation.test.ts",
       "owner": "packages/runtime",
       "tags": [
@@ -1385,6 +1396,21 @@
         "packages/runtime",
         "packages/testkit"
       ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/mcp/tools/caption-conflict.test.ts",
+      "owner": "apps/mcp-server",
+      "reviewed": true,
+      "tags": [
+        "unit"
+      ],
+      "evidence": "fixture",
+      "dependsOn": ["apps/mcp-server", "packages/runtime"],
+      "requires": [],
       "platforms": [
         "any"
       ],
@@ -2530,6 +2556,23 @@
       "network": "none"
     },
     {
+      "path": "tests/runtime/planning/brief-timeline-coverage.test.ts",
+      "owner": "packages/runtime",
+      "tags": [
+        "unit"
+      ],
+      "requires": [],
+      "reviewed": true,
+      "evidence": "fixture",
+      "dependsOn": [
+        "packages/runtime"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/runtime/planning/caption-planning.test.ts",
       "owner": "packages/runtime",
       "tags": [
@@ -3117,6 +3160,28 @@
       "network": "none"
     },
     {
+      "path": "tests/tooling/benchmarks/ai-caption-quality.test.mjs",
+      "owner": "scripts/benchmarks",
+      "reviewed": true,
+      "tags": [
+        "integration"
+      ],
+      "evidence": "process",
+      "dependsOn": [
+        "scripts/benchmarks",
+        "packages/runtime",
+        "adapters/headless"
+      ],
+      "requires": [
+        "ffmpeg",
+        "ffprobe"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/tooling/benchmarks/ai-cut-proxy.test.mjs",
       "owner": "scripts/benchmarks",
       "reviewed": true,
@@ -3124,7 +3189,9 @@
         "unit"
       ],
       "evidence": "fixture",
-      "dependsOn": ["scripts/benchmarks"],
+      "dependsOn": [
+        "scripts/benchmarks"
+      ],
       "requires": [],
       "platforms": [
         "any"
@@ -3165,6 +3232,78 @@
         "any"
       ],
       "network": "none"
+    },
+    {
+      "path": "tests/tooling/benchmarks/ai-evidence-quality.test.mjs",
+      "owner": "scripts/benchmarks",
+      "reviewed": true,
+      "tags": [
+        "unit"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "scripts/benchmarks",
+        "packages/runtime"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/tooling/benchmarks/ai-music-quality.test.mjs",
+      "owner": "scripts/benchmarks",
+      "reviewed": true,
+      "tags": [
+        "unit"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "scripts/benchmarks",
+        "packages/runtime",
+        "adapters/headless"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/tooling/benchmarks/ai-transcription-metrics.test.mjs",
+      "owner": "scripts/benchmarks",
+      "reviewed": true,
+      "tags": [
+        "unit"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "scripts/benchmarks"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/tooling/ci/assign-efficiency.test.mjs",
+      "tags": [
+        "documentation",
+        "unit"
+      ],
+      "owner": "scripts/ci",
+      "reviewed": true,
+      "evidence": "static",
+      "dependsOn": [
+        "scripts"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none",
+      "requires": []
     },
     {
       "path": "tests/tooling/ci/ci-policy.test.mjs",
@@ -3298,43 +3437,25 @@
       "network": "none"
     },
     {
-      "path": "tests/tooling/ci/golden-corpus-ci.test.ts",
-      "owner": "scripts",
-      "tags": [
-        "fixture-e2e",
-        "integration"
-      ],
-      "requires": [],
-      "reviewed": true,
-      "evidence": "static",
-      "dependsOn": [
-        "scripts"
-      ],
-      "platforms": [
-        "any"
-      ],
-      "network": "none"
-    },
-    {
-      "path": "tests/tooling/ci/pr-milestone-sync.test.ts",
-      "owner": "scripts",
-      "tags": [
-        "fixture-e2e",
-        "integration"
-      ],
-      "requires": [],
-      "reviewed": true,
-      "evidence": "static",
-      "dependsOn": [
-        "scripts"
-      ],
-      "platforms": [
-        "any"
-      ],
-      "network": "none"
-    },
-    {
       "path": "tests/tooling/ci/github-request-policy.test.mjs",
+      "owner": "scripts",
+      "tags": [
+        "fixture-e2e",
+        "integration"
+      ],
+      "requires": [],
+      "reviewed": true,
+      "evidence": "static",
+      "dependsOn": [
+        "scripts"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/tooling/ci/golden-corpus-ci.test.ts",
       "owner": "scripts",
       "tags": [
         "fixture-e2e",
@@ -4000,6 +4121,25 @@
         "packages/runtime",
         "packages/testkit"
       ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/workflows/creative-brief/session-evidence.test.ts",
+      "owner": "apps/mcp-server",
+      "reviewed": true,
+      "tags": [
+        "unit"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "apps/mcp-server",
+        "packages/headless-application",
+        "packages/runtime"
+      ],
+      "requires": [],
       "platforms": [
         "any"
       ],

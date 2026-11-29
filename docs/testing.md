@@ -201,6 +201,14 @@ Backlog; closing selects Done. To signal local work before opening a PR, add
 label. Removing the last status label resets it to Backlog. Manual dispatch
 backfills existing issue cards, using a single status label first or seeding a
 missing label from the board. Multiple labels are reported as conflicts.
+To retry milestone synchronization for an open, same-repository PR without
+running the issue backfill, dispatch `gh workflow run assign.yml --ref main -f
+pr_number=123`. The repair reads the current PR body and skips closed, missing,
+or fork PRs. It is an operator-triggered retry; it does not guarantee automatic
+recovery of a missed event. Repository label definitions are reconciled on
+changes to `.github/labels/labels.json`, by `gh workflow run
+repository-labels.yml --ref main`, and on a six-hour schedule. GitHub may delay
+or skip scheduled runs, so the schedule is not a hard recovery deadline.
 
 The `PR project status` workflow updates existing open issue cards referenced
 in a PR body (`Refs #123`, closing keywords, same-repository qualified references
@@ -445,3 +453,26 @@ range support. The dataset-viewer alternative `editorial-subset.mjs` only works
 while its upstream row response still refers to the pinned revision; it fails
 closed if that revision changes. Neither path establishes editorial quality or
 native acceptance.
+
+### Exploratory transcription screening
+
+For the exploratory, non-held-out AMI windows in
+`scripts/benchmarks/ai-editing/transcription-windows.json`, place the pinned
+meeting WAV files and `ami-manual.zip` in an asset directory. Use a local MLX
+Whisper environment and a local model directory; model downloads are disabled.
+For each configuration, choose a new output directory:
+
+```sh
+node --import tsx scripts/benchmarks/ai-editing/run-transcription-ami.mjs \
+  ASSET_DIR EN2002a 60 PYTHON MODEL_DIR NEW_OUTPUT_DIR
+```
+
+A final optional argument supplies the model's initial prompt. The runner
+checks source and annotation hashes, records the decoded window and model
+hashes, and reports filler matches and unmatched predictions, non-filler word
+errors, insertion and repetition screening, and matched-word timing errors
+separately. Its reference text is manually transcribed but timestamps are
+machine-aligned; mixed speakers and selected windows limit comparison. Unmatched
+predictions are not confirmed hallucinations or false positives, and measured
+timing differences do not establish safe edit boundaries. The output contains
+local audio and transcripts and should not be committed.

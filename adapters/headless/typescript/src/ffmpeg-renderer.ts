@@ -5,7 +5,7 @@ import { access, link, lstat, mkdtemp, readFile, rename, rm, stat, unlink, write
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, extname, join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { inspectTitleFont as inspectTitleFontBytes, titleGlyphProblem, titleFitProblem } from "./title-glyphs.js";
+import { basicTitleOutlineWidth, hasBasicTitleOutline, inspectTitleFont as inspectTitleFontBytes, titleGlyphProblem, titleFitProblem } from "./title-glyphs.js";
 import { HEADLESS_AUDIO_CHANNELS, HEADLESS_AUDIO_CODEC, HEADLESS_AUDIO_SAMPLE_RATE } from "./audio-output.js";
 import {
   createFramekitRenderResult,
@@ -65,7 +65,7 @@ export class FfmpegTimelineRenderer implements FramekitRenderProvider {
 
   public constructor(options: FfmpegTimelineRendererOptions = {}) {
     this.ffmpegPath = options.ffmpegPath ?? process.env.FFMPEG_BIN ?? "ffmpeg";
-    this.version = options.version ?? "0.1.0";
+    this.version = options.version ?? "0.3.0";
     this.environment = { ...process.env, ...options.env };
     this.fontFile = resolveFontFile(options.env?.FRAMEKIT_RENDER_FONT ?? process.env.FRAMEKIT_RENDER_FONT);
   }
@@ -208,7 +208,6 @@ interface RenderModel {
   resources: Map<string, TimelineIrResource>;
   sourcePaths: string[];
   duration: number;
-  tailDuration: number;
   frameRate: { value: string; timescale: string };
   width: number;
   height: number;
@@ -301,6 +300,9 @@ async function prepareRenderModel(plan: FramekitRenderPlan): Promise<RenderModel
     throw new FfmpegRenderError("HEADLESS_RENDER_UNSUPPORTED", "all primary occurrences must agree on audio availability");
   }
   const tailDuration = duration - previousEnd;
+  if (tailDuration > 1e-7) {
+    throw new FfmpegRenderError("HEADLESS_RENDER_UNSUPPORTED", "trailing primary video gap before sequence end");
+  }
   if (tailDuration < -1e-7) {
     throw new FfmpegRenderError("HEADLESS_RENDER_UNSUPPORTED", "primary occurrences exceed the sequence duration");
   }
@@ -326,7 +328,6 @@ async function prepareRenderModel(plan: FramekitRenderPlan): Promise<RenderModel
     resources,
     sourcePaths,
     duration,
-    tailDuration: Math.max(0, tailDuration),
     frameRate: structuredClone(plan.parameters.frameRate),
     width: plan.parameters.width,
     height: plan.parameters.height,
@@ -473,8 +474,7 @@ function buildFfmpegArguments(
 
   const transition = model.timeline.sequence.transitions?.[0];
   const videoBase = addVideoComposition(filters, videoLabels, model, transition);
-  const videoWithTail = addBlackVideoTail(filters, videoBase, model.tailDuration);
-  const videoOutput = addTitleOverlays(filters, videoWithTail, model, fontFile, titleTextFiles);
+  const videoOutput = addTitleOverlays(filters, videoBase, model, fontFile, titleTextFiles);
   let audioOutput: string | undefined;
   if (audioLabels.length > 0) audioOutput = addAudioComposition(filters, audioLabels, model, transition);
   if (musicLabels.length > 0) {
@@ -502,13 +502,6 @@ function addAudioMix(filters: string[], labels: string[], duration: number): str
   // Every music input is already padded through the sequence; avoid an
   // unbounded pad after the mix, which can stall FFmpeg under concurrency.
   filters.push(`${labels.join("")}amix=inputs=${labels.length}:duration=longest:dropout_transition=0:normalize=0,atrim=duration=${formatNumber(duration)},asetpts=PTS-STARTPTS[${output}]`);
-  return output;
-}
-
-function addBlackVideoTail(filters: string[], input: string, duration: number): string {
-  if (duration <= 1e-7) return input;
-  const output = "video-black-tail";
-  filters.push(`[${input}]tpad=stop_mode=add:stop_duration=${formatNumber(duration)}:color=black[${output}]`);
   return output;
 }
 
@@ -613,7 +606,7 @@ function addTitleOverlays(
     );
     const style = title.style;
     const color = escapeFilterValue(style?.color ?? "white");
-    const basicDefault = style === undefined && title.position === undefined;
+    const basicDefault = style === undefined;
     const size = formatNumber(style?.fontSize ?? (basicDefault ? model.height * 44 / 720 : 32));
     const x = title.position
       ? `${formatNumber(model.width / 2 + title.position.x * model.width / 2)}-(text_w/2)`
@@ -621,11 +614,12 @@ function addTitleOverlays(
     const y = title.position
       ? `${formatNumber(model.height / 2 - title.position.y * model.height / 2)}-(text_h/2)`
       : basicDefault ? "h/2-text_h" : "(h-text_h)/2";
+    const outline = hasBasicTitleOutline(title) ? `:borderw=${basicTitleOutlineWidth(model.height)}:bordercolor=black` : "";
     const output = `title-${index}`;
     const font = fontFile ? `fontfile='${escapeFilterValue(fontFile)}':` : "";
     const textFile = titleTextFiles[index];
     if (!textFile) throw new FfmpegRenderError("HEADLESS_RENDER_FAILED", `title text file is missing: ${index}`);
-    filters.push(`[${current}]drawtext=${font}textfile='${textFile}':expansion=none:fontcolor=${color}:fontsize=${size}:x=${x}:y=${y}:enable='gte(n,${startFrame})*lt(n,${endFrame})'[${output}]`);
+    filters.push(`[${current}]drawtext=${font}textfile='${textFile}':expansion=none:fontcolor=${color}:fontsize=${size}${outline}:x=${x}:y=${y}:enable='gte(n,${startFrame})*lt(n,${endFrame})'[${output}]`);
     current = output;
   }
   return current;

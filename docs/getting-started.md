@@ -117,6 +117,56 @@ or bind it to an edit approval. The guard is a foundation for a downstream
 integration, not a gate on those tools. Cooperating headless project writers are
 excluded during a guarded operation; external source changes and native operations
 require their own verification and operation-specific authorization.
+For a project-bound accepted brief, `headless.brief.inspect-timeline-coverage`
+reports whether each required source range appears in the current headless
+timeline, including across split occurrences. It checks source identity and
+timeline placement at that moment; it does not establish the meaning, visibility,
+audibility, rendered output, or native acceptance of that content.
+`headless.brief.inspect-render` compares a reverified render's duration and
+aspect ratio to an accepted brief bound to the same project revision and
+timeline. Source and caption conformance remain unavailable. For a brief that
+requires background music, a reverified output with no audio stream or a
+negative-infinite decoded true peak fails the music check. Non-silent output
+does not establish that music is present or audible, so that check otherwise
+remains unavailable. The result does not authenticate the editing approval
+chain or establish native acceptance.
+When the artifact is bound and reverified, the response also includes per-source
+`timelineCoverage` for that exact render plan. A `missing` range identifies a
+timeline gap for review; `present` only means the source range is placed in the
+timeline and does not establish what is visible or audible in the output.
+The `timelineMusic` list reports music-role occurrences, their placement,
+enabled state and uniquely registered source digest in that same bound timeline. An empty list means no occurrence has
+the music role; other source audio may still contain music. This list does not
+verify the content or audibility of the rendered mix. For up to four music
+occurrences, `sourceSignal` reports `silent` only when the exact source range
+decodes to digital zero, `nonzero` when it contains a nonzero sample, or
+`unavailable` when it cannot be measured. The check requires one mono or stereo
+audio stream with zero start offset, sample-aligned bounds and at most 32 MiB of
+decoded samples; it checks the source digest before and after decoding. It does
+not establish that the source is music or that it is audible in the output.
+For a background-music brief, the music check explains when there is no
+music-role occurrence, all such occurrences are disabled, or an enabled source
+range is digitally silent. These findings require review and do not establish
+whether another source supplies music. The list is also included in
+`headless.evidence.inspect` when the artifact and edit observations are bound.
+The overall result is `failed` when the reverified duration or aspect ratio does
+not match, or a required source range is missing from the bound timeline. It is
+`incomplete` when no such failure is established but other checks remain
+unavailable; neither status certifies rendered source, music or caption content.
+For same-process headless tracking, `headless.evidence.begin` starts at an
+explicitly confirmed, accepted brief and current revision; previous project
+history is outside its scope. After separately approving edits and rendering,
+reaccept the unchanged brief at the final revision and call
+`headless.evidence.inspect` with the session and render IDs. An observed chain
+requires contiguous tracked edits including a decision-bound edit, a render
+produced in the same process, and current artifact reverification. Untracked
+changes, unavailable verification, process restart, or session expiry make the
+chain unavailable. This is not tamper-proof, human authentication, complete
+brief conformance, content review, or evidence of a Final Cut operation.
+For an aspect-ratio mismatch, `headless.brief.preview-render-correction` can
+propose smaller even output dimensions for review. It does not render or edit,
+and the sizing change can stretch or distort footage. Duration correction is
+not generated; choose and separately approve any editorial change.
 If acceptance is interrupted, the brief may report
 `BRIEF_RECONCILIATION_REQUIRED` and remains unavailable until the interrupted
 state is inspected and reconciled; do not treat it as approval for an edit.
@@ -132,7 +182,14 @@ caption grouping options, and music placement and context options. Pass the
 appropriate. The server loads the current project and accepted brief; it
 rejects stale targets, mismatched configured analyzer descriptors, missing or
 changed pinned evidence, relevant changes to
-the current analysis index, and brief or project changes observed during planning. Review the returned decisions and warnings. If no safe cut is proposed, warnings can identify low-confidence words or a VAD-bounded pause that is too short; they are not proof that all speech was recognized. A warning may also flag a possible spoken correction when a recognized “no” follows a comma; it is a heuristic for review, can be wrong, and does not propose a correction cut.
+the current analysis index, and brief or project changes observed during planning. Review the returned decisions and warnings. If no safe cut is proposed, warnings can identify low-confidence words or a VAD-bounded pause that is too short; they are not proof that all speech was recognized. When VAD only partially overlaps an adjacent transcript word, a candidate retains both transcript and VAD boundaries, carries reduced confidence, and requires careful listening and review.
+To review a shorter retained pause, set `pauseMarginSeconds` from 0.1 to 0.2
+seconds in the decision input. The default is 0.2 seconds on each speech
+boundary. A smaller value reduces the cushion and adds a listening warning;
+the requested value changes the plan digest and must be included in the
+separate preview. Transcript, VAD and protected ranges remain excluded, but
+their timing estimates can be wrong and require human review. A warning may also flag a possible spoken correction when a recognized “no” follows a comma; it is a heuristic for review, can be wrong, and does not propose a correction cut.
+
 Set `includeFillerObservations: true` with a pinned `speechRef` to list
 potential fillers in the target occurrence. These observations report the
 recognized word, confidence and source/timeline ranges; they are not safe
@@ -141,10 +198,51 @@ segment is marked, while other protection is not evaluated. Partial or missing
 speech evidence does not produce observations. Transcription may omit fillers,
 so an empty list does not establish that no fillers were spoken. Review the
 actual speech, protection and context separately before considering any edit.
+To review an agent-suggested range, provide `agentCutProposals` with exact
+sequence `startTime`, `durationTime`, a rationale and an `intent` of `silence`,
+`filler` or `semantic`, plus complete pinned
+`speechRef` and `vadRef`. The plan reports overlapping recognized words and
+VAD speech, withholds protected or required source coverage, and keeps these
+proposals distinct from native cuts. Candidate boundaries inside recognized words
+are rejected without shifting the proposed range; silence or filler intents that
+conflict with recognized speech are rejected. Remaining candidates identify
+filler, semantic speech, VAD-only speech, or apparent silence as unverified;
+word times are estimates and missing or uncertain speech is not proof of safety.
+A frame-aligned proposal may touch either occurrence edge but cannot remove the
+entire occurrence.
+Use the headless decision preview and separate approval only after
+reviewing the speech and intended edit; this does not authorize native edits.
+
+If frame sampling cannot form safe caption groups around short words, the
+plan identifies the affected transcript words in a `caption-unavailable`
+decision and retains other independently reviewable decisions. No captions are
+proposed in that case. Adjust the grouping or review the speech and timing;
+stale or mismatched evidence is still rejected.
+
 To correct a recognized word in the caption proposal, supply
 `caption.wordCorrections` entries with the transcript `wordIndex` and replacement
 `text`. The plan keeps the original text, timing and analysis reference visible;
-the correction itself still requires review and changes the plan digest.
+the correction itself still requires review and changes the plan digest. It does
+not alter the source transcript; supply it again when regenerating a plan.
+Caption preview rejects a proposed title that overlaps an existing title on
+the same lane. To replace existing titles, pass their explicit `replaceTitleIds`
+to the caption preview. Each selected title must match exactly one proposed
+caption's lane, start and duration; its identity, timing and style are retained.
+Other overlapping titles remain protected. The plan digest binds the correction,
+while the separately reviewed preview and single-use execution token bind the
+selected replacements and exact operations. Timing changes require a separate
+edit. Titles that only touch at a boundary are allowed.
+
+To omit a recognized word from the displayed captions, provide its pinned
+transcript index in `caption.omitWordIndices`. The decision plan retains the
+original word, confidence, source and sequence timing, and analysis reference
+as a `caption-word-omission` for review; it does not remove or authenticate the
+speech evidence. Omissions change the plan digest and must be supplied again
+when replanning. Omitting all mapped words proposes no caption titles. An
+omitted word cannot also be corrected or emphasized. Existing title replacement
+still requires a separately reviewed supported preview, and regrouped ranges
+may make exact replacement unavailable.
+
 Music capability and speech-presence inputs are caller-supplied context, not
 independent capability discovery or verified speech detection.
 
@@ -173,6 +271,8 @@ The server rechecks the accepted brief, pinned evidence and project, and reloads
 the project after execution. An `applied-unverified` result means the edit
 committed but a subsequent verification failed; inspect the returned edit and
 Undo information. Emphasis remains a review suggestion rather than styling.
+Review transcript text and word timing even when recognition confidence is high;
+the confidence score does not verify either one.
 When outward-rounded word ranges cannot form non-overlapping groups, the plan
 may use frame-sample timing instead and warns that a caption can start up to one
 frame after a word begins. Original word timing remains available for review;
@@ -188,6 +288,9 @@ accepted brief, evidence, project and music source and returns the headless
 timeline preview. This preview neither approves nor executes an edit. Native
 edit support remains unavailable, and the digest is not edit authorization.
 Source audio analysis does not verify the resulting mix or dialogue audibility.
+Plans identify overlapping timeline music and warn that source audio may already
+contain music. A no-music brief with existing music occurrences requires review;
+it does not silently remove them or claim the rendered output is music-free.
 When a pinned VAD reference is supplied, the music decision also includes its
 reference and speech-overlap ranges mapped to the selected occurrence. Review
 the ranges and coverage; they do not verify the edited mix or intelligibility.
@@ -233,6 +336,21 @@ reports FCPXML as `not-requested`. Execute the same request with `approved: true
 and its `planDigest` to commit and render without an FCPXML artifact. To export,
 include `fcpxml` with a path and explicit target in both calls; adding or removing
 the target requires a new preview because the digest binds the output intent.
+
+To visually review a completed headless render, call `headless.render.frames`
+with its `renderId` and either `times` (1–12 seconds values) or `titleOffset`
+(start with `0`) to sample each title in pages of up to 12. With `titleOffset`,
+`titlePhase` selects `early`, `middle` (the default), or `late`, at 10%, 50%,
+or 90% of each title's duration. Request all three and additional `times` at
+cuts or background changes; these are still samples, not continuous coverage.
+The result contains ordered PNG images and matching title IDs, text and times;
+use `nextTitleOffset` while `hasMore` is true. The tool checks the render before
+and after extraction and returns no images if the artifact changed. Inspect
+all pages for face overlap and contrast, revise the edit through the normal
+preview and approval flow when needed, then inspect the new render again. These
+images sample the actual output, but do not show motion, audio, all frames or
+native Final Cut behavior. Extraction verifies the presentation timestamp of
+the frame containing each requested time and fails if it cannot be established.
 
 For a semantic rough-cut plan, `headless.rough-cut.preview` also returns an MCP
 PNG image and storyboard metadata alongside the existing JSON preview. The
@@ -280,9 +398,19 @@ it reports native font availability as unverified until checked on the Final Cut
 Title-bearing approvals created before font and face binding
 must be previewed again. A storyboard using a different or unverified font is
 reported unavailable. Glyph coverage alone does not establish visual correctness
-or shaping. Unstyled, unpositioned titles use a canvas-scaled size (44 pixels
-at 720p) with their baseline at the frame center; explicitly styled or
-positioned titles retain their requested settings.
+or shaping. Unstyled titles use a canvas-scaled size (44 pixels at 720p) and a
+black outline in headless renders; titles with only an explicit font size retain
+the outline. Unstyled, unpositioned titles use a centered baseline; unpositioned
+titles with a style object center the text box vertically.
+Storyboards reject timelines containing styled or positioned titles, including titles
+with only a font size. The outline is not encoded in FCPXML; native
+Final Cut appearance remains unverified. Explicitly styled or positioned titles
+retain their requested settings.
+For standalone FCPXML export, a positioned basic title is represented by a
+height-normalized title transform using the project video format. Export fails
+if format dimensions are unavailable or primary video dimensions differ. Native
+position and round-trip behavior remain unverified; styled titles remain unsupported
+by this exporter.
 
 For a headless cross-dissolve, the incoming source must have a pre-roll handle
 at least as long as the transition. The blend uses that handle before the cut,
@@ -308,9 +436,23 @@ reduce the mix gain and render again. A measurement failure also fails
 verification. Silent audio is accepted.
 
 It also counts decoded video frames and compares the count with the requested
-frame rate and timeline duration. A missing or mismatched count fails
-verification. Counting frames decodes the video and can increase verification
-time for long outputs.
+frame rate and timeline duration. An exact whole-frame count must match; when
+the requested duration contains a fractional frame, either adjacent whole-frame
+count is accepted. The output container duration must be within one requested
+output frame of the timeline. A missing or mismatched count or excessive
+duration fails verification. Counting frames decodes the video and can increase
+verification time for long outputs.
+
+For a timeline of 0.2 to 120 seconds with up to 32 contiguous, untransformed
+video clips and no titles or transitions, verification also compares black
+output intervals of at least 0.2 seconds with the corresponding unchanged
+registered source ranges. It rejects an interval when the source is
+substantially non-black; intentional black source ranges are allowed. This
+narrow comparison does not verify visual content in other timelines or prove
+that a non-black output matches its source. The comparison is limited to eight
+source-range pieces and 30 seconds of analysis; a black interval that crosses a
+clip boundary with a piece under 0.2 seconds cannot be compared. If the
+comparison cannot complete, verification is unavailable.
 
 Empty `timeline` for step 1:
 
@@ -525,6 +667,19 @@ With optional VAD, detector failure leaves transcription available and reports
 `vadUnavailableReason` without activity segments. `FRAMEKIT_SPEECH_REQUIRE_VAD=1`
 instead rejects a combined result if VAD is unavailable. Successful results
 retain request/source/revision/provider provenance and a 1/16000 analysis clock.
+For a reproducible speech provider environment across MCP restarts, optionally set
+`FRAMEKIT_SPEECH_ENV_ALLOWLIST` to comma-separated variable names. The speech
+command receives **only** those variables, and every named variable must be set;
+its complete selected environment remains bound to the analyzer identity. Include
+all variables the chosen provider needs, such as `PATH`, `HOME`,
+`FRAMEKIT_SPEECH_BACKEND`, `FRAMEKIT_WHISPER_BACKEND`, `FRAMEKIT_WHISPER_MODEL`,
+`FRAMEKIT_SPEECH_ANALYZER_VERSION`, and, when used, the Silero model, digest and
+`FRAMEKIT_SPEECH_REQUIRE_VAD`. Include offline or language settings when needed.
+Omitting this option preserves the default of capturing the full inherited
+environment; changing either mode or a selected value invalidates old evidence.
+This setting applies only to the speech command, not other analyzers. It does
+not sandbox the command or prove which files it reads.
+
 The Whisper transcription clock remains 1/16000 when optional VAD is unavailable;
 it describes the decoded analysis signal, not the original media's sample rate.
 After partial reanalysis, `vadCoverage` retains available segments and

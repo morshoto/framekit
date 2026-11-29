@@ -117,7 +117,6 @@
     "tests/integration/phase2.test.ts": "tests/runtime/projects/incremental-context.test.ts",
     "tests/integration/picture-in-picture-evidence.test.ts": "tests/runtime/editing/picture-in-picture-evidence.test.ts",
     "tests/integration/picture-in-picture.test.ts": "tests/runtime/editing/picture-in-picture.test.ts",
-    "tests/integration/pr-milestone-sync.test.ts": "tests/tooling/ci/pr-milestone-sync.test.ts",
     "tests/integration/project-catalog-reconciliation.test.ts": "tests/adapters/final-cut/project-catalog-reconciliation.test.ts",
     "tests/integration/project-finishing-objects.test.ts": "tests/runtime/projects/project-finishing-objects.test.ts",
     "tests/integration/project-inspect-capabilities.test.ts": "tests/runtime/projects/project-inspect-capabilities.test.ts",
@@ -328,7 +327,6 @@
       "tests/integration/phase2.test.ts",
       "tests/integration/picture-in-picture-evidence.test.ts",
       "tests/integration/picture-in-picture.test.ts",
-      "tests/integration/pr-milestone-sync.test.ts",
       "tests/integration/project-catalog-reconciliation.test.ts",
       "tests/integration/project-finishing-objects.test.ts",
       "tests/integration/project-inspect-capabilities.test.ts",
@@ -596,7 +594,6 @@
       "tests/integration/phase2.test.ts",
       "tests/integration/picture-in-picture-evidence.test.ts",
       "tests/integration/picture-in-picture.test.ts",
-      "tests/integration/pr-milestone-sync.test.ts",
       "tests/integration/project-catalog-reconciliation.test.ts",
       "tests/integration/project-finishing-objects.test.ts",
       "tests/integration/project-inspect-capabilities.test.ts",
@@ -746,7 +743,6 @@
       "tests/integration/phase2.test.ts",
       "tests/integration/picture-in-picture-evidence.test.ts",
       "tests/integration/picture-in-picture.test.ts",
-      "tests/integration/pr-milestone-sync.test.ts",
       "tests/integration/project-catalog-reconciliation.test.ts",
       "tests/integration/project-finishing-objects.test.ts",
       "tests/integration/project-inspect-capabilities.test.ts",
@@ -2408,18 +2404,6 @@
       "\"FCPXML PIP preview and undo preserve canonical artifact state\"",
       "\"FCPXML transactions restore artifact state after a later operation fails\""
     ],
-    "tests/integration/pr-milestone-sync.test.ts": [
-      "'extracts unique GitHub issue references from a PR body'",
-      "'selects the single milestone shared by linked issues'",
-      "'leaves the PR unchanged when links have no milestone'",
-      "'selects the lowest milestone number regardless of issue order'",
-      "'updates the PR with the lowest linked milestone number'",
-      "'does not write when the PR already has the resolved milestone'",
-      "'updates a PR only after GitHub confirms the issue cross-reference'",
-      "'retries an initially empty timeline until GitHub publishes the cross-reference'",
-      "'ignores body references that GitHub has not linked to the PR'",
-      "'rechecks same-repository PR body edits with write permission for milestones'"
-    ],
     "tests/integration/project-catalog-reconciliation.test.ts": [
       "\"stable project and sequence IDs reconcile with observed live timing\"",
       "\"name-only matches remain unresolved and do not create active IDs\"",
@@ -2634,6 +2618,7 @@
       "\"render verification measures decoded mix true peak\"",
       "\"ffprobe verifier rejects a sparse video despite its nominal frame rate\"",
       "\"ffprobe verifier requires decoded frame count despite matching rate metadata\"",
+      "\"source signal checks exact sample ranges and source identity\"",
       "\"ffprobe verifier requires AAC for FFmpeg headless renders\"",
       "\"ffprobe verifier rejects output identity or bytes changing during verification\"",
       "\"render-and-verify preserves explicit unavailable state\""
@@ -3089,6 +3074,13 @@
   },
   "recordedAtCommit": "37a92fa1",
   "addedTestNames": {
+    "tests/integration/render-and-verify.test.ts": [
+      "\"verification rejects a fully black replacement of a bright source but permits intended black\"",
+      "\"reverified artifact distinguishes total output silence from unknown music audibility\"",
+      "\"a valid 60 fps render satisfies the output-frame duration bound\"",
+      "\"ffprobe verifier rejects a container tail over one requested output frame\"",
+      "\"duration tolerance follows the output frame rate and cannot be widened\""
+    ],
     "tests/integration/headless-session-mcp.test.ts": [
       "\"analysis pin rejects a configured provider changed while publishing evidence\"",
       "\"analysis pin rejects index changes while publishing evidence\"",
@@ -3162,6 +3154,20 @@
       "\"a scoped lock reports a failed unawaited save\""
     ],
     "tests/integration/headless-project-mcp.test.ts": [
+      "\"production MCP rejects a black replacement of a non-black source\"",
+      "\"production MCP previews and applies reviewed word omissions without altering speech evidence\"",
+      "\"production MCP keeps an independent cut reviewable when short captions cannot be grouped\"",
+      "\"production MCP rebinds source speech after split reorder and restart\"",
+
+      "\"production brief verification fails silent and absent output without guessing masked music\"",
+      "\"trimming the final primary clip warns about a trailing gap\"",
+      "\"production MCP rejects a trailing gap created by trimming over music\"",
+      "\"production MCP rejects sparse video from a same-session render\"",
+      "\"production MCP rejects a missing frame from a same-session render\"",
+      "\"production MCP rejects a render with an excessive audio tail\"",
+      "\"reviewed agent cuts can trim either occurrence edge with verified ripple\"",
+
+      "\"production MCP reports an unavailable render as an error\"",
       "\"production decision planning pins real FFmpeg source audio\"",
       "\"a lost save acknowledgement preserves recovery information for a committed headless edit\"",
       "\"reviewed music decision previews the exact headless placement without changing the project\"",
@@ -3252,7 +3258,9 @@
       "\"command speech analyzer preserves explicit coverage provenance\"",
       "`persisted ${kind} cache rechecks source bytes after restart`",
       "\"command audio rejects invalid or mismatched occurrence signal provenance\"",
-      "\"command audio bounds source verification before and after the provider\""
+      "\"command audio bounds source verification before and after the provider\"",
+      "\"an explicitly selected analyzer environment binds only variables passed to the child\"",
+      "\"factory runs the analyzer with only the explicitly selected environment\""
     ],
     "tests/speech/revision-bound-analysis.test.ts": [
       "\"speech binding preserves configured model and configuration provenance\"",
@@ -3339,6 +3347,9 @@
       "\"dissolve metadata verification rejects mismatched probe data and changed files\""
     ],
     "tests/integration/headless-renderer.test.ts": [
+      "\"FFmpeg renderer rejects a trailing primary video gap\"",
+      "\"render review selects the containing frame for one-frame titles and the final frame\"",
+      "\"FFmpeg renderer rejects a trailing gap even when music continues\"",
       "\"FFmpeg renders differently scaled occurrences across cuts and dissolves\"",
       "\"FFmpeg renderer rejects caption text wider than the output\"",
       "\"FFmpeg renderer rejects vertically clipped titles\"",
@@ -3346,6 +3357,8 @@
       "\"FFmpeg renderer refuses an unimplemented nonzero source origin\"",
       "\"FFmpeg renderer rejects an explicit nonzero sequence timecode origin\"",
       "\"media probe retains declared video color metadata\"",
+      "\"basic titles retain contrast over bright and dark footage\"",
+      "\"changed basic title rendering rejects old renderer plans\"",
       "\"basic 720p title fits the observed Final Cut bounds\"",
       "\"BT.709 dissolve samples meet the 720p Final Cut reference bounds\""
     ],
@@ -3381,6 +3394,7 @@
       "\"speech occurrence mapping refuses unobserved source coverage\"",
       "`speech mapping rejects contradictory ${label} timing`",
       "\"source range translation rejects conflicting exact evidence coordinates\"",
+      "\"speech mapping treats exact occurrence endpoints as half-open\"",
       "\"speech mapping retains the declared source clock at fractional frame offsets\"",
       "\"speech mapping rejects evidence outside its declared source clock\"",
       "\"speech mapping uses the analysis clock independently of the editor source clock\"",
@@ -3394,6 +3408,9 @@
   },
   "baselineNotes": "The pre-migration snapshot records the existing 184 TypeScript files and seven aggregate documentation files, plus the new focused-runner contract file introduced before relocation. Suite tags are preserved; golden/filler aliases add reviewed tags. Recorded at 37a92fa1 before the migration.",
   "removedTestNames": {
+    "tests/integration/headless-renderer.test.ts": [
+      "\"FFmpeg renderer fills a trailing video gap with black while music continues\""
+    ],
     "packages/runtime/test/project-store.test.ts": [
       "\"a stale lock left by a dead process is recovered after restart\""
     ],

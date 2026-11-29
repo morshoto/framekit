@@ -1,7 +1,8 @@
 import { isDeepStrictEqual } from "node:util";
 import type { ContextRevision } from "../domain/primitives.js";
-import type { FramekitRenderAndVerifyResult, FramekitRenderArtifactVerifier } from "../render/render-and-verify.js";
-import { createFramekitRenderResult } from "../render/render-contract.js";
+import type { FramekitRenderAndVerifyResult, FramekitRenderArtifactVerifier, FramekitRenderVerificationCheck } from "../render/render-and-verify.js";
+import { createFramekitRenderResult, type FramekitRenderPlan } from "../render/render-contract.js";
+import { parseRational } from "../timeline/rational-time.js";
 import { assertBriefBinding } from "./creative-brief.js";
 import type { AcceptedCreativeBrief, CreativeBrief } from "./creative-brief.js";
 import { hasValidEditDecisionPlanDigest } from "./edit-decision-plan.js";
@@ -23,6 +24,8 @@ export interface BriefArtifactObservation {
   durationSeconds: number;
   width: number;
   height: number;
+  /** Negative output evidence only; absence does not imply music is audible. */
+  outputAudio?: "absent" | "silent";
 }
 export interface BriefArtifactCheck {
   name: "duration" | "aspect-ratio" | "source-coverage" | "music" | "captions";
@@ -40,6 +43,24 @@ export interface BriefArtifactAssessment {
   reviewPrompts: string[];
 }
 
+/** Cross-check the verifier's decoded count against the immutable render plan. */
+function hasConsistentFrameCount(plan: FramekitRenderPlan, check: FramekitRenderVerificationCheck | undefined): boolean {
+  try {
+    if (!check || typeof check.observed !== "number" || !Number.isSafeInteger(check.observed) || check.observed <= 0
+      || typeof check.expected !== "number" || !Number.isFinite(check.expected)) return false;
+    const duration = parseRational(plan.timeline.sequence.durationTime, "RENDER_INVALID_RESULT");
+    const rate = parseRational(plan.parameters.frameRate, "RENDER_INVALID_RESULT");
+    if (duration.value <= 0n || rate.value <= 0n) return false;
+    const numerator = duration.value * rate.value; const denominator = duration.timescale * rate.timescale;
+    const expected = Number(numerator) / Number(denominator);
+    if (!Number.isFinite(expected) || Math.abs(check.expected - expected) > Math.max(1, expected) * 1e-9) return false;
+    const difference = BigInt(check.observed) * denominator - numerator;
+    const magnitude = difference < 0n ? -difference : difference;
+    // An integral expected count must be exact; fractional counts may round either way.
+    return magnitude === 0n || magnitude < denominator;
+  } catch { return false; }
+}
+
 /** Inspect a previously verified headless result; callers must reverify the file before use. */
 function briefArtifactObservationFromRender(result: FramekitRenderAndVerifyResult): BriefArtifactObservation | undefined {
   try {
@@ -54,8 +75,9 @@ function briefArtifactObservationFromRender(result: FramekitRenderAndVerifyResul
       || !Array.isArray(verification.checks) || verification.checks.some((check) => check.passed !== true)) return undefined;
     // Reuse the render contract's digest check before trusting its target or timeline.
     createFramekitRenderResult(plan, render.output);
-    const required = ["output-exists", "output-digest", "output-stability", "playable", "format", "dimensions", "frame-rate", "duration"];
-    if (required.some((name) => verification.checks.filter((check) => check.name === name && check.passed).length !== 1)) return undefined;
+    const required = ["output-exists", "output-digest", "output-stability", "playable", "format", "dimensions", "frame-rate", "frame-count", "duration"];
+    if (required.some((name) => verification.checks.filter((check) => check.name === name && check.passed).length !== 1)
+      || !hasConsistentFrameCount(plan, verification.checks.find((check) => check.name === "frame-count"))) return undefined;
     const artifact = verification.artifact;
     const digestCheck = verification.checks.find((check) => check.name === "output-digest");
     if (digestCheck?.observed !== artifact.fileDigest || !/^[a-f0-9]{64}$/.test(artifact.fileDigest)
@@ -63,8 +85,20 @@ function briefArtifactObservationFromRender(result: FramekitRenderAndVerifyResul
       || !Number.isFinite(artifact.durationSeconds) || artifact.durationSeconds <= 0
       || !Number.isSafeInteger(artifact.width) || artifact.width <= 0 || !Number.isSafeInteger(artifact.height) || artifact.height <= 0
       || artifact.width !== plan.parameters.width || artifact.height !== plan.parameters.height) return undefined;
+    const audioChecks = verification.checks.filter((check) => check.name === "audio-stream" && check.passed === true);
+    const peaks = verification.checks.filter((check) => check.name === "audio-true-peak" && check.passed === true);
+    const streams = Array.isArray(artifact.streams) ? artifact.streams : [];
+    const audio = streams.filter((stream) => stream.kind === "audio");
+    const observedAudio = audioChecks[0]?.observed as { kind?: unknown; codec_type?: unknown } | undefined;
+    const expectedAudio = audioChecks[0]?.expected as { kind?: unknown } | undefined;
+    let outputAudio: BriefArtifactObservation["outputAudio"];
+    if (audioChecks.length === 1 && streams.some((stream) => stream.kind === "video")) {
+      if (audio.length === 0 && peaks.length === 0 && observedAudio?.kind === "none" && expectedAudio?.kind === "none") outputAudio = "absent";
+      else if (audio.length === 1 && observedAudio?.codec_type === "audio" && peaks.length === 1 && peaks[0]!.observed === "-inf") outputAudio = "silent";
+    }
     return { status: "passed", target: structuredClone(plan.target), revision: structuredClone(plan.projectRevision),
-      fileDigest: artifact.fileDigest, durationSeconds: artifact.durationSeconds, width: artifact.width, height: artifact.height };
+      fileDigest: artifact.fileDigest, durationSeconds: artifact.durationSeconds, width: artifact.width, height: artifact.height,
+      ...(outputAudio ? { outputAudio } : {}) };
   } catch { return undefined; }
 }
 
