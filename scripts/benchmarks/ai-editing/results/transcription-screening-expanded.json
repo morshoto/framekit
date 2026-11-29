@@ -12,6 +12,13 @@
     }
   },
   "backend": "mlx-whisper 0.4.3",
+  "scoringProvenance": {
+    "scorerCommit": "1fcb20867",
+    "metricsSha256": "646dce60b598d3431e50b62d314e471cfa855bbce8970f3bb488cce2c94a17ec",
+    "cliSha256": "1521869aa75930f6a9b39347a0c35b5b34650142826cc005eaabd36534e0edf7",
+    "aggregation": "Historical per-case scorer results were manually assembled into this summary; the aggregation transformation and raw case inputs are not included, so this exact file is not directly reproducible from the repository alone. The current runner can independently rescore newly generated cases.",
+    "nonAscii": "Token inputs were ASCII-normalized for the exploratory runs. Null records that token-based non-ASCII screening was unavailable; rawTextNonAsciiLetterCount was counted separately from original model text."
+  },
   "verbatimPrompt": "Transcribe verbatim, including spoken filler words such as um and uh.",
   "limitations": "Exploratory selected windows in four meetings from one corpus; overlap and automatically aligned reference word times can affect scoring. Unmatched predictions and insertions are not adjudicated false positives or hallucinations. No production default is selected.",
   "cases": [
