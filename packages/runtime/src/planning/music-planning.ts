@@ -77,7 +77,7 @@ export function planMusic(request: MusicPlanRequest): MusicPlan {
     const existing = actual.timeline.clips.filter((clip) => clip.role === "music");
     const sourceWarning = "Source audio may contain music; absence of a music occurrence does not verify the rendered mix.";
     if (existing.length) return { ...base, decision: "needs-review", reason: "The accepted brief requests no music, but existing music occurrences require review.",
-      warnings: [...existing.map((clip) => Number.isFinite(clip.start) && Number.isFinite(clip.duration) && clip.duration > 0
+      warnings: [...existing.map((clip) => Number.isFinite(clip.start) && clip.start >= 0 && Number.isFinite(clip.duration) && clip.duration > 0 && Number.isFinite(clip.start + clip.duration)
         ? `Existing music occurrence ${clip.id} spans ${clip.start}–${clip.start + clip.duration} seconds; review its state and any proposed removal.`
         : `Existing music occurrence ${clip.id} has unavailable timing; inspect it before deciding.`), sourceWarning] };
     return { ...base, decision: "omit-music", reason: "The accepted brief explicitly requests no music.", warnings: [sourceWarning] };
@@ -105,7 +105,7 @@ export function planMusic(request: MusicPlanRequest): MusicPlan {
   const warnings = ["Music gain is relative to the music source, not dialogue; compare levels and listen to the resulting mix.", "Verify rendered dialogue audibility and the resulting mix after any separately approved edit."];
   warnings.push("Source audio may already contain music; analyze and listen before adding another track.");
   for (const clip of actual.timeline.clips.filter((item) => item.role === "music")) {
-    if (!Number.isFinite(clip.start) || !Number.isFinite(clip.duration) || clip.duration <= 0) {
+    if (!Number.isFinite(clip.start) || clip.start < 0 || !Number.isFinite(clip.duration) || clip.duration <= 0 || !Number.isFinite(clip.start + clip.duration)) {
       warnings.push(`Existing music occurrence ${clip.id} has unavailable timing; inspect it for overlap.`);
     } else if (clip.start < range.end && clip.start + clip.duration > range.start) {
       warnings.push(`Existing music occurrence ${clip.id} overlaps the proposed range at ${Math.max(clip.start, range.start)}–${Math.min(clip.start + clip.duration, range.end)} seconds; review the combined mix.`);
