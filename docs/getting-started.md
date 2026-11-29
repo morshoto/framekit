@@ -212,10 +212,37 @@ A frame-aligned proposal may touch either occurrence edge but cannot remove the
 entire occurrence.
 Use the headless decision preview and separate approval only after
 reviewing the speech and intended edit; this does not authorize native edits.
+
+If frame sampling cannot form safe caption groups around short words, the
+plan identifies the affected transcript words in a `caption-unavailable`
+decision and retains other independently reviewable decisions. No captions are
+proposed in that case. Adjust the grouping or review the speech and timing;
+stale or mismatched evidence is still rejected.
+
 To correct a recognized word in the caption proposal, supply
 `caption.wordCorrections` entries with the transcript `wordIndex` and replacement
 `text`. The plan keeps the original text, timing and analysis reference visible;
-the correction itself still requires review and changes the plan digest.
+the correction itself still requires review and changes the plan digest. It does
+not alter the source transcript; supply it again when regenerating a plan.
+Caption preview rejects a proposed title that overlaps an existing title on
+the same lane. To replace existing titles, pass their explicit `replaceTitleIds`
+to the caption preview. Each selected title must match exactly one proposed
+caption's lane, start and duration; its identity, timing and style are retained.
+Other overlapping titles remain protected. The plan digest binds the correction,
+while the separately reviewed preview and single-use execution token bind the
+selected replacements and exact operations. Timing changes require a separate
+edit. Titles that only touch at a boundary are allowed.
+
+To omit a recognized word from the displayed captions, provide its pinned
+transcript index in `caption.omitWordIndices`. The decision plan retains the
+original word, confidence, source and sequence timing, and analysis reference
+as a `caption-word-omission` for review; it does not remove or authenticate the
+speech evidence. Omissions change the plan digest and must be supplied again
+when replanning. Omitting all mapped words proposes no caption titles. An
+omitted word cannot also be corrected or emphasized. Existing title replacement
+still requires a separately reviewed supported preview, and regrouped ranges
+may make exact replacement unavailable.
+
 Music capability and speech-presence inputs are caller-supplied context, not
 independent capability discovery or verified speech detection.
 
