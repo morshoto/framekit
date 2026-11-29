@@ -3538,6 +3538,17 @@ test("production MCP rejects a black replacement of a non-black source", async (
     assert.equal(tailProbe.streams[0].avg_frame_rate, "30/1");
     const tailReverified = payload(await client.callTool({ name: "headless.render.reverify", arguments: { renderId: tailRecord.renderId } }));
     assert.notEqual(tailReverified.status, "verified");
+    const split = payload(await client.callTool({ name: "headless.edit.execute", arguments: { projectId, sequenceId, expectedRevision: edited.after.timeline.revision,
+      operations: [{ type: "split-occurrence", occurrenceId: "clip", newOccurrenceId: "second", splitOffsetTime: { value: "1", timescale: "1" } }] } }));
+    const splitOutputPath = join(directory, "split-black-tail.mp4");
+    const splitResult = await client.callTool({ name: "headless.render", arguments: { projectId, sequenceId, expectedRevision: split.after.timeline.revision,
+      parameters: { outputPath: splitOutputPath, format: "mp4", width: 320, height: 180, frameRate: { value: "30", timescale: "1" } } } });
+    assert.equal(splitResult.isError, true, "a black tail in the second source occurrence must fail");
+    const splitRecord = JSON.parse(toolErrorText(splitResult));
+    assert.equal(splitRecord.status, "failed");
+    assert.equal(splitRecord.outcome.verification.checks.find((check: any) => check.name === "unexpected-black")?.passed, false);
+    const splitReverified = payload(await client.callTool({ name: "headless.render.reverify", arguments: { renderId: splitRecord.renderId } }));
+    assert.notEqual(splitReverified.status, "verified");
   } finally { await connection?.client.close(); await connection?.transport.close(); await rm(directory, { recursive: true, force: true }); }
 });
 

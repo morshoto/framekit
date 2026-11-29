@@ -431,6 +431,47 @@ test("verification rejects a fully black replacement of a bright source but perm
     const intendedTailPlan = await makePlan(blackTail, blackTail);
     const intendedTail = await verifier.verify(intendedTailPlan, createFramekitRenderResult(intendedTailPlan, { path: blackTail, format: "mp4" }));
     assert.equal(intendedTail.status, "passed", "a black tail present in the source must remain valid");
+    const splitPlan = async (sourcePath: string, outputPath = blackTail, secondSourcePath?: string) => {
+      const base = await makePlan(sourcePath, outputPath);
+      const timeline = structuredClone(base.timeline);
+      const clip = timeline.sequence.occurrences[0]!;
+      if (secondSourcePath) timeline.resources.push(fixtureResource("media-second", secondSourcePath, await digest(secondSourcePath)));
+      timeline.sequence.occurrences = [
+        { ...clip, id: "first", durationTime: { value: "1", timescale: "1" } },
+        { ...clip, id: "second", ...(secondSourcePath ? { mediaId: "media-second" } : {}), startTime: { value: "1", timescale: "1" }, sourceStartTime: { value: "1", timescale: "1" }, durationTime: { value: "1", timescale: "1" } },
+      ];
+      const request = createFramekitRenderRequest({ timeline, target: base.target, parameters: renderParameters(outputPath) });
+      return createFramekitRenderPlan(request, { renderer: { id: "ffmpeg-headless", version: "1" }, features: { "local-media": "supported", "structural-edits": "supported" } });
+    };
+    const splitBadPlan = await splitPlan(source);
+    const splitBad = await verifier.verify(splitBadPlan, createFramekitRenderResult(splitBadPlan, { path: blackTail, format: "mp4" }));
+    assert.equal(splitBad.status, "failed", "black tail in a second bright clip must fail");
+    const splitIntendedPlan = await splitPlan(blackTail);
+    const splitIntended = await verifier.verify(splitIntendedPlan, createFramekitRenderResult(splitIntendedPlan, { path: blackTail, format: "mp4" }));
+    assert.equal(splitIntended.status, "passed", "black tail in the selected second source range must remain valid");
+    const distinctPlan = await splitPlan(source, blackTail, join(directory, "fixture-blue-880hz.mp4"));
+    const distinct = await verifier.verify(distinctPlan, createFramekitRenderResult(distinctPlan, { path: blackTail, format: "mp4" }));
+    assert.equal(distinct.status, "failed", "the second clip must be checked against its own source");
+    const distinctIntendedPlan = await splitPlan(source, blackTail, blackTail);
+    const distinctIntended = await verifier.verify(distinctIntendedPlan, createFramekitRenderResult(distinctIntendedPlan, { path: blackTail, format: "mp4" }));
+    assert.equal(distinctIntended.status, "passed", "an intentional black tail from the second source must remain valid");
+    const spanning = join(directory, "spanning-black.mp4");
+    await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-y", "-i", source, "-vf", "drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill:enable=between(t\\,0.5\\,1.5)", "-c:v", "libx264", "-c:a", "copy", spanning]);
+    const spanningPlan = await splitPlan(source, spanning);
+    const spanningResult = await verifier.verify(spanningPlan, createFramekitRenderResult(spanningPlan, { path: spanning, format: "mp4" }));
+    assert.equal(spanningResult.status, "failed", "a black interval spanning two bright clips must fail");
+    const intendedSpanningPlan = await splitPlan(spanning, spanning);
+    const intendedSpanning = await verifier.verify(intendedSpanningPlan, createFramekitRenderResult(intendedSpanningPlan, { path: spanning, format: "mp4" }));
+    assert.equal(intendedSpanning.status, "passed", "black intervals matching both source ranges remain valid");
+    const shortPiece = join(directory, "short-boundary-piece.mp4");
+    await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-y", "-i", source, "-vf", "drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill:enable=between(t\\,0.9\\,1.3)", "-c:v", "libx264", "-c:a", "copy", shortPiece]);
+    const shortPiecePlan = await splitPlan(source, shortPiece);
+    const shortPieceResult = await verifier.verify(shortPiecePlan, createFramekitRenderResult(shortPiecePlan, { path: shortPiece, format: "mp4" }));
+    assert.equal(shortPieceResult.status, "failed", "a comparable bright source piece must fail even when another piece is too short");
+    const shortIntendedPlan = await splitPlan(spanning, shortPiece);
+    const shortIntendedResult = await verifier.verify(shortIntendedPlan, createFramekitRenderResult(shortIntendedPlan, { path: shortPiece, format: "mp4" }));
+    assert.equal(shortIntendedResult.status, "unavailable", "an unresolved short boundary piece must fail closed");
+    assert.equal(shortIntendedResult.error?.code, "RENDER_VISUAL_CHECK_UNAVAILABLE");
     const intendedPlan = await makePlan(black, black);
     const intended = await verifier.verify(intendedPlan, createFramekitRenderResult(intendedPlan, { path: black, format: "mp4" }));
     assert.equal(intended.status, "passed");

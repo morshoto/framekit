@@ -124,7 +124,7 @@ export class FfmpegRenderVerifier implements FramekitRenderArtifactVerifier {
     checks.push({ name: "audio-stream", passed: audioPassed, detail: "audio stream matches the expected output contract", expected: expectedAudio ?? { kind: "none" }, observed: audio ?? { kind: "none" } });
     checks.push({ name: "duration", passed: durationPassed, detail: `output duration is within ${tolerance} seconds of the canonical sequence`, expected: expectedDuration, observed: probe.format.duration });
     if (checks.every((check) => check.passed)) {
-      const source = singleUntransformedSource(plan);
+      const source = untransformedSources(plan);
       if (source) {
         try {
           const deadline = Date.now() + 30000;
@@ -133,20 +133,34 @@ export class FfmpegRenderVerifier implements FramekitRenderArtifactVerifier {
           const candidates = outputIntervals.map(({ start, end }) => ({ start, end: Math.min(source.duration,
             end + (source.duration - end <= frameDuration * 1.5 ? frameDuration : 0)) }))
             .filter(({ start, end }) => end - start >= 0.2 - 1e-7);
-          if (candidates.length > 8) return unavailable("too many black intervals to compare with the source", "RENDER_VISUAL_CHECK_UNAVAILABLE");
           if (candidates.length) {
-            if (await digestFile(source.path) !== source.digest) return unavailable("registered source changed during visual verification", "RENDER_SOURCE_CHANGED");
-            let mismatch: { start: number; end: number } | undefined;
-            for (const interval of candidates) {
-              const duration = interval.end - interval.start;
-              const sourceIntervals = await this.blackIntervals(source.path, source.start + interval.start, duration, 0.5, deadline);
-              const blackSource = sourceIntervals.reduce((sum, item) => sum + item.end - item.start, 0);
-              if (blackSource < duration / 2) { mismatch = interval; break; }
+            const pieces = candidates.flatMap((interval) => source.clips.flatMap((clip) => {
+              const start = Math.max(interval.start, clip.timelineStart); const end = Math.min(interval.end, clip.timelineStart + clip.duration);
+              return end > start ? [{ start, end, clip }] : [];
+            }));
+            if (pieces.length > 8) {
+              return unavailable("black intervals cannot be compared within the visual verification bounds", "RENDER_VISUAL_CHECK_UNAVAILABLE");
             }
-            if (await digestFile(source.path) !== source.digest) return unavailable("registered source changed during visual verification", "RENDER_SOURCE_CHANGED");
+            const shortPiece = pieces.some((piece) => piece.end - piece.start < 0.2 - 1e-7);
+            const comparable = pieces.filter((piece) => piece.end - piece.start >= 0.2 - 1e-7);
+            if (!comparable.length) return unavailable("black intervals cannot be compared within the visual verification bounds", "RENDER_VISUAL_CHECK_UNAVAILABLE");
+            const identities = new Map<string, string>();
+            for (const { clip } of comparable) {
+              if (identities.has(clip.path) && identities.get(clip.path) !== clip.digest) return unavailable("conflicting registered source identities", "RENDER_SOURCE_CHANGED");
+              identities.set(clip.path, clip.digest);
+            }
+            for (const [path, digest] of identities) if (await digestFile(path) !== digest) return unavailable("registered source changed during visual verification", "RENDER_SOURCE_CHANGED");
+            let mismatch: { start: number; end: number } | undefined;
+            for (const piece of comparable) {
+              const duration = piece.end - piece.start;
+              const sourceIntervals = await this.blackIntervals(piece.clip.path, piece.clip.sourceStart + piece.start - piece.clip.timelineStart, duration, 0.5, deadline);
+              const blackSource = sourceIntervals.reduce((sum, item) => sum + item.end - item.start, 0);
+              if (blackSource < duration / 2) { mismatch = { start: piece.start, end: piece.end }; break; }
+            }
+            for (const [path, digest] of identities) if (await digestFile(path) !== digest) return unavailable("registered source changed during visual verification", "RENDER_SOURCE_CHANGED");
             if (mismatch) {
               checks.push({ name: "unexpected-black", passed: false, detail: "A black output interval corresponds to a substantially non-black bound, untransformed source range; review the rendered content.", observed: mismatch });
-            }
+            } else if (shortPiece) return unavailable("black intervals cannot be compared within the visual verification bounds", "RENDER_VISUAL_CHECK_UNAVAILABLE");
           }
         } catch {
           return unavailable("could not inspect output and source for unexpected black intervals", "RENDER_VISUAL_CHECK_UNAVAILABLE");
@@ -253,20 +267,27 @@ interface ProbeResult {
 }
 
 /** Compare black intervals only when no supported visual edit can explain them. */
-function singleUntransformedSource(plan: FramekitRenderPlan): { path: string; digest: string; start: number; duration: number } | undefined {
+function untransformedSources(plan: FramekitRenderPlan): { duration: number; clips: Array<{ path: string; digest: string; timelineStart: number; sourceStart: number; duration: number }> } | undefined {
   if (plan.renderer.id !== "ffmpeg-headless" || plan.timeline.sequence.titles?.length || plan.timeline.sequence.transitions?.length) return undefined;
   const clips = plan.timeline.sequence.occurrences.filter((item) => item.track === 0 && (item.role === undefined || item.role === "video"));
-  if (clips.length !== 1) return undefined;
-  const clip = clips[0]!;
-  if (clip.enabled === false || clip.attachedTo || clip.transform) return undefined;
-  const resource = plan.timeline.resources.find((item) => item.id === clip.mediaId);
-  if (resource?.mediaKind !== "video" || resource.sourceKind !== "local-file" || !resource.source || !resource.sourceDigest) return undefined;
-  const start = clip.sourceStartTime ? rationalSeconds(clip.sourceStartTime) : 0;
-  const duration = rationalSeconds(clip.durationTime);
+  if (clips.length === 0 || clips.length > 32) return undefined;
   const sequenceDuration = rationalSeconds(plan.timeline.sequence.durationTime);
-  if (!Number.isFinite(start) || start < 0 || !Number.isFinite(duration) || duration < 0.2 || duration > 120
-    || Math.abs(rationalSeconds(clip.startTime)) > 1e-7 || Math.abs(duration - sequenceDuration) > 1e-7) return undefined;
-  return { path: resolve(resource.source), digest: resource.sourceDigest, start, duration };
+  if (!Number.isFinite(sequenceDuration) || sequenceDuration < 0.2 || sequenceDuration > 120) return undefined;
+  const mapped: Array<{ path: string; digest: string; timelineStart: number; sourceStart: number; duration: number }> = [];
+  let nextStart = 0;
+  for (const clip of clips.sort((left, right) => rationalSeconds(left.startTime) - rationalSeconds(right.startTime))) {
+    if (clip.enabled === false || clip.attachedTo || clip.transform) return undefined;
+    const resource = plan.timeline.resources.find((item) => item.id === clip.mediaId);
+    if (resource?.mediaKind !== "video" || resource.sourceKind !== "local-file" || !resource.source || !resource.sourceDigest) return undefined;
+    const timelineStart = rationalSeconds(clip.startTime); const sourceStart = clip.sourceStartTime ? rationalSeconds(clip.sourceStartTime) : 0;
+    const duration = rationalSeconds(clip.durationTime);
+    if (!Number.isFinite(timelineStart) || Math.abs(timelineStart - nextStart) > 1e-7 || !Number.isFinite(sourceStart) || sourceStart < 0
+      || !Number.isFinite(duration) || duration <= 0) return undefined;
+    mapped.push({ path: resolve(resource.source), digest: resource.sourceDigest, timelineStart, sourceStart, duration });
+    nextStart = timelineStart + duration;
+  }
+  if (Math.abs(nextStart - sequenceDuration) > 1e-7) return undefined;
+  return { duration: sequenceDuration, clips: mapped };
 }
 
 function expectedAudioStream(plan: FramekitRenderPlan): { sampleRate?: number; channels?: number; codec?: string } | undefined {
