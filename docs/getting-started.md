@@ -133,6 +133,14 @@ appropriate. The server loads the current project and accepted brief; it
 rejects stale targets, mismatched configured analyzer descriptors, missing or
 changed pinned evidence, relevant changes to
 the current analysis index, and brief or project changes observed during planning. Review the returned decisions and warnings. If no safe cut is proposed, warnings can identify low-confidence words or a VAD-bounded pause that is too short; they are not proof that all speech was recognized. A warning may also flag a possible spoken correction when a recognized “no” follows a comma; it is a heuristic for review, can be wrong, and does not propose a correction cut.
+Set `includeFillerObservations: true` with a pinned `speechRef` to list
+potential fillers in the target occurrence. These observations report the
+recognized word, confidence and source/timeline ranges; they are not safe
+removals or executable edits. A detected overlap with a speech-protected
+segment is marked, while other protection is not evaluated. Partial or missing
+speech evidence does not produce observations. Transcription may omit fillers,
+so an empty list does not establish that no fillers were spoken. Review the
+actual speech, protection and context separately before considering any edit.
 To correct a recognized word in the caption proposal, supply
 `caption.wordCorrections` entries with the transcript `wordIndex` and replacement
 `text`. The plan keeps the original text, timing and analysis reference visible;
@@ -517,6 +525,19 @@ With optional VAD, detector failure leaves transcription available and reports
 `vadUnavailableReason` without activity segments. `FRAMEKIT_SPEECH_REQUIRE_VAD=1`
 instead rejects a combined result if VAD is unavailable. Successful results
 retain request/source/revision/provider provenance and a 1/16000 analysis clock.
+For a reproducible speech provider environment across MCP restarts, optionally set
+`FRAMEKIT_SPEECH_ENV_ALLOWLIST` to comma-separated variable names. The speech
+command receives **only** those variables, and every named variable must be set;
+its complete selected environment remains bound to the analyzer identity. Include
+all variables the chosen provider needs, such as `PATH`, `HOME`,
+`FRAMEKIT_SPEECH_BACKEND`, `FRAMEKIT_WHISPER_BACKEND`, `FRAMEKIT_WHISPER_MODEL`,
+`FRAMEKIT_SPEECH_ANALYZER_VERSION`, and, when used, the Silero model, digest and
+`FRAMEKIT_SPEECH_REQUIRE_VAD`. Include offline or language settings when needed.
+Omitting this option preserves the default of capturing the full inherited
+environment; changing either mode or a selected value invalidates old evidence.
+This setting applies only to the speech command, not other analyzers. It does
+not sandbox the command or prove which files it reads.
+
 The Whisper transcription clock remains 1/16000 when optional VAD is unavailable;
 it describes the decoded analysis signal, not the original media's sample rate.
 After partial reanalysis, `vadCoverage` retains available segments and

@@ -128,3 +128,28 @@ test('editorial downloader accepts new nested output but rejects an existing dir
     await assert.rejects(downloadEditorialSubset(output, failFetch), /EEXIST/);
   } finally { await rm(parent, {recursive:true,force:true}); }
 });
+
+test('revision-addressed editorial sources validate paths, row groups and bytes', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const script = `
+import importlib.util, hashlib, json
+spec=importlib.util.spec_from_file_location('editorial_pinned','scripts/benchmarks/ai-editing/editorial-pinned.py')
+m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+item={'dataset':'example/speech','revision':'a'*40,'parquetPath':'data/train.parquet','fileRow':3,'sha256':hashlib.sha256(b'audio').hexdigest(),'filename':'sample.wav'}
+item['referenceSha256']=hashlib.sha256(json.dumps({'text':'original'},sort_keys=True,separators=(',',':'),ensure_ascii=True).encode()).hexdigest()
+assert m.source_url(item)=='https://huggingface.co/datasets/example/speech/resolve/'+'a'*40+'/data/train.parquet'
+assert m.locate_row_group([2,3],3)==(1,1)
+assert m.validated_audio(item,{'audio':{'bytes':b'audio'}})==b'audio'
+assert m.validated_reference(item,{'text':'original','audio':{'bytes':b'audio'}})=={'text':'original'}
+try: m.validated_reference(item,{'text':'changed'}); raise AssertionError('accepted changed reference')
+except ValueError: pass
+try: m.validated_audio(item,{'audio':{'bytes':b'changed'}}); raise AssertionError('accepted changed bytes')
+except ValueError: pass
+try: m.source_url({**item,'parquetPath':'../secret'}); raise AssertionError('accepted traversal')
+except ValueError: pass
+try: m.locate_row_group([2,3],5); raise AssertionError('accepted missing row')
+except ValueError: pass
+`;
+  const result = spawnSync('python3', ['-B', '-c', script], {encoding:'utf8'});
+  assert.equal(result.status, 0, result.stderr);
+});
