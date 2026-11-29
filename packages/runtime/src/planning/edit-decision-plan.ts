@@ -298,7 +298,7 @@ export async function createEditDecisionPlan(request: EditDecisionPlanRequest, a
         if (!preservesRequiredCoverage(candidate, request, source)) throw new Error("AGENT_CUT_PROTECTED: required source coverage would be lost or cannot be verified");
         agentDecisions.push({ kind: "agent-cut", support: "unavailable", rationale: candidate.rationale, reviewRequired: true, range: sequenceRange, candidate, analysisRef: structuredClone(request.speechRef) });
       }
-      if (agentDecisions.length) agentWarnings.push("Agent-proposed ranges require independent listening and separate approval; evidence does not establish editorial or speech safety. Audio silence measurements and unreported protections are not evaluated.");
+      if (agentDecisions.length) agentWarnings.push("Agent-proposed ranges require independent listening and separate approval; evidence does not establish editorial or speech safety. Word confidence does not verify text or timing. Audio silence measurements and unreported protections are not evaluated.");
     }
     const cutDecisions: EditDecision[] = [];
     const cutWarnings: string[] = [];

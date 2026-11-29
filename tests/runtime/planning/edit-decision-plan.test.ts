@@ -1100,6 +1100,7 @@ test("agent cut proposals report pinned speech overlap without mutation", async 
     assert.ok(decision.candidate.evidence.some((e) => /hello/i.test(e)));
     assert.ok(decision.candidate.evidence.some((e) => /VAD.*speech/i.test(e)));
     assert.ok(decision.candidate.evidence.some((e) => /confidence.*unavailable/i.test(e)));
+    assert.ok(result.plan.warnings.some((warning) => /word confidence.*(text|timing)/i.test(warning)));
     assert.deepEqual(f.request.snapshot, before);
     const { prepareNativeCutHandoff } = await import("../../../packages/runtime/src/planning/native-plan-handoff.js");
     const native = await prepareNativeCutHandoff(input, result.plan, result.plan.decisions.indexOf(decision),
