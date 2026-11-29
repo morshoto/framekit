@@ -1219,3 +1219,15 @@ test("agent cut proposals accept occurrence edges while preserving evidence gate
     assert.equal(missing.status,"unavailable");
   } finally {await rm(f.dir,{recursive:true,force:true});}
 });
+
+test("agent edge cuts cannot remove required source coverage", async () => {
+  const f=await fixture();
+  try {
+    const brief={...f.request.brief,requiredContent:["opening"],sourceCoverage:[{requirement:"opening",sourceId:"m",sourceDigest:f.request.speechContext.source.sourceDigest,start:0,end:1}]};
+    const store=new JsonCreativeBriefStore(join(f.dir,"edge-coverage-brief.json"));
+    const draft=await store.create("p",brief);await store.accept("p",draft.digest);
+    const result=await createEditDecisionPlan({...f.request,brief,accepted:acceptCreativeBrief(brief),agentCutProposals:[{startTime:{value:"0",timescale:"1"},durationTime:{value:"1",timescale:"2"},rationale:"Remove beginning"}]},f.artifacts,verifyLocalMediaSource,store);
+    assert.equal(result.status,"unavailable");
+    if(result.status==="unavailable") assert.match(result.reason,/required source coverage/i);
+  } finally {await rm(f.dir,{recursive:true,force:true});}
+});
