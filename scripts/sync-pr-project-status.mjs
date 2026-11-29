@@ -35,16 +35,19 @@ const CONTEXTS = `contexts(first:100, after:$after) {
 	${PAGE_INFO}
 }`;
 const ROLLUP = `statusCheckRollup { id ${CONTEXTS} }`;
+const PULL_REQUEST_FIELDS = `
+ number body state isDraft mergeable mergeStateStatus
+ closingIssuesReferences(first:100) { nodes { number repository { nameWithOwner } } ${PAGE_INFO} }
+ commits(last:1) { nodes { commit { ${ROLLUP} } } }
+ potentialMergeCommit { ${ROLLUP} }
+`;
 const PULL_REQUEST_QUERY = `query($owner:String!, $name:String!, $number:Int!, $after:String) {
-	repository(owner:$owner, name:$name) {
-		pullRequest(number:$number) {
-			number body state isDraft mergeable mergeStateStatus
-			closingIssuesReferences(first:100) { nodes { number repository { nameWithOwner } } ${PAGE_INFO} }
-			commits(last:1) { nodes { commit { ${ROLLUP} } } }
-			potentialMergeCommit { ${ROLLUP} }
-		}
-	}
+ repository(owner:$owner, name:$name) {
+  pullRequest(number:$number) { ${PULL_REQUEST_FIELDS} }
+ }
 }`;
+const PR_BATCH_SIZE = 5;
+
 
 // A rerun may coexist with an older failed run in the rollup. Keep its latest
 // required context; optional contexts with the same name cannot replace it.
@@ -84,11 +87,10 @@ export function createPullRequestStatusSource({ repository, token, apiUrl = 'htt
 		}
 		return contexts;
 	};
-	const readPullRequest = async (number) => {
-		const data = await graphql(PULL_REQUEST_QUERY, { owner, name, number, after: null });
-		const pr = data.repository.pullRequest;
+	const hydratePullRequest = async (pr) => {
 		// A queued event may run after the PR was closed or merged.
 		if (!pr || pr.state !== 'OPEN') return null;
+		const number = pr.number;
 		const linked = [...pr.closingIssuesReferences.nodes];
 		let page = pr.closingIssuesReferences.pageInfo;
 		while (page.hasNextPage) {
@@ -133,9 +135,26 @@ export function createPullRequestStatusSource({ repository, token, apiUrl = 'htt
 				after = connection.pageInfo.hasNextPage ? connection.pageInfo.endCursor : null;
 			} while (after);
 			const snapshots = [];
-			for (const number of numbers) {
-				const snapshot = await readPullRequest(number);
-				if (snapshot) snapshots.push(snapshot);
+			for (let offset = 0; offset < numbers.length; offset += PR_BATCH_SIZE) {
+				const batch = numbers.slice(offset, offset + PR_BATCH_SIZE);
+				let items;
+				if (numbers.length < PR_BATCH_SIZE) {
+					items = [];
+					for (const number of batch) {
+						const data = await graphql(PULL_REQUEST_QUERY, { owner, name, number, after: null });
+						items.push(data.repository.pullRequest);
+					}
+				} else {
+					const params = batch.map((_, i) => `$n${i}:Int!`).join(',');
+					const selections = batch.map((_, i) => `pr_${i}: pullRequest(number:$n${i}) { ${PULL_REQUEST_FIELDS.replaceAll('$number', `$n${i}`)} }`).join('\n');
+					const variables = { owner, name, after: null, ...Object.fromEntries(batch.map((number, i) => [`n${i}`, number])) };
+					const data = await graphql(`query($owner:String!,$name:String!,$after:String,${params}) { repository(owner:$owner,name:$name) { ${selections} } }`, variables);
+					items = batch.map((_, i) => data.repository[`pr_${i}`]);
+				}
+				for (const item of items) {
+					const snapshot = await hydratePullRequest(item);
+					if (snapshot) snapshots.push(snapshot);
+				}
 			}
 			return snapshots;
 		},
