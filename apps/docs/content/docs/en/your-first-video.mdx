@@ -138,6 +138,38 @@ the local tarball SHA-256 was
 `2712f50f63c5ccdf58228f939c9b37fde0adfe18fc0bfaa0baaa8419a3e83c3e`.
 These identify that observation, not a later candidate or published release.
 
+To check that a clean SDK client can start the installed server, run the
+following from inside `client`. It uses a new local state directory and closes
+the connection after reporting the server name and version:
+
+```sh
+cd client
+node --input-type=module <<'NODE'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { resolve } from 'node:path';
+const transport = new StdioClientTransport({
+  command: process.execPath,
+  args: [resolve('node_modules/@morshoto/framekit/bin/framekit.mjs'),
+    'mcp', '--editor', 'final-cut-live', '--headless'],
+  env: { ...process.env, FRAMEKIT_EDITOR: 'final-cut-live',
+    FRAMEKIT_AUTO_CONNECT: '0', FRAMEKIT_FINAL_CUT_HEADLESS: '1',
+    FRAMEKIT_FINAL_CUT_NATIVE_WRITES: '0',
+    FRAMEKIT_FINAL_CUT_SOCKET: resolve('no-native.sock'),
+    FRAMEKIT_FCPXML_PATH: '', FRAMEKIT_STATE_DIR: resolve('state') },
+});
+const client = new Client({ name: 'framekit-startup-check', version: '1' });
+await client.connect(transport);
+console.log(JSON.stringify(client.getServerVersion()));
+await client.close();
+await transport.close();
+NODE
+cd ..
+```
+
+The observed response was `{"name":"framekit","version":"0.3.0"}`. This
+startup check does not configure an AI client or establish editing success.
+
 Configure your MCP client to launch the installed server at
 `client/node_modules/@morshoto/framekit/bin/framekit.mjs` with arguments
 `mcp --editor final-cut-live --headless`. Set `FRAMEKIT_AUTO_CONNECT=0`,
