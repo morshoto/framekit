@@ -3089,6 +3089,11 @@
   },
   "recordedAtCommit": "37a92fa1",
   "addedTestNames": {
+    "tests/integration/render-and-verify.test.ts": [
+      "\"a valid 60 fps render satisfies the output-frame duration bound\"",
+      "\"ffprobe verifier rejects a container tail over one requested output frame\"",
+      "\"duration tolerance follows the output frame rate and cannot be widened\""
+    ],
     "tests/integration/headless-session-mcp.test.ts": [
       "\"analysis pin rejects a configured provider changed while publishing evidence\"",
       "\"analysis pin rejects index changes while publishing evidence\"",
@@ -3162,6 +3167,9 @@
       "\"a scoped lock reports a failed unawaited save\""
     ],
     "tests/integration/headless-project-mcp.test.ts": [
+      "\"production MCP rejects sparse video from a same-session render\"",
+      "\"production MCP rejects a missing frame from a same-session render\"",
+      "\"production MCP rejects a render with an excessive audio tail\"",
       "\"reviewed agent cuts can trim either occurrence edge with verified ripple\"",
       "\"production MCP reports an unavailable render as an error\"",
       "\"production decision planning pins real FFmpeg source audio\"",
