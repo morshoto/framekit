@@ -176,15 +176,27 @@ speech evidence does not produce observations. Transcription may omit fillers,
 so an empty list does not establish that no fillers were spoken. Review the
 actual speech, protection and context separately before considering any edit.
 To review an agent-suggested range, provide `agentCutProposals` with exact
-sequence `startTime`, `durationTime`, and a rationale, plus complete pinned
+sequence `startTime`, `durationTime`, a rationale and an `intent` of `silence`,
+`filler` or `semantic`, plus complete pinned
 `speechRef` and `vadRef`. The plan reports overlapping recognized words and
 VAD speech, withholds protected or required source coverage, and keeps these
-proposals distinct from native cuts. It warns when a cut boundary crosses a
-recognized word; all word times are estimates. Missing or uncertain speech is not proof
-of safety. A frame-aligned proposal may touch either occurrence edge but cannot
-remove the entire occurrence. Use the headless decision preview and separate
-approval only after reviewing the speech and intended edit; this does not
-authorize native edits.
+proposals distinct from native cuts. Candidate boundaries inside recognized words
+are rejected without shifting the proposed range; silence or filler intents that
+conflict with recognized speech are rejected. Remaining candidates identify
+filler, semantic speech, VAD-only speech, or apparent silence as unverified;
+word times are estimates and missing or uncertain speech is not proof of safety.
+A frame-aligned proposal may touch either occurrence edge but cannot remove the
+entire occurrence.
+Use the headless decision preview and separate approval only after
+reviewing the speech and intended edit; this does not authorize native edits.
+
+If frame sampling cannot form safe caption groups around short words, the
+plan identifies the affected transcript words in a `caption-unavailable`
+decision and retains other independently reviewable decisions. No captions are
+proposed in that case. Adjust the grouping or review the speech and timing;
+stale or mismatched evidence is still rejected.
+
+
 To correct a recognized word in the caption proposal, supply
 `caption.wordCorrections` entries with the transcript `wordIndex` and replacement
 `text`. The plan keeps the original text, timing and analysis reference visible;
