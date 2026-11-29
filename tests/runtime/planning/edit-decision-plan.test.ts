@@ -1099,6 +1099,7 @@ test("agent cut proposals report pinned speech overlap without mutation", async 
     assert.equal(decision.candidate.rationale, "Remove a false start.");
     assert.ok(decision.candidate.evidence.some((e) => /hello/i.test(e)));
     assert.ok(decision.candidate.evidence.some((e) => /VAD.*speech/i.test(e)));
+    assert.ok(decision.candidate.evidence.some((e) => /confidence.*unavailable/i.test(e)));
     assert.deepEqual(f.request.snapshot, before);
     const { prepareNativeCutHandoff } = await import("../../../packages/runtime/src/planning/native-plan-handoff.js");
     const native = await prepareNativeCutHandoff(input, result.plan, result.plan.decisions.indexOf(decision),
@@ -1139,6 +1140,12 @@ test("agent cuts reject protected speech, stale source and malformed timing", as
     if (protectedResult.status === "unavailable") assert.match(protectedResult.reason, /protected/i);
     const badFrame = await createEditDecisionPlan({ ...request, agentCutProposals: [{ ...proposal, startTime: { value: "121", timescale: "100" } }] }, f.artifacts, verifyLocalMediaSource, f.briefStore);
     assert.equal(badFrame.status, "unavailable");
+    await f.index.save({ ...f.record, speech: { ...f.record.speech, protectedSegments: [{ kind: "speech" as const, start: 1.5, end: 1.6 }] } });
+    const touchingSpeechRef = await pinAnalysisEvidence(f.index, f.artifacts, f.request.speechContext, verifyLocalMediaSource);
+    const touchingVadRef = await pinAnalysisEvidence(f.index, f.artifacts, f.request.vadContext, verifyLocalMediaSource);
+    const touching = await createEditDecisionPlan({ ...request, speechRef: touchingSpeechRef, vadRef: touchingVadRef }, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    assert.equal(touching.status, "unavailable");
+    if (touching.status === "unavailable") assert.match(touching.reason, /protected/i);
     await writeFile(f.path, "changed source");
     const stale = await createEditDecisionPlan(request, f.artifacts, verifyLocalMediaSource, f.briefStore);
     assert.equal(stale.status, "unavailable");

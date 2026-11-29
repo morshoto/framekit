@@ -282,13 +282,19 @@ export async function createEditDecisionPlan(request: EditDecisionPlanRequest, a
         const sourceTime = addRationalTimes(sourceStartTime, subtractRationalTimes(proposal.startTime, clip.startTime));
         const sourceRange = { start: seconds(sourceTime), end: seconds(addRationalTimes(sourceTime, proposal.durationTime)), startTime: sourceTime, durationTime: structuredClone(proposal.durationTime) };
         const sequenceRange = { start: seconds(proposal.startTime), end: seconds(addRationalTimes(proposal.startTime, proposal.durationTime)), startTime: structuredClone(proposal.startTime), durationTime: structuredClone(proposal.durationTime) };
-        const overlaps = (range: TimeRange) => range.start < sourceRange.end && sourceRange.start < range.end;
+        // Provider boundaries are floating-point seconds; treat sub-nanosecond
+        // adjacency as protected rather than letting rounding hide an overlap.
+        const overlaps = (range: TimeRange) => range.start < sourceRange.end + 1e-9 && sourceRange.start < range.end + 1e-9;
         if (mapping.protectedSegments?.some((entry) => overlaps(entry.sourceRange))) throw new Error("AGENT_CUT_PROTECTED: proposal overlaps protected speech");
         const words = mapping.words.filter((entry) => overlaps(entry.sourceRange));
         const speech = mapping.vadSegments.filter((entry) => entry.segment.kind === "speech" && overlaps(entry.sourceRange));
         const candidate: NarrativeCutCandidate = { inputDigest: digest({ proposal, ref: request.speechRef, revision: request.revision, occurrenceId: clip.id }), analysisRefDigest: request.speechRef.artifactDigest,
           occurrenceId: clip.id, sourceRange, sequenceRange, confidence: 0, rationale: proposal.rationale.trim(), reviewRequired: true,
-          evidence: [words.length ? `Overlapping recognized words: ${words.map((entry) => `${entry.word.text} (${entry.sourceRange.start}–${entry.sourceRange.end} s, confidence ${entry.word.confidence})`).join(", ")}` : "No recognized word overlaps; transcription may omit speech.", speech.length ? `VAD reports speech within this range: ${speech.map((entry) => `${entry.sourceRange.start}–${entry.sourceRange.end} s`).join(", ")}.` : "VAD reports no speech overlap; VAD can miss speech."] };
+          evidence: [
+            words.length ? `Overlapping recognized words: ${words.map((entry) => `${entry.word.text} (${entry.sourceRange.start}–${entry.sourceRange.end} s, confidence ${entry.word.confidence})`).join(", ")}` : "No recognized word overlaps; transcription may omit speech.",
+            speech.length ? `VAD reports speech within this range: ${speech.map((entry) => `${entry.sourceRange.start}–${entry.sourceRange.end} s`).join(", ")}.` : "VAD reports no speech overlap; VAD can miss speech.",
+            "Proposal confidence is unavailable; zero is a placeholder, not a probability.",
+          ] };
         if (!preservesRequiredCoverage(candidate, request, source)) throw new Error("AGENT_CUT_PROTECTED: required source coverage would be lost or cannot be verified");
         agentDecisions.push({ kind: "agent-cut", support: "unavailable", rationale: candidate.rationale, reviewRequired: true, range: sequenceRange, candidate, analysisRef: structuredClone(request.speechRef) });
       }
