@@ -231,6 +231,9 @@ accepted brief, evidence, project and music source and returns the headless
 timeline preview. This preview neither approves nor executes an edit. Native
 edit support remains unavailable, and the digest is not edit authorization.
 Source audio analysis does not verify the resulting mix or dialogue audibility.
+Plans identify overlapping timeline music and warn that source audio may already
+contain music. A no-music brief with existing music occurrences requires review;
+it does not silently remove them or claim the rendered output is music-free.
 When a pinned VAD reference is supplied, the music decision also includes its
 reference and speech-overlap ranges mapped to the selected occurrence. Review
 the ranges and coverage; they do not verify the edited mix or intelligibility.
