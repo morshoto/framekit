@@ -3117,6 +3117,56 @@
       "network": "none"
     },
     {
+      "path": "tests/tooling/benchmarks/ai-cut-proxy.test.mjs",
+      "owner": "scripts/benchmarks",
+      "reviewed": true,
+      "tags": [
+        "unit"
+      ],
+      "evidence": "fixture",
+      "dependsOn": ["scripts/benchmarks"],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/tooling/benchmarks/ai-editing-corpus.test.mjs",
+      "owner": "scripts/benchmarks",
+      "reviewed": true,
+      "tags": [
+        "unit"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "scripts/benchmarks",
+        "packages/runtime"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/tooling/benchmarks/ai-editing-evaluation.test.mjs",
+      "owner": "scripts/benchmarks",
+      "reviewed": true,
+      "tags": [
+        "unit"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "scripts/benchmarks"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/tooling/ci/ci-policy.test.mjs",
       "tags": [
         "documentation",
@@ -3189,6 +3239,24 @@
       "requires": [
         "bash"
       ]
+    },
+    {
+      "path": "tests/tooling/ci/assign-efficiency.test.mjs",
+      "tags": [
+        "documentation",
+        "unit"
+      ],
+      "owner": "scripts/ci",
+      "reviewed": true,
+      "evidence": "static",
+      "dependsOn": [
+        "scripts"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none",
+      "requires": []
     },
     {
       "path": "tests/tooling/ci/ci-workflow.test.mjs",
@@ -3267,6 +3335,24 @@
     },
     {
       "path": "tests/tooling/ci/pr-milestone-sync.test.ts",
+      "owner": "scripts",
+      "tags": [
+        "fixture-e2e",
+        "integration"
+      ],
+      "requires": [],
+      "reviewed": true,
+      "evidence": "static",
+      "dependsOn": [
+        "scripts"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/tooling/ci/github-request-policy.test.mjs",
       "owner": "scripts",
       "tags": [
         "fixture-e2e",
@@ -3537,6 +3623,48 @@
       ],
       "platforms": [
         "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/tooling/native-qa/preflight.test.ts",
+      "owner": "scripts",
+      "reviewed": true,
+      "tags": [
+        "unit"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "scripts"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/tooling/native-qa/run-store.test.ts",
+      "owner": "scripts",
+      "reviewed": true,
+      "tags": [
+        "unit",
+        "integration"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "scripts",
+        "apps/mcp-server",
+        "adapters/final-cut/typescript",
+        "packages/runtime",
+        "packages/testkit"
+      ],
+      "requires": [
+        "mkfifo"
+      ],
+      "platforms": [
+        "darwin",
+        "linux"
       ],
       "network": "none"
     },
@@ -3875,6 +4003,27 @@
       "network": "none"
     },
     {
+      "path": "tests/workflows/creative-brief/brief-service.test.ts",
+      "owner": "packages/headless-application",
+      "tags": [
+        "contract",
+        "fast-integration"
+      ],
+      "requires": [],
+      "reviewed": true,
+      "evidence": "fixture",
+      "dependsOn": [
+        "apps/mcp-server",
+        "packages/headless-application",
+        "packages/runtime",
+        "packages/testkit"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/workflows/dialogue-normalization/dialogue-normalization-skill.test.ts",
       "owner": "adapters/final-cut/typescript",
       "tags": [
@@ -4022,27 +4171,6 @@
       "evidence": "fixture",
       "dependsOn": [
         "scripts"
-      ],
-      "platforms": [
-        "any"
-      ],
-      "network": "none"
-    },
-    {
-      "path": "tests/workflows/creative-brief/brief-service.test.ts",
-      "owner": "packages/headless-application",
-      "tags": [
-        "contract",
-        "fast-integration"
-      ],
-      "requires": [],
-      "reviewed": true,
-      "evidence": "fixture",
-      "dependsOn": [
-        "apps/mcp-server",
-        "packages/headless-application",
-        "packages/runtime",
-        "packages/testkit"
       ],
       "platforms": [
         "any"
