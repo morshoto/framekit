@@ -426,6 +426,14 @@ test("headless decision service loads current project and brief and rejects proj
       const caption = corrected.plan.decisions.find((decision: { kind: string }) => decision.kind === "caption");
       assert.equal(caption.group.words[0].text, "Welcome"); assert.equal(caption.group.words[0].originalText, "Hello.");
       assert.notEqual(corrected.plan.planDigest, result.plan.planDigest);
+      const omittedInput = { ...input, caption: { ...input.caption, omitWordIndices: [0] } };
+      const omittedResponse = await client.callTool({ name: "headless.decision.plan", arguments: omittedInput });
+      assert.notEqual(omittedResponse.isError, true, JSON.stringify(omittedResponse));
+      const omitted = JSON.parse((omittedResponse.content as Array<{ text: string }>)[0]!.text);
+      assert.equal(omitted.status, "available");
+      const omittedWord = omitted.plan.decisions.find((decision: { kind: string }) => decision.kind === "caption-word-omission");
+      assert.equal(omittedWord.word.text, "Hello."); assert.equal(omittedWord.word.wordIndex, 0);
+      assert.notEqual(omitted.plan.planDigest, result.plan.planDigest);
     } finally { await client.close(); await server.close(); }
     const evidenceBound = new HeadlessDecisionPlanService({ readProject: async () => structuredClone(snapshot),
       storeForProject: () => f.briefStore, artifacts: f.artifacts, verifySource: verifyLocalMediaSource, index: f.index, currentProvider: () => f.request.speechContext.provider });
