@@ -407,10 +407,11 @@ test("verification rejects a fully black replacement of a bright source but perm
     const source = join(directory, "fixture-red-440hz.mp4");
     const black = join(directory, "black.mp4");
     await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-y", "-i", source, "-vf", "drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill", "-c:v", "libx264", "-c:a", "copy", black]);
-    const makePlan = async (sourcePath: string, outputPath: string, seconds = 2) => {
+    const makePlan = async (sourcePath: string, outputPath: string, seconds = 2, sourceStart = 0) => {
       const timeline = minimalTimeline();
       timeline.sequence.durationTime = { value: String(seconds), timescale: "1" };
       timeline.sequence.occurrences[0]!.durationTime = { value: String(seconds), timescale: "1" };
+      timeline.sequence.occurrences[0]!.sourceStartTime = { value: String(sourceStart), timescale: "1" };
       timeline.resources = [fixtureResource("media-source", sourcePath, await digest(sourcePath))];
       const request = createFramekitRenderRequest({ timeline, target: { projectId: timeline.project.id, sequenceId: timeline.sequence.id }, parameters: renderParameters(outputPath) });
       return createFramekitRenderPlan(request, { renderer: { id: "ffmpeg-headless", version: "1" }, features: { "local-media": "supported", "structural-edits": "supported" } });
@@ -445,6 +446,10 @@ test("verification rejects a fully black replacement of a bright source but perm
     const rangePlan = await makePlan(mixedSource, firstSecond, 1);
     const rangeResult = await verifier.verify(rangePlan, createFramekitRenderResult(rangePlan, { path: firstSecond, format: "mp4" }));
     assert.equal(rangeResult.status, "passed", `non-black source outside the selected range must not invalidate intended black: ${JSON.stringify(rangeResult)}`);
+    const brightRangePlan = await makePlan(mixedSource, firstSecond, 1, 1);
+    const brightRange = await verifier.verify(brightRangePlan, createFramekitRenderResult(brightRangePlan, { path: firstSecond, format: "mp4" }));
+    assert.equal(brightRange.status, "failed", "source comparison must use the selected nonzero source offset");
+    assert.equal(brightRange.checks.find((check) => check.name === "unexpected-black")?.passed, false);
     const original = await readFile(source);
     try {
       await appendFile(source, Buffer.from([0]));
