@@ -1208,25 +1208,25 @@ test("unrepresentable short words leave independent decisions reviewable", async
   const f = await fixture();
   try {
     const words = [
-      { text: "First.", start: 1.01, end: 1.24, confidence: 0.9 },
-      { text: "Second.", start: 1.24, end: 1.48, confidence: 0.9 },
-      { text: "Bridge", start: 1.48, end: 1.64, confidence: 0.9 },
-      { text: "Third", start: 2.01, end: 2.02, confidence: 0.9 },
-      { text: "Fourth", start: 2.21, end: 2.22, confidence: 0.9 },
+      { text: "Third", start: 0.21, end: 0.22, confidence: 0.9 },
+      { text: "Fourth", start: 0.23, end: 0.24, confidence: 0.9 },
+      ...f.record.speech.words,
     ];
     await f.index.save({ ...f.record, speech: { ...f.record.speech, words } });
     const speechRef = await pinAnalysisEvidence(f.index, f.artifacts, f.request.speechContext, verifyLocalMediaSource);
     const vadRef = await pinAnalysisEvidence(f.index, f.artifacts, f.request.vadContext, verifyLocalMediaSource);
-    const request = { ...f.request, speechRef, vadRef, caption: { ...f.request.caption, maxWordsPerGroup: 2 } };
+    const request = { ...f.request, speechRef, vadRef, caption: { ...f.request.caption, maxWordsPerGroup: 1 } };
     const before = structuredClone(request.snapshot);
     const result = await createEditDecisionPlan(request, f.artifacts, verifyLocalMediaSource, f.briefStore);
     assert.equal(result.status, "available", JSON.stringify(result));
     if (result.status !== "available") return;
     const unavailable = result.plan.decisions.find((decision) => decision.kind === "caption-unavailable");
     assert.match(unavailable?.rationale ?? "", /Third|Fourth/);
+    assert.ok(result.plan.decisions.some((decision) => decision.kind === "cut"));
     assert.ok(result.plan.decisions.some((decision) => decision.kind === "music-omission"));
     assert.equal(result.plan.decisions.some((decision) => decision.kind === "caption"), false);
     assert.deepEqual(request.snapshot, before);
+    assert.deepEqual(await assertEditDecisionPlanCurrent(request, result.plan, f.artifacts, verifyLocalMediaSource, f.briefStore), { status: "current" });
     const unsupported = await createEditDecisionPlan({ ...request, caption: { ...request.caption, style: "animated" } }, f.artifacts, verifyLocalMediaSource, f.briefStore);
     assert.equal(unsupported.status, "unavailable");
     await writeFile(f.path, "replaced source");
