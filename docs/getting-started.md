@@ -124,12 +124,35 @@ timeline placement at that moment; it does not establish the meaning, visibility
 audibility, rendered output, or native acceptance of that content.
 `headless.brief.inspect-render` compares a reverified render's duration and
 aspect ratio to an accepted brief bound to the same project revision and
-timeline. It reports source, music and caption conformance as unavailable and
-does not authenticate the editing approval chain or establish native acceptance.
+timeline. Source and caption conformance remain unavailable. For a brief that
+requires background music, a reverified output with no audio stream or a
+negative-infinite decoded true peak fails the music check. Non-silent output
+does not establish that music is present or audible, so that check otherwise
+remains unavailable. The result does not authenticate the editing approval
+chain or establish native acceptance.
 When the artifact is bound and reverified, the response also includes per-source
 `timelineCoverage` for that exact render plan. A `missing` range identifies a
 timeline gap for review; `present` only means the source range is placed in the
 timeline and does not establish what is visible or audible in the output.
+The `timelineMusic` list reports music-role occurrences, their placement,
+enabled state and uniquely registered source digest in that same bound timeline. An empty list means no occurrence has
+the music role; other source audio may still contain music. This list does not
+verify the content or audibility of the rendered mix. For up to four music
+occurrences, `sourceSignal` reports `silent` only when the exact source range
+decodes to digital zero, `nonzero` when it contains a nonzero sample, or
+`unavailable` when it cannot be measured. The check requires one mono or stereo
+audio stream with zero start offset, sample-aligned bounds and at most 32 MiB of
+decoded samples; it checks the source digest before and after decoding. It does
+not establish that the source is music or that it is audible in the output.
+For a background-music brief, the music check explains when there is no
+music-role occurrence, all such occurrences are disabled, or an enabled source
+range is digitally silent. These findings require review and do not establish
+whether another source supplies music. The list is also included in
+`headless.evidence.inspect` when the artifact and edit observations are bound.
+The overall result is `failed` when the reverified duration or aspect ratio does
+not match, or a required source range is missing from the bound timeline. It is
+`incomplete` when no such failure is established but other checks remain
+unavailable; neither status certifies rendered source, music or caption content.
 For same-process headless tracking, `headless.evidence.begin` starts at an
 explicitly confirmed, accepted brief and current revision; previous project
 history is outside its scope. After separately approving edits and rendering,
