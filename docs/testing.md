@@ -427,3 +427,21 @@ any recovery. This mutex is separate from native reservations.
 ### CodeQL baselines for stacked pull requests
 
 The JavaScript CodeQL policy requires an analysis of the exact base branch commit. Security scans pushes to branches for this baseline; full validation and Swift scanning remain limited to main on push. Existing branches must first contain this workflow change and receive a push, or run the Security workflow manually on that branch. If the child PR scan finishes before its base scan, rerun the child's CodeQL workflow after the base scan completes. Missing or stale baseline evidence fails the policy closed. The trusted policy is loaded from the default branch, so changes to it take effect only after merging.
+
+### Pinned editorial speech subset
+
+For the optional exploratory speech corpus, create a disposable Python
+virtual environment, install
+`scripts/benchmarks/ai-editing/editorial-requirements.txt`, then run:
+
+```sh
+python scripts/benchmarks/ai-editing/editorial-pinned.py NEW_OUTPUT_DIRECTORY
+```
+
+The downloader reads the needed row groups from revision-addressed public
+Parquet files, verifies the pinned audio and reference hashes, and refuses an
+existing output directory. It can download tens of megabytes and requires HTTP
+range support. The dataset-viewer alternative `editorial-subset.mjs` only works
+while its upstream row response still refers to the pinned revision; it fails
+closed if that revision changes. Neither path establishes editorial quality or
+native acceptance.
