@@ -54,7 +54,7 @@ export interface CaptionPlan {
 }
 export type CaptionPlanResult =
   | { status: "available"; plan: CaptionPlan }
-  | { status: "unavailable" | "unsupported"; reason: string };
+  | { status: "unavailable" | "unsupported"; reason: string; code?: "UNREPRESENTABLE_WORDS" };
 
 function sameRevision(a: ContextRevision, b: ContextRevision): boolean {
   return !!a && !!b && a.id === b.id && a.sequence === b.sequence && a.timestamp === b.timestamp;
@@ -177,7 +177,11 @@ export async function planCaptionGroups(
         });
         if (sampled.some((word) => !word)) return { status: "unavailable", reason: "Caption timing cannot be mapped to the sequence frame grid." };
         const sampledGroups = frameSafeGroups(sampled as CaptionWord[], separator, request.maxWordsPerGroup, request.maxCharsPerLine, request.maxLines, true);
-        if (!sampledGroups) return { status: "unavailable", reason: "Frame rounding causes caption groups to overlap." };
+        if (!sampledGroups) {
+          const sampleFree = (sampled as CaptionWord[]).filter((word) => word.frameAlignedRange.end <= word.frameAlignedRange.start);
+          if (sampleFree.length) return { status: "unavailable", code: "UNREPRESENTABLE_WORDS", reason: `Cannot form nonoverlapping caption groups, including sample-free transcript words: ${sampleFree.map((word) => `${word.wordIndex} (${JSON.stringify(word.text)})`).join(", ")}.` };
+          return { status: "unavailable", reason: "Frame rounding causes caption groups to overlap." };
+        }
         grouped = sampledGroups;
         sampledTiming = true;
         warnings.push("Caption group timing uses sampled frames rather than outward rounding and may start up to one frame after a word begins; words without sampled frames share a caption with neighboring speech. Review timing.");

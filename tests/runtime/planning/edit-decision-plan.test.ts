@@ -1223,6 +1223,36 @@ test("invalid pause margins fail closed even without VAD evidence", async () => 
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
 
+test("unrepresentable short words leave independent decisions reviewable", async () => {
+  const f = await fixture();
+  try {
+    const words = [
+      { text: "Third", start: 0.21, end: 0.22, confidence: 0.9 },
+      { text: "Fourth", start: 0.23, end: 0.24, confidence: 0.9 },
+      ...f.record.speech.words,
+    ];
+    await f.index.save({ ...f.record, speech: { ...f.record.speech, words } });
+    const speechRef = await pinAnalysisEvidence(f.index, f.artifacts, f.request.speechContext, verifyLocalMediaSource);
+    const vadRef = await pinAnalysisEvidence(f.index, f.artifacts, f.request.vadContext, verifyLocalMediaSource);
+    const request = { ...f.request, speechRef, vadRef, caption: { ...f.request.caption, maxWordsPerGroup: 1 } };
+    const before = structuredClone(request.snapshot);
+    const result = await createEditDecisionPlan(request, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    assert.equal(result.status, "available", JSON.stringify(result));
+    if (result.status !== "available") return;
+    const unavailable = result.plan.decisions.find((decision) => decision.kind === "caption-unavailable");
+    assert.match(unavailable?.rationale ?? "", /Third|Fourth/);
+    assert.ok(result.plan.decisions.some((decision) => decision.kind === "cut"));
+    assert.ok(result.plan.decisions.some((decision) => decision.kind === "music-omission"));
+    assert.equal(result.plan.decisions.some((decision) => decision.kind === "caption"), false);
+    assert.deepEqual(request.snapshot, before);
+    assert.deepEqual(await assertEditDecisionPlanCurrent(request, result.plan, f.artifacts, verifyLocalMediaSource, f.briefStore), { status: "current" });
+    const unsupported = await createEditDecisionPlan({ ...request, caption: { ...request.caption, style: "animated" } }, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    assert.equal(unsupported.status, "unavailable");
+    await writeFile(f.path, "replaced source");
+    assert.equal((await createEditDecisionPlan(request, f.artifacts, verifyLocalMediaSource, f.briefStore)).status, "unavailable");
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
+
 test("agent proposals reject cuts through recognized retained words", async () => {
   const f=await fixture();
   try {
@@ -1287,6 +1317,7 @@ test("filler and apparent-silence intents remain unverified and retain exact ran
     const invalid=await createEditDecisionPlan({...common,agentCutProposals:[missing as any]},f.artifacts,verifyLocalMediaSource,f.briefStore);
     assert.equal(invalid.status,"unavailable");
   } finally {await rm(f.dir,{recursive:true,force:true});}
+
 });
 
 test("agent cut proposals accept occurrence edges while preserving evidence gates", async () => {
@@ -1323,5 +1354,6 @@ test("agent edge cuts cannot remove required source coverage", async () => {
     const protectedResult = await createEditDecisionPlan({ ...f.request, speechRef, vadRef, agentCutProposals: [{ startTime: { value: "0", timescale: "1" }, durationTime: { value: "1", timescale: "2" }, rationale: "Remove beginning", intent: "semantic" as const }] }, f.artifacts, verifyLocalMediaSource, f.briefStore);
     assert.equal(protectedResult.status, "unavailable");
     if (protectedResult.status === "unavailable") assert.match(protectedResult.reason, /protected/i);
+
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
