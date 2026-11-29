@@ -447,6 +447,33 @@ test("ffprobe verifier rejects a container tail over one requested output frame"
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
+test("duration tolerance follows the output frame rate and cannot be widened", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-duration-tolerance-"));
+  try {
+    const outputPath = join(directory, "output.mp4"); await writeFile(outputPath, "fixture output");
+    const ffprobePath = join(directory, "ffprobe.mjs");
+    const timeline = minimalTimeline();
+    const run = async (rate: number, duration: number, configured?: number) => {
+      const metadata = { streams: [{ codec_type: "video", codec_name: "h264", width: 320, height: 180,
+        r_frame_rate: `${rate}/1`, avg_frame_rate: `${rate}/1`, nb_read_frames: String(rate * 2) }], format: { format_name: "mp4", duration: String(duration) } };
+      await writeFile(ffprobePath, `#!/usr/bin/env node\nprocess.stdout.write(${JSON.stringify(JSON.stringify(metadata))});\n`); await chmod(ffprobePath, 0o755);
+      const request = createFramekitRenderRequest({ timeline, target: { projectId: timeline.project.id, sequenceId: timeline.sequence.id },
+        parameters: { ...renderParameters(outputPath), frameRate: { value: String(rate), timescale: "1" } } });
+      const plan = createFramekitRenderPlan(request, { renderer: { id: "ffmpeg-headless", version: "1" }, features: { "local-media": "supported", "structural-edits": "supported" } });
+      const result = createFramekitRenderResult(plan, { path: outputPath, format: "mp4" });
+      const verification = await new FfmpegRenderVerifier({ ffprobePath, ...(configured === undefined ? {} : { durationToleranceSeconds: configured }) }).verify(plan, result);
+      return verification.checks.find((check) => check.name === "duration")?.passed;
+    };
+    assert.equal(await run(60, 2.016), true);
+    assert.equal(await run(60, 2.018), false);
+    assert.equal(await run(60, 1.982), false);
+    assert.equal(await run(24, 2.041), true);
+    assert.equal(await run(24, 2.042), false);
+    assert.equal(await run(60, 2.018, 0.1), false);
+    assert.equal(await run(60, 2.01, 0.005), false);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
 test("ffprobe verifier requires decoded frame count despite matching rate metadata", async () => {
   const directory = await mkdtemp(join(tmpdir(), "framekit-frame-count-"));
   try {

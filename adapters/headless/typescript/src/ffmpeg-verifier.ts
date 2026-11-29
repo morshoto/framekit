@@ -106,7 +106,9 @@ export class FfmpegRenderVerifier implements FramekitRenderArtifactVerifier {
     const observedFrameRate = parseFfmpegRate(video.r_frame_rate);
     const averageFrameRate = parseFfmpegRate(video.avg_frame_rate);
     const expectedDuration = rationalSeconds(plan.timeline.sequence.durationTime);
-    const tolerance = this.durationToleranceSeconds ?? Math.max(0.05, rationalSeconds(plan.timeline.sequence.frameDuration) * 1.5);
+    const outputRate = rationalSeconds(expectedFrameRate);
+    const frameTolerance = Number.isFinite(outputRate) && outputRate > 0 ? 1 / outputRate : 0;
+    const tolerance = this.durationToleranceSeconds === undefined ? frameTolerance : Math.min(frameTolerance, this.durationToleranceSeconds);
     const durationPassed = Number.isFinite(probe.format.duration)
       && Math.abs(probe.format.duration - expectedDuration) <= tolerance;
     const frameRatePassed = observedFrameRate !== undefined && sameRational(observedFrameRate, expectedFrameRate)
