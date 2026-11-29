@@ -4041,6 +4041,21 @@
       "network": "none"
     },
     {
+      "path": "tests/workflows/creative-brief/session-evidence.test.ts",
+      "owner": "apps/mcp-server",
+      "reviewed": true,
+      "tags": [
+        "unit"
+      ],
+      "evidence": "fixture",
+      "dependsOn": ["apps/mcp-server", "packages/headless-application", "packages/runtime"],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/workflows/dialogue-normalization/dialogue-normalization-skill.test.ts",
       "owner": "adapters/final-cut/typescript",
       "tags": [
