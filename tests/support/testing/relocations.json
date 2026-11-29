@@ -3153,6 +3153,8 @@
       "\"a scoped lock reports a failed unawaited save\""
     ],
     "tests/integration/headless-project-mcp.test.ts": [
+      "\"production MCP keeps an independent cut reviewable when short captions cannot be grouped\"",
+      "\"production MCP rebinds source speech after split reorder and restart\"",
       "\"production brief verification fails silent and absent output without guessing masked music\"",
       "\"trimming the final primary clip warns about a trailing gap\"",
       "\"production MCP rejects a trailing gap created by trimming over music\"",
@@ -3160,6 +3162,7 @@
       "\"production MCP rejects a missing frame from a same-session render\"",
       "\"production MCP rejects a render with an excessive audio tail\"",
       "\"reviewed agent cuts can trim either occurrence edge with verified ripple\"",
+
       "\"production MCP reports an unavailable render as an error\"",
       "\"production decision planning pins real FFmpeg source audio\"",
       "\"a lost save acknowledgement preserves recovery information for a committed headless edit\"",
