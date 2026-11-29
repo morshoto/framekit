@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { acceptCreativeBrief, assertBriefSourceCoverage, inspectBriefTimelineCoverage, reviewCreativeBrief } from "@framekit/runtime";
-import type { CreativeBrief, CreativeBriefProjectBinding, CreativeBriefReview, CreativeBriefStore, FramekitProjectDocument, MediaSourceIdentity, StoredCreativeBrief, ContextRevision } from "@framekit/runtime";
+import type { CreativeBrief, CreativeBriefProjectBinding, CreativeBriefReview, CreativeBriefStore, FramekitProjectDocument, MediaSourceIdentity, StoredCreativeBrief, ContextRevision, RationalTime } from "@framekit/runtime";
 import type { FramekitRenderAndVerifyResult } from "@framekit/runtime";
 import type { HeadlessRenderRecord, HeadlessRenderReverification } from "./headless-projects.js";
 import { isMissingHeadlessRenderRecord } from "./headless-projects.js";
@@ -24,13 +24,18 @@ export interface HeadlessCreativeBriefOptions {
   withProjectLock<T>(projectId: string, operation: () => Promise<T>): Promise<T>;
   storeForProject(projectId: string): CreativeBriefStore;
   render?: { inspect(renderId: string): Promise<HeadlessRenderRecord>; reverify(renderId: string): Promise<HeadlessRenderReverification> };
+  inspectSourceSignal?: (input: { source: MediaSourceIdentity; startTime: RationalTime; durationTime: RationalTime; sampleRate: number; channels: number }) => Promise<"silent" | "nonzero" | "unavailable">;
 }
 
 export interface BriefRenderInspection {
-  status: "incomplete" | "unavailable";
+  status: "failed" | "incomplete" | "unavailable";
   nativeAcceptance: "unavailable";
   checks: { name: "duration" | "aspect-ratio" | "source-coverage" | "music" | "captions"; status: "matches" | "does-not-match" | "unavailable"; detail: string; expected?: unknown; observed?: unknown; nextStep?: string }[];
   binding?: { projectId: string; sequenceId: string; revision: ContextRevision; briefDigest: string; timelineDigest: string; artifactDigest: string };
+  timelineMusic?: {
+    occurrences: { occurrenceId: string; mediaId?: string; sourceDigest?: string; sourceSignal?: "silent" | "nonzero" | "unavailable"; startTime: RationalTime; durationTime: RationalTime; sourceStartTime?: RationalTime; enabled: boolean; gainDb?: number }[];
+    notice: string;
+  };
   timelineCoverage?: Omit<ReturnType<typeof inspectBriefTimelineCoverage>, "checks"> & {
     checks: (ReturnType<typeof inspectBriefTimelineCoverage>["checks"][number] & { nextStep?: string })[];
   };
@@ -140,12 +145,74 @@ export class HeadlessCreativeBriefService {
         if (checks[1]!.status === "does-not-match") checks[1]!.nextStep = "Review a revised output plan and separately approve any changes.";
         else delete checks[1]!.nextStep;
       }
+      if (record.brief.musicPolicy.kind === "specified" && record.brief.musicPolicy.value.trim().toLowerCase() === "background"
+        && (observation.outputAudio === "absent" || observation.outputAudio === "silent")) {
+        checks[3]!.status = "does-not-match";
+        checks[3]!.detail = observation.outputAudio === "absent" ? "Reverified output has no audio stream." : "Reverified output audio measured negative-infinite true peak.";
+        checks[3]!.expected = "background music"; checks[3]!.observed = observation.outputAudio;
+        checks[3]!.nextStep = "Review the music source and mix, separately approve any correction, and re-render.";
+      }
       const coverage = inspectBriefTimelineCoverage(record.brief, record.accepted, finalProject.timeline);
       const timelineCoverage = { ...coverage, checks: coverage.checks.map((check) => ({ ...check,
         ...(check.status === "missing" ? { nextStep: "Review a revised edit plan to include the required source range; separately approve any edit." }
           : check.status === "unavailable" ? { nextStep: "Verify the source identity and timeline placement, then inspect again." } : {}),
       })) };
-      return { status: "incomplete", nativeAcceptance: "unavailable", checks, timelineCoverage, reviewPrompts: [...record.brief.reviewPrompts], notice,
+      const occurrences = finalProject.timeline.sequence.occurrences;
+      const timelineMusic: BriefRenderInspection["timelineMusic"] = Array.isArray(occurrences) ? {
+        occurrences: occurrences.filter((occurrence) => occurrence.role === "music").map((occurrence) => {
+          const resources = finalProject.timeline.resources.filter((resource) => resource.id === occurrence.mediaId);
+          const sourceDigest = resources.length === 1 && resources[0]?.sourceKind === "local-file" ? resources[0].sourceDigest : undefined;
+          return { occurrenceId: occurrence.id, ...(occurrence.mediaId ? { mediaId: occurrence.mediaId } : {}),
+            ...(sourceDigest ? { sourceDigest } : {}),
+            startTime: structuredClone(occurrence.startTime), durationTime: structuredClone(occurrence.durationTime),
+            ...(occurrence.sourceStartTime ? { sourceStartTime: structuredClone(occurrence.sourceStartTime) } : {}),
+            enabled: occurrence.enabled !== false, ...(occurrence.gainDb !== undefined ? { gainDb: occurrence.gainDb } : {}) };
+        }),
+        notice: "Music-role occurrences and bounded source signal in the render-bound timeline only; this does not verify rendered music or audibility. Other source audio may contain music.",
+      } : undefined;
+      if (timelineMusic && this.options.inspectSourceSignal) {
+        for (const [index, item] of timelineMusic.occurrences.entries()) {
+          if (index >= 4) { item.sourceSignal = "unavailable"; continue; }
+          const matches = finalProject.timeline.resources.filter((resource) => resource.id === item.mediaId);
+          const resource = matches.length === 1 ? matches[0] : undefined;
+          const streams = resource?.metadata?.streams.filter((stream) => stream.kind === "audio") ?? [];
+          const stream = streams.length === 1 ? streams[0] : undefined;
+          const start = stream?.sourceRange?.start;
+          if (!resource?.source || resource.sourceKind !== "local-file" || !resource.sourceDigest || resource.mediaKind !== "audio"
+            || !stream?.sampleRate || !stream.channels || !start || !/^0+$/.test(start.value)) {
+            item.sourceSignal = "unavailable"; continue;
+          }
+          try {
+            item.sourceSignal = await this.options.inspectSourceSignal({ source: { mediaId: resource.id, source: resource.source,
+              sourceDigest: resource.sourceDigest, mediaKind: "audio" }, startTime: item.sourceStartTime ?? { value: "0", timescale: "1" },
+              durationTime: item.durationTime, sampleRate: stream.sampleRate, channels: stream.channels });
+          } catch { item.sourceSignal = "unavailable"; }
+        }
+        const finalSourceProject = await this.openTarget(input);
+        assertCreativeBriefProjectBinding(record.projectBinding!, finalSourceProject);
+        if (!isDeepStrictEqual(before.timeline, finalSourceProject.timeline) || !isDeepStrictEqual(original, await readRecord())) return unavailable();
+        const finalSourceVerification = await render.reverify(input.renderId);
+        if (finalSourceVerification.renderId !== input.renderId || finalSourceVerification.status !== "verified"
+          || !isDeepStrictEqual(observation, finalSourceVerification.observation)) return unavailable();
+      }
+      if (checks[3]!.status === "unavailable" && timelineMusic && record.brief.musicPolicy.kind === "specified"
+        && record.brief.musicPolicy.value.trim().toLowerCase() === "background") {
+        const active = timelineMusic.occurrences.filter((item) => item.enabled);
+        if (timelineMusic.occurrences.length === 0) {
+          checks[3]!.detail = "No music-role occurrence is in the bound timeline; other source audio may contain music and rendered music remains unverified.";
+          checks[3]!.nextStep = "Review whether a music placement is needed, separately approve any change, and listen to the output.";
+        } else if (active.length === 0) {
+          checks[3]!.detail = "All music-role occurrences are disabled; other source audio may contain music and rendered music remains unverified.";
+          checks[3]!.nextStep = "Review the disabled placements, separately approve any change, and listen to the output.";
+        } else if (active.some((item) => item.sourceSignal === "silent")) {
+          checks[3]!.detail = "An enabled music-role source range is digital silence; other source audio may contain music and rendered music remains unverified.";
+          checks[3]!.nextStep = "Review the silent source range, separately approve any change, and listen to the output.";
+        } else {
+          checks[3]!.detail = "Music-role placements are listed separately; rendered music content and audibility remain unverified.";
+        }
+      }
+      const failed = checks.some((check) => check.status === "does-not-match") || coverage.checks.some((check) => check.status === "missing");
+      return { status: failed ? "failed" : "incomplete", nativeAcceptance: "unavailable", checks, timelineCoverage, ...(timelineMusic ? { timelineMusic } : {}), reviewPrompts: [...record.brief.reviewPrompts], notice,
         binding: { projectId: input.projectId, sequenceId: input.sequenceId, revision: structuredClone(after.timeline.revision),
           briefDigest: record.accepted.digest, timelineDigest: record.projectBinding!.timelineDigest, artifactDigest: observation.fileDigest } };
     });
@@ -161,7 +228,7 @@ export class HeadlessCreativeBriefService {
       : { status: "unavailable" as const, detail: "Duration correction requires a separately reviewed editorial decision; no cut or extension is proposed." };
     const unavailable = (): BriefRenderCorrectionPreview => ({ status: "unavailable", reviewRequired: true, duration, notice });
     const aspect = result.checks.find((check) => check.name === "aspect-ratio");
-    if (result.status !== "incomplete" || !result.binding || aspect?.status !== "does-not-match" || typeof aspect.expected !== "string"
+    if (result.status === "unavailable" || !result.binding || aspect?.status !== "does-not-match" || typeof aspect.expected !== "string"
       || !aspect.observed || typeof aspect.observed !== "object") return unavailable();
     const ratio = /^(\d+):(\d+)$/.exec(aspect.expected);
     const observed = aspect.observed as { width?: number; height?: number };
