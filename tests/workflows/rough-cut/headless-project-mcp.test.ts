@@ -2522,6 +2522,43 @@ test("production stdio MCP persists and reopens the headless project and render 
     const reverified = payload(await client.callTool({ name: "headless.render.reverify", arguments: { renderId: render.renderId } }));
     assert.equal(reverified.status, "verified");
     assert.equal(reverified.observation.fileDigest, render.outcome.verification.artifact.fileDigest);
+    const frames = await client.callTool({ name: "headless.render.frames", arguments: { renderId: render.renderId, times: [0.25, 0.75] } });
+    const frameMetadata = payload(frames);
+    assert.equal(frameMetadata.renderId, render.renderId);
+    assert.equal(frameMetadata.artifactDigest, reverified.observation.fileDigest);
+    assert.deepEqual(frameMetadata.samples.map((item: any) => item.requestedSeconds), [0.25, 0.75]);
+    const images = (frames.content as Array<any>).filter((item) => item.type === "image");
+    assert.equal(images.length, 2);
+    assert.ok(images.every((image) => image.mimeType === "image/png" && Buffer.from(image.data, "base64").subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]))));
+    const titleFrames = await client.callTool({ name: "headless.render.frames", arguments: { renderId: render.renderId, titleOffset: 0 } });
+    const titleMetadata = payload(titleFrames);
+    assert.equal(titleMetadata.totalTitles, 1);
+    assert.equal(titleMetadata.hasMore, false);
+    assert.equal(titleMetadata.samples[0].titleId, "title-opening");
+    assert.equal(titleMetadata.samples[0].requestedSeconds, 0.25);
+    assert.equal(titleMetadata.samples[0].startSeconds, 0);
+    assert.equal(titleMetadata.samples[0].endSeconds, 0.5);
+    assert.deepEqual(titleMetadata.revision, finished.after.timeline.revision);
+    assert.equal((titleFrames.content as Array<any>).filter((item) => item.type === "image").length, 1);
+    for (const [titlePhase, expected] of [["early", 0.05], ["late", 0.45]] as const) {
+      const result = await client.callTool({ name: "headless.render.frames", arguments: { renderId: render.renderId, titleOffset: 0, titlePhase } });
+      assert.equal(result.isError, undefined);
+      const sample: { titlePhase: string; requestedSeconds: number } = payload(result).samples[0];
+      assert.equal(sample.titlePhase, titlePhase);
+      assert.ok(Math.abs(sample.requestedSeconds - expected) < 1e-9);
+    }
+    const invalidPhase = await client.callTool({ name: "headless.render.frames", arguments: { renderId: render.renderId, times: [0.25], titlePhase: "early" } });
+    assert.equal(invalidPhase.isError, true);
+    const mixedSelection = await client.callTool({ name: "headless.render.frames", arguments: { renderId: render.renderId, times: [0.25], titleOffset: 0 } });
+    assert.equal(mixedSelection.isError, true);
+    for (const selection of [{ titleOffset: 1 }, { times: [] }, { times: Array(13).fill(0.1) }, {}]) {
+      const rejected = await client.callTool({ name: "headless.render.frames", arguments: { renderId: render.renderId, ...selection } });
+      assert.equal(rejected.isError, true);
+      assert.equal((rejected.content as Array<any>).some((item) => item.type === "image"), false);
+    }
+    const outOfRange = await client.callTool({ name: "headless.render.frames", arguments: { renderId: render.renderId, times: [999] } });
+    assert.equal(outOfRange.isError, true);
+    assert.equal((outOfRange.content as Array<any>).some((item) => item.type === "image"), false);
     const recordPath = join(directory, "state", "projects", `${render.renderId}.json`);
     const originalRecord = await readFile(recordPath, "utf8");
     await writeFile(recordPath, JSON.stringify({ ...render, projectId: "different-project" }));
@@ -2539,7 +2576,16 @@ test("production stdio MCP persists and reopens the headless project and render 
     assert.equal((await racingService.reverifyRender(render.renderId)).status, "unavailable");
     await writeFile(recordPath, originalRecord);
     const outputPath = join(directory, "mcp-final.mp4");
-    await writeFile(outputPath, Buffer.concat([await readFile(outputPath), Buffer.from([0])]));
+    const intactOutput = await readFile(outputPath);
+    const racingFrames = new HeadlessProjectService({ directory: join(directory, "state", "projects"), verifier: realVerifier, renderFrames: {
+      extract: async () => { await writeFile(outputPath, Buffer.concat([intactOutput, Buffer.from([0])])); return [{ mimeType: "image/png" as const, data: "" }]; },
+    } });
+    await assert.rejects(racingFrames.renderFrames(render.renderId, { times: [0.25] }), /HEADLESS_RENDER_FRAMES_UNAVAILABLE/);
+    await writeFile(outputPath, intactOutput);
+    await writeFile(outputPath, Buffer.concat([intactOutput, Buffer.from([0])]));
+    const changedFrames = await client.callTool({ name: "headless.render.frames", arguments: { renderId: render.renderId, times: [0.25] } });
+    assert.equal(changedFrames.isError, true);
+    assert.equal((changedFrames.content as Array<any>).some((item) => item.type === "image"), false);
     const changed = payload(await client.callTool({ name: "headless.render.reverify", arguments: { renderId: render.renderId } }));
     assert.equal(changed.status, "unavailable");
     assert.equal(changed.observation, undefined);

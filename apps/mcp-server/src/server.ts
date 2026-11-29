@@ -1768,6 +1768,16 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     inputSchema: { renderId: z.string().min(1) },
   }, async ({ renderId }) => sessionResult(() => requireHeadlessProjects().reverifyRender(renderId)));
 
+  registerValidatedTool(server, "headless.render.frames", {
+    description: "Return actual frames from a reverified headless render for visual review; this does not edit or render a video.",
+    inputSchema: { renderId: z.string().min(1), times: z.array(z.number().finite().nonnegative()).min(1).max(12).optional(), titleOffset: z.number().int().nonnegative().optional(), titlePhase: z.enum(["early", "middle", "late"]).optional() },
+  }, async ({ renderId, times, titleOffset, titlePhase }, extra) => {
+    try {
+      const { images, ...metadata } = await requireHeadlessProjects().renderFrames(renderId, { times, titleOffset, titlePhase }, extra.mcpReq.signal);
+      return { content: [{ type: "text" as const, text: JSON.stringify(metadata) }, ...images.map((image) => ({ type: "image" as const, ...image }))] };
+    } catch (error) { return sessionResult(async () => { throw error; }); }
+  });
+
   server.registerTool("editor.inspect", {
     description: "Read editor identity and machine-readable capabilities before selecting an editing path.",
   }, async () => {

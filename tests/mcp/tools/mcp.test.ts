@@ -324,6 +324,7 @@ test("Phase 0 exposes read/write/diff through MCP stdio", async () => {
         "headless.render",
         "headless.render.inspect",
         "headless.render.reverify",
+        "headless.render.frames",
         "headless.rough-cut.execute",
         "headless.rough-cut.preview",
       ].sort(),
