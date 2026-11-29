@@ -151,7 +151,7 @@ import { resolve } from 'node:path';
 const transport = new StdioClientTransport({
   command: process.execPath,
   args: [resolve('node_modules/@morshoto/framekit/bin/framekit.mjs'),
-    'mcp', '--editor', 'final-cut-live', '--headless'],
+    'mcp', '--editor', 'final-cut-live'],
   env: { ...process.env, FRAMEKIT_EDITOR: 'final-cut-live',
     FRAMEKIT_AUTO_CONNECT: '0', FRAMEKIT_FINAL_CUT_HEADLESS: '1',
     FRAMEKIT_FINAL_CUT_NATIVE_WRITES: '0',
@@ -181,7 +181,7 @@ separate from existing projects.
 ```toml
 [mcp_servers.framekit-candidate]
 command = "/absolute/path/to/node"
-args = ["/absolute/path/to/client/node_modules/@morshoto/framekit/bin/framekit.mjs", "mcp", "--editor", "final-cut-live", "--headless"]
+args = ["/absolute/path/to/client/node_modules/@morshoto/framekit/bin/framekit.mjs", "mcp", "--editor", "final-cut-live"]
 
 [mcp_servers.framekit-candidate.env]
 FRAMEKIT_EDITOR = "final-cut-live"
