@@ -1090,6 +1090,10 @@ test("agent cut proposals report pinned speech overlap without mutation", async 
     const before = structuredClone(f.request.snapshot);
     const input = { ...f.request, agentCutProposals: [{ startTime: { value: "12", timescale: "10" }, durationTime: { value: "3", timescale: "10" }, rationale: "Remove a false start." }] };
     const result = await createEditDecisionPlan(input, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    if(result.status === "available") {
+      const cut=result.plan.decisions.find(d=>d.kind === "agent-cut");
+      assert.ok(cut && cut.kind === "agent-cut" && cut.candidate.evidence.some(text=>/cut boundary.*inside.*word.*clip/i.test(text)));
+    }
     assert.equal(result.status, "available");
     if (result.status !== "available") return;
     const decision = result.plan.decisions.find((item) => item.kind === "agent-cut");

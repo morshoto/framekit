@@ -179,7 +179,8 @@ To review an agent-suggested range, provide `agentCutProposals` with exact
 sequence `startTime`, `durationTime`, and a rationale, plus complete pinned
 `speechRef` and `vadRef`. The plan reports overlapping recognized words and
 VAD speech, withholds protected or required source coverage, and keeps these
-proposals distinct from native cuts. Missing or uncertain speech is not proof
+proposals distinct from native cuts. It warns when a cut boundary crosses a
+recognized word; all word times are estimates. Missing or uncertain speech is not proof
 of safety. A frame-aligned proposal may touch either occurrence edge but cannot
 remove the entire occurrence. Use the headless decision preview and separate
 approval only after reviewing the speech and intended edit; this does not

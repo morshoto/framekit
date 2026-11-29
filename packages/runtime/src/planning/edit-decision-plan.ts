@@ -294,11 +294,17 @@ export async function createEditDecisionPlan(request: EditDecisionPlanRequest, a
         if (mapping.protectedSegments?.some((entry) => overlaps(entry.sourceRange))) throw new Error("AGENT_CUT_PROTECTED: proposal overlaps protected speech");
         const words = mapping.words.filter((entry) => overlaps(entry.sourceRange));
         const speech = mapping.vadSegments.filter((entry) => entry.segment.kind === "speech" && overlaps(entry.sourceRange));
+        // Recognition confidence is not boundary accuracy. Highlight a cut point
+        // inside a recognized word while preserving the separately approved path.
+        const boundaryCrossesWord = words.some(({ sourceRange: word }) =>
+          (word.start + 1e-9 < sourceRange.start && sourceRange.start < word.end - 1e-9)
+          || (word.start + 1e-9 < sourceRange.end && sourceRange.end < word.end - 1e-9));
         const candidate: NarrativeCutCandidate = { inputDigest: digest({ proposal, ref: request.speechRef, revision: request.revision, occurrenceId: clip.id }), analysisRefDigest: request.speechRef.artifactDigest,
           occurrenceId: clip.id, sourceRange, sequenceRange, confidence: 0, rationale: proposal.rationale.trim(), reviewRequired: true,
           evidence: [
             words.length ? `Overlapping recognized words: ${words.map((entry) => `${entry.word.text} (${entry.sourceRange.start}–${entry.sourceRange.end} s, confidence ${entry.word.confidence})`).join(", ")}` : "No recognized word overlaps; transcription may omit speech.",
             speech.length ? `VAD reports speech within this range: ${speech.map((entry) => `${entry.sourceRange.start}–${entry.sourceRange.end} s`).join(", ")}.` : "VAD reports no speech overlap; VAD can miss speech.",
+            ...(boundaryCrossesWord ? ["A cut boundary falls inside a recognized word and may clip speech; word timings are estimates."] : []),
             "Proposal confidence is unavailable; zero is a placeholder, not a probability.",
           ] };
         if (!preservesRequiredCoverage(candidate, request, source)) throw new Error("AGENT_CUT_PROTECTED: required source coverage would be lost or cannot be verified");
