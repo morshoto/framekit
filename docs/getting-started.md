@@ -196,7 +196,6 @@ decision and retains other independently reviewable decisions. No captions are
 proposed in that case. Adjust the grouping or review the speech and timing;
 stale or mismatched evidence is still rejected.
 
-
 To correct a recognized word in the caption proposal, supply
 `caption.wordCorrections` entries with the transcript `wordIndex` and replacement
 `text`. The plan keeps the original text, timing and analysis reference visible;

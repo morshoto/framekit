@@ -192,7 +192,7 @@ export async function planCaptionGroups(
         const sampledGroups = frameSafeGroups(sampled as CaptionWord[], separator, request.maxWordsPerGroup, request.maxCharsPerLine, request.maxLines, true);
         if (!sampledGroups) {
           const sampleFree = (sampled as CaptionWord[]).filter((word) => word.frameAlignedRange.end <= word.frameAlignedRange.start);
-          if (sampleFree.length) return { status: "unavailable", code: "UNREPRESENTABLE_WORDS", ...(omittedWords.length ? { omittedWords } : {}), reason: `Cannot form nonoverlapping caption groups with sample-free transcript words: ${sampleFree.map((word) => `${word.wordIndex} (${JSON.stringify(word.text)})`).join(", ")}.` };
+          if (sampleFree.length) return { status: "unavailable", code: "UNREPRESENTABLE_WORDS", ...(omittedWords.length ? { omittedWords } : {}), reason: `Cannot form nonoverlapping caption groups, including sample-free transcript words: ${sampleFree.map((word) => `${word.wordIndex} (${JSON.stringify(word.text)})`).join(", ")}.` };
           return { status: "unavailable", reason: "Frame rounding causes caption groups to overlap." };
         }
         grouped = sampledGroups;
