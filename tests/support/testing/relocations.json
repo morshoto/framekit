@@ -3346,6 +3346,7 @@
     ],
     "tests/integration/headless-renderer.test.ts": [
       "\"FFmpeg renderer rejects a trailing primary video gap\"",
+      "\"render review selects the containing frame for one-frame titles and the final frame\"",
       "\"FFmpeg renderer rejects a trailing gap even when music continues\"",
       "\"FFmpeg renders differently scaled occurrences across cuts and dissolves\"",
       "\"FFmpeg renderer rejects caption text wider than the output\"",

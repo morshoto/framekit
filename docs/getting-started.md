@@ -349,7 +349,8 @@ and after extraction and returns no images if the artifact changed. Inspect
 all pages for face overlap and contrast, revise the edit through the normal
 preview and approval flow when needed, then inspect the new render again. These
 images sample the actual output, but do not show motion, audio, all frames or
-native Final Cut behavior; seeking may select a nearby frame.
+native Final Cut behavior. Extraction verifies the presentation timestamp of
+the frame containing each requested time and fails if it cannot be established.
 
 For a semantic rough-cut plan, `headless.rough-cut.preview` also returns an MCP
 PNG image and storyboard metadata alongside the existing JSON preview. The

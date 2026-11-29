@@ -13,12 +13,36 @@ import {
   type FramekitRenderParameters,
   type TimelineIr,
 } from "@framekit/runtime";
-import { FfmpegMediaMetadataProbe, FfmpegRenderVerifier, FfmpegStoryboardRenderer, FfmpegTimelineRenderer } from "../../../adapters/headless/typescript/src/index.js";
+import { FfmpegMediaMetadataProbe, FfmpegRenderVerifier, FfmpegStoryboardRenderer, FfmpegTimelineRenderer, FfmpegRenderFrameExtractor } from "../../../adapters/headless/typescript/src/index.js";
 import { resolveFontFile } from "../../../adapters/headless/typescript/src/ffmpeg-renderer.js";
 import { compileTimelineIrToFcpxml, FcpxmlDocumentAdapter } from "@framekit/final-cut/fcpxml";
 
 const execFileAsync = promisify(execFile);
 const mediaFixtures = createMediaFixturePool();
+
+test("render review selects the containing frame for one-frame titles and the final frame", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-frame-interval-"));
+  try {
+    const video = join(directory, "frames.mp4");
+    const ffmpeg = process.env.FFMPEG_BIN || "ffmpeg";
+    await execFileAsync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "color=red:s=64x64:r=30:d=0.1", "-vf", "drawbox=color=blue:t=fill:enable='eq(n,1)',drawbox=color=green:t=fill:enable='eq(n,2)'", "-c:v", "libx264", "-threads", "1", "-pix_fmt", "yuv420p", video]);
+    const times = [0.1 / 30, 0.5 / 30, 0.9 / 30, 1.1 / 30, 1.5 / 30, 1.9 / 30, 2.1 / 30, 2.5 / 30, 2.9 / 30];
+    const frames = await new FfmpegRenderFrameExtractor().extract(video, times);
+    for (let index = 0; index < frames.length; index++) {
+      const image = join(directory, `${index}.png`);
+      await writeFile(image, Buffer.from(frames[index]!.data, "base64"));
+      const pixel = await execFileAsync(ffmpeg, ["-v", "error", "-i", image, "-vf", "crop=2:2:0:0,format=rgb24", "-frames:v", "1", "-f", "rawvideo", "pipe:1"], { encoding: "buffer" });
+      const [r, g, b] = pixel.stdout;
+      if (index < 3) assert.ok(r! > 180 && g! < 50 && b! < 50, `frame ${index} is not red`);
+      else if (index < 6) assert.ok(b! > 180 && r! < 50 && g! < 50, `frame ${index} is not blue`);
+      else assert.ok(g! > 80 && r! < 50 && b! < 50, `frame ${index} is not green`);
+    }
+    const wrongTimestamp = join(directory, "wrong-timestamp.sh");
+    await writeFile(wrongTimestamp, "#!/bin/sh\nprintf 'n: 0 pts: 999\\n' >&2\n");
+    await chmod(wrongTimestamp, 0o755);
+    await assert.rejects(new FfmpegRenderFrameExtractor({ ffmpegPath: wrongTimestamp }).extract(video, [0.1 / 30]), /HEADLESS_RENDER_FRAMES_FAILED/);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
 
 test("media probe retains declared video color metadata", async () => {
   const directory = await mkdtemp(join(tmpdir(), "framekit-color-probe-"));

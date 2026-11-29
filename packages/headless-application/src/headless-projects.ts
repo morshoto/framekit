@@ -1153,7 +1153,7 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
       || !isDeepStrictEqual(record, await this.inspectRender(renderId))) throw new Error("HEADLESS_RENDER_FRAMES_UNAVAILABLE: artifact changed during frame extraction");
     return { renderId, artifactDigest: before.observation.fileDigest, revision: structuredClone(before.observation.revision), durationSeconds: before.observation.durationSeconds, samples, images,
       ...(selected ? { totalTitles: titles.length, hasMore: titleOffset! + selected.length < titles.length, ...(titleOffset! + selected.length < titles.length ? { nextTitleOffset: titleOffset! + selected.length } : {}) } : {}),
-      notice: "Actual rendered frames are sampled near the requested times; they do not assess motion, audio, unsampled frames, or native editing." };
+      notice: "Actual rendered frames are sampled for the requested times; they do not assess motion, audio, unsampled frames, or native editing." };
   }
 
   private async assertOutputSeparation(project: FramekitProjectDocument, paths: string[]): Promise<void> {
