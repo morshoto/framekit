@@ -1241,3 +1241,28 @@ test("agent edge cuts cannot remove required source coverage", async () => {
     if (protectedResult.status === "unavailable") assert.match(protectedResult.reason, /protected/i);
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
+
+test("integrated caption omissions are visible and bind review to the pinned word", async () => {
+  const f = await fixture();
+  try {
+    const request = { ...f.request, caption: { ...f.request.caption, omitWordIndices: [0] } };
+    const result = await createEditDecisionPlan(request, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    assert.equal(result.status, "available", JSON.stringify(result));
+    if (result.status !== "available") return;
+    const omission = result.plan.decisions.find((decision) => decision.kind === "caption-word-omission");
+    assert.ok(omission);
+    if (omission.kind !== "caption-word-omission") return;
+    assert.equal(omission.word.wordIndex, 0); assert.equal(omission.word.text, "Hello.");
+    assert.equal(omission.analysisRef.artifactDigest, f.request.speechRef.artifactDigest);
+    assert.ok(result.plan.decisions.filter((decision) => decision.kind === "caption").every((decision) => decision.group.words.every((word) => word.wordIndex !== 0)));
+    assert.deepEqual(await assertEditDecisionPlanCurrent(request, result.plan, f.artifacts, verifyLocalMediaSource, f.briefStore), { status: "current" });
+    assert.equal((await assertEditDecisionPlanCurrent(f.request, result.plan, f.artifacts, verifyLocalMediaSource, f.briefStore)).status, "stale");
+    const altered = structuredClone(result.plan);
+    const alteredOmission = altered.decisions.find((decision) => decision.kind === "caption-word-omission");
+    if (alteredOmission?.kind !== "caption-word-omission") throw new Error("missing omission");
+    alteredOmission.word.text = "changed";
+    assert.equal((await assertEditDecisionPlanCurrent(request, altered, f.artifacts, verifyLocalMediaSource, f.briefStore)).status, "stale");
+    const noSpeech = { ...request, speechRef: undefined, speechContext: undefined };
+    assert.equal((await createEditDecisionPlan(noSpeech, f.artifacts, verifyLocalMediaSource, f.briefStore)).status, "unavailable");
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
