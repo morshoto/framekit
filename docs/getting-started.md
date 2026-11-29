@@ -386,9 +386,12 @@ reduce the mix gain and render again. A measurement failure also fails
 verification. Silent audio is accepted.
 
 It also counts decoded video frames and compares the count with the requested
-frame rate and timeline duration. A missing or mismatched count fails
-verification. Counting frames decodes the video and can increase verification
-time for long outputs.
+frame rate and timeline duration. An exact whole-frame count must match; when
+the requested duration contains a fractional frame, either adjacent whole-frame
+count is accepted. The output container duration must be within one requested
+output frame of the timeline. A missing or mismatched count or excessive
+duration fails verification. Counting frames decodes the video and can increase
+verification time for long outputs.
 
 Empty `timeline` for step 1:
 
