@@ -456,7 +456,7 @@ native acceptance.
 
 ### Exploratory transcription screening
 
-For the selected, non-held-out AMI windows in
+For the exploratory, non-held-out AMI windows in
 `scripts/benchmarks/ai-editing/transcription-windows.json`, place the pinned
 meeting WAV files and `ami-manual.zip` in an asset directory. Use a local MLX
 Whisper environment and a local model directory; model downloads are disabled.
