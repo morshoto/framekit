@@ -52,6 +52,18 @@ test("known words produce read-only frame-mapped caption groups and traceable em
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
 
+test("high confidence does not remove the transcription and timing review warning", async () => {
+  const f = await fixture([{text:"Hello",start:1,end:1.4,confidence:0.99}]);
+  try {
+    const result=await planCaptionGroups(f.request,f.ref,f.current,f.artifacts,verifyLocalMediaSource);
+    assert.equal(result.status,"available");
+    if(result.status!=="available") return;
+    assert.ok(result.plan.warnings.some((warning)=>/confidence does not verify.*text.*timing/i.test(warning)));
+    assert.equal(result.plan.warnings.some((warning)=>/low-confidence/i.test(warning)),false);
+    assert.equal(result.plan.reviewRequired,true);
+  } finally { await rm(f.dir,{recursive:true,force:true}); }
+});
+
 test("caption planning cannot swap pinned evidence during source verification", async () => {
   const f = await fixture();
   try {
@@ -155,6 +167,43 @@ test("sampled frame boundaries preserve readable adjacent caption groups", async
     assert.equal(first!.words[0]!.sequenceRange.start, 21.01);
     assert.equal(first!.words[0]!.frameAlignedRange.start, 21);
     assert.ok(result.plan.warnings.some((warning) => /sampled.*frame/i.test(warning)));
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
+
+test("sample-free words remain visible with neighboring sampled speech", async () => {
+  const words = [{ text: "First.", start: 1.01, end: 1.24, confidence: 0.9 },
+    { text: "brief", start: 1.24, end: 1.25, confidence: 0.9 },
+    { text: "next", start: 1.25, end: 1.48, confidence: 0.9 }];
+  const f = await fixture(words);
+  try {
+    const result = await planCaptionGroups({ ...f.request, maxWordsPerGroup: 2 }, f.ref, f.current, f.artifacts, verifyLocalMediaSource);
+    assert.equal(result.status, "available", JSON.stringify(result));
+    if (result.status !== "available") return;
+    const groups = result.plan.groups;
+    assert.deepEqual(groups.flatMap((group) => group.words.map((word) => word.text)), words.map((word) => word.text));
+    assert.ok(groups.every((group) => group.sequenceRange.end > group.sequenceRange.start));
+    assert.ok(groups.some((group) => group.words.some((word) => word.text === "brief") && group.words.length > 1));
+    for (let n = 210; n < 215; n++) {
+      const time = n / 10;
+      const active = groups.filter((group) => time >= group.sequenceRange.start - 1e-9 && time < group.sequenceRange.end - 1e-9);
+      assert.ok(active.length <= 1);
+      for (const [index, word] of words.entries()) if (time >= 20 + word.start - 1e-9 && time < 20 + word.end - 1e-9) {
+        assert.ok(active[0]?.words.some((item) => item.wordIndex === index));
+      }
+    }
+    assert.ok(result.plan.warnings.some((warning) => /sample/i.test(warning)));
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
+
+test("sample-free words alone cannot manufacture a caption frame", async () => {
+  const f = await fixture([{ text: "First.", start: 1.01, end: 1.24, confidence: 0.9 },
+    { text: "Second.", start: 1.24, end: 1.48, confidence: 0.9 },
+    { text: "Bridge", start: 1.48, end: 1.64, confidence: 0.9 },
+    { text: "Third", start: 2.01, end: 2.02, confidence: 0.9 },
+    { text: "Fourth", start: 2.21, end: 2.22, confidence: 0.9 }]);
+  try {
+    const result = await planCaptionGroups({ ...f.request, maxWordsPerGroup: 2 }, f.ref, f.current, f.artifacts, verifyLocalMediaSource);
+    assert.equal(result.status, "unavailable");
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
 

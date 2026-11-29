@@ -180,6 +180,9 @@ const analysisRefSchema = z.object({ schemaVersion: z.literal(1), kind: z.enum([
 const decisionPlanSchema = {
   projectId: z.string().min(1), timelineId: z.string().min(1), revision: revisionValueSchema, occurrenceId: z.string().min(1),
   speechRef: analysisRefSchema.optional(), vadRef: analysisRefSchema.optional(), audioRef: analysisRefSchema.optional(),
+  pauseMarginSeconds: z.number().min(0.1).max(0.2).optional(),
+  includeFillerObservations: z.boolean().optional(),
+  agentCutProposals: z.array(z.object({ startTime: rationalTimeSchema, durationTime: rationalTimeSchema, rationale: z.string().trim().min(1).max(400) }).strict().refine((value) => [value.startTime.value, value.startTime.timescale, value.durationTime.value, value.durationTime.timescale].every((part) => part.length <= 30))).max(10).optional(),
   caption: z.object({ style: z.string(), maxWordsPerGroup: z.number().int(), maxCharsPerLine: z.number().int(), maxLines: z.number().int(),
     emphasisWordIndices: z.array(z.number().int()).optional(), wordSeparator: z.enum([" ", ""]).optional(),
     wordCorrections: z.array(z.object({ wordIndex: z.number().int().nonnegative(), text: z.string().min(1).max(400) }).strict()).max(500).optional() }).strict(),
@@ -1719,7 +1722,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     try {
       const record = await requireHeadlessProjects().render(projectId, sequenceId, parameters, expectedRevision);
       sessionEvidence.recordRender(projectId, sequenceId, record);
-      return { ...jsonResult(record), ...(record.status === "failed" ? { isError: true } : {}) };
+      return { ...jsonResult(record), ...(record.status !== "passed" ? { isError: true } : {}) };
     } catch (error) {
       return sessionResult(async () => { throw error; });
     }
@@ -2527,7 +2530,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     const initial = await plans.plan(input);
     if (initial.status !== "available" || initial.plan.planDigest !== planDigest) throw new Error("STALE_DECISION_PLAN: review the current plan before previewing");
     const decision = initial.plan.decisions[candidateIndex];
-    if (!decision || decision.kind !== "cut") throw new Error("CUT_PREVIEW_UNAVAILABLE: select a reviewed cut decision");
+    if (!decision || (decision.kind !== "cut" && decision.kind !== "agent-cut")) throw new Error("CUT_PREVIEW_UNAVAILABLE: select a reviewed cut decision");
     const service = requireHeadlessProjects();
     const before = await service.open(input.projectId);
     if (before.timeline.project.id !== input.projectId || before.timeline.sequence.id !== input.timelineId) throw new Error("STALE_DECISION_PLAN: target changed");
@@ -2584,7 +2587,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
         throw new Error("HEADLESS_DECISION_READBACK_MISMATCH: committed project differs from independent readback");
       }
       const decision = plan.decisions[entry.candidateIndex];
-      if (!decision || decision.kind !== "cut") throw new Error("HEADLESS_DECISION_READBACK_MISMATCH: reviewed cut is unavailable");
+      if (!decision || (decision.kind !== "cut" && decision.kind !== "agent-cut")) throw new Error("HEADLESS_DECISION_READBACK_MISMATCH: reviewed cut is unavailable");
       verifyReviewedCutReadback(edit.before.timeline, observed.timeline, decision.candidate, entry.planDigest);
     });
     if (result.status === "applied") await trackApprovedEdit(projectId, sequenceId, result.edit, "approved-decision", entry.planDigest);

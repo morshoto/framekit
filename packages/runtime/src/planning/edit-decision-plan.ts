@@ -2,13 +2,15 @@ import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { sameAnalyzerDescriptor, sameMediaSourceIdentity } from "../domain/media.js";
 import type { MediaSourceIdentity, MediaUnderstanding, SpeechOccurrenceMapping } from "../domain/media.js";
-import type { ContextRevision, TimeRange } from "../domain/primitives.js";
+import type { ContextRevision, RationalTime, TimeRange } from "../domain/primitives.js";
 import type { ProjectSnapshot } from "../domain/project.js";
 import { bindSpeechAnalysis } from "../speech/analysis.js";
+import { FillerDetector } from "../speech/filler-detector.js";
+import type { FillerReasonCode } from "../speech/filler-detector.js";
 import { mapSpeechAnalysisToOccurrence } from "../speech/mapping.js";
 import { assertCurrentAcceptedBrief } from "../application/creative-brief-store.js";
 import type { CreativeBriefStore } from "../application/creative-brief-store.js";
-import { parseRational } from "../timeline/rational-time.js";
+import { addRationalTimes, parseRational, subtractRationalTimes } from "../timeline/rational-time.js";
 import { verifyAnalysisEvidence } from "./analysis-evidence.js";
 import type { AnalysisArtifactStore, AnalysisEvidenceContext, AnalysisRef, AnalysisSourceVerifier } from "./analysis-evidence.js";
 import { planCaptionGroups } from "./caption-planning.js";
@@ -34,10 +36,16 @@ export interface EditDecisionPlanRequest {
   speechContext?: AnalysisEvidenceContext;
   vadContext?: AnalysisEvidenceContext;
   audioContext?: AnalysisEvidenceContext;
+  pauseMarginSeconds?: number;
+  includeFillerObservations?: boolean;
+  agentCutProposals?: { startTime: RationalTime; durationTime: RationalTime; rationale: string }[];
   caption: Omit<CaptionPlanRequest, "snapshot" | "projectId" | "timelineId" | "revision" | "occurrenceId">;
   music: Omit<MusicPlanRequest, "snapshot" | "projectId" | "timelineId" | "revision" | "brief" | "accepted">;
 }
 export type EditDecision =
+  | { kind: "agent-cut"; support: "unavailable"; rationale: string; reviewRequired: true; range: TimeRange; candidate: NarrativeCutCandidate; analysisRef: AnalysisRef }
+  | { kind: "filler-observation"; support: "unavailable"; rationale: string; reviewRequired: true; reasonCodes: FillerReasonCode[]; confidenceStatus: "meets-threshold" | "below-threshold"; protection: "overlaps-protected" | "not-evaluated"; range: TimeRange; sourceRange: TimeRange; word: { text: string; start: number; end: number; confidence: number }; analysisRef: AnalysisRef }
+  | { kind: "filler-unavailable"; support: "unavailable"; rationale: string }
   | { kind: "cut"; support: "unavailable"; rationale: string; range: TimeRange; candidate: NarrativeCutCandidate; analysisRef: AnalysisRef }
   | { kind: "caption"; support: "unavailable"; rationale: string; range: TimeRange; group: CaptionGroup; analysisRef: AnalysisRef }
   | { kind: "cut-unavailable"; support: "unavailable"; rationale: string }
@@ -65,6 +73,67 @@ export type EditDecisionPlanValidity = { status: "current" } | { status: "stale"
 function sameRevision(a: ContextRevision, b: ContextRevision): boolean {
   return !!a && !!b && a.id === b.id && a.sequence === b.sequence && a.timestamp === b.timestamp;
 }
+
+type CoverageFraction = { value: bigint; timescale: bigint };
+function coverageCompare(a: CoverageFraction, b: CoverageFraction): number {
+  const delta = a.value * b.timescale - b.value * a.timescale;
+  return delta < 0n ? -1 : delta > 0n ? 1 : 0;
+}
+function coverageAdd(a: CoverageFraction, b: CoverageFraction): CoverageFraction {
+  return { value: a.value * b.timescale + b.value * a.timescale, timescale: a.timescale * b.timescale };
+}
+function coverageDecimal(n: number): CoverageFraction {
+  const match = /^(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i.exec(String(n));
+  if (!match) throw new Error("invalid coverage time");
+  const value = BigInt(match[1]! + (match[2] ?? ""));
+  const exponent = Number(match[3] ?? 0) - (match[2]?.length ?? 0);
+  return exponent >= 0 ? { value: value * 10n ** BigInt(exponent), timescale: 1n }
+    : { value, timescale: 10n ** BigInt(-exponent) };
+}
+
+/** Withhold cuts unless every removed required source interval survives elsewhere. */
+function preservesRequiredCoverage(candidate: NarrativeCutCandidate, request: EditDecisionPlanRequest, source: MediaSourceIdentity): boolean {
+  const required = request.brief.sourceCoverage.filter((item) => item.sourceId === source.mediaId);
+  if (!required.length) return true;
+  try {
+    const fraction = (time: NonNullable<TimeRange["startTime"]>) => parseRational(time, "COVERAGE_UNAVAILABLE");
+    if (!candidate.sourceRange.startTime || !candidate.sourceRange.durationTime) return false;
+    const cutStart = fraction(candidate.sourceRange.startTime);
+    const cutEnd = coverageAdd(cutStart, fraction(candidate.sourceRange.durationTime));
+    for (const requirement of required) {
+      const start = coverageDecimal(requirement.start); const end = coverageDecimal(requirement.end);
+      const removedStart = coverageCompare(cutStart, start) > 0 ? cutStart : start;
+      const removedEnd = coverageCompare(cutEnd, end) < 0 ? cutEnd : end;
+      if (coverageCompare(removedStart, removedEnd) >= 0) continue;
+      const timelineEnd = request.snapshot.timeline.durationTime;
+      if (!timelineEnd) return false;
+      const sequenceEnd = fraction(timelineEnd);
+      const ids = request.snapshot.timeline.clips.map((clip) => clip.id);
+      if (new Set(ids).size !== ids.length) return false;
+      const selected = request.snapshot.timeline.clips.find((clip) => clip.id === candidate.occurrenceId);
+      if (!selected?.role || (selected.role !== "video" && selected.role !== "audio")) return false;
+      const retained = request.snapshot.timeline.clips.flatMap((clip) => {
+        if (clip.id === candidate.occurrenceId || clip.mediaId !== source.mediaId || clip.enabled === false || clip.role !== selected.role
+          || !clip.startTime || !clip.durationTime || (!clip.sourceStartTime && (clip.sourceStart ?? 0) !== 0)) return [];
+        try {
+          const sequenceStart = fraction(clip.startTime); const duration = fraction(clip.durationTime);
+          if (sequenceStart.value < 0n || duration.value <= 0n || coverageCompare(coverageAdd(sequenceStart, duration), sequenceEnd) > 0) return [];
+          const sourceStart = fraction(clip.sourceStartTime ?? { value: "0", timescale: "1" });
+          return [{ start: sourceStart, end: coverageAdd(sourceStart, duration) }];
+        } catch { return []; }
+      }).sort((a, b) => coverageCompare(a.start, b.start));
+      let cursor = removedStart;
+      for (const range of retained) {
+        if (coverageCompare(range.end, cursor) <= 0) continue;
+        if (coverageCompare(range.start, cursor) > 0) break;
+        cursor = range.end;
+        if (coverageCompare(cursor, removedEnd) >= 0) break;
+      }
+      if (coverageCompare(cursor, removedEnd) < 0) return false;
+    }
+    return true;
+  } catch { return false; }
+}
 function digest(value: unknown): string {
   const encoded = JSON.stringify(value, (_key, item: unknown) => {
     if (!item || typeof item !== "object" || Array.isArray(item)) return item;
@@ -91,6 +160,11 @@ export async function createEditDecisionPlan(request: EditDecisionPlanRequest, a
       verifySource = (source) => delegate(structuredClone(source));
     }
     if (!briefStore) return { status: "unavailable", reason: "Authoritative creative brief store is required." };
+    if (request.pauseMarginSeconds !== undefined && (!Number.isFinite(request.pauseMarginSeconds)
+      || request.pauseMarginSeconds < 0.1 || request.pauseMarginSeconds > 0.2)) {
+      return { status: "unavailable", reason: "Pause margin must be between 0.1 and 0.2 seconds." };
+    }
+    if (request.includeFillerObservations !== undefined && typeof request.includeFillerObservations !== "boolean") return { status: "unavailable", reason: "Filler observation option must be boolean." };
     assertBriefBinding(request.accepted, request.brief);
     await assertCurrentAcceptedBrief(briefStore, request.projectId, request.accepted);
     const snapshot = request.snapshot;
@@ -140,6 +214,97 @@ export async function createEditDecisionPlan(request: EditDecisionPlanRequest, a
       const speechEvidence = await verifyAnalysisEvidence(artifacts, request.speechRef, speechContext, verifySource);
       if (speechEvidence.status !== "verified") return { status: "unavailable", reason: `Speech evidence: ${speechEvidence.reason}` };
     }
+    const fillerDecisions: EditDecision[] = [];
+    const fillerWarnings: string[] = [];
+    if (request.includeFillerObservations === true) {
+      const sourceStart = clip.sourceStart ?? 0;
+      const sourceEnd = sourceStart + clip.duration;
+      if (!request.speechRef || !speechContext || speechContext.range.start > sourceStart || speechContext.range.end < sourceEnd) {
+        fillerDecisions.push({ kind: "filler-unavailable", support: "unavailable", rationale: "Complete pinned speech evidence for the occurrence is required." });
+      } else {
+        const bytes = await artifacts.get(request.speechRef.artifactDigest);
+        if (!bytes || `sha256:${createHash("sha256").update(bytes).digest("hex")}` !== request.speechRef.artifactDigest) return { status: "unavailable", reason: "Filler speech artifact changed or disappeared." };
+        const record = JSON.parse(Buffer.from(bytes).toString("utf8")) as MediaUnderstanding;
+        if (!record.speech) return { status: "unavailable", reason: "Filler speech artifact is missing speech analysis." };
+        const bound = bindSpeechAnalysis(record.speech, { input: { project: { ...snapshot, revision: request.speechRef.analysisRevision }, media: source }, provider: speechContext.provider });
+        if (bound.requestedRange.start > sourceStart || bound.requestedRange.end < sourceEnd || bound.observedRange.start > sourceStart || bound.observedRange.end < sourceEnd) {
+          fillerDecisions.push({ kind: "filler-unavailable", support: "unavailable", rationale: "Complete speech coverage for the occurrence is required." });
+        } else {
+          const candidates = new FillerDetector().detect({ previewId: request.speechRef.artifactDigest,
+            analysis: bound, targetRange: { start: clip.start, end: clip.start + clip.duration }, revisionId: request.revision.id,
+            occurrence: { occurrenceId: clip.id, mediaId: source.mediaId, sourceRange: { start: sourceStart, end: sourceEnd }, sequenceRange: { start: clip.start, end: clip.start + clip.duration } } });
+          fillerDecisions.push(...candidates.map((candidate): EditDecision => ({ kind: "filler-observation", support: "unavailable", reviewRequired: true,
+            reasonCodes: structuredClone(candidate.reasonCodes), confidenceStatus: candidate.eligible ? "meets-threshold" : "below-threshold", protection: bound.protectedSegments?.some((segment) => segment.start < candidate.sourceRange.end && candidate.sourceRange.start < segment.end) ? "overlaps-protected" : "not-evaluated",
+            rationale: "Potential filler observation only; this is not a safe removal or an executable edit.", range: structuredClone(candidate.sequenceRange),
+            sourceRange: structuredClone(candidate.sourceRange), word: { text: candidate.word.text, start: candidate.word.start, end: candidate.word.end, confidence: candidate.word.confidence }, analysisRef: structuredClone(request.speechRef!) })));
+          fillerWarnings.push("Filler observations are not safe removals; review speech, protection and context separately before any edit.");
+          fillerWarnings.push("Transcription may omit fillers; observations do not establish that all fillers were found.");
+        }
+      }
+    }
+    const agentDecisions: EditDecision[] = [];
+    const agentWarnings: string[] = [];
+    if (request.agentCutProposals !== undefined) {
+      if (!Array.isArray(request.agentCutProposals) || request.agentCutProposals.length > 10 || clip.enabled === false
+        || !request.speechRef || !speechContext || !request.vadRef || !vadContext) {
+        return { status: "unavailable", reason: "Agent cut proposals require pinned speech and VAD evidence." };
+      }
+      const verified = await verifyAnalysisEvidence(artifacts, request.vadRef, vadContext, verifySource);
+      if (verified.status !== "verified") return { status: "unavailable", reason: `Agent cut VAD evidence: ${verified.reason}` };
+      const bytes = await artifacts.get(request.speechRef.artifactDigest);
+      if (!bytes || `sha256:${createHash("sha256").update(bytes).digest("hex")}` !== request.speechRef.artifactDigest) return { status: "unavailable", reason: "Agent cut speech artifact changed or disappeared." };
+      const record = JSON.parse(Buffer.from(bytes).toString("utf8")) as MediaUnderstanding;
+      if (!record.speech) return { status: "unavailable", reason: "Agent cut speech artifact is missing analysis." };
+      const bound = bindSpeechAnalysis(record.speech, { input: { project: { ...snapshot, revision: request.speechRef.analysisRevision }, media: source }, provider: speechContext.provider });
+      const sourceStart = clip.sourceStart ?? 0;
+      const sourceStartTime = clip.sourceStartTime ?? { value: "0", timescale: "1" };
+      if (speechContext.range.start > sourceStart || speechContext.range.end < sourceStart + clip.duration
+        || vadContext.range.start > sourceStart || vadContext.range.end < sourceStart + clip.duration) {
+        return { status: "unavailable", reason: "Agent cut proposals require complete pinned evidence coverage." };
+      }
+      const coverage = bound.vadCoverage ?? (bound.vadSegments ? [{ ...bound.observedRange, status: "available" as const, segments: bound.vadSegments }] : undefined);
+      const mapping = mapSpeechAnalysisToOccurrence({ ...bound, revision: structuredClone(request.revision), ...(coverage ? { vadCoverage: coverage } : {}) }, {
+        occurrenceId: clip.id, mediaId: source.mediaId, revision: request.revision,
+        sourceRange: { start: sourceStart, end: sourceStart + clip.duration, startTime: sourceStartTime, durationTime: clip.durationTime },
+        sequenceRange: { start: clip.start, end: clip.start + clip.duration, startTime: clip.startTime, durationTime: clip.durationTime },
+      }, { sequenceFrameDuration: snapshot.timeline.frameDuration });
+      if (mapping.capability !== "transcription-plus-vad" || !mapping.vadSegments
+        || bound.requestedRange.start > sourceStart || bound.requestedRange.end < sourceStart + clip.duration) {
+        return { status: "unavailable", reason: "Agent cut proposals require complete speech and VAD coverage." };
+      }
+      const seconds = (time: RationalTime) => { const part = parseRational(time, "AGENT_CUT_INVALID"); const n = Number(part.value) / Number(part.timescale); if (!Number.isFinite(n)) throw new Error("AGENT_CUT_INVALID: time out of range"); return n; };
+      const frame = parseRational(snapshot.timeline.frameDuration, "AGENT_CUT_INVALID");
+      const clipStart = parseRational(clip.startTime, "AGENT_CUT_INVALID");
+      const clipEnd = coverageAdd(clipStart, parseRational(clip.durationTime, "AGENT_CUT_INVALID"));
+      for (const proposal of request.agentCutProposals) {
+        if (!proposal || typeof proposal.rationale !== "string" || !proposal.rationale.trim() || proposal.rationale.length > 400
+          || ![proposal.startTime?.value, proposal.startTime?.timescale, proposal.durationTime?.value, proposal.durationTime?.timescale].every((part) => typeof part === "string" && part.length <= 30)) throw new Error("AGENT_CUT_INVALID: rationale and bounded exact times are required");
+        const start = parseRational(proposal.startTime, "AGENT_CUT_INVALID");
+        const duration = parseRational(proposal.durationTime, "AGENT_CUT_INVALID");
+        if (duration.value <= 0n || coverageCompare(start, clipStart) <= 0 || coverageCompare(coverageAdd(start, duration), clipEnd) >= 0
+          || frame.value <= 0n || (start.value * frame.timescale) % (start.timescale * frame.value) !== 0n
+          || (duration.value * frame.timescale) % (duration.timescale * frame.value) !== 0n) throw new Error("AGENT_CUT_INVALID: range must be inside the occurrence and frame aligned");
+        const sourceTime = addRationalTimes(sourceStartTime, subtractRationalTimes(proposal.startTime, clip.startTime));
+        const sourceRange = { start: seconds(sourceTime), end: seconds(addRationalTimes(sourceTime, proposal.durationTime)), startTime: sourceTime, durationTime: structuredClone(proposal.durationTime) };
+        const sequenceRange = { start: seconds(proposal.startTime), end: seconds(addRationalTimes(proposal.startTime, proposal.durationTime)), startTime: structuredClone(proposal.startTime), durationTime: structuredClone(proposal.durationTime) };
+        // Provider boundaries are floating-point seconds; treat sub-nanosecond
+        // adjacency as protected rather than letting rounding hide an overlap.
+        const overlaps = (range: TimeRange) => range.start < sourceRange.end + 1e-9 && sourceRange.start < range.end + 1e-9;
+        if (mapping.protectedSegments?.some((entry) => overlaps(entry.sourceRange))) throw new Error("AGENT_CUT_PROTECTED: proposal overlaps protected speech");
+        const words = mapping.words.filter((entry) => overlaps(entry.sourceRange));
+        const speech = mapping.vadSegments.filter((entry) => entry.segment.kind === "speech" && overlaps(entry.sourceRange));
+        const candidate: NarrativeCutCandidate = { inputDigest: digest({ proposal, ref: request.speechRef, revision: request.revision, occurrenceId: clip.id }), analysisRefDigest: request.speechRef.artifactDigest,
+          occurrenceId: clip.id, sourceRange, sequenceRange, confidence: 0, rationale: proposal.rationale.trim(), reviewRequired: true,
+          evidence: [
+            words.length ? `Overlapping recognized words: ${words.map((entry) => `${entry.word.text} (${entry.sourceRange.start}–${entry.sourceRange.end} s, confidence ${entry.word.confidence})`).join(", ")}` : "No recognized word overlaps; transcription may omit speech.",
+            speech.length ? `VAD reports speech within this range: ${speech.map((entry) => `${entry.sourceRange.start}–${entry.sourceRange.end} s`).join(", ")}.` : "VAD reports no speech overlap; VAD can miss speech.",
+            "Proposal confidence is unavailable; zero is a placeholder, not a probability.",
+          ] };
+        if (!preservesRequiredCoverage(candidate, request, source)) throw new Error("AGENT_CUT_PROTECTED: required source coverage would be lost or cannot be verified");
+        agentDecisions.push({ kind: "agent-cut", support: "unavailable", rationale: candidate.rationale, reviewRequired: true, range: sequenceRange, candidate, analysisRef: structuredClone(request.speechRef) });
+      }
+      if (agentDecisions.length) agentWarnings.push("Agent-proposed ranges require independent listening and separate approval; evidence does not establish editorial or speech safety. Word confidence does not verify text or timing. Audio silence measurements and unreported protections are not evaluated.");
+    }
     const cutDecisions: EditDecision[] = [];
     const cutWarnings: string[] = [];
     if (!request.vadRef || !vadContext) {
@@ -151,9 +316,12 @@ export async function createEditDecisionPlan(request: EditDecisionPlanRequest, a
         revision: request.revision, source: vadContext.source,
         sourceRange: { start: sourceStart, end: sourceStart + clip.duration, startTime: sourceStartTime, durationTime: clip.durationTime },
         sequenceRange: { start: clip.start, end: clip.start + clip.duration, startTime: clip.startTime, durationTime: clip.durationTime },
-        sequenceFrameDuration: snapshot.timeline.frameDuration }, request.vadRef, vadContext, artifacts, verifySource);
+        sequenceFrameDuration: snapshot.timeline.frameDuration, ...(request.pauseMarginSeconds !== undefined ? { pauseMarginSeconds: request.pauseMarginSeconds } : {}) }, request.vadRef, vadContext, artifacts, verifySource);
       if (cuts.status !== "available") return { status: "unavailable", reason: `Cut evidence: ${cuts.reason}` };
-      cutDecisions.push(...cuts.plan.candidates.map((candidate): EditDecision => ({ kind: "cut", support: "unavailable", rationale: candidate.rationale, range: structuredClone(candidate.sequenceRange), candidate, analysisRef: structuredClone(cuts.analysisRef) })));
+      const safe = cuts.plan.candidates.filter((candidate) => preservesRequiredCoverage(candidate, request, source));
+      if (safe.length !== cuts.plan.candidates.length) cutWarnings.push("Some cut candidates were withheld because required source coverage would be lost or could not be verified.");
+      if (!safe.length && cuts.plan.candidates.length) cutDecisions.push({ kind: "cut-unavailable", support: "unavailable", rationale: "No candidate preserves verified required source coverage." });
+      cutDecisions.push(...safe.map((candidate): EditDecision => ({ kind: "cut", support: "unavailable", rationale: candidate.rationale, range: structuredClone(candidate.sequenceRange), candidate, analysisRef: structuredClone(cuts.analysisRef) })));
       cutWarnings.push(...cuts.plan.warnings);
     }
     const captionPolicy = request.brief.captionPolicy;
@@ -199,6 +367,8 @@ export async function createEditDecisionPlan(request: EditDecisionPlanRequest, a
       revision: request.revision, brief: request.brief, accepted: request.accepted });
     const decisions: EditDecision[] = [
       ...cutDecisions,
+      ...agentDecisions,
+      ...fillerDecisions,
       ...captionDecisions,
       music.decision === "omit-music"
         ? { kind: "music-omission", support: "no-op", rationale: music.reason, musicPlan: music, ...(request.audioRef ? { audioRef: structuredClone(request.audioRef) } : {}) }
@@ -210,7 +380,7 @@ export async function createEditDecisionPlan(request: EditDecisionPlanRequest, a
       ...(source.mediaKind !== undefined ? { mediaKind: source.mediaKind } : {}), ...(source.duration !== undefined ? { duration: source.duration } : {}) };
     const content = { projectId: request.projectId, timelineId: request.timelineId, occurrenceId: request.occurrenceId, source: sourceIdentity,
       revision: structuredClone(request.revision), acceptedBrief: structuredClone(request.accepted), inputDigest: digest(request),
-      reviewRequired: true as const, decisions, warnings: [...cutWarnings, ...captionWarnings, ...music.warnings,
+      reviewRequired: true as const, decisions, warnings: [...cutWarnings, ...agentWarnings, ...fillerWarnings, ...captionWarnings, ...music.warnings,
         ...(pinnedMusicSpeech ? ["Music speech overlap is derived from pinned VAD; audibility remains unverified."] : []),
         ...(request.music.context.audioEvidence === "available" && !request.audioRef ? ["Supplied audio context is unverified because no pinned audio reference was provided."] : []),
         ...(request.audioRef ? ["Source audio evidence does not verify the edited mix or dialogue audibility; supplied speech context is not derived from this evidence."] : []),

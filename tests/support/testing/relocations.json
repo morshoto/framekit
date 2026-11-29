@@ -3162,6 +3162,7 @@
       "\"a scoped lock reports a failed unawaited save\""
     ],
     "tests/integration/headless-project-mcp.test.ts": [
+      "\"production MCP reports an unavailable render as an error\"",
       "\"production decision planning pins real FFmpeg source audio\"",
       "\"a lost save acknowledgement preserves recovery information for a committed headless edit\"",
       "\"reviewed music decision previews the exact headless placement without changing the project\"",
@@ -3252,7 +3253,9 @@
       "\"command speech analyzer preserves explicit coverage provenance\"",
       "`persisted ${kind} cache rechecks source bytes after restart`",
       "\"command audio rejects invalid or mismatched occurrence signal provenance\"",
-      "\"command audio bounds source verification before and after the provider\""
+      "\"command audio bounds source verification before and after the provider\"",
+      "\"an explicitly selected analyzer environment binds only variables passed to the child\"",
+      "\"factory runs the analyzer with only the explicitly selected environment\""
     ],
     "tests/speech/revision-bound-analysis.test.ts": [
       "\"speech binding preserves configured model and configuration provenance\"",
@@ -3381,6 +3384,7 @@
       "\"speech occurrence mapping refuses unobserved source coverage\"",
       "`speech mapping rejects contradictory ${label} timing`",
       "\"source range translation rejects conflicting exact evidence coordinates\"",
+      "\"speech mapping treats exact occurrence endpoints as half-open\"",
       "\"speech mapping retains the declared source clock at fractional frame offsets\"",
       "\"speech mapping rejects evidence outside its declared source clock\"",
       "\"speech mapping uses the analysis clock independently of the editor source clock\"",

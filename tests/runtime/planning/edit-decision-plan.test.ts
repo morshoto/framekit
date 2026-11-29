@@ -909,3 +909,297 @@ test("headless execution preserves committed Undo data across verifier mutation"
     assert.equal(uncloneable.edit.undoId, "recoverable");
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
+
+test("cut planning preserves required source coverage and allows independently retained duplicates", async () => {
+  const f = await fixture();
+  try {
+    const brief = { ...f.request.brief, requiredContent: ["whole source"], sourceCoverage: [{ requirement: "whole source", sourceId: "m", sourceDigest: f.request.speechContext.source.sourceDigest, start: 0, end: 10 }] };
+    const store = new JsonCreativeBriefStore(join(f.dir, "coverage-brief.json"));
+    const draft = await store.create("p", brief); await store.accept("p", draft.digest);
+    const request = { ...f.request, brief, accepted: acceptCreativeBrief(brief), snapshot: { ...f.request.snapshot, timeline: {
+      ...f.request.snapshot.timeline, clips: f.request.snapshot.timeline.clips.map((clip) => ({ ...clip, role: "video" as const })),
+    } } };
+    const before = structuredClone(request.snapshot);
+    const blocked = await createEditDecisionPlan(request, f.artifacts, verifyLocalMediaSource, store);
+    assert.equal(blocked.status, "available");
+    if (blocked.status !== "available") return;
+    assert.equal(blocked.plan.decisions.some((decision) => decision.kind === "cut"), false);
+    assert.ok(blocked.plan.warnings.some((warning) => /required.*coverage/i.test(warning)));
+    assert.deepEqual(request.snapshot, before);
+    const duplicate = { ...request.snapshot.timeline.clips[0]!, id: "duplicate", start: 10, enabled: true, startTime: { value: "10", timescale: "1" } };
+    const snapshot = { ...request.snapshot, timeline: { ...request.snapshot.timeline, duration: 20, durationTime: { value: "20", timescale: "1" }, clips: [...request.snapshot.timeline.clips, duplicate] } };
+    const retained = await createEditDecisionPlan({ ...request, snapshot }, f.artifacts, verifyLocalMediaSource, store);
+    assert.equal(retained.status, "available");
+    if (retained.status !== "available") return;
+    assert.ok(retained.plan.decisions.some((decision) => decision.kind === "cut"));
+    duplicate.enabled = false;
+    const disabled = await createEditDecisionPlan({ ...request, snapshot }, f.artifacts, verifyLocalMediaSource, store);
+    assert.equal(disabled.status, "available");
+    if (disabled.status !== "available") return;
+    assert.equal(disabled.plan.decisions.some((decision) => decision.kind === "cut"), false);
+    duplicate.enabled = true;
+    const wrongRole = structuredClone(snapshot);
+    (wrongRole.timeline.clips[1] as { role: string }).role = "audio";
+    const mismatchedRole = await createEditDecisionPlan({ ...request, snapshot: wrongRole }, f.artifacts, verifyLocalMediaSource, store);
+    assert.equal(mismatchedRole.status, "available");
+    if (mismatchedRole.status !== "available") return;
+    assert.equal(mismatchedRole.plan.decisions.some((decision) => decision.kind === "cut"), false);
+    duplicate.duration = 3;
+    duplicate.durationTime = { value: "3", timescale: "1" };
+    const partial = await createEditDecisionPlan({ ...request, snapshot }, f.artifacts, verifyLocalMediaSource, store);
+    assert.equal(partial.status, "available");
+    if (partial.status !== "available") return;
+    assert.equal(partial.plan.decisions.some((decision) => decision.kind === "cut"), false);
+    const tail = { ...duplicate, id: "duplicate-tail", start: 13, startTime: { value: "13", timescale: "1" },
+      sourceStart: 3, sourceStartTime: { value: "3", timescale: "1" }, duration: 7, durationTime: { value: "7", timescale: "1" } };
+    const joined = { ...snapshot, timeline: { ...snapshot.timeline, clips: [...snapshot.timeline.clips, tail] } };
+    const union = await createEditDecisionPlan({ ...request, snapshot: joined }, f.artifacts, verifyLocalMediaSource, store);
+    assert.equal(union.status, "available");
+    if (union.status !== "available") return;
+    assert.ok(union.plan.decisions.some((decision) => decision.kind === "cut"));
+    tail.sourceStartTime = { value: "31", timescale: "10" };
+    const gap = await createEditDecisionPlan({ ...request, snapshot: joined }, f.artifacts, verifyLocalMediaSource, store);
+    assert.equal(gap.status, "available");
+    if (gap.status !== "available") return;
+    assert.equal(gap.plan.decisions.some((decision) => decision.kind === "cut"), false);
+    duplicate.duration = 10;
+    duplicate.durationTime = { value: "10", timescale: "1" };
+    const unknownDuration = structuredClone(snapshot);
+    delete (unknownDuration.timeline as { durationTime?: unknown }).durationTime;
+    const unknown = await createEditDecisionPlan({ ...request, snapshot: unknownDuration }, f.artifacts, verifyLocalMediaSource, store);
+    assert.equal(unknown.status, "available");
+    if (unknown.status !== "available") return;
+    assert.equal(unknown.plan.decisions.some((decision) => decision.kind === "cut"), false);
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
+
+test("a cut touching but not crossing a required interval remains available", async () => {
+  const f = await fixture();
+  try {
+    const brief = { ...f.request.brief, requiredContent: ["opening"], sourceCoverage: [{ requirement: "opening", sourceId: "m", sourceDigest: f.request.speechContext.source.sourceDigest, start: 0, end: 2.3 }] };
+    const store = new JsonCreativeBriefStore(join(f.dir, "boundary-brief.json"));
+    const draft = await store.create("p", brief); await store.accept("p", draft.digest);
+    const result = await createEditDecisionPlan({ ...f.request, brief, accepted: acceptCreativeBrief(brief) }, f.artifacts, verifyLocalMediaSource, store);
+    assert.equal(result.status, "available");
+    if (result.status === "available") assert.ok(result.plan.decisions.some((decision) => decision.kind === "cut"));
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
+
+test("optional filler observations bind speech and remain unavailable for execution", async () => {
+  const f = await fixture();
+  try {
+    const speech = { ...f.record.speech, words: [
+      { text: "Hello.", start: 1, end: 2, confidence: 0.98 },
+      { text: "um,", start: 3, end: 3.3, confidence: 0.99, filler: true },
+      { text: "uh,", start: 4, end: 4.3, confidence: 0.55 },
+      { text: "Again", start: 5, end: 6, confidence: 0.96 },
+    ], protectedSegments: [{ kind: "speech" as const, start: 3.9, end: 4.4 }] };
+    await f.index.save({ ...f.record, speech });
+    const speechRef = await pinAnalysisEvidence(f.index, f.artifacts, f.request.speechContext, verifyLocalMediaSource);
+    const request = { ...f.request, speechRef, vadRef: undefined, vadContext: undefined };
+    const original = structuredClone(request.snapshot);
+    const normal = await createEditDecisionPlan(request, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    const observed = await createEditDecisionPlan({ ...request, includeFillerObservations: true }, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    assert.equal(normal.status, "available"); assert.equal(observed.status, "available");
+    if (normal.status !== "available" || observed.status !== "available") return;
+    assert.equal(normal.plan.decisions.some((item) => item.kind === "filler-observation"), false);
+    const fillers = observed.plan.decisions.filter((item) => item.kind === "filler-observation");
+    assert.equal(fillers.length, 2);
+    assert.ok(fillers.every((item) => item.support === "unavailable" && item.reviewRequired === true));
+    assert.deepEqual(fillers.map((item) => item.word.text), ["um,", "uh,"]);
+    assert.deepEqual(fillers[0]?.word, { text: "um,", start: 3, end: 3.3, confidence: 0.99 });
+    assert.ok(fillers[0]?.reasonCodes.includes("ANALYZER_MARKED_FILLER"));
+    assert.ok(fillers.every((item) => item.reasonCodes.includes("VOCABULARY_MATCH")));
+    assert.deepEqual(fillers.map((item) => item.confidenceStatus), ["meets-threshold", "below-threshold"]);
+    assert.deepEqual(fillers.map((item) => item.protection), ["not-evaluated", "overlaps-protected"]);
+    assert.ok(fillers.every((item) => item.analysisRef.artifactDigest === speechRef.artifactDigest));
+    assert.ok(observed.plan.warnings.some((warning) => /not.*(safe|remov)/i.test(warning)));
+    assert.ok(observed.plan.warnings.some((warning) => /transcription may omit fillers/i.test(warning)));
+    assert.notEqual(normal.plan.planDigest, observed.plan.planDigest);
+    assert.deepEqual(request.snapshot, original);
+    await writeFile(f.path, "changed source");
+    assert.notEqual((await createEditDecisionPlan({ ...request, includeFillerObservations: true }, f.artifacts, verifyLocalMediaSource, f.briefStore)).status, "available");
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
+
+test("filler observations warn that transcription can omit fillers", async () => {
+  const f = await fixture();
+  try {
+    const speech = { ...f.record.speech, words: [{ text: "Hello.", start: 1, end: 2, confidence: 0.98 }] };
+    await f.index.save({ ...f.record, speech });
+    const speechRef = await pinAnalysisEvidence(f.index, f.artifacts, f.request.speechContext, verifyLocalMediaSource);
+    const request = { ...f.request, speechRef, vadRef: undefined, vadContext: undefined };
+    const normal = await createEditDecisionPlan(request, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    const observed = await createEditDecisionPlan({ ...request, includeFillerObservations: true }, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    assert.equal(normal.status, "available"); assert.equal(observed.status, "available");
+    if (normal.status !== "available" || observed.status !== "available") return;
+    assert.equal(observed.plan.decisions.some((item) => item.kind === "filler-observation"), false);
+    assert.ok(observed.plan.warnings.some((warning) => /transcription may omit fillers/i.test(warning)));
+    assert.equal(normal.plan.warnings.some((warning) => /transcription may omit fillers/i.test(warning)), false);
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
+
+test("filler observations fail closed without complete source-bound speech", async () => {
+  const f = await fixture();
+  try {
+    const invalid = await createEditDecisionPlan({ ...f.request, includeFillerObservations: "yes" } as unknown as typeof f.request, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    assert.equal(invalid.status, "unavailable");
+    const noSpeech = { ...f.request, includeFillerObservations: true, speechRef: undefined, speechContext: undefined, vadRef: undefined, vadContext: undefined };
+    const missing = await createEditDecisionPlan(noSpeech, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    assert.equal(missing.status, "available");
+    if (missing.status !== "available") return;
+    assert.ok(missing.plan.decisions.some((item) => item.kind === "filler-unavailable"));
+    assert.equal(missing.plan.decisions.some((item) => item.kind === "filler-observation"), false);
+    const partialContext = { ...f.request.speechContext, range: { start: 0, end: 3 } };
+    const partialRef = await pinAnalysisEvidence(f.index, f.artifacts, partialContext, verifyLocalMediaSource);
+    const partial = await createEditDecisionPlan({ ...noSpeech, speechRef: partialRef, speechContext: partialContext }, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    if (partial.status === "available") {
+      assert.ok(partial.plan.decisions.some((item) => item.kind === "filler-unavailable"));
+      assert.equal(partial.plan.decisions.some((item) => item.kind === "filler-observation"), false);
+    } else {
+      assert.match(partial.reason, /coverage|cover/i);
+    }
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
+
+test("filler observations map the selected repeated occurrence without editing it", async () => {
+  const f = await fixture();
+  try {
+    const speech = { ...f.record.speech, words: [{ text: "um", start: 3, end: 3.3, confidence: 0.95 }] };
+    await f.index.save({ ...f.record, speech });
+    const speechRef = await pinAnalysisEvidence(f.index, f.artifacts, f.request.speechContext, verifyLocalMediaSource);
+    const snapshot = structuredClone(f.request.snapshot);
+    snapshot.timeline.clips[0] = { ...snapshot.timeline.clips[0]!, start: 2, startTime: { value: "2", timescale: "1" },
+      sourceStart: 2.5, sourceStartTime: { value: "5", timescale: "2" }, duration: 5, durationTime: { value: "5", timescale: "1" } };
+    snapshot.timeline.clips.push({ ...snapshot.timeline.clips[0]!, id: "other", start: 7, startTime: { value: "7", timescale: "1" } });
+    const before = structuredClone(snapshot);
+    const result = await createEditDecisionPlan({ ...f.request, snapshot, speechRef, vadRef: undefined, vadContext: undefined, includeFillerObservations: true }, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    assert.equal(result.status, "available");
+    if (result.status !== "available") return;
+    const filler = result.plan.decisions.find((item) => item.kind === "filler-observation");
+    assert.ok(filler && filler.kind === "filler-observation");
+    assert.equal(filler.range.start, 2.5);
+    assert.equal(filler.sourceRange.start, 3);
+    assert.deepEqual(snapshot, before);
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
+
+test("agent cut proposals report pinned speech overlap without mutation", async () => {
+  const f = await fixture();
+  try {
+    const before = structuredClone(f.request.snapshot);
+    const input = { ...f.request, agentCutProposals: [{ startTime: { value: "12", timescale: "10" }, durationTime: { value: "3", timescale: "10" }, rationale: "Remove a false start." }] };
+    const result = await createEditDecisionPlan(input, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    assert.equal(result.status, "available");
+    if (result.status !== "available") return;
+    const decision = result.plan.decisions.find((item) => item.kind === "agent-cut");
+    assert.ok(decision && decision.kind === "agent-cut");
+    assert.equal(decision.reviewRequired, true);
+    assert.equal(decision.support, "unavailable");
+    assert.equal(decision.candidate.rationale, "Remove a false start.");
+    assert.ok(decision.candidate.evidence.some((e) => /hello/i.test(e)));
+    assert.ok(decision.candidate.evidence.some((e) => /VAD.*speech/i.test(e)));
+    assert.ok(decision.candidate.evidence.some((e) => /confidence.*unavailable/i.test(e)));
+    assert.ok(result.plan.warnings.some((warning) => /word confidence.*(text|timing)/i.test(warning)));
+    assert.deepEqual(f.request.snapshot, before);
+    const { prepareNativeCutHandoff } = await import("../../../packages/runtime/src/planning/native-plan-handoff.js");
+    const native = await prepareNativeCutHandoff(input, result.plan, result.plan.decisions.indexOf(decision),
+      { libraryId: "library", eventId: "event", projectId: "p", sequenceId: "t" }, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    assert.equal(native.status, "unavailable");
+    const changed = await createEditDecisionPlan({ ...input, agentCutProposals: [{ ...input.agentCutProposals[0]!, rationale: "Different editorial rationale." }] }, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    assert.equal(changed.status, "available");
+    if (changed.status === "available") assert.notEqual(changed.plan.planDigest, result.plan.planDigest);
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
+
+test("agent cut proposals require verified speech and VAD evidence", async () => {
+  const f = await fixture();
+  try {
+    const input = { ...f.request, vadRef: undefined, vadContext: undefined, agentCutProposals: [{ startTime: { value: "12", timescale: "10" }, durationTime: { value: "3", timescale: "10" }, rationale: "Remove a false start." }] };
+    const result = await createEditDecisionPlan(input, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    assert.equal(result.status, "unavailable");
+    const speechContext = { ...f.request.speechContext, range: { start: 0, end: 3 } };
+    const vadContext = { ...f.request.vadContext, range: { start: 0, end: 3 } };
+    const speechRef = await pinAnalysisEvidence(f.index, f.artifacts, speechContext, verifyLocalMediaSource);
+    const vadRef = await pinAnalysisEvidence(f.index, f.artifacts, vadContext, verifyLocalMediaSource);
+    const partial = await createEditDecisionPlan({ ...input, speechContext, vadContext, speechRef, vadRef }, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    assert.equal(partial.status, "unavailable");
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
+
+test("agent cuts reject protected speech, stale source and malformed timing", async () => {
+  const f = await fixture();
+  try {
+    const speech = { ...f.record.speech, protectedSegments: [{ kind: "speech" as const, start: 1.1, end: 1.6 }] };
+    await f.index.save({ ...f.record, speech });
+    const speechRef = await pinAnalysisEvidence(f.index, f.artifacts, f.request.speechContext, verifyLocalMediaSource);
+    const vadRef = await pinAnalysisEvidence(f.index, f.artifacts, f.request.vadContext, verifyLocalMediaSource);
+    const proposal = { startTime: { value: "12", timescale: "10" }, durationTime: { value: "3", timescale: "10" }, rationale: "Remove a false start." };
+    const request = { ...f.request, speechRef, vadRef, agentCutProposals: [proposal] };
+    const protectedResult = await createEditDecisionPlan(request, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    assert.equal(protectedResult.status, "unavailable");
+    if (protectedResult.status === "unavailable") assert.match(protectedResult.reason, /protected/i);
+    const badFrame = await createEditDecisionPlan({ ...request, agentCutProposals: [{ ...proposal, startTime: { value: "121", timescale: "100" } }] }, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    assert.equal(badFrame.status, "unavailable");
+    await f.index.save({ ...f.record, speech: { ...f.record.speech, protectedSegments: [{ kind: "speech" as const, start: 1.5, end: 1.6 }] } });
+    const touchingSpeechRef = await pinAnalysisEvidence(f.index, f.artifacts, f.request.speechContext, verifyLocalMediaSource);
+    const touchingVadRef = await pinAnalysisEvidence(f.index, f.artifacts, f.request.vadContext, verifyLocalMediaSource);
+    const touching = await createEditDecisionPlan({ ...request, speechRef: touchingSpeechRef, vadRef: touchingVadRef }, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    assert.equal(touching.status, "unavailable");
+    if (touching.status === "unavailable") assert.match(touching.reason, /protected/i);
+    await writeFile(f.path, "changed source");
+    const stale = await createEditDecisionPlan(request, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    assert.equal(stale.status, "unavailable");
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
+
+test("agent cuts cannot remove required source coverage", async () => {
+  const f = await fixture();
+  try {
+    const brief = { ...f.request.brief, requiredContent: ["opening"], sourceCoverage: [{ requirement: "opening", sourceId: "m", sourceDigest: f.request.speechContext.source.sourceDigest, start: 0, end: 2 }] };
+    const store = new JsonCreativeBriefStore(join(f.dir, "agent-coverage-brief.json"));
+    const draft = await store.create("p", brief); await store.accept("p", draft.digest);
+    const proposal = { startTime: { value: "12", timescale: "10" }, durationTime: { value: "3", timescale: "10" }, rationale: "Remove a false start." };
+    const result = await createEditDecisionPlan({ ...f.request, brief, accepted: acceptCreativeBrief(brief), agentCutProposals: [proposal] }, f.artifacts, verifyLocalMediaSource, store);
+    assert.equal(result.status, "unavailable");
+    if (result.status === "unavailable") assert.match(result.reason, /required source coverage/i);
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
+
+test("filler observations and custom pause margins coexist in a single reviewed plan", async () => {
+  const f = await fixture();
+  try {
+    const speech = { ...f.record.speech, words: [
+      { text: "Hello.", start: 1, end: 2, confidence: 0.98 },
+      { text: "um,", start: 3, end: 3.3, confidence: 0.99 },
+      { text: "Again", start: 4, end: 5, confidence: 0.96 },
+    ], vadSegments: [
+      { kind: "speech" as const, start: 1, end: 2 },
+      { kind: "speech" as const, start: 3, end: 3.3 },
+      { kind: "speech" as const, start: 4, end: 5 },
+    ] };
+    await f.index.save({ ...f.record, speech });
+    const speechRef = await pinAnalysisEvidence(f.index, f.artifacts, f.request.speechContext, verifyLocalMediaSource);
+    const vadRef = await pinAnalysisEvidence(f.index, f.artifacts, f.request.vadContext, verifyLocalMediaSource);
+    const base = { ...f.request, speechRef, vadRef, includeFillerObservations: true };
+    const normal = await createEditDecisionPlan(base, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    const shorter = await createEditDecisionPlan({ ...base, pauseMarginSeconds: 0.1 }, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    assert.equal(normal.status, "available"); assert.equal(shorter.status, "available");
+    if (normal.status !== "available" || shorter.status !== "available") return;
+    assert.ok(shorter.plan.decisions.some((item) => item.kind === "filler-observation" && item.word.text === "um,"));
+    assert.ok(shorter.plan.decisions.some((item) => item.kind === "cut"));
+    assert.ok(shorter.plan.warnings.some((warning) => /margin|listen/i.test(warning)));
+    assert.notEqual(normal.plan.planDigest, shorter.plan.planDigest);
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
+
+test("invalid pause margins fail closed even without VAD evidence", async () => {
+  const f = await fixture();
+  try {
+    for (const pauseMarginSeconds of [0.05, 0.21, Number.NaN]) {
+      const result = await createEditDecisionPlan({ ...f.request, vadRef: undefined, vadContext: undefined, pauseMarginSeconds }, f.artifacts, verifyLocalMediaSource, f.briefStore);
+      assert.equal(result.status, "unavailable");
+      if (result.status === "unavailable") assert.match(result.reason, /pause margin/i);
+    }
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
