@@ -24,6 +24,8 @@ export interface BriefArtifactObservation {
   durationSeconds: number;
   width: number;
   height: number;
+  /** Negative output evidence only; absence does not imply music is audible. */
+  outputAudio?: "absent" | "silent";
 }
 export interface BriefArtifactCheck {
   name: "duration" | "aspect-ratio" | "source-coverage" | "music" | "captions";
@@ -83,8 +85,20 @@ function briefArtifactObservationFromRender(result: FramekitRenderAndVerifyResul
       || !Number.isFinite(artifact.durationSeconds) || artifact.durationSeconds <= 0
       || !Number.isSafeInteger(artifact.width) || artifact.width <= 0 || !Number.isSafeInteger(artifact.height) || artifact.height <= 0
       || artifact.width !== plan.parameters.width || artifact.height !== plan.parameters.height) return undefined;
+    const audioChecks = verification.checks.filter((check) => check.name === "audio-stream" && check.passed === true);
+    const peaks = verification.checks.filter((check) => check.name === "audio-true-peak" && check.passed === true);
+    const streams = Array.isArray(artifact.streams) ? artifact.streams : [];
+    const audio = streams.filter((stream) => stream.kind === "audio");
+    const observedAudio = audioChecks[0]?.observed as { kind?: unknown; codec_type?: unknown } | undefined;
+    const expectedAudio = audioChecks[0]?.expected as { kind?: unknown } | undefined;
+    let outputAudio: BriefArtifactObservation["outputAudio"];
+    if (audioChecks.length === 1 && streams.some((stream) => stream.kind === "video")) {
+      if (audio.length === 0 && peaks.length === 0 && observedAudio?.kind === "none" && expectedAudio?.kind === "none") outputAudio = "absent";
+      else if (audio.length === 1 && observedAudio?.codec_type === "audio" && peaks.length === 1 && peaks[0]!.observed === "-inf") outputAudio = "silent";
+    }
     return { status: "passed", target: structuredClone(plan.target), revision: structuredClone(plan.projectRevision),
-      fileDigest: artifact.fileDigest, durationSeconds: artifact.durationSeconds, width: artifact.width, height: artifact.height };
+      fileDigest: artifact.fileDigest, durationSeconds: artifact.durationSeconds, width: artifact.width, height: artifact.height,
+      ...(outputAudio ? { outputAudio } : {}) };
   } catch { return undefined; }
 }
 

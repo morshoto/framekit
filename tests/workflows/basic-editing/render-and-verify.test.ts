@@ -445,8 +445,31 @@ test("reverified artifact distinguishes total output silence from unknown music 
       assert.equal(verification.status, "passed", JSON.stringify(verification));
       const observation = await reverifyBriefArtifactObservation({ status: "passed", plan, render, verification }, verifier);
       assert.ok(observation);
-      assert.equal((observation as any).outputAudio, kind === "non-silent" ? undefined : kind);
+      assert.equal(observation.outputAudio, kind === "non-silent" ? undefined : kind);
+      if (kind === "silent") {
+        const changed = structuredClone(verification);
+        changed.checks.find((check) => check.name === "audio-true-peak")!.observed = -20;
+        assert.equal(await reverifyBriefArtifactObservation({ status: "passed", plan, render, verification }, { verify: async () => changed }), undefined,
+          "conflicting original and current audio evidence must fail closed");
+        const ambiguous = structuredClone(verification);
+        ambiguous.checks.push(structuredClone(ambiguous.checks.find((check) => check.name === "audio-true-peak")!));
+        const uncertain = await reverifyBriefArtifactObservation({ status: "passed", plan, render, verification: ambiguous }, { verify: async () => ambiguous });
+        assert.equal(uncertain?.outputAudio, undefined, "duplicate peak checks cannot establish silence");
+      }
     }
+    const multiPath = join(directory, "multiple-audio.mp4");
+    await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=red:s=320x180:r=30:d=2",
+      "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono:d=2", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=2",
+      "-map", "0:v", "-map", "1:a", "-map", "2:a", "-c:v", "libx264", "-threads", "1", "-pix_fmt", "yuv420p", "-c:a", "aac", "-y", multiPath]);
+    const multiTimeline = minimalTimeline();
+    const multiRequest = createFramekitRenderRequest({ timeline: multiTimeline, target: { projectId: multiTimeline.project.id, sequenceId: multiTimeline.sequence.id }, parameters: renderParameters(multiPath) });
+    const multiPlan = createFramekitRenderPlan(multiRequest, { renderer: { id: "ffmpeg-headless", version: "1" }, features: { "local-media": "supported", "structural-edits": "supported" } });
+    const multiRender = createFramekitRenderResult(multiPlan, { path: multiPath, format: "mp4" });
+    const multiVerifier = new FfmpegRenderVerifier(); const multiVerification = await multiVerifier.verify(multiPlan, multiRender);
+    assert.equal(multiVerification.status, "passed");
+    assert.equal(multiVerification.artifact?.streams.filter((stream) => stream.kind === "audio").length, 2);
+    const multiObservation = await reverifyBriefArtifactObservation({ status: "passed", plan: multiPlan, render: multiRender, verification: multiVerification }, multiVerifier);
+    assert.ok(multiObservation); assert.equal(multiObservation.outputAudio, undefined, "a silent first stream does not establish silence in other streams");
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 

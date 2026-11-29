@@ -142,6 +142,20 @@ test("a required music policy fails when the verified output has no audible sign
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
 
+test("silent output does not contradict a brief that omits music", async () => {
+  const f = await fixture();
+  try {
+    const current = structuredClone(project);
+    const stored = { renderId: "render-fixture", projectId: "p", sequenceId: "t", requestedRevision: revision, status: "passed", outcome: { plan: { timeline: current.timeline } } };
+    const observation = { status: "passed", target: { projectId: "p", sequenceId: "t" }, revision, fileDigest: "b".repeat(64), durationSeconds: 45, width: 1080, height: 1920, outputAudio: "silent" };
+    const service = f.withRender({ inspect: async () => structuredClone(stored), reverify: async () => ({ renderId: "render-fixture", status: "verified", observation: structuredClone(observation) }) });
+    const draft = await service.create({ ...target, brief }); await service.accept({ ...target, expectedDigest: draft.record.digest, confirmed: true });
+    const result = await service.inspectRender({ ...target, renderId: "render-fixture" });
+    assert.equal(result.status, "incomplete");
+    assert.equal(result.checks.find((check) => check.name === "music")?.status, "unavailable");
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
+
 test("source drift and stale targets cannot accept an old brief", async () => {
   const f = await fixture();
   try {

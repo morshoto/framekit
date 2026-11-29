@@ -140,6 +140,13 @@ export class HeadlessCreativeBriefService {
         if (checks[1]!.status === "does-not-match") checks[1]!.nextStep = "Review a revised output plan and separately approve any changes.";
         else delete checks[1]!.nextStep;
       }
+      if (record.brief.musicPolicy.kind === "specified" && record.brief.musicPolicy.value.trim().toLowerCase() === "background"
+        && (observation.outputAudio === "absent" || observation.outputAudio === "silent")) {
+        checks[3]!.status = "does-not-match";
+        checks[3]!.detail = observation.outputAudio === "absent" ? "Reverified output has no audio stream." : "Reverified output audio measured negative-infinite true peak.";
+        checks[3]!.expected = "background music"; checks[3]!.observed = observation.outputAudio;
+        checks[3]!.nextStep = "Review the music source and mix, separately approve any correction, and re-render.";
+      }
       const coverage = inspectBriefTimelineCoverage(record.brief, record.accepted, finalProject.timeline);
       const timelineCoverage = { ...coverage, checks: coverage.checks.map((check) => ({ ...check,
         ...(check.status === "missing" ? { nextStep: "Review a revised edit plan to include the required source range; separately approve any edit." }

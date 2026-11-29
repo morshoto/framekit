@@ -124,8 +124,12 @@ timeline placement at that moment; it does not establish the meaning, visibility
 audibility, rendered output, or native acceptance of that content.
 `headless.brief.inspect-render` compares a reverified render's duration and
 aspect ratio to an accepted brief bound to the same project revision and
-timeline. It reports source, music and caption conformance as unavailable and
-does not authenticate the editing approval chain or establish native acceptance.
+timeline. Source and caption conformance remain unavailable. For a brief that
+requires background music, a reverified output with no audio stream or a
+negative-infinite decoded true peak fails the music check. Non-silent output
+does not establish that music is present or audible, so that check otherwise
+remains unavailable. The result does not authenticate the editing approval
+chain or establish native acceptance.
 When the artifact is bound and reverified, the response also includes per-source
 `timelineCoverage` for that exact render plan. A `missing` range identifies a
 timeline gap for review; `present` only means the source range is placed in the

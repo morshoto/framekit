@@ -3089,6 +3089,9 @@
   },
   "recordedAtCommit": "37a92fa1",
   "addedTestNames": {
+    "tests/integration/render-and-verify.test.ts": [
+      "\"reverified artifact distinguishes total output silence from unknown music audibility\""
+    ],
     "tests/integration/headless-session-mcp.test.ts": [
       "\"analysis pin rejects a configured provider changed while publishing evidence\"",
       "\"analysis pin rejects index changes while publishing evidence\"",
@@ -3162,6 +3165,7 @@
       "\"a scoped lock reports a failed unawaited save\""
     ],
     "tests/integration/headless-project-mcp.test.ts": [
+      "\"production brief verification fails silent and absent output without guessing masked music\"",
       "\"reviewed agent cuts can trim either occurrence edge with verified ripple\"",
       "\"production MCP reports an unavailable render as an error\"",
       "\"production decision planning pins real FFmpeg source audio\"",

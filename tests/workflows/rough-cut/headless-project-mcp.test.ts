@@ -2188,6 +2188,62 @@ test("production rough-cut MCP workflow previews and commits B-A-C video, title,
   }
 });
 
+test("production brief verification fails silent and absent output without guessing masked music", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-brief-silent-output-"));
+  const here = dirname(fileURLToPath(import.meta.url));
+  const environment = { ...Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)),
+    FRAMEKIT_EDITOR: "final-cut-live", FRAMEKIT_AUTO_CONNECT: "0", FRAMEKIT_FINAL_CUT_HEADLESS: "1", FRAMEKIT_FINAL_CUT_NATIVE_WRITES: "0",
+    FRAMEKIT_FINAL_CUT_SOCKET: join(directory, "missing.sock"), FRAMEKIT_STATE_DIR: join(directory, "state") };
+  let connection: Awaited<ReturnType<typeof connectProductionClient>> | undefined;
+  try {
+    await execFileAsync(process.execPath, ["scripts/generate-headless-render-fixtures.mjs", directory]);
+    const silentVideo = join(directory, "silent-video.mp4"); const silentMusic = join(directory, "silent-music.wav");
+    await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=green:s=320x180:r=30:d=2", "-c:v", "libx264", "-threads", "1", "-pix_fmt", "yuv420p", "-an", "-y", silentVideo]);
+    await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono:d=2", "-c:a", "pcm_s16le", "-y", silentMusic]);
+    connection = await connectProductionClient(here, environment); const { client } = connection;
+    for (const kind of ["silent", "absent", "masked"] as const) {
+      const timeline = emptyTimeline(); timeline.project.id = `brief-${kind}`;
+      const created = payload(await client.callTool({ name: "headless.project.create", arguments: { timeline } }));
+      const projectId = created.timeline.project.id; const sequenceId = created.timeline.sequence.id;
+      const videoPath = kind === "masked" ? join(directory, "fixture-red-440hz.mp4") : silentVideo;
+      const video = payload(await client.callTool({ name: "headless.media.register", arguments: { projectId, sourcePath: videoPath, expectedRevision: created.timeline.revision } }));
+      let revision = video.project.timeline.revision; let music: any;
+      if (kind !== "absent") {
+        music = payload(await client.callTool({ name: "headless.media.register", arguments: { projectId, sourcePath: silentMusic, expectedRevision: revision } }));
+        revision = music.project.timeline.revision;
+      }
+      const edit = { schemaVersion: 1, clips: [{ id: "video", mediaId: video.resource.id, sourceStartTime: { value: "0", timescale: "1" }, durationTime: { value: "2", timescale: "1" } }],
+        ...(music ? { music: { id: "bed", mediaId: music.resource.id, sourceStartTime: { value: "0", timescale: "1" }, startTime: { value: "0", timescale: "1" }, durationTime: { value: "2", timescale: "1" }, gainDb: -24 } } : {}) };
+      const args = { projectId, sequenceId, expectedRevision: revision, edit };
+      const preview = payload(await client.callTool({ name: "headless.edit-json.preview", arguments: args }));
+      const applied = payload(await client.callTool({ name: "headless.edit-json.execute", arguments: { ...args, approved: true, planDigest: preview.planDigest } }));
+      revision = applied.after.timeline.revision; const target = { projectId, sequenceId, expectedRevision: revision };
+      const brief = { schemaVersion: 1, id: `brief-${kind}`, version: 1, purpose: { kind: "specified", value: "interview" }, audience: { kind: "no-preference" },
+        durationSeconds: { min: 1, max: 3 }, aspectRatio: "16:9", theme: "natural", visualDirection: "natural", requiredContent: [], excludedContent: [], sourceCoverage: [],
+        speechPolicy: { kind: "specified", value: "preserve" }, musicPolicy: { kind: "specified", value: "background" }, captionPolicy: { kind: "specified", value: "none" }, inferences: [], reviewPrompts: [] };
+      const draft = payload(await client.callTool({ name: "headless.brief.create", arguments: { ...target, brief } }));
+      payload(await client.callTool({ name: "headless.brief.accept", arguments: { ...target, expectedDigest: draft.record.digest, confirmed: true } }));
+      const outputPath = join(directory, `${kind}.mp4`);
+      const rendered = payload(await client.callTool({ name: "headless.render", arguments: { ...target, parameters: { outputPath, format: "mp4", width: 320, height: 180, frameRate: { value: "30", timescale: "1" } } } }));
+      assert.equal(rendered.status, "passed", JSON.stringify(rendered));
+      const probe = JSON.parse((await execFileAsync("ffprobe", ["-v", "error", "-count_frames", "-show_entries", "stream=codec_type,nb_read_frames", "-of", "json", outputPath])).stdout);
+      assert.equal(Number(probe.streams.find((stream: any) => stream.codec_type === "video").nb_read_frames), 60);
+      assert.equal(probe.streams.some((stream: any) => stream.codec_type === "audio"), kind !== "absent");
+      if (kind === "silent") {
+        const output = await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-i", outputPath, "-map", "0:a:0", "-f", "s16le", "pipe:1"], { encoding: "buffer", maxBuffer: 1024 * 1024 });
+        assert.ok((output.stdout as unknown as Buffer).every((byte) => byte === 0), "independently decoded audio must be digital zero");
+      }
+      const inspection = payload(await client.callTool({ name: "headless.brief.inspect-render", arguments: { ...target, renderId: rendered.renderId } }));
+      const musicCheck = inspection.checks.find((check: any) => check.name === "music");
+      if (kind === "masked") {
+        assert.equal(inspection.status, "incomplete"); assert.equal(musicCheck.status, "unavailable");
+      } else {
+        assert.equal(inspection.status, "failed"); assert.equal(musicCheck.status, "does-not-match"); assert.equal(musicCheck.observed, kind);
+      }
+    }
+  } finally { await connection?.client.close(); await connection?.transport.close(); await rm(directory, { recursive: true, force: true }); }
+});
+
 test("production MCP reports an unavailable render as an error", async () => {
   const directory = await mkdtemp(join(tmpdir(), "framekit-unavailable-mcp-"));
   const here = dirname(fileURLToPath(import.meta.url));
