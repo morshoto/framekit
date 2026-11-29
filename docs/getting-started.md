@@ -399,7 +399,8 @@ Title-bearing approvals created before font and face binding
 must be previewed again. A storyboard using a different or unverified font is
 reported unavailable. Glyph coverage alone does not establish visual correctness
 or shaping. Unstyled titles use a canvas-scaled size (44 pixels at 720p) and a
-black outline in headless renders; unpositioned titles use a centered baseline.
+black outline in headless renders; titles with only an explicit font size retain
+the outline. Unpositioned titles use a centered baseline.
 Storyboards reject timelines containing positioned titles. The outline is not encoded in FCPXML; native
 Final Cut appearance remains unverified. Explicitly styled or positioned titles
 retain their requested settings.

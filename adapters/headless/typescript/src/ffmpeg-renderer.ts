@@ -5,7 +5,7 @@ import { access, link, lstat, mkdtemp, readFile, rename, rm, stat, unlink, write
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, extname, join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { basicTitleOutlineWidth, inspectTitleFont as inspectTitleFontBytes, titleGlyphProblem, titleFitProblem } from "./title-glyphs.js";
+import { basicTitleOutlineWidth, hasBasicTitleOutline, inspectTitleFont as inspectTitleFontBytes, titleGlyphProblem, titleFitProblem } from "./title-glyphs.js";
 import { HEADLESS_AUDIO_CHANNELS, HEADLESS_AUDIO_CODEC, HEADLESS_AUDIO_SAMPLE_RATE } from "./audio-output.js";
 import {
   createFramekitRenderResult,
@@ -614,7 +614,7 @@ function addTitleOverlays(
     const y = title.position
       ? `${formatNumber(model.height / 2 - title.position.y * model.height / 2)}-(text_h/2)`
       : basicDefault ? "h/2-text_h" : "(h-text_h)/2";
-    const outline = basicDefault ? `:borderw=${basicTitleOutlineWidth(model.height)}:bordercolor=black` : "";
+    const outline = hasBasicTitleOutline(title) ? `:borderw=${basicTitleOutlineWidth(model.height)}:bordercolor=black` : "";
     const output = `title-${index}`;
     const font = fontFile ? `fontfile='${escapeFilterValue(fontFile)}':` : "";
     const textFile = titleTextFiles[index];

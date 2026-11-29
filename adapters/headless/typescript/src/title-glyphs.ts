@@ -51,6 +51,12 @@ export function basicTitleOutlineWidth(height: number): number {
   return Math.max(1, Math.round(height / 360));
 }
 
+/** A size-only style retains the basic white title's readable outline. */
+export function hasBasicTitleOutline(title: TimelineIrTitle): boolean {
+  const style = title.style;
+  return style === undefined || (style.fontSize !== undefined && style.color === undefined && style.fontFamily === undefined && style.alignment === undefined);
+}
+
 /** Conservatively check shaped text bounds against the requested canvas. */
 export function titleFitProblem(bytes: Buffer, titles: readonly TimelineIrTitle[], width: number, height: number): string | undefined {
   try {
@@ -62,7 +68,7 @@ export function titleFitProblem(bytes: Buffer, titles: readonly TimelineIrTitle[
     for (const title of titles) {
       const basicDefault = title.style === undefined;
       const size = title.style?.fontSize ?? (basicDefault ? height * 44 / 720 : 32);
-      const outline = basicDefault ? basicTitleOutlineWidth(height) : 0;
+      const outline = hasBasicTitleOutline(title) ? basicTitleOutlineWidth(height) : 0;
       const center = title.position ? width / 2 + title.position.x * width / 2 : width / 2;
       const available = title.position ? 2 * Math.min(center, width - center)
         : title.style?.alignment === "left" || title.style?.alignment === "right" ? width - 20 : width;
