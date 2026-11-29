@@ -82,20 +82,6 @@ export class FfmpegRenderVerifier implements FramekitRenderArtifactVerifier {
         checks.push({ name: "audio-true-peak", passed: false, detail: `could not measure decoded audio true peak: ${detail}` });
       }
     }
-    let finalDetails;
-    try {
-      finalDetails = await lstat(outputPath);
-    } catch {
-      return failed(checks, `render output changed during verification: ${outputPath}`, "RENDER_OUTPUT_CHANGED");
-    }
-    if (!finalDetails.isFile() || finalDetails.isSymbolicLink()) {
-      return failed(checks, "render output changed into a non-regular file during verification", "RENDER_OUTPUT_CHANGED");
-    }
-    const finalDigest = await digestFile(outputPath);
-    if (finalDetails.dev !== fileIdentity.device || finalDetails.ino !== fileIdentity.inode || finalDetails.size !== fileIdentity.size || finalDigest !== fileDigest) {
-      return failed(checks, "render output bytes or file identity changed during verification", "RENDER_OUTPUT_CHANGED");
-    }
-    checks.push({ name: "output-stability", passed: true, detail: "the verified metadata and digest refer to one unchanged output file" });
     const video = probe.streams.find((stream) => stream.codec_type === "video");
     if (!video || video.width === undefined || video.height === undefined || !video.r_frame_rate) {
       return failed(checks, "render output has no complete video stream", "RENDER_OUTPUT_UNPLAYABLE");
@@ -137,6 +123,39 @@ export class FfmpegRenderVerifier implements FramekitRenderArtifactVerifier {
     );
     checks.push({ name: "audio-stream", passed: audioPassed, detail: "audio stream matches the expected output contract", expected: expectedAudio ?? { kind: "none" }, observed: audio ?? { kind: "none" } });
     checks.push({ name: "duration", passed: durationPassed, detail: `output duration is within ${tolerance} seconds of the canonical sequence`, expected: expectedDuration, observed: probe.format.duration });
+    if (checks.every((check) => check.passed)) {
+      const source = singleUntransformedSource(plan);
+      if (source) {
+        try {
+          const blackOutput = await this.blackCoverage(outputPath, 0, source.duration, 0.999);
+          const frameTolerance = Math.max(2 / rationalSeconds(plan.parameters.frameRate), 0.05);
+          if (blackOutput >= source.duration - frameTolerance) {
+            if (await digestFile(source.path) !== source.digest) return unavailable("registered source changed during visual verification", "RENDER_SOURCE_CHANGED");
+            const blackSource = await this.blackCoverage(source.path, source.start, source.duration, 0.5);
+            if (await digestFile(source.path) !== source.digest) return unavailable("registered source changed during visual verification", "RENDER_SOURCE_CHANGED");
+            if (blackSource < source.duration / 2) {
+              checks.push({ name: "unexpected-black", passed: false, detail: "The output is almost entirely black while the bound, untransformed source range is substantially non-black; review the rendered content." });
+            }
+          }
+        } catch {
+          return unavailable("could not inspect output and source for an unexpected full-black render", "RENDER_VISUAL_CHECK_UNAVAILABLE");
+        }
+      }
+    }
+    let finalDetails;
+    try {
+      finalDetails = await lstat(outputPath);
+    } catch {
+      return failed(checks, `render output changed during verification: ${outputPath}`, "RENDER_OUTPUT_CHANGED");
+    }
+    if (!finalDetails.isFile() || finalDetails.isSymbolicLink()) {
+      return failed(checks, "render output changed into a non-regular file during verification", "RENDER_OUTPUT_CHANGED");
+    }
+    const finalDigest = await digestFile(outputPath);
+    if (finalDetails.dev !== fileIdentity.device || finalDetails.ino !== fileIdentity.inode || finalDetails.size !== fileIdentity.size || finalDigest !== fileDigest) {
+      return failed(checks, "render output bytes or file identity changed during verification", "RENDER_OUTPUT_CHANGED");
+    }
+    checks.push({ name: "output-stability", passed: true, detail: "the verified metadata and digest refer to one unchanged output file" });
     const artifact: FramekitRenderArtifactMetadata = {
       path: result.output.path,
       format: probe.format.format_name,
@@ -150,6 +169,20 @@ export class FfmpegRenderVerifier implements FramekitRenderArtifactVerifier {
     };
     const passed = checks.every((check) => check.passed);
     return { status: passed ? "passed" : "failed", checks, artifact };
+  }
+
+  private async blackCoverage(path: string, start: number, duration: number, pictureThreshold: number): Promise<number> {
+    const filter = `trim=start=${start}:duration=${duration},setpts=PTS-STARTPTS,blackdetect=d=0:pix_th=0.01:pic_th=${pictureThreshold}`;
+    const result = await execFileAsync(this.ffmpegPath, ["-hide_banner", "-nostats", "-v", "info", "-i", path, "-map", "0:v:0", "-an", "-vf", filter, "-progress", "pipe:1", "-f", "null", "-"], { env: this.environment, timeout: 30000, maxBuffer: 4 * 1024 * 1024 });
+    const times = [...result.stdout.matchAll(/^out_time_us=(\d+)$/gm)].map((match) => Number(match[1]) / 1_000_000);
+    if (!times.length || Math.max(...times) < duration - 0.1) throw new Error("incomplete visual decode");
+    let total = 0;
+    for (const match of result.stderr.matchAll(/black_start:([\d.]+)\s+black_end:([\d.]+)\s+black_duration:([\d.]+)/g)) {
+      const begin = Number(match[1]); const end = Number(match[2]);
+      if (!Number.isFinite(begin) || !Number.isFinite(end) || end < begin) throw new Error("invalid black interval");
+      total += end - begin;
+    }
+    return total;
   }
 
   private async truePeak(path: string): Promise<number | "-inf"> {
@@ -204,6 +237,23 @@ interface ProbeStream {
 interface ProbeResult {
   streams: ProbeStream[];
   format: { format_name: string; duration: number };
+}
+
+/** Only compare a whole black output when no supported visual edit can explain it. */
+function singleUntransformedSource(plan: FramekitRenderPlan): { path: string; digest: string; start: number; duration: number } | undefined {
+  if (plan.renderer.id !== "ffmpeg-headless" || plan.timeline.sequence.titles?.length || plan.timeline.sequence.transitions?.length) return undefined;
+  const clips = plan.timeline.sequence.occurrences.filter((item) => item.track === 0 && (item.role === undefined || item.role === "video"));
+  if (clips.length !== 1) return undefined;
+  const clip = clips[0]!;
+  if (clip.enabled === false || clip.attachedTo || clip.transform) return undefined;
+  const resource = plan.timeline.resources.find((item) => item.id === clip.mediaId);
+  if (resource?.mediaKind !== "video" || resource.sourceKind !== "local-file" || !resource.source || !resource.sourceDigest) return undefined;
+  const start = clip.sourceStartTime ? rationalSeconds(clip.sourceStartTime) : 0;
+  const duration = rationalSeconds(clip.durationTime);
+  const sequenceDuration = rationalSeconds(plan.timeline.sequence.durationTime);
+  if (!Number.isFinite(start) || start < 0 || !Number.isFinite(duration) || duration < 0.2 || duration > 120
+    || Math.abs(rationalSeconds(clip.startTime)) > 1e-7 || Math.abs(duration - sequenceDuration) > 1e-7) return undefined;
+  return { path: resolve(resource.source), digest: resource.sourceDigest, start, duration };
 }
 
 function expectedAudioStream(plan: FramekitRenderPlan): { sampleRate?: number; channels?: number; codec?: string } | undefined {

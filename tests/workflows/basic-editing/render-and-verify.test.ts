@@ -400,6 +400,63 @@ test("render verification measures decoded mix true peak", async () => {
   }
 });
 
+test("verification rejects a fully black replacement of a bright source but permits intended black", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-black-source-check-"));
+  try {
+    await execFileAsync(process.execPath, ["scripts/generate-headless-render-fixtures.mjs", directory], { cwd: repositoryRoot, env: process.env });
+    const source = join(directory, "fixture-red-440hz.mp4");
+    const black = join(directory, "black.mp4");
+    await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-y", "-i", source, "-vf", "drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill", "-c:v", "libx264", "-c:a", "copy", black]);
+    const makePlan = async (sourcePath: string, outputPath: string, seconds = 2) => {
+      const timeline = minimalTimeline();
+      timeline.sequence.durationTime = { value: String(seconds), timescale: "1" };
+      timeline.sequence.occurrences[0]!.durationTime = { value: String(seconds), timescale: "1" };
+      timeline.resources = [fixtureResource("media-source", sourcePath, await digest(sourcePath))];
+      const request = createFramekitRenderRequest({ timeline, target: { projectId: timeline.project.id, sequenceId: timeline.sequence.id }, parameters: renderParameters(outputPath) });
+      return createFramekitRenderPlan(request, { renderer: { id: "ffmpeg-headless", version: "1" }, features: { "local-media": "supported", "structural-edits": "supported" } });
+    };
+    const verifier = new FfmpegRenderVerifier();
+    const badPlan = await makePlan(source, black);
+    const bad = await verifier.verify(badPlan, createFramekitRenderResult(badPlan, { path: black, format: "mp4" }));
+    assert.equal(bad.status, "failed");
+    assert.equal(bad.checks.find((check) => check.name === "unexpected-black")?.passed, false);
+    const intendedPlan = await makePlan(black, black);
+    const intended = await verifier.verify(intendedPlan, createFramekitRenderResult(intendedPlan, { path: black, format: "mp4" }));
+    assert.equal(intended.status, "passed");
+    const normalPlan = await makePlan(source, source);
+    const normal = await verifier.verify(normalPlan, createFramekitRenderResult(normalPlan, { path: source, format: "mp4" }));
+    assert.equal(normal.status, "passed");
+    const realFfmpeg = (await execFileAsync("which", ["ffmpeg"])).stdout.trim();
+    const failingFfmpeg = join(directory, "failing-visual-check.mjs");
+    await writeFile(failingFfmpeg, `#!${process.execPath}\n` + [
+      'import { spawnSync } from "node:child_process";',
+      'const args = process.argv.slice(2);',
+      'if (args.some((value) => value.includes("blackdetect"))) process.exit(42);',
+      `process.exit(spawnSync(${JSON.stringify(realFfmpeg)}, args, { stdio: "inherit" }).status ?? 1);`,
+    ].join("\n"));
+    await chmod(failingFfmpeg, 0o755);
+    const unavailable = await new FfmpegRenderVerifier({ ffmpegPath: failingFfmpeg }).verify(normalPlan, createFramekitRenderResult(normalPlan, { path: source, format: "mp4" }));
+    assert.equal(unavailable.status, "unavailable");
+    assert.equal(unavailable.error?.code, "RENDER_VISUAL_CHECK_UNAVAILABLE");
+    const mixedSource = join(directory, "black-then-red.mp4");
+    const firstSecond = join(directory, "intended-first-second.mp4");
+    await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-y", "-i", source, "-vf", "drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill:enable=lt(t\\,1)", "-c:v", "libx264", "-c:a", "copy", mixedSource]);
+    await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-y", "-i", mixedSource, "-t", "1", "-c:v", "libx264", "-c:a", "aac", "-ar", "48000", "-ac", "1", firstSecond]);
+    const rangePlan = await makePlan(mixedSource, firstSecond, 1);
+    const rangeResult = await verifier.verify(rangePlan, createFramekitRenderResult(rangePlan, { path: firstSecond, format: "mp4" }));
+    assert.equal(rangeResult.status, "passed", `non-black source outside the selected range must not invalidate intended black: ${JSON.stringify(rangeResult)}`);
+    const original = await readFile(source);
+    try {
+      await appendFile(source, Buffer.from([0]));
+      const changed = await verifier.verify(badPlan, createFramekitRenderResult(badPlan, { path: black, format: "mp4" }));
+      assert.equal(changed.status, "unavailable");
+      assert.equal(changed.error?.code, "RENDER_SOURCE_CHANGED");
+    } finally { await writeFile(source, original); }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("ffprobe verifier rejects a sparse video despite its nominal frame rate", async () => {
   const directory = await mkdtemp(join(tmpdir(), "framekit-sparse-video-"));
   try {
