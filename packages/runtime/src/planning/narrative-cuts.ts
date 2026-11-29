@@ -201,8 +201,8 @@ export function rankNarrativeCuts(request: NarrativeCutRequest): NarrativeCutPla
     });
   }
   if (result.candidates.length === 0) {
-    if (lowConfidenceBoundary) result.warnings.push("No safe candidates were issued at some sentence boundaries because word confidence was low; review the transcript.");
-    if (shortObservedPause) result.warnings.push("No safe candidates were issued at some sentence boundaries because the VAD-bounded pause was too short.");
+    if (lowConfidenceBoundary) result.warnings.push("No candidates were issued at some sentence boundaries because word confidence was low; review the transcript.");
+    if (shortObservedPause) result.warnings.push("No candidates were issued at some sentence boundaries because the VAD-bounded pause was too short.");
   }
   result.candidates.sort((a, b) => b.confidence - a.confidence || Number(b.evidence.some((item) => item.startsWith("Unverified visual"))) - Number(a.evidence.some((item) => item.startsWith("Unverified visual"))) || a.sourceRange.start - b.sourceRange.start);
   return result;
