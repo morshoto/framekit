@@ -2389,6 +2389,15 @@ test("production stdio MCP persists and reopens the headless project and render 
     const images = (frames.content as Array<any>).filter((item) => item.type === "image");
     assert.equal(images.length, 2);
     assert.ok(images.every((image) => image.mimeType === "image/png" && Buffer.from(image.data, "base64").subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]))));
+    const titleFrames = await client.callTool({ name: "headless.render.frames", arguments: { renderId: render.renderId, titleOffset: 0 } });
+    const titleMetadata = payload(titleFrames);
+    assert.equal(titleMetadata.totalTitles, 1);
+    assert.equal(titleMetadata.hasMore, false);
+    assert.equal(titleMetadata.samples[0].titleId, "title-opening");
+    assert.equal(titleMetadata.samples[0].requestedSeconds, 0.25);
+    assert.equal((titleFrames.content as Array<any>).filter((item) => item.type === "image").length, 1);
+    const mixedSelection = await client.callTool({ name: "headless.render.frames", arguments: { renderId: render.renderId, times: [0.25], titleOffset: 0 } });
+    assert.equal(mixedSelection.isError, true);
     const outOfRange = await client.callTool({ name: "headless.render.frames", arguments: { renderId: render.renderId, times: [999] } });
     assert.equal(outOfRange.isError, true);
     assert.equal((outOfRange.content as Array<any>).some((item) => item.type === "image"), false);
