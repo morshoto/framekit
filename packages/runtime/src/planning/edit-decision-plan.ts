@@ -340,9 +340,13 @@ export async function createEditDecisionPlan(request: EditDecisionPlanRequest, a
     } else {
       const captions = await planCaptionGroups({ ...request.caption, snapshot, projectId: request.projectId, timelineId: request.timelineId,
         revision: request.revision, occurrenceId: request.occurrenceId }, request.speechRef, speechContext, artifacts, verifySource);
-      if (captions.status !== "available") return { status: "unavailable", reason: `Caption evidence: ${captions.reason}` };
-      captionDecisions.push(...captions.plan.groups.map((group): EditDecision => ({ kind: "caption", support: "unavailable", rationale: "Review mapped transcript text, timing and any emphasis before title placement.", range: structuredClone(group.sequenceRange), group, analysisRef: structuredClone(captions.plan.analysisRef) })));
-      captionWarnings.push(...captions.plan.warnings);
+      if (captions.status !== "available") {
+        if (captions.code !== "UNREPRESENTABLE_WORDS") return { status: "unavailable", reason: `Caption evidence: ${captions.reason}` };
+        captionDecisions.push({ kind: "caption-unavailable", support: "unavailable", rationale: captions.reason });
+      } else {
+        captionDecisions.push(...captions.plan.groups.map((group): EditDecision => ({ kind: "caption", support: "unavailable", rationale: "Review mapped transcript text, timing and any emphasis before title placement.", range: structuredClone(group.sequenceRange), group, analysisRef: structuredClone(captions.plan.analysisRef) })));
+        captionWarnings.push(...captions.plan.warnings);
+      }
     }
     let pinnedMusicSpeech: SpeechOccurrenceMapping | undefined;
     if (request.vadRef && vadContext && request.brief.musicPolicy.kind === "specified"

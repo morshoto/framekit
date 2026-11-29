@@ -1227,5 +1227,9 @@ test("unrepresentable short words leave independent decisions reviewable", async
     assert.ok(result.plan.decisions.some((decision) => decision.kind === "music-omission"));
     assert.equal(result.plan.decisions.some((decision) => decision.kind === "caption"), false);
     assert.deepEqual(request.snapshot, before);
+    const unsupported = await createEditDecisionPlan({ ...request, caption: { ...request.caption, style: "animated" } }, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    assert.equal(unsupported.status, "unavailable");
+    await writeFile(f.path, "replaced source");
+    assert.equal((await createEditDecisionPlan(request, f.artifacts, verifyLocalMediaSource, f.briefStore)).status, "unavailable");
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
