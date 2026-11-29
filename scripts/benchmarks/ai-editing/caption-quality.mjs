@@ -44,7 +44,7 @@ export function assessHumanBackendResponse(stdout, reference, tolerance) {
       .map(({text,start,end,confidence})=>({text,start,end,confidence}));
     return {assessment,provider,diagnosticOverlaps};
   }
-  catch (error) { if (error instanceof Error && error.message==='Invalid recognized word') return {assessment:{status:'backend-error'},provider}; throw error; }
+  catch (error) { if (error instanceof Error && ['Invalid recognized word', 'Invalid word'].includes(error.message)) return {assessment:{status:'backend-error'},provider}; throw error; }
 }
 
 /** Keep every fixed target in the denominator and mark incomplete runs unavailable. */
@@ -82,7 +82,9 @@ export function assessAmiTranscript(reference, recognized, offset, duration) {
   if (!Number.isFinite(offset) || offset < 0 || !Number.isFinite(duration) || duration <= 0) throw new Error('Invalid window');
   const end = offset + duration;
   const relevant = reference.filter((word) => word.start < end && word.end > offset);
-  const full = relevant.filter((word) => word.start >= offset && word.end <= end)
+  const bounded = relevant.filter((word) => word.start >= offset && word.end <= end);
+  const scorable = (word) => { try { normalizeWords([word.text]); return true; } catch { return false; } };
+  const full = bounded.filter(scorable)
     .sort((a, b) => a.start - b.start || a.end - b.end || a.speaker.localeCompare(b.speaker));
   let overlappingReferencePairs = 0;
   for (let i = 0; i < full.length; i++) {
@@ -95,7 +97,7 @@ export function assessAmiTranscript(reference, recognized, offset, duration) {
   const timed = recognized.filter((word) => typeof word.text === 'string' && /^[^\s]+$/u.test(word.text.trim()) && /[\p{L}\p{N}]/u.test(word.text)
     && Number.isFinite(word.start) && Number.isFinite(word.end) && word.start >= 0 && word.end > word.start);
   const timingScreening = screenWordTiming(full.map((word) => ({...word, start: word.start - offset, end: word.end - offset})), timed, 0.2);
-  return { ...result, timingScreening, timingHypothesesExcluded: recognized.length - timed.length, referenceBoundaryWordsExcluded: relevant.length - full.length, overlappingReferencePairs,
+  return { ...result, timingScreening, timingHypothesesExcluded: recognized.length - timed.length, referenceBoundaryWordsExcluded: relevant.length - bounded.length, referenceUnscorableWordsExcluded: bounded.length - full.length, overlappingReferencePairs,
     lowConfidenceWords: recognized.filter((word) => word.confidence < 0.8).length,
     timingStatus: 'unavailable',
     limitation: 'Reference timings are automatically aligned; cross-speaker overlap makes linear word order ambiguous.' };
@@ -107,6 +109,9 @@ export function screenWordTiming(reference, hypothesis, tolerance) {
   for (const word of [...reference, ...hypothesis]) {
     if (!Number.isFinite(word.start) || !Number.isFinite(word.end) || word.start < 0 || word.end <= word.start) throw new Error('Invalid word timing');
   }
+  const scorableReference = reference.filter((word) => { try { normalizeWords([word.text]); return true; } catch { return false; } });
+  const excludedReferenceWords = reference.length - scorableReference.length;
+  reference = scorableReference;
   const a = normalizeWords(reference.map((word) => word.text));
   const b = normalizeWords(hypothesis.map((word) => word.text));
   const matrix = Array.from({length: a.length + 1}, () => Array(b.length + 1).fill(0));
@@ -127,7 +132,7 @@ export function screenWordTiming(reference, hypothesis, tolerance) {
     } else if (i && matrix[i][j] === matrix[i-1][j] + 1) i--;
     else j--;
   }
-  return { referenceWords: a.length, hypothesisWords: b.length, matchedWords, withinTolerance, toleranceSeconds: tolerance, status: 'unavailable',
+  return { referenceWords: a.length, excludedReferenceWords, hypothesisWords: b.length, matchedWords, withinTolerance, toleranceSeconds: tolerance, status: 'unavailable',
     limitation: 'Word matches and reference timestamps are automatic; omissions and ambiguous matches are not timing successes.' };
 }
 

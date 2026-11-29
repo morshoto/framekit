@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { loadCorpus, verifyAsset } from './corpus.mjs';
+import { loadCorpus, resolveProbeCommand, verifyAsset } from './corpus.mjs';
 import { probeCaptionPlan } from './caption-plan-probe.mjs';
 import { renderCaptionProbe } from './caption-render-probe.mjs';
 import { captionSampleMetadata, talkingHeadWindow } from './caption-quality.mjs';
@@ -26,7 +26,7 @@ try {
   const media = {mediaId:asset.id,source:sample,sourceDigest:sampleDigest,mediaKind:'video',duration:30};
   const revision = {id:'talking-head',sequence:1,timestamp:'2026-01-01T00:00:00.000Z'};
   const repository = fileURLToPath(new URL('../../../',import.meta.url));
-  const child = spawnSync(python,['apps/mcp-server/runtime/whisper-speech-backend.py'],{cwd:repository,env:process.env,
+  const child = spawnSync(resolveProbeCommand(python),['apps/mcp-server/runtime/whisper-speech-backend.py'],{cwd:repository,env:process.env,
     input:JSON.stringify({media,revision,range:{start:0,end:30}}),encoding:'utf8',maxBuffer:32*1024*1024});
   if (child.error) throw child.error;
   if (child.status !== 0) throw new Error(`Speech backend failed: ${child.stderr}`);

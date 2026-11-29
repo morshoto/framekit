@@ -42,6 +42,10 @@ test('screens AMI transcript ordering and leaves automatic timing unverified', a
   assert.equal(result.timingStatus, 'unavailable');
   assert.equal(result.timingScreening.matchedWords, 2);
   assert.equal(result.timingScreening.withinTolerance, 2);
+  const unscorable = assessAmiTranscript([...ref, {start: 61, end: 61.1, text: '...', speaker: 'A'}, {start: 62, end: 62.1, text: '', speaker: 'A'}], [], 60, 60);
+  assert.equal(unscorable.referenceUnscorableWordsExcluded, 2);
+  assert.equal(unscorable.referenceWords, 2);
+  assert.equal(unscorable.timingScreening.referenceWords, 2);
 });
 
 test('reports automated boundary disagreement for matched words without asserting accuracy', async () => {
@@ -60,6 +64,9 @@ test('reports automated boundary disagreement for matched words without assertin
   assert.equal(result.referenceWords, 2);
   assert.equal(result.status, 'unavailable');
   assert.equal(screenWordTiming(ref, [], 0.2).withinTolerance, 0);
+  const excluded = screenWordTiming([...ref, {text:'...', start:3, end:3.1}], predicted, 0.2);
+  assert.equal(excluded.excludedReferenceWords, 1);
+  assert.equal(excluded.referenceWords, 2);
   assert.throws(() => screenWordTiming(ref, [{text: 'hello', start: 2, end: 1}], 0.2), /timing/i);
 });
 
@@ -168,6 +175,8 @@ test('human timing reports malformed provider output without hiding incomplete c
   assert.equal(assessHumanBackendResponse(JSON.stringify({...valid,words:[{text:'target',start:2,end:1,confidence:0.9}]}),reference,0.2).assessment.status,'backend-error');
   assert.equal(assessHumanBackendResponse(JSON.stringify({...valid,observedRange:{start:0,end:1.2}}),reference,0.2).assessment.status,'coverage-unavailable');
   assert.equal(assessHumanBackendResponse(JSON.stringify(valid),reference,0.2).assessment.status,'within-tolerance');
+  assert.equal(assessHumanBackendResponse(JSON.stringify({...valid,words:[{text:'\uFDFA',start:1,end:1.4,confidence:0.9}]}),reference,0.2).assessment.status,'backend-error');
+  assert.throws(()=>assessHumanBackendResponse(JSON.stringify(valid),{...reference,text:'...'},0.2),/Invalid word/);
   const mismatch=assessHumanBackendResponse(JSON.stringify({...valid,words:[{text:'other',start:1,end:1.4,confidence:0.9}]}),reference,0.2);
   assert.equal(mismatch.assessment.status,'missing');
   assert.deepEqual(mismatch.diagnosticOverlaps,[{text:'other',start:1,end:1.4,confidence:0.9}]);
