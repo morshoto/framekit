@@ -707,6 +707,20 @@ test("FFmpeg Timeline IR renderer honors explicit output frame rate without muta
   }
 });
 
+test("FFmpeg renderer rejects a trailing primary video gap", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-reject-tail-"));
+  try {
+    await mediaFixtures.copyTo(directory);
+    const source = await timeline(join(directory, "fixture-red-440hz.mp4"), join(directory, "fixture-blue-880hz.mp4"));
+    source.sequence.durationTime = { value: "5", timescale: "2" };
+    const output = join(directory, "output.mp4");
+    const renderer = new FfmpegTimelineRenderer();
+    const request = createFramekitRenderRequest({ timeline: source, target: { projectId: source.project.id, sequenceId: source.sequence.id }, parameters: parameters(output) });
+    await assert.rejects(renderer.render(createFramekitRenderPlan(request, renderer.capabilities(request))), /HEADLESS_RENDER_UNSUPPORTED.*trailing.*gap/i);
+    await assert.rejects(readFile(output), /ENOENT/);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
 test("FFmpeg renderer fills a trailing video gap with black while music continues", async () => {
   const directory = await mkdtemp(join(tmpdir(), "framekit-ffmpeg-renderer-tail-"));
   try {

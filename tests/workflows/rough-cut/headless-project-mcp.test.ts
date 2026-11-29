@@ -209,6 +209,23 @@ test("headless edit reports primary gaps in preview and execution", async () => 
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
+test("trimming the final primary clip warns about a trailing gap", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-trailing-gap-"));
+  try {
+    const service = new HeadlessProjectService({ directory });
+    const timeline = emptyTimeline();
+    timeline.resources.push({ id: "media", name: "media", mediaKind: "video" });
+    timeline.sequence.occurrences = [occurrence("a", "media"), { ...occurrence("b", "media"), startTime: { value: "1", timescale: "1" } }];
+    timeline.sequence.durationTime = { value: "2", timescale: "1" };
+    const initial = await service.create(timeline);
+    const command = { schemaVersion: 1 as const, expectedRevision: initial.timeline.revision, operations: [{ type: "trim-occurrence" as const, occurrenceId: "b", durationTime: { value: "1", timescale: "2" }, sourceStartTime: { value: "0", timescale: "1" } }] };
+    const preview = await service.previewEdit(timeline.project.id, command, timeline.sequence.id);
+    assert.match(JSON.stringify(preview.warnings), /HEADLESS_RENDER_UNSUPPORTED.*trailing.*gap/i);
+    const executed = await service.executeEdit(timeline.project.id, command, timeline.sequence.id);
+    assert.deepEqual(executed.warnings, preview.warnings);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
 test("an approved headless edit commits under its scoped project lock", async () => {
   const directory = await mkdtemp(join(tmpdir(), "framekit-locked-approved-edit-"));
   try {
