@@ -3168,6 +3168,7 @@
     ],
     "tests/integration/headless-project-mcp.test.ts": [
       "\"production MCP rejects sparse video from a same-session render\"",
+      "\"production MCP rejects a missing frame from a same-session render\"",
       "\"production MCP rejects a render with an excessive audio tail\"",
       "\"reviewed agent cuts can trim either occurrence edge with verified ripple\"",
       "\"production MCP reports an unavailable render as an error\"",

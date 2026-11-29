@@ -117,7 +117,7 @@ test("render-and-verify returns verified provenance and independent artifact met
     const matchingForgedVerifier = { verify: async () => structuredClone(forgedFrameCount.verification!) };
     assert.equal(await reverifyBriefArtifactObservation(forgedFrameCount, matchingForgedVerifier), undefined,
       "a passed count must still match the requested frame rate and canonical duration");
-    for (const [observedFrames, allowed] of [[59, true], [61, true], [58, false], [62, false]] as const) {
+    for (const [observedFrames, allowed] of [[59, false], [61, false], [58, false], [62, false]] as const) {
       const candidate = structuredClone(outcome);
       candidate.verification!.checks.find((check) => check.name === "frame-count")!.observed = observedFrames;
       const matching = { verify: async () => structuredClone(candidate.verification!) };
@@ -505,7 +505,7 @@ test("ffprobe verifier requires decoded frame count despite matching rate metada
     const request = createFramekitRenderRequest({ timeline, target: { projectId: timeline.project.id, sequenceId: timeline.sequence.id }, parameters: renderParameters(outputPath) });
     const plan = createFramekitRenderPlan(request, { renderer: { id: "ffmpeg-headless", version: "1" }, features: { "local-media": "supported", "structural-edits": "supported" } });
     const result = createFramekitRenderResult(plan, { path: outputPath, format: "mp4" });
-    for (const [count, expected] of [["2", false], ["N/A", false], ["60", true]] as const) {
+    for (const [count, expected] of [["2", false], ["N/A", false], ["59", false], ["60", true], ["61", false]] as const) {
       probe.streams[0]!.nb_read_frames = count;
       await writeFile(ffprobePath, `#!/usr/bin/env node\nif (!process.argv.includes("-count_frames")) process.exit(1);\nprocess.stdout.write(${JSON.stringify(JSON.stringify(probe))});\n`);
       await chmod(ffprobePath, 0o755);
@@ -513,6 +513,16 @@ test("ffprobe verifier requires decoded frame count despite matching rate metada
       const check = verification.checks.find((item) => item.name === "frame-count");
       assert.equal(check?.passed, expected, count);
       if (!expected) assert.equal(verification.status, "failed");
+    }
+    const fractionalRequest = createFramekitRenderRequest({ timeline, target: { projectId: timeline.project.id, sequenceId: timeline.sequence.id },
+      parameters: { ...renderParameters(outputPath), frameRate: { value: "30000", timescale: "1001" } } });
+    const fractionalPlan = createFramekitRenderPlan(fractionalRequest, { renderer: { id: "ffmpeg-headless", version: "1" }, features: { "local-media": "supported", "structural-edits": "supported" } });
+    const fractionalResult = createFramekitRenderResult(fractionalPlan, { path: outputPath, format: "mp4" });
+    for (const [count, expected] of [["58", false], ["59", true], ["60", true], ["61", false]] as const) {
+      probe.streams[0]!.nb_read_frames = count;
+      await writeFile(ffprobePath, `#!/usr/bin/env node\nprocess.stdout.write(${JSON.stringify(JSON.stringify(probe))});\n`);
+      const verification = await new FfmpegRenderVerifier({ ffprobePath }).verify(fractionalPlan, fractionalResult);
+      assert.equal(verification.checks.find((item) => item.name === "frame-count")?.passed, expected, `fractional count ${count}`);
     }
   } finally {
     await rm(directory, { recursive: true, force: true });

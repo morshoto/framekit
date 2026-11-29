@@ -116,14 +116,19 @@ export class FfmpegRenderVerifier implements FramekitRenderArtifactVerifier {
       && Math.abs(rationalSeconds(averageFrameRate) - rationalSeconds(expectedFrameRate)) * probe.format.duration <= 1.01;
     const decodedFrames = video.nb_read_frames && /^\d+$/.test(video.nb_read_frames) ? Number(video.nb_read_frames) : undefined;
     const expectedFrames = expectedDuration * rationalSeconds(expectedFrameRate);
+    const countNumerator = BigInt(plan.timeline.sequence.durationTime.value) * BigInt(expectedFrameRate.value);
+    const countDenominator = BigInt(plan.timeline.sequence.durationTime.timescale) * BigInt(expectedFrameRate.timescale);
+    const floorCount = countNumerator / countDenominator;
+    const ceilCount = (countNumerator + countDenominator - 1n) / countDenominator;
     const frameCountPassed = decodedFrames !== undefined && Number.isSafeInteger(decodedFrames)
-      && decodedFrames > 0 && Number.isFinite(expectedFrames) && Math.abs(decodedFrames - expectedFrames) <= 1.01;
+      && decodedFrames > 0 && Number.isFinite(expectedFrames)
+      && BigInt(decodedFrames) >= floorCount && BigInt(decodedFrames) <= ceilCount;
     const formatPassed = probe.format.format_name.split(",").some((format) => format === plan.parameters.format);
     checks.push({ name: "playable", passed: true, detail: "ffprobe read the output streams and duration" });
     checks.push({ name: "format", passed: formatPassed, detail: "output container matches the explicit request", expected: plan.parameters.format, observed: probe.format.format_name });
     checks.push({ name: "dimensions", passed: video.width === plan.parameters.width && video.height === plan.parameters.height, detail: "output dimensions match the explicit request", expected: { width: plan.parameters.width, height: plan.parameters.height }, observed: { width: video.width, height: video.height } });
     checks.push({ name: "frame-rate", passed: frameRatePassed, detail: "nominal and average output frame rates match the explicit request within one frame", expected: expectedFrameRate, observed: averageFrameRate });
-    checks.push({ name: "frame-count", passed: frameCountPassed, detail: "decoded video frame count matches the canonical duration and requested frame rate within one frame", expected: expectedFrames, observed: decodedFrames });
+    checks.push({ name: "frame-count", passed: frameCountPassed, detail: "decoded video frame count matches the canonical duration and requested frame rate, rounded only for fractional frames", expected: expectedFrames, observed: decodedFrames });
     const audioPassed = expectedAudio === undefined || (
       audio !== undefined
       && (expectedAudio.sampleRate === undefined || Number(audio.sample_rate) === expectedAudio.sampleRate)
