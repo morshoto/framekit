@@ -339,6 +339,9 @@ and rendering it is unavailable, including when music continues through the gap.
 FFmpeg headless renders normalize audio to AAC at 48 kHz mono. Verification
 checks this emitted format while preserving registered source metadata; other
 renderer backends are checked against their source audio metadata.
+The FFmpeg verifier rejects a container duration more than one requested output
+frame away from the sequence duration; an explicit tolerance can only tighten
+that bound. Frame count and nominal/average frame rates are checked separately.
 When `headless.render` records a failed or unavailable render or verification, its MCP result
 sets `isError` and includes the failed record. `headless.render.inspect` can
 retrieve that record later using its `renderId`.
