@@ -2235,6 +2235,14 @@ test("production brief verification fails silent and absent output without guess
       }
       const inspection = payload(await client.callTool({ name: "headless.brief.inspect-render", arguments: { ...target, renderId: rendered.renderId } }));
       const musicCheck = inspection.checks.find((check: any) => check.name === "music");
+      assert.match(inspection.timelineMusic.notice, /not.*(audib|render)/i);
+      assert.equal(inspection.timelineMusic.occurrences.length, kind === "silent" || kind === "masked" ? 1 : 0);
+      if (kind === "silent" || kind === "masked") {
+        assert.equal(inspection.timelineMusic.occurrences[0].occurrenceId, "bed");
+        assert.equal(inspection.timelineMusic.occurrences[0].mediaId, music.resource.id);
+        assert.equal(inspection.timelineMusic.occurrences[0].sourceDigest, music.resource.sourceDigest);
+        assert.deepEqual(inspection.timelineMusic.occurrences[0].durationTime, { value: "2", timescale: "1" });
+      }
       if (kind === "masked" || kind === "omitted") {
         const samples = await readAudioWindow(outputPath, 0.5);
         assert.ok(toneAmplitude(samples, 440) > 0.01, "non-silent source audio must not be mistaken for audible music");
@@ -4224,6 +4232,8 @@ test("approved reviewed headless cut executes once and independently reads back"
     assert.equal(evidenceResult.briefChecks.find((check: any) => check.name === "duration").status, "does-not-match");
     assert.equal(evidenceResult.briefChecks.find((check: any) => check.name === "aspect-ratio").status, "does-not-match");
     assert.equal(evidenceResult.briefChecks.find((check: any) => check.name === "music").status, "unavailable");
+    assert.deepEqual(evidenceResult.timelineMusic.occurrences, []);
+    assert.match(evidenceResult.timelineMusic.notice, /not.*(audib|render)/i);
     const directInspection = payload(await client.callTool({ name: "headless.brief.inspect-render", arguments: { ...observedTarget, renderId: rendered.renderId } }));
     assert.equal(directInspection.status, "failed");
     assert.ok(directInspection.checks.filter((check: any) => check.status === "does-not-match").every((check: any) => check.nextStep));

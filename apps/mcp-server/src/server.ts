@@ -1488,6 +1488,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     const current = await requireHeadlessBriefs().inspectTimelineCoverage(target);
     if (!isDeepStrictEqual(current.binding, binding)) return { status: "unavailable", notice: "Project or brief changed during evidence inspection." };
     return { ...tracked, artifactDigest, briefChecks: inspection.checks, ...(inspection.timelineCoverage ? { timelineCoverage: inspection.timelineCoverage } : {}),
+      ...(inspection.timelineMusic ? { timelineMusic: inspection.timelineMusic } : {}),
       nativeAcceptance: "unavailable", conformance: inspection.status };
   }));
 

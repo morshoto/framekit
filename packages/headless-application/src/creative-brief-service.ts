@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { acceptCreativeBrief, assertBriefSourceCoverage, inspectBriefTimelineCoverage, reviewCreativeBrief } from "@framekit/runtime";
-import type { CreativeBrief, CreativeBriefProjectBinding, CreativeBriefReview, CreativeBriefStore, FramekitProjectDocument, MediaSourceIdentity, StoredCreativeBrief, ContextRevision } from "@framekit/runtime";
+import type { CreativeBrief, CreativeBriefProjectBinding, CreativeBriefReview, CreativeBriefStore, FramekitProjectDocument, MediaSourceIdentity, StoredCreativeBrief, ContextRevision, RationalTime } from "@framekit/runtime";
 import type { FramekitRenderAndVerifyResult } from "@framekit/runtime";
 import type { HeadlessRenderRecord, HeadlessRenderReverification } from "./headless-projects.js";
 import { isMissingHeadlessRenderRecord } from "./headless-projects.js";
@@ -31,6 +31,10 @@ export interface BriefRenderInspection {
   nativeAcceptance: "unavailable";
   checks: { name: "duration" | "aspect-ratio" | "source-coverage" | "music" | "captions"; status: "matches" | "does-not-match" | "unavailable"; detail: string; expected?: unknown; observed?: unknown; nextStep?: string }[];
   binding?: { projectId: string; sequenceId: string; revision: ContextRevision; briefDigest: string; timelineDigest: string; artifactDigest: string };
+  timelineMusic?: {
+    occurrences: { occurrenceId: string; mediaId?: string; sourceDigest?: string; startTime: RationalTime; durationTime: RationalTime; sourceStartTime?: RationalTime; enabled: boolean; gainDb?: number }[];
+    notice: string;
+  };
   timelineCoverage?: Omit<ReturnType<typeof inspectBriefTimelineCoverage>, "checks"> & {
     checks: (ReturnType<typeof inspectBriefTimelineCoverage>["checks"][number] & { nextStep?: string })[];
   };
@@ -152,8 +156,21 @@ export class HeadlessCreativeBriefService {
         ...(check.status === "missing" ? { nextStep: "Review a revised edit plan to include the required source range; separately approve any edit." }
           : check.status === "unavailable" ? { nextStep: "Verify the source identity and timeline placement, then inspect again." } : {}),
       })) };
+      const occurrences = finalProject.timeline.sequence.occurrences;
+      const timelineMusic: BriefRenderInspection["timelineMusic"] = Array.isArray(occurrences) ? {
+        occurrences: occurrences.filter((occurrence) => occurrence.role === "music").map((occurrence) => {
+          const resources = finalProject.timeline.resources.filter((resource) => resource.id === occurrence.mediaId);
+          const sourceDigest = resources.length === 1 && resources[0]?.sourceKind === "local-file" ? resources[0].sourceDigest : undefined;
+          return { occurrenceId: occurrence.id, ...(occurrence.mediaId ? { mediaId: occurrence.mediaId } : {}),
+            ...(sourceDigest ? { sourceDigest } : {}),
+            startTime: structuredClone(occurrence.startTime), durationTime: structuredClone(occurrence.durationTime),
+            ...(occurrence.sourceStartTime ? { sourceStartTime: structuredClone(occurrence.sourceStartTime) } : {}),
+            enabled: occurrence.enabled !== false, ...(occurrence.gainDb !== undefined ? { gainDb: occurrence.gainDb } : {}) };
+        }),
+        notice: "Music-role occurrences in the render-bound timeline only; this does not verify rendered music or audibility. Other source audio may contain music.",
+      } : undefined;
       const failed = checks.some((check) => check.status === "does-not-match") || coverage.checks.some((check) => check.status === "missing");
-      return { status: failed ? "failed" : "incomplete", nativeAcceptance: "unavailable", checks, timelineCoverage, reviewPrompts: [...record.brief.reviewPrompts], notice,
+      return { status: failed ? "failed" : "incomplete", nativeAcceptance: "unavailable", checks, timelineCoverage, ...(timelineMusic ? { timelineMusic } : {}), reviewPrompts: [...record.brief.reviewPrompts], notice,
         binding: { projectId: input.projectId, sequenceId: input.sequenceId, revision: structuredClone(after.timeline.revision),
           briefDigest: record.accepted.digest, timelineDigest: record.projectBinding!.timelineDigest, artifactDigest: observation.fileDigest } };
     });

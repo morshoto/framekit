@@ -102,7 +102,9 @@ test("brief render inspection binds current project and reverified artifact with
     assert.equal((await service.inspectRender({ ...target, renderId: "render-fixture" })).status, "unavailable");
     driftOnSecond = false;
     verified = false;
-    assert.equal((await service.inspectRender({ ...target, renderId: "render-fixture" })).status, "unavailable");
+    const unavailableRender = await service.inspectRender({ ...target, renderId: "render-fixture" });
+    assert.equal(unavailableRender.status, "unavailable");
+    assert.equal(unavailableRender.timelineMusic, undefined, "unbound render must not expose timeline observations as render evidence");
     assert.equal((await service.previewRenderCorrection({ ...target, renderId: "render-fixture" })).status, "unavailable");
     verified = true;
     missingRecord = true;
@@ -120,6 +122,9 @@ test("a required music policy fails when the verified output has no audible sign
   const f = await fixture();
   try {
     const current = structuredClone(project);
+    current.timeline.sequence.occurrences = [{ id: "muted-bed", name: "Bed", role: "music", mediaId: "music-source", track: 1,
+      startTime: { value: "1", timescale: "1" }, durationTime: { value: "2", timescale: "1" }, enabled: false, gainDb: -24 }];
+    f.setProject(current);
     const stored = { renderId: "render-fixture", projectId: "p", sequenceId: "t", requestedRevision: revision, status: "passed", outcome: { plan: { timeline: current.timeline } } };
     const observation: any = { status: "passed", target: { projectId: "p", sequenceId: "t" }, revision, fileDigest: "b".repeat(64), durationSeconds: 45, width: 1080, height: 1920 };
     const service = f.withRender({ inspect: async () => structuredClone(stored), reverify: async () => ({ renderId: "render-fixture", status: "verified", observation: structuredClone(observation) }) });
@@ -139,6 +144,10 @@ test("a required music policy fails when the verified output has no audible sign
     const unknown = await service.inspectRender({ ...target, renderId: "render-fixture" });
     assert.equal(unknown.status, "incomplete");
     assert.equal(unknown.checks.find((check) => check.name === "music")?.status, "unavailable");
+    assert.deepEqual(unknown.timelineMusic?.occurrences, [{ occurrenceId: "muted-bed", mediaId: "music-source",
+      startTime: { value: "1", timescale: "1" }, durationTime: { value: "2", timescale: "1" }, enabled: false, gainDb: -24 }]);
+    const stale = { ...target, expectedRevision: { ...revision, sequence: 2 } };
+    await assert.rejects(() => service.inspectRender({ ...stale, renderId: "render-fixture" }), /STALE/);
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
 
