@@ -4193,7 +4193,7 @@ test("approved reviewed headless cut executes once and independently reads back"
     assert.notEqual(fillerPlan.plan.planDigest, plan.plan.planDigest);
     assert.deepEqual(payload(await client.callTool({ name: "headless.project.inspect", arguments: { projectId } })).timeline, beforeFillerPlan.timeline);
     for (const start of ["0", "144"]) {
-      const edgeInput = { ...input, agentCutProposals: [{ startTime: { value: start, timescale: "30" }, durationTime: { value: "6", timescale: "30" }, rationale: "Review edge trim." }] };
+      const edgeInput = { ...input, agentCutProposals: [{ startTime: { value: start, timescale: "30" }, durationTime: { value: "6", timescale: "30" }, rationale: "Review edge trim.", intent: "semantic" }] };
       const edgePlan = payload(await client.callTool({ name: "headless.decision.plan", arguments: edgeInput }));
       assert.equal(edgePlan.status, "available", edgePlan.reason);
       const edgeIndex = edgePlan.plan.decisions.findIndex((item: any) => item.kind === "agent-cut");
@@ -4201,7 +4201,12 @@ test("approved reviewed headless cut executes once and independently reads back"
       assert.equal(edgePreview.scope, "headless-preview");
       assert.equal((await client.callTool({ name: "headless.decision.approved-execute-cut", arguments: { projectId, sequenceId, previewToken: edgePreview.previewToken, approved: false } })).isError, true);
     }
-    const agentInput = { ...input, agentCutProposals: [{ startTime: { value: "18", timescale: "30" }, durationTime: { value: "6", timescale: "30" }, rationale: "Review this spoken false start." }] };
+    const unsafeAgentInput = { ...input, agentCutProposals: [{ startTime: { value: "18", timescale: "30" }, durationTime: { value: "6", timescale: "30" }, rationale: "Remove a repeated phrase.", intent: "semantic" }] };
+    const unsafePlan = payload(await client.callTool({ name: "headless.decision.plan", arguments: unsafeAgentInput }));
+    assert.equal(unsafePlan.status, "unavailable");
+    assert.match(unsafePlan.reason, /AGENT_CUT_PARTIAL_WORD/);
+    assert.deepEqual(payload(await client.callTool({ name: "headless.project.inspect", arguments: { projectId } })).timeline, beforeFillerPlan.timeline);
+    const agentInput = { ...input, agentCutProposals: [{ startTime: { value: "15", timescale: "30" }, durationTime: { value: "15", timescale: "30" }, rationale: "Review this spoken false start.", intent: "semantic" }] };
     const agentPlan = payload(await client.callTool({ name: "headless.decision.plan", arguments: agentInput }));
     assert.equal(agentPlan.status, "available", agentPlan.reason);
     const agentIndex = agentPlan.plan.decisions.findIndex((item: any) => item.kind === "agent-cut");
