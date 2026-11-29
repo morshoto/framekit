@@ -28,7 +28,10 @@
       "split": "train",
       "row": 0,
       "filename": "DisfluencySpeech-0.wav",
-      "sha256": "3fcfd1324f00da13c72d737b43c0c53431c193172c80aa7a70de4121fa8e130a"
+      "sha256": "3fcfd1324f00da13c72d737b43c0c53431c193172c80aa7a70de4121fa8e130a",
+      "parquetPath": "data/train-00000-of-00003.parquet",
+      "fileRow": 0,
+      "referenceSha256": "256fdae5904ae04baba00706ad1ccc3cec9774240fae68e95b946d2557094f23"
     },
     {
       "dataset": "amaai-lab/DisfluencySpeech",
@@ -37,7 +40,10 @@
       "split": "train",
       "row": 2,
       "filename": "DisfluencySpeech-2.wav",
-      "sha256": "53369ea1378e6c2c0797ef4851941377eb3411c4c7d5e41f08c423753662cc53"
+      "sha256": "53369ea1378e6c2c0797ef4851941377eb3411c4c7d5e41f08c423753662cc53",
+      "parquetPath": "data/train-00000-of-00003.parquet",
+      "fileRow": 2,
+      "referenceSha256": "401d96087fb59eee84f7c0b88f15cabe4b338c8aa3336a8aead9eff8ea7198f2"
     },
     {
       "dataset": "amaai-lab/DisfluencySpeech",
@@ -46,7 +52,10 @@
       "split": "train",
       "row": 5,
       "filename": "DisfluencySpeech-5.wav",
-      "sha256": "c2e62bd1fe30a4d61198f3e32986bbc90d8fa7a144809135706234469b1aebcf"
+      "sha256": "c2e62bd1fe30a4d61198f3e32986bbc90d8fa7a144809135706234469b1aebcf",
+      "parquetPath": "data/train-00000-of-00003.parquet",
+      "fileRow": 5,
+      "referenceSha256": "bc5a8d35acd03c088eedb3439c480c0f2f4e934e4cccfd24bfba193511d99d76"
     },
     {
       "dataset": "amaai-lab/DisfluencySpeech",
@@ -55,7 +64,10 @@
       "split": "train",
       "row": 7,
       "filename": "DisfluencySpeech-7.wav",
-      "sha256": "e618d5e2af2fff946e06b8581b59e119ac266e80630728f893d1afd413d0eaa5"
+      "sha256": "e618d5e2af2fff946e06b8581b59e119ac266e80630728f893d1afd413d0eaa5",
+      "parquetPath": "data/train-00000-of-00003.parquet",
+      "fileRow": 7,
+      "referenceSha256": "7b592f9b9f1b694f6513d08f4f7235a14460305290321d464606e4d58c5f7450"
     },
     {
       "dataset": "Hebrish/Self-Correction-Sentences",
@@ -64,7 +76,10 @@
       "split": "train",
       "row": 0,
       "filename": "Self-Correction-Sentences-0.flac",
-      "sha256": "0bfd8187575a55cecb340c7e549d462733e7e19d1c5ee0346d8e6116b733a37f"
+      "sha256": "0bfd8187575a55cecb340c7e549d462733e7e19d1c5ee0346d8e6116b733a37f",
+      "parquetPath": "data/train-00000.parquet",
+      "fileRow": 0,
+      "referenceSha256": "4ba1797e24e6caaa505a747b3b36246bf755596c9d5b049eb84e487c13a29e9b"
     },
     {
       "dataset": "Hebrish/Self-Correction-Sentences",
@@ -73,7 +88,10 @@
       "split": "train",
       "row": 1,
       "filename": "Self-Correction-Sentences-1.flac",
-      "sha256": "ab18c06b9729a61df6124b55be0f6519d375f7f659919d77e7bf8dc785dfb225"
+      "sha256": "ab18c06b9729a61df6124b55be0f6519d375f7f659919d77e7bf8dc785dfb225",
+      "parquetPath": "data/train-00000.parquet",
+      "fileRow": 1,
+      "referenceSha256": "0473be26539a18e5eb9dd907b90c88e448d771470dd3585bc0042d636e097998"
     },
     {
       "dataset": "danielrosehill/Proofed-ASR-Cleanup-Training-Data",
@@ -82,7 +100,10 @@
       "split": "train",
       "row": 319,
       "filename": "Proofed-ASR-Cleanup-Training-Data-319.wav",
-      "sha256": "109e50cd042fcef9d55a212ad8ff932a57662058f8557ce3c8d5f9ea33de3d74"
+      "sha256": "109e50cd042fcef9d55a212ad8ff932a57662058f8557ce3c8d5f9ea33de3d74",
+      "parquetPath": "data/train-00000.parquet",
+      "fileRow": 319,
+      "referenceSha256": "2aa18a70dffab83972c60a04040443ada10b7508cceb754283e51523d4530f24"
     }
   ]
 }
