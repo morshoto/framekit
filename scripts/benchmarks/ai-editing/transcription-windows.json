@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "designation": "exploratory; initial windows selected after annotation inspection; added windows declared before inspection; same meetings, not held out",
+  "designation": "exploratory; initial windows selected after annotation inspection; added windows declared before inspection; mixed original and separate meeting, not held out",
   "source": "AMI Consortium / University of Edinburgh, The AMI Meeting Corpus, CC BY 4.0",
   "mirror": "https://huggingface.co/datasets/FluidInference/ami-corpus-mirror/tree/722d8891643e1e4dc62cfd0d198fa05a1646c3cc",
   "annotation": {
@@ -14,6 +14,8 @@
     { "meeting": "IS1009a", "start": 90, "duration": 30 },
     { "meeting": "EN2002a", "start": 30, "duration": 30 },
     { "meeting": "ES2004a", "start": 60, "duration": 30 },
-    { "meeting": "IS1009a", "start": 60, "duration": 30 }
+    { "meeting": "IS1009a", "start": 60, "duration": 30 },
+    { "meeting": "TS3003a", "start": 30, "duration": 30 },
+    { "meeting": "TS3003a", "start": 60, "duration": 30 }
   ]
 }
