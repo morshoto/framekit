@@ -281,7 +281,8 @@ export async function createEditDecisionPlan(request: EditDecisionPlanRequest, a
           || ![proposal.startTime?.value, proposal.startTime?.timescale, proposal.durationTime?.value, proposal.durationTime?.timescale].every((part) => typeof part === "string" && part.length <= 30)) throw new Error("AGENT_CUT_INVALID: rationale and bounded exact times are required");
         const start = parseRational(proposal.startTime, "AGENT_CUT_INVALID");
         const duration = parseRational(proposal.durationTime, "AGENT_CUT_INVALID");
-        if (duration.value <= 0n || coverageCompare(start, clipStart) <= 0 || coverageCompare(coverageAdd(start, duration), clipEnd) >= 0
+        if (duration.value <= 0n || coverageCompare(start, clipStart) < 0 || coverageCompare(coverageAdd(start, duration), clipEnd) > 0
+          || (coverageCompare(start, clipStart) === 0 && coverageCompare(coverageAdd(start, duration), clipEnd) === 0)
           || frame.value <= 0n || (start.value * frame.timescale) % (start.timescale * frame.value) !== 0n
           || (duration.value * frame.timescale) % (duration.timescale * frame.value) !== 0n) throw new Error("AGENT_CUT_INVALID: range must be inside the occurrence and frame aligned");
         const sourceTime = addRationalTimes(sourceStartTime, subtractRationalTimes(proposal.startTime, clip.startTime));

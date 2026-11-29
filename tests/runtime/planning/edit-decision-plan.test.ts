@@ -1203,3 +1203,19 @@ test("invalid pause margins fail closed even without VAD evidence", async () => 
     }
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
+
+test("agent cut proposals accept occurrence edges while preserving evidence gates", async () => {
+  const f=await fixture();
+  try {
+    for(const start of [0,9]) {
+      const proposal={startTime:{value:String(start),timescale:"1"},durationTime:{value:"1",timescale:"1"},rationale:"Review this boundary trim."};
+      const result=await createEditDecisionPlan({...f.request,agentCutProposals:[proposal]},f.artifacts,verifyLocalMediaSource,f.briefStore);
+      assert.equal(result.status,"available");
+      if(result.status === "available") assert.ok(result.plan.decisions.some(d=>d.kind === "agent-cut"));
+    }
+    const full=await createEditDecisionPlan({...f.request,agentCutProposals:[{startTime:{value:"0",timescale:"1"},durationTime:{value:"10",timescale:"1"},rationale:"Entire clip"}]},f.artifacts,verifyLocalMediaSource,f.briefStore);
+    assert.equal(full.status,"unavailable");
+    const missing=await createEditDecisionPlan({...f.request,vadRef:undefined,vadContext:undefined,agentCutProposals:[{startTime:{value:"0",timescale:"1"},durationTime:{value:"1",timescale:"1"},rationale:"Boundary"}]},f.artifacts,verifyLocalMediaSource,f.briefStore);
+    assert.equal(missing.status,"unavailable");
+  } finally {await rm(f.dir,{recursive:true,force:true});}
+});
