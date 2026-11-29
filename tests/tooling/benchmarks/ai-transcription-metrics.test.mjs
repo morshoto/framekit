@@ -88,7 +88,7 @@ test('maximizes one-to-one filler matches when temporal tolerances overlap', () 
 
 test('AMI numeric character references preserve contractions', async () => {
   const { parseAmiWords } = await import('../../../scripts/benchmarks/ai-editing/corpus.mjs');
-  const xml='<nite:root xmlns:nite="x"><w starttime="1" endtime="2">let&#39;s</w><w starttime="2" endtime="3">I&#x27;m</w></nite:root>';
+  const xml='<nite:root xmlns:nite="x"><w starttime="1" endtime="2">let&#39;s</w><w starttime="2" endtime="3">I&#x27;m</w><w starttime="3" endtime="4">&amp;#39;</w></nite:root>';
   const words=await parseAmiWords(xml,'A');
-  assert.deepEqual(words.map(word=>word.text),["let's","I'm"]);
+  assert.deepEqual(words.map(word=>word.text),["let's","I'm","&#39;"]);
 });
