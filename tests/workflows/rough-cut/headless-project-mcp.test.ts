@@ -2225,12 +2225,13 @@ test("production MCP rejects a trailing gap created by trimming over music", asy
     const video = payload(await client.callTool({ name: "headless.media.register", arguments: { projectId, sourcePath: join(directory, "fixture-red-440hz.mp4"), expectedRevision: created.timeline.revision } }));
     const music = payload(await client.callTool({ name: "headless.media.register", arguments: { projectId, sourcePath: musicPath, expectedRevision: video.project.timeline.revision } }));
     const placed = payload(await client.callTool({ name: "headless.edit.execute", arguments: { projectId, sequenceId, expectedRevision: music.project.timeline.revision, operations: [
-      { type: "insert-occurrence", occurrence: occurrence("first", video.resource.id) },
-      { type: "insert-occurrence", occurrence: { ...occurrence("last", video.resource.id), startTime: { value: "1", timescale: "1" } } },
+      { type: "insert-occurrence", occurrence: { ...occurrence("first", video.resource.id), durationTime: { value: "2", timescale: "1" } } },
       { type: "insert-occurrence", occurrence: { ...occurrence("bed", music.resource.id), role: "music", track: 1, durationTime: { value: "2", timescale: "1" } } },
     ] } }));
-    const args = { projectId, sequenceId, expectedRevision: placed.after.timeline.revision, operations: [
-      { type: "trim-occurrence", occurrenceId: "last", durationTime: { value: "1", timescale: "2" }, sourceStartTime: { value: "0", timescale: "1" } },
+    const split = payload(await client.callTool({ name: "headless.edit.execute", arguments: { projectId, sequenceId, expectedRevision: placed.after.timeline.revision,
+      operations: [{ type: "split-occurrence", occurrenceId: "first", newOccurrenceId: "last", splitOffsetTime: { value: "1", timescale: "1" } }] } }));
+    const args = { projectId, sequenceId, expectedRevision: split.after.timeline.revision, operations: [
+      { type: "trim-occurrence", occurrenceId: "last", durationTime: { value: "1", timescale: "2" }, sourceStartTime: { value: "1", timescale: "1" } },
     ] };
     const preview = payload(await client.callTool({ name: "headless.edit.preview", arguments: args }));
     assert.match(JSON.stringify(preview.warnings), /HEADLESS_RENDER_UNSUPPORTED.*trailing.*gap/i);
@@ -2245,6 +2246,17 @@ test("production MCP rejects a trailing gap created by trimming over music", asy
     assert.equal(record.outcome.error.code, "HEADLESS_RENDER_UNSUPPORTED");
     assert.match(record.outcome.error.message, /trailing.*gap/i);
     assert.equal(existsSync(outputPath), false);
+    const restored = payload(await client.callTool({ name: "headless.edit.undo", arguments: { projectId, sequenceId, undoId: edited.undoId, expectedRevision: edited.after.timeline.revision } }));
+    const validPath = join(directory, "restored.mp4");
+    const valid = payload(await client.callTool({ name: "headless.render", arguments: { projectId, sequenceId, expectedRevision: restored.project.timeline.revision,
+      parameters: { outputPath: validPath, format: "mp4", width: 320, height: 180, frameRate: { value: "30", timescale: "1" } } } }));
+    assert.equal(valid.status, "passed");
+    const probe = JSON.parse((await execFileAsync("ffprobe", ["-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries", "stream=nb_read_frames,avg_frame_rate,duration", "-of", "json", validPath])).stdout);
+    assert.equal(Number(probe.streams[0].nb_read_frames), 60);
+    assert.equal(probe.streams[0].avg_frame_rate, "30/1");
+    assert.ok(Math.abs(Number(probe.streams[0].duration) - 2) < 0.001);
+    assertPixelDominates(await readVideoFrame(validPath, 1.75), "red");
+    assert.ok(toneAmplitude(await readAudioWindow(validPath, 1.5), 220) > 0.002, "music is present in the restored output");
   } finally { await connection?.client.close(); await connection?.transport.close(); await rm(directory, { recursive: true, force: true }); }
 });
 
