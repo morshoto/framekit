@@ -38,6 +38,14 @@ export function summarizeProductionCutPreviews(cuts, previews, sourceOffset) {
   return {status:candidates.length ? 'screened' : 'unavailable',candidates,speechSafety:'unverified'};
 }
 
+function decodeNumericXmlReferences(text) {
+  return text.replace(/&#(x[0-9a-f]+|[0-9]+);/gi, (_match, digits) => {
+    const value = digits[0].toLowerCase() === 'x' ? Number.parseInt(digits.slice(1), 16) : Number.parseInt(digits, 10);
+    if (!Number.isSafeInteger(value) || value <= 0 || value > 0x10ffff || (value >= 0xd800 && value <= 0xdfff)) throw new Error('Invalid XML character reference');
+    return String.fromCodePoint(value);
+  });
+}
+
 export async function parseAmiWords(xml, speaker) {
   const { XMLParser } = await import('fast-xml-parser');
   const parsed = new XMLParser({ ignoreAttributes: false, parseTagValue: false }).parse(xml);
@@ -50,7 +58,7 @@ export async function parseAmiWords(xml, speaker) {
     if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end < start
       || word['@_starttime'] === undefined || word['@_endtime'] === undefined) throw new Error('Invalid AMI word timing');
     if (start === end) return [];
-    return [{ start, end, text: String(word['#text'] ?? ''), speaker, verification: 'automatic-alignment' }];
+    return [{ start, end, text: decodeNumericXmlReferences(String(word['#text'] ?? '')), speaker, verification: 'automatic-alignment' }];
   });
 }
 

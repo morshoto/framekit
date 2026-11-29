@@ -49,8 +49,9 @@
       "hallucinationScreening": {
         "ordinaryInsertions": 0,
         "longestIdenticalTokenRun": 2,
-        "nonAsciiLetterCount": 0,
-        "verification": "unavailable"
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
       }
     },
     {
@@ -87,8 +88,9 @@
       "hallucinationScreening": {
         "ordinaryInsertions": 1,
         "longestIdenticalTokenRun": 2,
-        "nonAsciiLetterCount": 0,
-        "verification": "unavailable"
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
       }
     },
     {
@@ -125,8 +127,9 @@
       "hallucinationScreening": {
         "ordinaryInsertions": 1,
         "longestIdenticalTokenRun": 1,
-        "nonAsciiLetterCount": 0,
-        "verification": "unavailable"
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
       }
     },
     {
@@ -163,8 +166,9 @@
       "hallucinationScreening": {
         "ordinaryInsertions": 1,
         "longestIdenticalTokenRun": 1,
-        "nonAsciiLetterCount": 0,
-        "verification": "unavailable"
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
       }
     },
     {
@@ -201,8 +205,9 @@
       "hallucinationScreening": {
         "ordinaryInsertions": 0,
         "longestIdenticalTokenRun": 1,
-        "nonAsciiLetterCount": 0,
-        "verification": "unavailable"
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
       }
     },
     {
@@ -239,8 +244,9 @@
       "hallucinationScreening": {
         "ordinaryInsertions": 0,
         "longestIdenticalTokenRun": 1,
-        "nonAsciiLetterCount": 0,
-        "verification": "unavailable"
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
       }
     },
     {
@@ -277,8 +283,9 @@
       "hallucinationScreening": {
         "ordinaryInsertions": 1,
         "longestIdenticalTokenRun": 1,
-        "nonAsciiLetterCount": 0,
-        "verification": "unavailable"
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
       }
     },
     {
@@ -315,8 +322,9 @@
       "hallucinationScreening": {
         "ordinaryInsertions": 1,
         "longestIdenticalTokenRun": 1,
-        "nonAsciiLetterCount": 0,
-        "verification": "unavailable"
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
       }
     },
     {
@@ -353,8 +361,9 @@
       "hallucinationScreening": {
         "ordinaryInsertions": 1,
         "longestIdenticalTokenRun": 1,
-        "nonAsciiLetterCount": 0,
-        "verification": "unavailable"
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
       }
     },
     {
@@ -391,8 +400,9 @@
       "hallucinationScreening": {
         "ordinaryInsertions": 0,
         "longestIdenticalTokenRun": 1,
-        "nonAsciiLetterCount": 0,
-        "verification": "unavailable"
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
       }
     },
     {
@@ -429,8 +439,9 @@
       "hallucinationScreening": {
         "ordinaryInsertions": 1,
         "longestIdenticalTokenRun": 1,
-        "nonAsciiLetterCount": 0,
-        "verification": "unavailable"
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
       }
     },
     {
@@ -467,8 +478,9 @@
       "hallucinationScreening": {
         "ordinaryInsertions": 0,
         "longestIdenticalTokenRun": 1,
-        "nonAsciiLetterCount": 0,
-        "verification": "unavailable"
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
       }
     },
     {
@@ -505,8 +517,9 @@
       "hallucinationScreening": {
         "ordinaryInsertions": 1,
         "longestIdenticalTokenRun": 1,
-        "nonAsciiLetterCount": 0,
-        "verification": "unavailable"
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
       }
     },
     {
@@ -543,8 +556,9 @@
       "hallucinationScreening": {
         "ordinaryInsertions": 0,
         "longestIdenticalTokenRun": 2,
-        "nonAsciiLetterCount": 0,
-        "verification": "unavailable"
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
       }
     },
     {
@@ -581,8 +595,9 @@
       "hallucinationScreening": {
         "ordinaryInsertions": 0,
         "longestIdenticalTokenRun": 1,
-        "nonAsciiLetterCount": 0,
-        "verification": "unavailable"
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
       }
     },
     {
@@ -619,8 +634,9 @@
       "hallucinationScreening": {
         "ordinaryInsertions": 1,
         "longestIdenticalTokenRun": 1,
-        "nonAsciiLetterCount": 0,
-        "verification": "unavailable"
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
       }
     },
     {
@@ -657,8 +673,9 @@
       "hallucinationScreening": {
         "ordinaryInsertions": 0,
         "longestIdenticalTokenRun": 1,
-        "nonAsciiLetterCount": 0,
-        "verification": "unavailable"
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
       }
     },
     {
@@ -695,8 +712,9 @@
       "hallucinationScreening": {
         "ordinaryInsertions": 0,
         "longestIdenticalTokenRun": 1,
-        "nonAsciiLetterCount": 0,
-        "verification": "unavailable"
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
       }
     },
     {
@@ -733,8 +751,9 @@
       "hallucinationScreening": {
         "ordinaryInsertions": 0,
         "longestIdenticalTokenRun": 2,
-        "nonAsciiLetterCount": 0,
-        "verification": "unavailable"
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
       }
     },
     {
@@ -771,8 +790,9 @@
       "hallucinationScreening": {
         "ordinaryInsertions": 0,
         "longestIdenticalTokenRun": 1,
-        "nonAsciiLetterCount": 0,
-        "verification": "unavailable"
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
       }
     },
     {
@@ -809,8 +829,9 @@
       "hallucinationScreening": {
         "ordinaryInsertions": 3,
         "longestIdenticalTokenRun": 1,
-        "nonAsciiLetterCount": 0,
-        "verification": "unavailable"
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 1
       }
     },
     {
@@ -847,8 +868,9 @@
       "hallucinationScreening": {
         "ordinaryInsertions": 2,
         "longestIdenticalTokenRun": 1,
-        "nonAsciiLetterCount": 0,
-        "verification": "unavailable"
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
       }
     },
     {
@@ -885,8 +907,9 @@
       "hallucinationScreening": {
         "ordinaryInsertions": 1,
         "longestIdenticalTokenRun": 1,
-        "nonAsciiLetterCount": 0,
-        "verification": "unavailable"
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
       }
     },
     {
@@ -923,8 +946,9 @@
       "hallucinationScreening": {
         "ordinaryInsertions": 1,
         "longestIdenticalTokenRun": 1,
-        "nonAsciiLetterCount": 0,
-        "verification": "unavailable"
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
       }
     },
     {
@@ -961,8 +985,9 @@
       "hallucinationScreening": {
         "ordinaryInsertions": 2,
         "longestIdenticalTokenRun": 1,
-        "nonAsciiLetterCount": 0,
-        "verification": "unavailable"
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
       }
     },
     {
@@ -999,8 +1024,9 @@
       "hallucinationScreening": {
         "ordinaryInsertions": 0,
         "longestIdenticalTokenRun": 2,
-        "nonAsciiLetterCount": 0,
-        "verification": "unavailable"
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
       }
     },
     {
@@ -1037,8 +1063,9 @@
       "hallucinationScreening": {
         "ordinaryInsertions": 12,
         "longestIdenticalTokenRun": 1,
-        "nonAsciiLetterCount": 0,
-        "verification": "unavailable"
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
       }
     },
     {
@@ -1075,8 +1102,9 @@
       "hallucinationScreening": {
         "ordinaryInsertions": 0,
         "longestIdenticalTokenRun": 2,
-        "nonAsciiLetterCount": 0,
-        "verification": "unavailable"
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
       }
     },
     {
@@ -1113,8 +1141,9 @@
       "hallucinationScreening": {
         "ordinaryInsertions": 18,
         "longestIdenticalTokenRun": 1,
-        "nonAsciiLetterCount": 0,
-        "verification": "unavailable"
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
       }
     },
     {
@@ -1151,8 +1180,9 @@
       "hallucinationScreening": {
         "ordinaryInsertions": 1,
         "longestIdenticalTokenRun": 1,
-        "nonAsciiLetterCount": 0,
-        "verification": "unavailable"
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
       }
     },
     {
@@ -1189,8 +1219,9 @@
       "hallucinationScreening": {
         "ordinaryInsertions": 1,
         "longestIdenticalTokenRun": 1,
-        "nonAsciiLetterCount": 0,
-        "verification": "unavailable"
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
       }
     },
     {
@@ -1227,9 +1258,11 @@
       "hallucinationScreening": {
         "ordinaryInsertions": 1,
         "longestIdenticalTokenRun": 1,
-        "nonAsciiLetterCount": 0,
-        "verification": "unavailable"
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
       }
     }
-  ]
+  ],
+  "preprocessing": "Exploratory runs normalized per-word hypotheses to ASCII before scoring. The normalized-token non-ASCII count is unavailable; raw-text non-ASCII letters are counted separately and do not establish hallucinations."
 }
