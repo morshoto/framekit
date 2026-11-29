@@ -3163,7 +3163,9 @@
         "unit"
       ],
       "evidence": "fixture",
-      "dependsOn": ["scripts/benchmarks"],
+      "dependsOn": [
+        "scripts/benchmarks"
+      ],
       "requires": [],
       "platforms": [
         "any"
@@ -3206,17 +3208,6 @@
       "network": "none"
     },
     {
-      "path": "tests/tooling/benchmarks/ai-transcription-metrics.test.mjs",
-      "owner": "scripts/benchmarks",
-      "reviewed": true,
-      "tags": ["unit"],
-      "evidence": "fixture",
-      "dependsOn": ["scripts/benchmarks"],
-      "requires": [],
-      "platforms": ["any"],
-      "network": "none"
-    },
-    {
       "path": "tests/tooling/benchmarks/ai-evidence-quality.test.mjs",
       "owner": "scripts/benchmarks",
       "reviewed": true,
@@ -3224,7 +3215,10 @@
         "unit"
       ],
       "evidence": "fixture",
-      "dependsOn": ["scripts/benchmarks", "packages/runtime"],
+      "dependsOn": [
+        "scripts/benchmarks",
+        "packages/runtime"
+      ],
       "requires": [],
       "platforms": [
         "any"
@@ -3239,12 +3233,51 @@
         "unit"
       ],
       "evidence": "fixture",
-      "dependsOn": ["scripts/benchmarks", "packages/runtime", "adapters/headless"],
+      "dependsOn": [
+        "scripts/benchmarks",
+        "packages/runtime",
+        "adapters/headless"
+      ],
       "requires": [],
       "platforms": [
         "any"
       ],
       "network": "none"
+    },
+    {
+      "path": "tests/tooling/benchmarks/ai-transcription-metrics.test.mjs",
+      "owner": "scripts/benchmarks",
+      "reviewed": true,
+      "tags": [
+        "unit"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "scripts/benchmarks"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/tooling/ci/assign-efficiency.test.mjs",
+      "tags": [
+        "documentation",
+        "unit"
+      ],
+      "owner": "scripts/ci",
+      "reviewed": true,
+      "evidence": "static",
+      "dependsOn": [
+        "scripts"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none",
+      "requires": []
     },
     {
       "path": "tests/tooling/ci/ci-policy.test.mjs",
@@ -3321,24 +3354,6 @@
       ]
     },
     {
-      "path": "tests/tooling/ci/assign-efficiency.test.mjs",
-      "tags": [
-        "documentation",
-        "unit"
-      ],
-      "owner": "scripts/ci",
-      "reviewed": true,
-      "evidence": "static",
-      "dependsOn": [
-        "scripts"
-      ],
-      "platforms": [
-        "any"
-      ],
-      "network": "none",
-      "requires": []
-    },
-    {
       "path": "tests/tooling/ci/ci-workflow.test.mjs",
       "tags": [
         "documentation",
@@ -3396,43 +3411,25 @@
       "network": "none"
     },
     {
-      "path": "tests/tooling/ci/golden-corpus-ci.test.ts",
-      "owner": "scripts",
-      "tags": [
-        "fixture-e2e",
-        "integration"
-      ],
-      "requires": [],
-      "reviewed": true,
-      "evidence": "static",
-      "dependsOn": [
-        "scripts"
-      ],
-      "platforms": [
-        "any"
-      ],
-      "network": "none"
-    },
-    {
-      "path": "tests/tooling/ci/pr-milestone-sync.test.ts",
-      "owner": "scripts",
-      "tags": [
-        "fixture-e2e",
-        "integration"
-      ],
-      "requires": [],
-      "reviewed": true,
-      "evidence": "static",
-      "dependsOn": [
-        "scripts"
-      ],
-      "platforms": [
-        "any"
-      ],
-      "network": "none"
-    },
-    {
       "path": "tests/tooling/ci/github-request-policy.test.mjs",
+      "owner": "scripts",
+      "tags": [
+        "fixture-e2e",
+        "integration"
+      ],
+      "requires": [],
+      "reviewed": true,
+      "evidence": "static",
+      "dependsOn": [
+        "scripts"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/tooling/ci/golden-corpus-ci.test.ts",
       "owner": "scripts",
       "tags": [
         "fixture-e2e",
@@ -4111,7 +4108,11 @@
         "unit"
       ],
       "evidence": "fixture",
-      "dependsOn": ["apps/mcp-server", "packages/headless-application", "packages/runtime"],
+      "dependsOn": [
+        "apps/mcp-server",
+        "packages/headless-application",
+        "packages/runtime"
+      ],
       "requires": [],
       "platforms": [
         "any"
