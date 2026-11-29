@@ -721,7 +721,7 @@ test("FFmpeg renderer rejects a trailing primary video gap", async () => {
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
-test("FFmpeg renderer fills a trailing video gap with black while music continues", async () => {
+test("FFmpeg renderer rejects a trailing gap even when music continues", async () => {
   const directory = await mkdtemp(join(tmpdir(), "framekit-ffmpeg-renderer-tail-"));
   try {
     await mediaFixtures.copyTo(directory);
@@ -757,30 +757,8 @@ test("FFmpeg renderer fills a trailing video gap with black while music continue
     });
     const plan = createFramekitRenderPlan(request, renderer.capabilities(request));
 
-    await renderer.render(plan);
-
-    const probe = await execFileAsync(process.env.FFPROBE_BIN || "ffprobe", [
-      "-v", "error",
-      "-show_entries", "stream=codec_type,width,height,r_frame_rate,sample_rate,channels",
-      "-show_entries", "format=duration",
-      "-of", "json",
-      outputPath,
-    ], { cwd: repositoryRoot, env: process.env });
-    const metadata = JSON.parse(probe.stdout) as {
-      streams: Array<Record<string, string | number>>;
-      format: { duration: string };
-    };
-    assert.ok(Number(metadata.format.duration) > 2.45 && Number(metadata.format.duration) < 2.55);
-
-    const tailFrame = await frameAt(outputPath, 2.25, directory, "black-tail");
-    const tailPixel = ppmPixel(tailFrame, 160, 90);
-    assert.ok(tailPixel.r < 20 && tailPixel.g < 20 && tailPixel.b < 20, `expected black video after the final clip, got ${JSON.stringify(tailPixel)}`);
-
-    const tailAudio = await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", [
-      "-v", "error", "-ss", "2", "-t", "0.4", "-i", outputPath,
-      "-vn", "-ac", "1", "-ar", "48000", "-f", "f32le", "pipe:1",
-    ], { cwd: repositoryRoot, env: process.env, encoding: "buffer", maxBuffer: 2 * 1024 * 1024 });
-    assert.ok(frequencyAmplitude(tailAudio.stdout as unknown as Buffer, 1_760, 48_000) > 0.002, "independent music should continue through the black video tail");
+    await assert.rejects(renderer.render(plan), /HEADLESS_RENDER_UNSUPPORTED.*trailing.*gap/i);
+    await assert.rejects(readFile(outputPath), /ENOENT/);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -796,7 +774,7 @@ test("FFmpeg preserves a silent tail after short music ends", async () => {
       "sine=frequency=1760:sample_rate=48000:duration=0.5", "-c:a", "pcm_s16le", "-y", musicPath,
     ], { cwd: repositoryRoot, env: process.env });
     const source = await timeline(join(directory, "fixture-red-440hz.mp4"), join(directory, "fixture-blue-880hz.mp4"));
-    source.sequence.durationTime = { value: "5", timescale: "2" };
+    source.sequence.durationTime = { value: "2", timescale: "1" };
     const music = audioResource("short-music", musicPath, await digest(musicPath));
     music.metadata.durationTime = { value: "1", timescale: "2" };
     source.resources.push(music);
@@ -808,10 +786,10 @@ test("FFmpeg preserves a silent tail after short music ends", async () => {
     const request = createFramekitRenderRequest({ timeline: source, target: { projectId: source.project.id, sequenceId: source.sequence.id }, parameters: parameters(outputPath) });
     await renderer.render(createFramekitRenderPlan(request, renderer.capabilities(request)));
     const duration = await execFileAsync(process.env.FFPROBE_BIN || "ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", outputPath], { cwd: repositoryRoot, env: process.env });
-    assert.ok(Math.abs(Number(duration.stdout) - 2.5) < 0.05, "short music must not shorten the timeline");
+    assert.ok(Math.abs(Number(duration.stdout) - 2) < 0.05, "short music must not shorten the timeline");
     const samples = async (start: string) => (await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-ss", start, "-t", "0.3", "-i", outputPath, "-vn", "-ac", "1", "-ar", "48000", "-f", "f32le", "pipe:1"], { cwd: repositoryRoot, env: process.env, encoding: "buffer", maxBuffer: 2 * 1024 * 1024 })).stdout as unknown as Buffer;
     assert.ok(frequencyAmplitude(await samples("0.1"), 1760, 48000) > 0.002, "short music should be audible in its window");
-    assert.ok(frequencyAmplitude(await samples("2.1"), 1760, 48000) < 0.0002, "music should not extend into the silent tail");
+    assert.ok(frequencyAmplitude(await samples("1.5"), 1760, 48000) < 0.0002, "music should not extend into the silent tail");
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

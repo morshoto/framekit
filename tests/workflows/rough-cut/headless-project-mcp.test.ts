@@ -216,6 +216,8 @@ test("trimming the final primary clip warns about a trailing gap", async () => {
     const timeline = emptyTimeline();
     timeline.resources.push({ id: "media", name: "media", mediaKind: "video" });
     timeline.sequence.occurrences = [occurrence("a", "media"), { ...occurrence("b", "media"), startTime: { value: "1", timescale: "1" } }];
+    timeline.resources.push({ id: "music", name: "music", mediaKind: "audio" });
+    timeline.sequence.occurrences.push({ ...occurrence("bed", "music"), role: "music" as const, track: 1, durationTime: { value: "2", timescale: "1" } });
     timeline.sequence.durationTime = { value: "2", timescale: "1" };
     const initial = await service.create(timeline);
     const command = { schemaVersion: 1 as const, expectedRevision: initial.timeline.revision, operations: [{ type: "trim-occurrence" as const, occurrenceId: "b", durationTime: { value: "1", timescale: "2" }, sourceStartTime: { value: "0", timescale: "1" } }] };

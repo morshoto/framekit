@@ -301,6 +301,9 @@ async function prepareRenderModel(plan: FramekitRenderPlan): Promise<RenderModel
     throw new FfmpegRenderError("HEADLESS_RENDER_UNSUPPORTED", "all primary occurrences must agree on audio availability");
   }
   const tailDuration = duration - previousEnd;
+  if (tailDuration > 1e-7) {
+    throw new FfmpegRenderError("HEADLESS_RENDER_UNSUPPORTED", "trailing primary video gap before sequence end");
+  }
   if (tailDuration < -1e-7) {
     throw new FfmpegRenderError("HEADLESS_RENDER_UNSUPPORTED", "primary occurrences exceed the sequence duration");
   }
