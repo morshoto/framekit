@@ -2248,6 +2248,8 @@ test("production brief verification fails silent and absent output without guess
         const samples = await readAudioWindow(outputPath, 0.5);
         assert.ok(toneAmplitude(samples, 440) > 0.01, "non-silent source audio must not be mistaken for audible music");
         assert.equal(inspection.status, "incomplete"); assert.equal(musicCheck.status, "unavailable");
+        assert.match(musicCheck.detail, kind === "masked" ? /source range.*digital silence/i : /no music-role occurrence/i);
+        assert.match(musicCheck.nextStep, /review/i);
       } else {
         assert.equal(inspection.status, "failed"); assert.equal(musicCheck.status, "does-not-match"); assert.equal(musicCheck.observed, kind);
       }

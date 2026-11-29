@@ -195,6 +195,22 @@ export class HeadlessCreativeBriefService {
         if (finalSourceVerification.renderId !== input.renderId || finalSourceVerification.status !== "verified"
           || !isDeepStrictEqual(observation, finalSourceVerification.observation)) return unavailable();
       }
+      if (checks[3]!.status === "unavailable" && timelineMusic && record.brief.musicPolicy.kind === "specified"
+        && record.brief.musicPolicy.value.trim().toLowerCase() === "background") {
+        const active = timelineMusic.occurrences.filter((item) => item.enabled);
+        if (timelineMusic.occurrences.length === 0) {
+          checks[3]!.detail = "No music-role occurrence is in the bound timeline; other source audio may contain music and rendered music remains unverified.";
+          checks[3]!.nextStep = "Review whether a music placement is needed, separately approve any change, and listen to the output.";
+        } else if (active.length === 0) {
+          checks[3]!.detail = "All music-role occurrences are disabled; other source audio may contain music and rendered music remains unverified.";
+          checks[3]!.nextStep = "Review the disabled placements, separately approve any change, and listen to the output.";
+        } else if (active.some((item) => item.sourceSignal === "silent")) {
+          checks[3]!.detail = "An enabled music-role source range is digital silence; other source audio may contain music and rendered music remains unverified.";
+          checks[3]!.nextStep = "Review the silent source range, separately approve any change, and listen to the output.";
+        } else {
+          checks[3]!.detail = "Music-role placements are listed separately; rendered music content and audibility remain unverified.";
+        }
+      }
       const failed = checks.some((check) => check.status === "does-not-match") || coverage.checks.some((check) => check.status === "missing");
       return { status: failed ? "failed" : "incomplete", nativeAcceptance: "unavailable", checks, timelineCoverage, ...(timelineMusic ? { timelineMusic } : {}), reviewPrompts: [...record.brief.reviewPrompts], notice,
         binding: { projectId: input.projectId, sequenceId: input.sequenceId, revision: structuredClone(after.timeline.revision),

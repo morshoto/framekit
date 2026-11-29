@@ -144,8 +144,11 @@ decodes to digital zero, `nonzero` when it contains a nonzero sample, or
 audio stream with zero start offset, sample-aligned bounds and at most 32 MiB of
 decoded samples; it checks the source digest before and after decoding. It does
 not establish that the source is music or that it is audible in the output.
-The list is also included in `headless.evidence.inspect` when the artifact and
-edit observations are bound.
+For a background-music brief, the music check explains when there is no
+music-role occurrence, all such occurrences are disabled, or an enabled source
+range is digitally silent. These findings require review and do not establish
+whether another source supplies music. The list is also included in
+`headless.evidence.inspect` when the artifact and edit observations are bound.
 The overall result is `failed` when the reverified duration or aspect ratio does
 not match, or a required source range is missing from the bound timeline. It is
 `incomplete` when no such failure is established but other checks remain

@@ -153,6 +153,7 @@ test("a required music policy fails when the verified output has no audible sign
     assert.equal(unknown.checks.find((check) => check.name === "music")?.status, "unavailable");
     assert.deepEqual(unknown.timelineMusic?.occurrences, [{ occurrenceId: "muted-bed", mediaId: "music-source", sourceDigest: "c".repeat(64), sourceSignal: "silent",
       startTime: { value: "1", timescale: "1" }, durationTime: { value: "2", timescale: "1" }, enabled: false, gainDb: -24 }]);
+    assert.match(unknown.checks.find((check) => check.name === "music")?.detail ?? "", /all music-role occurrences are disabled/i);
     drift = true;
     await assert.rejects(() => service.inspectRender({ ...target, renderId: "render-fixture" }), /STALE/);
     drift = false; f.setProject(current);
