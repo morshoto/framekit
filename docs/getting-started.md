@@ -182,6 +182,11 @@ VAD speech, withholds protected or required source coverage, and keeps these
 proposals distinct from native cuts. Missing or uncertain speech is not proof
 of safety. Use the headless decision preview and separate approval only after
 reviewing the speech and intended edit; this does not authorize native edits.
+If frame sampling cannot form safe caption groups around short words, the
+plan identifies the affected transcript words in a `caption-unavailable`
+decision and retains other independently reviewable decisions. No captions are
+proposed in that case. Adjust the grouping or review the speech and timing;
+stale or mismatched evidence is still rejected.
 To correct a recognized word in the caption proposal, supply
 `caption.wordCorrections` entries with the transcript `wordIndex` and replacement
 `text`. The plan keeps the original text, timing and analysis reference visible;
