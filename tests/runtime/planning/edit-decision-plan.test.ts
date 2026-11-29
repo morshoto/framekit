@@ -1375,3 +1375,23 @@ test("integrated caption omissions are visible and bind review to the pinned wor
     assert.equal((await createEditDecisionPlan(noSpeech, f.artifacts, verifyLocalMediaSource, f.briefStore)).status, "unavailable");
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
+
+test("unrepresentable captions still expose reviewed omissions", async () => {
+  const f = await fixture();
+  try {
+    const words = [{ text: "Third", start: 0.21, end: 0.22, confidence: 0.9 }, { text: "Fourth", start: 0.23, end: 0.24, confidence: 0.9 }, ...f.record.speech.words];
+    await f.index.save({ ...f.record, speech: { ...f.record.speech, words } });
+    const speechRef = await pinAnalysisEvidence(f.index, f.artifacts, f.request.speechContext, verifyLocalMediaSource);
+    const vadRef = await pinAnalysisEvidence(f.index, f.artifacts, f.request.vadContext, verifyLocalMediaSource);
+    const request = { ...f.request, speechRef, vadRef, caption: { ...f.request.caption, maxWordsPerGroup: 1, omitWordIndices: [3] } };
+    const result = await createEditDecisionPlan(request, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    assert.equal(result.status, "available", JSON.stringify(result));
+    if (result.status !== "available") return;
+    assert.ok(result.plan.decisions.some((decision) => decision.kind === "caption-unavailable"));
+    const omission = result.plan.decisions.find((decision) => decision.kind === "caption-word-omission");
+    assert.ok(omission); if (omission.kind !== "caption-word-omission") return;
+    assert.equal(omission.word.text, "Again"); assert.equal(omission.word.wordIndex, 3);
+    assert.equal(omission.analysisRef.artifactDigest, speechRef.artifactDigest);
+    assert.deepEqual(await assertEditDecisionPlanCurrent(request, result.plan, f.artifacts, verifyLocalMediaSource, f.briefStore), { status: "current" });
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
