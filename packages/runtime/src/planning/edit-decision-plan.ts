@@ -158,6 +158,10 @@ export async function createEditDecisionPlan(request: EditDecisionPlanRequest, a
       verifySource = (source) => delegate(structuredClone(source));
     }
     if (!briefStore) return { status: "unavailable", reason: "Authoritative creative brief store is required." };
+    if (request.pauseMarginSeconds !== undefined && (!Number.isFinite(request.pauseMarginSeconds)
+      || request.pauseMarginSeconds < 0.1 || request.pauseMarginSeconds > 0.2)) {
+      return { status: "unavailable", reason: "Pause margin must be between 0.1 and 0.2 seconds." };
+    }
     if (request.includeFillerObservations !== undefined && typeof request.includeFillerObservations !== "boolean") return { status: "unavailable", reason: "Filler observation option must be boolean." };
     assertBriefBinding(request.accepted, request.brief);
     await assertCurrentAcceptedBrief(briefStore, request.projectId, request.accepted);

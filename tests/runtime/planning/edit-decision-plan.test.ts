@@ -1110,3 +1110,14 @@ test("filler observations and custom pause margins coexist in a single reviewed 
     assert.notEqual(normal.plan.planDigest, shorter.plan.planDigest);
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
+
+test("invalid pause margins fail closed even without VAD evidence", async () => {
+  const f = await fixture();
+  try {
+    for (const pauseMarginSeconds of [0.05, 0.21, Number.NaN]) {
+      const result = await createEditDecisionPlan({ ...f.request, vadRef: undefined, vadContext: undefined, pauseMarginSeconds }, f.artifacts, verifyLocalMediaSource, f.briefStore);
+      assert.equal(result.status, "unavailable");
+      if (result.status === "unavailable") assert.match(result.reason, /pause margin/i);
+    }
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
