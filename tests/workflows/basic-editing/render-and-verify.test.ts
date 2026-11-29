@@ -117,7 +117,7 @@ test("render-and-verify returns verified provenance and independent artifact met
     const matchingForgedVerifier = { verify: async () => structuredClone(forgedFrameCount.verification!) };
     assert.equal(await reverifyBriefArtifactObservation(forgedFrameCount, matchingForgedVerifier), undefined,
       "a passed count must still match the requested frame rate and canonical duration");
-    for (const [observedFrames, allowed] of [[59, true], [61, true], [58, false], [62, false]] as const) {
+    for (const [observedFrames, allowed] of [[59, false], [61, false], [58, false], [62, false]] as const) {
       const candidate = structuredClone(outcome);
       candidate.verification!.checks.find((check) => check.name === "frame-count")!.observed = observedFrames;
       const matching = { verify: async () => structuredClone(candidate.verification!) };
@@ -426,6 +426,71 @@ test("ffprobe verifier rejects a sparse video despite its nominal frame rate", a
   }
 });
 
+test("a valid 60 fps render satisfies the output-frame duration bound", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-60fps-duration-"));
+  try {
+    await execFileAsync(process.execPath, ["scripts/generate-headless-render-fixtures.mjs", directory], { cwd: repositoryRoot, env: process.env });
+    const timeline = await fixtureTimeline(directory);
+    const outputPath = join(directory, "valid.mp4");
+    const request = createFramekitRenderRequest({ timeline, target: { projectId: timeline.project.id, sequenceId: timeline.sequence.id },
+      parameters: { ...renderParameters(outputPath), frameRate: { value: "60", timescale: "1" } } });
+    const outcome = await renderAndVerifyFramekitProject(request, new FfmpegTimelineRenderer(), new FfmpegRenderVerifier());
+    assert.equal(outcome.status, "passed", JSON.stringify(outcome.verification));
+    const probe = JSON.parse((await execFileAsync(process.env.FFPROBE_BIN || "ffprobe", ["-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries", "stream=nb_read_frames,avg_frame_rate:format=duration", "-of", "json", outputPath])).stdout);
+    assert.equal(Number(probe.streams[0].nb_read_frames), 120);
+    assert.equal(probe.streams[0].avg_frame_rate, "60/1");
+    assert.ok(Math.abs(Number(probe.format.duration) - 2) <= 1 / 60);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test("ffprobe verifier rejects a container tail over one requested output frame", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-output-frame-tolerance-"));
+  try {
+    const outputPath = join(directory, "tail.mp4");
+    await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=red:s=320x180:r=60:d=2",
+      "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=2.04", "-c:v", "libx264", "-threads", "1", "-pix_fmt", "yuv420p", "-c:a", "aac", "-y", outputPath]);
+    const probe = JSON.parse((await execFileAsync(process.env.FFPROBE_BIN || "ffprobe", ["-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries", "stream=nb_read_frames,avg_frame_rate:format=duration", "-of", "json", outputPath])).stdout);
+    assert.equal(Number(probe.streams[0].nb_read_frames), 120);
+    assert.equal(probe.streams[0].avg_frame_rate, "60/1");
+    assert.ok(Number(probe.format.duration) - 2 > 1 / 60 && Number(probe.format.duration) - 2 < 0.05);
+    const timeline = minimalTimeline();
+    const request = createFramekitRenderRequest({ timeline, target: { projectId: timeline.project.id, sequenceId: timeline.sequence.id }, parameters: { ...renderParameters(outputPath), frameRate: { value: "60", timescale: "1" } } });
+    const plan = createFramekitRenderPlan(request, { renderer: { id: "ffmpeg-headless", version: "1" }, features: { "local-media": "supported", "structural-edits": "supported" } });
+    const result = createFramekitRenderResult(plan, { path: outputPath, format: "mp4" });
+    const verification = await new FfmpegRenderVerifier().verify(plan, result);
+    assert.equal(verification.checks.find((check) => check.name === "frame-count")?.passed, true);
+    assert.equal(verification.checks.find((check) => check.name === "duration")?.passed, false);
+    assert.equal(verification.status, "failed");
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test("duration tolerance follows the output frame rate and cannot be widened", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-duration-tolerance-"));
+  try {
+    const outputPath = join(directory, "output.mp4"); await writeFile(outputPath, "fixture output");
+    const ffprobePath = join(directory, "ffprobe.mjs");
+    const timeline = minimalTimeline();
+    const run = async (rate: number, duration: number, configured?: number) => {
+      const metadata = { streams: [{ codec_type: "video", codec_name: "h264", width: 320, height: 180,
+        r_frame_rate: `${rate}/1`, avg_frame_rate: `${rate}/1`, nb_read_frames: String(rate * 2) }], format: { format_name: "mp4", duration: String(duration) } };
+      await writeFile(ffprobePath, `#!/usr/bin/env node\nprocess.stdout.write(${JSON.stringify(JSON.stringify(metadata))});\n`); await chmod(ffprobePath, 0o755);
+      const request = createFramekitRenderRequest({ timeline, target: { projectId: timeline.project.id, sequenceId: timeline.sequence.id },
+        parameters: { ...renderParameters(outputPath), frameRate: { value: String(rate), timescale: "1" } } });
+      const plan = createFramekitRenderPlan(request, { renderer: { id: "ffmpeg-headless", version: "1" }, features: { "local-media": "supported", "structural-edits": "supported" } });
+      const result = createFramekitRenderResult(plan, { path: outputPath, format: "mp4" });
+      const verification = await new FfmpegRenderVerifier({ ffprobePath, ...(configured === undefined ? {} : { durationToleranceSeconds: configured }) }).verify(plan, result);
+      return verification.checks.find((check) => check.name === "duration")?.passed;
+    };
+    assert.equal(await run(60, 2.016), true);
+    assert.equal(await run(60, 2.018), false);
+    assert.equal(await run(60, 1.982), false);
+    assert.equal(await run(24, 2.041), true);
+    assert.equal(await run(24, 2.042), false);
+    assert.equal(await run(60, 2.018, 0.1), false);
+    assert.equal(await run(60, 2.01, 0.005), false);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
 test("reverified artifact distinguishes total output silence from unknown music audibility", async () => {
   const directory = await mkdtemp(join(tmpdir(), "framekit-output-silence-"));
   try {
@@ -487,7 +552,7 @@ test("ffprobe verifier requires decoded frame count despite matching rate metada
     const request = createFramekitRenderRequest({ timeline, target: { projectId: timeline.project.id, sequenceId: timeline.sequence.id }, parameters: renderParameters(outputPath) });
     const plan = createFramekitRenderPlan(request, { renderer: { id: "ffmpeg-headless", version: "1" }, features: { "local-media": "supported", "structural-edits": "supported" } });
     const result = createFramekitRenderResult(plan, { path: outputPath, format: "mp4" });
-    for (const [count, expected] of [["2", false], ["N/A", false], ["60", true]] as const) {
+    for (const [count, expected] of [["2", false], ["N/A", false], ["59", false], ["60", true], ["61", false]] as const) {
       probe.streams[0]!.nb_read_frames = count;
       await writeFile(ffprobePath, `#!/usr/bin/env node\nif (!process.argv.includes("-count_frames")) process.exit(1);\nprocess.stdout.write(${JSON.stringify(JSON.stringify(probe))});\n`);
       await chmod(ffprobePath, 0o755);
@@ -495,6 +560,16 @@ test("ffprobe verifier requires decoded frame count despite matching rate metada
       const check = verification.checks.find((item) => item.name === "frame-count");
       assert.equal(check?.passed, expected, count);
       if (!expected) assert.equal(verification.status, "failed");
+    }
+    const fractionalRequest = createFramekitRenderRequest({ timeline, target: { projectId: timeline.project.id, sequenceId: timeline.sequence.id },
+      parameters: { ...renderParameters(outputPath), frameRate: { value: "30000", timescale: "1001" } } });
+    const fractionalPlan = createFramekitRenderPlan(fractionalRequest, { renderer: { id: "ffmpeg-headless", version: "1" }, features: { "local-media": "supported", "structural-edits": "supported" } });
+    const fractionalResult = createFramekitRenderResult(fractionalPlan, { path: outputPath, format: "mp4" });
+    for (const [count, expected] of [["58", false], ["59", true], ["60", true], ["61", false]] as const) {
+      probe.streams[0]!.nb_read_frames = count;
+      await writeFile(ffprobePath, `#!/usr/bin/env node\nprocess.stdout.write(${JSON.stringify(JSON.stringify(probe))});\n`);
+      const verification = await new FfmpegRenderVerifier({ ffprobePath }).verify(fractionalPlan, fractionalResult);
+      assert.equal(verification.checks.find((item) => item.name === "frame-count")?.passed, expected, `fractional count ${count}`);
     }
   } finally {
     await rm(directory, { recursive: true, force: true });
