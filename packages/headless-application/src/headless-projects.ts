@@ -100,6 +100,9 @@ function editConsequences(timeline: TimelineIr): string[] {
     }
     end = start + seconds(item.durationTime);
   }
+  if (primary.length && seconds(timeline.sequence.durationTime) - end > 1e-7) {
+    warnings.push("HEADLESS_RENDER_UNSUPPORTED: trailing primary lane gap; render requires video through the sequence end");
+  }
   if (timeline.sequence.transitions?.length) {
     try {
       compileTimelineIrToFcpxml(timeline, { target: { provider: "final-cut", libraryUid: "preflight", eventUid: "preflight", projectUid: "preflight", sequenceUid: "preflight" } });
