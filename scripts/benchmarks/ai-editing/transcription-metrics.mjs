@@ -45,13 +45,25 @@ export function assessTranscription(reference, predicted, options = {}) {
   if (!['automatic-alignment','human-verified'].includes(timing)) throw new Error('Invalid reference timing provenance');
   if (!Number.isFinite(tolerance) || tolerance < 0 || tolerance > 1) throw new Error('Invalid timing tolerance');
   const r=words(reference,true), p=words(predicted,false), rf=r.filter(x=>FILLERS.has(x.text)), pf=p.filter(x=>FILLERS.has(x.text));
-  const used=new Set(); let matched=0;
-  for (const item of pf) {
-    if(item.start===item.end) continue;
-    const choices=rf.map((entry,index)=>({entry,index})).filter(({entry,index})=>!used.has(index) && entry.text===item.text && item.start<=entry.end+tolerance && item.end>=entry.start-tolerance);
-    choices.sort((a,b)=>Math.abs(a.entry.start-item.start)-Math.abs(b.entry.start-item.start)||a.index-b.index);
-    if(choices.length){used.add(choices[0].index);matched++;}
+  // Find a maximum one-to-one matching; a greedy nearest match can consume a
+  // reference that is the only possible match for a later prediction.
+  const choices = pf.map(item => item.start === item.end ? [] : rf.map((entry,index)=>({entry,index}))
+    .filter(({entry})=>entry.text===item.text && item.start<=entry.end+tolerance && item.end>=entry.start-tolerance)
+    .sort((a,b)=>Math.abs(a.entry.start-item.start)-Math.abs(b.entry.start-item.start)||a.index-b.index)
+    .map(({index})=>index));
+  const assignments = new Map();
+  function assign(prediction, seen) {
+    for (const index of choices[prediction]) {
+      if (seen.has(index)) continue;
+      seen.add(index);
+      if (!assignments.has(index) || assign(assignments.get(index), seen)) {
+        assignments.set(index, prediction); return true;
+      }
+    }
+    return false;
   }
+  let matched = 0;
+  for (let i=0;i<pf.length;i++) if (assign(i,new Set())) matched++;
   const ordinaryRef=r.filter(x=>!FILLERS.has(x.text)), ordinaryPred=p.filter(x=>!FILLERS.has(x.text));
   const {errors,matched: aligned}=align(ordinaryRef,ordinaryPred);
   const timed=aligned.filter(([,item])=>item.start<item.end);

@@ -79,3 +79,9 @@ test('screens non-ASCII letters without treating them as verified hallucinations
   assert.equal(result.hallucinations.nonAsciiLetterCount, 4);
   assert.equal(result.hallucinations.verification, 'unavailable');
 });
+
+test('maximizes one-to-one filler matches when temporal tolerances overlap', () => {
+  const reference = [{text:'um',start:0,end:0.1},{text:'um',start:0.4,end:0.5}];
+  const predicted = [{text:'um',start:0.15,end:0.25},{text:'um',start:0,end:0.05}];
+  assert.equal(assessTranscription(reference, predicted).filler.matched, 2);
+});
