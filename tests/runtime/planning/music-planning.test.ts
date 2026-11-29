@@ -60,6 +60,12 @@ test("no-music policy requires review when timeline already contains music", () 
   assert.ok(plan.warnings.some((warning) => /existing-bed/.test(warning) && /5/.test(warning) && /15/.test(warning)));
   assert.equal(plan.placement, undefined);
   assert.equal(plan.reviewRequired, true);
+  for (const duration of [0, -2, Number.NaN]) {
+    const invalid = { ...current, timeline: { ...current.timeline, clips: [{ ...existing, duration }] } };
+    const result = planMusic({ ...request, snapshot: invalid, brief: silentBrief, accepted: acceptCreativeBrief(silentBrief) });
+    assert.equal(result.decision, "needs-review");
+    assert.ok(result.warnings.some((warning) => /existing-bed.*unavailable timing/i.test(warning)));
+  }
 });
 
 test("a music proposal identifies existing overlapping music", () => {
