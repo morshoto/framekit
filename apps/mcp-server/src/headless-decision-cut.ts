@@ -33,7 +33,6 @@ export function verifyReviewedCutReadback(before: TimelineIr, after: TimelineIr,
     const rightId = `decision-cut-${planDigest.slice(7, 23)}-right`;
     const left = after.sequence.occurrences.filter((item) => item.id === original.id);
     const right = after.sequence.occurrences.filter((item) => item.id === rightId);
-    if (left.length !== 1 || right.length !== 1 || after.sequence.occurrences.length !== originals.length + 1) throw new Error();
     const cutStart = fraction(candidate.sequenceRange.startTime);
     const cutDuration = fraction(candidate.sequenceRange.durationTime);
     const sourceCut = fraction(candidate.sourceRange.startTime);
@@ -43,14 +42,17 @@ export function verifyReviewedCutReadback(before: TimelineIr, after: TimelineIr,
     const remaining = subtract(subtract(fraction(original.durationTime), offset), cutDuration);
     const equalTime = (actual: RationalTime | undefined, expected: Fraction) => compare(fraction(actual), expected) === 0;
     const sameSource = (item: typeof original) => item.mediaId === original.mediaId && item.track === original.track && item.role === original.role;
-    if (cutDuration.value <= 0n || offset.value <= 0n || remaining.value <= 0n
+    const beginsAtEdge = offset.value === 0n;
+    const endsAtEdge = remaining.value === 0n;
+    if (cutDuration.value <= 0n || offset.value < 0n || remaining.value < 0n || (beginsAtEdge && endsAtEdge)
+      || left.length !== (beginsAtEdge ? 0 : 1) || right.length !== (endsAtEdge ? 0 : 1)
+      || after.sequence.occurrences.length !== originals.length + (beginsAtEdge || endsAtEdge ? 0 : 1)
       || compare(sourceCut, add(originalSource, offset)) !== 0 || compare(fraction(candidate.sourceRange.durationTime), cutDuration) !== 0
-      || !sameSource(left[0]!) || !sameSource(right[0]!)
-      || !equalTime(left[0]!.startTime, originalStart) || !equalTime(left[0]!.durationTime, offset)
-      || !equalTime(left[0]!.sourceStartTime ?? { value: "0", timescale: "1" }, originalSource)
-      || !equalTime(right[0]!.startTime, cutStart) || !equalTime(right[0]!.durationTime, remaining)
-      || !equalTime(right[0]!.sourceStartTime, add(sourceCut, cutDuration))
       || !equalTime(after.sequence.durationTime, subtract(fraction(before.sequence.durationTime), cutDuration))) throw new Error();
+    if (!beginsAtEdge && (!sameSource(left[0]!) || !equalTime(left[0]!.startTime, originalStart)
+      || !equalTime(left[0]!.durationTime, offset) || !equalTime(left[0]!.sourceStartTime ?? { value: "0", timescale: "1" }, originalSource))) throw new Error();
+    if (!endsAtEdge && (!sameSource(right[0]!) || !equalTime(right[0]!.startTime, beginsAtEdge ? originalStart : cutStart)
+      || !equalTime(right[0]!.durationTime, remaining) || !equalTime(right[0]!.sourceStartTime, add(sourceCut, cutDuration)))) throw new Error();
     for (const item of originals) {
       if (item.id === original.id) continue;
       const observed = after.sequence.occurrences.filter((entry) => entry.id === item.id);
@@ -88,10 +90,10 @@ export function reviewedCutOperations(timeline: TimelineIr, candidate: Range, pl
   const sourceCut = fraction(candidate.sourceRange.startTime); const sourceDuration = fraction(candidate.sourceRange.durationTime);
   const frame = fraction(sequence.frameDuration); const origin = fraction(sequence.frameGridOrigin ?? { value: "0", timescale: "1" });
   const offset = subtract(start, clipStart); const end = add(offset, duration);
-  if (duration.value <= 0n || offset.value <= 0n || compare(end, clipDuration) >= 0 || frame.value <= 0n
+  if (duration.value <= 0n || offset.value < 0n || compare(end, clipDuration) > 0 || (offset.value === 0n && compare(end, clipDuration) === 0) || frame.value <= 0n
     || (subtract(start, origin).value * frame.scale) % (subtract(start, origin).scale * frame.value) !== 0n
     || (duration.value * frame.scale) % (duration.scale * frame.value) !== 0n) {
-    throw new Error("CUT_PREVIEW_UNAVAILABLE: cut must be inside the clip and frame aligned");
+    throw new Error("CUT_PREVIEW_UNAVAILABLE: cut must lie within the clip and be frame aligned");
   }
   if (compare(sourceCut, add(sourceStart, offset)) !== 0 || compare(sourceDuration, duration) !== 0) {
     throw new Error("CUT_PREVIEW_UNAVAILABLE: source range does not match the occurrence");
@@ -100,11 +102,20 @@ export function reviewedCutOperations(timeline: TimelineIr, candidate: Range, pl
   const right = `decision-cut-${planDigest.slice(7, 23)}-right`;
   if (clips.some((item) => item.id === removed || item.id === right)) throw new Error("CUT_PREVIEW_UNAVAILABLE: generated occurrence identity conflicts");
   const later = clips.slice(clips.indexOf(clip) + 1);
-  return [
+  const beginsAtEdge = offset.value === 0n;
+  const endsAtEdge = compare(end, clipDuration) === 0;
+  const operations: TimelineIrEditOperation[] = beginsAtEdge ? [
+    { type: "split-occurrence", occurrenceId: clip.id, splitOffsetTime: time(duration), newOccurrenceId: right },
+    { type: "remove-occurrence", occurrenceId: clip.id },
+    { type: "move-occurrence", occurrenceId: right, startTime: time(clipStart) },
+  ] : endsAtEdge ? [
+    { type: "split-occurrence", occurrenceId: clip.id, splitOffsetTime: time(offset), newOccurrenceId: removed },
+    { type: "remove-occurrence", occurrenceId: removed },
+  ] : [
     { type: "split-occurrence", occurrenceId: clip.id, splitOffsetTime: time(offset), newOccurrenceId: removed },
     { type: "split-occurrence", occurrenceId: removed, splitOffsetTime: time(duration), newOccurrenceId: right },
     { type: "remove-occurrence", occurrenceId: removed },
     { type: "move-occurrence", occurrenceId: right, startTime: time(start) },
-    ...later.map((item): TimelineIrEditOperation => ({ type: "move-occurrence", occurrenceId: item.id, startTime: time(subtract(fraction(item.startTime), duration)) })),
   ];
+  return [...operations, ...later.map((item): TimelineIrEditOperation => ({ type: "move-occurrence", occurrenceId: item.id, startTime: time(subtract(fraction(item.startTime), duration)) }))];
 }

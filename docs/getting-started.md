@@ -185,6 +185,8 @@ are rejected without shifting the proposed range; silence or filler intents that
 conflict with recognized speech are rejected. Remaining candidates identify
 filler, semantic speech, VAD-only speech, or apparent silence as unverified;
 word times are estimates and missing or uncertain speech is not proof of safety.
+A frame-aligned proposal may touch either occurrence edge but cannot remove the
+entire occurrence.
 Use the headless decision preview and separate approval only after
 reviewing the speech and intended edit; this does not authorize native edits.
 To correct a recognized word in the caption proposal, supply
