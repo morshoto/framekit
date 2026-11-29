@@ -55,6 +55,11 @@
     "description": ""
   },
   {
+    "name": "tagpr:minor",
+    "color": "ededed",
+    "description": ""
+  },
+  {
     "name": "major",
     "color": "B60205",
     "description": "Requests a major SemVer release bump, such as v0.1.0 to v1.0.0."
