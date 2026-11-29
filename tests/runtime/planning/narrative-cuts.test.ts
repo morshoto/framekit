@@ -66,7 +66,7 @@ test("explains withheld candidates without claiming cut safety", () => {
   const lowConfidence = { ...input, analysis: { ...input.analysis, words: [input.analysis.words[0]!, { ...input.analysis.words[1]!, confidence: 0.71 }] } };
   const low = rankNarrativeCuts(lowConfidence);
   assert.equal(low.candidates.length, 0);
-  assert.ok(low.warnings.some((warning) => /confidence.*review/i.test(warning)));
+  assert.ok(low.warnings.some((warning) => /no candidates were issued.*confidence.*review/i.test(warning)));
   assert.ok(low.warnings.every((warning) => !/safe candidates/i.test(warning)));
   const short = { ...input, analysis: { ...input.analysis,
     words: [{ ...input.analysis.words[0]!, end: 1 }, { ...input.analysis.words[1]!, start: 1.74 }],
@@ -74,7 +74,7 @@ test("explains withheld candidates without claiming cut safety", () => {
   } };
   const result = rankNarrativeCuts(short);
   assert.equal(result.candidates.length, 0);
-  assert.ok(result.warnings.some((warning) => /pause.*short/i.test(warning)));
+  assert.ok(result.warnings.some((warning) => /no candidates were issued.*pause.*short/i.test(warning)));
   assert.ok(result.warnings.every((warning) => !/safe candidates/i.test(warning)));
   assert.equal(rankNarrativeCuts(input).warnings.some((warning) => /no candidates were issued/i.test(warning)), false);
 });
