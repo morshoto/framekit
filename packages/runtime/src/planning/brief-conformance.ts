@@ -54,8 +54,8 @@ function hasConsistentFrameCount(plan: FramekitRenderPlan, check: FramekitRender
     if (!Number.isFinite(expected) || Math.abs(check.expected - expected) > Math.max(1, expected) * 1e-9) return false;
     const difference = BigInt(check.observed) * denominator - numerator;
     const magnitude = difference < 0n ? -difference : difference;
-    // Match the FFmpeg verifier's 1.01-frame tolerance without float rounding.
-    return magnitude * 100n <= denominator * 101n;
+    // An integral expected count must be exact; fractional counts may round either way.
+    return magnitude === 0n || magnitude < denominator;
   } catch { return false; }
 }
 
