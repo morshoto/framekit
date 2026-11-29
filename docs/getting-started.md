@@ -402,7 +402,8 @@ or shaping. Unstyled titles use a canvas-scaled size (44 pixels at 720p) and a
 black outline in headless renders; titles with only an explicit font size retain
 the outline. Unstyled, unpositioned titles use a centered baseline; unpositioned
 titles with a style object center the text box vertically.
-Storyboards reject timelines containing positioned titles. The outline is not encoded in FCPXML; native
+Storyboards reject timelines containing styled or positioned titles, including titles
+with only a font size. The outline is not encoded in FCPXML; native
 Final Cut appearance remains unverified. Explicitly styled or positioned titles
 retain their requested settings.
 For standalone FCPXML export, a positioned basic title is represented by a
