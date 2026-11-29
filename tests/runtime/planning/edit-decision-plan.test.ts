@@ -1283,6 +1283,9 @@ test("agent cut proposals accept occurrence edges while preserving evidence gate
       assert.equal(result.status, "available");
       if (result.status === "available") assert.ok(result.plan.decisions.some((d) => d.kind === "agent-cut"));
     }
+    const clippedEdge = await createEditDecisionPlan({ ...f.request, agentCutProposals: [{ startTime: { value: "0", timescale: "1" }, durationTime: { value: "12", timescale: "10" }, rationale: "Trim the opening.", intent: "semantic" as const }] }, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    assert.equal(clippedEdge.status, "unavailable");
+    if (clippedEdge.status === "unavailable") assert.match(clippedEdge.reason, /AGENT_CUT_PARTIAL_WORD/);
     const full = await createEditDecisionPlan({ ...f.request, agentCutProposals: [{ startTime: { value: "0", timescale: "1" }, durationTime: { value: "10", timescale: "1" }, rationale: "Entire clip", intent: "semantic" as const }] }, f.artifacts, verifyLocalMediaSource, f.briefStore);
     assert.equal(full.status, "unavailable");
     const missing = await createEditDecisionPlan({ ...f.request, vadRef: undefined, vadContext: undefined, agentCutProposals: [{ startTime: { value: "0", timescale: "1" }, durationTime: { value: "1", timescale: "1" }, rationale: "Boundary", intent: "semantic" as const }] }, f.artifacts, verifyLocalMediaSource, f.briefStore);
