@@ -4382,5 +4382,15 @@ test("production MCP previews and applies reviewed word omissions without alteri
     assert.deepEqual(after.timeline.sequence.titles.map((title: any) => title.text), ["first.", "second"]);
     assert.deepEqual(await readFile(evidencePath), evidence);
     assert.equal((await client.callTool({ name: "headless.decision.approved-execute-captions", arguments: { projectId, sequenceId, previewToken: approval.previewToken, approved: true } })).isError, true);
+    const newRevision = after.timeline.revision; const next = { projectId, sequenceId, expectedRevision: newRevision };
+    payload(await client.callTool({ name: "headless.brief.accept", arguments: { ...next, expectedDigest: draft.record.digest, confirmed: true } }));
+    const newSpeech = payload(await client.callTool({ name: "headless.analysis.pin", arguments: { ...pin, expectedRevision: newRevision, kind: "speech" } })).ref;
+    const newVad = payload(await client.callTool({ name: "headless.analysis.pin", arguments: { ...pin, expectedRevision: newRevision, kind: "vad" } })).ref;
+    const nextInput = { ...input, revision: newRevision, speechRef: newSpeech, vadRef: newVad };
+    const replan = payload(await client.callTool({ name: "headless.decision.plan", arguments: nextInput }));
+    assert.equal(replan.status, "available");
+    const overlap = await client.callTool({ name: "headless.decision.approved-preview-captions", arguments: { ...nextInput, planDigest: replan.plan.planDigest } });
+    assert.equal(overlap.isError, true); assert.match(toolErrorText(overlap), /CAPTION_PREVIEW_OVERLAP/);
+    assert.deepEqual(payload(await client.callTool({ name: "headless.project.inspect", arguments: { projectId } })).timeline, after.timeline);
   } finally { await client?.close(); await transport?.close(); await rm(directory, { recursive: true, force: true }); }
 });
