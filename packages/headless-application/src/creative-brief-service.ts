@@ -24,6 +24,7 @@ export interface HeadlessCreativeBriefOptions {
   withProjectLock<T>(projectId: string, operation: () => Promise<T>): Promise<T>;
   storeForProject(projectId: string): CreativeBriefStore;
   render?: { inspect(renderId: string): Promise<HeadlessRenderRecord>; reverify(renderId: string): Promise<HeadlessRenderReverification> };
+  inspectSourceSignal?: (input: { source: MediaSourceIdentity; startTime: RationalTime; durationTime: RationalTime; sampleRate: number; channels: number }) => Promise<"silent" | "nonzero" | "unavailable">;
 }
 
 export interface BriefRenderInspection {
@@ -32,7 +33,7 @@ export interface BriefRenderInspection {
   checks: { name: "duration" | "aspect-ratio" | "source-coverage" | "music" | "captions"; status: "matches" | "does-not-match" | "unavailable"; detail: string; expected?: unknown; observed?: unknown; nextStep?: string }[];
   binding?: { projectId: string; sequenceId: string; revision: ContextRevision; briefDigest: string; timelineDigest: string; artifactDigest: string };
   timelineMusic?: {
-    occurrences: { occurrenceId: string; mediaId?: string; sourceDigest?: string; startTime: RationalTime; durationTime: RationalTime; sourceStartTime?: RationalTime; enabled: boolean; gainDb?: number }[];
+    occurrences: { occurrenceId: string; mediaId?: string; sourceDigest?: string; sourceSignal?: "silent" | "nonzero" | "unavailable"; startTime: RationalTime; durationTime: RationalTime; sourceStartTime?: RationalTime; enabled: boolean; gainDb?: number }[];
     notice: string;
   };
   timelineCoverage?: Omit<ReturnType<typeof inspectBriefTimelineCoverage>, "checks"> & {
@@ -167,8 +168,33 @@ export class HeadlessCreativeBriefService {
             ...(occurrence.sourceStartTime ? { sourceStartTime: structuredClone(occurrence.sourceStartTime) } : {}),
             enabled: occurrence.enabled !== false, ...(occurrence.gainDb !== undefined ? { gainDb: occurrence.gainDb } : {}) };
         }),
-        notice: "Music-role occurrences in the render-bound timeline only; this does not verify rendered music or audibility. Other source audio may contain music.",
+        notice: "Music-role occurrences and bounded source signal in the render-bound timeline only; this does not verify rendered music or audibility. Other source audio may contain music.",
       } : undefined;
+      if (timelineMusic && this.options.inspectSourceSignal) {
+        for (const [index, item] of timelineMusic.occurrences.entries()) {
+          if (index >= 4) { item.sourceSignal = "unavailable"; continue; }
+          const matches = finalProject.timeline.resources.filter((resource) => resource.id === item.mediaId);
+          const resource = matches.length === 1 ? matches[0] : undefined;
+          const streams = resource?.metadata?.streams.filter((stream) => stream.kind === "audio") ?? [];
+          const stream = streams.length === 1 ? streams[0] : undefined;
+          const start = stream?.sourceRange?.start;
+          if (!resource?.source || resource.sourceKind !== "local-file" || !resource.sourceDigest || resource.mediaKind !== "audio"
+            || !stream?.sampleRate || !stream.channels || !start || !/^0+$/.test(start.value)) {
+            item.sourceSignal = "unavailable"; continue;
+          }
+          try {
+            item.sourceSignal = await this.options.inspectSourceSignal({ source: { mediaId: resource.id, source: resource.source,
+              sourceDigest: resource.sourceDigest, mediaKind: "audio" }, startTime: item.sourceStartTime ?? { value: "0", timescale: "1" },
+              durationTime: item.durationTime, sampleRate: stream.sampleRate, channels: stream.channels });
+          } catch { item.sourceSignal = "unavailable"; }
+        }
+        const finalSourceProject = await this.openTarget(input);
+        assertCreativeBriefProjectBinding(record.projectBinding!, finalSourceProject);
+        if (!isDeepStrictEqual(before.timeline, finalSourceProject.timeline) || !isDeepStrictEqual(original, await readRecord())) return unavailable();
+        const finalSourceVerification = await render.reverify(input.renderId);
+        if (finalSourceVerification.renderId !== input.renderId || finalSourceVerification.status !== "verified"
+          || !isDeepStrictEqual(observation, finalSourceVerification.observation)) return unavailable();
+      }
       const failed = checks.some((check) => check.status === "does-not-match") || coverage.checks.some((check) => check.status === "missing");
       return { status: failed ? "failed" : "incomplete", nativeAcceptance: "unavailable", checks, timelineCoverage, ...(timelineMusic ? { timelineMusic } : {}), reviewPrompts: [...record.brief.reviewPrompts], notice,
         binding: { projectId: input.projectId, sequenceId: input.sequenceId, revision: structuredClone(after.timeline.revision),

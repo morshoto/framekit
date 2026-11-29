@@ -137,8 +137,15 @@ timeline and does not establish what is visible or audible in the output.
 The `timelineMusic` list reports music-role occurrences, their placement,
 enabled state and uniquely registered source digest in that same bound timeline. An empty list means no occurrence has
 the music role; other source audio may still contain music. This list does not
-verify the content or audibility of the rendered mix. It is also included in
-`headless.evidence.inspect` when the artifact and edit observations are bound.
+verify the content or audibility of the rendered mix. For up to four music
+occurrences, `sourceSignal` reports `silent` only when the exact source range
+decodes to digital zero, `nonzero` when it contains a nonzero sample, or
+`unavailable` when it cannot be measured. The check requires one mono or stereo
+audio stream with zero start offset, sample-aligned bounds and at most 32 MiB of
+decoded samples; it checks the source digest before and after decoding. It does
+not establish that the source is music or that it is audible in the output.
+The list is also included in `headless.evidence.inspect` when the artifact and
+edit observations are bound.
 The overall result is `failed` when the reverified duration or aspect ratio does
 not match, or a required source range is missing from the bound timeline. It is
 `incomplete` when no such failure is established but other checks remain

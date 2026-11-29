@@ -2241,6 +2241,7 @@ test("production brief verification fails silent and absent output without guess
         assert.equal(inspection.timelineMusic.occurrences[0].occurrenceId, "bed");
         assert.equal(inspection.timelineMusic.occurrences[0].mediaId, music.resource.id);
         assert.equal(inspection.timelineMusic.occurrences[0].sourceDigest, music.resource.sourceDigest);
+        assert.equal(inspection.timelineMusic.occurrences[0].sourceSignal, "silent", "the exact placed source range is digital silence");
         assert.deepEqual(inspection.timelineMusic.occurrences[0].durationTime, { value: "2", timescale: "1" });
       }
       if (kind === "masked" || kind === "omitted") {

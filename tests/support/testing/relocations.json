@@ -2634,6 +2634,7 @@
       "\"render verification measures decoded mix true peak\"",
       "\"ffprobe verifier rejects a sparse video despite its nominal frame rate\"",
       "\"ffprobe verifier requires decoded frame count despite matching rate metadata\"",
+      "\"source signal checks exact sample ranges and source identity\"",
       "\"ffprobe verifier requires AAC for FFmpeg headless renders\"",
       "\"ffprobe verifier rejects output identity or bytes changing during verification\"",
       "\"render-and-verify preserves explicit unavailable state\""
