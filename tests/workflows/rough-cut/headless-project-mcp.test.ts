@@ -2381,6 +2381,17 @@ test("production stdio MCP persists and reopens the headless project and render 
     const reverified = payload(await client.callTool({ name: "headless.render.reverify", arguments: { renderId: render.renderId } }));
     assert.equal(reverified.status, "verified");
     assert.equal(reverified.observation.fileDigest, render.outcome.verification.artifact.fileDigest);
+    const frames = await client.callTool({ name: "headless.render.frames", arguments: { renderId: render.renderId, times: [0.25, 0.75] } });
+    const frameMetadata = payload(frames);
+    assert.equal(frameMetadata.renderId, render.renderId);
+    assert.equal(frameMetadata.artifactDigest, reverified.observation.fileDigest);
+    assert.deepEqual(frameMetadata.samples.map((item: any) => item.requestedSeconds), [0.25, 0.75]);
+    const images = (frames.content as Array<any>).filter((item) => item.type === "image");
+    assert.equal(images.length, 2);
+    assert.ok(images.every((image) => image.mimeType === "image/png" && Buffer.from(image.data, "base64").subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]))));
+    const outOfRange = await client.callTool({ name: "headless.render.frames", arguments: { renderId: render.renderId, times: [999] } });
+    assert.equal(outOfRange.isError, true);
+    assert.equal((outOfRange.content as Array<any>).some((item) => item.type === "image"), false);
     const recordPath = join(directory, "state", "projects", `${render.renderId}.json`);
     const originalRecord = await readFile(recordPath, "utf8");
     await writeFile(recordPath, JSON.stringify({ ...render, projectId: "different-project" }));
@@ -2399,6 +2410,9 @@ test("production stdio MCP persists and reopens the headless project and render 
     await writeFile(recordPath, originalRecord);
     const outputPath = join(directory, "mcp-final.mp4");
     await writeFile(outputPath, Buffer.concat([await readFile(outputPath), Buffer.from([0])]));
+    const changedFrames = await client.callTool({ name: "headless.render.frames", arguments: { renderId: render.renderId, times: [0.25] } });
+    assert.equal(changedFrames.isError, true);
+    assert.equal((changedFrames.content as Array<any>).some((item) => item.type === "image"), false);
     const changed = payload(await client.callTool({ name: "headless.render.reverify", arguments: { renderId: render.renderId } }));
     assert.equal(changed.status, "unavailable");
     assert.equal(changed.observation, undefined);
