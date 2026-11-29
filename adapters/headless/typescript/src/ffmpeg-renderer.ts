@@ -208,7 +208,6 @@ interface RenderModel {
   resources: Map<string, TimelineIrResource>;
   sourcePaths: string[];
   duration: number;
-  tailDuration: number;
   frameRate: { value: string; timescale: string };
   width: number;
   height: number;
@@ -329,7 +328,6 @@ async function prepareRenderModel(plan: FramekitRenderPlan): Promise<RenderModel
     resources,
     sourcePaths,
     duration,
-    tailDuration: Math.max(0, tailDuration),
     frameRate: structuredClone(plan.parameters.frameRate),
     width: plan.parameters.width,
     height: plan.parameters.height,
@@ -476,8 +474,7 @@ function buildFfmpegArguments(
 
   const transition = model.timeline.sequence.transitions?.[0];
   const videoBase = addVideoComposition(filters, videoLabels, model, transition);
-  const videoWithTail = addBlackVideoTail(filters, videoBase, model.tailDuration);
-  const videoOutput = addTitleOverlays(filters, videoWithTail, model, fontFile, titleTextFiles);
+  const videoOutput = addTitleOverlays(filters, videoBase, model, fontFile, titleTextFiles);
   let audioOutput: string | undefined;
   if (audioLabels.length > 0) audioOutput = addAudioComposition(filters, audioLabels, model, transition);
   if (musicLabels.length > 0) {
@@ -505,13 +502,6 @@ function addAudioMix(filters: string[], labels: string[], duration: number): str
   // Every music input is already padded through the sequence; avoid an
   // unbounded pad after the mix, which can stall FFmpeg under concurrency.
   filters.push(`${labels.join("")}amix=inputs=${labels.length}:duration=longest:dropout_transition=0:normalize=0,atrim=duration=${formatNumber(duration)},asetpts=PTS-STARTPTS[${output}]`);
-  return output;
-}
-
-function addBlackVideoTail(filters: string[], input: string, duration: number): string {
-  if (duration <= 1e-7) return input;
-  const output = "video-black-tail";
-  filters.push(`[${input}]tpad=stop_mode=add:stop_duration=${formatNumber(duration)}:color=black[${output}]`);
   return output;
 }
 
