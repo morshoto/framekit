@@ -185,6 +185,7 @@ const decisionPlanSchema = {
   agentCutProposals: z.array(z.object({ startTime: rationalTimeSchema, durationTime: rationalTimeSchema, rationale: z.string().trim().min(1).max(400), intent: z.enum(["silence", "filler", "semantic"]) }).strict().refine((value) => [value.startTime.value, value.startTime.timescale, value.durationTime.value, value.durationTime.timescale].every((part) => part.length <= 30))).max(10).optional(),
   caption: z.object({ style: z.string(), maxWordsPerGroup: z.number().int(), maxCharsPerLine: z.number().int(), maxLines: z.number().int(),
     emphasisWordIndices: z.array(z.number().int()).optional(), wordSeparator: z.enum([" ", ""]).optional(),
+    omitWordIndices: z.array(z.number().int().nonnegative()).max(500).optional(),
     wordCorrections: z.array(z.object({ wordIndex: z.number().int().nonnegative(), text: z.string().min(1).max(400) }).strict()).max(500).optional() }).strict(),
   music: z.object({ occurrenceId: z.string().min(1), music: evidenceSourceSchema.optional(), placement: evidenceRangeSchema,
     gainDb: z.number().finite().optional(), targetLane: z.number().int(), context: z.object({ speech: z.enum(["present", "absent", "unknown"]),

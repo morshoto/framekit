@@ -342,3 +342,48 @@ test("reviewers can correct caption words without changing transcript evidence o
     assert.equal((await planCaptionGroups(request, f.ref, f.current, f.artifacts, verifyLocalMediaSource)).status, "unavailable");
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
+
+test("reviewed word omissions preserve pinned evidence and exclude only selected words", async () => {
+  const f = await fixture();
+  try {
+    const before = await f.artifacts.get(f.ref.artifactDigest);
+    const original = await planCaptionGroups(f.request, f.ref, f.current, f.artifacts, verifyLocalMediaSource);
+    const request = { ...f.request, omitWordIndices: [1] };
+    const result = await planCaptionGroups(request, f.ref, f.current, f.artifacts, verifyLocalMediaSource);
+    assert.equal(original.status, "available"); assert.equal(result.status, "available");
+    if (original.status !== "available" || result.status !== "available") return;
+    assert.deepEqual(result.plan.groups.flatMap((group) => group.words.map((word) => word.text)), ["Hello", "Again"]);
+    assert.deepEqual(result.plan.omittedWords, [original.plan.groups[0]!.words[1]]);
+    assert.equal(result.plan.analysisRef.artifactDigest, f.ref.artifactDigest);
+    assert.notEqual(result.plan.inputDigest, original.plan.inputDigest);
+    assert.ok(result.plan.warnings.some((warning) => /omission.*review/i.test(warning)));
+    assert.deepEqual(await f.artifacts.get(f.ref.artifactDigest), before);
+    assert.deepEqual(await planCaptionGroups(f.request, f.ref, f.current, f.artifacts, verifyLocalMediaSource), original);
+    for (const omitWordIndices of [[1, 1], [-1], [99], [1.5]]) {
+      assert.notEqual((await planCaptionGroups({ ...f.request, omitWordIndices }, f.ref, f.current, f.artifacts, verifyLocalMediaSource)).status, "available");
+    }
+    const conflicting = { ...request, wordCorrections: [{ wordIndex: 1, text: "corrected" }] };
+    assert.notEqual((await planCaptionGroups(conflicting, f.ref, f.current, f.artifacts, verifyLocalMediaSource)).status, "available");
+    const emphasized = { ...request, emphasisWordIndices: [1] };
+    assert.notEqual((await planCaptionGroups(emphasized, f.ref, f.current, f.artifacts, verifyLocalMediaSource)).status, "available");
+    await writeFile(f.path, "changed source");
+    assert.equal((await planCaptionGroups(request, f.ref, f.current, f.artifacts, verifyLocalMediaSource)).status, "unavailable");
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
+
+test("omissions outside an occurrence fail and omitting every word proposes no titles", async () => {
+  const f = await fixture();
+  try {
+    const all = await planCaptionGroups({ ...f.request, emphasisWordIndices: [], omitWordIndices: [0, 1, 2] }, f.ref, f.current, f.artifacts, verifyLocalMediaSource);
+    assert.equal(all.status, "available");
+    if (all.status === "available") {
+      assert.deepEqual(all.plan.groups, []); assert.equal(all.plan.omittedWords?.length, 3);
+      assert.ok(all.plan.warnings.some((warning) => /all mapped.*omitted/i.test(warning)));
+    }
+    const trimmed = { ...f.snapshot.timeline.clips[0]!, sourceStart: 3, sourceStartTime: { value: "3", timescale: "1" }, duration: 1, durationTime: { value: "1", timescale: "1" } };
+    const snapshot = { ...f.snapshot, timeline: { ...f.snapshot.timeline, clips: [trimmed] } };
+    const outside = await planCaptionGroups({ ...f.request, snapshot, emphasisWordIndices: [], omitWordIndices: [0] }, f.ref, f.current, f.artifacts, verifyLocalMediaSource);
+    assert.equal(outside.status, "unavailable");
+    if (outside.status === "unavailable") assert.match(outside.reason, /omitted word.*outside/i);
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
