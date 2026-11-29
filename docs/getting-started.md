@@ -419,12 +419,13 @@ duration fails verification. Counting frames decodes the video and can increase
 verification time for long outputs.
 
 For an untransformed single-video timeline of 0.2 to 120 seconds without
-titles or transitions, verification also rejects an almost entirely black
-output if its unchanged registered source range is substantially non-black.
-Intentionally black source ranges are allowed. This narrow comparison does not
-verify visual content in other timelines or prove that a non-black output
-matches its source. If the comparison cannot be decoded, verification is
-unavailable.
+titles or transitions, verification also compares black output intervals of
+at least 0.2 seconds with the corresponding unchanged registered source range.
+It rejects an interval when the source is substantially non-black; intentional
+black source ranges are allowed. This narrow comparison does not verify visual
+content in other timelines or prove that a non-black output matches its source.
+The comparison is limited to eight black intervals and 30 seconds of analysis;
+if it cannot complete, verification is unavailable.
 
 Empty `timeline` for step 1:
 

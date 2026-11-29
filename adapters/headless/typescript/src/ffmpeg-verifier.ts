@@ -127,18 +127,29 @@ export class FfmpegRenderVerifier implements FramekitRenderArtifactVerifier {
       const source = singleUntransformedSource(plan);
       if (source) {
         try {
-          const blackOutput = await this.blackCoverage(outputPath, 0, source.duration, 0.999);
-          const frameTolerance = Math.max(2 / rationalSeconds(plan.parameters.frameRate), 0.05);
-          if (blackOutput >= source.duration - frameTolerance) {
+          const deadline = Date.now() + 30000;
+          const frameDuration = 1 / rationalSeconds(plan.parameters.frameRate);
+          const outputIntervals = await this.blackIntervals(outputPath, 0, source.duration, 0.999, deadline);
+          const candidates = outputIntervals.map(({ start, end }) => ({ start, end: Math.min(source.duration,
+            end + (source.duration - end <= frameDuration * 1.5 ? frameDuration : 0)) }))
+            .filter(({ start, end }) => end - start >= 0.2 - 1e-7);
+          if (candidates.length > 8) return unavailable("too many black intervals to compare with the source", "RENDER_VISUAL_CHECK_UNAVAILABLE");
+          if (candidates.length) {
             if (await digestFile(source.path) !== source.digest) return unavailable("registered source changed during visual verification", "RENDER_SOURCE_CHANGED");
-            const blackSource = await this.blackCoverage(source.path, source.start, source.duration, 0.5);
+            let mismatch: { start: number; end: number } | undefined;
+            for (const interval of candidates) {
+              const duration = interval.end - interval.start;
+              const sourceIntervals = await this.blackIntervals(source.path, source.start + interval.start, duration, 0.5, deadline);
+              const blackSource = sourceIntervals.reduce((sum, item) => sum + item.end - item.start, 0);
+              if (blackSource < duration / 2) { mismatch = interval; break; }
+            }
             if (await digestFile(source.path) !== source.digest) return unavailable("registered source changed during visual verification", "RENDER_SOURCE_CHANGED");
-            if (blackSource < source.duration / 2) {
-              checks.push({ name: "unexpected-black", passed: false, detail: "The output is almost entirely black while the bound, untransformed source range is substantially non-black; review the rendered content." });
+            if (mismatch) {
+              checks.push({ name: "unexpected-black", passed: false, detail: "A black output interval corresponds to a substantially non-black bound, untransformed source range; review the rendered content.", observed: mismatch });
             }
           }
         } catch {
-          return unavailable("could not inspect output and source for an unexpected full-black render", "RENDER_VISUAL_CHECK_UNAVAILABLE");
+          return unavailable("could not inspect output and source for unexpected black intervals", "RENDER_VISUAL_CHECK_UNAVAILABLE");
         }
       }
     }
@@ -171,18 +182,20 @@ export class FfmpegRenderVerifier implements FramekitRenderArtifactVerifier {
     return { status: passed ? "passed" : "failed", checks, artifact };
   }
 
-  private async blackCoverage(path: string, start: number, duration: number, pictureThreshold: number): Promise<number> {
+  private async blackIntervals(path: string, start: number, duration: number, pictureThreshold: number, deadline: number): Promise<Array<{ start: number; end: number }>> {
     const filter = `trim=start=${start}:duration=${duration},setpts=PTS-STARTPTS,blackdetect=d=0:pix_th=0.01:pic_th=${pictureThreshold}`;
-    const result = await execFileAsync(this.ffmpegPath, ["-hide_banner", "-nostats", "-v", "info", "-i", path, "-map", "0:v:0", "-an", "-vf", filter, "-progress", "pipe:1", "-f", "null", "-"], { env: this.environment, timeout: 30000, maxBuffer: 4 * 1024 * 1024 });
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw new Error("visual verification deadline exceeded");
+    const result = await execFileAsync(this.ffmpegPath, ["-hide_banner", "-nostats", "-v", "info", "-i", path, "-map", "0:v:0", "-an", "-vf", filter, "-progress", "pipe:1", "-f", "null", "-"], { env: this.environment, timeout: remaining, maxBuffer: 4 * 1024 * 1024 });
     const times = [...result.stdout.matchAll(/^out_time_us=(\d+)$/gm)].map((match) => Number(match[1]) / 1_000_000);
     if (!times.length || Math.max(...times) < duration - 0.1) throw new Error("incomplete visual decode");
-    let total = 0;
+    const intervals: Array<{ start: number; end: number }> = [];
     for (const match of result.stderr.matchAll(/black_start:([\d.]+)\s+black_end:([\d.]+)\s+black_duration:([\d.]+)/g)) {
       const begin = Number(match[1]); const end = Number(match[2]);
       if (!Number.isFinite(begin) || !Number.isFinite(end) || end < begin) throw new Error("invalid black interval");
-      total += end - begin;
+      intervals.push({ start: begin, end });
     }
-    return total;
+    return intervals;
   }
 
   private async truePeak(path: string): Promise<number | "-inf"> {
@@ -239,7 +252,7 @@ interface ProbeResult {
   format: { format_name: string; duration: number };
 }
 
-/** Only compare a whole black output when no supported visual edit can explain it. */
+/** Compare black intervals only when no supported visual edit can explain them. */
 function singleUntransformedSource(plan: FramekitRenderPlan): { path: string; digest: string; start: number; duration: number } | undefined {
   if (plan.renderer.id !== "ffmpeg-headless" || plan.timeline.sequence.titles?.length || plan.timeline.sequence.transitions?.length) return undefined;
   const clips = plan.timeline.sequence.occurrences.filter((item) => item.track === 0 && (item.role === undefined || item.role === "video"));

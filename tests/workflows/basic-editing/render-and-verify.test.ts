@@ -413,6 +413,7 @@ test("verification rejects a fully black replacement of a bright source but perm
       timeline.sequence.occurrences[0]!.durationTime = { value: String(seconds), timescale: "1" };
       timeline.sequence.occurrences[0]!.sourceStartTime = { value: String(sourceStart), timescale: "1" };
       timeline.resources = [fixtureResource("media-source", sourcePath, await digest(sourcePath))];
+      timeline.resources[0]!.metadata!.durationTime = { value: String(Math.max(2, seconds + sourceStart)), timescale: "1" };
       const request = createFramekitRenderRequest({ timeline, target: { projectId: timeline.project.id, sequenceId: timeline.sequence.id }, parameters: renderParameters(outputPath) });
       return createFramekitRenderPlan(request, { renderer: { id: "ffmpeg-headless", version: "1" }, features: { "local-media": "supported", "structural-edits": "supported" } });
     };
@@ -421,6 +422,15 @@ test("verification rejects a fully black replacement of a bright source but perm
     const bad = await verifier.verify(badPlan, createFramekitRenderResult(badPlan, { path: black, format: "mp4" }));
     assert.equal(bad.status, "failed");
     assert.equal(bad.checks.find((check) => check.name === "unexpected-black")?.passed, false);
+    const blackTail = join(directory, "red-then-black.mp4");
+    await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-y", "-i", source, "-vf", "drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill:enable=gte(t\\,1)", "-c:v", "libx264", "-c:a", "copy", blackTail]);
+    const tailPlan = await makePlan(source, blackTail);
+    const tail = await verifier.verify(tailPlan, createFramekitRenderResult(tailPlan, { path: blackTail, format: "mp4" }));
+    assert.equal(tail.status, "failed", "a black tail replacing a bright source interval must fail");
+    assert.equal(tail.checks.find((check) => check.name === "unexpected-black")?.passed, false);
+    const intendedTailPlan = await makePlan(blackTail, blackTail);
+    const intendedTail = await verifier.verify(intendedTailPlan, createFramekitRenderResult(intendedTailPlan, { path: blackTail, format: "mp4" }));
+    assert.equal(intendedTail.status, "passed", "a black tail present in the source must remain valid");
     const intendedPlan = await makePlan(black, black);
     const intended = await verifier.verify(intendedPlan, createFramekitRenderResult(intendedPlan, { path: black, format: "mp4" }));
     assert.equal(intended.status, "passed");
@@ -450,6 +460,14 @@ test("verification rejects a fully black replacement of a bright source but perm
     const brightRange = await verifier.verify(brightRangePlan, createFramekitRenderResult(brightRangePlan, { path: firstSecond, format: "mp4" }));
     assert.equal(brightRange.status, "failed", "source comparison must use the selected nonzero source offset");
     assert.equal(brightRange.checks.find((check) => check.name === "unexpected-black")?.passed, false);
+    const fourSeconds = join(directory, "four-seconds.mp4");
+    const manyIntervals = join(directory, "many-black-intervals.mp4");
+    await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "color=red:s=320x180:r=30:d=4", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=4", "-c:v", "libx264", "-threads", "1", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ar", "48000", "-ac", "1", "-t", "4", fourSeconds]);
+    await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-y", "-i", fourSeconds, "-vf", "drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill:enable=lt(mod(t\\,0.4)\\,0.2)", "-c:v", "libx264", "-c:a", "copy", manyIntervals]);
+    const manyPlan = await makePlan(fourSeconds, manyIntervals, 4);
+    const many = await verifier.verify(manyPlan, createFramekitRenderResult(manyPlan, { path: manyIntervals, format: "mp4" }));
+    assert.equal(many.status, "unavailable", `excess black intervals must not bypass the bounded visual check: ${JSON.stringify(many)}`);
+    assert.equal(many.error?.code, "RENDER_VISUAL_CHECK_UNAVAILABLE");
     const original = await readFile(source);
     try {
       await appendFile(source, Buffer.from([0]));
