@@ -356,6 +356,8 @@ export async function createEditDecisionPlan(request: EditDecisionPlanRequest, a
       if (captions.status !== "available") {
         if (captions.code !== "UNREPRESENTABLE_WORDS") return { status: "unavailable", reason: `Caption evidence: ${captions.reason}` };
         captionDecisions.push({ kind: "caption-unavailable", support: "unavailable", rationale: captions.reason });
+        captionDecisions.push(...(captions.omittedWords ?? []).map((word): EditDecision => ({ kind: "caption-word-omission", support: "unavailable", rationale: "Review the caller-supplied omission; pinned speech evidence is unchanged.", word: structuredClone(word), analysisRef: structuredClone(request.speechRef!) })));
+        if (captions.omittedWords?.length) captionWarnings.push("User-supplied caption omissions require review and do not alter the pinned transcript or speech evidence.");
       } else {
         captionDecisions.push(...(captions.plan.omittedWords ?? []).map((word): EditDecision => ({ kind: "caption-word-omission", support: "unavailable", rationale: "Review the caller-supplied omission; pinned speech evidence is unchanged.", word: structuredClone(word), analysisRef: structuredClone(captions.plan.analysisRef) })));
         captionDecisions.push(...captions.plan.groups.map((group): EditDecision => ({ kind: "caption", support: "unavailable", rationale: "Review mapped transcript text, timing and any emphasis before title placement.", range: structuredClone(group.sequenceRange), group, analysisRef: structuredClone(captions.plan.analysisRef) })));
