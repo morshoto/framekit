@@ -103,6 +103,14 @@ export function planMusic(request: MusicPlanRequest): MusicPlan {
   if (!Number.isFinite(request.gainDb) || request.gainDb > 0) return { ...base, decision: "unsupported", reason: "The requested music gain is invalid or amplifies the source." };
   const speechOverlap = request.speechMapping ? reviewSpeechOverlap(request.speechMapping, actual, range) : undefined;
   const warnings = ["Music gain is relative to the music source, not dialogue; compare levels and listen to the resulting mix.", "Verify rendered dialogue audibility and the resulting mix after any separately approved edit."];
+  warnings.push("Source audio may already contain music; analyze and listen before adding another track.");
+  for (const clip of actual.timeline.clips.filter((item) => item.role === "music")) {
+    if (!Number.isFinite(clip.start) || !Number.isFinite(clip.duration) || clip.duration <= 0) {
+      warnings.push(`Existing music occurrence ${clip.id} has unavailable timing; inspect it for overlap.`);
+    } else if (clip.start < range.end && clip.start + clip.duration > range.start) {
+      warnings.push(`Existing music occurrence ${clip.id} overlaps the proposed range at ${Math.max(clip.start, range.start)}–${Math.min(clip.start + clip.duration, range.end)} seconds; review the combined mix.`);
+    }
+  }
   if (request.context.audioEvidence === "unavailable") warnings.push("Audio analysis is unavailable; no mix quality is inferred.");
   else warnings.push("Supplied audio context is unverified by this music planner; no mix quality is inferred.");
   if (request.context.speech === "unknown") warnings.push("Speech presence is unknown; preserve the source mix until reviewed.");

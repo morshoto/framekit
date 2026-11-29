@@ -71,6 +71,10 @@ test("a music proposal identifies existing overlapping music", () => {
   assert.ok(plan.warnings.some((warning) => /prior-bed/.test(warning) && /overlap/i.test(warning)));
   assert.ok(plan.warnings.some((warning) => /source audio.*music/i.test(warning)));
   assert.equal(plan.reviewRequired, true);
+  const adjacent = { ...current, timeline: { ...current.timeline, clips: [{ ...existing, start: 30, duration: 1 }] } };
+  assert.equal(planMusic({ ...request, snapshot: adjacent }).warnings.some((warning) => /prior-bed.*overlap/i.test(warning)), false);
+  const uncertain = { ...current, timeline: { ...current.timeline, clips: [{ ...existing, duration: Number.NaN }] } };
+  assert.ok(planMusic({ ...request, snapshot: uncertain }).warnings.some((warning) => /prior-bed.*unavailable timing/i.test(warning)));
 });
 
 test("rejects changed briefs and reports unavailable or unsupported decisions", () => {
