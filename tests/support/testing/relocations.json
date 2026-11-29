@@ -3162,6 +3162,8 @@
       "\"a scoped lock reports a failed unawaited save\""
     ],
     "tests/integration/headless-project-mcp.test.ts": [
+      "\"trimming the final primary clip warns about a trailing gap\"",
+      "\"production MCP rejects a trailing gap created by trimming over music\"",
       "\"production MCP reports an unavailable render as an error\"",
       "\"production decision planning pins real FFmpeg source audio\"",
       "\"a lost save acknowledgement preserves recovery information for a committed headless edit\"",
@@ -3342,6 +3344,8 @@
       "\"dissolve metadata verification rejects mismatched probe data and changed files\""
     ],
     "tests/integration/headless-renderer.test.ts": [
+      "\"FFmpeg renderer rejects a trailing primary video gap\"",
+      "\"FFmpeg renderer rejects a trailing gap even when music continues\"",
       "\"FFmpeg renders differently scaled occurrences across cuts and dissolves\"",
       "\"FFmpeg renderer rejects caption text wider than the output\"",
       "\"FFmpeg renderer rejects vertically clipped titles\"",
@@ -3398,6 +3402,9 @@
   },
   "baselineNotes": "The pre-migration snapshot records the existing 184 TypeScript files and seven aggregate documentation files, plus the new focused-runner contract file introduced before relocation. Suite tags are preserved; golden/filler aliases add reviewed tags. Recorded at 37a92fa1 before the migration.",
   "removedTestNames": {
+    "tests/integration/headless-renderer.test.ts": [
+      "\"FFmpeg renderer fills a trailing video gap with black while music continues\""
+    ],
     "packages/runtime/test/project-store.test.ts": [
       "\"a stale lock left by a dead process is recovered after restart\""
     ],
