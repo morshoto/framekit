@@ -14,7 +14,7 @@ import { addRationalTimes, parseRational, subtractRationalTimes } from "../timel
 import { verifyAnalysisEvidence } from "./analysis-evidence.js";
 import type { AnalysisArtifactStore, AnalysisEvidenceContext, AnalysisRef, AnalysisSourceVerifier } from "./analysis-evidence.js";
 import { planCaptionGroups } from "./caption-planning.js";
-import type { CaptionGroup, CaptionPlanRequest } from "./caption-planning.js";
+import type { CaptionGroup, CaptionPlanRequest, CaptionWord } from "./caption-planning.js";
 import { assertBriefBinding, assertBriefSourceCoverage } from "./creative-brief.js";
 import type { AcceptedCreativeBrief, CreativeBrief } from "./creative-brief.js";
 import { planMusic } from "./music-planning.js";
@@ -50,6 +50,7 @@ export type EditDecision =
   | { kind: "caption"; support: "unavailable"; rationale: string; range: TimeRange; group: CaptionGroup; analysisRef: AnalysisRef }
   | { kind: "cut-unavailable"; support: "unavailable"; rationale: string }
   | { kind: "caption-unavailable"; support: "unavailable"; rationale: string }
+  | { kind: "caption-word-omission"; support: "unavailable"; rationale: string; word: CaptionWord; analysisRef: AnalysisRef }
   | { kind: "caption-omission"; support: "no-op"; rationale: string }
   | { kind: "caption-clarification"; support: "unavailable"; rationale: string }
   | { kind: "music-omission"; support: "no-op"; rationale: string; musicPlan: MusicPlan; audioRef?: AnalysisRef }
@@ -333,7 +334,7 @@ export async function createEditDecisionPlan(request: EditDecisionPlanRequest, a
     }
     const captionPolicy = request.brief.captionPolicy;
     const policyValue = captionPolicy.kind === "specified" ? captionPolicy.value.trim().toLowerCase() : undefined;
-    if (request.caption.wordCorrections?.length && (policyValue !== "basic" || !request.speechRef || !speechContext)) {
+    if ((request.caption.wordCorrections?.length || request.caption.omitWordIndices?.length) && (policyValue !== "basic" || !request.speechRef || !speechContext)) {
       return { status: "unavailable", reason: "Caption corrections require a basic caption plan and pinned speech evidence." };
     }
     const captionDecisions: EditDecision[] = [];
@@ -348,6 +349,7 @@ export async function createEditDecisionPlan(request: EditDecisionPlanRequest, a
       const captions = await planCaptionGroups({ ...request.caption, snapshot, projectId: request.projectId, timelineId: request.timelineId,
         revision: request.revision, occurrenceId: request.occurrenceId }, request.speechRef, speechContext, artifacts, verifySource);
       if (captions.status !== "available") return { status: "unavailable", reason: `Caption evidence: ${captions.reason}` };
+      captionDecisions.push(...(captions.plan.omittedWords ?? []).map((word): EditDecision => ({ kind: "caption-word-omission", support: "unavailable", rationale: "Review the caller-supplied omission; pinned speech evidence is unchanged.", word: structuredClone(word), analysisRef: structuredClone(captions.plan.analysisRef) })));
       captionDecisions.push(...captions.plan.groups.map((group): EditDecision => ({ kind: "caption", support: "unavailable", rationale: "Review mapped transcript text, timing and any emphasis before title placement.", range: structuredClone(group.sequenceRange), group, analysisRef: structuredClone(captions.plan.analysisRef) })));
       captionWarnings.push(...captions.plan.warnings);
     }
