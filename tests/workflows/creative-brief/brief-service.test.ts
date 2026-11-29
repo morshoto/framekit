@@ -81,6 +81,7 @@ test("brief render inspection binds current project and reverified artifact with
     assert.match(result.notice, /not.*(approval|execution)/i);
     observation.durationSeconds = 20; observation.width = 1920; observation.height = 1080;
     const mismatch = await service.inspectRender({ ...target, renderId: "render-fixture" });
+    assert.equal(mismatch.status, "failed", "a measured brief mismatch is a failure even while other checks are unavailable");
     assert.deepEqual(mismatch.checks.slice(0, 2).map((check) => check.status), ["does-not-match", "does-not-match"]);
     assert.ok(mismatch.checks.slice(0, 2).every((check) => check.nextStep));
     const initialProject = structuredClone(current);
@@ -419,6 +420,7 @@ test("render inspection binds source coverage gaps to the verified timeline with
       const draft = await service.create({ ...target, brief });
       await service.accept({ ...target, expectedDigest: draft.record.digest, confirmed: true });
       const result = await service.inspectRender({ ...target, renderId: "render-fixture" });
+      assert.equal(result.status, expected === "missing" ? "failed" : "incomplete");
       assert.equal(result.timelineCoverage?.checks[0]?.status, expected);
       assert.equal(result.timelineCoverage?.checks[0]?.sourceDigest, digest);
       if (expected === "missing") assert.match(result.timelineCoverage?.checks[0]?.nextStep ?? "", /review/i);
