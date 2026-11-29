@@ -141,6 +141,13 @@ segment is marked, while other protection is not evaluated. Partial or missing
 speech evidence does not produce observations. Transcription may omit fillers,
 so an empty list does not establish that no fillers were spoken. Review the
 actual speech, protection and context separately before considering any edit.
+To review an agent-suggested range, provide `agentCutProposals` with exact
+sequence `startTime`, `durationTime`, and a rationale, plus complete pinned
+`speechRef` and `vadRef`. The plan reports overlapping recognized words and
+VAD speech, withholds protected or required source coverage, and keeps these
+proposals distinct from native cuts. Missing or uncertain speech is not proof
+of safety. Use the headless decision preview and separate approval only after
+reviewing the speech and intended edit; this does not authorize native edits.
 To correct a recognized word in the caption proposal, supply
 `caption.wordCorrections` entries with the transcript `wordIndex` and replacement
 `text`. The plan keeps the original text, timing and analysis reference visible;
