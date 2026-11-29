@@ -46,3 +46,36 @@ test('fails closed on invalid reference timing or unsupported timing provenance'
   assert.throws(() => assessTranscription([{text:'word',start:1,end:1}], []), /reference/i);
   assert.throws(() => assessTranscription(ref, [], {referenceTiming:'claimed-truth'}), /timing/i);
 });
+
+test('reference windows preserve mixed-speaker order and exclude invalid or out-of-window words', async () => {
+  const { referenceWindow } = await import('../../../scripts/benchmarks/ai-editing/run-transcription-ami.mjs');
+  const result = referenceWindow([
+    {text:'later',start:61,end:61.2,speaker:'B'}, {text:'first',start:60.1,end:60.2,speaker:'A'},
+    {text:'outside',start:90,end:90.2,speaker:'C'}, {text:'zero',start:62,end:62,speaker:'D'},
+  ], 60, 30);
+  assert.deepEqual(result.map(item=>item.text), ['first','later']);
+  assert.ok(Math.abs(result[0].start-0.1)<1e-9);
+  assert.throws(()=>referenceWindow([], -1, 30), /window/i);
+});
+
+test('CLI emits screening metrics and refuses to overwrite output', async () => {
+  const { mkdtemp, readFile, rm, writeFile } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os'); const { join } = await import('node:path');
+  const { spawnSync } = await import('node:child_process');
+  const directory=await mkdtemp(join(tmpdir(),'framekit-transcription-score-'));
+  try {
+    const input=join(directory,'case.json'),output=join(directory,'output.json');
+    await writeFile(input,JSON.stringify({case:'sample',reference:ref,hypothesis:[{word:'um',start:0.5,end:0.8}]}));
+    const command=['scripts/benchmarks/ai-editing/score-transcriptions.mjs',output,input];
+    const first=spawnSync(process.execPath,command,{encoding:'utf8'});assert.equal(first.status,0,first.stderr);
+    const saved=JSON.parse(await readFile(output,'utf8'));assert.equal(saved.cases[0].metrics.filler.matched,1);
+    const second=spawnSync(process.execPath,command,{encoding:'utf8'});assert.notEqual(second.status,0);
+    assert.match(second.stderr,/EEXIST/);
+  } finally { await rm(directory,{recursive:true,force:true}); }
+});
+
+test('screens non-ASCII letters without treating them as verified hallucinations', () => {
+  const result = assessTranscription([{text:'hello',start:0,end:0.5}], [{text:'hello',start:0,end:0.5},{text:'測試測試',start:0.5,end:1}]);
+  assert.equal(result.hallucinations.nonAsciiLetterCount, 4);
+  assert.equal(result.hallucinations.verification, 'unavailable');
+});
