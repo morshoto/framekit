@@ -1088,7 +1088,7 @@ test("agent cut proposals report pinned speech overlap without mutation", async 
   const f = await fixture();
   try {
     const before = structuredClone(f.request.snapshot);
-    const input = { ...f.request, agentCutProposals: [{ startTime: { value: "12", timescale: "10" }, durationTime: { value: "3", timescale: "10" }, rationale: "Remove a false start." }] };
+    const input = { ...f.request, agentCutProposals: [{ startTime: { value: "1", timescale: "1" }, durationTime: { value: "1", timescale: "1" }, rationale: "Remove a false start.", intent: "semantic" as const }] };
     const result = await createEditDecisionPlan(input, f.artifacts, verifyLocalMediaSource, f.briefStore);
     assert.equal(result.status, "available");
     if (result.status !== "available") return;
@@ -1096,6 +1096,8 @@ test("agent cut proposals report pinned speech overlap without mutation", async 
     assert.ok(decision && decision.kind === "agent-cut");
     assert.equal(decision.reviewRequired, true);
     assert.equal(decision.support, "unavailable");
+    assert.equal(decision.boundaryAssessment.kind, "semantic-removal-candidate");
+    assert.equal(decision.boundaryAssessment.verification, "unverified");
     assert.equal(decision.candidate.rationale, "Remove a false start.");
     assert.ok(decision.candidate.evidence.some((e) => /hello/i.test(e)));
     assert.ok(decision.candidate.evidence.some((e) => /VAD.*speech/i.test(e)));
@@ -1115,7 +1117,7 @@ test("agent cut proposals report pinned speech overlap without mutation", async 
 test("agent cut proposals require verified speech and VAD evidence", async () => {
   const f = await fixture();
   try {
-    const input = { ...f.request, vadRef: undefined, vadContext: undefined, agentCutProposals: [{ startTime: { value: "12", timescale: "10" }, durationTime: { value: "3", timescale: "10" }, rationale: "Remove a false start." }] };
+    const input = { ...f.request, vadRef: undefined, vadContext: undefined, agentCutProposals: [{ startTime: { value: "12", timescale: "10" }, durationTime: { value: "3", timescale: "10" }, rationale: "Remove a false start.", intent: "semantic" as const }] };
     const result = await createEditDecisionPlan(input, f.artifacts, verifyLocalMediaSource, f.briefStore);
     assert.equal(result.status, "unavailable");
     const speechContext = { ...f.request.speechContext, range: { start: 0, end: 3 } };
@@ -1134,7 +1136,7 @@ test("agent cuts reject protected speech, stale source and malformed timing", as
     await f.index.save({ ...f.record, speech });
     const speechRef = await pinAnalysisEvidence(f.index, f.artifacts, f.request.speechContext, verifyLocalMediaSource);
     const vadRef = await pinAnalysisEvidence(f.index, f.artifacts, f.request.vadContext, verifyLocalMediaSource);
-    const proposal = { startTime: { value: "12", timescale: "10" }, durationTime: { value: "3", timescale: "10" }, rationale: "Remove a false start." };
+    const proposal = { startTime: { value: "12", timescale: "10" }, durationTime: { value: "3", timescale: "10" }, rationale: "Remove a false start.", intent: "semantic" as const };
     const request = { ...f.request, speechRef, vadRef, agentCutProposals: [proposal] };
     const protectedResult = await createEditDecisionPlan(request, f.artifacts, verifyLocalMediaSource, f.briefStore);
     assert.equal(protectedResult.status, "unavailable");
@@ -1159,7 +1161,7 @@ test("agent cuts cannot remove required source coverage", async () => {
     const brief = { ...f.request.brief, requiredContent: ["opening"], sourceCoverage: [{ requirement: "opening", sourceId: "m", sourceDigest: f.request.speechContext.source.sourceDigest, start: 0, end: 2 }] };
     const store = new JsonCreativeBriefStore(join(f.dir, "agent-coverage-brief.json"));
     const draft = await store.create("p", brief); await store.accept("p", draft.digest);
-    const proposal = { startTime: { value: "12", timescale: "10" }, durationTime: { value: "3", timescale: "10" }, rationale: "Remove a false start." };
+    const proposal = { startTime: { value: "12", timescale: "10" }, durationTime: { value: "3", timescale: "10" }, rationale: "Remove a false start.", intent: "semantic" as const };
     const result = await createEditDecisionPlan({ ...f.request, brief, accepted: acceptCreativeBrief(brief), agentCutProposals: [proposal] }, f.artifacts, verifyLocalMediaSource, store);
     assert.equal(result.status, "unavailable");
     if (result.status === "unavailable") assert.match(result.reason, /required source coverage/i);
@@ -1202,4 +1204,70 @@ test("invalid pause margins fail closed even without VAD evidence", async () => 
       if (result.status === "unavailable") assert.match(result.reason, /pause margin/i);
     }
   } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
+
+test("agent proposals reject cuts through recognized retained words", async () => {
+  const f=await fixture();
+  try {
+    const before=structuredClone(f.request.snapshot);
+    const result=await createEditDecisionPlan({...f.request,agentCutProposals:[{startTime:{value:"12",timescale:"10"},durationTime:{value:"3",timescale:"10"},rationale:"Remove false start.",intent:"semantic" as const}]},f.artifacts,verifyLocalMediaSource,f.briefStore);
+    assert.equal(result.status,"unavailable");
+    if(result.status==="unavailable") assert.match(result.reason,/PARTIAL_WORD/);
+    assert.deepEqual(f.request.snapshot,before);
+  } finally { await rm(f.dir,{recursive:true,force:true}); }
+});
+
+test("agent boundary assessment distinguishes partial words, fillers, semantic speech and uncertain silence", async () => {
+  const { assessAgentCutBoundaries } = await import("../../../packages/runtime/src/planning/agent-cut-boundaries.js");
+  const at=(value:number)=>({value:String(Math.round(value*1000)),timescale:"1000"});
+  const word=(text:string,start:number,end:number)=>({word:{text,start,end,confidence:0.99},sourceRange:{start,end},sequenceRange:{start,end,startTime:at(start),durationTime:at(end-start)},frameAlignedRange:{start,end}});
+  const segment=(start:number,end:number)=>({segment:{kind:"speech" as const,start,end},sourceRange:{start,end},sequenceRange:{start,end,startTime:at(start),durationTime:at(end-start)},frameAlignedRange:{start,end}});
+  const range=(start:number,end:number)=>({startTime:at(start),durationTime:at(end-start)});
+  const original=[word("either",20.16,20.4),word("open",20.4,20.9),word("open",20.9,22)];
+  const failed=assessAgentCutBoundaries({startTime:{value:"610",timescale:"30"},durationTime:{value:"6",timescale:"30"}},original,[segment(19.106,21.118)]);
+  assert.equal(failed.kind,"partial-word"); assert.equal(failed.start.insideWord,true); assert.equal(failed.end.insideWord,true);
+  const filler=assessAgentCutBoundaries(range(2,2.5),[word("um,",2,2.5)],[segment(2,2.5)]);
+  assert.equal(filler.kind,"complete-filler-candidate");assert.equal(filler.verification,"unverified");
+  assert.equal(assessAgentCutBoundaries(range(2,2.5),[word("hello",2,2.5)],[segment(2,2.5)]).kind,"semantic-removal-candidate");
+  assert.equal(assessAgentCutBoundaries(range(2,2.5),[],[segment(2,2.5)]).kind,"untranscribed-speech-uncertain");
+  assert.equal(assessAgentCutBoundaries(range(2,2.5),[],[]).kind,"silence-candidate-uncertain");
+  const gap=assessAgentCutBoundaries(range(22.2,22.4),original,[]);
+  assert.equal(gap.start.precedingWord?.text,"open");
+  assert.deepEqual(gap.start.precedingWord?.startTime,at(20.9));
+  assert.equal(gap.verification,"unverified");
+});
+
+test("agent filler and silence intents cannot delete recognized semantic speech", async () => {
+  const f=await fixture();
+  try {
+    for(const intent of ["silence","filler"] as const) {
+      const proposal={startTime:{value:"1",timescale:"1"},durationTime:{value:"1",timescale:"1"},rationale:"Remove a pause or filler.",intent};
+      const result=await createEditDecisionPlan({...f.request,agentCutProposals:[proposal]},f.artifacts,verifyLocalMediaSource,f.briefStore);
+      assert.equal(result.status,"unavailable");
+      if(result.status==="unavailable") assert.match(result.reason,/INTENT_CONFLICT/);
+    }
+  } finally {await rm(f.dir,{recursive:true,force:true});}
+});
+
+test("filler and apparent-silence intents remain unverified and retain exact ranges", async () => {
+  const f=await fixture();
+  try {
+    const speech={...f.record.speech,words:[f.record.speech.words[0]!,{text:"um",start:3,end:3.3,confidence:0.96},f.record.speech.words[1]!],
+      vadSegments:[f.record.speech.vadSegments[0]!,{kind:"speech" as const,start:3,end:3.3},f.record.speech.vadSegments[1]!]};
+    await f.index.save({...f.record,speech});
+    const speechRef=await pinAnalysisEvidence(f.index,f.artifacts,f.request.speechContext,verifyLocalMediaSource);
+    const vadRef=await pinAnalysisEvidence(f.index,f.artifacts,f.request.vadContext,verifyLocalMediaSource);
+    const common={...f.request,speechRef,vadRef};
+    for(const [intent,start,duration,kind] of [["filler","30","3","complete-filler-candidate"],["silence","24","4","silence-candidate-uncertain"]] as const) {
+      const proposal={intent,rationale:"Review this proposed cut.",startTime:{value:start,timescale:"10"},durationTime:{value:duration,timescale:"10"}};
+      const result=await createEditDecisionPlan({...common,agentCutProposals:[proposal]},f.artifacts,verifyLocalMediaSource,f.briefStore);
+      assert.equal(result.status,"available"); if(result.status!=="available") continue;
+      const cut=result.plan.decisions.find(d=>d.kind==="agent-cut");assert.ok(cut && cut.kind==="agent-cut");
+      assert.equal(cut.boundaryAssessment.kind,kind);assert.equal(cut.boundaryAssessment.verification,"unverified");
+      assert.deepEqual(cut.candidate.sequenceRange.startTime,proposal.startTime);assert.deepEqual(cut.candidate.sequenceRange.durationTime,proposal.durationTime);
+    }
+    const missing={startTime:{value:"1",timescale:"1"},durationTime:{value:"1",timescale:"1"},rationale:"No intent"};
+    const invalid=await createEditDecisionPlan({...common,agentCutProposals:[missing as any]},f.artifacts,verifyLocalMediaSource,f.briefStore);
+    assert.equal(invalid.status,"unavailable");
+  } finally {await rm(f.dir,{recursive:true,force:true});}
 });

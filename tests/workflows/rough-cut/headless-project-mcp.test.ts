@@ -4036,7 +4036,12 @@ test("approved reviewed headless cut executes once and independently reads back"
     assert.ok(fillerPlan.plan.warnings.some((warning: string) => /not safe removals/i.test(warning)));
     assert.notEqual(fillerPlan.plan.planDigest, plan.plan.planDigest);
     assert.deepEqual(payload(await client.callTool({ name: "headless.project.inspect", arguments: { projectId } })).timeline, beforeFillerPlan.timeline);
-    const agentInput = { ...input, agentCutProposals: [{ startTime: { value: "18", timescale: "30" }, durationTime: { value: "6", timescale: "30" }, rationale: "Review this spoken false start." }] };
+    const unsafeAgentInput = { ...input, agentCutProposals: [{ startTime: { value: "18", timescale: "30" }, durationTime: { value: "6", timescale: "30" }, rationale: "Remove a repeated phrase.", intent: "semantic" }] };
+    const unsafePlan = payload(await client.callTool({ name: "headless.decision.plan", arguments: unsafeAgentInput }));
+    assert.equal(unsafePlan.status, "unavailable");
+    assert.match(unsafePlan.reason, /AGENT_CUT_PARTIAL_WORD/);
+    assert.deepEqual(payload(await client.callTool({ name: "headless.project.inspect", arguments: { projectId } })).timeline, beforeFillerPlan.timeline);
+    const agentInput = { ...input, agentCutProposals: [{ startTime: { value: "15", timescale: "30" }, durationTime: { value: "15", timescale: "30" }, rationale: "Review this spoken false start.", intent: "semantic" }] };
     const agentPlan = payload(await client.callTool({ name: "headless.decision.plan", arguments: agentInput }));
     assert.equal(agentPlan.status, "available", agentPlan.reason);
     const agentIndex = agentPlan.plan.decisions.findIndex((item: any) => item.kind === "agent-cut");
