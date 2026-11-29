@@ -426,6 +426,23 @@ test("ffprobe verifier rejects a sparse video despite its nominal frame rate", a
   }
 });
 
+test("a valid 60 fps render satisfies the output-frame duration bound", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-60fps-duration-"));
+  try {
+    await execFileAsync(process.execPath, ["scripts/generate-headless-render-fixtures.mjs", directory], { cwd: repositoryRoot, env: process.env });
+    const timeline = await fixtureTimeline(directory);
+    const outputPath = join(directory, "valid.mp4");
+    const request = createFramekitRenderRequest({ timeline, target: { projectId: timeline.project.id, sequenceId: timeline.sequence.id },
+      parameters: { ...renderParameters(outputPath), frameRate: { value: "60", timescale: "1" } } });
+    const outcome = await renderAndVerifyFramekitProject(request, new FfmpegTimelineRenderer(), new FfmpegRenderVerifier());
+    assert.equal(outcome.status, "passed", JSON.stringify(outcome.verification));
+    const probe = JSON.parse((await execFileAsync(process.env.FFPROBE_BIN || "ffprobe", ["-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries", "stream=nb_read_frames,avg_frame_rate:format=duration", "-of", "json", outputPath])).stdout);
+    assert.equal(Number(probe.streams[0].nb_read_frames), 120);
+    assert.equal(probe.streams[0].avg_frame_rate, "60/1");
+    assert.ok(Math.abs(Number(probe.format.duration) - 2) <= 1 / 60);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
 test("ffprobe verifier rejects a container tail over one requested output frame", async () => {
   const directory = await mkdtemp(join(tmpdir(), "framekit-output-frame-tolerance-"));
   try {

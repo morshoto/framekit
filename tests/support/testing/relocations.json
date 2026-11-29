@@ -3090,6 +3090,7 @@
   "recordedAtCommit": "37a92fa1",
   "addedTestNames": {
     "tests/integration/render-and-verify.test.ts": [
+      "\"a valid 60 fps render satisfies the output-frame duration bound\"",
       "\"ffprobe verifier rejects a container tail over one requested output frame\"",
       "\"duration tolerance follows the output frame rate and cannot be widened\""
     ],
