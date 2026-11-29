@@ -36,6 +36,7 @@ export interface EditDecisionPlanRequest {
   speechContext?: AnalysisEvidenceContext;
   vadContext?: AnalysisEvidenceContext;
   audioContext?: AnalysisEvidenceContext;
+  pauseMarginSeconds?: number;
   includeFillerObservations?: boolean;
   agentCutProposals?: { startTime: RationalTime; durationTime: RationalTime; rationale: string }[];
   caption: Omit<CaptionPlanRequest, "snapshot" | "projectId" | "timelineId" | "revision" | "occurrenceId">;
@@ -159,6 +160,10 @@ export async function createEditDecisionPlan(request: EditDecisionPlanRequest, a
       verifySource = (source) => delegate(structuredClone(source));
     }
     if (!briefStore) return { status: "unavailable", reason: "Authoritative creative brief store is required." };
+    if (request.pauseMarginSeconds !== undefined && (!Number.isFinite(request.pauseMarginSeconds)
+      || request.pauseMarginSeconds < 0.1 || request.pauseMarginSeconds > 0.2)) {
+      return { status: "unavailable", reason: "Pause margin must be between 0.1 and 0.2 seconds." };
+    }
     if (request.includeFillerObservations !== undefined && typeof request.includeFillerObservations !== "boolean") return { status: "unavailable", reason: "Filler observation option must be boolean." };
     assertBriefBinding(request.accepted, request.brief);
     await assertCurrentAcceptedBrief(briefStore, request.projectId, request.accepted);
@@ -311,7 +316,7 @@ export async function createEditDecisionPlan(request: EditDecisionPlanRequest, a
         revision: request.revision, source: vadContext.source,
         sourceRange: { start: sourceStart, end: sourceStart + clip.duration, startTime: sourceStartTime, durationTime: clip.durationTime },
         sequenceRange: { start: clip.start, end: clip.start + clip.duration, startTime: clip.startTime, durationTime: clip.durationTime },
-        sequenceFrameDuration: snapshot.timeline.frameDuration }, request.vadRef, vadContext, artifacts, verifySource);
+        sequenceFrameDuration: snapshot.timeline.frameDuration, ...(request.pauseMarginSeconds !== undefined ? { pauseMarginSeconds: request.pauseMarginSeconds } : {}) }, request.vadRef, vadContext, artifacts, verifySource);
       if (cuts.status !== "available") return { status: "unavailable", reason: `Cut evidence: ${cuts.reason}` };
       const safe = cuts.plan.candidates.filter((candidate) => preservesRequiredCoverage(candidate, request, source));
       if (safe.length !== cuts.plan.candidates.length) cutWarnings.push("Some cut candidates were withheld because required source coverage would be lost or could not be verified.");

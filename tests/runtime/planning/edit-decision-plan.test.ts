@@ -1165,3 +1165,41 @@ test("agent cuts cannot remove required source coverage", async () => {
     if (result.status === "unavailable") assert.match(result.reason, /required source coverage/i);
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
+
+test("filler observations and custom pause margins coexist in a single reviewed plan", async () => {
+  const f = await fixture();
+  try {
+    const speech = { ...f.record.speech, words: [
+      { text: "Hello.", start: 1, end: 2, confidence: 0.98 },
+      { text: "um,", start: 3, end: 3.3, confidence: 0.99 },
+      { text: "Again", start: 4, end: 5, confidence: 0.96 },
+    ], vadSegments: [
+      { kind: "speech" as const, start: 1, end: 2 },
+      { kind: "speech" as const, start: 3, end: 3.3 },
+      { kind: "speech" as const, start: 4, end: 5 },
+    ] };
+    await f.index.save({ ...f.record, speech });
+    const speechRef = await pinAnalysisEvidence(f.index, f.artifacts, f.request.speechContext, verifyLocalMediaSource);
+    const vadRef = await pinAnalysisEvidence(f.index, f.artifacts, f.request.vadContext, verifyLocalMediaSource);
+    const base = { ...f.request, speechRef, vadRef, includeFillerObservations: true };
+    const normal = await createEditDecisionPlan(base, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    const shorter = await createEditDecisionPlan({ ...base, pauseMarginSeconds: 0.1 }, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    assert.equal(normal.status, "available"); assert.equal(shorter.status, "available");
+    if (normal.status !== "available" || shorter.status !== "available") return;
+    assert.ok(shorter.plan.decisions.some((item) => item.kind === "filler-observation" && item.word.text === "um,"));
+    assert.ok(shorter.plan.decisions.some((item) => item.kind === "cut"));
+    assert.ok(shorter.plan.warnings.some((warning) => /margin|listen/i.test(warning)));
+    assert.notEqual(normal.plan.planDigest, shorter.plan.planDigest);
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
+
+test("invalid pause margins fail closed even without VAD evidence", async () => {
+  const f = await fixture();
+  try {
+    for (const pauseMarginSeconds of [0.05, 0.21, Number.NaN]) {
+      const result = await createEditDecisionPlan({ ...f.request, vadRef: undefined, vadContext: undefined, pauseMarginSeconds }, f.artifacts, verifyLocalMediaSource, f.briefStore);
+      assert.equal(result.status, "unavailable");
+      if (result.status === "unavailable") assert.match(result.reason, /pause margin/i);
+    }
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
