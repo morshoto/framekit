@@ -426,6 +426,27 @@ test("ffprobe verifier rejects a sparse video despite its nominal frame rate", a
   }
 });
 
+test("ffprobe verifier rejects a container tail over one requested output frame", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-output-frame-tolerance-"));
+  try {
+    const outputPath = join(directory, "tail.mp4");
+    await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=red:s=320x180:r=60:d=2",
+      "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=2.04", "-c:v", "libx264", "-threads", "1", "-pix_fmt", "yuv420p", "-c:a", "aac", "-y", outputPath]);
+    const probe = JSON.parse((await execFileAsync(process.env.FFPROBE_BIN || "ffprobe", ["-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries", "stream=nb_read_frames,avg_frame_rate:format=duration", "-of", "json", outputPath])).stdout);
+    assert.equal(Number(probe.streams[0].nb_read_frames), 120);
+    assert.equal(probe.streams[0].avg_frame_rate, "60/1");
+    assert.ok(Number(probe.format.duration) - 2 > 1 / 60 && Number(probe.format.duration) - 2 < 0.05);
+    const timeline = minimalTimeline();
+    const request = createFramekitRenderRequest({ timeline, target: { projectId: timeline.project.id, sequenceId: timeline.sequence.id }, parameters: { ...renderParameters(outputPath), frameRate: { value: "60", timescale: "1" } } });
+    const plan = createFramekitRenderPlan(request, { renderer: { id: "ffmpeg-headless", version: "1" }, features: { "local-media": "supported", "structural-edits": "supported" } });
+    const result = createFramekitRenderResult(plan, { path: outputPath, format: "mp4" });
+    const verification = await new FfmpegRenderVerifier().verify(plan, result);
+    assert.equal(verification.checks.find((check) => check.name === "frame-count")?.passed, true);
+    assert.equal(verification.checks.find((check) => check.name === "duration")?.passed, false);
+    assert.equal(verification.status, "failed");
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
 test("ffprobe verifier requires decoded frame count despite matching rate metadata", async () => {
   const directory = await mkdtemp(join(tmpdir(), "framekit-frame-count-"));
   try {
