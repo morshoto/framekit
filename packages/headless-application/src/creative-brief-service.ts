@@ -27,7 +27,7 @@ export interface HeadlessCreativeBriefOptions {
 }
 
 export interface BriefRenderInspection {
-  status: "incomplete" | "unavailable";
+  status: "failed" | "incomplete" | "unavailable";
   nativeAcceptance: "unavailable";
   checks: { name: "duration" | "aspect-ratio" | "source-coverage" | "music" | "captions"; status: "matches" | "does-not-match" | "unavailable"; detail: string; expected?: unknown; observed?: unknown; nextStep?: string }[];
   binding?: { projectId: string; sequenceId: string; revision: ContextRevision; briefDigest: string; timelineDigest: string; artifactDigest: string };
@@ -145,7 +145,8 @@ export class HeadlessCreativeBriefService {
         ...(check.status === "missing" ? { nextStep: "Review a revised edit plan to include the required source range; separately approve any edit." }
           : check.status === "unavailable" ? { nextStep: "Verify the source identity and timeline placement, then inspect again." } : {}),
       })) };
-      return { status: "incomplete", nativeAcceptance: "unavailable", checks, timelineCoverage, reviewPrompts: [...record.brief.reviewPrompts], notice,
+      const failed = checks.some((check) => check.status === "does-not-match") || coverage.checks.some((check) => check.status === "missing");
+      return { status: failed ? "failed" : "incomplete", nativeAcceptance: "unavailable", checks, timelineCoverage, reviewPrompts: [...record.brief.reviewPrompts], notice,
         binding: { projectId: input.projectId, sequenceId: input.sequenceId, revision: structuredClone(after.timeline.revision),
           briefDigest: record.accepted.digest, timelineDigest: record.projectBinding!.timelineDigest, artifactDigest: observation.fileDigest } };
     });
@@ -161,7 +162,7 @@ export class HeadlessCreativeBriefService {
       : { status: "unavailable" as const, detail: "Duration correction requires a separately reviewed editorial decision; no cut or extension is proposed." };
     const unavailable = (): BriefRenderCorrectionPreview => ({ status: "unavailable", reviewRequired: true, duration, notice });
     const aspect = result.checks.find((check) => check.name === "aspect-ratio");
-    if (result.status !== "incomplete" || !result.binding || aspect?.status !== "does-not-match" || typeof aspect.expected !== "string"
+    if (result.status === "unavailable" || !result.binding || aspect?.status !== "does-not-match" || typeof aspect.expected !== "string"
       || !aspect.observed || typeof aspect.observed !== "object") return unavailable();
     const ratio = /^(\d+):(\d+)$/.exec(aspect.expected);
     const observed = aspect.observed as { width?: number; height?: number };

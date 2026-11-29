@@ -1480,14 +1480,15 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     inputSchema: { ...briefTargetSchema, sessionId: z.string().min(1), renderId: z.string().min(1) },
   }, async ({ sessionId, renderId, ...target }) => sessionResult(async () => {
     const inspection = await requireHeadlessBriefs().inspectRender({ ...target, renderId });
-    if (inspection.status !== "incomplete" || !inspection.binding) return { status: "unavailable", notice: "Current brief or artifact evidence is unavailable." };
+    if (inspection.status === "unavailable" || !inspection.binding) return { status: "unavailable", notice: "Current brief or artifact evidence is unavailable." };
     const render = await requireHeadlessProjects().inspectRender(renderId);
     const { artifactDigest, ...binding } = inspection.binding;
     const tracked = sessionEvidence.inspect(sessionId, binding, render);
     if (tracked.status !== "observed") return tracked;
     const current = await requireHeadlessBriefs().inspectTimelineCoverage(target);
     if (!isDeepStrictEqual(current.binding, binding)) return { status: "unavailable", notice: "Project or brief changed during evidence inspection." };
-    return { ...tracked, artifactDigest, briefChecks: inspection.checks, nativeAcceptance: "unavailable", conformance: "incomplete" };
+    return { ...tracked, artifactDigest, briefChecks: inspection.checks, ...(inspection.timelineCoverage ? { timelineCoverage: inspection.timelineCoverage } : {}),
+      nativeAcceptance: "unavailable", conformance: inspection.status };
   }));
 
   registerValidatedTool(server, "headless.brief.revise", {

@@ -130,6 +130,10 @@ When the artifact is bound and reverified, the response also includes per-source
 `timelineCoverage` for that exact render plan. A `missing` range identifies a
 timeline gap for review; `present` only means the source range is placed in the
 timeline and does not establish what is visible or audible in the output.
+The overall result is `failed` when the reverified duration or aspect ratio does
+not match, or a required source range is missing from the bound timeline. It is
+`incomplete` when no such failure is established but other checks remain
+unavailable; neither status certifies rendered source, music or caption content.
 For same-process headless tracking, `headless.evidence.begin` starts at an
 explicitly confirmed, accepted brief and current revision; previous project
 history is outside its scope. After separately approving edits and rendering,
