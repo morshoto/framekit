@@ -8,18 +8,13 @@ on:
     issues:
         types: [opened, reopened, closed, labeled, unlabeled, milestoned, demilestoned]
     workflow_dispatch:
-        inputs:
-            pr_number:
-                description: 'Repair milestone for this same-repository PR; leave empty for project backfill'
-                required: false
-                type: string
     schedule:
         - cron: "17 * * * *"
 
 jobs:
     warn-future-blockers:
         if: >-
-            github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.event.inputs.pr_number == '') ||
+            github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
             (github.event_name == 'issues' && contains(fromJson('["opened", "reopened", "milestoned", "demilestoned"]'), github.event.action))
         permissions:
             contents: read
@@ -61,32 +56,9 @@ jobs:
                   repo-token: ${{ secrets.GITHUB_TOKEN }}
                   configuration-path: .github/labels/labeling-files.yaml
 
-    sync-pull-request-milestone:
-        if: >-
-            (github.event_name == 'workflow_dispatch' && github.event.inputs.pr_number != '') ||
-            (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
-            (github.event_name == 'pull_request_target' && github.event.pull_request.head.repo.full_name != github.repository)
-        permissions:
-            contents: read
-            issues: write
-            pull-requests: write
-        runs-on: ubuntu-latest
-        steps:
-            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-              with:
-                  ref: ${{ github.event.repository.default_branch }}
-                  persist-credentials: false
-            - name: Sync linked issue milestone
-              run: node scripts/sync-pr-milestone.mjs
-              env:
-                  GITHUB_REPOSITORY: ${{ github.repository }}
-                  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-                  GITHUB_EVENT_PATH: ${{ github.event_path }}
-                  GITHUB_API_URL: ${{ github.api_url }}
-
     sync-project-status:
         if: >-
-            (github.event_name == 'workflow_dispatch' && github.event.inputs.pr_number == '') ||
+            github.event_name == 'workflow_dispatch' ||
             (github.event_name == 'issues' && (
               contains(fromJSON('["opened","reopened","closed","milestoned","demilestoned"]'), github.event.action) ||
               (contains(fromJSON('["labeled","unlabeled"]'), github.event.action) &&
