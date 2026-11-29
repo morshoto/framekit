@@ -189,6 +189,15 @@ To correct a recognized word in the caption proposal, supply
 `caption.wordCorrections` entries with the transcript `wordIndex` and replacement
 `text`. The plan keeps the original text, timing and analysis reference visible;
 the correction itself still requires review and changes the plan digest.
+To omit a recognized word from the displayed captions, provide its pinned
+transcript index in `caption.omitWordIndices`. The decision plan retains the
+original word, confidence, source and sequence timing, and analysis reference
+as a `caption-word-omission` for review; it does not remove or authenticate the
+speech evidence. Omissions change the plan digest and must be supplied again
+when replanning. Omitting all mapped words proposes no caption titles. An
+omitted word cannot also be corrected or emphasized. Existing title replacement
+still requires a separately reviewed supported preview, and regrouped ranges
+may make exact replacement unavailable.
 Music capability and speech-presence inputs are caller-supplied context, not
 independent capability discovery or verified speech detection.
 
