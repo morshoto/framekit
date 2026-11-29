@@ -49,6 +49,19 @@ test("explicit no music is honored and preference ambiguity is exposed", () => {
   assert.equal(planMusic({ ...request, brief: unspecified, accepted: acceptCreativeBrief(unspecified) }).decision, "needs-review");
 });
 
+test("no-music policy requires review when timeline already contains music", () => {
+  const silentBrief = { ...brief, musicPolicy: { kind: "specified" as const, value: "none" } };
+  const existing = { id: "existing-bed", mediaId: "music", name: "Existing bed", start: 5, duration: 10, track: 1,
+    role: "music" as const, startTime: { value: "5", timescale: "1" }, durationTime: { value: "10", timescale: "1" } };
+  const current = { ...snapshot, timeline: { ...snapshot.timeline, clips: [existing] } };
+  const plan = planMusic({ ...request, snapshot: current, brief: silentBrief, accepted: acceptCreativeBrief(silentBrief) });
+  assert.equal(plan.decision, "needs-review");
+  assert.match(plan.reason, /existing.*music/i);
+  assert.ok(plan.warnings.some((warning) => /existing-bed/.test(warning) && /5/.test(warning) && /15/.test(warning)));
+  assert.equal(plan.placement, undefined);
+  assert.equal(plan.reviewRequired, true);
+});
+
 test("rejects changed briefs and reports unavailable or unsupported decisions", () => {
   assert.throws(() => planMusic({ ...request, brief: { ...brief, theme: "changed" } }), /STALE_BRIEF/);
   assert.equal(planMusic({ ...request, music: undefined }).decision, "unavailable");
