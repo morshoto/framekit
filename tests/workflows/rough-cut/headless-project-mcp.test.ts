@@ -4089,6 +4089,15 @@ test("approved reviewed headless cut executes once and independently reads back"
     assert.ok(fillerPlan.plan.warnings.some((warning: string) => /not safe removals/i.test(warning)));
     assert.notEqual(fillerPlan.plan.planDigest, plan.plan.planDigest);
     assert.deepEqual(payload(await client.callTool({ name: "headless.project.inspect", arguments: { projectId } })).timeline, beforeFillerPlan.timeline);
+    for (const start of ["0", "144"]) {
+      const edgeInput = { ...input, agentCutProposals: [{ startTime: { value: start, timescale: "30" }, durationTime: { value: "6", timescale: "30" }, rationale: "Review edge trim." }] };
+      const edgePlan = payload(await client.callTool({ name: "headless.decision.plan", arguments: edgeInput }));
+      assert.equal(edgePlan.status, "available", edgePlan.reason);
+      const edgeIndex = edgePlan.plan.decisions.findIndex((item: any) => item.kind === "agent-cut");
+      const edgePreview = payload(await client.callTool({ name: "headless.decision.approved-preview-cut", arguments: { ...edgeInput, planDigest: edgePlan.plan.planDigest, candidateIndex: edgeIndex } }));
+      assert.equal(edgePreview.scope, "headless-preview");
+      assert.equal((await client.callTool({ name: "headless.decision.approved-execute-cut", arguments: { projectId, sequenceId, previewToken: edgePreview.previewToken, approved: false } })).isError, true);
+    }
     const agentInput = { ...input, agentCutProposals: [{ startTime: { value: "18", timescale: "30" }, durationTime: { value: "6", timescale: "30" }, rationale: "Review this spoken false start." }] };
     const agentPlan = payload(await client.callTool({ name: "headless.decision.plan", arguments: agentInput }));
     assert.equal(agentPlan.status, "available", agentPlan.reason);
@@ -4316,4 +4325,27 @@ test("approved reviewed headless cut executes once and independently reads back"
       assert.equal(recognized.stdout.trim().toLowerCase(), "again");
     }
   } finally { if (connection) { await connection.client.close(); await connection.transport.close(); } await rm(directory, { recursive: true, force: true }); }
+});
+
+test("reviewed agent cuts can trim either occurrence edge with verified ripple", async () => {
+  const { reviewedCutOperations, verifyReviewedCutReadback } = await import("../../../apps/mcp-server/src/headless-decision-cut.js");
+  const { EditingSession } = await import("../../../packages/runtime/src/index.js");
+  const before = emptyTimeline(); before.resources.push({id:"m",name:"Source",mediaKind:"video"});
+  const clip = { id: "a", name: "A", mediaId: "m", role: "video" as const, track: 0, startTime: {value:"0",timescale:"1"}, durationTime:{value:"10",timescale:"1"},sourceStartTime:{value:"5",timescale:"1"} };
+  before.sequence.occurrences=[clip,{...clip,id:"b",startTime:{value:"10",timescale:"1"}}]; before.sequence.durationTime={value:"20",timescale:"1"};
+  const digest=`sha256:${"a".repeat(64)}`;
+  for (const start of [0, 9]) {
+    const candidate={occurrenceId:"a",sequenceRange:{start,end:start+1,startTime:{value:String(start),timescale:"1"},durationTime:{value:"1",timescale:"1"}},sourceRange:{start:5+start,end:6+start,startTime:{value:String(5+start),timescale:"1"},durationTime:{value:"1",timescale:"1"}}};
+    const ops=reviewedCutOperations(before,candidate,digest);
+    assert.equal(ops[0]?.type,"split-occurrence");
+    const actual = EditingSession.create({base:before}).preview(ops).after;
+    assert.doesNotThrow(()=>verifyReviewedCutReadback(before,actual,candidate,digest));
+    const after=structuredClone(before);after.sequence.durationTime={value:"19",timescale:"1"};
+    after.sequence.occurrences=[{...clip,id:start===0?`decision-cut-${"a".repeat(16)}-right`:"a",durationTime:{value:"9",timescale:"1"},sourceStartTime:{value:String(start===0?6:5),timescale:"1"}}, {...clip,id:"b",startTime:{value:"9",timescale:"1"}}];
+    assert.doesNotThrow(()=>verifyReviewedCutReadback(before,after,candidate,digest));
+    after.sequence.occurrences[0]!.sourceStartTime={value:"7",timescale:"1"};
+    assert.throws(()=>verifyReviewedCutReadback(before,after,candidate,digest),/READBACK_MISMATCH/);
+  }
+  const entire={occurrenceId:"a",sequenceRange:{start:0,end:10,startTime:{value:"0",timescale:"1"},durationTime:{value:"10",timescale:"1"}},sourceRange:{start:5,end:15,startTime:{value:"5",timescale:"1"},durationTime:{value:"10",timescale:"1"}}};
+  assert.throws(()=>reviewedCutOperations(before,entire,digest),/UNAVAILABLE/);
 });
