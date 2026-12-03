@@ -76,6 +76,191 @@ The observed calls included `headless.project.create`, `headless.media.register`
 
 The `framekit-local` output played through in QuickTime. This is not evidence of a native Final Cut edit or published-plugin installation; check your installed server version when reproducing the prompt.
 
+## Candidate: review an interview short
+
+This separate, headless walkthrough uses a release-candidate package and real
+speech. The commands and output below describe one macOS run with Node.js
+22.23.5, FFmpeg 9.0.2 and a locally built Framekit 0.3.0 candidate; they do not
+assert that 0.3.0 has been published. Use a fresh directory and a package from
+a candidate you trust. After publication, obtain the matching package through
+[Installation](/en/docs/installation/) and verify its identity before editing.
+
+The interview is NASA's [ISS astronaut video package](https://svs.gsfc.nasa.gov/14622/).
+Check [NASA's media guidance](https://www.nasa.gov/nasa-brand-center/images-and-media/)
+and any third-party or identifiable-person rights before sharing an output;
+this walkthrough does not imply NASA endorsement. The observed music was
+[“Isolated” by Kevin MacLeod](https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100792),
+licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+When sharing a video with that track, credit the title, author, source and
+license and indicate that the track was shortened, faded and mixed under speech.
+
+From a new directory, prepare the two inputs. These commands write only in that
+directory; verify the download hashes before converting the files:
+
+```sh
+mkdir framekit-interview-example
+cd framekit-interview-example
+curl -fL -A 'Mozilla/5.0' -o nasa-full.webm 'https://svs.gsfc.nasa.gov/vis/a010000/a014600/a014622/VIDEO_PACKAGE_6%3A_ISS_Astronaut_Video_.webm'
+curl -fL -o isolated.mp3 'https://incompetech.com/music/royalty-free/mp3-royaltyfree/Isolated.mp3'
+shasum -a 256 nasa-full.webm isolated.mp3
+```
+
+The observed source hashes were
+`7169612e99eb51a0f3d19e4d25b099f96e8341e437e7cca4a8ed3cc738549389`
+for the NASA file and
+`e9fd0ea8bf305cfc03bccea597e0e7153d4c0bd5c065ed69d8d25b18f1db8510`
+for the music. Stop and investigate if either differs. The resulting files
+below are new derivatives, not the original downloads:
+
+```sh
+ffmpeg -v error -i nasa-full.webm -t 52.4 -vf 'fps=30,scale=640:360' -c:v libx264 -preset veryfast -pix_fmt yuv420p -c:a aac -ar 48000 interview.mp4
+ffmpeg -v error -i isolated.mp3 -t 46 -af 'afade=t=in:st=0:d=0.5,afade=t=out:st=45:d=1' -ar 44100 -ac 2 -c:a pcm_s16le music.wav
+shasum -a 256 interview.mp4 music.wav
+```
+
+With the observed FFmpeg build, their hashes were
+`43f28a2f315d561228cbca5d4d708ec4efad83aa17625327c413bff5b804dd5c`
+and `1c2ffa0eec8c31a6c041ab4bb01eb0df19f0a28816a083941cc99a6cb35645a2`,
+respectively. Other encoder builds can produce different bytes: record the
+actual hashes and check that the registered sources retain those identities.
+
+Install the **local candidate tarball** into a separate client directory; do
+not use an unpublished registry version as evidence of a candidate:
+
+```sh
+mkdir client
+npm install --prefix client --no-save --no-package-lock /absolute/path/to/morshoto-framekit-0.3.0.tgz @modelcontextprotocol/sdk@1.32.2
+cat client/node_modules/@morshoto/framekit/dist-package/apps/mcp-server/src/build-identity.json
+```
+
+The observed candidate was commit `d24989ac0c2c1221faf3a2e4ccd44c76ed87cf0b`;
+the local tarball SHA-256 was
+`2712f50f63c5ccdf58228f939c9b37fde0adfe18fc0bfaa0baaa8419a3e83c3e`.
+These identify that observation, not a later candidate or published release.
+
+To check that a clean SDK client can start the installed server, run the
+following from inside `client`. It uses a new local state directory and closes
+the connection after reporting the server name and version:
+
+```sh
+cd client
+node --input-type=module <<'NODE'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { resolve } from 'node:path';
+const transport = new StdioClientTransport({
+  command: process.execPath,
+  args: [resolve('node_modules/@morshoto/framekit/bin/framekit.mjs'),
+    'mcp', '--editor', 'final-cut-live'],
+  env: { ...process.env, FRAMEKIT_EDITOR: 'final-cut-live',
+    FRAMEKIT_AUTO_CONNECT: '0', FRAMEKIT_FINAL_CUT_HEADLESS: '1',
+    FRAMEKIT_FINAL_CUT_NATIVE_WRITES: '0',
+    FRAMEKIT_FINAL_CUT_SOCKET: resolve('no-native.sock'),
+    FRAMEKIT_FCPXML_PATH: '', FRAMEKIT_STATE_DIR: resolve('state') },
+});
+const client = new Client({ name: 'framekit-startup-check', version: '1' });
+await client.connect(transport);
+console.log(JSON.stringify(client.getServerVersion()));
+await client.close();
+await transport.close();
+NODE
+cd ..
+```
+
+The observed response was `{"name":"framekit","version":"0.3.0"}`. This
+startup check does not configure an AI client or establish editing success.
+
+To connect an AI client, add a **new** stdio server entry to its existing
+configuration; do not replace an existing entry. The following TOML shape is
+for a Codex client. Replace every `/absolute/...` placeholder with the actual
+path on your machine and select a name that does not collide with another
+server. Its `PATH` must include the Python environment containing the pinned
+Whisper/VAD dependencies, Node and FFmpeg. The state directory must be new and
+separate from existing projects.
+
+```toml
+[mcp_servers.framekit-candidate]
+command = "/absolute/path/to/node"
+args = ["/absolute/path/to/client/node_modules/@morshoto/framekit/bin/framekit.mjs", "mcp", "--editor", "final-cut-live"]
+
+[mcp_servers.framekit-candidate.env]
+FRAMEKIT_EDITOR = "final-cut-live"
+FRAMEKIT_AUTO_CONNECT = "0"
+FRAMEKIT_FINAL_CUT_HEADLESS = "1"
+FRAMEKIT_FINAL_CUT_NATIVE_WRITES = "0"
+FRAMEKIT_FINAL_CUT_SOCKET = "/absolute/path/to/no-native.sock"
+FRAMEKIT_FCPXML_PATH = ""
+FRAMEKIT_STATE_DIR = "/absolute/path/to/new-state"
+PATH = "/absolute/path/to/venv/bin:/absolute/path/to/node/bin:/opt/homebrew/bin:/usr/bin:/bin"
+FRAMEKIT_SPEECH_ANALYZER = "/absolute/path/to/runtime/speech-analyzer-wrapper.mjs"
+FRAMEKIT_SPEECH_BACKEND = "/absolute/path/to/runtime/whisper-speech-backend.py"
+FRAMEKIT_WHISPER_BACKEND = "mlx-whisper"
+FRAMEKIT_WHISPER_MODEL = "/absolute/path/to/prepared-model"
+FRAMEKIT_SPEECH_ANALYZER_VERSION = "YOUR_PINNED_PROVIDER_VERSION"
+FRAMEKIT_SPEECH_ANALYZER_MODEL_ID = "YOUR_PINNED_MODEL_REVISION"
+FRAMEKIT_SILERO_VAD_MODEL = "/absolute/path/to/silero_vad.jit"
+FRAMEKIT_SILERO_VAD_SHA256 = "YOUR_MODEL_SHA256"
+FRAMEKIT_SPEECH_REQUIRE_VAD = "1"
+HF_HUB_OFFLINE = "1"
+FRAMEKIT_SPEECH_ENV_ALLOWLIST = "PATH,HOME,FRAMEKIT_SPEECH_BACKEND,FRAMEKIT_WHISPER_BACKEND,FRAMEKIT_WHISPER_MODEL,FRAMEKIT_SPEECH_ANALYZER_VERSION,FRAMEKIT_SPEECH_ANALYZER_MODEL_ID,FRAMEKIT_SILERO_VAD_MODEL,FRAMEKIT_SILERO_VAD_SHA256,FRAMEKIT_SPEECH_REQUIRE_VAD,HF_HUB_OFFLINE"
+```
+
+Here `runtime` is the installed package's
+`client/node_modules/@morshoto/framekit/dist-package/apps/mcp-server/runtime`
+directory. Confirm that the client launches this exact installed path and that
+the embedded version and commit match the candidate; a tarball filename alone
+is not runtime identity. Prepare and verify the local model and dependencies
+using the repository's [speech analyzer guide](https://github.com/morshoto/framekit/blob/main/docs/getting-started.md).
+The observed run used mlx-whisper 0.4.3, model revision
+`a4aaeec0636e6fef84abdcbe3544cb2bf7e9f6fb`, and Silero VAD 6.2.1. Other
+configurations can yield different plans. Restart the client after adding the
+entry. Do not proceed with a guessed transcript when the provider is unavailable.
+
+In a client connected to that server, an example request is:
+
+```text
+Create a disposable headless interview short from interview.mp4 and music.wav.
+First show a 30–60 second, 16:9 brief that retains the eclipse question and
+answer and preserves speech. Wait for my approval. Register and inspect the
+sources, analyze the actual speech, and show a revision-bound plan including
+uncertainties before any edit. Use basic captions and propose music from 0 to
+46 seconds at -24 dB; do not infer that the mix is audible or safe. Preview
+each edit and wait for my approval before applying it.
+
+Render a new MP4 and export a create-only versioned FCPXML to new paths. Inspect
+representative actual frames across the captions, including places with faces
+or existing text. Group timestamped samples into contact sheets and inspect
+ambiguous cases at full size; do not infer unseen frames from thumbnails. If a
+caption obscures important content, propose and review an adjustment, render
+again, and inspect the affected frames. Show me the final video for subtitle,
+ending and audio review. Record the source and output
+hashes, revisions, approvals, provider/model identity and independent ffprobe
+results. Report missing or uncertain evidence as unavailable. Do not open or
+modify Final Cut Pro.
+```
+
+In one observed candidate run, a user approved the brief and reviewed the
+52.4-second proposal. The installed server produced a video with 1,572 decoded
+frames at 30 fps and a versioned FCPXML; independent XML inspection matched 29
+caption texts and timings to the timeline. The user accepted the subtitle
+appearance and ending. Speech detection marked the ending as continuous
+speech, so the human review is not an automatically verified safe cut. The
+added music ended at 46 seconds. These observations are not a guarantee for
+another run, and this prompt itself has not yet been independently exercised
+as a fresh-client end-to-end tutorial.
+
+To check your own output, substitute its path below:
+
+```sh
+ffprobe -v error -count_frames -show_entries stream=codec_type,nb_read_frames,avg_frame_rate,duration -of json output.mp4
+shasum -a 256 output.mp4 output.fcpxml
+```
+
+Compare the reported duration and frame count to the approved timeline and
+review the actual output. Metadata and a matching XML structure do not prove
+that the video is perceptually correct. FCPXML is an interchange artifact, not
+proof of import, playback, editability or Undo in Final Cut Pro.
+
 ## If something fails
 
 Check the first failing message and installed versions. If the client reports “Framekit server not found”, run the pinned install command above from the example directory and try the setup again. Missing FFmpeg, an encoder, or a renderer capability can prevent rendering. Use [Troubleshooting](/en/docs/troubleshooting/) for symptom-based checks and the [Error Reference](/en/docs/error-reference/) for coded errors. The MP4 is a headless output; FCPXML is a separate handoff artifact, and neither proves import, playback, or an edit in Final Cut Pro.
