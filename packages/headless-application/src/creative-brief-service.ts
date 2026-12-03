@@ -90,17 +90,18 @@ export class HeadlessCreativeBriefService {
   async inspectRender(input: CreativeBriefTarget & { renderId: string }): Promise<BriefRenderInspection> {
     input = structuredClone(input);
     const notice = "Point-in-time comparison only; this does not authenticate the render record, editing approvals or execution, establish full brief conformance, or verify native editing.";
-    const checks: BriefRenderInspection["checks"] = [
+    const unavailableChecks: BriefRenderInspection["checks"] = [
       { name: "duration", status: "unavailable", detail: "A current bound artifact has not been verified.", nextStep: "Reverify a render of the accepted target revision." },
       { name: "aspect-ratio", status: "unavailable", detail: "A current bound artifact or comparable ratio is unavailable.", nextStep: "Reverify the render and review the requested aspect ratio." },
       { name: "source-coverage", status: "unavailable", detail: "Source content in the rendered artifact has not been independently verified.", nextStep: "Independently verify required source content in the output." },
       { name: "music", status: "unavailable", detail: "Music placement and audible output have not been established.", nextStep: "Review music placement and listen to the output." },
       { name: "captions", status: "unavailable", detail: "Editable caption and rendered appearance have not been established.", nextStep: "Review captions in the output and the target editor." },
     ];
+    const checks = structuredClone(unavailableChecks);
     const store = this.options.storeForProject(input.projectId);
     const record = await store.read(input.projectId);
     if (record.state !== "accepted" || !record.projectBinding) throw new Error("BRIEF_NOT_ACCEPTED: a project-bound accepted brief is required");
-    const unavailable = (): BriefRenderInspection => ({ status: "unavailable", nativeAcceptance: "unavailable", checks, reviewPrompts: [...record.brief.reviewPrompts], notice });
+    const unavailable = (): BriefRenderInspection => ({ status: "unavailable", nativeAcceptance: "unavailable", checks: unavailableChecks, reviewPrompts: [...record.brief.reviewPrompts], notice });
     if (!this.options.render) return unavailable();
     const render = this.options.render;
     return store.withAcceptedBrief(input.projectId, record.accepted, async () => {
