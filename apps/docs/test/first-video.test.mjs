@@ -101,3 +101,14 @@ test('distinguishes current local MCP evidence from the plugin run', async () =>
   assert.match(guide, /framekit-local[^\n]*current Codex/i);
   assert.match(guide, /framekit-local[^\n]*not[^\n]*published.plugin/i);
 });
+
+test('candidate music workflow configures source audio analysis', async () => {
+  const guide = await read('../content/docs/en/your-first-video.mdx');
+  const candidate = guide.split('## Candidate: review an interview short')[1];
+  assert.ok(candidate, 'candidate walkthrough exists');
+  const config = candidate.match(/```toml\n([\s\S]*?)```/)?.[1];
+  assert.ok(config, 'candidate client configuration exists');
+  assert.match(config, /^FRAMEKIT_AUDIO_ANALYZER = "\/absolute\/path\/to\/runtime\/ffmpeg-audio-backend\.py"$/m);
+  assert.match(config, /^FRAMEKIT_AUDIO_ANALYZER_VERSION = "[^"]+"$/m);
+  assert.match(candidate, /source.audio analysis[^.]*not[^.]*audib/i);
+});
