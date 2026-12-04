@@ -110,5 +110,6 @@ test('candidate music workflow configures source audio analysis', async () => {
   assert.ok(config, 'candidate client configuration exists');
   assert.match(config, /^FRAMEKIT_AUDIO_ANALYZER = "\/absolute\/path\/to\/runtime\/ffmpeg-audio-backend\.py"$/m);
   assert.match(config, /^FRAMEKIT_AUDIO_ANALYZER_VERSION = "[^"]+"$/m);
+  assert.match(candidate, /audio backend requires Python 3\.9 or newer/);
   assert.match(candidate, /source.audio analysis[^.]*not[^.]*audib/i);
 });
