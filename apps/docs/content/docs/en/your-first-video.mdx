@@ -217,7 +217,7 @@ The observed run used mlx-whisper 0.4.3, model revision
 `a4aaeec0636e6fef84abdcbe3544cb2bf7e9f6fb`, and Silero VAD 6.2.1. Other
 configurations can yield different plans. Restart the client after adding the
 entry. Do not proceed with a guessed transcript when the provider is unavailable.
-The audio backend requires Python 3, FFmpeg and ffprobe on `PATH`; pin its
+The audio backend requires Python 3.9 or newer, FFmpeg and ffprobe on `PATH`; pin its
 version and the FFmpeg version in `FRAMEKIT_AUDIO_ANALYZER_VERSION`. Source audio analysis measures the source file, not music audibility or mix safety in the rendered video. If analysis is unavailable, report it rather than inventing
 evidence.
 
