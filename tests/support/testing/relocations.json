@@ -1367,7 +1367,7 @@
       "\"installed Codex plugin does not inherit a source commit when bytes or cleanliness differ\"",
       "\"clean MCP evidence preserves installed Codex plugin content provenance\"",
       "\"clean MCP evidence reports package fingerprints and release artifact GO or NO_GO states\"",
-      "\"clean MCP evidence omits private paths, transaction IDs, and raw diagnostics\"",
+      "\"clean MCP evidence omits private paths, transaction IDs, and raw\u0020diagnostics\"",
       "\"clean MCP evidence rejects prohibited free-text fields\"",
       "\"clean MCP evidence permits ordinary prose mentioning 'key' without actual credentials\"",
       "\"clean MCP evidence still rejects actual whitespace-delimited credentials\"",
@@ -3159,6 +3159,7 @@
       "\"production MCP previews and applies reviewed word omissions without altering speech evidence\"",
       "\"production MCP keeps an independent cut reviewable when short captions cannot be grouped\"",
       "\"production MCP rebinds source speech after split reorder and restart\"",
+
       "\"production brief verification fails silent and absent output without guessing masked music\"",
       "\"trimming the final primary clip warns about a trailing gap\"",
       "\"production MCP rejects a trailing gap created by trimming over music\"",
@@ -3166,6 +3167,7 @@
       "\"production MCP rejects a missing frame from a same-session render\"",
       "\"production MCP rejects a render with an excessive audio tail\"",
       "\"reviewed agent cuts can trim either occurrence edge with verified ripple\"",
+
       "\"production MCP reports an unavailable render as an error\"",
       "\"production decision planning pins real FFmpeg source audio\"",
       "\"a lost save acknowledgement preserves recovery information for a committed headless edit\"",
@@ -3527,9 +3529,7 @@
   ],
   "featureIntegrations": [
     {
-      "pullRequests": [
-        740
-      ],
+      "pullRequests": [740],
       "reason": "Keep the provider analysis clock distinct from the editor source clock during rational mapping.",
       "addedTestNames": {
         "tests/speech/mapping.test.ts": [
@@ -3538,9 +3538,7 @@
       }
     },
     {
-      "pullRequests": [
-        740
-      ],
+      "pullRequests": [740],
       "reason": "Compare attached audio against its recorded revision ID without weakening persisted revision checks.",
       "addedTestNames": {
         "tests/integration/timeline-semantic-context.test.ts": [
@@ -3549,9 +3547,7 @@
       }
     },
     {
-      "pullRequests": [
-        738
-      ],
+      "pullRequests": [738],
       "reason": "Do not represent unobserved gaps as continuous post-write speech coverage.",
       "addedTestNames": {
         "tests/integration/phase1.test.ts": [
@@ -3560,9 +3556,7 @@
       }
     },
     {
-      "pullRequests": [
-        738
-      ],
+      "pullRequests": [738],
       "reason": "Reject conflicting provider and clock provenance across disjoint reanalysis ranges.",
       "addedTestNames": {
         "tests/integration/phase1.test.ts": [
@@ -3571,9 +3565,7 @@
       }
     },
     {
-      "pullRequests": [
-        738
-      ],
+      "pullRequests": [738],
       "reason": "Preserve range-scoped VAD availability through partial reanalysis without exposing incomplete top-level VAD.",
       "addedTestNames": {
         "tests/integration/phase1.test.ts": [
@@ -3591,9 +3583,7 @@
       }
     },
     {
-      "pullRequests": [
-        738
-      ],
+      "pullRequests": [738],
       "reason": "Bound source verification before and after command analysis.",
       "addedTestNames": {
         "tests/speech/command-analyzer.test.ts": [
@@ -3602,9 +3592,7 @@
       }
     },
     {
-      "pullRequests": [
-        738
-      ],
+      "pullRequests": [738],
       "reason": "Reject invalid command analyzer signal scope and mismatched occurrence identity.",
       "addedTestNames": {
         "tests/speech/command-analyzer.test.ts": [
@@ -3947,9 +3935,7 @@
       }
     },
     {
-      "pullRequests": [
-        877
-      ],
+      "pullRequests": [877],
       "reason": "Preserve fractional VAD timing and reject vertically clipped titles.",
       "addedTestNames": {
         "tests/speech/mapping.test.ts": [

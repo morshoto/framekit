@@ -1,252 +1,39 @@
 name: Release
+run-name: ${{ inputs.release_tag && format('Release {0}', inputs.release_tag) || 'Resume pending release' }}
 
 on:
-    push:
-        branches:
-            - main
-    pull_request:
-        types: [opened, synchronize, reopened]
-    release:
-        types: [published]
-    repository_dispatch:
-        types: [framekit-native-release-published]
     workflow_dispatch:
         inputs:
             release_tag:
-                description: Existing release tag to retry (for example, v0.1.3)
-                required: true
+                description: Automatic tagpr target. Leave blank to resume the sole pending draft.
+                required: false
                 type: string
 
 permissions:
     contents: read
 
 jobs:
-    tagpr:
-        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
-        concurrency:
-            group: release
-            cancel-in-progress: false
+    resolve:
+        if: github.ref == 'refs/heads/main'
+        name: Resolve release target
         runs-on: ubuntu-latest
-        permissions:
-            contents: write
-            issues: read
         outputs:
-            release-tag: ${{ steps.requested-tag.outputs.tag || steps.existing-tag.outputs.tag || steps.run-tagpr.outputs.tag }}
-            milestone-release: ${{ steps.classify.outputs.milestone }}
+            tag: ${{ steps.target.outputs.tag }}
+            sha: ${{ steps.target.outputs.sha }}
+            id: ${{ steps.target.outputs.id }}
         steps:
-            - name: Check out repository
-              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
               with:
                   fetch-depth: 0
-                  token: ${{ secrets.TAGPR_TOKEN }}
                   persist-credentials: false
-
-            - id: requested-tag
-              name: Resolve requested release tag
+            - id: target
               env:
+                  GH_TOKEN: ${{ github.token }}
                   REQUESTED_TAG: ${{ inputs.release_tag }}
-              shell: bash
-              run: |
-                  set -euo pipefail
-                  if [ -z "${REQUESTED_TAG}" ]; then
-                    echo "tag=" >> "$GITHUB_OUTPUT"
-                    exit 0
-                  fi
-                  if ! git check-ref-format "refs/tags/${REQUESTED_TAG}" \
-                    || ! git rev-parse --verify --quiet "refs/tags/${REQUESTED_TAG}^{commit}" >/dev/null; then
-                    echo "Requested release tag does not exist: ${REQUESTED_TAG}" >&2
-                    exit 1
-                  fi
-                  if ! git merge-base --is-ancestor "refs/tags/${REQUESTED_TAG}^{commit}" origin/main; then
-                    echo "Requested release tag is not reachable from main: ${REQUESTED_TAG}" >&2
-                    exit 1
-                  fi
-                  echo "tag=${REQUESTED_TAG}" >> "$GITHUB_OUTPUT"
-
-            - id: existing-tag
-              name: Detect release tag on HEAD
-              if: steps.requested-tag.outputs.tag == ''
-              shell: bash
-              run: |
-                  set -euo pipefail
-                  mapfile -t tags < <(git tag --points-at HEAD --list 'v*')
-                  if (( ${#tags[@]} > 1 )); then
-                    echo "Multiple release tags point to HEAD" >&2
-                    exit 1
-                  fi
-                  tag="${tags[0]-}"
-                  echo "tag=${tag}" >> "$GITHUB_OUTPUT"
-
-            - id: run-tagpr
-              name: Run tagpr
-              if: steps.requested-tag.outputs.tag == '' && steps.existing-tag.outputs.tag == ''
-              uses: Songmu/tagpr@047aec4b6c0ce166f52958b5a97f5a3d927fd65b # v1
-              env:
-                  GITHUB_TOKEN: ${{ secrets.TAGPR_TOKEN }}
-
-            - name: Format draft release notes
-              if: >-
-                steps.requested-tag.outputs.tag != '' ||
-                steps.existing-tag.outputs.tag != '' ||
-                steps.run-tagpr.outputs.tag != ''
-              env:
-                  GH_TOKEN: ${{ github.token }}
-                  GITHUB_REPOSITORY: ${{ github.repository }}
-                  RELEASE_TAG: ${{ steps.requested-tag.outputs.tag || steps.existing-tag.outputs.tag || steps.run-tagpr.outputs.tag }}
-                  RELEASE_VERSION: ${{ steps.requested-tag.outputs.tag || steps.existing-tag.outputs.tag || steps.run-tagpr.outputs.tag }}
-              shell: bash
-              run: |
-                  set -euo pipefail
-                  original="${RUNNER_TEMP}/draft-release-body.md"
-                  formatted="${RUNNER_TEMP}/draft-release-body-formatted.md"
-                  payload="${RUNNER_TEMP}/draft-release-body.json"
-                  release_json="${RUNNER_TEMP}/draft-release.json"
-
-                  release_id="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
-                    | jq -sr --arg tag "${RELEASE_TAG}" \
-                      '[.[][] | select(.draft == true and (.name == $tag or .tag_name == $tag)) | .id][0] // empty')"
-                  if [ -z "${release_id}" ]; then
-                    echo "No draft release for ${RELEASE_TAG}; nothing to format."
-                    exit 0
-                  fi
-
-                  gh api "repos/${GITHUB_REPOSITORY}/releases/${release_id}" > "${release_json}"
-                  jq -r '.body // ""' "${release_json}" > "${original}"
-                  if ! grep -Fq '<!-- Release notes generated' "${original}"; then
-                    echo "Draft body is not GitHub-generated; preserving it without edits."
-                    exit 0
-                  fi
-
-                  node scripts/format-release-notes.mjs < "${original}" > "${formatted}"
-                  if cmp -s "${original}" "${formatted}"; then
-                    exit 0
-                  fi
-
-                  jq -Rs '{body: .}' < "${formatted}" > "${payload}"
-                  gh api --method PATCH \
-                    "repos/${GITHUB_REPOSITORY}/releases/${release_id}" \
-                    --input "${payload}" \
-                    --silent
-
-            - id: classify
-              name: Classify milestone release
-              env:
-                  RELEASE_TAG: ${{ steps.requested-tag.outputs.tag || steps.existing-tag.outputs.tag || steps.run-tagpr.outputs.tag }}
-              shell: bash
-              run: |
-                  set -euo pipefail
-                  if [[ "${RELEASE_TAG}" =~ ^v[0-9]+\.[0-9]+\.0$ ]]; then
-                    echo "milestone=true" >> "$GITHUB_OUTPUT"
-                  else
-                    echo "milestone=false" >> "$GITHUB_OUTPUT"
-                  fi
-
-    milestone-report:
-        if: needs.tagpr.outputs.release-tag != ''
-        needs: tagpr
-        runs-on: ubuntu-latest
-        permissions:
-            contents: write
-            issues: read
-            pull-requests: read
-        steps:
-            - name: Skip milestone report for patch release
-              if: needs.tagpr.outputs.milestone-release != 'true'
-              run: echo "Patch release; skipping milestone report generation."
-
-            - name: Check out release tag
-              if: needs.tagpr.outputs.milestone-release == 'true'
-              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-              with:
-                  ref: ${{ needs.tagpr.outputs.release-tag }}
-                  fetch-depth: 0
-                  persist-credentials: false
-
-            - name: Set up pnpm
-              if: needs.tagpr.outputs.milestone-release == 'true'
-              uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
-
-            - name: Set up Node.js
-              if: needs.tagpr.outputs.milestone-release == 'true'
-              uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-              with:
-                  node-version: 24.22.3
-                  cache: pnpm
-
-            - name: Install dependencies
-              if: needs.tagpr.outputs.milestone-release == 'true'
-              run: pnpm install --frozen-lockfile
-
-            - name: Install FFmpeg fixture toolchain
-              if: needs.tagpr.outputs.milestone-release == 'true'
-              run: sudo apt-get update && sudo apt-get install --no-install-recommends -y ffmpeg
-
-            - name: Generate and attach milestone report
-              if: needs.tagpr.outputs.milestone-release == 'true'
-              env:
-                  GH_TOKEN: ${{ github.token }}
-                  GITHUB_REPOSITORY: ${{ github.repository }}
-                  RELEASE_TAG: ${{ needs.tagpr.outputs.release-tag }}
-              shell: bash
-              run: |
-                  set -euo pipefail
-                  mapfile -t milestone_tags < <(git tag --list 'v*.*.0' --sort=v:refname)
-                  baseline_tag=""
-                  for candidate in "${milestone_tags[@]}"; do
-                    if [ "${candidate}" = "${RELEASE_TAG}" ]; then
-                      break
-                    fi
-                    baseline_tag="${candidate}"
-                  done
-                  if [ -z "${baseline_tag}" ]; then
-                    echo "No previous milestone tag found for ${RELEASE_TAG}" >&2
-                    exit 1
-                  fi
-
-                  current_coverage="${RUNNER_TEMP}/framekit-current-coverage"
-                  baseline_coverage="${RUNNER_TEMP}/framekit-baseline-coverage"
-                  baseline_worktree="${RUNNER_TEMP}/framekit-baseline-worktree"
-                  C8_REPORTS_DIR="${current_coverage}" pnpm run test:coverage
-                  git worktree add --detach "${baseline_worktree}" "${baseline_tag}"
-                  trap 'git worktree remove --force "${baseline_worktree}"' EXIT
-                  pnpm --dir "${baseline_worktree}" install --frozen-lockfile
-                  C8_REPORTS_DIR="${baseline_coverage}" pnpm --dir "${baseline_worktree}" run test:coverage
-                  pnpm run release-report \
-                    --baseline-tag "${baseline_tag}" \
-                    --current-tag "${RELEASE_TAG}" \
-                    --baseline-coverage "${baseline_coverage}/coverage-summary.json" \
-                    --current-coverage "${current_coverage}/coverage-summary.json" \
-                    --output-dir artifacts/release-report
-                  gh release upload "${RELEASE_TAG}" \
-                    artifacts/release-report/report.json \
-                    artifacts/release-report/report.md \
-                    artifacts/release-report/charts/coverage.svg \
-                    artifacts/release-report/charts/roadmap-progress.svg \
-                    artifacts/release-report/charts/contributors.svg \
-                    --repo "${GITHUB_REPOSITORY}" \
-                    --clobber
-
-    resolve-swift-release:
-        if: needs.tagpr.outputs.release-tag != ''
-        needs: tagpr
-        runs-on: ubuntu-latest
-        permissions:
-            contents: read
-        outputs:
-            sha: ${{ steps.commit.outputs.sha }}
-        steps:
-            - name: Check out release tag
-              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-              with:
-                  ref: ${{ needs.tagpr.outputs.release-tag }}
-                  persist-credentials: false
-            - name: Resolve release commit
-              id: commit
-              run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+              run: node .github/release/target.mjs
 
     swift-release-scan:
-        if: needs.tagpr.outputs.release-tag != ''
-        needs: [tagpr, resolve-swift-release]
+        needs: resolve
         uses: ./.github/workflows/codeql.yml
         permissions:
             contents: read
@@ -255,11 +42,11 @@ jobs:
             security-events: write
         with:
             swift_only: true
-            scan_ref: refs/tags/${{ needs.tagpr.outputs.release-tag }}
-            scan_sha: ${{ needs.resolve-swift-release.outputs.sha }}
+            scan_ref: refs/tags/${{ needs.resolve.outputs.tag }}
+            scan_sha: ${{ needs.resolve.outputs.sha }}
 
     swift-release-gate:
-        needs: [tagpr, resolve-swift-release, swift-release-scan]
+        needs: [resolve, swift-release-scan]
         runs-on: ubuntu-latest
         permissions:
             contents: read
@@ -273,121 +60,291 @@ jobs:
               run: node .github/codeql/verify-release-policy.mjs
               env:
                   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-                  RELEASE_TAG: ${{ needs.tagpr.outputs.release-tag }}
-                  RELEASE_SHA: ${{ needs.resolve-swift-release.outputs.sha }}
+                  RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+                  RELEASE_SHA: ${{ needs.resolve.outputs.sha }}
 
-    publish-npm:
-        if: needs.tagpr.outputs.release-tag != ''
-        needs:
-            - tagpr
-            - validate-codex-plugin
-            - milestone-report
-            - swift-release-gate
+    build-package:
+        name: Build npm tarball
+        needs: resolve
         runs-on: ubuntu-latest
-        permissions:
-            contents: write
-            id-token: write
+        defaults:
+            run:
+                working-directory: candidate
+        env:
+            RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
         steps:
-            - name: Check out repository
+            - name: Check out candidate SHA
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
               with:
-                  ref: ${{ needs.tagpr.outputs.release-tag }}
+                  ref: ${{ needs.resolve.outputs.sha }}
+                  path: candidate
+                  fetch-depth: 0
                   persist-credentials: false
-
-            - name: Set up pnpm
-              uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
-
-            - name: Set up Node.js
-              uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+            - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+              with:
+                  package_json_file: candidate/package.json
+            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
               with:
                   node-version: 24.22.3
-                  registry-url: https://registry.npmjs.org
                   cache: pnpm
-
-            - name: Set up npm Trusted Publishing
-              run: npm install --global npm@11.5.1
-
+                  cache-dependency-path: candidate/pnpm-lock.yaml
             - name: Install dependencies
               run: pnpm install --frozen-lockfile
-
-            - name: Install FFmpeg fixture toolchain
-              run: sudo apt-get update && sudo apt-get install --no-install-recommends -y ffmpeg
-
             - name: Build release package
               run: pnpm run build:package
+            - name: Pack candidate and record its source SHA in npm metadata
+              env:
+                  RELEASE_SHA: ${{ needs.resolve.outputs.sha }}
+              run: |
+                  set -euo pipefail
+                  pack_dir="$(mktemp -d)"
+                  cp package.json "$pack_dir/package.json"
+                  trap 'cp "$pack_dir/package.json" package.json' EXIT
+                  npm pkg set "gitHead=$RELEASE_SHA"
+                  packed="$(npm pack --ignore-scripts --pack-destination "$pack_dir")"
+                  mv "$pack_dir/$packed" "$RUNNER_TEMP/candidate.tgz"
+            - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+              with:
+                  name: candidate-npm-${{ needs.resolve.outputs.sha }}
+                  path: ${{ runner.temp }}/candidate.tgz
+                  if-no-files-found: error
+                  overwrite: true
 
+    check-package:
+        name: Check npm tarball and candidate
+        needs: [resolve, build-package]
+        runs-on: ubuntu-latest
+        defaults:
+            run:
+                working-directory: candidate
+        env:
+            RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+        steps:
+            - name: Check out candidate SHA
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+              with:
+                  ref: ${{ needs.resolve.outputs.sha }}
+                  path: candidate
+                  fetch-depth: 0
+                  persist-credentials: false
+            - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+              with:
+                  package_json_file: candidate/package.json
+            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+              with:
+                  node-version: 24.22.3
+                  cache: pnpm
+                  cache-dependency-path: candidate/pnpm-lock.yaml
+            - name: Install dependencies
+              run: pnpm install --frozen-lockfile
+            - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+              with:
+                  name: candidate-npm-${{ needs.resolve.outputs.sha }}
+                  path: ${{ runner.temp }}/npm
+            - name: Install FFmpeg fixture toolchain
+              run: sudo apt-get update && sudo apt-get install --no-install-recommends -y ffmpeg
+            - name: Verify packaged npm installation
+              run: |
+                  set -euo pipefail
+                  smoke_dir="$(mktemp -d)"
+                  npm install --prefix "$smoke_dir" --no-audit --no-fund "$RUNNER_TEMP/npm/candidate.tgz"
+                  export MCP_ENTRY="$smoke_dir/node_modules/@morshoto/framekit/dist-package/apps/mcp-server/src/main.js"
+                  export FRAMEKIT_SMOKE_HOME="$smoke_dir"
+                  node --input-type=module <<'EOF'
+                  import assert from 'node:assert/strict';
+                  import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+                  import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+                  const client = new Client({ name: 'release-tarball-check', version: '1.0.0' });
+                  const transport = new StdioClientTransport({
+                    command: process.execPath,
+                    args: [process.env.MCP_ENTRY],
+                    cwd: process.env.FRAMEKIT_SMOKE_HOME,
+                    env: { HOME: process.env.FRAMEKIT_SMOKE_HOME, FRAMEKIT_EDITOR: 'fixture' },
+                  });
+                  try {
+                    await client.connect(transport, { timeout: 30000 });
+                    assert.equal(client.getServerVersion()?.version, process.env.RELEASE_TAG.slice(1));
+                    const { tools } = await client.listTools({}, { timeout: 30000 });
+                    assert.ok(tools.some(({ name }) => name === 'connection.status'));
+                  } finally {
+                    await client.close();
+                  }
+                  EOF
+                  tar -xzf "$RUNNER_TEMP/npm/candidate.tgz" --strip-components=1 package/dist-package
             - name: Validate release package
               env:
                   GITHUB_REPOSITORY: ${{ github.repository }}
-                  RELEASE_TAG: ${{ needs.tagpr.outputs.release-tag }}
               run: node scripts/validate-release-contract.mjs
-
             - name: Validate MCP server version
               run: node scripts/validate-mcp-server-version.mjs
-
+            - name: Validate package and plugin alignment
+              run: pnpm run test:codex-plugin
             - name: Verify artifact-first headless workflows
               env:
-                  FRAMEKIT_TEST_MCP_ENTRYPOINT: ${{ github.workspace }}/dist-package/apps/mcp-server/src/main.js
+                  FRAMEKIT_TEST_MCP_ENTRYPOINT: ${{ github.workspace }}/candidate/dist-package/apps/mcp-server/src/main.js
               run: pnpm run test:headless
-
-            - name: Run v0.1.6 native-editing release gate
+            - name: Run release gate
               run: pnpm run release-gate --output-dir artifacts/release-gate/${{ github.run_id }}
-
             - name: Upload release gate evidence
               if: always()
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
               with:
                   name: release-gate-${{ github.run_id }}
-                  path: artifacts/release-gate/${{ github.run_id }}
-                  if-no-files-found: warn
+                  path: candidate/artifacts/release-gate/${{ github.run_id }}
+                  overwrite: true
 
+    build-native:
+        name: Package signed native assets
+        needs: [resolve, swift-release-gate]
+        runs-on: [self-hosted, macOS, framekit-release]
+        timeout-minutes: 60
+        concurrency:
+            group: release-native-signing
+            queue: max
+        defaults:
+            run:
+                working-directory: candidate
+        env:
+            GH_TOKEN: ${{ github.token }}
+            RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+            RELEASE_ID: ${{ needs.resolve.outputs.id }}
+        steps:
+            - name: Check out release workflow source
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+              with:
+                  persist-credentials: false
+            - name: Check out candidate SHA
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+              with:
+                  ref: ${{ needs.resolve.outputs.sha }}
+                  path: candidate
+                  fetch-depth: 0
+                  persist-credentials: false
+            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+              with:
+                  node-version: 24.22.3
+            - name: Build or reuse signed native archive and verify it
+              env:
+                  FRAMEKIT_CODESIGN_IDENTITY: ${{ secrets.FRAMEKIT_CODESIGN_IDENTITY }}
+                  FRAMEKIT_NOTARY_PROFILE: ${{ vars.FRAMEKIT_NOTARY_PROFILE }}
+                  RELEASE_SHA: ${{ needs.resolve.outputs.sha }}
+              run: |
+                  set -euo pipefail
+                  : "${FRAMEKIT_CODESIGN_IDENTITY:?Developer ID signing identity required}"
+                  export FRAMEKIT_RELEASE_VERSION="${RELEASE_TAG#v}"
+                  export FRAMEKIT_RELEASE_DIR="$(mktemp -d "$RUNNER_TEMP/framekit-native.XXXXXX")"
+                  archive="$FRAMEKIT_RELEASE_DIR/FramekitFinalCutWorkflow-$FRAMEKIT_RELEASE_VERSION.zip"
+                  node ../.github/release/artifacts.mjs prepare "$FRAMEKIT_RELEASE_DIR" "$FRAMEKIT_RELEASE_DIR"
+                  if [ ! -f "$archive" ]; then
+                    : "${FRAMEKIT_NOTARY_PROFILE:?Notarization profile required}"
+                    bash scripts/package-final-cut-release.sh
+                  fi
+                  node ../.github/release/artifacts.mjs ensure-checksum "$archive"
+                  bash ../.github/release/check-native.sh "$archive" "$FRAMEKIT_RELEASE_VERSION" "$RELEASE_SHA" "$FRAMEKIT_CODESIGN_IDENTITY"
+                  echo "FRAMEKIT_RELEASE_DIR=$FRAMEKIT_RELEASE_DIR" >> "$GITHUB_ENV"
+            - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+              with:
+                  name: candidate-native-${{ needs.resolve.outputs.sha }}
+                  path: ${{ env.FRAMEKIT_RELEASE_DIR }}/FramekitFinalCutWorkflow-*
+                  if-no-files-found: error
+                  overwrite: true
+
+    deploy:
+        name: Deploy checked release assets
+        needs: [resolve, check-package, build-native]
+        runs-on: ubuntu-latest
+        timeout-minutes: 45
+        concurrency:
+            group: release-${{ needs.resolve.outputs.tag }}
+            queue: max
+        permissions:
+            contents: write
+            id-token: write
+        defaults:
+            run:
+                working-directory: candidate
+        env:
+            GH_TOKEN: ${{ github.token }}
+            RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+            RELEASE_ID: ${{ needs.resolve.outputs.id }}
+        steps:
+            - name: Check out release workflow source
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+              with:
+                  persist-credentials: false
+            - name: Check out candidate SHA
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+              with:
+                  ref: ${{ needs.resolve.outputs.sha }}
+                  path: candidate
+                  fetch-depth: 0
+                  persist-credentials: false
+            - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+              with:
+                  package_json_file: candidate/package.json
+            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+              with:
+                  node-version: 24.22.3
+                  cache: pnpm
+                  cache-dependency-path: candidate/pnpm-lock.yaml
+                  registry-url: https://registry.npmjs.org
+            - name: Install dependencies
+              run: pnpm install --frozen-lockfile
+            - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+              with:
+                  name: candidate-npm-${{ needs.resolve.outputs.sha }}
+                  path: ${{ runner.temp }}/npm
+            - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+              with:
+                  name: candidate-native-${{ needs.resolve.outputs.sha }}
+                  path: ${{ runner.temp }}/native
+            - name: Set up npm Trusted Publishing
+              run: npm install --global npm@11.5.1
             - id: npm-status
               name: Check npm publication status
-              env:
-                  RELEASE_TAG: ${{ needs.tagpr.outputs.release-tag }}
-              shell: bash
               run: |
                   set -euo pipefail
-                  expected_version="${RELEASE_TAG#v}"
                   package_name="$(node -p "require('./package.json').name")"
-                  error_log="${RUNNER_TEMP}/npm-view-error.log"
-                  if published_version="$(npm view --prefer-online "${package_name}@${expected_version}" version 2>"${error_log}")"; then
-                    if [ "${published_version}" != "${expected_version}" ]; then
-                      echo "Unexpected npm version: ${published_version}" >&2
-                      exit 1
-                    fi
+                  specifier="$package_name@${RELEASE_TAG#v}"
+                  if integrity="$(npm view --prefer-online "$specifier" dist.integrity 2>"$RUNNER_TEMP/npm-status.log")"; then
+                    node ../.github/release/artifacts.mjs npm-integrity "$RUNNER_TEMP/npm/candidate.tgz" "$integrity" "$specifier"
                     echo "published=true" >> "$GITHUB_OUTPUT"
-                  elif grep -Eq 'E404|404 Not Found' "${error_log}"; then
+                  elif grep -Eq 'E404|404 Not Found|No match found for version' "$RUNNER_TEMP/npm-status.log"; then
                     echo "published=false" >> "$GITHUB_OUTPUT"
                   else
-                    cat "${error_log}" >&2
+                    cat "$RUNNER_TEMP/npm-status.log" >&2
                     exit 1
                   fi
-
-            - name: Publish npm package
-              if: steps.npm-status.outputs.published != 'true'
+            - name: Confirm the remote tag still names the checked SHA
               env:
-                  RELEASE_TAG: ${{ needs.tagpr.outputs.release-tag }}
-              shell: bash
+                  RELEASE_SHA: ${{ needs.resolve.outputs.sha }}
               run: |
                   set -euo pipefail
-                  expected_version="${RELEASE_TAG#v}"
-                  package_name="$(node -p "require('./package.json').name")"
-                  error_log="${RUNNER_TEMP}/npm-publish-error.log"
-                  if npm publish --access public 2>"${error_log}"; then
+                  ref="refs/tags/$RELEASE_TAG"
+                  remote="$(git ls-remote --exit-code origin "$ref" "$ref^{}")"
+                  actual="$(awk -v ref="$ref" '$2 == ref { tag=$1 } $2 == ref "^{}" { peeled=$1 } END { print (peeled ? peeled : tag) }' <<< "$remote")"
+                  if [ "$actual" != "$RELEASE_SHA" ]; then
+                    echo "::error::Release tag $RELEASE_TAG moved from $RELEASE_SHA to $actual"
+                    exit 1
+                  fi
+            - name: Attach checked native assets to draft
+              run: node ../.github/release/artifacts.mjs attach "$RUNNER_TEMP/native" "$(mktemp -d)"
+            - name: Publish npm package
+              if: steps.npm-status.outputs.published != 'true'
+              run: |
+                  set -euo pipefail
+                  if npm publish --access public "$RUNNER_TEMP/npm/candidate.tgz" 2>"$RUNNER_TEMP/npm-publish.log"; then
                     exit 0
                   fi
-                  cat "${error_log}" >&2
-                  if grep -Eq 'EPUBLISHCONFLICT|previously published versions' "${error_log}"; then
-                    echo "npm ${package_name}@${expected_version} was published by an earlier attempt; verification will confirm it."
+                  cat "$RUNNER_TEMP/npm-publish.log" >&2
+                  if grep -Eq 'EPUBLISHCONFLICT|previously published versions' "$RUNNER_TEMP/npm-publish.log"; then
+                    echo "npm already has this version. Registry verification will compare artifact integrity."
                     exit 0
                   fi
-                  echo "::error::npm publish failed. For E404 or ENEEDAUTH, verify that @morshoto/framekit trusts morshoto/framekit release.yml and allows direct npm publish."
                   exit 1
 
             - name: Verify npm publication
               env:
-                  RELEASE_TAG: ${{ needs.tagpr.outputs.release-tag }}
                   NPM_LIFECYCLE_TOKEN: ${{ secrets.NPM_LIFECYCLE_TOKEN }}
               run: |
                   set -euo pipefail
@@ -423,11 +380,8 @@ jobs:
                         continue
                       fi
                     fi
-                    if published_version="$(npm view --prefer-online "${package_name}@${expected_version}" version 2>"${error_log}")"; then
-                      if [ "${published_version}" != "${expected_version}" ]; then
-                        echo "Unexpected npm version: ${published_version}" >&2
-                        exit 1
-                      fi
+                    if published_integrity="$(npm view --prefer-online "${package_name}@${expected_version}" dist.integrity 2>"${error_log}")"; then
+                      node ../.github/release/artifacts.mjs npm-integrity "$RUNNER_TEMP/npm/candidate.tgz" "$published_integrity" "${package_name}@${expected_version}"
                       echo "Verified ${package_name}@${expected_version} on attempt ${attempt}."
                       exit 0
                     fi
@@ -447,356 +401,78 @@ jobs:
               env:
                   FRAMEKIT_CLEAN_CLIENT: codex
                   FRAMEKIT_CLEAN_MCP_EVIDENCE_OUTPUT: artifacts/release-candidate/clean-mcp-clients.json
-                  RELEASE_TAG: ${{ needs.tagpr.outputs.release-tag }}
-              shell: bash
-              run: |
-                  set -euo pipefail
-                  export RELEASE_COMMIT="$(git rev-parse HEAD)"
-                  pnpm run test:clean-mcp-clients
-
+                  RELEASE_COMMIT: ${{ needs.resolve.outputs.sha }}
+              run: pnpm run test:clean-mcp-clients
             - name: Publish GitHub release
-              env:
-                  GH_TOKEN: ${{ github.token }}
-                  GITHUB_REPOSITORY: ${{ github.repository }}
-                  RELEASE_TAG: ${{ needs.tagpr.outputs.release-tag }}
               run: |
                   set -euo pipefail
-                  release_id="$(gh api "repos/${GITHUB_REPOSITORY}/releases" --paginate \
-                    --jq ".[] | select(.draft == true and (.name == \"${RELEASE_TAG}\" or .tag_name == \"${RELEASE_TAG}\")) | .id" \
-                    | head -n 1)"
-                  if [ -n "${release_id}" ]; then
-                    gh api --method PATCH "repos/${GITHUB_REPOSITORY}/releases/${release_id}" \
-                      -f tag_name="${RELEASE_TAG}" \
-                      -f name="${RELEASE_TAG}" \
-                      -F draft=false
-                  else
-                    gh release edit "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" --draft=false
+                  endpoint="repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID"
+                  if [ "$(gh api "$endpoint" --jq .draft)" = true ]; then
+                    gh api --method PATCH "$endpoint" \
+                      -f tag_name="$RELEASE_TAG" -F draft=false --silent
                   fi
-
-            - name: Upload clean MCP release candidate evidence
-              if: always()
-              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+            - name: Verify public native archive and checksum
+              run: node ../.github/release/artifacts.mjs public "$RUNNER_TEMP/native" "$(mktemp -d)"
+            - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
               with:
-                  name: clean-mcp-clients-${{ needs.tagpr.outputs.release-tag }}
-                  path: artifacts/release-candidate/clean-mcp-clients.json
-                  if-no-files-found: warn
+                  name: clean-mcp-clients-${{ needs.resolve.outputs.tag }}
+                  path: candidate/artifacts/release-candidate/clean-mcp-clients.json
+                  if-no-files-found: error
+                  overwrite: true
 
-    validate-codex-plugin:
-        if: needs.tagpr.outputs.release-tag != ''
-        needs: tagpr
+    verify-provenance:
+        name: Verify complete release provenance
+        needs: [resolve, deploy]
         runs-on: ubuntu-latest
         permissions:
-            contents: read
-        steps:
-            - name: Check out repository
-              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-              with:
-                  ref: ${{ needs.tagpr.outputs.release-tag }}
-                  persist-credentials: false
-
-            - name: Set up pnpm
-              uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
-
-            - name: Set up Node.js
-              uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
-              with:
-                  node-version: 24.22.3
-                  cache: pnpm
-
-            - name: Install dependencies
-              run: pnpm install --frozen-lockfile
-
-            - name: Validate package and plugin alignment
-              run: pnpm run test:codex-plugin
-
-    tagpr-pull-request:
-        if: >-
-            github.event_name == 'pull_request' &&
-            startsWith(github.head_ref, 'tagpr-from-') &&
-            github.event.pull_request.head.repo.full_name == github.repository
-        concurrency:
-            group: release-notes-pr-${{ github.event.pull_request.number }}
-            cancel-in-progress: true
-        runs-on: ubuntu-latest
-        permissions:
-            contents: read
-            issues: read
-            pull-requests: write
-        steps:
-            - name: Check out repository
-              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-              with:
-                  persist-credentials: false
-
-            - name: Format generated release notes in tagpr PR
-              env:
-                  GH_TOKEN: ${{ github.token }}
-                  PR_NUMBER: ${{ github.event.pull_request.number }}
-                  PR_TITLE: ${{ github.event.pull_request.title }}
-              shell: bash
-              run: |
-                  set -euo pipefail
-                  original="${RUNNER_TEMP}/release-pr-body.md"
-                  formatted="${RUNNER_TEMP}/release-pr-body-formatted.md"
-                  payload="${RUNNER_TEMP}/release-pr-body.json"
-
-                  export RELEASE_VERSION="${PR_TITLE#Release for }"
-                  gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq '.body // ""' > "${original}"
-                  node scripts/format-release-notes.mjs < "${original}" > "${formatted}"
-
-                  if cmp -s "${original}" "${formatted}"; then
-                    exit 0
-                  fi
-
-                  jq -Rs '{body: .}' < "${formatted}" > "${payload}"
-                  gh api --method PATCH \
-                    "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" \
-                    --input "${payload}" \
-                    --silent
-
-    github-release:
-        if: github.event_name == 'release'
-        concurrency:
-            group: release-notes-${{ github.event.release.tag_name }}
-            cancel-in-progress: true
-        runs-on: ubuntu-latest
-        permissions:
-            contents: write
-            issues: read
-        steps:
-            - name: Check out repository
-              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-              with:
-                  persist-credentials: false
-
-            - name: Format generated release notes in GitHub release
-              env:
-                  GH_TOKEN: ${{ github.token }}
-                  RELEASE_ID: ${{ github.event.release.id }}
-                  RELEASE_VERSION: ${{ github.event.release.tag_name }}
-              shell: bash
-              run: |
-                  set -euo pipefail
-                  original="${RUNNER_TEMP}/release-body.md"
-                  formatted="${RUNNER_TEMP}/release-body-formatted.md"
-                  payload="${RUNNER_TEMP}/release-body.json"
-
-                  gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" --jq '.body // ""' > "${original}"
-                  node scripts/format-release-notes.mjs < "${original}" > "${formatted}"
-
-                  if cmp -s "${original}" "${formatted}"; then
-                    exit 0
-                  fi
-
-                  jq -Rs '{body: .}' < "${formatted}" > "${payload}"
-                  gh api --method PATCH \
-                    "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" \
-                    --input "${payload}" \
-                    --silent
-
-    validate-native-release:
-        if: >-
-            (github.event_name == 'release' && github.event.action == 'published') ||
-            (github.event_name == 'repository_dispatch' && github.event.action == 'framekit-native-release-published')
-        runs-on: ubuntu-latest
-        permissions:
-            contents: read
-            security-events: read
-        outputs:
-            release-tag: ${{ steps.validate.outputs.tag }}
-        steps:
-            - name: Check out main
-              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-              with:
-                  ref: main
-                  fetch-depth: 0
-                  persist-credentials: false
-
-            - id: validate
-              name: Validate release tag
-              env:
-                  GH_TOKEN: ${{ github.token }}
-                  GITHUB_REPOSITORY: ${{ github.repository }}
-                  RELEASE_TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || github.event.client_payload.release_tag }}
-              shell: bash
-              run: |
-                  set -euo pipefail
-                  if ! git check-ref-format "refs/tags/${RELEASE_TAG}" \
-                    || ! git rev-parse --verify --quiet "refs/tags/${RELEASE_TAG}^{commit}" >/dev/null; then
-                    echo "Requested release tag does not exist: ${RELEASE_TAG}" >&2
-                    exit 1
-                  fi
-                  if ! git merge-base --is-ancestor "refs/tags/${RELEASE_TAG}^{commit}" origin/main; then
-                    echo "Requested release tag is not reachable from main: ${RELEASE_TAG}" >&2
-                    exit 1
-                  fi
-                  gh release view "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null
-                  echo "tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
-                  echo "sha=$(git rev-parse "refs/tags/${RELEASE_TAG}^{commit}")" >> "$GITHUB_OUTPUT"
-
-            - name: Check Swift security evidence for native assets
-              run: node .github/codeql/verify-release-policy.mjs
-              env:
-                  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-                  RELEASE_TAG: ${{ steps.validate.outputs.tag }}
-                  RELEASE_SHA: ${{ steps.validate.outputs.sha }}
-
-    package-native-assets:
-        name: Package signed native assets
-        needs: validate-native-release
-        concurrency:
-            group: native-release-${{ github.event_name == 'release' && github.event.release.tag_name || github.event.client_payload.release_tag }}
-            cancel-in-progress: false
-        runs-on: [self-hosted, macOS, framekit-release]
-        permissions:
-            contents: write
-        steps:
-            - name: Check out release tag
-              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-              with:
-                  ref: ${{ needs.validate-native-release.outputs.release-tag }}
-                  fetch-depth: 0
-                  persist-credentials: false
-
-            - name: Package signed native release assets
-              env:
-                  FRAMEKIT_CODESIGN_IDENTITY: ${{ secrets.FRAMEKIT_CODESIGN_IDENTITY }}
-                  FRAMEKIT_NOTARY_PROFILE: ${{ vars.FRAMEKIT_NOTARY_PROFILE }}
-                  FRAMEKIT_RELEASE_DIR: ${{ runner.temp }}/framekit-native-release
-                  RELEASE_TAG: ${{ needs.validate-native-release.outputs.release-tag }}
-              shell: bash
-              run: |
-                  set -euo pipefail
-                  export FRAMEKIT_RELEASE_VERSION="${RELEASE_TAG#v}"
-                  bash scripts/package-final-cut-release.sh
-
-            - name: Upload native release assets
-              env:
-                  GH_TOKEN: ${{ github.token }}
-                  GITHUB_REPOSITORY: ${{ github.repository }}
-                  FRAMEKIT_RELEASE_DIR: ${{ runner.temp }}/framekit-native-release
-                  RELEASE_TAG: ${{ needs.validate-native-release.outputs.release-tag }}
-              shell: bash
-              run: |
-                  set -euo pipefail
-                  expected_version="${RELEASE_TAG#v}"
-                  archive_name="FramekitFinalCutWorkflow-${expected_version}.zip"
-                  checksum_name="${archive_name}.sha256"
-                  test -s "${FRAMEKIT_RELEASE_DIR}/${archive_name}"
-                  test -s "${FRAMEKIT_RELEASE_DIR}/${checksum_name}"
-                  gh release upload "${RELEASE_TAG}" \
-                    "${FRAMEKIT_RELEASE_DIR}/${archive_name}" \
-                    "${FRAMEKIT_RELEASE_DIR}/${checksum_name}" \
-                    --repo "${GITHUB_REPOSITORY}" \
-                    --clobber
-
-            - name: Verify downloaded native release installation
-              env:
-                  GH_TOKEN: ${{ github.token }}
-                  GITHUB_REPOSITORY: ${{ github.repository }}
-                  RELEASE_TAG: ${{ needs.validate-native-release.outputs.release-tag }}
-              shell: bash
-              run: |
-                  set -euo pipefail
-                  expected_version="${RELEASE_TAG#v}"
-                  expected_commit="$(git rev-parse "refs/tags/${RELEASE_TAG}^{commit}")"
-                  archive_name="FramekitFinalCutWorkflow-${expected_version}.zip"
-                  checksum_name="${archive_name}.sha256"
-                  verification_dir="$(mktemp -d "${RUNNER_TEMP}/framekit-release-install.XXXXXX")"
-                  trap 'rm -rf "$verification_dir"' EXIT
-                  gh release download "${RELEASE_TAG}" \
-                    --repo "${GITHUB_REPOSITORY}" \
-                    --pattern "$archive_name" \
-                    --pattern "$checksum_name" \
-                    --dir "$verification_dir"
-                  cd "$verification_dir"
-                  shasum -a 256 --check "$checksum_name"
-                  mkdir -p staged Applications
-                  ditto -x -k "$archive_name" staged
-                  staged_app="${verification_dir}/staged/FramekitFinalCutWorkflow.app"
-                  installed_app="${verification_dir}/Applications/FramekitFinalCutWorkflow.app"
-                  test -d "$staged_app"
-                  ditto "$staged_app" "$installed_app"
-                  codesign --verify --deep --strict "$installed_app"
-                  extension_plist="${installed_app}/Contents/PlugIns/FramekitFinalCutWorkflowExtension.appex/Contents/Info.plist"
-                  test -f "$extension_plist"
-                  actual_version="$(/usr/libexec/PlistBuddy -c 'Print :FramekitBuildVersion' "$extension_plist")"
-                  actual_commit="$(/usr/libexec/PlistBuddy -c 'Print :FramekitBuildCommit' "$extension_plist")"
-                  test "$actual_version" = "$expected_version"
-                  test "$actual_commit" = "$expected_commit"
-
-    verify-release-provenance:
-        if: always() && needs.validate-native-release.result == 'success'
-        needs:
-            - validate-native-release
-            - package-native-assets
-        runs-on: ubuntu-latest
-        permissions:
-            contents: read
             actions: read
+            contents: read
         steps:
-            - name: Check out release tag
+            - name: Check out release workflow source
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
               with:
-                  ref: ${{ needs.validate-native-release.outputs.release-tag }}
+                  persist-credentials: false
+            - name: Check out candidate SHA
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+              with:
+                  ref: ${{ needs.resolve.outputs.sha }}
+                  path: candidate
                   fetch-depth: 0
                   persist-credentials: false
-
-            - name: Set up pnpm
-              uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
-
-            - name: Set up Node.js
-              uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+            - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
               with:
                   node-version: 24.22.3
-                  registry-url: https://registry.npmjs.org
                   cache: pnpm
-
             - name: Install dependencies
               run: pnpm install --frozen-lockfile
-
             - name: Verify complete release provenance
               env:
                   GH_TOKEN: ${{ github.token }}
-                  GITHUB_REPOSITORY: ${{ github.repository }}
-                  RELEASE_TAG: ${{ needs.validate-native-release.outputs.release-tag }}
+                  RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+                  FRAMEKIT_RELEASE_SOURCE: ${{ github.workspace }}/candidate
+                  FRAMEKIT_RELEASE_EVIDENCE_RUN_ID: ${{ github.run_id }}
                   RELEASE_PROVENANCE_OUTPUT_DIR: artifacts/release-provenance/${{ github.run_id }}
               run: pnpm run verify-release-provenance
-
             - name: Upload provenance evidence
               if: always()
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
               with:
                   name: release-provenance-${{ github.run_id }}
                   path: artifacts/release-provenance/${{ github.run_id }}
-                  if-no-files-found: warn
+                  if-no-files-found: error
+                  overwrite: true
 
-    dispatch-native-release:
-        if: needs.publish-npm.result == 'success' && needs.tagpr.outputs.release-tag != ''
-        needs:
-            - publish-npm
-            - tagpr
+    dispatch-report:
+        name: Start independent milestone report
+        needs: [resolve, verify-provenance]
+        if: endsWith(needs.resolve.outputs.tag, '.0')
         continue-on-error: true
-        concurrency:
-            group: native-release-dispatch-${{ needs.tagpr.outputs.release-tag }}
-            cancel-in-progress: false
         runs-on: ubuntu-latest
         permissions:
-            contents: write
+            actions: write
         steps:
-            - name: Dispatch native release packaging
-              env:
+            - env:
                   GH_TOKEN: ${{ github.token }}
-                  GITHUB_REPOSITORY: ${{ github.repository }}
-                  RELEASE_TAG: ${{ needs.tagpr.outputs.release-tag }}
-              shell: bash
-              run: |
-                  set -euo pipefail
-                  payload="${RUNNER_TEMP}/native-release-dispatch.json"
-                  jq -n \
-                    --arg release_tag "${RELEASE_TAG}" \
-                    '{event_type: "framekit-native-release-published", client_payload: {release_tag: $release_tag}}' \
-                    > "${payload}"
-                  gh api --method POST "repos/${GITHUB_REPOSITORY}/dispatches" \
-                    --input "${payload}" \
-                    --silent
+                  RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+              run: gh workflow run release-report.yml --ref main --repo "$GITHUB_REPOSITORY" -f release_tag="$RELEASE_TAG"
