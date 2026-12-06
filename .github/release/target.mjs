@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-export const stableTag = /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
+const stableTag = /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
 
 export function selectRelease(releases, requestedTag, resolveTag) {
   if (requestedTag && !stableTag.test(requestedTag)) {
@@ -23,14 +23,14 @@ export function selectRelease(releases, requestedTag, resolveTag) {
   throw new Error(`Multiple eligible pending drafts: ${candidates.map(({ tag }) => tag).join(', ')}.`);
 }
 
-export function listReleases() {
+function listReleases() {
   const json = execFileSync('gh', [
     'api', '--paginate', '--slurp', `repos/${process.env.GITHUB_REPOSITORY}/releases?per_page=100`,
   ], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
   return JSON.parse(json).flat();
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const resolveTag = (tag) => {
     try {
       const sha = execFileSync('git', ['rev-parse', '--verify', `refs/tags/${tag}^{commit}`], {

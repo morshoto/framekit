@@ -318,15 +318,7 @@ jobs:
             - name: Confirm the remote tag still names the checked SHA
               env:
                   RELEASE_SHA: ${{ needs.resolve.outputs.sha }}
-              run: |
-                  set -euo pipefail
-                  ref="refs/tags/$RELEASE_TAG"
-                  remote="$(git ls-remote --exit-code origin "$ref" "$ref^{}")"
-                  actual="$(awk -v ref="$ref" '$2 == ref { tag=$1 } $2 == ref "^{}" { peeled=$1 } END { print (peeled ? peeled : tag) }' <<< "$remote")"
-                  if [ "$actual" != "$RELEASE_SHA" ]; then
-                    echo "::error::Release tag $RELEASE_TAG moved from $RELEASE_SHA to $actual"
-                    exit 1
-                  fi
+              run: node ../.github/release/artifacts.mjs verify-tag "$RELEASE_TAG" "$RELEASE_SHA"
             - name: Attach checked native assets to draft
               run: node ../.github/release/artifacts.mjs attach "$RUNNER_TEMP/native" "$(mktemp -d)"
             - name: Publish npm package
@@ -404,8 +396,11 @@ jobs:
                   RELEASE_COMMIT: ${{ needs.resolve.outputs.sha }}
               run: pnpm run test:clean-mcp-clients
             - name: Publish GitHub release
+              env:
+                  RELEASE_SHA: ${{ needs.resolve.outputs.sha }}
               run: |
                   set -euo pipefail
+                  node ../.github/release/artifacts.mjs verify-tag "$RELEASE_TAG" "$RELEASE_SHA"
                   endpoint="repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID"
                   if [ "$(gh api "$endpoint" --jq .draft)" = true ]; then
                     gh api --method PATCH "$endpoint" \

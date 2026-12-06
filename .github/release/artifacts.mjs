@@ -22,6 +22,18 @@ function digest(file, algorithm = 'sha256', encoding = 'hex') {
   return createHash(algorithm).update(readFileSync(file)).digest(encoding);
 }
 
+function verifyRemoteTag(tag, sha) {
+  const ref = `refs/tags/${tag}`;
+  const peeled = `${ref}^{}`;
+  const remote = execFileSync('git', ['ls-remote', '--exit-code', 'origin', ref, peeled], { encoding: 'utf8' });
+  const refs = new Map(remote.trim().split('\n').map((line) => {
+    const [commit, name] = line.split('\t');
+    return [name, commit];
+  }));
+  const actual = refs.get(peeled) ?? refs.get(ref);
+  if (actual !== sha) throw new Error(`Release tag ${tag} moved from ${sha} to ${actual}.`);
+}
+
 function nativeAssets(mode, directory, existingDirectory) {
   const { GITHUB_REPOSITORY: repository, RELEASE_ID: id, RELEASE_TAG: tag } = process.env;
   const endpoint = `repos/${repository}/releases/${id}`;
@@ -75,9 +87,12 @@ function nativeAssets(mode, directory, existingDirectory) {
   }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [mode, file, value, label] = process.argv.slice(2);
   switch (mode) {
+    case 'verify-tag':
+      verifyRemoteTag(file, value);
+      break;
     case 'npm-integrity':
       console.log(verifyRegistryIntegrity(value, `sha512-${digest(file, 'sha512', 'base64')}`, label));
       break;
