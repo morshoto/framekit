@@ -1,0 +1,415 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import {
+  FileInterchangeRevisionStore,
+  FramekitProjectStore,
+  InterchangeRevisionError,
+  JsonCreativeBriefStore,
+  buildInterchangeSelectionReference,
+  buildInterchangeSubsetManifest,
+  type CreativeBrief,
+  type FramekitProjectDocument,
+} from "@framekit/runtime";
+import {
+  creativeBriefProjectBinding,
+  publishHeadlessFcpxmlRevision,
+} from "@framekit/headless-application";
+
+function sha256Hex(input: string | Uint8Array): string {
+  return createHash("sha256").update(input).digest("hex");
+}
+
+function sha256Prefixed(input: string | Uint8Array): string {
+  return `sha256:${sha256Hex(input)}`;
+}
+
+async function createTempDir(): Promise<string> {
+  return mkdtemp(join(tmpdir(), "framekit-headless-interchange-"));
+}
+
+async function createProjectFixture(root: string): Promise<{
+  project: FramekitProjectDocument;
+  projectStore: FramekitProjectStore;
+  videoPath: string;
+  videoDigest: string;
+  audioPath: string;
+  audioDigest: string;
+}> {
+  const videoPath = join(root, "source.mov");
+  const audioPath = join(root, "bgm.wav");
+  const videoBytes = Buffer.from("headless-interchange-video-bytes");
+  const audioBytes = Buffer.from("headless-interchange-audio-bytes");
+  await writeFile(videoPath, videoBytes);
+  await writeFile(audioPath, audioBytes);
+  const videoDigest = sha256Hex(videoBytes);
+  const audioDigest = sha256Hex(audioBytes);
+
+  const project: FramekitProjectDocument = {
+    schemaVersion: 1,
+    metadata: {
+      createdAt: "2026-12-01T00:00:00.000Z",
+      updatedAt: "2026-12-01T00:00:00.000Z",
+    },
+    timeline: {
+      schemaVersion: 1,
+      project: { id: "proj-headless-926", name: "Delivery Demo" },
+      sequence: {
+        id: "seq-headless-926",
+        name: "Main Cut",
+        durationTime: { value: "5", timescale: "1" },
+        frameDuration: { value: "1", timescale: "30" },
+        occurrences: [
+          {
+            id: "occ-v1",
+            name: "Opening",
+            startTime: { value: "0", timescale: "1" },
+            durationTime: { value: "5", timescale: "1" },
+            sourceStartTime: { value: "1", timescale: "1" },
+            track: 0,
+            role: "video",
+            mediaId: "media-v1",
+          },
+          {
+            id: "occ-bgm",
+            name: "Music Bed",
+            startTime: { value: "0", timescale: "1" },
+            durationTime: { value: "5", timescale: "1" },
+            sourceStartTime: { value: "0", timescale: "1" },
+            track: 1,
+            role: "music",
+            mediaId: "media-a1",
+          },
+        ],
+        storyElements: [],
+        markers: [],
+        captions: [],
+        titles: [
+          {
+            id: "title-1",
+            text: "Hello Framekit",
+            startTime: { value: "0", timescale: "1" },
+            durationTime: { value: "2", timescale: "1" },
+            lane: 1,
+            font: {
+              family: "Helvetica",
+              style: "Regular",
+              postscriptName: "Helvetica",
+              digest: "b".repeat(64),
+            },
+          },
+        ],
+      },
+      resources: [
+        {
+          id: "media-v1",
+          name: "source.mov",
+          mediaKind: "video",
+          sourceKind: "local-file",
+          source: videoPath,
+          sourceDigest: videoDigest,
+          metadata: {
+            durationTime: { value: "10", timescale: "1" },
+            streams: [
+              {
+                kind: "video",
+                width: 1920,
+                height: 1080,
+                frameRate: { value: "30", timescale: "1" },
+                sourceRange: { start: { value: "0", timescale: "1" }, duration: { value: "10", timescale: "1" } },
+              },
+            ],
+          },
+        },
+        {
+          id: "media-a1",
+          name: "bgm.wav",
+          mediaKind: "audio",
+          sourceKind: "local-file",
+          source: audioPath,
+          sourceDigest: audioDigest,
+          metadata: {
+            durationTime: { value: "10", timescale: "1" },
+            streams: [
+              {
+                kind: "audio",
+                sampleRate: 48000,
+                channels: 2,
+                sourceRange: { start: { value: "0", timescale: "1" }, duration: { value: "10", timescale: "1" } },
+              },
+            ],
+          },
+        },
+      ],
+      revision: {
+        id: "rev-headless-1",
+        sequence: 1,
+        timestamp: "2026-12-01T00:00:00.000Z",
+      },
+    },
+  };
+
+  const projectStore = new FramekitProjectStore(join(root, "project.json"));
+  await projectStore.create(project);
+  return { project, projectStore, videoPath, videoDigest, audioPath, audioDigest };
+}
+
+test("publishes a create-only headless FCPXML delivery revision bound to project storage and #404 accepted brief, then chains a manual round-trip external export", async () => {
+  const root = await createTempDir();
+  try {
+    const { project, projectStore, videoPath, videoDigest, audioPath, audioDigest } = await createProjectFixture(root);
+
+    const briefStore = new JsonCreativeBriefStore(join(root, "brief.json"));
+    const brief: CreativeBrief = {
+      schemaVersion: 1,
+      id: "brief-headless-926",
+      version: 1,
+      purpose: { kind: "specified", value: "release demo" },
+      audience: { kind: "specified", value: "editors" },
+      durationSeconds: { min: 3, max: 10 },
+      aspectRatio: "16:9",
+      theme: "create-only handoff",
+      visualDirection: "minimal",
+      requiredContent: ["opening"],
+      excludedContent: [],
+      speechPolicy: { kind: "no-preference" },
+      musicPolicy: { kind: "specified", value: "background" },
+      captionPolicy: { kind: "specified", value: "none" },
+      sourceCoverage: [
+        { requirement: "opening", sourceId: "media-v1", sourceDigest: videoDigest, start: 1, end: 6 },
+      ],
+      inferences: [],
+      reviewPrompts: ["Verify title and music"],
+    };
+    const persistedProject = await projectStore.load();
+    const draft = await briefStore.create(persistedProject.timeline.project.id, brief);
+    const binding = creativeBriefProjectBinding(persistedProject);
+    const accepted = await briefStore.accept(
+      project.timeline.project.id,
+      draft.digest,
+      async (publish) => publish(),
+      binding,
+    );
+    assert.equal(accepted.state, "accepted");
+
+    const interchangeStore = new FileInterchangeRevisionStore(join(root, "interchange"));
+    const outputPath = join(root, "deliverables", "delivery-a.fcpxml");
+
+    const resultA = await publishHeadlessFcpxmlRevision({
+      projectStore,
+      interchangeStore,
+      revisionId: "delivery-a",
+      expectedRevision: project.timeline.revision,
+      target: {
+        provider: "final-cut",
+        libraryUid: "lib-disposable",
+        eventUid: "event-disposable",
+        projectUid: "proj-disposable",
+        sequenceUid: "seq-disposable",
+        materialization: "versioned",
+      },
+      outputPath,
+      createdAt: "2026-12-01T00:05:00.000Z",
+      acceptedBrief: accepted.accepted,
+      briefProjectBinding: binding,
+      briefStore,
+      explicitApproval: {
+        kind: "manual-delivery",
+        approvalDigest: sha256Prefixed("user-approved-delivery-a"),
+        approvedAt: "2026-12-01T00:04:00.000Z",
+        nativeExecutionAuthorized: false,
+      },
+    });
+
+    assert.equal(resultA.revision.envelope.artifact.declaredXmlVersion, "1.11");
+    assert.equal(resultA.revision.envelope.artifact.digest, `sha256:${resultA.compiled.digest}`);
+    assert.equal(resultA.managedArtifact?.path, outputPath);
+    assert.equal(resultA.revision.envelope.approval.boundary.projectIdentity, "store-verified");
+    assert.equal(resultA.revision.envelope.approval.boundary.sourceBytes, "verified-local-bytes");
+    assert.equal(resultA.revision.envelope.approval.boundary.briefApproval, "store-verified");
+    assert.equal(resultA.revision.envelope.approval.boundary.nativeExecutionAuthorized, false);
+    assert.deepEqual(await readFile(outputPath), Buffer.from(resultA.revision.bytes));
+
+    // Verify three identities are strictly distinguished in the manifest
+    const manifestA = resultA.revision.envelope.manifest;
+    assert.ok(manifestA.documentLocalIds.every((id) => id.scope === "document-local"));
+    assert.equal(manifestA.originalSources.length, 2);
+    assert.equal(manifestA.occurrences.length, 3);
+    assert.ok(manifestA.occurrences.some((occ) => occ.occurrenceId === "occ-v1" && occ.role === "video"));
+    assert.ok(manifestA.occurrences.some((occ) => occ.occurrenceId === "occ-bgm" && occ.role === "music"));
+    assert.ok(manifestA.occurrences.some((occ) => occ.occurrenceId === "title-1" && occ.role === "title"));
+
+    // Reject reuse-existing materialization (create-only enforcement)
+    await assert.rejects(
+      () => publishHeadlessFcpxmlRevision({
+        projectStore,
+        interchangeStore,
+        revisionId: "delivery-reuse-rejected",
+        expectedRevision: project.timeline.revision,
+        target: {
+          provider: "final-cut",
+          libraryUid: "lib-disposable",
+          eventUid: "event-disposable",
+          projectUid: "proj-disposable",
+          sequenceUid: "seq-disposable",
+          materialization: "reuse-existing",
+        },
+        createdAt: "2026-12-01T00:06:00.000Z",
+      }),
+      (error: unknown) => error instanceof InterchangeRevisionError && error.code === "INTERCHANGE_INVALID_INPUT",
+    );
+
+    // Reject stale expected revision
+    await assert.rejects(
+      () => publishHeadlessFcpxmlRevision({
+        projectStore,
+        interchangeStore,
+        revisionId: "delivery-stale-rev",
+        expectedRevision: { ...project.timeline.revision, sequence: 99 },
+        target: {
+          provider: "final-cut",
+          libraryUid: "lib-disposable",
+          eventUid: "event-disposable",
+          projectUid: "proj-disposable",
+          sequenceUid: "seq-disposable",
+        },
+        createdAt: "2026-12-01T00:06:00.000Z",
+      }),
+      (error: unknown) => error instanceof InterchangeRevisionError && error.code === "INTERCHANGE_STALE_EVIDENCE",
+    );
+
+    // Record a subsequent independently authored 1.10 manual export linked to delivery-a with renumbered IDs
+    const externalXml = [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      "<!DOCTYPE fcpxml>",
+      '<fcpxml version="1.10">',
+      "  <resources>",
+      '    <format id="r1" frameDuration="1/30s" width="1920" height="1080" />',
+      '    <asset id="r9" name="source.mov" start="0s" duration="10s" hasVideo="1">',
+      `      <media-rep kind="original-media" src="file://${videoPath}" />`,
+      "    </asset>",
+      '    <asset id="r10" name="bgm.wav" start="0s" duration="10s" hasAudio="1">',
+      `      <media-rep kind="original-media" src="file://${audioPath}" />`,
+      "    </asset>",
+      "  </resources>",
+      "  <library><event name=\"E\"><project name=\"Edited\"><sequence format=\"r1\" duration=\"4s\"><spine>",
+      '    <asset-clip ref="r9" name="Opening Trimmed" offset="0s" start="2s" duration="4s">',
+      '      <audio ref="r10" lane="-1" offset="2s" start="0s" duration="4s" role="music" />',
+      "    </asset-clip>",
+      "  </spine></sequence></project></event></library>",
+      "</fcpxml>\n",
+    ].join("\n");
+    const externalBytes = Buffer.from(externalXml, "utf8");
+    const externalDigest = sha256Prefixed(externalBytes);
+    const selectionRef = buildInterchangeSelectionReference({
+      targetArtifactDigest: externalDigest,
+      selections: [
+        {
+          occurrenceId: "occ-v1",
+          originalSourceMediaId: "media-v1",
+          originalSourceDigest: videoDigest,
+          documentLocalAssetId: "r9",
+          documentLocalOrdinal: 0,
+          sourceRange: { startTime: { value: "2", timescale: "1" }, durationTime: { value: "4", timescale: "1" } },
+        },
+      ],
+    });
+    const externalManifest = buildInterchangeSubsetManifest({
+      subsetId: "framekit-fcpxml-subset-v1",
+      xmlVersion: "1.10",
+      supportedFeatures: ["negative-audio-lanes", "primary-asset-clips", "rational-timing"],
+      unsupportedFeatures: [],
+      degradedFeatures: [],
+      documentLocalIds: [
+        { elementKind: "format", localId: "r1", scope: "document-local" },
+        { elementKind: "asset", localId: "r9", declaredUrl: `file://${videoPath}`, representationKind: "original-media", scope: "document-local" },
+        { elementKind: "asset", localId: "r10", declaredUrl: `file://${audioPath}`, representationKind: "original-media", scope: "document-local" },
+      ],
+      originalSources: [
+        {
+          identity: { mediaId: "media-v1", source: videoPath, sourceDigest: videoDigest, mediaKind: "video", duration: 10 },
+          documentLocalAssetIds: ["r9"],
+          verification: { status: "verified-local-bytes", nativeSourceIdentity: "unverified" },
+        },
+        {
+          identity: { mediaId: "media-a1", source: audioPath, sourceDigest: audioDigest, mediaKind: "audio", duration: 10 },
+          documentLocalAssetIds: ["r10"],
+          verification: { status: "verified-local-bytes", nativeSourceIdentity: "unverified" },
+        },
+      ],
+      occurrences: [
+        {
+          occurrenceId: "occ-v1",
+          identityOrigin: "explicit-selection",
+          originalSourceMediaId: "media-v1",
+          documentLocalAssetId: "r9",
+          documentLocalOrdinal: 0,
+          lane: 0,
+          role: "video",
+          timelineRange: { startTime: { value: "0", timescale: "1" }, durationTime: { value: "4", timescale: "1" } },
+          sourceRange: { startTime: { value: "2", timescale: "1" }, durationTime: { value: "4", timescale: "1" } },
+        },
+        {
+          occurrenceId: "occ-bgm",
+          identityOrigin: "explicit-selection",
+          originalSourceMediaId: "media-a1",
+          documentLocalAssetId: "r10",
+          attachedToOccurrenceId: "occ-v1",
+          lane: -1,
+          role: "music",
+          timelineRange: { startTime: { value: "0", timescale: "1" }, durationTime: { value: "4", timescale: "1" } },
+          sourceRange: { startTime: { value: "0", timescale: "1" }, durationTime: { value: "4", timescale: "1" } },
+        },
+      ],
+    });
+
+    const externalRev = await interchangeStore.publish({
+      revisionId: "external-edit-1",
+      kind: "external-export",
+      createdAt: "2026-12-01T00:10:00.000Z",
+      declaredXmlVersion: "1.10",
+      bytes: externalBytes,
+      project: resultA.revision.envelope.project,
+      manifest: externalManifest,
+      approval: {
+        boundary: {
+          projectIdentity: "store-verified",
+          sourceBytes: "verified-local-bytes",
+          briefApproval: "not-applicable",
+          editDecisionPlan: "not-applicable",
+          analysisEvidence: "not-applicable",
+          nativeTargetIdentity: "unverified",
+          nativeSourceIdentity: "unverified",
+          nativeOccurrenceIdentity: "unverified",
+          nativeExecutionAuthorized: false,
+        },
+        analysisRefs: [],
+        explicitApproval: {
+          kind: "manual-round-trip-selection",
+          approvalDigest: selectionRef.selectionDigest,
+          approvedAt: "2026-12-01T00:09:00.000Z",
+          nativeExecutionAuthorized: false,
+        },
+      },
+      lineage: {
+        parentRevisionId: resultA.revision.envelope.revisionId,
+        parentEnvelopeDigest: resultA.revision.envelope.envelopeDigest,
+        parentArtifactDigest: resultA.revision.envelope.artifact.digest,
+        selectionRef,
+      },
+      verification: {
+        projectStore,
+      },
+    });
+
+    assert.equal(externalRev.envelope.lineage.parentRevisionId, "delivery-a");
+    assert.equal(externalRev.envelope.manifest.occurrences[1]?.lane, -1);
+    assert.equal(externalRev.envelope.manifest.occurrences[1]?.attachedToOccurrenceId, "occ-v1");
+    assert.equal((await interchangeStore.list()).length, 2);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

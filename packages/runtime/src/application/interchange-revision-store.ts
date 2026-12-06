@@ -1764,6 +1764,7 @@ async function verifyUpstreamEvidence(
       );
     }
     const actualTimelineDigest = timelineIrDigest(currentProject.timeline);
+    const actualBriefBindingDigest = createHash("sha256").update(JSON.stringify(currentProject.timeline)).digest("hex");
     if (
       currentProject.timeline.project.id !== project.projectId
       || currentProject.timeline.sequence.id !== project.sequenceId
@@ -1779,6 +1780,16 @@ async function verifyUpstreamEvidence(
           expectedTimelineDigest: project.timelineDigest,
           actualTimelineDigest,
         },
+      );
+    }
+    if (
+      approval.briefProjectBinding
+      && approval.briefProjectBinding.timelineDigest !== actualBriefBindingDigest
+      && approval.briefProjectBinding.timelineDigest !== actualTimelineDigest
+    ) {
+      throw new InterchangeRevisionError(
+        "INTERCHANGE_STALE_EVIDENCE",
+        "briefProjectBinding timelineDigest does not match current ProjectStore state",
       );
     }
   } else if (approval.boundary.projectIdentity === "store-verified" && verification !== undefined) {
@@ -2009,7 +2020,7 @@ function validateApprovalProvenance(approval: InterchangeApprovalProvenance, pro
     if (
       !binding || typeof binding !== "object" || Array.isArray(binding)
       || binding.sequenceId !== project.sequenceId
-      || binding.timelineDigest !== project.timelineDigest
+      || typeof binding.timelineDigest !== "string" || !SHA256_HEX_PATTERN.test(binding.timelineDigest)
       || !sameRevision(binding.revision, project.revision)
     ) {
       throw new InterchangeRevisionError("INTERCHANGE_MANIFEST_INCONSISTENT", "briefProjectBinding does not match project provenance");

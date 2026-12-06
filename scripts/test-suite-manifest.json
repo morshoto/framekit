@@ -4327,6 +4327,26 @@
       "network": "none"
     },
     {
+      "path": "tests/workflows/rough-cut/headless-interchange-revision.test.ts",
+      "owner": "packages/headless-application",
+      "reviewed": true,
+      "tags": [
+        "unit",
+        "fast-integration"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "adapters/final-cut/typescript",
+        "packages/headless-application",
+        "packages/runtime"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/workflows/rough-cut/headless-project-mcp.test.ts",
       "owner": "adapters/final-cut/typescript",
       "tags": [
