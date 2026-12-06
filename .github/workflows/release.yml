@@ -210,12 +210,8 @@ jobs:
                   git worktree add --detach "${baseline_worktree}" "${baseline_tag}"
                   trap 'git worktree remove --force "${baseline_worktree}"' EXIT
                   pnpm --dir "${baseline_worktree}" install --frozen-lockfile
-                  pnpm exec c8 \
-                    --reporter=json-summary \
-                    --reporter=text \
-                    --reports-dir "${baseline_coverage}" \
-                    pnpm --dir "${baseline_worktree}" test
-                  pnpm run release-report -- \
+                  C8_REPORTS_DIR="${baseline_coverage}" pnpm --dir "${baseline_worktree}" run test:coverage
+                  pnpm run release-report \
                     --baseline-tag "${baseline_tag}" \
                     --current-tag "${RELEASE_TAG}" \
                     --baseline-coverage "${baseline_coverage}/coverage-summary.json" \
