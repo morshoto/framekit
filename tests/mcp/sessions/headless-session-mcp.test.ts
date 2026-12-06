@@ -684,7 +684,6 @@ test("headless.edit-json.execute tracks approved edits, preserves continuity, an
           width: 1280,
           height: 720,
           frameRate: { value: "30", timescale: "1" },
-          durationTime: { value: "10", timescale: "1" },
           sourceRange: { start: { value: "0", timescale: "1" }, duration: { value: "10", timescale: "1" } },
         }],
       },

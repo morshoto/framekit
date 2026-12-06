@@ -3085,7 +3085,9 @@
       "\"analysis pin rejects a configured provider changed while publishing evidence\"",
       "\"analysis pin rejects index changes while publishing evidence\"",
       "\"decision caption preview rejects revision-only drift after replanning\"",
-      "\"decision cut semantic mismatch retains committed Undo\""
+      "\"decision cut semantic mismatch retains committed Undo\"",
+      "\"headless.edit-json.execute tracks approved edits, preserves continuity, and invalidates on uncertain save\"",
+      "\"headless.rough-cut.execute declares non-ledger scope and invalidates active evidence sessions\""
     ],
     "tests/integration/mcp.test.ts": [
       "\"MCP preserves omitted opaque input behavior across SDK migration\"",
