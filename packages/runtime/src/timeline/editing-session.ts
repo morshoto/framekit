@@ -555,6 +555,7 @@ export function validateTimelineIr(timeline: TimelineIr): void {
   validateBinding(timeline.project.binding, "project.binding");
   validateBinding(timeline.sequence.binding, "sequence.binding");
 
+  requireObjectEntries(timeline.resources, "resource");
   const resourceIds = uniqueIds(timeline.resources.map((resource) => resource.id), "resource");
   for (const resource of timeline.resources) {
     requireText(resource.name, `resource ${resource.id}.name`);
@@ -581,6 +582,7 @@ export function validateTimelineIr(timeline: TimelineIr): void {
     }
     validateBinding(resource.binding, `resource ${resource.id}.binding`);
   }
+  requireObjectEntries(timeline.sequence.occurrences, "occurrence");
   const occurrenceIds = uniqueIds(timeline.sequence.occurrences.map((occurrence) => occurrence.id), "occurrence");
   for (const occurrence of timeline.sequence.occurrences) {
     requireText(occurrence.name, `occurrence ${occurrence.id}.name`);
@@ -619,6 +621,7 @@ export function validateTimelineIr(timeline: TimelineIr): void {
     if (occurrence.transform) validateTransform(occurrence.transform, `occurrence ${occurrence.id}.transform`);
     validateBinding(occurrence.binding, `occurrence ${occurrence.id}.binding`);
   }
+  requireObjectEntries(timeline.sequence.storyElements, "story element");
   uniqueIds(timeline.sequence.storyElements.map((element) => element.id), "story element");
   for (const element of timeline.sequence.storyElements) {
     requireText(element.kind, `story element ${element.id}.kind`);
@@ -627,20 +630,24 @@ export function validateTimelineIr(timeline: TimelineIr): void {
     if (element.occurrenceId && !occurrenceIds.has(element.occurrenceId)) throw new Error(`TIMELINE_IR_INVALID: story element ${element.id} references unknown occurrence`);
     validateBinding(element.binding, `story element ${element.id}.binding`);
   }
+  requireObjectEntries(timeline.sequence.markers, "marker");
   uniqueIds(timeline.sequence.markers.map((marker) => marker.id), "marker");
   for (const marker of timeline.sequence.markers) {
     requireText(marker.name, `marker ${marker.id}.name`);
     validateRational(marker.startTime, `marker ${marker.id}.startTime`, false);
     validateRational(marker.durationTime, `marker ${marker.id}.durationTime`, false);
   }
+  requireObjectEntries(timeline.sequence.captions, "caption");
   uniqueIds(timeline.sequence.captions.map((caption) => caption.id), "caption");
   for (const caption of timeline.sequence.captions) {
     requireText(caption.text, `caption ${caption.id}.text`);
     validateRational(caption.startTime, `caption ${caption.id}.startTime`, false);
     validateRational(caption.durationTime, `caption ${caption.id}.durationTime`, false);
   }
+  requireObjectEntries(timeline.sequence.titles ?? [], "title");
   uniqueIds((timeline.sequence.titles ?? []).map(({ id }) => id), "title");
   for (const title of timeline.sequence.titles ?? []) validateTitle(title);
+  requireObjectEntries(timeline.sequence.transitions ?? [], "transition");
   uniqueIds((timeline.sequence.transitions ?? []).map(({ id }) => id), "transition");
   for (const transition of timeline.sequence.transitions ?? []) validateTransition(timeline, transition);
 }
@@ -1022,6 +1029,12 @@ function requireText(value: unknown, field: string): asserts value is string {
 function requirePositiveInteger(value: unknown, field: string): asserts value is number {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
     throw new Error(`TIMELINE_IR_INVALID: ${field} must be a positive integer`);
+  }
+}
+
+function requireObjectEntries(values: readonly unknown[], label: string): void {
+  for (const value of values) {
+    if (!asRecord(value)) throw new Error(`TIMELINE_IR_INVALID: ${label} entries must be objects`);
   }
 }
 
