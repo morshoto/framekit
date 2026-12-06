@@ -64,7 +64,8 @@ export class HeadlessSessionEvidenceLedger {
           || before.project.id !== projectId || after.project.id !== projectId || before.sequence.id !== sequenceId || after.sequence.id !== sequenceId
           || !isDeepStrictEqual(before.revision, session.current.revision) || hashTimeline(before) !== session.current.timelineDigest
           || after.revision.sequence !== before.revision.sequence + 1 || !after.revision.id || !after.revision.timestamp
-          || (kind === "approved-decision" && !/^sha256:[a-f0-9]{64}$/.test(planDigest ?? ""))) throw new Error("unbound edit");
+          || (kind === "approved-decision" && !/^sha256:[a-f0-9]{64}$/.test(planDigest ?? ""))
+          || (kind === "approved-edit" && planDigest !== undefined && !/^[a-f0-9]{64}$/.test(planDigest))) throw new Error("unbound edit");
         session.steps.push({ kind, ...(planDigest ? { planDigest } : {}), before: structuredClone(before.revision), after: structuredClone(after.revision), undoId: edit.undoId });
         session.current = { ...session.current, revision: structuredClone(after.revision), timelineDigest: hashTimeline(after) };
         delete session.render;
