@@ -3410,7 +3410,8 @@
       "\"clipped VAD coverage retains exact fractional occurrence duration\""
     ],
     "tests/release-gate/native-editing.test.ts": [
-      "\"in-progress release provenance requires successful deployment evidence for the tag SHA\""
+      "\"in-progress release provenance requires successful deployment evidence for the tag SHA\"",
+      "\"release job evidence survives failed-job reruns and selects the newest execution\""
     ]
   },
   "identityDiscoveryCorrections": {

@@ -541,3 +541,21 @@ test("canonical release evidence requires the rename-specific safety record", ()
     assert.throws(() => summarizeHeadedEvidence(broken, workflow), /canonical/i);
   }
 });
+
+test("release job evidence survives failed-job reruns and selects the newest execution", async () => {
+  const { latestReleaseJob } = await import(new URL('../../../scripts/release/workflow-evidence.ts', import.meta.url).href);
+  const jobs = [
+    { id: 101, run_attempt: 1, name: 'Sign', status: 'completed', conclusion: 'success' },
+    { id: 106, run_attempt: 1, name: 'Deploy', status: 'completed', conclusion: 'failure' },
+    { id: 107, run_attempt: 2, name: 'Deploy', status: 'completed', conclusion: 'success' },
+    { id: 114, run_attempt: 3, name: 'Verify', status: 'in_progress', conclusion: null },
+  ];
+  assert.equal(latestReleaseJob(jobs, 'Sign')?.conclusion, 'success');
+  assert.equal(latestReleaseJob(jobs, 'Deploy')?.conclusion, 'success');
+  assert.equal(latestReleaseJob(jobs, 'Verify')?.status, 'in_progress');
+  assert.equal(latestReleaseJob(jobs, 'Unknown'), undefined);
+  assert.equal(latestReleaseJob([
+    { ...jobs[2], id: 118, run_attempt: 4, status: 'completed', conclusion: 'failure' },
+    ...jobs,
+  ], 'Deploy')?.conclusion, 'failure');
+});
