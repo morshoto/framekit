@@ -8,16 +8,6 @@ import { validateReleaseContract } from '../../../scripts/validate-release-contr
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const releaseConfigPath = resolve(repository, '.github/release.yml');
 
-test('release publication requires the headless artifact workflow suite', async () => {
-	const workflow = await readFile(resolve(repository, '.github/workflows/release.yml'), 'utf8');
-	const publish = workflow.slice(workflow.indexOf('publish-npm:'), workflow.indexOf('validate-codex-plugin:'));
-	const ffmpeg = publish.indexOf('Install FFmpeg fixture toolchain');
-	const headless = publish.indexOf('pnpm run test:headless');
-	const npmCheck = publish.indexOf('- id: npm-status');
-	assert.ok(ffmpeg >= 0 && headless > ffmpeg && npmCheck > headless);
-	assert.match(publish, /FRAMEKIT_TEST_MCP_ENTRYPOINT:.*dist-package\/apps\/mcp-server\/src\/main\.js/);
-});
-
 const expectedReleaseCategories = [
 	{ title: 'New Features', labels: ['Type: New Feature'] },
 	{ title: 'Bug Fixes', labels: ['Problem: Bug'] },
@@ -176,155 +166,33 @@ test('release preflight rejects a dirty source checkout', () => {
 	);
 });
 
-test('release workflow validates the package before publishing', async () => {
-	const workflow = await readFile(
-		resolve(repository, '.github/workflows/release.yml'),
-		'utf8',
-	);
-	const validation = workflow.indexOf(
-		'node scripts/validate-release-contract.mjs',
-	);
-	const ffmpegFixtureToolchain = workflow.indexOf(
-		'name: Install FFmpeg fixture toolchain',
-	);
-	const releaseGate = workflow.indexOf(
-		'pnpm run release-gate --output-dir',
-	);
-	const publication = workflow.indexOf('npm publish');
-	const packageBuild = workflow.indexOf('pnpm run build:package');
-
-	assert.notEqual(validation, -1);
-	assert.notEqual(packageBuild, -1);
-	assert.notEqual(ffmpegFixtureToolchain, -1);
-	assert.ok(
-		ffmpegFixtureToolchain < releaseGate,
-		'release gate must install its FFmpeg fixture dependency first',
-	);
-	assert.match(
-		workflow,
-		/name: Install FFmpeg fixture toolchain[\s\S]*?sudo apt-get update && sudo apt-get install --no-install-recommends -y ffmpeg/,
-	);
-	assert.ok(
-		validation < publication,
-		'release validation must run before npm publish',
-	);
-	assert.ok(packageBuild < validation, 'the tagged package identity must be generated before release validation');
-	assert.match(workflow, /GITHUB_REPOSITORY: \$\{\{ github\.repository \}\}/);
-	assert.match(
-		workflow,
-		/release-tag: \$\{\{ steps\.requested-tag\.outputs\.tag \|\| steps\.existing-tag\.outputs\.tag \|\| steps\.run-tagpr\.outputs\.tag \}\}/,
-	);
-	const tagDetection = workflow.slice(
-		workflow.indexOf('name: Detect release tag on HEAD'),
-		workflow.indexOf('name: Run tagpr'),
-	);
-	assert.match(tagDetection, /git tag --points-at HEAD --list 'v\*'/);
-	assert.match(tagDetection, /mapfile -t tags/);
-	assert.match(tagDetection, /\$\{#tags\[@\]\} > 1/);
-	assert.match(tagDetection, /Multiple release tags point to HEAD/);
-	assert.doesNotMatch(tagDetection, /head -n 1/);
-	assert.match(workflow, /if: steps\.requested-tag\.outputs\.tag == ''/);
-	assert.match(
-		workflow,
-		/tagpr:[\s\S]*?actions\/checkout@(?:v7|[0-9a-f]{40}[ \t]+# v7)[\s\S]*?token: \$\{\{ secrets\.TAGPR_TOKEN \}\}[\s\S]*?persist-credentials: false/,
-	);
-	assert.match(
-		workflow,
-		/RELEASE_TAG: \$\{\{ needs\.tagpr\.outputs\.release-tag \}\}/,
-	);
-	assert.match(workflow, /releases\/\$\{release_id\}/);
+test('release deployment starts only by dispatch from main', async () => {
+	const workflow = await readFile(resolve(repository, '.github/workflows/release.yml'), 'utf8');
+	const prepare = await readFile(resolve(repository, '.github/workflows/prepare-release.yml'), 'utf8');
+	const triggers = workflow.slice(0, workflow.indexOf('permissions:'));
+	assert.match(triggers, /workflow_dispatch:/);
+	assert.doesNotMatch(triggers, /^    (push|pull_request|release|repository_dispatch):/m);
+	assert.match(workflow, /if: github\.ref == 'refs\/heads\/main'/);
+	assert.match(prepare, /if: steps\.run-tagpr\.outputs\.tag != ''/);
+	assert.match(prepare, /gh workflow run release\.yml --ref main -f release_tag=/);
+	assert.match(workflow, /required: false/);
+	assert.match(workflow, /group: release-\$\{\{ needs\.resolve\.outputs\.tag \}\}/);
 });
 
-test('published releases package native assets independently of npm publication', async () => {
-	const workflow = await readFile(
-		resolve(repository, '.github/workflows/release.yml'),
-		'utf8',
-	);
-	const verifier = await readFile(
-		resolve(repository, 'scripts/verify-release-provenance.ts'),
-		'utf8',
-	);
-	const gate = workflow.indexOf('pnpm run release-gate --output-dir');
-	const npmPublish = workflow.indexOf('npm publish --access public');
-	const githubRelease = workflow.indexOf('name: Publish GitHub release');
-	const cleanMcp = workflow.indexOf('name: Verify clean published Codex MCP installation');
-	const cleanEvidenceUpload = workflow.indexOf('name: Upload clean MCP release candidate evidence');
-
-	assert.notEqual(gate, -1);
-	assert.notEqual(npmPublish, -1);
-	assert.notEqual(githubRelease, -1);
-	assert.notEqual(cleanMcp, -1);
-	assert.notEqual(cleanEvidenceUpload, -1);
-	assert.ok(gate < npmPublish, 'release gate must run before npm publication');
-	assert.ok(npmPublish < cleanMcp && cleanMcp < githubRelease, 'clean published MCP validation must precede GitHub release');
-	assert.ok(githubRelease < cleanEvidenceUpload, 'clean MCP evidence must upload after the clean test has run');
-	assert.match(workflow, /FRAMEKIT_CLEAN_MCP_EVIDENCE_OUTPUT: artifacts\/release-candidate\/clean-mcp-clients\.json/);
-
-	assert.doesNotMatch(workflow, /release-runner-preflight:/);
-	assert.doesNotMatch(workflow, /actions\/runners\?per_page=100/);
-	assert.doesNotMatch(workflow, /node scripts\/check-release-runner\.mjs/);
-	assert.match(workflow, /release:\s*\n\s*types: \[published\]/);
-	assert.match(workflow, /repository_dispatch:\s*\n\s*types: \[framekit-native-release-published\]/);
-	assert.match(workflow, /name: Dispatch native release packaging/);
-	assert.match(workflow, /repos\/\$\{GITHUB_REPOSITORY\}\/dispatches/);
-	assert.match(workflow, /framekit-native-release-published/);
-	assert.match(workflow, /client_payload/);
-	assert.match(workflow, /dispatch-native-release:[\s\S]*?continue-on-error: true/);
-	assert.match(workflow, /package-native-assets:[\s\S]*?runs-on:\s*\[self-hosted, macOS, framekit-release\]/);
-	assert.match(workflow, /scripts\/package-final-cut-release\.sh/);
-	assert.match(workflow, /name: Upload native release assets/);
-	assert.match(workflow, /name: Verify downloaded native release installation/);
-	assert.match(workflow, /name: Verify complete release provenance/);
-	assert.match(workflow, /pnpm run verify-release-provenance/);
+test('checked Linux and native artifacts gate deployment in the same run', async () => {
+	const workflow = await readFile(resolve(repository, '.github/workflows/release.yml'), 'utf8');
+	assert.match(workflow, /build-native:[\s\S]*?needs: \[resolve, swift-release-gate\]/);
+	assert.match(workflow, /deploy:[\s\S]*?needs: \[resolve, check-package, build-native\]/);
+	assert.match(workflow, /check-package:[\s\S]*?needs: \[resolve, build-package\]/);
+	assert.match(workflow, /scan_sha: \$\{\{ needs\.resolve\.outputs\.sha \}\}/);
+	assert.match(workflow, /ref: \$\{\{ needs\.resolve\.outputs\.sha \}\}/);
+	assert.match(workflow, /pnpm run test:headless/);
 	assert.match(workflow, /pnpm run test:codex-plugin/);
-	assert.match(
-		await readFile(resolve(repository, 'scripts/validate-release-contract.mjs'), 'utf8'),
-		/git", \["status", "--porcelain", "--untracked-files=all"\]/,
-	);
-	const publishJob = workflow.slice(workflow.indexOf('publish-npm:'), workflow.indexOf('validate-codex-plugin:'));
-	assert.match(
-		publishJob,
-		/publish-npm:[\s\S]*?needs:\s*\n\s+- tagpr\n\s+- validate-codex-plugin\n\s+- milestone-report/,
-	);
-	assert.doesNotMatch(publishJob, /validate-native-release|package-native-assets|verify-release-provenance/);
-
-	assert.match(
-		workflow,
-		/validate-native-release:[\s\S]*?github\.event_name == 'release'[\s\S]*?github\.event_name == 'repository_dispatch'/,
-	);
-	assert.match(workflow, /gh release upload "\$\{RELEASE_TAG\}"/);
-	assert.match(workflow, /--clobber/);
-	assert.match(workflow, /actions:\s*read/);
-	assert.match(workflow, /if: always\(\) && needs\.validate-native-release\.result == 'success'/);
-	assert.doesNotMatch(workflow, /NATIVE_RELEASE_PACKAGING_RESULT/);
-	assert.match(verifier, /"run", "list"/);
-	assert.match(verifier, /GITHUB_RUN_ID/);
-	assert.match(verifier, /Package signed native assets/);
-	assert.match(verifier, /clean-mcp-clients-\$\{releaseTag\}/);
-	assert.match(verifier, /checkedOutTagSha/);
-	assert.match(verifier, /FramekitBuildCommit/);
-	assert.match(verifier, /releaseCandidate: candidate/);
-	assert.match(verifier, /goNoGo: releaseReady \? "GO" : "NO_GO"/);
-});
-
-test('native release verifies the uploaded archive from a clean download before provenance', async () => {
-	const workflow = await readFile(
-		resolve(repository, '.github/workflows/release.yml'),
-		'utf8',
-	);
-	const upload = workflow.indexOf('name: Upload native release assets');
-	const cleanInstall = workflow.indexOf('name: Verify downloaded native release installation');
-	const provenance = workflow.indexOf('verify-release-provenance:');
-
-	assert.ok(upload >= 0 && cleanInstall > upload && provenance > cleanInstall);
-	const verification = workflow.slice(cleanInstall, provenance);
-	assert.match(verification, /gh release download "\$\{RELEASE_TAG\}"/);
-	assert.match(verification, /shasum -a 256 --check/);
-	assert.match(verification, /ditto -x -k/);
-	assert.match(verification, /codesign --verify --deep --strict/);
-	assert.match(verification, /FramekitBuildVersion/);
-	assert.match(verification, /FramekitBuildCommit/);
-	assert.match(verification, /git rev-parse "refs\/tags\/\$\{RELEASE_TAG\}\^\{commit\}"/);
+	assert.match(workflow, /npm install .*candidate\.tgz/);
+	assert.match(workflow, /npm publish .*candidate\.tgz/);
+	assert.match(workflow, /verify-provenance:[\s\S]*?needs: \[resolve, deploy\]/);
+	assert.match(workflow, /FRAMEKIT_RELEASE_EVIDENCE_RUN_ID: \$\{\{ github\.run_id \}\}/);
+	assert.doesNotMatch(workflow, /milestone-report:[\s\S]*?needs:.*check-package/);
 });
 
 test('native release checksum names the portable archive basename', async () => {
@@ -337,126 +205,16 @@ test('native release checksum names the portable archive basename', async () => 
 	assert.doesNotMatch(packaging, /shasum -a 256 "\$output_dir\/\$archive_name"/);
 });
 
-test('native release is automatic and validates the published tag', async () => {
-	const workflow = await readFile(
-		resolve(repository, '.github/workflows/release.yml'),
-		'utf8',
-	);
-
-	assert.doesNotMatch(workflow, /release-runner-preflight:/);
-	assert.doesNotMatch(workflow, /actions\/runners\?per_page=100/);
-	assert.match(
-		workflow,
-		/concurrency:[\s\S]*?group: native-release-\$\{\{ github\.event_name == 'release' && github\.event\.release\.tag_name/,
-	);
-	assert.match(workflow, /name: Validate release tag/);
-	assert.match(workflow, /gh release view "\$\{RELEASE_TAG\}"/);
-	assert.match(
-		workflow,
-		/git merge-base --is-ancestor "refs\/tags\/\$\{RELEASE_TAG\}\^\{commit\}" origin\/main/,
-	);
-	assert.match(workflow, /gh api --method POST "repos\/\$\{GITHUB_REPOSITORY\}\/dispatches"/);
-	assert.match(workflow, /GH_TOKEN: \$\{\{ github\.token \}\}/);
-	assert.doesNotMatch(workflow, /native-release\.yml/);
-});
-
-test('release workflow can retry an exact existing tag', async () => {
-	const workflow = await readFile(
-		resolve(repository, '.github/workflows/release.yml'),
-		'utf8',
-	);
-
-	assert.match(
-		workflow,
-		/workflow_dispatch:[\s\S]*?release_tag:[\s\S]*?required: true[\s\S]*?type: string/,
-	);
-
-	const requestedTag = workflow.slice(
-		workflow.indexOf('name: Resolve requested release tag'),
-		workflow.indexOf('name: Detect release tag on HEAD'),
-	);
-	assert.match(
-		workflow,
-		/tagpr:[\s\S]*?concurrency:\s+group: release\s+cancel-in-progress: false/,
-	);
-	assert.match(workflow, /fetch-depth: 0/);
-	assert.match(
-		requestedTag,
-		/REQUESTED_TAG: \$\{\{ inputs\.release_tag \}\}/,
-	);
-	assert.match(requestedTag, /refs\/tags\/\$\{REQUESTED_TAG\}\^\{commit\}/);
-	assert.match(
-		requestedTag,
-		/git merge-base --is-ancestor "refs\/tags\/\$\{REQUESTED_TAG\}\^\{commit\}" origin\/main/,
-	);
-	assert.match(
-		requestedTag,
-		/Requested release tag is not reachable from main/,
-	);
-	assert.match(requestedTag, /tag=\$\{REQUESTED_TAG\}/);
-	assert.match(
-		workflow,
-		/if: steps\.requested-tag\.outputs\.tag == '' && steps\.existing-tag\.outputs\.tag == ''/,
-	);
-
-	const publishJob = workflow.slice(workflow.indexOf('publish-npm:'));
-	assert.match(
-		publishJob,
-		/name: Check out repository[\s\S]*?ref: \$\{\{ needs\.tagpr\.outputs\.release-tag \}\}/,
-	);
-});
-
-test('release retries do not republish an existing npm version', async () => {
-	const workflow = await readFile(
-		resolve(repository, '.github/workflows/release.yml'),
-		'utf8',
-	);
-	const statusCheck = workflow.indexOf('name: Check npm publication status');
-	const publication = workflow.indexOf('name: Publish npm package');
-	const verification = workflow.indexOf('name: Verify npm publication');
-
-	assert.notEqual(statusCheck, -1);
-	assert.ok(statusCheck < publication, 'npm status must be checked before publishing');
-	assert.ok(publication < verification, 'npm publication must precede verification');
-
-	const statusStep = workflow.slice(
-		workflow.lastIndexOf('- id: npm-status', statusCheck),
-		publication,
-	);
-	assert.match(statusStep, /id: npm-status/);
-	assert.match(
-		statusStep,
-		/npm view --prefer-online "\$\{package_name\}@\$\{expected_version\}" version/,
-	);
-	assert.match(statusStep, /E404\|404 Not Found/);
-	assert.match(statusStep, /published=true/);
-	assert.match(statusStep, /published=false/);
-
-	const publicationStep = workflow.slice(publication, verification);
-	assert.match(
-		publicationStep,
-		/if: steps\.npm-status\.outputs\.published != 'true'/,
-	);
-});
-
 test('release verification retries transient npm registry visibility', async () => {
 	const workflow = await readFile(
 		resolve(repository, '.github/workflows/release.yml'),
 		'utf8',
-	);
-	const statusCheck = workflow.slice(
-		workflow.indexOf('name: Check npm publication status'),
-		workflow.indexOf('name: Publish npm package'),
 	);
 	const verification = workflow.slice(
 		workflow.indexOf('name: Verify npm publication'),
 		workflow.indexOf('name: Publish GitHub release'),
 	);
 
-	assert.match(
-		statusCheck,
-		/npm view --prefer-online "\$\{package_name\}@\$\{expected_version\}" version/,
-	);
 	assert.match(verification, /max_attempts=17/);
 	assert.match(verification, /retry_delay_seconds=60/);
 	assert.match(
@@ -553,24 +311,6 @@ test('release lifecycle status parsing falls back on malformed responses', async
 	assert.match(verification, /lifecycle_status=""/);
 });
 
-test('release retries tolerate a duplicate npm publish after a visibility race', async () => {
-	const workflow = await readFile(
-		resolve(repository, '.github/workflows/release.yml'),
-		'utf8',
-	);
-	const publication = workflow.indexOf('name: Publish npm package');
-	const verification = workflow.indexOf('name: Verify npm publication');
-	const publicationStep = workflow.slice(publication, verification);
-
-	assert.match(publicationStep, /npm publish --access public/);
-	assert.match(
-		publicationStep,
-		/EPUBLISHCONFLICT|previously published versions/,
-	);
-	assert.match(publicationStep, /verification will confirm/i);
-	assert.match(publicationStep, /exit 0/);
-});
-
 test('release workflow validates the built MCP server version before publishing', async () => {
 	const workflow = await readFile(
 		resolve(repository, '.github/workflows/release.yml'),
@@ -629,21 +369,12 @@ test('release documentation explains npm lifecycle verification fallback', async
 	assert.match(documentation, /16\s+minutes/i);
 });
 
-test('release documentation explains automatic native asset packaging', async () => {
-	const documentation = await readFile(
-		resolve(repository, 'docs/release.md'),
-		'utf8',
-	);
-
-	assert.match(documentation, /Native release assets/);
-	assert.match(documentation, /release\.published/);
-	assert.match(documentation, /repository_dispatch/);
-	assert.match(documentation, /self-hosted.*macOS.*framekit-release/s);
-	assert.match(documentation, /does not block/i);
-	assert.match(documentation, /rerun/i);
+test('release documentation describes all three operator actions', async () => {
+	const documentation = await readFile(resolve(repository, 'docs/release.md'), 'utf8');
+	assert.match(documentation, /merge the tagpr release PR/i);
+	assert.match(documentation, /Re-run failed jobs/);
+	assert.match(documentation, /Resume pending release/);
 	assert.match(documentation, /verify-release-provenance/);
-	assert.doesNotMatch(documentation, /Run `native-release\.yml`/);
-	assert.doesNotMatch(documentation, /RELEASE_RUNNER_UNAVAILABLE/);
 });
 
 test('release notes classify representative v0.1.7 changes by label', async () => {
@@ -688,4 +419,40 @@ test('release notes continue excluding Tag PRs', async () => {
 	const config = await readFile(releaseConfigPath, 'utf8');
 
 	assert.deepEqual(parseExcludedLabels(config), ['tagpr']);
+});
+
+test('recovery selects exactly one reachable stable draft', async () => {
+	const { selectRelease } = await import('../../../.github/release/target.mjs' as string);
+	const draft = { id: 1, name: 'v1.0.0', tag_name: '', draft: true };
+	const other = { id: 2, name: 'v1.1.0', tag_name: 'v1.1.0', draft: true };
+	const tags = new Map([['v1.0.0', 'a'.repeat(40)], ['v1.1.0', 'b'.repeat(40)]]);
+	const resolveTag = (tag: string) => tags.get(tag);
+	assert.deepEqual(selectRelease([draft, { ...other, draft: false }], '', resolveTag), {
+		id: 1, tag: 'v1.0.0', sha: 'a'.repeat(40),
+	});
+	assert.throws(() => selectRelease([], '', resolveTag), /no eligible pending drafts/i);
+	assert.throws(() => selectRelease([draft, other], '', resolveTag), /multiple eligible pending drafts.*v1\.0\.0.*v1\.1\.0/i);
+	assert.throws(() => selectRelease([other], '', () => undefined), /no eligible pending drafts/i);
+	assert.throws(() => selectRelease([{ ...draft, tag_name: 'v2.0.0' }], '', resolveTag), /no eligible pending drafts/i);
+	assert.equal(selectRelease([draft, other], 'v1.1.0', resolveTag).id, 2);
+	assert.equal(selectRelease([{ ...other, draft: false }], 'v1.1.0', resolveTag).id, 2);
+});
+
+test('deployment retries reuse matching npm bytes and reject a conflicting version', async () => {
+	const { verifyRegistryIntegrity } = await import('../../../.github/release/artifacts.mjs' as string);
+	assert.equal(verifyRegistryIntegrity(undefined, 'sha512-expected', '@morshoto/framekit@1.0.0'), false);
+	assert.equal(verifyRegistryIntegrity('sha512-expected', 'sha512-expected', '@morshoto/framekit@1.0.0'), true);
+	assert.throws(() => verifyRegistryIntegrity('sha512-conflict', 'sha512-expected', '@morshoto/framekit@1.0.0'), /framekit@1\.0\.0.*integrity mismatch/i);
+});
+
+test('deployment retries attach only missing native assets and reject conflicts', async () => {
+	const { missingNativeAssets } = await import('../../../.github/release/artifacts.mjs' as string);
+	const archive = 'FramekitFinalCutWorkflow-1.0.0.zip';
+	const checksum = archive + '.sha256';
+	const checked = { [archive]: 'archive-digest', [checksum]: 'checksum-digest' };
+	assert.deepEqual(missingNativeAssets(checked, {}), [archive, checksum]);
+	assert.deepEqual(missingNativeAssets(checked, { [archive]: 'archive-digest' }), [checksum]);
+	assert.deepEqual(missingNativeAssets(checked, checked), []);
+	assert.throws(() => missingNativeAssets(checked, { [archive]: 'different' }), /zip.*mismatch/);
+	assert.throws(() => missingNativeAssets(checked, { ...checked, [checksum]: 'different' }), /sha256.*mismatch/);
 });
