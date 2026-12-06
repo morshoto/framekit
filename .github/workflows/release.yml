@@ -177,6 +177,10 @@ jobs:
               if: needs.tagpr.outputs.milestone-release == 'true'
               run: pnpm install --frozen-lockfile
 
+            - name: Install FFmpeg fixture toolchain
+              if: needs.tagpr.outputs.milestone-release == 'true'
+              run: sudo apt-get update && sudo apt-get install --no-install-recommends -y ffmpeg
+
             - name: Generate and attach milestone report
               if: needs.tagpr.outputs.milestone-release == 'true'
               env:

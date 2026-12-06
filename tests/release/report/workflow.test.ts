@@ -39,4 +39,21 @@ test("release workflow runs the report only for milestone releases", async () =>
 
   const publishJob = workflow.slice(workflow.indexOf("publish-npm:"));
   assert.match(publishJob, /- milestone-report/);
+
+  const milestoneJob = workflow.slice(
+    workflow.indexOf("milestone-report:"),
+    workflow.indexOf("resolve-swift-release:"),
+  );
+  assert.match(milestoneJob, /permissions:\s*\n\s+contents: write/);
+  assert.match(milestoneJob, /ref: \$\{\{ needs\.tagpr\.outputs\.release-tag \}\}/);
+  const installDeps = milestoneJob.indexOf("name: Install dependencies");
+  const installFfmpeg = milestoneJob.indexOf("name: Install FFmpeg fixture toolchain");
+  const generateReport = milestoneJob.indexOf("name: Generate and attach milestone report");
+  assert.ok(installDeps >= 0, "milestone-report must install workspace dependencies");
+  assert.ok(installFfmpeg > installDeps, "milestone-report must install FFmpeg fixture toolchain before coverage tests");
+  assert.ok(generateReport > installFfmpeg, "milestone-report must install FFmpeg before running test:coverage");
+  const ffmpegStep = milestoneJob.slice(installFfmpeg, generateReport);
+  assert.match(ffmpegStep, /if: needs\.tagpr\.outputs\.milestone-release == 'true'/);
+  assert.match(ffmpegStep, /sudo apt-get update && sudo apt-get install --no-install-recommends -y ffmpeg/);
+  assert.match(milestoneJob, /gh release upload "\$\{RELEASE_TAG\}"[\s\S]*--clobber/);
 });
