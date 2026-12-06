@@ -1,5 +1,76 @@
 # Changelog
 
+## [v0.3.0](https://github.com/morshoto/framekit/compare/v0.2.6...v0.3.0) - 2026-12-04
+
+### New Features
+- feat: generate localized social cards by @morshoto in https://github.com/morshoto/framekit/pull/854
+- fix: enable packaged headless media analysis by @morshoto in https://github.com/morshoto/framekit/pull/867
+- feat: define reviewable creative briefs by @morshoto in https://github.com/morshoto/framekit/pull/872
+- feat: pin analysis evidence artifacts by @morshoto in https://github.com/morshoto/framekit/pull/873
+- feat: rank reviewable speech cut candidates by @morshoto in https://github.com/morshoto/framekit/pull/874
+- feat: plan evidence bound caption groups by @morshoto in https://github.com/morshoto/framekit/pull/876
+- feat: plan reviewable music placement by @morshoto in https://github.com/morshoto/framekit/pull/875
+- feat: assemble evidence bound edit plans by @morshoto in https://github.com/morshoto/framekit/pull/877
+- feat: assess supplied brief artifact observations by @morshoto in https://github.com/morshoto/framekit/pull/880
+- feat: prepare evidence-bound native cut proposals by @morshoto in https://github.com/morshoto/framekit/pull/879
+- feat: extract headless native QA foundation by @morshoto in https://github.com/morshoto/framekit/pull/890
+- feat: surface review-only filler observations by @morshoto in https://github.com/morshoto/framekit/pull/923
+- feat: select a stable speech analyzer environment by @morshoto in https://github.com/morshoto/framekit/pull/919
+- feat: review partially aligned pauses and margins by @morshoto in https://github.com/morshoto/framekit/pull/916
+- Track approved headless edits through render by @morshoto in https://github.com/morshoto/framekit/pull/910
+- feat: report source gaps alongside renders by @morshoto in https://github.com/morshoto/framekit/pull/911
+- feat: review agent proposed cuts by @morshoto in https://github.com/morshoto/framekit/pull/930
+- feat: improve reviewed agent cuts by @morshoto in https://github.com/morshoto/framekit/pull/937
+- fix: reject cuts through recognized words by @morshoto in https://github.com/morshoto/framekit/pull/951
+- fix: report evidenced brief conformance failures by @morshoto in https://github.com/morshoto/framekit/pull/953
+- Allow reviewed caption word omissions by @morshoto in https://github.com/morshoto/framekit/pull/956
+- feat: review rendered frames through MCP by @morshoto in https://github.com/morshoto/framekit/pull/958
+- fix: discard stale brief checks by @morshoto in https://github.com/morshoto/framekit/pull/970
+### Bug Fixes
+- fix: validate source analysis reuse and provenance by @morshoto in https://github.com/morshoto/framekit/pull/740
+- fix: verify decoded render frame counts by @morshoto in https://github.com/morshoto/framekit/pull/878
+- fix: harden project status API requests by @morshoto in https://github.com/morshoto/framekit/pull/917
+- fix: preserve required coverage in cut plans by @morshoto in https://github.com/morshoto/framekit/pull/897
+- fix: report unavailable renders as errors by @morshoto in https://github.com/morshoto/framekit/pull/898
+- fix: compare exact speech occurrence boundaries by @morshoto in https://github.com/morshoto/framekit/pull/892
+- fix: retain short words in caption groups by @morshoto in https://github.com/morshoto/framekit/pull/886
+- feat: inspect and preview brief render corrections by @morshoto in https://github.com/morshoto/framekit/pull/894
+- Preserve tagpr minor label during maintenance by @morshoto in https://github.com/morshoto/framekit/pull/936
+- fix: avoid implying cut safety by @morshoto in https://github.com/morshoto/framekit/pull/954
+- fix: review existing music in plans by @morshoto in https://github.com/morshoto/framekit/pull/952
+- fix: reject trailing primary video gaps by @morshoto in https://github.com/morshoto/framekit/pull/948
+- fix: track milestone progress through issues by @morshoto in https://github.com/morshoto/framekit/pull/957
+- fix: retain decisions when captions cannot be timed by @morshoto in https://github.com/morshoto/framekit/pull/949
+- fix: safely replace reviewed captions by @morshoto in https://github.com/morshoto/framekit/pull/913
+- fix: verify black intervals across clips by @morshoto in https://github.com/morshoto/framekit/pull/959
+- feat: preserve basic title position and contrast by @morshoto in https://github.com/morshoto/framekit/pull/889
+- fix: reject project drift during final verification by @morshoto in https://github.com/morshoto/framekit/pull/964
+- docs: configure tutorial audio analysis by @morshoto in https://github.com/morshoto/framekit/pull/971
+### Documentation
+- docs: publish the Japanese documentation by @morshoto in https://github.com/morshoto/framekit/pull/849
+- test: simulate native dispatch failures by @morshoto in https://github.com/morshoto/framekit/pull/855
+- docs: add symptom-based troubleshooting by @morshoto in https://github.com/morshoto/framekit/pull/852
+- docs: introduce a first video walkthrough by @morshoto in https://github.com/morshoto/framekit/pull/850
+- test: add headless provider preflight by @morshoto in https://github.com/morshoto/framekit/pull/881
+- feat: flag possible spoken corrections by @morshoto in https://github.com/morshoto/framekit/pull/887
+- perf: reduce repeated Assign workflow jobs by @morshoto in https://github.com/morshoto/framekit/pull/922
+- test: screen conflicting analysis evidence by @morshoto in https://github.com/morshoto/framekit/pull/893
+- test: measure real music mix quality by @morshoto in https://github.com/morshoto/framekit/pull/891
+- chore: add epic template and label by @morshoto in https://github.com/morshoto/framekit/pull/938
+- test: screen transcript and timing quality by @morshoto in https://github.com/morshoto/framekit/pull/888
+- test: benchmark transcription quality on AMI by @morshoto in https://github.com/morshoto/framekit/pull/935
+- fix: verify rendered frame counts and duration by @morshoto in https://github.com/morshoto/framekit/pull/950
+- test: verify render clip boundaries by @morshoto in https://github.com/morshoto/framekit/pull/961
+### Chores
+- chore(deps): lock file maintenance by @renovate[bot] in https://github.com/morshoto/framekit/pull/965
+- chore(deps): update dev dependencies by @renovate[bot] in https://github.com/morshoto/framekit/pull/968
+### Other changes
+- fix: isolate git environment in test runs by @morshoto in https://github.com/morshoto/framekit/pull/882
+- test: verify production speech rebind by @morshoto in https://github.com/morshoto/framekit/pull/955
+- chore(deps): bump fsspec from 2025.7.0 to 2026.6.0 in /scripts/benchmarks/ai-editing by @dependabot[bot] in https://github.com/morshoto/framekit/pull/933
+- chore(deps): bump pyarrow from 21.0.0 to 23.0.1 in /scripts/benchmarks/ai-editing by @dependabot[bot] in https://github.com/morshoto/framekit/pull/934
+- docs: show reviewed interview workflow by @morshoto in https://github.com/morshoto/framekit/pull/966
+
 ## [v0.2.6](https://github.com/morshoto/framekit/compare/v0.2.5...v0.2.6) - 2026-11-22
 
 ### New Features
