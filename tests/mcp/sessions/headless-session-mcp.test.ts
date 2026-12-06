@@ -647,3 +647,404 @@ test("analysis pin rejects index changes while publishing evidence", async () =>
     }
   } finally { await client.close(); await server.close(); await rm(directory, { recursive: true, force: true }); }
 });
+
+test("headless.edit-json.execute tracks approved edits, preserves continuity, and invalidates on uncertain save", async () => {
+  const { createHash } = await import("node:crypto");
+  const { HeadlessEditUncertainError } = await import("@framekit/headless-application");
+  const { timelineIrDigest } = await import("@framekit/runtime");
+  const { HeadlessDecisionPlanService } = await import("../../../apps/mcp-server/src/headless-decision-plan.js");
+  const directory = await mkdtemp(join(os.tmpdir(), "framekit-edit-json-evidence-"));
+  const hashTimeline = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+  const briefDigest = "b".repeat(64);
+  const decisionDigest = `sha256:${"d".repeat(64)}`;
+  const empty: TimelineIr = {
+    schemaVersion: 1,
+    project: { id: "project-json", name: "Project JSON" },
+    sequence: {
+      id: "sequence-json",
+      name: "Main",
+      durationTime: { value: "0", timescale: "1" },
+      frameDuration: { value: "1", timescale: "30" },
+      occurrences: [],
+      storyElements: [],
+      markers: [],
+      captions: [],
+    },
+    resources: [{
+      id: "media-video",
+      name: "clip.mp4",
+      mediaKind: "video",
+      sourceKind: "local-file",
+      source: "/media/clip.mp4",
+      sourceDigest: "e".repeat(64),
+      metadata: {
+        durationTime: { value: "10", timescale: "1" },
+        streams: [{
+          kind: "video",
+          width: 1280,
+          height: 720,
+          frameRate: { value: "30", timescale: "1" },
+          durationTime: { value: "10", timescale: "1" },
+          sourceRange: { start: { value: "0", timescale: "1" }, duration: { value: "10", timescale: "1" } },
+        }],
+      },
+    }],
+    revision: { id: "rev-0", sequence: 0, timestamp: "2026-09-15T00:00:00.000Z" },
+  };
+  const afterJson: TimelineIr = {
+    ...structuredClone(empty),
+    sequence: {
+      ...structuredClone(empty.sequence),
+      durationTime: { value: "10", timescale: "1" },
+      occurrences: [{
+        id: "clip-1",
+        name: "clip-1",
+        mediaId: "media-video",
+        startTime: { value: "0", timescale: "1" },
+        durationTime: { value: "10", timescale: "1" },
+        sourceStartTime: { value: "0", timescale: "1" },
+        track: 0,
+        role: "video",
+      }],
+    },
+    revision: { id: "rev-1", sequence: 1, timestamp: "2026-09-15T00:00:01.000Z" },
+  };
+  const afterCut: TimelineIr = {
+    ...structuredClone(afterJson),
+    sequence: {
+      ...structuredClone(afterJson.sequence),
+      durationTime: { value: "9", timescale: "1" },
+      occurrences: [
+        { ...structuredClone(afterJson.sequence.occurrences[0]!), durationTime: { value: "2", timescale: "1" } },
+        {
+          ...structuredClone(afterJson.sequence.occurrences[0]!),
+          id: `decision-cut-${"d".repeat(16)}-right`,
+          startTime: { value: "2", timescale: "1" },
+          durationTime: { value: "7", timescale: "1" },
+          sourceStartTime: { value: "3", timescale: "1" },
+        },
+      ],
+    },
+    revision: { id: "rev-2", sequence: 2, timestamp: "2026-09-15T00:00:02.000Z" },
+  };
+  const candidate = {
+    occurrenceId: "clip-1",
+    sequenceRange: { start: 2, end: 3, startTime: { value: "2", timescale: "1" }, durationTime: { value: "1", timescale: "1" } },
+    sourceRange: { start: 2, end: 3, startTime: { value: "2", timescale: "1" }, durationTime: { value: "1", timescale: "1" } },
+  };
+  const decisionPlan = { planDigest: decisionDigest, decisions: [{ kind: "cut", candidate }] };
+  let current = empty;
+  let driftBetweenInspectAndPreview = false;
+  let throwUncertain = false;
+  let capturedApprovedDigests: { baseDigest: string; resultDigest: string } | undefined;
+  const renders = new Map<string, any>();
+  const plans = new HeadlessDecisionPlanService({} as never);
+  plans.plan = async () => ({ status: "available", plan: decisionPlan } as never);
+  plans.withAcceptedPlan = async (_input, _digest, operation) => operation(decisionPlan as never, {} as never);
+  plans.recheckEvidence = async () => {};
+  const bindingFor = (value: TimelineIr) => ({
+    projectId: value.project.id,
+    sequenceId: value.sequence.id,
+    revision: structuredClone(value.revision),
+    timelineDigest: hashTimeline(value),
+    briefDigest,
+  });
+  const server = createMcpServer(runtime(), {
+    sessionDirectory: directory,
+    headlessDecisionPlans: plans,
+    headlessBriefs: {
+      inspectTimelineCoverage: async () => ({ binding: bindingFor(current) }),
+      inspectRender: async ({ renderId }: { renderId: string }) => {
+        const record = renders.get(renderId);
+        if (!record) return { status: "unavailable" };
+        return { status: "incomplete", binding: { ...bindingFor(current), artifactDigest: "f".repeat(64) }, checks: [] };
+      },
+    } as never,
+    headlessProjects: {
+      inspect: async () => ({ timeline: current }),
+      open: async () => ({ timeline: current }),
+      previewEdit: async (_projectId: string, command: any) => {
+        const base = driftBetweenInspectAndPreview
+          ? { ...structuredClone(current), project: { ...current.project, name: "Drifted" } }
+          : current;
+        const next = current.revision.sequence === 0 ? afterJson : afterCut;
+        return { before: { timeline: base }, after: { timeline: next }, command, warnings: [] };
+      },
+      previewApprovedEdit: async (_projectId: string, command: any) => ({
+        before: { timeline: current },
+        after: { timeline: afterCut },
+        command,
+        previewToken: "edit-token-cut",
+        warnings: [],
+      }),
+      executeEdit: async (_projectId: string, _command: any, _sequenceId: string, approvedDigests?: { baseDigest: string; resultDigest: string }) => {
+        capturedApprovedDigests = approvedDigests;
+        if (throwUncertain) {
+          throw new HeadlessEditUncertainError({
+            projectId: empty.project.id,
+            sequenceId: empty.sequence.id,
+            undoId: "undo-uncertain",
+            expectedRevision: afterJson.revision,
+            nextAction: "inspect-before-undo",
+          });
+        }
+        const before = current;
+        current = afterJson;
+        return { committed: true as const, before: { timeline: before }, after: { timeline: afterJson }, undoId: "undo-json-1", warnings: [] };
+      },
+      executeApprovedEdit: async () => {
+        const before = current;
+        current = afterCut;
+        return { committed: true as const, before: { timeline: before }, after: { timeline: afterCut }, undoId: "undo-cut-2", warnings: [] };
+      },
+      render: async (projectId: string, sequenceId: string) => {
+        const record = {
+          renderId: `render-${current.revision.sequence}`,
+          projectId,
+          sequenceId,
+          requestedRevision: structuredClone(current.revision),
+          createdAt: "2026-09-15T00:00:03.000Z",
+          status: "passed" as const,
+          outcome: { plan: { timeline: structuredClone(current) } },
+        };
+        renders.set(record.renderId, record);
+        return record;
+      },
+      inspectRender: async (renderId: string) => renders.get(renderId),
+    } as never,
+  });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "edit-json-evidence-test", version: "1" });
+  const edit = {
+    schemaVersion: 1 as const,
+    clips: [{ id: "clip-1", mediaId: "media-video", sourceStartTime: { value: "0", timescale: "1" }, durationTime: { value: "10", timescale: "1" } }],
+  };
+  const renderParams = { outputPath: join(directory, "out.mp4"), format: "mp4", width: 320, height: 180, frameRate: { value: "30", timescale: "1" } };
+  try {
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    const began = payload(await client.callTool({
+      name: "headless.evidence.begin",
+      arguments: { projectId: empty.project.id, sequenceId: empty.sequence.id, expectedRevision: empty.revision, confirmed: true },
+    }));
+    const preview = payload(await client.callTool({
+      name: "headless.edit-json.preview",
+      arguments: { projectId: empty.project.id, sequenceId: empty.sequence.id, expectedRevision: empty.revision, edit },
+    }));
+
+    const mismatched = await client.callTool({
+      name: "headless.edit-json.execute",
+      arguments: { projectId: empty.project.id, sequenceId: empty.sequence.id, expectedRevision: empty.revision, edit, approved: true, planDigest: "0".repeat(64) },
+    });
+    assert.equal(mismatched.isError, true);
+    assert.match(JSON.stringify(mismatched), /EXTERNAL_EDIT_STALE_PREVIEW/);
+    assert.equal(current.revision.sequence, 0);
+
+    driftBetweenInspectAndPreview = true;
+    const drifted = await client.callTool({
+      name: "headless.edit-json.execute",
+      arguments: { projectId: empty.project.id, sequenceId: empty.sequence.id, expectedRevision: empty.revision, edit, approved: true, planDigest: preview.planDigest },
+    });
+    driftBetweenInspectAndPreview = false;
+    assert.equal(drifted.isError, true);
+    assert.match(JSON.stringify(drifted), /EXTERNAL_EDIT_STALE_PREVIEW/);
+    assert.equal(current.revision.sequence, 0);
+
+    const executed = payload(await client.callTool({
+      name: "headless.edit-json.execute",
+      arguments: { projectId: empty.project.id, sequenceId: empty.sequence.id, expectedRevision: empty.revision, edit, approved: true, planDigest: preview.planDigest },
+    }));
+    assert.equal(executed.committed, true);
+    assert.deepEqual(capturedApprovedDigests, {
+      baseDigest: timelineIrDigest(empty),
+      resultDigest: timelineIrDigest(afterJson),
+    });
+
+    const renderAfterJson = payload(await client.callTool({
+      name: "headless.render",
+      arguments: { projectId: empty.project.id, sequenceId: empty.sequence.id, expectedRevision: afterJson.revision, parameters: renderParams },
+    }));
+    const withoutDecision = payload(await client.callTool({
+      name: "headless.evidence.inspect",
+      arguments: { projectId: empty.project.id, sequenceId: empty.sequence.id, expectedRevision: afterJson.revision, sessionId: began.sessionId, renderId: renderAfterJson.renderId },
+    }));
+    assert.equal(withoutDecision.status, "unavailable", "edit-json alone still requires a decision-bound edit");
+
+    const cutPreview = payload(await client.callTool({
+      name: "headless.decision.approved-preview-cut",
+      arguments: {
+        projectId: empty.project.id, timelineId: empty.sequence.id, revision: afterJson.revision, occurrenceId: "clip-1",
+        planDigest: decisionDigest, candidateIndex: 0,
+        caption: { style: "basic", maxWordsPerGroup: 3, maxCharsPerLine: 20, maxLines: 2 },
+        music: { occurrenceId: "music", placement: { start: 0, end: 1 }, targetLane: 1, context: { speech: "unknown", audioEvidence: "unavailable" }, capabilities: { staticMusicPreview: false, ducking: false, fades: false } },
+      },
+    }));
+    const cutApplied = payload(await client.callTool({
+      name: "headless.decision.approved-execute-cut",
+      arguments: { projectId: empty.project.id, sequenceId: empty.sequence.id, previewToken: cutPreview.previewToken, approved: true },
+    }));
+    assert.equal(cutApplied.status, "applied");
+
+    const finalRender = payload(await client.callTool({
+      name: "headless.render",
+      arguments: { projectId: empty.project.id, sequenceId: empty.sequence.id, expectedRevision: afterCut.revision, parameters: renderParams },
+    }));
+    const inspected = payload(await client.callTool({
+      name: "headless.evidence.inspect",
+      arguments: { projectId: empty.project.id, sequenceId: empty.sequence.id, expectedRevision: afterCut.revision, sessionId: began.sessionId, renderId: finalRender.renderId },
+    }));
+    assert.equal(inspected.status, "observed", JSON.stringify(inspected));
+    assert.equal(inspected.steps.length, 2);
+    assert.equal(inspected.steps[0].kind, "approved-edit");
+    assert.equal(inspected.steps[0].planDigest, preview.planDigest);
+    assert.equal(inspected.steps[0].undoId, "undo-json-1");
+    assert.equal(inspected.steps[1].kind, "approved-decision");
+    assert.equal(inspected.steps[1].planDigest, decisionDigest);
+
+    // Uncertain save during headless.edit-json.execute must invalidate any active evidence session.
+    current = empty;
+    const uncertainSession = payload(await client.callTool({
+      name: "headless.evidence.begin",
+      arguments: { projectId: empty.project.id, sequenceId: empty.sequence.id, expectedRevision: empty.revision, confirmed: true },
+    }));
+    throwUncertain = true;
+    const uncertain = await client.callTool({
+      name: "headless.edit-json.execute",
+      arguments: { projectId: empty.project.id, sequenceId: empty.sequence.id, expectedRevision: empty.revision, edit, approved: true, planDigest: preview.planDigest },
+    });
+    throwUncertain = false;
+    assert.equal(uncertain.isError, true);
+    assert.match(JSON.stringify(uncertain), /HEADLESS_EDIT_UNCERTAIN/);
+    assert.equal(payload(uncertain).recovery.undoId, "undo-uncertain");
+
+    // Even if subsequent edits and render run cleanly, the invalidated session must stay unavailable.
+    payload(await client.callTool({
+      name: "headless.edit-json.execute",
+      arguments: { projectId: empty.project.id, sequenceId: empty.sequence.id, expectedRevision: empty.revision, edit, approved: true, planDigest: preview.planDigest },
+    }));
+    const cutPreview2 = payload(await client.callTool({
+      name: "headless.decision.approved-preview-cut",
+      arguments: {
+        projectId: empty.project.id, timelineId: empty.sequence.id, revision: afterJson.revision, occurrenceId: "clip-1",
+        planDigest: decisionDigest, candidateIndex: 0,
+        caption: { style: "basic", maxWordsPerGroup: 3, maxCharsPerLine: 20, maxLines: 2 },
+        music: { occurrenceId: "music", placement: { start: 0, end: 1 }, targetLane: 1, context: { speech: "unknown", audioEvidence: "unavailable" }, capabilities: { staticMusicPreview: false, ducking: false, fades: false } },
+      },
+    }));
+    payload(await client.callTool({
+      name: "headless.decision.approved-execute-cut",
+      arguments: { projectId: empty.project.id, sequenceId: empty.sequence.id, previewToken: cutPreview2.previewToken, approved: true },
+    }));
+    const renderAfterUncertain = payload(await client.callTool({
+      name: "headless.render",
+      arguments: { projectId: empty.project.id, sequenceId: empty.sequence.id, expectedRevision: afterCut.revision, parameters: renderParams },
+    }));
+    const invalidatedInspect = payload(await client.callTool({
+      name: "headless.evidence.inspect",
+      arguments: { projectId: empty.project.id, sequenceId: empty.sequence.id, expectedRevision: afterCut.revision, sessionId: uncertainSession.sessionId, renderId: renderAfterUncertain.renderId },
+    }));
+    assert.equal(invalidatedInspect.status, "unavailable");
+  } finally {
+    await client.close();
+    await server.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("headless.rough-cut.execute declares non-ledger scope and invalidates active evidence sessions", async () => {
+  const { createHash } = await import("node:crypto");
+  const directory = await mkdtemp(join(os.tmpdir(), "framekit-rough-cut-scope-"));
+  const initial = timeline();
+  const after = { ...structuredClone(initial), revision: { ...initial.revision, id: "rev-after", sequence: initial.revision.sequence + 1 } };
+  const hashTimeline = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+  const briefDigest = "b".repeat(64);
+  const bindingFor = (value: TimelineIr) => ({
+    projectId: value.project.id,
+    sequenceId: value.sequence.id,
+    revision: structuredClone(value.revision),
+    timelineDigest: hashTimeline(value),
+    briefDigest,
+  });
+  let current = initial;
+  const renderRecord = {
+    renderId: "render-rc-1",
+    projectId: initial.project.id,
+    sequenceId: initial.sequence.id,
+    requestedRevision: structuredClone(after.revision),
+    createdAt: "2026-09-15T00:00:05.000Z",
+    status: "passed" as const,
+    outcome: { plan: { timeline: structuredClone(after) } },
+  };
+  const server = createMcpServer(runtime(), {
+    sessionDirectory: directory,
+    headlessBriefs: {
+      inspectTimelineCoverage: async () => ({ binding: bindingFor(current) }),
+      inspectRender: async () => ({ status: "incomplete", binding: { ...bindingFor(current), artifactDigest: "f".repeat(64) }, checks: [] }),
+    } as never,
+    headlessProjects: {
+      executeRoughCut: async () => {
+        current = after;
+        return {
+          committed: true,
+          executionId: "rough-cut-1",
+          after: { timeline: after },
+          render: renderRecord,
+        };
+      },
+      inspectRender: async () => renderRecord,
+    } as never,
+  });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "rough-cut-scope-test", version: "1" });
+  try {
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    const { tools } = await client.listTools();
+    const roughCutTool = tools.find((tool) => tool.name === "headless.rough-cut.execute");
+    assert.ok(roughCutTool);
+    assert.match(roughCutTool.description ?? "", /not.*headless\.evidence/i);
+
+    const began = payload(await client.callTool({
+      name: "headless.evidence.begin",
+      arguments: { projectId: initial.project.id, sequenceId: initial.sequence.id, expectedRevision: initial.revision, confirmed: true },
+    }));
+    const executed = payload(await client.callTool({
+      name: "headless.rough-cut.execute",
+      arguments: {
+        projectId: initial.project.id,
+        sequenceId: initial.sequence.id,
+        plan: {
+          planner: { id: "framekit.rough-cut", version: 1 },
+          revision: initial.revision,
+          query: { query: "speech" },
+          shots: [{
+            order: 1,
+            sourceIdentity: { mediaId: "media-1", source: "/media/opening.mov" },
+            range: { start: 0, end: 1 },
+            confidence: 1,
+            matchedProperties: ["selected"],
+            rationale: "test",
+          }],
+          warnings: [],
+        },
+        render: { outputPath: join(directory, "out.mp4"), format: "mp4", width: 320, height: 180, frameRate: { value: "30", timescale: "1" } },
+        approved: true,
+        planDigest: "a".repeat(64),
+      },
+    }));
+    assert.equal(executed.committed, true);
+    assert.equal(executed.sessionEvidence?.tracked, false);
+    assert.equal(executed.sessionEvidence?.scope, "rough-cut-execution-record");
+    assert.match(executed.sessionEvidence?.notice ?? "", /not.*headless\.evidence/i);
+
+    const inspected = payload(await client.callTool({
+      name: "headless.evidence.inspect",
+      arguments: { projectId: initial.project.id, sequenceId: initial.sequence.id, expectedRevision: after.revision, sessionId: began.sessionId, renderId: renderRecord.renderId },
+    }));
+    assert.equal(inspected.status, "unavailable");
+  } finally {
+    await client.close();
+    await server.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
