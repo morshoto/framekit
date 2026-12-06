@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
-import { dirname, resolve } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { validateReleaseContract } from '../../../scripts/validate-release-contract.mjs';
@@ -190,6 +192,7 @@ test('checked Linux and native artifacts gate deployment in the same run', async
 	assert.match(workflow, /pnpm run test:codex-plugin/);
 	assert.match(workflow, /npm install .*candidate\.tgz/);
 	assert.match(workflow, /npm publish .*candidate\.tgz/);
+	assert.match(workflow, /name: Publish GitHub release[\s\S]*?artifacts\.mjs verify-tag[\s\S]*?gh api --method PATCH/);
 	assert.match(workflow, /verify-provenance:[\s\S]*?needs: \[resolve, deploy\]/);
 	assert.match(workflow, /FRAMEKIT_RELEASE_EVIDENCE_RUN_ID: \$\{\{ github\.run_id \}\}/);
 	assert.doesNotMatch(workflow, /milestone-report:[\s\S]*?needs:.*check-package/);
@@ -455,4 +458,31 @@ test('deployment retries attach only missing native assets and reject conflicts'
 	assert.deepEqual(missingNativeAssets(checked, checked), []);
 	assert.throws(() => missingNativeAssets(checked, { [archive]: 'different' }), /zip.*mismatch/);
 	assert.throws(() => missingNativeAssets(checked, { ...checked, [checksum]: 'different' }), /sha256.*mismatch/);
+});
+
+test('native archive validation accepts the configured certificate fingerprint or name', async () => {
+	const directory = await mkdtemp(join(tmpdir(), 'framekit-codesign-fixture-'));
+	try {
+		await writeFile(join(directory, 'ditto'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+		await writeFile(join(directory, 'codesign'), `#!/bin/sh
+case "$2" in
+  -R=*) printf '%s\n' "$2"; exit 42 ;;
+esac
+`, { mode: 0o755 });
+		const certificateHash = 'A1'.repeat(20);
+		const certificateName = 'Developer ID Application: Release Owner (EXAMPLE123)';
+		for (const [identity, expected] of [
+			[certificateHash, `certificate leaf = H"${certificateHash}"`],
+			[certificateName, `certificate leaf[subject.CN] = "${certificateName}"`],
+		]) {
+			const verification = spawnSync('bash', [
+				resolve(repository, '.github/release/check-native.sh'), 'fixture.zip', '1.0.0',
+				'a'.repeat(40), identity,
+			], { encoding: 'utf8', env: { ...process.env, PATH: `${directory}:${process.env.PATH}` } });
+			assert.equal(verification.status, 42);
+			assert.ok(verification.stdout.includes(expected), verification.stdout);
+		}
+	} finally {
+		await rm(directory, { recursive: true, force: true });
+	}
 });

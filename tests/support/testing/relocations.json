@@ -3223,6 +3223,7 @@
       "'checked Linux and native artifacts gate deployment in the same run'",
       "'deployment retries attach only missing native assets and reject conflicts'",
       "'deployment retries reuse matching npm bytes and reject a conflicting version'",
+      "'native archive validation accepts the configured certificate fingerprint or name'",
       "'recovery selects exactly one reachable stable draft'",
       "'release deployment starts only by dispatch from main'",
       "'release documentation describes all three operator actions'"
