@@ -161,6 +161,43 @@ const rationalTimeSchema = z.object({
   value: z.string().regex(/^-?\d+$/),
   timescale: z.string().regex(/^\d+$/).refine((value) => Number(value) > 0),
 });
+const timelineIrTextSchema = z.string().min(1).refine((value) => value.trim().length > 0, {
+  message: "must not be blank",
+});
+const timelineIrBindingSchema = z.object({
+  provider: timelineIrTextSchema,
+  kind: z.enum(["project", "sequence", "resource", "occurrence", "story-element"]),
+  identity: timelineIrTextSchema,
+}).strict();
+const headlessTimelineInputSchema = z.object({
+  schemaVersion: z.literal(1),
+  project: z.object({
+    id: timelineIrTextSchema,
+    name: timelineIrTextSchema,
+    binding: timelineIrBindingSchema.optional(),
+  }).strict(),
+  sequence: z.object({
+    id: timelineIrTextSchema,
+    name: timelineIrTextSchema,
+    durationTime: rationalTimeSchema,
+    timecodeStart: rationalTimeSchema.optional(),
+    frameGridOrigin: rationalTimeSchema.optional(),
+    frameDuration: rationalTimeSchema,
+    occurrences: z.array(z.unknown()),
+    storyElements: z.array(z.unknown()),
+    markers: z.array(z.unknown()),
+    captions: z.array(z.unknown()),
+    titles: z.array(z.unknown()).optional(),
+    transitions: z.array(z.unknown()).optional(),
+    binding: timelineIrBindingSchema.optional(),
+  }).strict(),
+  resources: z.array(z.unknown()),
+  revision: z.object({
+    id: timelineIrTextSchema,
+    sequence: z.number().int().nonnegative(),
+    timestamp: timelineIrTextSchema,
+  }).strict(),
+}).strict();
 const rangeSchema = z.object({
   start: z.number().nonnegative(),
   end: z.number().positive(),
@@ -1425,7 +1462,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
 
   registerValidatedTool(server, "headless.project.create", {
     description: "Create and persist a Framekit-owned canonical project without contacting Final Cut Pro.",
-    inputSchema: { timeline: z.unknown().optional() },
+    inputSchema: { timeline: headlessTimelineInputSchema },
   }, async ({ timeline }) => sessionResult(async () => requireHeadlessProjects().create(timeline as TimelineIr)));
 
   registerValidatedTool(server, "headless.project.list", {

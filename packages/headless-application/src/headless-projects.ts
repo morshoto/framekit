@@ -30,6 +30,7 @@ import {
   type TimelineIrTitleFont,
   type TimelineIrResource,
   timelineIrDigest,
+  validateTimelineIr,
 } from "@framekit/runtime";
 import {
   FcpxmlDocumentAdapter,
@@ -407,6 +408,7 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
   }
 
   public async create(timeline: TimelineIr): Promise<FramekitProjectDocument> {
+    validateTimelineIr(timeline);
     const store = this.store(timeline.project.id);
     const timestamp = this.clock();
     return store.create({

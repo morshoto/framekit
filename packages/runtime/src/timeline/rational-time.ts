@@ -6,7 +6,8 @@ export interface RationalParts {
 }
 
 export function parseRational(time: RationalTime, errorCode: string): RationalParts {
-  if (!/^-?\d+$/.test(time.value) || !/^\d+$/.test(time.timescale)) {
+  if (!time || typeof time !== "object" || typeof time.value !== "string" || typeof time.timescale !== "string"
+    || !/^-?\d+$/.test(time.value) || !/^\d+$/.test(time.timescale)) {
     throw new Error(`${errorCode}: rational time requires integer value and timescale`);
   }
   const value = BigInt(time.value);
