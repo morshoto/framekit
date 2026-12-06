@@ -4965,3 +4965,26 @@ test("production MCP rebinds source speech after split reorder and restart", asy
     assert.deepEqual(payload(await client.callTool({ name: "headless.project.inspect", arguments: { projectId } })).timeline, before.timeline);
   } finally { await client?.close(); await transport?.close(); await rm(directory, { recursive: true, force: true }); }
 });
+
+test("HeadlessProjectService.create rejects missing or malformed timeline without throwing TypeError", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-headless-create-invalid-"));
+  const service = new HeadlessProjectService({ directory });
+  try {
+    const missingTiming = emptyTimeline() as unknown as Record<string, unknown>;
+    missingTiming.sequence = { ...(emptyTimeline().sequence as unknown as Record<string, unknown>), durationTime: undefined };
+    for (const candidate of [undefined, null, {}, { schemaVersion: 1 }, { schemaVersion: 1, project: null }, missingTiming]) {
+      await assert.rejects(
+        () => service.create(candidate as unknown as TimelineIr),
+        (error: unknown) => {
+          assert.ok(error instanceof Error);
+          assert.equal(error instanceof TypeError, false, `unexpected TypeError: ${error.message}`);
+          assert.match(error.message, /^TIMELINE_IR_INVALID:/);
+          return true;
+        },
+      );
+    }
+    assert.deepEqual(await readdir(directory), []);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
 import os from "node:os";
 import test from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -33,7 +33,6 @@ test("MCP preserves omitted opaque input behavior across SDK migration", async (
     const cases = [
       { name: "session.create", field: "base", args: {}, code: "TIMELINE_IR_INVALID" },
       { name: "session.reconcile", field: "providerState", args: { sessionId: "missing", provider: { id: "test" } }, code: "SESSION_NOT_FOUND" },
-      { name: "headless.project.create", field: "timeline", args: {}, code: undefined },
     ];
     const tools = (await client.listTools()).tools;
     assert.equal(tools.find((tool) => tool.name === "headless.project.list")?.inputSchema.additionalProperties, undefined);
@@ -589,5 +588,135 @@ test("Phase 0 exposes read/write/diff through MCP stdio", async () => {
     if (serverPid !== null) {
       assert.throws(() => process.kill(serverPid as number, 0), /ESRCH/);
     }
+  }
+});
+
+test("headless.project.create requires a structured timeline and rejects missing or malformed input", async () => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const stateDirectory = await mkdtemp(join(os.tmpdir(), "framekit-mcp-headless-create-"));
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: ["--import", "tsx", join(here, "../../../apps/mcp-server/src/main.ts")],
+    env: {
+      ...process.env,
+      FRAMEKIT_STATE_DIR: stateDirectory,
+      FRAMEKIT_EDITOR: "final-cut-live",
+      FRAMEKIT_FINAL_CUT_HEADLESS: "1",
+      FRAMEKIT_AUTO_CONNECT: "0",
+      FRAMEKIT_FINAL_CUT_NATIVE_WRITES: "0",
+    },
+    stderr: "pipe",
+  });
+  const client = new Client({ name: "headless-project-create-validation", version: "1" });
+  const validTimeline = {
+    schemaVersion: 1,
+    project: { id: "valid-project", name: "Valid Project" },
+    sequence: {
+      id: "seq-1",
+      name: "Master",
+      durationTime: { value: "0", timescale: "1" },
+      frameDuration: { value: "1", timescale: "30" },
+      occurrences: [],
+      storyElements: [],
+      markers: [],
+      captions: [],
+      titles: [],
+      transitions: [],
+    },
+    resources: [],
+    revision: { id: "initial", sequence: 0, timestamp: "2026-12-06T00:00:00.000Z" },
+  };
+  try {
+    await client.connect(transport);
+    const tools = (await client.listTools()).tools;
+    const createTool = tools.find((tool) => tool.name === "headless.project.create");
+    assert.ok(createTool);
+    assert.ok(createTool.inputSchema.required?.includes("timeline"));
+    const timelineSchema = createTool.inputSchema.properties?.timeline as {
+      type?: string;
+      required?: string[];
+      properties?: Record<string, { required?: string[] }>;
+    } | undefined;
+    assert.equal(timelineSchema?.type, "object");
+    for (const key of ["schemaVersion", "project", "sequence", "resources", "revision"]) {
+      assert.ok(timelineSchema?.required?.includes(key), `timeline should require ${key}`);
+    }
+    assert.deepEqual([...(timelineSchema?.properties?.project?.required ?? [])].sort(), ["id", "name"]);
+    assert.deepEqual([...(timelineSchema?.properties?.revision?.required ?? [])].sort(), ["id", "sequence", "timestamp"]);
+    for (const key of ["id", "name", "durationTime", "frameDuration", "occurrences", "storyElements", "markers", "captions"]) {
+      assert.ok(timelineSchema?.properties?.sequence?.required?.includes(key), `sequence should require ${key}`);
+    }
+
+    const emptyResult = await client.callTool({ name: "headless.project.create", arguments: {} });
+    assert.equal(emptyResult.isError, true);
+    const emptyError = JSON.parse(textFrom(emptyResult)) as { code: string; message: string };
+    assert.equal(emptyError.code, "INPUT_INVALID");
+    assert.match(emptyError.message, /^INPUT_INVALID: /);
+    assert.match(emptyError.message, /timeline is required/i);
+    assert.match(emptyError.message, /schemaVersion.*project.*sequence.*resources.*revision/i);
+    assert.doesNotMatch(emptyError.message, /Cannot read properties of undefined/);
+
+    const malformedCases = [
+      { arguments: { timeline: null }, expected: /timeline must be.*schemaVersion.*project.*sequence/i },
+      { arguments: { timeline: "invalid" }, expected: /timeline must be.*schemaVersion.*project.*sequence/i },
+      { arguments: { timeline: {} }, expected: /timeline project is required/i },
+      {
+        arguments: {
+          timeline: {
+            ...validTimeline,
+            project: { id: "   ", name: "Blank ID" },
+          },
+        },
+        expected: /timeline project id.*must not be blank/i,
+      },
+    ];
+    for (const example of malformedCases) {
+      const result = await client.callTool({ name: "headless.project.create", arguments: example.arguments });
+      assert.equal(result.isError, true);
+      const error = JSON.parse(textFrom(result)) as { code: string; message: string };
+      assert.equal(error.code, "INPUT_INVALID");
+      assert.match(error.message, example.expected);
+      assert.doesNotMatch(error.message, /Cannot read properties of/);
+    }
+
+    const zeroFrameDuration = await client.callTool({
+      name: "headless.project.create",
+      arguments: {
+        timeline: {
+          ...validTimeline,
+          sequence: { ...validTimeline.sequence, frameDuration: { value: "0", timescale: "1" } },
+        },
+      },
+    });
+    assert.equal(zeroFrameDuration.isError, true);
+    const zeroFrameError = JSON.parse(textFrom(zeroFrameDuration)) as { code: string; message: string };
+    assert.equal(zeroFrameError.code, "TIMELINE_IR_INVALID");
+    assert.match(zeroFrameError.message, /frameDuration must be positive/i);
+
+    const unsafeProjectId = await client.callTool({
+      name: "headless.project.create",
+      arguments: {
+        timeline: {
+          ...validTimeline,
+          project: { id: "../escape", name: "Unsafe" },
+        },
+      },
+    });
+    assert.equal(unsafeProjectId.isError, true);
+    const unsafeIdError = JSON.parse(textFrom(unsafeProjectId)) as { code: string; message: string };
+    assert.equal(unsafeIdError.code, "HEADLESS_PROJECT_INVALID");
+
+    const stateEntriesBeforeValid = await readdir(stateDirectory);
+    assert.deepEqual(stateEntriesBeforeValid, []);
+
+    const created = await client.callTool({ name: "headless.project.create", arguments: { timeline: validTimeline } });
+    assert.notEqual(created.isError, true);
+    const createdDoc = JSON.parse(textFrom(created)) as { schemaVersion: number; timeline: { project: { id: string } } };
+    assert.equal(createdDoc.schemaVersion, 1);
+    assert.equal(createdDoc.timeline.project.id, "valid-project");
+  } finally {
+    await client.close();
+    await transport.close();
+    await rm(stateDirectory, { recursive: true, force: true });
   }
 });
