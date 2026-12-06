@@ -223,7 +223,7 @@ test('release verification retries transient npm registry visibility', async () 
 	);
 	assert.match(
 		verification,
-		/npm view --prefer-online "\$\{package_name\}@\$\{expected_version\}" version/,
+		/npm view --prefer-online "\$\{package_name\}@\$\{expected_version\}" dist\.integrity/,
 	);
 	assert.match(verification, /No match found for version/);
 	assert.match(verification, /sleep "\$\{retry_delay_seconds\}"/);

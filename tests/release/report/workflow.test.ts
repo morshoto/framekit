@@ -22,7 +22,7 @@ test("release workflow runs the report only for milestone releases", async () =>
   assert.match(workflow, /coverage\.svg/);
   assert.match(workflow, /roadmap-progress\.svg/);
   assert.match(workflow, /contributors\.svg/);
-  assert.match(workflow, /name: Skip milestone report for patch release/);
+  assert.match(workflow, /name: Require a published milestone release/);
 
   const baselineSelectionStart = workflow.indexOf("mapfile -t milestone_tags");
   const baselineSelectionEnd = workflow.indexOf("current_coverage", baselineSelectionStart);

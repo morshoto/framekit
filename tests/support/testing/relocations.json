@@ -1367,7 +1367,7 @@
       "\"installed Codex plugin does not inherit a source commit when bytes or cleanliness differ\"",
       "\"clean MCP evidence preserves installed Codex plugin content provenance\"",
       "\"clean MCP evidence reports package fingerprints and release artifact GO or NO_GO states\"",
-      "\"clean MCP evidence omits private paths, transaction IDs, and raw\u0020diagnostics\"",
+      "\"clean MCP evidence omits private paths, transaction IDs, and raw diagnostics\"",
       "\"clean MCP evidence rejects prohibited free-text fields\"",
       "\"clean MCP evidence permits ordinary prose mentioning 'key' without actual credentials\"",
       "\"clean MCP evidence still rejects actual whitespace-delimited credentials\"",
@@ -3107,9 +3107,10 @@
       "\"title font identity persists and rejects incomplete assets\""
     ],
     "tests/integration/release-notes-format.test.ts": [
+      "'CLI fetches paginated milestone descriptions and preserves manual notes'",
       "'matches exactly one nonempty milestone description by release version'",
       "'omits categories and description when no milestone matches'",
-      "'CLI fetches paginated milestone descriptions and preserves manual notes'"
+      "'release preparation formats tagpr previews and draft release notes'"
     ],
     "tests/integration/phase1.test.ts": [
       "\"post-write speech reanalysis preserves mixed VAD coverage without advertising complete VAD\"",
@@ -3158,7 +3159,6 @@
       "\"production MCP previews and applies reviewed word omissions without altering speech evidence\"",
       "\"production MCP keeps an independent cut reviewable when short captions cannot be grouped\"",
       "\"production MCP rebinds source speech after split reorder and restart\"",
-
       "\"production brief verification fails silent and absent output without guessing masked music\"",
       "\"trimming the final primary clip warns about a trailing gap\"",
       "\"production MCP rejects a trailing gap created by trimming over music\"",
@@ -3166,7 +3166,6 @@
       "\"production MCP rejects a missing frame from a same-session render\"",
       "\"production MCP rejects a render with an excessive audio tail\"",
       "\"reviewed agent cuts can trim either occurrence edge with verified ripple\"",
-
       "\"production MCP reports an unavailable render as an error\"",
       "\"production decision planning pins real FFmpeg source audio\"",
       "\"a lost save acknowledgement preserves recovery information for a committed headless edit\"",
@@ -3219,7 +3218,12 @@
       "'selection reports do not count a name filter as a selected file'"
     ],
     "tests/integration/release-workflow.test.ts": [
-      "'release publication requires the headless artifact workflow suite'"
+      "'checked Linux and native artifacts gate deployment in the same run'",
+      "'deployment retries attach only missing native assets and reject conflicts'",
+      "'deployment retries reuse matching npm bytes and reject a conflicting version'",
+      "'recovery selects exactly one reachable stable draft'",
+      "'release deployment starts only by dispatch from main'",
+      "'release documentation describes all three operator actions'"
     ],
     "tests/integration/boundary-policy.test.ts": [
       "\"document entrypoint preserves existing compiler and parser exports without native controls\"",
@@ -3401,6 +3405,9 @@
       "\"cached speech remaps rational trim reorder and split snapshots after restart\"",
       "\"speech mapping retains partial VAD coverage and only advertises fully covered occurrences\"",
       "\"clipped VAD coverage retains exact fractional occurrence duration\""
+    ],
+    "tests/release-gate/native-editing.test.ts": [
+      "\"in-progress release provenance requires successful deployment evidence for the tag SHA\""
     ]
   },
   "identityDiscoveryCorrections": {
@@ -3420,6 +3427,19 @@
       "\"native media insertion reselects Browser media before a focus-recovery retry\"",
       "\"native media insertion rolls back when post-command verification observes duration growth without a new revision\"",
       "\"native Blade undo uses Final Cut's Undo Blade command\""
+    ],
+    "tests/integration/release-workflow.test.ts": [
+      "'native release is automatic and validates the published tag'",
+      "'native release verifies the uploaded archive from a clean download before provenance'",
+      "'published releases package native assets independently of npm publication'",
+      "'release documentation explains automatic native asset packaging'",
+      "'release retries do not republish an existing npm version'",
+      "'release retries tolerate a duplicate npm publish after a visibility race'",
+      "'release workflow can retry an exact existing tag'",
+      "'release workflow validates the package before publishing'"
+    ],
+    "tests/integration/release-notes-format.test.ts": [
+      "'format workflows target tag PR previews, draft releases, and published releases'"
     ]
   },
   "upstreamReplacements": [
@@ -3507,7 +3527,9 @@
   ],
   "featureIntegrations": [
     {
-      "pullRequests": [740],
+      "pullRequests": [
+        740
+      ],
       "reason": "Keep the provider analysis clock distinct from the editor source clock during rational mapping.",
       "addedTestNames": {
         "tests/speech/mapping.test.ts": [
@@ -3516,7 +3538,9 @@
       }
     },
     {
-      "pullRequests": [740],
+      "pullRequests": [
+        740
+      ],
       "reason": "Compare attached audio against its recorded revision ID without weakening persisted revision checks.",
       "addedTestNames": {
         "tests/integration/timeline-semantic-context.test.ts": [
@@ -3525,7 +3549,9 @@
       }
     },
     {
-      "pullRequests": [738],
+      "pullRequests": [
+        738
+      ],
       "reason": "Do not represent unobserved gaps as continuous post-write speech coverage.",
       "addedTestNames": {
         "tests/integration/phase1.test.ts": [
@@ -3534,7 +3560,9 @@
       }
     },
     {
-      "pullRequests": [738],
+      "pullRequests": [
+        738
+      ],
       "reason": "Reject conflicting provider and clock provenance across disjoint reanalysis ranges.",
       "addedTestNames": {
         "tests/integration/phase1.test.ts": [
@@ -3543,7 +3571,9 @@
       }
     },
     {
-      "pullRequests": [738],
+      "pullRequests": [
+        738
+      ],
       "reason": "Preserve range-scoped VAD availability through partial reanalysis without exposing incomplete top-level VAD.",
       "addedTestNames": {
         "tests/integration/phase1.test.ts": [
@@ -3561,7 +3591,9 @@
       }
     },
     {
-      "pullRequests": [738],
+      "pullRequests": [
+        738
+      ],
       "reason": "Bound source verification before and after command analysis.",
       "addedTestNames": {
         "tests/speech/command-analyzer.test.ts": [
@@ -3570,7 +3602,9 @@
       }
     },
     {
-      "pullRequests": [738],
+      "pullRequests": [
+        738
+      ],
       "reason": "Reject invalid command analyzer signal scope and mismatched occurrence identity.",
       "addedTestNames": {
         "tests/speech/command-analyzer.test.ts": [
@@ -3913,7 +3947,9 @@
       }
     },
     {
-      "pullRequests": [877],
+      "pullRequests": [
+        877
+      ],
       "reason": "Preserve fractional VAD timing and reject vertically clipped titles.",
       "addedTestNames": {
         "tests/speech/mapping.test.ts": [

@@ -267,6 +267,27 @@ test("release provenance accepts a workflow that checked out the exact tag commi
   assert.equal(report.checks.find((check) => check.name === "release-workflow")?.status, "verified");
 });
 
+test("in-progress release provenance requires successful deployment evidence for the tag SHA", () => {
+  const sha = "c".repeat(40);
+  const workflow = {
+    status: "in_progress",
+    headSha: "a".repeat(40),
+    tagSha: sha,
+    checkedOutTagSha: sha,
+    deployment: { status: "completed", conclusion: "success" },
+  };
+  const check = (input: typeof workflow) => assessReleaseProvenance({
+    packageManifest: { version: "0.1.6" },
+    pluginManifest: { version: "0.1.6" },
+    workflow: input,
+  }).checks.find(({ name }) => name === "release-workflow");
+
+  assert.equal(check(workflow)?.status, "verified");
+  assert.match(check(workflow)?.detail ?? "", /deployment job/);
+  assert.equal(check({ ...workflow, deployment: { status: "completed", conclusion: "failure" } })?.status, "failed");
+  assert.equal(check({ ...workflow, checkedOutTagSha: "d".repeat(40) })?.status, "failed");
+});
+
 test("release provenance rejects clean evidence from a different tag commit", () => {
 
   const report = assessReleaseProvenance({
