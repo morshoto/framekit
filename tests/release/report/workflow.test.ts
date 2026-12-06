@@ -55,5 +55,7 @@ test("release workflow runs the report only for milestone releases", async () =>
   const ffmpegStep = milestoneJob.slice(installFfmpeg, generateReport);
   assert.match(ffmpegStep, /if: needs\.tagpr\.outputs\.milestone-release == 'true'/);
   assert.match(ffmpegStep, /sudo apt-get update && sudo apt-get install --no-install-recommends -y ffmpeg/);
+  assert.match(milestoneJob, /C8_REPORTS_DIR="\$\{baseline_coverage\}" pnpm --dir "\$\{baseline_worktree\}" run test:coverage/);
+  assert.doesNotMatch(milestoneJob, /pnpm run release-report --/);
   assert.match(milestoneJob, /gh release upload "\$\{RELEASE_TAG\}"[\s\S]*--clobber/);
 });
