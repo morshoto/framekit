@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
 import {
   FileInterchangeRevisionStore,
@@ -17,6 +18,7 @@ import {
   buildInterchangeSubsetManifest,
   buildInterchangeSelectionReference,
   computeInterchangeEnvelopeDigest,
+  createDefaultInterchangeStoreFileSystem,
   createEditDecisionPlan,
   decodeInterchangeRevisionEnvelope,
   extractDeclaredFcpxmlVersion,
@@ -27,6 +29,7 @@ import {
   type CreativeBrief,
   type FramekitProjectDocument,
   type InterchangeEnvelopeMigration,
+  type InterchangeStoreFileSystem,
   type MediaSourceIdentity,
   type MediaUnderstanding,
   type PublishInterchangeRevisionRequest,
@@ -955,6 +958,392 @@ test("enforces trust boundary, durability contract disclosure, and schema compat
       () => decodeInterchangeRevisionEnvelope(legacyV0),
       (error: unknown) => error instanceof InterchangeRevisionError && error.code === "INTERCHANGE_SCHEMA_UNSUPPORTED",
     );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+async function runFreshNodeEval(code: string, env: Record<string, string>): Promise<{ exitCode: number | null; stdout: string; stderr: string }> {
+  return new Promise((resolvePromise, reject) => {
+    const child = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e", code], {
+      cwd: process.cwd(),
+      env: { ...process.env, ...env },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (chunk) => { stdout += String(chunk); });
+    child.stderr.on("data", (chunk) => { stderr += String(chunk); });
+    child.once("error", reject);
+    child.once("close", (exitCode) => resolvePromise({ exitCode, stdout, stderr }));
+  });
+}
+
+test("independently reads back published revision in a fresh process after restart and rejects tampered bytes or symlinks", async () => {
+  const root = await createTempDir();
+  try {
+    const sources = await writeSampleSources(root);
+    const project = makeProjectDocument(sources);
+    const storeDir = join(root, "interchange");
+    const outputPath = join(root, "deliverables", "restart-a.fcpxml");
+    const store = new FileInterchangeRevisionStore(storeDir);
+
+    const published = await store.publish(makeBaseRequest(project, sources, {
+      revisionId: "rev-restart-1",
+      outputPath,
+    }));
+
+    const readScript = `
+      import { FileInterchangeRevisionStore } from "@framekit/runtime";
+      const store = new FileInterchangeRevisionStore(process.env.STORE_DIR);
+      const rev = await store.read(process.env.REV_ID, { verifyPublishedOutput: true });
+      process.stdout.write(JSON.stringify({
+        revisionId: rev.envelope.revisionId,
+        envelopeDigest: rev.envelope.envelopeDigest,
+        artifactDigest: rev.envelope.artifact.digest,
+        declaredXmlVersion: rev.envelope.artifact.declaredXmlVersion,
+        byteLength: rev.bytes.byteLength,
+      }));
+    `;
+
+    // 1. Fresh process reads back complete revision after restart
+    const ok = await runFreshNodeEval(readScript, { STORE_DIR: storeDir, REV_ID: "rev-restart-1" });
+    assert.equal(ok.exitCode, 0, ok.stderr);
+    const parsed = JSON.parse(ok.stdout) as Record<string, unknown>;
+    assert.equal(parsed.revisionId, "rev-restart-1");
+    assert.equal(parsed.envelopeDigest, published.envelope.envelopeDigest);
+    assert.equal(parsed.artifactDigest, published.envelope.artifact.digest);
+    assert.equal(parsed.declaredXmlVersion, "1.11");
+    assert.equal(parsed.byteLength, published.bytes.byteLength);
+
+    // 2. Tampering with published output fails in fresh process when verifyPublishedOutput is true
+    const originalOutput = await readFile(outputPath);
+    await writeFile(outputPath, Buffer.concat([originalOutput, Buffer.from("<!-- tampered -->")]));
+    const tamperedOutput = await runFreshNodeEval(readScript, { STORE_DIR: storeDir, REV_ID: "rev-restart-1" });
+    assert.notEqual(tamperedOutput.exitCode, 0);
+    assert.match(tamperedOutput.stderr, /INTERCHANGE_EVIDENCE_TAMPERED/);
+    await writeFile(outputPath, originalOutput);
+
+    // 3. Tampering with stored artifact blob fails in fresh process
+    const artifactHex = published.envelope.artifact.digest.slice("sha256:".length);
+    const artifactBlobPath = join(storeDir, "artifacts", `${artifactHex}.fcpxml`);
+    const originalBlob = await readFile(artifactBlobPath);
+    await writeFile(artifactBlobPath, Buffer.from(sampleFcpxml("1.11", "Tampered"), "utf8"));
+    const tamperedBlob = await runFreshNodeEval(readScript, { STORE_DIR: storeDir, REV_ID: "rev-restart-1" });
+    assert.notEqual(tamperedBlob.exitCode, 0);
+    assert.match(tamperedBlob.stderr, /INTERCHANGE_EVIDENCE_TAMPERED/);
+    await writeFile(artifactBlobPath, originalBlob);
+
+    // 4. Replacing stored envelope with a symlink fails in fresh process
+    const envelopePath = join(storeDir, "revisions", "rev-restart-1.json");
+    const movedEnvelope = join(root, "moved-envelope.json");
+    await writeFile(movedEnvelope, await readFile(envelopePath));
+    await unlink(envelopePath);
+    await symlink(movedEnvelope, envelopePath);
+    const symlinkEnvelope = await runFreshNodeEval(readScript, { STORE_DIR: storeDir, REV_ID: "rev-restart-1" });
+    assert.notEqual(symlinkEnvelope.exitCode, 0);
+    assert.match(symlinkEnvelope.stderr, /INTERCHANGE_EVIDENCE_TAMPERED/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("interruptions at every durable boundary produce explicit recoverable uncertainty or complete revision without silent overwrite/replay", async () => {
+  const root = await createTempDir();
+  try {
+    const sources = await writeSampleSources(root);
+    const project = makeProjectDocument(sources);
+    const baseFs = createDefaultInterchangeStoreFileSystem();
+
+    // Boundary 1: interruption after claim write during claims dir sync
+    {
+      const storeDir = join(root, "b1-store");
+      const faultyFs: InterchangeStoreFileSystem = {
+        ...baseFs,
+        syncDir: async (dir) => {
+          if (dir === join(storeDir, "claims")) throw new Error("injected crash at boundary 1");
+          return baseFs.syncDir(dir);
+        },
+      };
+      const store = new FileInterchangeRevisionStore(storeDir, { fs: faultyFs });
+      await assert.rejects(
+        () => store.publish(makeBaseRequest(project, sources, { revisionId: "rev-b1" })),
+        (error: unknown) => error instanceof InterchangeRevisionError && error.code === "INTERCHANGE_PUBLICATION_UNCERTAIN",
+      );
+      const cleanStore = new FileInterchangeRevisionStore(storeDir);
+      await assert.rejects(
+        () => cleanStore.read("rev-b1"),
+        (error: unknown) => error instanceof InterchangeRevisionError && error.code === "INTERCHANGE_PUBLICATION_UNCERTAIN",
+      );
+      await assert.rejects(
+        () => cleanStore.publish(makeBaseRequest(project, sources, { revisionId: "rev-b1" })),
+        (error: unknown) => error instanceof InterchangeRevisionError && error.code === "INTERCHANGE_PUBLICATION_UNCERTAIN",
+      );
+      const inspection = await cleanStore.inspectPublication("rev-b1");
+      assert.equal(inspection.status, "uncertain-incomplete");
+      assert.equal(inspection.observed.claimExists, true);
+      assert.equal(inspection.observed.envelopeExists, false);
+      assert.equal(inspection.observed.artifactExists, false);
+      assert.equal((await cleanStore.listUncertainPublications()).length, 1);
+      const reconciled = await cleanStore.reconcilePublication("rev-b1");
+      assert.equal(reconciled.status, "incomplete-uncertain");
+      // Claim remains intact after reconcile so blind replay is still blocked
+      assert.equal((await cleanStore.inspectPublication("rev-b1")).status, "uncertain-incomplete");
+    }
+
+    // Boundary 2: interruption during artifact blob link
+    {
+      const storeDir = join(root, "b2-store");
+      const faultyFs: InterchangeStoreFileSystem = {
+        ...baseFs,
+        link: async (from, to) => {
+          if (dirname(to) === join(storeDir, "artifacts")) throw new Error("injected crash at boundary 2");
+          return baseFs.link(from, to);
+        },
+      };
+      const store = new FileInterchangeRevisionStore(storeDir, { fs: faultyFs });
+      await assert.rejects(
+        () => store.publish(makeBaseRequest(project, sources, { revisionId: "rev-b2" })),
+        (error: unknown) => error instanceof InterchangeRevisionError && error.code === "INTERCHANGE_PUBLICATION_UNCERTAIN",
+      );
+      const cleanStore = new FileInterchangeRevisionStore(storeDir);
+      const inspection = await cleanStore.inspectPublication("rev-b2");
+      assert.equal(inspection.status, "uncertain-incomplete");
+      assert.equal(inspection.observed.artifactExists, false);
+    }
+
+    // Boundary 3: interruption after output file is created but before envelope commit
+    {
+      const storeDir = join(root, "b3-store");
+      const outputPath = join(root, "b3-out", "delivery.fcpxml");
+      const faultyFs: InterchangeStoreFileSystem = {
+        ...baseFs,
+        syncDir: async (dir) => {
+          if (dir === dirname(outputPath)) throw new Error("injected crash at boundary 3");
+          return baseFs.syncDir(dir);
+        },
+      };
+      const store = new FileInterchangeRevisionStore(storeDir, { fs: faultyFs });
+      await assert.rejects(
+        () => store.publish(makeBaseRequest(project, sources, { revisionId: "rev-b3", outputPath })),
+        (error: unknown) => error instanceof InterchangeRevisionError && error.code === "INTERCHANGE_PUBLICATION_UNCERTAIN",
+      );
+      const cleanStore = new FileInterchangeRevisionStore(storeDir);
+      const inspection = await cleanStore.inspectPublication("rev-b3");
+      assert.equal(inspection.status, "uncertain-incomplete");
+      assert.equal(inspection.observed.artifactExists, true);
+      assert.equal(inspection.observed.artifactDigestMatches, true);
+      assert.equal(inspection.observed.outputExists, true);
+      assert.equal(inspection.observed.outputDigestMatches, true);
+      assert.equal(inspection.observed.envelopeExists, false);
+      // Publishing a new revisionId onto the same orphan outputPath refuses to overwrite it
+      await assert.rejects(
+        () => cleanStore.publish(makeBaseRequest(project, sources, { revisionId: "rev-b3-retry", outputPath })),
+        (error: unknown) => error instanceof InterchangeRevisionError && error.code === "INTERCHANGE_OUTPUT_COLLISION",
+      );
+    }
+
+    // Boundary 4: interruption before envelope commit link
+    {
+      const storeDir = join(root, "b4-store");
+      const faultyFs: InterchangeStoreFileSystem = {
+        ...baseFs,
+        link: async (from, to) => {
+          if (dirname(to) === join(storeDir, "revisions")) throw new Error("injected crash at boundary 4");
+          return baseFs.link(from, to);
+        },
+      };
+      const store = new FileInterchangeRevisionStore(storeDir, { fs: faultyFs });
+      await assert.rejects(
+        () => store.publish(makeBaseRequest(project, sources, { revisionId: "rev-b4" })),
+        (error: unknown) => error instanceof InterchangeRevisionError && error.code === "INTERCHANGE_PUBLICATION_UNCERTAIN",
+      );
+      const cleanStore = new FileInterchangeRevisionStore(storeDir);
+      const inspection = await cleanStore.inspectPublication("rev-b4");
+      assert.equal(inspection.status, "uncertain-incomplete");
+      assert.equal(inspection.observed.artifactExists, true);
+      assert.equal(inspection.observed.envelopeExists, false);
+    }
+
+    // Boundary 5: interruption AFTER envelope is durably committed, during claim cleanup
+    {
+      const storeDir = join(root, "b5-store");
+      const outputPath = join(root, "b5-out", "delivery.fcpxml");
+      const faultyFs: InterchangeStoreFileSystem = {
+        ...baseFs,
+        unlink: async (target) => {
+          if (target.endsWith(".claim.json")) throw new Error("injected crash at boundary 5");
+          return baseFs.unlink(target);
+        },
+      };
+      const store = new FileInterchangeRevisionStore(storeDir, { fs: faultyFs });
+      await assert.rejects(
+        () => store.publish(makeBaseRequest(project, sources, { revisionId: "rev-b5", outputPath })),
+        (error: unknown) => error instanceof InterchangeRevisionError && error.code === "INTERCHANGE_PUBLICATION_UNCERTAIN",
+      );
+
+      const cleanStore = new FileInterchangeRevisionStore(storeDir);
+      // Blind read and blind retry fail closed until reconciled
+      await assert.rejects(
+        () => cleanStore.read("rev-b5"),
+        (error: unknown) => error instanceof InterchangeRevisionError && error.code === "INTERCHANGE_PUBLICATION_UNCERTAIN",
+      );
+      await assert.rejects(
+        () => cleanStore.publish(makeBaseRequest(project, sources, { revisionId: "rev-b5", outputPath })),
+        (error: unknown) => error instanceof InterchangeRevisionError && error.code === "INTERCHANGE_PUBLICATION_UNCERTAIN",
+      );
+
+      const inspection = await cleanStore.inspectPublication("rev-b5");
+      assert.equal(inspection.status, "uncertain-committed-pending-cleanup");
+      assert.equal(inspection.observed.envelopeValid, true);
+      assert.equal(inspection.observed.artifactDigestMatches, true);
+      assert.equal(inspection.observed.outputDigestMatches, true);
+
+      // Explicit reconciliation completes claim cleanup and returns verified revision
+      const reconciled = await cleanStore.reconcilePublication("rev-b5");
+      assert.equal(reconciled.status, "completed");
+      assert.equal(reconciled.revision.envelope.revisionId, "rev-b5");
+
+      // Independent read now succeeds and duplicate publish rejects as INTERCHANGE_REVISION_EXISTS
+      const readBack = await cleanStore.read("rev-b5", { verifyPublishedOutput: true });
+      assert.equal(readBack.envelope.envelopeDigest, reconciled.revision.envelope.envelopeDigest);
+      assert.equal((await cleanStore.reconcilePublication("rev-b5")).status, "already-complete");
+      await assert.rejects(
+        () => cleanStore.publish(makeBaseRequest(project, sources, { revisionId: "rev-b5", outputPath })),
+        (error: unknown) => error instanceof InterchangeRevisionError && error.code === "INTERCHANGE_REVISION_EXISTS",
+      );
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("SIGKILL interruption of a real publishing process after claim sync leaves recoverable uncertainty without replay", async () => {
+  const root = await createTempDir();
+  try {
+    const sources = await writeSampleSources(root);
+    const project = makeProjectDocument(sources);
+    const storeDir = join(root, "sigkill-store");
+    const request = makeBaseRequest(project, sources, { revisionId: "rev-sigkill-1" });
+    const payloadPath = join(root, "sigkill-request.json");
+    await writeFile(payloadPath, JSON.stringify({
+      ...request,
+      bytesBase64: Buffer.from(request.bytes).toString("base64"),
+    }));
+
+    const workerScript = `
+      import { readFile } from "node:fs/promises";
+      import { join } from "node:path";
+      import {
+        FileInterchangeRevisionStore,
+        createDefaultInterchangeStoreFileSystem,
+      } from "@framekit/runtime";
+
+      const payload = JSON.parse(await readFile(process.env.PAYLOAD_PATH, "utf8"));
+      const baseFs = createDefaultInterchangeStoreFileSystem();
+      const storeDir = process.env.STORE_DIR;
+      const pausingFs = {
+        ...baseFs,
+        syncDir: async (dir) => {
+          await baseFs.syncDir(dir);
+          if (dir === join(storeDir, "claims")) {
+            process.stdout.write("CLAIM_SYNCED\\n");
+            await new Promise(() => {});
+          }
+        },
+      };
+      const store = new FileInterchangeRevisionStore(storeDir, { fs: pausingFs });
+      await store.publish({
+        ...payload,
+        bytes: Buffer.from(payload.bytesBase64, "base64"),
+      });
+    `;
+
+    const child = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e", workerScript], {
+      cwd: process.cwd(),
+      env: { ...process.env, STORE_DIR: storeDir, PAYLOAD_PATH: payloadPath },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+
+    await new Promise<void>((resolveReady, rejectReady) => {
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (chunk) => {
+        stdout += String(chunk);
+        if (stdout.includes("CLAIM_SYNCED")) resolveReady();
+      });
+      child.stderr.on("data", (chunk) => { stderr += String(chunk); });
+      child.once("exit", (code, signal) => rejectReady(new Error(`child exited early: code=${code} signal=${signal} stderr=${stderr}`)));
+    });
+
+    child.kill("SIGKILL");
+    const signal = await new Promise<NodeJS.Signals | null>((resolveExit) => {
+      child.once("exit", (_code, sig) => resolveExit(sig));
+    });
+    assert.equal(signal, "SIGKILL");
+
+    const store = new FileInterchangeRevisionStore(storeDir);
+    const inspection = await store.inspectPublication("rev-sigkill-1");
+    assert.equal(inspection.status, "uncertain-incomplete");
+    assert.equal(inspection.observed.claimExists, true);
+    assert.equal(inspection.observed.envelopeExists, false);
+    assert.equal(inspection.claim?.artifactDigest, sha256Prefixed(request.bytes));
+
+    await assert.rejects(
+      () => store.read("rev-sigkill-1"),
+      (error: unknown) => error instanceof InterchangeRevisionError && error.code === "INTERCHANGE_PUBLICATION_UNCERTAIN",
+    );
+    await assert.rejects(
+      () => store.publish(request),
+      (error: unknown) => error instanceof InterchangeRevisionError && error.code === "INTERCHANGE_PUBLICATION_UNCERTAIN",
+    );
+
+    // Publishing a fresh revisionId succeeds alongside the retained uncertain claim
+    const next = await store.publish(makeBaseRequest(project, sources, { revisionId: "rev-sigkill-2" }));
+    assert.equal(next.envelope.revisionId, "rev-sigkill-2");
+    assert.equal((await store.read("rev-sigkill-2")).envelope.envelopeDigest, next.envelope.envelopeDigest);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("concurrent create-only publications on the same revisionId or outputPath never overwrite", async () => {
+  const root = await createTempDir();
+  try {
+    const sources = await writeSampleSources(root);
+    const project = makeProjectDocument(sources);
+    const store = new FileInterchangeRevisionStore(join(root, "concurrent-store"));
+
+    // 1. Same revisionId contention
+    const req1 = makeBaseRequest(project, sources, { revisionId: "rev-race" });
+    const req2 = makeBaseRequest(project, sources, {
+      revisionId: "rev-race",
+      bytes: Buffer.from(sampleFcpxml("1.11", "Competing"), "utf8"),
+    });
+    const sameIdResults = await Promise.allSettled([store.publish(req1), store.publish(req2)]);
+    assert.equal(sameIdResults.filter((r) => r.status === "fulfilled").length, 1);
+    assert.equal(sameIdResults.filter((r) => r.status === "rejected").length, 1);
+    const winner = await store.read("rev-race");
+    assert.ok(
+      winner.envelope.artifact.digest === sha256Prefixed(req1.bytes)
+      || winner.envelope.artifact.digest === sha256Prefixed(req2.bytes),
+    );
+
+    // 2. Different revisionIds contending for the same outputPath
+    const sharedOutput = join(root, "shared-delivery.fcpxml");
+    const out1 = makeBaseRequest(project, sources, { revisionId: "rev-out-1", outputPath: sharedOutput });
+    const out2 = makeBaseRequest(project, sources, {
+      revisionId: "rev-out-2",
+      bytes: Buffer.from(sampleFcpxml("1.11", "Second Output"), "utf8"),
+      outputPath: sharedOutput,
+    });
+    const sameOutResults = await Promise.allSettled([store.publish(out1), store.publish(out2)]);
+    assert.equal(sameOutResults.filter((r) => r.status === "fulfilled").length, 1);
+    const rejectedOut = sameOutResults.find((r) => r.status === "rejected") as PromiseRejectedResult;
+    assert.ok(rejectedOut.reason instanceof InterchangeRevisionError);
+    assert.equal(rejectedOut.reason.code, "INTERCHANGE_OUTPUT_COLLISION");
+    const winningRevision = (sameOutResults.find((r) => r.status === "fulfilled") as PromiseFulfilledResult<Awaited<ReturnType<typeof store.publish>>>).value;
+    assert.deepEqual(await readFile(sharedOutput), Buffer.from(winningRevision.bytes));
   } finally {
     await rm(root, { recursive: true, force: true });
   }

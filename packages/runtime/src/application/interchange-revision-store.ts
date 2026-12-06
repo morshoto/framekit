@@ -448,6 +448,10 @@ const defaultFileSystem: InterchangeStoreFileSystem = {
   realpath: async (path) => nodeRealpath(path),
 };
 
+export function createDefaultInterchangeStoreFileSystem(): InterchangeStoreFileSystem {
+  return { ...defaultFileSystem };
+}
+
 /** Extract the root `<fcpxml version="...">` attribute from exact UTF-8 XML bytes without external parsers. */
 export function extractDeclaredFcpxmlVersion(bytes: Uint8Array): string {
   if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0 || bytes.byteLength > MAX_ARTIFACT_BYTES) {
@@ -780,19 +784,19 @@ export class FileInterchangeRevisionStore implements InterchangeRevisionStore {
     const envelopePath = this.envelopePath(prepared.envelope.revisionId);
     const artifactPath = this.artifactPath(prepared.envelope.artifact.digest);
 
-    // Pre-check revision existence and pending claims before checking output collisions or writing any durable state
-    if (await this.pathExists(envelopePath)) {
-      throw new InterchangeRevisionError(
-        "INTERCHANGE_REVISION_EXISTS",
-        `interchange revision already exists: ${prepared.envelope.revisionId}`,
-        { revisionId: prepared.envelope.revisionId },
-      );
-    }
+    // Pre-check pending claims first (uncertain state takes precedence over existence)
     if (await this.pathExists(claimPath)) {
       throw new InterchangeRevisionError(
         "INTERCHANGE_PUBLICATION_UNCERTAIN",
         `revision has an existing claim from an in-progress or interrupted publication: ${prepared.envelope.revisionId}`,
         { revisionId: prepared.envelope.revisionId, nextAction: "inspect-or-reconcile" },
+      );
+    }
+    if (await this.pathExists(envelopePath)) {
+      throw new InterchangeRevisionError(
+        "INTERCHANGE_REVISION_EXISTS",
+        `interchange revision already exists: ${prepared.envelope.revisionId}`,
+        { revisionId: prepared.envelope.revisionId },
       );
     }
 
