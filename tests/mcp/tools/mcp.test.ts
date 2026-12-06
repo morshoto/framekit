@@ -693,6 +693,21 @@ test("headless.project.create requires a structured timeline and rejects missing
     assert.equal(zeroFrameError.code, "TIMELINE_IR_INVALID");
     assert.match(zeroFrameError.message, /frameDuration must be positive/i);
 
+    const nullResourceEntry = await client.callTool({
+      name: "headless.project.create",
+      arguments: {
+        timeline: {
+          ...validTimeline,
+          resources: [null],
+        },
+      },
+    });
+    assert.equal(nullResourceEntry.isError, true);
+    const nullResourceError = JSON.parse(textFrom(nullResourceEntry)) as { code: string; message: string };
+    assert.equal(nullResourceError.code, "TIMELINE_IR_INVALID");
+    assert.match(nullResourceError.message, /resource entries must be objects/i);
+    assert.doesNotMatch(nullResourceError.message, /Cannot read properties of/);
+
     const unsafeProjectId = await client.callTool({
       name: "headless.project.create",
       arguments: {

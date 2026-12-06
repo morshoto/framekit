@@ -4972,7 +4972,10 @@ test("HeadlessProjectService.create rejects missing or malformed timeline withou
   try {
     const missingTiming = emptyTimeline() as unknown as Record<string, unknown>;
     missingTiming.sequence = { ...(emptyTimeline().sequence as unknown as Record<string, unknown>), durationTime: undefined };
-    for (const candidate of [undefined, null, {}, { schemaVersion: 1 }, { schemaVersion: 1, project: null }, missingTiming]) {
+    const nullResource = { ...emptyTimeline(), resources: [null] };
+    const nullOccurrence = { ...emptyTimeline(), sequence: { ...emptyTimeline().sequence, occurrences: [null] } };
+    const nullTitle = { ...emptyTimeline(), sequence: { ...emptyTimeline().sequence, titles: [null] } };
+    for (const candidate of [undefined, null, {}, { schemaVersion: 1 }, { schemaVersion: 1, project: null }, missingTiming, nullResource, nullOccurrence, nullTitle]) {
       await assert.rejects(
         () => service.create(candidate as unknown as TimelineIr),
         (error: unknown) => {
