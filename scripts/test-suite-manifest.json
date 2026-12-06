@@ -954,11 +954,18 @@
       "path": "tests/adapters/final-cut/positioned-title-export.test.ts",
       "owner": "adapters/final-cut/typescript",
       "reviewed": true,
-      "tags": ["unit"],
+      "tags": [
+        "unit"
+      ],
       "evidence": "fixture",
-      "dependsOn": ["adapters/final-cut/typescript", "packages/runtime"],
+      "dependsOn": [
+        "adapters/final-cut/typescript",
+        "packages/runtime"
+      ],
       "requires": [],
-      "platforms": ["any"],
+      "platforms": [
+        "any"
+      ],
       "network": "none"
     },
     {
@@ -1409,7 +1416,10 @@
         "unit"
       ],
       "evidence": "fixture",
-      "dependsOn": ["apps/mcp-server", "packages/runtime"],
+      "dependsOn": [
+        "apps/mcp-server",
+        "packages/runtime"
+      ],
       "requires": [],
       "platforms": [
         "any"
@@ -2737,6 +2747,23 @@
         "packages/runtime",
         "packages/testkit"
       ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/runtime/projects/interchange-revision-store.test.ts",
+      "owner": "packages/runtime",
+      "reviewed": true,
+      "tags": [
+        "unit"
+      ],
+      "evidence": "process",
+      "dependsOn": [
+        "packages/runtime"
+      ],
+      "requires": [],
       "platforms": [
         "any"
       ],
