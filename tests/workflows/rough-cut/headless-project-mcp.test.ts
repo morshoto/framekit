@@ -5052,7 +5052,14 @@ test("production MCP returns actionable EMPTY_TIMELINE guidance on empty timelin
     assert.match(emptyPlan.reason, /EMPTY_TIMELINE/);
     assert.match(emptyPlan.nextStep, /headless\.edit\.approved-preview/);
     assert.match(emptyPlan.nextStep, /headless\.edit\.approved-execute/);
-    // Zero state mutation after empty-timeline decision plan call.
+    // Fail-closed: stale revision on an empty timeline must not return EMPTY_TIMELINE.
+    const staleEmpty = payload(await client.callTool({
+      name: "headless.decision.plan",
+      arguments: { ...decisionBase, revision: { ...emptyRevision, sequence: emptyRevision.sequence + 10 }, speechRef: emptySpeechRef, vadRef: emptyVadRef },
+    }));
+    assert.equal(staleEmpty.status, "unavailable");
+    assert.equal(staleEmpty.code, undefined);
+    // Zero state mutation after empty-timeline decision plan calls.
     assert.deepEqual(payload(await client.callTool({ name: "headless.project.inspect", arguments: { projectId } })).timeline, beforeEmpty.timeline);
 
     // Follow the exact recommended next step: approved-preview + approved-execute initial placement.

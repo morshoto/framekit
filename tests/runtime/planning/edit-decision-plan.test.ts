@@ -1464,6 +1464,11 @@ test("empty timeline returns actionable EMPTY_TIMELINE guidance without mutation
     if (mismatched.status === "unavailable") assert.equal(mismatched.code, undefined);
     await f.index.save(f.record);
 
+    // Fail-closed: unregistered evidence source must not be masked by EMPTY_TIMELINE.
+    const unregisteredSource = await createEditDecisionPlan({ ...emptyRequest, snapshot: noMediaSnapshot }, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    assert.equal(unregisteredSource.status, "unavailable");
+    if (unregisteredSource.status === "unavailable") assert.equal(unregisteredSource.code, undefined);
+
     // Non-empty timeline with an unknown occurrenceId must not report EMPTY_TIMELINE.
     const unknownClip = await createEditDecisionPlan({ ...f.request, occurrenceId: "missing-clip" }, f.artifacts, verifyLocalMediaSource, f.briefStore);
     assert.equal(unknownClip.status, "unavailable");
@@ -1520,6 +1525,24 @@ test("headless decision service and MCP tool description surface empty-timeline 
     } finally {
       await client.close();
       await server.close();
+    }
+
+    // Without registered media, MCP service guidance also names headless.media.register.
+    const noMediaService = new HeadlessDecisionPlanService({
+      readProject: async () => structuredClone({ ...snapshot, media: [] }),
+      storeForProject: () => f.briefStore,
+      artifacts: f.artifacts,
+      index: f.index,
+      currentProvider: () => f.request.speechContext.provider,
+      verifySource: verifyLocalMediaSource,
+    });
+    const noMediaPlan = await noMediaService.plan({ ...input, speechRef: undefined, vadRef: undefined });
+    assert.equal(noMediaPlan.status, "unavailable");
+    if (noMediaPlan.status === "unavailable") {
+      assert.equal(noMediaPlan.code, "EMPTY_TIMELINE");
+      assert.match(noMediaPlan.nextStep ?? "", /headless\.media\.register/);
+      assert.match(noMediaPlan.nextStep ?? "", /headless\.edit\.approved-preview/);
+      assert.match(noMediaPlan.nextStep ?? "", /headless\.edit\.approved-execute/);
     }
 
     // Drift during empty-timeline check must still fail closed as STALE_CONTEXT.
