@@ -18,6 +18,7 @@ import {
   assessReleaseProvenance,
   type ReleaseProvenanceInput,
 } from "./release/gate/native-editing.js";
+import { latestReleaseJob, type ReleaseWorkflowJob } from "./release/workflow-evidence.js";
 import { FRAMEKIT_VERSION } from "../apps/mcp-server/src/version.js";
 
 const exec = promisify(execFile);
@@ -47,10 +48,12 @@ const tagSha = await command("git", ["rev-list", "--verify", "-n", "1", `refs/ta
 const checkoutMatchesTag = headSha.toLowerCase() === tagSha.toLowerCase();
 const checkoutIsClean = (await command("git", ["status", "--porcelain", "--untracked-files=all"])).length === 0;
 const version = packageManifest.version ?? "";
-const [nativePackagingResult, deploymentResult] = await Promise.all([
-  readReleaseJobResult("Package signed native assets"),
-  evidenceRunId ? readReleaseJobResult("Deploy checked release assets") : undefined,
-]);
+const jobs = await readReleaseJobs();
+const nativeJob = latestReleaseJob(jobs, "Package signed native assets");
+const nativePackagingResult = nativeJob?.status === "completed"
+  ? nativeJob.conclusion ?? "unavailable"
+  : nativeJob?.status ?? "unavailable";
+const deploymentJob = evidenceRunId ? latestReleaseJob(jobs, "Deploy checked release assets") : undefined;
 const temporaryDirectory = await mkdtemp(join(os.tmpdir(), "framekit-release-provenance-"));
 
 try {
@@ -66,7 +69,8 @@ try {
   const cleanEvidenceMatchesTag = Boolean(
     workflowEvidence.run
     && (evidenceRunId
-      ? deploymentResult === "success" && String(workflowEvidence.run.databaseId) === evidenceRunId
+      ? deploymentJob?.status === "completed" && deploymentJob.conclusion === "success"
+        && String(workflowEvidence.run.databaseId) === evidenceRunId
       : workflowEvidence.run.status === "completed" && workflowEvidence.run.conclusion === "success")
     && cleanEvidence?.passed === true
     && cleanEvidence.environment.sourceClean === true
@@ -181,7 +185,12 @@ try {
     workflow: workflowEvidence.run ? {
       status: workflowEvidence.run.status,
       conclusion: workflowEvidence.run.conclusion,
-      ...(deploymentResult ? { deployment: { status: "completed", conclusion: deploymentResult } } : {}),
+      ...(evidenceRunId ? {
+        deployment: {
+          status: deploymentJob?.status ?? "unavailable",
+          conclusion: deploymentJob?.conclusion ?? "unavailable",
+        },
+      } : {}),
       headSha: workflowEvidence.run.headSha,
       tagSha,
       checkedOutTagSha: cleanEvidence?.environment.gitCommit,
@@ -255,22 +264,19 @@ async function readGithubRelease(): Promise<{ tag_name?: string; draft?: boolean
   }
 }
 
-async function readReleaseJobResult(jobName: string): Promise<string> {
+async function readReleaseJobs(): Promise<ReleaseWorkflowJob[]> {
   const runId = process.env.GITHUB_RUN_ID;
-  if (!runId || !/^\d+$/.test(runId)) return "unavailable";
+  if (!runId || !/^\d+$/.test(runId)) return [];
   try {
-    const jobs = await command("gh", [
-      "api",
-      `repos/${githubRepository}/actions/runs/${runId}/jobs`,
-      "--paginate",
-      "--jq",
-      `.jobs[] | select(.name == ${JSON.stringify(jobName)}) | [.status, (.conclusion // "")] | @tsv`,
-    ]);
-    const [status, conclusion] = jobs.split(/\r?\n/)[0]?.split("\t") ?? [];
-    if (!status) return "unavailable";
-    return status === "completed" ? conclusion || "unavailable" : status;
+    // A failed-job rerun can keep signing or deployment from an earlier
+    // attempt. For each job, use the latest execution across the whole run.
+    const pages = JSON.parse(await command("gh", [
+      "api", "--paginate", "--slurp",
+      `repos/${githubRepository}/actions/runs/${runId}/jobs?filter=all&per_page=100`,
+    ])) as Array<{ jobs: ReleaseWorkflowJob[] }>;
+    return pages.flatMap(({ jobs }) => jobs);
   } catch {
-    return "unavailable";
+    return [];
   }
 }
 
