@@ -4991,3 +4991,228 @@ test("HeadlessProjectService.create rejects missing or malformed timeline withou
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("production MCP preserves session evidence continuity across headless.edit-json.execute and decision edits", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-edit-json-mcp-evidence-"));
+  const here = dirname(fileURLToPath(import.meta.url));
+  const source = join(directory, "source.mp4");
+  const analyzer = await makeHeadlessSpeechAnalyzer(directory);
+  const environment: Record<string, string> = {
+    ...Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)),
+    FRAMEKIT_EDITOR: "final-cut-live",
+    FRAMEKIT_AUTO_CONNECT: "0",
+    FRAMEKIT_FINAL_CUT_HEADLESS: "1",
+    FRAMEKIT_FINAL_CUT_NATIVE_WRITES: "0",
+    FRAMEKIT_FINAL_CUT_SOCKET: join(directory, "missing.sock"),
+    FRAMEKIT_STATE_DIR: join(directory, "state"),
+    FRAMEKIT_SPEECH_ANALYZER: analyzer,
+    FRAMEKIT_SPEECH_ANALYZER_VERSION: "test-vad@1",
+    FRAMEKIT_SPEECH_ANALYZER_MODEL_ID: "fixture-model",
+    FRAMEKIT_SPEECH_REQUIRE_VAD: "1",
+  };
+  let client: Client | undefined;
+  let transport: StdioClientTransport | undefined;
+  try {
+    await generateSegmentedSource(source, [{ color: "blue", duration: 5 }], 440);
+    ({ client, transport } = await connectProductionClient(here, environment));
+    const timeline = emptyTimeline();
+    timeline.project.id = "edit-json-evidence";
+    timeline.sequence.id = "sequence";
+    const created = payload(await client.callTool({ name: "headless.project.create", arguments: { timeline } }));
+    const projectId = created.timeline.project.id;
+    const sequenceId = created.timeline.sequence.id;
+    const registered = payload(await client.callTool({
+      name: "headless.media.register",
+      arguments: { projectId, sourcePath: source, expectedRevision: created.timeline.revision },
+    }));
+    const rev1 = registered.project.timeline.revision;
+    const target1 = { projectId, sequenceId, expectedRevision: rev1 };
+    const understood = await client.callTool({ name: "media.understand", arguments: { projectId, mediaId: registered.resource.id } });
+    assert.ok(payload(understood).speech);
+
+    const brief = {
+      schemaVersion: 1,
+      id: "edit-json-brief",
+      version: 1,
+      purpose: { kind: "specified", value: "interview" },
+      audience: { kind: "no-preference" },
+      durationSeconds: { min: 1, max: 10 },
+      aspectRatio: "16:9",
+      theme: "natural",
+      visualDirection: "natural",
+      requiredContent: [],
+      excludedContent: [],
+      sourceCoverage: [],
+      speechPolicy: { kind: "specified", value: "preserve" },
+      musicPolicy: { kind: "specified", value: "none" },
+      captionPolicy: { kind: "specified", value: "basic" },
+      inferences: [],
+      reviewPrompts: [],
+    };
+    const draft = payload(await client.callTool({ name: "headless.brief.create", arguments: { ...target1, brief } }));
+    payload(await client.callTool({ name: "headless.brief.accept", arguments: { ...target1, expectedDigest: draft.record.digest, confirmed: true } }));
+    const evidence = payload(await client.callTool({ name: "headless.evidence.begin", arguments: { ...target1, confirmed: true } }));
+
+    const edit = {
+      schemaVersion: 1,
+      clips: [{
+        id: "clip-1",
+        mediaId: registered.resource.id,
+        sourceStartTime: { value: "0", timescale: "1" },
+        durationTime: { value: "5", timescale: "1" },
+      }],
+    };
+    const jsonPreview = payload(await client.callTool({
+      name: "headless.edit-json.preview",
+      arguments: { projectId, sequenceId, expectedRevision: rev1, edit },
+    }));
+    assert.match(jsonPreview.planDigest, /^[a-f0-9]{64}$/);
+
+    // Negative control: mismatched planDigest fails closed without corrupting project or evidence session.
+    const staleReject = await client.callTool({
+      name: "headless.edit-json.execute",
+      arguments: { projectId, sequenceId, expectedRevision: rev1, edit, approved: true, planDigest: "0".repeat(64) },
+    });
+    assert.equal(staleReject.isError, true);
+    assert.match(toolErrorText(staleReject), /EXTERNAL_EDIT_STALE_PREVIEW/);
+    assert.deepEqual(payload(await client.callTool({ name: "headless.project.inspect", arguments: { projectId } })).timeline.revision, rev1);
+
+    const jsonExecuted = payload(await client.callTool({
+      name: "headless.edit-json.execute",
+      arguments: { projectId, sequenceId, expectedRevision: rev1, edit, approved: true, planDigest: jsonPreview.planDigest },
+    }));
+    assert.equal(jsonExecuted.committed, true);
+    const rev2 = jsonExecuted.after.timeline.revision;
+    const target2 = { projectId, sequenceId, expectedRevision: rev2 };
+    payload(await client.callTool({ name: "headless.brief.accept", arguments: { ...target2, expectedDigest: draft.record.digest, confirmed: true } }));
+
+    // Negative control: edit-json alone without a decision-bound edit remains unavailable.
+    const renderAfterJson = payload(await client.callTool({
+      name: "headless.render",
+      arguments: {
+        projectId,
+        sequenceId,
+        expectedRevision: rev2,
+        parameters: { outputPath: join(directory, "after-json.mp4"), format: "mp4", width: 320, height: 180, frameRate: { value: "30", timescale: "1" } },
+      },
+    }));
+    assert.equal(renderAfterJson.status, "passed", JSON.stringify(renderAfterJson));
+    const jsonOnlyInspect = payload(await client.callTool({
+      name: "headless.evidence.inspect",
+      arguments: { ...target2, sessionId: evidence.sessionId, renderId: renderAfterJson.renderId },
+    }));
+    assert.equal(jsonOnlyInspect.status, "unavailable");
+
+    // Follow with a decision-bound approved caption edit to complete the contiguous chain.
+    const pinArgs = { ...target2, mediaId: registered.resource.id, range: { start: 0, end: 5 } };
+    const speechRef = payload(await client.callTool({ name: "headless.analysis.pin", arguments: { ...pinArgs, kind: "speech" } })).ref;
+    const vadRef = payload(await client.callTool({ name: "headless.analysis.pin", arguments: { ...pinArgs, kind: "vad" } })).ref;
+    const decisionInput = {
+      projectId,
+      timelineId: sequenceId,
+      revision: rev2,
+      occurrenceId: "clip-1",
+      speechRef,
+      vadRef,
+      caption: { style: "basic", maxWordsPerGroup: 3, maxCharsPerLine: 20, maxLines: 2 },
+      music: {
+        occurrenceId: "music",
+        placement: { start: 0, end: 1 },
+        targetLane: -1,
+        context: { speech: "present", audioEvidence: "unavailable" },
+        capabilities: { staticMusicPreview: false, ducking: false, fades: false },
+      },
+    };
+    const decisionPlan = payload(await client.callTool({ name: "headless.decision.plan", arguments: decisionInput }));
+    assert.equal(decisionPlan.status, "available", decisionPlan.reason);
+    const captionPreview = payload(await client.callTool({
+      name: "headless.decision.approved-preview-captions",
+      arguments: { ...decisionInput, planDigest: decisionPlan.plan.planDigest },
+    }));
+    const captionApplied = payload(await client.callTool({
+      name: "headless.decision.approved-execute-captions",
+      arguments: { projectId, sequenceId, previewToken: captionPreview.previewToken, approved: true },
+    }));
+    assert.equal(captionApplied.status, "applied");
+    const rev3 = captionApplied.edit.after.timeline.revision;
+    const target3 = { projectId, sequenceId, expectedRevision: rev3 };
+    payload(await client.callTool({ name: "headless.brief.accept", arguments: { ...target3, expectedDigest: draft.record.digest, confirmed: true } }));
+
+    const finalOutputPath = join(directory, "final.mp4");
+    const finalRender = payload(await client.callTool({
+      name: "headless.render",
+      arguments: {
+        projectId,
+        sequenceId,
+        expectedRevision: rev3,
+        parameters: { outputPath: finalOutputPath, format: "mp4", width: 320, height: 180, frameRate: { value: "30", timescale: "1" } },
+      },
+    }));
+    assert.equal(finalRender.status, "passed", JSON.stringify(finalRender));
+
+    const observed = payload(await client.callTool({
+      name: "headless.evidence.inspect",
+      arguments: { ...target3, sessionId: evidence.sessionId, renderId: finalRender.renderId },
+    }));
+    assert.equal(observed.status, "observed", JSON.stringify(observed));
+    assert.equal(observed.steps.length, 2);
+    assert.equal(observed.steps[0].kind, "approved-edit");
+    assert.equal(observed.steps[0].planDigest, jsonPreview.planDigest);
+    assert.equal(observed.steps[0].undoId, jsonExecuted.undoId);
+    assert.deepEqual(observed.steps[0].before, rev1);
+    assert.deepEqual(observed.steps[0].after, rev2);
+    assert.equal(observed.steps[1].kind, "approved-decision");
+    assert.equal(observed.steps[1].planDigest, decisionPlan.plan.planDigest);
+    assert.equal(observed.steps[1].undoId, captionApplied.edit.undoId);
+    assert.deepEqual(observed.steps[1].before, rev2);
+    assert.deepEqual(observed.steps[1].after, rev3);
+
+    // Negative controls: forged render, tampered output bytes, and untracked revision gap fail closed.
+    const forgedInspect = await client.callTool({
+      name: "headless.evidence.inspect",
+      arguments: { ...target3, sessionId: evidence.sessionId, renderId: "render-forged" },
+    });
+    assert.equal(forgedInspect.isError || payload(forgedInspect).status === "unavailable", true);
+
+    const originalBytes = await readFile(finalOutputPath);
+    await writeFile(finalOutputPath, Buffer.concat([originalBytes, Buffer.from([0x00])]));
+    const tampered = payload(await client.callTool({
+      name: "headless.evidence.inspect",
+      arguments: { ...target3, sessionId: evidence.sessionId, renderId: finalRender.renderId },
+    }));
+    assert.equal(tampered.status, "unavailable");
+    await writeFile(finalOutputPath, originalBytes);
+
+    const unapproved = payload(await client.callTool({
+      name: "headless.edit.execute",
+      arguments: {
+        projectId,
+        sequenceId,
+        expectedRevision: rev3,
+        operations: [{ type: "split-occurrence", occurrenceId: "clip-1", splitOffsetTime: { value: "2", timescale: "1" }, newOccurrenceId: "clip-1-right" }],
+      },
+    }));
+    const rev4 = unapproved.after.timeline.revision;
+    const target4 = { projectId, sequenceId, expectedRevision: rev4 };
+    payload(await client.callTool({ name: "headless.brief.accept", arguments: { ...target4, expectedDigest: draft.record.digest, confirmed: true } }));
+    const gapRender = payload(await client.callTool({
+      name: "headless.render",
+      arguments: {
+        projectId,
+        sequenceId,
+        expectedRevision: rev4,
+        parameters: { outputPath: join(directory, "after-gap.mp4"), format: "mp4", width: 320, height: 180, frameRate: { value: "30", timescale: "1" } },
+      },
+    }));
+    assert.equal(gapRender.status, "passed", JSON.stringify(gapRender));
+    const afterGap = payload(await client.callTool({
+      name: "headless.evidence.inspect",
+      arguments: { ...target4, sessionId: evidence.sessionId, renderId: gapRender.renderId },
+    }));
+    assert.equal(afterGap.status, "unavailable");
+  } finally {
+    await client?.close();
+    await transport?.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});

@@ -148,32 +148,16 @@ test('classifies release categories from existing labels and excludes tagpr', as
 	assert.match(config, /Other changes[\s\S]*?- '\*'/);
 });
 
-test('format workflows target tag PR previews, draft releases, and published releases', async () => {
-	const workflow = await readFile(
-		resolve(repository, '.github/workflows/release.yml'),
-		'utf8',
-	);
-
-	assert.match(
-		workflow,
-		/pull_request:\s*\n\s+types: \[opened, synchronize, reopened\]/,
-	);
-	assert.match(workflow, /release:\s*\n\s+types: \[published\]/);
+test('release preparation formats tagpr previews and draft release notes', async () => {
+	const workflow = await readFile(resolve(repository, '.github/workflows/prepare-release.yml'), 'utf8');
+	assert.match(workflow, /pull_request:\s*\n\s+types: \[opened, synchronize, reopened\]/);
 	assert.match(workflow, /startsWith\(github\.head_ref, 'tagpr-from-'\)/);
 	assert.match(workflow, /pull-requests: write/);
-	assert.match(workflow, /github-release:[\s\S]*?contents: write/);
-	assert.equal(
-		workflow.match(/node scripts\/format-release-notes\.mjs/g)?.length,
-		3,
-		'the same formatter should be used for draft, PR, and published release notes',
-	);
-	assert.match(workflow, /name: Format draft release notes/);
-	assert.match(workflow, /steps\.run-tagpr\.outputs\.tag/);
+	assert.equal(workflow.match(/node scripts\/format-release-notes\.mjs/g)?.length, 2);
+	assert.match(workflow, /name: Format draft release notes[\s\S]*?steps\.run-tagpr\.outputs\.tag/);
 	assert.match(workflow, /name: Format generated release notes in tagpr PR/);
-	assert.match(workflow, /name: Format generated release notes in GitHub release/);
-	assert.doesNotMatch(workflow, /format-release-notes\.yml/);
+	assert.doesNotMatch(workflow, /^    release:/m);
 });
-
 
 test('matches exactly one nonempty milestone description by release version', () => {
  const milestone = { title: 'Release for v0.2.4', description: 'Goal: first\n\n- second' };
