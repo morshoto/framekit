@@ -12,8 +12,12 @@ export const CANONICAL_DOCS = Object.freeze([
 ]);
 
 export function findNonCanonicalDocs(paths) {
-  // Issue 676 explicitly requires this decision record; other ADRs remain disallowed.
-  const allowed = new Set([...CANONICAL_DOCS, "docs/adr/0676-native-recovery.md"]);
+  // Issues 676 and 940 explicitly require these decision records; other ADRs remain disallowed.
+  const allowed = new Set([
+    ...CANONICAL_DOCS,
+    "docs/adr/0676-native-recovery.md",
+    "docs/adr/0940-telemetry-architecture-and-privacy.md",
+  ]);
   return [...new Set(paths.filter((filePath) => filePath === "docs" || filePath.startsWith("docs/")))]
     .filter((filePath) => !allowed.has(filePath))
     .sort();
