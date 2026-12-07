@@ -3085,12 +3085,15 @@
       "\"analysis pin rejects a configured provider changed while publishing evidence\"",
       "\"analysis pin rejects index changes while publishing evidence\"",
       "\"decision caption preview rejects revision-only drift after replanning\"",
-      "\"decision cut semantic mismatch retains committed Undo\""
+      "\"decision cut semantic mismatch retains committed Undo\"",
+      "\"headless.edit-json.execute tracks approved edits, preserves continuity, and invalidates on uncertain save\"",
+      "\"headless.rough-cut.execute declares non-ledger scope and invalidates active evidence sessions\""
     ],
     "tests/integration/mcp.test.ts": [
       "\"MCP preserves omitted opaque input behavior across SDK migration\"",
       "\"all tools with required root inputs reject empty arguments\"",
-      "\"MCP stdio restarts after clean shutdown\""
+      "\"MCP stdio restarts after clean shutdown\"",
+      "\"headless.project.create requires a structured timeline and rejects missing or malformed input\""
     ],
     "tests/integration/clean-mcp-clients.test.ts": [
       "\"clean client diagnostics can select the packed candidate\"",
@@ -3107,9 +3110,10 @@
       "\"title font identity persists and rejects incomplete assets\""
     ],
     "tests/integration/release-notes-format.test.ts": [
+      "'CLI fetches paginated milestone descriptions and preserves manual notes'",
       "'matches exactly one nonempty milestone description by release version'",
       "'omits categories and description when no milestone matches'",
-      "'CLI fetches paginated milestone descriptions and preserves manual notes'"
+      "'release preparation formats tagpr previews and draft release notes'"
     ],
     "tests/integration/phase1.test.ts": [
       "\"post-write speech reanalysis preserves mixed VAD coverage without advertising complete VAD\"",
@@ -3154,10 +3158,13 @@
       "\"a scoped lock reports a failed unawaited save\""
     ],
     "tests/integration/headless-project-mcp.test.ts": [
+      "\"production MCP returns actionable EMPTY_TIMELINE guidance on empty timeline and succeeds after approved initial placement\"",
+      "\"production MCP preserves session evidence continuity across headless.edit-json.execute and decision edits\"",
       "\"production MCP rejects a black replacement of a non-black source\"",
       "\"production MCP previews and applies reviewed word omissions without altering speech evidence\"",
       "\"production MCP keeps an independent cut reviewable when short captions cannot be grouped\"",
       "\"production MCP rebinds source speech after split reorder and restart\"",
+      "\"HeadlessProjectService.create rejects missing or malformed timeline without throwing TypeError\"",
 
       "\"production brief verification fails silent and absent output without guessing masked music\"",
       "\"trimming the final primary clip warns about a trailing gap\"",
@@ -3219,7 +3226,13 @@
       "'selection reports do not count a name filter as a selected file'"
     ],
     "tests/integration/release-workflow.test.ts": [
-      "'release publication requires the headless artifact workflow suite'"
+      "'checked Linux and native artifacts gate deployment in the same run'",
+      "'deployment retries attach only missing native assets and reject conflicts'",
+      "'deployment retries reuse matching npm bytes and reject a conflicting version'",
+      "'native archive validation accepts the configured certificate fingerprint or name'",
+      "'recovery selects exactly one reachable stable draft'",
+      "'release deployment starts only by dispatch from main'",
+      "'release documentation describes all three operator actions'"
     ],
     "tests/integration/boundary-policy.test.ts": [
       "\"document entrypoint preserves existing compiler and parser exports without native controls\"",
@@ -3401,6 +3414,10 @@
       "\"cached speech remaps rational trim reorder and split snapshots after restart\"",
       "\"speech mapping retains partial VAD coverage and only advertises fully covered occurrences\"",
       "\"clipped VAD coverage retains exact fractional occurrence duration\""
+    ],
+    "tests/release-gate/native-editing.test.ts": [
+      "\"in-progress release provenance requires successful deployment evidence for the tag SHA\"",
+      "\"release job evidence survives failed-job reruns and selects the newest execution\""
     ]
   },
   "identityDiscoveryCorrections": {
@@ -3420,6 +3437,19 @@
       "\"native media insertion reselects Browser media before a focus-recovery retry\"",
       "\"native media insertion rolls back when post-command verification observes duration growth without a new revision\"",
       "\"native Blade undo uses Final Cut's Undo Blade command\""
+    ],
+    "tests/integration/release-workflow.test.ts": [
+      "'native release is automatic and validates the published tag'",
+      "'native release verifies the uploaded archive from a clean download before provenance'",
+      "'published releases package native assets independently of npm publication'",
+      "'release documentation explains automatic native asset packaging'",
+      "'release retries do not republish an existing npm version'",
+      "'release retries tolerate a duplicate npm publish after a visibility race'",
+      "'release workflow can retry an exact existing tag'",
+      "'release workflow validates the package before publishing'"
+    ],
+    "tests/integration/release-notes-format.test.ts": [
+      "'format workflows target tag PR previews, draft releases, and published releases'"
     ]
   },
   "upstreamReplacements": [

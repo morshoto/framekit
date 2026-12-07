@@ -30,6 +30,7 @@ import {
   type TimelineIrTitleFont,
   type TimelineIrResource,
   timelineIrDigest,
+  validateTimelineIr,
 } from "@framekit/runtime";
 import {
   FcpxmlDocumentAdapter,
@@ -151,6 +152,7 @@ export interface HeadlessProjectWorkflow {
     projectId: string,
     command: HeadlessProjectEditCommand,
     sequenceId: string,
+    approvedDigests?: { baseDigest: string; resultDigest: string },
   ): Promise<ProjectEditResult & { undoId: string; warnings: string[] }>;
   previewApprovedEdit(projectId: string, command: HeadlessProjectEditCommand, sequenceId: string): Promise<Awaited<ReturnType<ProjectTransactionService["preview"]>> & { previewToken: string; warnings: string[] }>;
   executeApprovedEdit(projectId: string, sequenceId: string, previewToken: string, lockedProject?: ProjectStore): Promise<ProjectEditResult & { undoId: string; warnings: string[] }>;
@@ -407,6 +409,7 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
   }
 
   public async create(timeline: TimelineIr): Promise<FramekitProjectDocument> {
+    validateTimelineIr(timeline);
     const store = this.store(timeline.project.id);
     const timestamp = this.clock();
     return store.create({

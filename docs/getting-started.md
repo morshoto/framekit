@@ -86,8 +86,15 @@ An MCP client can turn an AI-authored edit into a Framekit-owned project and a
 new editable FCPXML file without starting Final Cut Pro. Install FFmpeg and
 ffprobe to register local sources. Start the MCP server in headless mode, then:
 
-1. Call `headless.project.create` with an empty Timeline IR. For example, use
-   the timeline below; choose fresh project and sequence IDs for each edit.
+1. Call `headless.project.create` with a required `timeline` Timeline IR object
+   containing `schemaVersion: 1`, `project` (`id`, `name`), `sequence` (`id`,
+   `name`, `durationTime`, `frameDuration`, `occurrences`, `storyElements`,
+   `markers`, `captions`), `resources`, and `revision` (`id`, `sequence`,
+   `timestamp`). Omitted or structurally invalid arguments return
+   `INPUT_INVALID`; semantically invalid Timeline IR values return
+   `TIMELINE_IR_INVALID` (or `HEADLESS_PROJECT_INVALID` for unsafe project IDs).
+   For example, use the timeline below; choose fresh project and sequence IDs
+   for each edit.
 2. Call `headless.media.register` for each local video and audio file. Pass the
    current `expectedRevision` each time and use the returned revision in the
    next call. Save each returned `resource.id`; filenames are not identities.
@@ -177,7 +184,13 @@ not authorize or apply timeline edits and is not evidence of a Final Cut import.
 
 For a review-only integrated proposal, call `headless.decision.plan` with
 `projectId`, `timelineId`, the current `revision`, the target `occurrenceId`,
-caption grouping options, and music placement and context options. Pass the
+caption grouping options, and music placement and context options.
+`headless.decision.plan` requires an existing placed timeline occurrence; if the
+timeline is empty, it fails closed with `status: "unavailable"`,
+`code: "EMPTY_TIMELINE"`, and a `nextStep` directing you to place initial source
+media first with `headless.edit.approved-preview` and
+`headless.edit.approved-execute` before re-accepting the brief, re-pinning
+analysis for the new revision, and planning. Pass the
 `ref` from `headless.analysis.pin` as `speechRef`, `vadRef`, or `audioRef` as
 appropriate. The server loads the current project and accepted brief; it
 rejects stale targets, mismatched configured analyzer descriptors, missing or

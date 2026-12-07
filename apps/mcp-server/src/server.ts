@@ -161,6 +161,43 @@ const rationalTimeSchema = z.object({
   value: z.string().regex(/^-?\d+$/),
   timescale: z.string().regex(/^\d+$/).refine((value) => Number(value) > 0),
 });
+const timelineIrTextSchema = z.string().min(1).refine((value) => value.trim().length > 0, {
+  message: "must not be blank",
+});
+const timelineIrBindingSchema = z.object({
+  provider: timelineIrTextSchema,
+  kind: z.enum(["project", "sequence", "resource", "occurrence", "story-element"]),
+  identity: timelineIrTextSchema,
+}).strict();
+const headlessTimelineInputSchema = z.object({
+  schemaVersion: z.literal(1),
+  project: z.object({
+    id: timelineIrTextSchema,
+    name: timelineIrTextSchema,
+    binding: timelineIrBindingSchema.optional(),
+  }).strict(),
+  sequence: z.object({
+    id: timelineIrTextSchema,
+    name: timelineIrTextSchema,
+    durationTime: rationalTimeSchema,
+    timecodeStart: rationalTimeSchema.optional(),
+    frameGridOrigin: rationalTimeSchema.optional(),
+    frameDuration: rationalTimeSchema,
+    occurrences: z.array(z.unknown()),
+    storyElements: z.array(z.unknown()),
+    markers: z.array(z.unknown()),
+    captions: z.array(z.unknown()),
+    titles: z.array(z.unknown()).optional(),
+    transitions: z.array(z.unknown()).optional(),
+    binding: timelineIrBindingSchema.optional(),
+  }).strict(),
+  resources: z.array(z.unknown()),
+  revision: z.object({
+    id: timelineIrTextSchema,
+    sequence: z.number().int().nonnegative(),
+    timestamp: timelineIrTextSchema,
+  }).strict(),
+}).strict();
 const rangeSchema = z.object({
   start: z.number().nonnegative(),
   end: z.number().positive(),
@@ -1110,6 +1147,10 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     return options.headlessBriefs;
   };
 
+  const samePreviewBase = (left: TimelineIr, right: TimelineIr) => left.revision.id === right.revision.id
+    && left.revision.sequence === right.revision.sequence && left.revision.timestamp === right.revision.timestamp
+    && timelineIrDigest(left) === timelineIrDigest(right);
+
   const trackApprovedEdit = async (projectId: string, sequenceId: string,
     edit: Awaited<ReturnType<HeadlessProjectWorkflow["executeApprovedEdit"]>>,
     kind: "approved-edit" | "approved-decision", planDigest?: string) => {
@@ -1425,7 +1466,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
 
   registerValidatedTool(server, "headless.project.create", {
     description: "Create and persist a Framekit-owned canonical project without contacting Final Cut Pro.",
-    inputSchema: { timeline: z.unknown().optional() },
+    inputSchema: { timeline: headlessTimelineInputSchema },
   }, async ({ timeline }) => sessionResult(async () => requireHeadlessProjects().create(timeline as TimelineIr)));
 
   registerValidatedTool(server, "headless.project.list", {
@@ -1553,7 +1594,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   }));
 
   registerValidatedTool(server, "headless.edit-json.execute", {
-    description: "Execute a versioned external edit against a Framekit project revision.",
+    description: "Execute a versioned external edit against a Framekit project revision and record the approved transition in an active headless.evidence session.",
     inputSchema: { projectId: z.string().min(1), sequenceId: z.string().min(1), expectedRevision: revisionValueSchema, edit: externalEditSchema, approved: z.literal(true), planDigest: z.string().regex(/^[a-f0-9]{64}$/) },
   }, async ({ projectId, sequenceId, expectedRevision, edit, planDigest }) => sessionResult(async () => {
     const service = requireHeadlessProjects();
@@ -1561,14 +1602,30 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     let operations = externalEditOperations(edit, project.timeline, expectedRevision);
     if (edit.title) {
       const unbound = await service.previewEdit(projectId, { schemaVersion: 1, expectedRevision, operations }, sequenceId);
+      if (!samePreviewBase(project.timeline, unbound.before.timeline)) {
+        throw new Error("EXTERNAL_EDIT_STALE_PREVIEW: project changed during preview verification");
+      }
       verifyExternalEditExportable(unbound.after.timeline);
       const font = service.selectTitleFont([edit.title.text]);
       operations = operations.map((operation) => operation.type === "add-title" ? { ...operation, title: { ...operation.title, font } } : operation);
     }
     const preview = await service.previewEdit(projectId, { schemaVersion: 1, expectedRevision, operations }, sequenceId);
+    if (!samePreviewBase(project.timeline, preview.before.timeline)) {
+      throw new Error("EXTERNAL_EDIT_STALE_PREVIEW: project changed during preview verification");
+    }
     verifyExternalEditExportable(preview.after.timeline);
     if (externalEditPlanDigest(preview.command) !== planDigest) throw new Error("EXTERNAL_EDIT_STALE_PREVIEW: approved edit does not match preview");
-    return service.executeEdit(projectId, { schemaVersion: 1, expectedRevision, operations }, sequenceId);
+    try {
+      const executed = await service.executeEdit(projectId, { schemaVersion: 1, expectedRevision, operations }, sequenceId, {
+        baseDigest: timelineIrDigest(preview.before.timeline),
+        resultDigest: timelineIrDigest(preview.after.timeline),
+      });
+      await trackApprovedEdit(projectId, sequenceId, executed, "approved-edit", planDigest);
+      return executed;
+    } catch (error) {
+      if (error instanceof HeadlessEditUncertainError) sessionEvidence.invalidate(projectId, sequenceId);
+      throw error;
+    }
   }));
 
   registerValidatedTool(server, "headless.edit.preview", {
@@ -1750,13 +1807,32 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   });
 
   registerValidatedTool(server, "headless.rough-cut.execute", {
-    description: "Execute an explicitly approved semantic rough-cut plan and its digest-bound Timeline IR operations headlessly, verify MP4 output, and optionally write equivalent editable FCPXML.",
+    description: "Execute an explicitly approved semantic rough-cut plan and its digest-bound Timeline IR operations headlessly, verify MP4 output, and optionally write equivalent editable FCPXML. Recorded in persisted rough-cut execution history, not in the headless.evidence same-process ledger.",
     inputSchema: {
       ...headlessRoughCutRequestSchema.shape,
       approved: z.boolean(),
       planDigest: z.string().regex(/^[a-f0-9]{64}$/),
     },
-  }, async (request) => sessionResult(() => requireHeadlessProjects().executeRoughCut(request as unknown as HeadlessRoughCutExecutionRequest)));
+  }, async (request) => sessionResult(async () => {
+    try {
+      const executed = await requireHeadlessProjects().executeRoughCut(request as unknown as HeadlessRoughCutExecutionRequest);
+      sessionEvidence.invalidate(request.projectId, request.sequenceId);
+      return {
+        ...executed,
+        sessionEvidence: {
+          tracked: false,
+          scope: "rough-cut-execution-record" as const,
+          notice: "Recorded in persisted rough-cut execution history, not in the headless.evidence same-process ledger.",
+        },
+      };
+    } catch (error) {
+      if (error instanceof HeadlessEditUncertainError
+        || (error instanceof Error && error.message.startsWith("HEADLESS_ROUGH_CUT_HISTORY_UNCONFIRMED:"))) {
+        sessionEvidence.invalidate(request.projectId, request.sequenceId);
+      }
+      throw error;
+    }
+  }));
 
   registerValidatedTool(server, "headless.render.inspect", {
     description: "Inspect a persisted headless render record, provenance, and independent verification evidence.",
@@ -2526,7 +2602,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   }, async ({ mediaId, range }) => jsonResult(await runtime.analyzeVisual(mediaId, range)));
 
   registerValidatedTool(server, "headless.decision.plan", {
-    description: "Create a read-only review plan using the current headless project, accepted brief and pinned evidence. This does not approve or execute edits.",
+    description: "Create a read-only review plan for an existing placed timeline occurrence using the current headless project, accepted brief and pinned evidence. Requires at least one placed occurrence on the timeline; on an empty timeline, place initial source media first with headless.edit.approved-preview and headless.edit.approved-execute before planning. This does not approve or execute edits.",
     inputSchema: decisionPlanSchema,
   }, async (input) => sessionResult(async () => {
     if (!options.headlessDecisionPlans) throw new Error("DECISION_PLAN_UNAVAILABLE: headless planning is not configured");
@@ -2534,9 +2610,6 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   }));
 
   const decisionCutApprovals = new Map<string, { input: HeadlessDecisionRequest; planDigest: string; candidateIndex: number; editToken: string; expiresAt: number }>();
-  const samePreviewBase = (left: TimelineIr, right: TimelineIr) => left.revision.id === right.revision.id
-    && left.revision.sequence === right.revision.sequence && left.revision.timestamp === right.revision.timestamp
-    && timelineIrDigest(left) === timelineIrDigest(right);
   const previewDecisionCut = async (input: HeadlessDecisionRequest, planDigest: string, candidateIndex: number) => {
     const plans = options.headlessDecisionPlans;
     if (!plans) throw new Error("DECISION_PLAN_UNAVAILABLE: headless planning is not configured");
