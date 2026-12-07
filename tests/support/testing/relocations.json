@@ -3092,7 +3092,8 @@
     "tests/integration/mcp.test.ts": [
       "\"MCP preserves omitted opaque input behavior across SDK migration\"",
       "\"all tools with required root inputs reject empty arguments\"",
-      "\"MCP stdio restarts after clean shutdown\""
+      "\"MCP stdio restarts after clean shutdown\"",
+      "\"headless.project.create requires a structured timeline and rejects missing or malformed input\""
     ],
     "tests/integration/clean-mcp-clients.test.ts": [
       "\"clean client diagnostics can select the packed candidate\"",
@@ -3163,6 +3164,7 @@
       "\"production MCP previews and applies reviewed word omissions without altering speech evidence\"",
       "\"production MCP keeps an independent cut reviewable when short captions cannot be grouped\"",
       "\"production MCP rebinds source speech after split reorder and restart\"",
+      "\"HeadlessProjectService.create rejects missing or malformed timeline without throwing TypeError\"",
 
       "\"production brief verification fails silent and absent output without guessing masked music\"",
       "\"trimming the final primary clip warns about a trailing gap\"",
