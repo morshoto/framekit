@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
 import test from "node:test";
 import {
   TELEMETRY_FORBIDDEN_ATTRIBUTE_KEYS,
@@ -197,7 +199,7 @@ test("schema rejects forbidden identifiers and content", () => {
 
 test("schema rejects local-only metrics in production and fine-grained time", () => {
   assert.deepEqual(
-    issueCodes(validateTelemetryRecord(fixture("framekit.process.cpu.time", "local"), { mode: "production" })),
+    issueCodes(validateTelemetryRecord(fixture("framekit.process.cpu.time", "production"), { mode: "production" })),
     ["local-only-metric"],
   );
   const precise = { ...fixture("framekit.server.starts"), timeBucket: "2026-12-07T23:31:07.123Z" };
@@ -230,7 +232,7 @@ test("registry validation reports unbounded, forbidden and incomplete definition
 
   const unbounded = cloneRegistry();
   const firstAttribute = Object.values(unbounded.metrics[0]!.attributes)[0]!;
-  (firstAttribute as { values: string[] }).values = [];
+  (firstAttribute as unknown as { values: string[] }).values = [];
   assert.ok(validateTelemetryRegistry(unbounded).some((issue) => issue.code === "unbounded-attribute"));
 
   const forbidden = cloneRegistry();
@@ -246,8 +248,18 @@ test("registry validation reports unbounded, forbidden and incomplete definition
   assert.ok(validateTelemetryRegistry(version).some((issue) => issue.code === "unsupported-schema-version"));
 
   const duplicate = cloneRegistry();
-  duplicate.metrics.push(structuredClone(duplicate.metrics[0]!));
+  (duplicate.metrics as TelemetryMetricDefinition[]).push(structuredClone(duplicate.metrics[0]!));
   assert.ok(validateTelemetryRegistry(duplicate).some((issue) => issue.code === "duplicate-metric"));
+});
+
+test("checked-in machine-readable registry JSON matches runtime contract", async () => {
+  const raw = await readFile(
+    resolve("packages/runtime/src/telemetry/metric-registry.v1.json"),
+    "utf8",
+  );
+  const parsed = JSON.parse(raw);
+  assert.deepEqual(validateTelemetryRegistry(parsed), []);
+  assert.deepEqual(parsed, TELEMETRY_METRIC_REGISTRY);
 });
 
 test("tool names map to bounded families without leaking raw names", () => {
