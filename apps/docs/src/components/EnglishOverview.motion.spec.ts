@@ -8,7 +8,7 @@ import { expect, it } from "vitest";
 // near-invisible opacity, color, filter, or visibility state.
 const css = compile(
   fileURLToPath(new URL("./EnglishOverview.module.scss", import.meta.url)),
-).css;
+).css.replace(/\/\*[\s\S]*?\*\//g, "");
 
 const legibilityProperties = /^(opacity|color|filter|visibility|-webkit-text-fill-color)$/;
 const heroSelectors = [
