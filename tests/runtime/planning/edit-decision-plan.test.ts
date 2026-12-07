@@ -1410,3 +1410,159 @@ test("unrepresentable captions still expose reviewed omissions", async () => {
     assert.deepEqual(await assertEditDecisionPlanCurrent(request, result.plan, f.artifacts, verifyLocalMediaSource, f.briefStore), { status: "current" });
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
+
+test("empty timeline returns actionable EMPTY_TIMELINE guidance without mutation and preserves fail-closed checks", async () => {
+  const f = await fixture();
+  try {
+    const emptySnapshot = { ...structuredClone(f.request.snapshot), timeline: { ...structuredClone(f.request.snapshot.timeline), duration: 0, clips: [] } };
+    const before = structuredClone(emptySnapshot);
+    const emptyRequest = { ...f.request, snapshot: emptySnapshot };
+
+    const result = await createEditDecisionPlan(emptyRequest, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    assert.equal(result.status, "unavailable");
+    if (result.status !== "unavailable") return;
+    assert.equal(result.code, "EMPTY_TIMELINE");
+    assert.match(result.reason, /EMPTY_TIMELINE/);
+    assert.match(result.reason, /empty/i);
+    assert.ok(result.nextStep && /place/i.test(result.nextStep), JSON.stringify(result));
+    assert.deepEqual(emptyRequest.snapshot, before);
+
+    // Without registered media, guidance also prompts registering media first.
+    const noMediaSnapshot = { ...structuredClone(emptySnapshot), media: [] };
+    const noMediaRequest = { ...emptyRequest, snapshot: noMediaSnapshot, speechRef: undefined, speechContext: undefined, vadRef: undefined, vadContext: undefined };
+    const noMediaResult = await createEditDecisionPlan(noMediaRequest, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    assert.equal(noMediaResult.status, "unavailable");
+    if (noMediaResult.status === "unavailable") {
+      assert.equal(noMediaResult.code, "EMPTY_TIMELINE");
+      assert.match(noMediaResult.nextStep ?? "", /register/i);
+    }
+
+    // Fail-closed: stale revision must not be masked by EMPTY_TIMELINE.
+    const staleRevision = await createEditDecisionPlan(
+      { ...emptyRequest, revision: { ...f.request.revision, sequence: 99 } },
+      f.artifacts,
+      verifyLocalMediaSource,
+      f.briefStore,
+    );
+    assert.equal(staleRevision.status, "unavailable");
+    if (staleRevision.status === "unavailable") assert.equal(staleRevision.code, undefined);
+
+    // Fail-closed: missing/tampered pinned evidence must not be masked by EMPTY_TIMELINE.
+    const missingArtifact = await createEditDecisionPlan(emptyRequest, new InMemoryAnalysisArtifactStore(), verifyLocalMediaSource, f.briefStore);
+    assert.equal(missingArtifact.status, "unavailable");
+    if (missingArtifact.status === "unavailable") {
+      assert.equal(missingArtifact.code, undefined);
+      assert.match(missingArtifact.reason, /evidence/i);
+    }
+
+    // Fail-closed: mismatched speech and VAD artifacts must not be masked by EMPTY_TIMELINE.
+    const changedRecord = { ...f.record, speech: { ...f.record.speech, words: [{ ...f.record.speech.words[0]!, text: "Changed." }, f.record.speech.words[1]!] } };
+    await f.index.save(changedRecord);
+    const mismatchedVad = await pinAnalysisEvidence(f.index, f.artifacts, f.request.vadContext, verifyLocalMediaSource);
+    const mismatched = await createEditDecisionPlan({ ...emptyRequest, vadRef: mismatchedVad }, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    assert.equal(mismatched.status, "unavailable");
+    if (mismatched.status === "unavailable") assert.equal(mismatched.code, undefined);
+    await f.index.save(f.record);
+
+    // Fail-closed: unregistered evidence source must not be masked by EMPTY_TIMELINE.
+    const unregisteredSource = await createEditDecisionPlan({ ...emptyRequest, snapshot: noMediaSnapshot }, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    assert.equal(unregisteredSource.status, "unavailable");
+    if (unregisteredSource.status === "unavailable") assert.equal(unregisteredSource.code, undefined);
+
+    // Non-empty timeline with an unknown occurrenceId must not report EMPTY_TIMELINE.
+    const unknownClip = await createEditDecisionPlan({ ...f.request, occurrenceId: "missing-clip" }, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    assert.equal(unknownClip.status, "unavailable");
+    if (unknownClip.status === "unavailable") {
+      assert.equal(unknownClip.code, undefined);
+      assert.match(unknownClip.reason, /Exact unique occurrence/);
+    }
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
+
+test("headless decision service and MCP tool description surface empty-timeline next step and fail closed on drift", async () => {
+  const f = await fixture();
+  try {
+    const { HeadlessDecisionPlanService } = await import("../../../apps/mcp-server/src/headless-decision-plan.js");
+    const { AgentVideoRuntime } = await import("../../../packages/runtime/src/index.js");
+    const { InMemoryEditorAdapter } = await import("../../../packages/testkit/src/index.js");
+    const { createMcpServer } = await import("../../../apps/mcp-server/src/server.js");
+    const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+    const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js");
+
+    let snapshot = { ...structuredClone(f.request.snapshot), timeline: { ...structuredClone(f.request.snapshot.timeline), duration: 0, clips: [] } };
+    const service = new HeadlessDecisionPlanService({
+      readProject: async () => structuredClone(snapshot),
+      storeForProject: () => f.briefStore,
+      artifacts: f.artifacts,
+      index: f.index,
+      currentProvider: () => f.request.speechContext.provider,
+      verifySource: verifyLocalMediaSource,
+    });
+    const { snapshot: _snapshot, brief: _brief, accepted: _accepted, speechContext: _speechContext, vadContext: _vadContext, ...input } = f.request;
+
+    const server = createMcpServer(new AgentVideoRuntime(new InMemoryEditorAdapter({ projectId: "fixture", projectName: "Fixture", timelineId: "t", timelineName: "Main", clips: [] })), { headlessDecisionPlans: service });
+    const client = new Client({ name: "decision-empty-test", version: "1" });
+    const [ct, st] = InMemoryTransport.createLinkedPair();
+    try {
+      await server.connect(st);
+      await client.connect(ct);
+      const listed = await client.listTools();
+      const decisionTool = listed.tools.find((tool) => tool.name === "headless.decision.plan");
+      assert.ok(decisionTool?.description, "expected headless.decision.plan description");
+      assert.match(decisionTool.description, /placed.*occurrence|existing.*occurrence/i);
+      assert.match(decisionTool.description, /headless\.edit\.approved-preview/);
+      assert.match(decisionTool.description, /headless\.edit\.approved-execute/);
+
+      const response = await client.callTool({ name: "headless.decision.plan", arguments: input });
+      assert.notEqual(response.isError, true);
+      const payload = JSON.parse((response.content as Array<{ text: string }>)[0]!.text);
+      assert.equal(payload.status, "unavailable");
+      assert.equal(payload.code, "EMPTY_TIMELINE");
+      assert.match(payload.reason, /EMPTY_TIMELINE/);
+      assert.match(payload.reason, /headless\.rough-cut/);
+      assert.match(payload.nextStep, /headless\.edit\.approved-preview/);
+      assert.match(payload.nextStep, /headless\.edit\.approved-execute/);
+    } finally {
+      await client.close();
+      await server.close();
+    }
+
+    // Without registered media, MCP service guidance also names headless.media.register.
+    const noMediaService = new HeadlessDecisionPlanService({
+      readProject: async () => structuredClone({ ...snapshot, media: [] }),
+      storeForProject: () => f.briefStore,
+      artifacts: f.artifacts,
+      index: f.index,
+      currentProvider: () => f.request.speechContext.provider,
+      verifySource: verifyLocalMediaSource,
+    });
+    const noMediaPlan = await noMediaService.plan({ ...input, speechRef: undefined, vadRef: undefined });
+    assert.equal(noMediaPlan.status, "unavailable");
+    if (noMediaPlan.status === "unavailable") {
+      assert.equal(noMediaPlan.code, "EMPTY_TIMELINE");
+      assert.match(noMediaPlan.nextStep ?? "", /headless\.media\.register/);
+      assert.match(noMediaPlan.nextStep ?? "", /headless\.edit\.approved-preview/);
+      assert.match(noMediaPlan.nextStep ?? "", /headless\.edit\.approved-execute/);
+    }
+
+    // Drift during empty-timeline check must still fail closed as STALE_CONTEXT.
+    const racing = new HeadlessDecisionPlanService({
+      readProject: async () => {
+        const observed = structuredClone(snapshot);
+        snapshot = { ...snapshot, revision: { ...snapshot.revision, sequence: 2 } };
+        return observed;
+      },
+      storeForProject: () => f.briefStore,
+      artifacts: f.artifacts,
+      index: f.index,
+      currentProvider: () => f.request.speechContext.provider,
+      verifySource: verifyLocalMediaSource,
+    });
+    const stale = await racing.plan(input);
+    assert.equal(stale.status, "unavailable");
+    if (stale.status === "unavailable") {
+      assert.equal(stale.code, undefined);
+      assert.match(stale.reason, /STALE_CONTEXT/);
+    }
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});

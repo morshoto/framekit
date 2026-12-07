@@ -30,20 +30,41 @@ export class HeadlessDecisionPlanService {
       const result = await createEditDecisionPlan({ ...input, snapshot: before, brief: brief.brief, accepted: brief.accepted,
         speechContext: context(input.speechRef), vadContext: context(input.vadRef), audioContext: context(input.audioRef),
       }, this.options.artifacts, this.options.verifySource, store);
-      if (result.status !== "available") return result;
-      const after = await this.options.readProject(input.projectId);
-      if (!isDeepStrictEqual(before, after)) return { status: "unavailable", reason: "STALE_CONTEXT: project changed during planning" };
-      await this.assertCurrentEvidence(input);
-      await assertCurrentAcceptedBrief(store, input.projectId, brief.accepted);
-      await this.assertCurrentProviders(input);
-      const finalProject = await this.options.readProject(input.projectId);
-      if (!isDeepStrictEqual(before, finalProject)) return { status: "unavailable", reason: "STALE_CONTEXT: project changed during provider verification" };
-      await assertCurrentAcceptedBrief(store, input.projectId, brief.accepted);
-      await this.assertCurrentProviders(input);
+      if (result.status !== "available" && result.code !== "EMPTY_TIMELINE") return result;
+      const drift = await this.verifyPlanStability(input, before, store, brief.accepted);
+      if (drift) return drift;
+      if (result.status !== "available") {
+        return {
+          status: "unavailable",
+          code: "EMPTY_TIMELINE",
+          reason: "EMPTY_TIMELINE: headless.decision.plan requires an existing placed occurrence on the timeline, but this timeline is empty. Do not fall back to headless.rough-cut unless you explicitly want a semantic rough cut.",
+          nextStep: before.media.length > 0
+            ? "Place registered source media on the timeline first using headless.edit.approved-preview and headless.edit.approved-execute (insert-occurrence), inspect the updated revision and occurrenceId, re-accept the brief and re-pin analysis for the new revision, then call headless.decision.plan."
+            : "Register source media with headless.media.register and place an initial occurrence on the timeline using headless.edit.approved-preview and headless.edit.approved-execute (insert-occurrence), inspect the updated revision and occurrenceId, re-accept the brief and pin analysis for the new revision, then call headless.decision.plan.",
+        };
+      }
       return result;
     } catch (error) {
       return { status: "unavailable", reason: error instanceof Error ? error.message : "Headless decision planning failed" };
     }
+  }
+
+  private async verifyPlanStability(
+    input: HeadlessDecisionRequest,
+    before: ProjectSnapshot,
+    store: CreativeBriefStore,
+    accepted: Parameters<typeof assertCurrentAcceptedBrief>[2],
+  ): Promise<EditDecisionPlanResult | undefined> {
+    const after = await this.options.readProject(input.projectId);
+    if (!isDeepStrictEqual(before, after)) return { status: "unavailable", reason: "STALE_CONTEXT: project changed during planning" };
+    await this.assertCurrentEvidence(input);
+    await assertCurrentAcceptedBrief(store, input.projectId, accepted);
+    await this.assertCurrentProviders(input);
+    const finalProject = await this.options.readProject(input.projectId);
+    if (!isDeepStrictEqual(before, finalProject)) return { status: "unavailable", reason: "STALE_CONTEXT: project changed during provider verification" };
+    await assertCurrentAcceptedBrief(store, input.projectId, accepted);
+    await this.assertCurrentProviders(input);
+    return undefined;
   }
 
   /** Hold the cooperating brief-writer lock through the bound operation. */
