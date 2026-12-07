@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
 	classifyPullRequestEvent,
+	createPullRequestStatusSource,
 	createWorkflowRunGuard,
 	evaluateRunContinuity,
 } from '../../../scripts/sync-pr-project-status.mjs';
@@ -273,4 +274,198 @@ test('createWorkflowRunGuard queries workflow history with shared request policy
 		reason: 'run-history-unavailable',
 	});
 	assert.ok(!logs.join('\n').includes('secret-token-value'));
+});
+
+test('readOpenPullRequestIndex paginates open PRs and closing links without heavy check or mergeability fields', async () => {
+	const done = { hasNextPage: false, endCursor: null };
+	const queries = [];
+	const source = createPullRequestStatusSource({
+		repository: REPO,
+		token: 'fixture',
+		fetchImpl: async (_url, init) => {
+			const { query, variables } = JSON.parse(init.body);
+			queries.push({ query, variables });
+			if (query.includes('pullRequests(first:100,states:OPEN')) {
+				for (const forbidden of ['mergeable', 'mergeStateStatus', 'statusCheckRollup', 'potentialMergeCommit', 'isRequired']) {
+					assert.equal(query.includes(forbidden), false, `index query must not request ${forbidden}`);
+				}
+				if (!variables.after) {
+					return Response.json({
+						data: {
+							repository: {
+								pullRequests: {
+									nodes: [
+										{
+											number: 101,
+											body: 'Refs #10',
+											headRefOid: SHA_A,
+											closingIssuesReferences: {
+												nodes: [
+													{ number: 11, repository: { nameWithOwner: REPO } },
+													{ number: 99, repository: { nameWithOwner: 'other/repo' } },
+												],
+												pageInfo: { hasNextPage: true, endCursor: 'links-p2' },
+											},
+										},
+									],
+									pageInfo: { hasNextPage: true, endCursor: 'prs-p2' },
+								},
+							},
+						},
+					});
+				}
+				return Response.json({
+					data: {
+						repository: {
+							pullRequests: {
+								nodes: [
+									{
+										number: 102,
+										body: 'Chore without issue ref',
+										headRefOid: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+										closingIssuesReferences: { nodes: [], pageInfo: done },
+									},
+								],
+								pageInfo: done,
+							},
+						},
+					},
+				});
+			}
+			if (query.includes('closingIssuesReferences(first:100,after:$after)')) {
+				assert.equal(variables.number, 101);
+				assert.equal(variables.after, 'links-p2');
+				return Response.json({
+					data: {
+						repository: {
+							pullRequest: {
+								closingIssuesReferences: {
+									nodes: [{ number: 12, repository: { nameWithOwner: REPO } }],
+									pageInfo: done,
+								},
+							},
+						},
+					},
+				});
+			}
+			throw new Error(`Unexpected GraphQL query: ${query}`);
+		},
+	});
+
+	const index = await source.readOpenPullRequestIndex();
+	assert.deepEqual(index, [
+		{ number: 101, headRefOid: SHA_A, issueNumbers: [10, 11, 12] },
+		{ number: 102, headRefOid: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', issueNumbers: [] },
+	]);
+	assert.equal(queries.length, 3);
+});
+
+test('readPullRequestLinks captures sidebar closing links on closed PRs and paginates them', async () => {
+	const done = { hasNextPage: false, endCursor: null };
+	const source = createPullRequestStatusSource({
+		repository: REPO,
+		token: 'fixture',
+		fetchImpl: async (_url, init) => {
+			const { query, variables } = JSON.parse(init.body);
+			if (query.includes('closingIssuesReferences(first:100,after:$after)')) {
+				return Response.json({
+					data: {
+						repository: {
+							pullRequest: {
+								closingIssuesReferences: {
+									nodes: [{ number: 52, repository: { nameWithOwner: REPO } }],
+									pageInfo: done,
+								},
+							},
+						},
+					},
+				});
+			}
+			if (variables.number === 404) {
+				return Response.json({ data: { repository: { pullRequest: null } } });
+			}
+			return Response.json({
+				data: {
+					repository: {
+						pullRequest: {
+							number: 101,
+							state: 'CLOSED',
+							body: 'Fixes wording only',
+							closingIssuesReferences: {
+								nodes: [{ number: 51, repository: { nameWithOwner: REPO } }],
+								pageInfo: { hasNextPage: true, endCursor: 'c2' },
+							},
+						},
+					},
+				},
+			});
+		},
+	});
+
+	assert.deepEqual(await source.readPullRequestLinks(101), {
+		number: 101,
+		state: 'CLOSED',
+		issueNumbers: [51, 52],
+	});
+	assert.equal(await source.readPullRequestLinks(404), null);
+});
+
+test('readPullRequestsByNumbers fetches only targeted PRs, batches competing PRs, and skips closed PRs', async () => {
+	const done = { hasNextPage: false, endCursor: null };
+	let calls = 0;
+	const source = createPullRequestStatusSource({
+		repository: REPO,
+		token: 'fixture',
+		fetchImpl: async (_url, init) => {
+			calls += 1;
+			const { query, variables } = JSON.parse(init.body);
+			if (Number.isInteger(variables.number)) {
+				return Response.json({
+					data: {
+						repository: {
+							pullRequest: {
+								number: variables.number,
+								body: 'Refs #50',
+								state: 'OPEN',
+								isDraft: false,
+								mergeable: 'MERGEABLE',
+								mergeStateStatus: 'CLEAN',
+								closingIssuesReferences: { nodes: [], pageInfo: done },
+								commits: { nodes: [] },
+								potentialMergeCommit: null,
+							},
+						},
+					},
+				});
+			}
+			const repository = {};
+			for (const [, alias, key] of query.matchAll(/(pr_\d+):\s*pullRequest\(number:\s*\$(n\d+)\)/g)) {
+				const num = variables[key];
+				repository[alias] = {
+					number: num,
+					body: 'Refs #50',
+					state: num === 103 ? 'MERGED' : 'OPEN',
+					isDraft: num === 102,
+					mergeable: 'MERGEABLE',
+					mergeStateStatus: 'CLEAN',
+					closingIssuesReferences: { nodes: [], pageInfo: done },
+					commits: { nodes: [] },
+					potentialMergeCommit: null,
+				};
+			}
+			return Response.json({ data: { repository } });
+		},
+	});
+
+	assert.deepEqual(await source.readPullRequestsByNumbers([]), []);
+	assert.equal(calls, 0);
+
+	const single = await source.readPullRequestsByNumbers([101, 101]);
+	assert.equal(single.length, 1);
+	assert.equal(single[0].number, 101);
+	assert.equal(calls, 1);
+
+	const competing = await source.readPullRequestsByNumbers([101, 102, 103]);
+	assert.deepEqual(competing.map((pr) => [pr.number, pr.isDraft]), [[101, false], [102, true]]);
+	assert.equal(calls, 2);
 });

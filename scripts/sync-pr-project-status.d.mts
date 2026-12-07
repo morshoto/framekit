@@ -8,8 +8,23 @@ export interface PullRequestStatusSnapshot {
 	isDraft: boolean;
 	checks: Array<{ required: boolean; status?: string; conclusion?: string | null; state?: string }>;
 }
+export interface PullRequestIndexEntry {
+	number: number;
+	headRefOid: string | null;
+	issueNumbers: number[];
+}
+
+export interface PullRequestLinkSummary {
+	number: number;
+	state: string;
+	issueNumbers: number[];
+}
+
 export interface PullRequestStatusSource {
 	readOpenPullRequests(): Promise<PullRequestStatusSnapshot[]>;
+	readOpenPullRequestIndex?(): Promise<PullRequestIndexEntry[]>;
+	readPullRequestLinks?(number: number): Promise<PullRequestLinkSummary | null>;
+	readPullRequestsByNumbers?(numbers: number[]): Promise<PullRequestStatusSnapshot[]>;
 }
 export type PullRequestEventPlan =
 	| { mode: 'full'; reason: string }

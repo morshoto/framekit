@@ -250,18 +250,15 @@ export function createPullRequestStatusSource({ repository, token, apiUrl = 'htt
 		}
 		return contexts;
 	};
-	const hydratePullRequest = async (pr) => {
-		// A queued event may run after the PR was closed or merged.
-		if (!pr || pr.state !== 'OPEN') return null;
-		const number = pr.number;
-		const linked = [...pr.closingIssuesReferences.nodes];
-		let page = pr.closingIssuesReferences.pageInfo;
-		while (page.hasNextPage) {
+	const readLinkedIssueNumbers = async (pr) => {
+		const linked = [...(pr.closingIssuesReferences?.nodes ?? [])];
+		let page = pr.closingIssuesReferences?.pageInfo;
+		while (page?.hasNextPage) {
 			const next = await graphql(`query($owner:String!, $name:String!, $number:Int!, $after:String) {
 				repository(owner:$owner,name:$name) { pullRequest(number:$number) {
 					closingIssuesReferences(first:100,after:$after) { nodes { number repository { nameWithOwner } } ${PAGE_INFO} }
 				} }
-			}`, { owner, name, number, after: page.endCursor });
+			}`, { owner, name, number: pr.number, after: page.endCursor });
 			const connection = next.repository.pullRequest.closingIssuesReferences;
 			linked.push(...connection.nodes);
 			page = connection.pageInfo;
@@ -270,6 +267,13 @@ export function createPullRequestStatusSource({ repository, token, apiUrl = 'htt
 		for (const issue of linked) {
 			if (issue.repository.nameWithOwner === repository) issueNumbers.add(issue.number);
 		}
+		return [...issueNumbers];
+	};
+	const hydratePullRequest = async (pr) => {
+		// A queued event may run after the PR was closed or merged.
+		if (!pr || pr.state !== 'OPEN') return null;
+		const number = pr.number;
+		const issueNumbers = await readLinkedIssueNumbers(pr);
 		const head = await readContexts(pr.commits.nodes[0]?.commit.statusCheckRollup, number);
 		const merge = await readContexts(pr.potentialMergeCommit?.statusCheckRollup, number);
 		const checks = latestRequiredContexts(head);
@@ -277,13 +281,90 @@ export function createPullRequestStatusSource({ repository, token, apiUrl = 'htt
 		// head result otherwise. Never let a stale head failure beat a merge pass.
 		for (const [key, context] of latestRequiredContexts(merge)) checks.set(key, context);
 		return {
-			number, issueNumbers: [...issueNumbers], mergeable: pr.mergeable,
+			number, issueNumbers, mergeable: pr.mergeable,
 			mergeStateStatus: pr.mergeStateStatus,
 			isDraft: pr.isDraft,
 			checks: [...checks.values()],
 		};
 	};
+	const readSnapshotsForNumbers = async (rawNumbers, { minBatchSize = 2 } = {}) => {
+		const numbers = [...new Set(rawNumbers.filter((n) => Number.isSafeInteger(n) && n > 0))];
+		if (!numbers.length) return [];
+		const snapshots = [];
+		for (let offset = 0; offset < numbers.length; offset += PR_BATCH_SIZE) {
+			const batch = numbers.slice(offset, offset + PR_BATCH_SIZE);
+			let items;
+			if (numbers.length < minBatchSize) {
+				items = [];
+				for (const number of batch) {
+					const data = await graphql(PULL_REQUEST_QUERY, { owner, name, number, after: null });
+					items.push(data.repository.pullRequest);
+				}
+			} else {
+				const params = batch.map((_, i) => `$n${i}:Int!`).join(',');
+				const selections = batch.map((_, i) => `pr_${i}: pullRequest(number:$n${i}) { ${PULL_REQUEST_FIELDS.replaceAll('$number', `$n${i}`)} }`).join('\n');
+				const variables = { owner, name, after: null, ...Object.fromEntries(batch.map((number, i) => [`n${i}`, number])) };
+				const data = await graphql(`query($owner:String!,$name:String!,$after:String,${params}) { repository(owner:$owner,name:$name) { ${selections} } }`, variables);
+				if (!data.repository || batch.some((number, i) => !Object.hasOwn(data.repository, `pr_${i}`) || (data.repository[`pr_${i}`] && data.repository[`pr_${i}`].number !== number))) {
+					throw new Error('PR_BATCH_INCOMPLETE: pull request batch did not match the requested numbers');
+				}
+				items = batch.map((_, i) => data.repository[`pr_${i}`]);
+			}
+			for (const item of items) {
+				const snapshot = await hydratePullRequest(item);
+				if (snapshot) snapshots.push(snapshot);
+			}
+		}
+		return snapshots;
+	};
 	return {
+		async readOpenPullRequestIndex() {
+			const entries = [];
+			let after = null;
+			do {
+				const data = await graphql(`query($owner:String!, $name:String!, $after:String) {
+					repository(owner:$owner,name:$name) { pullRequests(first:100,states:OPEN,after:$after) {
+						nodes {
+							number
+							body
+							headRefOid
+							closingIssuesReferences(first:100) { nodes { number repository { nameWithOwner } } ${PAGE_INFO} }
+						}
+						${PAGE_INFO}
+					} }
+				}`, { owner, name, after });
+				const connection = data.repository.pullRequests;
+				for (const pr of connection.nodes) {
+					entries.push({
+						number: pr.number,
+						headRefOid: pr.headRefOid ?? null,
+						issueNumbers: await readLinkedIssueNumbers(pr),
+					});
+				}
+				after = connection.pageInfo.hasNextPage ? connection.pageInfo.endCursor : null;
+			} while (after);
+			return entries;
+		},
+		async readPullRequestLinks(number) {
+			const data = await graphql(`query($owner:String!, $name:String!, $number:Int!) {
+				repository(owner:$owner,name:$name) { pullRequest(number:$number) {
+					number
+					state
+					body
+					closingIssuesReferences(first:100) { nodes { number repository { nameWithOwner } } ${PAGE_INFO} }
+				} }
+			}`, { owner, name, number });
+			const pr = data.repository?.pullRequest;
+			if (!pr) return null;
+			return {
+				number: pr.number,
+				state: pr.state,
+				issueNumbers: await readLinkedIssueNumbers(pr),
+			};
+		},
+		readPullRequestsByNumbers(numbers) {
+			return readSnapshotsForNumbers(numbers, { minBatchSize: 2 });
+		},
 		async readOpenPullRequests() {
 			const numbers = [];
 			let after = null;
@@ -297,32 +378,7 @@ export function createPullRequestStatusSource({ repository, token, apiUrl = 'htt
 				numbers.push(...connection.nodes.map((pr) => pr.number));
 				after = connection.pageInfo.hasNextPage ? connection.pageInfo.endCursor : null;
 			} while (after);
-			const snapshots = [];
-			for (let offset = 0; offset < numbers.length; offset += PR_BATCH_SIZE) {
-				const batch = numbers.slice(offset, offset + PR_BATCH_SIZE);
-				let items;
-				if (numbers.length < PR_BATCH_SIZE) {
-					items = [];
-					for (const number of batch) {
-						const data = await graphql(PULL_REQUEST_QUERY, { owner, name, number, after: null });
-						items.push(data.repository.pullRequest);
-					}
-				} else {
-					const params = batch.map((_, i) => `$n${i}:Int!`).join(',');
-					const selections = batch.map((_, i) => `pr_${i}: pullRequest(number:$n${i}) { ${PULL_REQUEST_FIELDS.replaceAll('$number', `$n${i}`)} }`).join('\n');
-					const variables = { owner, name, after: null, ...Object.fromEntries(batch.map((number, i) => [`n${i}`, number])) };
-					const data = await graphql(`query($owner:String!,$name:String!,$after:String,${params}) { repository(owner:$owner,name:$name) { ${selections} } }`, variables);
-					if (!data.repository || batch.some((number, i) => !Object.hasOwn(data.repository, `pr_${i}`) || (data.repository[`pr_${i}`] && data.repository[`pr_${i}`].number !== number))) {
-						throw new Error('PR_BATCH_INCOMPLETE: pull request batch did not match the requested numbers');
-					}
-					items = batch.map((_, i) => data.repository[`pr_${i}`]);
-				}
-				for (const item of items) {
-					const snapshot = await hydratePullRequest(item);
-					if (snapshot) snapshots.push(snapshot);
-				}
-			}
-			return snapshots;
+			return readSnapshotsForNumbers(numbers, { minBatchSize: PR_BATCH_SIZE });
 		},
 	};
 }
