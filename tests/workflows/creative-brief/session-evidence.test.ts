@@ -45,4 +45,39 @@ test("session evidence requires a contiguous approved chain and its own verified
   noDecision.recordRender("p", "s", render);
   assert.equal(noDecision.inspect(noDecisionSession, bind(2), render).status, "unavailable");
   assert.throws(() => ledger.begin(bind(0), false), /CONFIRM/);
+
+  const jsonDigest = "b".repeat(64);
+  const withJsonDigest = new HeadlessSessionEvidenceLedger();
+  const jsonSession = withJsonDigest.begin(bind(0), true);
+  withJsonDigest.recordEdit("p", "s", edit(0, 1), "approved-edit", jsonDigest);
+  withJsonDigest.recordEdit("p", "s", edit(1, 2), "approved-decision", "sha256:" + "c".repeat(64));
+  withJsonDigest.recordRender("p", "s", render);
+  const observedJson = withJsonDigest.inspect(jsonSession, bind(2), render);
+  assert.equal(observedJson.status, "observed");
+  assert.equal(observedJson.steps?.length, 2);
+  assert.equal(observedJson.steps?.[0]?.kind, "approved-edit");
+  assert.equal(observedJson.steps?.[0]?.planDigest, jsonDigest);
+  assert.equal(observedJson.steps?.[1]?.kind, "approved-decision");
+
+  const jsonOnly = new HeadlessSessionEvidenceLedger();
+  const jsonOnlySession = jsonOnly.begin(bind(0), true);
+  jsonOnly.recordEdit("p", "s", edit(0, 1), "approved-edit", jsonDigest);
+  const renderRev1 = { ...render, renderId: "render-rev-1", requestedRevision: revision(1), outcome: { plan: { timeline: timeline(1) } } };
+  jsonOnly.recordRender("p", "s", renderRev1);
+  assert.equal(jsonOnly.inspect(jsonOnlySession, bind(1), renderRev1).status, "unavailable", "approved-edit with planDigest alone still requires a decision-bound edit");
+
+  const badEditDigest = new HeadlessSessionEvidenceLedger();
+  const badEditSession = badEditDigest.begin(bind(0), true);
+  badEditDigest.recordEdit("p", "s", edit(0, 1), "approved-edit", "not-a-digest");
+  badEditDigest.recordEdit("p", "s", edit(1, 2), "approved-decision", "sha256:" + "c".repeat(64));
+  badEditDigest.recordRender("p", "s", render);
+  assert.equal(badEditDigest.inspect(badEditSession, bind(2), render).status, "unavailable", "malformed approved-edit planDigest must fail closed");
+
+  const invalidated = new HeadlessSessionEvidenceLedger();
+  const invalidatedSession = invalidated.begin(bind(0), true);
+  invalidated.invalidate("p", "s");
+  invalidated.recordEdit("p", "s", edit(0, 1), "approved-edit", jsonDigest);
+  invalidated.recordEdit("p", "s", edit(1, 2), "approved-decision", "sha256:" + "c".repeat(64));
+  invalidated.recordRender("p", "s", render);
+  assert.equal(invalidated.inspect(invalidatedSession, bind(2), render).status, "unavailable", "invalidated sessions must remain unavailable after subsequent edits");
 });
