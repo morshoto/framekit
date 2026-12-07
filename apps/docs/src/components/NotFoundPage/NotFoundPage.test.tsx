@@ -28,9 +28,9 @@ it('explains the problem and offers search, suggested pages, and a way home', as
   const main = screen.getByRole('main');
   expect(within(main).getByRole('heading', { level: 1, name: 'Page not found' })).toBeInTheDocument();
   const list = within(main).getByRole('list', { name: 'Suggested pages' });
-  expect(within(list).getByRole('link', { name: /Introduction/ })).toHaveAttribute('href', '/en/docs/introduction/');
-  expect(within(list).getByRole('link', { name: /Quick Start/ })).toHaveAttribute('href', '/en/docs/quick-start/');
-  expect(within(main).getByRole('link', { name: 'Go to the documentation home' })).toHaveAttribute('href', '/en/');
+  expect(within(list).getByRole('link', { name: /Introduction/ })).toHaveAttribute('href', '/en/docs/introduction');
+  expect(within(list).getByRole('link', { name: /Quick Start/ })).toHaveAttribute('href', '/en/docs/quick-start');
+  expect(within(main).getByRole('link', { name: 'Go to the documentation home' })).toHaveAttribute('href', '/en');
   await user.click(within(main).getByRole('button', { name: 'Search the documentation' }));
   expect(screen.getByRole('dialog', { name: 'Search documentation' })).toBeInTheDocument();
 });

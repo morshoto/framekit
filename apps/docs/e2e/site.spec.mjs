@@ -73,7 +73,7 @@ test('static content works with JavaScript disabled and missing routes return 40
   await context.close();
 });
 
-test('missing routes keep chrome, the chosen theme, and recovery paths', async ({ page, site }) => {
+test('missing routes keep chrome, the chosen theme, and recovery paths', async ({ page, site, isMobile }) => {
   const failures = [];
   page.on('pageerror', error => failures.push(error.message));
   await page.goto(`${site}/en/docs/introduction/`);
@@ -83,7 +83,8 @@ test('missing routes keep chrome, the chosen theme, and recovery paths', async (
   await expect(page).toHaveTitle('Page not found | Framekit Docs');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   const header = page.getByRole('banner');
-  await expect(header.getByRole('link', { name: 'GitHub' })).toBeVisible();
+  await expect(header.getByRole('link', { name: /Framekit/ })).toBeVisible();
+  if (!isMobile) await expect(header.getByRole('link', { name: 'GitHub' })).toBeVisible();
   await expect(header.getByRole('button', { name: 'Switch to light theme' })).toBeVisible();
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
   await page.getByRole('main').getByRole('button', { name: 'Search the documentation' }).click();
