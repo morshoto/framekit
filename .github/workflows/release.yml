@@ -83,9 +83,9 @@ jobs:
             - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
               with:
                   package_json_file: candidate/package.json
-            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
               with:
-                  node-version: 24.22.3
+                  node-version: 24.23.0
                   cache: pnpm
                   cache-dependency-path: candidate/pnpm-lock.yaml
             - name: Install dependencies
@@ -130,9 +130,9 @@ jobs:
             - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
               with:
                   package_json_file: candidate/package.json
-            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
               with:
-                  node-version: 24.22.3
+                  node-version: 24.23.0
                   cache: pnpm
                   cache-dependency-path: candidate/pnpm-lock.yaml
             - name: Install dependencies
@@ -220,9 +220,9 @@ jobs:
                   path: candidate
                   fetch-depth: 0
                   persist-credentials: false
-            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
               with:
-                  node-version: 24.22.3
+                  node-version: 24.23.0
             - name: Build or reuse signed native archive and verify it
               env:
                   FRAMEKIT_CODESIGN_IDENTITY: ${{ secrets.FRAMEKIT_CODESIGN_IDENTITY }}
@@ -282,9 +282,9 @@ jobs:
             - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
               with:
                   package_json_file: candidate/package.json
-            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
               with:
-                  node-version: 24.22.3
+                  node-version: 24.23.0
                   cache: pnpm
                   cache-dependency-path: candidate/pnpm-lock.yaml
                   registry-url: https://registry.npmjs.org
@@ -435,9 +435,9 @@ jobs:
                   fetch-depth: 0
                   persist-credentials: false
             - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
-            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
               with:
-                  node-version: 24.22.3
+                  node-version: 24.23.0
                   cache: pnpm
             - name: Install dependencies
               run: pnpm install --frozen-lockfile
