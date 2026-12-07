@@ -40,7 +40,7 @@ export const INTERCHANGE_SUPPORTED_XML_VERSIONS = Object.freeze(["1.10", "1.11"]
 const MAX_ARTIFACT_BYTES = 64 * 1024 * 1024;
 const MAX_ENVELOPE_BYTES = 4 * 1024 * 1024;
 const MAX_CLAIM_BYTES = 64 * 1024;
-const REVISION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const REVISION_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,127}$/;
 const SHA256_PREFIXED_PATTERN = /^sha256:[a-f0-9]{64}$/;
 const SHA256_HEX_PATTERN = /^[a-f0-9]{64}$/;
 const XML_VERSION_PATTERN = /^\d+\.\d+$/;
@@ -128,7 +128,7 @@ export interface InterchangeOccurrenceIdentity {
   documentLocalEffectId?: string;
   documentLocalOrdinal?: number;
   attachedToOccurrenceId?: string;
-  lane: number;
+  lane?: number;
   role: "video" | "audio" | "music" | "title";
   titleText?: string;
   timelineRange: { startTime: RationalTime; durationTime: RationalTime };
@@ -395,8 +395,16 @@ const defaultFileSystem: InterchangeStoreFileSystem = {
     }
   },
   readRegularNoFollow: async (path, maxBytes) => {
-    const flags = fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW;
-    const handle = await nodeOpen(path, flags);
+    const flags = fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | (fsConstants.O_NONBLOCK ?? 0);
+    let handle;
+    try {
+      handle = await nodeOpen(path, flags);
+    } catch (error) {
+      if (isFsCode(error, "ELOOP")) {
+        throw new InterchangeRevisionError("INTERCHANGE_EVIDENCE_TAMPERED", `file path is a symlink: ${path}`, { path }, { cause: error });
+      }
+      throw error;
+    }
     try {
       const info = await handle.stat();
       if (!info.isFile() || info.size > maxBytes) {
@@ -463,12 +471,22 @@ export function extractDeclaredFcpxmlVersion(bytes: Uint8Array): string {
   } catch (error) {
     throw new InterchangeRevisionError("INTERCHANGE_XML_INVALID", "FCPXML payload is not valid UTF-8", undefined, { cause: error });
   }
-  if (text.includes("\0")) {
-    throw new InterchangeRevisionError("INTERCHANGE_XML_INVALID", "FCPXML payload contains NUL bytes");
+  // Reject illegal XML 1.0 control characters (all C0 controls except TAB 0x09, LF 0x0A, CR 0x0D).
+  if (/[\x00-\x08\x0B\x0C\x0E-\x1F]/.test(text)) {
+    throw new InterchangeRevisionError("INTERCHANGE_XML_INVALID", "FCPXML payload contains illegal XML control characters");
   }
+
   let cursor = text.startsWith("\uFEFF") ? 1 : 0;
-  let sawXmlDeclaration = false;
   let sawDoctype = false;
+
+  // XML 1.0 requires an XML declaration (lowercase `<?xml`) to appear only at the very start of the document.
+  if (text.startsWith("<?xml", cursor) && (text[cursor + 5] === undefined || /\s/.test(text[cursor + 5]!))) {
+    const end = text.indexOf("?>", cursor + 5);
+    if (end < 0) {
+      throw new InterchangeRevisionError("INTERCHANGE_XML_INVALID", "unterminated XML declaration");
+    }
+    cursor = end + 2;
+  }
 
   while (cursor < text.length) {
     while (cursor < text.length && /\s/.test(text[cursor]!)) cursor++;
@@ -484,21 +502,15 @@ export function extractDeclaredFcpxmlVersion(bytes: Uint8Array): string {
         throw new InterchangeRevisionError("INTERCHANGE_XML_INVALID", "malformed XML processing instruction");
       }
       if (targetMatch[1]!.toLowerCase() === "xml") {
-        if (sawXmlDeclaration || sawDoctype) {
-          throw new InterchangeRevisionError("INTERCHANGE_XML_INVALID", "unexpected duplicate or misplaced XML declaration");
-        }
-        sawXmlDeclaration = true;
+        throw new InterchangeRevisionError("INTERCHANGE_XML_INVALID", "unexpected duplicate, uppercase, or misplaced XML declaration");
       }
       cursor = end + 2;
       continue;
     }
 
     if (text.startsWith("<!--", cursor)) {
-      const end = text.indexOf("-->", cursor + 4);
-      if (end < 0) {
-        throw new InterchangeRevisionError("INTERCHANGE_XML_INVALID", "unterminated XML comment");
-      }
-      cursor = end + 3;
+      const end = scanCommentEnd(text, cursor);
+      cursor = end;
       continue;
     }
 
@@ -509,11 +521,11 @@ export function extractDeclaredFcpxmlVersion(bytes: Uint8Array): string {
       sawDoctype = true;
       const end = scanSimpleDoctypeEnd(text, cursor);
       const doctypeSlice = text.slice(cursor, end + 1);
-      if (doctypeSlice.includes("[") || /<!ENTITY/i.test(doctypeSlice)) {
-        throw new InterchangeRevisionError("INTERCHANGE_XML_INVALID", "internal DTD subsets and entity declarations are not permitted");
-      }
-      if (!/^<!DOCTYPE\s+fcpxml(?:\s|>)/.test(doctypeSlice)) {
-        throw new InterchangeRevisionError("INTERCHANGE_XML_INVALID", "DOCTYPE root element must be fcpxml");
+      if (!/^<!DOCTYPE\s+fcpxml\s*>$/.test(doctypeSlice)) {
+        throw new InterchangeRevisionError(
+          "INTERCHANGE_XML_INVALID",
+          "only bare <!DOCTYPE fcpxml> is permitted; internal subsets, entities, and external DTDs are rejected",
+        );
       }
       cursor = end + 1;
       continue;
@@ -525,14 +537,30 @@ export function extractDeclaredFcpxmlVersion(bytes: Uint8Array): string {
         throw new InterchangeRevisionError("INTERCHANGE_XML_INVALID", "root element must be <fcpxml>");
       }
       const tagEnd = findOpeningTagEnd(text, cursor);
-      const attrSource = text.slice(cursor + 7, tagEnd).replace(/\/$/, "");
-      return parseUniqueVersionAttribute(attrSource);
+      const selfClosing = text[tagEnd - 1] === "/";
+      const attrSource = text.slice(cursor + 7, selfClosing ? tagEnd - 1 : tagEnd);
+      const version = parseUniqueVersionAttribute(attrSource);
+      const afterRoot = selfClosing ? tagEnd + 1 : scanBalancedRootEnd(text, tagEnd + 1);
+      assertValidTrailingMisc(text, afterRoot);
+      return version;
     }
 
     throw new InterchangeRevisionError("INTERCHANGE_XML_INVALID", "root element must be <fcpxml>");
   }
 
   throw new InterchangeRevisionError("INTERCHANGE_XML_INVALID", "missing root <fcpxml> element");
+}
+
+function scanCommentEnd(text: string, start: number): number {
+  const end = text.indexOf("-->", start + 4);
+  if (end < 0) {
+    throw new InterchangeRevisionError("INTERCHANGE_XML_INVALID", "unterminated XML comment");
+  }
+  const body = text.slice(start + 4, end);
+  if (body.includes("--") || body.endsWith("-")) {
+    throw new InterchangeRevisionError("INTERCHANGE_XML_INVALID", "ill-formed XML comment containing --");
+  }
+  return end + 3;
 }
 
 function scanSimpleDoctypeEnd(text: string, start: number): number {
@@ -560,6 +588,9 @@ function findOpeningTagEnd(text: string, start: number): number {
   for (let i = start + 1; i < text.length; i++) {
     const ch = text[i]!;
     if (quote) {
+      if (ch === "<") {
+        throw new InterchangeRevisionError("INTERCHANGE_XML_INVALID", "unescaped < inside XML attribute value");
+      }
       if (ch === quote) quote = undefined;
       continue;
     }
@@ -573,6 +604,90 @@ function findOpeningTagEnd(text: string, start: number): number {
     if (ch === ">") return i;
   }
   throw new InterchangeRevisionError("INTERCHANGE_XML_INVALID", "unterminated <fcpxml> start tag");
+}
+
+function scanBalancedRootEnd(text: string, start: number): number {
+  let cursor = start;
+  let depth = 1;
+  while (cursor < text.length) {
+    const lt = text.indexOf("<", cursor);
+    if (lt < 0) {
+      throw new InterchangeRevisionError("INTERCHANGE_XML_INVALID", "truncated FCPXML document: missing closing </fcpxml> tag");
+    }
+    if (text.startsWith("<!--", lt)) {
+      cursor = scanCommentEnd(text, lt);
+      continue;
+    }
+    if (text.startsWith("<![CDATA[", lt)) {
+      const end = text.indexOf("]]>", lt + 9);
+      if (end < 0) {
+        throw new InterchangeRevisionError("INTERCHANGE_XML_INVALID", "unterminated CDATA section");
+      }
+      cursor = end + 3;
+      continue;
+    }
+    if (text.startsWith("<?", lt)) {
+      const end = text.indexOf("?>", lt + 2);
+      if (end < 0) {
+        throw new InterchangeRevisionError("INTERCHANGE_XML_INVALID", "unterminated XML processing instruction");
+      }
+      cursor = end + 2;
+      continue;
+    }
+    if (text.startsWith("</", lt)) {
+      const closeMatch = /^<\/([A-Za-z_][\w.:-]*)\s*>/.exec(text.slice(lt));
+      if (!closeMatch) {
+        throw new InterchangeRevisionError("INTERCHANGE_XML_INVALID", "malformed XML closing tag");
+      }
+      depth--;
+      cursor = lt + closeMatch[0]!.length;
+      if (depth === 0) {
+        if (closeMatch[1] !== "fcpxml") {
+          throw new InterchangeRevisionError("INTERCHANGE_XML_INVALID", `mismatched root closing tag </${closeMatch[1]}>`);
+        }
+        return cursor;
+      }
+      continue;
+    }
+    if (text.startsWith("<!", lt)) {
+      throw new InterchangeRevisionError("INTERCHANGE_XML_INVALID", "unexpected XML declaration inside <fcpxml> body");
+    }
+    const openMatch = /^<([A-Za-z_][\w.:-]*)(?=[\s/>])/.exec(text.slice(lt));
+    if (!openMatch) {
+      throw new InterchangeRevisionError("INTERCHANGE_XML_INVALID", "malformed XML element start tag");
+    }
+    const tagEnd = findOpeningTagEnd(text, lt);
+    if (text[tagEnd - 1] !== "/") {
+      depth++;
+    }
+    cursor = tagEnd + 1;
+  }
+  throw new InterchangeRevisionError("INTERCHANGE_XML_INVALID", "truncated FCPXML document: unclosed root <fcpxml>");
+}
+
+function assertValidTrailingMisc(text: string, start: number): void {
+  let cursor = start;
+  while (cursor < text.length) {
+    while (cursor < text.length && /\s/.test(text[cursor]!)) cursor++;
+    if (cursor >= text.length) return;
+    if (text.startsWith("<!--", cursor)) {
+      cursor = scanCommentEnd(text, cursor);
+      continue;
+    }
+    if (text.startsWith("<?", cursor)) {
+      const end = text.indexOf("?>", cursor + 2);
+      if (end < 0) {
+        throw new InterchangeRevisionError("INTERCHANGE_XML_INVALID", "unterminated trailing processing instruction");
+      }
+      const targetMatch = /^<\?([A-Za-z_][\w.:-]*)/.exec(text.slice(cursor, end + 2));
+      if (!targetMatch || targetMatch[1]!.toLowerCase() === "xml") {
+        throw new InterchangeRevisionError("INTERCHANGE_XML_INVALID", "invalid trailing processing instruction");
+      }
+      cursor = end + 2;
+      continue;
+    }
+    throw new InterchangeRevisionError("INTERCHANGE_XML_INVALID", "unexpected trailing content after closing </fcpxml>");
+  }
 }
 
 function parseUniqueVersionAttribute(attributeSource: string): string {
@@ -600,6 +715,9 @@ function parseUniqueVersionAttribute(attributeSource: string): string {
       throw new InterchangeRevisionError("INTERCHANGE_XML_INVALID", "unterminated attribute value on <fcpxml>");
     }
     const value = attributeSource.slice(cursor, valueEnd);
+    if (value.includes("<")) {
+      throw new InterchangeRevisionError("INTERCHANGE_XML_INVALID", "unescaped < inside <fcpxml> attribute value");
+    }
     cursor = valueEnd + 1;
 
     if (seen.has(name)) {
@@ -710,6 +828,16 @@ export function decodeInterchangeRevisionEnvelope(
 
   if (record.schemaVersion < INTERCHANGE_REVISION_SCHEMA_VERSION) {
     const migrations = options.migrations ?? [];
+    const seenFrom = new Set<number>();
+    for (const candidate of migrations) {
+      if (seenFrom.has(candidate.fromSchemaVersion)) {
+        throw new InterchangeRevisionError(
+          "INTERCHANGE_SCHEMA_UNSUPPORTED",
+          `duplicate migration registered for schemaVersion ${candidate.fromSchemaVersion}`,
+        );
+      }
+      seenFrom.add(candidate.fromSchemaVersion);
+    }
     const visited = new Set<number>([record.schemaVersion]);
     while (record.schemaVersion !== INTERCHANGE_REVISION_SCHEMA_VERSION) {
       const currentVersion = record.schemaVersion as number;
@@ -724,10 +852,15 @@ export function decodeInterchangeRevisionEnvelope(
           },
         );
       }
-      if (!Number.isSafeInteger(migration.toSchemaVersion) || migration.toSchemaVersion <= currentVersion || visited.has(migration.toSchemaVersion)) {
+      if (
+        !Number.isSafeInteger(migration.toSchemaVersion)
+        || migration.toSchemaVersion <= currentVersion
+        || migration.toSchemaVersion > INTERCHANGE_REVISION_SCHEMA_VERSION
+        || visited.has(migration.toSchemaVersion)
+      ) {
         throw new InterchangeRevisionError(
           "INTERCHANGE_SCHEMA_UNSUPPORTED",
-          `invalid or cyclic migration from schemaVersion ${currentVersion} to ${migration.toSchemaVersion}`,
+          `invalid, out-of-range, or cyclic migration from schemaVersion ${currentVersion} to ${migration.toSchemaVersion}`,
         );
       }
       let migrated: unknown;
@@ -873,6 +1006,22 @@ export class FileInterchangeRevisionStore implements InterchangeRevisionStore {
       );
     }
 
+    // Re-check sources BEFORE writing external deliverable outputPath to catch concurrent source mutations
+    if (request.verification?.verifySource) {
+      try {
+        for (const source of prepared.envelope.manifest.originalSources) {
+          await request.verification.verifySource(structuredClone(source.identity));
+        }
+      } catch (error) {
+        throw new InterchangeRevisionError(
+          "INTERCHANGE_STALE_EVIDENCE",
+          "registered original source changed during publication; output and envelope were not committed",
+          { revisionId: prepared.envelope.revisionId, boundary: "pre-output-source-recheck" },
+          { cause: error },
+        );
+      }
+    }
+
     // Boundary 3: Optional create-only deliverable output file
     if (resolvedOutputPath !== undefined) {
       try {
@@ -880,9 +1029,13 @@ export class FileInterchangeRevisionStore implements InterchangeRevisionStore {
         await this.writeCreateOnlyFile(resolvedOutputPath, prepared.bytes);
       } catch (error) {
         if (error instanceof InterchangeRevisionError && error.code === "INTERCHANGE_OUTPUT_COLLISION") {
+          await this.unlinkIgnoreMissing(claimPath).catch(() => {});
+          await this.fs.syncDir(this.claimsDir()).catch(() => {});
           throw error;
         }
         if (isFsCode(error, "EEXIST")) {
+          await this.unlinkIgnoreMissing(claimPath).catch(() => {});
+          await this.fs.syncDir(this.claimsDir()).catch(() => {});
           throw new InterchangeRevisionError(
             "INTERCHANGE_OUTPUT_COLLISION",
             `output path already exists: ${resolvedOutputPath}`,
@@ -894,22 +1047,6 @@ export class FileInterchangeRevisionStore implements InterchangeRevisionStore {
           "INTERCHANGE_PUBLICATION_UNCERTAIN",
           `publication interrupted while writing create-only output file: ${prepared.envelope.revisionId}`,
           { revisionId: prepared.envelope.revisionId, boundary: "output-file-link-sync", outputPath: resolvedOutputPath },
-          { cause: error },
-        );
-      }
-    }
-
-    // Re-check sources right before committing envelope to catch concurrent source mutations
-    if (request.verification?.verifySource) {
-      try {
-        for (const source of prepared.envelope.manifest.originalSources) {
-          await request.verification.verifySource(structuredClone(source.identity));
-        }
-      } catch (error) {
-        throw new InterchangeRevisionError(
-          "INTERCHANGE_STALE_EVIDENCE",
-          "registered original source changed during publication; envelope was not committed",
-          { revisionId: prepared.envelope.revisionId, boundary: "pre-envelope-source-recheck" },
           { cause: error },
         );
       }
@@ -996,6 +1133,8 @@ export class FileInterchangeRevisionStore implements InterchangeRevisionStore {
       if (!name.endsWith(".json") || name.startsWith(".")) continue;
       const revisionId = name.slice(0, -".json".length);
       validateRevisionId(revisionId);
+      // Skip revisions with active/uncertain claims; callers inspect those via listUncertainPublications().
+      if (await this.pathExists(this.claimPath(revisionId))) continue;
       const { envelope } = await this.read(revisionId);
       summaries.push(toSummary(envelope));
     }
@@ -1033,22 +1172,9 @@ export class FileInterchangeRevisionStore implements InterchangeRevisionStore {
     }
 
     if (!claimExists && envelopeExists) {
+      let stored: StoredInterchangeRevision;
       try {
-        const stored = await this.readCommittedUncheckedClaim(revisionId, { verifyPublishedOutput: true });
-        return {
-          status: "complete",
-          revisionId,
-          observed: {
-            claimExists: false,
-            envelopeExists: true,
-            envelopeValid: true,
-            artifactExists: true,
-            artifactDigestMatches: true,
-            ...(stored.envelope.artifact.publishedPath !== undefined
-              ? { outputExists: true, outputDigestMatches: true }
-              : {}),
-          },
-        };
+        stored = await this.readCommittedUncheckedClaim(revisionId, { verifyPublishedOutput: false });
       } catch (error) {
         return {
           status: "corrupt",
@@ -1057,6 +1183,43 @@ export class FileInterchangeRevisionStore implements InterchangeRevisionStore {
           reason: error instanceof Error ? error.message : "stored revision failed integrity verification",
         };
       }
+      if (stored.envelope.artifact.publishedPath !== undefined) {
+        const outputCheck = await this.checkFileDigest(
+          stored.envelope.artifact.publishedPath,
+          stored.envelope.artifact.digest,
+          MAX_ARTIFACT_BYTES,
+        );
+        if (!outputCheck.exists || !outputCheck.matches) {
+          return {
+            status: "corrupt",
+            revisionId,
+            observed: {
+              claimExists: false,
+              envelopeExists: true,
+              envelopeValid: true,
+              artifactExists: true,
+              artifactDigestMatches: true,
+              outputExists: outputCheck.exists,
+              ...(outputCheck.exists ? { outputDigestMatches: outputCheck.matches } : {}),
+            },
+            reason: `published output file is missing or tampered: ${stored.envelope.artifact.publishedPath}`,
+          };
+        }
+      }
+      return {
+        status: "complete",
+        revisionId,
+        observed: {
+          claimExists: false,
+          envelopeExists: true,
+          envelopeValid: true,
+          artifactExists: true,
+          artifactDigestMatches: true,
+          ...(stored.envelope.artifact.publishedPath !== undefined
+            ? { outputExists: true, outputDigestMatches: true }
+            : {}),
+        },
+      };
     }
 
     // Claim exists
@@ -1085,46 +1248,10 @@ export class FileInterchangeRevisionStore implements InterchangeRevisionStore {
       };
     }
 
-    // Both claim and envelope exist: verify full consistency
+    // Both claim and envelope exist: verify envelope + internal artifact separately from external publishedPath
+    let stored: StoredInterchangeRevision;
     try {
-      const stored = await this.readCommittedUncheckedClaim(revisionId, {
-        verifyPublishedOutput: activeClaim.publishedPath !== undefined,
-      });
-      if (
-        stored.envelope.envelopeDigest !== activeClaim.envelopeDigest
-        || stored.envelope.artifact.digest !== activeClaim.artifactDigest
-        || stored.envelope.artifact.declaredXmlVersion !== activeClaim.declaredXmlVersion
-        || stored.envelope.artifact.publishedPath !== activeClaim.publishedPath
-      ) {
-        return {
-          status: "corrupt",
-          revisionId,
-          claim: structuredClone(activeClaim),
-          observed: {
-            claimExists: true,
-            envelopeExists: true,
-            envelopeValid: false,
-            artifactExists: artifactCheck.exists,
-            artifactDigestMatches: artifactCheck.matches,
-            ...(outputCheck !== undefined ? { outputExists: outputCheck.exists, outputDigestMatches: outputCheck.matches } : {}),
-          },
-          reason: "Committed envelope does not match its publication claim.",
-        };
-      }
-      return {
-        status: "uncertain-committed-pending-cleanup",
-        revisionId,
-        claim: structuredClone(activeClaim),
-        observed: {
-          claimExists: true,
-          envelopeExists: true,
-          envelopeValid: true,
-          artifactExists: true,
-          artifactDigestMatches: true,
-          ...(outputCheck !== undefined ? { outputExists: true, outputDigestMatches: true } : {}),
-        },
-        reason: "Envelope and artifact bytes match the claim; only claim cleanup remains.",
-      };
+      stored = await this.readCommittedUncheckedClaim(revisionId, { verifyPublishedOutput: false });
     } catch (error) {
       return {
         status: "corrupt",
@@ -1143,6 +1270,60 @@ export class FileInterchangeRevisionStore implements InterchangeRevisionStore {
         reason: error instanceof Error ? error.message : "committed revision failed verification against claim",
       };
     }
+    if (
+      stored.envelope.envelopeDigest !== activeClaim.envelopeDigest
+      || stored.envelope.artifact.digest !== activeClaim.artifactDigest
+      || stored.envelope.artifact.declaredXmlVersion !== activeClaim.declaredXmlVersion
+      || stored.envelope.artifact.publishedPath !== activeClaim.publishedPath
+    ) {
+      return {
+        status: "corrupt",
+        revisionId,
+        claim: structuredClone(activeClaim),
+        observed: {
+          claimExists: true,
+          envelopeExists: true,
+          envelopeValid: false,
+          artifactExists: artifactCheck.exists,
+          ...(artifactCheck.exists ? { artifactDigestMatches: artifactCheck.matches } : {}),
+          ...(outputCheck !== undefined
+            ? { outputExists: outputCheck.exists, ...(outputCheck.exists ? { outputDigestMatches: outputCheck.matches } : {}) }
+            : {}),
+        },
+        reason: "Committed envelope does not match its publication claim.",
+      };
+    }
+    if (outputCheck !== undefined && (!outputCheck.exists || !outputCheck.matches)) {
+      return {
+        status: "corrupt",
+        revisionId,
+        claim: structuredClone(activeClaim),
+        observed: {
+          claimExists: true,
+          envelopeExists: true,
+          envelopeValid: true,
+          artifactExists: true,
+          artifactDigestMatches: true,
+          outputExists: outputCheck.exists,
+          ...(outputCheck.exists ? { outputDigestMatches: outputCheck.matches } : {}),
+        },
+        reason: `Committed revision's published output is missing or tampered: ${activeClaim.publishedPath}`,
+      };
+    }
+    return {
+      status: "uncertain-committed-pending-cleanup",
+      revisionId,
+      claim: structuredClone(activeClaim),
+      observed: {
+        claimExists: true,
+        envelopeExists: true,
+        envelopeValid: true,
+        artifactExists: true,
+        artifactDigestMatches: true,
+        ...(outputCheck !== undefined ? { outputExists: true, outputDigestMatches: true } : {}),
+      },
+      reason: "Envelope and artifact bytes match the claim; only claim cleanup remains.",
+    };
   }
 
   public async listUncertainPublications(): Promise<InterchangePublicationInspection[]> {
@@ -1158,7 +1339,10 @@ export class FileInterchangeRevisionStore implements InterchangeRevisionStore {
       if (!name.endsWith(".claim.json") || name.startsWith(".")) continue;
       const revisionId = name.slice(0, -".claim.json".length);
       if (!REVISION_ID_PATTERN.test(revisionId)) continue;
-      inspections.push(await this.inspectPublication(revisionId));
+      const inspection = await this.inspectPublication(revisionId);
+      if (inspection.status !== "complete" && inspection.status !== "not-found") {
+        inspections.push(inspection);
+      }
     }
     return inspections;
   }
@@ -1190,6 +1374,21 @@ export class FileInterchangeRevisionStore implements InterchangeRevisionStore {
     const revision = await this.readCommittedUncheckedClaim(revisionId, {
       verifyPublishedOutput: inspection.claim?.publishedPath !== undefined,
     });
+    // Ensure committed parent directories are durably synced before removing the claim marker.
+    try {
+      await this.fs.syncDir(this.artifactsDir());
+      await this.fs.syncDir(this.revisionsDir());
+      if (inspection.claim?.publishedPath !== undefined) {
+        await this.fs.syncDir(dirname(inspection.claim.publishedPath));
+      }
+    } catch (error) {
+      throw new InterchangeRevisionError(
+        "INTERCHANGE_PUBLICATION_UNCERTAIN",
+        `could not sync committed directories before claim cleanup: ${revisionId}`,
+        { revisionId, boundary: "reconcile-dir-sync" },
+        { cause: error },
+      );
+    }
     const claimPath = this.claimPath(revisionId);
     try {
       await this.fs.unlink(claimPath);
@@ -1392,10 +1591,15 @@ export class FileInterchangeRevisionStore implements InterchangeRevisionStore {
     const canonicalOutput = await this.canonicalizePath(lexicalOutput);
     const canonicalStore = await this.canonicalizePath(this.rootDir);
 
-    if (isInsideDirectory(this.rootDir, lexicalOutput) || isInsideDirectory(canonicalStore, canonicalOutput)) {
+    if (
+      isInsideDirectory(this.rootDir, lexicalOutput)
+      || isInsideDirectory(canonicalStore, canonicalOutput)
+      || isInsideDirectory(lexicalOutput, this.rootDir)
+      || isInsideDirectory(canonicalOutput, canonicalStore)
+    ) {
       throw new InterchangeRevisionError(
         "INTERCHANGE_OUTPUT_COLLISION",
-        `output path must not lie inside the interchange store state directory: ${lexicalOutput}`,
+        `output path must not lie inside or contain the interchange store state directory: ${lexicalOutput}`,
         { outputPath: lexicalOutput },
       );
     }
@@ -1404,7 +1608,7 @@ export class FileInterchangeRevisionStore implements InterchangeRevisionStore {
       if (!source.identity.source) continue;
       const lexicalSource = resolve(source.identity.source);
       const canonicalSource = await this.canonicalizePath(lexicalSource);
-      if (lexicalOutput === lexicalSource || canonicalOutput === canonicalSource) {
+      if (pathsOverlap(lexicalOutput, lexicalSource) || pathsOverlap(canonicalOutput, canonicalSource)) {
         throw new InterchangeRevisionError(
           "INTERCHANGE_OUTPUT_COLLISION",
           `output path aliases a registered original source file: ${lexicalOutput}`,
@@ -1626,10 +1830,12 @@ async function preparePublication(
     );
   }
 
-  const resolvedOutputPath = request.outputPath !== undefined ? resolve(request.outputPath) : undefined;
-  if (request.outputPath !== undefined && (!typeof request.outputPath || !request.outputPath.trim())) {
-    throw new InterchangeRevisionError("INTERCHANGE_INVALID_INPUT", "outputPath must be a non-empty path when provided");
+  if (request.outputPath !== undefined) {
+    if (typeof request.outputPath !== "string" || !request.outputPath.trim() || request.outputPath.includes("\0")) {
+      throw new InterchangeRevisionError("INTERCHANGE_INVALID_INPUT", "outputPath must be a non-empty valid path string when provided");
+    }
   }
+  const resolvedOutputPath = request.outputPath !== undefined ? resolve(request.outputPath) : undefined;
 
   const project = structuredClone(request.project);
   const manifest = structuredClone(request.manifest);
@@ -1673,8 +1879,10 @@ async function verifyLineageReferences(
   readExisting: (revisionId: string) => Promise<StoredInterchangeRevision>,
 ): Promise<void> {
   const { lineage } = envelope;
+  let parent: StoredInterchangeRevision | undefined;
+  let external: StoredInterchangeRevision | undefined;
+
   if (lineage.parentRevisionId !== undefined) {
-    let parent: StoredInterchangeRevision;
     try {
       parent = await readExisting(lineage.parentRevisionId);
     } catch (error) {
@@ -1686,12 +1894,13 @@ async function verifyLineageReferences(
       );
     }
     if (
-      parent.envelope.envelopeDigest !== lineage.parentEnvelopeDigest
+      parent.envelope.project.projectId !== envelope.project.projectId
+      || parent.envelope.envelopeDigest !== lineage.parentEnvelopeDigest
       || parent.envelope.artifact.digest !== lineage.parentArtifactDigest
     ) {
       throw new InterchangeRevisionError(
         "INTERCHANGE_STALE_EVIDENCE",
-        `parent revision digest mismatch for ${lineage.parentRevisionId}`,
+        `parent revision project or digest mismatch for ${lineage.parentRevisionId}`,
         {
           parentRevisionId: lineage.parentRevisionId,
           expectedEnvelopeDigest: lineage.parentEnvelopeDigest,
@@ -1704,7 +1913,6 @@ async function verifyLineageReferences(
   }
 
   if (lineage.externalSourceRevisionId !== undefined) {
-    let external: StoredInterchangeRevision;
     try {
       external = await readExisting(lineage.externalSourceRevisionId);
     } catch (error) {
@@ -1716,29 +1924,68 @@ async function verifyLineageReferences(
       );
     }
     if (
-      external.envelope.kind !== "external-export"
+      external.envelope.project.projectId !== envelope.project.projectId
+      || external.envelope.kind !== "external-export"
       || external.envelope.envelopeDigest !== lineage.externalSourceEnvelopeDigest
       || external.envelope.artifact.digest !== lineage.externalSourceArtifactDigest
     ) {
       throw new InterchangeRevisionError(
         "INTERCHANGE_STALE_EVIDENCE",
-        `external source revision digest or kind mismatch for ${lineage.externalSourceRevisionId}`,
+        `external source revision project, digest, or kind mismatch for ${lineage.externalSourceRevisionId}`,
         { externalSourceRevisionId: lineage.externalSourceRevisionId },
       );
     }
   }
 
   if (lineage.selectionRef !== undefined) {
-    const validTargets = new Set<string>([
-      envelope.artifact.digest,
-      ...(lineage.externalSourceArtifactDigest ? [lineage.externalSourceArtifactDigest] : []),
-      ...(lineage.parentArtifactDigest ? [lineage.parentArtifactDigest] : []),
-    ]);
-    if (!validTargets.has(lineage.selectionRef.targetArtifactDigest)) {
+    const candidates: InterchangeRevisionEnvelope[] = [
+      envelope,
+      ...(external ? [external.envelope] : []),
+      ...(parent ? [parent.envelope] : []),
+    ];
+    const targetEnvelope = candidates.find((candidate) => candidate.artifact.digest === lineage.selectionRef!.targetArtifactDigest);
+    if (!targetEnvelope) {
       throw new InterchangeRevisionError(
         "INTERCHANGE_STALE_EVIDENCE",
         "selectionRef targetArtifactDigest does not match this revision or its declared lineage artifacts",
         { targetArtifactDigest: lineage.selectionRef.targetArtifactDigest },
+      );
+    }
+    validateSelectionEntriesAgainstManifest(lineage.selectionRef, targetEnvelope.manifest);
+  }
+}
+
+function validateSelectionEntriesAgainstManifest(
+  selectionRef: InterchangeSelectionReference,
+  targetManifest: InterchangeSubsetManifest,
+): void {
+  const sourcesByMediaId = new Map(targetManifest.originalSources.map((source) => [source.identity.mediaId, source]));
+  const occurrencesById = new Map(targetManifest.occurrences.map((occ) => [occ.occurrenceId, occ]));
+
+  for (const entry of selectionRef.selections) {
+    const source = sourcesByMediaId.get(entry.originalSourceMediaId);
+    if (
+      !source
+      || normalizeSha256(source.identity.sourceDigest) !== normalizeSha256(entry.originalSourceDigest)
+      || !source.documentLocalAssetIds.includes(entry.documentLocalAssetId)
+    ) {
+      throw new InterchangeRevisionError(
+        "INTERCHANGE_MANIFEST_INCONSISTENT",
+        `selectionRef entry "${entry.occurrenceId}" does not match target manifest original source "${entry.originalSourceMediaId}"`,
+      );
+    }
+    const occurrence = occurrencesById.get(entry.occurrenceId);
+    if (
+      !occurrence
+      || occurrence.originalSourceMediaId !== entry.originalSourceMediaId
+      || occurrence.documentLocalAssetId !== entry.documentLocalAssetId
+      || occurrence.documentLocalOrdinal !== entry.documentLocalOrdinal
+      || !occurrence.sourceRange
+      || !sameRationalRange(occurrence.sourceRange, entry.sourceRange)
+    ) {
+      throw new InterchangeRevisionError(
+        "INTERCHANGE_MANIFEST_INCONSISTENT",
+        `selectionRef entry "${entry.occurrenceId}" does not match target manifest occurrence identity, ordinal, or sourceRange`,
       );
     }
   }
@@ -1749,6 +1996,45 @@ async function verifyUpstreamEvidence(
   verification?: InterchangePublicationVerificationInput,
 ): Promise<void> {
   const { project, approval, manifest } = envelope;
+
+  // Enforce trust boundary claims against actual verification inputs (no forged verified flags)
+  if (approval.boundary.projectIdentity === "store-verified" && !verification?.projectStore) {
+    throw new InterchangeRevisionError(
+      "INTERCHANGE_TRUST_BOUNDARY_VIOLATION",
+      "boundary.projectIdentity=\"store-verified\" requires verification.projectStore",
+    );
+  }
+  if (
+    (approval.boundary.sourceBytes === "verified-local-bytes"
+      || manifest.originalSources.some((source) => source.verification.status === "verified-local-bytes"))
+    && !verification?.verifySource
+  ) {
+    throw new InterchangeRevisionError(
+      "INTERCHANGE_TRUST_BOUNDARY_VIOLATION",
+      "verified-local-bytes source claim requires verification.verifySource",
+    );
+  }
+  if (approval.boundary.briefApproval === "store-verified" && !verification?.briefStore) {
+    throw new InterchangeRevisionError(
+      "INTERCHANGE_TRUST_BOUNDARY_VIOLATION",
+      "boundary.briefApproval=\"store-verified\" requires verification.briefStore",
+    );
+  }
+  if (approval.boundary.editDecisionPlan === "digest-verified" && !verification?.editDecisionPlan) {
+    throw new InterchangeRevisionError(
+      "INTERCHANGE_TRUST_BOUNDARY_VIOLATION",
+      "boundary.editDecisionPlan=\"digest-verified\" requires verification.editDecisionPlan",
+    );
+  }
+  if (approval.boundary.analysisEvidence === "store-verified" && !verification?.analysis) {
+    throw new InterchangeRevisionError(
+      "INTERCHANGE_TRUST_BOUNDARY_VIOLATION",
+      "boundary.analysisEvidence=\"store-verified\" requires verification.analysis",
+    );
+  }
+
+  let actualTimelineDigest: string | undefined;
+  let actualBriefBindingDigest: string | undefined;
 
   // 1. Existing versioned ProjectStore verification
   if (verification?.projectStore) {
@@ -1763,8 +2049,8 @@ async function verifyUpstreamEvidence(
         { cause: error },
       );
     }
-    const actualTimelineDigest = timelineIrDigest(currentProject.timeline);
-    const actualBriefBindingDigest = createHash("sha256").update(JSON.stringify(currentProject.timeline)).digest("hex");
+    actualTimelineDigest = timelineIrDigest(currentProject.timeline);
+    actualBriefBindingDigest = createHash("sha256").update(JSON.stringify(currentProject.timeline)).digest("hex");
     if (
       currentProject.timeline.project.id !== project.projectId
       || currentProject.timeline.sequence.id !== project.sequenceId
@@ -1792,9 +2078,6 @@ async function verifyUpstreamEvidence(
         "briefProjectBinding timelineDigest does not match current ProjectStore state",
       );
     }
-  } else if (approval.boundary.projectIdentity === "store-verified" && verification !== undefined) {
-    // Allow explicit caller construction without verification block in pure offline tests,
-    // unless verification object was provided without projectStore.
   }
 
   // 2. Original source byte verification (reuses AnalysisSourceVerifier / verifyLocalMediaSource)
@@ -1813,15 +2096,34 @@ async function verifyUpstreamEvidence(
     }
   }
 
-  // 3. #404 CreativeBriefStore verification
-  if (verification?.briefStore && approval.acceptedBrief) {
+  // 3. #404 CreativeBriefStore verification (also covers brief embedded in #405 editDecisionPlan and stored projectBinding)
+  const effectiveAcceptedBrief = approval.acceptedBrief ?? approval.editDecisionPlan?.acceptedBrief;
+  if (verification?.briefStore && effectiveAcceptedBrief) {
     try {
-      await assertCurrentAcceptedBrief(verification.briefStore, project.projectId, approval.acceptedBrief);
-      if (approval.briefProjectBinding) {
-        const storedBrief = await verification.briefStore.read(project.projectId);
+      await assertCurrentAcceptedBrief(verification.briefStore, project.projectId, effectiveAcceptedBrief);
+      const storedBrief = await verification.briefStore.read(project.projectId);
+      if (storedBrief.state !== "accepted") {
+        throw new Error("stored brief is not accepted");
+      }
+      if (storedBrief.projectBinding) {
         if (
-          storedBrief.state !== "accepted"
-          || !storedBrief.projectBinding
+          storedBrief.projectBinding.sequenceId !== project.sequenceId
+          || !sameRevision(storedBrief.projectBinding.revision, project.revision)
+        ) {
+          throw new Error("stored brief project binding does not match current project revision");
+        }
+        if (
+          actualBriefBindingDigest !== undefined
+          && actualTimelineDigest !== undefined
+          && storedBrief.projectBinding.timelineDigest !== actualBriefBindingDigest
+          && storedBrief.projectBinding.timelineDigest !== actualTimelineDigest
+        ) {
+          throw new Error("stored brief project binding timelineDigest does not match current ProjectStore state");
+        }
+      }
+      if (approval.briefProjectBinding) {
+        if (
+          !storedBrief.projectBinding
           || storedBrief.projectBinding.sequenceId !== approval.briefProjectBinding.sequenceId
           || storedBrief.projectBinding.timelineDigest !== approval.briefProjectBinding.timelineDigest
           || !sameRevision(storedBrief.projectBinding.revision, approval.briefProjectBinding.revision)
@@ -1833,7 +2135,7 @@ async function verifyUpstreamEvidence(
       throw new InterchangeRevisionError(
         "INTERCHANGE_STALE_EVIDENCE",
         "accepted creative brief is no longer current or does not match CreativeBriefStore",
-        { projectId: project.projectId, briefId: approval.acceptedBrief.id },
+        { projectId: project.projectId, briefId: effectiveAcceptedBrief.id },
         { cause: error },
       );
     }
@@ -1890,6 +2192,13 @@ async function verifyUpstreamEvidence(
     for (let i = 0; i < approval.analysisRefs.length; i++) {
       const ref = approval.analysisRefs[i]!;
       const ctx = verification.analysis.contexts[i]!;
+      if (!sameRevision(ctx.revision, project.revision)) {
+        throw new InterchangeRevisionError(
+          "INTERCHANGE_STALE_EVIDENCE",
+          "analysis verification context revision does not match envelope project revision",
+          { index: i },
+        );
+      }
       const result = await verifyAnalysisEvidence(
         verification.analysis.artifacts,
         ref,
@@ -1928,9 +2237,9 @@ function validateEnvelopeStructureAndDigests(envelope: InterchangeRevisionEnvelo
 
   validateArtifactRecord(envelope.artifact);
   validateProjectProvenance(envelope.project);
-  validateApprovalProvenance(envelope.approval, envelope.project);
   validateSubsetManifest(envelope.manifest);
-  validateLineageStructure(envelope.lineage);
+  validateApprovalProvenance(envelope.approval, envelope.project, envelope.manifest);
+  validateLineageStructure(envelope.lineage, envelope.revisionId, envelope.artifact.digest);
 
   // Cross-field consistency
   if (envelope.manifest.xmlVersion !== envelope.artifact.declaredXmlVersion) {
@@ -2003,11 +2312,56 @@ function validateProjectProvenance(project: InterchangeProjectProvenance): void 
   }
 }
 
-function validateApprovalProvenance(approval: InterchangeApprovalProvenance, project: InterchangeProjectProvenance): void {
+function validateApprovalProvenance(
+  approval: InterchangeApprovalProvenance,
+  project: InterchangeProjectProvenance,
+  manifest: InterchangeSubsetManifest,
+): void {
   if (!approval || typeof approval !== "object" || Array.isArray(approval)) {
     throw new InterchangeRevisionError("INTERCHANGE_ENVELOPE_CORRUPT", "approval provenance is required");
   }
+  assertAllowedKeys(
+    approval,
+    ["boundary", "analysisRefs"],
+    ["acceptedBrief", "briefProjectBinding", "editDecisionPlan", "explicitApproval"],
+    "approval",
+  );
   validateTrustBoundary(approval.boundary);
+
+  // Bidirectional consistency between trust boundary and declared provenance/manifest fields
+  const hasBrief = approval.acceptedBrief !== undefined;
+  if (hasBrief && approval.boundary.briefApproval === "not-applicable") {
+    throw new InterchangeRevisionError("INTERCHANGE_TRUST_BOUNDARY_VIOLATION", "boundary.briefApproval cannot be not-applicable when acceptedBrief is present");
+  }
+  if (!hasBrief && approval.boundary.briefApproval !== "not-applicable") {
+    throw new InterchangeRevisionError("INTERCHANGE_TRUST_BOUNDARY_VIOLATION", "boundary.briefApproval must be not-applicable when acceptedBrief is absent");
+  }
+  const hasPlan = approval.editDecisionPlan !== undefined;
+  if (hasPlan && approval.boundary.editDecisionPlan === "not-applicable") {
+    throw new InterchangeRevisionError("INTERCHANGE_TRUST_BOUNDARY_VIOLATION", "boundary.editDecisionPlan cannot be not-applicable when editDecisionPlan is present");
+  }
+  if (!hasPlan && approval.boundary.editDecisionPlan !== "not-applicable") {
+    throw new InterchangeRevisionError("INTERCHANGE_TRUST_BOUNDARY_VIOLATION", "boundary.editDecisionPlan must be not-applicable when editDecisionPlan is absent");
+  }
+  if (!Array.isArray(approval.analysisRefs)) {
+    throw new InterchangeRevisionError("INTERCHANGE_ENVELOPE_CORRUPT", "approval.analysisRefs must be an array");
+  }
+  const hasAnalysis = approval.analysisRefs.length > 0;
+  if (hasAnalysis && approval.boundary.analysisEvidence === "not-applicable") {
+    throw new InterchangeRevisionError("INTERCHANGE_TRUST_BOUNDARY_VIOLATION", "boundary.analysisEvidence cannot be not-applicable when analysisRefs are present");
+  }
+  if (!hasAnalysis && approval.boundary.analysisEvidence !== "not-applicable") {
+    throw new InterchangeRevisionError("INTERCHANGE_TRUST_BOUNDARY_VIOLATION", "boundary.analysisEvidence must be not-applicable when analysisRefs is empty");
+  }
+  if (
+    approval.boundary.sourceBytes === "verified-local-bytes"
+    && manifest.originalSources.some((source) => source.verification.status !== "verified-local-bytes")
+  ) {
+    throw new InterchangeRevisionError(
+      "INTERCHANGE_TRUST_BOUNDARY_VIOLATION",
+      "boundary.sourceBytes=\"verified-local-bytes\" contradicts an unverified originalSources entry",
+    );
+  }
 
   if (approval.acceptedBrief !== undefined) {
     validateAcceptedBrief(approval.acceptedBrief);
@@ -2017,9 +2371,12 @@ function validateApprovalProvenance(approval: InterchangeApprovalProvenance, pro
       throw new InterchangeRevisionError("INTERCHANGE_MANIFEST_INCONSISTENT", "briefProjectBinding requires acceptedBrief");
     }
     const binding = approval.briefProjectBinding;
+    if (!binding || typeof binding !== "object" || Array.isArray(binding)) {
+      throw new InterchangeRevisionError("INTERCHANGE_ENVELOPE_CORRUPT", "briefProjectBinding must be an object");
+    }
+    assertAllowedKeys(binding, ["sequenceId", "revision", "timelineDigest"], [], "approval.briefProjectBinding");
     if (
-      !binding || typeof binding !== "object" || Array.isArray(binding)
-      || binding.sequenceId !== project.sequenceId
+      binding.sequenceId !== project.sequenceId
       || typeof binding.timelineDigest !== "string" || !SHA256_HEX_PATTERN.test(binding.timelineDigest)
       || !sameRevision(binding.revision, project.revision)
     ) {
@@ -2028,9 +2385,12 @@ function validateApprovalProvenance(approval: InterchangeApprovalProvenance, pro
   }
   if (approval.editDecisionPlan !== undefined) {
     const plan = approval.editDecisionPlan;
+    if (!plan || typeof plan !== "object" || Array.isArray(plan)) {
+      throw new InterchangeRevisionError("INTERCHANGE_ENVELOPE_CORRUPT", "editDecisionPlan provenance is invalid");
+    }
+    assertAllowedKeys(plan, ["planDigest", "inputDigest", "occurrenceId", "revision", "acceptedBrief"], [], "approval.editDecisionPlan");
     if (
-      !plan || typeof plan !== "object" || Array.isArray(plan)
-      || !SHA256_PREFIXED_PATTERN.test(plan.planDigest)
+      !SHA256_PREFIXED_PATTERN.test(plan.planDigest)
       || !SHA256_PREFIXED_PATTERN.test(plan.inputDigest)
       || !nonEmptyString(plan.occurrenceId)
     ) {
@@ -2050,12 +2410,20 @@ function validateApprovalProvenance(approval: InterchangeApprovalProvenance, pro
       throw new InterchangeRevisionError("INTERCHANGE_MANIFEST_INCONSISTENT", "editDecisionPlan acceptedBrief differs from approval.acceptedBrief");
     }
   }
-  if (!Array.isArray(approval.analysisRefs)) {
-    throw new InterchangeRevisionError("INTERCHANGE_ENVELOPE_CORRUPT", "approval.analysisRefs must be an array");
-  }
+
+  const manifestSourcesById = new Map(manifest.originalSources.map((source) => [source.identity.mediaId, source.identity]));
   for (const ref of approval.analysisRefs) {
+    if (!ref || typeof ref !== "object" || Array.isArray(ref)) {
+      throw new InterchangeRevisionError("INTERCHANGE_ENVELOPE_CORRUPT", "approval.analysisRefs contains an invalid AnalysisRef");
+    }
+    assertAllowedKeys(
+      ref,
+      ["schemaVersion", "kind", "source", "provider", "revision", "range", "artifactDigest", "analysisRevision"],
+      [],
+      "approval.analysisRefs[]",
+    );
     if (
-      !ref || typeof ref !== "object" || ref.schemaVersion !== 1
+      ref.schemaVersion !== 1
       || !["speech", "vad", "audio"].includes(ref.kind)
       || !SHA256_PREFIXED_PATTERN.test(ref.artifactDigest)
       || !ref.source || !nonEmptyString(ref.source.mediaId) || !nonEmptyString(ref.source.source)
@@ -2065,12 +2433,29 @@ function validateApprovalProvenance(approval: InterchangeApprovalProvenance, pro
     }
     validateContextRevision(ref.revision, "approval.analysisRefs[].revision");
     validateContextRevision(ref.analysisRevision, "approval.analysisRefs[].analysisRevision");
+    if (!sameRevision(ref.revision, project.revision)) {
+      throw new InterchangeRevisionError("INTERCHANGE_STALE_EVIDENCE", "approval.analysisRefs[] revision does not match project revision");
+    }
+    const manifestSource = manifestSourcesById.get(ref.source.mediaId);
+    if (
+      !manifestSource
+      || manifestSource.source !== ref.source.source
+      || normalizeSha256(manifestSource.sourceDigest) !== normalizeSha256(ref.source.sourceDigest)
+    ) {
+      throw new InterchangeRevisionError(
+        "INTERCHANGE_MANIFEST_INCONSISTENT",
+        `approval.analysisRefs[] source "${ref.source.mediaId}" is not bound in manifest.originalSources`,
+      );
+    }
   }
   if (approval.explicitApproval !== undefined) {
     const explicit = approval.explicitApproval;
+    if (!explicit || typeof explicit !== "object" || Array.isArray(explicit)) {
+      throw new InterchangeRevisionError("INTERCHANGE_ENVELOPE_CORRUPT", "explicitApproval provenance is invalid");
+    }
+    assertAllowedKeys(explicit, ["kind", "approvalDigest", "approvedAt", "nativeExecutionAuthorized"], [], "approval.explicitApproval");
     if (
-      !explicit || typeof explicit !== "object" || Array.isArray(explicit)
-      || !["headless-rough-cut", "manual-delivery", "manual-round-trip-selection"].includes(explicit.kind)
+      !["headless-rough-cut", "manual-delivery", "manual-round-trip-selection"].includes(explicit.kind)
       || !(SHA256_PREFIXED_PATTERN.test(explicit.approvalDigest) || SHA256_HEX_PATTERN.test(explicit.approvalDigest))
       || !isValidTimestamp(explicit.approvedAt)
     ) {
@@ -2125,6 +2510,23 @@ function validateSubsetManifest(manifest: InterchangeSubsetManifest): void {
   if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) {
     throw new InterchangeRevisionError("INTERCHANGE_MANIFEST_INCONSISTENT", "manifest is required");
   }
+  assertAllowedKeys(
+    manifest,
+    [
+      "schemaVersion",
+      "subsetId",
+      "xmlVersion",
+      "supportedFeatures",
+      "unsupportedFeatures",
+      "degradedFeatures",
+      "documentLocalIds",
+      "originalSources",
+      "occurrences",
+      "manifestDigest",
+    ],
+    ["targetDeclaration"],
+    "manifest",
+  );
   if (manifest.schemaVersion !== INTERCHANGE_SUBSET_MANIFEST_SCHEMA_VERSION) {
     throw new InterchangeRevisionError("INTERCHANGE_MANIFEST_INCONSISTENT", `unsupported manifest schemaVersion: ${String(manifest.schemaVersion)}`);
   }
@@ -2156,26 +2558,42 @@ function validateSubsetManifest(manifest: InterchangeSubsetManifest): void {
   }
 
   if (manifest.targetDeclaration !== undefined) {
-    if (
-      !manifest.targetDeclaration || typeof manifest.targetDeclaration !== "object"
-      || manifest.targetDeclaration.nativeTargetIdentity !== "unverified"
-    ) {
+    if (!manifest.targetDeclaration || typeof manifest.targetDeclaration !== "object" || Array.isArray(manifest.targetDeclaration)) {
+      throw new InterchangeRevisionError("INTERCHANGE_TRUST_BOUNDARY_VIOLATION", "targetDeclaration must be an object");
+    }
+    assertAllowedKeys(
+      manifest.targetDeclaration,
+      ["nativeTargetIdentity"],
+      ["libraryUid", "eventUid", "projectUid", "sequenceUid"],
+      "manifest.targetDeclaration",
+    );
+    if (manifest.targetDeclaration.nativeTargetIdentity !== "unverified") {
       throw new InterchangeRevisionError("INTERCHANGE_TRUST_BOUNDARY_VIOLATION", "targetDeclaration must mark nativeTargetIdentity as unverified");
     }
   }
 
-  // 1. Document-local IDs
+  // 1. Document-local IDs (enforcing FCPXML's single <resources> XML id namespace across format/asset/effect/media)
   if (!Array.isArray(manifest.documentLocalIds)) {
     throw new InterchangeRevisionError("INTERCHANGE_MANIFEST_INCONSISTENT", "manifest.documentLocalIds must be an array");
   }
   const localIdsByKind = new Map<string, InterchangeDocumentLocalId>();
+  const resourceXmlIds = new Set<string>();
   const assetLocalIds = new Map<string, InterchangeDocumentLocalId>();
   const effectLocalIds = new Set<string>();
   const validElementKinds = new Set(["format", "asset", "effect", "media", "project", "event", "sequence"]);
+  const resourceNamespaceKinds = new Set(["format", "asset", "effect", "media"]);
   for (const item of manifest.documentLocalIds) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      throw new InterchangeRevisionError("INTERCHANGE_MANIFEST_INCONSISTENT", "documentLocalIds entries must be objects");
+    }
+    assertAllowedKeys(
+      item,
+      ["elementKind", "localId", "scope"],
+      ["declaredUid", "declaredUrl", "representationKind"],
+      "manifest.documentLocalIds[]",
+    );
     if (
-      !item || typeof item !== "object"
-      || !validElementKinds.has(item.elementKind)
+      !validElementKinds.has(item.elementKind)
       || !nonEmptyString(item.localId)
       || item.scope !== "document-local"
     ) {
@@ -2184,6 +2602,15 @@ function validateSubsetManifest(manifest: InterchangeSubsetManifest): void {
     const compositeKey = `${item.elementKind}:${item.localId}`;
     if (localIdsByKind.has(compositeKey)) {
       throw new InterchangeRevisionError("INTERCHANGE_MANIFEST_INCONSISTENT", `duplicate document-local ID ${compositeKey}`);
+    }
+    if (resourceNamespaceKinds.has(item.elementKind)) {
+      if (resourceXmlIds.has(item.localId)) {
+        throw new InterchangeRevisionError(
+          "INTERCHANGE_MANIFEST_INCONSISTENT",
+          `duplicate FCPXML <resources> localId "${item.localId}" across resource elements`,
+        );
+      }
+      resourceXmlIds.add(item.localId);
     }
     localIdsByKind.set(compositeKey, item);
     if (item.elementKind === "asset") assetLocalIds.set(item.localId, item);
@@ -2197,16 +2624,25 @@ function validateSubsetManifest(manifest: InterchangeSubsetManifest): void {
   const sourcesByMediaId = new Map<string, InterchangeOriginalSourceRecord>();
   const claimedAssetLocalIds = new Map<string, string>();
   for (const source of manifest.originalSources) {
+    if (!source || typeof source !== "object" || Array.isArray(source)) {
+      throw new InterchangeRevisionError("INTERCHANGE_MANIFEST_INCONSISTENT", "invalid originalSources record");
+    }
+    assertAllowedKeys(source, ["identity", "documentLocalAssetIds", "verification"], [], "manifest.originalSources[]");
     if (
-      !source || typeof source !== "object" || !source.identity || typeof source.identity !== "object"
-      || !nonEmptyString(source.identity.mediaId)
+      !source.identity || typeof source.identity !== "object" || Array.isArray(source.identity)
+      || !source.verification || typeof source.verification !== "object" || Array.isArray(source.verification)
+    ) {
+      throw new InterchangeRevisionError("INTERCHANGE_MANIFEST_INCONSISTENT", "invalid originalSources record");
+    }
+    assertAllowedKeys(source.verification, ["status", "nativeSourceIdentity"], [], "manifest.originalSources[].verification");
+    if (
+      !nonEmptyString(source.identity.mediaId)
       || !nonEmptyString(source.identity.source)
       || !isValidSourceDigest(source.identity.sourceDigest)
       || !Array.isArray(source.documentLocalAssetIds)
       || source.documentLocalAssetIds.length === 0
       || !source.documentLocalAssetIds.every(nonEmptyString)
       || new Set(source.documentLocalAssetIds).size !== source.documentLocalAssetIds.length
-      || !source.verification
       || !["verified-local-bytes", "caller-asserted-unverified"].includes(source.verification.status)
       || source.verification.nativeSourceIdentity !== "unverified"
     ) {
@@ -2250,19 +2686,46 @@ function validateSubsetManifest(manifest: InterchangeSubsetManifest): void {
     throw new InterchangeRevisionError("INTERCHANGE_MANIFEST_INCONSISTENT", "manifest.occurrences must be an array");
   }
   const occurrencesById = new Map<string, InterchangeOccurrenceIdentity>();
+  const seenOrdinals = new Set<number>();
   for (const occurrence of manifest.occurrences) {
+    if (!occurrence || typeof occurrence !== "object" || Array.isArray(occurrence)) {
+      throw new InterchangeRevisionError("INTERCHANGE_MANIFEST_INCONSISTENT", "invalid occurrence identity record");
+    }
+    assertAllowedKeys(
+      occurrence,
+      ["occurrenceId", "identityOrigin", "role", "timelineRange"],
+      [
+        "originalSourceMediaId",
+        "documentLocalAssetId",
+        "documentLocalEffectId",
+        "documentLocalOrdinal",
+        "attachedToOccurrenceId",
+        "lane",
+        "titleText",
+        "sourceRange",
+      ],
+      "manifest.occurrences[]",
+    );
     if (
-      !occurrence || typeof occurrence !== "object"
-      || !nonEmptyString(occurrence.occurrenceId)
+      !nonEmptyString(occurrence.occurrenceId)
       || !["framekit-ir", "metadata-anchor", "explicit-selection"].includes(occurrence.identityOrigin)
       || !["video", "audio", "music", "title"].includes(occurrence.role)
-      || !Number.isSafeInteger(occurrence.lane)
+      || (occurrence.lane !== undefined && !Number.isSafeInteger(occurrence.lane))
       || (occurrence.documentLocalOrdinal !== undefined && (!Number.isSafeInteger(occurrence.documentLocalOrdinal) || occurrence.documentLocalOrdinal < 0))
     ) {
       throw new InterchangeRevisionError("INTERCHANGE_MANIFEST_INCONSISTENT", "invalid occurrence identity record");
     }
     if (occurrencesById.has(occurrence.occurrenceId)) {
       throw new InterchangeRevisionError("INTERCHANGE_MANIFEST_INCONSISTENT", `duplicate occurrenceId "${occurrence.occurrenceId}"`);
+    }
+    if (occurrence.documentLocalOrdinal !== undefined) {
+      if (seenOrdinals.has(occurrence.documentLocalOrdinal)) {
+        throw new InterchangeRevisionError(
+          "INTERCHANGE_MANIFEST_INCONSISTENT",
+          `duplicate documentLocalOrdinal ${occurrence.documentLocalOrdinal} in manifest.occurrences`,
+        );
+      }
+      seenOrdinals.add(occurrence.documentLocalOrdinal);
     }
     validateRationalRange(occurrence.timelineRange, "occurrence.timelineRange");
     if (occurrence.sourceRange !== undefined) {
@@ -2276,6 +2739,9 @@ function validateSubsetManifest(manifest: InterchangeSubsetManifest): void {
         throw new InterchangeRevisionError("INTERCHANGE_MANIFEST_INCONSISTENT", `title occurrence references unknown effect ID "${occurrence.documentLocalEffectId}"`);
       }
     } else {
+      if (occurrence.lane === undefined) {
+        throw new InterchangeRevisionError("INTERCHANGE_MANIFEST_INCONSISTENT", `media occurrence "${occurrence.occurrenceId}" requires integer lane`);
+      }
       if (!nonEmptyString(occurrence.originalSourceMediaId) || !nonEmptyString(occurrence.documentLocalAssetId)) {
         throw new InterchangeRevisionError("INTERCHANGE_MANIFEST_INCONSISTENT", `media occurrence "${occurrence.occurrenceId}" requires originalSourceMediaId and documentLocalAssetId`);
       }
@@ -2328,10 +2794,28 @@ function validateSubsetManifest(manifest: InterchangeSubsetManifest): void {
   }
 }
 
-function validateLineageStructure(lineage: InterchangeLineageReference): void {
+function validateLineageStructure(
+  lineage: InterchangeLineageReference,
+  revisionId: string,
+  artifactDigest: string,
+): void {
   if (!lineage || typeof lineage !== "object" || Array.isArray(lineage)) {
     throw new InterchangeRevisionError("INTERCHANGE_ENVELOPE_CORRUPT", "lineage object is required");
   }
+  assertAllowedKeys(
+    lineage,
+    [],
+    [
+      "parentRevisionId",
+      "parentEnvelopeDigest",
+      "parentArtifactDigest",
+      "externalSourceRevisionId",
+      "externalSourceEnvelopeDigest",
+      "externalSourceArtifactDigest",
+      "selectionRef",
+    ],
+    "lineage",
+  );
   const hasParentId = lineage.parentRevisionId !== undefined;
   const hasParentEnv = lineage.parentEnvelopeDigest !== undefined;
   const hasParentArt = lineage.parentArtifactDigest !== undefined;
@@ -2343,6 +2827,9 @@ function validateLineageStructure(lineage: InterchangeLineageReference): void {
   }
   if (hasParentId) {
     validateRevisionId(lineage.parentRevisionId!);
+    if (lineage.parentRevisionId === revisionId) {
+      throw new InterchangeRevisionError("INTERCHANGE_MANIFEST_INCONSISTENT", "revision cannot reference itself as parentRevisionId");
+    }
     if (!SHA256_PREFIXED_PATTERN.test(lineage.parentEnvelopeDigest!) || !SHA256_PREFIXED_PATTERN.test(lineage.parentArtifactDigest!)) {
       throw new InterchangeRevisionError("INTERCHANGE_ENVELOPE_CORRUPT", "parent lineage digests must be sha256:<64-hex>");
     }
@@ -2359,6 +2846,9 @@ function validateLineageStructure(lineage: InterchangeLineageReference): void {
   }
   if (hasExtId) {
     validateRevisionId(lineage.externalSourceRevisionId!);
+    if (lineage.externalSourceRevisionId === revisionId) {
+      throw new InterchangeRevisionError("INTERCHANGE_MANIFEST_INCONSISTENT", "revision cannot reference itself as externalSourceRevisionId");
+    }
     if (!SHA256_PREFIXED_PATTERN.test(lineage.externalSourceEnvelopeDigest!) || !SHA256_PREFIXED_PATTERN.test(lineage.externalSourceArtifactDigest!)) {
       throw new InterchangeRevisionError("INTERCHANGE_ENVELOPE_CORRUPT", "external source lineage digests must be sha256:<64-hex>");
     }
@@ -2366,6 +2856,17 @@ function validateLineageStructure(lineage: InterchangeLineageReference): void {
 
   if (lineage.selectionRef !== undefined) {
     validateSelectionReference(lineage.selectionRef);
+    const allowedTargets = new Set<string>([
+      artifactDigest,
+      ...(lineage.externalSourceArtifactDigest ? [lineage.externalSourceArtifactDigest] : []),
+      ...(lineage.parentArtifactDigest ? [lineage.parentArtifactDigest] : []),
+    ]);
+    if (!allowedTargets.has(lineage.selectionRef.targetArtifactDigest)) {
+      throw new InterchangeRevisionError(
+        "INTERCHANGE_STALE_EVIDENCE",
+        "selectionRef targetArtifactDigest does not match this revision or its declared lineage artifacts",
+      );
+    }
   }
 }
 
@@ -2373,6 +2874,7 @@ function validateSelectionReference(ref: InterchangeSelectionReference): void {
   if (!ref || typeof ref !== "object" || Array.isArray(ref)) {
     throw new InterchangeRevisionError("INTERCHANGE_ENVELOPE_CORRUPT", "selectionRef must be an object");
   }
+  assertAllowedKeys(ref, ["schemaVersion", "targetArtifactDigest", "selections", "selectionDigest"], [], "lineage.selectionRef");
   if (ref.schemaVersion !== INTERCHANGE_SELECTION_REF_SCHEMA_VERSION) {
     throw new InterchangeRevisionError("INTERCHANGE_SCHEMA_UNSUPPORTED", `unsupported selectionRef schemaVersion: ${String(ref.schemaVersion)}`);
   }
@@ -2385,9 +2887,17 @@ function validateSelectionReference(ref: InterchangeSelectionReference): void {
   const seenOccurrences = new Set<string>();
   const seenOrdinals = new Set<number>();
   for (const entry of ref.selections) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      throw new InterchangeRevisionError("INTERCHANGE_MANIFEST_INCONSISTENT", "selectionRef contains an invalid selection entry");
+    }
+    assertAllowedKeys(
+      entry,
+      ["occurrenceId", "originalSourceMediaId", "originalSourceDigest", "documentLocalAssetId", "documentLocalOrdinal", "sourceRange"],
+      [],
+      "lineage.selectionRef.selections[]",
+    );
     if (
-      !entry || typeof entry !== "object"
-      || !nonEmptyString(entry.occurrenceId)
+      !nonEmptyString(entry.occurrenceId)
       || !nonEmptyString(entry.originalSourceMediaId)
       || !isValidSourceDigest(entry.originalSourceDigest)
       || !nonEmptyString(entry.documentLocalAssetId)
@@ -2475,9 +2985,12 @@ function validateContextRevision(revision: ContextRevision, label: string): void
 }
 
 function validateAcceptedBrief(accepted: AcceptedCreativeBrief): void {
+  if (!accepted || typeof accepted !== "object" || Array.isArray(accepted)) {
+    throw new InterchangeRevisionError("INTERCHANGE_ENVELOPE_CORRUPT", "acceptedBrief provenance is invalid");
+  }
+  assertAllowedKeys(accepted, ["id", "version", "digest"], [], "acceptedBrief");
   if (
-    !accepted || typeof accepted !== "object" || Array.isArray(accepted)
-    || !nonEmptyString(accepted.id)
+    !nonEmptyString(accepted.id)
     || !Number.isSafeInteger(accepted.version) || accepted.version < 1
     || typeof accepted.digest !== "string" || !SHA256_HEX_PATTERN.test(accepted.digest)
   ) {
@@ -2560,8 +3073,53 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
+function assertAllowedKeys(
+  value: object,
+  requiredKeys: readonly string[],
+  optionalKeys: readonly string[],
+  label: string,
+): void {
+  const allowed = new Set([...requiredKeys, ...optionalKeys]);
+  const keys = Object.keys(value);
+  for (const key of keys) {
+    if (!allowed.has(key)) {
+      throw new InterchangeRevisionError("INTERCHANGE_ENVELOPE_CORRUPT", `${label} contains unexpected field "${key}"`);
+    }
+  }
+  for (const req of requiredKeys) {
+    if (!Object.prototype.hasOwnProperty.call(value, req)) {
+      throw new InterchangeRevisionError("INTERCHANGE_ENVELOPE_CORRUPT", `${label} is missing required field "${req}"`);
+    }
+  }
+}
+
+function normalizeSha256(digest: string | undefined): string | undefined {
+  if (typeof digest !== "string") return undefined;
+  return digest.startsWith("sha256:") ? digest.slice("sha256:".length) : digest;
+}
+
+function sameRationalRange(
+  left: { startTime: RationalTime; durationTime: RationalTime },
+  right: { startTime: RationalTime; durationTime: RationalTime },
+): boolean {
+  const sameTime = (a: RationalTime, b: RationalTime): boolean => {
+    const parsedA = parseRational(a, "INTERCHANGE_MANIFEST_INCONSISTENT");
+    const parsedB = parseRational(b, "INTERCHANGE_MANIFEST_INCONSISTENT");
+    return parsedA.value * parsedB.timescale === parsedB.value * parsedA.timescale;
+  };
+  return sameTime(left.startTime, right.startTime) && sameTime(left.durationTime, right.durationTime);
+}
+
+function normalizePathForBoundary(path: string): string {
+  return process.platform === "darwin" || process.platform === "win32" ? path.toLowerCase() : path;
+}
+
+function pathsOverlap(left: string, right: string): boolean {
+  return normalizePathForBoundary(left) === normalizePathForBoundary(right);
+}
+
 function isInsideDirectory(directory: string, targetPath: string): boolean {
-  const rel = relative(directory, targetPath);
+  const rel = relative(normalizePathForBoundary(directory), normalizePathForBoundary(targetPath));
   return !rel || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`));
 }
 

@@ -1,5 +1,5 @@
 import { isAbsolute, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   InterchangeRevisionError,
   buildInterchangeSubsetManifest,
@@ -142,16 +142,30 @@ export function buildHeadlessInterchangeManifest(
         { mediaId: resource.id },
       );
     }
-    const absoluteSource = isAbsolute(resource.source) ? resource.source : resolve(resource.source);
+    const declaredUrl = resource.source.startsWith("file://")
+      ? new URL(resource.source).toString()
+      : pathToFileURL(isAbsolute(resource.source) ? resource.source : resolve(resource.source)).toString();
+    const absoluteSource = resource.source.startsWith("file://")
+      ? fileURLToPath(resource.source)
+      : (isAbsolute(resource.source) ? resource.source : resolve(resource.source));
     const durationTime = resource.metadata?.durationTime;
     const durationSeconds = durationTime
       ? Number(durationTime.value) / Number(durationTime.timescale)
       : undefined;
 
+    const videoStream = resource.metadata?.streams.find((stream) => stream.kind === "video");
+    if (videoStream?.width && videoStream.height && videoStream.frameRate) {
+      documentLocalIds.push({
+        elementKind: "format",
+        localId: `format-${localAssetId}`,
+        scope: "document-local",
+      });
+    }
+
     documentLocalIds.push({
       elementKind: "asset",
       localId: localAssetId,
-      declaredUrl: pathToFileURL(absoluteSource).href,
+      declaredUrl,
       representationKind: "original-media",
       scope: "document-local",
     });
@@ -193,13 +207,14 @@ export function buildHeadlessInterchangeManifest(
     }
     const role = occurrence.role === "music" || occurrence.role === "audio" ? occurrence.role : "video";
     const ordinal = primaryOrdinalById.get(occurrence.id);
+    const attachedToOccurrenceId = occurrence.attachedTo ?? inferMusicAttachmentTarget(occurrence, primaryOrdered);
     occurrences.push({
       occurrenceId: occurrence.id,
       identityOrigin: "framekit-ir",
       originalSourceMediaId: occurrence.mediaId,
       documentLocalAssetId: localAssetId,
       ...(ordinal !== undefined ? { documentLocalOrdinal: ordinal } : {}),
-      ...(occurrence.attachedTo !== undefined ? { attachedToOccurrenceId: occurrence.attachedTo } : {}),
+      ...(attachedToOccurrenceId !== undefined ? { attachedToOccurrenceId } : {}),
       lane: occurrence.track,
       role,
       timelineRange: {
@@ -218,11 +233,13 @@ export function buildHeadlessInterchangeManifest(
   }
 
   for (const title of timeline.sequence.titles ?? []) {
+    const titleParent = inferTitleAttachmentTarget(title, primaryOrdered);
     occurrences.push({
       occurrenceId: title.id,
       identityOrigin: "framekit-ir",
       documentLocalEffectId: "effect-basic-title",
-      lane: title.lane ?? 1,
+      ...(titleParent !== undefined ? { attachedToOccurrenceId: titleParent } : {}),
+      ...(title.lane !== undefined ? { lane: title.lane } : {}),
       role: "title",
       titleText: title.text,
       timelineRange: {
@@ -353,6 +370,43 @@ export async function publishHeadlessFcpxmlRevision(
       ? { managedArtifact: toManagedFcpxmlArtifact(revision) }
       : {}),
   };
+}
+
+function inferMusicAttachmentTarget(
+  occurrence: TimelineIr["sequence"]["occurrences"][number],
+  primaryOrdered: readonly TimelineIr["sequence"]["occurrences"][number][],
+): string | undefined {
+  if (occurrence.role !== "music" || occurrence.track <= 0) return undefined;
+  const anchor = primaryOrdered.find((candidate) => {
+    const end = addRational(candidate.startTime, candidate.durationTime);
+    return compareRational(occurrence.startTime, candidate.startTime) >= 0
+      && compareRational(occurrence.startTime, end) < 0;
+  });
+  return anchor?.id;
+}
+
+function inferTitleAttachmentTarget(
+  title: NonNullable<TimelineIr["sequence"]["titles"]>[number],
+  primaryOrdered: readonly TimelineIr["sequence"]["occurrences"][number][],
+): string | undefined {
+  const titleEnd = addRational(title.startTime, title.durationTime);
+  const anchor = primaryOrdered.find((candidate) => {
+    const end = addRational(candidate.startTime, candidate.durationTime);
+    return compareRational(title.startTime, candidate.startTime) >= 0
+      && compareRational(titleEnd, end) <= 0;
+  });
+  return anchor?.id;
+}
+
+function addRational(
+  left: { value: string; timescale: string },
+  right: { value: string; timescale: string },
+): { value: string; timescale: string } {
+  const lNum = BigInt(left.value);
+  const lDen = BigInt(left.timescale);
+  const rNum = BigInt(right.value);
+  const rDen = BigInt(right.timescale);
+  return { value: String(lNum * rDen + rNum * lDen), timescale: String(lDen * rDen) };
 }
 
 function compareRational(

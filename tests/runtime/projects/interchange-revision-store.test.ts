@@ -202,6 +202,7 @@ function makeManifest(
   sources: Awaited<ReturnType<typeof writeSampleSources>>,
   xmlVersion = "1.11",
   assetLocalId = "r2",
+  sourceVerificationStatus: "verified-local-bytes" | "caller-asserted-unverified" = "caller-asserted-unverified",
 ) {
   return buildInterchangeSubsetManifest({
     subsetId: "framekit-fcpxml-subset-v1",
@@ -243,12 +244,12 @@ function makeManifest(
       {
         identity: sources.videoSource,
         documentLocalAssetIds: [assetLocalId],
-        verification: { status: "verified-local-bytes", nativeSourceIdentity: "unverified" },
+        verification: { status: sourceVerificationStatus, nativeSourceIdentity: "unverified" },
       },
       {
         identity: sources.audioSource,
         documentLocalAssetIds: ["r3"],
-        verification: { status: "verified-local-bytes", nativeSourceIdentity: "unverified" },
+        verification: { status: sourceVerificationStatus, nativeSourceIdentity: "unverified" },
       },
     ],
     occurrences: [
@@ -294,6 +295,8 @@ function makeBaseRequest(
   overrides: Partial<PublishInterchangeRevisionRequest> = {},
 ): PublishInterchangeRevisionRequest {
   const xmlBytes = Buffer.from(sampleFcpxml("1.11"), "utf8");
+  const hasProjectStore = Boolean(overrides.verification?.projectStore);
+  const hasVerifySource = Boolean(overrides.verification?.verifySource);
   return {
     revisionId: "rev-a-001",
     kind: "framekit-artifact",
@@ -306,11 +309,11 @@ function makeBaseRequest(
       revision: structuredClone(project.timeline.revision),
       timelineDigest: timelineIrDigest(project.timeline),
     },
-    manifest: makeManifest(sources, "1.11"),
+    manifest: makeManifest(sources, "1.11", "r2", hasVerifySource ? "verified-local-bytes" : "caller-asserted-unverified"),
     approval: {
       boundary: {
-        projectIdentity: "store-verified",
-        sourceBytes: "verified-local-bytes",
+        projectIdentity: hasProjectStore ? "store-verified" : "caller-supplied-unverified",
+        sourceBytes: hasVerifySource ? "verified-local-bytes" : "caller-asserted-unverified",
         briefApproval: "not-applicable",
         editDecisionPlan: "not-applicable",
         analysisEvidence: "not-applicable",
@@ -1344,6 +1347,190 @@ test("concurrent create-only publications on the same revisionId or outputPath n
     assert.equal(rejectedOut.reason.code, "INTERCHANGE_OUTPUT_COLLISION");
     const winningRevision = (sameOutResults.find((r) => r.status === "fulfilled") as PromiseFulfilledResult<Awaited<ReturnType<typeof store.publish>>>).value;
     assert.deepEqual(await readFile(sharedOutput), Buffer.from(winningRevision.bytes));
+    // Loser on output collision did not leave a stranded uncertain claim
+    assert.deepEqual(await store.listUncertainPublications(), []);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("hardens trust boundaries, stale #404/#860 checks, XML validation, selection cross-checks, and migrations", async () => {
+  const root = await createTempDir();
+  try {
+    const sources = await writeSampleSources(root);
+    const project = makeProjectDocument(sources);
+    const projectStore = new FramekitProjectStore(join(root, "project.json"));
+    await projectStore.create(project);
+    const storeDir = join(root, "hardened-store");
+    const store = new FileInterchangeRevisionStore(storeDir);
+
+    // 1. Forged verified boundary claims without corresponding verifiers are rejected
+    const forgedProjectVerify = makeBaseRequest(project, sources, { revisionId: "forged-proj" });
+    forgedProjectVerify.approval.boundary.projectIdentity = "store-verified";
+    await assert.rejects(
+      () => store.publish(forgedProjectVerify),
+      (error: unknown) => error instanceof InterchangeRevisionError && error.code === "INTERCHANGE_TRUST_BOUNDARY_VIOLATION",
+    );
+
+    const forgedSourceVerify = makeBaseRequest(project, sources, {
+      revisionId: "forged-src",
+      manifest: makeManifest(sources, "1.11", "r2", "verified-local-bytes"),
+    });
+    forgedSourceVerify.approval.boundary.sourceBytes = "verified-local-bytes";
+    await assert.rejects(
+      () => store.publish(forgedSourceVerify),
+      (error: unknown) => error instanceof InterchangeRevisionError && error.code === "INTERCHANGE_TRUST_BOUNDARY_VIOLATION",
+    );
+
+    // 2. Stale project-bound #404 brief rejected even when caller omits approval.briefProjectBinding
+    const briefStore = new JsonCreativeBriefStore(join(root, "brief.json"));
+    const brief = makeBrief(sources.videoSource);
+    const draft = await briefStore.create(project.timeline.project.id, brief);
+    const persistedProject = await projectStore.load();
+    const binding = {
+      sequenceId: persistedProject.timeline.sequence.id,
+      revision: structuredClone(persistedProject.timeline.revision),
+      timelineDigest: sha256Hex(JSON.stringify(persistedProject.timeline)),
+    };
+    const accepted = await briefStore.accept(
+      project.timeline.project.id,
+      draft.digest,
+      async (publish) => publish(),
+      binding,
+    );
+    assert.equal(accepted.state, "accepted");
+    // Advance project revision so the stored brief's projectBinding is now stale
+    const advancedProject = structuredClone(persistedProject);
+    advancedProject.timeline.revision = { id: "rev-proj-2", sequence: 2, timestamp: "2026-12-01T01:00:00.000Z" };
+    await projectStore.save(advancedProject, persistedProject.timeline.revision);
+    await assert.rejects(
+      () => store.publish(makeBaseRequest(advancedProject, sources, {
+        revisionId: "stale-bound-brief",
+        approval: {
+          boundary: {
+            projectIdentity: "store-verified",
+            sourceBytes: "verified-local-bytes",
+            briefApproval: "store-verified",
+            editDecisionPlan: "not-applicable",
+            analysisEvidence: "not-applicable",
+            nativeTargetIdentity: "unverified",
+            nativeSourceIdentity: "unverified",
+            nativeOccurrenceIdentity: "unverified",
+            nativeExecutionAuthorized: false,
+          },
+          acceptedBrief: accepted.accepted,
+          analysisRefs: [],
+        },
+        verification: { projectStore, briefStore, verifySource: verifyLocalMediaSource },
+      })),
+      (error: unknown) => error instanceof InterchangeRevisionError && error.code === "INTERCHANGE_STALE_EVIDENCE",
+    );
+
+    // 3. Hardened XML version extraction rejects truncated XML, external DTD, misplaced <?xml?>, and trailing roots
+    for (const badXml of [
+      '<fcpxml version="1.11">',
+      '<fcpxml version="1.11"><resources><asset',
+      '<fcpxml version="1.11"/><extra/>',
+      '<!-- c --><?xml version="1.0"?><fcpxml version="1.11"/>',
+      '<!DOCTYPE fcpxml SYSTEM "http://example.invalid/fcpxml.dtd"><fcpxml version="1.11"/>',
+      '<!-- bad -- comment --><fcpxml version="1.11"/>',
+      '<fcpxml version="1.11" note="a<b"/>',
+      '<fcpxml version="1.11">\x07</fcpxml>',
+    ]) {
+      assert.throws(
+        () => extractDeclaredFcpxmlVersion(Buffer.from(badXml, "utf8")),
+        (error: unknown) => error instanceof InterchangeRevisionError && error.code === "INTERCHANGE_XML_INVALID",
+      );
+    }
+
+    // 4. Rejects non-string or NUL outputPath as INTERCHANGE_INVALID_INPUT and rejects outputPath ancestor of storeDir
+    await assert.rejects(
+      () => store.publish(makeBaseRequest(advancedProject, sources, {
+        revisionId: "bad-output-type",
+        outputPath: 123 as unknown as string,
+      })),
+      (error: unknown) => error instanceof InterchangeRevisionError && error.code === "INTERCHANGE_INVALID_INPUT",
+    );
+    const nestedStore = new FileInterchangeRevisionStore(join(root, "ancestor-check", "nested", "store"));
+    await assert.rejects(
+      () => nestedStore.publish(makeBaseRequest(advancedProject, sources, {
+        revisionId: "ancestor-collision",
+        outputPath: join(root, "ancestor-check"),
+      })),
+      (error: unknown) => error instanceof InterchangeRevisionError && error.code === "INTERCHANGE_OUTPUT_COLLISION",
+    );
+
+    // 5. Rejects <resources> XML ID namespace collision (format r1 + asset r1) and duplicate documentLocalOrdinal
+    const collidingManifest = makeManifest(sources, "1.11");
+    collidingManifest.documentLocalIds.push({ elementKind: "format", localId: "r2", scope: "document-local" });
+    assert.throws(
+      () => buildInterchangeSubsetManifest({ ...collidingManifest }),
+      (error: unknown) => error instanceof InterchangeRevisionError && error.code === "INTERCHANGE_MANIFEST_INCONSISTENT",
+    );
+
+    // 6. Rejects selectionRef whose occurrence/range disagrees with target manifest
+    const baseline = await store.publish(makeBaseRequest(advancedProject, sources, { revisionId: "rev-sel-base" }));
+    const badSelection = buildInterchangeSelectionReference({
+      targetArtifactDigest: baseline.envelope.artifact.digest,
+      selections: [
+        {
+          occurrenceId: "occ-opening",
+          originalSourceMediaId: sources.videoSource.mediaId,
+          originalSourceDigest: sources.videoDigest,
+          documentLocalAssetId: "r2",
+          documentLocalOrdinal: 0,
+          sourceRange: { startTime: { value: "9", timescale: "1" }, durationTime: { value: "1", timescale: "1" } },
+        },
+      ],
+    });
+    await assert.rejects(
+      () => store.publish(makeBaseRequest(advancedProject, sources, {
+        revisionId: "rev-sel-mismatch",
+        lineage: {
+          parentRevisionId: baseline.envelope.revisionId,
+          parentEnvelopeDigest: baseline.envelope.envelopeDigest,
+          parentArtifactDigest: baseline.envelope.artifact.digest,
+          selectionRef: badSelection,
+        },
+      })),
+      (error: unknown) => error instanceof InterchangeRevisionError && error.code === "INTERCHANGE_MANIFEST_INCONSISTENT",
+    );
+
+    // 7. Rejects migration overshooting INTERCHANGE_REVISION_SCHEMA_VERSION and rejects unexpected nested keys
+    const overshootMigration: InterchangeEnvelopeMigration = {
+      fromSchemaVersion: 0,
+      toSchemaVersion: INTERCHANGE_REVISION_SCHEMA_VERSION + 1,
+      migrate: (input) => ({ ...(input as Record<string, unknown>), schemaVersion: INTERCHANGE_REVISION_SCHEMA_VERSION + 1 }),
+    };
+    assert.throws(
+      () => decodeInterchangeRevisionEnvelope({ ...baseline.envelope, schemaVersion: 0 }, { migrations: [overshootMigration] }),
+      (error: unknown) => error instanceof InterchangeRevisionError && error.code === "INTERCHANGE_SCHEMA_UNSUPPORTED",
+    );
+    const extraNested = structuredClone(baseline.envelope) as unknown as Record<string, unknown>;
+    (extraNested.lineage as Record<string, unknown>).unexpectedLegacy = true;
+    assert.throws(
+      () => decodeInterchangeRevisionEnvelope(extraNested),
+      (error: unknown) => error instanceof InterchangeRevisionError && error.code === "INTERCHANGE_ENVELOPE_CORRUPT",
+    );
+
+    // 8. list() stays available when another revision is pending Boundary-5 cleanup
+    const baseFs = createDefaultInterchangeStoreFileSystem();
+    const boundary5Fs: InterchangeStoreFileSystem = {
+      ...baseFs,
+      unlink: async (target) => {
+        if (target.endsWith("rev-pending-b5.claim.json")) throw new Error("injected cleanup crash");
+        return baseFs.unlink(target);
+      },
+    };
+    const faultyStore = new FileInterchangeRevisionStore(storeDir, { fs: boundary5Fs });
+    await assert.rejects(
+      () => faultyStore.publish(makeBaseRequest(advancedProject, sources, { revisionId: "rev-pending-b5" })),
+      (error: unknown) => error instanceof InterchangeRevisionError && error.code === "INTERCHANGE_PUBLICATION_UNCERTAIN",
+    );
+    const listed = await store.list();
+    assert.deepEqual(listed.map((s) => s.revisionId), ["rev-sel-base"]);
+    const uncertain = await store.listUncertainPublications();
+    assert.deepEqual(uncertain.map((u) => u.revisionId), ["rev-pending-b5"]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

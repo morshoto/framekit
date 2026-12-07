@@ -11,6 +11,7 @@ import {
   JsonCreativeBriefStore,
   buildInterchangeSelectionReference,
   buildInterchangeSubsetManifest,
+  verifyLocalMediaSource,
   type CreativeBrief,
   type FramekitProjectDocument,
 } from "@framekit/runtime";
@@ -233,14 +234,15 @@ test("publishes a create-only headless FCPXML delivery revision bound to project
     assert.equal(resultA.revision.envelope.approval.boundary.nativeExecutionAuthorized, false);
     assert.deepEqual(await readFile(outputPath), Buffer.from(resultA.revision.bytes));
 
-    // Verify three identities are strictly distinguished in the manifest
+    // Verify three identities are strictly distinguished in the manifest (including per-resource video format & attachments)
     const manifestA = resultA.revision.envelope.manifest;
     assert.ok(manifestA.documentLocalIds.every((id) => id.scope === "document-local"));
+    assert.ok(manifestA.documentLocalIds.some((id) => id.elementKind === "format" && id.localId === `format-${resultA.compiled.resourceIds["media-v1"]}`));
     assert.equal(manifestA.originalSources.length, 2);
     assert.equal(manifestA.occurrences.length, 3);
     assert.ok(manifestA.occurrences.some((occ) => occ.occurrenceId === "occ-v1" && occ.role === "video"));
-    assert.ok(manifestA.occurrences.some((occ) => occ.occurrenceId === "occ-bgm" && occ.role === "music"));
-    assert.ok(manifestA.occurrences.some((occ) => occ.occurrenceId === "title-1" && occ.role === "title"));
+    assert.ok(manifestA.occurrences.some((occ) => occ.occurrenceId === "occ-bgm" && occ.role === "music" && occ.attachedToOccurrenceId === "occ-v1"));
+    assert.ok(manifestA.occurrences.some((occ) => occ.occurrenceId === "title-1" && occ.role === "title" && occ.attachedToOccurrenceId === "occ-v1"));
 
     // Reject reuse-existing materialization (create-only enforcement)
     await assert.rejects(
@@ -402,6 +404,7 @@ test("publishes a create-only headless FCPXML delivery revision bound to project
       },
       verification: {
         projectStore,
+        verifySource: verifyLocalMediaSource,
       },
     });
 
