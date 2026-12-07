@@ -19,9 +19,11 @@ on:
 
 permissions:
     contents: read
+    actions: read
 
-# Every run reconciles all open PRs from current API state, so coalescing
-# queued events cannot lose a transition or replay an old head's CI failure.
+# Attributable events run targeted reconciliation only when the immediately
+# preceding workflow run completed successfully; coalesced/cancelled, failed,
+# ambiguous, push, scheduled, and manual runs fall back to full reconciliation.
 concurrency:
     group: project-pr-status
     cancel-in-progress: false
@@ -59,5 +61,6 @@ jobs:
                   FRAMEKIT_PROJECT_OWNER: morshoto
                   FRAMEKIT_PROJECT_NUMBER: '3'
                   FRAMEKIT_PROJECT_TOKEN: ${{ secrets.GH_TOKEN_FRAMEKIT_PRJ }}
+                  GITHUB_ACTIONS_TOKEN: ${{ secrets.GITHUB_TOKEN }}
                   GITHUB_API_URL: ${{ github.api_url }}
                   GITHUB_REPOSITORY: ${{ github.repository }}

@@ -1,4 +1,5 @@
 import { createGitHubRequestPolicy, isReadOnlyGraphQL } from './github-request-policy.mjs';
+import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createProjectStatusClient } from './sync-project-status.mjs';
@@ -383,23 +384,49 @@ export function createPullRequestStatusSource({ repository, token, apiUrl = 'htt
 	};
 }
 
-export async function syncPullRequestStatuses({ client, source }) {
-	const pullRequests = await source.readOpenPullRequests();
-	const priorities = { 'In progress': 1, 'In review': 2, Pending: 3 };
+const STATUS_PRIORITIES = { 'In progress': 1, 'In review': 2, Pending: 3 };
+
+function computeIssueStatuses(pullRequests, allowedIssues = null) {
 	const statuses = new Map();
 	for (const pr of pullRequests) {
 		const status = choosePullRequestStatus(pr);
 		for (const number of pr.issueNumbers) {
-			if (!statuses.has(number) || priorities[status] > priorities[statuses.get(number)]) statuses.set(number, status);
+			if (allowedIssues && !allowedIssues.has(number)) continue;
+			if (!statuses.has(number) || STATUS_PRIORITIES[status] > STATUS_PRIORITIES[statuses.get(number)]) {
+				statuses.set(number, status);
+			}
 		}
 	}
+	return statuses;
+}
+
+async function applyIssueStatuses({ client, statuses }) {
 	if (!statuses.size) return [];
-	const project = await client.getProject();
 	const results = [];
+	if (typeof client.getProjectForIssues === 'function') {
+		const active = [];
+		for (const [number, status] of statuses) {
+			const issue = await client.readIssue(number, { allowNotFound: true });
+			// PRs can reference other PRs and completed issues. Neither is an active
+			// issue card, and PR activity must never reopen a completed issue.
+			if (!issue || issue.pull_request || issue.state !== 'open') continue;
+			active.push({ issue, status });
+		}
+		if (!active.length) return [];
+		const project = await client.getProjectForIssues(active.map(({ issue }) => issue.node_id));
+		for (const { issue, status } of active) {
+			const item = client.projectItemForIssue(project, issue.node_id);
+			if (!item) continue;
+			await client.setIssueStatusLabel(issue, status);
+			const previous = item.fieldValues.nodes.find((value) => value.field?.id === project.statusField.id)?.name ?? null;
+			const changed = await client.setProjectStatus(project, item.id, status, previous);
+			results.push({ number: issue.number, status, action: changed ? 'updated' : 'unchanged' });
+		}
+		return results;
+	}
+	const project = await client.getProject();
 	for (const [number, status] of statuses) {
 		const issue = await client.readIssue(number, { allowNotFound: true });
-		// PRs can reference other PRs and completed issues. Neither is an active
-		// issue card, and PR activity must never reopen a completed issue.
 		if (!issue || issue.pull_request || issue.state !== 'open') continue;
 		const item = client.projectItemForIssue(project, issue.node_id);
 		if (!item) continue;
@@ -411,21 +438,170 @@ export async function syncPullRequestStatuses({ client, source }) {
 	return results;
 }
 
+export async function reconcilePullRequestStatuses({
+	client,
+	source,
+	eventName,
+	event,
+	repository,
+	runGuard,
+}) {
+	const plan = classifyPullRequestEvent({ eventName, event, repository });
+	let mode = plan.mode;
+	let reason = plan.reason;
+
+	if (mode === 'targeted') {
+		if (!runGuard) {
+			mode = 'full';
+			reason = 'no-run-guard';
+		} else if (typeof source.readOpenPullRequestIndex !== 'function' || typeof source.readPullRequestsByNumbers !== 'function') {
+			mode = 'full';
+			reason = 'source-full-only';
+		} else {
+			const continuity = await runGuard.checkContinuity();
+			if (!continuity.safeForTargeted) {
+				mode = 'full';
+				reason = `continuity:${continuity.reason}`;
+			}
+		}
+	}
+
+	if (mode === 'targeted') {
+		const openIndex = await source.readOpenPullRequestIndex();
+		const seedPrs = new Set(plan.pullRequestNumbers);
+		if (!seedPrs.size && plan.commitSha) {
+			for (const entry of openIndex) {
+				if (entry.headRefOid === plan.commitSha) seedPrs.add(entry.number);
+			}
+			if (!seedPrs.size) {
+				const allOpenNumbers = openIndex.map((entry) => entry.number);
+				const pullRequests = await source.readPullRequestsByNumbers(allOpenNumbers);
+				const statuses = computeIssueStatuses(pullRequests);
+				const results = await applyIssueStatuses({ client, statuses });
+				return {
+					mode: 'full',
+					reason: `unmatched-sha:${plan.reason}`,
+					targetPullRequests: pullRequests.map((pr) => pr.number),
+					targetIssues: [...statuses.keys()],
+					fetchedPullRequests: allOpenNumbers,
+					results,
+				};
+			}
+		}
+
+		const affectedIssues = new Set(plan.hintIssueNumbers);
+		const indexByNumber = new Map(openIndex.map((entry) => [entry.number, entry]));
+		for (const prNumber of seedPrs) {
+			const entry = indexByNumber.get(prNumber);
+			if (entry) {
+				for (const issueNumber of entry.issueNumbers) affectedIssues.add(issueNumber);
+			} else if (typeof source.readPullRequestLinks === 'function') {
+				const closedLinks = await source.readPullRequestLinks(prNumber);
+				for (const issueNumber of closedLinks?.issueNumbers ?? []) affectedIssues.add(issueNumber);
+			}
+		}
+
+		if (!affectedIssues.size) {
+			return {
+				mode: 'targeted',
+				reason,
+				targetPullRequests: [...seedPrs],
+				targetIssues: [],
+				fetchedPullRequests: [],
+				results: [],
+			};
+		}
+
+		const competingPrNumbers = openIndex
+			.filter((entry) => entry.issueNumbers.some((issueNumber) => affectedIssues.has(issueNumber)))
+			.map((entry) => entry.number);
+
+		if (!competingPrNumbers.length) {
+			return {
+				mode: 'targeted',
+				reason,
+				targetPullRequests: [...seedPrs],
+				targetIssues: [...affectedIssues],
+				fetchedPullRequests: [],
+				results: [],
+			};
+		}
+
+		const pullRequests = await source.readPullRequestsByNumbers(competingPrNumbers);
+		// Only compute statuses for affectedIssues: competing PRs may also reference
+		// unrelated neighbor issues whose full set of competing PRs was not fetched.
+		const statuses = computeIssueStatuses(pullRequests, affectedIssues);
+		const results = await applyIssueStatuses({ client, statuses });
+		return {
+			mode: 'targeted',
+			reason,
+			targetPullRequests: [...seedPrs],
+			targetIssues: [...affectedIssues],
+			fetchedPullRequests: competingPrNumbers,
+			results,
+		};
+	}
+
+	const pullRequests = await source.readOpenPullRequests();
+	const statuses = computeIssueStatuses(pullRequests);
+	const results = await applyIssueStatuses({ client, statuses });
+	return {
+		mode: 'full',
+		reason,
+		targetPullRequests: pullRequests.map((pr) => pr.number),
+		targetIssues: [...statuses.keys()],
+		fetchedPullRequests: pullRequests.map((pr) => pr.number),
+		results,
+	};
+}
+
+export async function syncPullRequestStatuses(options) {
+	const summary = await reconcilePullRequestStatuses(options);
+	return summary.results;
+}
+
+async function readEventPayload(eventPath) {
+	if (!eventPath) return null;
+	try {
+		return JSON.parse(await readFile(eventPath, 'utf8'));
+	} catch {
+		return null;
+	}
+}
+
+function parsePositiveInt(value) {
+	const parsed = Number(value);
+	return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
+}
+
 async function main() {
 	const options = {
 		repository: process.env.GITHUB_REPOSITORY,
 		token: process.env.FRAMEKIT_PROJECT_TOKEN,
 		apiUrl: process.env.GITHUB_API_URL,
 	};
-	const result = await syncPullRequestStatuses({
+	const event = await readEventPayload(process.env.GITHUB_EVENT_PATH);
+	const runGuard = createWorkflowRunGuard({
+		repository: options.repository,
+		token: process.env.GITHUB_ACTIONS_TOKEN || options.token,
+		runId: parsePositiveInt(process.env.GITHUB_RUN_ID),
+		runNumber: parsePositiveInt(process.env.GITHUB_RUN_NUMBER),
+		runAttempt: parsePositiveInt(process.env.GITHUB_RUN_ATTEMPT) ?? 1,
+		apiUrl: options.apiUrl,
+	});
+	const summary = await reconcilePullRequestStatuses({
 		client: createProjectStatusClient({
 			...options,
 			projectOwner: process.env.FRAMEKIT_PROJECT_OWNER ?? 'morshoto',
 			projectNumber: Number(process.env.FRAMEKIT_PROJECT_NUMBER ?? 3),
 		}),
 		source: createPullRequestStatusSource(options),
+		eventName: process.env.GITHUB_EVENT_NAME,
+		event,
+		repository: options.repository,
+		runGuard,
 	});
-	console.log(`PR project status sync: ${JSON.stringify(result)}`);
+	console.log(`PR project status sync (${summary.mode}, reason=${summary.reason}, fetched_prs=${summary.fetchedPullRequests.length}, target_issues=${summary.targetIssues.length}): ${JSON.stringify(summary.results)}`);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {

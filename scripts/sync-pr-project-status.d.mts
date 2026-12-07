@@ -75,7 +75,28 @@ export function createPullRequestStatusSource(options: {
 	apiUrl?: string;
 	fetchImpl?: typeof fetch;
 }): PullRequestStatusSource;
+export interface PullRequestReconciliationSummary {
+	mode: 'targeted' | 'full';
+	reason: string;
+	targetPullRequests: number[];
+	targetIssues: number[];
+	fetchedPullRequests: number[];
+	results: Array<{ number: number; status: ProjectStatus; action: 'updated' | 'unchanged' }>;
+}
+
+export function reconcilePullRequestStatuses(options: {
+	client: ProjectStatusClient;
+	source: PullRequestStatusSource;
+	eventName?: string;
+	event?: Record<string, unknown> | null;
+	repository?: string;
+	runGuard?: WorkflowRunGuard;
+}): Promise<PullRequestReconciliationSummary>;
 export function syncPullRequestStatuses(options: {
 	client: ProjectStatusClient;
 	source: PullRequestStatusSource;
+	eventName?: string;
+	event?: Record<string, unknown> | null;
+	repository?: string;
+	runGuard?: WorkflowRunGuard;
 }): Promise<Array<{ number: number; status: ProjectStatus; action: 'updated' | 'unchanged' }>>;

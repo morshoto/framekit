@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { load } from 'js-yaml';
 import {
 	createProjectStatusClient,
 	PROJECT_STATUSES,
@@ -9,6 +11,7 @@ import {
 	createPullRequestStatusSource,
 	createWorkflowRunGuard,
 	evaluateRunContinuity,
+	reconcilePullRequestStatuses,
 } from '../../../scripts/sync-pr-project-status.mjs';
 
 const REPO = 'morshoto/framekit';
@@ -571,4 +574,151 @@ test('setIssueStatusLabel tolerates 404 when Assign concurrently removes the pre
 		['POST', '/repos/morshoto/framekit/issues/50/labels'],
 		['DELETE', '/repos/morshoto/framekit/issues/50/labels/Status%3A%20In%20progress'],
 	]);
+});
+
+test('reconcilePullRequestStatuses targets only competing PRs and isolates transitive neighbor issues', async () => {
+	// PR 101 -> #50 (ready, In review)
+	// PR 102 -> #50, #70 (draft, In progress)
+	// PR 103 -> #70 (conflicting, Pending) — must NOT be fetched for PR 101 event, and #70 must NOT be mutated!
+	// PR 104 -> #80 (ready) — unrelated, must NOT be fetched!
+	const fetchedBatches = [];
+	const readIssues = [];
+	const updates = [];
+	const source = {
+		readOpenPullRequestIndex: async () => [
+			{ number: 101, headRefOid: SHA_A, issueNumbers: [50] },
+			{ number: 102, headRefOid: '2'.repeat(40), issueNumbers: [50, 70] },
+			{ number: 103, headRefOid: '3'.repeat(40), issueNumbers: [70] },
+			{ number: 104, headRefOid: '4'.repeat(40), issueNumbers: [80] },
+		],
+		readPullRequestsByNumbers: async (numbers) => {
+			fetchedBatches.push(numbers);
+			const snapshots = {
+				101: { number: 101, issueNumbers: [50], mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN', isDraft: false, checks: [] },
+				102: { number: 102, issueNumbers: [50, 70], mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN', isDraft: true, checks: [] },
+			};
+			return numbers.map((n) => snapshots[n]);
+		},
+		readOpenPullRequests: async () => {
+			throw new Error('must not run full open PR scan');
+		},
+	};
+	const project = { id: 'PVT_3', statusField: { id: 'F_status' }, options: new Map(), items: [] };
+	const client = {
+		getProject: async () => { throw new Error('must use getProjectForIssues when available'); },
+		getProjectForIssues: async (ids) => {
+			assert.deepEqual(ids, ['I_50']);
+			return project;
+		},
+		readIssue: async (number) => {
+			readIssues.push(number);
+			return { number, node_id: `I_${number}`, state: 'open', labels: [{ name: 'Status: In progress' }] };
+		},
+		projectItemForIssue: (_p, nodeId) => ({
+			id: `PVTI_${nodeId}`,
+			fieldValues: { nodes: [{ field: { id: 'F_status' }, name: 'In progress' }] },
+		}),
+		setIssueStatusLabel: async (issue, status) => { updates.push(`label:${issue.number}:${status}`); },
+		setProjectStatus: async (_p, item, status) => { updates.push(`board:${item}:${status}`); return true; },
+	};
+	const runGuard = {
+		checkContinuity: async () => ({ safeForTargeted: true, reason: 'predecessor-succeeded', predecessorRunNumber: 10 }),
+	};
+
+	const summary = await reconcilePullRequestStatuses({
+		client,
+		source,
+		eventName: 'pull_request_target',
+		event: { action: 'ready_for_review', pull_request: { number: 101 } },
+		repository: REPO,
+		runGuard,
+	});
+
+	assert.equal(summary.mode, 'targeted');
+	assert.deepEqual(fetchedBatches, [[101, 102]]);
+	assert.deepEqual(readIssues, [50]);
+	assert.deepEqual(updates, ['label:50:In review', 'board:PVTI_I_50:In review']);
+});
+
+test('reconcilePullRequestStatuses skips heavy reads for PRs with no linked issues', async () => {
+	let heavyCalls = 0;
+	let projectCalls = 0;
+	const summary = await reconcilePullRequestStatuses({
+		client: {
+			getProject: async () => { projectCalls += 1; },
+			getProjectForIssues: async () => { projectCalls += 1; },
+			readIssue: async () => { projectCalls += 1; },
+		},
+		source: {
+			readOpenPullRequestIndex: async () => [
+				{ number: 101, headRefOid: SHA_A, issueNumbers: [] },
+				{ number: 102, headRefOid: '2'.repeat(40), issueNumbers: [50] },
+			],
+			readPullRequestsByNumbers: async () => { heavyCalls += 1; return []; },
+			readOpenPullRequests: async () => { heavyCalls += 1; return []; },
+		},
+		eventName: 'pull_request_target',
+		event: { action: 'synchronize', pull_request: { number: 101 } },
+		repository: REPO,
+		runGuard: { checkContinuity: async () => ({ safeForTargeted: true, reason: 'predecessor-succeeded', predecessorRunNumber: 5 }) },
+	});
+
+	assert.equal(summary.mode, 'targeted');
+	assert.deepEqual(summary.results, []);
+	assert.equal(heavyCalls, 0);
+	assert.equal(projectCalls, 0);
+});
+
+test('reconcilePullRequestStatuses escalates to full reconciliation when predecessor run was cancelled or runGuard is absent', async () => {
+	let fullCalls = 0;
+	const source = {
+		readOpenPullRequestIndex: async () => { throw new Error('must not run targeted index when continuity fails'); },
+		readPullRequestsByNumbers: async () => { throw new Error('must not run targeted read when continuity fails'); },
+		readOpenPullRequests: async () => {
+			fullCalls += 1;
+			return [{ number: 101, issueNumbers: [50], mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN', isDraft: false, checks: [] }];
+		},
+	};
+	const client = {
+		getProjectForIssues: async () => ({ id: 'PVT_3', statusField: { id: 'F_status' }, options: new Map(), items: [] }),
+		readIssue: async (number) => ({ number, node_id: `I_${number}`, state: 'open', labels: [{ name: 'Status: In review' }] }),
+		projectItemForIssue: () => ({ id: 'PVTI_50', fieldValues: { nodes: [{ field: { id: 'F_status' }, name: 'In review' }] } }),
+		setIssueStatusLabel: async () => {},
+		setProjectStatus: async () => false,
+	};
+
+	const afterCancel = await reconcilePullRequestStatuses({
+		client,
+		source,
+		eventName: 'pull_request_target',
+		event: { action: 'synchronize', pull_request: { number: 101 } },
+		repository: REPO,
+		runGuard: { checkContinuity: async () => ({ safeForTargeted: false, reason: 'predecessor-cancelled' }) },
+	});
+	assert.equal(afterCancel.mode, 'full');
+	assert.equal(afterCancel.reason, 'continuity:predecessor-cancelled');
+
+	const noGuard = await reconcilePullRequestStatuses({
+		client,
+		source,
+		eventName: 'pull_request_target',
+		event: { action: 'synchronize', pull_request: { number: 101 } },
+		repository: REPO,
+	});
+	assert.equal(noGuard.mode, 'full');
+	assert.equal(noGuard.reason, 'no-run-guard');
+	assert.equal(fullCalls, 2);
+});
+
+test('PR project status workflow grants read-only actions access and passes GITHUB_ACTIONS_TOKEN on default branch', () => {
+	const workflow = load(readFileSync('.github/workflows/project-pr-status.yml', 'utf8'));
+	assert.deepEqual(workflow.permissions, { contents: 'read', actions: 'read' });
+	assert.equal(workflow.concurrency.group, 'project-pr-status');
+	assert.equal(workflow.concurrency['cancel-in-progress'], false);
+	const syncStep = workflow.jobs.sync.steps.find((step) => step.run?.includes('scripts/sync-pr-project-status.mjs'));
+	assert.equal(syncStep.env.GITHUB_ACTIONS_TOKEN, '${{ secrets.GITHUB_TOKEN }}');
+	assert.equal(syncStep.env.FRAMEKIT_PROJECT_TOKEN, '${{ secrets.GH_TOKEN_FRAMEKIT_PRJ }}');
+	const checkoutStep = workflow.jobs.sync.steps.find((step) => step.uses?.startsWith('actions/checkout@'));
+	assert.equal(checkoutStep.with.ref, '${{ github.event.repository.default_branch }}');
+	assert.equal(checkoutStep.with['persist-credentials'], false);
 });
