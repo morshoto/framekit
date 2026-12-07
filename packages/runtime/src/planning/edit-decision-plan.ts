@@ -70,7 +70,9 @@ export interface EditDecisionPlan {
   decisions: EditDecision[];
   warnings: string[];
 }
-export type EditDecisionPlanResult = { status: "available"; plan: EditDecisionPlan } | { status: "unavailable"; reason: string };
+export type EditDecisionPlanResult =
+  | { status: "available"; plan: EditDecisionPlan }
+  | { status: "unavailable"; reason: string; code?: "EMPTY_TIMELINE"; nextStep?: string };
 export type EditDecisionPlanValidity = { status: "current" } | { status: "stale"; reason: string };
 
 function sameRevision(a: ContextRevision, b: ContextRevision): boolean {
@@ -184,6 +186,43 @@ export async function createEditDecisionPlan(request: EditDecisionPlanRequest, a
     for (const source of coveredSources) await verifySource(source);
     if (snapshot.timeline.frameGridOrigin && parseRational(snapshot.timeline.frameGridOrigin, "ANALYSIS_INVALID").value !== 0n) {
       return { status: "unavailable", reason: "Nonzero sequence frame-grid origins are not supported by the current planners." };
+    }
+    if (snapshot.timeline.clips.length === 0) {
+      const speechContext = request.speechContext;
+      const vadContext = request.vadContext;
+      const audioContext = request.audioContext;
+      const hasRegisteredSource = (context: AnalysisEvidenceContext | undefined) => !context
+        || snapshot.media.filter((entry) => sameMediaSourceIdentity(entry, context.source)).length === 1;
+      if ((speechContext && (speechContext.kind !== "speech" || !sameRevision(speechContext.revision, request.revision)))
+        || (vadContext && (vadContext.kind !== "vad" || !sameRevision(vadContext.revision, request.revision)))
+        || (audioContext && (audioContext.kind !== "audio" || !sameRevision(audioContext.revision, request.revision)))
+        || !hasRegisteredSource(speechContext) || !hasRegisteredSource(vadContext) || !hasRegisteredSource(audioContext)
+        || (request.speechRef && request.speechRef.kind !== "speech")
+        || (request.vadRef && request.vadRef.kind !== "vad")
+        || (request.audioRef && request.audioRef.kind !== "audio")
+        || (speechContext && vadContext && (!sameAnalyzerDescriptor(speechContext.provider, vadContext.provider)
+          || !sameMediaSourceIdentity(speechContext.source, vadContext.source)
+          || request.speechRef!.artifactDigest !== request.vadRef!.artifactDigest))) {
+        return { status: "unavailable", reason: "Current source, revision or speech/VAD identity conflicts." };
+      }
+      for (const [label, ref, context] of [
+        ["Speech", request.speechRef, speechContext],
+        ["VAD", request.vadRef, vadContext],
+        ["Audio", request.audioRef, audioContext],
+      ] as const) {
+        if (!ref || !context) continue;
+        const evidence = await verifyAnalysisEvidence(artifacts, ref, context, verifySource);
+        if (evidence.status !== "verified") return { status: "unavailable", reason: `${label} evidence: ${evidence.reason}` };
+      }
+      await assertCurrentAcceptedBrief(briefStore, request.projectId, request.accepted);
+      return {
+        status: "unavailable",
+        code: "EMPTY_TIMELINE",
+        reason: "EMPTY_TIMELINE: decision planning requires an existing placed occurrence on the timeline, but this timeline is empty.",
+        nextStep: snapshot.media.length > 0
+          ? "Place registered source media on the timeline via an approved edit, then re-accept the brief if needed, re-pin analysis for the new revision, and rerun decision planning."
+          : "Register source media and place an initial occurrence on the timeline via an approved edit, then re-accept the brief if needed, pin analysis for the new revision, and rerun decision planning.",
+      };
     }
     const clips = snapshot.timeline.clips.filter((clip) => clip.id === request.occurrenceId);
     const clip = clips.length === 1 ? clips[0] : undefined;
