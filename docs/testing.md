@@ -229,11 +229,24 @@ existing issue status remains unchanged; merging a PR does not close an issue
 unless GitHub's normal closing-link behavior does so.
 
 PR, review, CI-completion, commit-status, and `main` push events trigger a
-refresh. A roughly 15-minute scheduled refresh also handles delayed mergeability
-updates, checks from other providers, and fork reviews whose event cannot access
-the secret. Manual dispatch runs the same refresh. Each run reads current PR
-and check state instead of replaying the triggering event. The workflow checks
-out only the default branch and runs without installing PR dependencies.
+refresh. Attributable PR, review, CI-completion, and commit-status events run
+targeted reconciliation only after verifying that the immediately preceding
+workflow run completed successfully; they load a lightweight open-PR link index
+to resolve all competing PRs for the affected issues (including previously
+referenced or closed-PR links) and fetch full check/mergeability details and
+Project #3 items only for those PRs and issues. When a preceding run was
+cancelled by concurrency coalescing, failed, or cannot be verified—and for
+`main` pushes, ambiguous events, manual dispatch, and scheduled repair—the
+workflow automatically falls back to batched full reconciliation so coalesced
+or failed events converge on the next completed run rather than relying solely
+on the schedule. A roughly 15-minute scheduled full refresh also handles
+delayed mergeability updates, dropped webhooks, checks from other providers,
+and fork reviews whose event cannot access the secret (GitHub may delay or skip
+scheduled runs, so the schedule is not a hard deadline; manual dispatch
+provides on-demand full repair). Each run reads current PR and check state
+instead of replaying the triggering event. The workflow checks out only the
+default branch with read-only `contents` and `actions` token permissions and
+runs without installing PR dependencies.
 
 Both workflows require the `GH_TOKEN_FRAMEKIT_PRJ` repository secret with access
 to read PRs, checks, and projects and to update issue labels and Project #3.
