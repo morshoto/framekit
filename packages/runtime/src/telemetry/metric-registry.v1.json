@@ -1,0 +1,542 @@
+{
+  "schemaVersion": 1,
+  "policy": {
+    "defaultMode": "off",
+    "modes": [
+      "off",
+      "local",
+      "production"
+    ],
+    "productionActivated": false,
+    "localToProductionFallback": false,
+    "networkFallback": false,
+    "exporterFailureAffectsEditing": false,
+    "productionSignals": [
+      "metrics"
+    ],
+    "aggregation": {
+      "localTimeBucket": "PT1M",
+      "productionTimeBucket": "PT1H",
+      "minimumReportableCount": 20,
+      "maxAttributesPerMetric": 6,
+      "maxValuesPerAttribute": 32,
+      "maxSeriesPerMetric": 256
+    },
+    "overheadBudget": {
+      "maxAddedToolLatencyP95Ms": 2,
+      "maxCpuPercent": 1,
+      "maxResidentMemoryMiB": 20,
+      "maxExportTimeoutMs": 2000
+    },
+    "retention": {
+      "localDays": 7,
+      "productionAggregateDays": 90,
+      "productionRawDays": 0,
+      "ipAddressRetentionDays": 0
+    },
+    "activationGates": [
+      "privacy-review",
+      "security-review",
+      "consent-ux",
+      "staging-validation",
+      "overhead-budget",
+      "iam-review"
+    ],
+    "claims": {
+      "uniqueUsers": false,
+      "retention": false,
+      "individualFunnels": false
+    }
+  },
+  "forbiddenAttributeKeys": [
+    "user.id",
+    "user.name",
+    "user.email",
+    "device.id",
+    "host.name",
+    "host.id",
+    "session.id",
+    "project.id",
+    "project.name",
+    "library.name",
+    "sequence.id",
+    "sequence.name",
+    "media.path",
+    "file.path",
+    "file.name",
+    "prompt",
+    "client.address",
+    "network.peer.address",
+    "ip",
+    "exception.message",
+    "exception.stacktrace",
+    "raw.arguments",
+    "raw.response",
+    "log.body"
+  ],
+  "metrics": [
+    {
+      "name": "framekit.mcp.tool.executions",
+      "purpose": "Count MCP tool invocations by bounded tool family, outcome, and editor mode.",
+      "instrument": "counter",
+      "unit": "{execution}",
+      "temporality": "delta",
+      "environments": [
+        "local",
+        "production"
+      ],
+      "attributes": {
+        "tool_family": {
+          "description": "Bounded MCP tool namespace family.",
+          "values": [
+            "artifact",
+            "audio",
+            "color",
+            "connection",
+            "context",
+            "edit",
+            "editing",
+            "editor",
+            "headless",
+            "media",
+            "music",
+            "observation",
+            "project",
+            "session",
+            "skill",
+            "speech",
+            "timeline",
+            "visual",
+            "other"
+          ]
+        },
+        "outcome": {
+          "description": "Coarse terminal outcome of the MCP tool invocation.",
+          "values": [
+            "ok",
+            "invalid_input",
+            "unavailable",
+            "failed",
+            "cancelled"
+          ]
+        },
+        "editor_mode": {
+          "description": "Configured runtime editor backend category.",
+          "values": [
+            "fixture",
+            "fcpxml",
+            "headless",
+            "final_cut_native",
+            "simulated_native",
+            "unknown"
+          ]
+        }
+      }
+    },
+    {
+      "name": "framekit.mcp.tool.duration",
+      "purpose": "Measure MCP tool execution latency distribution by bounded tool family and outcome.",
+      "instrument": "histogram",
+      "unit": "s",
+      "temporality": "delta",
+      "environments": [
+        "local",
+        "production"
+      ],
+      "buckets": [
+        0.005,
+        0.01,
+        0.025,
+        0.05,
+        0.1,
+        0.25,
+        0.5,
+        1,
+        2.5,
+        5,
+        10,
+        30,
+        60
+      ],
+      "attributes": {
+        "tool_family": {
+          "description": "Bounded MCP tool namespace family.",
+          "values": [
+            "artifact",
+            "audio",
+            "color",
+            "connection",
+            "context",
+            "edit",
+            "editing",
+            "editor",
+            "headless",
+            "media",
+            "music",
+            "observation",
+            "project",
+            "session",
+            "skill",
+            "speech",
+            "timeline",
+            "visual",
+            "other"
+          ]
+        },
+        "outcome": {
+          "description": "Coarse terminal outcome of the MCP tool invocation.",
+          "values": [
+            "ok",
+            "invalid_input",
+            "unavailable",
+            "failed",
+            "cancelled"
+          ]
+        }
+      }
+    },
+    {
+      "name": "framekit.server.starts",
+      "purpose": "Count Framekit MCP server startups by transport, editor mode, and installation channel.",
+      "instrument": "counter",
+      "unit": "{start}",
+      "temporality": "delta",
+      "environments": [
+        "local",
+        "production"
+      ],
+      "attributes": {
+        "transport": {
+          "description": "MCP transport mechanism.",
+          "values": [
+            "stdio",
+            "other"
+          ]
+        },
+        "editor_mode": {
+          "description": "Configured runtime editor backend category.",
+          "values": [
+            "fixture",
+            "fcpxml",
+            "headless",
+            "final_cut_native",
+            "simulated_native",
+            "unknown"
+          ]
+        },
+        "install_channel": {
+          "description": "Package execution origin without local paths.",
+          "values": [
+            "source",
+            "npm",
+            "other"
+          ]
+        }
+      }
+    },
+    {
+      "name": "framekit.analysis.completions",
+      "purpose": "Count completed media, speech, audio, and visual analysis operations by outcome.",
+      "instrument": "counter",
+      "unit": "{completion}",
+      "temporality": "delta",
+      "environments": [
+        "local",
+        "production"
+      ],
+      "attributes": {
+        "analysis_kind": {
+          "description": "Category of analysis performed.",
+          "values": [
+            "speech",
+            "audio",
+            "visual",
+            "media",
+            "other"
+          ]
+        },
+        "outcome": {
+          "description": "Coarse terminal outcome of the analysis operation.",
+          "values": [
+            "ok",
+            "unavailable",
+            "failed",
+            "cancelled"
+          ]
+        }
+      }
+    },
+    {
+      "name": "framekit.plan.lifecycle",
+      "purpose": "Track aggregate editing plan generation, approval, and execution counts.",
+      "instrument": "counter",
+      "unit": "{operation}",
+      "temporality": "delta",
+      "environments": [
+        "local",
+        "production"
+      ],
+      "attributes": {
+        "stage": {
+          "description": "Lifecycle stage of the editing plan.",
+          "values": [
+            "generated",
+            "approved",
+            "executed"
+          ]
+        },
+        "outcome": {
+          "description": "Coarse outcome at the recorded lifecycle stage.",
+          "values": [
+            "ok",
+            "rejected",
+            "unavailable",
+            "failed"
+          ]
+        }
+      }
+    },
+    {
+      "name": "framekit.render.operations",
+      "purpose": "Distinguish attempted, completed, and independently verified render operations.",
+      "instrument": "counter",
+      "unit": "{operation}",
+      "temporality": "delta",
+      "environments": [
+        "local",
+        "production"
+      ],
+      "attributes": {
+        "phase": {
+          "description": "Verification boundary phase for the render operation.",
+          "values": [
+            "attempted",
+            "completed",
+            "verified"
+          ]
+        },
+        "outcome": {
+          "description": "Coarse outcome for the recorded render phase.",
+          "values": [
+            "ok",
+            "unavailable",
+            "failed",
+            "cancelled"
+          ]
+        },
+        "backend": {
+          "description": "Render backend category.",
+          "values": [
+            "headless",
+            "final_cut_native",
+            "fixture",
+            "other"
+          ]
+        }
+      }
+    },
+    {
+      "name": "framekit.fcpxml.exports",
+      "purpose": "Distinguish attempted, completed, and independently verified FCPXML export operations.",
+      "instrument": "counter",
+      "unit": "{export}",
+      "temporality": "delta",
+      "environments": [
+        "local",
+        "production"
+      ],
+      "attributes": {
+        "phase": {
+          "description": "Verification boundary phase for the FCPXML export.",
+          "values": [
+            "attempted",
+            "completed",
+            "verified"
+          ]
+        },
+        "outcome": {
+          "description": "Coarse outcome for the recorded export phase.",
+          "values": [
+            "ok",
+            "invalid_input",
+            "failed"
+          ]
+        }
+      }
+    },
+    {
+      "name": "framekit.native.connection.failures",
+      "purpose": "Count Final Cut native bridge connection failures by coarse bounded failure reason.",
+      "instrument": "counter",
+      "unit": "{failure}",
+      "temporality": "delta",
+      "environments": [
+        "local",
+        "production"
+      ],
+      "attributes": {
+        "reason": {
+          "description": "Bounded classification of the native connection failure.",
+          "values": [
+            "socket_unavailable",
+            "timeout",
+            "protocol_error",
+            "capability_unavailable",
+            "bridge_disconnected",
+            "other"
+          ]
+        }
+      }
+    },
+    {
+      "name": "framekit.native.operations",
+      "purpose": "Distinguish attempted, completed, uncertain, and independently verified native operations.",
+      "instrument": "counter",
+      "unit": "{operation}",
+      "temporality": "delta",
+      "environments": [
+        "local",
+        "production"
+      ],
+      "attributes": {
+        "phase": {
+          "description": "Verification boundary phase for the native operation.",
+          "values": [
+            "attempted",
+            "completed",
+            "verified"
+          ]
+        },
+        "outcome": {
+          "description": "Coarse outcome including explicit uncertainty when native state is unverified.",
+          "values": [
+            "ok",
+            "uncertain",
+            "unavailable",
+            "failed",
+            "cancelled"
+          ]
+        }
+      }
+    },
+    {
+      "name": "framekit.process.cpu.time",
+      "purpose": "Measure local process CPU consumption for contributor profiling and regression detection.",
+      "instrument": "counter",
+      "unit": "s",
+      "temporality": "delta",
+      "environments": [
+        "local"
+      ],
+      "attributes": {
+        "cpu_mode": {
+          "description": "Process CPU execution mode.",
+          "values": [
+            "user",
+            "system"
+          ]
+        }
+      }
+    },
+    {
+      "name": "framekit.process.memory.usage",
+      "purpose": "Observe local process memory footprint for contributor profiling and overhead budgeting.",
+      "instrument": "gauge",
+      "unit": "By",
+      "temporality": "none",
+      "environments": [
+        "local"
+      ],
+      "attributes": {
+        "memory_kind": {
+          "description": "Node.js process memory category.",
+          "values": [
+            "rss",
+            "heap_used",
+            "heap_total",
+            "external"
+          ]
+        }
+      }
+    },
+    {
+      "name": "framekit.qa.run.duration",
+      "purpose": "Measure local automated QA suite execution duration for regression tracking.",
+      "instrument": "histogram",
+      "unit": "s",
+      "temporality": "delta",
+      "environments": [
+        "local"
+      ],
+      "buckets": [
+        0.1,
+        0.5,
+        1,
+        2.5,
+        5,
+        10,
+        30,
+        60,
+        120,
+        300
+      ],
+      "attributes": {
+        "suite": {
+          "description": "Automated QA suite category.",
+          "values": [
+            "unit",
+            "contract",
+            "integration",
+            "fixture_e2e",
+            "headless",
+            "simulated_native",
+            "headed_native",
+            "other"
+          ]
+        },
+        "outcome": {
+          "description": "Aggregate suite run result.",
+          "values": [
+            "pass",
+            "fail",
+            "error",
+            "skipped"
+          ]
+        }
+      }
+    },
+    {
+      "name": "framekit.qa.assertions",
+      "purpose": "Count local automated QA assertion outcomes by suite category.",
+      "instrument": "counter",
+      "unit": "{assertion}",
+      "temporality": "delta",
+      "environments": [
+        "local"
+      ],
+      "attributes": {
+        "suite": {
+          "description": "Automated QA suite category.",
+          "values": [
+            "unit",
+            "contract",
+            "integration",
+            "fixture_e2e",
+            "headless",
+            "simulated_native",
+            "headed_native",
+            "other"
+          ]
+        },
+        "outcome": {
+          "description": "Assertion result category.",
+          "values": [
+            "pass",
+            "fail",
+            "skipped"
+          ]
+        }
+      }
+    }
+  ]
+}
