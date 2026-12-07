@@ -34,7 +34,6 @@ export type PullRequestEventPlan =
 		pullRequestNumbers: number[];
 		commitSha: string | null;
 		hintIssueNumbers: number[];
-		includeClosedTargetLinks: boolean;
 	};
 
 export type RunContinuityResult =

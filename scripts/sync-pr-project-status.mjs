@@ -63,7 +63,6 @@ export function classifyPullRequestEvent({ eventName, event, repository }) {
 			pullRequestNumbers: [prNumber],
 			commitSha: null,
 			hintIssueNumbers: [...hints],
-			includeClosedTargetLinks: isLifecycleEvent && (action === 'closed' || action === 'edited'),
 		};
 	}
 
@@ -81,7 +80,6 @@ export function classifyPullRequestEvent({ eventName, event, repository }) {
 				pullRequestNumbers: prNumbers,
 				commitSha,
 				hintIssueNumbers: [],
-				includeClosedTargetLinks: false,
 			};
 		}
 		if (commitSha) {
@@ -91,7 +89,6 @@ export function classifyPullRequestEvent({ eventName, event, repository }) {
 				pullRequestNumbers: [],
 				commitSha,
 				hintIssueNumbers: [],
-				includeClosedTargetLinks: false,
 			};
 		}
 		return { mode: 'full', reason: 'ambiguous-workflow-run' };
@@ -106,7 +103,6 @@ export function classifyPullRequestEvent({ eventName, event, repository }) {
 			pullRequestNumbers: [],
 			commitSha,
 			hintIssueNumbers: [],
-			includeClosedTargetLinks: false,
 		};
 	}
 

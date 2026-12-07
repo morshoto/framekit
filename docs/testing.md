@@ -235,7 +235,7 @@ workflow run completed successfully; they load a lightweight open-PR link index
 to resolve all competing PRs for the affected issues (including previously
 referenced or closed-PR links) and fetch full check/mergeability details and
 Project #3 items only for those PRs and issues. When a preceding run was
-cancelled by concurrency coalescing, failed, or cannot be verified—and for
+cancelled (including superseded queued runs), failed, or cannot be verified—and for
 `main` pushes, ambiguous events, manual dispatch, and scheduled repair—the
 workflow automatically falls back to batched full reconciliation so coalesced
 or failed events converge on the next completed run rather than relying solely

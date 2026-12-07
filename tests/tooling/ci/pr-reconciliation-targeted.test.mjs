@@ -56,7 +56,6 @@ test('classifyPullRequestEvent targets attributable PR lifecycle, edit, close, a
 		pullRequestNumbers: [101],
 		commitSha: null,
 		hintIssueNumbers: [50, 52],
-		includeClosedTargetLinks: true,
 	});
 
 	const closed = classifyPullRequestEvent({
@@ -73,7 +72,6 @@ test('classifyPullRequestEvent targets attributable PR lifecycle, edit, close, a
 		pullRequestNumbers: [102],
 		commitSha: null,
 		hintIssueNumbers: [60],
-		includeClosedTargetLinks: true,
 	});
 
 	const review = classifyPullRequestEvent({
@@ -87,7 +85,6 @@ test('classifyPullRequestEvent targets attributable PR lifecycle, edit, close, a
 		pullRequestNumbers: [103],
 		commitSha: null,
 		hintIssueNumbers: [],
-		includeClosedTargetLinks: false,
 	});
 
 	const missingPr = classifyPullRequestEvent({
@@ -113,7 +110,6 @@ test('classifyPullRequestEvent targets workflow_run and status events via PR num
 		pullRequestNumbers: [104, 105],
 		commitSha: SHA_A,
 		hintIssueNumbers: [],
-		includeClosedTargetLinks: false,
 	});
 
 	const bySha = classifyPullRequestEvent({
@@ -130,7 +126,6 @@ test('classifyPullRequestEvent targets workflow_run and status events via PR num
 		pullRequestNumbers: [],
 		commitSha: SHA_A,
 		hintIssueNumbers: [],
-		includeClosedTargetLinks: false,
 	});
 
 	const statusBySha = classifyPullRequestEvent({
@@ -144,7 +139,6 @@ test('classifyPullRequestEvent targets workflow_run and status events via PR num
 		pullRequestNumbers: [],
 		commitSha: SHA_A,
 		hintIssueNumbers: [],
-		includeClosedTargetLinks: false,
 	});
 
 	assert.deepEqual(
