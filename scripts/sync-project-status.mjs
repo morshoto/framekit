@@ -91,6 +91,78 @@ const PROJECT_QUERY = `
 	}
 `;
 
+const PROJECT_METADATA_FIELDS = `
+	id
+	fields(first: 100) {
+		nodes {
+			__typename
+			... on ProjectV2SingleSelectField { id name options { id name } }
+		}
+	}
+`;
+
+const PROJECT_ITEM_FIELDS = `
+	id
+	project { id }
+	fieldValues(first: 100) {
+		nodes {
+			... on ProjectV2ItemFieldSingleSelectValue {
+				name
+				field { ... on ProjectV2SingleSelectField { id name } }
+			}
+		}
+	}
+`;
+
+const PROJECT_FOR_ISSUES_QUERY = `
+	query($login: String!, $number: Int!, $ids: [ID!]!) {
+		user(login: $login) {
+			projectV2(number: $number) {
+				${PROJECT_METADATA_FIELDS}
+			}
+		}
+		nodes(ids: $ids) {
+			... on Issue {
+				id
+				projectItems(first: 20, includeArchived: false) {
+					nodes { ${PROJECT_ITEM_FIELDS} }
+					pageInfo { hasNextPage endCursor }
+				}
+			}
+		}
+	}
+`;
+
+const ISSUE_PROJECT_ITEMS_BATCH_QUERY = `
+	query($ids: [ID!]!) {
+		nodes(ids: $ids) {
+			... on Issue {
+				id
+				projectItems(first: 20, includeArchived: false) {
+					nodes { ${PROJECT_ITEM_FIELDS} }
+					pageInfo { hasNextPage endCursor }
+				}
+			}
+		}
+	}
+`;
+
+const ISSUE_PROJECT_ITEMS_PAGE_QUERY = `
+	query($id: ID!, $after: String) {
+		node(id: $id) {
+			... on Issue {
+				id
+				projectItems(first: 20, includeArchived: false, after: $after) {
+					nodes { ${PROJECT_ITEM_FIELDS} }
+					pageInfo { hasNextPage endCursor }
+				}
+			}
+		}
+	}
+`;
+
+const PROJECT_ISSUE_BATCH_SIZE = 50;
+
 const ADD_ITEM_MUTATION = `
 	mutation($project: ID!, $content: ID!) {
 		addProjectV2ItemById(input: { projectId: $project, contentId: $content }) {
@@ -147,6 +219,17 @@ export function createProjectStatusClient({
 		method: 'POST', headers, body: JSON.stringify({ query, variables }),
 	}, { graphql: true, readOnly: isReadOnlyGraphQL(query) });
 
+	const parseProjectMetadata = (project) => {
+		if (!project) throw new Error('PROJECT_NOT_FOUND_OR_UNAVAILABLE');
+		const statusField = project.fields.nodes.find((field) => field.name === 'Status' && field.options);
+		if (!statusField) throw new Error('PROJECT_STATUS_FIELD_NOT_FOUND');
+		const options = new Map(statusField.options.map((option) => [option.name, option.id]));
+		for (const status of PROJECT_STATUSES) {
+			if (!options.has(status)) throw new Error(`PROJECT_STATUS_OPTION_NOT_FOUND: ${status}`);
+		}
+		return { id: project.id, statusField, options };
+	};
+
 	const getProject = async () => {
 		const items = [];
 		let after = null;
@@ -159,13 +242,40 @@ export function createProjectStatusClient({
 			after = project.items.pageInfo.hasNextPage ? project.items.pageInfo.endCursor : null;
 		} while (after);
 
-		const statusField = project.fields.nodes.find((field) => field.name === 'Status' && field.options);
-		if (!statusField) throw new Error('PROJECT_STATUS_FIELD_NOT_FOUND');
-		const options = new Map(statusField.options.map((option) => [option.name, option.id]));
-		for (const status of PROJECT_STATUSES) {
-			if (!options.has(status)) throw new Error(`PROJECT_STATUS_OPTION_NOT_FOUND: ${status}`);
+		return { ...parseProjectMetadata(project), items };
+	};
+
+	const getProjectForIssues = async (issueNodeIds) => {
+		const ids = [...new Set(issueNodeIds.filter((id) => typeof id === 'string' && id))];
+		let meta = null;
+		const items = [];
+		const collectIssueItems = async (node) => {
+			if (!node?.id || !node.projectItems) return;
+			const entries = [...node.projectItems.nodes];
+			let page = node.projectItems.pageInfo;
+			while (page?.hasNextPage) {
+				const next = await graphql(ISSUE_PROJECT_ITEMS_PAGE_QUERY, { id: node.id, after: page.endCursor });
+				const connection = next.node?.projectItems;
+				if (!connection) break;
+				entries.push(...connection.nodes);
+				page = connection.pageInfo;
+			}
+			for (const entry of entries) {
+				if (entry.project?.id === meta.id) {
+					items.push({ id: entry.id, content: { id: node.id }, fieldValues: entry.fieldValues });
+				}
+			}
+		};
+		for (let offset = 0; offset < ids.length || !meta; offset += PROJECT_ISSUE_BATCH_SIZE) {
+			const batch = ids.slice(offset, offset + PROJECT_ISSUE_BATCH_SIZE);
+			const data = !meta
+				? await graphql(PROJECT_FOR_ISSUES_QUERY, { login: projectOwner, number: projectNumber, ids: batch })
+				: await graphql(ISSUE_PROJECT_ITEMS_BATCH_QUERY, { ids: batch });
+			if (!meta) meta = parseProjectMetadata(data.user?.projectV2);
+			for (const node of data.nodes ?? []) await collectIssueItems(node);
+			if (offset + PROJECT_ISSUE_BATCH_SIZE >= ids.length) break;
 		}
-		return { id: project.id, statusField, options, items };
+		return { ...meta, items };
 	};
 
 	const setProjectStatus = async (project, itemId, status, previousStatus) => {
@@ -202,7 +312,7 @@ export function createProjectStatusClient({
 				completed += 1;
 			}
 			for (const label of changes.remove) {
-				await rest(`/issues/${issue.number}/labels/${encodeURIComponent(label)}`, { method: 'DELETE' });
+				await rest(`/issues/${issue.number}/labels/${encodeURIComponent(label)}`, { method: 'DELETE', allowNotFound: true });
 				completed += 1;
 			}
 		} catch {
@@ -234,6 +344,7 @@ export function createProjectStatusClient({
 
 	return {
 		getProject,
+		getProjectForIssues,
 		readIssue: (number, options) => rest(`/issues/${number}`, options),
 		setIssueStatusLabel,
 		setProjectStatus,
