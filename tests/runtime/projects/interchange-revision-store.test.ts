@@ -1251,7 +1251,7 @@ test("SIGKILL interruption of a real publishing process after claim sync leaves 
           await baseFs.syncDir(dir);
           if (dir === join(storeDir, "claims")) {
             process.stdout.write("CLAIM_SYNCED\\n");
-            await new Promise(() => {});
+            await new Promise((resolve) => setTimeout(resolve, 60_000));
           }
         },
       };

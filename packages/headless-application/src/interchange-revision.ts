@@ -81,7 +81,7 @@ export function buildHeadlessInterchangeManifest(
   compiled: TimelineIrToFcpxmlResult,
   options: BuildHeadlessInterchangeManifestOptions = {},
 ): InterchangeSubsetManifest {
-  const sourceVerification = options.sourceVerification ?? "verified-local-bytes";
+  const sourceVerification = options.sourceVerification ?? "caller-asserted-unverified";
   const documentLocalIds: InterchangeDocumentLocalId[] = [
     { elementKind: "format", localId: "r1", scope: "document-local" },
     {

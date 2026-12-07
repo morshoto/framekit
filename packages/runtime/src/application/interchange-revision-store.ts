@@ -938,8 +938,6 @@ export class FileInterchangeRevisionStore implements InterchangeRevisionStore {
       await this.assertOutputPathSafeAndAbsent(resolvedOutputPath, prepared.envelope.manifest.originalSources);
     }
 
-    await this.ensureDirectories();
-
     const claim: InterchangePublicationClaim = {
       schemaVersion: 1,
       revisionId: prepared.envelope.revisionId,
@@ -950,11 +948,27 @@ export class FileInterchangeRevisionStore implements InterchangeRevisionStore {
       ...(resolvedOutputPath !== undefined ? { publishedPath: resolvedOutputPath } : {}),
     };
     const claimBytes = Buffer.from(`${stableJson(claim)}\n`, "utf8");
+    const envelopeBytes = Buffer.from(`${stableJson(prepared.envelope)}\n`, "utf8");
+    if (claimBytes.byteLength > MAX_CLAIM_BYTES) {
+      throw new InterchangeRevisionError(
+        "INTERCHANGE_INVALID_INPUT",
+        `serialized publication claim exceeds maximum size (${MAX_CLAIM_BYTES} bytes)`,
+        { byteLength: claimBytes.byteLength, maxBytes: MAX_CLAIM_BYTES },
+      );
+    }
+    if (envelopeBytes.byteLength > MAX_ENVELOPE_BYTES) {
+      throw new InterchangeRevisionError(
+        "INTERCHANGE_INVALID_INPUT",
+        `serialized revision envelope exceeds maximum size (${MAX_ENVELOPE_BYTES} bytes)`,
+        { byteLength: envelopeBytes.byteLength, maxBytes: MAX_ENVELOPE_BYTES },
+      );
+    }
 
-    // Boundary 1: Durable create-only claim marker
+    await this.ensureDirectories();
+
+    // Boundary 1: Durable atomic create-only claim marker (temp + sync + link + syncDir)
     try {
-      await this.fs.writeExclusiveAndSync(claimPath, claimBytes);
-      await this.fs.syncDir(this.claimsDir());
+      await this.writeCreateOnlyFile(claimPath, claimBytes);
     } catch (error) {
       if (isFsCode(error, "EEXIST")) {
         if (await this.pathExists(envelopePath)) {
@@ -985,6 +999,18 @@ export class FileInterchangeRevisionStore implements InterchangeRevisionStore {
         `could not create publication claim: ${prepared.envelope.revisionId}`,
         { revisionId: prepared.envelope.revisionId, boundary: "claim-write-sync" },
         { cause: error },
+      );
+    }
+
+    // Re-check envelope existence AFTER acquiring the claim so a concurrent writer
+    // that committed and cleaned up between preflight and claim cannot be masked.
+    if (await this.pathExists(envelopePath)) {
+      await this.unlinkIgnoreMissing(claimPath).catch(() => {});
+      await this.fs.syncDir(this.claimsDir()).catch(() => {});
+      throw new InterchangeRevisionError(
+        "INTERCHANGE_REVISION_EXISTS",
+        `interchange revision already exists: ${prepared.envelope.revisionId}`,
+        { revisionId: prepared.envelope.revisionId },
       );
     }
 
@@ -1053,7 +1079,6 @@ export class FileInterchangeRevisionStore implements InterchangeRevisionStore {
     }
 
     // Boundary 4: Durable create-only envelope commit
-    const envelopeBytes = Buffer.from(`${stableJson(prepared.envelope)}\n`, "utf8");
     try {
       await this.writeCreateOnlyFile(envelopePath, envelopeBytes);
     } catch (error) {
@@ -1205,6 +1230,20 @@ export class FileInterchangeRevisionStore implements InterchangeRevisionStore {
             reason: `published output file is missing or tampered: ${stored.envelope.artifact.publishedPath}`,
           };
         }
+      }
+      if (await this.pathExists(claimPath)) {
+        return {
+          status: "uncertain-incomplete",
+          revisionId,
+          observed: {
+            claimExists: true,
+            envelopeExists: true,
+            envelopeValid: true,
+            artifactExists: true,
+            artifactDigestMatches: true,
+          },
+          reason: "A publication claim appeared while inspecting this revision; re-inspect after concurrent writer settles.",
+        };
       }
       return {
         status: "complete",
