@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+	createProjectStatusClient,
+	PROJECT_STATUSES,
+} from '../../../scripts/sync-project-status.mjs';
+import {
 	classifyPullRequestEvent,
 	createPullRequestStatusSource,
 	createWorkflowRunGuard,
@@ -468,4 +472,103 @@ test('readPullRequestsByNumbers fetches only targeted PRs, batches competing PRs
 	const competing = await source.readPullRequestsByNumbers([101, 102, 103]);
 	assert.deepEqual(competing.map((pr) => [pr.number, pr.isDraft]), [[101, false], [102, true]]);
 	assert.equal(calls, 2);
+});
+
+test('getProjectForIssues fetches only targeted issues without paginating all Project items', async () => {
+	const done = { hasNextPage: false, endCursor: null };
+	const queries = [];
+	const options = PROJECT_STATUSES.map((name) => ({ id: `opt-${name}`, name }));
+	const client = createProjectStatusClient({
+		repository: REPO,
+		token: 'fixture',
+		fetchImpl: async (_url, init) => {
+			const { query, variables } = JSON.parse(init.body);
+			queries.push({ query, variables });
+			assert.equal(query.includes('items(first:'), false, 'targeted lookup must not paginate full project items');
+			if (query.includes('node(id: $id)')) {
+				assert.equal(variables.id, 'I_50');
+				assert.equal(variables.after, 'pi-p2');
+				return Response.json({
+					data: {
+						node: {
+							id: 'I_50',
+							projectItems: {
+								nodes: [
+									{
+										id: 'PVTI_50',
+										project: { id: 'PVT_3' },
+										fieldValues: { nodes: [{ name: 'In progress', field: { id: 'F_status', name: 'Status' } }] },
+									},
+								],
+								pageInfo: done,
+							},
+						},
+					},
+				});
+			}
+			assert.deepEqual(variables.ids, ['I_50', 'I_51']);
+			return Response.json({
+				data: {
+					user: {
+						projectV2: {
+							id: 'PVT_3',
+							fields: { nodes: [{ __typename: 'ProjectV2SingleSelectField', id: 'F_status', name: 'Status', options }] },
+						},
+					},
+					nodes: [
+						{
+							id: 'I_50',
+							projectItems: {
+								nodes: [
+									{
+										id: 'PVTI_other',
+										project: { id: 'PVT_99' },
+										fieldValues: { nodes: [] },
+									},
+								],
+								pageInfo: { hasNextPage: true, endCursor: 'pi-p2' },
+							},
+						},
+						{
+							id: 'I_51',
+							projectItems: {
+								nodes: [],
+								pageInfo: done,
+							},
+						},
+					],
+				},
+			});
+		},
+	});
+
+	const project = await client.getProjectForIssues(['I_50', 'I_51', 'I_50']);
+	assert.equal(project.id, 'PVT_3');
+	assert.equal(project.statusField.id, 'F_status');
+	assert.equal(client.projectItemForIssue(project, 'I_50')?.id, 'PVTI_50');
+	assert.equal(client.projectItemForIssue(project, 'I_51'), undefined);
+	assert.equal(queries.length, 2);
+});
+
+test('setIssueStatusLabel tolerates 404 when Assign concurrently removes the previous status label', async () => {
+	const calls = [];
+	const client = createProjectStatusClient({
+		repository: REPO,
+		token: 'fixture',
+		fetchImpl: async (url, init) => {
+			calls.push([init.method, new URL(url).pathname]);
+			if (init.method === 'POST') return new Response('{}', { status: 200 });
+			if (init.method === 'DELETE') return new Response('{"message":"Label does not exist"}', { status: 404 });
+			throw new Error(`Unexpected call: ${init.method} ${url}`);
+		},
+	});
+
+	await client.setIssueStatusLabel(
+		{ number: 50, labels: [{ name: 'Status: In progress' }] },
+		'In review',
+	);
+	assert.deepEqual(calls, [
+		['POST', '/repos/morshoto/framekit/issues/50/labels'],
+		['DELETE', '/repos/morshoto/framekit/issues/50/labels/Status%3A%20In%20progress'],
+	]);
 });
