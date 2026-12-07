@@ -73,6 +73,30 @@ test('static content works with JavaScript disabled and missing routes return 40
   await context.close();
 });
 
+test('missing routes keep chrome, the chosen theme, and recovery paths', async ({ page, site, isMobile }) => {
+  const failures = [];
+  page.on('pageerror', error => failures.push(error.message));
+  await page.goto(`${site}/en/docs/introduction/`);
+  await page.evaluate(() => localStorage.setItem('framekit-docs-theme', 'dark'));
+  const response = await page.goto(`${site}/definitely-not-a-page/`, { waitUntil: 'networkidle' });
+  expect(response.status()).toBe(404);
+  await expect(page).toHaveTitle('Page not found | Framekit Docs');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  const header = page.getByRole('banner');
+  await expect(header.getByRole('link', { name: /Framekit/ })).toBeVisible();
+  if (!isMobile) await expect(header.getByRole('link', { name: 'GitHub' })).toBeVisible();
+  await expect(header.getByRole('button', { name: 'Switch to light theme' })).toBeVisible();
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await page.getByRole('main').getByRole('button', { name: 'Search the documentation' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Search documentation' });
+  await dialog.getByRole('combobox').fill('install');
+  await expect(dialog.locator('[role=option][href*="/en/docs/installation/"]').first()).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.getByRole('list', { name: 'Suggested pages' }).getByRole('link', { name: /Quick Start/ }).click();
+  await expect(page).toHaveURL(/\/en\/docs\/quick-start\/$/);
+  expect(failures).toEqual([]);
+});
+
 test('article navigation, anchors, pager, and history', async ({ page, site }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`${site}/en/docs/introduction/`);
