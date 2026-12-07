@@ -11,8 +11,49 @@ export interface PullRequestStatusSnapshot {
 export interface PullRequestStatusSource {
 	readOpenPullRequests(): Promise<PullRequestStatusSnapshot[]>;
 }
+export type PullRequestEventPlan =
+	| { mode: 'full'; reason: string }
+	| {
+		mode: 'targeted';
+		reason: string;
+		pullRequestNumbers: number[];
+		commitSha: string | null;
+		hintIssueNumbers: number[];
+		includeClosedTargetLinks: boolean;
+	};
+
+export type RunContinuityResult =
+	| { safeForTargeted: true; reason: 'predecessor-succeeded'; predecessorRunNumber: number }
+	| { safeForTargeted: false; reason: string };
+
+export interface WorkflowRunGuard {
+	checkContinuity(): Promise<RunContinuityResult>;
+}
+
 export function choosePullRequestStatus(pr: Omit<PullRequestStatusSnapshot, 'number' | 'issueNumbers'>): ProjectStatus;
 export function extractLinkedIssueNumbers(body: string, repository: string): number[];
+export function classifyPullRequestEvent(options: {
+	eventName?: string;
+	event?: Record<string, unknown> | null;
+	repository: string;
+}): PullRequestEventPlan;
+export function evaluateRunContinuity(options: {
+	runs?: Array<{ id?: number; run_number?: number; status?: string; conclusion?: string | null }> | null;
+	currentRunId?: number;
+	currentRunNumber?: number;
+	currentRunAttempt?: number;
+}): RunContinuityResult;
+export function createWorkflowRunGuard(options: {
+	repository?: string;
+	token?: string;
+	runId?: number;
+	runNumber?: number;
+	runAttempt?: number;
+	workflowFile?: string;
+	apiUrl?: string;
+	fetchImpl?: typeof fetch;
+	log?: (message: string) => void;
+}): WorkflowRunGuard;
 export function createPullRequestStatusSource(options: {
 	repository: string;
 	token: string;

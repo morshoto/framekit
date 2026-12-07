@@ -15,6 +15,7 @@ export function choosePullRequestStatus({ mergeable, mergeStateStatus, isDraft, 
 }
 
 export function extractLinkedIssueNumbers(body, repository) {
+	if (typeof body !== 'string' || !body) return [];
 	const numbers = new Set();
 	const escaped = repository.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 	const references = new RegExp(`(?:^|[\\s([,:;])#([1-9]\\d*)\\b|(?:^|[\\s([,:;])${escaped}#([1-9]\\d*)\\b|https://github\\.com/${escaped}/issues/([1-9]\\d*)\\b`, 'g');
@@ -23,6 +24,168 @@ export function extractLinkedIssueNumbers(body, repository) {
 		if (Number.isSafeInteger(number)) numbers.add(number);
 	}
 	return [...numbers];
+}
+
+const COMMIT_SHA_PATTERN = /^[0-9a-f]{40}$/i;
+const DIRECT_PR_EVENTS = new Set([
+	'pull_request_target',
+	'pull_request',
+	'pull_request_review',
+	'pull_request_review_comment',
+]);
+
+export function classifyPullRequestEvent({ eventName, event, repository }) {
+	if (!eventName || !event || typeof event !== 'object') {
+		return { mode: 'full', reason: 'missing-event' };
+	}
+	if (eventName === 'push') return { mode: 'full', reason: 'base-branch-push' };
+	if (eventName === 'schedule') return { mode: 'full', reason: 'scheduled-repair' };
+	if (eventName === 'workflow_dispatch') return { mode: 'full', reason: 'manual-dispatch' };
+
+	if (DIRECT_PR_EVENTS.has(eventName)) {
+		const prNumber = event.pull_request?.number;
+		if (!Number.isSafeInteger(prNumber) || prNumber <= 0) {
+			return { mode: 'full', reason: 'missing-pr-number' };
+		}
+		const action = typeof event.action === 'string' && event.action ? event.action : 'event';
+		const isLifecycleEvent = eventName === 'pull_request_target' || eventName === 'pull_request';
+		const hints = new Set();
+		if (isLifecycleEvent && action === 'edited' && typeof event.changes?.body?.from === 'string') {
+			for (const number of extractLinkedIssueNumbers(event.changes.body.from, repository)) hints.add(number);
+		}
+		if (isLifecycleEvent && action === 'closed' && typeof event.pull_request?.body === 'string') {
+			for (const number of extractLinkedIssueNumbers(event.pull_request.body, repository)) hints.add(number);
+		}
+		return {
+			mode: 'targeted',
+			reason: `${eventName}:${action}`,
+			pullRequestNumbers: [prNumber],
+			commitSha: null,
+			hintIssueNumbers: [...hints],
+			includeClosedTargetLinks: isLifecycleEvent && (action === 'closed' || action === 'edited'),
+		};
+	}
+
+	if (eventName === 'workflow_run') {
+		const run = event.workflow_run;
+		if (!run || typeof run !== 'object') return { mode: 'full', reason: 'missing-workflow-run' };
+		const prNumbers = Array.isArray(run.pull_requests)
+			? [...new Set(run.pull_requests.map((pr) => pr?.number).filter((n) => Number.isSafeInteger(n) && n > 0))]
+			: [];
+		const commitSha = typeof run.head_sha === 'string' && COMMIT_SHA_PATTERN.test(run.head_sha) ? run.head_sha : null;
+		if (prNumbers.length > 0) {
+			return {
+				mode: 'targeted',
+				reason: 'workflow_run:pull_requests',
+				pullRequestNumbers: prNumbers,
+				commitSha,
+				hintIssueNumbers: [],
+				includeClosedTargetLinks: false,
+			};
+		}
+		if (commitSha) {
+			return {
+				mode: 'targeted',
+				reason: 'workflow_run:head_sha',
+				pullRequestNumbers: [],
+				commitSha,
+				hintIssueNumbers: [],
+				includeClosedTargetLinks: false,
+			};
+		}
+		return { mode: 'full', reason: 'ambiguous-workflow-run' };
+	}
+
+	if (eventName === 'status') {
+		const commitSha = typeof event.sha === 'string' && COMMIT_SHA_PATTERN.test(event.sha) ? event.sha : null;
+		if (!commitSha) return { mode: 'full', reason: 'missing-status-sha' };
+		return {
+			mode: 'targeted',
+			reason: 'status:sha',
+			pullRequestNumbers: [],
+			commitSha,
+			hintIssueNumbers: [],
+			includeClosedTargetLinks: false,
+		};
+	}
+
+	return { mode: 'full', reason: 'ambiguous-event' };
+}
+
+export function evaluateRunContinuity({ runs, currentRunId, currentRunNumber, currentRunAttempt = 1 }) {
+	if (!Number.isSafeInteger(currentRunNumber) || currentRunNumber <= 1) {
+		return { safeForTargeted: false, reason: 'initial-or-unknown-run' };
+	}
+	if (Number.isSafeInteger(currentRunAttempt) && currentRunAttempt > 1) {
+		return { safeForTargeted: false, reason: 'rerun-attempt' };
+	}
+	if (!Array.isArray(runs) || runs.length === 0) {
+		return { safeForTargeted: false, reason: 'missing-run-history' };
+	}
+	const earlierRuns = runs.filter(
+		(run) => run && run.id !== currentRunId && Number.isSafeInteger(run.run_number) && run.run_number < currentRunNumber,
+	);
+	if (earlierRuns.some((run) => run.status !== 'completed')) {
+		return { safeForTargeted: false, reason: 'earlier-run-active' };
+	}
+	const previous = earlierRuns.find((run) => run.run_number === currentRunNumber - 1);
+	if (!previous) {
+		return { safeForTargeted: false, reason: 'predecessor-missing' };
+	}
+	if (previous.conclusion !== 'success') {
+		return { safeForTargeted: false, reason: `predecessor-${previous.conclusion ?? 'incomplete'}` };
+	}
+	return { safeForTargeted: true, reason: 'predecessor-succeeded', predecessorRunNumber: previous.run_number };
+}
+
+export function createWorkflowRunGuard({
+	repository,
+	token,
+	runId,
+	runNumber,
+	runAttempt = 1,
+	workflowFile = 'project-pr-status.yml',
+	apiUrl = 'https://api.github.com',
+	fetchImpl = fetch,
+	log = console.log,
+}) {
+	const request = createGitHubRequestPolicy({ fetchImpl, log });
+	const apiRoot = apiUrl.replace(/\/$/, '');
+	return {
+		async checkContinuity() {
+			if (!Number.isSafeInteger(runNumber) || runNumber <= 1) {
+				return { safeForTargeted: false, reason: 'initial-or-unknown-run' };
+			}
+			if (Number.isSafeInteger(runAttempt) && runAttempt > 1) {
+				return { safeForTargeted: false, reason: 'rerun-attempt' };
+			}
+			if (!repository || !/^[^/]+\/[^/]+$/.test(repository) || !token) {
+				return { safeForTargeted: false, reason: 'missing-actions-token' };
+			}
+			try {
+				const data = await request(
+					`${apiRoot}/repos/${repository}/actions/workflows/${encodeURIComponent(workflowFile)}/runs?per_page=20`,
+					{
+						method: 'GET',
+						headers: {
+							Accept: 'application/vnd.github+json',
+							Authorization: `Bearer ${token}`,
+							'X-GitHub-Api-Version': '2022-11-28',
+						},
+					},
+					{ readOnly: true },
+				);
+				return evaluateRunContinuity({
+					runs: data?.workflow_runs,
+					currentRunId: runId,
+					currentRunNumber: runNumber,
+					currentRunAttempt: runAttempt,
+				});
+			} catch {
+				return { safeForTargeted: false, reason: 'run-history-unavailable' };
+			}
+		},
+	};
 }
 
 const PAGE_INFO = 'pageInfo { hasNextPage endCursor }';
