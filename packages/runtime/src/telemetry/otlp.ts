@@ -368,10 +368,11 @@ export class LocalOtlpHttpExporter implements TelemetryExporter {
         resolve(result);
       };
 
+      const hostname = url.hostname.replace(/^\[|\]$/g, "");
       const request = http.request(
         {
           protocol: "http:",
-          hostname: url.hostname,
+          hostname,
           port: url.port ? Number(url.port) : 80,
           path: url.pathname,
           method: "POST",

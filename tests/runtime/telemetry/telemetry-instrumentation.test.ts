@@ -490,3 +490,45 @@ test("createNoopTelemetry exports stable no-op contract", async () => {
   await noop.shutdown();
   assert.equal(noop.getDiagnostics().active, false);
 });
+
+test("local HTTP exporter delivers OTLP JSON to IPv6 loopback ([::1]) collector", async () => {
+  const received: OtlpExportMetricsServiceRequest[] = [];
+  const collector = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+    req.on("end", () => {
+      received.push(JSON.parse(Buffer.concat(chunks).toString("utf8")) as OtlpExportMetricsServiceRequest);
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end("{}");
+    });
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    collector.once("error", reject);
+    collector.listen(0, "::1", () => {
+      collector.off("error", reject);
+      resolve();
+    });
+  });
+  const address = collector.address();
+  assert.ok(address && typeof address === "object");
+
+  try {
+    const telemetry = createTelemetry({
+      mode: "local",
+      endpoint: `http://[::1]:${address.port}/v1/metrics`,
+      exportIntervalMs: 0,
+      collectProcessMetrics: false,
+    });
+    telemetry.recordServerStart({ transport: "stdio", editorMode: "fixture", installChannel: "source" });
+    await telemetry.flush();
+    await telemetry.shutdown();
+
+    assert.equal(received.length, 1);
+    assert.equal(telemetry.getDiagnostics().exportSuccesses, 1);
+    assert.equal(telemetry.getDiagnostics().exportFailures, 0);
+    assert.deepEqual(validateOtlpExportPayload(received[0]!, { mode: "local" }), { valid: true });
+  } finally {
+    await new Promise<void>((resolve) => collector.close(() => resolve()));
+  }
+});
