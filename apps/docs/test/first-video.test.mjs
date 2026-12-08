@@ -102,14 +102,42 @@ test('distinguishes current local MCP evidence from the plugin run', async () =>
   assert.match(guide, /framekit-local[^\n]*not[^\n]*published.plugin/i);
 });
 
-test('candidate music workflow configures source audio analysis', async () => {
+test('published interview short walkthrough installs v0.3.0 without candidate caveats', async () => {
   const guide = await read('../content/docs/en/your-first-video.mdx');
-  const candidate = guide.split('## Candidate: review an interview short')[1];
-  assert.ok(candidate, 'candidate walkthrough exists');
-  const config = candidate.match(/```toml\n([\s\S]*?)```/)?.[1];
-  assert.ok(config, 'candidate client configuration exists');
+  const walkthrough = guide.split('## Review an interview short')[1];
+  assert.ok(walkthrough, 'published interview short walkthrough exists');
+  assert.doesNotMatch(guide, /^## Candidate:/m);
+  assert.doesNotMatch(guide, /morshoto-framekit-0\.3\.0\.tgz/);
+  assert.doesNotMatch(guide, /d24989ac/);
+  assert.doesNotMatch(guide, /do not assert that 0\.3\.0 has been published/i);
+  assert.doesNotMatch(guide, /not yet been independently exercised/i);
+  assert.match(walkthrough, /npm install --prefix client --no-save --no-package-lock @morshoto\/framekit@0\.3\.0 @modelcontextprotocol\/sdk@1\.32\.2/);
+  assert.match(walkthrough, /3183c31c93fba54e1d5df23a5199451f4e8502af/);
+});
+
+test('interview short walkthrough configures source audio analysis and preserves boundaries', async () => {
+  const guide = await read('../content/docs/en/your-first-video.mdx');
+  const walkthrough = guide.split('## Review an interview short')[1];
+  assert.ok(walkthrough, 'published interview short walkthrough exists');
+  const config = walkthrough.match(/```toml\n([\s\S]*?)```/)?.[1];
+  assert.ok(config, 'walkthrough client configuration exists');
+  assert.match(config, /^\[mcp_servers\.framekit-tutorial\]$/m);
+  assert.doesNotMatch(config, /framekit-candidate/);
   assert.match(config, /^FRAMEKIT_AUDIO_ANALYZER = "\/absolute\/path\/to\/runtime\/ffmpeg-audio-backend\.py"$/m);
   assert.match(config, /^FRAMEKIT_AUDIO_ANALYZER_VERSION = "[^"]+"$/m);
-  assert.match(candidate, /audio backend requires Python 3\.9 or newer/);
-  assert.match(candidate, /source.audio analysis[^.]*not[^.]*audib/i);
+  assert.match(walkthrough, /audio backend requires Python 3\.9 or newer/);
+  assert.match(walkthrough, /source.audio analysis[^.]*not[^.]*audib/i);
+  assert.match(walkthrough, /FCPXML is an interchange artifact, not\s+proof of import, playback, editability or Undo in Final Cut Pro/i);
+});
+
+test('interview short walkthrough provides a bounded prompt and verified observations', async () => {
+  const guide = await read('../content/docs/en/your-first-video.mdx');
+  const walkthrough = guide.split('## Review an interview short')[1];
+  assert.ok(walkthrough, 'published interview short walkthrough exists');
+  assert.doesNotMatch(walkthrough, /29\s+caption/i);
+  assert.match(walkthrough, /10-second/i);
+  assert.match(walkthrough, /300 decoded video frames/i);
+  assert.match(walkthrough, /10\.000000/);
+  assert.match(walkthrough, /d4d3ea4e5d486b0fd7750e6e697e6dd059337e4d084bf7a4caab0619dcdf4dff/);
+  assert.match(walkthrough, /2965a6f3eb0ee48ed75b98e1742b6fe8cf93cd2c9e03ab8d5581d743df261597/);
 });

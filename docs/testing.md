@@ -382,6 +382,14 @@ Dialogue normalization requires the runner's complete declared Skill
 capability set before it can record headed-native evidence.
 
 The separate Basic Final Cut Editing MVP fixture gate is not native proof.
+The neutral Skill conformance gate in
+`tests/workflows/basic-editing/skill-conformance.test.ts` exercises the
+editor-independent `fixture.add-marker` Skill across in-memory and FCPXML
+adapters through both `@framekit/runtime` and the generic MCP tools
+(`skill.list`, `skill.inspect`, `skill.preview`, `skill.execute`), including
+expired/reused/unknown/stale preview token rejection, complete transaction
+rollback on verification failure, and fail-closed unavailability in
+metadata-only live mode.
 For optional incremental-sync headed validation, use
 `pnpm run test:final-cut-incremental-sync-headed` with a disposable
 `FRAMEKIT_FINAL_CUT_E2E_PROJECT`, `FRAMEKIT_FINAL_CUT_E2E_PROJECT_ID`,
