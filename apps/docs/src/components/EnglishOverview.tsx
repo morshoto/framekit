@@ -2,6 +2,7 @@ import Link from "next/link";
 import { DocsLayout } from "./DocsLayout";
 import { getNavigationGroups } from "../lib/docs/source";
 import { GitHubCommunity } from "./GitHubCommunity";
+import { GitHubStarCta } from "./GitHubStarCta";
 import { WorkflowDemo } from "./WorkflowDemo";
 import styles from "./EnglishOverview.module.scss";
 
@@ -182,7 +183,7 @@ export function EnglishOverview() {
         </section>
         <footer>
           <span>Framekit · Open source video editing tools</span>
-          <a href="https://github.com/morshoto/framekit">GitHub ↗</a>
+          <GitHubStarCta placement="footer" locale="en" />
         </footer>
       </div>
     </DocsLayout>

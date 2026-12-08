@@ -22,6 +22,7 @@ interface CtaCopy {
   articlePrompt: string;
   articleAction: string;
   headerAction: string;
+  headerAriaLabel: string;
   footerPrompt: string;
   footerAction: string;
   ariaLabel: string;
@@ -34,6 +35,7 @@ const copyByLocale: Record<Locale, CtaCopy> = {
       'Was this guide helpful? Support Framekit by giving it a star on GitHub.',
     articleAction: 'Star on GitHub',
     headerAction: 'Star on GitHub',
+    headerAriaLabel: 'Star on GitHub (opens in a new tab)',
     footerPrompt: 'Support Framekit:',
     footerAction: 'Star on GitHub',
     ariaLabel: 'Star Framekit on GitHub (opens in a new tab)',
@@ -44,6 +46,7 @@ const copyByLocale: Record<Locale, CtaCopy> = {
       'このガイドは役に立ちましたか？GitHub でスターを付けて Framekit を応援できます。',
     articleAction: 'GitHub でスターを付ける',
     headerAction: 'GitHub でスター',
+    headerAriaLabel: 'GitHub でスターを付ける（新しいタブで開きます）',
     footerPrompt: 'Framekit を応援する:',
     footerAction: 'GitHub でスターを付ける',
     ariaLabel: 'GitHub で Framekit にスターを付ける（新しいタブで開きます）',
@@ -74,7 +77,7 @@ export function GitHubStarCta({
         href={GITHUB_REPOSITORY_URL}
         target="_blank"
         rel="noopener noreferrer"
-        aria-label={copy.ariaLabel}
+        aria-label={copy.headerAriaLabel}
         onClick={handleClick}
       >
         <span className={styles.star} aria-hidden="true">

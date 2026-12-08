@@ -44,7 +44,7 @@ it('renders voluntary Japanese copy for article, header, and footer placements',
   expect(screen.queryByRole('region')).not.toBeInTheDocument();
   expect(screen.queryByText(/このガイドは役に立ちましたか/)).not.toBeInTheDocument();
   const headerLink = screen.getByRole('link', {
-    name: 'GitHub で Framekit にスターを付ける（新しいタブで開きます）',
+    name: 'GitHub でスターを付ける（新しいタブで開きます）',
   });
   expect(headerLink).toHaveTextContent(/GitHub でスター/);
   expect(headerLink).toHaveAttribute('href', GITHUB_REPOSITORY_URL);
@@ -63,7 +63,7 @@ it('renders compact header and footer placements without creating a duplicate fo
   expect(screen.queryByRole('region')).not.toBeInTheDocument();
   expect(screen.queryByText(/Was this guide helpful/)).not.toBeInTheDocument();
   const headerLink = screen.getByRole('link', {
-    name: 'Star Framekit on GitHub (opens in a new tab)',
+    name: 'Star on GitHub (opens in a new tab)',
   });
   expect(headerLink).toHaveTextContent(/Star on GitHub/);
   expect(headerLink).toHaveAttribute('href', GITHUB_REPOSITORY_URL);
