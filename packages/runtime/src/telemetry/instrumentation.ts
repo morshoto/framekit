@@ -363,37 +363,38 @@ class LocalOtlpTelemetry implements FramekitTelemetry {
       this.intervalHandle = undefined;
     }
 
+    const deadline = performance.now() + this.config.shutdownTimeoutMs;
     const finalPayload = this.safeSnapshotBatch();
     this.closed = true;
 
-    const finalize = async () => {
+    const flushAndDrain = async () => {
       if (finalPayload) {
         await this.enqueueBatch(finalPayload);
       }
       if (this.drainPromise) {
         await this.drainPromise;
       }
-      await this.exporter.shutdown?.(this.config.shutdownTimeoutMs);
     };
 
-    let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
-    try {
-      await Promise.race([
-        finalize(),
-        new Promise<void>((resolve) => {
-          timeoutHandle = setTimeout(resolve, this.config.shutdownTimeoutMs);
-        }),
-      ]);
-    } catch {
-      // Fail open on shutdown.
-    } finally {
-      if (timeoutHandle) clearTimeout(timeoutHandle);
-      while (this.pendingQueue.length > 0) {
-        const dropped = this.pendingQueue.shift();
-        this.droppedBatches += 1;
-        dropped?.resolve();
+    await raceWithDeadline(flushAndDrain(), deadline);
+
+    while (this.pendingQueue.length > 0) {
+      const dropped = this.pendingQueue.shift();
+      this.droppedBatches += 1;
+      dropped?.resolve();
+    }
+
+    if (typeof this.exporter.shutdown === "function") {
+      const remainingMs = Math.max(0, Math.ceil(deadline - performance.now()));
+      let shutdownPromise: Promise<void> | undefined;
+      try {
+        shutdownPromise = Promise.resolve(this.exporter.shutdown(remainingMs)).catch(() => undefined);
+      } catch {
+        shutdownPromise = undefined;
       }
-      await this.exporter.shutdown?.(this.config.shutdownTimeoutMs).catch(() => undefined);
+      if (shutdownPromise && remainingMs > 0) {
+        await raceWithDeadline(shutdownPromise, deadline);
+      }
     }
   }
 
@@ -798,4 +799,23 @@ function findBucketIndex(bounds: readonly number[], value: number): number {
 
 function nowUnixNano(): string {
   return (BigInt(Date.now()) * 1_000_000n).toString();
+}
+
+async function raceWithDeadline(promise: Promise<void>, deadlineMs: number): Promise<void> {
+  const remainingMs = Math.max(0, Math.ceil(deadlineMs - performance.now()));
+  if (remainingMs === 0) {
+    void promise.catch(() => undefined);
+    return;
+  }
+  let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      promise.catch(() => undefined),
+      new Promise<void>((resolve) => {
+        timeoutHandle = setTimeout(resolve, remainingMs);
+      }),
+    ]);
+  } finally {
+    if (timeoutHandle) clearTimeout(timeoutHandle);
+  }
 }

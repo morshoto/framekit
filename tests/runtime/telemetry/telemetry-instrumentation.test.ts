@@ -532,3 +532,85 @@ test("local HTTP exporter delivers OTLP JSON to IPv6 loopback ([::1]) collector"
     await new Promise<void>((resolve) => collector.close(() => resolve()));
   }
 });
+
+test("shutdown invokes exporter.shutdown at most once and bounds hung exporter shutdown", async () => {
+  // 1. Normal shutdown calls exporter.shutdown exactly once.
+  let normalShutdownCalls = 0;
+  const normalExporter: TelemetryExporter = {
+    async export() {
+      return { ok: true, statusCode: 200 };
+    },
+    async shutdown() {
+      normalShutdownCalls += 1;
+    },
+  };
+  const normalTelemetry = createTelemetry({
+    mode: "local",
+    exporter: normalExporter,
+    exportIntervalMs: 0,
+    shutdownTimeoutMs: 200,
+    collectProcessMetrics: false,
+  });
+  normalTelemetry.recordServerStart({ transport: "stdio", editorMode: "fixture", installChannel: "source" });
+  await normalTelemetry.shutdown();
+  assert.equal(normalShutdownCalls, 1);
+
+  // 2. Shutdown timeout during hung export calls exporter.shutdown exactly once.
+  let releaseExport!: () => void;
+  const exportGate = new Promise<void>((resolve) => {
+    releaseExport = resolve;
+  });
+  let timeoutShutdownCalls = 0;
+  const slowExportExporter: TelemetryExporter = {
+    async export() {
+      await exportGate;
+      return { ok: true };
+    },
+    async shutdown() {
+      timeoutShutdownCalls += 1;
+    },
+  };
+  const slowExportTelemetry = createTelemetry({
+    mode: "local",
+    exporter: slowExportExporter,
+    exportIntervalMs: 0,
+    shutdownTimeoutMs: 80,
+    collectProcessMetrics: false,
+  });
+  slowExportTelemetry.recordServerStart({ transport: "stdio", editorMode: "fixture", installChannel: "source" });
+  const slowStart = performance.now();
+  await slowExportTelemetry.shutdown();
+  assert.ok(performance.now() - slowStart < 400);
+  assert.equal(timeoutShutdownCalls, 1);
+  releaseExport();
+
+  // 3. Hung custom exporter.shutdown still stays bounded by shutdownTimeoutMs and runs once.
+  let releaseShutdown!: () => void;
+  const shutdownGate = new Promise<void>((resolve) => {
+    releaseShutdown = resolve;
+  });
+  let hungShutdownCalls = 0;
+  const hungShutdownExporter: TelemetryExporter = {
+    async export() {
+      return { ok: true, statusCode: 200 };
+    },
+    async shutdown() {
+      hungShutdownCalls += 1;
+      await shutdownGate;
+    },
+  };
+  const hungShutdownTelemetry = createTelemetry({
+    mode: "local",
+    exporter: hungShutdownExporter,
+    exportIntervalMs: 0,
+    shutdownTimeoutMs: 80,
+    collectProcessMetrics: false,
+  });
+  hungShutdownTelemetry.recordServerStart({ transport: "stdio", editorMode: "fixture", installChannel: "source" });
+  const hungStart = performance.now();
+  await hungShutdownTelemetry.shutdown();
+  const hungElapsed = performance.now() - hungStart;
+  assert.ok(hungElapsed < 400, `expected bounded exporter shutdown, took ${hungElapsed}ms`);
+  assert.equal(hungShutdownCalls, 1);
+  releaseShutdown();
+});
