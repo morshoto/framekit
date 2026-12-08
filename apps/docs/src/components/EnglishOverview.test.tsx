@@ -69,3 +69,16 @@ it("retains search, theme, and language controls on the landing page", async () 
     screen.getByRole("dialog", { name: "Search documentation" }),
   ).toBeInTheDocument();
 });
+
+it("includes the GitHub star CTA in the single landing footer", () => {
+  render(<EnglishOverview />);
+  const footer = screen.getByRole("contentinfo");
+  const starLink = within(footer).getByRole("link", {
+    name: "Star Framekit on GitHub (opens in a new tab)",
+  });
+  expect(starLink).toHaveAttribute(
+    "href",
+    "https://github.com/morshoto/framekit",
+  );
+  expect(starLink).toHaveTextContent(/Star on GitHub/);
+});
