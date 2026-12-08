@@ -136,7 +136,7 @@ test('interview short walkthrough provides a bounded prompt and verified observa
   assert.ok(walkthrough, 'published interview short walkthrough exists');
   assert.doesNotMatch(walkthrough, /29\s+caption/i);
   assert.match(walkthrough, /10-second/i);
-  assert.match(walkthrough, /300 decoded\s+frames/i);
+  assert.match(walkthrough, /300 decoded video frames/i);
   assert.match(walkthrough, /10\.000000/);
   assert.match(walkthrough, /d4d3ea4e5d486b0fd7750e6e697e6dd059337e4d084bf7a4caab0619dcdf4dff/);
   assert.match(walkthrough, /2965a6f3eb0ee48ed75b98e1742b6fe8cf93cd2c9e03ab8d5581d743df261597/);
