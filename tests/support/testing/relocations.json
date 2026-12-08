@@ -3418,6 +3418,12 @@
     "tests/release-gate/native-editing.test.ts": [
       "\"in-progress release provenance requires successful deployment evidence for the tag SHA\"",
       "\"release job evidence survives failed-job reruns and selects the newest execution\""
+    ],
+    "tests/integration/skill-conformance.test.ts": [
+      "\"expired, reused, unknown, and stale preview tokens are rejected for the fixture Skill\"",
+      "\"verification failure rolls back the complete transaction on in-memory and FCPXML adapters\"",
+      "\"Skill handler verification failure rolls back the complete transaction\"",
+      "\"generic MCP release gate exercises discovery, parity, token checks, rollback, and fail-closed live mode\""
     ]
   },
   "identityDiscoveryCorrections": {
