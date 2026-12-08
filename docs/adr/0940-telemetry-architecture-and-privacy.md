@@ -179,6 +179,6 @@ These parameters are encoded in `TELEMETRY_POLICY` and govern downstream issues 
 
 ## Known limitations
 
-- This ADR and schema establish the contract only; runtime OpenTelemetry instrumentation (#941), local Grafana stack (#942), automated QA integration (#943), consent UX (#944), and GCP infrastructure (#945–#947) are not implemented here.
+- Shared runtime and MCP OpenTelemetry instrumentation (#941) is implemented for `off` and loopback `local` modes only; local Grafana stack (#942), automated QA integration (#943), consent UX (#944), and GCP infrastructure (#945–#947) remain unimplemented.
 - Aggregate metrics cannot measure unique users, retention, or per-user workflows by design.
 - Anonymous public HTTPS ingestion cannot cryptographically prevent a determined third party from submitting schema-valid synthetic counts; ingestion rate limits, budget caps, and anomaly review mitigate abuse without introducing client identity tracking.

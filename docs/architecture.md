@@ -524,3 +524,24 @@ compatible. The import-graph check restricts this entrypoint and headless
 application workflows to document modules within the Final Cut adapter,
 including transitive and type-only imports. Artifact round trips establish
 document compatibility; native acceptance still requires separate evidence.
+
+### OpenTelemetry instrumentation
+
+The shared telemetry module in `packages/runtime/src/telemetry/` implements
+registry-validated, zero-dependency OTLP/HTTP JSON metric export without
+relaxing `packages/runtime` external-dependency boundaries or enabling
+automatic host/environment resource detection. Resource attributes are
+restricted to explicit `service.name`, `service.version`,
+`deployment.environment.name`, and `framekit.telemetry.schema_version` values.
+
+`apps/mcp-server/src/telemetry.ts` instruments the MCP tool execution boundary
+using existing result contracts (distinguishing completed, rejected,
+unavailable, failed, cancelled, and uncertain native dispatch outcomes) rather
+than inferring success from MCP transport status. Default `off` mode leaves
+tool registration unwrapped and performs zero network I/O; `local` mode
+enforces loopback-only HTTP endpoints, bounded series cardinality, bounded
+export queues, bounded export/shutdown timeouts, fail-open editing semantics,
+and fail-closed export validation. Telemetry never writes to stdio, never
+modifies native recovery reservations, and does not establish native
+terminality. Production telemetry remains inactive until separate consent and
+activation gates pass.

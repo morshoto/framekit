@@ -75,6 +75,28 @@ project. `FRAMEKIT_FINAL_CUT_SOCKET` selects the local Workflow Extension
 socket. Inspect the reported capabilities before choosing an operation. A
 ready metadata-only bridge does not imply canonical timeline read or write.
 
+### Optional local OpenTelemetry metrics
+
+MCP telemetry is disabled by default (`FRAMEKIT_TELEMETRY_MODE=off`), sends
+zero network requests, and adds no background timers. For local contributor
+debugging or QA against a loopback OTLP/HTTP JSON collector:
+
+```sh
+FRAMEKIT_TELEMETRY_MODE=local \
+FRAMEKIT_TELEMETRY_OTLP_ENDPOINT=http://127.0.0.1:4318/v1/metrics \
+pnpm run mcp
+```
+
+Only credential-free `http:` loopback endpoints (`127.0.0.1`, `localhost`,
+`[::1]`) are accepted in `local` mode; non-loopback endpoints, unsupported
+modes, and `production` mode fail closed to `off`. Export failures and
+unreachable collectors drop batches silently without altering MCP tool results
+or stdio output. Telemetry records only bounded registry metrics from
+[ADR 0940](./adr/0940-telemetry-architecture-and-privacy.md) and never proves
+native receiver terminality or releases native reservations. Production
+consent UX, CLI commands, and cloud ingestion remain disabled until downstream
+milestones.
+
 Invalid MCP tool arguments return an error result with a JSON text payload
 containing `code: "INPUT_INVALID"` and an actionable `message`. Correct the
 named arguments using the tool's published input schema before retrying. Execute
