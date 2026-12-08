@@ -1576,6 +1576,28 @@
       "network": "none"
     },
     {
+      "path": "tests/mcp/tools/telemetry-mcp.test.ts",
+      "owner": "apps/mcp-server",
+      "tags": [
+        "contract",
+        "fixture-e2e",
+        "integration"
+      ],
+      "requires": [],
+      "reviewed": true,
+      "evidence": "fixture",
+      "dependsOn": [
+        "apps/mcp-server",
+        "packages/runtime",
+        "packages/testkit",
+        "adapters/final-cut/typescript"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/mcp/transport/fixture-mcp-smoke.test.ts",
       "owner": "scripts",
       "tags": [

@@ -33,8 +33,10 @@ import {
   type EditorIdentity,
   type EditTransaction,
   type EditTarget,
+  type FramekitTelemetry,
   type RuntimeCapabilities,
   type RoughCutPlan,
+  type TelemetryEditorMode,
   type TimelineFrameCapture,
   type TimelineIr,
   type TimelineIrEditOperation,
@@ -96,6 +98,7 @@ import { projectSnapshotFromTimelineIr } from "./headless-project-snapshot.js";
 import type { HeadlessDecisionPlanService, HeadlessDecisionRequest } from "./headless-decision-plan.js";
 import { chooseTimelineReadback } from "./readback-policy.js";
 import { registerSkillTools, skillPreviewResult } from "./tools/skills/register.js";
+import { instrumentMcpServerTools, resolveTelemetryEditorMode } from "./telemetry.js";
 
 export type { SessionMaterializationPublisher } from "./materialization-jobs.js";
 
@@ -1048,6 +1051,8 @@ export interface McpServerOptions {
   headlessDecisionPlans?: HeadlessDecisionPlanService;
   analysisEvidence?: { index: SemanticMediaIndexStore; artifacts: AnalysisArtifactStore;
     currentProvider(kind: "speech" | "vad" | "audio"): AnalyzerDescriptor | undefined | Promise<AnalyzerDescriptor | undefined> };
+  telemetry?: FramekitTelemetry;
+  editorMode?: TelemetryEditorMode;
 }
 
 export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOptions = {}): McpServer {
@@ -1121,6 +1126,11 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     { name: "framekit", version: FRAMEKIT_VERSION },
     { instructions: options.headlessProjects ? HEADLESS_FIRST_MCP_INSTRUCTIONS : EDITOR_FIRST_MCP_INSTRUCTIONS },
   );
+  const telemetryEditorMode = options.editorMode ?? resolveTelemetryEditorMode({
+    hasNativeEditor: Boolean(options.nativeEditor),
+    hasHeadlessProjects: Boolean(options.headlessProjects),
+  });
+  instrumentMcpServerTools(server, options.telemetry, telemetryEditorMode);
   const nativeTransitionAssets = new Map<string, NativeFinalCutTransitionMatch>();
   const sessions = options.sessionDirectory
     ? new EditingSessionRepository(options.sessionDirectory, options.sessionChangeSource)

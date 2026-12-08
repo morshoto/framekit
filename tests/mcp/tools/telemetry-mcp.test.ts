@@ -9,7 +9,11 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import type { FinalCutProjectPublisher, NativeFinalCutEditor } from "@framekit/final-cut";
+import {
+  FileCanonicalRecoveryGuard,
+  type FinalCutProjectPublisher,
+  type NativeFinalCutEditor,
+} from "@framekit/final-cut";
 import type { HeadlessProjectWorkflow } from "@framekit/headless-application";
 import {
   AgentVideoRuntime,
@@ -209,11 +213,16 @@ test("MCP instrumentation emits registry-conformant metrics for completed, rejec
   });
 
   try {
-    // 1. Completed connection status + failed connection status (non-error transport, unavailable contract).
+    // 1. Completed connection status + failed connection status (non-error transport, unavailable contract),
+    // plus direct server.registerTool (editor.inspect) and delegated skill tool (skill.list).
     const statusOk = await client.callTool({ name: "connection.status", arguments: {} });
     assert.equal(statusOk.isError, undefined);
     const statusDown = await client.callTool({ name: "connection.status", arguments: {} });
     assert.equal(statusDown.isError, undefined);
+    const inspected = await client.callTool({ name: "editor.inspect", arguments: {} });
+    assert.equal(inspected.isError, undefined);
+    const skills = await client.callTool({ name: "skill.list", arguments: {} });
+    assert.equal(skills.isError, undefined);
 
     // 2. Analysis completions (speech + audio).
     const speechRes = await client.callTool({ name: "speech.analyze", arguments: { mediaId: "media-1" } });
@@ -331,6 +340,7 @@ test("MCP instrumentation emits registry-conformant metrics for completed, rejec
     const execPoints = collectCounterPoints(exporter.payloads, "framekit.mcp.tool.executions");
     assert.equal(sumMatching(execPoints, { tool_family: "connection", outcome: "ok", editor_mode: "fixture" }), 1);
     assert.equal(sumMatching(execPoints, { tool_family: "connection", outcome: "unavailable", editor_mode: "fixture" }), 1);
+    assert.equal(sumMatching(execPoints, { tool_family: "skill", outcome: "ok", editor_mode: "fixture" }), 1);
     assert.equal(sumMatching(execPoints, { tool_family: "speech", outcome: "invalid_input", editor_mode: "fixture" }), 1);
     assert.equal(sumMatching(execPoints, { tool_family: "headless", outcome: "failed", editor_mode: "fixture" }), 1);
     assert.equal(sumMatching(execPoints, { tool_family: "headless", outcome: "unavailable", editor_mode: "fixture" }), 1);
@@ -646,5 +656,84 @@ test("MCP stdio protocol stays unaffected in local mode with live and unavailabl
     await unavailableTransport.close();
   } finally {
     await rm(stateDirectory, { recursive: true, force: true });
+  }
+});
+
+test("telemetry preserves native recovery reservations on uncertain dispatch and records cancelled calls", async () => {
+  const tempDir = await mkdtemp(join(os.tmpdir(), "framekit-telemetry-reservation-"));
+  const exporter = new InMemoryTelemetryExporter();
+  const telemetry = createTelemetry({
+    mode: "local",
+    exporter,
+    exportIntervalMs: 0,
+    collectProcessMetrics: false,
+  });
+
+  try {
+    const recoveryGuard = new FileCanonicalRecoveryGuard(join(tempDir, "pending.json"));
+    const nativeEditor = {
+      capabilities: () => ({ selectionEdit: true }),
+      inspect: async () => ({ readiness: { available: true } }),
+      edit: async () => {
+        throw new Error("FINAL_CUT_NATIVE_UNCERTAIN: dispatched without canonical readback");
+      },
+      undo: async () => {
+        const abortError = new Error("aborted by caller");
+        abortError.name = "AbortError";
+        throw abortError;
+      },
+    } as unknown as NativeFinalCutEditor;
+
+    const { client, close } = await connectMcp(createFixtureRuntime(), {
+      telemetry,
+      editorMode: "final_cut_native",
+      nativeEditor,
+      canonicalRecovery: recoveryGuard,
+    });
+    try {
+      const uncertain = await client.callTool({
+        name: "editor.native.edit",
+        arguments: { type: "rename-selected-clip", name: "Clip" },
+      });
+      assert.equal(uncertain.isError, true);
+
+      // Recovery reservation must remain intact after uncertain native dispatch.
+      const inspected = await recoveryGuard.inspectNativeReservation();
+      assert.ok(inspected?.reservationId, "telemetry must not clear or alter native reservation");
+
+      // A separate server without reservation verifies cancelled classification.
+      const cancelServer = await connectMcp(createFixtureRuntime(), {
+        telemetry,
+        editorMode: "final_cut_native",
+        nativeEditor,
+      });
+      try {
+        const cancelled = await cancelServer.client.callTool({
+          name: "editor.native.undo",
+          arguments: { operationId: "op-cancel" },
+        });
+        assert.equal(cancelled.isError, true);
+      } finally {
+        await cancelServer.close();
+      }
+
+      await telemetry.flush();
+      assert.equal(exporter.payloads.length, 1);
+      assert.deepEqual(validateOtlpExportPayload(exporter.payloads[0]!, { mode: "local" }), { valid: true });
+
+      const nativePoints = collectCounterPoints(exporter.payloads, "framekit.native.operations");
+      assert.equal(sumMatching(nativePoints, { phase: "attempted", outcome: "uncertain" }), 1);
+      assert.equal(sumMatching(nativePoints, { phase: "completed", outcome: "uncertain" }), 1);
+      assert.equal(sumMatching(nativePoints, { phase: "verified", outcome: "ok" }), 0);
+      assert.equal(sumMatching(nativePoints, { phase: "attempted", outcome: "cancelled" }), 1);
+
+      const execPoints = collectCounterPoints(exporter.payloads, "framekit.mcp.tool.executions");
+      assert.equal(sumMatching(execPoints, { tool_family: "editor", outcome: "cancelled", editor_mode: "final_cut_native" }), 1);
+    } finally {
+      await close();
+    }
+  } finally {
+    await telemetry.shutdown();
+    await rm(tempDir, { recursive: true, force: true });
   }
 });
