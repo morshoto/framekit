@@ -3424,6 +3424,10 @@
       "\"verification failure rolls back the complete transaction on in-memory and FCPXML adapters\"",
       "\"Skill handler verification failure rolls back the complete transaction\"",
       "\"generic MCP release gate exercises discovery, parity, token checks, rollback, and fail-closed live mode\""
+    ],
+    "tests/integration/release-gate-docs.test.ts": [
+      "\"architecture docs cover public Skill authoring without Final Cut-specific commands\"",
+      "\"testing docs record the neutral Skill conformance release gate\""
     ]
   },
   "identityDiscoveryCorrections": {
