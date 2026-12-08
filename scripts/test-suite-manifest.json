@@ -2887,6 +2887,24 @@
       "network": "none"
     },
     {
+      "path": "tests/runtime/telemetry/telemetry-instrumentation.test.ts",
+      "owner": "packages/runtime",
+      "reviewed": true,
+      "tags": [
+        "unit",
+        "contract"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "packages/runtime"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/runtime/timeline/duration-policy.test.ts",
       "owner": "apps/mcp-server",
       "tags": [
