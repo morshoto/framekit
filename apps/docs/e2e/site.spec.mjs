@@ -240,3 +240,33 @@ test('landing paths remain readable on narrow screens', async ({ page, site }) =
     await expect(page.getByRole('link', { name: /Work with a Framekit project/ })).toBeVisible();
   }
 });
+
+test('localized GitHub star CTA is accessible, keyboard focusable, and works without JavaScript', async ({ page, browser, site }) => {
+  await page.goto(`${site}/en/docs/introduction/`, { waitUntil: 'networkidle' });
+  const enRegion = page.getByRole('region', { name: 'Support Framekit on GitHub' });
+  await expect(enRegion).toBeVisible();
+  const enLink = enRegion.getByRole('link', { name: 'Star Framekit on GitHub (opens in a new tab)' });
+  await expect(enLink).toHaveAttribute('href', 'https://github.com/morshoto/framekit');
+  await expect(enLink).toHaveAttribute('target', '_blank');
+  await expect(enLink).toHaveAttribute('rel', 'noopener noreferrer');
+  await enLink.focus();
+  await expect(enLink).toBeFocused();
+
+  await page.goto(`${site}/ja/docs/introduction/`, { waitUntil: 'networkidle' });
+  const jaRegion = page.getByRole('region', { name: 'GitHub で Framekit を応援する' });
+  await expect(jaRegion).toBeVisible();
+  const jaLink = jaRegion.getByRole('link', { name: 'GitHub で Framekit にスターを付ける（新しいタブで開きます）' });
+  await expect(jaLink).toHaveAttribute('href', 'https://github.com/morshoto/framekit');
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+
+  const context = await browser.newContext({ javaScriptEnabled: false });
+  const staticPage = await context.newPage();
+  try {
+    await staticPage.goto(`${site}/en/docs/introduction/`);
+    await expect(
+      staticPage.getByRole('region', { name: 'Support Framekit on GitHub' }).getByRole('link', { name: /Star Framekit on GitHub/ }),
+    ).toHaveAttribute('href', 'https://github.com/morshoto/framekit');
+  } finally {
+    await context.close();
+  }
+});
