@@ -737,3 +737,159 @@ test("telemetry preserves native recovery reservations on uncertain dispatch and
     await rm(tempDir, { recursive: true, force: true });
   }
 });
+
+test("native telemetry never infers completion for non-terminal session jobs, blocked materializations, or opaque payloads", async () => {
+  const exporter = new InMemoryTelemetryExporter();
+  const telemetry = createTelemetry({
+    mode: "local",
+    exporter,
+    exportIntervalMs: 0,
+    collectProcessMetrics: false,
+  });
+
+  let cancelCalls = 0;
+  let nativeEditCalls = 0;
+  const nativeOperationSession = {
+    submit: async () => ({
+      jobId: "job-1",
+      state: "planned",
+      accepted: true,
+      completed: false,
+      verified: false,
+    }),
+    status: async () => ({
+      jobId: "job-1",
+      state: "executing",
+      accepted: true,
+      completed: false,
+      verified: false,
+    }),
+    retry: async () => ({
+      jobId: "job-1",
+      state: "waiting_for_final_cut",
+      accepted: true,
+      completed: false,
+      verified: false,
+    }),
+    cancel: async () => {
+      cancelCalls += 1;
+      if (cancelCalls === 1) {
+        return {
+          jobId: "job-1",
+          state: "executing",
+          accepted: true,
+          completed: false,
+          verified: false,
+          cancelRequested: true,
+        };
+      }
+      return {
+        jobId: "job-1",
+        state: "cancelled",
+        accepted: true,
+        completed: false,
+        verified: false,
+        cancelRequested: true,
+      };
+    },
+  } as unknown as NonNullable<McpServerOptions["nativeOperationSession"]>;
+
+  const nativeEditor = {
+    capabilities: () => ({ selectionEdit: true }),
+    inspect: async () => ({ readiness: { available: true } }),
+    edit: async () => {
+      nativeEditCalls += 1;
+      if (nativeEditCalls === 1) {
+        return { operationId: "op-opaque" };
+      }
+      if (nativeEditCalls === 2) {
+        return { status: "blocked", reason: "receiver-busy" };
+      }
+      return { operationId: "op-done", state: "completed", completed: true, verified: true };
+    },
+  } as unknown as NativeFinalCutEditor;
+
+  const { client, close } = await connectMcp(createFixtureRuntime(), {
+    telemetry,
+    editorMode: "final_cut_native",
+    nativeOperationSession,
+    nativeEditor,
+  });
+
+  try {
+    const baseRevision = { id: "rev-1", sequence: 1, timestamp: "2026-12-08T00:00:00Z" };
+    // 1. Queued/non-terminal session operations: attempted only.
+    const submitted = await client.callTool({
+      name: "editor.native.operation.submit",
+      arguments: {
+        operation: "disposable.rename-clip",
+        previewToken: "tok-1",
+        projectId: "proj-1",
+        sequenceId: "seq-1",
+        targetIdentity: "clip-1",
+        baseRevision,
+        idempotencyKey: "key-1",
+      },
+    });
+    assert.equal(submitted.isError, undefined);
+
+    const retried = await client.callTool({
+      name: "editor.native.operation.retry",
+      arguments: { jobId: "job-1" },
+    });
+    assert.equal(retried.isError, undefined);
+
+    const cancelPending = await client.callTool({
+      name: "editor.native.operation.cancel",
+      arguments: { jobId: "job-1" },
+    });
+    assert.equal(cancelPending.isError, undefined);
+
+    // 2. Terminal cancelled session job: attempted ok + completed cancelled.
+    const cancelTerminal = await client.callTool({
+      name: "editor.native.operation.cancel",
+      arguments: { jobId: "job-1" },
+    });
+    assert.equal(cancelTerminal.isError, undefined);
+
+    // 3. Opaque payload without explicit terminal status: attempted ok only.
+    const opaque = await client.callTool({
+      name: "editor.native.edit",
+      arguments: { type: "rename-selected-clip", name: "Opaque" },
+    });
+    assert.equal(opaque.isError, undefined);
+
+    // 4. Blocked payload: attempted unavailable only, tool outcome unavailable.
+    const blocked = await client.callTool({
+      name: "editor.native.edit",
+      arguments: { type: "rename-selected-clip", name: "Blocked" },
+    });
+    assert.equal(blocked.isError, undefined);
+
+    // 5. Explicit terminal completed + verified payload.
+    const terminal = await client.callTool({
+      name: "editor.native.edit",
+      arguments: { type: "rename-selected-clip", name: "Completed" },
+    });
+    assert.equal(terminal.isError, undefined);
+
+    await telemetry.flush();
+    assert.equal(exporter.payloads.length, 1);
+    assert.deepEqual(validateOtlpExportPayload(exporter.payloads[0]!, { mode: "local" }), { valid: true });
+
+    const nativePoints = collectCounterPoints(exporter.payloads, "framekit.native.operations");
+    // 6 attempted/ok (submit, retry, cancel-pending, cancel-terminal, opaque, terminal) + 1 attempted/unavailable (blocked)
+    assert.equal(sumMatching(nativePoints, { phase: "attempted", outcome: "ok" }), 6);
+    assert.equal(sumMatching(nativePoints, { phase: "attempted", outcome: "unavailable" }), 1);
+    // Only the explicit terminal completed payload records completed/ok + verified/ok; terminal cancel records completed/cancelled.
+    assert.equal(sumMatching(nativePoints, { phase: "completed", outcome: "ok" }), 1);
+    assert.equal(sumMatching(nativePoints, { phase: "completed", outcome: "cancelled" }), 1);
+    assert.equal(sumMatching(nativePoints, { phase: "verified", outcome: "ok" }), 1);
+
+    const execPoints = collectCounterPoints(exporter.payloads, "framekit.mcp.tool.executions");
+    assert.equal(sumMatching(execPoints, { tool_family: "editor", outcome: "unavailable", editor_mode: "final_cut_native" }), 1);
+  } finally {
+    await close();
+    await telemetry.shutdown();
+  }
+});

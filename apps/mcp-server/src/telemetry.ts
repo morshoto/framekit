@@ -459,11 +459,11 @@ function recordNativeOperationMetrics(
   outcome: TelemetryMcpToolOutcome,
 ): void {
   if (outcome === "invalid_input") return;
-  if (outcome === "cancelled") {
+  if (obs.aborted || isAbortError(obs.error) || isCancelledCode(errorCode)) {
     telemetry.recordNativeOperation({ phase: "attempted", outcome: "cancelled" });
     return;
   }
-  if (outcome === "unavailable") {
+  if (outcome === "unavailable" || isBlockedNativePayload(payload)) {
     telemetry.recordNativeOperation({ phase: "attempted", outcome: "unavailable" });
     return;
   }
@@ -483,24 +483,46 @@ function recordNativeOperationMetrics(
 
   if (isUncertainNativePayload(payload)) {
     telemetry.recordNativeOperation({ phase: "completed", outcome: "uncertain" });
+    if (isExplicitlyVerificationFailedNativePayload(payload)) {
+      telemetry.recordNativeOperation({ phase: "verified", outcome: "failed" });
+    }
     return;
   }
 
   const status = typeof payload?.status === "string" ? payload.status : undefined;
   const state = typeof payload?.state === "string" ? payload.state : undefined;
 
-  if (status === "ROLLED_BACK" || state === "rolled_back" || state === "failed") {
+  if (status === "ROLLED_BACK" || state === "rolled_back" || state === "failed" || status === "failed" || payload?.undone === false) {
     telemetry.recordNativeOperation({ phase: "completed", outcome: "failed" });
-  } else if (state === "cancelled") {
-    telemetry.recordNativeOperation({ phase: "completed", outcome: "cancelled" });
-  } else {
-    telemetry.recordNativeOperation({ phase: "completed", outcome: "ok" });
+    if (isExplicitlyVerificationFailedNativePayload(payload)) {
+      telemetry.recordNativeOperation({ phase: "verified", outcome: "failed" });
+    }
+    return;
   }
+
+  if (state === "cancelled" || status === "cancelled") {
+    telemetry.recordNativeOperation({ phase: "completed", outcome: "cancelled" });
+    return;
+  }
+
+  if (isNonTerminalNativePayload(payload, state, status)) {
+    return;
+  }
+
+  if (isExplicitlyVerificationFailedNativePayload(payload)) {
+    telemetry.recordNativeOperation({ phase: "completed", outcome: "uncertain" });
+    telemetry.recordNativeOperation({ phase: "verified", outcome: "failed" });
+    return;
+  }
+
+  if (!isExplicitlyTerminalCompletedNativePayload(payload, state, status)) {
+    return;
+  }
+
+  telemetry.recordNativeOperation({ phase: "completed", outcome: "ok" });
 
   if (isExplicitlyVerifiedNativePayload(payload)) {
     telemetry.recordNativeOperation({ phase: "verified", outcome: "ok" });
-  } else if (isExplicitlyVerificationFailedNativePayload(payload)) {
-    telemetry.recordNativeOperation({ phase: "verified", outcome: "failed" });
   }
 }
 
@@ -524,7 +546,7 @@ function classifyToolOutcome(
   const status = typeof payload?.status === "string" ? payload.status : undefined;
   const state = typeof payload?.state === "string" ? payload.state : undefined;
 
-  if (status === "unavailable" || state === "unavailable" || payload?.available === false) {
+  if (status === "unavailable" || state === "unavailable" || status === "blocked" || state === "blocked" || payload?.available === false) {
     return "unavailable";
   }
   if (status === "cancelled" || state === "cancelled") {
@@ -584,13 +606,60 @@ function isUncertainNativeError(code: string | undefined, payload: Record<string
   return upper.includes("UNCERTAIN") || upper.includes("PARTIAL_MUTATION") || upper.includes("DISPATCH_UNVERIFIED");
 }
 
+const NON_TERMINAL_NATIVE_STATES = new Set([
+  "planned",
+  "waiting_for_final_cut",
+  "executing",
+  "verifying",
+  "publishing",
+  "awaiting-confirmation",
+]);
+
+const NON_TERMINAL_NATIVE_STATUSES = new Set([
+  "planned",
+  "pending",
+  "in_progress",
+  "running",
+  "queued",
+]);
+
+function isBlockedNativePayload(payload: Record<string, unknown> | undefined): boolean {
+  if (!payload) return false;
+  return payload.state === "blocked" || payload.status === "blocked";
+}
+
+function isNonTerminalNativePayload(
+  payload: Record<string, unknown> | undefined,
+  state: string | undefined,
+  status: string | undefined,
+): boolean {
+  if (!payload) return true;
+  if (payload.completed === false) return true;
+  if (state && NON_TERMINAL_NATIVE_STATES.has(state)) return true;
+  if (status && NON_TERMINAL_NATIVE_STATUSES.has(status)) return true;
+  return false;
+}
+
+function isExplicitlyTerminalCompletedNativePayload(
+  payload: Record<string, unknown> | undefined,
+  state: string | undefined,
+  status: string | undefined,
+): boolean {
+  if (!payload) return false;
+  if (payload.completed === true) return true;
+  if (state === "completed" || state === "verified") return true;
+  if (status === "VERIFIED" || status === "completed") return true;
+  if (payload.undone === true) return true;
+  return isExplicitlyVerifiedNativePayload(payload);
+}
+
 function isUncertainNativePayload(payload: Record<string, unknown> | undefined): boolean {
   if (!payload) return false;
   const state = typeof payload.state === "string" ? payload.state : undefined;
   const status = typeof payload.status === "string" ? payload.status : undefined;
   if (state === "verification-pending" || state === "awaiting-final-cut") return true;
-  if (status === "uncertain" || status === "UNCERTAIN" || status === "applied-unverified") return true;
-  if (payload.uncertain === true || Boolean(payload.dispatchError)) return true;
+  if (status === "uncertain" || status === "UNCERTAIN" || status === "applied-unverified" || status === "partial") return true;
+  if (payload.uncertain === true || payload.partial === true || Boolean(payload.dispatchError)) return true;
   const readback = isPlainObject(payload.readback) ? payload.readback : undefined;
   if (readback?.status === "unverified") return true;
   if (payload.quiescence === "unproven" && !isExplicitlyVerifiedNativePayload(payload)) return true;
@@ -603,6 +672,14 @@ function isExplicitlyVerifiedNativePayload(payload: Record<string, unknown> | un
   if (verification?.verified === true || verification?.passed === true || verification?.status === "verified") {
     return true;
   }
+  const evidence = isPlainObject(payload.evidence) ? payload.evidence : undefined;
+  const evidenceVerification = isPlainObject(evidence?.verification) ? evidence.verification : undefined;
+  if (evidenceVerification?.status === "verified") {
+    return true;
+  }
+  if (payload.completed === true && payload.verified === true) {
+    return true;
+  }
   const result = isPlainObject(payload.result) ? payload.result : undefined;
   if (payload.state === "verified" && result?.verified === true) {
     return true;
@@ -613,7 +690,12 @@ function isExplicitlyVerifiedNativePayload(payload: Record<string, unknown> | un
 function isExplicitlyVerificationFailedNativePayload(payload: Record<string, unknown> | undefined): boolean {
   if (!payload) return false;
   const verification = isPlainObject(payload.verification) ? payload.verification : undefined;
-  return verification?.verified === false || verification?.passed === false || verification?.status === "failed";
+  if (verification?.verified === false || verification?.passed === false || verification?.status === "failed") {
+    return true;
+  }
+  const evidence = isPlainObject(payload.evidence) ? payload.evidence : undefined;
+  const evidenceVerification = isPlainObject(evidence?.verification) ? evidence.verification : undefined;
+  return evidenceVerification?.status === "failed";
 }
 
 function isInputInvalidCode(code: string | undefined): boolean {
