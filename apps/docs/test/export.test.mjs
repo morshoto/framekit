@@ -38,3 +38,18 @@ test('duplicate entry points redirect without indexing landing content', async (
     assert.match(html, /noindex/);
   }
 });
+
+test('exported articles and landing page render the localized GitHub star CTA', async () => {
+  const enArticle = await readFile(new URL('../out/en/docs/introduction/index.html', import.meta.url), 'utf8');
+  assert.match(enArticle, /Was this guide helpful\? Support Framekit by giving it a star on GitHub\./);
+  assert.match(enArticle, /aria-label="Support Framekit on GitHub"[^>]*data-pagefind-ignore/);
+  assert.match(enArticle, /href="https:\/\/github\.com\/morshoto\/framekit"[^>]*target="_blank"[^>]*rel="noopener noreferrer"/);
+
+  const jaArticle = await readFile(new URL('../out/ja/docs/introduction/index.html', import.meta.url), 'utf8');
+  assert.match(jaArticle, /このガイドは役に立ちましたか？GitHub でスターを付けて Framekit を応援できます。/);
+  assert.match(jaArticle, /aria-label="GitHub で Framekit を応援する"[^>]*data-pagefind-ignore/);
+  assert.match(jaArticle, /href="https:\/\/github\.com\/morshoto\/framekit"[^>]*target="_blank"[^>]*rel="noopener noreferrer"/);
+
+  const landing = await readFile(new URL('../out/en/index.html', import.meta.url), 'utf8');
+  assert.match(landing, /<footer[^>]*>[\s\S]*https:\/\/github\.com\/morshoto\/framekit[\s\S]*Star on GitHub[\s\S]*<\/footer>/);
+});

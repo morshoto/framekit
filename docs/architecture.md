@@ -311,6 +311,81 @@ MCP Skills use the generic `skill.list`, `skill.inspect`, `skill.preview`, and
 the exact preview target and revision; verification and rollback status remain
 part of the result.
 
+### Skill authoring
+
+Public Skill contracts are exported from `@framekit/runtime`. A `SkillDefinition`
+pairs a versioned `SkillManifest` with a separate `SkillHandler` so manifests
+remain inspectable without executing handler code:
+
+- **Manifests and inputs**: `SkillManifest` declares `contractVersion: 1`, a
+  stable `id`, a semantic `version` pinned by preview tokens, `inputSchema`,
+  and optional version-pinned `defaults`. Inputs are validated against
+  `inputSchema` and normalized by `handler.normalize` before planning.
+- **Requirements**: `requirements` uses `allOf` and `anyOf` trees over `editor`
+  capabilities, `analyzer` capabilities, and semantic `operation` names.
+  Missing or unknown requirements fail closed with `SKILL_REQUIREMENTS_UNMET`
+  before snapshot reads or planning.
+- **Handlers and plans**: `SkillHandler.plan` receives a read-only
+  `SkillPlanningContext` (project snapshot, capabilities, base revision, and
+  optional read-only analyzers) and returns a `SkillPlan` containing semantic
+  operations, `affectedRanges`, `warnings`, and optional `verification` policy.
+  Handlers never import the MCP SDK or editor-specific adapters.
+- **Previews, execution, verification, and rollback**: `previewSkill` /
+  `skill.preview` produces a non-mutating `SkillPreview` with a short-lived,
+  single-use `previewToken` bound to the base revision. `executeSkill` /
+  `skill.execute` accepts only a valid token (rejecting unknown, expired,
+  reused, or stale tokens), runs the plan through the transaction manager,
+  applies runtime and optional `handler.verify` checks, and rolls back the
+  complete transaction on verification failure.
+
+```ts
+import type { SkillDefinition } from "@framekit/runtime";
+
+export const addMarkerSkill: SkillDefinition = {
+  manifest: {
+    contractVersion: 1,
+    id: "example.add-marker",
+    version: "1.0.0",
+    title: "Add marker",
+    description: "Add a review marker to the active timeline.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string", minLength: 1 },
+        start: { type: "number", minimum: 0 },
+      },
+      required: ["name", "start"],
+      additionalProperties: false,
+    },
+    requirements: { type: "operation", operation: "add-marker" },
+  },
+  handler: {
+    normalize: (input) => input as Record<string, unknown>,
+    plan: (context, input) => ({
+      operations: [{
+        type: "add-marker",
+        timelineId: context.project.timeline.id,
+        marker: {
+          id: `marker-${String(input.start)}`,
+          start: input.start as number,
+          duration: 0,
+          name: input.name as string,
+        },
+      }],
+      affectedRanges: [{ start: input.start as number, end: input.start as number }],
+      warnings: [],
+    }),
+  },
+};
+```
+
+The generic v0.0.2 Skill contract covers in-process registration, capability
+resolution, non-mutating previews, token-gated transaction execution, generic
+MCP tools, and the neutral `add-marker` conformance fixture. Product workflows
+(v0.0.3, such as filler removal and dialogue normalization) and observability /
+workflow history (v0.0.4) are follow-up scope built on this contract; dynamic
+third-party loading is out of scope.
+
 ## Headless and native editing
 
 The normal Framekit-owned editing path is headless. It does not require Final

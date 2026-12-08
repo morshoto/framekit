@@ -19,7 +19,7 @@ it('keeps the full site header with search, language, theme, and GitHub', () => 
   expect(within(header).getByRole('button', { name: /^Search docs/ })).toBeEnabled();
   expect(within(header).getByRole('link', { name: '日本語' })).toBeInTheDocument();
   expect(within(header).getByRole('button', { name: 'Switch to light theme' })).toBeInTheDocument();
-  expect(within(header).getByRole('link', { name: 'GitHub' })).toHaveAttribute('href', 'https://github.com/morshoto/framekit');
+  expect(within(header).getByRole('link', { name: /Star on GitHub/ })).toHaveAttribute('href', 'https://github.com/morshoto/framekit');
 });
 
 it('explains the problem and offers search, suggested pages, and a way home', async () => {

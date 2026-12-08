@@ -14,4 +14,35 @@ it('offers the English page for an unfinished Japanese translation without an em
   render(<DocsLayout locale="ja" slug="quick-start" title="クイックスタート" status="draft" groups={[]} headings={[]}>準備中</DocsLayout>);
   expect(screen.getByRole('link', { name: /英語版/ })).toHaveAttribute('href', '/en/docs/quick-start');
   expect(screen.queryByRole('navigation', { name: /On this page|このページ/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole('region', { name: 'GitHub で Framekit を応援する' })).not.toBeInTheDocument();
+});
+
+it('renders the localized article-completion star CTA on ready docs pages without adding a footer', () => {
+  const { rerender } = render(
+    <DocsLayout locale="en" title="Quick Start" status="ready" groups={[]} headings={[]}>
+      Guide content
+    </DocsLayout>,
+  );
+  const englishRegion = screen.getByRole('region', { name: 'Support Framekit on GitHub' });
+  expect(englishRegion).toHaveTextContent(
+    'Was this guide helpful? Support Framekit by giving it a star on GitHub.',
+  );
+  expect(screen.queryByRole('contentinfo')).not.toBeInTheDocument();
+
+  rerender(
+    <DocsLayout locale="ja" title="クイックスタート" status="ready" groups={[]} headings={[]}>
+      ガイド本文
+    </DocsLayout>,
+  );
+  const japaneseRegion = screen.getByRole('region', { name: 'GitHub で Framekit を応援する' });
+  expect(japaneseRegion).toHaveTextContent(
+    'このガイドは役に立ちましたか？GitHub でスターを付けて Framekit を応援できます。',
+  );
+
+  rerender(
+    <DocsLayout landing locale="en" title="Landing" status="ready" groups={[]} headings={[]}>
+      Landing content
+    </DocsLayout>,
+  );
+  expect(screen.queryByRole('region', { name: 'Support Framekit on GitHub' })).not.toBeInTheDocument();
 });
