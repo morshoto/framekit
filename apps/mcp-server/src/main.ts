@@ -29,7 +29,7 @@ import {
   isFinalCutVideoProbeAvailable,
 } from "@framekit/final-cut";
 import { FixtureAudioAnalyzer, FixtureMetadataAnalyzer, FixtureSpeechAnalyzer, FixtureVisualAnalyzer } from "@framekit/testkit";
-import { AgentVideoRuntime, FileAnalysisArtifactStore, JsonCreativeBriefStore, JsonSemanticMediaIndexStore, verifyLocalMediaSource } from "@framekit/runtime";
+import { AgentVideoRuntime, createTelemetryFromEnv, FileAnalysisArtifactStore, JsonCreativeBriefStore, JsonSemanticMediaIndexStore, verifyLocalMediaSource } from "@framekit/runtime";
 import { assertCreativeBriefProjectBinding, HeadlessCreativeBriefService, HeadlessProjectService } from "@framekit/headless-application";
 import { createMcpServer } from "./server.js";
 import { HeadlessDecisionPlanService } from "./headless-decision-plan.js";
@@ -38,6 +38,8 @@ import { createCanonicalSessionChangeSource } from "./headless-sessions.js";
 import { createCanonicalNativeSnapshotReader } from "./canonical-native-snapshot.js";
 import { FfmpegMediaMetadataProbe, FfmpegRenderVerifier, FfmpegTimelineRenderer, FfmpegStoryboardRenderer, FfmpegRenderFrameExtractor, inspectSourceSignal } from "@framekit/headless-renderer";
 import { shouldConfigureFinalCutProjectPublisher } from "./final-cut-runtime-config.js";
+import { resolveTelemetryEditorMode, resolveTelemetryInstallChannel } from "./telemetry.js";
+import { FRAMEKIT_VERSION } from "./version.js";
 
 const fixture = new InMemoryEditorAdapter({
   projectId: "project-1",
@@ -330,7 +332,20 @@ const currentAnalysisProvider = async (kind: "speech" | "vad" | "audio") => {
   return analyzer?.descriptor;
 };
 
+const telemetry = createTelemetryFromEnv(process.env, {
+  resource: { serviceName: "framekit-mcp", serviceVersion: FRAMEKIT_VERSION },
+});
+const telemetryEditorMode = resolveTelemetryEditorMode({
+  envEditor: process.env.FRAMEKIT_EDITOR,
+  fcpxmlPath,
+  canonicalNativeProviderEnabled,
+  hasNativeEditor: Boolean(nativeEditor),
+  hasHeadlessProjects: true,
+});
+
 const server = createMcpServer(runtime, {
+  telemetry,
+  editorMode: telemetryEditorMode,
   processMode: liveMode && !headlessFinalCut ? "headed" : "headless",
   connectionStatus: () => connection?.ensureConnected(),
   nativeEditor,
@@ -373,6 +388,7 @@ async function shutdown(signal: string): Promise<void> {
   process.stderr.write(`framekit MCP server shutting down (${signal})\n`);
   await transport.close();
   await server.close();
+  await telemetry.shutdown().catch(() => undefined);
   process.exit(0);
 }
 
@@ -381,6 +397,11 @@ process.once("SIGTERM", () => void shutdown("SIGTERM"));
 process.stdin.once("end", () => void shutdown("stdin"));
 
 await server.connect(transport);
+telemetry.recordServerStart({
+  transport: "stdio",
+  editorMode: telemetryEditorMode,
+  installChannel: resolveTelemetryInstallChannel(import.meta.url),
+});
 
 function parseTimeout(value: string | undefined): number | undefined {
   if (!value) return undefined;
