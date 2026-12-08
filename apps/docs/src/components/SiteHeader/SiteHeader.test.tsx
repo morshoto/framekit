@@ -22,7 +22,7 @@ it('renders a localized compact GitHub star CTA in the header', () => {
 
   rerender(<SiteHeader onMenu={() => {}} locale="ja" />);
   const japaneseLink = screen.getByRole('link', {
-    name: 'GitHub でスターを付ける（新しいタブで開きます）',
+    name: 'GitHub でスター（新しいタブで開きます）',
   });
   expect(japaneseLink).toHaveAttribute('href', 'https://github.com/morshoto/framekit');
   expect(japaneseLink).toHaveTextContent(/GitHub でスター/);

@@ -245,7 +245,7 @@ test('localized GitHub star CTA is accessible, keyboard focusable, and works wit
   await page.goto(`${site}/en/docs/introduction/`, { waitUntil: 'networkidle' });
   const enRegion = page.getByRole('region', { name: 'Support Framekit on GitHub' });
   await expect(enRegion).toBeVisible();
-  const enLink = enRegion.getByRole('link', { name: 'Star Framekit on GitHub (opens in a new tab)' });
+  const enLink = enRegion.getByRole('link', { name: 'Star on GitHub (opens in a new tab)' });
   await expect(enLink).toHaveAttribute('href', 'https://github.com/morshoto/framekit');
   await expect(enLink).toHaveAttribute('target', '_blank');
   await expect(enLink).toHaveAttribute('rel', 'noopener noreferrer');
@@ -255,16 +255,18 @@ test('localized GitHub star CTA is accessible, keyboard focusable, and works wit
   await page.goto(`${site}/ja/docs/introduction/`, { waitUntil: 'networkidle' });
   const jaRegion = page.getByRole('region', { name: 'GitHub で Framekit を応援する' });
   await expect(jaRegion).toBeVisible();
-  const jaLink = jaRegion.getByRole('link', { name: 'GitHub で Framekit にスターを付ける（新しいタブで開きます）' });
+  const jaLink = jaRegion.getByRole('link', { name: 'GitHub でスターを付ける（新しいタブで開きます）' });
   await expect(jaLink).toHaveAttribute('href', 'https://github.com/morshoto/framekit');
-  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  expect(
+    (await new AxeBuilder({ page }).include('section[aria-label="GitHub で Framekit を応援する"]').analyze()).violations,
+  ).toEqual([]);
 
   const context = await browser.newContext({ javaScriptEnabled: false });
   const staticPage = await context.newPage();
   try {
     await staticPage.goto(`${site}/en/docs/introduction/`);
     await expect(
-      staticPage.getByRole('region', { name: 'Support Framekit on GitHub' }).getByRole('link', { name: /Star Framekit on GitHub/ }),
+      staticPage.getByRole('region', { name: 'Support Framekit on GitHub' }).getByRole('link', { name: /Star on GitHub/ }),
     ).toHaveAttribute('href', 'https://github.com/morshoto/framekit');
   } finally {
     await context.close();

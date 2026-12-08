@@ -19,7 +19,7 @@ it('renders the default English article CTA linking to the official repository',
   );
 
   const link = screen.getByRole('link', {
-    name: 'Star Framekit on GitHub (opens in a new tab)',
+    name: 'Star on GitHub (opens in a new tab)',
   });
   expect(link).toHaveAttribute('href', 'https://github.com/morshoto/framekit');
   expect(link).toHaveAttribute('target', '_blank');
@@ -35,7 +35,7 @@ it('renders voluntary Japanese copy for article, header, and footer placements',
     'このガイドは役に立ちましたか？GitHub でスターを付けて Framekit を応援できます。',
   );
   const articleLink = screen.getByRole('link', {
-    name: 'GitHub で Framekit にスターを付ける（新しいタブで開きます）',
+    name: 'GitHub でスターを付ける（新しいタブで開きます）',
   });
   expect(articleLink).toHaveAttribute('href', GITHUB_REPOSITORY_URL);
   expect(articleLink).toHaveTextContent(/GitHub でスターを付ける/);
@@ -44,7 +44,7 @@ it('renders voluntary Japanese copy for article, header, and footer placements',
   expect(screen.queryByRole('region')).not.toBeInTheDocument();
   expect(screen.queryByText(/このガイドは役に立ちましたか/)).not.toBeInTheDocument();
   const headerLink = screen.getByRole('link', {
-    name: 'GitHub でスターを付ける（新しいタブで開きます）',
+    name: 'GitHub でスター（新しいタブで開きます）',
   });
   expect(headerLink).toHaveTextContent(/GitHub でスター/);
   expect(headerLink).toHaveAttribute('href', GITHUB_REPOSITORY_URL);
@@ -52,7 +52,7 @@ it('renders voluntary Japanese copy for article, header, and footer placements',
   rerender(<GitHubStarCta locale="ja" placement="footer" />);
   expect(screen.queryByRole('contentinfo')).not.toBeInTheDocument();
   const footerLink = screen.getByRole('link', {
-    name: 'GitHub で Framekit にスターを付ける（新しいタブで開きます）',
+    name: 'GitHub でスターを付ける（新しいタブで開きます）',
   });
   expect(footerLink).toHaveAttribute('href', GITHUB_REPOSITORY_URL);
 });
@@ -73,7 +73,7 @@ it('renders compact header and footer placements without creating a duplicate fo
   rerender(<GitHubStarCta placement="footer" />);
   expect(screen.queryByRole('contentinfo')).not.toBeInTheDocument();
   const footerLink = screen.getByRole('link', {
-    name: 'Star Framekit on GitHub (opens in a new tab)',
+    name: 'Star on GitHub (opens in a new tab)',
   });
   expect(footerLink).toHaveAttribute('href', GITHUB_REPOSITORY_URL);
   expect(footerLink).toHaveAttribute('target', '_blank');
@@ -85,7 +85,7 @@ it('supports keyboard focus and hides decorative icons from assistive technology
   const { container } = render(<GitHubStarCta placement="article" />);
 
   const link = screen.getByRole('link', {
-    name: 'Star Framekit on GitHub (opens in a new tab)',
+    name: 'Star on GitHub (opens in a new tab)',
   });
   await user.tab();
   expect(link).toHaveFocus();
@@ -109,7 +109,7 @@ it('requires no authentication, network calls, or storage and emits only bounded
   );
 
   const link = screen.getByRole('link', {
-    name: 'Star Framekit on GitHub (opens in a new tab)',
+    name: 'Star on GitHub (opens in a new tab)',
   });
   await user.click(link);
 

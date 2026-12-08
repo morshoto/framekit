@@ -38,7 +38,7 @@ const copyByLocale: Record<Locale, CtaCopy> = {
     headerAriaLabel: 'Star on GitHub (opens in a new tab)',
     footerPrompt: 'Support Framekit:',
     footerAction: 'Star on GitHub',
-    ariaLabel: 'Star Framekit on GitHub (opens in a new tab)',
+    ariaLabel: 'Star on GitHub (opens in a new tab)',
   },
   ja: {
     regionLabel: 'GitHub で Framekit を応援する',
@@ -46,10 +46,10 @@ const copyByLocale: Record<Locale, CtaCopy> = {
       'このガイドは役に立ちましたか？GitHub でスターを付けて Framekit を応援できます。',
     articleAction: 'GitHub でスターを付ける',
     headerAction: 'GitHub でスター',
-    headerAriaLabel: 'GitHub でスターを付ける（新しいタブで開きます）',
+    headerAriaLabel: 'GitHub でスター（新しいタブで開きます）',
     footerPrompt: 'Framekit を応援する:',
     footerAction: 'GitHub でスターを付ける',
-    ariaLabel: 'GitHub で Framekit にスターを付ける（新しいタブで開きます）',
+    ariaLabel: 'GitHub でスターを付ける（新しいタブで開きます）',
   },
 };
 

@@ -74,7 +74,7 @@ it("includes the GitHub star CTA in the single landing footer", () => {
   render(<EnglishOverview />);
   const footer = screen.getByRole("contentinfo");
   const starLink = within(footer).getByRole("link", {
-    name: "Star Framekit on GitHub (opens in a new tab)",
+    name: "Star on GitHub (opens in a new tab)",
   });
   expect(starLink).toHaveAttribute(
     "href",
