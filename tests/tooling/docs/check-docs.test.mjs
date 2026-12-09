@@ -19,11 +19,12 @@ test("the docs allowlist contains the five canonical documents", () => {
   ]);
 });
 
-test("the issue 676 decision is permitted without opening the docs tree", () => {
+test("the issue 676, 940, and 975 decisions are permitted without opening the docs tree", () => {
   assert.deepEqual(
     findNonCanonicalDocs([
       "docs/adr/0676-native-recovery.md",
       "docs/adr/0940-telemetry-architecture-and-privacy.md",
+      "docs/adr/0975-github-star-prompts.md",
       "docs/adr/other.md",
     ]),
     ["docs/adr/other.md"],
