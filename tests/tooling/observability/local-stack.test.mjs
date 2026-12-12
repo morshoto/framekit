@@ -61,3 +61,53 @@ test("fixture polling reports the last snapshot if expected counts never arrive"
   const results = await waitForFixtureCounts(async () => short, [["connections", 2]], { timeoutMs: 0 });
   assert.deepEqual(results, [short]);
 });
+
+test("QA compares complete, paired baseline and candidate measurements", async () => {
+  const { compareSamples } = await import("../../../observability/local/qa-evidence.mjs");
+  const sample = (durationMs, cpuMs, peakRssKiB) => ({ durationMs, cpuMs, peakRssKiB });
+  const baseline = [sample(100, 30, 1000), sample(120, 50, 1100), sample(110, 40, 1050)];
+  const candidate = [sample(130, 33, 1200), sample(110, 45, 1300), sample(120, 42, 1250)];
+  const comparison = compareSamples(baseline, candidate);
+  assert.deepEqual(comparison.durationMs, { baselineMedian: 110, candidateMedian: 120, medianDelta: 10, baselineP95: 120, candidateP95: 130 });
+  assert.equal(comparison.cpuMs.medianDelta, 2);
+  assert.equal(comparison.peakRssKiB.medianDelta, 200);
+  assert.throws(() => compareSamples(baseline, candidate.slice(1)), /paired/);
+  assert.throws(() => compareSamples(baseline, [...candidate.slice(1), sample(1, 1, NaN)]), /peakRssKiB/);
+});
+
+test("QA enforces the per-metric Prometheus registry and rejects sensitive values", async () => {
+  const { validatePrometheusSeries } = await import("../../../observability/local/qa-evidence.mjs");
+  const row = (overrides = {}) => ({
+    metric: {
+      __name__: "framekit_mcp_tool_executions_total",
+      job: "framekit-mcp",
+      service_version: "0.3.0",
+      editor_mode: "headless",
+      tool_family: "headless",
+      outcome: "ok",
+      ...overrides,
+    },
+    value: [0, "1"],
+  });
+  validatePrometheusSeries([row()], "0.3.0", ["canary-private"]);
+  assert.throws(() => validatePrometheusSeries([row({ stage: "executed" })], "0.3.0", []), /labels/);
+  assert.throws(() => validatePrometheusSeries([row({ outcome: "made_up" })], "0.3.0", []), /outcome/);
+  assert.throws(() => validatePrometheusSeries([row({ service_version: "0.3.1" })], "0.3.0", []), /identity/);
+  assert.throws(() => validatePrometheusSeries([row({ outcome: "canary-private" })], "0.3.0", ["canary-private"]), /canary/);
+  assert.throws(() => validatePrometheusSeries([row({ __name__: "framekit_unknown_total" })], "0.3.0", []), /unknown metric/);
+});
+
+test("QA checks decoded audio and video and the exported timeline independently", async () => {
+  const { verifyArtifactFacts } = await import("../../../observability/local/qa-evidence.mjs");
+  const facts = {
+    probe: { streams: [{ codec_type: "video", width: 320, height: 180, nb_read_frames: "30" }, { codec_type: "audio", duration: "1.0" }] },
+    rgb: [249, 0, 0],
+    xml: '<fcpxml><resources><asset id="r2"><media-rep src="file:///synthetic.mp4"/></asset></resources><library><event><project><sequence duration="1s"><spine><asset-clip ref="r2" duration="30/30s"/></spine></sequence></project></event></library></fcpxml>',
+    sourceUrl: "file:///synthetic.mp4",
+  };
+  assert.equal(verifyArtifactFacts(facts).frames, 30);
+  assert.throws(() => verifyArtifactFacts({ ...facts, rgb: [0, 0, 0] }), /decoded color/);
+  assert.throws(() => verifyArtifactFacts({ ...facts, xml: facts.xml.replace('ref="r2"', 'ref="r3"') }), /source binding/);
+  assert.throws(() => verifyArtifactFacts({ ...facts, xml: facts.xml.replace('30/30s', '31/30s') }), /clip duration/);
+  assert.throws(() => verifyArtifactFacts({ ...facts, probe: { streams: facts.probe.streams.slice(0, 1) } }), /audio/);
+});
