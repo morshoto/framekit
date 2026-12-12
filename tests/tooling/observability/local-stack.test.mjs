@@ -104,13 +104,30 @@ test("QA enforces the per-metric Prometheus registry and rejects sensitive value
 
 test("QA checks decoded audio and video and the exported timeline independently", async () => {
   const { verifyArtifactFacts } = await import("../../../observability/local/qa-evidence.mjs");
+  const tone = (hz) => {
+    const pcm = Buffer.alloc(16000 * 0.8 * 2);
+    for (let index = 0; index < pcm.length / 2; index++) {
+      pcm.writeInt16LE(Math.round(4000 * Math.sin(2 * Math.PI * hz * index / 16000)), index * 2);
+    }
+    return pcm;
+  };
+  const video = { codec_type: "video", width: 320, height: 180, nb_read_frames: "30", duration: "1.0", avg_frame_rate: "30/1" };
+  const audio = { codec_type: "audio", duration: "1.0" };
   const facts = {
-    probe: { streams: [{ codec_type: "video", width: 320, height: 180, nb_read_frames: "30" }, { codec_type: "audio", duration: "1.0" }] },
+    probe: { streams: [video, audio] },
+    pcm: tone(440),
     rgb: [249, 0, 0],
     xml: '<fcpxml><resources><asset id="r2"><media-rep src="file:///synthetic.mp4"/></asset></resources><library><event><project><sequence duration="1s"><spine><asset-clip ref="r2" duration="30/30s"/></spine></sequence></project></event></library></fcpxml>',
     sourceUrl: "file:///synthetic.mp4",
   };
-  assert.equal(verifyArtifactFacts(facts).frames, 30);
+  const evidence = verifyArtifactFacts(facts);
+  assert.equal(evidence.frames, 30);
+  assert.equal(evidence.frameRate, 30);
+  assert.ok(Math.abs(evidence.audioFrequencyHz - 440) <= 2);
+  assert.throws(() => verifyArtifactFacts({ ...facts, probe: { streams: [{ ...video, duration: "2.0", avg_frame_rate: "15/1" }, audio] } }), /video timing/);
+  assert.throws(() => verifyArtifactFacts({ ...facts, probe: { streams: [{ ...video, avg_frame_rate: "15/1" }, audio] } }), /video timing/);
+  assert.throws(() => verifyArtifactFacts({ ...facts, pcm: tone(0) }), /silent/);
+  assert.throws(() => verifyArtifactFacts({ ...facts, pcm: tone(220) }), /audio frequency/);
   assert.throws(() => verifyArtifactFacts({ ...facts, rgb: [0, 0, 0] }), /decoded color/);
   assert.throws(() => verifyArtifactFacts({ ...facts, xml: facts.xml.replace('ref="r2"', 'ref="r3"') }), /source binding/);
   assert.throws(() => verifyArtifactFacts({ ...facts, xml: facts.xml.replace('30/30s', '31/30s') }), /clip duration/);
