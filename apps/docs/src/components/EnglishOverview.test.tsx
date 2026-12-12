@@ -98,8 +98,12 @@ it("shows a real headless artifact in the inspect, preview, execute, verify sequ
   expect(within(workflow).getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent)).toEqual([
     "Inspect", "Preview", "Execute", "Verify",
   ]);
-  expect(within(workflow).getByRole("img", { name: /rendered CC0 animation/i })).toHaveAttribute("src", expect.stringContaining("first-video-cc0-output.png"));
-  expect(within(workflow).getByText(/earlier.*headless render/i)).toBeInTheDocument();
+  const video = within(workflow).getByLabelText(/Framekit-rendered CC0 animation/i);
+  expect(video).toHaveAttribute("controls");
+  expect(video).toHaveAttribute("preload", "none");
+  expect(video).toHaveAttribute("poster", expect.stringContaining("first-video-cc0-output.png"));
+  expect(video).toHaveAttribute("src", expect.stringContaining("first-video-cc0-output.mp4"));
+  expect(within(workflow).getByText(/recorded headless render/i)).toBeInTheDocument();
   expect(within(workflow).getByText(/preview inserting the first two seconds/i)).toBeInTheDocument();
   expect(within(workflow).getByText(/source 0–2 seconds at timeline 0–2 seconds/i)).toBeInTheDocument();
 });
