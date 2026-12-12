@@ -57,7 +57,7 @@ async function executable(command) {
   });
 }
 
-async function runtimeReady(manifest) {
+export async function runtimeReady(manifest) {
   const development = await accessible(new URL("../apps/cli/src/main.ts", import.meta.url));
   const files = development
     ? ["apps/cli/src/main.ts", "apps/mcp-server/src/main.ts"]
@@ -77,7 +77,7 @@ async function runtimeReady(manifest) {
   }
 }
 
-async function readManifest() {
+export async function readManifest() {
   try {
     return JSON.parse(await readFile(manifestUrl, "utf8")) ?? {};
   } catch {

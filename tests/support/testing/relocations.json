@@ -3076,7 +3076,9 @@
   "addedTestNames": {
     "tests/integration/cli-dev-doctor.test.ts": [
       "\"consumer doctor reports prerequisites without creating state or exposing paths\"",
-      "\"consumer doctor times out a nonresponsive version probe and discards its output\""
+      "\"consumer doctor times out a nonresponsive version probe and discards its output\"",
+      "\"support report allowlists local facts under network and subprocess denial\"",
+      "\"support report refuses malformed arguments and existing files without echoing paths\""
     ],
     "tests/documentation/check-docs.test.mjs": [
       "\"both README entry points lead to the verified example and onboarding\""

@@ -19,6 +19,12 @@ assert.equal(doctor.status, diagnostics.ready ? 0 : 1);
 assert.equal(diagnostics.checks.find(check => check.id === "runtime").status, "pass");
 assert.equal(diagnostics.checks.find(check => check.id === "node").status, "pass");
 
+const support = await promisify(execFile)(executable, ["support", "report", "--json"], { timeout: 5_000 });
+const supportReport = JSON.parse(support.stdout);
+assert.deepEqual(Object.keys(supportReport).sort(), ["checks", "platform", "schemaVersion", "version"]);
+assert.equal(supportReport.schemaVersion, 1);
+assert.ok(supportReport.checks.some(check => check.code === "RUNTIME_OK"));
+
 const transport = new StdioClientTransport({
   command: executable,
   args: ["mcp", "--editor", "fixture"],

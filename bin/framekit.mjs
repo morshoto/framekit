@@ -9,6 +9,9 @@ const command = args[0] === "--" ? args.slice(1) : args;
 if (command[0] === "doctor" && command[1] === "runtime") {
   const { runRuntimeDoctor } = await import("./runtime-diagnostics.mjs");
   process.exitCode = await runRuntimeDoctor(command.slice(2));
+} else if (command[0] === "support" && command[1] === "report") {
+  const { runSupportReport } = await import("./support-report.mjs");
+  process.exitCode = await runSupportReport(command.slice(2));
 } else {
   const packagedEntrypoint = fileURLToPath(new URL("../dist-package/apps/cli/src/main.js", import.meta.url));
   const developmentEntrypoint = fileURLToPath(new URL("../apps/cli/src/main.ts", import.meta.url));
