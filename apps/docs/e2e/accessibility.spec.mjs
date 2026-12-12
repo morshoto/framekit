@@ -19,12 +19,30 @@ for (const theme of ['light', 'dark']) {
         ? route.continue() : route.abort());
       expect((await page.goto(site + path)).status()).toBe(status);
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-      expect(await page.evaluate(() => parseFloat(getComputedStyle(document.body).transitionDuration))).toBeLessThan(0.001);
       const { violations } = await new AxeBuilder({ page }).analyze();
       expect(violations.filter(({ impact }) => impact === 'critical' || impact === 'serious')).toEqual([]);
     });
   }
 }
+
+test('reduced motion shortens animations and transitions on content and pseudo-elements', async ({ page, site }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto(`${site}/`);
+  const heading = page.getByRole('heading', { level: 1 });
+  const start = page.getByRole('link', { name: 'Get started' }).first();
+  expect(await heading.evaluate(element => parseFloat(getComputedStyle(element).animationDuration))).toBeGreaterThan(0.1);
+  expect(await start.evaluate(element => parseFloat(getComputedStyle(element).transitionDuration))).toBeGreaterThan(0.1);
+  // Give a content pseudo-element authored motion even when the component opts out of it.
+  await page.addStyleTag({ content: '#hero-title::after { content: ""; transition-duration: 0.2s; animation-duration: 0.2s; }' });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  for (const [element, pseudo] of [[heading, null], [heading, '::after'], [start, null]]) {
+    const durations = await element.evaluate((node, part) => {
+      const style = getComputedStyle(node, part);
+      return [style.animationDuration, style.transitionDuration].flatMap(value => value.split(',').map(parseFloat));
+    }, pseudo);
+    expect(Math.max(...durations)).toBeLessThan(0.001);
+  }
+});
 
 async function tabTo(page, locator) {
   for (let index = 0; index < 40; index += 1) {
@@ -40,9 +58,15 @@ test('keyboard users can skip the Docs navigation with a visible focus indicator
   const skip = page.getByRole('link', { name: 'Skip to main content' });
   await expect(skip).toBeFocused();
   await expect(skip).toBeInViewport();
-  expect(await skip.evaluate(element => getComputedStyle(element).outlineStyle)).toBe('solid');
+  expect(await skip.evaluate(element => {
+    const { opacity, clipPath, outlineStyle } = getComputedStyle(element);
+    return { opacity, clipPath, outlineStyle };
+  })).toEqual({ opacity: '1', clipPath: 'none', outlineStyle: 'solid' });
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('main')).toBeFocused();
+  const main = page.getByRole('main');
+  const header = page.getByRole('banner');
+  await expect(main).toBeFocused();
+  await expect.poll(async () => (await main.boundingBox()).y - (await header.boundingBox()).height).toBeGreaterThanOrEqual(0);
 });
 
 test('keyboard users can activate the landing CTA', async ({ page, site }) => {
