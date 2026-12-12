@@ -18,7 +18,11 @@ The export is written to `out/`; an empty `DOCS_BASE_PATH` produces root-relativ
 
 ## Components and Storybook
 
-Run `pnpm --filter @framekit/docs test`, `pnpm --filter @framekit/docs storybook`, and `pnpm --filter @framekit/docs build-storybook`. After installing Chromium with `pnpm --filter @framekit/docs exec playwright install chromium`, run `pnpm --filter @framekit/docs test:stories` against the built Storybook to capture light/dark screenshots. The docs workspace pins TypeScript 5.9 for its Storybook/Vite tooling, independently of the root compiler. Storybook shares the app's Sass tokens and offers light/dark themes and viewport presets.
+Run `pnpm --filter @framekit/docs storybook` and open **Start Here** for links to the page layouts, typography, search states, and mobile drawer. The toolbar has light and dark themes and phone through desktop viewports.
+
+Keep each story beside its component and give distinct states their own story so reviewers can link to them. Run `pnpm --filter @framekit/docs test` for unit tests.
+
+Build Storybook with `pnpm --filter @framekit/docs build-storybook`. After installing Chromium with `pnpm --filter @framekit/docs exec playwright install chromium`, run `pnpm --filter @framekit/docs test:stories` to check the review guide, story rendering, interactions, and responsive layouts. The script also captures light and dark screenshots. The docs workspace pins TypeScript 5.9 for its Storybook/Vite tooling, independently of the root compiler.
 
 For each shared visual component, create a directory containing `Component.tsx`, `Component.module.scss`, `Component.stories.tsx`, `Component.test.tsx`, and `index.ts`. Export the component and its props through the barrel; consumers should use that public entry. Write behavior and accessible-name tests and add stories for meaningful interactive states. `IconButton` requires a descriptive `label`; `Button` disables activation while loading.
 
