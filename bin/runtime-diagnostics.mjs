@@ -1,12 +1,11 @@
 import { spawn } from "node:child_process";
 import { constants } from "node:fs";
 import { access, lstat, readFile, stat } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 
-const require = createRequire(import.meta.url);
 const manifestUrl = new URL("../package.json", import.meta.url);
 const troubleshooting = "https://morshoto.github.io/framekit/en/docs/troubleshooting/";
 const analyzers = ["SPEECH", "AUDIO", "VISUAL", "METADATA"];
@@ -104,6 +103,40 @@ async function packagedFilesReady() {
   return (await Promise.all([...expected].map(path => readableFile(new URL(path, root))))).every(Boolean);
 }
 
+async function checkImportedModules(modules) {
+  try {
+    const checks = await Promise.all(modules.map(async name =>
+      readableFile(fileURLToPath(await import.meta.resolve(name)))));
+    return checks.every(Boolean);
+  } catch {
+    return false;
+  }
+}
+
+function importedModulesReady(modules) {
+  if (typeof import.meta.resolve === "function") return checkImportedModules(modules);
+  // Early Node.js 20 exposes the ES module resolver with this flag.
+  // Run resolution only, with no dependency evaluation or child process.
+  return new Promise((resolve) => {
+    const worker = new Worker(new URL(import.meta.url), {
+      execArgv: ["--experimental-import-meta-resolve"],
+      workerData: { framekitResolveModules: modules },
+    });
+    const finish = (value) => { clearTimeout(timer); resolve(value === true); };
+    const timer = setTimeout(() => {
+      finish(false);
+      void worker.terminate();
+    }, 3_000);
+    worker.once("message", finish);
+    worker.once("error", () => finish(false));
+    worker.once("exit", () => finish(false));
+  });
+}
+
+if (!isMainThread && workerData?.framekitResolveModules) {
+  parentPort.postMessage(await checkImportedModules(workerData.framekitResolveModules));
+}
+
 async function runtimeReady(manifest) {
   const development = await accessible(new URL("../apps/cli/src/main.ts", import.meta.url));
   const modules = [
@@ -114,9 +147,7 @@ async function runtimeReady(manifest) {
     if (manifest.name !== "@morshoto/framekit") return false;
     const checks = await Promise.all([
       development ? readableFile(new URL("../apps/mcp-server/src/main.ts", import.meta.url)) : packagedFilesReady(),
-      ...modules.map(async (name) => readableFile(typeof import.meta.resolve === "function"
-        ? fileURLToPath(import.meta.resolve(name))
-        : require.resolve(name))),
+      importedModulesReady(modules),
     ]);
     return checks.every(Boolean);
   } catch {
