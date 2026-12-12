@@ -4609,13 +4609,17 @@
     },
     {
       "path": "tests/workflows/rough-cut/manual-handoff-integrity.test.ts",
-      "owner": "unreviewed",
-      "reviewed": false,
+      "owner": "scripts",
+      "reviewed": true,
       "tags": [
-        "unreviewed"
+        "fixture-e2e",
+        "headless",
+        "integration"
       ],
-      "evidence": "fixture",
-      "dependsOn": [],
+      "evidence": "process",
+      "dependsOn": [
+        "scripts"
+      ],
       "requires": [],
       "platforms": [
         "any"
