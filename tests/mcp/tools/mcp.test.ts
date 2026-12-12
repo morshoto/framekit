@@ -129,6 +129,8 @@ test("MCP presents invalid tool arguments as actionable coded errors", async () 
       { name: "headless.edit-json.execute", arguments: { approved: false }, expected: /approved: true.*preview/i },
       { name: "headless.render", arguments: { projectId: "p", sequenceId: "s", parameters: { outputPath: "out.mp4", format: "mp4", width: 0, height: 10, frameRate: { numerator: 24, denominator: 1 } } }, expected: /width.*greater than 0/i },
       { name: "headless.edit-json.execute", arguments: { planDigest: "bad" }, expected: /planDigest.*64.*hexadecimal/i },
+      { name: "editor.native.media.import", arguments: {}, expected: /path.*required/i },
+      { name: "editor.timeline.edit", arguments: {}, expected: /projectId|type/i },
     ];
     for (const example of cases) {
       const result = await client.callTool({ name: example.name, arguments: example.arguments });
@@ -139,7 +141,7 @@ test("MCP presents invalid tool arguments as actionable coded errors", async () 
       assert.match(error.message, example.expected);
       assert.doesNotMatch(error.message, /-32602|Invalid literal|Input validation error/);
       assert.deepEqual(result._meta?.["framekit/recovery"], {
-        outcome: "input-rejected", retry: "after-correction", requiresFreshApproval: example.name === "headless.edit-json.execute",
+        outcome: "input-rejected", retry: "after-correction", requiresFreshApproval: ["headless.edit-json.execute", "editor.native.media.import", "editor.timeline.edit"].includes(example.name),
       });
     }
   } finally {

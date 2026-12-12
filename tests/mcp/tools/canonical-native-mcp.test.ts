@@ -905,13 +905,14 @@ test("recovery inspection reports a native reservation without inventing a targe
 });
 
 test("uncertain direct native outcomes retain their reservation", async () => {
-  for (const outcome of ["error", "unverified"] as const) {
+  for (const outcome of ["error", "unverified", "aborted"] as const) {
     const directory = await mkdtemp(join(tmpdir(), "framekit-direct-uncertain-"));
     const guard = new FileCanonicalRecoveryGuard(join(directory, "pending.json"));
     const nativeEditor = {
       capabilities: () => ({}),
       edit: async () => {
         if (outcome === "error") throw new Error("native dispatch outcome unknown");
+        if (outcome === "aborted") throw new DOMException("native dispatch interrupted", "AbortError");
         return { operationId: "native-edit", verification: { verified: false } };
       },
     } as unknown as NativeFinalCutEditor;
@@ -1247,6 +1248,9 @@ test("direct disposable execute and undo retain uncertain reservations", async (
       finish();
       const result = await request;
       assert.equal(result.isError ?? false, false, textFrom(result));
+      assert.deepEqual(result._meta?.["framekit/recovery"], {
+        outcome: "uncertain", retry: "never", nextReadOnlyTool: "editor.native.recovery.inspect", requiresFreshApproval: true,
+      });
       await assert.rejects(guard.assertClear(), /FINAL_CUT_CANONICAL_RECOVERY_REQUIRED/);
     } finally {
       finish();
@@ -2521,6 +2525,7 @@ test("standalone search timeout reports a read-only retry without query metadata
   const nativeEditor = {
     capabilities: () => ({}),
     searchMedia: async (query: string) => { throw new Error(`FINAL_CUT_NATIVE_SEARCH_TIMEOUT: ${query}`); },
+    targetMedia: async (query: string) => { throw new Error(`FINAL_CUT_NATIVE_SEARCH_TIMEOUT: ${query}`); },
   } as unknown as NativeFinalCutEditor;
   const { client, server } = await connect(createRuntime([]), { nativeEditor });
   try {
@@ -2529,6 +2534,10 @@ test("standalone search timeout reports a read-only retry without query metadata
     assert.match(textFrom(result), /^FINAL_CUT_NATIVE_SEARCH_TIMEOUT:/);
     assert.deepEqual(result._meta?.["framekit/recovery"], {
       outcome: "read-failed", retry: "read-only", nextReadOnlyTool: "connection.status", requiresFreshApproval: false,
+    });
+    const targeting = await client.callTool({ name: "editor.native.media.target", arguments: { query: "private-query-canary" } });
+    assert.deepEqual(targeting._meta?.["framekit/recovery"], {
+      outcome: "uncertain", retry: "never", nextReadOnlyTool: "editor.inspect", requiresFreshApproval: true,
     });
   } finally {
     await client.close();
