@@ -408,6 +408,15 @@ test("support report discovers configured media tools without running them", asy
     assert.ok(checks.some((check: { code: string }) => check.code === "FFMPEG_FOUND"));
     assert.ok(checks.some((check: { code: string }) => check.code === "FFPROBE_UNAVAILABLE"));
     assert.ok(!result.stdout.includes(home));
+
+    const entries = [...Array.from({ length: 128 }, (_, index) => join(home, `missing-${index}`)), path];
+    const limited = spawnSync(process.execPath, ["bin/framekit.mjs", "support", "report", "--json"], {
+      cwd: repositoryRoot, env: { HOME: home, PATH: entries.join(":") }, encoding: "utf8", timeout: 5_000,
+    });
+    assert.equal(limited.status, 0, limited.stderr);
+    const limitedChecks = JSON.parse(limited.stdout).checks;
+    assert.ok(limitedChecks.some((check: { code: string }) => check.code === "FFPROBE_DISCOVERY_LIMIT"));
+    assert.ok(!limited.stdout.includes(home));
   } finally {
     await rm(home, { recursive: true, force: true });
   }
