@@ -14,3 +14,13 @@ describe('editorial publication', () => {
     }
   });
 });
+
+it('exposes a verified article and tutorial link in English discovery', async () => {
+  const { articles, editorialNavigation } = await import('./editorial');
+  const published = getPublishedArticles(articles, 'en');
+  expect(published).toEqual(expect.arrayContaining([expect.objectContaining({ slug: 'make-your-first-ai-edited-video', status: 'ready', version: '0.3.0' })]));
+  expect(editorialNavigation('en')).toEqual(expect.arrayContaining([
+    expect.objectContaining({ href: '/en/tutorials/' }),
+    expect.objectContaining({ href: '/en/blog/' }),
+  ]));
+});
