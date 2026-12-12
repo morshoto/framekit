@@ -14,3 +14,7 @@ The CLI also accepts `mcp --editor fixture` and `mcp --editor final-cut-live --h
 `FRAMEKIT_SPEECH_ANALYZER`, `FRAMEKIT_AUDIO_ANALYZER`, `FRAMEKIT_VISUAL_ANALYZER`, and `FRAMEKIT_METADATA_ANALYZER` select local analysis commands. Each receives a JSON request on standard input and returns a typed JSON result on standard output. `FRAMEKIT_ANALYZER_TIMEOUT_MS` sets the bounded timeout. Missing providers report unavailable analysis rather than invented descriptions.
 
 For development and explicit native configuration, see the [maintained setup guide](https://github.com/morshoto/framekit/blob/main/docs/getting-started.md).
+
+## GitHub Star prompts
+
+Usage-based prompts are reserved for standalone interactive workflows after they successfully complete. The current CLI and MCP workflows omit these prompts. Set `FRAMEKIT_STAR_PROMPT=off` or `FRAMEKIT_NO_STAR_PROMPT=1` in the shell to opt out. Prompt preferences apply to the local state directory selected by `FRAMEKIT_STATE_DIR`, which defaults to `~/.framekit`.
