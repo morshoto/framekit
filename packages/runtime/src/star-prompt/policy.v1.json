@@ -1,0 +1,142 @@
+{
+  "schemaVersion": 1,
+  "repositoryUrl": "https://github.com/morshoto/framekit",
+  "promptCopy": "Enjoying Framekit? If it has helped your editing workflow, consider giving it a star on GitHub.",
+  "eligibility": {
+    "minDaysSinceFirstSuccess": 7,
+    "operationThreshold": 20,
+    "minimumSuccessfulOperations": 5,
+    "meaningfulOperations": [
+      "edit_executed",
+      "render_completed",
+      "fcpxml_exported",
+      "analysis_completed"
+    ],
+    "excludedOperations": [
+      "read_only",
+      "preview_only",
+      "approval_pending",
+      "connection_check"
+    ]
+  },
+  "presentation": {
+    "afterSuccessOnly": true,
+    "showOnceUnlessDeferred": true,
+    "cooldownDays": 30,
+    "dismissalControls": [
+      "maybe_later",
+      "dont_ask_again",
+      "already_starred"
+    ],
+    "surfaces": {
+      "cli_interactive_tty": {
+        "supported": true,
+        "rationale": "Interactive human TTY CLI commands (excluding --json and framekit mcp stdio) can present a voluntary one-line support note and accept local dismissal preferences without altering MCP protocol output."
+      },
+      "cli_non_interactive": {
+        "supported": false,
+        "rationale": "Non-interactive or piped CLI output must remain machine-parseable and clean."
+      },
+      "cli_json": {
+        "supported": false,
+        "rationale": "Structured JSON CLI output must never include promotional text."
+      },
+      "mcp_stdio": {
+        "supported": false,
+        "rationale": "MCP stdio transports JSON-RPC frames and must never receive unsolicited prompts."
+      },
+      "mcp_tool_result": {
+        "supported": false,
+        "rationale": "MCP tool results must preserve strict tool contracts with zero promotional instructions."
+      },
+      "docs_web": {
+        "supported": false,
+        "rationale": "Docs web uses the static GitHubStarCta (#974) and does not read local runtime usage state."
+      },
+      "final_cut_extension": {
+        "supported": false,
+        "rationale": "Native Final Cut Pro extension UI is deferred to avoid interrupting native editing or bridge handoff."
+      },
+      "unknown": {
+        "supported": false,
+        "rationale": "Unsupported or unrecognized surfaces omit prompts by default."
+      }
+    }
+  },
+  "storage": {
+    "stateDirEnvVar": "FRAMEKIT_STATE_DIR",
+    "defaultRelativeDir": ".framekit",
+    "stateFileName": "star-prompt-state.json",
+    "lockFileName": "star-prompt-state.lock",
+    "atomicWrite": true,
+    "lockRetryMs": 25,
+    "maxLockWaitMs": 250,
+    "staleLockMs": 30000
+  },
+  "githubStatus": {
+    "states": [
+      "starred",
+      "not_starred",
+      "unknown"
+    ],
+    "defaultStatus": "unknown",
+    "authorizedCheckRequiresExplicitPermission": true,
+    "cacheTtlDays": 7,
+    "maxTimeoutMs": 2000,
+    "endpoint": "https://api.github.com/user/starred/morshoto/framekit",
+    "unknownFallback": "allow_local_eligibility"
+  },
+  "suppressionEnvVars": {
+    "ciIndicators": [
+      "CI",
+      "GITHUB_ACTIONS",
+      "BUILDKITE",
+      "JENKINS_URL",
+      "CIRCLECI"
+    ],
+    "qaIndicators": [
+      "FRAMEKIT_QA",
+      "FRAMEKIT_COMMIT_VALIDATION",
+      "NODE_ENV",
+      "FRAMEKIT_EDITOR"
+    ],
+    "optOutVars": [
+      "FRAMEKIT_STAR_PROMPT",
+      "FRAMEKIT_NO_STAR_PROMPT"
+    ]
+  },
+  "safety": {
+    "promotionalMcpResults": false,
+    "unsolicitedStdioPrompts": false,
+    "autoStarring": false,
+    "credentialDiscovery": false,
+    "mandatoryAuthentication": false,
+    "remoteUsageCounters": false,
+    "offlineEditingAffected": false,
+    "promptFailureAffectsEditing": false,
+    "telemetryExported": false
+  },
+  "forbiddenStateFields": [
+    "userId",
+    "username",
+    "userEmail",
+    "githubLogin",
+    "githubToken",
+    "token",
+    "accessToken",
+    "credential",
+    "authorization",
+    "deviceId",
+    "hostName",
+    "hostId",
+    "sessionId",
+    "projectId",
+    "projectName",
+    "libraryName",
+    "sequenceId",
+    "mediaPath",
+    "filePath",
+    "prompt",
+    "ip"
+  ]
+}

@@ -334,12 +334,9 @@ test("local state validator accepts valid fixtures and rejects invalid or forbid
 });
 
 test("policy validation rejects unsafe or misconfigured policy definitions", () => {
-  const unsafe = structuredClone(STAR_PROMPT_POLICY) as {
-    schemaVersion: number;
-    safety: Record<string, boolean>;
-    eligibility: Record<string, number>;
-  };
-  Object.assign(unsafe, {
+  const unsafe = {
+    ...STAR_PROMPT_POLICY,
+    eligibility: { ...STAR_PROMPT_POLICY.eligibility, minimumSuccessfulOperations: 0 },
     presentation: {
       ...STAR_PROMPT_POLICY.presentation,
       surfaces: {
@@ -347,10 +344,8 @@ test("policy validation rejects unsafe or misconfigured policy definitions", () 
         mcp_stdio: { supported: true },
       },
     },
-  });
-  unsafe.safety.autoStarring = true;
-  unsafe.safety.promotionalMcpResults = true;
-  unsafe.eligibility.minimumSuccessfulOperations = 0;
+    safety: { ...STAR_PROMPT_POLICY.safety, autoStarring: true, promotionalMcpResults: true },
+  };
   const issues = validateStarPromptPolicy(unsafe);
   assert.ok(issues.some((issue) => issue.code === "unsafe-policy-boundary"));
   assert.ok(issues.some((issue) => issue.code === "invalid-threshold"));
