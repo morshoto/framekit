@@ -251,7 +251,10 @@ records the verdict for the exact v0.3.1 candidate.
    candidate files. Record the reviewed summary hash with the other pins.
    Each file entry has a local path (absolute or relative to `pins.json`) and
    lowercase SHA-256. Use a separate source ID per original media file.
-   Keep private files and paths in the local evidence bundle.
+   Keep the exact files and reports in a private evidence bundle outside
+   disposable worktrees and temporary directories. Prefer paths relative to
+   `pins.json` within that bundle so it can be rechecked from a fresh worktree.
+   Re-run the verifier after moving the bundle, using the same reviewed hashes.
 
    ```json
    {
