@@ -91,3 +91,13 @@ it("copies the documented marketplace command from the hero", async () => {
   await user.click(screen.getByRole("button", { name: /copy/i }));
   expect(writeText).toHaveBeenCalledWith("codex plugin marketplace add morshoto/framekit");
 });
+
+it("shows a real headless artifact in the inspect, preview, execute, verify sequence", () => {
+  render(<EnglishOverview />);
+  const workflow = screen.getByRole("region", { name: /real Framekit workflow/i });
+  expect(within(workflow).getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent)).toEqual([
+    "Inspect", "Preview", "Execute", "Verify",
+  ]);
+  expect(within(workflow).getByRole("img", { name: /rendered CC0 animation/i })).toHaveAttribute("src", expect.stringContaining("first-video-cc0-output.png"));
+  expect(within(workflow).getByText(/earlier.*headless render/i)).toBeInTheDocument();
+});
