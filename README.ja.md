@@ -26,6 +26,8 @@ Codex の `/plugins` で **Framekit** をインストールし、新しい Codex
 
 [Your First Video（英語）](./apps/docs/content/docs/en/your-first-video.mdx)では、プレビューと承認から MP4 の確認まで、ヘッドレスの例を再現できます。下の画像は同じパブリックドメイン素材と編集を使った以前の v0.2.6 ヘッドレス出力から抽出したフレームで、Final Cut の画面ではありません。素材、検証方法、バージョンはチュートリアルに記載しています。
 
+[作業の流れを確認し、サンプル MP4 をダウンロードできます（英語）](https://morshoto.github.io/framekit/en/blog/make-your-first-ai-edited-video/)。
+
 ![パブリックドメインのアニメーションをヘッドレス出力したフレーム](./apps/docs/public/images/first-video-cc0-output.png)
 
 より詳しい制作手順は [Codex 動画制作ランブック](./plugins/framekit/references/tests/codex-video-production-e2e.md)を参照してください。Framekit が役に立ったら、[Star](https://github.com/morshoto/framekit/stargazers) で応援していただけるとうれしいです。
