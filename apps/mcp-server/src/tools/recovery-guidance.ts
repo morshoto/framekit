@@ -1,0 +1,94 @@
+import type { CallToolResult } from "@modelcontextprotocol/server";
+
+interface RecoveryGuidance {
+  outcome: "input-rejected" | "stale-context" | "unavailable" | "committed-unconfirmed" | "uncertain" | "read-failed";
+  retry: "after-correction" | "after-reinspection" | "read-only" | "never";
+  nextReadOnlyTool?: string;
+  requiresFreshApproval: boolean;
+}
+
+const dispatchPossible = new WeakSet<object>();
+
+export function recordPossibleNativeDispatch(error: unknown): void {
+  if (error instanceof Error) dispatchPossible.add(error);
+}
+
+const observedResultTools = new Set([
+  "headless.decision.approved-execute-captions", "headless.decision.approved-execute-cut", "headless.decision.approved-execute-music",
+  "editor.native.edit", "editor.native.undo", "editor.native.disposable.execute", "editor.native.disposable.undo",
+]);
+
+function inspection(tool: string): string {
+  if (tool.startsWith("headless.")) return "headless.project.inspect";
+  if (tool.startsWith("session.")) return "session.inspect";
+  return "editor.inspect";
+}
+
+function nativeUncertain(): RecoveryGuidance {
+  return { outcome: "uncertain", retry: "never", nextReadOnlyTool: "editor.native.recovery.inspect", requiresFreshApproval: true };
+}
+
+function guidance(tool: string, code: unknown, data?: Record<string, unknown>): RecoveryGuidance | undefined {
+  switch (code) {
+    case "INPUT_INVALID":
+      return {
+        outcome: "input-rejected", retry: "after-correction",
+        requiresFreshApproval: /(?:^|[.-])(?:execute|undo|submit|publish)(?:[.-]|$)/.test(tool) || tool === "editor.native.edit",
+      };
+    case "CAPABILITY_UNAVAILABLE":
+    case "HEADLESS_PROJECT_UNAVAILABLE":
+    case "HEADLESS_RENDER_UNAVAILABLE":
+    case "MATERIALIZATION_PROVIDER_UNAVAILABLE":
+    case "FINAL_CUT_PUBLISH_PROVIDER_UNAVAILABLE":
+      return { outcome: "unavailable", retry: "never", nextReadOnlyTool: "connection.status", requiresFreshApproval: false };
+    case "STALE_CONTEXT":
+    case "STALE_DECISION_PLAN":
+    case "HEADLESS_FCPXML_STALE":
+      return { outcome: "stale-context", retry: "after-reinspection", nextReadOnlyTool: inspection(tool), requiresFreshApproval: true };
+    case "HEADLESS_ROUGH_CUT_HISTORY_UNCONFIRMED":
+      return { outcome: "committed-unconfirmed", retry: "never", nextReadOnlyTool: "headless.project.inspect", requiresFreshApproval: true };
+    case "HEADLESS_EDIT_UNCERTAIN":
+    case "HEADLESS_UNDO_UNVERIFIED":
+      return { outcome: "uncertain", retry: "never", nextReadOnlyTool: "headless.project.inspect", requiresFreshApproval: true };
+    case "FINAL_CUT_CANONICAL_RECOVERY_REQUIRED":
+    case "FINAL_CUT_NATIVE_PARTIAL_MUTATION":
+    case "FINAL_CUT_NATIVE_UNCERTAIN":
+      return nativeUncertain();
+    case "FINAL_CUT_NATIVE_SEARCH_TIMEOUT":
+      return { outcome: "read-failed", retry: "read-only", nextReadOnlyTool: "connection.status", requiresFreshApproval: false };
+  }
+
+  if (tool.startsWith("headless.decision.") && data?.status === "applied-unverified") {
+    return { outcome: "committed-unconfirmed", retry: "never", nextReadOnlyTool: "headless.project.inspect", requiresFreshApproval: true };
+  }
+  if (tool.startsWith("editor.native.")) {
+    const evidence = data?.verification as { verified?: unknown; passed?: unknown } | undefined;
+    if (evidence?.verified === false || evidence?.passed === false || data?.status === "UNCERTAIN") return nativeUncertain();
+  }
+}
+
+function withGuidance(result: CallToolResult, recovery: RecoveryGuidance): CallToolResult {
+  return { ...result, _meta: { ...result._meta, "framekit/recovery": recovery } };
+}
+
+export function addRecoveryGuidance(tool: string, result: CallToolResult): CallToolResult {
+  if (!result.isError && !observedResultTools.has(tool)) return result;
+  const text = result.content?.[0];
+  if (text?.type !== "text") return result;
+  let data: Record<string, unknown> | undefined;
+  if (text.text.startsWith("{")) {
+    try { data = JSON.parse(text.text); } catch { return result; }
+  }
+  const code = data?.code ?? /^([A-Z][A-Z0-9_]+):/.exec(text.text)?.[1];
+  const recovery = guidance(tool, code, data);
+  return recovery ? withGuidance(result, recovery) : result;
+}
+
+export function recoverThrownToolError(tool: string, error: unknown): CallToolResult | undefined {
+  if (!(error instanceof Error) || error.name === "AbortError") return;
+  const message = error.message;
+  const recovery = dispatchPossible.has(error)
+    ? nativeUncertain()
+    : guidance(tool, /^([A-Z][A-Z0-9_]+):/.exec(message)?.[1]);
+  if (recovery) return withGuidance({ isError: true, content: [{ type: "text", text: message }] }, recovery);
+}

@@ -1,6 +1,7 @@
 import { prepareCaptionOperations } from "./caption-conflict.js";
 import { reviewedCutOperations, verifyReviewedCutReadback } from "./headless-decision-cut.js";
 import { HeadlessSessionEvidenceLedger } from "./headless-session-evidence.js";
+import { recordPossibleNativeDispatch } from "./tools/recovery-guidance.js";
 import { registerValidatedTool } from "./tools/validated-tool.js";
 import type { SessionSqliteObservationProvider } from "./headless-sessions.js";
 import { McpServer } from "@modelcontextprotocol/server";
@@ -4167,6 +4168,7 @@ function withRecoveryCheckpointGuard<T extends object>(
             return result;
           } catch (error) {
             if (!dispatched) await reservation.release();
+            else recordPossibleNativeDispatch(error);
             throw error;
           }
         }
