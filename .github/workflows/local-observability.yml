@@ -1,0 +1,61 @@
+name: Local observability
+
+on:
+  pull_request:
+    paths:
+      - "observability/local/**"
+      - "apps/mcp-server/**"
+      - "packages/runtime/src/telemetry/**"
+      - "bin/framekit.mjs"
+      - "apps/cli/src/main.ts"
+      - ".github/workflows/local-observability.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: local-observability-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  fixture:
+    name: Source and npm telemetry fixture
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      COMPOSE_FILE: observability/local/compose.yaml
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: ./.github/action/setup
+        with:
+          node-version: "22.23.5"
+      - name: Start local stack and verify source MCP metrics
+        run: |
+          docker compose up -d --wait --wait-timeout 90
+          node observability/local/smoke.mjs | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Reset and verify exact npm tarball metrics
+        run: |
+          qa_dir=$(mktemp -d)
+          pnpm pack --pack-destination "$qa_dir"
+          sha256sum "$qa_dir"/*.tgz | tee -a "$GITHUB_STEP_SUMMARY"
+          npm install --ignore-scripts --no-audit --no-fund --prefix "$qa_dir/consumer" "$qa_dir"/*.tgz
+          docker compose down --volumes
+          docker compose up -d --wait --wait-timeout 90
+          node observability/local/smoke.mjs --empty | tee -a "$GITHUB_STEP_SUMMARY"
+          node observability/local/smoke.mjs --npm "$qa_dir/consumer/node_modules/@morshoto/framekit/bin/framekit.mjs" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Print stack state on failure
+        if: failure()
+        run: |
+          docker compose ps --all
+          docker compose logs --tail=50
+      - name: Remove disposable stack data
+        if: always()
+        run: docker compose down --volumes
