@@ -30,11 +30,11 @@ export function withNativeReservationGuidance<T extends CallToolResult>(result: 
   return { ...result, _meta: { ...result._meta, "framekit/recovery": nativeUncertain(true) } };
 }
 
-const observedResultTools = new Set([
-  "headless.decision.approved-execute-captions", "headless.decision.approved-execute-cut", "headless.decision.approved-execute-music",
-  "editor.native.edit", "editor.native.undo", "editor.native.disposable.execute", "editor.native.disposable.undo",
-  "editor.native.blade.execute", "editor.native.media.append.execute", "editor.native.media.insert.execute",
-]);
+function observesMutationOutcome(tool: string): boolean {
+  return tool.startsWith("headless.decision.approved-execute-")
+    || (tool.startsWith("editor.native.") && /\.(?:execute|edit|undo)$/.test(tool));
+}
+
 const headlessAnalysisTools = new Set(["speech.analyze", "audio.analyze", "media.understand"]);
 const directWriteTools = new Set([
   "artifact.edit", "editor.timeline.edit", "timeline.edit", "music.add", "editor.native.edit",
@@ -45,7 +45,8 @@ const directWriteTools = new Set([
 function inspection(tool: string): string {
   if (tool.startsWith("headless.")) return "headless.project.inspect";
   if (tool.startsWith("session.")) return "session.inspect";
-  return "editor.inspect";
+  if (tool.startsWith("artifact.")) return "artifact.inspect";
+  return "project.inspect";
 }
 
 function nativeUncertain(reservation: boolean): RecoveryGuidance {
@@ -106,7 +107,7 @@ function guidance(tool: string, code: unknown, data?: Record<string, unknown>, i
       && /^[a-f0-9]{64}$/.test(data.beforeDigest) && data.restoredDigest === data.beforeDigest) return;
     const evidence = data?.verification as { verified?: unknown; passed?: unknown } | undefined;
     const importDetails = data?.details as { partialImportPossible?: unknown } | undefined;
-    if (evidence?.verified === false || evidence?.passed === false || data?.status === "UNCERTAIN"
+    if (evidence?.verified === false || evidence?.passed === false || data?.status === "UNCERTAIN" || data?.partial === true
       || (tool === "editor.native.media.import" && importDetails?.partialImportPossible === true)) return nativeUncertain(false);
   }
 }
@@ -117,7 +118,7 @@ function withGuidance(result: CallToolResult, recovery: RecoveryGuidance): CallT
 
 export function addRecoveryGuidance(tool: string, result: CallToolResult, input?: unknown): CallToolResult {
   if (result._meta?.["framekit/recovery"]) return result;
-  if (!result.isError && !observedResultTools.has(tool)) return result;
+  if (!result.isError && !observesMutationOutcome(tool)) return result;
   const text = result.content?.[0];
   if (text?.type !== "text") return result;
   let data: Record<string, unknown> | undefined;
