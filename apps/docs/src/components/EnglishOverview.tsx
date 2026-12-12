@@ -56,10 +56,11 @@ export function EnglishOverview() {
         </section>
         <section className={styles["real-workflow"]} aria-labelledby="real-workflow-title">
           <h2 id="real-workflow-title">A real Framekit workflow</h2>
-          <p>From a prompt to a reviewed headless render.</p>
+          <p>From a prompt to a reviewed headless render. The following is an annotated sequence from the documented example.</p>
+          <blockquote>“Preview inserting the first two seconds at the beginning of a 12 fps timeline. Show me the proposed timeline and wait for approval before executing.”</blockquote>
           <ol>
             <li><h3>Inspect</h3><p>Register the CC0 sample and inspect the project revision.</p></li>
-            <li><h3>Preview</h3><p>Review the proposed two-second clip before approving it.</p></li>
+            <li><h3>Preview</h3><p>The observed preview showed one clip: source 0–2 seconds at timeline 0–2 seconds, with no warnings.</p></li>
             <li><h3>Execute</h3><p>Apply the approved edit and render an MP4.</p></li>
             <li><h3>Verify</h3><p>Inspect playback and check the output with ffprobe.</p></li>
           </ol>
