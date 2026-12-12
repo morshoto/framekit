@@ -97,28 +97,29 @@ test("community includes automated contributors and survives GitHub failures", a
   ).toBeVisible();
 });
 
-test("normal scrolling reverses the illustration and reduced motion restores static content", async ({
+test("the workflow is visible without fetching the render on load", async ({
   page,
   site,
 }) => {
-  await page.emulateMedia({ reducedMotion: "no-preference" });
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto(`${site}/`);
-  const demo = page.locator("[data-workflow-demo]");
-  const progress = () =>
-    demo.evaluate((element) =>
-      Number(element.style.getPropertyValue("--demo-progress")),
-    );
-  await expect(demo).toHaveAttribute("data-scroll-ready", "");
-  const initial = await progress();
-  await page.evaluate(() => window.scrollTo(0, 500));
-  await expect.poll(progress).toBeGreaterThan(initial);
-  await page.evaluate(() => window.scrollTo(0, 0));
-  await expect.poll(progress).toBeCloseTo(initial, 3);
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  await expect(demo).not.toHaveAttribute("data-scroll-ready");
-  await expect(page.locator("[data-current]")).toHaveCount(0);
-  await expect(page.getByText(/Do not edit anything/)).toBeVisible();
+  const render = `${site}/images/first-video-cc0-output.mp4`;
+  const renderRequests = [];
+  page.on("request", (request) => {
+    if (request.url() === render) renderRequests.push(request.url());
+  });
+  await page.goto(`${site}/en/`, { waitUntil: "networkidle" });
+  const workflow = page.getByRole("region", { name: "A real Framekit workflow" });
+  await expect(workflow.getByRole("heading", { level: 3 })).toHaveText([
+    "Inspect",
+    "Preview",
+    "Execute",
+    "Verify",
+  ]);
+  const video = workflow.getByLabel("Framekit-rendered CC0 animation");
+  await expect(video).toBeVisible();
+  await expect(video).toHaveAttribute("src", new URL(render).pathname);
+  await expect(video).toHaveAttribute("preload", "none");
+  await expect(video).toHaveAttribute("poster", /\/first-video-cc0-output\.png$/);
+  expect(renderRequests).toHaveLength(0);
 });
 
 test("responsive themes and enlarged text stay readable and accessible", async ({
@@ -142,15 +143,15 @@ test("responsive themes and enlarged text stay readable and accessible", async (
       await expect(
         page.getByRole("link", { name: /^Get started/ }),
       ).toBeVisible();
-      const figureWidth = await page
-        .getByRole("figure")
+      const workflowWidth = await page
+        .getByRole("region", { name: "A real Framekit workflow" })
         .evaluate((element) => element.getBoundingClientRect().width);
       const heroWidth = await page
         .locator('section[aria-labelledby="hero-title"]')
         .evaluate((element) => element.getBoundingClientRect().width);
       expect(
-        Math.abs(figureWidth - heroWidth),
-        "demo uses the available content width",
+        Math.abs(workflowWidth - heroWidth),
+        "workflow uses the available content width",
       ).toBeLessThan(2);
       if ([375, 1440].includes(width)) {
         expect((await new AxeBuilder({ page }).analyze()).violations).toEqual(
@@ -200,7 +201,15 @@ test("landing content and navigation work without JavaScript", async ({
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(
       /Video editing/,
     );
-    await expect(page.getByText(/not an application screenshot/)).toBeVisible();
+    await expect(
+      page.getByText(/Recorded headless render of the CC0 sample/),
+    ).toBeVisible();
+    await expect(
+      page.getByText("codex plugin marketplace add morshoto/framekit", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("contentinfo").getByRole("link", { name: "Releases" }),
+    ).toBeVisible();
     await expect(
       page.getByRole("link", { name: "Become a sponsor" }),
     ).toBeVisible();
