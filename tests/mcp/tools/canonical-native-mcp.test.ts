@@ -905,7 +905,7 @@ test("recovery inspection reports a native reservation without inventing a targe
 });
 
 test("uncertain direct native outcomes retain their reservation", async () => {
-  for (const outcome of ["error", "unverified", "aborted"] as const) {
+  for (const outcome of ["error", "unverified", "aborted", "non-error"] as const) {
     const directory = await mkdtemp(join(tmpdir(), "framekit-direct-uncertain-"));
     const guard = new FileCanonicalRecoveryGuard(join(directory, "pending.json"));
     const nativeEditor = {
@@ -913,6 +913,7 @@ test("uncertain direct native outcomes retain their reservation", async () => {
       edit: async () => {
         if (outcome === "error") throw new Error("native dispatch outcome unknown");
         if (outcome === "aborted") throw new DOMException("native dispatch interrupted", "AbortError");
+        if (outcome === "non-error") throw "native provider rejected with a string";
         return { operationId: "native-edit", verification: { verified: false } };
       },
     } as unknown as NativeFinalCutEditor;
