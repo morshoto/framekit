@@ -11,15 +11,19 @@ async function yaml(path) {
 test("local observability publishes only loopback ports and isolates every service", async () => {
   const compose = await yaml("compose.yaml");
   assert.equal(compose.name, "framekit-observability");
-  assert.deepEqual(compose.networks, { telemetry: { internal: true } });
-  assert.deepEqual(Object.keys(compose.services).sort(), ["collector", "grafana", "prometheus"]);
-  assert.deepEqual(Object.values(compose.services).flatMap((service) => service.ports).sort(), [
+  assert.deepEqual(compose.networks, { telemetry: { internal: true }, ingress: {} });
+  assert.deepEqual(Object.keys(compose.services).sort(), ["collector", "gateway", "grafana", "prometheus"]);
+  assert.deepEqual(compose.services.gateway.ports.toSorted(), [
     "127.0.0.1:3000:3000",
     "127.0.0.1:4318:4318",
     "127.0.0.1:9090:9090",
   ]);
-  for (const service of Object.values(compose.services)) {
-    assert.deepEqual(service.networks, ["telemetry"]);
+  assert.deepEqual(compose.services.gateway.networks, ["ingress", "telemetry"]);
+  for (const [name, service] of Object.entries(compose.services)) {
+    if (name !== "gateway") {
+      assert.deepEqual(service.networks, ["telemetry"]);
+      assert.equal(service.ports, undefined);
+    }
     assert.match(service.image, /:[\w.-]+@sha256:[a-f0-9]{64}$/);
   }
   assert.equal(compose.services.grafana.environment.GF_ANALYTICS_REPORTING_ENABLED, "false");

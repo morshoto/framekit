@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -26,11 +26,13 @@ async function query(expression) {
   return body.data.result;
 }
 
+const inputMarker = "synthetic-value-that-must-not-be-exported";
+
 async function runMcpFixture(npmBin) {
   const scratch = await mkdtemp(join(tmpdir(), "framekit-observability-"));
   const transport = new StdioClientTransport({
     command: process.execPath,
-    args: npmBin ? [resolve(npmBin), "mcp"] : ["--import", "tsx", join(root, "apps/mcp-server/src/main.ts")],
+    args: npmBin ? [resolve(npmBin), "mcp", "--editor", "fixture"] : ["--import", "tsx", join(root, "apps/mcp-server/src/main.ts")],
     cwd: npmBin ? scratch : root,
     env: {
       PATH: process.env.PATH ?? "",
@@ -54,7 +56,10 @@ async function runMcpFixture(npmBin) {
       assert.ok(!result.isError);
       assert.equal(JSON.parse(result.content[0].text).state, "ready");
     }
-    const invalid = await client.callTool({ name: "speech.analyze", arguments: {} }, undefined, { timeout: 5_000 });
+    const invalid = await client.callTool({
+      name: "speech.analyze",
+      arguments: { mediaId: { synthetic: inputMarker } },
+    }, undefined, { timeout: 5_000 });
     assert.equal(invalid.isError, true);
     assert.equal(JSON.parse(invalid.content[0].text).code, "INPUT_INVALID");
   } finally {
@@ -71,6 +76,8 @@ async function checkDashboard() {
   assert.equal(health.database, "ok");
   const source = await json(`${grafana}/api/datasources/uid/framekit-prometheus`);
   assert.equal(source.url, "http://prometheus:9090");
+  const proxied = await json(`${grafana}/api/datasources/proxy/uid/framekit-prometheus/api/v1/query?query=vector(1)`);
+  assert.equal(proxied.data.result[0].value[1], "1");
   const dashboard = await json(`${grafana}/api/dashboards/uid/framekit-local`);
   assert.ok(dashboard.meta.provisioned);
   for (const panel of dashboard.dashboard.panels) {
@@ -86,7 +93,16 @@ assert.ok(
 );
 
 await checkDashboard();
-assert.deepEqual(await query('count({__name__=~"framekit_.+"})'), [], "Expected an empty Framekit metrics store");
+for (const [url, status] of [
+  ["http://127.0.0.1:4318/v1/logs", 404],
+  ["http://127.0.0.1:4318/v1/traces", 404],
+  [`${prometheus}/api/v1/otlp/v1/metrics`, 403],
+]) {
+  const response = await fetch(url, { method: "POST", redirect: "error", signal: AbortSignal.timeout(5_000) });
+  assert.equal(response.status, status, url);
+  await response.body?.cancel();
+}
+assert.deepEqual(await query('count(count_over_time({__name__=~"framekit_.+"}[7d]))'), [], "Expected an empty Framekit metrics store");
 
 if (option === "--empty") {
   console.log(JSON.stringify({ dashboardProvisioned: true, framekitSeries: 0 }));
@@ -116,6 +132,17 @@ if (option === "--empty") {
     assert.equal(Number(rows[0].value[1]), count, expression);
     return { expression, count };
   });
+  const registry = JSON.parse(await readFile(join(root, "packages/runtime/src/telemetry/metric-registry.v1.json"), "utf8"));
+  const allowedLabels = new Set([
+    "__name__", "job", "service_version", "le",
+    ...registry.metrics.flatMap((metric) => Object.keys(metric.attributes)),
+  ]);
+  const series = await query('{__name__=~"framekit_.+"}');
+  for (const { metric } of series) {
+    assert.equal(metric.job, "framekit-mcp");
+    for (const label of Object.keys(metric)) assert.ok(allowedLabels.has(label), `Unexpected label: ${label}`);
+    assert.ok(!Object.values(metric).some((value) => value.includes(inputMarker)), "Raw argument reached Prometheus");
+  }
   const [start] = results[0];
   assert.ok(start.metric.service_version, "Prometheus retained the Framekit version label");
   console.log(JSON.stringify({ channel, version: start.metric.service_version, counts }));
