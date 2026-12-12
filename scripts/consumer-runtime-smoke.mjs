@@ -60,6 +60,21 @@ try {
   for (const [original, moved] of absent.reverse()) await rename(moved, original);
 }
 
+const doctorModule = new URL("./node_modules/@morshoto/framekit/bin/runtime-diagnostics.mjs", import.meta.url);
+const absentDoctorModule = new URL(`${doctorModule.href}.consumer-smoke`);
+await rename(doctorModule, absentDoctorModule);
+try {
+  const unavailable = await diagnoseRuntime();
+  assert.equal(unavailable.status, 1);
+  assert.doesNotMatch(unavailable.stdout, /node_modules|runtime-diagnostics\.mjs/);
+  const report = JSON.parse(unavailable.stdout);
+  assert.equal(report.schemaVersion, 1);
+  assert.equal(report.ready, false);
+  assert.equal(report.checks.find(check => check.id === "runtime").code, "RUNTIME_INCOMPLETE");
+} finally {
+  await rename(absentDoctorModule, doctorModule);
+}
+
 const transport = new StdioClientTransport({
   command: executable,
   args: ["mcp", "--editor", "fixture"],
