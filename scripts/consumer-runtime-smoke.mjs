@@ -11,7 +11,7 @@ const { stdout } = await promisify(execFile)(executable, ["help"]);
 assert.match(stdout, /framekit mcp/);
 function diagnoseRuntime() {
   return new Promise((resolve, reject) => {
-    execFile(executable, ["doctor", "runtime", "--json"], { timeout: 8_000 }, (error, stdout) => {
+    execFile(executable, ["doctor", "runtime", "--json"], { timeout: 8_000, killSignal: "SIGKILL" }, (error, stdout) => {
       if (error && error.code !== 1) reject(error);
       else resolve({ status: error?.code ?? 0, stdout });
     });
@@ -97,19 +97,20 @@ try {
 }
 
 if (process.platform !== "win32") {
-  const inventory = incompletePaths[0];
-  const savedInventory = new URL(`${inventory.href}.consumer-smoke`);
-  await rename(inventory, savedInventory);
-  try {
-    await promisify(execFile)("mkfifo", [fileURLToPath(inventory)]);
+  for (const path of [incompletePaths[0], new URL("package.json", sdkPackage)]) {
+    const saved = new URL(`${path.href}.consumer-smoke`);
+    await rename(path, saved);
     try {
-      const fifo = await diagnoseRuntime();
-      assert.equal(JSON.parse(fifo.stdout).checks.find(check => check.id === "runtime").code, "RUNTIME_INCOMPLETE");
+      await promisify(execFile)("mkfifo", [fileURLToPath(path)]);
+      try {
+        const fifo = await diagnoseRuntime();
+        assert.equal(JSON.parse(fifo.stdout).checks.find(check => check.id === "runtime").code, "RUNTIME_INCOMPLETE");
+      } finally {
+        await unlink(path);
+      }
     } finally {
-      await unlink(inventory);
+      await rename(saved, path);
     }
-  } finally {
-    await rename(savedInventory, inventory);
   }
 }
 
