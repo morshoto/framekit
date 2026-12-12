@@ -14,10 +14,12 @@ for (const theme of ['light', 'dark']) {
   for (const [label, path, status = 200] of pages) {
     test(`${label} has no serious accessibility violations in ${theme}`, async ({ page, site }) => {
       await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.addInitScript(theme => localStorage.setItem('framekit-docs-theme', theme), theme);
       await page.route('**/*', route => new URL(route.request().url()).origin === new URL(site).origin
         ? route.continue() : route.abort());
       expect((await page.goto(site + path)).status()).toBe(status);
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+      expect(await page.evaluate(() => parseFloat(getComputedStyle(document.body).transitionDuration))).toBeLessThan(0.001);
       const { violations } = await new AxeBuilder({ page }).analyze();
       expect(violations.filter(({ impact }) => impact === 'critical' || impact === 'serious')).toEqual([]);
     });
@@ -60,6 +62,8 @@ test('keyboard users can open and dismiss mobile Docs navigation and search', as
   await tabTo(page, navigation);
   await page.keyboard.press('Enter');
   const drawer = page.getByRole('dialog', { name: 'Documentation navigation' });
+  await expect(drawer).toBeFocused();
+  await page.keyboard.press('Tab');
   await expect(drawer.getByRole('button', { name: 'Close navigation' })).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(drawer).toHaveCount(0);
