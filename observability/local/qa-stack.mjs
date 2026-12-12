@@ -55,6 +55,11 @@ export async function withRelay({ endpoint, canary, fault }, run) {
   const faultObserved = new Promise((resolve) => { faultSeen = resolve; });
   const server = createServer(async (request, response) => {
     try {
+      if (fault && request.method === "GET" && request.url === "/fault") {
+        await waitForFault();
+        response.writeHead(204).end();
+        return;
+      }
       assert.ok(request.method === "POST" && request.url === "/v1/metrics", "Unexpected QA relay request");
       requests++;
       let bytes = 0;
@@ -114,7 +119,7 @@ export async function withRelay({ endpoint, canary, fault }, run) {
     }
   };
   try {
-    const value = await run(server.address().port, waitForFault);
+    const value = await run(server.address().port);
     if (issue) throw issue;
     assert.equal(requests > 0, Boolean(endpoint || fault), "Unexpected telemetry request count");
     return { value, requests };

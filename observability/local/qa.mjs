@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs, promisify } from "node:util";
 import { compareSamples } from "./qa-evidence.mjs";
 import { queryEvidence, withRelay, withStack } from "./qa-stack.mjs";
-import { runWorkload } from "./qa-workload.mjs";
+import { execIsolated, runIsolatedWorkload } from "./qa-network.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const exec = promisify(execFile);
@@ -78,8 +78,8 @@ async function checkChannel(launch, channel, label) {
       const canary = `framekit-qa-canary-${randomUUID()}`;
       canaries.push(canary);
       return withRelay({ canary, fault, endpoint: mode === "local" && !fault ? endpoint : undefined },
-        (relayPort, waitForFault) => runWorkload({
-          launch, scratch, mode, relayPort, canary, afterWorkflow: fault ? waitForFault : undefined,
+        (relayPort) => runIsolatedWorkload({
+          launch, scratch, mode, relayPort, canary, fault,
         }));
     }
     for (let index = 0; index < repeats; index++) {
@@ -91,10 +91,11 @@ async function checkChannel(launch, channel, label) {
     }
     evidence.scenarios.success = "passed";
     evidence.scenarios.validationFailure = "INPUT_INVALID";
-    evidence.scenarios.productionMode = { requests: (await scenario("production")).requests };
+    const production = await scenario("production");
+    evidence.scenarios.productionMode = { requests: production.requests, subprocessEgressBlocked: production.value.subprocessEgressBlocked };
     for (const fault of ["outage", "timeout"]) {
       const { requests, value } = await scenario("local", fault);
-      evidence.scenarios[fault] = { requests, mcpAfterFault: "ready", artifact: value.artifact };
+      evidence.scenarios[fault] = { requests, mcpAfterFault: "ready", subprocessEgressBlocked: value.subprocessEgressBlocked, artifact: value.artifact };
     }
     evidence.comparison = compareSamples(evidence.baseline, evidence.candidate);
     evidence.queries = await queryEvidence(query, channel, launch.version, repeats, canaries);
@@ -105,8 +106,8 @@ async function checkChannel(launch, channel, label) {
 async function checkSimulation() {
   stage = "simulated-native lost reply";
   const evidenceDir = join(scratch, "simulation");
-  await command(process.execPath, ["scripts/run-tests-with-isolated-home.mjs",
-    "--file", simulationPath, "--test-name-pattern", `^${simulationTest}$`], { env: {
+  await execIsolated(process.execPath, ["scripts/run-tests-with-isolated-home.mjs",
+    "--file", simulationPath, "--test-name-pattern", `^${simulationTest}$`], { cwd: root, env: {
     PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", FRAMEKIT_TEST_OFFLINE: "1",
     FRAMEKIT_SIMULATION_EVIDENCE_DIR: evidenceDir, FRAMEKIT_SIMULATION_CANDIDATE_SHA: commit,
   } });

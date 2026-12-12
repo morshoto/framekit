@@ -57,10 +57,35 @@ function timeInSeconds(value) {
   return parts ? Number(parts[1]) / Number(parts[2] ?? 1) : NaN;
 }
 
-export function verifyArtifactFacts({ probe, rgb, xml, sourceUrl }) {
+function verifyTone(pcm) {
+  const rate = 16000;
+  const sampleCount = pcm.length / 2;
+  assert.equal(sampleCount, rate * 0.8, "Unexpected decoded audio sample count");
+  let power = 0;
+  let crossings = 0;
+  let previous = 0;
+  for (let offset = 0; offset < pcm.length; offset += 2) {
+    const sample = pcm.readInt16LE(offset);
+    power += (sample / 32768) ** 2;
+    if (previous <= 0 && sample > 0) crossings++;
+    previous = sample;
+  }
+  const rms = Math.sqrt(power / sampleCount);
+  assert.ok(rms > 0.02, "Decoded audio is silent or too quiet");
+  const frequency = crossings * rate / sampleCount;
+  assert.ok(Math.abs(frequency - 440) <= 2, "Unexpected decoded audio frequency");
+  return { audioFrequencyHz: frequency, audioRms: rms, decodedAudioSamples: sampleCount };
+}
+
+export function verifyArtifactFacts({ probe, rgb, pcm, xml, sourceUrl }) {
   const [video, audio] = ["video", "audio"].map((kind) => probe.streams.find((stream) => stream.codec_type === kind));
   assert.ok(video?.width === 320 && video.height === 180 && Number(video.nb_read_frames) === 30, "Unexpected decoded video format or frame count");
+  const [numerator, denominator] = String(video.avg_frame_rate).split("/").map(Number);
+  const frameRate = numerator / denominator;
+  const videoDurationSeconds = Number(video.duration);
+  assert.ok(frameRate === 30 && Math.abs(videoDurationSeconds - 1) < 1 / 60, "Unexpected decoded video timing");
   assert.ok(Math.abs(Number(audio?.duration) - 1) < 0.05, "Unexpected audio duration or missing audio");
+  const tone = verifyTone(pcm);
   assert.ok(rgb[0] > 200 && rgb[1] < 30 && rgb[2] < 30, "Unexpected decoded color");
   assert.equal(XMLValidator.validate(xml), true, "Malformed FCPXML");
   const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: "" });
@@ -71,5 +96,9 @@ export function verifyArtifactFacts({ probe, rgb, xml, sourceUrl }) {
   assert.ok(asset?.["media-rep"]?.src === sourceUrl && sourceUrl.startsWith("file:"), "Unexpected FCPXML source binding");
   assert.equal(timeInSeconds(sequence.duration), 1, "Unexpected FCPXML sequence duration");
   assert.equal(timeInSeconds(clip.duration), 1, "Unexpected FCPXML clip duration");
-  return { frames: 30, width: 320, height: 180, audioDurationSeconds: Number(audio.duration), decodedRgb: Array.from(rgb), fcpxmlClipDurationSeconds: 1, sourceBindingVerified: true };
+  return {
+    frames: 30, width: 320, height: 180, frameRate, videoDurationSeconds, ...tone,
+    audioDurationSeconds: Number(audio.duration), decodedRgb: Array.from(rgb),
+    fcpxmlClipDurationSeconds: 1, sourceBindingVerified: true,
+  };
 }

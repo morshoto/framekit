@@ -59,8 +59,8 @@ jobs:
           docker compose up -d --wait --wait-timeout 90
           node observability/local/smoke.mjs --empty | tee -a "$GITHUB_STEP_SUMMARY"
           node observability/local/smoke.mjs --npm "$qa_dir/consumer/node_modules/@morshoto/framekit/bin/framekit.mjs" | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Install FFmpeg and FFprobe
-        run: sudo apt-get update && sudo apt-get install --no-install-recommends -y ffmpeg
+      - name: Install media and network namespace tools
+        run: sudo apt-get update && sudo apt-get install --no-install-recommends -y ffmpeg iproute2 util-linux
       - name: Verify source, packed and published telemetry
         run: |
           published_version=$(npm view @morshoto/framekit@latest version --registry=https://registry.npmjs.org)

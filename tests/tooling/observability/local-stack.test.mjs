@@ -1,10 +1,5 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { load } from "js-yaml";
 import { waitForFixtureCounts } from "../../../observability/local/fixture-counts.mjs";
@@ -132,26 +127,4 @@ test("QA checks decoded audio and video and the exported timeline independently"
   assert.throws(() => verifyArtifactFacts({ ...facts, xml: facts.xml.replace('ref="r2"', 'ref="r3"') }), /source binding/);
   assert.throws(() => verifyArtifactFacts({ ...facts, xml: facts.xml.replace('30/30s', '31/30s') }), /clip duration/);
   assert.throws(() => verifyArtifactFacts({ ...facts, probe: { streams: facts.probe.streams.slice(0, 1) } }), /audio/);
-});
-
-test("the QA MCP child blocks outbound TCP and unrelated loopback endpoints", async () => {
-  const sandbox = await mkdtemp(join(tmpdir(), "framekit-qa-egress-"));
-  const resources = join(sandbox, "resources.json");
-  try {
-    await promisify(execFile)(process.execPath, [
-      "--import", fileURLToPath(new URL("qa-mcp-preload.mjs", stack)), "--input-type=module", "-e", `
-        import assert from "node:assert/strict";
-        import { connect } from "node:net";
-        for (const address of [
-          { host: "192.0.2.1", port: 4318 },
-          { host: "127.0.0.1", port: 4319 },
-          { path: "/tmp/unrelated.sock" },
-        ]) assert.throws(() => connect(address), /QA blocked a connection/);
-      `,
-    ], { env: { FRAMEKIT_QA_RELAY_PORT: "4318", FRAMEKIT_QA_RESOURCES: resources } });
-    const sample = JSON.parse(await readFile(resources, "utf8"));
-    assert.ok(sample.cpuMs > 0 && sample.peakRssKiB > 0);
-  } finally {
-    await rm(sandbox, { recursive: true, force: true });
-  }
 });

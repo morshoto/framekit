@@ -70,23 +70,25 @@ async function exerciseHeadless(client, env, directory, canary) {
   assert.equal(xml.artifact.verified, true);
   const durationMs = performance.now() - durationStart;
 
-  const [probe, decoded, exportBytes, renderBytes, finalSource] = await Promise.all([
+  const [probe, decoded, audio, exportBytes, renderBytes, finalSource] = await Promise.all([
     exec("ffprobe", ["-v", "error", "-count_frames", "-show_entries",
-      "stream=codec_type,width,height,nb_read_frames,duration", "-of", "json", outputPath], { env, timeout: 20_000 }),
+      "stream=codec_type,width,height,nb_read_frames,duration,avg_frame_rate", "-of", "json", outputPath], { env, timeout: 20_000 }),
     ffmpeg(["-ss", "0.5", "-i", outputPath, "-frames:v", "1", "-vf", "scale=1:1", "-pix_fmt", "rgb24",
       "-threads", "1", "-f", "rawvideo", "pipe:1"], { encoding: "buffer" }),
+    ffmpeg(["-ss", "0.1", "-i", outputPath, "-map", "0:a:0", "-t", "0.8", "-ac", "1", "-ar", "16000", "-f", "s16le", "pipe:1"],
+      { encoding: "buffer" }),
     readFile(xmlPath), readFile(outputPath), readFile(mediaPath),
   ]);
   assert.equal(digest(finalSource), sourceHash, "Synthetic source changed");
   const facts = verifyArtifactFacts({
-    probe: JSON.parse(probe.stdout), rgb: decoded.stdout, xml: exportBytes.toString("utf8"),
+    probe: JSON.parse(probe.stdout), rgb: decoded.stdout, pcm: audio.stdout, xml: exportBytes.toString("utf8"),
     sourceUrl: pathToFileURL(mediaPath).href,
   });
   return { durationMs, artifact: { ...facts, sourceSha256: sourceHash,
     renderSha256: digest(renderBytes), fcpxmlSha256: digest(exportBytes) } };
 }
 
-export async function runWorkload({ launch, scratch, mode, relayPort, canary, afterWorkflow }) {
+export async function runWorkload({ launch, scratch, mode, relayPort, canary, fault }) {
   const directory = await mkdtemp(join(scratch, "mcp-"));
   const resourcePath = join(directory, "resources.json");
   const env = {
@@ -95,7 +97,7 @@ export async function runWorkload({ launch, scratch, mode, relayPort, canary, af
     XDG_DATA_HOME: directory, FRAMEKIT_STATE_DIR: join(directory, "state"),
     FRAMEKIT_EDITOR: "headless", FRAMEKIT_AUTO_CONNECT: "0", FRAMEKIT_FINAL_CUT_NATIVE_WRITES: "0",
     FRAMEKIT_TELEMETRY_MODE: mode, FRAMEKIT_TELEMETRY_OTLP_ENDPOINT: `http://127.0.0.1:${relayPort}/v1/metrics`,
-    FRAMEKIT_QA_RESOURCES: resourcePath, FRAMEKIT_QA_RELAY_PORT: String(relayPort),
+    FRAMEKIT_QA_RESOURCES: resourcePath,
     TSX_TSCONFIG_PATH: fileURLToPath(new URL("../../tsconfig.json", import.meta.url)),
   };
   const client = new Client({ name: "framekit-observability-qa", version: "1.0.0" });
@@ -108,8 +110,11 @@ export async function runWorkload({ launch, scratch, mode, relayPort, canary, af
     try {
       await client.connect(transport, { timeout: 15_000 });
       result = await exerciseHeadless(client, env, directory, canary);
-      if (afterWorkflow) {
-        await afterWorkflow();
+      if (fault) {
+        const completed = await fetch(`http://127.0.0.1:${relayPort}/fault`, {
+          redirect: "error", signal: AbortSignal.timeout(18_000),
+        });
+        assert.equal(completed.status, 204, `Expected exporter ${fault}`);
         const response = await client.callTool({ name: "connection.status", arguments: {} }, undefined, { timeout: 5_000 });
         assert.equal(Boolean(response.isError), false, "MCP failed after the exporter fault");
         assert.equal(JSON.parse(response.content[0].text).state, "ready");
