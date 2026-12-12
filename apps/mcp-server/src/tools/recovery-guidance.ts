@@ -92,6 +92,11 @@ function guidance(tool: string, code: unknown, data?: Record<string, unknown>, i
       return nativeUncertain(true);
     case "FINAL_CUT_NATIVE_PARTIAL_MUTATION":
     case "FINAL_CUT_NATIVE_UNCERTAIN":
+    case "FINAL_CUT_NATIVE_UNDO_UNCERTAIN":
+    case "FINAL_CUT_NATIVE_UNDO_OUTCOME_UNCERTAIN":
+    case "FINAL_CUT_NATIVE_UNDO_VERIFICATION_FAILED":
+    case "FINAL_CUT_NATIVE_BLADE_OUTCOME_UNCERTAIN":
+    case "FINAL_CUT_NATIVE_PLACEMENT_OUTCOME_UNCERTAIN":
       return nativeUncertain(false);
     case "FINAL_CUT_NATIVE_SEARCH_TIMEOUT":
       if (tool === "editor.native.media.search") {
