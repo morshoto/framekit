@@ -1247,6 +1247,7 @@
       "evidence": "process",
       "dependsOn": [
         "apps/cli",
+        "packages/headless-application",
         "packages/runtime"
       ],
       "requires": [],
