@@ -1,0 +1,10 @@
+.paper {
+  background: var(--paper);
+  color: var(--text);
+  padding: clamp(20px, 4vw, 48px);
+}
+.column {
+  max-width: 44rem;
+  min-width: 0;
+  margin-inline: auto;
+}

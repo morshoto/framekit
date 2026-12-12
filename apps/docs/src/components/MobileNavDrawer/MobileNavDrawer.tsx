@@ -2,8 +2,8 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import styles from './MobileNavDrawer.module.scss';
 
-export interface MobileNavDrawerProps { open: boolean; onClose: () => void; children: ReactNode }
-export function MobileNavDrawer({ open, onClose, children }: MobileNavDrawerProps) {
+export interface MobileNavDrawerProps { open: boolean; onClose: () => void; children: ReactNode; locale?: 'en' | 'ja' }
+export function MobileNavDrawer({ open, onClose, children, locale }: MobileNavDrawerProps) {
   const panel = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose); closeRef.current = onClose;
   useEffect(() => {
@@ -27,7 +27,7 @@ export function MobileNavDrawer({ open, onClose, children }: MobileNavDrawerProp
   if (!open) return null;
   return <div className={styles.overlay} onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
     <div ref={panel} className={styles.panel} role="dialog" aria-modal="true" aria-label="Documentation navigation" tabIndex={-1}>
-      <button className={styles.close} type="button" onClick={onClose} aria-label="Close navigation">×</button>{children}
+      <div className={styles.heading}><strong>{locale === 'ja' ? 'ドキュメント' : 'Documentation'}</strong><button className={styles.close} type="button" onClick={onClose} aria-label="Close navigation">×</button></div>{children}
     </div>
   </div>;
 }
