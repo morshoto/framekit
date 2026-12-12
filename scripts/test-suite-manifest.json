@@ -3940,6 +3940,7 @@
       "requires": [],
       "dependsOn": [
         "observability/local/compose.yaml",
+        "observability/local/fixture-counts.mjs",
         "observability/local/collector.yaml",
         "observability/local/prometheus.yaml"
       ],

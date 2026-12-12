@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { waitForFixtureCounts } from "./fixture-counts.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const prometheus = "http://127.0.0.1:9090";
@@ -118,13 +118,7 @@ if (option === "--empty") {
     ['framekit_mcp_tool_duration_seconds_count{tool_family="speech",outcome="invalid_input"}', 1],
   ];
 
-  const deadline = Date.now() + 15_000;
-  let results;
-  do {
-    results = await Promise.all(expected.map(([expression]) => query(expression)));
-    if (results.every((result) => result.length > 0)) break;
-    await delay(250);
-  } while (Date.now() < deadline);
+  const results = await waitForFixtureCounts(query, expected);
 
   const counts = expected.map(([expression, count], index) => {
     const rows = results[index];

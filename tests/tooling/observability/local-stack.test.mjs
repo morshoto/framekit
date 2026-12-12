@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { load } from "js-yaml";
+import { waitForFixtureCounts } from "../../../observability/local/fixture-counts.mjs";
 
 const stack = new URL("../../../observability/local/", import.meta.url);
 async function yaml(path) {
@@ -42,4 +43,21 @@ test("collector accepts metrics over OTLP HTTP and routes them only to local Pro
   const prometheus = await yaml("prometheus.yaml");
   assert.deepEqual(prometheus.otlp.promote_resource_attributes, ["service.version"]);
   assert.equal(prometheus.remote_write, undefined);
+});
+
+test("fixture polling waits for exact counts after incomplete and duplicate rows", async () => {
+  const connections = [{ value: [0, "2"] }];
+  const failures = [{ value: [0, "1"] }];
+  const connectionSnapshots = [[{ value: [0, "1"] }], [...connections, ...connections], connections];
+  const query = async (expression) => expression === "connections" ? connectionSnapshots.shift() : failures;
+
+  const results = await waitForFixtureCounts(query, [["connections", 2], ["failures", 1]], { intervalMs: 1 });
+
+  assert.deepEqual(results, [connections, failures]);
+});
+
+test("fixture polling reports the last snapshot if expected counts never arrive", async () => {
+  const short = [{ value: [0, "1"] }];
+  const results = await waitForFixtureCounts(async () => short, [["connections", 2]], { timeoutMs: 0 });
+  assert.deepEqual(results, [short]);
 });
