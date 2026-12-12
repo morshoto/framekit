@@ -16,9 +16,11 @@ import {
   type FramekitProjectDocument,
 } from "@framekit/runtime";
 import {
+  buildHeadlessInterchangeManifest,
   creativeBriefProjectBinding,
   publishHeadlessFcpxmlRevision,
 } from "@framekit/headless-application";
+import { compileTimelineIrToFcpxml } from "../../../adapters/final-cut/typescript/src/timeline-ir-fcpxml.js";
 import { verifyVersionedDelivery } from "../../../scripts/manual-delivery-inputs.js";
 
 function sha256Hex(input: string | Uint8Array): string {
@@ -272,6 +274,43 @@ test("publishes a create-only headless FCPXML delivery revision bound to project
     await writeFile(audioPath, "different music");
     await assert.rejects(() => verifyVersionedDelivery(storePath, "delivery-a", pinnedEnvelope), /source bytes differ/);
     await writeFile(audioPath, sourceBytes);
+
+    // A generic store publication can be valid without satisfying the manual-delivery subset.
+    const negativeStorePath = join(root, "negative-interchange");
+    const negativeStore = new FileInterchangeRevisionStore(negativeStorePath);
+    const reuseExisting = compileTimelineIrToFcpxml(project.timeline, {
+      target: { ...resultA.compiled.target, materialization: "reuse-existing" },
+    });
+    const unknownSourceRanges = {
+      ...resultA.compiled,
+      coverage: {
+        ...resultA.compiled.coverage,
+        exact: resultA.compiled.coverage.exact.filter((feature) => feature !== "source-ranges"),
+      },
+    };
+    for (const [revisionId, compiled] of [
+      ["delivery-source-ranges-unverified", unknownSourceRanges],
+      ["delivery-reuse-existing", reuseExisting],
+    ] as const) {
+      const { envelope } = await negativeStore.publish({
+        revisionId,
+        kind: "framekit-artifact",
+        createdAt: "2026-12-01T00:06:00.000Z",
+        declaredXmlVersion: compiled.version,
+        bytes: Buffer.from(compiled.xml),
+        project: resultA.revision.envelope.project,
+        manifest: buildHeadlessInterchangeManifest(project.timeline, compiled, { sourceVerification: "verified-local-bytes" }),
+        approval: resultA.revision.envelope.approval,
+        lineage: {},
+        outputPath: join(root, "deliverables", revisionId + ".fcpxml"),
+        verification: { projectStore, briefStore, verifySource: verifyLocalMediaSource },
+      });
+      await assert.rejects(
+        () => verifyVersionedDelivery(negativeStorePath, revisionId, envelope.envelopeDigest),
+        /DELIVERY_REVISION_UNSUPPORTED/,
+        revisionId,
+      );
+    }
 
     // Reject reuse-existing materialization (create-only enforcement)
     await assert.rejects(
