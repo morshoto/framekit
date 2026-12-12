@@ -58,6 +58,22 @@ try {
   for (const [original, moved] of absent.reverse()) await rename(moved, original);
 }
 
+const reportModule = new URL("./node_modules/@morshoto/framekit/bin/support-report.mjs", import.meta.url);
+const absentReportModule = new URL(`${reportModule.href}.consumer-smoke`);
+await rename(reportModule, absentReportModule);
+try {
+  const unavailableReport = await new Promise((resolve, reject) => {
+    execFile(executable, ["support", "report", "--json"], { timeout: 5_000 }, (error, stdout, stderr) => {
+      if (error?.code !== 1) reject(error ?? new Error("A missing support module must fail"));
+      else resolve({ stdout, stderr });
+    });
+  });
+  assert.equal(unavailableReport.stderr, "");
+  assert.deepEqual(JSON.parse(unavailableReport.stdout), { schemaVersion: 1, error: { code: "SUPPORT_RUNTIME_INCOMPLETE" } });
+} finally {
+  await rename(absentReportModule, reportModule);
+}
+
 const transport = new StdioClientTransport({
   command: executable,
   args: ["mcp", "--editor", "fixture"],
