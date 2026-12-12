@@ -2512,3 +2512,22 @@ test("simulated-native: failed Undo keeps the reservation", async () => {
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("standalone search timeout reports a read-only retry without query metadata", async () => {
+  const nativeEditor = {
+    capabilities: () => ({}),
+    searchMedia: async (query: string) => { throw new Error(`FINAL_CUT_NATIVE_SEARCH_TIMEOUT: ${query}`); },
+  } as unknown as NativeFinalCutEditor;
+  const { client, server } = await connect(createRuntime([]), { nativeEditor });
+  try {
+    const result = await client.callTool({ name: "editor.native.media.search", arguments: { query: "private-query-canary" } });
+    assert.equal(result.isError, true);
+    assert.match(textFrom(result), /^FINAL_CUT_NATIVE_SEARCH_TIMEOUT:/);
+    assert.deepEqual(result._meta?.["framekit/recovery"], {
+      outcome: "read-failed", retry: "read-only", nextReadOnlyTool: "connection.status", requiresFreshApproval: false,
+    });
+  } finally {
+    await client.close();
+    await server.close();
+  }
+});

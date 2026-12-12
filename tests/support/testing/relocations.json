@@ -3286,6 +3286,7 @@
       "\"speech binding rejects malformed or misleading VAD coverage\""
     ],
     "tests/integration/canonical-native-mcp.test.ts": [
+      "\"standalone search timeout reports a read-only retry without query metadata\"",
       "\"uncertain placement outcomes block subsequent native edits\"",
       "\"unavailable built-in media import does not create or release a reservation\"",
       "\"native import forwards the caller-approved target to file and directory preview\"",
