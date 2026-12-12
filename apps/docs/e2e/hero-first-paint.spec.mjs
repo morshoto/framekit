@@ -38,6 +38,7 @@ for (const colorScheme of ["light", "dark"]) {
         ["description", hero.getByText(/Bring your video workflow into Codex/)],
         ["primary CTA", hero.getByRole("link", { name: /^Get started/ })],
         ["secondary CTA", hero.getByRole("link", { name: /^View on GitHub/ })],
+        ["copy command", hero.getByRole("button", { name: "Copy code" })],
       ]) {
         await expect(element).toBeVisible();
         const opacity = await element.evaluate((node) => {
@@ -52,7 +53,7 @@ for (const colorScheme of ["light", "dark"]) {
 
       const contrast = await new AxeBuilder({ page })
         .include('section[aria-labelledby="hero-title"]')
-        .include('figure[aria-labelledby="demo-caption"]')
+        .include('section[aria-labelledby="real-workflow-title"]')
         .withRules(["color-contrast"])
         .analyze();
       expect(contrast.violations).toEqual([]);
