@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
+import { YouTubeEmbed } from '../../../../components/YouTubeEmbed/YouTubeEmbed';
 import { DocsLayout } from '../../../../components/DocsLayout';
 import { articles, getPublishedArticles } from '../../../../lib/editorial';
 import { getNavigationGroups } from '../../../../lib/docs/source';
@@ -19,6 +20,7 @@ export default async function ArticlePage({ params }: { params: Params }) {
   const { default: Content } = await import(`../../../../../content/editorial/${lang}/${slug}.mdx`);
   return <DocsLayout locale={lang} title={article.title} description={article.description} groups={getNavigationGroups(lang)} headings={[]} activeHref={`/${lang}/blog/`}>
     <p>{article.category} · <time dateTime={article.date}>{article.date}</time> · Framekit {article.version}</p>
+    {article.videoId && <YouTubeEmbed id={article.videoId} title={`${article.title} video`} />}
     <Content />
     <p><Link href={`/${lang}/blog/`}>All articles</Link></p>
   </DocsLayout>;
