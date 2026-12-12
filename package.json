@@ -52,6 +52,7 @@
     "release-report": "tsx scripts/generate-release-report.ts",
     "verify-release-provenance": "tsx scripts/verify-release-provenance.ts",
     "test:codex-plugin": "node scripts/codex-plugin-smoke.mjs",
+    "qa:observability": "node --import tsx observability/local/qa.mjs",
     "smoke:fixture-mcp": "node scripts/fixture-mcp-smoke.mjs",
     "test:clean-mcp-clients": "node scripts/clean-mcp-client-smoke.mjs",
     "evaluate": "tsx scripts/run-mcp-evaluation.ts",

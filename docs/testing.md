@@ -80,6 +80,50 @@ results do not establish real Final Cut dispatch terminality, reservation
 release, canonical readback, Undo, or headed acceptance. The PR test action
 runs this command separately from native acceptance.
 
+### Local observability regression
+
+With Docker Compose, Node 22, pnpm, FFmpeg and FFprobe on your PATH, run from a
+clean checkout. Use a new report directory outside the checkout and pass an
+exact registry version when comparing against a published build. On Linux, the
+runner uses `unshare`, `setpriv`, and `ip` to create a loopback-only network
+namespace and uses noninteractive `sudo` when invoked by a non-root user.
+On macOS it uses the system `sandbox-exec`.
+
+```sh
+pnpm install --frozen-lockfile
+qa_dir=$(mktemp -d)
+pnpm run qa:observability --output "$qa_dir/report" --published 0.3.0
+```
+
+The `Local observability` workflow runs this check on the PR head in Linux and
+attaches `report.json` and `report.md`. A macOS job runs the sandbox probe with
+the production MCP process and verifies both the denied connection and
+successful OTLP delivery through the allowed relay without needing Docker. The command pins the checkout commit, hashes the
+packed npm candidate, and tests both through MCP stdio. Each channel uses new
+loopback ports, a disposable Compose project and isolated Framekit state.
+The OS restricts egress for the workload and its descendants, including
+FFmpeg. Each workload proves the restriction with a subprocess that is denied
+access to a separate live host listener. The workload can reach its disposable
+OTLP relay over loopback. Preparing the npm
+consumer and pulling Compose images may use the public registries before the
+workload. The runner queries Prometheus for exact tool, render and export
+counts, verifies the approved label schema and checks synthetic argument and
+path canaries. It also checks that MCP remains usable after a stalled exporter
+request or an HTTP 503. The source-only simulated-native lost-reply test reuses
+the #845 scripted receiver and verifies uncertainty, reservation retention and
+the absence of replay or verified success.
+
+The reports include independently decoded 30-fps video timing and color,
+decoded audio signal checks for the 440 Hz source, FCPXML source and timing
+checks, exact PromQL
+and query results, and three paired runs with telemetry off and on. The
+comparison records edit/render/export wall time and MCP process CPU and peak
+RSS. FFmpeg subprocess resource use, headed Final Cut behavior, release
+acceptance and production telemetry are outside these measurements. Treat the
+results as local regression evidence from a small synthetic project. The
+published package is marked unsupported only when its tarball predates the
+instrumentation. Failures in a telemetry-capable package fail the check.
+
 For native source changes, also run:
 
 ```sh
