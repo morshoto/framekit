@@ -19,17 +19,19 @@ async function executableFile(path) {
 
 async function discoverTool(tool) {
   const command = process.env[`${tool.toUpperCase()}_BIN`] ?? tool;
-  if (!command) return false;
-  if (dirname(command) !== "."
-    || command.includes("/") || (process.platform === "win32" && command.includes("\\"))) return executableFile(command);
   const windows = process.platform === "win32";
-  const executable = windows && !command.toLowerCase().endsWith(".exe") ? `${command}.exe` : command;
-  const pathEntries = (process.env.PATH ?? (windows ? "" : "/usr/bin:/bin")).split(delimiter).slice(0, 128);
-  for (const directory of pathEntries) {
-    if (windows && !directory) continue;
-    if (await executableFile(`${directory || "."}${sep}${executable}`)) return true;
+  const unavailable = "UNAVAILABLE";
+  if (!command) return unavailable;
+  if (dirname(command) !== "." || command.includes("/") || (windows && command.includes("\\"))) {
+    return await executableFile(command) ? "FOUND" : unavailable;
   }
-  return false;
+  const executable = windows && !command.toLowerCase().endsWith(".exe") ? `${command}.exe` : command;
+  const entries = (process.env.PATH ?? (windows ? "" : "/usr/bin:/bin")).split(delimiter);
+  for (const directory of entries.slice(0, 128)) {
+    if (windows && !directory) continue;
+    if (await executableFile(`${directory || "."}${sep}${executable}`)) return "FOUND";
+  }
+  return entries.length > 128 ? "DISCOVERY_LIMIT" : unavailable;
 }
 
 async function collectReport() {
@@ -40,8 +42,8 @@ async function collectReport() {
   ]);
   const checks = [
     { id: "runtime", code: runtime ? "RUNTIME_OK" : "RUNTIME_INCOMPLETE" },
-    { id: "ffmpeg", code: ffmpeg ? "FFMPEG_FOUND" : "FFMPEG_UNAVAILABLE" },
-    { id: "ffprobe", code: ffprobe ? "FFPROBE_FOUND" : "FFPROBE_UNAVAILABLE" },
+    { id: "ffmpeg", code: `FFMPEG_${ffmpeg}` },
+    { id: "ffprobe", code: `FFPROBE_${ffprobe}` },
     { id: "final-cut", code: process.platform === "darwin" ? "FINAL_CUT_CONNECTION_UNCHECKED" : "FINAL_CUT_PLATFORM_UNSUPPORTED" },
   ];
   return {
