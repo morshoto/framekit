@@ -1,6 +1,6 @@
 import { constants } from "node:fs";
 import { access, link, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { delimiter, dirname, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { readManifest, runtimeReady } from "./runtime-diagnostics.mjs";
 
@@ -27,7 +27,7 @@ async function discoverTool(tool) {
   const pathEntries = (process.env.PATH ?? (windows ? "" : "/usr/bin:/bin")).split(delimiter).slice(0, 128);
   for (const directory of pathEntries) {
     if (windows && !directory) continue;
-    if (await executableFile(join(directory, executable))) return true;
+    if (await executableFile(`${directory || "."}${sep}${executable}`)) return true;
   }
   return false;
 }
@@ -53,12 +53,11 @@ async function collectReport() {
 }
 
 async function writeNewReport(output, content) {
-  const destination = resolve(output);
-  const scratch = await mkdtemp(join(dirname(destination), ".framekit-support-"));
+  const scratch = await mkdtemp(`${dirname(output)}${sep}.framekit-support-`);
   try {
-    const temporary = join(scratch, "report");
+    const temporary = `${scratch}${sep}report`;
     await writeFile(temporary, content, { mode: 0o600, flag: "wx" });
-    await link(temporary, destination);
+    await link(temporary, output);
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
