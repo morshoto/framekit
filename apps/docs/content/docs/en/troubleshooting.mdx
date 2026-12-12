@@ -1,5 +1,11 @@
 Start with the symptom below. Project and editor diagnostics are **read-only** unless marked otherwise; commands can still write local caches as noted below. Messages can describe one step of a longer workflow; inspect the current project and artifacts before deciding what happened. For exact coded meanings, use the [Error Reference](/en/docs/error-reference/).
 
+## Check a packaged runtime
+
+Run `framekit doctor runtime` from an installed package, or add `--json` for schema version 1 with stable check IDs and result codes. The command exits with status 1 if a required check fails. It checks the runtime files and dependencies, Node.js, FFmpeg and ffprobe, and whether Framekit can access or create its state directory. The check itself creates no directories.
+
+Final Cut Pro and analyzer checks are optional. Final Cut integration is available on macOS, and the doctor checks the standard application location without connecting to an editor. Configured analyzers are reported as unchecked until tested separately. Headless rendering only requires the checks marked required.
+
 ## Codex or MCP cannot connect
 
 **Symptoms:** Framekit tools are missing or the connection is unavailable. Possible causes include an uninstalled plugin, an old Codex session, or an unavailable server.

@@ -7,6 +7,18 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 const executable = new URL("./node_modules/.bin/framekit", import.meta.url).pathname;
 const { stdout } = await promisify(execFile)(executable, ["help"]);
 assert.match(stdout, /framekit mcp/);
+const doctor = await new Promise((resolve, reject) => {
+  execFile(executable, ["doctor", "runtime", "--json"], { timeout: 8_000 }, (error, stdout) => {
+    if (error && error.code !== 1) reject(error);
+    else resolve({ status: error?.code ?? 0, stdout });
+  });
+});
+const diagnostics = JSON.parse(doctor.stdout);
+assert.equal(diagnostics.schemaVersion, 1);
+assert.equal(doctor.status, diagnostics.ready ? 0 : 1);
+assert.equal(diagnostics.checks.find(check => check.id === "runtime").status, "pass");
+assert.equal(diagnostics.checks.find(check => check.id === "node").status, "pass");
+
 const transport = new StdioClientTransport({
   command: executable,
   args: ["mcp", "--editor", "fixture"],
