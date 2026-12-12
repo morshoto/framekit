@@ -24,3 +24,17 @@ it('exposes a verified article and tutorial link in English discovery', async ()
     expect.objectContaining({ href: '/en/blog/' }),
   ]));
 });
+
+it('only exposes ready article routes to static discovery', async () => {
+  const { editorialRoutes } = await import('./editorial');
+  expect(editorialRoutes([ready, { ...ready, slug: 'draft', status: 'draft' }])).toEqual(['/en/blog/first-video/']);
+});
+
+it('includes published editorial routes in the sitemap', async () => {
+  const { sitemapEntries } = await import('./docs/sitemap');
+  const { documents } = await import('./docs/source');
+  const urls = sitemapEntries(documents, 'https://example.com').map(entry => entry.url);
+  expect(urls).toContain('https://example.com/en/blog/');
+  expect(urls).toContain('https://example.com/en/tutorials/');
+  expect(urls).toContain('https://example.com/en/blog/make-your-first-ai-edited-video/');
+});
