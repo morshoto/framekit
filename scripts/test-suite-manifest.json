@@ -2909,6 +2909,23 @@
       "network": "none"
     },
     {
+      "path": "tests/runtime/star-prompt/star-prompt-store.test.ts",
+      "owner": "packages/runtime",
+      "reviewed": true,
+      "tags": [
+        "unit"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "packages/runtime"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/runtime/telemetry/telemetry-contract.test.ts",
       "owner": "packages/runtime",
       "reviewed": true,
