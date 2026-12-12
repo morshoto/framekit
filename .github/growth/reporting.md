@@ -44,6 +44,7 @@ Review month / capture UTC / maintainer:
 Source, property or package / period / value / access status / limitations:
 - GitHub stars and forks (point in time):
 - GitHub views, window uniques, referrers and snapshot gaps:
+- GitHub clone total, window uniques and reporting period:
 - npm downloads:
 - Search Console organic clicks and filters:
 - YouTube video views, watch time and traffic sources (after publication):
@@ -81,6 +82,7 @@ Captured 2026-12-12 02:27 UTC using the commands above, repository `morshoto/fra
 | 2026-12-09 | 1 / 1 | 202 / 58 |
 
 - npm `@morshoto/framekit`: 1,404 downloads, 2026-11-11 through 2026-12-10, npm downloads API.
+- Published article count and links: unverified. The content owner should inventory published articles and their dates at the next review; do not assume zero.
 - Search Console: access and property unverified in this environment; organic clicks unavailable. Maintainer to verify the property and access at the next review.
 - YouTube Analytics: channel access and publication status unverified in this environment; post-publication metrics unavailable. #979 tracks the first tutorial; its owner should verify channel access after publication.
 - Actual runtime usage: unavailable in this baseline; follow the separate consent and activation gates in #939 and #947.
