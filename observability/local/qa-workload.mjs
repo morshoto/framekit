@@ -18,7 +18,7 @@ const projectId = "observability-qa-project";
 const sequenceId = "observability-qa-sequence";
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
-async function exerciseHeadless(client, env, directory, canary) {
+async function exerciseHeadless(client, env, directory, canary, observe, scenarios) {
   async function call(name, args, errorCode) {
     const result = await client.callTool({ name, arguments: args }, undefined, { timeout: 30_000 });
     assert.equal(Boolean(result.isError), Boolean(errorCode), `Unexpected result from ${name}`);
@@ -36,7 +36,7 @@ async function exerciseHeadless(client, env, directory, canary) {
     "sine=frequency=440:sample_rate=48000:duration=2", "-c:v", "libx264", "-threads", "1", "-c:a", "aac", mediaPath]);
   const sourceHash = digest(await readFile(mediaPath));
   const durationStart = performance.now();
-  await call("speech.analyze", { mediaId: { canary } }, "INPUT_INVALID");
+  if (!observe) await call("speech.analyze", { mediaId: { canary } }, "INPUT_INVALID");
   const { timeline } = await call("headless.project.create", { timeline: {
     schemaVersion: 1, project: { id: projectId, name: canary },
     sequence: {
@@ -59,10 +59,22 @@ async function exerciseHeadless(client, env, directory, canary) {
   assert.notEqual(expectedRevision.id, media.project.timeline.revision.id);
   assert.equal(edit.after.timeline.sequence.occurrences.length, 1);
   const target = { projectId, sequenceId, expectedRevision };
-  const render = await call("headless.render", {
-    ...target, parameters: { outputPath, format: "mp4", width: 320, height: 180, frameRate: { value: "30", timescale: "1" } },
-  });
-  assert.equal(render.status, "passed");
+  if (scenarios.inspect) {
+    await observe("inspect", async () => {
+      const inspected = await call("headless.project.inspect", { projectId });
+      assert.deepEqual(inspected.timeline.revision, expectedRevision);
+      assert.equal(inspected.timeline.sequence.id, sequenceId);
+    });
+  }
+  if (!scenarios.render) return {};
+  const renderAction = async () => {
+    const render = await call("headless.render", {
+      ...target, parameters: { outputPath, format: "mp4", width: 320, height: 180, frameRate: { value: "30", timescale: "1" } },
+    });
+    assert.equal(render.status, "passed");
+  };
+  if (observe) await observe("render", renderAction);
+  else await renderAction();
   const xml = await call("headless.fcpxml.export", { ...target, outputPath: xmlPath, target: {
     provider: "final-cut", libraryUid: "synthetic-library", eventUid: "synthetic-event",
     projectUid: "synthetic-project", sequenceUid: "synthetic-sequence", materialization: "versioned",
@@ -95,7 +107,7 @@ async function assertReady(client) {
   return { ready: true };
 }
 
-export async function runWorkload({ launch, scratch, mode, relayPort, canary, fault, relayOnly }) {
+export async function runWorkload({ launch, scratch, mode, relayPort, canary, fault, relayOnly, observe, selectScenarios }) {
   const directory = await mkdtemp(join(scratch, "mcp-"));
   const resourcePath = join(directory, "resources.json");
   const env = {
@@ -115,8 +127,23 @@ export async function runWorkload({ launch, scratch, mode, relayPort, canary, fa
   try {
     let result;
     try {
-      await client.connect(transport, { timeout: 15_000 });
-      result = relayOnly ? await assertReady(client) : await exerciseHeadless(client, env, directory, canary);
+      const connect = () => client.connect(transport, { timeout: 15_000 });
+      const measurement = observe && ((name, action) => observe(name, action, () => transport.pid));
+      let scenarios = { inspect: false, render: true };
+      if (measurement) {
+        const tools = await measurement("initialize", async () => {
+          await connect();
+          const { tools } = await client.listTools(undefined, { timeout: 10_000 });
+          assert.ok(tools.some(tool => tool.name === "connection.status"), "Packaged MCP tool discovery failed");
+          return tools;
+        });
+        scenarios = selectScenarios(tools.map(tool => tool.name));
+      } else {
+        await connect();
+      }
+      if (relayOnly) result = await assertReady(client);
+      else if (scenarios.inspect || scenarios.render) result = await exerciseHeadless(client, env, directory, canary, measurement, scenarios);
+      else result = {};
       if (fault) {
         const completed = await fetch(`http://127.0.0.1:${relayPort}/fault`, {
           redirect: "error", signal: AbortSignal.timeout(18_000),

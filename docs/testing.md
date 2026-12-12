@@ -735,3 +735,22 @@ machine-aligned; mixed speakers and selected windows limit comparison. Unmatched
 predictions are not confirmed hallucinations or false positives, and measured
 timing differences do not establish safe edit boundaries. The output contains
 local audio and transcripts and should not be committed.
+
+
+## Packaged runtime performance
+
+Use the **Packaged runtime benchmark** workflow for a report on one hosted runner, or run the same comparison locally with Node.js, npm, FFmpeg, ffprobe and `ps`. Use separate directories for the baseline and candidate tarballs.
+
+```sh
+benchmark=$(mktemp -d)
+mkdir "$benchmark/baseline" "$benchmark/candidate"
+npm pack --ignore-scripts --pack-destination "$benchmark/baseline" @morshoto/framekit@0.3.0
+pnpm run build:package
+npm pack --ignore-scripts --pack-destination "$benchmark/candidate"
+node scripts/benchmarks/packaged-runtime/run.mjs \
+  --baseline "$benchmark/baseline"/morshoto-framekit-*.tgz \
+  --candidate "$benchmark/candidate"/morshoto-framekit-*.tgz \
+  --output "$benchmark/comparison"
+```
+
+The runner alternates the order of at least three baseline and candidate pairs and starts a fresh process and state directory for every sample. It measures stdio initialization plus tool discovery, read-only project inspection, and synthetic rendering. Render wall time includes the runtime's render call. Render RSS is the peak sampled sum for the MCP process and its descendants. The report records the runner, package commits and digests, dependency versions, raw samples, and median and range. Independent video and audio checks must pass before render metrics are included. Unsupported or failed samples remain in the JSON, and CI applies no timing thresholds.
