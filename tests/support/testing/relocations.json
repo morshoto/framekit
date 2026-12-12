@@ -3074,6 +3074,14 @@
   },
   "recordedAtCommit": "37a92fa1",
   "addedTestNames": {
+    "tests/integration/cli-dev-doctor.test.ts": [
+      "\"Windows runtime diagnostics discovers media tools without spawning them\"",
+      "\"interrupting the consumer doctor stops its version probes\"",
+      "\"consumer doctor rejects dangling state links and accepts directory links\"",
+      "\"consumer doctor probes the configured render executables\"",
+      "\"consumer doctor reports prerequisites without creating state or exposing paths\"",
+      "\"consumer doctor times out a nonresponsive version probe and discards its output\""
+    ],
     "tests/documentation/check-docs.test.mjs": [
       "\"both README entry points lead to the verified example and onboarding\""
     ],
