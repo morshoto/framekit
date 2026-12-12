@@ -3083,6 +3083,7 @@
       "\"consumer doctor times out a nonresponsive version probe and discards its output\"",
       "\"support report allowlists local facts under network and subprocess denial\"",
       "\"support report refuses malformed arguments and existing files without echoing paths\"",
+      "\"support report stages Windows drive-relative output beside the destination\"",
       "\"support report recognizes empty POSIX PATH entries without executing tools\"",
       "\"support report discovers configured media tools without running them\""
     ],

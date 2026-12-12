@@ -30,7 +30,10 @@ async function collectReport() {
 }
 
 async function writeNewReport(output, content) {
-  const scratch = await mkdtemp(`${dirname(output)}${sep}.framekit-support-`);
+  const directory = dirname(output);
+  // Adding a separator after a bare Windows drive changes it to the drive root.
+  const directoryPrefix = process.platform === "win32" && /^[a-z]:$/i.test(directory) ? directory : `${directory}${sep}`;
+  const scratch = await mkdtemp(`${directoryPrefix}.framekit-support-`);
   try {
     const temporary = `${scratch}${sep}report`;
     await writeFile(temporary, content, { mode: 0o600, flag: "wx" });
