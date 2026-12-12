@@ -56,17 +56,17 @@ export function EnglishOverview() {
         </section>
         <section className={styles["real-workflow"]} aria-labelledby="real-workflow-title">
           <h2 id="real-workflow-title">A real Framekit workflow</h2>
-          <p>From a prompt to a reviewed headless render. The following is an annotated sequence from the documented example.</p>
+          <p>A prompt from the documented Codex example, followed by a separate scripted run of the same edit.</p>
           <blockquote>“Preview inserting the first two seconds at the beginning of a 12 fps timeline. Show me the proposed timeline and wait for approval before executing.”</blockquote>
           <ol>
             <li><h3>Inspect</h3><p>Register the CC0 sample and inspect the project revision.</p></li>
-            <li><h3>Preview</h3><p>The observed preview showed one clip: source 0–2 seconds at timeline 0–2 seconds, with no warnings.</p></li>
-            <li><h3>Execute</h3><p>Apply the approved edit and render an MP4.</p></li>
-            <li><h3>Verify</h3><p>Inspect playback and check the output with ffprobe.</p></li>
+            <li><h3>Preview</h3><p>The scripted preview showed one clip: source 0–2 seconds at timeline 0–2 seconds.</p></li>
+            <li><h3>Execute</h3><p>After approval, Framekit executed the edit and rendered the MP4 below.</p></li>
+            <li><h3>Verify</h3><p>The render passed verification; ffprobe counted 24 frames at 12 fps.</p></li>
           </ol>
           <figure>
-            <img src={`${process.env.NEXT_PUBLIC_DOCS_BASE_PATH || ""}/images/first-video-cc0-output.png`} alt="A stick figure from the rendered CC0 animation" loading="lazy" width="400" height="290" />
-            <figcaption>Frame extracted from an earlier Framekit headless render of the same CC0 sample and edit; not a Final Cut screenshot. <Link href="/en/docs/your-first-video/">See the prompt, source and verification →</Link></figcaption>
+            <video aria-label="Framekit-rendered CC0 animation" src={`${process.env.NEXT_PUBLIC_DOCS_BASE_PATH || ""}/images/first-video-cc0-output.mp4`} poster={`${process.env.NEXT_PUBLIC_DOCS_BASE_PATH || ""}/images/first-video-cc0-output.png`} controls loop preload="none" width="400" height="290" />
+            <figcaption>Recorded headless render of the CC0 sample, produced by the scripted example; the poster is a frame from an earlier render of the same edit. The sample is silent for these two seconds. This is not a Final Cut recording. <Link href="/en/docs/your-first-video/">See the prompt, source and verification →</Link></figcaption>
           </figure>
         </section>
         <WorkflowDemo />
