@@ -4164,7 +4164,7 @@ function withRecoveryCheckpointGuard<T extends object>(
               : evidence?.verification?.verified === true && (property !== "undo" || evidence.undone === true);
             if (!untrustedProvider && (verified || (!dispatched && contextMethods.has(property) && prepared?.available === false))) {
               await reservation.release();
-            } else if (!verified || evidence?.status === "ROLLED_BACK") {
+            } else {
               recordRetainedNativeReservation(result);
             }
             return result;

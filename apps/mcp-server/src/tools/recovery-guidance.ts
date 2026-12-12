@@ -36,6 +36,11 @@ const observedResultTools = new Set([
   "editor.native.blade.execute", "editor.native.media.append.execute", "editor.native.media.insert.execute",
 ]);
 const headlessAnalysisTools = new Set(["speech.analyze", "audio.analyze", "media.understand"]);
+const directWriteTools = new Set([
+  "artifact.edit", "editor.timeline.edit", "timeline.edit", "music.add", "editor.native.edit",
+  "editor.native.media.import", "editor.native.media.select", "editor.native.media.target",
+  "editor.native.operation.retry", "editor.native.operation.cancel",
+]);
 
 function inspection(tool: string): string {
   if (tool.startsWith("headless.")) return "headless.project.inspect";
@@ -56,7 +61,7 @@ function guidance(tool: string, code: unknown, data?: Record<string, unknown>, i
     case "INPUT_INVALID":
       return {
         outcome: "input-rejected", retry: "after-correction",
-        requiresFreshApproval: /(?:^|[.-])(?:execute|undo|submit|publish)(?:[.-]|$)/.test(tool) || tool === "editor.native.edit",
+        requiresFreshApproval: /(?:^|[.-])(?:execute|undo|submit|publish)(?:[.-]|$)/.test(tool) || directWriteTools.has(tool),
       };
     case "CAPABILITY_UNAVAILABLE":
     case "HEADLESS_PROJECT_UNAVAILABLE":
@@ -86,7 +91,11 @@ function guidance(tool: string, code: unknown, data?: Record<string, unknown>, i
     case "FINAL_CUT_NATIVE_UNCERTAIN":
       return nativeUncertain(false);
     case "FINAL_CUT_NATIVE_SEARCH_TIMEOUT":
-      return { outcome: "read-failed", retry: "read-only", nextReadOnlyTool: "connection.status", requiresFreshApproval: false };
+      if (tool === "editor.native.media.search") {
+        return { outcome: "read-failed", retry: "read-only", nextReadOnlyTool: "connection.status", requiresFreshApproval: false };
+      }
+      if (tool === "editor.native.media.target") return nativeUncertain(false);
+      return;
   }
 
   if (tool.startsWith("headless.decision.") && data?.status === "applied-unverified") {
@@ -121,9 +130,11 @@ export function addRecoveryGuidance(tool: string, result: CallToolResult, input?
 }
 
 export function recoverThrownToolError(tool: string, error: unknown, input: unknown): CallToolResult | undefined {
-  if (!(error instanceof Error) || error.name === "AbortError") return;
+  if (!(error instanceof Error)) return;
+  const dispatched = dispatchPossible.has(error);
+  if (error.name === "AbortError" && !dispatched) return;
   const message = error.message;
-  const recovery = dispatchPossible.has(error)
+  const recovery = dispatched
     ? nativeUncertain(true)
     : guidance(tool, /^([A-Z][A-Z0-9_]+):/.exec(message)?.[1], undefined, input);
   if (!recovery) return;
