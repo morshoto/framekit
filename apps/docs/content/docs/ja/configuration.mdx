@@ -14,3 +14,7 @@
 `final-cut-live` モードでは、`FRAMEKIT_SPEECH_ANALYZER`、`FRAMEKIT_AUDIO_ANALYZER`、`FRAMEKIT_VISUAL_ANALYZER`、`FRAMEKIT_METADATA_ANALYZER` でローカルの解析コマンドを指定できます。各コマンドは標準入力から JSON リクエストを受け取り、規定の型に従った結果を標準出力に JSON で返します。`FRAMEKIT_ANALYZER_TIMEOUT_MS` でタイムアウトを設定できます。プロバイダーがない場合、解析結果は生成されず、解析を利用できないことが応答に示されます。fixture モードではこれらの変数を使わず、内蔵のフィクスチャ解析器を使います。
 
 開発環境やネイティブ接続の設定は[セットアップガイド](https://github.com/morshoto/framekit/blob/main/docs/getting-started.md)を参照してください。
+
+## GitHub Star の案内
+
+利用状況に応じた Star の案内は、単独で動作する対話型ワークフローが正常に完了した後に表示する設計です。現在の CLI と MCP のワークフローでは表示されません。案内を無効にするには、シェルで `FRAMEKIT_STAR_PROMPT=off` または `FRAMEKIT_NO_STAR_PROMPT=1` を設定します。表示の設定は `FRAMEKIT_STATE_DIR` で指定したローカルの状態ディレクトリに適用されます。既定値は `~/.framekit` です。

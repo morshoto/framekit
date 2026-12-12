@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { STAR_PROMPT_POLICY, type StarPromptState } from "@framekit/runtime";
 
 const exec = promisify(execFile);
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -97,6 +98,8 @@ test("published package contains the runnable Framekit CLI and MCP sources", asy
   for (const requiredPath of [
     "bin/framekit.mjs",
     "dist-package/apps/cli/src/main.js",
+    "dist-package/apps/cli/src/star-prompt.js",
+    "dist-package/packages/runtime/src/star-prompt/store.js",
     "dist-package/apps/mcp-server/src/main.js",
     "dist-package/apps/mcp-server/src/build-identity.json",
     "dist-package/apps/mcp-server/runtime/speech-analyzer-wrapper.mjs",
@@ -145,7 +148,7 @@ test("clean package analyzes registered headless media with configured providers
       FRAMEKIT_STATE_DIR: join(directory, "state"), FRAMEKIT_FINAL_CUT_NATIVE_WRITES: "0", FRAMEKIT_AUTO_CONNECT: "0",
       FRAMEKIT_SPEECH_ANALYZER: join(runtime, "speech-analyzer-wrapper.mjs"), FRAMEKIT_SPEECH_BACKEND: fakeSpeech,
       FRAMEKIT_SPEECH_ANALYZER_VERSION: "fixture@1", FRAMEKIT_AUDIO_ANALYZER: join(runtime, "ffmpeg-audio-backend.py"), FRAMEKIT_AUDIO_ANALYZER_VERSION: "ffmpeg-fixture@1" } as Record<string, string>;
-    transport = new StdioClientTransport({ command: executable, args: ["mcp", "--editor", "final-cut-live", "--headless"], cwd: directory, env: environment, stderr: "pipe" });
+    transport = new StdioClientTransport({ command: executable, args: ["mcp", "--editor", "final-cut-live"], cwd: directory, env: { ...environment, FRAMEKIT_FINAL_CUT_HEADLESS: "1" }, stderr: "pipe" });
     client = new Client({ name: "package-analysis-smoke", version: "1" }); await client.connect(transport);
     const invoke = async (name: string, args: Record<string, unknown>) => {
       const result = await client!.callTool({ name, arguments: args });
@@ -159,6 +162,39 @@ test("clean package analyzes registered headless media with configured providers
     const projectId = created.timeline.project.id;
     const registered = await invoke("headless.media.register", { projectId, sourcePath: source, expectedRevision: created.timeline.revision });
     const mediaId = registered.resource.id;
+    const analysis = { name: "speech.analyze", arguments: { projectId, mediaId } };
+    const beforeStarState = { tools: await client.listTools(), analysis: await client.callTool(analysis) };
+    await client.close();
+    await transport.close();
+
+    const statePath = join(environment.FRAMEKIT_STATE_DIR, STAR_PROMPT_POLICY.storage.stateFileName);
+    const eligibleState = JSON.stringify({
+      schemaVersion: 1,
+      firstSuccessAt: "2026-01-01T00:00:00.000Z",
+      lastSuccessAt: "2026-01-01T00:00:00.000Z",
+      successfulOperations: 20,
+      successfulEditingOperations: 20,
+      promptCount: 0,
+      lastPromptedAt: null,
+      preference: "none",
+      lastDismissedAt: null,
+      starStatus: { status: "unknown", checkedAt: null, authorizedCheckPermitted: false },
+    } satisfies StarPromptState);
+    await writeFile(statePath, eligibleState, { mode: 0o600 });
+    transport = new StdioClientTransport({
+      command: executable, args: ["mcp", "--editor", "final-cut-live"], cwd: directory,
+      env: { ...environment, FRAMEKIT_FINAL_CUT_HEADLESS: "1" }, stderr: "pipe",
+    });
+    let stderr = "";
+    transport.stderr?.on("data", (data: Buffer) => { stderr += data.toString(); });
+    client = new Client({ name: "package-analysis-smoke", version: "1" });
+    await client.connect(transport);
+    const afterStarState = { tools: await client.listTools(), analysis: await client.callTool(analysis) };
+    assert.deepEqual(afterStarState, beforeStarState);
+    assert.doesNotMatch(JSON.stringify(afterStarState) + stderr, /Enjoying Framekit|Maybe later|Already starred/i);
+    assert.equal(await readFile(statePath, "utf8"), eligibleState);
+    await assert.rejects(readFile(join(environment.FRAMEKIT_STATE_DIR, STAR_PROMPT_POLICY.storage.lockFileName)), { code: "ENOENT" });
+
     const speech = await invoke("speech.analyze", { projectId, mediaId });
     assert.equal(speech.words[0].text, "fixture");
     assert.equal(speech.sourceIdentity.sourceDigest, registered.resource.sourceDigest);
