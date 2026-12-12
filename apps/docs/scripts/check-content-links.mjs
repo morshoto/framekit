@@ -16,7 +16,9 @@ export async function checkContentLinks(contentRoot, publicRoot, registeredSlugs
     const names = await readdir(dir).catch(error => { if (error.code === 'ENOENT' && kind === 'blog') return []; throw error; });
     for (const name of names.filter(name => name.endsWith('.mdx'))) {
       const slug = name.slice(0, -4);
-      const route = `/${locale}/${kind}/${slug}/`;
+      const entry = registry?.find(item => typeof item !== 'string' && item.locale === locale && item.slug === slug);
+      const section = kind === 'blog' && entry?.kind === 'tutorial' ? 'tutorials' : kind;
+      const route = `/${locale}/${section}/${slug}/`;
       if (registry && !registry.some(entry => typeof entry === 'string' ? entry === slug : entry.locale === locale && entry.slug === slug)) errors.push(`${route}: unregistered content file`);
       const tree = unified().use(remarkParse).use(remarkMdx).use(remarkGfm).parse(await readFile(join(dir, name), 'utf8'));
       const slugger = new GithubSlugger(); const anchors = new Set(); const links = []; const definitions = new Map();
@@ -47,7 +49,8 @@ export async function checkContentLinks(contentRoot, publicRoot, registeredSlugs
     if (typeof entry !== 'string' && !pages.has(`/${entry.locale}/docs/${entry.slug}/`)) errors.push(`/${entry.locale}/docs/${entry.slug}/: missing content file`);
   }
   if (registeredArticles) for (const entry of registeredArticles) {
-    if (!pages.has(`/${entry.locale}/blog/${entry.slug}/`)) errors.push(`/${entry.locale}/blog/${entry.slug}/: missing content file`);
+    const route = `/${entry.locale}/${entry.kind === 'tutorial' ? 'tutorials' : 'blog'}/${entry.slug}/`;
+    if (!pages.has(route)) errors.push(`${route}: missing content file`);
   }
   const root = resolve(publicRoot);
   for (const [route, page] of pages) for (const { url, image } of page.links) {

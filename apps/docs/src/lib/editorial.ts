@@ -19,7 +19,7 @@ export function validateArticle(article: Article): void {
 }
 
 export function getPublishedArticles(entries: Article[], locale: Locale): Article[] {
-  entries.forEach(validateArticle);
+  validateArticles(entries);
   return entries.filter(entry => entry.locale === locale && entry.status === 'ready');
 }
 
@@ -33,7 +33,17 @@ export function editorialNavigation(locale: Locale) {
   ];
 }
 
+export function articleRoute(entry: Article): string { return `/${entry.locale}/${entry.kind === 'tutorial' ? 'tutorials' : 'blog'}/${entry.slug}/`; }
+export function validateArticles(entries: Article[]): void {
+  const routes = new Set<string>();
+  for (const entry of entries) {
+    validateArticle(entry);
+    const route = articleRoute(entry);
+    if (routes.has(route)) throw new Error(`Duplicate editorial route: ${route}`);
+    routes.add(route);
+  }
+}
 export function editorialRoutes(entries: Article[]): string[] {
-  entries.forEach(validateArticle);
-  return entries.filter(entry => entry.status === 'ready').map(entry => `/${entry.locale}/blog/${entry.slug}/`);
+  validateArticles(entries);
+  return entries.filter(entry => entry.status === 'ready').map(articleRoute);
 }
