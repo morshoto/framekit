@@ -361,7 +361,7 @@ test("support report refuses malformed arguments and existing files without echo
 });
 
 test("support report recognizes empty POSIX PATH entries without executing tools", async () => {
-  const { writeFile } = await import("node:fs/promises");
+  const { mkdir, symlink, writeFile } = await import("node:fs/promises");
   const home = await mkdtemp(join(tmpdir(), "support-path-check-"));
   try {
     await writeFile(join(home, "ffmpeg"), "#!/bin/sh\nexit 99\n", { mode: 0o755 });
@@ -373,6 +373,17 @@ test("support report recognizes empty POSIX PATH entries without executing tools
     const report = JSON.parse(result.stdout);
     assert.ok(report.checks.some((check: { code: string }) => check.code === "FFMPEG_FOUND"));
     assert.deepEqual(await readdir(home), ["ffmpeg"]);
+
+    await mkdir(join(home, "nested", "child"), { recursive: true });
+    await symlink(join(home, "nested", "child"), join(home, "linked"), "dir");
+    await writeFile(join(home, "nested", "ffprobe"), "#!/bin/sh\nexit 99\n", { mode: 0o755 });
+    const output = "linked/../support.json";
+    const viaLink = spawnSync(process.execPath, [entry, "support", "report", "--json", "--output", output], {
+      cwd: home, env: { HOME: home, PATH: "linked/.." }, encoding: "utf8", timeout: 5_000,
+    });
+    assert.equal(viaLink.status, 0, viaLink.stderr);
+    const linkedReport = JSON.parse(await readFile(join(home, "nested", "support.json"), "utf8"));
+    assert.ok(linkedReport.checks.some((check: { code: string }) => check.code === "FFPROBE_FOUND"));
   } finally {
     await rm(home, { recursive: true, force: true });
   }
