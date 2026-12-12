@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, type RefObject } from "react";
-import styles from "../EnglishOverview/EnglishOverview.module.scss";
+import styles from "./WorkflowDemo.module.scss";
 
 export function WorkflowDemo() {
   const figure = useRef<HTMLElement>(null);

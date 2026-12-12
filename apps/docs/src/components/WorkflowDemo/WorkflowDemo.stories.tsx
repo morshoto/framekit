@@ -1,11 +1,9 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite';
-import styles from '../EnglishOverview/EnglishOverview.module.scss';
 import { WorkflowDemo } from './WorkflowDemo';
 
 const meta = {
   title: 'Content/Workflow illustration',
   component: WorkflowDemo,
-  decorators: [(Story) => <div className={styles.overview}><Story /></div>],
   parameters: {
     layout: 'padded',
     docs: {

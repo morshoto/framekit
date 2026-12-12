@@ -20,7 +20,9 @@ The export is written to `out/`; an empty `DOCS_BASE_PATH` produces root-relativ
 
 Run `pnpm --filter @framekit/docs storybook` and open **Start Here** for links to the page layouts, typography, search states, and mobile drawer. The toolbar has light and dark themes and phone through desktop viewports.
 
-Keep each story beside its component and give distinct states their own story so reviewers can link to them. Run `pnpm --filter @framekit/docs test` for unit tests.
+Each folder in `src/components` needs an `index.ts`, a `*.module.scss`, a `*.stories.tsx`, a `*.test.tsx`, and a separate component `*.tsx`. Run `pnpm run check:docs` from the repository root to check this structure.
+
+Give distinct states their own story so reviewers can link to them. Run `pnpm --filter @framekit/docs test` for unit tests.
 
 Build Storybook with `pnpm --filter @framekit/docs build-storybook`. After installing Chromium with `pnpm --filter @framekit/docs exec playwright install chromium`, run `pnpm --filter @framekit/docs test:stories` to check the review guide, story rendering, interactions, and responsive layouts. The script also captures light and dark screenshots. The docs workspace pins TypeScript 5.9 for its Storybook/Vite tooling, independently of the root compiler.
 

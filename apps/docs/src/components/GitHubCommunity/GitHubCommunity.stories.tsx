@@ -1,11 +1,9 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite';
-import styles from '../EnglishOverview/EnglishOverview.module.scss';
 import { GitHubCommunity } from './GitHubCommunity';
 
 const meta = {
   title: 'Content/GitHub community',
   component: GitHubCommunity,
-  decorators: [(Story) => <div className={styles.overview}><Story /></div>],
   parameters: {
     layout: 'padded',
     docs: {
