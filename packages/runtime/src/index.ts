@@ -47,3 +47,4 @@ export * from "./telemetry/contract.js";
 export * from "./telemetry/config.js";
 export * from "./telemetry/otlp.js";
 export * from "./telemetry/instrumentation.js";
+export * from "./star-prompt/contract.js";

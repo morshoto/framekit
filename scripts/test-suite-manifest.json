@@ -2891,6 +2891,24 @@
       "network": "none"
     },
     {
+      "path": "tests/runtime/star-prompt/star-prompt-contract.test.ts",
+      "owner": "packages/runtime",
+      "reviewed": true,
+      "tags": [
+        "unit",
+        "contract"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "packages/runtime"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/runtime/telemetry/telemetry-contract.test.ts",
       "owner": "packages/runtime",
       "reviewed": true,
@@ -3909,6 +3927,26 @@
         "linux"
       ],
       "network": "none"
+    },
+    {
+      "path": "tests/tooling/observability/local-stack.test.mjs",
+      "owner": "tooling",
+      "reviewed": true,
+      "tags": [
+        "contract"
+      ],
+      "evidence": "static",
+      "network": "none",
+      "requires": [],
+      "dependsOn": [
+        "observability/local/compose.yaml",
+        "observability/local/fixture-counts.mjs",
+        "observability/local/collector.yaml",
+        "observability/local/prometheus.yaml"
+      ],
+      "platforms": [
+        "any"
+      ]
     },
     {
       "path": "tests/tooling/skills/agents-playbooks.test.ts",
