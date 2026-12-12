@@ -300,7 +300,10 @@ test("support report allowlists local facts under network and subprocess denial"
       import net from "node:net";
       import childProcess from "node:child_process";
       import { syncBuiltinESMExports } from "node:module";
-      const deny = () => { throw new Error("private-exception-canary"); };
+      const deny = () => {
+        process.stderr.write("FORBIDDEN_DIAGNOSTIC_OPERATION\\n");
+        throw new Error("private-exception-canary");
+      };
       net.Socket.prototype.connect = deny;
       childProcess.spawn = deny;
       childProcess.execFile = deny;
@@ -377,6 +380,30 @@ test("support report recognizes empty POSIX PATH entries without executing tools
     const report = JSON.parse(result.stdout);
     assert.ok(report.checks.some((check: { code: string }) => check.code === "FFMPEG_FOUND"));
     assert.deepEqual(await readdir(home), ["ffmpeg"]);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test("support report discovers configured media tools without running them", async () => {
+  const { mkdir, writeFile } = await import("node:fs/promises");
+  const home = await mkdtemp(join(tmpdir(), "support-overrides-"));
+  try {
+    const path = join(home, "bin");
+    await mkdir(path);
+    const encoder = join(home, "private-configured-encoder");
+    for (const location of [encoder, join(path, "ffprobe")]) {
+      await writeFile(location, "#!/bin/sh\nexit 99\n", { mode: 0o755 });
+    }
+    const result = spawnSync(process.execPath, ["bin/framekit.mjs", "support", "report", "--json"], {
+      cwd: repositoryRoot, env: { HOME: home, PATH: path, FFMPEG_BIN: encoder, FFPROBE_BIN: join(home, "missing-override") },
+      encoding: "utf8", timeout: 5_000,
+    });
+    assert.equal(result.status, 0);
+    const { checks } = JSON.parse(result.stdout);
+    assert.ok(checks.some((check: { code: string }) => check.code === "FFMPEG_FOUND"));
+    assert.ok(checks.some((check: { code: string }) => check.code === "FFPROBE_UNAVAILABLE"));
+    assert.ok(!result.stdout.includes(home));
   } finally {
     await rm(home, { recursive: true, force: true });
   }

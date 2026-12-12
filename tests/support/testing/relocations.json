@@ -3081,7 +3081,8 @@
       "\"consumer doctor times out a nonresponsive version probe and discards its output\"",
       "\"support report allowlists local facts under network and subprocess denial\"",
       "\"support report refuses malformed arguments and existing files without echoing paths\"",
-      "\"support report recognizes empty POSIX PATH entries without executing tools\""
+      "\"support report recognizes empty POSIX PATH entries without executing tools\"",
+      "\"support report discovers configured media tools without running them\""
     ],
     "tests/documentation/check-docs.test.mjs": [
       "\"both README entry points lead to the verified example and onboarding\""
