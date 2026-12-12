@@ -137,6 +137,10 @@ export async function verifyVersionedDelivery(storePath: string, revisionId: str
     || boundary.briefApproval !== "store-verified" || boundary.sourceBytes !== "verified-local-bytes") {
     throw new Error("DELIVERY_REVISION_NOT_APPROVED: expected a published Framekit artifact with manual delivery approval");
   }
+  if (!manifest.supportedFeatures.includes("versioned-destination")
+    || !manifest.supportedFeatures.includes("source-ranges")) {
+    throw new Error("DELIVERY_REVISION_UNSUPPORTED: expected a versioned destination and exact source ranges");
+  }
   const nativeTitleChecks = new Set([
     "native-title-font-availability-unverified",
     "native-title-position-unverified",

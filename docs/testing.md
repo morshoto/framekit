@@ -251,8 +251,10 @@ records the verdict for the exact v0.3.1 candidate.
    node --import tsx scripts/manual-delivery-inputs.ts versioned /path/to/interchange REVISION_ID ENVELOPE_DIGEST
    ```
 
-   Retain the report with the manifest, artifact and selection digests (when
-   present), project revision, source hashes and delivery approval. Compare its
+   The verifier requires a versioned destination and exact source-range
+   coverage in the reviewed manifest. Retain the report with the manifest,
+   artifact and selection digests (when present), project revision, source
+   hashes and delivery approval. Compare its
    create-only FCPXML and original media to the independent reference. If a
    referenced path is unavailable, retain the original and correct the offline
    delivery inputs before requesting permission to import. Preserve the
