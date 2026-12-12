@@ -87,6 +87,28 @@ test("manual handoff compares exact additions, sentinel semantics and pinned byt
   assert.doesNotMatch(JSON.stringify(report), /framekit-handoff-integrity-/);
 });
 
+test("manual handoff matches escaped project names and original file URLs", async (t) => {
+  const { options, save, directory, manifest } = await fixture(t);
+  const source = await save("picture&sound.mov", "synthetic source");
+  const sourceUrl = pathToFileURL(join(directory, source.path)).href.replaceAll("&", "&amp;");
+  const sentinel = { ...a, name: "Picture & Sound" };
+  const addition = { ...b, name: "Picture & Sound v1" };
+  const before = xml(sourceUrl, { ...sentinel, name: "Picture &amp; Sound" });
+  manifest.sources = [source];
+  manifest.expectedAdditions = [addition, c];
+  manifest.baseline.inventory = await save("baseline-inventory.json", inventory([sentinel, existing]));
+  manifest.baseline.sentinel = await save("baseline.fcpxml", before);
+  manifest.approvedHandoffs = [
+    await save("v1.fcpxml", xml(sourceUrl, { ...addition, name: "Picture &amp; Sound v1" })),
+    await save("v2.fcpxml", xml(sourceUrl, c)),
+  ];
+  const review = await save("review.json", JSON.stringify(manifest));
+  await writeFile(options.postInventory, inventory([sentinel, existing, addition, c]));
+  await writeFile(options.postSentinel, before);
+  const report = await verifyManualHandoffIntegrity({ ...options, manifestSha256: review.sha256 });
+  assert.equal(report.status, "PASS");
+});
+
 test("manual handoff rejects missing, changed, duplicate and unexpected projects", async (t) => {
   const { options } = await fixture(t);
   for (const projects of [
