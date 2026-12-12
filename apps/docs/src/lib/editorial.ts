@@ -22,3 +22,13 @@ export function getPublishedArticles(entries: Article[], locale: Locale): Articl
   entries.forEach(validateArticle);
   return entries.filter(entry => entry.locale === locale && entry.status === 'ready');
 }
+
+export const articles: Article[] = [
+  { locale: 'en', slug: 'make-your-first-ai-edited-video', title: 'How to make your first AI-edited video with Framekit', description: 'Review an AI-assisted editing plan and verify a headless video using Framekit.', kind: 'article', category: 'Getting started', date: '2026-12-12', version: '0.3.0', status: 'ready' },
+];
+export function editorialNavigation(locale: Locale) {
+  return [
+    { title: locale === 'ja' ? 'チュートリアル' : 'Tutorials', href: `/${locale}/tutorials/` },
+    { title: locale === 'ja' ? '記事' : 'Blog', href: `/${locale}/blog/` },
+  ];
+}
