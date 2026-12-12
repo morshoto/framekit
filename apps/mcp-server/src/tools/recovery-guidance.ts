@@ -7,7 +7,12 @@ interface RecoveryGuidance {
   requiresFreshApproval: boolean;
 }
 
-const dispatchPossible = new WeakSet<object>();
+const dispatchPossible = new WeakSet<Error>();
+const originalErrors = new WeakMap<CallToolResult, Error>();
+
+export function recoverOriginalToolError(result: CallToolResult | undefined): Error | undefined {
+  return result && originalErrors.get(result);
+}
 
 export function recordPossibleNativeDispatch(error: unknown): void {
   if (error instanceof Error) dispatchPossible.add(error);
@@ -90,5 +95,8 @@ export function recoverThrownToolError(tool: string, error: unknown): CallToolRe
   const recovery = dispatchPossible.has(error)
     ? nativeUncertain()
     : guidance(tool, /^([A-Z][A-Z0-9_]+):/.exec(message)?.[1]);
-  if (recovery) return withGuidance({ isError: true, content: [{ type: "text", text: message }] }, recovery);
+  if (!recovery) return;
+  const result = withGuidance({ isError: true, content: [{ type: "text", text: message }] }, recovery);
+  originalErrors.set(result, error);
+  return result;
 }
