@@ -3075,6 +3075,8 @@
   "recordedAtCommit": "37a92fa1",
   "addedTestNames": {
     "tests/integration/cli-dev-doctor.test.ts": [
+      "\"consumer doctor rejects dangling state links and accepts directory links\"",
+      "\"consumer doctor probes the configured render executables\"",
       "\"consumer doctor reports prerequisites without creating state or exposing paths\"",
       "\"consumer doctor times out a nonresponsive version probe and discards its output\""
     ],
