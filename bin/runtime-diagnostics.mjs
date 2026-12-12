@@ -1,10 +1,12 @@
 import { spawn } from "node:child_process";
 import { constants } from "node:fs";
 import { access, readFile, stat } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+const require = createRequire(import.meta.url);
 const manifestUrl = new URL("../package.json", import.meta.url);
 const troubleshooting = "https://morshoto.github.io/framekit/en/docs/troubleshooting/";
 const analyzers = ["SPEECH", "AUDIO", "VISUAL", "METADATA"];
@@ -65,7 +67,9 @@ async function runtimeReady(manifest) {
     if (manifest.name !== "@morshoto/framekit") return false;
     const checks = await Promise.all([
       ...files.map((path) => accessible(new URL(`../${path}`, import.meta.url))),
-      ...modules.map((name) => accessible(fileURLToPath(import.meta.resolve(name)))),
+      ...modules.map((name) => accessible(typeof import.meta.resolve === "function"
+        ? fileURLToPath(import.meta.resolve(name))
+        : require.resolve(name))),
     ]);
     return checks.every(Boolean);
   } catch {
