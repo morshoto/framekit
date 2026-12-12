@@ -19,6 +19,7 @@ import {
   creativeBriefProjectBinding,
   publishHeadlessFcpxmlRevision,
 } from "@framekit/headless-application";
+import { verifyVersionedDelivery } from "../../../scripts/manual-delivery-inputs.js";
 
 function sha256Hex(input: string | Uint8Array): string {
   return createHash("sha256").update(input).digest("hex");
@@ -244,6 +245,34 @@ test("publishes a create-only headless FCPXML delivery revision bound to project
     assert.ok(manifestA.occurrences.some((occ) => occ.occurrenceId === "occ-bgm" && occ.role === "music" && occ.attachedToOccurrenceId === "occ-v1"));
     assert.ok(manifestA.occurrences.some((occ) => occ.occurrenceId === "title-1" && occ.role === "title" && occ.attachedToOccurrenceId === "occ-v1"));
 
+    const storePath = join(root, "interchange");
+    const pinnedEnvelope = resultA.revision.envelope.envelopeDigest;
+    const delivery = await verifyVersionedDelivery(storePath, "delivery-a", pinnedEnvelope);
+    assert.equal(delivery.offlineRevision, "PASS");
+    assert.equal(delivery.nativeAcceptance, "BLOCKED");
+    assert.deepEqual(delivery.nativeLimitations, ["native-title-font-availability-unverified"]);
+    assert.equal(delivery.artifactDigest, resultA.revision.envelope.artifact.digest);
+    assert.equal(delivery.manifestDigest, manifestA.manifestDigest);
+    assert.equal(delivery.approvalDigest, sha256Prefixed("user-approved-delivery-a"));
+    assert.deepEqual(delivery.project, resultA.revision.envelope.project);
+    await assert.rejects(
+      () => verifyVersionedDelivery(storePath, "delivery-a", sha256Prefixed("different pinned envelope")),
+      /DELIVERY_REVISION_DIGEST_MISMATCH/,
+    );
+
+    const publishedBytes = await readFile(outputPath);
+    await writeFile(outputPath, "different XML");
+    await assert.rejects(
+      () => verifyVersionedDelivery(storePath, "delivery-a", pinnedEnvelope),
+      (error: unknown) => error instanceof InterchangeRevisionError && error.code === "INTERCHANGE_EVIDENCE_TAMPERED",
+    );
+    await writeFile(outputPath, publishedBytes);
+
+    const sourceBytes = await readFile(audioPath);
+    await writeFile(audioPath, "different music");
+    await assert.rejects(() => verifyVersionedDelivery(storePath, "delivery-a", pinnedEnvelope), /source bytes differ/);
+    await writeFile(audioPath, sourceBytes);
+
     // Reject reuse-existing materialization (create-only enforcement)
     await assert.rejects(
       () => publishHeadlessFcpxmlRevision({
@@ -407,6 +436,11 @@ test("publishes a create-only headless FCPXML delivery revision bound to project
         verifySource: verifyLocalMediaSource,
       },
     });
+
+    await assert.rejects(
+      () => verifyVersionedDelivery(storePath, "external-edit-1", externalRev.envelope.envelopeDigest),
+      /DELIVERY_REVISION_NOT_APPROVED/,
+    );
 
     assert.equal(externalRev.envelope.lineage.parentRevisionId, "delivery-a");
     assert.equal(externalRev.envelope.manifest.occurrences[1]?.lane, -1);
