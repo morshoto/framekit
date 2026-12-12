@@ -32,3 +32,8 @@ export function editorialNavigation(locale: Locale) {
     { title: locale === 'ja' ? '記事' : 'Blog', href: `/${locale}/blog/` },
   ];
 }
+
+export function editorialRoutes(entries: Article[]): string[] {
+  entries.forEach(validateArticle);
+  return entries.filter(entry => entry.status === 'ready').map(entry => `/${entry.locale}/blog/${entry.slug}/`);
+}
