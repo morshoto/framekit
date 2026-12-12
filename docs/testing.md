@@ -228,9 +228,33 @@ and [Export File](https://support.apple.com/guide/final-cut-pro/export-final-mas
 
 #### Project preservation during a manual handoff
 
+##### Offline contributor checks
+
+Run the preservation verifier tests with synthetic inputs on any platform
+that supports the repository test toolchain. The regular PR test suite also
+runs them.
+
+```sh
+pnpm test --file tests/workflows/rough-cut/manual-handoff-integrity.test.ts
+```
+
+The tests cover project inventory, sentinel XML semantics, original-media
+bindings and hashes, and incomplete evidence. Contributors can also rerun
+the verifier against an approved evidence bundle using the command below.
+Keep the reviewed manifest digest and input bytes intact, and run where
+the original file URLs resolve to the captured media. Preserve raw captures
+when preparing sanitized or relocated copies and record the changes and
+new digests for those copies. An offline pass establishes the comparison
+result for the supplied files. The release requires the native evidence
+described below.
+
+##### Native release acceptance
+
 The [preservation gate](https://github.com/morshoto/framekit/issues/831)
 requires a fresh before/after capture on the exact candidate and disposable
-target. Before interacting with Final Cut, establish the supported
+target. A maintainer or volunteer with a suitable Final Cut environment
+performs the run and an independent reviewer verifies the evidence. Before
+interacting with Final Cut, establish the supported
 receiver and writer safety guarantees from
 [#670](https://github.com/morshoto/framekit/issues/670),
 [#676](https://github.com/morshoto/framekit/issues/676), and
