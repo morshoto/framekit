@@ -116,7 +116,11 @@ test("decision cut semantic mismatch retains committed Undo", async () => {
       context: { speech: "unknown", audioEvidence: "unavailable" }, capabilities: { staticMusicPreview: false, ducking: false, fades: false } } };
   try {
     const approved = payload(await client.callTool({ name: "headless.decision.approved-preview-cut", arguments: input }));
-    const result = payload(await client.callTool({ name: "headless.decision.approved-execute-cut", arguments: { projectId: before.project.id, sequenceId: before.sequence.id, previewToken: approved.previewToken, approved: true } }));
+    const response = await client.callTool({ name: "headless.decision.approved-execute-cut", arguments: { projectId: before.project.id, sequenceId: before.sequence.id, previewToken: approved.previewToken, approved: true } });
+    assert.deepEqual(response._meta?.["framekit/recovery"], {
+      outcome: "committed-unconfirmed", retry: "never", nextReadOnlyTool: "headless.project.inspect", requiresFreshApproval: true,
+    });
+    const result = payload(response);
     assert.equal(result.status, "applied-unverified");
     assert.equal(result.edit.undoId, "undo-retained");
   } finally { await client.close(); await server.close(); await rm(directory, { recursive: true, force: true }); }
@@ -507,6 +511,9 @@ test("fails closed on stale revisions and provider mismatch before reconciliatio
     });
     assert.equal(stale.isError, true);
     assert.equal(payload(stale).code, "STALE_CONTEXT");
+    assert.deepEqual(stale._meta?.["framekit/recovery"], {
+      outcome: "stale-context", retry: "after-reinspection", nextReadOnlyTool: "session.inspect", requiresFreshApproval: true,
+    });
 
     const providerMismatch = await connected.client.callTool({
       name: "session.reconcile",
@@ -915,6 +922,9 @@ test("headless.edit-json.execute tracks approved edits, preserves continuity, an
     assert.equal(uncertain.isError, true);
     assert.match(JSON.stringify(uncertain), /HEADLESS_EDIT_UNCERTAIN/);
     assert.equal(payload(uncertain).recovery.undoId, "undo-uncertain");
+    assert.deepEqual(uncertain._meta?.["framekit/recovery"], {
+      outcome: "uncertain", retry: "never", nextReadOnlyTool: "headless.project.inspect", requiresFreshApproval: true,
+    });
 
     // Even if subsequent edits and render run cleanly, the invalidated session must stay unavailable.
     payload(await client.callTool({
@@ -1045,5 +1055,35 @@ test("headless.rough-cut.execute declares non-ledger scope and invalidates activ
     await client.close();
     await server.close();
     await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("stale analysis points to the named headless project", async () => {
+  const before = timeline();
+  before.resources[0] = { ...before.resources[0]!, sourceKind: "local-file", sourceDigest: "a".repeat(64) };
+  const active = runtime();
+  active.analyzeSpeechInProject = async () => ({}) as never;
+  active.analyzeAudioInProject = async () => ({}) as never;
+  let reads = 0;
+  const server = createMcpServer(active, {
+    headlessProjects: { open: async () => ({ timeline: ++reads % 2 === 1 ? before : {
+      ...before, revision: { ...before.revision, sequence: before.revision.sequence + 1 },
+    } }) } as never,
+  });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "headless-analysis-recovery-test", version: "1" });
+  await server.connect(serverTransport);
+  await client.connect(clientTransport);
+  try {
+    for (const name of ["speech.analyze", "audio.analyze"]) {
+      const response = await client.callTool({ name, arguments: { projectId: before.project.id, mediaId: before.resources[0]!.id } });
+      assert.equal(payload(response).code, "STALE_CONTEXT");
+      assert.deepEqual(response._meta?.["framekit/recovery"], {
+        outcome: "stale-context", retry: "after-reinspection", nextReadOnlyTool: "headless.project.inspect", requiresFreshApproval: false,
+      });
+    }
+  } finally {
+    await client.close();
+    await server.close();
   }
 });
