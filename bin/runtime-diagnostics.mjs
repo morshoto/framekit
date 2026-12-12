@@ -130,10 +130,27 @@ async function packagedFilesReady() {
   return (await Promise.all([...expected].map(path => readableFile(new URL(path, root))))).every(Boolean);
 }
 
+async function hasRegularDependencyManifest(specifier) {
+  const segments = specifier.split("/");
+  const packageName = segments.slice(0, specifier.startsWith("@") ? 2 : 1).join("/");
+  let directory = dirname(fileURLToPath(import.meta.url));
+  for (;;) {
+    try {
+      const metadata = await stat(join(directory, "node_modules", packageName, "package.json"));
+      return metadata.isFile() && metadata.size <= 256 * 1024;
+    } catch (error) {
+      if (error.code !== "ENOENT" && error.code !== "ENOTDIR") return false;
+    }
+    const parent = dirname(directory);
+    if (parent === directory) return false;
+    directory = parent;
+  }
+}
+
 async function checkImportedModules(modules) {
   try {
     const checks = await Promise.all(modules.map(async name =>
-      readableFile(fileURLToPath(await import.meta.resolve(name)))));
+      await hasRegularDependencyManifest(name) && readableFile(fileURLToPath(await import.meta.resolve(name)))));
     return checks.every(Boolean);
   } catch {
     return false;
