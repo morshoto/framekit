@@ -79,10 +79,33 @@ ready metadata-only bridge does not imply canonical timeline read or write.
 
 MCP telemetry is disabled by default (`FRAMEKIT_TELEMETRY_MODE=off`), sends
 zero network requests, and adds no background timers. For local contributor
-debugging or QA against a loopback OTLP/HTTP JSON collector:
+debugging or QA, start the pinned local stack from the repository root. Use
+Docker Desktop with Compose v2 or Docker Engine 28+ with the Compose v2
+plugin. The first run downloads the pinned images. Source and npm smoke tests
+also need the repository's Node.js and pnpm toolchain.
 
 ```sh
-FRAMEKIT_TELEMETRY_MODE=local \
+docker compose -f observability/local/compose.yaml up -d --wait
+```
+
+| Loopback address | Service |
+| --- | --- |
+| `http://127.0.0.1:3000` | Grafana dashboard with local anonymous Viewer access |
+| `http://127.0.0.1:4318/v1/metrics` | OpenTelemetry Collector, OTLP/HTTP JSON |
+| `http://127.0.0.1:9090` | Prometheus read-only host endpoint and query API |
+
+The Collector, Prometheus, and Grafana share an internal Docker network. The
+loopback gateway forwards to fixed local services, and the Collector forwards
+metrics only to Prometheus. The all-in-one Grafana LGTM image bundles Loki,
+Tempo, and external export options, so this stack uses separate services to
+provision only the metrics pipeline supported by Framekit. It requires no
+account or credentials. Prometheus retains metrics for seven days.
+
+To send metrics from a synthetic source MCP session, start the server for
+your MCP client with:
+
+```sh
+FRAMEKIT_EDITOR=fixture FRAMEKIT_TELEMETRY_MODE=local \
 FRAMEKIT_TELEMETRY_OTLP_ENDPOINT=http://127.0.0.1:4318/v1/metrics \
 pnpm run mcp
 ```
@@ -96,6 +119,59 @@ or stdio output. Telemetry records only bounded registry metrics from
 native receiver terminality or releases native reservations. Production
 consent UX, CLI commands, and cloud ingestion remain disabled until downstream
 milestones.
+
+Grafana's **Framekit MCP observability** dashboard groups tool counts,
+outcomes, p95 latency, render verification, native uncertainty, and server
+starts by package version. Server starts also show the installation channel.
+An empty panel means there are no recent samples for that query. For exact
+counts, run one fixture per fresh store. Equal versions and matching metric
+labels share series across sessions.
+
+#### Verify and reset local metrics
+
+From the repository root, install the frozen dependencies and run the
+fixture on a fresh stack:
+
+```sh
+pnpm install --frozen-lockfile
+node observability/local/smoke.mjs
+curl -fsS --get http://127.0.0.1:9090/api/v1/query \
+  --data-urlencode 'query=sum(framekit_mcp_tool_executions_total)'
+```
+
+The fixture checks one MCP startup, two successful connection calls, one
+invalid speech request, matching latency histogram counts, and Grafana
+provisioning. It prints the exact PromQL and observed counts as JSON.
+
+To verify an npm candidate, build the tarball, install it into a temporary
+consumer, and reset the store before running the same fixture:
+
+```sh
+candidate=$(mktemp -d)
+git rev-parse HEAD
+pnpm pack --pack-destination "$candidate"
+openssl dgst -sha256 "$candidate"/*.tgz
+npm install --ignore-scripts --no-audit --no-fund \
+  --prefix "$candidate/consumer" "$candidate"/*.tgz
+docker compose -f observability/local/compose.yaml down --volumes
+docker compose -f observability/local/compose.yaml up -d --wait
+node observability/local/smoke.mjs --empty
+node observability/local/smoke.mjs --npm \
+  "$candidate/consumer/node_modules/@morshoto/framekit/bin/framekit.mjs"
+```
+
+Use a tarball built from a commit containing #941 or an npm release that
+includes the same instrumentation. The published `@morshoto/framekit@0.3.0`
+predates telemetry. The candidate can also carry version `0.3.0`, so record
+its Git commit and archive SHA-256 when collecting evidence.
+
+Use `docker compose -f observability/local/compose.yaml down --volumes` to
+delete the stack's metrics and Grafana state. Use `down` without
+`--volumes` to preserve both. If startup fails, check whether ports 3000,
+4318, or 9090 are occupied and run
+`docker compose -f observability/local/compose.yaml logs --tail=50`.
+If data is absent, check the fixture's startup and query results and confirm
+that the MCP process inherited local telemetry mode.
 
 Invalid MCP tool arguments return an error result with a JSON text payload
 containing `code: "INPUT_INVALID"` and an actionable `message`. Correct the

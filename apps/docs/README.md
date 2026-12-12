@@ -64,9 +64,27 @@ The command requires `gh` authentication and a Playwright Chromium installation.
 
 ## GitHub Pages
 
-`.github/workflows/docs-pages.yml` builds and verifies the project-path export on pushes to `main` and publishes `out/` using GitHub Pages. Pull requests run the export checks in CI but do not deploy. The repository site is enabled in **Settings → Pages → Build and deployment → GitHub Actions**. The workflow's environment reports the deployed URL; check it after the deploy succeeds. For a future root-domain host, build with `DOCS_BASE_PATH` unset and publish the resulting `out/` directory.
+`.github/workflows/gh-pages.yml` builds and verifies the project-path export on pushes to `main` and publishes `out/` using GitHub Pages. Pull requests run the export checks in CI but do not deploy. The repository site is enabled in **Settings → Pages → Build and deployment → GitHub Actions**. The workflow's environment reports the deployed URL; check it after the deploy succeeds. For a future root-domain host, build with `DOCS_BASE_PATH` unset and publish the resulting `out/` directory.
 
 `test:export` checks generated local asset and route references; external URLs are not fetched by that check. Nested routes and production refresh must also be checked after they exist and are deployed.
+
+## Search indexing
+
+Build with `DOCS_SITE_ORIGIN` set to the HTTPS origin and `DOCS_BASE_PATH` set to the public mount path. GitHub Pages uses `https://morshoto.github.io` and `/framekit`. These settings drive absolute canonical URLs, Open Graph URLs, language alternatives and the sitemap. Language alternatives connect published versions of the same page. Empty editorial listings with a link to the available language use `noindex, follow` until localized content is published.
+
+Build public beta or staging exports with `DOCS_NOINDEX=1` and their own `DOCS_SITE_ORIGIN`. Pages then emit `noindex, follow`, the sitemap has no URLs, and robots.txt omits the sitemap directive. Keep those pages crawlable so search engines can read `noindex`. Use hosting access controls for private material. [Google Search indexing guidance](https://developers.google.com/search/docs/crawling-indexing/block-indexing)
+
+For production, `robots.txt` advertises the sitemap when the export is mounted at the host root. GitHub Pages serves the project copy at `/framekit/robots.txt`. Crawlers read robots.txt at the origin root, so submit `/framekit/sitemap.xml` directly through Search Console for project-path deployments. [Robots.txt placement and scope](https://developers.google.com/crawling/docs/robots-txt/create-robots-txt)
+
+### SEO regression checklist
+
+- Run `build` and `test:export` for the root, `/framekit` and beta profiles. Use the same environment variables for each build and its test. CI checks absolute URLs, the sitemap's ready-only membership, reciprocal language alternatives, page-level indexing rules, social cards and structured data.
+- For a Pages rollout, run `test:pages` with the successful run ID and its deployed SHA. Fetch the published `sitemap.xml` and `robots.txt`. Inspect the HTML of a reciprocal English/Japanese guide, the Editorial article, and a fallback listing. Check the HTTP status, canonical, hreflang, robots and Article metadata against the export. Record the run, SHA, URL, date and results in the delivery issue or PR.
+- Article markup describes the published headline, description, date, locale and canonical page. Review the visible page against the JSON-LD when those fields change. Apply VideoObject only when a published page has a qualifying video and verified title, thumbnail and upload date. The first editorial article has no embedded video. [Article markup](https://developers.google.com/search/docs/appearance/structured-data/article) · [Video markup](https://developers.google.com/search/docs/appearance/structured-data/video)
+
+### Search Console
+
+A maintainer with access can verify the URL-prefix property for `https://morshoto.github.io/framekit/`. Use the supplied HTML verification file in `apps/docs/public/` if ownership still needs verification. After deployment, submit `sitemap.xml` in the property's Sitemaps report and inspect an English guide, its Japanese counterpart and the editorial article. Record the submission and inspection date, property, sitemap status and observed canonical in the delivery issue or PR. Search Console access was unavailable for the #977 implementation, so verification and submission remain unconfirmed. [URL-prefix properties](https://support.google.com/webmasters/answer/34592) · [Site verification](https://support.google.com/webmasters/answer/9008080) · [Sitemaps report](https://support.google.com/webmasters/answer/7451001)
 
 ## Content registry and drafts
 
@@ -75,3 +93,9 @@ The command requires `gh` authentication and a Playwright Chromium installation.
 Draft pages are navigable for design review, visibly labeled, marked `noindex`, and excluded from Pagefind. The sitemap excludes drafts. Change a page to `ready` only after its content and translations have been reviewed. Readiness describes editorial state and does not establish native Final Cut capabilities. Missing translations link to the locale overview with a visible fallback notice. Run `check:content`, `test`, and both root and project-path builds and export checks after content changes.
 
 To review error-reference coverage, run `pnpm --filter @framekit/docs report:error-reference` from the repository root. The report lists literal error-message prefixes and structured `code` values in server-side TypeScript that have no matching reference heading. It is a review aid: dynamic codes, other error construction patterns, internal paths, and false positives require manual inspection. Add entries only after checking the operation's commit state and recovery behavior.
+
+## Tutorials and articles
+
+The Tutorials index links to maintained, verified documentation; setup and commands remain in the existing guides. Discovery articles use `content/editorial/<locale>/<slug>.mdx` and a corresponding entry in `src/lib/editorial.ts`. Choose a unique URL-safe slug, title, description, category, publication date, tested Framekit version, kind, locale and readiness. Add a YouTube video ID only after its public video has been reviewed; the article template supplies the responsive embed and shared Star CTA. Translations are separate locale entries and must be reviewed independently.
+
+Keep new entries `draft` until the content, media rights, links and claimed version have been reviewed against recorded evidence. Draft editorial entries are not exported, listed, indexed by Pagefind or included in the sitemap. Link to canonical setup and reference pages instead of copying their instructions. Distinguish headless rendering, FCPXML artifacts, independently verified manual delivery and native edits; never publish private prompts, paths, credentials or media. Record evidence and review rationale in the issue or PR. Run content checks, tests, root and project-path builds, export and browser checks before publication. Update or retire articles when their verified version or capability claims become stale.
