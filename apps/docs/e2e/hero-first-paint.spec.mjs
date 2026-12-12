@@ -30,15 +30,13 @@ for (const colorScheme of ["light", "dark"]) {
       await page.goto(`${site}/`);
 
       const hero = page.getByRole("region", {
-        name: "Video editing, in your own words.",
+        name: "Video editing with AI",
       });
       for (const [name, element] of [
         ["heading", hero.getByRole("heading", { level: 1 })],
-        ["heading second line", hero.getByText("in your own words.")],
-        ["description", hero.getByText(/Bring your video workflow into Codex/)],
-        ["primary CTA", hero.getByRole("link", { name: /^Get started/ })],
-        ["secondary CTA", hero.getByRole("link", { name: /^View on GitHub/ })],
-        ["copy command", hero.getByRole("button", { name: "Copy code" })],
+        ["description", hero.getByText(/Use Framekit to inspect your project/)],
+        ["primary CTA", hero.getByRole("link", { name: "Try a sample edit" })],
+        ["secondary CTA", hero.getByRole("link", { name: "Install Framekit" })],
       ]) {
         await expect(element).toBeVisible();
         const opacity = await element.evaluate((node) => {
@@ -53,7 +51,6 @@ for (const colorScheme of ["light", "dark"]) {
 
       const contrast = await new AxeBuilder({ page })
         .include('section[aria-labelledby="hero-title"]')
-        .include('section[aria-labelledby="real-workflow-title"]')
         .withRules(["color-contrast"])
         .analyze();
       expect(contrast.violations).toEqual([]);
