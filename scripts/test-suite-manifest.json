@@ -1237,6 +1237,73 @@
       "network": "none"
     },
     {
+      "path": "tests/cli/cli-star-prompt.test.ts",
+      "owner": "apps/cli",
+      "reviewed": true,
+      "tags": [
+        "fast-integration",
+        "integration"
+      ],
+      "evidence": "process",
+      "dependsOn": [
+        "apps/cli",
+        "packages/runtime"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none",
+      "conditionalRequires": [
+        {
+          "platform": "darwin",
+          "executables": [
+            "python3"
+          ]
+        },
+        {
+          "platform": "linux",
+          "executables": [
+            "python3"
+          ]
+        }
+      ],
+      "expectedSkips": [
+        {
+          "name": "interactive workflow renders normal output before a single prompt and persists each choice",
+          "reason": "Requires a POSIX pseudo-terminal",
+          "platforms": [
+            "win32"
+          ],
+          "kind": "platform"
+        },
+        {
+          "name": "a terminal timeout or Escape consumes the display and preserves success",
+          "reason": "Requires a POSIX pseudo-terminal",
+          "platforms": [
+            "win32"
+          ],
+          "kind": "platform"
+        },
+        {
+          "name": "terminal suppression preserves normal output, exit code and eligible local state",
+          "reason": "Requires a POSIX pseudo-terminal",
+          "platforms": [
+            "win32"
+          ],
+          "kind": "platform"
+        },
+        {
+          "name": "malformed local state leaves an offline terminal workflow unchanged",
+          "reason": "Requires a POSIX pseudo-terminal",
+          "platforms": [
+            "win32"
+          ],
+          "kind": "platform"
+        }
+      ]
+    },
+    {
       "path": "tests/cli/cli-workspace-identity.test.ts",
       "owner": "adapters/final-cut/typescript",
       "tags": [
