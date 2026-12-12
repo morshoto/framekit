@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, rename, rmdir } from "node:fs/promises";
+import { mkdir, readFile, rename, rmdir } from "node:fs/promises";
 import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -73,6 +73,24 @@ try {
   assert.equal(report.checks.find(check => check.id === "runtime").code, "RUNTIME_INCOMPLETE");
 } finally {
   await rename(absentDoctorModule, doctorModule);
+}
+
+// Check the imported subpath independently of the dependency's main entry point.
+const sdkPackage = new URL("./node_modules/@modelcontextprotocol/server/", import.meta.url);
+const sdkManifest = JSON.parse(await readFile(new URL("package.json", sdkPackage), "utf8"));
+const stdioExports = sdkManifest.exports["./stdio"];
+const stdioModules = [stdioExports.import.default, stdioExports.require.default].map(path => new URL(path, sdkPackage));
+const unavailableStdio = [];
+try {
+  for (const original of stdioModules) {
+    const moved = new URL(`${original.href}.consumer-smoke`);
+    await rename(original, moved);
+    unavailableStdio.push([original, moved]);
+  }
+  const missing = await diagnoseRuntime();
+  assert.equal(JSON.parse(missing.stdout).checks.find(check => check.id === "runtime").code, "RUNTIME_INCOMPLETE");
+} finally {
+  for (const [original, moved] of unavailableStdio.reverse()) await rename(moved, original);
 }
 
 const transport = new StdioClientTransport({
