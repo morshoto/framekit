@@ -6,7 +6,7 @@ import {
 	loadFunding,
 	type Contributor,
 } from '../../lib/github-community';
-import styles from '../EnglishOverview/EnglishOverview.module.scss';
+import styles from './GitHubCommunity.module.scss';
 
 const fundingFile =
 	'https://github.com/morshoto/framekit/blob/main/.github/FUNDING.yml';

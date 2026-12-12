@@ -1,20 +1,39 @@
 import assert from "node:assert/strict";
-import { readFile, readdir } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import test from "node:test";
 
 import {
   CANONICAL_DOCS,
   findBrokenMarkdownLinks,
+  findDocsComponentStructureErrors,
   findNonCanonicalDocs,
+  readDocsComponentPaths,
 } from "../../../scripts/check-docs.mjs";
 
 test("Docs component files live inside component folders", async () => {
-  const components = new URL('../../../apps/docs/src/components/', import.meta.url);
-  const entries = await readdir(components, { withFileTypes: true });
-  const looseFiles = entries.filter(entry => !entry.isDirectory()).map(entry => entry.name).sort();
+  const paths = await readDocsComponentPaths(resolve("."));
+  assert.deepEqual(findDocsComponentStructureErrors(paths), []);
+});
 
-  assert.deepEqual(looseFiles, [], 'Move these files into a component folder');
+test("Docs component folders require separate source, index, styles, story, and test files", () => {
+  const components = "apps/docs/src/components";
+  const folder = `${components}/Button`;
+  const valid = ["index.ts", "Button.tsx", "Button.module.scss", "Button.stories.tsx", "Button.test.tsx"]
+    .map((file) => `${folder}/${file}`);
+
+  assert.deepEqual(findDocsComponentStructureErrors(valid), []);
+  assert.deepEqual(findDocsComponentStructureErrors([
+    ...valid.filter((file) => file !== `${folder}/Button.tsx`),
+    `${folder}/Button.motion.spec.tsx`,
+    `${folder}/index.tsx`,
+    `${components}/Loose.tsx`,
+    `${components}/Panel/nested/Panel.tsx`,
+  ]), [
+    `${folder} is missing component *.tsx`,
+    `${components}/Panel is missing index.ts, *.module.scss, *.stories.tsx, *.test.tsx, component *.tsx`,
+    `move ${components}/Loose.tsx into a component folder`,
+  ]);
 });
 
 test("the docs allowlist contains the five canonical documents", () => {

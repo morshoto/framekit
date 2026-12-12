@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { YouTubeEmbed } from '../../../../components/YouTubeEmbed/YouTubeEmbed';
+import { YouTubeEmbed } from '../../../../components/YouTubeEmbed';
 import { DocsLayout } from '../../../../components/DocsLayout';
 import { articles, getPublishedArticles } from '../../../../lib/editorial';
 import { articleJsonLd, articleMetadata } from '../../../../lib/docs/metadata';

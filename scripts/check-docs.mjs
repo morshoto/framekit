@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,6 +21,58 @@ export function findNonCanonicalDocs(paths) {
   return [...new Set(paths.filter((filePath) => filePath === "docs" || filePath.startsWith("docs/")))]
     .filter((filePath) => !allowed.has(filePath))
     .sort();
+}
+
+const docsComponentPath = "apps/docs/src/components";
+const requiredComponentFiles = new Map([
+  ["index.ts", (file) => file === "index.ts"],
+  ["*.module.scss", (file) => file.endsWith(".module.scss")],
+  ["*.stories.tsx", (file) => file.endsWith(".stories.tsx")],
+  ["*.test.tsx", (file) => file.endsWith(".test.tsx")],
+  ["component *.tsx", (file) => file.endsWith(".tsx")
+    && file !== "index.tsx" && !/\.(?:stories|test|spec)\.tsx$/.test(file)],
+]);
+
+export async function readDocsComponentPaths(root) {
+  const directory = path.join(root, docsComponentPath);
+  const entries = await readdir(directory, { withFileTypes: true });
+  const locations = await Promise.all(entries.map(async (entry) => {
+    const location = `${docsComponentPath}/${entry.name}`;
+    if (!entry.isDirectory()) return [location];
+
+    const files = await readdir(path.join(directory, entry.name), { withFileTypes: true });
+    return [
+      `${location}/`,
+      ...files.filter((file) => file.isFile()).map((file) => `${location}/${file.name}`),
+    ];
+  }));
+  return locations.flat();
+}
+
+export function findDocsComponentStructureErrors(paths) {
+  const errors = [];
+  const filesByComponent = new Map();
+  const prefix = `${docsComponentPath}/`;
+
+  for (const filePath of paths) {
+    if (!filePath.startsWith(prefix)) continue;
+    const parts = filePath.slice(prefix.length).split("/");
+    const [component, file] = parts;
+    if (parts.length === 1) {
+      errors.push(`move ${filePath} into a component folder`);
+      continue;
+    }
+    if (!filesByComponent.has(component)) filesByComponent.set(component, []);
+    if (parts.length === 2 && file) filesByComponent.get(component).push(file);
+  }
+
+  for (const [component, files] of filesByComponent) {
+    const missing = [...requiredComponentFiles].filter(([, match]) => !files.some(match));
+    if (missing.length) {
+      errors.push(`${prefix}${component} is missing ${missing.map(([pattern]) => pattern).join(", ")}`);
+    }
+  }
+  return errors.sort();
 }
 
 export function findBrokenMarkdownLinks(files, trackedPaths = files.keys()) {
@@ -184,6 +236,15 @@ async function main() {
   if (listing.status !== 0) throw new Error(listing.stderr || "git ls-files failed");
 
   const trackedPaths = listing.stdout.split("\0").filter(Boolean);
+  const stagedComponents = process.argv.includes("--staged-components");
+  const componentErrors = findDocsComponentStructureErrors(
+    stagedComponents ? trackedPaths : await readDocsComponentPaths(root),
+  );
+  if (stagedComponents) {
+    report(componentErrors, "Staged Docs component folders are valid.");
+    return;
+  }
+
   const docsErrors = findNonCanonicalDocs(trackedPaths);
   const markdownPaths = trackedPaths.filter(isMarkdownPath);
   const markdownFiles = new Map(
@@ -193,15 +254,19 @@ async function main() {
   const errors = [
     ...docsErrors.map((filePath) => `non-canonical document under docs/: ${filePath}`),
     ...linkErrors,
+    ...componentErrors,
   ];
+  report(errors, "Documentation allowlist, internal links, and component folders are valid.");
+}
 
+function report(errors, success) {
   if (errors.length > 0) {
     console.error(errors.map((error) => `- ${error}`).join("\n"));
     process.exitCode = 1;
     return;
   }
 
-  console.log("Documentation allowlist and internal links are valid.");
+  console.log(success);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
