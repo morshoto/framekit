@@ -7,20 +7,27 @@ import { readManifest, runtimeReady } from "./runtime-diagnostics.mjs";
 const platforms = new Set(["darwin", "linux", "win32", "freebsd", "openbsd", "aix", "sunos"]);
 const versionPattern = /^(?:0|[1-9]\d{0,5})\.(?:0|[1-9]\d{0,5})\.(?:0|[1-9]\d{0,5})(?:-(?:alpha|beta|rc|next)(?:\.\d{1,6})?)?$/;
 
-async function onPath(tool) {
+async function executableFile(path) {
+  try {
+    if (!(await stat(path)).isFile()) return false;
+    await access(path, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function discoverTool(tool) {
+  const command = process.env[`${tool.toUpperCase()}_BIN`] ?? tool;
+  if (!command) return false;
+  if (dirname(command) !== "."
+    || command.includes("/") || (process.platform === "win32" && command.includes("\\"))) return executableFile(command);
   const windows = process.platform === "win32";
-  const executable = windows ? `${tool}.exe` : tool;
+  const executable = windows && !command.toLowerCase().endsWith(".exe") ? `${command}.exe` : command;
   const pathEntries = (process.env.PATH ?? (windows ? "" : "/usr/bin:/bin")).split(delimiter).slice(0, 128);
   for (const directory of pathEntries) {
     if (windows && !directory) continue;
-    try {
-      const path = join(directory, executable);
-      if (!(await stat(path)).isFile()) continue;
-      await access(path, constants.X_OK);
-      return true;
-    } catch {
-      // Ignore filesystem diagnostics including the path being tested.
-    }
+    if (await executableFile(join(directory, executable))) return true;
   }
   return false;
 }
@@ -29,7 +36,7 @@ async function collectReport() {
   const manifest = await readManifest();
   const version = typeof manifest.version === "string" && versionPattern.test(manifest.version) ? manifest.version : "unavailable";
   const [runtime, ffmpeg, ffprobe] = await Promise.all([
-    runtimeReady(manifest), onPath("ffmpeg"), onPath("ffprobe"),
+    runtimeReady(manifest), discoverTool("ffmpeg"), discoverTool("ffprobe"),
   ]);
   const checks = [
     { id: "runtime", code: runtime ? "RUNTIME_OK" : "RUNTIME_INCOMPLETE" },
