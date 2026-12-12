@@ -920,7 +920,7 @@
     "tests/documentation/ci-workflow.test.mjs": [
       "'aggregate always checks every job without serializing lint and tests'",
       "'the existing required test context runs the full deterministic inventory before merge'",
-      "'Docs checks run once and both export profiles remain covered'",
+      "'Docs checks run once and cover production and beta exports'",
       "'all jobs are bounded and manual runs cannot collide with PR runs'",
       "'dependency setup is shared and workflow syntax is checked'",
       "'Docs and package smoke retain failure diagnostics'",

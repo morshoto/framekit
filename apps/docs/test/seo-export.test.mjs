@@ -72,7 +72,10 @@ test('matches the sitemap to canonical, crawlable HTML and reciprocal locale met
     assert.ok(page.og.title && page.og.description && page.og.type && page.og.image, route);
     assert.equal(new URL(page.og.image).origin, new URL(origin).origin, route);
     assert.equal((await readFile(`out${new URL(page.og.image).pathname.slice(base.length)}`)).subarray(1, 4).toString(), 'PNG', route);
-    if (beta) assert.deepEqual(page.alternates, {}, route);
+    const contentPath = route.slice(route.indexOf('/', 1));
+    const equivalents = routes.filter(candidate => candidate.slice(candidate.indexOf('/', 1)) === contentPath);
+    const expectedAlternates = Object.fromEntries(equivalents.map(candidate => [candidate.split('/')[1], url(candidate)]));
+    assert.deepEqual(page.alternates, beta ? {} : expectedAlternates, route);
   }
   for (const entry of entries) {
     const page = pages.get(entry.loc);
@@ -86,17 +89,27 @@ test('matches the sitemap to canonical, crawlable HTML and reciprocal locale met
     }
   }
 
-  for (const route of ['/ja/blog/', '/ja/tutorials/'].filter(route => !routes.includes(route))) {
+  const listings = overview.flatMap(route => [`${route}blog/`, `${route}tutorials/`]);
+  for (const route of listings.filter(route => !routes.includes(route))) {
     const page = await loadPage(route);
     assert.equal(page.canonical, url(route), route);
     assert.equal(page.noindex, true, route);
     assert.deepEqual(page.alternates, {}, route);
   }
-  for (const route of ['/', '/en/docs/']) {
+  for (const [route, target] of [['/', '/en/'], ['/en/docs/', '/en/docs/introduction/']]) {
+    const page = await loadPage(route);
+    assert.equal(page.noindex, true, route);
+    assert.equal(page.canonical, url(target), route);
+    assert.deepEqual(page.alternates, {}, route);
+  }
+  for (const doc of documents.filter(doc => doc.status === 'draft')) {
+    const route = `/${doc.locale}/docs/${doc.slug}/`;
     const page = await loadPage(route);
     assert.equal(page.noindex, true, route);
     assert.deepEqual(page.alternates, {}, route);
-    assert.ok(page.links.length || page.canonical, route);
+  }
+  for (const article of articles.filter(article => article.status === 'draft')) {
+    await assert.rejects(readFile(`out${articleRoute(article)}index.html`), { code: 'ENOENT' });
   }
   assert.equal((await loadPage('/404.html', '/404.html')).noindex, true);
 });
@@ -117,6 +130,7 @@ test('published editorial pages link to maintained content and describe real art
   assert.equal(page.og.type, 'article');
   assert.ok(page.links.includes(`${base}/en/docs/your-first-video/`));
   assert.ok((await loadPage('/en/blog/')).links.includes(base + route));
+  assert.ok((await loadPage('/en/tutorials/')).links.includes(`${base}/en/docs/your-first-video/`));
   assert.equal(page.video, undefined);
   assert.deepEqual(page.articles, [{
     '@context': 'https://schema.org',

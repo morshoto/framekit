@@ -118,8 +118,14 @@ jobs:
             base_path: ''
           - profile: project
             base_path: /framekit
+          - profile: beta
+            base_path: ''
+            origin: https://docs-beta.example.com
+            noindex: '1'
     env:
       DOCS_BASE_PATH: ${{ matrix.base_path }}
+      DOCS_SITE_ORIGIN: ${{ matrix.origin }}
+      DOCS_NOINDEX: ${{ matrix.noindex }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: ./.github/action/setup
