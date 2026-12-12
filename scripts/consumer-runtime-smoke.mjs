@@ -79,18 +79,14 @@ try {
 const sdkPackage = new URL("./node_modules/@modelcontextprotocol/server/", import.meta.url);
 const sdkManifest = JSON.parse(await readFile(new URL("package.json", sdkPackage), "utf8"));
 const stdioExports = sdkManifest.exports["./stdio"];
-const stdioModules = [stdioExports.import.default, stdioExports.require.default].map(path => new URL(path, sdkPackage));
-const unavailableStdio = [];
+const stdioModule = new URL(stdioExports.import.default, sdkPackage);
+const absentStdio = new URL(`${stdioModule.href}.consumer-smoke`);
+await rename(stdioModule, absentStdio);
 try {
-  for (const original of stdioModules) {
-    const moved = new URL(`${original.href}.consumer-smoke`);
-    await rename(original, moved);
-    unavailableStdio.push([original, moved]);
-  }
   const missing = await diagnoseRuntime();
   assert.equal(JSON.parse(missing.stdout).checks.find(check => check.id === "runtime").code, "RUNTIME_INCOMPLETE");
 } finally {
-  for (const [original, moved] of unavailableStdio.reverse()) await rename(moved, original);
+  await rename(absentStdio, stdioModule);
 }
 
 const transport = new StdioClientTransport({
