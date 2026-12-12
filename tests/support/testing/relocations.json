@@ -3287,6 +3287,7 @@
       "\"speech binding rejects malformed or misleading VAD coverage\""
     ],
     "tests/integration/canonical-native-mcp.test.ts": [
+      "\"unguarded native Undo errors prohibit replay and require fresh approval\"",
       "\"confirmed rollback only requires recovery inspection while a reservation remains\"",
       "\"serialized partial native imports preserve uncertain recovery guidance\"",
       "\"standalone search timeout reports a read-only retry without query metadata\"",

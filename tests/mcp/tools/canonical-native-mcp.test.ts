@@ -2617,3 +2617,28 @@ test("confirmed rollback only requires recovery inspection while a reservation r
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("unguarded native Undo errors prohibit replay and require fresh approval", async () => {
+  let errorCode = "";
+  const nativeEditor = {
+    capabilities: () => ({}),
+    undo: async () => { throw new Error(`${errorCode}: native operation needs recovery`); },
+  } as unknown as NativeFinalCutEditor;
+  const { client, server } = await connect(createRuntime([]), { nativeEditor });
+  try {
+    for (const code of [
+      "FINAL_CUT_NATIVE_UNDO_UNCERTAIN", "FINAL_CUT_NATIVE_UNDO_OUTCOME_UNCERTAIN", "FINAL_CUT_NATIVE_UNDO_VERIFICATION_FAILED",
+    ]) {
+      errorCode = code;
+      const result = await client.callTool({ name: "editor.native.undo", arguments: { operationId: "undo-test" } });
+      assert.equal(result.isError, true);
+      assert.equal(textFrom(result).split(":")[0], code);
+      assert.deepEqual(result._meta?.["framekit/recovery"], {
+        outcome: "uncertain", retry: "never", nextReadOnlyTool: "editor.inspect", requiresFreshApproval: true,
+      });
+    }
+  } finally {
+    await client.close();
+    await server.close();
+  }
+});
