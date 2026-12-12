@@ -3,7 +3,6 @@ import { DocsLayout } from "./DocsLayout";
 import { getNavigationGroups } from "../lib/docs/source";
 import { GitHubCommunity } from "./GitHubCommunity";
 import { CodeBlock } from "./CodeBlock";
-import { WorkflowDemo } from "./WorkflowDemo";
 import styles from "./EnglishOverview.module.scss";
 
 export function EnglishOverview() {
@@ -69,7 +68,6 @@ export function EnglishOverview() {
             <figcaption>Recorded headless render of the CC0 sample, produced by the scripted example; the poster is a frame from an earlier render of the same edit. The sample is silent for these two seconds. This is not a Final Cut recording. <Link href="/en/docs/your-first-video/">See the prompt, source and verification →</Link></figcaption>
           </figure>
         </section>
-        <WorkflowDemo />
         <div className={styles["ecosystem"]} aria-label="Framekit ecosystem">
           <span className={styles["label"]}>A workflow built around</span>
           <strong>Codex</strong>
