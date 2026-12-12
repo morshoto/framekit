@@ -82,3 +82,12 @@ it("includes the GitHub star CTA in the single landing footer", () => {
   );
   expect(starLink).toHaveTextContent(/Star on GitHub/);
 });
+
+
+it("copies the documented marketplace command from the hero", async () => {
+  const user = userEvent.setup();
+  const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+  render(<EnglishOverview />);
+  await user.click(screen.getByRole("button", { name: /copy/i }));
+  expect(writeText).toHaveBeenCalledWith("codex plugin marketplace add morshoto/framekit");
+});
