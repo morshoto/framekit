@@ -8,12 +8,15 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 const executable = new URL("./node_modules/.bin/framekit", import.meta.url).pathname;
 const { stdout } = await promisify(execFile)(executable, ["help"]);
 assert.match(stdout, /framekit mcp/);
-const doctor = await new Promise((resolve, reject) => {
-  execFile(executable, ["doctor", "runtime", "--json"], { timeout: 8_000 }, (error, stdout) => {
-    if (error && error.code !== 1) reject(error);
-    else resolve({ status: error?.code ?? 0, stdout });
+function diagnoseRuntime() {
+  return new Promise((resolve, reject) => {
+    execFile(executable, ["doctor", "runtime", "--json"], { timeout: 8_000 }, (error, stdout) => {
+      if (error && error.code !== 1) reject(error);
+      else resolve({ status: error?.code ?? 0, stdout });
+    });
   });
-});
+}
+const doctor = await diagnoseRuntime();
 const diagnostics = JSON.parse(doctor.stdout);
 assert.equal(diagnostics.schemaVersion, 1);
 assert.equal(doctor.status, diagnostics.ready ? 0 : 1);
@@ -25,13 +28,8 @@ const internal = new URL("./node_modules/@morshoto/framekit/dist-package/adapter
 const temporary = new URL(`${internal.href}.consumer-smoke`);
 await rename(internal, temporary);
 try {
-  const damaged = await new Promise((resolve, reject) => {
-    execFile(executable, ["doctor", "runtime", "--json"], { timeout: 8_000 }, (error, stdout) => {
-      if (error && error.code !== 1) reject(error);
-      else resolve(stdout);
-    });
-  });
-  assert.equal(JSON.parse(damaged).checks.find(check => check.id === "runtime").code, "RUNTIME_INCOMPLETE");
+  const damaged = await diagnoseRuntime();
+  assert.equal(JSON.parse(damaged.stdout).checks.find(check => check.id === "runtime").code, "RUNTIME_INCOMPLETE");
 } finally {
   await rename(temporary, internal);
 }

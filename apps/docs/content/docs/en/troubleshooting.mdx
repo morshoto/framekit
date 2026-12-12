@@ -2,7 +2,7 @@ Start with the symptom below. Project and editor diagnostics are **read-only** u
 
 ## Check a packaged runtime
 
-Run `framekit doctor runtime` from an installed package, or add `--json` for schema version 1 with stable check IDs and result codes. The command exits with status 1 if a required check fails. It checks the runtime files and dependencies, Node.js, FFmpeg and ffprobe, and whether Framekit can access or create its state directory. The check itself creates no directories.
+Run `framekit doctor runtime` from an installed package, or add `--json` for schema version 1 with stable check IDs and result codes. The command exits with status 1 if a required check fails. It checks the runtime files and dependencies, Node.js, FFmpeg and ffprobe (including `FFMPEG_BIN` and `FFPROBE_BIN` overrides), and whether Framekit can access or create its state directory. The check itself creates no directories.
 
 Final Cut Pro and analyzer checks are optional. Final Cut integration is available on macOS, and the doctor checks the standard application location without connecting to an editor. Configured analyzers are reported as unchecked until tested separately. Headless rendering only requires the checks marked required.
 
