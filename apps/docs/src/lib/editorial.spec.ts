@@ -42,4 +42,5 @@ it('routes tutorials separately and rejects duplicate localized slugs', async ()
   const { editorialRoutes } = await import('./editorial');
   expect(editorialRoutes([{ ...ready, kind: 'tutorial' }])).toEqual(['/en/tutorials/first-video/']);
   expect(() => editorialRoutes([ready, ready])).toThrow(/duplicate/i);
+  expect(() => editorialRoutes([ready, { ...ready, kind: 'tutorial' }])).toThrow(/duplicate/i);
 });
