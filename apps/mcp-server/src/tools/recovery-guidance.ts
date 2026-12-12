@@ -15,8 +15,10 @@ export function recoverOriginalToolError(result: CallToolResult | undefined): Er
   return result && originalErrors.get(result);
 }
 
-export function recordPossibleNativeDispatch(error: unknown): void {
-  if (error instanceof Error) dispatchPossible.add(error);
+export function recordPossibleNativeDispatch(cause: unknown): Error {
+  const error = cause instanceof Error ? cause : new Error(String(cause), { cause });
+  dispatchPossible.add(error);
+  return error;
 }
 
 export function recordRetainedNativeReservation(value: unknown): void {

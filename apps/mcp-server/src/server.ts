@@ -4169,8 +4169,8 @@ function withRecoveryCheckpointGuard<T extends object>(
             }
             return result;
           } catch (error) {
-            if (!dispatched) await reservation.release();
-            else recordPossibleNativeDispatch(error);
+            if (dispatched) throw recordPossibleNativeDispatch(error);
+            await reservation.release();
             throw error;
           }
         }
