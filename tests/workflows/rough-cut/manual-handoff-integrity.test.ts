@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -42,10 +42,7 @@ const xml = (src: string, project = a) => `<?xml version="1.0"?>
 
 async function fixture(t: TestContext) {
   const directory = await mkdtemp(join(tmpdir(), "framekit-handoff-integrity-"));
-  t.after(async () => {
-    const { rm } = await import("node:fs/promises");
-    await rm(directory, { recursive: true, force: true });
-  });
+  t.after(() => rm(directory, { recursive: true, force: true }));
   const save = async (path: string, content: string) => {
     await writeFile(join(directory, path), content);
     return { path, sha256: digest(content) };
@@ -74,7 +71,7 @@ async function fixture(t: TestContext) {
   await writeFile(postInventory, inventory([c, existing, b, a]));
   await writeFile(postSentinel, original.replace('modDate="baseline"', 'modDate="post"'));
   const options = { manifest: join(directory, review.path), manifestSha256: review.sha256, postInventory, postSentinel };
-  return { original, options, save, directory };
+  return { original, options, save, directory, manifest };
 }
 
 test("manual handoff compares exact additions, sentinel semantics and pinned bytes", async (t) => {
@@ -95,6 +92,8 @@ test("manual handoff rejects missing, changed, duplicate and unexpected projects
   for (const projects of [
     [a, b, c], [a, b, c, { ...existing, eventUid: "moved" }],
     [a, b, c, { ...existing, name: "renamed" }], [a, b, c, { ...existing, sequenceUid: "changed" }],
+    [a, b, c, { ...existing, name: `${existing.name} ` }],
+    [a, b, c, { ...existing, projectUid: `${existing.projectUid} ` }],
     [a, b, c, existing, existing], [a, b, c, existing, identity("unexpected")],
     [a, b, existing], [a, b, { ...c, libraryUid: "wrong" }, existing],
   ]) {
@@ -161,6 +160,25 @@ test("manual handoff detects altered reviewed inputs and a missing post capture"
   const report = await verifyManualHandoffIntegrity({ ...options, postSentinel: join(directory, "missing.fcpxml") });
   assert.equal(report.checks.sentinel.status, "UNVERIFIED");
   assert.equal(report.status, "UNVERIFIED");
+});
+
+test("manual handoff binds both approved input projects to the expected additions", async (t) => {
+  const { options, manifest, save, original } = await fixture(t);
+  manifest.approvedHandoffs[1] = await save("v2.fcpxml", original.replace('uid="A" name="A"', 'uid="wrong" name="wrong"'));
+  const reviewed = await save("review.json", JSON.stringify(manifest));
+  const report = await verifyManualHandoffIntegrity({ ...options, manifestSha256: reviewed.sha256 });
+  assert.equal(report.checks.baseline.status, "FAIL");
+});
+
+test("manual handoff leaves an empty sentinel snapshot unverified", async (t) => {
+  const { options, manifest, save, original } = await fixture(t);
+  const empty = original.replace(/<spine>[\s\S]*?<\/spine>/, "<spine/>");
+  manifest.baseline.sentinel = await save("baseline.fcpxml", empty);
+  const reviewed = await save("review.json", JSON.stringify(manifest));
+  await writeFile(options.postSentinel, empty);
+  const report = await verifyManualHandoffIntegrity({ ...options, manifestSha256: reviewed.sha256 });
+  assert.equal(report.checks.sentinel.status, "UNVERIFIED");
+  assert.notEqual(report.status, "PASS");
 });
 
 test("manual handoff CLI emits a reviewable report and nonzero exit for failed evidence", async (t) => {
