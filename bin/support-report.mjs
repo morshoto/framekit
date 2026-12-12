@@ -1,44 +1,19 @@
-import { constants } from "node:fs";
-import { access, link, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
-import { delimiter, dirname, sep } from "node:path";
+import { link, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { dirname, sep } from "node:path";
 import { parseArgs } from "node:util";
+import { discoverExecutable } from "./executable-discovery.mjs";
 import { readManifest, runtimeReady } from "./runtime-diagnostics.mjs";
 
 const platforms = new Set(["darwin", "linux", "win32", "freebsd", "openbsd", "aix", "sunos"]);
 const versionPattern = /^(?:0|[1-9]\d{0,5})\.(?:0|[1-9]\d{0,5})\.(?:0|[1-9]\d{0,5})(?:-(?:alpha|beta|rc|next)(?:\.\d{1,6})?)?$/;
 
-async function executableFile(path) {
-  try {
-    if (!(await stat(path)).isFile()) return false;
-    await access(path, constants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function discoverTool(tool) {
-  const command = process.env[`${tool.toUpperCase()}_BIN`] ?? tool;
-  const windows = process.platform === "win32";
-  const unavailable = "UNAVAILABLE";
-  if (!command) return unavailable;
-  if (dirname(command) !== "." || command.includes("/") || (windows && command.includes("\\"))) {
-    return await executableFile(command) ? "FOUND" : unavailable;
-  }
-  const executable = windows && !command.toLowerCase().endsWith(".exe") ? `${command}.exe` : command;
-  const entries = (process.env.PATH ?? (windows ? "" : "/usr/bin:/bin")).split(delimiter);
-  for (const directory of entries.slice(0, 128)) {
-    if (windows && !directory) continue;
-    if (await executableFile(`${directory || "."}${sep}${executable}`)) return "FOUND";
-  }
-  return entries.length > 128 ? "DISCOVERY_LIMIT" : unavailable;
-}
-
 async function collectReport() {
   const manifest = await readManifest();
   const version = typeof manifest.version === "string" && versionPattern.test(manifest.version) ? manifest.version : "unavailable";
   const [runtime, ffmpeg, ffprobe] = await Promise.all([
-    runtimeReady(manifest), discoverTool("ffmpeg"), discoverTool("ffprobe"),
+    runtimeReady(manifest),
+    discoverExecutable(process.env.FFMPEG_BIN ?? "ffmpeg"),
+    discoverExecutable(process.env.FFPROBE_BIN ?? "ffprobe"),
   ]);
   const checks = [
     { id: "runtime", code: runtime ? "RUNTIME_OK" : "RUNTIME_INCOMPLETE" },
