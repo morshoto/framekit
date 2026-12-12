@@ -13,6 +13,7 @@ import {
   FinalCutNativeAutomationAdapter,
   FileCanonicalRecoveryGuard,
   FinalCutProjectPublisher,
+  NativeFinalCutMediaImportError,
   type NativeFinalCutEditor,
   FinalCutSessionAdapter,
 } from "@framekit/final-cut";
@@ -979,7 +980,10 @@ test("uncertain placement outcomes block subsequent native edits", async () => {
       } as unknown as NativeFinalCutEditor;
       const { client, server } = await connect(createRuntime([]), { canonicalRecovery: guard, nativeEditor });
       try {
-        await client.callTool({ name: tool, arguments: { previewToken: "placement-preview" } });
+        const placement = await client.callTool({ name: tool, arguments: { previewToken: "placement-preview" } });
+        assert.deepEqual(placement._meta?.["framekit/recovery"], {
+          outcome: "uncertain", retry: "never", nextReadOnlyTool: "editor.native.recovery.inspect", requiresFreshApproval: true,
+        });
         assert.equal((await guard.inspectNativeReservation())?.operation, operation, `${tool} ${outcome}`);
         const edit = await client.callTool({ name: "editor.native.edit", arguments: { type: "add-marker-at-playhead", name: "Review" } });
         assert.equal(edit.isError, true, `${tool} ${outcome}`);
@@ -2529,5 +2533,62 @@ test("standalone search timeout reports a read-only retry without query metadata
   } finally {
     await client.close();
     await server.close();
+  }
+});
+
+test("serialized partial native imports preserve uncertain recovery guidance", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-import-timeout-recovery-"));
+  const guard = new FileCanonicalRecoveryGuard(join(directory, "pending.json"));
+  const nativeEditor = {
+    capabilities: () => ({}),
+    importMedia: async () => {
+      throw new NativeFinalCutMediaImportError("FINAL_CUT_NATIVE_MEDIA_IMPORT_DISCOVERY_TIMEOUT", "private-import-canary", {
+        stage: "post-import-browser-discovery", elapsedMs: 10, stageElapsedMs: 5, partialImportPossible: true,
+      });
+    },
+  } as unknown as NativeFinalCutEditor;
+  const { client, server } = await connect(createRuntime([]), { canonicalRecovery: guard, nativeEditor });
+  try {
+    const result = await client.callTool({ name: "editor.native.media.import", arguments: { path: "/fixture/private-media.mov" } });
+    const error = JSON.parse(textFrom(result));
+    assert.equal(error.details.partialImportPossible, true);
+    assert.equal(error.code, "FINAL_CUT_NATIVE_MEDIA_IMPORT_DISCOVERY_TIMEOUT");
+    assert.deepEqual(result._meta?.["framekit/recovery"], {
+      outcome: "uncertain", retry: "never", nextReadOnlyTool: "editor.native.recovery.inspect", requiresFreshApproval: true,
+    });
+    await assert.rejects(guard.assertClear(), /FINAL_CUT_CANONICAL_RECOVERY_REQUIRED/);
+  } finally {
+    await client.close();
+    await server.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("confirmed rollback only requires recovery inspection while a reservation remains", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-rollback-recovery-"));
+  const guard = new FileCanonicalRecoveryGuard(join(directory, "pending.json"));
+  const disposableNative = {
+    execute: async () => ({
+      status: "ROLLED_BACK", beforeDigest: "a".repeat(64), restoredDigest: "a".repeat(64),
+      verification: { passed: false },
+    }),
+  } as unknown as NonNullable<Parameters<typeof createMcpServer>[1]>["disposableNative"];
+  try {
+    for (const canonicalRecovery of [undefined, guard]) {
+      const { client, server } = await connect(createRuntime([]), { disposableNative, canonicalRecovery });
+      try {
+        const result = await client.callTool({ name: "editor.native.disposable.execute", arguments: { previewToken: "token" } });
+        assert.equal(JSON.parse(textFrom(result)).status, "ROLLED_BACK");
+        assert.deepEqual(result._meta?.["framekit/recovery"], canonicalRecovery ? {
+          outcome: "uncertain", retry: "never", nextReadOnlyTool: "editor.native.recovery.inspect", requiresFreshApproval: true,
+        } : undefined);
+        if (canonicalRecovery) await assert.rejects(guard.assertClear(), /FINAL_CUT_CANONICAL_RECOVERY_REQUIRED/);
+      } finally {
+        await client.close();
+        await server.close();
+      }
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
   }
 });

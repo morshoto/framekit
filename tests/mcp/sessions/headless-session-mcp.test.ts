@@ -1057,3 +1057,33 @@ test("headless.rough-cut.execute declares non-ledger scope and invalidates activ
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("stale analysis points to the named headless project", async () => {
+  const before = timeline();
+  before.resources[0] = { ...before.resources[0]!, sourceKind: "local-file", sourceDigest: "a".repeat(64) };
+  const active = runtime();
+  active.analyzeSpeechInProject = async () => ({}) as never;
+  active.analyzeAudioInProject = async () => ({}) as never;
+  let reads = 0;
+  const server = createMcpServer(active, {
+    headlessProjects: { open: async () => ({ timeline: ++reads % 2 === 1 ? before : {
+      ...before, revision: { ...before.revision, sequence: before.revision.sequence + 1 },
+    } }) } as never,
+  });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "headless-analysis-recovery-test", version: "1" });
+  await server.connect(serverTransport);
+  await client.connect(clientTransport);
+  try {
+    for (const name of ["speech.analyze", "audio.analyze"]) {
+      const response = await client.callTool({ name, arguments: { projectId: before.project.id, mediaId: before.resources[0]!.id } });
+      assert.equal(payload(response).code, "STALE_CONTEXT");
+      assert.deepEqual(response._meta?.["framekit/recovery"], {
+        outcome: "stale-context", retry: "after-reinspection", nextReadOnlyTool: "headless.project.inspect", requiresFreshApproval: false,
+      });
+    }
+  } finally {
+    await client.close();
+    await server.close();
+  }
+});
