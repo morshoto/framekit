@@ -3207,6 +3207,7 @@
       "\"storyboard rejects stale media and cleans up after cancellation\""
     ],
     "tests/integration/project-status-sync.test.ts": [
+      "'PR workflow fails visibly when the project token is missing'",
       "'draft PRs select progress and ready PRs select review'",
       "'only failed required CI, conflicts, or behind branches select Pending'",
       "'issue references include Refs and closing links but exclude other repositories'",
