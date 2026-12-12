@@ -8,6 +8,7 @@ import test from "node:test";
 import { collectDevDoctorReport } from "../../apps/cli/src/dev-doctor.js";
 
 const repositoryRoot = new URL("../..", import.meta.url).pathname;
+const posixSupportFixture = { skip: process.platform === "win32" && "Requires POSIX file modes, symlinks, or PATH behavior" };
 const posixProbeFixture = { skip: process.platform === "win32" && "Requires POSIX shell, symlink, or signal behavior" };
 const homeDirectory = join(tmpdir(), "framekit-dev-doctor-home");
 
@@ -376,7 +377,7 @@ test("support report allowlists local facts under network and subprocess denial"
   }
 });
 
-test("support report refuses malformed arguments and existing files without echoing paths", async () => {
+test("support report refuses malformed arguments and existing files without echoing paths", posixSupportFixture, async () => {
   const { writeFile, stat } = await import("node:fs/promises");
   const home = await mkdtemp(join(tmpdir(), "support-output-"));
   try {
@@ -405,7 +406,7 @@ test("support report refuses malformed arguments and existing files without echo
   }
 });
 
-test("support report recognizes empty POSIX PATH entries without executing tools", async () => {
+test("support report recognizes empty POSIX PATH entries without executing tools", posixSupportFixture, async () => {
   const { mkdir, symlink, writeFile } = await import("node:fs/promises");
   const home = await mkdtemp(join(tmpdir(), "support-path-check-"));
   try {
@@ -434,7 +435,7 @@ test("support report recognizes empty POSIX PATH entries without executing tools
   }
 });
 
-test("support report discovers configured media tools without running them", async () => {
+test("support report discovers configured media tools without running them", posixSupportFixture, async () => {
   const { mkdir, writeFile } = await import("node:fs/promises");
   const home = await mkdtemp(join(tmpdir(), "support-overrides-"));
   try {
