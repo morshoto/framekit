@@ -189,3 +189,49 @@ test("CI exercises the Linux Nix fixture bootstrap and stdio smoke", async () =>
   assert.match(nixReadme, /pnpm run test:fixtures/);
   assert.match(nixReadme, /pnpm run smoke:fixture-mcp/);
 });
+
+test("consumer doctor reports prerequisites without creating state or exposing paths", async () => {
+  const home = await mkdtemp(join(tmpdir(), "private-consumer-home-"));
+  try {
+    const result = spawnSync(process.execPath, ["bin/framekit.mjs", "doctor", "runtime", "--json"], {
+      cwd: repositoryRoot,
+      env: { HOME: home, PATH: home, FRAMEKIT_STATE_DIR: join(home, "new-state") },
+      encoding: "utf8",
+      timeout: 8_000,
+    });
+    assert.equal(result.error, undefined);
+    assert.equal(result.status, 1);
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.schemaVersion, 1);
+    assert.equal(report.ready, false);
+    for (const code of ["FFMPEG_UNAVAILABLE", "FFPROBE_UNAVAILABLE"]) {
+      assert.ok(report.checks.some((check: { code: string; required: boolean; remedy: string }) =>
+        check.code === code && check.required && check.remedy.includes("PATH")));
+    }
+    assert.ok(!result.stdout.includes(home));
+    assert.deepEqual(await readdir(home), []);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test("consumer doctor times out a nonresponsive version probe and discards its output", async () => {
+  const { writeFile } = await import("node:fs/promises");
+  const home = await mkdtemp(join(tmpdir(), "framekit-consumer-probe-"));
+  try {
+    await writeFile(join(home, "ffmpeg"), "#!/bin/sh\ntrap '' TERM\nprintf 'private-probe-output'\nwhile :; do :; done\n", { mode: 0o755 });
+    await writeFile(join(home, "ffprobe"), "#!/bin/sh\n[ \"$1\" = -version ]\n", { mode: 0o755 });
+    const result = spawnSync(process.execPath, ["bin/framekit.mjs", "doctor", "runtime", "--json"], {
+      cwd: repositoryRoot, env: { HOME: home, PATH: home }, encoding: "utf8", timeout: 6_000,
+    });
+    assert.equal(result.error, undefined);
+    assert.equal(result.status, 1);
+    const checks = JSON.parse(result.stdout).checks;
+    assert.equal(checks.find((check: { id: string }) => check.id === "ffmpeg").code, "FFMPEG_TIMEOUT");
+    assert.equal(checks.find((check: { id: string }) => check.id === "ffprobe").status, "pass");
+    assert.ok(!/private-probe-output/.test(result.stdout + result.stderr));
+    assert.deepEqual((await readdir(home)).toSorted(), ["ffmpeg", "ffprobe"]);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
