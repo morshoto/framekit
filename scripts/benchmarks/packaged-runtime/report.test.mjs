@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { summarizeScenario } from "./report.mjs";
+import { selectScenarioPrerequisites, summarizeScenario } from "./report.mjs";
 
 const passed = (wallMs, peakRssKiB) => ({ status: "passed", wallMs, peakRssKiB, artifactVerified: true });
 
@@ -42,4 +42,19 @@ test("cold discovery and read-only statistics require only wall time", () => {
   const samples = [100, 200, 300].map(wallMs => ({ status: "passed", wallMs }));
   assert.deepEqual(Object.keys(summarizeScenario("initialize", samples, samples).metrics), ["wallMs"]);
   assert.deepEqual(Object.keys(summarizeScenario("inspect", samples, samples).metrics), ["wallMs"]);
+});
+
+test("render-only prerequisites leave read-only inspection measurable", () => {
+  const tools = [
+    "headless.project.create", "headless.media.register", "headless.edit.execute",
+    "headless.project.inspect", "headless.render", "headless.fcpxml.export",
+  ];
+  assert.deepEqual(selectScenarioPrerequisites(tools, ["ps"]), { inspect: [], render: ["ps"] });
+  assert.deepEqual(selectScenarioPrerequisites(tools.filter(tool => tool !== "headless.render"), []), {
+    inspect: [], render: ["headless.render"],
+  });
+  assert.deepEqual(selectScenarioPrerequisites(tools.filter(tool => tool !== "headless.project.inspect"), []), {
+    inspect: ["headless.project.inspect"], render: [],
+  });
+  assert.deepEqual(selectScenarioPrerequisites(tools, ["ffprobe"]), { inspect: ["ffprobe"], render: ["ffprobe"] });
 });
