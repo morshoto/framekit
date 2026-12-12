@@ -5,9 +5,10 @@ import { access, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { collectDevDoctorReport } from "../../apps/cli/src/dev-doctor.js";
 
-const repositoryRoot = new URL("../..", import.meta.url).pathname;
+const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
 const posixSupportFixture = { skip: process.platform === "win32" && "Requires POSIX file modes, symlinks, or PATH behavior" };
 const posixProbeFixture = { skip: process.platform === "win32" && "Requires POSIX shell, symlink, or signal behavior" };
 const homeDirectory = join(tmpdir(), "framekit-dev-doctor-home");
@@ -434,6 +435,42 @@ test("support report refuses malformed arguments and existing files without echo
   } finally {
     await rm(home, { recursive: true, force: true });
   }
+});
+
+test("support report stages Windows drive-relative output beside the destination", () => {
+  const preload = String.raw`
+    import assert from "node:assert/strict";
+    import fs from "node:fs/promises";
+    import path from "node:path";
+    import { syncBuiltinESMExports } from "node:module";
+
+    Object.defineProperty(process, "platform", { value: "win32" });
+    path.dirname = path.win32.dirname;
+    path.sep = path.win32.sep;
+    const scratch = "R:.framekit-support-abcdef";
+    const stagedReport = scratch + "\\report";
+    fs.mkdtemp = async (prefix) => {
+      assert.equal(prefix, "R:.framekit-support-");
+      return scratch;
+    };
+    fs.writeFile = async (file, content) => {
+      assert.equal(file, stagedReport);
+      assert.equal(JSON.parse(content).schemaVersion, 1);
+    };
+    fs.link = async (source, destination) => {
+      assert.equal(source, stagedReport);
+      assert.equal(destination, "R:report.json");
+    };
+    fs.rm = async (directory) => assert.equal(directory, scratch);
+    syncBuiltinESMExports();
+  `;
+  const preloadUrl = `data:text/javascript;base64,${Buffer.from(preload).toString("base64")}`;
+  const result = spawnSync(process.execPath, [
+    "--import", preloadUrl, "bin/framekit.mjs", "support", "report", "--json", "--output", "R:report.json",
+  ], { cwd: repositoryRoot, env: { ...process.env, PATH: "" }, encoding: "utf8", timeout: 5_000 });
+  assert.equal(result.error, undefined);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /Support report saved/);
 });
 
 test("support report recognizes empty POSIX PATH entries without executing tools", posixSupportFixture, async () => {
