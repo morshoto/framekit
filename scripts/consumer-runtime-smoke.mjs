@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, readFile, rename, rmdir } from "node:fs/promises";
+import { mkdir, readFile, rename, rmdir, unlink } from "node:fs/promises";
 import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
@@ -93,6 +94,23 @@ try {
   assert.equal(JSON.parse(missing.stdout).checks.find(check => check.id === "runtime").code, "RUNTIME_INCOMPLETE");
 } finally {
   await rename(absentStdio, stdioModule);
+}
+
+if (process.platform !== "win32") {
+  const inventory = incompletePaths[0];
+  const savedInventory = new URL(`${inventory.href}.consumer-smoke`);
+  await rename(inventory, savedInventory);
+  try {
+    await promisify(execFile)("mkfifo", [fileURLToPath(inventory)]);
+    try {
+      const fifo = await diagnoseRuntime();
+      assert.equal(JSON.parse(fifo.stdout).checks.find(check => check.id === "runtime").code, "RUNTIME_INCOMPLETE");
+    } finally {
+      await unlink(inventory);
+    }
+  } finally {
+    await rename(savedInventory, inventory);
+  }
 }
 
 const reportModule = new URL("./node_modules/@morshoto/framekit/bin/support-report.mjs", import.meta.url);

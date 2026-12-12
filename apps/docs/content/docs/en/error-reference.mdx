@@ -1,5 +1,11 @@
 Error messages contain details specific to the failed operation. Inspect those details and the current project or artifact before deciding what to do next. A failed response does not always mean that an edit was rolled back.
 
+## Machine-readable recovery
+
+Covered MCP results include `_meta["framekit/recovery"]` alongside the existing error or result body. Its fixed fields contain no tool arguments. `outcome` identifies input rejection, stale context, unavailable capability, read failure, a committed operation with unconfirmed evidence, or uncertainty. `nextReadOnlyTool` optionally names a supported inspection tool. Supply its normal arguments from the current context.
+
+Follow `retry` as a limit on the next action. `read-only` applies to the original read after checking readiness. `after-correction` requires fixing rejected input. `after-reinspection` requires inspecting current state and preparing a fresh operation. `never` rules out replay of the original request. Honor `requiresFreshApproval` before any subsequent write. For a committed or uncertain outcome, inspect current state first. For native uncertainty, `editor.native.recovery.inspect` checks the local reservation without contacting Final Cut. Existing checkpoint and recovery requirements still apply.
+
 ## headless-rough-cut-history-unconfirmed
 
 `HEADLESS_ROUGH_CUT_HISTORY_UNCONFIRMED`

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { access, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -290,6 +291,38 @@ test("consumer doctor times out a nonresponsive version probe and discards its o
     const detachedChecks = JSON.parse(detached.stdout).checks;
     assert.equal(detachedChecks.find((check: { id: string }) => check.id === "ffmpeg").code, "FFMPEG_UNAVAILABLE");
     assert.deepEqual((await readdir(home)).sort(), ["ffmpeg", "ffprobe"], "exiting wrappers must not leave descendants running");
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test("interrupting the consumer doctor stops its version probes", async () => {
+  const { writeFile } = await import("node:fs/promises");
+  const home = await mkdtemp(join(tmpdir(), "framekit-interrupted-probe-"));
+  try {
+    await writeFile(join(home, "ffmpeg"), [
+      "#!/bin/sh", 'printf "started" > "$HOME/probe-started"',
+      '/bin/sleep 2; printf "survived" > "$HOME/probe-survived"', "",
+    ].join("\n"), { mode: 0o755 });
+    const child = spawn(process.execPath, ["bin/framekit.mjs", "doctor", "runtime", "--json"], {
+      cwd: repositoryRoot, env: { HOME: home, PATH: home }, stdio: "ignore",
+    });
+    const exited = once(child, "exit");
+    try {
+      const deadline = Date.now() + 5_000;
+      for (;;) {
+        try { await access(join(home, "probe-started")); break; } catch {}
+        assert.ok(Date.now() < deadline, "the mock version probe was not started");
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      child.kill("SIGTERM");
+      assert.deepEqual(await exited, [143, null]);
+    } finally {
+      child.kill();
+      await exited;
+      await new Promise(resolve => setTimeout(resolve, 2_100));
+    }
+    assert.deepEqual((await readdir(home)).sort(), ["ffmpeg", "probe-started"]);
   } finally {
     await rm(home, { recursive: true, force: true });
   }

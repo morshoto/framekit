@@ -3075,6 +3075,7 @@
   "recordedAtCommit": "37a92fa1",
   "addedTestNames": {
     "tests/integration/cli-dev-doctor.test.ts": [
+      "\"interrupting the consumer doctor stops its version probes\"",
       "\"consumer doctor rejects dangling state links and accepts directory links\"",
       "\"consumer doctor probes the configured render executables\"",
       "\"consumer doctor reports prerequisites without creating state or exposing paths\"",
@@ -3095,6 +3096,7 @@
       "\"duration tolerance follows the output frame rate and cannot be widened\""
     ],
     "tests/integration/headless-session-mcp.test.ts": [
+      "\"stale analysis points to the named headless project\"",
       "\"analysis pin rejects a configured provider changed while publishing evidence\"",
       "\"analysis pin rejects index changes while publishing evidence\"",
       "\"decision caption preview rejects revision-only drift after replanning\"",
@@ -3296,6 +3298,10 @@
       "\"speech binding rejects malformed or misleading VAD coverage\""
     ],
     "tests/integration/canonical-native-mcp.test.ts": [
+      "\"unguarded native Undo errors prohibit replay and require fresh approval\"",
+      "\"confirmed rollback only requires recovery inspection while a reservation remains\"",
+      "\"serialized partial native imports preserve uncertain recovery guidance\"",
+      "\"standalone search timeout reports a read-only retry without query metadata\"",
       "\"uncertain placement outcomes block subsequent native edits\"",
       "\"unavailable built-in media import does not create or release a reservation\"",
       "\"native import forwards the caller-approved target to file and directory preview\"",

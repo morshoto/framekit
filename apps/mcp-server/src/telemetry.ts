@@ -10,6 +10,7 @@ import type {
   TelemetryPlanOutcome,
   TelemetryRenderOutcome,
 } from "@framekit/runtime";
+import { recoverOriginalToolError } from "./tools/recovery-guidance.js";
 
 const ANALYSIS_TOOL_KINDS: Readonly<Record<string, TelemetryAnalysisKind>> = Object.freeze({
   "speech.analyze": "speech",
@@ -171,13 +172,14 @@ export function instrumentMcpServerTools(
 
       const durationSeconds = Math.max(0, (performance.now() - startedAt) / 1000);
       try {
+        const recoveryError = recoverOriginalToolError(result);
         recordMcpToolBoundary(telemetry, {
           toolName: name,
           editorMode,
           input: isPlainObject(input) ? input : undefined,
           result,
-          error: thrownError,
-          hasThrown,
+          error: thrownError ?? recoveryError,
+          hasThrown: hasThrown || recoveryError !== undefined,
           aborted: Boolean(context?.mcpReq?.signal?.aborted),
           durationSeconds,
         });
