@@ -3,12 +3,13 @@ import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import { XMLParser, XMLValidator } from "fast-xml-parser";
 import { z } from "zod";
 
 const sha256 = z.string().regex(/^[a-f0-9]{64}$/);
 const gitId = z.string().regex(/^[a-f0-9]{40}$/);
-const identity = z.string().trim().min(1);
+const identity = z.string().refine((value) => value.trim().length > 0);
 const file = z.strictObject({ path: z.string().min(1), sha256 });
 const project = z.strictObject({
   name: identity, libraryUid: identity, eventUid: identity, projectUid: identity, sequenceUid: identity,
@@ -72,11 +73,7 @@ const decoder = new TextDecoder("utf-8", { fatal: true });
 function readInventory(bytes: Buffer): Map<string, Project> {
   const { projects } = inventorySchema.parse(JSON.parse(decoder.decode(bytes)));
   const entries = new Map(projects.map((item) => [item.projectUid, item]));
-  const sequences = new Set(projects.map(({ libraryUid, eventUid, projectUid, sequenceUid }) =>
-    JSON.stringify([libraryUid, eventUid, projectUid, sequenceUid])));
-  if (entries.size !== projects.length || sequences.size !== projects.length) {
-    throw new Error("Duplicate project identity in inventory");
-  }
+  if (entries.size !== projects.length) throw new Error("Duplicate project identity in inventory");
   return entries;
 }
 
@@ -90,7 +87,7 @@ function matchesAddition(actual: Project, expected: Addition): boolean {
 function compareInventory(before: Map<string, Project>, after: Map<string, Project>, expected: [Addition, Addition]): Check {
   for (const [uid, baseline] of before) {
     const observed = after.get(uid);
-    if (!observed || JSON.stringify(observed) !== JSON.stringify(baseline)) {
+    if (!isDeepStrictEqual(observed, baseline)) {
       return check("FAIL", "A pre-existing project was removed, moved, renamed or changed identity");
     }
   }
@@ -129,7 +126,8 @@ function canonicalNodes(nodes: ParsedXml[], parent = ""): (XmlNode | string)[] {
     const content = node[name];
     if (!Array.isArray(content) || name.startsWith("?")) throw new Error("Unsupported XML content");
     const attributes = Object.fromEntries(Object.entries(node[":@"] ?? {}).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
-    // Final Cut may refresh the project modification timestamp when exporting.
+    // The modification timestamp is retained in the raw XML and excluded from
+    // the comparison of the project's identity and edit semantics.
     if (name === "project") delete attributes.modDate;
     return [{ name, attributes, children: canonicalNodes(content, name) }];
   });
@@ -186,18 +184,26 @@ function readXml(bytes: Buffer) {
   return { root, nodes, sources, semanticSha256: digest(JSON.stringify(root)) };
 }
 
-function sentinelMatches(xml: ReturnType<typeof readXml>, expected: Project): boolean {
+function readProjectTimeline(xml: ReturnType<typeof readXml>) {
   const { root, nodes } = xml;
   const library = child(root, "library");
   const event = child(library ?? root, "event");
   const candidate = child(event ?? library ?? root, "project");
   const sequence = child(candidate, "sequence");
-  return nodes.filter(({ name }) => name === "project").length === 1
-    && candidate?.attributes.uid === expected.projectUid
+  const spine = child(sequence, "spine");
+  if (!candidate || !sequence || !spine?.children.some((item) => typeof item !== "string")
+    || nodes.filter(({ name }) => name === "project").length !== 1
+    || nodes.filter(({ name }) => name === "sequence").length !== 1 || !xml.sources.length) {
+    throw new Error("Expected one complete single-project source-backed timeline");
+  }
+  return { candidate, sequence, event, library };
+}
+
+function sentinelMatches(xml: ReturnType<typeof readXml>, expected: Project): boolean {
+  const { candidate, sequence, event, library } = readProjectTimeline(xml);
+  return candidate.attributes.uid === expected.projectUid
     && candidate.attributes.name === expected.name
-    && Boolean(child(sequence, "spine"))
-    && nodes.filter(({ name }) => name === "sequence").length === 1
-    && (sequence?.attributes.uid === undefined || sequence.attributes.uid === expected.sequenceUid)
+    && (sequence.attributes.uid === undefined || sequence.attributes.uid === expected.sequenceUid)
     && (event?.attributes.uid === undefined || event.attributes.uid === expected.eventUid)
     && (library?.attributes.uid === undefined || library.attributes.uid === expected.libraryUid);
 }
@@ -230,9 +236,9 @@ export async function verifyManualHandoffIntegrity(options: Options) {
     candidate = { commit: manifest.candidateCommit, tree: manifest.candidateTree };
     const directory = dirname(resolve(options.manifest));
     const { inventory, sentinel } = manifest.baseline;
-    const pins = [inventory, sentinel, ...manifest.approvedHandoffs];
+    const pins = [inventory, sentinel, ...manifest.approvedHandoffs] as const;
     const [preInventoryFile, preSentinelFile, firstHandoff, secondHandoff] = await Promise.all(
-      [inventory, sentinel, ...manifest.approvedHandoffs].map((item) => readEvidence(resolve(directory, item.path), true)),
+      pins.map((item) => readEvidence(resolve(directory, item.path), true)),
     );
     if (!preInventoryFile || !preSentinelFile || !firstHandoff || !secondHandoff) return report();
     const inputs = [preInventoryFile, preSentinelFile, firstHandoff, secondHandoff];
@@ -256,7 +262,12 @@ export async function verifyManualHandoffIntegrity(options: Options) {
       checks.baseline = check("FAIL", "Expected additions must have distinct names in the sentinel event");
       return report();
     }
-    const handoffSources = [firstHandoff, secondHandoff].flatMap(({ bytes }) => readXml(bytes).sources);
+    const handoffs = [firstHandoff, secondHandoff].map(({ bytes }) => readXml(bytes));
+    if (handoffs.some((xml, index) => readProjectTimeline(xml).candidate.attributes.name !== expected[index]?.name)) {
+      checks.baseline = check("FAIL", "An approved handoff project name differs from its expected addition");
+      return report();
+    }
+    const handoffSources = handoffs.flatMap(({ sources }) => sources);
     hashes.baselineSemantics = preXml.semanticSha256;
     checks.baseline = check("PASS", "Reviewed baseline and approved handoff bytes matched");
     baseline = { manifest, directory, before, target, preXml, preSentinelFile, handoffSources };
@@ -279,8 +290,9 @@ export async function verifyManualHandoffIntegrity(options: Options) {
     if (post.sameFileKey !== preSentinelFile.sameFileKey) {
       const xml = readXml(post.bytes);
       hashes.postSemantics = xml.semanticSha256;
+      const matches = sentinelMatches(xml, target);
       postSources = xml.sources;
-      checks.sentinel = sentinelMatches(xml, target) && xml.semanticSha256 === preXml.semanticSha256
+      checks.sentinel = matches && xml.semanticSha256 === preXml.semanticSha256
         ? check("PASS", "Sentinel identity and ordered XML semantics matched")
         : check("FAIL", "Sentinel identity or XML semantics changed");
     }
@@ -294,8 +306,7 @@ export async function verifyManualHandoffIntegrity(options: Options) {
     checks.sources = check("FAIL", "Reviewed sources do not cover the exact baseline and approved handoff bindings");
     return report();
   }
-  const sentinelBindings = new Set(preXml.sources);
-  if (postSources && (postSources.length !== preXml.sources.length || postSources.some((path) => !sentinelBindings.has(path)))) {
+  if (postSources && !isDeepStrictEqual(postSources, preXml.sources)) {
     checks.sources = check("FAIL", "Post sentinel source binding changed");
     return report();
   }
