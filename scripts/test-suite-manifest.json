@@ -1228,6 +1228,30 @@
             "win32"
           ],
           "kind": "platform"
+        },
+        {
+          "name": "support report refuses malformed arguments and existing files without echoing paths",
+          "reason": "Requires POSIX file modes, symlinks, or PATH behavior",
+          "platforms": [
+            "win32"
+          ],
+          "kind": "platform"
+        },
+        {
+          "name": "support report recognizes empty POSIX PATH entries without executing tools",
+          "reason": "Requires POSIX file modes, symlinks, or PATH behavior",
+          "platforms": [
+            "win32"
+          ],
+          "kind": "platform"
+        },
+        {
+          "name": "support report discovers configured media tools without running them",
+          "reason": "Requires POSIX file modes, symlinks, or PATH behavior",
+          "platforms": [
+            "win32"
+          ],
+          "kind": "platform"
         }
       ]
     },

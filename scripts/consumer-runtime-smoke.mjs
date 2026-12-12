@@ -24,6 +24,12 @@ assert.equal(doctor.status, diagnostics.ready ? 0 : 1);
 assert.equal(diagnostics.checks.find(check => check.id === "runtime").status, "pass");
 assert.equal(diagnostics.checks.find(check => check.id === "node").status, "pass");
 
+const support = await promisify(execFile)(executable, ["support", "report", "--json"], { timeout: 5_000 });
+const supportReport = JSON.parse(support.stdout);
+assert.deepEqual(Object.keys(supportReport).sort(), ["checks", "platform", "schemaVersion", "version"]);
+assert.equal(supportReport.schemaVersion, 1);
+assert.ok(supportReport.checks.some(check => check.code === "RUNTIME_OK"));
+
 // A partial package may still have both public entry points but fail on an internal import.
 const internal = new URL("./node_modules/@morshoto/framekit/dist-package/adapters/headless/typescript/src/ffmpeg-renderer.js", import.meta.url);
 const temporary = new URL(`${internal.href}.consumer-smoke`);
@@ -106,6 +112,22 @@ if (process.platform !== "win32") {
       await rename(saved, path);
     }
   }
+}
+
+const reportModule = new URL("./node_modules/@morshoto/framekit/bin/support-report.mjs", import.meta.url);
+const absentReportModule = new URL(`${reportModule.href}.consumer-smoke`);
+await rename(reportModule, absentReportModule);
+try {
+  const unavailableReport = await new Promise((resolve, reject) => {
+    execFile(executable, ["support", "report", "--json"], { timeout: 5_000 }, (error, stdout, stderr) => {
+      if (error?.code !== 1) reject(error ?? new Error("A missing support module must fail"));
+      else resolve({ stdout, stderr });
+    });
+  });
+  assert.equal(unavailableReport.stderr, "");
+  assert.deepEqual(JSON.parse(unavailableReport.stdout), { schemaVersion: 1, error: { code: "SUPPORT_RUNTIME_INCOMPLETE" } });
+} finally {
+  await rename(absentReportModule, reportModule);
 }
 
 const transport = new StdioClientTransport({

@@ -5,9 +5,11 @@ import { access, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { collectDevDoctorReport } from "../../apps/cli/src/dev-doctor.js";
 
-const repositoryRoot = new URL("../..", import.meta.url).pathname;
+const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
+const posixSupportFixture = { skip: process.platform === "win32" && "Requires POSIX file modes, symlinks, or PATH behavior" };
 const posixProbeFixture = { skip: process.platform === "win32" && "Requires POSIX shell, symlink, or signal behavior" };
 const homeDirectory = join(tmpdir(), "framekit-dev-doctor-home");
 
@@ -354,6 +356,180 @@ test("Windows runtime diagnostics discovers media tools without spawning them", 
     assert.ok(checks.some((check: { code: string }) => check.code === "FFMPEG_DISCOVERED"));
     assert.ok(checks.some((check: { code: string }) => check.code === "FFPROBE_DISCOVERED"));
     assert.deepEqual((await readdir(home)).sort(), ["encoder.exe", "probe.exe", "windows.mjs"]);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test("support report allowlists local facts under network and subprocess denial", async () => {
+  const { writeFile } = await import("node:fs/promises");
+  const home = await mkdtemp(join(tmpdir(), "support-private-user-"));
+  try {
+    const preload = join(home, "deny.mjs");
+    await writeFile(preload, `
+      import net from "node:net";
+      import childProcess from "node:child_process";
+      import { syncBuiltinESMExports } from "node:module";
+      const deny = () => {
+        process.stderr.write("FORBIDDEN_DIAGNOSTIC_OPERATION\\n");
+        throw new Error("private-exception-canary");
+      };
+      net.Socket.prototype.connect = deny;
+      childProcess.spawn = deny;
+      childProcess.execFile = deny;
+      globalThis.fetch = deny;
+      syncBuiltinESMExports();
+    `);
+    const env = {
+      HOME: home, PATH: home, FRAMEKIT_STATE_DIR: join(home, "private-state"),
+      FRAMEKIT_SPEECH_ANALYZER: "private-token-canary", PRIVATE_PROMPT: "private-prompt-canary",
+      PRIVATE_MEDIA: "private-media-canary", FRAMEKIT_FINAL_CUT_SOCKET: join(home, "private-socket"),
+    };
+    for (const args of [["--json"], []]) {
+      const result = spawnSync(process.execPath, ["--import", preload, "bin/framekit.mjs", "support", "report", ...args], {
+        cwd: repositoryRoot, env, encoding: "utf8", timeout: 5_000,
+      });
+      assert.equal(result.error, undefined);
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stderr, "");
+      assert.doesNotMatch(result.stdout, /private-(user|state|token|prompt|media|socket|exception)/);
+      if (args.length) {
+        const report = JSON.parse(result.stdout);
+        assert.deepEqual(Object.keys(report).sort(), ["checks", "platform", "schemaVersion", "version"]);
+        assert.equal(report.schemaVersion, 1);
+        assert.ok(report.checks.some((check: { code: string }) => check.code === "FFMPEG_UNAVAILABLE"));
+      } else {
+        assert.match(result.stdout, /Review before sharing/);
+      }
+    }
+    assert.deepEqual(await readdir(home), ["deny.mjs"]);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test("support report refuses malformed arguments and existing files without echoing paths", posixSupportFixture, async () => {
+  const { writeFile, stat } = await import("node:fs/promises");
+  const home = await mkdtemp(join(tmpdir(), "support-output-"));
+  try {
+    const output = join(home, "private-output.json");
+    const run = (...args: string[]) => spawnSync(process.execPath, ["bin/framekit.mjs", "support", "report", ...args], {
+      cwd: repositoryRoot, env: { HOME: home, PATH: home }, encoding: "utf8", timeout: 5_000,
+    });
+    assert.equal(run("--json", "--output", output).status, 0);
+    assert.equal((await stat(output)).mode & 0o777, 0o600);
+    assert.equal(JSON.parse(await readFile(output, "utf8")).schemaVersion, 1);
+    await writeFile(output, "sentinel");
+    const collision = run("--output", output);
+    assert.equal(collision.status, 1);
+    assert.match(collision.stderr, /SUPPORT_OUTPUT_EXISTS/);
+    assert.equal(await readFile(output, "utf8"), "sentinel");
+    for (const args of [["--unknown-private-argument"], ["--output"], ["--json", "--json"]]) {
+      const malformed = run(...args);
+      assert.equal(malformed.status, 1);
+      assert.match(malformed.stderr, /SUPPORT_INPUT_INVALID/);
+      assert.doesNotMatch(malformed.stderr, /private-argument/);
+    }
+    assert.ok(!collision.stderr.includes(output));
+    assert.deepEqual(await readdir(home), ["private-output.json"]);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test("support report stages Windows drive-relative output beside the destination", () => {
+  const preload = String.raw`
+    import assert from "node:assert/strict";
+    import fs from "node:fs/promises";
+    import path from "node:path";
+    import { syncBuiltinESMExports } from "node:module";
+
+    Object.defineProperty(process, "platform", { value: "win32" });
+    path.dirname = path.win32.dirname;
+    path.sep = path.win32.sep;
+    const scratch = "R:.framekit-support-abcdef";
+    const stagedReport = scratch + "\\report";
+    fs.mkdtemp = async (prefix) => {
+      assert.equal(prefix, "R:.framekit-support-");
+      return scratch;
+    };
+    fs.writeFile = async (file, content) => {
+      assert.equal(file, stagedReport);
+      assert.equal(JSON.parse(content).schemaVersion, 1);
+    };
+    fs.link = async (source, destination) => {
+      assert.equal(source, stagedReport);
+      assert.equal(destination, "R:report.json");
+    };
+    fs.rm = async (directory) => assert.equal(directory, scratch);
+    syncBuiltinESMExports();
+  `;
+  const preloadUrl = `data:text/javascript;base64,${Buffer.from(preload).toString("base64")}`;
+  const result = spawnSync(process.execPath, [
+    "--import", preloadUrl, "bin/framekit.mjs", "support", "report", "--json", "--output", "R:report.json",
+  ], { cwd: repositoryRoot, env: { ...process.env, PATH: "" }, encoding: "utf8", timeout: 5_000 });
+  assert.equal(result.error, undefined);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /Support report saved/);
+});
+
+test("support report recognizes empty POSIX PATH entries without executing tools", posixSupportFixture, async () => {
+  const { mkdir, symlink, writeFile } = await import("node:fs/promises");
+  const home = await mkdtemp(join(tmpdir(), "support-path-check-"));
+  try {
+    await writeFile(join(home, "ffmpeg"), "#!/bin/sh\nexit 99\n", { mode: 0o755 });
+    const entry = join(repositoryRoot, "bin", "framekit.mjs");
+    const result = spawnSync(process.execPath, [entry, "support", "report", "--json"], {
+      cwd: home, env: { HOME: home, PATH: ":" }, encoding: "utf8", timeout: 5_000,
+    });
+    assert.equal(result.status, 0);
+    const report = JSON.parse(result.stdout);
+    assert.ok(report.checks.some((check: { code: string }) => check.code === "FFMPEG_FOUND"));
+    assert.deepEqual(await readdir(home), ["ffmpeg"]);
+
+    await mkdir(join(home, "nested", "child"), { recursive: true });
+    await symlink(join(home, "nested", "child"), join(home, "linked"), "dir");
+    await writeFile(join(home, "nested", "ffprobe"), "#!/bin/sh\nexit 99\n", { mode: 0o755 });
+    const output = "linked/../support.json";
+    const viaLink = spawnSync(process.execPath, [entry, "support", "report", "--json", "--output", output], {
+      cwd: home, env: { HOME: home, PATH: "linked/.." }, encoding: "utf8", timeout: 5_000,
+    });
+    assert.equal(viaLink.status, 0, viaLink.stderr);
+    const linkedReport = JSON.parse(await readFile(join(home, "nested", "support.json"), "utf8"));
+    assert.ok(linkedReport.checks.some((check: { code: string }) => check.code === "FFPROBE_FOUND"));
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test("support report discovers configured media tools without running them", posixSupportFixture, async () => {
+  const { mkdir, writeFile } = await import("node:fs/promises");
+  const home = await mkdtemp(join(tmpdir(), "support-overrides-"));
+  try {
+    const path = join(home, "bin");
+    await mkdir(path);
+    const encoder = join(home, "private-configured-encoder");
+    for (const location of [encoder, join(path, "ffprobe")]) {
+      await writeFile(location, "#!/bin/sh\nexit 99\n", { mode: 0o755 });
+    }
+    const result = spawnSync(process.execPath, ["bin/framekit.mjs", "support", "report", "--json"], {
+      cwd: repositoryRoot, env: { HOME: home, PATH: path, FFMPEG_BIN: encoder, FFPROBE_BIN: join(home, "missing-override") },
+      encoding: "utf8", timeout: 5_000,
+    });
+    assert.equal(result.status, 0);
+    const { checks } = JSON.parse(result.stdout);
+    assert.ok(checks.some((check: { code: string }) => check.code === "FFMPEG_FOUND"));
+    assert.ok(checks.some((check: { code: string }) => check.code === "FFPROBE_UNAVAILABLE"));
+    assert.ok(!result.stdout.includes(home));
+
+    const entries = [...Array.from({ length: 128 }, (_, index) => join(home, `missing-${index}`)), path];
+    const limited = spawnSync(process.execPath, ["bin/framekit.mjs", "support", "report", "--json"], {
+      cwd: repositoryRoot, env: { HOME: home, PATH: entries.join(":") }, encoding: "utf8", timeout: 5_000,
+    });
+    assert.equal(limited.status, 0, limited.stderr);
+    const limitedChecks = JSON.parse(limited.stdout).checks;
+    assert.ok(limitedChecks.some((check: { code: string }) => check.code === "FFPROBE_DISCOVERY_LIMIT"));
+    assert.ok(!limited.stdout.includes(home));
   } finally {
     await rm(home, { recursive: true, force: true });
   }

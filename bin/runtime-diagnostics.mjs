@@ -181,7 +181,7 @@ if (!isMainThread && workerData?.framekitResolveModules) {
   parentPort.postMessage(await checkImportedModules(workerData.framekitResolveModules));
 }
 
-async function runtimeReady(manifest) {
+export async function runtimeReady(manifest) {
   const development = await accessible(new URL("../apps/cli/src/main.ts", import.meta.url));
   const modules = [
     "@modelcontextprotocol/server", "@modelcontextprotocol/server/stdio", "fast-xml-parser", "fontkit", "zod/v4",
@@ -199,7 +199,7 @@ async function runtimeReady(manifest) {
   }
 }
 
-async function readManifest() {
+export async function readManifest() {
   try {
     return (await boundedJson(manifestUrl, 64 * 1024)) ?? {};
   } catch {

@@ -25,6 +25,19 @@ if (command[0] === "doctor" && command[1] === "runtime") {
     }
     process.exitCode = 1;
   }
+} else if (command[0] === "support" && command[1] === "report") {
+  try {
+    const { runSupportReport } = await import("./support-report.mjs");
+    process.exitCode = await runSupportReport(command.slice(2));
+  } catch {
+    const code = "SUPPORT_RUNTIME_INCOMPLETE";
+    if (command.includes("--json")) {
+      process.stdout.write(`${JSON.stringify({ schemaVersion: 1, error: { code } })}\n`);
+    } else {
+      process.stderr.write(`${code}: Reinstall the Framekit npm package.\n`);
+    }
+    process.exitCode = 1;
+  }
 } else {
   const packagedEntrypoint = fileURLToPath(new URL("../dist-package/apps/cli/src/main.js", import.meta.url));
   const developmentEntrypoint = fileURLToPath(new URL("../apps/cli/src/main.ts", import.meta.url));
