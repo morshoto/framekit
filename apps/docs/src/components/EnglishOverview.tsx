@@ -54,6 +54,20 @@ export function EnglishOverview() {
             Choose your editing workflow.
           </p>
         </section>
+        <section className={styles["real-workflow"]} aria-labelledby="real-workflow-title">
+          <h2 id="real-workflow-title">A real Framekit workflow</h2>
+          <p>From a prompt to a reviewed headless render.</p>
+          <ol>
+            <li><h3>Inspect</h3><p>Register the CC0 sample and inspect the project revision.</p></li>
+            <li><h3>Preview</h3><p>Review the proposed two-second clip before approving it.</p></li>
+            <li><h3>Execute</h3><p>Apply the approved edit and render an MP4.</p></li>
+            <li><h3>Verify</h3><p>Inspect playback and check the output with ffprobe.</p></li>
+          </ol>
+          <figure>
+            <img src={`${process.env.NEXT_PUBLIC_DOCS_BASE_PATH || ""}/images/first-video-cc0-output.png`} alt="A stick figure from the rendered CC0 animation" loading="lazy" width="400" height="290" />
+            <figcaption>Frame extracted from an earlier Framekit headless render of the same CC0 sample and edit; not a Final Cut screenshot. <Link href="/en/docs/your-first-video/">See the prompt, source and verification →</Link></figcaption>
+          </figure>
+        </section>
         <WorkflowDemo />
         <div className={styles["ecosystem"]} aria-label="Framekit ecosystem">
           <span className={styles["label"]}>A workflow built around</span>
