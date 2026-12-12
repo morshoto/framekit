@@ -1,6 +1,7 @@
 import { fromJsonSchema, McpServer, type CallToolResult, type ServerContext, type jsonSchemaValidator } from "@modelcontextprotocol/server";
 import { z } from "zod/v4";
 import { formatInputError } from "./input-error.js";
+import { addRecoveryGuidance, recoverThrownToolError } from "./recovery-guidance.js";
 
 /** Validate before invoking the callback while retaining an accurate discovery schema. */
 type ToolSchema = z.ZodType | z.ZodRawShape;
@@ -67,8 +68,15 @@ export function registerValidatedTool<Schema extends ToolSchema>(
     context.mcpReq.signal.throwIfAborted();
     if (!result.success) {
       const message = formatInputError(result.error.issues, input);
-      return { isError: true, content: [{ type: "text", text: JSON.stringify({ code: "INPUT_INVALID", message }) }] };
+      return addRecoveryGuidance(name, { isError: true, content: [{ type: "text", text: JSON.stringify({ code: "INPUT_INVALID", message }) }] });
     }
-    return callback(result.data as ToolInput<Schema>, context);
+    try {
+      return addRecoveryGuidance(name, await callback(result.data as ToolInput<Schema>, context), result.data);
+    } catch (error) {
+      context.mcpReq.signal.throwIfAborted();
+      const response = recoverThrownToolError(name, error, result.data);
+      if (response) return response;
+      throw error;
+    }
   });
 }
