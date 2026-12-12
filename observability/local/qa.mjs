@@ -66,6 +66,7 @@ function npm(args) {
 
 async function checkChannel(launch, channel, label) {
   stage = label;
+  console.log(`Checking ${label.toLowerCase()}`);
   const evidence = {
     label, channel, version: launch.version, tarballSha256: launch.digest, buildCommit: launch.commit,
     evidenceMode: "headless", headedNative: false, scenarios: {}, baseline: [], candidate: [],
@@ -144,6 +145,7 @@ function markdown() {
 }
 
 try {
+  report.toolchain.pnpm = await command("pnpm", ["--version"]);
   report.toolchain.ffmpeg = (await command("ffmpeg", ["-version"])).split("\n")[0];
   report.toolchain.ffprobe = (await command("ffprobe", ["-version"])).split("\n")[0];
   report.toolchain.compose = await command("docker", ["compose", "version", "--short"]);
@@ -159,8 +161,10 @@ try {
   if (values.published) {
     stage = "resolve published npm package";
     report.published = { status: "failed", version: values.published };
-    const [tarball] = JSON.parse(await npm(["pack", `@morshoto/framekit@${values.published}`, "--json"]));
-    const published = await installedPackage(join(scratch, tarball.filename), "published");
+    const destination = join(scratch, "published-tarball");
+    await mkdir(destination);
+    const [tarball] = JSON.parse(await npm(["pack", `@morshoto/framekit@${values.published}`, "--json", "--pack-destination", destination]));
+    const published = await installedPackage(join(destination, tarball.filename), "published");
     assert.equal(published.version, values.published);
     Object.assign(report.published, { integrity: tarball.integrity, tarballSha256: published.digest });
     const telemetryModule = join(published.packageRoot, "dist-package/packages/runtime/src/telemetry/instrumentation.js");
@@ -181,6 +185,7 @@ try {
   stage = "recheck exact candidate";
   await verifyCheckout();
   report.status = "passed";
+  console.log(`Passed observability QA for ${commit}`);
 } catch (error) {
   report.failedStage = stage;
   throw error;

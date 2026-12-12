@@ -5,9 +5,17 @@ on:
     paths:
       - "observability/local/**"
       - "apps/mcp-server/**"
-      - "packages/runtime/src/telemetry/**"
+      - "packages/runtime/src/**"
+      - "packages/headless-application/**"
+      - "packages/testkit/**"
+      - "adapters/headless/**"
+      - "adapters/final-cut/typescript/**"
       - "bin/framekit.mjs"
       - "apps/cli/src/main.ts"
+      - "tests/mcp/sessions/materialization-job-mcp.test.ts"
+      - "tests/support/simulated-native-receiver.ts"
+      - "package.json"
+      - "pnpm-lock.yaml"
       - ".github/workflows/local-observability.yml"
   workflow_dispatch:
 
@@ -24,9 +32,9 @@ concurrency:
 
 jobs:
   fixture:
-    name: Source and npm telemetry fixture
+    name: Source and npm telemetry QA
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 15
     env:
       COMPOSE_FILE: observability/local/compose.yaml
     steps:
@@ -51,6 +59,20 @@ jobs:
           docker compose up -d --wait --wait-timeout 90
           node observability/local/smoke.mjs --empty | tee -a "$GITHUB_STEP_SUMMARY"
           node observability/local/smoke.mjs --npm "$qa_dir/consumer/node_modules/@morshoto/framekit/bin/framekit.mjs" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Install FFmpeg and FFprobe
+        run: sudo apt-get update && sudo apt-get install --no-install-recommends -y ffmpeg
+      - name: Verify source, packed and published telemetry
+        run: |
+          published_version=$(npm view @morshoto/framekit@latest version --registry=https://registry.npmjs.org)
+          qa_report="$RUNNER_TEMP/observability-qa"
+          pnpm run qa:observability --output "$qa_report" --published "$published_version"
+          cat "$qa_report/report.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload observability QA report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: observability-qa-${{ github.event.pull_request.head.sha || github.sha }}
+          path: ${{ runner.temp }}/observability-qa/
       - name: Print stack state on failure
         if: failure()
         run: |
