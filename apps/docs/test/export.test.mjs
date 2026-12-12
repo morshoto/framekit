@@ -54,19 +54,12 @@ test('exported articles and landing page render the localized GitHub star CTA', 
   assert.match(landing, /<footer[^>]*>[\s\S]*https:\/\/github\.com\/morshoto\/framekit[\s\S]*Star on GitHub[\s\S]*<\/footer>/);
 });
 
-test('both READMEs lead to the captioned first-video walkthrough', async () => {
+test('both READMEs lead to the first-video article and its verified sample download', async () => {
   const route = '/en/blog/make-your-first-ai-edited-video/';
   const prefix = process.env.DOCS_BASE_PATH || '';
   const html = await readFile(new URL(`../out${route}index.html`, import.meta.url), 'utf8');
-  const player = html.match(/<video\b[\s\S]*?<\/video>/)?.[0];
-  assert.ok(player, 'the published article has a video player');
-  assert.match(player, /\bcontrols=""/);
-  assert.match(player, /\bpreload="none"/);
-  assert.ok(player.includes(`src="${prefix}/videos/first-headless-video.mp4"`));
-  assert.ok(player.includes(`poster="${prefix}/videos/first-headless-video.jpg"`));
-  assert.ok(player.includes(`src="${prefix}/videos/first-headless-video.en.vtt"`));
-  assert.match(player, /kind="captions"/);
-  assert.match(html, /headless walkthrough uses the published Framekit v0\.2\.6 package/);
+  assert.match(html, /href="https:\/\/raw\.githubusercontent\.com\/morshoto\/framekit\/[a-f0-9]{40}\/apps\/docs\/public\/images\/first-video-cc0-output\.mp4"[^>]*>Download the two-second sample MP4/);
+  assert.match(html, /published Framekit v0\.2\.6 package/);
   assert.ok(html.includes(`href="${prefix}/en/docs/your-first-video/"`));
   for (const file of ['README.md', 'README.ja.md']) {
     const readme = await readFile(new URL(`../../../${file}`, import.meta.url), 'utf8');
