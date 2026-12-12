@@ -106,7 +106,10 @@ async function packagedFilesReady() {
 
 async function runtimeReady(manifest) {
   const development = await accessible(new URL("../apps/cli/src/main.ts", import.meta.url));
-  const modules = ["@modelcontextprotocol/server", "fast-xml-parser", "fontkit", "zod", ...(development ? ["tsx"] : [])];
+  const modules = [
+    "@modelcontextprotocol/server", "@modelcontextprotocol/server/stdio", "fast-xml-parser", "fontkit", "zod/v4",
+    ...(development ? ["tsx"] : []),
+  ];
   try {
     if (manifest.name !== "@morshoto/framekit") return false;
     const checks = await Promise.all([
