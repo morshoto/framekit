@@ -235,3 +235,76 @@ test("consumer doctor times out a nonresponsive version probe and discards its o
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test("support report allowlists local facts under network and subprocess denial", async () => {
+  const { writeFile } = await import("node:fs/promises");
+  const home = await mkdtemp(join(tmpdir(), "support-private-user-"));
+  try {
+    const preload = join(home, "deny.mjs");
+    await writeFile(preload, `
+      import net from "node:net";
+      import childProcess from "node:child_process";
+      import { syncBuiltinESMExports } from "node:module";
+      const deny = () => { throw new Error("private-exception-canary"); };
+      net.Socket.prototype.connect = deny;
+      childProcess.spawn = deny;
+      childProcess.execFile = deny;
+      globalThis.fetch = deny;
+      syncBuiltinESMExports();
+    `);
+    const env = {
+      HOME: home, PATH: home, FRAMEKIT_STATE_DIR: join(home, "private-state"),
+      FRAMEKIT_SPEECH_ANALYZER: "private-token-canary", PRIVATE_PROMPT: "private-prompt-canary",
+      PRIVATE_MEDIA: "private-media-canary", FRAMEKIT_FINAL_CUT_SOCKET: join(home, "private-socket"),
+    };
+    for (const args of [["--json"], []]) {
+      const result = spawnSync(process.execPath, ["--import", preload, "bin/framekit.mjs", "support", "report", ...args], {
+        cwd: repositoryRoot, env, encoding: "utf8", timeout: 5_000,
+      });
+      assert.equal(result.error, undefined);
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stderr, "");
+      assert.doesNotMatch(result.stdout, /private-(user|state|token|prompt|media|socket|exception)/);
+      if (args.length) {
+        const report = JSON.parse(result.stdout);
+        assert.deepEqual(Object.keys(report).sort(), ["checks", "platform", "schemaVersion", "version"]);
+        assert.equal(report.schemaVersion, 1);
+        assert.ok(report.checks.some((check: { code: string }) => check.code === "FFMPEG_UNAVAILABLE"));
+      } else {
+        assert.match(result.stdout, /Review before sharing/);
+      }
+    }
+    assert.deepEqual(await readdir(home), ["deny.mjs"]);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test("support report refuses malformed arguments and existing files without echoing paths", async () => {
+  const { writeFile, stat } = await import("node:fs/promises");
+  const home = await mkdtemp(join(tmpdir(), "support-output-"));
+  try {
+    const output = join(home, "private-output.json");
+    const run = (...args: string[]) => spawnSync(process.execPath, ["bin/framekit.mjs", "support", "report", ...args], {
+      cwd: repositoryRoot, env: { HOME: home, PATH: home }, encoding: "utf8", timeout: 5_000,
+    });
+    assert.equal(run("--json", "--output", output).status, 0);
+    assert.equal((await stat(output)).mode & 0o777, 0o600);
+    assert.equal(JSON.parse(await readFile(output, "utf8")).schemaVersion, 1);
+    await writeFile(output, "sentinel");
+    const collision = run("--output", output);
+    assert.equal(collision.status, 1);
+    assert.match(collision.stderr, /SUPPORT_OUTPUT_EXISTS/);
+    assert.equal(await readFile(output, "utf8"), "sentinel");
+    for (const args of [["--unknown-private-argument"], ["--output"], ["--json", "--json"]]) {
+      const malformed = run(...args);
+      assert.equal(malformed.status, 1);
+      assert.match(malformed.stderr, /SUPPORT_INPUT_INVALID/);
+      assert.doesNotMatch(malformed.stderr, /private-argument/);
+    }
+    assert.ok(!collision.stderr.includes(output));
+    assert.deepEqual(await readdir(home), ["private-output.json"]);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
