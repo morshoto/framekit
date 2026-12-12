@@ -38,3 +38,8 @@ it('includes published editorial routes in the sitemap', async () => {
   expect(urls).toContain('https://example.com/en/tutorials/');
   expect(urls).toContain('https://example.com/en/blog/make-your-first-ai-edited-video/');
 });
+it('routes tutorials separately and rejects duplicate localized slugs', async () => {
+  const { editorialRoutes } = await import('./editorial');
+  expect(editorialRoutes([{ ...ready, kind: 'tutorial' }])).toEqual(['/en/tutorials/first-video/']);
+  expect(() => editorialRoutes([ready, ready])).toThrow(/duplicate/i);
+});
