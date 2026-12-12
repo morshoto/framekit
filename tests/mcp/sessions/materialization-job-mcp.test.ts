@@ -10,7 +10,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { createMcpServer, type SessionMaterializationPublisher } from "../../../apps/mcp-server/src/server.js";
 import { FileCanonicalRecoveryGuard, FinalCutBackgroundMaterializationPublisher } from "@framekit/final-cut";
-import { AgentVideoRuntime, type TimelineIr } from "@framekit/runtime";
+import { AgentVideoRuntime, createTelemetry, InMemoryTelemetryExporter, validateOtlpExportPayload, type FramekitTelemetry, type TimelineIr } from "@framekit/runtime";
 import { InMemoryEditorAdapter } from "@framekit/testkit";
 import { ScriptedNativeReceiver, simulatedMaterializationPublisher, assertSingleSimulatedDispatch, writeSimulatedEvidence } from "../../support/simulated-native-receiver.js";
 
@@ -62,6 +62,7 @@ async function connect(
   },
   sessionChangeSourceOverride: "omit" | "default" = "default",
   canonicalRecovery?: FileCanonicalRecoveryGuard,
+  telemetry?: FramekitTelemetry,
 ) {
   const changeSource = sessionChangeSourceOverride === "omit"
     ? undefined
@@ -73,6 +74,7 @@ async function connect(
     materializationDirectory: join(directory, "materializations"),
     ...(publisher ? { sessionMaterializationPublisher: publisher } : {}),
     ...(canonicalRecovery ? { canonicalRecovery } : {}),
+    ...(telemetry ? { telemetry, editorMode: "simulated_native" } : {}),
     ...(changeSource ? { sessionChangeSource: changeSource } : {}),
   });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -1082,7 +1084,9 @@ test("simulated-native: lost reply retains a reservation through MCP reconnect",
   const path = join(directory, "recovery.json");
   const receiver = new ScriptedNativeReceiver([{ kind: "lose-response" }]);
   const publisher = simulatedMaterializationPublisher(receiver);
-  const first = await connect(directory, publisher, undefined, "default", new FileCanonicalRecoveryGuard(path));
+  const exporter = new InMemoryTelemetryExporter();
+  const telemetry = createTelemetry({ mode: "local", exporter, exportIntervalMs: 0, collectProcessMetrics: false });
+  const first = await connect(directory, publisher, undefined, "default", new FileCanonicalRecoveryGuard(path), telemetry);
   try {
     await first.client.callTool({ name: "session.create", arguments: { sessionId: "simulated", provider: { id: "final-cut" }, base: timeline() } });
     const preview = payload(await first.client.callTool({ name: "session.materialize.preview", arguments: { sessionId: "simulated", target } }));
@@ -1105,7 +1109,7 @@ test("simulated-native: lost reply retains a reservation through MCP reconnect",
 
     await first.client.close();
     await first.server.close();
-    const second = await connect(directory, simulatedMaterializationPublisher(receiver.restart()), undefined, "default", new FileCanonicalRecoveryGuard(path));
+    const second = await connect(directory, simulatedMaterializationPublisher(receiver.restart()), undefined, "default", new FileCanonicalRecoveryGuard(path), telemetry);
     try {
       const status = payload(await second.client.callTool({ name: "session.materialize.status", arguments: { jobId: result.jobId } }));
       assert.equal(status.state, "failed");
@@ -1114,11 +1118,28 @@ test("simulated-native: lost reply retains a reservation through MCP reconnect",
       assert.equal(receiver.trace().filter(event => event.kind === "dispatch").length, 1);
       assert.equal(receiver.publisherCalls(), 1);
       await assert.rejects(new FileCanonicalRecoveryGuard(path).assertClear(), /FINAL_CUT_CANONICAL_RECOVERY_REQUIRED/);
-      await writeSimulatedEvidence(receiver, "lost-reply", { failed: status.state === "failed", noReplay: true, reservationRetained: true, headedNative: false });
+      await telemetry.flush();
+      assert.equal(exporter.payloads.length, 1);
+      const [batch] = exporter.payloads;
+      assert.deepEqual(validateOtlpExportPayload(batch!, { mode: "local" }), { valid: true });
+      const metrics = batch!.resourceMetrics.flatMap((resource) => resource.scopeMetrics.flatMap((scope) => scope.metrics));
+      const points = metrics.find((metric) => metric.name === "framekit.native.operations")?.sum?.dataPoints ?? [];
+      const attributes = points.map((point) => Object.fromEntries(point.attributes.map(({ key, value }) => [key, value.stringValue])));
+      assert.ok(attributes.some(({ phase, outcome }) => phase === "completed" && outcome === "uncertain"));
+      assert.ok(!attributes.some(({ phase, outcome }) => phase === "verified" && outcome === "ok"));
+      const executions = metrics.find((metric) => metric.name === "framekit.mcp.tool.executions")?.sum?.dataPoints ?? [];
+      assert.ok(executions.length && executions.every((point) => point.attributes.some(
+        ({ key, value }) => key === "editor_mode" && value.stringValue === "simulated_native",
+      )));
+      await writeSimulatedEvidence(receiver, "lost-reply", {
+        failed: status.state === "failed", noReplay: true, reservationRetained: true,
+        telemetryUncertain: true, telemetryVerified: false, headedNative: false,
+      });
     } finally { await second.client.close(); await second.server.close(); }
   } finally {
     await first.client.close().catch(() => undefined);
     await first.server.close().catch(() => undefined);
+    await telemetry.shutdown();
     await rm(directory, { recursive: true, force: true });
   }
 });
