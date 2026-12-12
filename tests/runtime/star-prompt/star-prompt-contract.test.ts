@@ -26,8 +26,9 @@ function validState(overrides: Partial<StarPromptState> = {}): StarPromptState {
   return {
     schemaVersion: STAR_PROMPT_SCHEMA_VERSION,
     firstSuccessAt: BASE_TIME,
-    lastSuccessAt: isoAfterDays(7),
+    lastSuccessAt: BASE_TIME,
     successfulOperations: 5,
+    successfulEditingOperations: 0,
     promptCount: 0,
     lastPromptedAt: null,
     preference: "none",
@@ -121,13 +122,13 @@ test("eligibility requires minimum 5 operations and either 7 days or 20 operatio
   assert.deepEqual(exactSevenDays, { eligible: true, action: "prompt", reason: "eligible" });
 
   const nineteenOpsEarly = evaluateStarPromptEligibility(
-    validState({ successfulOperations: 19 }),
+    validState({ successfulOperations: 25, successfulEditingOperations: 19 }),
     validContext({ now: isoAfterDays(1) }),
   );
   assert.deepEqual(nineteenOpsEarly, { eligible: false, action: "omit", reason: "threshold-not-met" });
 
   const twentyOpsSameDay = evaluateStarPromptEligibility(
-    validState({ successfulOperations: 20, lastSuccessAt: BASE_TIME }),
+    validState({ successfulOperations: 20, successfulEditingOperations: 20 }),
     validContext({ now: BASE_TIME }),
   );
   assert.deepEqual(twentyOpsSameDay, { eligible: true, action: "prompt", reason: "eligible" });
@@ -136,7 +137,7 @@ test("eligibility requires minimum 5 operations and either 7 days or 20 operatio
     validState({ successfulOperations: 10 }),
     validContext({ now: isoAfterDays(-1) }),
   );
-  assert.deepEqual(clockSkewBeforeFirstSuccess, { eligible: false, action: "omit", reason: "threshold-not-met" });
+  assert.deepEqual(clockSkewBeforeFirstSuccess, { eligible: false, action: "omit", reason: "invalid-clock" });
 });
 
 test("meaningful operation classification counts only succeeded editing workflow completions", () => {
@@ -275,6 +276,7 @@ test("unsupported surfaces, non-success flows, approval flows, and CI/QA environ
     { FRAMEKIT_QA: "1" },
     { NODE_ENV: "test" },
     { FRAMEKIT_EDITOR: "fixture" },
+    { FRAMEKIT_COMMIT_VALIDATION: "1" },
     { FRAMEKIT_STAR_PROMPT: "off" },
     { FRAMEKIT_NO_STAR_PROMPT: "1" },
   ]) {
@@ -294,6 +296,7 @@ test("local state validator accepts valid fixtures and rejects invalid or forbid
       firstSuccessAt: null,
       lastSuccessAt: null,
       successfulOperations: 0,
+      successfulEditingOperations: 0,
       promptCount: 0,
       lastPromptedAt: null,
       preference: "none",
@@ -336,10 +339,67 @@ test("policy validation rejects unsafe or misconfigured policy definitions", () 
     safety: Record<string, boolean>;
     eligibility: Record<string, number>;
   };
+  Object.assign(unsafe, {
+    presentation: {
+      ...STAR_PROMPT_POLICY.presentation,
+      surfaces: {
+        ...STAR_PROMPT_POLICY.presentation.surfaces,
+        mcp_stdio: { supported: true },
+      },
+    },
+  });
   unsafe.safety.autoStarring = true;
   unsafe.safety.promotionalMcpResults = true;
   unsafe.eligibility.minimumSuccessfulOperations = 0;
   const issues = validateStarPromptPolicy(unsafe);
   assert.ok(issues.some((issue) => issue.code === "unsafe-policy-boundary"));
   assert.ok(issues.some((issue) => issue.code === "invalid-threshold"));
+  assert.ok(issues.some((issue) => issue.path === "$.presentation.surfaces.mcp_stdio"));
+});
+
+test("expired, future-dated, and unpermitted star checks use the local fallback", () => {
+  for (const starStatus of [
+    { status: "starred", checkedAt: BASE_TIME, authorizedCheckPermitted: true },
+    { status: "starred", checkedAt: isoAfterDays(8), authorizedCheckPermitted: true },
+    { status: "starred", checkedAt: isoAfterDays(7), authorizedCheckPermitted: false },
+  ] as const) {
+    assert.deepEqual(
+      evaluateStarPromptEligibility(validState({ starStatus }), validContext()),
+      { eligible: true, action: "prompt", reason: "eligible" },
+    );
+  }
+});
+
+test("local state rejects unsafe counts, impossible dates, and inconsistent histories", () => {
+  for (const overrides of [
+    { successfulOperations: Number.MAX_SAFE_INTEGER + 1 },
+    { successfulEditingOperations: 6 },
+    { firstSuccessAt: null },
+    { firstSuccessAt: "2026-02-30T00:00:00Z" },
+    { lastSuccessAt: isoAfterDays(-1) },
+    { promptCount: 1 },
+    { preference: "maybe_later" },
+  ] satisfies Partial<StarPromptState>[]) {
+    assert.equal(validateStarPromptState(validState(overrides)).valid, false, JSON.stringify(overrides));
+  }
+  assert.deepEqual(
+    evaluateStarPromptEligibility(
+      validState({ successfulOperations: 20, successfulEditingOperations: 20 }),
+      validContext({ now: isoAfterDays(-1) }),
+    ),
+    { eligible: false, action: "omit", reason: "invalid-clock" },
+  );
+});
+
+test("a later display consumes deferral even if no new choice was recorded", () => {
+  const state = validState({
+    promptCount: 2,
+    lastPromptedAt: isoAfterDays(37),
+    preference: "maybe_later",
+    lastDismissedAt: isoAfterDays(7),
+  });
+  assert.deepEqual(
+    evaluateStarPromptEligibility(state, validContext({ now: isoAfterDays(90) })),
+    { eligible: false, action: "omit", reason: "already-shown" },
+  );
 });
