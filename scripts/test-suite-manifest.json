@@ -3911,6 +3911,25 @@
       "network": "none"
     },
     {
+      "path": "tests/tooling/observability/local-stack.test.mjs",
+      "owner": "tooling",
+      "reviewed": true,
+      "tags": [
+        "contract"
+      ],
+      "evidence": "static",
+      "network": "none",
+      "requires": [],
+      "dependsOn": [
+        "observability/local/compose.yaml",
+        "observability/local/collector.yaml",
+        "observability/local/prometheus.yaml"
+      ],
+      "platforms": [
+        "any"
+      ]
+    },
+    {
       "path": "tests/tooling/skills/agents-playbooks.test.ts",
       "owner": "scripts",
       "tags": [
