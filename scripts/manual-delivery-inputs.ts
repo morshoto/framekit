@@ -4,6 +4,7 @@ import { open, readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
+import { FileInterchangeRevisionStore, verifyLocalMediaSource } from "@framekit/runtime";
 
 const sha256 = z.string().regex(/^[a-f0-9]{64}$/);
 const commit = z.string().regex(/^[a-f0-9]{40}$/);
@@ -121,17 +122,69 @@ export async function verifyDeliveryInputs(pinsPath: string) {
   };
 }
 
+/** Verify one immutable delivery revision and its published XML and local sources. */
+export async function verifyVersionedDelivery(storePath: string, revisionId: string, expectedEnvelopeDigest: string) {
+  const { envelope } = await new FileInterchangeRevisionStore(resolve(storePath)).read(revisionId, {
+    verifyPublishedOutput: true,
+  });
+  if (envelope.envelopeDigest !== expectedEnvelopeDigest) {
+    throw new Error("DELIVERY_REVISION_DIGEST_MISMATCH: selected envelope differs from the reviewed pin");
+  }
+  const { explicitApproval, acceptedBrief, boundary } = envelope.approval;
+  const { manifest, artifact } = envelope;
+  if (envelope.kind !== "framekit-artifact" || explicitApproval?.kind !== "manual-delivery"
+    || !artifact.publishedPath || !acceptedBrief || boundary.projectIdentity !== "store-verified"
+    || boundary.briefApproval !== "store-verified" || boundary.sourceBytes !== "verified-local-bytes") {
+    throw new Error("DELIVERY_REVISION_NOT_APPROVED: expected a published Framekit artifact with manual delivery approval");
+  }
+  const nativeTitleChecks = new Set([
+    "native-title-font-availability-unverified",
+    "native-title-position-unverified",
+    "title-position-roundtrip-unverified",
+  ]);
+  if (manifest.unsupportedFeatures.length || manifest.degradedFeatures.some((feature) => !nativeTitleChecks.has(feature))
+    || !manifest.originalSources.length
+    || manifest.originalSources.some(({ verification }) => verification.status !== "verified-local-bytes")) {
+    throw new Error("DELIVERY_REVISION_UNSUPPORTED: unresolved feature or source evidence");
+  }
+  for (const { identity } of manifest.originalSources) await verifyLocalMediaSource(identity);
+
+  return {
+    offlineRevision: "PASS" as const,
+    nativeAcceptance: "BLOCKED" as const,
+    revisionId,
+    project: envelope.project,
+    envelopeDigest: envelope.envelopeDigest,
+    manifestDigest: manifest.manifestDigest,
+    artifactDigest: artifact.digest,
+    declaredXmlVersion: artifact.declaredXmlVersion,
+    approvalDigest: explicitApproval.approvalDigest,
+    nativeLimitations: manifest.degradedFeatures,
+    briefDigest: acceptedBrief.digest,
+    selectionDigest: envelope.lineage.selectionRef?.selectionDigest,
+    sourceDigests: Object.fromEntries(manifest.originalSources.map(({ identity }) => [identity.mediaId, identity.sourceDigest])),
+  };
+}
+
+async function main(args: string[]) {
+  if (args[0] === "versioned" && args.length === 4) {
+    const [, storePath, revisionId, digest] = args;
+    return verifyVersionedDelivery(storePath!, revisionId!, digest!);
+  }
+  if (args.length === 1 && args[0] !== "versioned") return verifyDeliveryInputs(args[0]!);
+  console.error([
+    "Usage: node --import tsx scripts/manual-delivery-inputs.ts PINS_JSON",
+    "       node --import tsx scripts/manual-delivery-inputs.ts versioned STORE_DIRECTORY REVISION_ID ENVELOPE_DIGEST",
+  ].join("\n"));
+  process.exitCode = 2;
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const [pinsPath] = process.argv.slice(2);
-  if (!pinsPath || process.argv.length !== 3) {
-    console.error("Usage: node --import tsx scripts/manual-delivery-inputs.ts PINS_JSON");
-    process.exitCode = 2;
-  } else {
-    try {
-      console.log(JSON.stringify(await verifyDeliveryInputs(pinsPath), null, 2));
-    } catch (error) {
-      console.error(error instanceof Error ? error.message : String(error));
-      process.exitCode = 1;
-    }
+  try {
+    const report = await main(process.argv.slice(2));
+    if (report) console.log(JSON.stringify(report, null, 2));
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
   }
 }
