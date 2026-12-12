@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { rename } from "node:fs/promises";
+import { mkdir, rename, rmdir } from "node:fs/promises";
 import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -30,6 +30,13 @@ await rename(internal, temporary);
 try {
   const damaged = await diagnoseRuntime();
   assert.equal(JSON.parse(damaged.stdout).checks.find(check => check.id === "runtime").code, "RUNTIME_INCOMPLETE");
+  await mkdir(internal);
+  try {
+    const wrongKind = await diagnoseRuntime();
+    assert.equal(JSON.parse(wrongKind.stdout).checks.find(check => check.id === "runtime").code, "RUNTIME_INCOMPLETE");
+  } finally {
+    await rmdir(internal);
+  }
 } finally {
   await rename(temporary, internal);
 }

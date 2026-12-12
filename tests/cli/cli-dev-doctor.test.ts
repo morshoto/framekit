@@ -279,6 +279,17 @@ test("consumer doctor times out a nonresponsive version probe and discards its o
     assert.ok(!/private-probe-output/.test(result.stdout + result.stderr));
     await new Promise(resolve => setTimeout(resolve, 1_200));
     assert.deepEqual((await readdir(home)).sort(), ["ffmpeg", "ffprobe"], "the probe descendant must not reach its delayed write");
+
+    await writeFile(join(home, "ffmpeg"), [
+      "#!/bin/sh", '(/bin/sleep 1; printf "survived" > "$HOME/mock-probe-survived") &', "exit 0", "",
+    ].join("\n"), { mode: 0o755 });
+    const detached = spawnSync(process.execPath, ["bin/framekit.mjs", "doctor", "runtime", "--json"], {
+      cwd: repositoryRoot, env: { HOME: home, PATH: home }, encoding: "utf8", timeout: 6_000,
+    });
+    await new Promise(resolve => setTimeout(resolve, 1_200));
+    const detachedChecks = JSON.parse(detached.stdout).checks;
+    assert.equal(detachedChecks.find((check: { id: string }) => check.id === "ffmpeg").code, "FFMPEG_UNAVAILABLE");
+    assert.deepEqual((await readdir(home)).sort(), ["ffmpeg", "ffprobe"], "exiting wrappers must not leave descendants running");
   } finally {
     await rm(home, { recursive: true, force: true });
   }
