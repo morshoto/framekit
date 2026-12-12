@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import test from "node:test";
 
@@ -8,6 +8,14 @@ import {
   findBrokenMarkdownLinks,
   findNonCanonicalDocs,
 } from "../../../scripts/check-docs.mjs";
+
+test("Docs component files live inside component folders", async () => {
+  const components = new URL('../../../apps/docs/src/components/', import.meta.url);
+  const entries = await readdir(components, { withFileTypes: true });
+  const looseFiles = entries.filter(entry => !entry.isDirectory()).map(entry => entry.name).sort();
+
+  assert.deepEqual(looseFiles, [], 'Move these files into a component folder');
+});
 
 test("the docs allowlist contains the five canonical documents", () => {
   assert.deepEqual(CANONICAL_DOCS, [

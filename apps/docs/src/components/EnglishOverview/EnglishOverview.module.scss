@@ -2,7 +2,6 @@
   --bg: var(--surface);
   --fg: var(--text);
   --muted: var(--text-muted);
-  --line: var(--border);
   --soft: var(--surface-muted);
   --raised: var(--surface);
   --button: var(--text);
@@ -21,39 +20,11 @@
     text-align: center;
     padding: 74px 0 0;
   }
-  .announcement {
-    display: inline-flex;
-    align-items: center;
-    gap: 10px;
-    padding: 5px 11px 5px 6px;
-    border: 1px solid var(--line);
-    border-radius: 30px;
-    font-size: 0.6875rem;
-    color: var(--muted);
-    text-decoration: none;
-  }
-  .announcement strong {
-    background: var(--soft);
-    padding: 2px 8px;
-    border-radius: 20px;
-    color: var(--fg);
-    font-weight: 550;
-  }
   .hero h1 {
-    font-size: clamp(2.625rem, 5.5vw, 4.5rem);
-    font-weight: 600;
-    letter-spacing: -0.06em;
-    line-height: 1.14;
-    margin: 28px 0 22px;
-  }
-  .hero h1 span {
-    color: var(--muted);
+    margin: 0 0 18px;
   }
   .hero-description {
-    font-size: 1.0625rem;
-    color: var(--muted);
-    line-height: 1.85;
-    max-width: 640px;
+    max-width: 720px;
     margin: 0 auto;
   }
   .hero-actions {
@@ -75,36 +46,25 @@
     font-size: 0.8125rem;
     font-weight: 600;
     text-decoration: none;
-    border: 1px solid var(--line);
   }
   .button.primary {
     color: var(--button-text);
     background: var(--button);
-    border-color: var(--button);
   }
   .button.secondary {
     background: var(--soft);
   }
-  .button:hover {
-    box-shadow: 0 0 0 3px var(--line);
+  .button.primary:hover {
+    background: color-mix(in srgb, var(--button) 88%, var(--button-text));
   }
-  .hero-note {
-    font-size: 0.6875rem;
-    color: var(--muted);
-    margin: 16px 0 40px;
-  }
-  .hero-note a {
-    color: var(--fg);
-    font-size: .875rem;
-    text-underline-offset: .2em;
+  .button.secondary:hover {
+    background: color-mix(in srgb, var(--soft) 92%, var(--fg));
   }
   .demo-wrap {
-    margin-inline: 0;
-    margin-top: 0;
+    margin: 40px 0 0;
     text-align: left;
   }
   .demo {
-    border: 1px solid var(--line);
     border-radius: 12px;
     overflow: hidden;
     box-shadow: var(--shadow);
@@ -116,7 +76,6 @@
     justify-content: space-between;
     gap: 20px;
     padding: 11px 19px;
-    border-bottom: 1px solid var(--line);
     background: var(--soft);
     font-size: 0.6875rem;
     color: var(--muted);
@@ -129,12 +88,12 @@
     width: 7px;
     height: 7px;
     border-radius: 100%;
-    background: var(--line);
-    border: 1px solid #8884;
+    background: var(--muted);
   }
   .demo-bar .demo-label {
+    flex-shrink: 0;
+    white-space: nowrap;
     font-size: 0.625rem;
-    border: 1px solid var(--line);
     border-radius: 4px;
     padding: 1px 6px;
   }
@@ -145,7 +104,6 @@
   }
   .demo-sidebar {
     padding: 21px 13px;
-    border-right: 1px solid var(--line);
     background: var(--soft);
     font-size: 0.6875rem;
     color: var(--muted);
@@ -179,7 +137,6 @@
   }
   .sidebar-item.active {
     background: var(--raised);
-    border: 1px solid var(--line);
     border-radius: 5px;
     color: var(--fg);
   }
@@ -204,7 +161,6 @@
     height: 140px;
     border-radius: 5px;
     background: var(--soft);
-    border: 1px solid var(--line);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -265,7 +221,6 @@
     padding: 10px 0;
   }
   .timeline {
-    border-top: 1px solid var(--line);
     padding-top: 9px;
     position: relative;
   }
@@ -290,7 +245,6 @@
     background: var(--clip);
     color: var(--accent);
     border-radius: 3px;
-    border: 1px solid #9082af33;
     font-size: 0.5625rem;
     overflow: hidden;
     white-space: nowrap;
@@ -301,7 +255,6 @@
   .audio {
     height: 22px;
     background: var(--audio);
-    border: 1px solid #729b7533;
     border-radius: 3px;
     position: relative;
     overflow: hidden;
@@ -326,7 +279,6 @@
     background: var(--purple);
   }
   .demo-chat {
-    border-left: 1px solid var(--line);
     padding: 21px 18px;
     display: flex;
     flex-direction: column;
@@ -382,39 +334,29 @@
     font-size: 0.5625rem;
     color: var(--muted);
   }
-  .demo-caption {
-    display: flex;
-    justify-content: space-between;
-    gap: 20px;
-    margin: 14px 2px 0;
-    font-size: 0.625rem;
-    color: var(--muted);
-  }
   .ecosystem {
-    display: flex;
-    justify-content: center;
-    gap: 27px;
-    align-items: center;
-    flex-wrap: wrap;
-    padding: 30px 0 46px;
-    border-bottom: 1px solid var(--line);
-    font-size: 0.8125rem;
-    color: var(--muted);
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    justify-items: center;
+    align-items: start;
+    gap: 18px;
+    margin: 20px 0 0;
+    padding: 18px 0 30px;
+    list-style: none;
   }
-  .ecosystem .label {
-    font-size: 0.625rem;
-    letter-spacing: 0.04em;
-  }
-  .ecosystem strong {
-    font-size: 0.875rem;
-    color: var(--fg);
+  .ecosystem li {
+    display: grid;
+    justify-items: center;
+    gap: 7px;
+    text-align: center;
+    font-size: .875rem;
     font-weight: 550;
-    letter-spacing: -0.3px;
+    line-height: 1.35;
   }
-  .ecosystem .separator {
-    height: 15px;
-    width: 1px;
-    background: var(--line);
+  .ecosystem svg {
+    width: 23px;
+    height: 23px;
+    color: var(--muted);
   }
   .features {
     padding: 58px 0;
@@ -446,7 +388,6 @@
   .feature {
     background: var(--soft);
     padding: 25px;
-    border: 1px solid transparent;
     border-radius: 10px;
     text-decoration: none;
     display: flex;
@@ -455,7 +396,7 @@
     min-width: 0;
   }
   .feature:hover {
-    border-color: var(--line);
+    background: color-mix(in srgb, var(--soft) 94%, var(--fg));
   }
   .feature-icon {
     display: grid;
@@ -464,7 +405,6 @@
     height: 38px;
     border-radius: 7px;
     background: var(--raised);
-    border: 1px solid var(--line);
     margin-bottom: 18px;
     color: var(--muted);
     font:
@@ -489,7 +429,6 @@
     font-weight: 550;
   }
   .paths {
-    border-top: 1px solid var(--line);
     padding: 48px 0;
   }
   .path-grid {
@@ -541,7 +480,6 @@
     justify-content: space-between;
     align-items: center;
     gap: 30px;
-    border-block: 1px solid var(--line);
     padding: 25px 0;
   }
   .contribute h2 {
@@ -589,9 +527,6 @@
       padding: 18px 14px;
     }
 
-    .hero h1 {
-      font-size: 3.75rem;
-    }
   }
   @media (max-width: 800px) {
     .demo-body {
@@ -612,37 +547,23 @@
     .section-intro p {
       margin-top: 10px;
     }
-    .hero h1 {
-      font-size: 3.25rem;
-    }
-    .hero-description {
-      font-size: 1rem;
-    }
 
     .hero {
       padding-top: 54px;
-    }
-    .ecosystem {
-      gap: 20px;
     }
     .path-grid {
       gap: 25px;
     }
   }
+  @media (max-width: 767px) {
+    .ecosystem {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 20px 14px;
+    }
+  }
   @media (max-width: 580px) {
     .hero {
       padding-top: 40px;
-    }
-    .hero h1 {
-      font-size: clamp(2.375rem, 9vw, 3.125rem);
-      margin-top: 24px;
-    }
-    .hero-description {
-      font-size: 0.875rem;
-      line-height: 1.85;
-    }
-    .hero-description br {
-      display: none;
     }
     .hero-actions {
       margin-top: 24px;
@@ -653,16 +574,16 @@
       gap: 16px;
       font-size: 0.75rem;
     }
-    .hero-note {
-      font-size: 0.625rem;
-      margin-bottom: 30px;
+    .demo-wrap {
+      margin-top: 30px;
+    }
+    .demo-bar {
+      gap: 10px;
     }
     .demo-body {
       grid-template-columns: 1fr;
     }
     .demo-chat {
-      border-left: 0;
-      border-top: 1px solid var(--line);
       padding: 19px;
     }
     .demo-main {
@@ -684,28 +605,6 @@
     }
     .chat-note {
       padding-top: 8px;
-    }
-    .demo-caption {
-      display: block;
-      font-size: 0.5625rem;
-    }
-    .demo-caption span {
-      display: block;
-      margin: 4px 0;
-    }
-    .ecosystem {
-      padding: 26px 0 30px;
-      gap: 12px 22px;
-    }
-    .ecosystem .label {
-      width: 100%;
-      text-align: center;
-    }
-    .ecosystem .separator {
-      display: none;
-    }
-    .ecosystem strong {
-      font-size: 0.75rem;
     }
     .features {
       padding: 36px 0;
@@ -762,8 +661,7 @@
     .feature {
       transition:
         transform 180ms ease,
-        border-color 180ms ease,
-        box-shadow 180ms ease;
+        background-color 180ms ease;
     }
     .button:hover,
     .feature:hover {
@@ -791,7 +689,6 @@
 
   .community {
     padding: 64px 0 24px;
-    border-top: 1px solid var(--line);
     text-align: center;
   }
   .community-panel {
@@ -856,7 +753,6 @@
   .contributors .person img {
     width: 48px;
     height: 48px;
-    border: 1px solid var(--line);
   }
   .contributors .person-name {
     position: absolute;
@@ -901,7 +797,6 @@
     gap: 9px;
     align-items: center;
     justify-content: center;
-    border: 1px solid var(--line);
     background: var(--soft);
     border-radius: 24px;
     padding: 9px 21px;
@@ -911,7 +806,7 @@
     text-decoration: none;
   }
   .sponsor-action:hover {
-    border-color: #c882a4;
+    background: color-mix(in srgb, var(--soft) 94%, var(--fg));
   }
   .sponsor-action .heart {
     color: #b75c85;
@@ -977,7 +872,6 @@
   bottom: 0;
   width: 18px;
   height: 18px;
-  border: 2px solid var(--bg);
   border-radius: 50%;
   background: var(--soft);
   color: var(--muted);
@@ -1006,7 +900,10 @@
   .overview .hero-actions {
     animation-delay: 90ms;
   }
-  .overview .hero-note {
-    animation-delay: 120ms;
-  }
+}
+
+/* The shared page shell keeps its dividers on documentation routes. */
+:global(body):has(.overview) > :global(header),
+:global(body):has(.overview) > :global(footer) {
+  border: 0;
 }

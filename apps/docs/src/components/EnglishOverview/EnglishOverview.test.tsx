@@ -17,28 +17,20 @@ beforeEach(() => {
 
 it("introduces the product with one hero and no article breadcrumb", () => {
   render(<EnglishOverview />);
-  expect(
-    screen.getByText(/Bring your video workflow into Codex/),
-  ).toHaveTextContent("Bring your video workflow into Codex. Inspect projects");
-  expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
-    "Video editing, in your own words.",
+  const hero = within(screen.getByRole("region", { name: "Video editing with AI" }));
+  expect(hero.getAllByRole("link")).toHaveLength(2);
+  expect(hero.getByRole("link", { name: "Try a sample edit" })).toHaveAttribute(
+    "href", "/en/docs/introduction#make-your-first-edit",
   );
-  expect(
-    screen.queryByRole("navigation", { name: "Breadcrumb" }),
-  ).not.toBeInTheDocument();
-  expect(screen.getByRole("link", { name: /^Get started/ })).toHaveAttribute(
-    "href",
-    "/en/docs/installation",
+  expect(hero.getByRole("link", { name: "Install Framekit" })).toHaveAttribute(
+    "href", "/en/docs/installation",
   );
-  expect(screen.getByRole("link", { name: /^View on GitHub/ })).toHaveAttribute(
-    "href",
-    "https://github.com/morshoto/framekit",
-  );
+  expect(screen.queryByRole("navigation", { name: "Breadcrumb" })).not.toBeInTheDocument();
 });
 
 it("shows the labeled workflow illustration and links to product and contributor guides", () => {
   render(<EnglishOverview />);
-  expect(screen.getByText(/Workflow illustration/)).toBeInTheDocument();
+  expect(screen.getByRole("figure", { name: "Framekit workflow illustration" })).toHaveTextContent("Illustration");
   expect(
     screen.getByRole("link", { name: /Work with a Framekit project/ }),
   ).toHaveAttribute("href", "/en/docs/headless-editing");
@@ -46,7 +38,7 @@ it("shows the labeled workflow illustration and links to product and contributor
     screen.getByRole("link", { name: /Set up the integration/ }),
   ).toHaveAttribute("href", "/en/docs/final-cut-pro");
   expect(
-    screen.getByRole("link", { name: /Contributor guide/ }),
+    screen.getByRole("link", { name: /Become a contributor/ }),
   ).toHaveAttribute("href", "/en/docs/development");
   expect(
     screen.getByRole("heading", { name: "Support Framekit" }),
@@ -80,13 +72,4 @@ it("includes the GitHub star CTA in the single landing footer", () => {
     "https://github.com/morshoto/framekit",
   );
   expect(starLink).toHaveTextContent(/Star on GitHub/);
-});
-
-
-it("links to the documented headless workflow", () => {
-  render(<EnglishOverview />);
-  expect(screen.getByRole("link", { name: "Try an edit with sample media" })).toHaveAttribute(
-    "href",
-    "/en/docs/introduction#make-your-first-edit",
-  );
 });

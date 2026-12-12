@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 
 test('static export contains the landing page, accessible links and 404', async () => {
   const html = await readFile(new URL('../out/en/index.html', import.meta.url), 'utf8');
-  assert.match(html, /<h1[^>]*>Video editing,[\s\S]*?in your own words\./);
+  assert.match(html, /<h1[^>]*>Video editing with AI<\/h1>/);
   assert.match(html, /Framekit/);
   assert.match(html, /github\.com\/morshoto\/framekit/);
   assert.match(html, /name="viewport"/);
@@ -34,7 +34,7 @@ test('duplicate entry points redirect without indexing landing content', async (
     const html = await readFile(new URL(`../out/${path}`, import.meta.url), 'utf8');
     assert.match(html, /http-equiv="refresh"/i);
     assert.ok(html.includes(`${prefix}${destination}`));
-    assert.doesNotMatch(html, /Video editing,[\s\S]*?in your own words\./);
+    assert.doesNotMatch(html, /Video editing with AI/);
     assert.match(html, /noindex/);
   }
 });

@@ -16,7 +16,6 @@ const heroSelectors = [
   ".hero h1",
   ".hero-description",
   ".hero-actions",
-  ".hero-note",
 ];
 
 function blocks(source: string, prelude: RegExp) {
