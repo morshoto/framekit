@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
+import { discoverExecutable } from "./executable-discovery.mjs";
 
 const manifestUrl = new URL("../package.json", import.meta.url);
 const troubleshooting = "https://morshoto.github.io/framekit/en/docs/troubleshooting/";
@@ -65,12 +66,16 @@ function stopProbeGroup(pid) {
 }
 
 async function executable(command, signal) {
-  const processGroup = process.platform !== "win32";
+  // Windows cannot contain a detached wrapper's descendants with POSIX process groups.
+  if (process.platform === "win32") {
+    const result = await discoverExecutable(command);
+    return result === "FOUND" ? "DISCOVERED" : result;
+  }
   return new Promise((finish) => {
     // Discard both streams so a faulty executable cannot expose paths or fill a buffer.
-    const child = spawn(command, ["-version"], { detached: processGroup, stdio: "ignore", windowsHide: true });
+    const child = spawn(command, ["-version"], { detached: true, stdio: "ignore", windowsHide: true });
     const stop = () => {
-      if (!processGroup || !child.pid || !stopProbeGroup(child.pid)) child.kill("SIGKILL");
+      if (!child.pid || !stopProbeGroup(child.pid)) child.kill("SIGKILL");
       child.unref();
     };
     const complete = (outcome) => {
@@ -89,7 +94,7 @@ async function executable(command, signal) {
     child.once("error", () => complete("UNAVAILABLE"));
     child.once("exit", (status) => {
       // A successful executable must finish its work within the probe lifetime.
-      const leftChildren = processGroup && child.pid && stopProbeGroup(child.pid);
+      const leftChildren = child.pid && stopProbeGroup(child.pid);
       complete(status === 0 && !leftChildren ? "OK" : "UNAVAILABLE");
     });
     signal.addEventListener("abort", onAbort, { once: true });
@@ -224,9 +229,12 @@ export async function runRuntimeDoctor(args) {
       : check("node", true, "fail", "NODE_UNSUPPORTED", minimum ? `Install Node.js ${minimum[1]} or newer.` : "Check the Node.js requirement for this Framekit release."),
     state ? check("state-directory", true, "pass", "STATE_DIRECTORY_OK")
       : check("state-directory", true, "fail", "STATE_DIRECTORY_UNAVAILABLE", "Set FRAMEKIT_STATE_DIR to a writable directory or a path under a writable parent."),
-    ...[["ffmpeg", ffmpeg], ["ffprobe", ffprobe]].map(([name, outcome]) =>
-      check(name, true, outcome === "OK" ? "pass" : "fail", `${name.toUpperCase()}_${outcome}`,
-        outcome === "OK" ? undefined : `Install FFmpeg and ensure ${name} on PATH or ${name.toUpperCase()}_BIN responds to -version.`)),
+    ...[["ffmpeg", ffmpeg], ["ffprobe", ffprobe]].map(([name, outcome]) => {
+      const passed = outcome === "OK" || outcome === "DISCOVERED";
+      const remedy = `Install FFmpeg and check ${name} on PATH or ${name.toUpperCase()}_BIN.`;
+      return check(name, true, passed ? "pass" : outcome === "DISCOVERY_LIMIT" ? "unavailable" : "fail",
+        `${name.toUpperCase()}_${outcome}`, passed ? undefined : remedy);
+    }),
     editor,
     ...analyzers.map((kind) => {
       const variable = `FRAMEKIT_${kind}_ANALYZER`;

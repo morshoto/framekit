@@ -330,6 +330,36 @@ test("interrupting the consumer doctor stops its version probes", posixProbeFixt
   }
 });
 
+test("Windows runtime diagnostics discovers media tools without spawning them", async () => {
+  const { writeFile } = await import("node:fs/promises");
+  const home = await mkdtemp(join(tmpdir(), "framekit-windows-discovery-"));
+  try {
+    const preload = join(home, "windows.mjs");
+    await writeFile(preload, [
+      'import childProcess from "node:child_process";',
+      'import { syncBuiltinESMExports } from "node:module";',
+      'Object.defineProperty(process, "platform", { value: "win32" });',
+      'childProcess.spawn = () => { process.stderr.write("unexpected spawn"); throw new Error("blocked"); };',
+      'syncBuiltinESMExports();',
+    ].join("\n"));
+    for (const tool of ["encoder", "probe"]) await writeFile(join(home, tool + ".exe"), "", { mode: 0o755 });
+    const result = spawnSync(process.execPath, ["--import", preload, "bin/framekit.mjs", "doctor", "runtime", "--json"], {
+      cwd: repositoryRoot, env: {
+        HOME: home, PATH: home, FRAMEKIT_STATE_DIR: join(home, "state"),
+        FFMPEG_BIN: join(home, "encoder.exe"), FFPROBE_BIN: join(home, "probe.exe"),
+      }, encoding: "utf8", timeout: 5_000,
+    });
+    assert.equal(result.stderr, "");
+    assert.equal(result.status, 0, result.stdout);
+    const { checks } = JSON.parse(result.stdout);
+    assert.ok(checks.some((check: { code: string }) => check.code === "FFMPEG_DISCOVERED"));
+    assert.ok(checks.some((check: { code: string }) => check.code === "FFPROBE_DISCOVERED"));
+    assert.deepEqual((await readdir(home)).sort(), ["encoder.exe", "probe.exe", "windows.mjs"]);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test("support report allowlists local facts under network and subprocess denial", async () => {
   const { writeFile } = await import("node:fs/promises");
   const home = await mkdtemp(join(tmpdir(), "support-private-user-"));
