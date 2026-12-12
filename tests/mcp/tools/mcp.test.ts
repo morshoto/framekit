@@ -138,6 +138,9 @@ test("MCP presents invalid tool arguments as actionable coded errors", async () 
       assert.match(error.message, /^INPUT_INVALID: /);
       assert.match(error.message, example.expected);
       assert.doesNotMatch(error.message, /-32602|Invalid literal|Input validation error/);
+      assert.deepEqual(result._meta?.["framekit/recovery"], {
+        outcome: "input-rejected", retry: "after-correction", requiresFreshApproval: example.name === "headless.edit-json.execute",
+      });
     }
   } finally {
     await client.close();

@@ -647,6 +647,9 @@ test("canonical native provider exposes reads without selection", async () => {
       },
     });
     assert.equal(selection.isError, true);
+    assert.deepEqual(selection._meta?.["framekit/recovery"], {
+      outcome: "unavailable", retry: "never", nextReadOnlyTool: "connection.status", requiresFreshApproval: false,
+    });
     assert.deepEqual(JSON.parse(textFrom(selection)), {
       code: "CAPABILITY_UNAVAILABLE",
       message: "project.select requires editor.projectSelection",
@@ -913,7 +916,10 @@ test("uncertain direct native outcomes retain their reservation", async () => {
     } as unknown as NativeFinalCutEditor;
     const { client, server } = await connect(createRuntime([]), { canonicalRecovery: guard, nativeEditor });
     try {
-      await client.callTool({ name: "editor.native.edit", arguments: { type: "add-marker-at-playhead", name: "Review" } });
+      const result = await client.callTool({ name: "editor.native.edit", arguments: { type: "add-marker-at-playhead", name: "private-marker-canary" } });
+      assert.deepEqual(result._meta?.["framekit/recovery"], {
+        outcome: "uncertain", retry: "never", nextReadOnlyTool: "editor.native.recovery.inspect", requiresFreshApproval: true,
+      });
       const reservation = await guard.inspectNativeReservation();
       assert.equal(reservation?.operation, "native.edit", outcome);
       await assert.rejects(guard.assertClear(), /FINAL_CUT_CANONICAL_RECOVERY_REQUIRED/);
