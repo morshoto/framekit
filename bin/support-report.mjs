@@ -8,8 +8,11 @@ const platforms = new Set(["darwin", "linux", "win32", "freebsd", "openbsd", "ai
 const versionPattern = /^(?:0|[1-9]\d{0,5})\.(?:0|[1-9]\d{0,5})\.(?:0|[1-9]\d{0,5})(?:-(?:alpha|beta|rc|next)(?:\.\d{1,6})?)?$/;
 
 async function onPath(tool) {
-  const executable = process.platform === "win32" ? `${tool}.exe` : tool;
-  for (const directory of (process.env.PATH ?? "").split(delimiter).filter(Boolean).slice(0, 128)) {
+  const windows = process.platform === "win32";
+  const executable = windows ? `${tool}.exe` : tool;
+  const pathEntries = (process.env.PATH ?? (windows ? "" : "/usr/bin:/bin")).split(delimiter).slice(0, 128);
+  for (const directory of pathEntries) {
+    if (windows && !directory) continue;
     try {
       const path = join(directory, executable);
       if (!(await stat(path)).isFile()) continue;
