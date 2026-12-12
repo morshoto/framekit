@@ -79,4 +79,21 @@ test('keyboard users can open and dismiss mobile Docs navigation and search', as
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
   await expect(search).toBeFocused();
+
+  await page.keyboard.press('Enter');
+  const options = dialog.getByRole('option');
+  await expect(options.nth(1)).toBeVisible();
+  await page.keyboard.press('ArrowDown');
+  const selected = dialog.getByRole('option', { selected: true });
+  await expect(selected).toHaveAttribute('id', 'search-result-1');
+  const searchDestination = new URL(await selected.getAttribute('href'), page.url());
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(searchDestination.toString());
+
+  await tabTo(page, navigation);
+  await page.keyboard.press('Enter');
+  const install = drawer.getByRole('link', { name: 'インストール', exact: true });
+  await tabTo(page, install);
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/\/ja\/docs\/installation\/$/);
 });
