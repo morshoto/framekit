@@ -15,7 +15,11 @@ export function MobileNavDrawer({ open, onClose, children, locale }: MobileNavDr
     function onKeyDown(event: KeyboardEvent) {
       if (event.key === 'Escape') { event.preventDefault(); closeRef.current(); return; }
       if (event.key !== 'Tab' || !panel.current) return;
-      const focusable = [...panel.current.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])')];
+      const candidates = panel.current.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), summary, [tabindex]:not([tabindex="-1"])',
+      );
+      // Only the summary of a collapsed disclosure is in the tab order.
+      const focusable = [...candidates].filter(element => !element.closest('details:not([open]) > :not(summary)'));
       if (!focusable.length) { event.preventDefault(); panel.current.focus(); return; }
       const first = focusable[0]; const last = focusable[focusable.length - 1];
       if (event.shiftKey && (document.activeElement === first || document.activeElement === panel.current)) { event.preventDefault(); last.focus(); }
