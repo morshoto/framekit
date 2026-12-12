@@ -281,8 +281,8 @@ test('tutorial and blog discovery link to verified content on mobile', async ({ 
   await expect(page).toHaveURL(/\/en\/blog\/$/);
   await page.getByRole('link', { name: /How to make your first AI-edited video/ }).click();
   await expect(page.getByRole('heading', { level: 1 })).toContainText('AI-edited video');
-  await expect(page.getByRole('link', { name: 'Your First Video' })).toBeVisible();
-  await expect(page.getByRole('link', { name: /Star Framekit on GitHub/ })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Your First Video' }).first()).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Support Framekit on GitHub' }).getByRole('link', { name: /Star on GitHub/ })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.getByRole('button', { name: /^Search docs/ }).click();
   await page.getByRole('combobox').fill('AI-edited video');

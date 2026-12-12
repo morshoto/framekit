@@ -3,7 +3,7 @@ import { documents, getNavigationGroups, validateRegistry } from './source';
 
 describe('documentation registry', () => {
   it('renders the planned sections in order with valid localized metadata', () => {
-    expect(getNavigationGroups('en').map(group => group.title)).toEqual(['Getting Started', 'Guides', 'Concepts', 'Reference', 'Contributing']);
+    expect(getNavigationGroups('en').map(group => group.title)).toEqual(['Getting Started', 'Guides', 'Concepts', 'Reference', 'Contributing', 'Explore']);
     expect(documents.find(doc => doc.locale === 'en' && doc.slug === 'installation')).toMatchObject({ section: 'getting-started', status: 'ready', title: 'Installation' });
     expect(documents.every(doc => Boolean(doc.title && doc.description))).toBe(true);
   });

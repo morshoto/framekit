@@ -1,4 +1,5 @@
 import type { Locale } from '../i18n/locales';
+import { editorialNavigation } from '../editorial';
 
 export const sections = [
   { key: 'getting-started', titles: { en: 'Getting Started', ja: 'はじめに' } },
@@ -101,6 +102,6 @@ validatePages(pages);
 export const documents: DocumentMeta[] = pages.flatMap(page => (['en', 'ja'] as const).flatMap(locale => page.titles[locale] ? [{ locale, slug: page.slug, title: page.titles[locale]!, description: locale === 'en' ? englishDescriptions[page.slug] : japaneseDescriptions[page.slug], section: page.section, order: page.order, status: page.status }] : []));
 validateRegistry(documents);
 export function getDocument(locale: string, slug: string) { return documents.find(doc => doc.locale === locale && doc.slug === slug); }
-export function getNavigationGroups(locale: Locale) { return sections.map(section => ({ title: section.titles[locale], items: documents.filter(doc => doc.locale === locale && doc.section === section.key).sort((a, b) => a.order - b.order).map(doc => ({ title: doc.title, href: `/${locale}/docs/${doc.slug}/` })) })).filter(group => group.items.length); }
-export function getNavigation(locale: Locale) { return getNavigationGroups(locale).flatMap(group => group.items); }
+export function getNavigationGroups(locale: Locale) { return [...sections.map(section => ({ title: section.titles[locale], items: documents.filter(doc => doc.locale === locale && doc.section === section.key).sort((a, b) => a.order - b.order).map(doc => ({ title: doc.title, href: `/${locale}/docs/${doc.slug}/` })) })).filter(group => group.items.length), { title: locale === 'ja' ? '学ぶ' : 'Explore', items: editorialNavigation(locale) }]; }
+export function getNavigation(locale: Locale) { return getNavigationGroups(locale).flatMap(group => group.items).filter(item => item.href.startsWith(`/${locale}/docs/`)); }
 export function localeTarget(locale: Locale, slug?: string) { return slug && getDocument(locale, slug) ? { href: `/${locale}/docs/${slug}/`, fallback: false } : { href: `/${locale}/`, fallback: Boolean(slug) }; }
