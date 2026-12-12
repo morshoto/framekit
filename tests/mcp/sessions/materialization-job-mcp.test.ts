@@ -731,6 +731,14 @@ test("materialization excludes canonical edits and never retries an uncertain pu
   }
 });
 
+function nativeMetricOutcomes(exporter: InMemoryTelemetryExporter) {
+  const [batch] = exporter.payloads;
+  assert.deepEqual(validateOtlpExportPayload(batch!, { mode: "local" }), { valid: true });
+  const metrics = batch!.resourceMetrics.flatMap((resource) => resource.scopeMetrics.flatMap((scope) => scope.metrics));
+  const points = metrics.find((metric) => metric.name === "framekit.native.operations")?.sum?.dataPoints ?? [];
+  return points.map((point) => Object.fromEntries(point.attributes.map(({ key, value }) => [key, value.stringValue])));
+}
+
 test("a checkpoint won before provider dispatch preserves truthful materialization evidence", async () => {
   const directory = await mkdtemp(join(os.tmpdir(), "framekit-materialization-checkpoint-race-"));
   const path = join(directory, "pending.json");
@@ -741,8 +749,10 @@ test("a checkpoint won before provider dispatch preserves truthful materializati
     await other.begin({ projectId: "project-1", sequenceId: "sequence-1", baseRevision: "revision-1", beforeDigest: "a".repeat(64), operation: "rename-clip" });
     return beginNative(operation);
   };
+  const exporter = new InMemoryTelemetryExporter();
+  const telemetry = createTelemetry({ mode: "local", exporter, exportIntervalMs: 0, collectProcessMetrics: false });
   let publishes = 0;
-  const connected = await connect(directory, { publish: async () => { publishes += 1; throw new Error("must not publish"); } }, undefined, "default", guard);
+  const connected = await connect(directory, { publish: async () => { publishes += 1; throw new Error("must not publish"); } }, undefined, "default", guard, telemetry);
   try {
     await connected.client.callTool({ name: "session.create", arguments: { sessionId: "session-race", provider: { id: "final-cut" }, base: timeline() } });
     const result = payload(await connected.client.callTool({ name: "session.materialize.execute", arguments: { sessionId: "session-race", target, confirm: true } }));
@@ -752,10 +762,13 @@ test("a checkpoint won before provider dispatch preserves truthful materializati
     assert.equal(result.evidence.providerRequested, false);
     assert.match(result.verification.reason, /reservation.*provider was not called/i);
     assert.equal(publishes, 0);
+    await telemetry.flush();
+    assert.deepEqual(nativeMetricOutcomes(exporter), [{ phase: "attempted", outcome: "unavailable" }]);
     await other.complete();
   } finally {
     await connected.client.close();
     await connected.server.close();
+    await telemetry.shutdown();
     await rm(directory, { recursive: true, force: true });
   }
 });
@@ -764,12 +777,14 @@ test("materialization retains provider failure evidence and forbids an uncertain
   const directory = await mkdtemp(join(os.tmpdir(), "framekit-materialization-uncertain-"));
   const path = join(directory, "pending.json");
   const guard = new FileCanonicalRecoveryGuard(path);
+  const exporter = new InMemoryTelemetryExporter();
+  const telemetry = createTelemetry({ mode: "local", exporter, exportIntervalMs: 0, collectProcessMetrics: false });
   let publishes = 0;
   const publisher: SessionMaterializationPublisher = { publish: async () => {
     publishes += 1;
     return { state: "blocked", code: "DELIVERY_TIMEOUT", message: "delivery outcome unknown", retryable: true };
   } };
-  const connected = await connect(directory, publisher, undefined, "default", guard);
+  const connected = await connect(directory, publisher, undefined, "default", guard, telemetry);
   try {
     await connected.client.callTool({ name: "session.create", arguments: { sessionId: "session-uncertain", provider: { id: "final-cut" }, base: timeline() } });
     const job = payload(await connected.client.callTool({ name: "session.materialize.execute", arguments: { sessionId: "session-uncertain", target, confirm: true } }));
@@ -779,6 +794,12 @@ test("materialization retains provider failure evidence and forbids an uncertain
     assert.equal(job.error.retryable, false);
     assert.equal(job.providerError.code, "DELIVERY_TIMEOUT");
     assert.equal(job.evidence.providerRequested, true);
+    assert.equal(job.recoveryReservation.reason, "native-quiescence-unproven");
+    await telemetry.flush();
+    assert.deepEqual(nativeMetricOutcomes(exporter), [
+      { phase: "attempted", outcome: "uncertain" },
+      { phase: "completed", outcome: "uncertain" },
+    ]);
     const restarted = await connect(directory, publisher, undefined, "default", new FileCanonicalRecoveryGuard(path));
     try {
       const retry = await restarted.client.callTool({ name: "session.materialize.retry", arguments: { jobId: job.jobId } });
@@ -791,6 +812,7 @@ test("materialization retains provider failure evidence and forbids an uncertain
   } finally {
     await connected.client.close();
     await connected.server.close();
+    await telemetry.shutdown();
     await rm(directory, { recursive: true, force: true });
   }
 });
