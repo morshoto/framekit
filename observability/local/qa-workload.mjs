@@ -88,7 +88,14 @@ async function exerciseHeadless(client, env, directory, canary) {
     renderSha256: digest(renderBytes), fcpxmlSha256: digest(exportBytes) } };
 }
 
-export async function runWorkload({ launch, scratch, mode, relayPort, canary, fault }) {
+async function assertReady(client) {
+  const response = await client.callTool({ name: "connection.status", arguments: {} }, undefined, { timeout: 5_000 });
+  assert.equal(Boolean(response.isError), false, "MCP connection status failed");
+  assert.equal(JSON.parse(response.content[0].text).state, "ready");
+  return { ready: true };
+}
+
+export async function runWorkload({ launch, scratch, mode, relayPort, canary, fault, relayOnly }) {
   const directory = await mkdtemp(join(scratch, "mcp-"));
   const resourcePath = join(directory, "resources.json");
   const env = {
@@ -109,15 +116,13 @@ export async function runWorkload({ launch, scratch, mode, relayPort, canary, fa
     let result;
     try {
       await client.connect(transport, { timeout: 15_000 });
-      result = await exerciseHeadless(client, env, directory, canary);
+      result = relayOnly ? await assertReady(client) : await exerciseHeadless(client, env, directory, canary);
       if (fault) {
         const completed = await fetch(`http://127.0.0.1:${relayPort}/fault`, {
           redirect: "error", signal: AbortSignal.timeout(18_000),
         });
         assert.equal(completed.status, 204, `Expected exporter ${fault}`);
-        const response = await client.callTool({ name: "connection.status", arguments: {} }, undefined, { timeout: 5_000 });
-        assert.equal(Boolean(response.isError), false, "MCP failed after the exporter fault");
-        assert.equal(JSON.parse(response.content[0].text).state, "ready");
+        await assertReady(client);
       }
     } finally {
       await client.close();

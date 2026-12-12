@@ -81,3 +81,18 @@ jobs:
       - name: Remove disposable stack data
         if: always()
         run: docker compose down --volumes
+
+  macos-network:
+    name: macOS MCP network isolation
+    runs-on: macos-26
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: ./.github/action/setup
+        with:
+          node-version: "22.23.5"
+      - name: Verify descendant egress blocking and allowed OTLP
+        run: node --import tsx observability/local/qa-network-smoke.mjs | tee -a "$GITHUB_STEP_SUMMARY"

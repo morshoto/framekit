@@ -54,7 +54,7 @@ export async function execIsolated(command, args, { env, cwd, timeout = 180_000,
 }
 
 export async function runIsolatedWorkload(options) {
-  const { launch, scratch, relayPort, canary, mode, fault } = options;
+  const { launch, scratch, relayPort, canary, mode, fault, relayOnly } = options;
   let reachedOutside = false;
   const negativeControl = createServer((socket) => {
     reachedOutside = true;
@@ -74,7 +74,7 @@ export async function runIsolatedWorkload(options) {
       await listen(relay.server, bridgePath);
     }
     const env = { PATH: process.env.PATH ?? "", HOME: scratch, TMPDIR: scratch };
-    const args = [child, JSON.stringify({ launch, scratch, relayPort, canary, mode, fault, bridgePath, forbiddenPort })];
+    const args = [child, JSON.stringify({ launch, scratch, relayPort, canary, mode, fault, bridgePath, forbiddenPort, relayOnly })];
     const { stdout } = await execIsolated(process.execPath, args, { env, relayPort, cwd: scratch });
     assert.equal(reachedOutside, false, "A workload subprocess reached the unapproved endpoint");
     return JSON.parse(stdout);

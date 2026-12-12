@@ -95,8 +95,10 @@ qa_dir=$(mktemp -d)
 pnpm run qa:observability --output "$qa_dir/report" --published 0.3.0
 ```
 
-The `Local observability` workflow runs this check on the PR head and attaches
-`report.json` and `report.md`. The command pins the checkout commit, hashes the
+The `Local observability` workflow runs this check on the PR head in Linux and
+attaches `report.json` and `report.md`. A macOS job runs the sandbox probe with
+the production MCP process and verifies both the denied connection and
+successful OTLP delivery through the allowed relay without needing Docker. The command pins the checkout commit, hashes the
 packed npm candidate, and tests both through MCP stdio. Each channel uses new
 loopback ports, a disposable Compose project and isolated Framekit state.
 The OS restricts egress for the workload and its descendants, including
