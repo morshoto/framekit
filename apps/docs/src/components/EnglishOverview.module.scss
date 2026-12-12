@@ -88,6 +88,11 @@
   .button:hover {
     box-shadow: 0 0 0 3px var(--line);
   }
+  .hero-command {
+    max-width: 560px;
+    margin: 24px auto 0;
+    text-align: left;
+  }
   .hero-note {
     font-size: 0.6875rem;
     color: var(--muted);

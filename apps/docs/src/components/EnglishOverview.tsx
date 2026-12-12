@@ -2,7 +2,7 @@ import Link from "next/link";
 import { DocsLayout } from "./DocsLayout";
 import { getNavigationGroups } from "../lib/docs/source";
 import { GitHubCommunity } from "./GitHubCommunity";
-import { GitHubStarCta } from "./GitHubStarCta";
+import { CodeBlock } from "./CodeBlock";
 import { WorkflowDemo } from "./WorkflowDemo";
 import styles from "./EnglishOverview.module.scss";
 
@@ -48,6 +48,7 @@ export function EnglishOverview() {
               View on GitHub <span aria-hidden="true">↗</span>
             </a>
           </div>
+          <div className={styles["hero-command"]}><CodeBlock title="Add the Codex marketplace" language="sh" code="codex plugin marketplace add morshoto/framekit" /></div>
           <p className={styles["hero-note"]}>
             <span aria-hidden="true"></span>Start with a connection check.
             Choose your editing workflow.
@@ -181,10 +182,6 @@ export function EnglishOverview() {
             Contributor guide <span aria-hidden="true">↗</span>
           </Link>
         </section>
-        <footer>
-          <span>Framekit · Open source video editing tools</span>
-          <GitHubStarCta placement="footer" locale="en" />
-        </footer>
       </div>
     </DocsLayout>
   );
