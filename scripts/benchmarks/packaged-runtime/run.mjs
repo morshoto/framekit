@@ -6,7 +6,7 @@ import { arch, cpus, platform, release, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs, promisify } from "node:util";
 import { runWorkload } from "../../../observability/local/qa-workload.mjs";
-import { summarizeReport, summarizeScenario } from "./report.mjs";
+import { selectScenarioPrerequisites, summarizeReport, summarizeScenario } from "./report.mjs";
 import { measureRender } from "./rss.mjs";
 
 const exec = promisify(execFile);
@@ -62,17 +62,19 @@ async function install(side, tarball) {
   return { args: [join(entry, "main.js")] };
 }
 
-function unavailable(tool) {
-  return tool ? { status: "unsupported", reason: `missing-${tool}` } : { status: "unsupported", reason: "required-mcp-tool-missing" };
-}
-
-async function runSample(launch, missing) {
+async function runSample(launch, missingExecutables) {
   const samples = {};
   let stage = "initialize";
   try {
     const result = await runWorkload({
       launch, scratch, mode: "off", canary: "benchmark-synthetic",
-      relayOnly: Boolean(missing),
+      selectScenarios: (names) => {
+        const prerequisites = selectScenarioPrerequisites(names, missingExecutables);
+        return Object.fromEntries(Object.entries(prerequisites).map(([name, missing]) => {
+          if (missing.length) samples[name] = { status: "unsupported", reason: "prerequisites-unavailable", missing };
+          return [name, missing.length === 0];
+        }));
+      },
       observe: async (scenario, action, pid) => {
         stage = scenario;
         if (scenario === "render") {
@@ -85,20 +87,10 @@ async function runSample(launch, missing) {
         const value = await action();
         samples[scenario] = { status: "passed", wallMs: performance.now() - start };
         stage = "fixture-setup";
-        if (scenario === "initialize" && !missing) {
-          const required = ["headless.project.create", "headless.project.inspect", "headless.media.register", "headless.edit.execute", "headless.render", "headless.fcpxml.export"];
-          const missingTools = required.filter(name => !value.some(tool => tool.name === name));
-          if (missingTools.length) {
-            samples.render = { ...unavailable(), missingTools };
-            if (missingTools.includes("headless.project.inspect") || missingTools.some(name => name !== "headless.render" && name !== "headless.fcpxml.export")) {
-              samples.inspect = { ...unavailable(), missingTools };
-            }
-            throw new Error("Package does not support the workload");
-          }
-        }
+        return value;
       },
     });
-    if (samples.render) {
+    if (samples.render?.status === "passed") {
       samples.render.artifactVerified = true;
       samples.render.artifact = result.artifact;
     }
@@ -110,13 +102,13 @@ async function runSample(launch, missing) {
     if (name === "render" && sample?.status === "passed" && !sample.artifactVerified) {
       return [name, { ...sample, status: "failed", stage }];
     }
-    return [name, sample ?? (missing && name !== "initialize" ? unavailable(missing) : { status: "failed", stage })];
+    return [name, sample ?? { status: "failed", stage }];
   }));
 }
 
 try {
   report.tools.npm = (await exec("npm", ["--version"], { env: npmEnv, timeout: 5_000 })).stdout.trim();
-  let missing;
+  const missingExecutables = [];
   for (const tool of ["ffmpeg", "ffprobe", "ps"]) {
     try {
       if (tool === "ps") {
@@ -126,7 +118,7 @@ try {
         report.tools[tool] = (await exec(tool, ["-version"], { timeout: 5_000 })).stdout.split("\n")[0];
       }
     } catch {
-      missing ??= tool;
+      missingExecutables.push(tool);
     }
   }
   const launch = {};
@@ -134,7 +126,7 @@ try {
   for (let index = 0; index < repeats; index += 1) {
     const order = index % 2 ? ["candidate", "baseline"] : [...sides];
     const pair = { order };
-    for (const side of order) pair[side] = await runSample(launch[side], missing);
+    for (const side of order) pair[side] = await runSample(launch[side], missingExecutables);
     report.pairedRuns.push(pair);
   }
   const sourceHashes = new Set(report.pairedRuns.flatMap(pair => sides.map(side => pair[side].render.artifact?.sourceSha256)).filter(Boolean));

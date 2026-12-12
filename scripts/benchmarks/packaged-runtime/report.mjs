@@ -51,3 +51,18 @@ export function summarizeReport(report) {
     "",
   ].join("\n");
 }
+
+export function selectScenarioPrerequisites(availableTools, missingExecutables) {
+  const available = new Set(availableTools);
+  const fixture = ["headless.project.create", "headless.media.register", "headless.edit.execute"]
+    .filter(tool => !available.has(tool));
+  fixture.push(...missingExecutables.filter(tool => tool === "ffmpeg" || tool === "ffprobe"));
+  return {
+    inspect: [...fixture, ...["headless.project.inspect"].filter(tool => !available.has(tool))],
+    render: [
+      ...fixture,
+      ...["headless.render", "headless.fcpxml.export"].filter(tool => !available.has(tool)),
+      ...missingExecutables.filter(tool => tool === "ps"),
+    ],
+  };
+}
