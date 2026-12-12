@@ -36,10 +36,9 @@ it("introduces the product with one hero and no article breadcrumb", () => {
   );
 });
 
-it("labels the conceptual illustration and separates product and contributor paths", () => {
+it("separates product and contributor paths without the conceptual illustration", () => {
   render(<EnglishOverview />);
-  expect(screen.getByText(/not an application screenshot/)).toBeInTheDocument();
-  expect(screen.getByText(/Do not edit anything/)).toBeInTheDocument();
+  expect(screen.queryByText(/not an application screenshot/)).not.toBeInTheDocument();
   expect(
     screen.getByRole("link", { name: /Work with a Framekit project/ }),
   ).toHaveAttribute("href", "/en/docs/headless-editing");
