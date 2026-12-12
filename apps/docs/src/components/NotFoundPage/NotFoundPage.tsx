@@ -44,12 +44,12 @@ export function NotFoundPage({ locale = 'en', groups, suggestions }: NotFoundPag
 
   return (
     <>
-      <SiteHeader onMenu={() => setOpen(true)} onSearch={() => setSearchOpen(true)} locale={locale} />
+      <SiteHeader mainContentId="main-content" onMenu={() => setOpen(true)} onSearch={() => setSearchOpen(true)} locale={locale} />
       <div className={layoutStyles.layout}>
         <aside className={layoutStyles.sidebar} aria-label="Documentation sidebar">
           <DocsSidebar groups={groups} />
         </aside>
-        <main id="main-content" className={layoutStyles.main}>
+        <main id="main-content" tabIndex={-1} className={layoutStyles.main}>
           <article className={layoutStyles.article} data-pagefind-ignore>
             <p className={styles.eyebrow}>404 · Framekit Docs</p>
             <h1>Page not found</h1>
