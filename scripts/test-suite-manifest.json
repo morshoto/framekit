@@ -4608,6 +4608,21 @@
       "network": "none"
     },
     {
+      "path": "tests/workflows/rough-cut/manual-handoff-integrity.test.ts",
+      "owner": "unreviewed",
+      "reviewed": false,
+      "tags": [
+        "unreviewed"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/workflows/rough-cut/manual-import-qa.test.ts",
       "owner": "scripts",
       "tags": [
