@@ -82,11 +82,13 @@ async function packagedFilesReady() {
   const { schemaVersion, files } = JSON.parse(await readFile(inventory, "utf8"));
   if (schemaVersion !== 1 || !Array.isArray(files) || files.length > 4096) return false;
   const required = [
-    "apps/cli/src/main.js", "apps/mcp-server/src/main.js", "apps/mcp-server/src/build-identity.json",
+    "apps/cli/src/main.js", "apps/mcp-server/src/main.js", "apps/mcp-server/src/server.js",
+    "adapters/headless/typescript/src/ffmpeg-renderer.js", "packages/runtime/src/index.js",
   ];
-  if (files.length === 0 || files.some(path => typeof path !== "string"
+  if (!required.every(path => files.includes(path)) || files.some(path => typeof path !== "string"
       || !/^(?:adapters|apps|packages)\/(?:[\w-]+\/)*[\w.-]+\.(?:[cm]?js|json|py)$/.test(path))) return false;
-  return (await Promise.all([...new Set([...required, ...files])].map(path => accessible(new URL(path, root))))).every(Boolean);
+  const expected = new Set([...files, "apps/mcp-server/src/build-identity.json"]);
+  return (await Promise.all([...expected].map(path => accessible(new URL(path, root))))).every(Boolean);
 }
 
 export async function runtimeReady(manifest) {
@@ -96,7 +98,7 @@ export async function runtimeReady(manifest) {
     if (manifest.name !== "@morshoto/framekit") return false;
     const checks = await Promise.all([
       development ? accessible(new URL("../apps/mcp-server/src/main.ts", import.meta.url)) : packagedFilesReady(),
-      ...modules.map((name) => accessible(typeof import.meta.resolve === "function"
+      ...modules.map(async (name) => accessible(typeof import.meta.resolve === "function"
         ? fileURLToPath(import.meta.resolve(name))
         : require.resolve(name))),
     ]);

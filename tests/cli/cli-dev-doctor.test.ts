@@ -262,11 +262,10 @@ test("consumer doctor reports prerequisites without creating state or exposing p
 test("consumer doctor times out a nonresponsive version probe and discards its output", async () => {
   const { writeFile } = await import("node:fs/promises");
   const home = await mkdtemp(join(tmpdir(), "framekit-consumer-probe-"));
-  let descendantPid: number | undefined;
   try {
     await writeFile(join(home, "ffmpeg"), [
       "#!/bin/sh", "trap '' TERM", "printf 'private-probe-output'",
-      "/bin/sleep 60 &", 'echo "$!" > "$HOME/mock-probe-pid"', "wait", "",
+      '(/bin/sleep 2; printf "survived" > "$HOME/mock-probe-survived") &', "wait", "",
     ].join("\n"), { mode: 0o755 });
     await writeFile(join(home, "ffprobe"), "#!/bin/sh\n[ \"$1\" = -version ]\n", { mode: 0o755 });
     const result = spawnSync(process.execPath, ["bin/framekit.mjs", "doctor", "runtime", "--json"], {
@@ -278,15 +277,9 @@ test("consumer doctor times out a nonresponsive version probe and discards its o
     assert.equal(checks.find((check: { id: string }) => check.id === "ffmpeg").code, "FFMPEG_TIMEOUT");
     assert.equal(checks.find((check: { id: string }) => check.id === "ffprobe").status, "pass");
     assert.ok(!/private-probe-output/.test(result.stdout + result.stderr));
-    descendantPid = Number(await readFile(join(home, "mock-probe-pid"), "utf8"));
-    assert.ok(descendantPid > 0);
-    const status = spawnSync("ps", ["-o", "stat=", "-p", String(descendantPid)], { encoding: "utf8" }).stdout.trim();
-    assert.match(status, /^(?:Z|$)/, "a timed-out probe must stop its descendants");
-    assert.deepEqual((await readdir(home)).sort(), ["ffmpeg", "ffprobe", "mock-probe-pid"]);
+    await new Promise(resolve => setTimeout(resolve, 1_200));
+    assert.deepEqual((await readdir(home)).sort(), ["ffmpeg", "ffprobe"], "the probe descendant must not reach its delayed write");
   } finally {
-    if (descendantPid) {
-      try { process.kill(descendantPid, "SIGKILL"); } catch {}
-    }
     await rm(home, { recursive: true, force: true });
   }
 });

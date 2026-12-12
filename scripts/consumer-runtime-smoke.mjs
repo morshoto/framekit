@@ -40,6 +40,24 @@ assert.deepEqual(Object.keys(supportReport).sort(), ["checks", "platform", "sche
 assert.equal(supportReport.schemaVersion, 1);
 assert.ok(supportReport.checks.some(check => check.code === "RUNTIME_OK"));
 
+// A missing inventory and missing npm dependency must still produce diagnostics rather than a launcher exception.
+const incompletePaths = [
+  new URL("./node_modules/@morshoto/framekit/dist-package/runtime-files.json", import.meta.url),
+  new URL("./node_modules/@modelcontextprotocol/server", import.meta.url),
+];
+const absent = [];
+try {
+  for (const original of incompletePaths) {
+    const moved = new URL(`${original.href}.consumer-smoke`);
+    await rename(original, moved);
+    absent.push([original, moved]);
+  }
+  const missing = await diagnoseRuntime();
+  assert.equal(JSON.parse(missing.stdout).checks.find(check => check.id === "runtime").code, "RUNTIME_INCOMPLETE");
+} finally {
+  for (const [original, moved] of absent.reverse()) await rename(moved, original);
+}
+
 const transport = new StdioClientTransport({
   command: executable,
   args: ["mcp", "--editor", "fixture"],
