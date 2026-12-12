@@ -71,10 +71,10 @@ export function registerValidatedTool<Schema extends ToolSchema>(
       return addRecoveryGuidance(name, { isError: true, content: [{ type: "text", text: JSON.stringify({ code: "INPUT_INVALID", message }) }] });
     }
     try {
-      return addRecoveryGuidance(name, await callback(result.data as ToolInput<Schema>, context));
+      return addRecoveryGuidance(name, await callback(result.data as ToolInput<Schema>, context), result.data);
     } catch (error) {
       context.mcpReq.signal.throwIfAborted();
-      const response = recoverThrownToolError(name, error);
+      const response = recoverThrownToolError(name, error, result.data);
       if (response) return response;
       throw error;
     }

@@ -8,6 +8,7 @@ interface RecoveryGuidance {
 }
 
 const dispatchPossible = new WeakSet<Error>();
+const retainedReservations = new WeakSet<object>();
 const originalErrors = new WeakMap<CallToolResult, Error>();
 
 export function recoverOriginalToolError(result: CallToolResult | undefined): Error | undefined {
@@ -18,10 +19,23 @@ export function recordPossibleNativeDispatch(error: unknown): void {
   if (error instanceof Error) dispatchPossible.add(error);
 }
 
+export function recordRetainedNativeReservation(value: unknown): void {
+  if (value && typeof value === "object") retainedReservations.add(value);
+}
+
+export function withNativeReservationGuidance<T extends CallToolResult>(result: T, source: unknown): T {
+  const retained = source && typeof source === "object" && (retainedReservations.has(source)
+    || (source instanceof Error && dispatchPossible.has(source)));
+  if (!retained) return result;
+  return { ...result, _meta: { ...result._meta, "framekit/recovery": nativeUncertain(true) } };
+}
+
 const observedResultTools = new Set([
   "headless.decision.approved-execute-captions", "headless.decision.approved-execute-cut", "headless.decision.approved-execute-music",
   "editor.native.edit", "editor.native.undo", "editor.native.disposable.execute", "editor.native.disposable.undo",
+  "editor.native.blade.execute", "editor.native.media.append.execute", "editor.native.media.insert.execute",
 ]);
+const headlessAnalysisTools = new Set(["speech.analyze", "audio.analyze", "media.understand"]);
 
 function inspection(tool: string): string {
   if (tool.startsWith("headless.")) return "headless.project.inspect";
@@ -29,11 +43,15 @@ function inspection(tool: string): string {
   return "editor.inspect";
 }
 
-function nativeUncertain(): RecoveryGuidance {
-  return { outcome: "uncertain", retry: "never", nextReadOnlyTool: "editor.native.recovery.inspect", requiresFreshApproval: true };
+function nativeUncertain(reservation: boolean): RecoveryGuidance {
+  return {
+    outcome: "uncertain", retry: "never",
+    nextReadOnlyTool: reservation ? "editor.native.recovery.inspect" : "editor.inspect",
+    requiresFreshApproval: true,
+  };
 }
 
-function guidance(tool: string, code: unknown, data?: Record<string, unknown>): RecoveryGuidance | undefined {
+function guidance(tool: string, code: unknown, data?: Record<string, unknown>, input?: unknown): RecoveryGuidance | undefined {
   switch (code) {
     case "INPUT_INVALID":
       return {
@@ -48,17 +66,25 @@ function guidance(tool: string, code: unknown, data?: Record<string, unknown>): 
       return { outcome: "unavailable", retry: "never", nextReadOnlyTool: "connection.status", requiresFreshApproval: false };
     case "STALE_CONTEXT":
     case "STALE_DECISION_PLAN":
-    case "HEADLESS_FCPXML_STALE":
-      return { outcome: "stale-context", retry: "after-reinspection", nextReadOnlyTool: inspection(tool), requiresFreshApproval: true };
+    case "HEADLESS_FCPXML_STALE": {
+      const analyzeHeadless = headlessAnalysisTools.has(tool) && input && typeof input === "object" && "projectId" in input
+        && typeof input.projectId === "string";
+      return {
+        outcome: "stale-context", retry: "after-reinspection",
+        nextReadOnlyTool: analyzeHeadless ? "headless.project.inspect" : inspection(tool),
+        requiresFreshApproval: !headlessAnalysisTools.has(tool),
+      };
+    }
     case "HEADLESS_ROUGH_CUT_HISTORY_UNCONFIRMED":
       return { outcome: "committed-unconfirmed", retry: "never", nextReadOnlyTool: "headless.project.inspect", requiresFreshApproval: true };
     case "HEADLESS_EDIT_UNCERTAIN":
     case "HEADLESS_UNDO_UNVERIFIED":
       return { outcome: "uncertain", retry: "never", nextReadOnlyTool: "headless.project.inspect", requiresFreshApproval: true };
     case "FINAL_CUT_CANONICAL_RECOVERY_REQUIRED":
+      return nativeUncertain(true);
     case "FINAL_CUT_NATIVE_PARTIAL_MUTATION":
     case "FINAL_CUT_NATIVE_UNCERTAIN":
-      return nativeUncertain();
+      return nativeUncertain(false);
     case "FINAL_CUT_NATIVE_SEARCH_TIMEOUT":
       return { outcome: "read-failed", retry: "read-only", nextReadOnlyTool: "connection.status", requiresFreshApproval: false };
   }
@@ -67,8 +93,12 @@ function guidance(tool: string, code: unknown, data?: Record<string, unknown>): 
     return { outcome: "committed-unconfirmed", retry: "never", nextReadOnlyTool: "headless.project.inspect", requiresFreshApproval: true };
   }
   if (tool.startsWith("editor.native.")) {
+    if (data?.status === "ROLLED_BACK" && typeof data.beforeDigest === "string"
+      && /^[a-f0-9]{64}$/.test(data.beforeDigest) && data.restoredDigest === data.beforeDigest) return;
     const evidence = data?.verification as { verified?: unknown; passed?: unknown } | undefined;
-    if (evidence?.verified === false || evidence?.passed === false || data?.status === "UNCERTAIN") return nativeUncertain();
+    const importDetails = data?.details as { partialImportPossible?: unknown } | undefined;
+    if (evidence?.verified === false || evidence?.passed === false || data?.status === "UNCERTAIN"
+      || (tool === "editor.native.media.import" && importDetails?.partialImportPossible === true)) return nativeUncertain(false);
   }
 }
 
@@ -76,7 +106,8 @@ function withGuidance(result: CallToolResult, recovery: RecoveryGuidance): CallT
   return { ...result, _meta: { ...result._meta, "framekit/recovery": recovery } };
 }
 
-export function addRecoveryGuidance(tool: string, result: CallToolResult): CallToolResult {
+export function addRecoveryGuidance(tool: string, result: CallToolResult, input?: unknown): CallToolResult {
+  if (result._meta?.["framekit/recovery"]) return result;
   if (!result.isError && !observedResultTools.has(tool)) return result;
   const text = result.content?.[0];
   if (text?.type !== "text") return result;
@@ -85,16 +116,16 @@ export function addRecoveryGuidance(tool: string, result: CallToolResult): CallT
     try { data = JSON.parse(text.text); } catch { return result; }
   }
   const code = data?.code ?? /^([A-Z][A-Z0-9_]+):/.exec(text.text)?.[1];
-  const recovery = guidance(tool, code, data);
+  const recovery = guidance(tool, code, data, input);
   return recovery ? withGuidance(result, recovery) : result;
 }
 
-export function recoverThrownToolError(tool: string, error: unknown): CallToolResult | undefined {
+export function recoverThrownToolError(tool: string, error: unknown, input: unknown): CallToolResult | undefined {
   if (!(error instanceof Error) || error.name === "AbortError") return;
   const message = error.message;
   const recovery = dispatchPossible.has(error)
-    ? nativeUncertain()
-    : guidance(tool, /^([A-Z][A-Z0-9_]+):/.exec(message)?.[1]);
+    ? nativeUncertain(true)
+    : guidance(tool, /^([A-Z][A-Z0-9_]+):/.exec(message)?.[1], undefined, input);
   if (!recovery) return;
   const result = withGuidance({ isError: true, content: [{ type: "text", text: message }] }, recovery);
   originalErrors.set(result, error);

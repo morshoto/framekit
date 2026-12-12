@@ -1,7 +1,7 @@
 import { prepareCaptionOperations } from "./caption-conflict.js";
 import { reviewedCutOperations, verifyReviewedCutReadback } from "./headless-decision-cut.js";
 import { HeadlessSessionEvidenceLedger } from "./headless-session-evidence.js";
-import { recordPossibleNativeDispatch } from "./tools/recovery-guidance.js";
+import { recordPossibleNativeDispatch, recordRetainedNativeReservation, withNativeReservationGuidance } from "./tools/recovery-guidance.js";
 import { registerValidatedTool } from "./tools/validated-tool.js";
 import type { SessionSqliteObservationProvider } from "./headless-sessions.js";
 import { McpServer } from "@modelcontextprotocol/server";
@@ -842,9 +842,9 @@ const nativeOperationSessionJobSchema = {
 };
 
 function jsonResult(value: unknown) {
-  return {
+  return withNativeReservationGuidance({
     content: [{ type: "text" as const, text: JSON.stringify(value) }],
-  };
+  }, value);
 }
 
 async function sessionResult(action: () => Promise<unknown>) {
@@ -885,10 +885,10 @@ function capabilityErrorResult(operation: string, capabilityName: string, capabi
 function nativeMediaImportErrorResult(error: unknown) {
   const serialized = serializeNativeFinalCutMediaImportError(error);
   if (serialized) {
-    return {
+    return withNativeReservationGuidance({
       isError: true,
       content: [{ type: "text" as const, text: JSON.stringify(serialized) }],
-    };
+    }, error);
   }
   if (!isDirectoryMediaImportError(error)) throw error;
   return {
@@ -910,10 +910,10 @@ async function nativeMutationResult(action: () => Promise<unknown>) {
   } catch (error) {
     const serialized = serializeNativeFinalCutPartialMutationError(error);
     if (!serialized) throw error;
-    return {
+    return withNativeReservationGuidance({
       isError: true,
       content: [{ type: "text" as const, text: JSON.stringify(serialized) }],
-    };
+    }, error);
   }
 }
 
@@ -4164,6 +4164,8 @@ function withRecoveryCheckpointGuard<T extends object>(
               : evidence?.verification?.verified === true && (property !== "undo" || evidence.undone === true);
             if (!untrustedProvider && (verified || (!dispatched && contextMethods.has(property) && prepared?.available === false))) {
               await reservation.release();
+            } else if (!verified || evidence?.status === "ROLLED_BACK") {
+              recordRetainedNativeReservation(result);
             }
             return result;
           } catch (error) {
