@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { constants } from "node:fs";
-import { access, lstat, readFile, stat } from "node:fs/promises";
+import { access, lstat, open, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -64,34 +64,56 @@ function stopProbeGroup(pid) {
   }
 }
 
-async function executable(command) {
+async function executable(command, signal) {
   const processGroup = process.platform !== "win32";
   return new Promise((finish) => {
     // Discard both streams so a faulty executable cannot expose paths or fill a buffer.
     const child = spawn(command, ["-version"], { detached: processGroup, stdio: "ignore", windowsHide: true });
-    const timer = setTimeout(() => {
-      finish("TIMEOUT");
+    const stop = () => {
       if (!processGroup || !child.pid || !stopProbeGroup(child.pid)) child.kill("SIGKILL");
       child.unref();
+    };
+    const complete = (outcome) => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", onAbort);
+      finish(outcome);
+    };
+    const onAbort = () => {
+      complete("UNAVAILABLE");
+      stop();
+    };
+    const timer = setTimeout(() => {
+      complete("TIMEOUT");
+      stop();
     }, 1_500);
-    child.once("error", () => {
-      clearTimeout(timer);
-      finish("UNAVAILABLE");
-    });
+    child.once("error", () => complete("UNAVAILABLE"));
     child.once("exit", (status) => {
-      clearTimeout(timer);
       // A successful executable must finish its work within the probe lifetime.
       const leftChildren = processGroup && child.pid && stopProbeGroup(child.pid);
-      finish(status === 0 && !leftChildren ? "OK" : "UNAVAILABLE");
+      complete(status === 0 && !leftChildren ? "OK" : "UNAVAILABLE");
     });
+    signal.addEventListener("abort", onAbort, { once: true });
+    if (signal.aborted) onAbort();
   }).catch(() => "UNAVAILABLE");
+}
+
+async function boundedJson(path, maximum) {
+  const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
+  try {
+    const info = await file.stat();
+    if (!info.isFile() || info.size > maximum) throw new Error("Invalid diagnostic manifest");
+    const buffer = Buffer.alloc(info.size);
+    const { bytesRead } = await file.read(buffer, 0, buffer.length, 0);
+    return JSON.parse(buffer.toString("utf8", 0, bytesRead));
+  } finally {
+    await file.close();
+  }
 }
 
 async function packagedFilesReady() {
   const root = new URL("../dist-package/", import.meta.url);
   const inventory = new URL("runtime-files.json", root);
-  if ((await stat(inventory)).size > 256 * 1024) return false;
-  const { schemaVersion, files } = JSON.parse(await readFile(inventory, "utf8"));
+  const { schemaVersion, files } = await boundedJson(inventory, 256 * 1024);
   if (schemaVersion !== 1 || !Array.isArray(files) || files.length > 4096) return false;
   const required = [
     "apps/cli/src/main.js", "apps/mcp-server/src/main.js", "apps/mcp-server/src/server.js",
@@ -157,7 +179,7 @@ async function runtimeReady(manifest) {
 
 async function readManifest() {
   try {
-    return JSON.parse(await readFile(manifestUrl, "utf8")) ?? {};
+    return (await boundedJson(manifestUrl, 64 * 1024)) ?? {};
   } catch {
     return {};
   }
@@ -181,10 +203,20 @@ export async function runRuntimeDoctor(args) {
   const manifest = await readManifest();
   const minimum = typeof manifest.engines?.node === "string" && /^>=(\d+)$/.exec(manifest.engines.node);
   const supported = Boolean(minimum && Number(process.versions.node.split(".")[0]) >= Number(minimum[1]));
+  const cancellation = new AbortController();
+  const terminate = () => cancellation.abort(143);
+  const interrupt = () => cancellation.abort(130);
+  process.once("SIGTERM", terminate);
+  process.once("SIGINT", interrupt);
+  const { signal } = cancellation;
   const [runtime, state, ffmpeg, ffprobe, editor] = await Promise.all([
-    runtimeReady(manifest), stateDirectoryReady(), executable(process.env.FFMPEG_BIN ?? "ffmpeg"),
-    executable(process.env.FFPROBE_BIN ?? "ffprobe"), finalCutCheck(),
-  ]);
+    runtimeReady(manifest), stateDirectoryReady(), executable(process.env.FFMPEG_BIN ?? "ffmpeg", signal),
+    executable(process.env.FFPROBE_BIN ?? "ffprobe", signal), finalCutCheck(),
+  ]).finally(() => {
+    process.off("SIGTERM", terminate);
+    process.off("SIGINT", interrupt);
+  });
+  if (signal.aborted) return signal.reason;
   const checks = [
     runtime ? check("runtime", true, "pass", "RUNTIME_OK")
       : check("runtime", true, "fail", "RUNTIME_INCOMPLETE", "Reinstall the Framekit npm package with its runtime dependencies."),
