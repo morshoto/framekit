@@ -46,7 +46,7 @@ export async function execIsolated(command, args, { env, cwd, timeout = 180_000,
   const unshare = ["unshare", "--net", "--", "/bin/sh", "-ec", [
     "ip link set lo up",
     'uid="$1"; gid="$2"; shift 2',
-    'exec setpriv --reuid "$uid" --regid "$gid" --init-groups -- "$@"',
+    'exec setpriv --reuid "$uid" --regid "$gid" --clear-groups --no-new-privs -- "$@"',
   ].join("\n"), "framekit-qa", String(process.getuid()), String(process.getgid()), "/usr/bin/env", "-i",
   ...Object.entries(env).map(([key, value]) => `${key}=${value}`), command, ...args];
   const [bin, ...parameters] = process.getuid() === 0 ? unshare : ["sudo", "-n", ...unshare];
