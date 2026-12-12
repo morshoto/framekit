@@ -7,8 +7,24 @@ import { fileURLToPath } from "node:url";
 const args = process.argv.slice(2);
 const command = args[0] === "--" ? args.slice(1) : args;
 if (command[0] === "doctor" && command[1] === "runtime") {
-  const { runRuntimeDoctor } = await import("./runtime-diagnostics.mjs");
-  process.exitCode = await runRuntimeDoctor(command.slice(2));
+  try {
+    const { runRuntimeDoctor } = await import("./runtime-diagnostics.mjs");
+    process.exitCode = await runRuntimeDoctor(command.slice(2));
+  } catch {
+    const remedy = "Reinstall the Framekit npm package with its runtime dependencies.";
+    const troubleshooting = "https://morshoto.github.io/framekit/en/docs/troubleshooting/";
+    if (command.includes("--json")) {
+      process.stdout.write(`${JSON.stringify({
+        schemaVersion: 1,
+        ready: false,
+        checks: [{ id: "runtime", required: true, status: "fail", code: "RUNTIME_INCOMPLETE", remedy }],
+        troubleshooting,
+      })}\n`);
+    } else {
+      process.stdout.write(`Framekit runtime: needs attention\nruntime (required): fail [RUNTIME_INCOMPLETE] ${remedy}\n${troubleshooting}\n`);
+    }
+    process.exitCode = 1;
+  }
 } else if (command[0] === "support" && command[1] === "report") {
   try {
     const { runSupportReport } = await import("./support-report.mjs");

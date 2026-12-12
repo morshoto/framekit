@@ -137,6 +137,12 @@ jobs:
       - name: Verify export
         shell: bash
         run: pnpm --filter @framekit/docs test:export 2>&1 | tee "$RUNNER_TEMP/docs-export.log"
+      - name: Install Chromium for Docs browser tests
+        if: matrix.profile != 'beta'
+        run: pnpm --filter @framekit/docs exec playwright install --with-deps chromium
+      - name: Verify Docs accessibility and browser behavior
+        if: matrix.profile != 'beta'
+        run: pnpm --filter @framekit/docs test:e2e --project=chromium --project=mobile-chromium --workers=2
       - name: Upload failed export diagnostics
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -146,6 +152,8 @@ jobs:
             ${{ runner.temp }}/docs-build.log
             ${{ runner.temp }}/docs-export.log
             apps/docs/.next/diagnostics/
+            apps/docs/artifacts/e2e-report/
+            apps/docs/artifacts/e2e-results/
           if-no-files-found: warn
           retention-days: 14
 

@@ -16,11 +16,13 @@ function check(id, required, status, code, remedy) {
 }
 
 async function stateDirectoryReady() {
-  let path = resolve(process.env.FRAMEKIT_STATE_DIR ?? join(homedir(), ".framekit"));
+  const stateDirectory = resolve(process.env.FRAMEKIT_STATE_DIR ?? join(homedir(), ".framekit"));
+  let path = stateDirectory;
   for (;;) {
     try {
       if (!(await stat(path)).isDirectory()) return false;
-      await access(path, constants.R_OK | constants.W_OK | constants.X_OK);
+      const readAccess = path === stateDirectory ? constants.R_OK : 0;
+      await access(path, readAccess | constants.W_OK | constants.X_OK);
       return true;
     } catch (error) {
       if (error.code !== "ENOENT") return false;
@@ -46,6 +48,23 @@ async function accessible(url, mode = constants.R_OK) {
   }
 }
 
+async function readableFile(path) {
+  try {
+    return (await stat(path)).isFile() && await accessible(path);
+  } catch {
+    return false;
+  }
+}
+
+function stopProbeGroup(pid) {
+  try {
+    process.kill(-pid, "SIGKILL");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function executable(command) {
   const processGroup = process.platform !== "win32";
   return new Promise((finish) => {
@@ -53,15 +72,7 @@ async function executable(command) {
     const child = spawn(command, ["-version"], { detached: processGroup, stdio: "ignore", windowsHide: true });
     const timer = setTimeout(() => {
       finish("TIMEOUT");
-      if (processGroup && child.pid) {
-        try {
-          process.kill(-child.pid, "SIGKILL");
-        } catch {
-          child.kill("SIGKILL");
-        }
-      } else {
-        child.kill("SIGKILL");
-      }
+      if (!processGroup || !child.pid || !stopProbeGroup(child.pid)) child.kill("SIGKILL");
       child.unref();
     }, 1_500);
     child.once("error", () => {
@@ -70,7 +81,9 @@ async function executable(command) {
     });
     child.once("exit", (status) => {
       clearTimeout(timer);
-      finish(status === 0 ? "OK" : "UNAVAILABLE");
+      // A successful executable must finish its work within the probe lifetime.
+      const leftChildren = processGroup && child.pid && stopProbeGroup(child.pid);
+      finish(status === 0 && !leftChildren ? "OK" : "UNAVAILABLE");
     });
   }).catch(() => "UNAVAILABLE");
 }
@@ -88,17 +101,20 @@ async function packagedFilesReady() {
   if (!required.every(path => files.includes(path)) || files.some(path => typeof path !== "string"
       || !/^(?:adapters|apps|packages)\/(?:[\w-]+\/)*[\w.-]+\.(?:[cm]?js|json|py)$/.test(path))) return false;
   const expected = new Set([...files, "apps/mcp-server/src/build-identity.json"]);
-  return (await Promise.all([...expected].map(path => accessible(new URL(path, root))))).every(Boolean);
+  return (await Promise.all([...expected].map(path => readableFile(new URL(path, root))))).every(Boolean);
 }
 
 export async function runtimeReady(manifest) {
   const development = await accessible(new URL("../apps/cli/src/main.ts", import.meta.url));
-  const modules = ["@modelcontextprotocol/server", "fast-xml-parser", "fontkit", "zod", ...(development ? ["tsx"] : [])];
+  const modules = [
+    "@modelcontextprotocol/server", "@modelcontextprotocol/server/stdio", "fast-xml-parser", "fontkit", "zod/v4",
+    ...(development ? ["tsx"] : []),
+  ];
   try {
     if (manifest.name !== "@morshoto/framekit") return false;
     const checks = await Promise.all([
-      development ? accessible(new URL("../apps/mcp-server/src/main.ts", import.meta.url)) : packagedFilesReady(),
-      ...modules.map(async (name) => accessible(typeof import.meta.resolve === "function"
+      development ? readableFile(new URL("../apps/mcp-server/src/main.ts", import.meta.url)) : packagedFilesReady(),
+      ...modules.map(async (name) => readableFile(typeof import.meta.resolve === "function"
         ? fileURLToPath(import.meta.resolve(name))
         : require.resolve(name))),
     ]);
