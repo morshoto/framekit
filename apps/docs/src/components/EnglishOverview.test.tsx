@@ -100,4 +100,6 @@ it("shows a real headless artifact in the inspect, preview, execute, verify sequ
   ]);
   expect(within(workflow).getByRole("img", { name: /rendered CC0 animation/i })).toHaveAttribute("src", expect.stringContaining("first-video-cc0-output.png"));
   expect(within(workflow).getByText(/earlier.*headless render/i)).toBeInTheDocument();
+  expect(within(workflow).getByText(/preview inserting the first two seconds/i)).toBeInTheDocument();
+  expect(within(workflow).getByText(/source 0–2 seconds at timeline 0–2 seconds/i)).toBeInTheDocument();
 });
