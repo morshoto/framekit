@@ -662,6 +662,8 @@ function isUncertainNativePayload(payload: Record<string, unknown> | undefined):
   if (payload.uncertain === true || payload.partial === true || Boolean(payload.dispatchError)) return true;
   const readback = isPlainObject(payload.readback) ? payload.readback : undefined;
   if (readback?.status === "unverified") return true;
+  const reservation = isPlainObject(payload.recoveryReservation) ? payload.recoveryReservation : undefined;
+  if (reservation?.reason === "native-quiescence-unproven") return true;
   if (payload.quiescence === "unproven" && !isExplicitlyVerifiedNativePayload(payload)) return true;
   return false;
 }

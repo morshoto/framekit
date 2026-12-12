@@ -1,0 +1,125 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { promisify } from "node:util";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { verifyArtifactFacts } from "./qa-evidence.mjs";
+
+const exec = promisify(execFile);
+const preload = fileURLToPath(new URL("qa-mcp-preload.mjs", import.meta.url));
+const zero = { value: "0", timescale: "1" };
+const second = { value: "1", timescale: "1" };
+const frame = { value: "1", timescale: "30" };
+const projectId = "observability-qa-project";
+const sequenceId = "observability-qa-sequence";
+const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
+
+async function exerciseHeadless(client, env, directory, canary) {
+  async function call(name, args, errorCode) {
+    const result = await client.callTool({ name, arguments: args }, undefined, { timeout: 30_000 });
+    assert.equal(Boolean(result.isError), Boolean(errorCode), `Unexpected result from ${name}`);
+    const payload = JSON.parse(result.content[0].text);
+    if (errorCode) assert.equal(payload.code, errorCode, name);
+    return payload;
+  }
+  const mediaPath = join(directory, `${canary}.mp4`);
+  const outputPath = join(directory, "render.mp4");
+  const xmlPath = join(directory, "export.fcpxml");
+  const ffmpeg = (args, options) => exec("ffmpeg", ["-hide_banner", "-loglevel", "error", ...args], {
+    env, timeout: 20_000, ...options,
+  });
+  await ffmpeg(["-f", "lavfi", "-i", "color=red:s=320x180:r=30:d=2", "-f", "lavfi", "-i",
+    "sine=frequency=440:sample_rate=48000:duration=2", "-c:v", "libx264", "-threads", "1", "-c:a", "aac", mediaPath]);
+  const sourceHash = digest(await readFile(mediaPath));
+  const durationStart = performance.now();
+  await call("speech.analyze", { mediaId: { canary } }, "INPUT_INVALID");
+  const { timeline } = await call("headless.project.create", { timeline: {
+    schemaVersion: 1, project: { id: projectId, name: canary },
+    sequence: {
+      id: sequenceId, name: "Synthetic sequence", durationTime: zero, frameDuration: frame,
+      occurrences: [], storyElements: [], markers: [], captions: [], titles: [], transitions: [],
+    },
+    resources: [], revision: { id: "initial", sequence: 0, timestamp: "2026-10-05T00:00:00.000Z" },
+  } });
+  const media = await call("headless.media.register", {
+    projectId, sourcePath: mediaPath, expectedRevision: timeline.revision,
+  });
+  const edit = await call("headless.edit.execute", {
+    projectId, sequenceId, expectedRevision: media.project.timeline.revision,
+    operations: [{ type: "insert-occurrence", occurrence: {
+      id: "synthetic-clip", name: canary, mediaId: media.resource.id,
+      startTime: zero, durationTime: second, sourceStartTime: zero, track: 0, role: "video",
+    } }],
+  });
+  const expectedRevision = edit.after.timeline.revision;
+  assert.notEqual(expectedRevision.id, media.project.timeline.revision.id);
+  assert.equal(edit.after.timeline.sequence.occurrences.length, 1);
+  const target = { projectId, sequenceId, expectedRevision };
+  const render = await call("headless.render", {
+    ...target, parameters: { outputPath, format: "mp4", width: 320, height: 180, frameRate: { value: "30", timescale: "1" } },
+  });
+  assert.equal(render.status, "passed");
+  const xml = await call("headless.fcpxml.export", { ...target, outputPath: xmlPath, target: {
+    provider: "final-cut", libraryUid: "synthetic-library", eventUid: "synthetic-event",
+    projectUid: "synthetic-project", sequenceUid: "synthetic-sequence", materialization: "versioned",
+  } });
+  assert.equal(xml.artifact.verified, true);
+  const durationMs = performance.now() - durationStart;
+
+  const [probe, decoded, exportBytes, renderBytes, finalSource] = await Promise.all([
+    exec("ffprobe", ["-v", "error", "-count_frames", "-show_entries",
+      "stream=codec_type,width,height,nb_read_frames,duration", "-of", "json", outputPath], { env, timeout: 20_000 }),
+    ffmpeg(["-ss", "0.5", "-i", outputPath, "-frames:v", "1", "-vf", "scale=1:1", "-pix_fmt", "rgb24",
+      "-threads", "1", "-f", "rawvideo", "pipe:1"], { encoding: "buffer" }),
+    readFile(xmlPath), readFile(outputPath), readFile(mediaPath),
+  ]);
+  assert.equal(digest(finalSource), sourceHash, "Synthetic source changed");
+  const facts = verifyArtifactFacts({
+    probe: JSON.parse(probe.stdout), rgb: decoded.stdout, xml: exportBytes.toString("utf8"),
+    sourceUrl: pathToFileURL(mediaPath).href,
+  });
+  return { durationMs, artifact: { ...facts, sourceSha256: sourceHash,
+    renderSha256: digest(renderBytes), fcpxmlSha256: digest(exportBytes) } };
+}
+
+export async function runWorkload({ launch, scratch, mode, relayPort, canary, afterWorkflow }) {
+  const directory = await mkdtemp(join(scratch, "mcp-"));
+  const resourcePath = join(directory, "resources.json");
+  const env = {
+    PATH: process.env.PATH ?? "", HOME: directory, TMPDIR: directory,
+    XDG_CONFIG_HOME: directory, XDG_CACHE_HOME: directory, XDG_STATE_HOME: directory,
+    XDG_DATA_HOME: directory, FRAMEKIT_STATE_DIR: join(directory, "state"),
+    FRAMEKIT_EDITOR: "headless", FRAMEKIT_AUTO_CONNECT: "0", FRAMEKIT_FINAL_CUT_NATIVE_WRITES: "0",
+    FRAMEKIT_TELEMETRY_MODE: mode, FRAMEKIT_TELEMETRY_OTLP_ENDPOINT: `http://127.0.0.1:${relayPort}/v1/metrics`,
+    FRAMEKIT_QA_RESOURCES: resourcePath, FRAMEKIT_QA_RELAY_PORT: String(relayPort),
+    TSX_TSCONFIG_PATH: fileURLToPath(new URL("../../tsconfig.json", import.meta.url)),
+  };
+  const client = new Client({ name: "framekit-observability-qa", version: "1.0.0" });
+  const transport = new StdioClientTransport({
+    command: process.execPath, args: ["--import", preload, ...launch.args], cwd: directory, env, stderr: "pipe",
+  });
+  transport.stderr.resume();
+  try {
+    let result;
+    try {
+      await client.connect(transport, { timeout: 15_000 });
+      result = await exerciseHeadless(client, env, directory, canary);
+      if (afterWorkflow) {
+        await afterWorkflow();
+        const response = await client.callTool({ name: "connection.status", arguments: {} }, undefined, { timeout: 5_000 });
+        assert.equal(Boolean(response.isError), false, "MCP failed after the exporter fault");
+        assert.equal(JSON.parse(response.content[0].text).state, "ready");
+      }
+    } finally {
+      await client.close();
+    }
+    const resources = JSON.parse(await readFile(resourcePath, "utf8"));
+    return { ...result, ...resources };
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}

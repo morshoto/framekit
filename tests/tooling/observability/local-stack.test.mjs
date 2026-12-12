@@ -15,9 +15,9 @@ test("local observability publishes only loopback ports and isolates every servi
   assert.deepEqual(compose.networks, { telemetry: { internal: true }, ingress: {} });
   assert.deepEqual(Object.keys(compose.services).sort(), ["collector", "gateway", "grafana", "prometheus"]);
   assert.deepEqual(compose.services.gateway.ports.toSorted(), [
-    "127.0.0.1:3000:3000",
-    "127.0.0.1:4318:4318",
-    "127.0.0.1:9090:9090",
+    "127.0.0.1:${FRAMEKIT_OBSERVABILITY_GRAFANA_PORT:-3000}:3000",
+    "127.0.0.1:${FRAMEKIT_OBSERVABILITY_OTLP_PORT:-4318}:4318",
+    "127.0.0.1:${FRAMEKIT_OBSERVABILITY_PROMETHEUS_PORT:-9090}:9090",
   ]);
   assert.deepEqual(compose.services.gateway.networks, ["ingress", "telemetry"]);
   for (const [name, service] of Object.entries(compose.services)) {
