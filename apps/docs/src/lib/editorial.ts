@@ -38,7 +38,7 @@ export function validateArticles(entries: Article[]): void {
   const routes = new Set<string>();
   for (const entry of entries) {
     validateArticle(entry);
-    const route = articleRoute(entry);
+    const route = `${entry.locale}/${entry.slug}`;
     if (routes.has(route)) throw new Error(`Duplicate editorial route: ${route}`);
     routes.add(route);
   }
