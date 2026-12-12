@@ -431,6 +431,12 @@ test("Phase 0 exposes read/write/diff through MCP stdio", async () => {
     });
     assert.equal(staleEdit.isError, true);
     assert.match(textFrom(staleEdit), /STALE_CONTEXT/);
+    assert.deepEqual(staleEdit._meta?.["framekit/recovery"], {
+      outcome: "stale-context", retry: "after-reinspection", nextReadOnlyTool: "project.inspect", requiresFreshApproval: true,
+    });
+    const reinspection = await client.callTool({ name: "project.inspect", arguments: {} });
+    assert.equal(reinspection.isError, undefined);
+    assert.notDeepEqual(JSON.parse(textFrom(reinspection)).revision, before.revision);
 
     const changes = await client.callTool({
       name: "timeline.changes",

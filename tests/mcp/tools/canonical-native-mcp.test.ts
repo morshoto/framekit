@@ -997,6 +997,21 @@ test("uncertain placement outcomes block subsequent native edits", async () => {
       }
     }
   }
+
+  const nativeEditor = {
+    capabilities: () => ({}),
+    executeAppendSelectedMedia: async () => ({ operationId: "selection-append", verification: { verified: false } }),
+  } as unknown as NativeFinalCutEditor;
+  const { client, server } = await connect(createRuntime([]), { nativeEditor });
+  try {
+    const response = await client.callTool({ name: "editor.native.media.append.selected.execute", arguments: { previewToken: "selection-preview" } });
+    assert.deepEqual(response._meta?.["framekit/recovery"], {
+      outcome: "uncertain", retry: "never", nextReadOnlyTool: "editor.inspect", requiresFreshApproval: true,
+    });
+  } finally {
+    await client.close();
+    await server.close();
+  }
 });
 
 test("a tracker that defers native search cannot release its reservation", async () => {
