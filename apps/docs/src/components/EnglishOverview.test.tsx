@@ -36,9 +36,9 @@ it("introduces the product with one hero and no article breadcrumb", () => {
   );
 });
 
-it("separates product and contributor paths without the conceptual illustration", () => {
+it("shows the labeled workflow illustration and links to product and contributor guides", () => {
   render(<EnglishOverview />);
-  expect(screen.queryByText(/not an application screenshot/)).not.toBeInTheDocument();
+  expect(screen.getByText(/Workflow illustration/)).toBeInTheDocument();
   expect(
     screen.getByRole("link", { name: /Work with a Framekit project/ }),
   ).toHaveAttribute("href", "/en/docs/headless-editing");
@@ -83,26 +83,10 @@ it("includes the GitHub star CTA in the single landing footer", () => {
 });
 
 
-it("copies the documented marketplace command from the hero", async () => {
-  const user = userEvent.setup();
-  const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+it("links to the documented headless workflow", () => {
   render(<EnglishOverview />);
-  await user.click(screen.getByRole("button", { name: /copy/i }));
-  expect(writeText).toHaveBeenCalledWith("codex plugin marketplace add morshoto/framekit");
-});
-
-it("shows a real headless artifact in the inspect, preview, execute, verify sequence", () => {
-  render(<EnglishOverview />);
-  const workflow = screen.getByRole("region", { name: /real Framekit workflow/i });
-  expect(within(workflow).getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent)).toEqual([
-    "Inspect", "Preview", "Execute", "Verify",
-  ]);
-  const video = within(workflow).getByLabelText(/Framekit-rendered CC0 animation/i);
-  expect(video).toHaveAttribute("controls");
-  expect(video).toHaveAttribute("preload", "none");
-  expect(video).toHaveAttribute("poster", expect.stringContaining("first-video-cc0-output.png"));
-  expect(video).toHaveAttribute("src", expect.stringContaining("first-video-cc0-output.mp4"));
-  expect(within(workflow).getByText(/recorded headless render/i)).toBeInTheDocument();
-  expect(within(workflow).getByText(/preview inserting the first two seconds/i)).toBeInTheDocument();
-  expect(within(workflow).getByText(/source 0–2 seconds at timeline 0–2 seconds/i)).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Try an edit with sample media" })).toHaveAttribute(
+    "href",
+    "/en/docs/introduction#make-your-first-edit",
+  );
 });

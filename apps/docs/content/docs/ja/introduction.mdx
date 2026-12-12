@@ -1,11 +1,24 @@
 ## Framekit とは
 
-Framekit はローカル環境で動作する動画編集ランタイム兼 MCP サーバーです。MCP クライアントから利用可能な操作を調べ、Framekit が管理するプロジェクトとタイムラインを編集できます。メディアの解析、レンダリング、Final Cut Pro との連携もこのモデルを介して行います。
+Framekit はローカルで動作する動画編集ランタイム兼 MCP サーバーです。Codex などのクライアントからメディアを登録し、タイムラインの変更をプレビューして、編集結果を確認できます。
+
+## 最初の編集を試す
+
+Framekit に新しいプロジェクトを作り、サンプル動画の先頭 2 秒を切り出して MP4 に書き出します。[Your First Video（英語）](/en/docs/your-first-video/) の手順でサンプルとツールを用意してください。作業はローカルの練習用プロジェクトで行います。
+
+```sh
+node first-video.mjs sample.webm
+```
+
+1. **クリップを登録する。** スクリプトが空のタイムラインを作り、サンプルを Framekit に登録します。
+2. **プレビューを確認する。** 元の動画の先頭 2 秒がタイムラインの先頭に配置されることを確認し、`yes` と入力して編集を承認します。
+3. **書き出して確認する。** Framekit が編集を適用し、新しいディレクトリに `first-video.mp4` と `evidence.json` を出力します。検証時はタイムラインにクリップが 1 つ追加され、`ffprobe` で 2 秒間に 24 フレーム（12 fps）あることを確認しました。
+
+[検証手順（英語）](/en/docs/your-first-video/#inspect-and-verify) では、保存されたタイムラインと MP4 を自分で確認できます。[インタビュー動画の例（英語）](/en/docs/your-first-video/#review-an-interview-short) では、10 秒の映像にタイトルと音楽を加えます。
 
 ## 用途に合わせて始める
 
-- **手元のメディアを編集する** — Final Cut Pro のインストールや起動は不要です。[ヘッドレス編集](/ja/docs/headless-editing/)を参照してください。
-- **Final Cut Pro と連携する** — Workflow Extension を設定して接続します。使える操作はプロバイダーが報告する機能によって異なります。[Final Cut Pro](/ja/docs/final-cut-pro/)で確認してください。
-- **Framekit を開発する** — リポジトリから、毎回同じテストデータで動くサーバーを起動できます。[フィクスチャのセットアップ](/ja/docs/getting-started/)を参照してください。
-
-初めて使う方は[インストール](/ja/docs/installation/)から[クイックスタート](/ja/docs/quick-start/)へ進んでください。フィクスチャでの実行結果や FCPXML の出力だけでは、Final Cut Pro で開いているタイムラインに変更が反映されたかは確認できません。
+- [Codex プラグインをインストール](/ja/docs/installation/)し、[接続を確認する](/ja/docs/quick-start/)。
+- Framekit のプロジェクトで[手元のメディアを編集する](/ja/docs/headless-editing/)。
+- Workflow Extension を使って [Final Cut Pro に接続する](/ja/docs/final-cut-pro/)。
+- フィクスチャサーバーを使って [Framekit を開発する](/ja/docs/getting-started/)。

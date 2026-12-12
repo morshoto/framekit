@@ -64,7 +64,7 @@ test('static content works with JavaScript disabled and missing routes return 40
   const page = await context.newPage();
   await page.goto(`${site}/en/docs/introduction/`);
   await expect(page.getByRole('heading', { name: 'What is Framekit?' })).toBeVisible();
-  await page.getByRole('main').getByRole('link', { name: 'Fixture setup', exact: true }).click();
+  await page.getByRole('main').getByRole('link', { name: 'Develop Framekit', exact: true }).click();
   await expect(page).toHaveURL(/\/en\/docs\/getting-started\/$/);
   await expect(page.getByRole('heading', { name: 'Fixture setup', level: 1 })).toBeVisible();
   const response = await page.goto(`${site}/en/docs/not-real/`);
@@ -109,6 +109,26 @@ test('article navigation, anchors, pager, and history', async ({ page, site }) =
   await expect(page).toHaveURL(/\/en\/docs\/introduction\/$/);
   await page.goBack();
   await expect(page).toHaveURL(/\/en\/docs\/installation\/$/);
+});
+
+test('mobile contents jumps below the sticky header', async ({ page, site }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${site}/en/docs/installation/`);
+
+  const contents = page.getByRole('navigation', { name: 'On this page' });
+  await expect(contents).toBeHidden();
+  await page.getByText('On this page', { exact: true }).filter({ visible: true }).click();
+  const link = contents.getByRole('link', { name: 'Install the Codex plugin' });
+  await link.click();
+  await expect(page).toHaveURL(/#install-the-codex-plugin$/);
+
+  const heading = page.locator('#install-the-codex-plugin');
+  const header = page.getByRole('banner');
+  await expect.poll(async () => {
+    const target = await heading.boundingBox();
+    const banner = await header.boundingBox();
+    return target.y - (banner.y + banner.height);
+  }).toBeGreaterThanOrEqual(0);
 });
 
 test('theme persists and reduced motion is respected', async ({ page, site }) => {
@@ -197,7 +217,7 @@ test('mobile controls meet minimum touch size and article assets load', async ({
     expect(box.height, `${name} height`).toBeGreaterThanOrEqual(44);
   }
   await expect(page.getByRole('heading', { name: 'What is Framekit?' })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Headless Editing' }).first()).toHaveAttribute('href', /headless-editing/);
+  await expect(page.getByRole('main').getByRole('link', { name: 'Edit local media' })).toHaveAttribute('href', /headless-editing/);
 });
 
 

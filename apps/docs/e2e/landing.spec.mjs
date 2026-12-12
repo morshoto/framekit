@@ -97,29 +97,18 @@ test("community includes automated contributors and survives GitHub failures", a
   ).toBeVisible();
 });
 
-test("the workflow is visible without fetching the render on load", async ({
-  page,
-  site,
-}) => {
-  const render = `${site}/images/first-video-cc0-output.mp4`;
-  const renderRequests = [];
-  page.on("request", (request) => {
-    if (request.url() === render) renderRequests.push(request.url());
-  });
-  await page.goto(`${site}/en/`, { waitUntil: "networkidle" });
-  const workflow = page.getByRole("region", { name: "A real Framekit workflow" });
-  await expect(workflow.getByRole("heading", { level: 3 })).toHaveText([
-    "Inspect",
-    "Preview",
-    "Execute",
-    "Verify",
-  ]);
-  const video = workflow.getByLabel("Framekit-rendered CC0 animation");
-  await expect(video).toBeVisible();
-  await expect(video).toHaveAttribute("src", new URL(render).pathname);
-  await expect(video).toHaveAttribute("preload", "none");
-  await expect(video).toHaveAttribute("poster", /\/first-video-cc0-output\.png$/);
-  expect(renderRequests).toHaveLength(0);
+test("the landing page links to a real edit in the documentation", async ({ page, site }) => {
+  await page.goto(`${site}/en/`);
+  await expect(page.locator("video")).toHaveCount(0);
+  await expect(page.getByText(/A visual explanation of Framekit/)).toBeVisible();
+  await page.getByRole("link", { name: "Try an edit with sample media" }).click();
+  await expect(page).toHaveURL(`${site}/en/docs/introduction/#make-your-first-edit`);
+  await expect(page.getByRole("heading", { name: "Make your first edit" })).toBeVisible();
+  await expect(page.getByText("node first-video.mjs sample.webm", { exact: true })).toBeVisible();
+  await page.getByRole("main").getByRole("link", { name: "Your First Video", exact: true }).click();
+  await expect(page).toHaveURL(`${site}/en/docs/your-first-video/`);
+  await expect(page.getByRole("link", { name: "recorded example", exact: true })).toBeVisible();
+  await expect(page.locator("video")).toHaveCount(0);
 });
 
 test("responsive themes and enlarged text stay readable and accessible", async ({
@@ -143,16 +132,7 @@ test("responsive themes and enlarged text stay readable and accessible", async (
       await expect(
         page.getByRole("link", { name: /^Get started/ }),
       ).toBeVisible();
-      const workflowWidth = await page
-        .getByRole("region", { name: "A real Framekit workflow" })
-        .evaluate((element) => element.getBoundingClientRect().width);
-      const heroWidth = await page
-        .locator('section[aria-labelledby="hero-title"]')
-        .evaluate((element) => element.getBoundingClientRect().width);
-      expect(
-        Math.abs(workflowWidth - heroWidth),
-        "workflow uses the available content width",
-      ).toBeLessThan(2);
+      await expect(page.getByRole("link", { name: "Try an edit with sample media" })).toBeVisible();
       if ([375, 1440].includes(width)) {
         expect((await new AxeBuilder({ page }).analyze()).violations).toEqual(
           [],
@@ -202,10 +182,10 @@ test("landing content and navigation work without JavaScript", async ({
       /Video editing/,
     );
     await expect(
-      page.getByText(/Recorded headless render of the CC0 sample/),
+      page.getByRole("link", { name: "Try an edit with sample media" }),
     ).toBeVisible();
     await expect(
-      page.getByText("codex plugin marketplace add morshoto/framekit", { exact: true }),
+      page.getByText(/A visual explanation of Framekit/),
     ).toBeVisible();
     await expect(
       page.getByRole("contentinfo").getByRole("link", { name: "Releases" }),
