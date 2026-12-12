@@ -308,6 +308,128 @@ uncertain, inspect the recorded job rather than dispatching again. Its output
 keeps the issue verdict at NO-GO until the remaining identity and integrity
 evidence has been independently reviewed.
 
+### Create-only Final Cut release acceptance
+
+Use the independently approved v0.3.0 inputs from
+[#924](https://github.com/morshoto/framekit/issues/924) and the immutable
+interchange revision from [#926](https://github.com/morshoto/framekit/issues/926).
+The [release acceptance issue](https://github.com/morshoto/framekit/issues/925)
+records the verdict for the exact v0.3.1 candidate.
+
+1. Keep a local `pins.json` with the candidate commit and package hash,
+   accepted brief digest, full Framekit revision, production evidence summary,
+   independent semantic reference, MP4, FCPXML, and original source hashes.
+   Obtain expected hashes from the reviewed evidence before reading the
+   candidate files. Record the reviewed summary hash with the other pins.
+   Each file entry has a local path (absolute or relative to `pins.json`) and
+   lowercase SHA-256. Use a separate source ID per original media file.
+   Keep the exact files and reports in a private evidence bundle outside
+   disposable worktrees and temporary directories. Prefer paths relative to
+   `pins.json` within that bundle so it can be rechecked from a fresh worktree.
+   Re-run the verifier after moving the bundle, using the same reviewed hashes.
+
+   ```json
+   {
+     "schemaVersion": 1,
+     "candidate": {
+       "commit": "FULL_CANDIDATE_COMMIT",
+       "version": "0.3.0",
+       "package": { "path": "framekit.tgz", "sha256": "PACKAGE_SHA256" }
+     },
+     "approval": { "briefDigest": "ACCEPTED_BRIEF_SHA256" },
+     "revision": { "id": "ir:TIMELINE_SHA256", "sequence": 5, "timestamp": "2026-12-04T12:11:52.468Z" },
+     "evidenceSummary": { "path": "summary.json", "sha256": "SUMMARY_SHA256" },
+     "independentReference": { "path": "reference.json", "sha256": "REFERENCE_SHA256" },
+     "video": { "path": "output.mp4", "sha256": "VIDEO_SHA256" },
+     "fcpxml": { "path": "output.fcpxml", "sha256": "FCPXML_SHA256" },
+     "sources": [{ "id": "interview", "path": "interview.mp4", "sha256": "INTERVIEW_SHA256" }]
+   }
+   ```
+
+   Replace the example values and include every referenced original source,
+   including music. Use the accepted evidence summary with the candidate
+   `package` identity (`schemaVersion`, `commit`, `version`), `briefDigest`,
+   full `revision`, `videoSha256`, `xmlSha256`, and `evidenceStatus: "observed"`.
+
+   ```sh
+   node --import tsx scripts/manual-delivery-inputs.ts /path/to/pins.json
+   ```
+
+   Retain the verifier's report and compare the reviewed reference to the
+   handoff XML independently. Check the declared XML version, frame grid,
+   ordered cuts, source identities and exact ranges, basic title text and
+   timing, and music range and gain. Record frame and audio sample points and
+   tolerances before the pilot. The input verifier checks byte identity and the
+   summary's bindings. It reports native acceptance as `BLOCKED`.
+
+2. Pin the exact packaged v0.3.1 candidate and its build identity. Read the
+   selected published revision in a fresh process using its reviewed envelope
+   digest, including the `sha256:` prefix.
+
+   ```sh
+   node --import tsx scripts/manual-delivery-inputs.ts versioned /path/to/interchange REVISION_ID ENVELOPE_DIGEST
+   ```
+
+   The verifier requires a versioned destination and exact source-range
+   coverage in the reviewed manifest. Retain the report with the manifest,
+   artifact and selection digests (when present), project revision, source
+   hashes and delivery approval. Compare its
+   create-only FCPXML and original media to the independent reference. If a
+   referenced path is unavailable, retain the original and correct the offline
+   delivery inputs before requesting permission to import. Preserve the
+   approved source identity when preparing any separately authorized relink.
+
+3. Before any Final Cut interaction, record the cross-release recovery and
+   writer-exclusion evidence for [#670](https://github.com/morshoto/framekit/issues/670),
+   [#676](https://github.com/morshoto/framekit/issues/676) and
+   [#703](https://github.com/morshoto/framekit/issues/703). Obtain explicit
+   authorization for the exact candidate artifact, disposable library/event,
+   new project, operations, and export paths, including those needed to capture
+   the independent [#831 preservation baseline](https://github.com/morshoto/framekit/issues/831).
+   If safety, identity, or authorization is unresolved, stop at `BLOCKED`.
+   Preserve retained native reservations and queued work.
+
+4. After the gates clear, record the running macOS and Final Cut versions/builds,
+   the authorized library/event and independent #831 baseline. The user
+   selects the disposable destination and uses **File > Import > XML** once.
+   Record all dialogs and the newly created project's identity. Stop if Final
+   Cut offers to replace, merge into, or update an existing project, or if the
+   destination or source binding is ambiguous. For missing original media,
+   verify candidate file hashes and, with specific consent, use
+   **File > Relink Files > Original Media** on the new project only. Record the
+   selections and resulting source bindings. If XML version, media format, or
+   title resources cannot be resolved on this candidate, record the failure.
+   [Apple's XML import guide](https://support.apple.com/guide/final-cut-pro/verdbd66ae/mac)
+   and [relink guide](https://support.apple.com/guide/final-cut-pro/ver26f5c8c9/mac)
+   describe the menus.
+
+5. Observe actual playback across each cut and title/music boundary. Read back
+   the selected project independently using **File > Export XML** to a new path
+   and compare exact timing and supported semantics against the reference.
+   Observe an authorized title-text change and music-parameter change on the
+   disposable project to show the native elements are editable. Preserve the
+   original-semantic readback and export before these probes, or independently
+   verify the original state again before measuring the export.
+   Use **File > Share > Export File** to a new movie path. Record its Final
+   Cut provenance and SHA-256, inspect decoded frames around cuts and titles,
+   and compare audio samples against the declared music and source windows.
+   Recheck the source hashes and #831 project inventory and sentinel semantics
+   after the pilot.
+
+6. To select a prior Framekit revision, read it by its immutable ID and verify
+   the same digests again. For restoration, publish to a fresh output path and
+   keep the previous outputs. Treat a later native import as a new operation
+   with its own disposable target and consent. Framekit revision selection
+   and restoration leave the Final Cut Undo history as a separate concern.
+
+Record actual steps, warnings and workarounds, and mark each check `PASS`,
+`FAIL`, or `BLOCKED` with evidence. Separate fixture and historical results
+from verified real-provider inputs and exact-candidate native observations.
+An unrun or inconclusive native gate gives a `NO-GO` for editable-project
+distribution. After acceptance and explicit release approval, verify the tag,
+published package, release artifacts and clean client against the accepted
+candidate using the [release checklist](./release.md).
+
 ## Project status automation
 
 The `Assign` workflow keeps issue `Status:` labels and Project #3's Status

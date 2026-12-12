@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { promisify } from "node:util";
 import { createHash } from "node:crypto";
 import { FcpxmlDocumentAdapter } from "@framekit/final-cut";
+import { verifyDeliveryInputs } from "../../../scripts/manual-delivery-inputs.js";
 import { compareDissolveParity, compareDissolveVideos, evaluateDissolveExportMeasurements, evaluateExportMeasurements, evaluateRevisedExportMeasurements, inspectDissolveExport, measureDissolveExport, measureExport, measureFixtureTitleBounds, prepareManualImportFixture, verifyManualExport, verifyPreparedArtifact } from "../../../scripts/manual-import-qa.js";
 
 const valid = () => ({
@@ -399,5 +400,122 @@ test("output inspection rejects a one-frame clip-boundary error", async () => {
     assert.equal(evaluateExportMeasurements(await measureExport(video)).status, "FAIL");
   } finally {
     await rm(directory, { recursive: true, force: true });
+  }
+});
+
+async function createDeliveryInputFixture(root: string) {
+  const pin = async (path: string, contents: string) => {
+    await writeFile(join(root, path), contents);
+    return { path, sha256: createHash("sha256").update(contents).digest("hex") };
+  };
+  const candidate = {
+    commit: "a".repeat(40),
+    version: "0.3.0",
+    package: await pin("framekit.tgz", "candidate package bytes"),
+  };
+  const approval = { briefDigest: "b".repeat(64) };
+  const revision = {
+    id: `ir:${"c".repeat(64)}`, sequence: 5, timestamp: "2026-12-04T12:11:52.468Z",
+  };
+  const video = await pin("output.mp4", "accepted video bytes");
+  const fcpxml = await pin("output.fcpxml", "accepted XML bytes");
+  const summary = {
+    package: { schemaVersion: 1, commit: candidate.commit, version: candidate.version },
+    briefDigest: approval.briefDigest,
+    revision,
+    videoSha256: video.sha256,
+    xmlSha256: fcpxml.sha256,
+    evidenceStatus: "observed",
+  };
+  return {
+    pin,
+    summary,
+    manifest: {
+      schemaVersion: 1,
+      candidate,
+      approval,
+      revision,
+      evidenceSummary: await pin("summary.json", JSON.stringify(summary)),
+      independentReference: await pin("reference.json", '{"duration":"262/5s"}'),
+      video,
+      fcpxml,
+      sources: [
+        { id: "interview", ...await pin("interview.mp4", "interview source bytes") },
+        { id: "music", ...await pin("music.wav", "music source bytes") },
+      ],
+    },
+  };
+}
+
+test("delivery input verification reports pinned evidence without granting native acceptance", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "framekit-delivery-inputs-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { manifest } = await createDeliveryInputFixture(root);
+  const manifestPath = join(root, "pins.json");
+  await writeFile(manifestPath, JSON.stringify(manifest));
+
+  const result = await verifyDeliveryInputs(manifestPath);
+  assert.equal(result.offlineInputs, "PASS");
+  assert.equal(result.nativeAcceptance, "BLOCKED");
+  assert.deepEqual(result.revision, manifest.revision);
+  assert.deepEqual(result.sourceSha256, Object.fromEntries(manifest.sources.map(({ id, sha256 }) => [id, sha256])));
+  assert.equal(result.referenceSha256, manifest.independentReference.sha256);
+  assert.equal(result.fcpxmlSha256, manifest.fcpxml.sha256);
+  assert.equal(result.videoSha256, manifest.video.sha256);
+});
+
+test("delivery input verification fails closed when any pinned file is changed or missing", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "framekit-delivery-inputs-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { manifest } = await createDeliveryInputFixture(root);
+  const manifestPath = join(root, "pins.json");
+  await writeFile(manifestPath, JSON.stringify(manifest));
+
+  for (const { path } of [
+    manifest.candidate.package, manifest.evidenceSummary, manifest.independentReference,
+    manifest.video, manifest.fcpxml, ...manifest.sources,
+  ]) {
+    const file = join(root, path);
+    const original = await readFile(file);
+    await writeFile(file, "different bytes");
+    await assert.rejects(() => verifyDeliveryInputs(manifestPath), /DELIVERY_INPUT_DIGEST_MISMATCH/);
+    await writeFile(file, original);
+  }
+
+  await rm(join(root, "music.wav"));
+  await assert.rejects(() => verifyDeliveryInputs(manifestPath), /DELIVERY_INPUT_UNAVAILABLE.*music/);
+});
+
+test("a digest-matching summary still has to bind the approved revision and outputs", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "framekit-delivery-inputs-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { manifest, summary, pin } = await createDeliveryInputFixture(root);
+  const manifestPath = join(root, "pins.json");
+  for (const change of [
+    { package: { ...summary.package, commit: "f".repeat(40) } },
+    { briefDigest: "f".repeat(64) },
+    { revision: { ...summary.revision, sequence: 4 } },
+    { videoSha256: "f".repeat(64) },
+    { xmlSha256: "f".repeat(64) },
+    { evidenceStatus: "unavailable" },
+  ]) {
+    const evidenceSummary = await pin("summary.json", JSON.stringify({ ...summary, ...change }));
+    await writeFile(manifestPath, JSON.stringify({ ...manifest, evidenceSummary }));
+    await assert.rejects(() => verifyDeliveryInputs(manifestPath), /DELIVERY_INPUT_LINEAGE_MISMATCH/);
+  }
+});
+
+test("delivery input pins require an independent reference and unambiguous source IDs", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "framekit-delivery-inputs-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { manifest } = await createDeliveryInputFixture(root);
+  const manifestPath = join(root, "pins.json");
+  for (const invalid of [
+    { ...manifest, independentReference: undefined },
+    { ...manifest, sources: [] },
+    { ...manifest, sources: [manifest.sources[0], manifest.sources[0]] },
+  ]) {
+    await writeFile(manifestPath, JSON.stringify(invalid));
+    await assert.rejects(() => verifyDeliveryInputs(manifestPath), /DELIVERY_INPUT_PINS_INVALID/);
   }
 });
