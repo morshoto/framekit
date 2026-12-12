@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, mkdir, open, rename, unlink, writeFile, type FileHandle } from "node:fs/promises";
+import { lstat, mkdir, open, rename, unlink, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import {
@@ -190,8 +190,13 @@ export class StarPromptStore {
   private async write(state: StarPromptState): Promise<void> {
     if (!validateStarPromptState(state).valid) throw new Error("Invalid updated star prompt state");
     const temporary = join(this.directory, `.${storage.stateFileName}.${randomUUID()}.tmp`);
-    await writeFile(temporary, `${JSON.stringify(state)}\n`, { flag: "wx", mode: 0o600 });
+    const file = await open(temporary, "wx", 0o600);
     try {
+      try {
+        await file.writeFile(`${JSON.stringify(state)}\n`);
+      } finally {
+        await file.close();
+      }
       await rename(temporary, this.statePath);
     } catch (error) {
       await unlink(temporary).catch(() => undefined);

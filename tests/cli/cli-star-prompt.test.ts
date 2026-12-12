@@ -18,7 +18,7 @@ const workflow = `
   process.exitCode = mode === "failed" ? 23 : 0;
   process.stdout.write(mode === "json" ? '{"status":"completed"}\\n' : 'Workflow finished\\n');
   const finish = createCliStarPromptCompletion({
-    json: mode === "json", now: () => "2026-01-08T00:00:00.000Z", promptTimeoutMs: 1200,
+    json: mode === "json", now: () => "2026-01-08T00:00:00.000Z", promptTimeoutMs: process.env.STAR_TEST_ESCAPE ? 8_000 : 1_200,
   });
   await Promise.all([finish(operation, mode === "approval"), finish(operation, mode === "approval")]);
 `;
@@ -52,7 +52,7 @@ function run(directory: string, mode = "terminal", reply = "", envOverride = {})
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !excluded.includes(key)));
   const result = spawnSync("python3", [
     pty, mode, reply, process.execPath, "--import", "tsx", "--input-type=module", "--eval", workflow, mode,
-  ], { cwd: root, env: { ...env, ...envOverride, TERM: "dumb", FRAMEKIT_STATE_DIR: directory }, encoding: "utf8", timeout: 15_000 });
+  ], { cwd: root, env: { ...env, ...envOverride, TERM: "dumb", FRAMEKIT_STATE_DIR: directory, STAR_TEST_ESCAPE: reply === "escape" ? "1" : "" }, encoding: "utf8", timeout: 15_000 });
   assert.ifError(result.error);
   assert.equal(result.stderr, "");
   assert.equal(result.status, mode === "failed" ? 23 : 0, result.stdout);

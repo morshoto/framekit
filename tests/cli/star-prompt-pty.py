@@ -36,6 +36,8 @@ try:
         if b"Choice: " in output and not answered and reply:
             os.write(master, b"\x1b" if reply == "escape" else (reply + "\r").encode())
             answered = True
+            if reply == "escape":
+                deadline = time.monotonic() + 3
     sys.stdout.buffer.write(output)
     sys.exit(child.wait(timeout=2))
 finally:

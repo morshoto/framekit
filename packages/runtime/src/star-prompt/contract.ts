@@ -573,13 +573,13 @@ export function evaluateStarPromptEligibility(
     return { eligible: false, action: "omit", reason: "invalid-state" };
   }
 
-  const omitted = getStarPromptContextOmission(context);
-  if (omitted) return { eligible: false, action: "omit", reason: omitted };
-
   const nowMs = Date.parse(context.now);
   if (state.lastSuccessAt !== null && nowMs < Date.parse(state.lastSuccessAt)) {
     return { eligible: false, action: "omit", reason: "invalid-clock" };
   }
+
+  const omitted = getStarPromptContextOmission(context);
+  if (omitted) return { eligible: false, action: "omit", reason: omitted };
 
   const policy = STAR_PROMPT_POLICY;
   if (
