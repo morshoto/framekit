@@ -14,12 +14,12 @@ describe('documentation registry', () => {
     expect(() => validateRegistry([{ ...sample, order: -1 }])).toThrow(/order/i);
   });
 });
-it('marks draft metadata as noindex while preserving available language routes', async () => {
+it('marks draft metadata as noindex and omits draft hreflang', async () => {
   const { documentMetadata } = await import('./metadata');
   const draft = documents.find(doc => doc.locale === 'ja' && doc.slug === 'installation')!;
   const metadata = documentMetadata({ ...draft, status: 'draft' }, 'https://example.com', '/framekit');
   expect(metadata.robots).toEqual({ index: false, follow: true });
-  expect(metadata.alternates).toEqual({ canonical: '/framekit/ja/docs/installation/', languages: { en: '/framekit/en/docs/installation/', ja: '/framekit/ja/docs/installation/' } });
+  expect(metadata.alternates).toEqual({ canonical: 'https://example.com/framekit/ja/docs/installation/' });
 });
 it('rejects conflicting conceptual keys across locales', () => {
   const en = documents.find(doc => doc.locale === 'en' && doc.slug === 'installation')!;
@@ -38,4 +38,14 @@ it('rejects duplicate section positions even for disjoint locales', async () => 
   const ja = { ...en, slug: 'second', titles: { ja: 'Second' } };
   expect(() => validatePages([en, ja])).toThrow(/duplicate order/i);
   expect(() => validatePages([en, { ...ja, order: 1 }])).not.toThrow();
+});
+
+it('avoids alternate URLs for a missing translation', async () => {
+  const { documentMetadata } = await import('./metadata');
+  const en = documents.find(doc => doc.locale === 'en' && doc.slug === 'your-first-video')!;
+  const metadata = documentMetadata(en, 'https://example.com', '/framekit');
+  expect(metadata.alternates).toEqual({
+    canonical: 'https://example.com/framekit/en/docs/your-first-video/',
+    languages: { en: 'https://example.com/framekit/en/docs/your-first-video/' },
+  });
 });

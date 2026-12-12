@@ -11,7 +11,7 @@ type Params = Promise<{ lang: string; slug: string }>;
 export function generateStaticParams() { return documents.map(doc => ({ lang: doc.locale, slug: doc.slug })); }
 export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {
   const { lang, slug } = await params; const doc = getDocument(lang, slug); if (!doc) return {};
-  return documentMetadata(doc, process.env.DOCS_SITE_ORIGIN || 'https://morshoto.github.io', process.env.DOCS_BASE_PATH || '');
+  return documentMetadata(doc);
 }
 export default async function DocumentPage({ params }: { params: Params }) {
   const { lang, slug } = await params; if (!isLocale(lang)) notFound(); const doc = getDocument(lang, slug); if (!doc) notFound();

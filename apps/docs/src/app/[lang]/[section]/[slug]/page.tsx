@@ -4,6 +4,7 @@ import { notFound } from 'next/navigation';
 import { YouTubeEmbed } from '../../../../components/YouTubeEmbed/YouTubeEmbed';
 import { DocsLayout } from '../../../../components/DocsLayout';
 import { articles, getPublishedArticles } from '../../../../lib/editorial';
+import { articleJsonLd, articleMetadata } from '../../../../lib/docs/metadata';
 import { getNavigationGroups } from '../../../../lib/docs/source';
 import { isLocale } from '../../../../lib/i18n/locales';
 
@@ -12,13 +13,13 @@ export function generateStaticParams() { return articles.filter(article => artic
 function findArticle(lang: string, section: string, slug: string) { return isLocale(lang) ? getPublishedArticles(articles, lang).find(article => article.slug === slug && section === (article.kind === 'tutorial' ? 'tutorials' : 'blog')) : undefined; }
 export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {
   const { lang, section, slug } = await params; const article = findArticle(lang, section, slug); if (!article) return {};
-  const route = `${process.env.DOCS_BASE_PATH || ''}/${lang}/${section}/${slug}/`;
-  return { title: `${article.title} | Framekit Docs`, description: article.description, alternates: { canonical: route }, openGraph: { type: 'article', title: article.title, description: article.description, publishedTime: article.date } };
+  return articleMetadata(article);
 }
 export default async function ArticlePage({ params }: { params: Params }) {
   const { lang, section, slug } = await params; const article = findArticle(lang, section, slug); if (!article || !isLocale(lang)) notFound();
   const { default: Content } = await import(`../../../../../content/editorial/${lang}/${slug}.mdx`);
   return <DocsLayout locale={lang} title={article.title} description={article.description} groups={getNavigationGroups(lang)} headings={[]} activeHref={`/${lang}/${section}/`}>
+    <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: articleJsonLd(article) }} />
     <p>{article.category} · <time dateTime={article.date}>{article.date}</time> · Framekit {article.version}</p>
     {article.videoId && <YouTubeEmbed id={article.videoId} title={`${article.title} video`} />}
     <Content />
