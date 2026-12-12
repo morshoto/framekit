@@ -153,3 +153,16 @@ test("canonical docs keep setup, test, and release commands discoverable", async
   assert.match(release, /checksum/);
   assert.match(release, /verify-release-provenance/);
 });
+
+test("both README entry points lead to the verified example and onboarding", async () => {
+  for (const file of ["README.md", "README.ja.md"]) {
+    const text = await readFile(file, "utf8");
+    const tutorial = text.indexOf("./apps/docs/content/docs/en/your-first-video.mdx");
+    const setup = text.indexOf("./CONTRIBUTING.md");
+    assert.ok(tutorial >= 0 && setup > tutorial, `${file}: tutorial precedes contributor setup`);
+    assert.match(text, /\.\/apps\/docs\/public\/images\/first-video-cc0-output\.png/);
+    assert.match(text, /v0\.2\.6/);
+    assert.match(text, /https:\/\/github\.com\/morshoto\/framekit\/stargazers/);
+    assert.match(text, /codex plugin marketplace add morshoto\/framekit/);
+  }
+});
