@@ -112,7 +112,9 @@ type ParsedXml = {
 const parser = new XMLParser({
   preserveOrder: true, ignoreAttributes: false, attributeNamePrefix: "",
   parseTagValue: false, parseAttributeValue: false, trimValues: false,
-  processEntities: false,
+  // readXml rejects custom declarations before parsing. Decode built-in XML
+  // escapes so inventory names and local source URLs bind to their real values.
+  processEntities: true,
 });
 
 function canonicalNodes(nodes: ParsedXml[], parent = ""): (XmlNode | string)[] {
