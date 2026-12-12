@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { constants } from "node:fs";
-import { access, readFile, stat } from "node:fs/promises";
+import { access, lstat, readFile, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -20,10 +20,16 @@ async function stateDirectoryReady() {
   for (;;) {
     try {
       if (!(await stat(path)).isDirectory()) return false;
-      await access(path, constants.W_OK | constants.X_OK);
+      await access(path, constants.R_OK | constants.W_OK | constants.X_OK);
       return true;
     } catch (error) {
       if (error.code !== "ENOENT") return false;
+      try {
+        await lstat(path);
+        return false;
+      } catch (entryError) {
+        if (entryError.code !== "ENOENT") return false;
+      }
       const parent = dirname(path);
       if (parent === path) return false;
       path = parent;
@@ -41,32 +47,55 @@ async function accessible(url, mode = constants.R_OK) {
 }
 
 async function executable(command) {
+  const processGroup = process.platform !== "win32";
   return new Promise((finish) => {
     // Discard both streams so a faulty executable cannot expose paths or fill a buffer.
-    const child = spawn(command, ["-version"], { stdio: "ignore", windowsHide: true });
-    let timedOut = false;
-    const timer = setTimeout(() => { timedOut = true; child.kill("SIGKILL"); }, 1_500);
+    const child = spawn(command, ["-version"], { detached: processGroup, stdio: "ignore", windowsHide: true });
+    const timer = setTimeout(() => {
+      finish("TIMEOUT");
+      if (processGroup && child.pid) {
+        try {
+          process.kill(-child.pid, "SIGKILL");
+        } catch {
+          child.kill("SIGKILL");
+        }
+      } else {
+        child.kill("SIGKILL");
+      }
+      child.unref();
+    }, 1_500);
     child.once("error", () => {
       clearTimeout(timer);
-      finish(timedOut ? "TIMEOUT" : "UNAVAILABLE");
+      finish("UNAVAILABLE");
     });
     child.once("exit", (status) => {
       clearTimeout(timer);
-      finish(timedOut ? "TIMEOUT" : status === 0 ? "OK" : "UNAVAILABLE");
+      finish(status === 0 ? "OK" : "UNAVAILABLE");
     });
-  });
+  }).catch(() => "UNAVAILABLE");
+}
+
+async function packagedFilesReady() {
+  const root = new URL("../dist-package/", import.meta.url);
+  const inventory = new URL("runtime-files.json", root);
+  if ((await stat(inventory)).size > 256 * 1024) return false;
+  const { schemaVersion, files } = JSON.parse(await readFile(inventory, "utf8"));
+  if (schemaVersion !== 1 || !Array.isArray(files) || files.length > 4096) return false;
+  const required = [
+    "apps/cli/src/main.js", "apps/mcp-server/src/main.js", "apps/mcp-server/src/build-identity.json",
+  ];
+  if (files.length === 0 || files.some(path => typeof path !== "string"
+      || !/^(?:adapters|apps|packages)\/(?:[\w-]+\/)*[\w.-]+\.(?:[cm]?js|json|py)$/.test(path))) return false;
+  return (await Promise.all([...new Set([...required, ...files])].map(path => accessible(new URL(path, root))))).every(Boolean);
 }
 
 export async function runtimeReady(manifest) {
   const development = await accessible(new URL("../apps/cli/src/main.ts", import.meta.url));
-  const files = development
-    ? ["apps/cli/src/main.ts", "apps/mcp-server/src/main.ts"]
-    : ["dist-package/apps/cli/src/main.js", "dist-package/apps/mcp-server/src/main.js", "dist-package/apps/mcp-server/src/build-identity.json"];
   const modules = ["@modelcontextprotocol/server", "fast-xml-parser", "fontkit", "zod", ...(development ? ["tsx"] : [])];
   try {
     if (manifest.name !== "@morshoto/framekit") return false;
     const checks = await Promise.all([
-      ...files.map((path) => accessible(new URL(`../${path}`, import.meta.url))),
+      development ? accessible(new URL("../apps/mcp-server/src/main.ts", import.meta.url)) : packagedFilesReady(),
       ...modules.map((name) => accessible(typeof import.meta.resolve === "function"
         ? fileURLToPath(import.meta.resolve(name))
         : require.resolve(name))),
@@ -104,7 +133,8 @@ export async function runRuntimeDoctor(args) {
   const minimum = typeof manifest.engines?.node === "string" && /^>=(\d+)$/.exec(manifest.engines.node);
   const supported = Boolean(minimum && Number(process.versions.node.split(".")[0]) >= Number(minimum[1]));
   const [runtime, state, ffmpeg, ffprobe, editor] = await Promise.all([
-    runtimeReady(manifest), stateDirectoryReady(), executable("ffmpeg"), executable("ffprobe"), finalCutCheck(),
+    runtimeReady(manifest), stateDirectoryReady(), executable(process.env.FFMPEG_BIN ?? "ffmpeg"),
+    executable(process.env.FFPROBE_BIN ?? "ffprobe"), finalCutCheck(),
   ]);
   const checks = [
     runtime ? check("runtime", true, "pass", "RUNTIME_OK")
@@ -115,7 +145,7 @@ export async function runRuntimeDoctor(args) {
       : check("state-directory", true, "fail", "STATE_DIRECTORY_UNAVAILABLE", "Set FRAMEKIT_STATE_DIR to a writable directory or a path under a writable parent."),
     ...[["ffmpeg", ffmpeg], ["ffprobe", ffprobe]].map(([name, outcome]) =>
       check(name, true, outcome === "OK" ? "pass" : "fail", `${name.toUpperCase()}_${outcome}`,
-        outcome === "OK" ? undefined : `Install FFmpeg and ensure the ${name} executable on PATH responds to -version.`)),
+        outcome === "OK" ? undefined : `Install FFmpeg and ensure ${name} on PATH or ${name.toUpperCase()}_BIN responds to -version.`)),
     editor,
     ...analyzers.map((kind) => {
       const variable = `FRAMEKIT_${kind}_ANALYZER`;

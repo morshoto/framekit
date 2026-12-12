@@ -190,6 +190,50 @@ test("CI exercises the Linux Nix fixture bootstrap and stdio smoke", async () =>
   assert.match(nixReadme, /pnpm run smoke:fixture-mcp/);
 });
 
+test("consumer doctor rejects dangling state links and accepts directory links", async () => {
+  const { mkdir, symlink } = await import("node:fs/promises");
+  const home = await mkdtemp(join(tmpdir(), "framekit-doctor-link-"));
+  try {
+    const target = join(home, "target");
+    const link = join(home, "state-link");
+    await symlink(target, link, "dir");
+    const run = (path: string) => spawnSync(process.execPath, ["bin/framekit.mjs", "doctor", "runtime", "--json"], {
+      cwd: repositoryRoot, env: { HOME: home, PATH: home, FRAMEKIT_STATE_DIR: path }, encoding: "utf8", timeout: 6_000,
+    });
+    const stateCode = (result: ReturnType<typeof run>) =>
+      JSON.parse(result.stdout).checks.find((check: { id: string }) => check.id === "state-directory").code;
+    assert.equal(stateCode(run(link)), "STATE_DIRECTORY_UNAVAILABLE");
+    assert.equal(stateCode(run(join(link, "subdirectory"))), "STATE_DIRECTORY_UNAVAILABLE");
+    await mkdir(target);
+    assert.equal(stateCode(run(link)), "STATE_DIRECTORY_OK");
+    assert.deepEqual(await readdir(target), []);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test("consumer doctor probes the configured render executables", async () => {
+  const { writeFile } = await import("node:fs/promises");
+  const home = await mkdtemp(join(tmpdir(), "framekit-private-bin-"));
+  try {
+    for (const file of ["configured-encoder", "configured-probe"]) {
+      await writeFile(join(home, file), "#!/bin/sh\n[ \"$1\" = -version ]\n", { mode: 0o755 });
+    }
+    const result = spawnSync(process.execPath, ["bin/framekit.mjs", "doctor", "runtime", "--json"], {
+      cwd: repositoryRoot, env: {
+        HOME: home, PATH: home, FFMPEG_BIN: join(home, "configured-encoder"), FFPROBE_BIN: join(home, "configured-probe"),
+      }, encoding: "utf8", timeout: 6_000,
+    });
+    const { checks } = JSON.parse(result.stdout);
+    for (const code of ["FFMPEG_OK", "FFPROBE_OK"]) {
+      assert.ok(checks.some((check: { code: string }) => check.code === code), code);
+    }
+    assert.ok(!result.stdout.includes(home));
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test("consumer doctor reports prerequisites without creating state or exposing paths", async () => {
   const home = await mkdtemp(join(tmpdir(), "private-consumer-home-"));
   try {
@@ -218,8 +262,12 @@ test("consumer doctor reports prerequisites without creating state or exposing p
 test("consumer doctor times out a nonresponsive version probe and discards its output", async () => {
   const { writeFile } = await import("node:fs/promises");
   const home = await mkdtemp(join(tmpdir(), "framekit-consumer-probe-"));
+  let descendantPid: number | undefined;
   try {
-    await writeFile(join(home, "ffmpeg"), "#!/bin/sh\ntrap '' TERM\nprintf 'private-probe-output'\nwhile :; do :; done\n", { mode: 0o755 });
+    await writeFile(join(home, "ffmpeg"), [
+      "#!/bin/sh", "trap '' TERM", "printf 'private-probe-output'",
+      "/bin/sleep 60 &", 'echo "$!" > "$HOME/mock-probe-pid"', "wait", "",
+    ].join("\n"), { mode: 0o755 });
     await writeFile(join(home, "ffprobe"), "#!/bin/sh\n[ \"$1\" = -version ]\n", { mode: 0o755 });
     const result = spawnSync(process.execPath, ["bin/framekit.mjs", "doctor", "runtime", "--json"], {
       cwd: repositoryRoot, env: { HOME: home, PATH: home }, encoding: "utf8", timeout: 6_000,
@@ -230,8 +278,15 @@ test("consumer doctor times out a nonresponsive version probe and discards its o
     assert.equal(checks.find((check: { id: string }) => check.id === "ffmpeg").code, "FFMPEG_TIMEOUT");
     assert.equal(checks.find((check: { id: string }) => check.id === "ffprobe").status, "pass");
     assert.ok(!/private-probe-output/.test(result.stdout + result.stderr));
-    assert.deepEqual((await readdir(home)).sort(), ["ffmpeg", "ffprobe"]);
+    descendantPid = Number(await readFile(join(home, "mock-probe-pid"), "utf8"));
+    assert.ok(descendantPid > 0);
+    const status = spawnSync("ps", ["-o", "stat=", "-p", String(descendantPid)], { encoding: "utf8" }).stdout.trim();
+    assert.match(status, /^(?:Z|$)/, "a timed-out probe must stop its descendants");
+    assert.deepEqual((await readdir(home)).sort(), ["ffmpeg", "ffprobe", "mock-probe-pid"]);
   } finally {
+    if (descendantPid) {
+      try { process.kill(descendantPid, "SIGKILL"); } catch {}
+    }
     await rm(home, { recursive: true, force: true });
   }
 });
