@@ -16,11 +16,13 @@ function check(id, required, status, code, remedy) {
 }
 
 async function stateDirectoryReady() {
-  let path = resolve(process.env.FRAMEKIT_STATE_DIR ?? join(homedir(), ".framekit"));
+  const stateDirectory = resolve(process.env.FRAMEKIT_STATE_DIR ?? join(homedir(), ".framekit"));
+  let path = stateDirectory;
   for (;;) {
     try {
       if (!(await stat(path)).isDirectory()) return false;
-      await access(path, constants.R_OK | constants.W_OK | constants.X_OK);
+      const readAccess = path === stateDirectory ? constants.R_OK : 0;
+      await access(path, readAccess | constants.W_OK | constants.X_OK);
       return true;
     } catch (error) {
       if (error.code !== "ENOENT") return false;
