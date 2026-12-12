@@ -17,7 +17,7 @@ it('offers the English page for an unfinished Japanese translation without an em
   expect(screen.queryByRole('region', { name: 'GitHub で Framekit を応援する' })).not.toBeInTheDocument();
 });
 
-it('renders the localized article-completion star CTA on ready docs pages without adding a footer', () => {
+it('renders the localized article-completion star CTA on ready docs pages with a shared footer', () => {
   const { rerender } = render(
     <DocsLayout locale="en" title="Quick Start" status="ready" groups={[]} headings={[]}>
       Guide content
@@ -27,7 +27,8 @@ it('renders the localized article-completion star CTA on ready docs pages withou
   expect(englishRegion).toHaveTextContent(
     'Was this guide helpful? Support Framekit by giving it a star on GitHub.',
   );
-  expect(screen.queryByRole('contentinfo')).not.toBeInTheDocument();
+  expect(screen.getByRole('contentinfo')).toHaveTextContent('Releases');
+  expect(screen.getByRole('contentinfo')).toHaveTextContent('Sponsors');
 
   rerender(
     <DocsLayout locale="ja" title="クイックスタート" status="ready" groups={[]} headings={[]}>

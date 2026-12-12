@@ -9,6 +9,7 @@ import { DocsSidebar } from '../DocsSidebar';
 import { GitHubStarCta } from '../GitHubStarCta';
 import { MobileNavDrawer } from '../MobileNavDrawer';
 import { SiteHeader } from '../SiteHeader';
+import { SiteFooter } from '../SiteFooter';
 import { SearchDialog } from '../SearchDialog';
 import { TableOfContents } from '../TableOfContents';
 import styles from './DocsLayout.module.scss';
@@ -30,5 +31,5 @@ export function DocsLayout({ locale, slug, title, description, section, status, 
     <aside className={styles.sidebar} aria-label="Documentation sidebar"><DocsSidebar groups={groups} activeHref={currentHref} /></aside>
     <main id="main-content" className={styles.main}>{!landing && <Breadcrumbs section={section} current={title} homeHref={locale ? `/${locale}/` : "/"} />}<article className={styles.article} {...(status === 'draft' ? { 'data-pagefind-ignore': true } : { 'data-pagefind-body': true })}>{!customHeading && <h1>{title}</h1>}{status === 'draft' && <p role="status">{locale === 'ja' ? '日本語版は準備中です。内容をご覧になるには英語版をご利用ください。' : 'Placeholder: this page is not yet complete.'}{locale === 'ja' && slug && <> <Link href={`/en/docs/${slug}/`}>英語版を読む</Link></>}</p>}{description && <p className={styles.description}>{description}</p>}{!landing && headings.length > 0 && <div className={styles.mobileToc} data-pagefind-ignore><details><summary>{locale === 'ja' ? 'このページの内容' : 'On this page'}</summary><TableOfContents headings={headings} locale={locale} /></details></div>}{children}</article>{!landing && status !== 'draft' && <GitHubStarCta placement="article" locale={locale} />}<DocsPager previous={previous} next={next} locale={locale} /></main>
     {!landing && headings.length > 0 && <aside className={styles.toc} aria-label="Page contents"><TableOfContents headings={headings} locale={locale} /></aside>}
-  </div><MobileNavDrawer open={open} onClose={() => setOpen(false)}><DocsSidebar groups={groups} activeHref={currentHref} onNavigate={() => setOpen(false)} /></MobileNavDrawer><SearchDialog open={searchOpen} locale={locale || "en"} onClose={() => setSearchOpen(false)} /></>;
+  </div><SiteFooter locale={locale || "en"} /><MobileNavDrawer open={open} onClose={() => setOpen(false)}><DocsSidebar groups={groups} activeHref={currentHref} onNavigate={() => setOpen(false)} /></MobileNavDrawer><SearchDialog open={searchOpen} locale={locale || "en"} onClose={() => setSearchOpen(false)} /></>;
 }
