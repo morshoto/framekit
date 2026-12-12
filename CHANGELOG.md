@@ -1,5 +1,41 @@
 # Changelog
 
+## [v0.3.1](https://github.com/morshoto/framekit/compare/v0.3.0...v0.3.1) - 2026-12-12
+
+### New Features
+- feat: record consistent session evidence tracking across approved headless edits by @morshoto in https://github.com/morshoto/framekit/pull/993
+- feat: clarify empty-timeline handling in headless.decision.plan by @morshoto in https://github.com/morshoto/framekit/pull/992
+- feat: persist digest-bound FCPXML interchange revisions by @morshoto in https://github.com/morshoto/framekit/pull/995
+- feat: reconcile generic Skill conformance and authoring acceptance by @morshoto in https://github.com/morshoto/framekit/pull/1002
+- feat(docs): add reusable GitHub Star CTA component by @morshoto in https://github.com/morshoto/framekit/pull/1004
+- feat: implement shared OpenTelemetry instrumentation for Framekit MCP by @morshoto in https://github.com/morshoto/framekit/pull/1005
+- feat: add tutorial and blog discovery to Docs by @morshoto in https://github.com/morshoto/framekit/pull/1009
+- feat(docs): add landing quickstart and workflow by @morshoto in https://github.com/morshoto/framekit/pull/1008
+- feat: prepare local usage-based Star prompts by @morshoto in https://github.com/morshoto/framekit/pull/1017
+### Bug Fixes
+- fix: install FFmpeg in Release milestone-report job by @morshoto in https://github.com/morshoto/framekit/pull/986
+- fix: remove forwarded -- and fix baseline cwd in milestone-report by @morshoto in https://github.com/morshoto/framekit/pull/989
+- chore: deploy npm and native assets in one release run by @morshoto in https://github.com/morshoto/framekit/pull/994
+- fix: require structured timeline in headless.project.create by @morshoto in https://github.com/morshoto/framekit/pull/991
+- fix: keep landing hero legible on first paint (#796) by @morshoto in https://github.com/morshoto/framekit/pull/998
+- fix(docs): restore site chrome, theme, title, and recovery paths on 404 page by @morshoto in https://github.com/morshoto/framekit/pull/999
+### Documentation
+- design: define telemetry architecture and privacy contract by @morshoto in https://github.com/morshoto/framekit/pull/1000
+- perf: reduce PR project status reconciliation API requests by @morshoto in https://github.com/morshoto/framekit/pull/1001
+- docs: improve README onboarding and discoverability by @morshoto in https://github.com/morshoto/framekit/pull/1006
+- chore: establish growth reporting baseline by @morshoto in https://github.com/morshoto/framekit/pull/1007
+- chore: add local Grafana observability stack by @morshoto in https://github.com/morshoto/framekit/pull/1013
+- perf: improve Docs search indexing by @morshoto in https://github.com/morshoto/framekit/pull/1014
+- test: verify observability across local MCP workflows by @morshoto in https://github.com/morshoto/framekit/pull/1018
+- test: prepare create-only Final Cut acceptance by @morshoto in https://github.com/morshoto/framekit/pull/1016
+### Chores
+- chore(deps): lock file maintenance by @renovate[bot] in https://github.com/morshoto/framekit/pull/996
+- chore(deps): lock file maintenance by @renovate[bot] in https://github.com/morshoto/framekit/pull/997
+- chore(deps): update github actions by @renovate[bot] in https://github.com/morshoto/framekit/pull/967
+### Other changes
+- docs: refresh Your First Video tutorial for published v0.3.0 package by @morshoto in https://github.com/morshoto/framekit/pull/1003
+- design: define privacy-preserving GitHub Star prompts by @morshoto in https://github.com/morshoto/framekit/pull/1012
+
 ## [v0.3.0](https://github.com/morshoto/framekit/compare/v0.2.6...v0.3.0) - 2026-12-04
 
 ### New Features
