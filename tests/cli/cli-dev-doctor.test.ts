@@ -8,6 +8,7 @@ import test from "node:test";
 import { collectDevDoctorReport } from "../../apps/cli/src/dev-doctor.js";
 
 const repositoryRoot = new URL("../..", import.meta.url).pathname;
+const posixProbeFixture = { skip: process.platform === "win32" && "Requires POSIX shell, symlink, or signal behavior" };
 const homeDirectory = join(tmpdir(), "framekit-dev-doctor-home");
 
 function checkNamed(report: Awaited<ReturnType<typeof collectDevDoctorReport>>, name: string) {
@@ -191,7 +192,7 @@ test("CI exercises the Linux Nix fixture bootstrap and stdio smoke", async () =>
   assert.match(nixReadme, /pnpm run smoke:fixture-mcp/);
 });
 
-test("consumer doctor rejects dangling state links and accepts directory links", async () => {
+test("consumer doctor rejects dangling state links and accepts directory links", posixProbeFixture, async () => {
   const { mkdir, symlink } = await import("node:fs/promises");
   const home = await mkdtemp(join(tmpdir(), "framekit-doctor-link-"));
   try {
@@ -213,7 +214,7 @@ test("consumer doctor rejects dangling state links and accepts directory links",
   }
 });
 
-test("consumer doctor probes the configured render executables", async () => {
+test("consumer doctor probes the configured render executables", posixProbeFixture, async () => {
   const { writeFile } = await import("node:fs/promises");
   const home = await mkdtemp(join(tmpdir(), "framekit-private-bin-"));
   try {
@@ -260,7 +261,7 @@ test("consumer doctor reports prerequisites without creating state or exposing p
   }
 });
 
-test("consumer doctor times out a nonresponsive version probe and discards its output", async () => {
+test("consumer doctor times out a nonresponsive version probe and discards its output", posixProbeFixture, async () => {
   const { writeFile } = await import("node:fs/promises");
   const home = await mkdtemp(join(tmpdir(), "framekit-consumer-probe-"));
   try {
@@ -296,7 +297,7 @@ test("consumer doctor times out a nonresponsive version probe and discards its o
   }
 });
 
-test("interrupting the consumer doctor stops its version probes", async () => {
+test("interrupting the consumer doctor stops its version probes", posixProbeFixture, async () => {
   const { writeFile } = await import("node:fs/promises");
   const home = await mkdtemp(join(tmpdir(), "framekit-interrupted-probe-"));
   try {

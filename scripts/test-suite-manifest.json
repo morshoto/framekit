@@ -1195,7 +1195,41 @@
       "platforms": [
         "any"
       ],
-      "network": "none"
+      "network": "none",
+      "expectedSkips": [
+        {
+          "name": "consumer doctor rejects dangling state links and accepts directory links",
+          "reason": "Requires POSIX shell, symlink, or signal behavior",
+          "platforms": [
+            "win32"
+          ],
+          "kind": "platform"
+        },
+        {
+          "name": "consumer doctor probes the configured render executables",
+          "reason": "Requires POSIX shell, symlink, or signal behavior",
+          "platforms": [
+            "win32"
+          ],
+          "kind": "platform"
+        },
+        {
+          "name": "consumer doctor times out a nonresponsive version probe and discards its output",
+          "reason": "Requires POSIX shell, symlink, or signal behavior",
+          "platforms": [
+            "win32"
+          ],
+          "kind": "platform"
+        },
+        {
+          "name": "interrupting the consumer doctor stops its version probes",
+          "reason": "Requires POSIX shell, symlink, or signal behavior",
+          "platforms": [
+            "win32"
+          ],
+          "kind": "platform"
+        }
+      ]
     },
     {
       "path": "tests/cli/cli-development.test.ts",
