@@ -4608,6 +4608,25 @@
       "network": "none"
     },
     {
+      "path": "tests/workflows/rough-cut/manual-handoff-integrity.test.ts",
+      "owner": "scripts",
+      "reviewed": true,
+      "tags": [
+        "fixture-e2e",
+        "headless",
+        "integration"
+      ],
+      "evidence": "process",
+      "dependsOn": [
+        "scripts"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/workflows/rough-cut/manual-import-qa.test.ts",
       "owner": "scripts",
       "tags": [

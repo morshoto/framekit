@@ -226,6 +226,78 @@ Final Cut import and export provenance unverified.
 Apple documents [XML import](https://support.apple.com/guide/final-cut-pro/verdbd66ae/mac)
 and [Export File](https://support.apple.com/guide/final-cut-pro/export-final-mastering-files-ver0192a47b8/mac).
 
+#### Project preservation during a manual handoff
+
+The [preservation gate](https://github.com/morshoto/framekit/issues/831)
+requires a fresh before/after capture on the exact candidate and disposable
+target. Before interacting with Final Cut, establish the supported
+receiver and writer safety guarantees from
+[#670](https://github.com/morshoto/framekit/issues/670),
+[#676](https://github.com/morshoto/framekit/issues/676), and
+[#703](https://github.com/morshoto/framekit/issues/703), or establish an
+independent environment with separate receiver, queues, storage and writers.
+Record specific authorization for the target and each native operation. If
+either prerequisite is unresolved, record native acceptance as **BLOCKED**.
+
+1. Record the candidate commit and tree, running macOS and Final Cut
+   versions/builds, observer and verifier identities, and the disposable
+   library and event. Use non-private source media. Create sentinel project
+   A before importing either approved handoff. Capture a complete inventory
+   of pre-existing projects and export A's baseline FCPXML to a new path.
+   Record each project's name and library, event, project and sequence UIDs
+   from independently observed evidence.
+2. Before the imports, retain the raw inventory and XML and independently
+   review and hash them, the two approved versioned FCPXML inputs, and all
+   original media referenced by those inputs or A. Pin these hashes in
+   `preservation.json`, then record that manifest's SHA-256 separately.
+3. Import the approved versions as distinct new projects B and C in the
+   authorized event. Stop on ambiguous identity, a source mismatch,
+   duplicate UID, unexpected inventory change, an overwrite prompt or a
+   focus/dialog anomaly. Export the same A by UID to a different new path
+   and capture the complete post-run inventory, including B and C.
+4. Run the offline verifier with the independently retained manifest digest.
+   Retain the raw captures and JSON report with the candidate and operator
+   evidence.
+
+```sh
+node --import tsx scripts/manual-handoff-integrity.ts preservation.json REVIEWED_MANIFEST_SHA256 post-inventory.json post-sentinel.fcpxml
+```
+
+Both inventory files use `{"complete":true,"projects":[...]}`. Each project
+entry has `name`, `libraryUid`, `eventUid`, `projectUid` and `sequenceUid`.
+Set `complete` only after verifying the observed inventory's scope and
+completeness. Preserve the observations used to establish it.
+
+The manifest uses `schemaVersion: 1`, full `candidateCommit` and
+`candidateTree` Git IDs, and `sentinelUid` equal to A's project UID.
+`expectedAdditions` contains B and C's distinct names, library UID and event
+UID. Include their project and sequence UIDs if they can be pinned in advance.
+`baseline` has `inventory` and `sentinel` file records. List the two input
+FCPXML file records in `approvedHandoffs` in the same order as their expected
+additions. `sources` lists distinct original file records covering A and both
+handoffs. Each file record has `path` and `sha256`. Relative file paths resolve
+from the manifest directory.
+
+The verifier checks unchanged inventory identities and exactly the two
+expected additions, rehashes pinned evidence and sources, and compares the
+ordered XML tree and resource bindings of the same sentinel. It ignores
+XML declarations, comments, structural indentation and attribute order.
+The project's `modDate` is retained in the hashed raw XML and excluded from
+the semantic comparison as timestamp metadata. The verifier preserves title
+text and every other XML attribute, including UIDs, references and rational
+time strings. Where a
+Final Cut export lacks library, event or sequence UIDs, retain the independent
+identity observations that bind the export to the inventory.
+
+The report gives per-check `PASS`, `FAIL` or `UNVERIFIED`. Exit code 0
+indicates an offline comparison passed. Independently review candidate
+identity, capture completeness, source scope, the operator's observations
+and the safety record before recording a bounded native verdict. The report
+cannot establish live provenance or inventory completeness from supplied
+files alone and leaves native acceptance `UNVERIFIED`.
+
+#### Publisher QA
+
 For publisher QA, `pnpm run test:final-cut-publisher-headed --help` lists the
 approved artifact digest, verified rough-cut execution, clean candidate commit,
 new library destination, and explicit mutation consent required by the runner.
