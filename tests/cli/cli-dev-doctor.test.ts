@@ -230,7 +230,7 @@ test("consumer doctor times out a nonresponsive version probe and discards its o
     assert.equal(checks.find((check: { id: string }) => check.id === "ffmpeg").code, "FFMPEG_TIMEOUT");
     assert.equal(checks.find((check: { id: string }) => check.id === "ffprobe").status, "pass");
     assert.ok(!/private-probe-output/.test(result.stdout + result.stderr));
-    assert.deepEqual((await readdir(home)).toSorted(), ["ffmpeg", "ffprobe"]);
+    assert.deepEqual((await readdir(home)).sort(), ["ffmpeg", "ffprobe"]);
   } finally {
     await rm(home, { recursive: true, force: true });
   }
