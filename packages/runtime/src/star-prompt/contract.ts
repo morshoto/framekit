@@ -549,6 +549,22 @@ function isSuppressedEnvironment(
   return false;
 }
 
+export function getStarPromptContextOmission(context: StarPromptEvaluationContext):
+  "invalid-clock" | "suppressed-environment" | "approval-flow" | "not-after-success" | "unsupported-surface" | undefined {
+  if (!isValidIsoUtcTimestamp(context.now)) return "invalid-clock";
+  if (isSuppressedEnvironment(context.env, STAR_PROMPT_POLICY)) return "suppressed-environment";
+  if (context.inApprovalFlow) return "approval-flow";
+  if (!context.afterSuccess) return "not-after-success";
+  if (STAR_PROMPT_POLICY.presentation.surfaces[context.surface]?.supported !== true) return "unsupported-surface";
+  return undefined;
+}
+
+export function isFreshStarPromptStatus(checkedAt: string | null, now: string): boolean {
+  if (!isValidIsoUtcTimestamp(checkedAt)) return false;
+  const age = Date.parse(now) - Date.parse(checkedAt);
+  return age >= 0 && age < STAR_PROMPT_POLICY.githubStatus.cacheTtlDays * DAY_MS;
+}
+
 export function evaluateStarPromptEligibility(
   state: StarPromptState,
   context: StarPromptEvaluationContext,
@@ -557,9 +573,8 @@ export function evaluateStarPromptEligibility(
     return { eligible: false, action: "omit", reason: "invalid-state" };
   }
 
-  if (!isValidIsoUtcTimestamp(context.now)) {
-    return { eligible: false, action: "omit", reason: "invalid-clock" };
-  }
+  const omitted = getStarPromptContextOmission(context);
+  if (omitted) return { eligible: false, action: "omit", reason: omitted };
 
   const nowMs = Date.parse(context.now);
   if (state.lastSuccessAt !== null && nowMs < Date.parse(state.lastSuccessAt)) {
@@ -567,30 +582,10 @@ export function evaluateStarPromptEligibility(
   }
 
   const policy = STAR_PROMPT_POLICY;
-  if (isSuppressedEnvironment(context.env, policy)) {
-    return { eligible: false, action: "omit", reason: "suppressed-environment" };
-  }
-
-  if (context.inApprovalFlow) {
-    return { eligible: false, action: "omit", reason: "approval-flow" };
-  }
-
-  if (!context.afterSuccess) {
-    return { eligible: false, action: "omit", reason: "not-after-success" };
-  }
-
-  const surfacePolicy = policy.presentation.surfaces[context.surface];
-  if (!surfacePolicy?.supported) {
-    return { eligible: false, action: "omit", reason: "unsupported-surface" };
-  }
-
-  const cacheAge = state.starStatus.checkedAt === null
-    ? Infinity
-    : nowMs - Date.parse(state.starStatus.checkedAt);
   if (
     state.starStatus.authorizedCheckPermitted &&
     state.starStatus.status === "starred" &&
-    cacheAge >= 0 && cacheAge < policy.githubStatus.cacheTtlDays * DAY_MS
+    isFreshStarPromptStatus(state.starStatus.checkedAt, context.now)
   ) {
     return { eligible: false, action: "omit", reason: "already-starred" };
   }
