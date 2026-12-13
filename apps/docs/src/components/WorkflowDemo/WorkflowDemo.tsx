@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, type RefObject } from "react";
-import styles from "./EnglishOverview.module.scss";
+import styles from "./WorkflowDemo.module.scss";
 
 export function WorkflowDemo() {
   const figure = useRef<HTMLElement>(null);
@@ -9,7 +9,7 @@ export function WorkflowDemo() {
     <figure
       ref={figure}
       className={styles["demo-wrap"]}
-      aria-labelledby="demo-caption"
+      aria-label="Framekit workflow illustration"
     >
       <div data-workflow-demo className={styles["demo"]}>
         <div className={styles["demo-bar"]}>
@@ -19,7 +19,7 @@ export function WorkflowDemo() {
             <i></i>
           </div>
           <span>Framekit / A conversation before the cut</span>
-          <span className={styles["demo-label"]}>Concept</span>
+          <span className={styles["demo-label"]}>Illustration</span>
         </div>
         <div className={styles["demo-body"]}>
           <aside
@@ -112,13 +112,6 @@ export function WorkflowDemo() {
           </div>
         </div>
       </div>
-      <figcaption className={styles["demo-caption"]} id="demo-caption">
-        <span>
-          Workflow illustration · A visual explanation of Framekit, not an
-          application screenshot.
-        </span>
-        <span>Inspect. Preview. Execute. Verify.</span>
-      </figcaption>
     </figure>
   );
 }

@@ -1,8 +1,8 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
-import { loadContributors, loadFunding } from "../lib/github-community";
+import { loadContributors, loadFunding } from "../../lib/github-community";
 import { GitHubCommunity } from "./GitHubCommunity";
-vi.mock("../lib/github-community", () => ({
+vi.mock("../../lib/github-community", () => ({
   loadContributors: vi.fn(),
   loadFunding: vi.fn(),
 }));
@@ -55,13 +55,13 @@ it("offers contribution and funding navigation for empty successful responses", 
   vi.mocked(loadContributors).mockResolvedValue([]);
   vi.mocked(loadFunding).mockResolvedValue([]);
   render(<GitHubCommunity />);
-  expect(await screen.findByText(/No public contributors/)).toBeInTheDocument();
   expect(
-    screen.getByRole("link", { name: "View funding options" }),
+    await screen.findByRole("link", { name: "View funding options" }),
   ).toHaveAttribute(
     "href",
     "https://github.com/morshoto/framekit/blob/main/.github/FUNDING.yml",
   );
+  expect(screen.getByText("Contributors are listed on GitHub.")).toBeInTheDocument();
   expect(
     screen.getByRole("link", { name: /Become a contributor/ }),
   ).toHaveAttribute("href", "/en/docs/development");

@@ -29,7 +29,7 @@ test('reduced motion shortens animations and transitions on content and pseudo-e
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.goto(`${site}/`);
   const heading = page.getByRole('heading', { level: 1 });
-  const start = page.getByRole('link', { name: 'Get started' }).first();
+  const start = page.getByRole('link', { name: 'Try a sample edit' }).first();
   expect(await heading.evaluate(element => parseFloat(getComputedStyle(element).animationDuration))).toBeGreaterThan(0.1);
   expect(await start.evaluate(element => parseFloat(getComputedStyle(element).transitionDuration))).toBeGreaterThan(0.1);
   // Give a content pseudo-element authored motion even when the component opts out of it.
@@ -71,11 +71,11 @@ test('keyboard users can skip the Docs navigation with a visible focus indicator
 
 test('keyboard users can activate the landing CTA', async ({ page, site }) => {
   await page.goto(`${site}/`);
-  const start = page.getByRole('link', { name: 'Get started' }).first();
+  const start = page.getByRole('link', { name: 'Try a sample edit' }).first();
   await tabTo(page, start);
   expect(await start.evaluate(element => getComputedStyle(element).outlineStyle)).toBe('solid');
   await page.keyboard.press('Enter');
-  await expect(page).toHaveURL(/\/en\/docs\/installation\/$/);
+  await expect(page).toHaveURL(/\/en\/docs\/introduction\/#make-your-first-edit$/);
 });
 
 test('keyboard users can open and dismiss mobile Docs navigation and search', async ({ page, site }) => {

@@ -1,0 +1,28 @@
+.display {
+  font-size: clamp(2.625rem, 5.5vw, 4.5rem);
+  font-weight: 600;
+  letter-spacing: -0.06em;
+  line-height: 1.14;
+  text-wrap: balance;
+}
+
+.lead {
+  font-size: 1.0625rem;
+  color: var(--text-muted);
+  line-height: 1.85;
+  text-wrap: balance;
+}
+
+@media (max-width: 1000px) {
+  .display { font-size: 3.75rem; }
+}
+
+@media (max-width: 800px) {
+  .display { font-size: 3.25rem; }
+  .lead { font-size: 1rem; }
+}
+
+@media (max-width: 580px) {
+  .display { font-size: clamp(2.375rem, 9vw, 3.125rem); }
+  .lead { font-size: 0.875rem; }
+}

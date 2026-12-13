@@ -57,7 +57,7 @@ export function validatePages(entries: Page[]) {
   }
 }
 const englishDescriptions: Record<string, string> = {
-  introduction: 'Learn what Framekit does and choose an editing path.',
+  introduction: 'Preview, approve, and verify a first edit with Framekit.',
   installation: 'Install Framekit and prepare your environment.',
   'quick-start': 'Connect an MCP client and inspect your editing capabilities.',
   'getting-started': 'Set up a development checkout and run the fixture server.',
@@ -80,7 +80,7 @@ const englishDescriptions: Record<string, string> = {
   architecture: 'Understand Framekit components and dependency boundaries.',
 };
 const japaneseDescriptions: Record<string, string> = {
-  introduction: 'Framekit の基本と、用途に合った編集方法を紹介します。',
+  introduction: 'Framekit で最初の編集をプレビューし、書き出した動画を確認します。',
   installation: '必要な環境を確認し、Framekit をインストールします。',
   'quick-start': 'Codex から接続状態と使える編集機能を確認します。',
   'getting-started': '開発環境でフィクスチャサーバーを起動し、応答を確認します。',

@@ -3074,8 +3074,23 @@
   },
   "recordedAtCommit": "37a92fa1",
   "addedTestNames": {
+    "tests/integration/cli-dev-doctor.test.ts": [
+      "\"Windows runtime diagnostics discovers media tools without spawning them\"",
+      "\"interrupting the consumer doctor stops its version probes\"",
+      "\"consumer doctor rejects dangling state links and accepts directory links\"",
+      "\"consumer doctor probes the configured render executables\"",
+      "\"consumer doctor reports prerequisites without creating state or exposing paths\"",
+      "\"consumer doctor times out a nonresponsive version probe and discards its output\"",
+      "\"support report allowlists local facts under network and subprocess denial\"",
+      "\"support report refuses malformed arguments and existing files without echoing paths\"",
+      "\"support report stages Windows drive-relative output beside the destination\"",
+      "\"support report recognizes empty POSIX PATH entries without executing tools\"",
+      "\"support report discovers configured media tools without running them\""
+    ],
     "tests/documentation/check-docs.test.mjs": [
-      "\"both README entry points lead to the verified example and onboarding\""
+      "\"both README entry points lead to the verified example and onboarding\"",
+      "\"Docs component files live inside component folders\"",
+      "\"Docs component folders require separate source, index, styles, story, and test files\""
     ],
     "tests/integration/render-and-verify.test.ts": [
       "\"verification rejects a fully black replacement of a bright source but permits intended black\"",
