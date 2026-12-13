@@ -821,3 +821,129 @@ test("multi-cut delivery verification enforces multiple ordered primary cuts, ba
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("versioned delivery verification compares cut order, ranges, title, and music against an independent semantic reference", async () => {
+  const root = await createTempDir();
+  try {
+    const multi = await createMultiCutDeliveryFixture(root);
+    const validReference = {
+      schemaVersion: 1,
+      primaryCuts: [
+        {
+          sourceDigest: multi.digestA,
+          timelineStart: { value: "0", timescale: "1" },
+          timelineDuration: { value: "3", timescale: "1" },
+          sourceStart: { value: "1", timescale: "1" },
+          sourceDuration: { value: "3", timescale: "1" },
+        },
+        {
+          sourceDigest: multi.digestB,
+          timelineStart: { value: "3", timescale: "1" },
+          timelineDuration: { value: "3", timescale: "1" },
+          sourceStart: { value: "2", timescale: "1" },
+          sourceDuration: { value: "3", timescale: "1" },
+        },
+      ],
+      titles: [
+        {
+          text: "FRAMEKIT MULTI-CUT",
+          timelineStart: { value: "1", timescale: "1" },
+          timelineDuration: { value: "2", timescale: "1" },
+        },
+      ],
+      music: [
+        {
+          sourceDigest: multi.musicDigest,
+          timelineStart: { value: "0", timescale: "1" },
+          timelineDuration: { value: "6", timescale: "1" },
+          sourceStart: { value: "0", timescale: "1" },
+          sourceDuration: { value: "6", timescale: "1" },
+        },
+      ],
+    };
+    const referencePath = join(root, "reference.json");
+    const referenceJson = JSON.stringify(validReference, null, 2);
+    await writeFile(referencePath, referenceJson);
+
+    const report = await verifyVersionedDelivery(
+      multi.storePath,
+      multi.revisionId,
+      multi.envelopeDigest,
+      { requireMultiCut: true, referencePath },
+    );
+    assert.equal(report.offlineRevision, "PASS");
+    assert.equal(report.nativeAcceptance, "BLOCKED");
+    assert.equal(report.multiCutCoverage, "PASS");
+    assert.equal(report.referenceComparison, "PASS");
+    assert.equal(report.referenceSha256, sha256Hex(referenceJson));
+
+    // Also accept equivalent reduced/unreduced rational representations (e.g. 90/30 == 3/1).
+    const scaledRef = structuredClone(validReference);
+    scaledRef.primaryCuts[0]!.timelineDuration = { value: "90", timescale: "30" };
+    await writeFile(referencePath, JSON.stringify(scaledRef));
+    const scaledReport = await verifyVersionedDelivery(
+      multi.storePath,
+      multi.revisionId,
+      multi.envelopeDigest,
+      { requireMultiCut: true, referencePath },
+    );
+    assert.equal(scaledReport.referenceComparison, "PASS");
+
+    const mismatches: Array<[string, typeof validReference]> = [
+      ["swapped cut order", {
+        ...structuredClone(validReference),
+        primaryCuts: [
+          { ...validReference.primaryCuts[1]!, timelineStart: { value: "0", timescale: "1" } },
+          { ...validReference.primaryCuts[0]!, timelineStart: { value: "3", timescale: "1" } },
+        ],
+      }],
+      ["altered sourceStart", (() => {
+        const ref = structuredClone(validReference);
+        ref.primaryCuts[0]!.sourceStart = { value: "0", timescale: "1" };
+        return ref;
+      })()],
+      ["altered timelineDuration", (() => {
+        const ref = structuredClone(validReference);
+        ref.primaryCuts[1]!.timelineDuration = { value: "2", timescale: "1" };
+        return ref;
+      })()],
+      ["altered title text", (() => {
+        const ref = structuredClone(validReference);
+        ref.titles[0]!.text = "WRONG TITLE";
+        return ref;
+      })()],
+      ["altered music digest", (() => {
+        const ref = structuredClone(validReference);
+        ref.music[0]!.sourceDigest = "f".repeat(64);
+        return ref;
+      })()],
+    ];
+
+    for (const [label, invalid] of mismatches) {
+      await writeFile(referencePath, JSON.stringify(invalid));
+      await assert.rejects(
+        () => verifyVersionedDelivery(
+          multi.storePath,
+          multi.revisionId,
+          multi.envelopeDigest,
+          { requireMultiCut: true, referencePath },
+        ),
+        /DELIVERY_REFERENCE_MISMATCH/,
+        label,
+      );
+    }
+
+    await writeFile(referencePath, JSON.stringify({ schemaVersion: 1, primaryCuts: [] }));
+    await assert.rejects(
+      () => verifyVersionedDelivery(
+        multi.storePath,
+        multi.revisionId,
+        multi.envelopeDigest,
+        { requireMultiCut: true, referencePath },
+      ),
+      /DELIVERY_REFERENCE_INVALID/,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

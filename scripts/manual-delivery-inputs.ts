@@ -124,14 +124,137 @@ export async function verifyDeliveryInputs(pinsPath: string) {
 
 export interface VerifyVersionedDeliveryOptions {
   requireMultiCut?: boolean;
+  referencePath?: string;
 }
 
-function compareRationalTime(
-  left: { value: string; timescale: string },
-  right: { value: string; timescale: string },
-): number {
+const rationalTimeSchema = z.strictObject({
+  value: z.string().regex(/^-?\d+$/),
+  timescale: z.string().regex(/^[1-9]\d*$/),
+});
+
+const deliveryReferenceSchema = z.strictObject({
+  schemaVersion: z.literal(1),
+  primaryCuts: z.array(z.strictObject({
+    sourceDigest: sha256,
+    timelineStart: rationalTimeSchema,
+    timelineDuration: rationalTimeSchema,
+    sourceStart: rationalTimeSchema,
+    sourceDuration: rationalTimeSchema,
+  })).min(1),
+  titles: z.array(z.strictObject({
+    text: z.string().min(1),
+    timelineStart: rationalTimeSchema,
+    timelineDuration: rationalTimeSchema,
+  })),
+  music: z.array(z.strictObject({
+    sourceDigest: sha256,
+    timelineStart: rationalTimeSchema,
+    timelineDuration: rationalTimeSchema,
+    sourceStart: rationalTimeSchema,
+    sourceDuration: rationalTimeSchema,
+  })),
+});
+
+type RationalTimeLike = { value: string; timescale: string };
+
+function compareRationalTime(left: RationalTimeLike, right: RationalTimeLike): number {
   const diff = BigInt(left.value) * BigInt(right.timescale) - BigInt(right.value) * BigInt(left.timescale);
   return diff < 0n ? -1 : diff > 0n ? 1 : 0;
+}
+
+function sameRationalTime(left: RationalTimeLike | undefined, right: RationalTimeLike): boolean {
+  return left !== undefined && compareRationalTime(left, right) === 0;
+}
+
+async function readRegularFileBytes(filePath: string, errorCode: string, label: string): Promise<Buffer> {
+  try {
+    const file = await open(resolve(filePath), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      if (!(await file.stat()).isFile()) throw new Error("Expected a regular file");
+      return await file.readFile();
+    } finally {
+      await file.close();
+    }
+  } catch (cause) {
+    throw new Error(`${errorCode}: ${label}`, { cause });
+  }
+}
+
+async function compareManifestAgainstReference(
+  referencePath: string,
+  orderedPrimaryCuts: Array<{
+    sourceDigest: string | undefined;
+    timelineRange: { startTime: RationalTimeLike; durationTime: RationalTimeLike };
+    sourceRange?: { startTime: RationalTimeLike; durationTime: RationalTimeLike };
+  }>,
+  orderedTitles: Array<{
+    titleText?: string;
+    timelineRange: { startTime: RationalTimeLike; durationTime: RationalTimeLike };
+  }>,
+  orderedMusic: Array<{
+    sourceDigest: string | undefined;
+    timelineRange: { startTime: RationalTimeLike; durationTime: RationalTimeLike };
+    sourceRange?: { startTime: RationalTimeLike; durationTime: RationalTimeLike };
+  }>,
+) {
+  const bytes = await readRegularFileBytes(referencePath, "DELIVERY_REFERENCE_UNAVAILABLE", "independent reference");
+  const parsed = deliveryReferenceSchema.safeParse(parseJson(bytes.toString("utf8"), "DELIVERY_REFERENCE_INVALID"));
+  if (!parsed.success) throw new Error(`DELIVERY_REFERENCE_INVALID: ${z.prettifyError(parsed.error)}`);
+  const reference = parsed.data;
+
+  if (orderedPrimaryCuts.length !== reference.primaryCuts.length) {
+    throw new Error(
+      `DELIVERY_REFERENCE_MISMATCH: primary cut count (${orderedPrimaryCuts.length} !== ${reference.primaryCuts.length})`,
+    );
+  }
+  for (let i = 0; i < reference.primaryCuts.length; i++) {
+    const expected = reference.primaryCuts[i]!;
+    const actual = orderedPrimaryCuts[i]!;
+    if (actual.sourceDigest !== expected.sourceDigest
+      || !sameRationalTime(actual.timelineRange.startTime, expected.timelineStart)
+      || !sameRationalTime(actual.timelineRange.durationTime, expected.timelineDuration)
+      || !sameRationalTime(actual.sourceRange?.startTime, expected.sourceStart)
+      || !sameRationalTime(actual.sourceRange?.durationTime, expected.sourceDuration)) {
+      throw new Error(`DELIVERY_REFERENCE_MISMATCH: primary cut ${i}`);
+    }
+  }
+
+  const expectedTitles = [...reference.titles].sort((left, right) =>
+    compareRationalTime(left.timelineStart, right.timelineStart) || left.text.localeCompare(right.text));
+  if (orderedTitles.length !== expectedTitles.length) {
+    throw new Error(`DELIVERY_REFERENCE_MISMATCH: title count (${orderedTitles.length} !== ${expectedTitles.length})`);
+  }
+  for (let i = 0; i < expectedTitles.length; i++) {
+    const expected = expectedTitles[i]!;
+    const actual = orderedTitles[i]!;
+    if (actual.titleText !== expected.text
+      || !sameRationalTime(actual.timelineRange.startTime, expected.timelineStart)
+      || !sameRationalTime(actual.timelineRange.durationTime, expected.timelineDuration)) {
+      throw new Error(`DELIVERY_REFERENCE_MISMATCH: title ${i}`);
+    }
+  }
+
+  const expectedMusic = [...reference.music].sort((left, right) =>
+    compareRationalTime(left.timelineStart, right.timelineStart) || left.sourceDigest.localeCompare(right.sourceDigest));
+  if (orderedMusic.length !== expectedMusic.length) {
+    throw new Error(`DELIVERY_REFERENCE_MISMATCH: music count (${orderedMusic.length} !== ${expectedMusic.length})`);
+  }
+  for (let i = 0; i < expectedMusic.length; i++) {
+    const expected = expectedMusic[i]!;
+    const actual = orderedMusic[i]!;
+    if (actual.sourceDigest !== expected.sourceDigest
+      || !sameRationalTime(actual.timelineRange.startTime, expected.timelineStart)
+      || !sameRationalTime(actual.timelineRange.durationTime, expected.timelineDuration)
+      || !sameRationalTime(actual.sourceRange?.startTime, expected.sourceStart)
+      || !sameRationalTime(actual.sourceRange?.durationTime, expected.sourceDuration)) {
+      throw new Error(`DELIVERY_REFERENCE_MISMATCH: music ${i}`);
+    }
+  }
+
+  return {
+    referenceComparison: "PASS" as const,
+    referenceSha256: createHash("sha256").update(bytes).digest("hex"),
+  };
 }
 
 /** Verify one immutable delivery revision and its published XML and local sources. */
@@ -183,8 +306,23 @@ export async function verifyVersionedDelivery(
       timelineRange: occ.timelineRange,
       sourceRange: occ.sourceRange,
     }));
-  const titleCount = manifest.occurrences.filter((occ) => occ.role === "title").length;
-  const musicCount = manifest.occurrences.filter((occ) => occ.role === "music").length;
+  const orderedTitles = manifest.occurrences
+    .filter((occ) => occ.role === "title")
+    .sort((left, right) =>
+      compareRationalTime(left.timelineRange.startTime, right.timelineRange.startTime)
+      || (left.titleText ?? "").localeCompare(right.titleText ?? ""));
+  const orderedMusic = manifest.occurrences
+    .filter((occ) => occ.role === "music")
+    .map((occ) => ({
+      sourceDigest: occ.originalSourceMediaId ? sourceDigests[occ.originalSourceMediaId] : undefined,
+      timelineRange: occ.timelineRange,
+      sourceRange: occ.sourceRange,
+    }))
+    .sort((left, right) =>
+      compareRationalTime(left.timelineRange.startTime, right.timelineRange.startTime)
+      || (left.sourceDigest ?? "").localeCompare(right.sourceDigest ?? ""));
+  const titleCount = orderedTitles.length;
+  const musicCount = orderedMusic.length;
   const multiCutCoverage = orderedPrimaryCuts.length >= 2 && titleCount >= 1 && musicCount >= 1
     ? ("PASS" as const)
     : orderedPrimaryCuts.length < 2
@@ -195,6 +333,9 @@ export async function verifyVersionedDelivery(
       `DELIVERY_REVISION_MULTI_CUT_REQUIRED: expected >=2 primary video cuts, >=1 basic title, and >=1 music occurrence (found cuts=${orderedPrimaryCuts.length}, titles=${titleCount}, music=${musicCount})`,
     );
   }
+  const referenceCheck = options.referencePath
+    ? await compareManifestAgainstReference(options.referencePath, orderedPrimaryCuts, orderedTitles, orderedMusic)
+    : undefined;
 
   return {
     offlineRevision: "PASS" as const,
@@ -204,6 +345,7 @@ export async function verifyVersionedDelivery(
     orderedPrimaryCuts,
     titleCount,
     musicCount,
+    ...(referenceCheck ?? {}),
     revisionId,
     project: envelope.project,
     envelopeDigest: envelope.envelopeDigest,
