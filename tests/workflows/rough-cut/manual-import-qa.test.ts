@@ -519,3 +519,26 @@ test("delivery input pins require an independent reference and unambiguous sourc
     await assert.rejects(() => verifyDeliveryInputs(manifestPath), /DELIVERY_INPUT_PINS_INVALID/);
   }
 });
+
+test("delivery inputs CLI documents multi-cut and reference flags and rejects malformed options", async () => {
+  const run = promisify(execFile);
+  const script = join(process.cwd(), "scripts/manual-delivery-inputs.ts");
+  await assert.rejects(
+    run(process.execPath, ["--import", "tsx", script]),
+    (error: unknown) => {
+      const err = error as { code?: number; stderr?: string };
+      return err.code === 2
+        && typeof err.stderr === "string"
+        && err.stderr.includes("--require-multi-cut")
+        && err.stderr.includes("--reference");
+    },
+  );
+  await assert.rejects(
+    run(process.execPath, ["--import", "tsx", script, "versioned", "/tmp/store", "rev-1", "sha256:abc", "--reference"]),
+    { code: 2 },
+  );
+  await assert.rejects(
+    run(process.execPath, ["--import", "tsx", script, "versioned", "/tmp/store", "rev-1", "sha256:abc", "--unknown"]),
+    { code: 2 },
+  );
+});

@@ -360,15 +360,34 @@ export async function verifyVersionedDelivery(
   };
 }
 
+function parseVersionedOptions(flags: string[]): VerifyVersionedDeliveryOptions | null {
+  const options: VerifyVersionedDeliveryOptions = {};
+  for (let i = 0; i < flags.length; i++) {
+    const flag = flags[i];
+    if (flag === "--require-multi-cut") {
+      options.requireMultiCut = true;
+    } else if (flag === "--reference") {
+      const next = flags[i + 1];
+      if (!next || next.startsWith("--") || options.referencePath !== undefined) return null;
+      options.referencePath = next;
+      i++;
+    } else {
+      return null;
+    }
+  }
+  return options;
+}
+
 async function main(args: string[]) {
-  if (args[0] === "versioned" && args.length === 4) {
-    const [, storePath, revisionId, digest] = args;
-    return verifyVersionedDelivery(storePath!, revisionId!, digest!);
+  if (args[0] === "versioned" && args.length >= 4) {
+    const [, storePath, revisionId, digest, ...flags] = args;
+    const options = parseVersionedOptions(flags);
+    if (options) return verifyVersionedDelivery(storePath!, revisionId!, digest!, options);
   }
   if (args.length === 1 && args[0] !== "versioned") return verifyDeliveryInputs(args[0]!);
   console.error([
     "Usage: node --import tsx scripts/manual-delivery-inputs.ts PINS_JSON",
-    "       node --import tsx scripts/manual-delivery-inputs.ts versioned STORE_DIRECTORY REVISION_ID ENVELOPE_DIGEST",
+    "       node --import tsx scripts/manual-delivery-inputs.ts versioned STORE_DIRECTORY REVISION_ID ENVELOPE_DIGEST [--require-multi-cut] [--reference REFERENCE_JSON]",
   ].join("\n"));
   process.exitCode = 2;
 }
