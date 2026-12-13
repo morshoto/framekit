@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { link, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -247,4 +247,89 @@ test("manual handoff CLI emits a reviewable report and nonzero exit for failed e
     assert.equal(JSON.parse(error.stdout).checks.inventory.status, "FAIL");
     return true;
   });
+});
+
+
+const integrityScript = fileURLToPath(new URL("../../../scripts/manual-handoff-integrity.ts", import.meta.url));
+const runIntegrity = (...args: string[]) => promisify(execFile)(process.execPath, ["--import", "tsx", integrityScript, ...args]);
+
+async function portableFixture(t: TestContext) {
+  const { options, save, directory } = await fixture(t);
+  await rename(options.manifest, join(directory, "preservation.json"));
+  await rename(options.postSentinel, join(directory, "post-sentinel.fcpxml"));
+  await save("session.json", JSON.stringify({ kind: "synthetic-rehearsal" }));
+  await mkdir(join(directory, "observations"));
+  await save("observations/inventory.txt", "Synthetic inventory observations");
+  const packDir = join(directory, "pack");
+  const pack = () => runIntegrity("pack", directory, options.manifestSha256, packDir);
+  return { options, directory, packDir, pack };
+}
+
+function checkCliFailure(error: unknown) {
+  assert.equal((error as { code?: number }).code, 1);
+  const report = JSON.parse((error as { stdout: string }).stdout);
+  assert.notEqual(report.status, "PASS");
+  assert.equal(report.nativeAcceptance, "UNVERIFIED");
+  return true;
+}
+
+test("manual handoff pack retains raw inputs and verifies after relocation", async (t) => {
+  const { options, directory, packDir, pack } = await portableFixture(t);
+  const { packManifestSha256, status } = JSON.parse((await pack()).stdout);
+  assert.equal(status, "PASS");
+  assert.match(packManifestSha256, /^[a-f0-9]{64}$/);
+  for (const name of ["preservation.json", "baseline.fcpxml", "post-sentinel.fcpxml", "session.json"]) {
+    assert.deepEqual(await readFile(join(packDir, name)), await readFile(join(directory, name)));
+  }
+  const otherDirectory = await mkdtemp(join(tmpdir(), "framekit-handoff-review-"));
+  t.after(() => rm(otherDirectory, { recursive: true, force: true }));
+  const relocated = join(otherDirectory, "relocated");
+  await rename(packDir, relocated);
+  await rm(directory, { recursive: true });
+  const report = JSON.parse((await runIntegrity("verify-pack", relocated, packManifestSha256)).stdout);
+  assert.equal(report.status, "PASS");
+  assert.equal(report.nativeAcceptance, "UNVERIFIED");
+  assert.equal(report.hashes.reviewManifest, options.manifestSha256);
+  assert.equal(report.checks.sources.status, "PASS");
+});
+
+test("manual handoff pack rejects tampering, missing evidence, and symlink payloads", async (t) => {
+  const { directory, packDir, pack } = await portableFixture(t);
+  const { packManifestSha256 } = JSON.parse((await pack()).stdout);
+  const verify = (sha = packManifestSha256) => runIntegrity("verify-pack", packDir, sha);
+  await assert.rejects(verify("0".repeat(64)), checkCliFailure);
+  await assert.rejects(pack(), checkCliFailure);
+
+  const post = join(packDir, "post-sentinel.fcpxml");
+  const bytes = await readFile(post);
+  await writeFile(post, Buffer.concat([bytes, Buffer.from("\n")]));
+  await assert.rejects(verify(), checkCliFailure);
+  await writeFile(post, bytes);
+
+  await rm(post);
+  await assert.rejects(verify(), checkCliFailure);
+  await symlink(join(directory, "post-sentinel.fcpxml"), post);
+  await assert.rejects(verify(), checkCliFailure);
+});
+
+test("manual handoff pack refuses a baseline and post export from the same file", async (t) => {
+  const { directory, pack } = await portableFixture(t);
+  const post = join(directory, "post-sentinel.fcpxml");
+  await rm(post);
+  await link(join(directory, "baseline.fcpxml"), post);
+  await assert.rejects(pack(), checkCliFailure);
+});
+
+test("manual handoff pack runs the preservation checks on the captured inventory", async (t) => {
+  const { directory, pack, packDir } = await portableFixture(t);
+  await writeFile(join(directory, "post-inventory.json"), inventory([a, b, c, existing, identity("unexpected")]));
+  await assert.rejects(pack(), (error: { code: number; stdout: string }) => {
+    assert.equal(error.code, 1);
+    const result = JSON.parse(error.stdout);
+    assert.equal(result.checks.inventory.status, "FAIL");
+    assert.match(result.packManifestSha256, /^[a-f0-9]{64}$/);
+    return true;
+  });
+  const sha = digest(await readFile(join(packDir, "pack.json"), "utf8"));
+  await assert.rejects(runIntegrity("verify-pack", packDir, sha), checkCliFailure);
 });
