@@ -122,8 +122,25 @@ export async function verifyDeliveryInputs(pinsPath: string) {
   };
 }
 
+export interface VerifyVersionedDeliveryOptions {
+  requireMultiCut?: boolean;
+}
+
+function compareRationalTime(
+  left: { value: string; timescale: string },
+  right: { value: string; timescale: string },
+): number {
+  const diff = BigInt(left.value) * BigInt(right.timescale) - BigInt(right.value) * BigInt(left.timescale);
+  return diff < 0n ? -1 : diff > 0n ? 1 : 0;
+}
+
 /** Verify one immutable delivery revision and its published XML and local sources. */
-export async function verifyVersionedDelivery(storePath: string, revisionId: string, expectedEnvelopeDigest: string) {
+export async function verifyVersionedDelivery(
+  storePath: string,
+  revisionId: string,
+  expectedEnvelopeDigest: string,
+  options: VerifyVersionedDeliveryOptions = {},
+) {
   const { envelope } = await new FileInterchangeRevisionStore(resolve(storePath)).read(revisionId, {
     verifyPublishedOutput: true,
   });
@@ -153,9 +170,40 @@ export async function verifyVersionedDelivery(storePath: string, revisionId: str
   }
   for (const { identity } of manifest.originalSources) await verifyLocalMediaSource(identity);
 
+  const sourceDigests = Object.fromEntries(
+    manifest.originalSources.map(({ identity }) => [identity.mediaId, identity.sourceDigest]),
+  );
+  const orderedPrimaryCuts = manifest.occurrences
+    .filter((occ) => occ.role === "video" && (occ.lane === undefined || occ.lane === 0))
+    .sort((left, right) => compareRationalTime(left.timelineRange.startTime, right.timelineRange.startTime))
+    .map((occ) => ({
+      occurrenceId: occ.occurrenceId,
+      mediaId: occ.originalSourceMediaId,
+      sourceDigest: occ.originalSourceMediaId ? sourceDigests[occ.originalSourceMediaId] : undefined,
+      timelineRange: occ.timelineRange,
+      sourceRange: occ.sourceRange,
+    }));
+  const titleCount = manifest.occurrences.filter((occ) => occ.role === "title").length;
+  const musicCount = manifest.occurrences.filter((occ) => occ.role === "music").length;
+  const multiCutCoverage = orderedPrimaryCuts.length >= 2 && titleCount >= 1 && musicCount >= 1
+    ? ("PASS" as const)
+    : orderedPrimaryCuts.length < 2
+      ? ("UNVERIFIED_SINGLE_CUT" as const)
+      : ("UNVERIFIED_INCOMPLETE_ELEMENTS" as const);
+  if (options.requireMultiCut && multiCutCoverage !== "PASS") {
+    throw new Error(
+      `DELIVERY_REVISION_MULTI_CUT_REQUIRED: expected >=2 primary video cuts, >=1 basic title, and >=1 music occurrence (found cuts=${orderedPrimaryCuts.length}, titles=${titleCount}, music=${musicCount})`,
+    );
+  }
+
   return {
     offlineRevision: "PASS" as const,
     nativeAcceptance: "BLOCKED" as const,
+    multiCutCoverage,
+    primaryVideoCutCount: orderedPrimaryCuts.length,
+    orderedPrimaryCuts,
+    titleCount,
+    musicCount,
     revisionId,
     project: envelope.project,
     envelopeDigest: envelope.envelopeDigest,
@@ -166,7 +214,7 @@ export async function verifyVersionedDelivery(storePath: string, revisionId: str
     nativeLimitations: manifest.degradedFeatures,
     briefDigest: acceptedBrief.digest,
     selectionDigest: envelope.lineage.selectionRef?.selectionDigest,
-    sourceDigests: Object.fromEntries(manifest.originalSources.map(({ identity }) => [identity.mediaId, identity.sourceDigest])),
+    sourceDigests,
   };
 }
 
