@@ -230,17 +230,19 @@ and [Export File](https://support.apple.com/guide/final-cut-pro/export-final-mas
 
 ##### Offline contributor checks
 
-Run the preservation verifier tests with synthetic inputs on any platform
-that supports the repository test toolchain. The regular PR test suite also
-runs them.
+This short QA check runs on any platform that supports the repository toolchain.
 
 ```sh
-pnpm test --file tests/workflows/rough-cut/manual-handoff-integrity.test.ts
+pnpm run test:manual-handoff-qa
 ```
 
-The tests cover project inventory, sentinel XML semantics, original-media
-bindings and hashes, and incomplete evidence. Contributors can also rerun
-the verifier against an approved evidence bundle using the command below.
+It checks delayed replies and reservation retention with a simulated receiver
+and local fixtures. It also checks duplicate project and sequence UIDs,
+sentinel timing, source integrity, and evidence-pack verification after
+relocation. The regular PR test suite runs the same tests. Measure Final Cut
+latency during the manual QA below.
+
+Contributors can also rerun the verifier against an approved evidence bundle.
 Keep the reviewed manifest digest and input bytes intact, and run where
 the original file URLs resolve to the captured media. Preserve raw captures
 when preparing sanitized or relocated copies and record the changes and
@@ -266,10 +268,15 @@ session/
 
 In `session.json`, record the candidate commit/tree and verifier commit,
 operator and reviewer identities, macOS and Final Cut version/build, approved
-library/event and operations, capture times, and evidence linking the two
-exports to the same sentinel. Retain the raw observations that support the
-inventory's completeness and any UIDs absent from the XML in
-`observations/`, using flat regular files.
+library/event and operations, capture times with timezone, and evidence linking
+the two exports to the same sentinel. Note when each import and export starts
+and when the new project or export becomes visible. Record the elapsed time
+and any unexpected waiting, prompts, or focus changes you observe. These
+observations describe the operator experience. Use the XML to compare the
+project's clip and timeline timing.
+
+Retain the raw observations that support the inventory's completeness and
+any UIDs absent from the XML in `observations/`, using flat regular files.
 
 After the post-import capture, run from the verifier checkout:
 
@@ -304,9 +311,10 @@ unverified.
 
 The [preservation gate](https://github.com/morshoto/framekit/issues/831)
 requires a fresh before/after capture on the exact candidate and disposable
-target. A maintainer or volunteer with a suitable Final Cut environment
-performs the run and an independent reviewer verifies the evidence. Before
-interacting with Final Cut, establish the supported
+target. A maintainer or OSS collaborator runs the manual QA on an available
+Mac when it meets the safety requirements below. An independent reviewer
+verifies the evidence pack on their own machine. Before interacting with
+Final Cut, establish the supported
 receiver and writer safety guarantees from
 [#670](https://github.com/morshoto/framekit/issues/670),
 [#676](https://github.com/morshoto/framekit/issues/676), and
