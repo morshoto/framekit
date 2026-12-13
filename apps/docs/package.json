@@ -40,6 +40,7 @@
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",
     "@playwright/test": "1.65.1",
+    "@storybook/addon-docs": "10.6.9",
     "@storybook/addon-themes": "10.6.9",
     "@storybook/nextjs-vite": "10.6.9",
     "@testing-library/dom": "10.4.2",

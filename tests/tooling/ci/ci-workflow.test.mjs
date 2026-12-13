@@ -29,13 +29,22 @@ test('the existing required test context runs the full deterministic inventory b
   assert.equal(command(action('test'), 'pnpm run evaluate').if, "${{ inputs.validation-level == 'full' }}");
 });
 
-test('Docs checks run once and both export profiles remain covered', () => {
+test('Docs checks run once and cover production and beta exports', () => {
   const foundation = jobs['docs-foundation'], exports = jobs['docs-export'];
   assert.equal(foundation.strategy, undefined);
   assert.ok(command(foundation.steps, 'pnpm --filter @framekit/docs typecheck'));
   assert.equal(foundation.steps.filter(step => step.run?.startsWith('pnpm --filter @framekit/docs test ')).length, 1);
   assert.equal(exports.steps.some(step => /@framekit\/docs (typecheck|test )/.test(step.run ?? '')), false);
-  assert.deepEqual(exports.strategy.matrix.include, [{ profile: 'root', base_path: '' }, { profile: 'project', base_path: '/framekit' }]);
+  assert.deepEqual(exports.strategy.matrix.include, [
+    { profile: 'root', base_path: '' },
+    { profile: 'project', base_path: '/framekit' },
+    { profile: 'beta', base_path: '', origin: 'https://docs-beta.example.com', noindex: '1' },
+  ]);
+  assert.deepEqual(exports.env, {
+    DOCS_BASE_PATH: '${{ matrix.base_path }}',
+    DOCS_SITE_ORIGIN: '${{ matrix.origin }}',
+    DOCS_NOINDEX: '${{ matrix.noindex }}',
+  });
   for (const job of [foundation, exports]) {
     assert.equal(job.needs, 'docs-changes');
     assert.ok(job.if.includes("needs.docs-changes.result != 'success'"));

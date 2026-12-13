@@ -5,5 +5,5 @@ import styles from './LanguageSwitcher.module.scss';
 export interface LanguageSwitcherProps { locale: Locale; slug?: string }
 export function LanguageSwitcher({ locale, slug }: LanguageSwitcherProps) {
   const target = locale === 'en' ? 'ja' : 'en'; const destination = localeTarget(target, slug);
-  return <Link className={styles.link} href={destination.fallback ? `${destination.href}?fallback=1` : destination.href} hrefLang={target} aria-label={`${target === 'ja' ? '日本語' : 'English'}${destination.fallback ? ' (overview fallback)' : ''}`}>{target === 'ja' ? '日本語' : 'EN'}</Link>;
+  return <Link className={styles.link} href={destination.fallback ? `${destination.href}?fallback=1` : destination.href} hrefLang={target} aria-label={`${target === 'ja' ? '日本語' : 'English'}${destination.fallback ? ' (overview fallback)' : ''}`}>{target === 'ja' ? '日本語' : 'English'}</Link>;
 }

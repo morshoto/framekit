@@ -10,6 +10,7 @@ import type {
   TelemetryPlanOutcome,
   TelemetryRenderOutcome,
 } from "@framekit/runtime";
+import { recoverOriginalToolError } from "./tools/recovery-guidance.js";
 
 const ANALYSIS_TOOL_KINDS: Readonly<Record<string, TelemetryAnalysisKind>> = Object.freeze({
   "speech.analyze": "speech",
@@ -171,13 +172,14 @@ export function instrumentMcpServerTools(
 
       const durationSeconds = Math.max(0, (performance.now() - startedAt) / 1000);
       try {
+        const recoveryError = recoverOriginalToolError(result);
         recordMcpToolBoundary(telemetry, {
           toolName: name,
           editorMode,
           input: isPlainObject(input) ? input : undefined,
           result,
-          error: thrownError,
-          hasThrown,
+          error: thrownError ?? recoveryError,
+          hasThrown: hasThrown || recoveryError !== undefined,
           aborted: Boolean(context?.mcpReq?.signal?.aborted),
           durationSeconds,
         });
@@ -464,7 +466,9 @@ function recordNativeOperationMetrics(
     return;
   }
   if (outcome === "unavailable" || isBlockedNativePayload(payload)) {
-    telemetry.recordNativeOperation({ phase: "attempted", outcome: "unavailable" });
+    const uncertain = hasUnprovenNativeReservation(payload);
+    telemetry.recordNativeOperation({ phase: "attempted", outcome: uncertain ? "uncertain" : "unavailable" });
+    if (uncertain) telemetry.recordNativeOperation({ phase: "completed", outcome: "uncertain" });
     return;
   }
 
@@ -653,6 +657,11 @@ function isExplicitlyTerminalCompletedNativePayload(
   return isExplicitlyVerifiedNativePayload(payload);
 }
 
+function hasUnprovenNativeReservation(payload: Record<string, unknown> | undefined): boolean {
+  const reservation = payload?.recoveryReservation;
+  return isPlainObject(reservation) && reservation.reason === "native-quiescence-unproven";
+}
+
 function isUncertainNativePayload(payload: Record<string, unknown> | undefined): boolean {
   if (!payload) return false;
   const state = typeof payload.state === "string" ? payload.state : undefined;
@@ -662,6 +671,7 @@ function isUncertainNativePayload(payload: Record<string, unknown> | undefined):
   if (payload.uncertain === true || payload.partial === true || Boolean(payload.dispatchError)) return true;
   const readback = isPlainObject(payload.readback) ? payload.readback : undefined;
   if (readback?.status === "unverified") return true;
+  if (hasUnprovenNativeReservation(payload)) return true;
   if (payload.quiescence === "unproven" && !isExplicitlyVerifiedNativePayload(payload)) return true;
   return false;
 }

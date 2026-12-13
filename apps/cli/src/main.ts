@@ -187,6 +187,8 @@ function printHelp(): void {
     "Framekit local editor connection",
     "",
     "  framekit connect finalcut [--development] [--json]",
+    "  framekit doctor runtime [--json]",
+    "  framekit support report [--json] [--output NEW_FILE]",
     "  framekit doctor finalcut [--json]",
     "  framekit doctor dev [--profile fixture|headless|native] [--json]",
     "  framekit mcp --editor final-cut-live [--headless] [--development]",

@@ -8,8 +8,7 @@ import { isLocale } from '../../lib/i18n/locales';
 import { overviewMetadata } from '../../lib/docs/metadata';
 export async function generateMetadata({ params }: { params: Promise<{ lang: string }> }): Promise<Metadata> {
   const { lang } = await params; if (!isLocale(lang)) return {};
-  const base = process.env.DOCS_BASE_PATH || ''; const origin = process.env.DOCS_SITE_ORIGIN || 'https://morshoto.github.io';
-  return overviewMetadata(lang, origin, base);
+  return overviewMetadata(lang);
 }
 export default async function LocaleOverview({ params }: { params: Promise<{ lang: string }> }) {
   const { lang } = await params; if (!isLocale(lang)) notFound();

@@ -118,8 +118,14 @@ jobs:
             base_path: ''
           - profile: project
             base_path: /framekit
+          - profile: beta
+            base_path: ''
+            origin: https://docs-beta.example.com
+            noindex: '1'
     env:
       DOCS_BASE_PATH: ${{ matrix.base_path }}
+      DOCS_SITE_ORIGIN: ${{ matrix.origin }}
+      DOCS_NOINDEX: ${{ matrix.noindex }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: ./.github/action/setup
@@ -131,6 +137,12 @@ jobs:
       - name: Verify export
         shell: bash
         run: pnpm --filter @framekit/docs test:export 2>&1 | tee "$RUNNER_TEMP/docs-export.log"
+      - name: Install Chromium for Docs browser tests
+        if: matrix.profile != 'beta'
+        run: pnpm --filter @framekit/docs exec playwright install --with-deps chromium
+      - name: Verify Docs accessibility and browser behavior
+        if: matrix.profile != 'beta'
+        run: pnpm --filter @framekit/docs test:e2e --project=chromium --project=mobile-chromium --workers=2
       - name: Upload failed export diagnostics
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -140,6 +152,8 @@ jobs:
             ${{ runner.temp }}/docs-build.log
             ${{ runner.temp }}/docs-export.log
             apps/docs/.next/diagnostics/
+            apps/docs/artifacts/e2e-report/
+            apps/docs/artifacts/e2e-results/
           if-no-files-found: warn
           retention-days: 14
 
