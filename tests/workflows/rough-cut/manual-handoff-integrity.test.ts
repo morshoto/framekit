@@ -134,6 +134,38 @@ test("manual handoff rejects missing, changed, duplicate and unexpected projects
   }
 });
 
+test("manual handoff rejects duplicate sequence UIDs in the reviewed baseline", async (t) => {
+  const { options, manifest, save } = await fixture(t);
+  const ambiguousExisting = { ...existing, sequenceUid: a.sequenceUid };
+  manifest.baseline.inventory = await save("baseline-inventory.json", inventory([a, ambiguousExisting]));
+  const reviewed = await save("review.json", JSON.stringify(manifest));
+  await writeFile(options.postInventory, inventory([a, ambiguousExisting, b, c]));
+
+  const report = await verifyManualHandoffIntegrity({ ...options, manifestSha256: reviewed.sha256 });
+  assert.equal(report.checks.baseline.status, "UNVERIFIED");
+  assert.equal(report.status, "UNVERIFIED");
+});
+
+test("manual handoff rejects additions that reuse sequence UIDs without pinned sequence UIDs", async (t) => {
+  const { options, manifest, save } = await fixture(t);
+  const reviewed = await save("review.json", JSON.stringify({
+    ...manifest,
+    expectedAdditions: [b, c].map(({ name, libraryUid, eventUid, projectUid }) => ({
+      name, libraryUid, eventUid, projectUid,
+    })),
+  }));
+
+  for (const sequenceUid of [a.sequenceUid, c.sequenceUid]) {
+    await t.test(`addition reuses ${sequenceUid}`, async () => {
+      await writeFile(options.postInventory, inventory([a, existing, { ...b, sequenceUid }, c]));
+      const report = await verifyManualHandoffIntegrity({ ...options, manifestSha256: reviewed.sha256 });
+      assert.equal(report.checks.baseline.status, "PASS");
+      assert.equal(report.checks.inventory.status, "UNVERIFIED");
+      assert.equal(report.status, "UNVERIFIED");
+    });
+  }
+});
+
 test("manual handoff rejects changed sentinel identity, timing, order, title, audio and transitions", async (t) => {
   const { original, options } = await fixture(t);
   const mutations = [
