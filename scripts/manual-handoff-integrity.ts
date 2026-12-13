@@ -74,6 +74,8 @@ function readInventory(bytes: Buffer): Map<string, Project> {
   const { projects } = inventorySchema.parse(JSON.parse(decoder.decode(bytes)));
   const entries = new Map(projects.map((item) => [item.projectUid, item]));
   if (entries.size !== projects.length) throw new Error("Duplicate project identity in inventory");
+  const sequenceUids = new Set(projects.map(({ sequenceUid }) => sequenceUid));
+  if (sequenceUids.size !== projects.length) throw new Error("Duplicate sequence identity in inventory");
   return entries;
 }
 
