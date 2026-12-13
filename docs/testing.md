@@ -248,6 +248,58 @@ new digests for those copies. An offline pass establishes the comparison
 result for the supplied files. The release requires the native evidence
 described below.
 
+##### Portable evidence for an independent reviewer
+
+On the operator's Mac, prepare a session directory with this layout. Use
+synthetic media and neutral paths because the raw XML retains its original
+file URLs. Keep the reviewed manifest, pre-import captures, approved B/C XML,
+and sources at the locations recorded in the manifest.
+
+```text
+session/
+  preservation.json
+  post-inventory.json
+  post-sentinel.fcpxml
+  session.json
+  observations/
+```
+
+In `session.json`, record the candidate commit/tree and verifier commit,
+operator and reviewer identities, macOS and Final Cut version/build, approved
+library/event and operations, capture times, and evidence linking the two
+exports to the same sentinel. Retain the raw observations that support the
+inventory's completeness and any UIDs absent from the XML in
+`observations/`, using flat regular files.
+
+After the post-import capture, run from the verifier checkout:
+
+```sh
+node --import tsx scripts/manual-handoff-integrity.ts pack SESSION_DIR REVIEWED_MANIFEST_SHA256 PACK_DIR
+```
+
+Choose a new output directory. The command copies the recorded evidence and
+source files without changing their bytes and reports the pack manifest
+digest plus the comparison result. A completed pack with a failed comparison
+can still be reviewed. If copying fails before `pack.json` is written, retry
+with a new output directory.
+
+Share the completed directory and provide its reported `packManifestSha256`
+separately. Review the raw files and paths before sharing. With the verifier
+checkout and its frozen dependencies installed, the collaborator runs this
+command on macOS or Linux:
+
+```sh
+node --import tsx scripts/manual-handoff-integrity.ts verify-pack PACK_DIR PACK_MANIFEST_SHA256
+```
+
+The verifier resolves original media paths through the pack's copies while
+comparing the unchanged XML and checking the copied bytes. The reviewer checks
+`hashes.reviewManifest` against the digest they retained before import, then
+reviews the raw observations for scope, completeness, and provenance. Record
+the candidate, pack digest, per-check result and independent native verdict in
+#831. A synthetic rehearsal uses the same commands and keeps native acceptance
+unverified.
+
 ##### Native release acceptance
 
 The [preservation gate](https://github.com/morshoto/framekit/issues/831)

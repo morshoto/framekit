@@ -300,10 +300,32 @@ test("manual handoff pack rejects tampering, missing evidence, and symlink paylo
   await assert.rejects(verify("0".repeat(64)), checkCliFailure);
   await assert.rejects(pack(), checkCliFailure);
 
+  const packManifest = join(packDir, "pack.json");
+  const originalManifest = await readFile(packManifest, "utf8");
+  const forged = JSON.parse(originalManifest);
+  forged.files["../post-sentinel.fcpxml"] = forged.files["post-sentinel.fcpxml"];
+  await writeFile(packManifest, JSON.stringify(forged));
+  await assert.rejects(verify(digest(JSON.stringify(forged))), checkCliFailure);
+  await writeFile(packManifest, originalManifest);
+
+  const observation = join(packDir, "observation-1-inventory.txt");
+  const notes = await readFile(observation);
+  await writeFile(observation, "changed observations");
+  await assert.rejects(verify(), checkCliFailure);
+  await writeFile(observation, notes);
+
+  const unlisted = join(packDir, "unlisted.txt");
+  await writeFile(unlisted, "unreviewed evidence");
+  await assert.rejects(verify(), checkCliFailure);
+  await rm(unlisted);
+
   const post = join(packDir, "post-sentinel.fcpxml");
   const bytes = await readFile(post);
   await writeFile(post, Buffer.concat([bytes, Buffer.from("\n")]));
-  await assert.rejects(verify(), checkCliFailure);
+  await assert.rejects(verify(), (error) => {
+    assert.equal(JSON.parse((error as { stdout: string }).stdout).checks.sentinel.status, "FAIL");
+    return checkCliFailure(error);
+  });
   await writeFile(post, bytes);
 
   await rm(post);

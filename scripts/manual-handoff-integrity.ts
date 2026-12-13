@@ -1,33 +1,11 @@
-import { createHash } from "node:crypto";
-import { constants } from "node:fs";
-import { open } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { XMLParser, XMLValidator } from "fast-xml-parser";
-import { z } from "zod";
-
-const sha256 = z.string().regex(/^[a-f0-9]{64}$/);
-const gitId = z.string().regex(/^[a-f0-9]{40}$/);
-const identity = z.string().refine((value) => value.trim().length > 0);
-const file = z.strictObject({ path: z.string().min(1), sha256 });
-const project = z.strictObject({
-  name: identity, libraryUid: identity, eventUid: identity, projectUid: identity, sequenceUid: identity,
-});
-const addition = project.partial({ projectUid: true, sequenceUid: true });
-const inventorySchema = z.strictObject({ complete: z.literal(true), projects: project.array().min(1) });
-const manifestSchema = z.strictObject({
-  schemaVersion: z.literal(1),
-  candidateCommit: gitId,
-  candidateTree: gitId,
-  sentinelUid: identity,
-  expectedAdditions: z.tuple([addition, addition]),
-  baseline: z.strictObject({ inventory: file, sentinel: file }),
-  approvedHandoffs: z.tuple([file, file]),
-  sources: file.array().min(1),
-});
-type Project = z.infer<typeof project>;
-type Addition = z.infer<typeof addition>;
+import {
+  createEvidencePack, decoder, digest, EvidenceDigestMismatch, inventorySchema,
+  manifestSchema, openEvidencePack, readEvidence, sha256, type Addition, type Project,
+} from "./manual-handoff-evidence.js";
 
 type Status = "PASS" | "FAIL" | "UNVERIFIED";
 type Check = { status: Status; detail: string };
@@ -38,37 +16,8 @@ type Options = {
   manifestSha256: string;
   postInventory: string;
   postSentinel: string;
+  read?: (path: string, retainBytes: boolean) => ReturnType<typeof readEvidence>;
 };
-
-const digest = (content: Buffer | string) => createHash("sha256").update(content).digest("hex");
-
-// Open once so the bytes and metadata belong to the same file. Source media
-// can be large, so hash it in chunks and reject observable changes during read.
-async function readEvidence(path: string, retainBytes: boolean) {
-  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  try {
-    const before = await handle.stat({ bigint: true });
-    if (!before.isFile()) throw new Error("Expected a regular evidence file");
-    const hash = createHash("sha256");
-    const chunks: Buffer[] = [];
-    for await (const chunk of handle.createReadStream({ autoClose: false })) {
-      hash.update(chunk);
-      if (retainBytes) chunks.push(chunk);
-    }
-    const after = await handle.stat({ bigint: true });
-    if (before.size !== after.size || before.mtimeNs !== after.mtimeNs || before.ctimeNs !== after.ctimeNs) {
-      throw new Error("Evidence changed during the read");
-    }
-    return {
-      bytes: Buffer.concat(chunks),
-      sha256: hash.digest("hex"),
-      sameFileKey: `${before.dev}:${before.ino}`,
-    };
-  } finally {
-    await handle.close();
-  }
-}
-const decoder = new TextDecoder("utf-8", { fatal: true });
 
 function readInventory(bytes: Buffer): Map<string, Project> {
   const { projects } = inventorySchema.parse(JSON.parse(decoder.decode(bytes)));
@@ -213,6 +162,7 @@ function sentinelMatches(xml: ReturnType<typeof readXml>, expected: Project): bo
 }
 
 export async function verifyManualHandoffIntegrity(options: Options) {
+  const read = options.read ?? readEvidence;
   const checks = {
     baseline: check("UNVERIFIED", "Reviewed inputs could not be read or interpreted"),
     inventory: check("UNVERIFIED", "Complete pre/post inventory evidence unavailable"),
@@ -230,7 +180,7 @@ export async function verifyManualHandoffIntegrity(options: Options) {
 
   let baseline;
   try {
-    const reviewed = await readEvidence(options.manifest, true);
+    const reviewed = await read(options.manifest, true);
     hashes.reviewManifest = reviewed.sha256;
     if (reviewed.sha256 !== options.manifestSha256) {
       checks.baseline = check("FAIL", "Reviewed manifest digest changed");
@@ -242,7 +192,7 @@ export async function verifyManualHandoffIntegrity(options: Options) {
     const { inventory, sentinel } = manifest.baseline;
     const pins = [inventory, sentinel, ...manifest.approvedHandoffs] as const;
     const [preInventoryFile, preSentinelFile, firstHandoff, secondHandoff] = await Promise.all(
-      pins.map((item) => readEvidence(resolve(directory, item.path), true)),
+      pins.map((item) => read(resolve(directory, item.path), true)),
     );
     if (!preInventoryFile || !preSentinelFile || !firstHandoff || !secondHandoff) return report();
     const inputs = [preInventoryFile, preSentinelFile, firstHandoff, secondHandoff];
@@ -275,21 +225,22 @@ export async function verifyManualHandoffIntegrity(options: Options) {
     hashes.baselineSemantics = preXml.semanticSha256;
     checks.baseline = check("PASS", "Reviewed baseline and approved handoff bytes matched");
     baseline = { manifest, directory, before, target, preXml, preSentinelFile, handoffSources };
-  } catch {
+  } catch (error) {
+    if (error instanceof EvidenceDigestMismatch) checks.baseline = check("FAIL", error.message);
     return report();
   }
 
   const { manifest, directory, before, target, preXml, preSentinelFile, handoffSources } = baseline;
   try {
-    const post = await readEvidence(options.postInventory, true);
+    const post = await read(options.postInventory, true);
     hashes.postInventory = post.sha256;
     checks.inventory = compareInventory(before, readInventory(post.bytes), manifest.expectedAdditions);
-  } catch {
-    // An incomplete or unreadable capture remains unverified.
+  } catch (error) {
+    if (error instanceof EvidenceDigestMismatch) checks.inventory = check("FAIL", error.message);
   }
   let postSources: string[] | undefined;
   try {
-    const post = await readEvidence(options.postSentinel, true);
+    const post = await read(options.postSentinel, true);
     hashes.postSentinel = post.sha256;
     if (post.sameFileKey !== preSentinelFile.sameFileKey) {
       const xml = readXml(post.bytes);
@@ -300,8 +251,8 @@ export async function verifyManualHandoffIntegrity(options: Options) {
         ? check("PASS", "Sentinel identity and ordered XML semantics matched")
         : check("FAIL", "Sentinel identity or XML semantics changed");
     }
-  } catch {
-    // A partial, invalid or unreadable export is not a comparable snapshot.
+  } catch (error) {
+    if (error instanceof EvidenceDigestMismatch) checks.sentinel = check("FAIL", error.message);
   }
   const sources = new Map(manifest.sources.map((item) => [resolve(directory, item.path), item.sha256]));
   const required = new Set([...preXml.sources, ...handoffSources]);
@@ -315,7 +266,7 @@ export async function verifyManualHandoffIntegrity(options: Options) {
     return report();
   }
   try {
-    const observed = await Promise.all([...sources.keys()].map((path) => readEvidence(path, false)));
+    const observed = await Promise.all([...sources.keys()].map((path) => read(path, false)));
     hashes.sourceMedia = observed.map(({ sha256 }) => sha256);
     const expected = [...sources.values()];
     if (observed.some(({ sha256 }, index) => sha256 !== expected[index])) {
@@ -323,22 +274,49 @@ export async function verifyManualHandoffIntegrity(options: Options) {
     } else if (postSources) {
       checks.sources = check("PASS", "Original source bindings and bytes matched");
     }
-  } catch {
-    // Unreadable original media cannot establish integrity.
+  } catch (error) {
+    if (error instanceof EvidenceDigestMismatch) checks.sources = check("FAIL", error.message);
   }
   return report();
 }
 
-async function main(args: string[]) {
-  const [manifest, manifestSha256, postInventory, postSentinel, ...extra] = args;
-  if (!manifest || !sha256.safeParse(manifestSha256).success || !manifestSha256 || !postInventory || !postSentinel || extra.length) {
-    console.error("Usage: node --import tsx scripts/manual-handoff-integrity.ts MANIFEST MANIFEST_SHA256 POST_INVENTORY POST_SENTINEL");
-    process.exitCode = 2;
-    return;
-  }
-  const report = await verifyManualHandoffIntegrity({ manifest, manifestSha256, postInventory, postSentinel });
+function emit<T extends { status: Status }>(report: T) {
   console.log(JSON.stringify(report, null, 2));
   process.exitCode = report.status === "PASS" ? 0 : 1;
+}
+
+async function main(args: string[]) {
+  const [command, directory, hash, output, ...extra] = args;
+  if (command === "pack" || command === "verify-pack") {
+    if (directory && hash && sha256.safeParse(hash).success && !extra.length
+      && (command === "pack" ? Boolean(output) : output === undefined)) {
+      try {
+        const packDirectory = output ?? directory;
+        const packManifestSha256 = output ? await createEvidencePack(directory, hash, output) : hash;
+        const report = await verifyManualHandoffIntegrity(await openEvidencePack(packDirectory, packManifestSha256));
+        emit({ ...report, packManifestSha256 });
+      } catch (error) {
+        emit({
+          status: error instanceof EvidenceDigestMismatch ? "FAIL" : "UNVERIFIED",
+          nativeAcceptance: "UNVERIFIED",
+          detail: error instanceof Error && "code" in error
+            ? `Evidence pack filesystem error (${error.code})`
+            : error instanceof Error ? error.message : "Evidence pack could not be read or written",
+        });
+      }
+      return;
+    }
+  } else if (command && directory && sha256.safeParse(directory).success && hash && output && !extra.length) {
+    emit(await verifyManualHandoffIntegrity({
+      manifest: command, manifestSha256: directory, postInventory: hash, postSentinel: output,
+    }));
+    return;
+  }
+  console.error(`Usage: node --import tsx scripts/manual-handoff-integrity.ts
+  MANIFEST MANIFEST_SHA256 POST_INVENTORY POST_SENTINEL
+  pack SESSION_DIR REVIEWED_MANIFEST_SHA256 OUTPUT_DIR
+  verify-pack PACK_DIR PACK_MANIFEST_SHA256`);
+  process.exitCode = 2;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
