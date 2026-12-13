@@ -117,6 +117,21 @@ function validateSessionNotes(bytes: Buffer) {
   z.record(z.string(), z.unknown()).parse(JSON.parse(decoder.decode(bytes)));
 }
 
+function packedObservationName(entry: string, index: number) {
+  const prefix = `observation-${index + 1}-`;
+  const byteLimit = 255;
+  if (Buffer.byteLength(prefix + entry) <= byteLimit) return prefix + entry;
+
+  let name = prefix;
+  let byteLength = Buffer.byteLength(prefix);
+  for (const character of entry) {
+    byteLength += Buffer.byteLength(character);
+    if (byteLength > byteLimit) break;
+    name += character;
+  }
+  return name;
+}
+
 async function listObservations(directory: string): Promise<Payload[]> {
   const observations = join(directory, "observations");
   const stat = await lstat(observations, { throwIfNoEntry: false });
@@ -124,7 +139,7 @@ async function listObservations(directory: string): Promise<Payload[]> {
   if (!stat.isDirectory()) throw new Error("Expected a regular observations directory");
   const entries = (await readdir(observations)).sort();
   return entries.map((entry, index) => {
-    const name = `observation-${index + 1}-${entry}`;
+    const name = packedObservationName(entry, index);
     if (!observationName.test(name)) throw new Error("Unsupported observation filename");
     return { path: join(observations, entry), name };
   });
