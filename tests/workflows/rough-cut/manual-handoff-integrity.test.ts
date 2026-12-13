@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { link, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { link, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -291,6 +291,21 @@ test("manual handoff pack retains raw inputs and verifies after relocation", asy
   assert.equal(report.nativeAcceptance, "UNVERIFIED");
   assert.equal(report.hashes.reviewManifest, options.manifestSha256);
   assert.equal(report.checks.sources.status, "PASS");
+});
+
+test("manual handoff pack accepts long multibyte observation filenames", async (t) => {
+  const { directory, packDir, pack } = await portableFixture(t);
+  const filename = `${"録".repeat(82)}.txt`;
+  const content = "Long filename observation";
+  await writeFile(join(directory, "observations", filename), content);
+
+  const report = JSON.parse((await pack()).stdout);
+  assert.equal(report.status, "PASS");
+  const copied = (await readdir(packDir)).find((name) => name.startsWith("observation-2-"));
+  assert.ok(copied);
+  assert.ok(Buffer.byteLength(copied) <= 255);
+  assert.doesNotMatch(copied, /\uFFFD/);
+  assert.equal(await readFile(join(packDir, copied), "utf8"), content);
 });
 
 test("manual handoff pack rejects tampering, missing evidence, and symlink payloads", async (t) => {
