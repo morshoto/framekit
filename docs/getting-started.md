@@ -77,6 +77,25 @@ ready metadata-only bridge does not imply canonical timeline read or write.
 
 ### Optional local OpenTelemetry metrics
 
+Use `framekit telemetry status` to see the requested behavior for the current
+shell and state directory. `framekit telemetry enable --local` saves the local
+preference. `framekit telemetry enable --production` shows the disclosure and
+the command for explicitly accepting the current policy. The current release
+keeps production off even when you save consent.
+
+Production telemetry is limited to aggregate workflow and reliability counts
+and timings. It excludes prompts, paths, media, and persistent identifiers.
+`framekit telemetry disable` saves an off preference, drops queued telemetry
+and cancels active requests where possible. In-flight data may already have
+reached the collector. Aggregates already received cannot be recalled
+individually. Restart a running MCP process to apply a new enabled preference.
+
+The preference is stored in `telemetry-consent.json` under
+`FRAMEKIT_STATE_DIR` or `~/.framekit`. A saved disable or an explicit
+`FRAMEKIT_TELEMETRY_MODE=off` takes priority. Missing state starts off unless
+you explicitly select local with `FRAMEKIT_TELEMETRY_MODE=local`. Malformed or
+outdated state disables exports until you save a fresh preference.
+
 MCP telemetry is disabled by default (`FRAMEKIT_TELEMETRY_MODE=off`), sends
 zero network requests, and adds no background timers. For local contributor
 debugging or QA, start the pinned local stack from the repository root. Use

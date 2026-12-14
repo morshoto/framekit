@@ -304,6 +304,7 @@ test("clean local and global installs expose the supported CLI and MCP entrypoin
     assert.match(await telemetry("status"), /off/i);
 
 
+    const globalPrefix = join(directory, "global");
     await exec("npm", ["install", "--global", "--prefix", globalPrefix, "--ignore-scripts", "--no-audit", "--no-fund", archive], { cwd: directory });
     const globalExecutable = join(globalPrefix, "bin", process.platform === "win32" ? "framekit.cmd" : "framekit");
     const globalHelp = await exec(globalExecutable, ["help"], { cwd: directory });

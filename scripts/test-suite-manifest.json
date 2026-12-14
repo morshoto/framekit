@@ -3053,13 +3053,16 @@
     },
     {
       "path": "tests/runtime/telemetry/telemetry-consent.test.ts",
-      "owner": "unreviewed",
-      "reviewed": false,
+      "owner": "packages/runtime",
+      "reviewed": true,
       "tags": [
-        "unreviewed"
+        "integration",
+        "contract"
       ],
       "evidence": "fixture",
-      "dependsOn": [],
+      "dependsOn": [
+        "packages/runtime"
+      ],
       "requires": [],
       "platforms": [
         "any"

@@ -6,6 +6,8 @@ import { promisify } from "node:util";
 import { FinalCutConnectionManager } from "@framekit/final-cut";
 import { collectDevDoctorReport, type DevDoctorProfile, type DevDoctorReport } from "./dev-doctor.js";
 
+import { runTelemetryCommand } from "./telemetry.js";
+
 const execFile = promisify(execFileCallback);
 type StatusOutput = Pick<NodeJS.WriteStream, "write">;
 
@@ -29,6 +31,10 @@ async function main(): Promise<void> {
       return;
     }
     await doctorFinalCut(args);
+    return;
+  }
+  if (command === "telemetry") {
+    await runTelemetryCommand(args);
     return;
   }
   if (command === "mcp") {
@@ -191,6 +197,7 @@ function printHelp(): void {
     "  framekit support report [--json] [--output NEW_FILE]",
     "  framekit doctor finalcut [--json]",
     "  framekit doctor dev [--profile fixture|headless|native] [--json]",
+    "  framekit telemetry status | enable --local | enable --production | disable",
     "  framekit mcp --editor final-cut-live [--headless] [--development]",
     "",
     "Codex registration:",
