@@ -17,7 +17,7 @@ const counter = {
 };
 const histogram = {
   metric: "framekit.mcp.tool.duration",
-  attributes: counter.attributes,
+  attributes: { tool_family: "headless", outcome: "ok" },
   buckets: Array.from({ length: TELEMETRY_METRIC_REGISTRY.metrics.find((m) => m.name === "framekit.mcp.tool.duration")!.buckets!.length + 1 },
     (_, index) => index === 2 ? 20 : 0),
 };
