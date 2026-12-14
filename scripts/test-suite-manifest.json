@@ -3052,6 +3052,21 @@
       "network": "none"
     },
     {
+      "path": "tests/runtime/telemetry/telemetry-consent.test.ts",
+      "owner": "unreviewed",
+      "reviewed": false,
+      "tags": [
+        "unreviewed"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/runtime/telemetry/telemetry-contract.test.ts",
       "owner": "packages/runtime",
       "reviewed": true,

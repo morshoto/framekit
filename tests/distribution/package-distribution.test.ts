@@ -291,7 +291,19 @@ test("clean local and global installs expose the supported CLI and MCP entrypoin
         && /SPEECH_ANALYZER_SETUP_REQUIRED/.test((error as Error & { stderr?: string }).stderr ?? ""),
     );
 
-    const globalPrefix = join(directory, "global");
+    const telemetryEnv = { ...process.env, FRAMEKIT_STATE_DIR: join(directory, "consent"), FRAMEKIT_TELEMETRY_MODE: "production" };
+    const telemetry = async (...args: string[]) => (await exec(executable, ["telemetry", ...args], {
+      cwd: directory,
+      env: telemetryEnv,
+    })).stdout;
+    assert.match(await telemetry("status"), /requires explicit consent/i);
+    await assert.rejects(() => telemetry("enable", "--production"), /--accept-policy 1/);
+    assert.match(await telemetry("enable", "--production", "--accept-policy", "1"), /release.*disabled/i);
+    assert.match(await telemetry("status"), /release.*disabled/i);
+    assert.match(await telemetry("disable"), /off/i);
+    assert.match(await telemetry("status"), /off/i);
+
+
     await exec("npm", ["install", "--global", "--prefix", globalPrefix, "--ignore-scripts", "--no-audit", "--no-fund", archive], { cwd: directory });
     const globalExecutable = join(globalPrefix, "bin", process.platform === "win32" ? "framekit.cmd" : "framekit");
     const globalHelp = await exec(globalExecutable, ["help"], { cwd: directory });
