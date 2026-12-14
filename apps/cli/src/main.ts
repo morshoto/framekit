@@ -31,6 +31,11 @@ async function main(): Promise<void> {
     await doctorFinalCut(args);
     return;
   }
+  if (command === "export" && args[0] === "fcpxml") {
+    const { runFcpxmlExport } = await import("./export-fcpxml.js");
+    await runFcpxmlExport(args.slice(1));
+    return;
+  }
   if (command === "mcp") {
     await runMcp(args);
     return;
@@ -191,6 +196,7 @@ function printHelp(): void {
     "  framekit support report [--json] [--output NEW_FILE]",
     "  framekit doctor finalcut [--json]",
     "  framekit doctor dev [--profile fixture|headless|native] [--json]",
+    "  framekit export fcpxml --project PROJECT_ID --output NEW_FILE.fcpxml [--json]",
     "  framekit mcp --editor final-cut-live [--headless] [--development]",
     "",
     "Codex registration:",

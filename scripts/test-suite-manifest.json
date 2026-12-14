@@ -1435,7 +1435,8 @@
       ],
       "requires": [
         "npm",
-        "pnpm"
+        "pnpm",
+        "python3"
       ],
       "reviewed": true,
       "evidence": "process",

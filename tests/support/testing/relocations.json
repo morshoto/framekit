@@ -3074,6 +3074,9 @@
   },
   "recordedAtCommit": "37a92fa1",
   "addedTestNames": {
+    "tests/integration/cli-headless-projects.test.ts": [
+      "\"standalone export creates and verifies a versioned file and refuses to overwrite it\""
+    ],
     "tests/integration/cli-dev-doctor.test.ts": [
       "\"Windows runtime diagnostics discovers media tools without spawning them\"",
       "\"interrupting the consumer doctor stops its version probes\"",
