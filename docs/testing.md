@@ -535,8 +535,9 @@ The wire carries bounded deltas assigned to the snapshot hour. It omits
 installation identifiers and precise observation times. Replaying a valid
 batch counts it again. A missing batch contributes nothing. The totals are
 directional, and the transport should avoid retrying a request with an
-ambiguous result. Aggregate staging storage, HTTPS identity configuration,
-and the client exporter remain required before a hosted acceptance run.
+ambiguous result. The standalone HTTPS transport has no release activation. Hosted acceptance
+requires compatible shared aggregate storage, a staging endpoint and
+independent privacy and reliability evidence.
 
 ## Project status automation
 

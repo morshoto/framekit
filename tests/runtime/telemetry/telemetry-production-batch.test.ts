@@ -81,18 +81,12 @@ async function produceDelta() {
 test("production transport refuses cleartext, requires a send gate, and never retries or follows a redirect", async () => {
   let enabled = false;
   const destination = "https://collector.example/v1/metrics";
-  let seen = 0;
+  const attempted: Array<{ input: unknown; init?: RequestInit }> = [];
   const options = {
     canSend: () => enabled,
     now: () => now,
     send: (async (input, init) => {
-      seen += 1;
-      assert.equal(input, destination);
-      assert.equal(init?.method, "POST");
-      assert.equal(init?.credentials, "omit");
-      assert.equal(init?.redirect, "error");
-      assert.deepEqual(init?.headers, { "content-type": "application/json" });
-      assert.ok(decodeProductionTelemetryBatch(String(init?.body), now));
+      attempted.push({ input, init });
       return new Response(null, { status: 307 });
     }) as typeof fetch,
   };
@@ -100,10 +94,17 @@ test("production transport refuses cleartext, requires a send gate, and never re
   const exporter = new ProductionTelemetryHttpsExporter(destination, options);
   const payload = await produceDelta();
   assert.equal((await exporter.export(payload, 100)).ok, false);
-  assert.equal(seen, 0);
+  assert.equal(attempted.length, 0);
   enabled = true;
   assert.equal((await exporter.export(payload, 100)).ok, false);
-  assert.equal(seen, 1);
+  assert.equal(attempted.length, 1);
+  const [{ input, init }] = attempted as [{ input: unknown; init?: RequestInit }];
+  assert.equal(input, destination);
+  assert.equal(init?.method, "POST");
+  assert.equal(init?.credentials, "omit");
+  assert.equal(init?.redirect, "error");
+  assert.deepEqual(init?.headers, { "content-type": "application/json" });
+  assert.ok(decodeProductionTelemetryBatch(String(init?.body), now));
 });
 
 test("production transport drops concurrent sends and aborts active sends on shutdown", async () => {
