@@ -195,6 +195,36 @@ test("clean package analyzes registered headless media with configured providers
     assert.equal(await readFile(statePath, "utf8"), eligibleState);
     await assert.rejects(readFile(join(environment.FRAMEKIT_STATE_DIR, STAR_PROMPT_POLICY.storage.lockFileName)), { code: "ENOENT" });
 
+    // Exercise the shipped command itself with a real project and terminal.
+    const excluded = [
+      ...STAR_PROMPT_POLICY.suppressionEnvVars.ciIndicators,
+      ...STAR_PROMPT_POLICY.suppressionEnvVars.qaIndicators,
+      ...STAR_PROMPT_POLICY.suppressionEnvVars.optOutVars,
+    ];
+    const terminalEnv = Object.fromEntries(Object.entries(environment).filter(([key]) => !excluded.includes(key)));
+    const pty = fileURLToPath(new URL("../cli/star-prompt-pty.py", import.meta.url));
+    const exportArgs = (filename: string) => ["export", "fcpxml", "--project", projectId, "--output", join(directory, filename)];
+    const initial = { ...JSON.parse(eligibleState), successfulOperations: 4, successfulEditingOperations: 0 };
+    await writeFile(statePath, JSON.stringify(initial));
+    const runTerminal = (filename: string, reply: string, overrides = {}) => exec("python3", [
+      pty, "terminal", reply, executable, ...exportArgs(filename),
+    ], { env: { ...terminalEnv, ...overrides, TERM: "dumb" }, cwd: directory, timeout: 15_000 });
+    const ciExport = await runTerminal("ci.fcpxml", "", { CI: "1" });
+    assert.doesNotMatch(ciExport.stdout, /Enjoying Framekit/);
+    assert.deepEqual(JSON.parse(await readFile(statePath, "utf8")), initial);
+    const jsonExport = await exec(executable, [...exportArgs("automation.fcpxml"), "--json"], { env: terminalEnv, cwd: directory });
+    assert.equal(JSON.parse(jsonExport.stdout).artifact.verified, true);
+    assert.deepEqual(JSON.parse(await readFile(statePath, "utf8")), initial);
+    const terminalExport = await runTerminal("delivery.fcpxml", "2");
+    assert.equal(terminalExport.stderr, "");
+    assert.match(terminalExport.stdout, /Verified FCPXML.*Enjoying Framekit/s);
+    assert.match(await readFile(join(directory, "delivery.fcpxml"), "utf8"), /<fcpxml version="1.11">/);
+    const stored = JSON.parse(await readFile(statePath, "utf8"));
+    assert.equal(stored.successfulOperations, 5);
+    assert.equal(stored.successfulEditingOperations, 0);
+    assert.equal(stored.preference, "dont_ask_again");
+    assert.doesNotMatch((await runTerminal("another.fcpxml", "")).stdout, /Enjoying Framekit/);
+
     const speech = await invoke("speech.analyze", { projectId, mediaId });
     assert.equal(speech.words[0].text, "fixture");
     assert.equal(speech.sourceIdentity.sourceDigest, registered.resource.sourceDigest);
