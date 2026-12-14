@@ -1,0 +1,89 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { once } from "node:events";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { createTelemetryIntake } from "../../apps/telemetry-ingestion/src/intake.js";
+import { LocalTelemetryAggregateStore } from "../../apps/telemetry-ingestion/src/local-aggregate-store.js";
+import { TELEMETRY_METRIC_REGISTRY } from "@framekit/runtime";
+
+const now = Date.parse("2026-12-14T02:20:00Z");
+const currentHour = "2026-12-14T02:00:00Z";
+const previousHour = "2026-12-14T01:00:00Z";
+const point = {
+  metric: "framekit.mcp.tool.executions",
+  attributes: { editor_mode: "headless", outcome: "ok", tool_family: "headless" },
+  value: 10,
+};
+const latency = {
+  metric: "framekit.mcp.tool.duration",
+  attributes: { outcome: "ok", tool_family: "headless" },
+  buckets: TELEMETRY_METRIC_REGISTRY.metrics.find((metric) => metric.name === "framekit.mcp.tool.duration")!
+    .buckets!.map(() => 0).concat([10]),
+};
+function batch(timeBucket = currentHour, points: unknown[] = [point, latency]) {
+  return JSON.stringify({ schemaVersion: 1, temporality: "delta", timeBucket, points });
+}
+
+test("intake persists only canonical aggregate deltas across concurrent handles and restart", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-intake-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, "metrics.sqlite");
+  const a = new LocalTelemetryAggregateStore(path);
+  const b = new LocalTelemetryAggregateStore(path);
+  const server = createTelemetryIntake({
+    now: () => now,
+    enabled: () => true,
+    append: (delta) => { (delta.timeBucket === currentHour ? a : b).append(delta); },
+  });
+  t.after(() => server.close());
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== "string");
+  const url = `http://127.0.0.1:${addr.port}/v1/metrics`;
+  const send = (body: string) => fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body });
+  try {
+    assert.equal((await send(batch())).status, 204);
+    assert.deepEqual(b.readReportable(currentHour), [], "low-count buckets stay private");
+    assert.deepEqual(await Promise.all([send(batch(previousHour)), send(batch())]).then(r => r.map(x => x.status)), [204, 204]);
+    const rejected = await send(batch(currentHour, [{ ...point, prompt: "sensitive-canary" }]));
+    assert.equal(rejected.status, 400);
+    assert.equal(await rejected.text(), "");
+  } finally {
+    a.close();
+    b.close();
+  }
+  const reopened = new LocalTelemetryAggregateStore(path);
+  t.after(() => reopened.close());
+  assert.deepEqual(reopened.readReportable(currentHour), [
+    { ...latency, buckets: latency.buckets.map(n => n * 2) },
+    { ...point, value: 20 },
+  ]);
+  assert.deepEqual(reopened.readReportable(previousHour), []);
+});
+
+test("intake rejects oversized and disabled requests and caps endpoint rate without client identifiers", async t => {
+  let enabled = false;
+  let writes = 0;
+  const server = createTelemetryIntake({
+    now: () => now,
+    enabled: () => enabled,
+    append: () => { writes += 1; },
+    requestsPerMinute: 2,
+  });
+  t.after(() => server.close());
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== "string");
+  const url = `http://127.0.0.1:${addr.port}/v1/metrics`;
+  const send = (body: string) => fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body });
+  assert.equal((await send(batch())).status, 503);
+  enabled = true;
+  assert.equal((await send("a".repeat(40_000))).status, 413);
+  assert.equal((await send(batch())).status, 204);
+  assert.equal((await send(batch())).status, 429);
+  assert.equal(writes, 1);
+});
