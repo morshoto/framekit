@@ -517,6 +517,27 @@ distribution. After acceptance and explicit release approval, verify the tag,
 published package, release artifacts and clean client against the accepted
 candidate using the [release checklist](./release.md).
 
+## Synthetic telemetry ingestion checks
+
+Run the wire and intake contract tests without a cloud project or credentials.
+
+```sh
+pnpm exec node --import tsx --test tests/runtime/telemetry/telemetry-production-batch.test.ts tests/observability/telemetry-ingestion.test.ts
+```
+
+The intake fixture uses a loopback HTTP server and a temporary SQLite
+database. It proves bounded delta decoding, hourly aggregation across
+reopened connections, rejection of sensitive fields, minimum-count
+suppression, and closed behavior when ingestion is disabled or the global
+request limit is exhausted.
+
+The wire carries bounded deltas assigned to the snapshot hour. It omits
+installation identifiers and precise observation times. Replaying a valid
+batch counts it again. A missing batch contributes nothing. The totals are
+directional, and the transport should avoid retrying a request with an
+ambiguous result. Aggregate staging storage, HTTPS identity configuration,
+and the client exporter remain required before a hosted acceptance run.
+
 ## Project status automation
 
 The `Assign` workflow keeps issue `Status:` labels and Project #3's Status
