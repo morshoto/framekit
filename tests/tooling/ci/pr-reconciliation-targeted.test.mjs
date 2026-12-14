@@ -716,3 +716,31 @@ test('PR project status workflow grants read-only actions access and passes GITH
 	assert.equal(checkoutStep.with.ref, '${{ github.event.repository.default_branch }}');
 	assert.equal(checkoutStep.with['persist-credentials'], false);
 });
+
+test('privileged PR status job uses pinned actions and only trusted inputs', () => {
+	const workflow = load(readFileSync('.github/workflows/project-pr-status.yml', 'utf8'));
+	assert.deepEqual(workflow.on.pull_request_target.types, [
+		'opened', 'reopened', 'edited', 'synchronize', 'closed', 'ready_for_review', 'converted_to_draft',
+	]);
+	assert.ok(workflow.on.schedule.length > 0);
+
+	const job = workflow.jobs.sync;
+	assert.deepEqual(Object.keys(workflow.jobs), ['sync']);
+	assert.equal(job.permissions, undefined);
+	assert.equal(job.env, undefined);
+	assert.equal(workflow.env, undefined);
+	const [token, checkout, setupNode, sync] = job.steps;
+	assert.equal(job.steps.length, 4, 'only the token check, pinned setup, and trusted script may run');
+	assert.equal(token.id, 'token');
+	assert.deepEqual(token.env, { GH_TOKEN_FRAMEKIT_PRJ: '${{ secrets.GH_TOKEN_FRAMEKIT_PRJ }}' });
+	assert.match(checkout.uses, /^actions\/checkout@[a-f0-9]{40}$/);
+	assert.deepEqual(checkout.with, {
+		repository: '${{ github.repository }}',
+		ref: '${{ github.event.repository.default_branch }}',
+		'persist-credentials': false,
+	});
+	assert.match(setupNode.uses, /^actions\/setup-node@[a-f0-9]{40}$/);
+	assert.equal(setupNode.with.cache, undefined);
+	assert.equal(setupNode.with['package-manager-cache'], false);
+	assert.equal(sync.run, 'node scripts/sync-pr-project-status.mjs');
+});
