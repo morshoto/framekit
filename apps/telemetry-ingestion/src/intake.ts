@@ -8,14 +8,22 @@ import {
 interface IntakeOptions {
   readonly now?: () => number;
   readonly enabled: () => boolean;
-  readonly append: (delta: ProductionTelemetryBatch) => void | Promise<void>;
+  /** Async stores should cancel any pending work when the signal aborts. */
+  readonly append: (delta: ProductionTelemetryBatch, signal: AbortSignal) => void | Promise<void>;
+  readonly storageTimeoutMs?: number;
   readonly requestsPerMinute?: number;
 }
 
 class OversizedRequest extends Error {}
 
 /** The staging ingress authenticates clients before forwarding to this handler. */
-export function createTelemetryIntake({ now = Date.now, enabled, append, requestsPerMinute = 120 }: IntakeOptions) {
+export function createTelemetryIntake({
+  now = Date.now,
+  enabled,
+  append,
+  requestsPerMinute = 120,
+  storageTimeoutMs = 1500,
+}: IntakeOptions) {
   let rateWindow = -Infinity;
   let received = 0;
   let active = 0;
@@ -51,8 +59,19 @@ export function createTelemetryIntake({ now = Date.now, enabled, append, request
       const batch = decodeProductionTelemetryBatch(text, now());
       if (!batch) return send(400);
       if (!enabled()) return send(503, true);
-      await append(batch);
-      send(204);
+      const controller = new AbortController();
+      const deadline = setTimeout(() => {
+        controller.abort();
+        send(503, true);
+      }, storageTimeoutMs);
+      deadline.unref();
+      try {
+        await append(batch, controller.signal);
+        if (!controller.signal.aborted) send(204);
+      } finally {
+        // Keep the slot occupied until the store settles, even after a timeout.
+        clearTimeout(deadline);
+      }
     } finally {
       active -= 1;
     }

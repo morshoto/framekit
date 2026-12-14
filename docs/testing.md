@@ -532,7 +532,10 @@ minimum-count suppression, and closed behavior when ingestion is disabled or
 the global request limit is exhausted. Reports wait until an hour is outside
 the intake window, which accepts the current and previous UTC hours. Reading a
 closed hour seals it before readback. The seal survives restarts and prevents
-later writes from changing the reported results.
+later writes from changing the reported results. A stalled asynchronous
+storage write receives cancellation and the client gets a status-only 503.
+The write holds its concurrency slot until the store settles. The exporter
+drops an ambiguous batch rather than retrying and risking a duplicate.
 
 The wire carries bounded deltas assigned to the snapshot hour. It omits
 installation identifiers and precise observation times. Replaying a valid
