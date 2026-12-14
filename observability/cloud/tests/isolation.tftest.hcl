@@ -1,4 +1,5 @@
 mock_provider "google" {
+  override_during = plan
   mock_resource "google_project" {
     defaults = { number = "123456789012" }
   }
@@ -27,7 +28,7 @@ run "production_has_no_service_or_deployment_identity" {
   }
 
   assert {
-    condition     = length(google_cloud_run_v2_service.ingestion) == 0 && length(google_service_account.ingestion) == 0
+    condition     = length(google_cloud_run_v2_service.ingestion) == 0 && length(google_service_account.ingestion) == 0 && length(google_service_account.deployment) == 0
     error_message = "Production must have no ingestion service or writer."
   }
 
@@ -54,9 +55,10 @@ run "staging_uses_authenticated_bounded_ingress" {
   command = plan
 
   variables {
-    environment    = "staging"
-    staging_image  = "us-central1-docker.pkg.dev/framekit-test/telemetry/ingestion@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-    staging_tester = "serviceAccount:staging-qa@framekit-test.iam.gserviceaccount.com"
+    environment                  = "staging"
+    staging_image                = "us-central1-docker.pkg.dev/framekit-test/telemetry/ingestion@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    staging_tester               = "serviceAccount:staging-qa@framekit-test.iam.gserviceaccount.com"
+    staging_deployment_principal = "principal://iam.googleapis.com/projects/123456789012/locations/global/workloadIdentityPools/staging-ci/subject/repo:morshoto/framekit:ref:refs/heads/main"
   }
 
   assert {
@@ -67,6 +69,15 @@ run "staging_uses_authenticated_bounded_ingress" {
       google_cloud_run_v2_service_iam_member.tester[0].member == var.staging_tester
     )
     error_message = "Synthetic staging requires authenticated invocation and bounded capacity."
+  }
+
+  assert {
+    condition = (
+      google_service_account_iam_member.federated_deployer[0].member == var.staging_deployment_principal &&
+      google_cloud_run_v2_service_iam_member.deployer[0].role == "roles/run.developer" &&
+      google_project_iam_member.monitoring_viewer["group:telemetry-readers@example.org"].role == "roles/monitoring.viewer"
+    )
+    error_message = "Deployment, invocation, and Monitoring read access must use separate grants."
   }
 
   assert {
