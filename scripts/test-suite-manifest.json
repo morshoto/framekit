@@ -3937,6 +3937,26 @@
       "network": "none"
     },
     {
+      "path": "tests/tooling/docs/reference-docs-generator.test.ts",
+      "owner": "scripts/ci",
+      "tags": [
+        "documentation",
+        "unit"
+      ],
+      "requires": [],
+      "reviewed": true,
+      "evidence": "unit",
+      "dependsOn": [
+        "apps/cli",
+        "apps/mcp-server",
+        "scripts"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/tooling/docs/release-gate-docs.test.ts",
       "owner": "scripts",
       "tags": [
