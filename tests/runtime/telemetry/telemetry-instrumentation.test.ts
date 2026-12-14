@@ -614,3 +614,29 @@ test("shutdown invokes exporter.shutdown at most once and bounds hung exporter s
   assert.equal(hungShutdownCalls, 1);
   releaseShutdown();
 });
+
+test("local HTTP exporter pins localhost to a loopback address and drops redirects", async (t) => {
+  let requests = 0;
+  const collector = http.createServer((request, response) => {
+    requests += 1;
+    request.resume();
+    response.writeHead(307, { location: "http://127.0.0.1:" + (collector.address() as { port: number }).port + "/redirected" });
+    response.end();
+  });
+  await new Promise<void>((resolve) => collector.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise<void>((resolve) => collector.close(() => resolve())));
+  const address = collector.address();
+  assert.ok(address && typeof address !== "string");
+
+  const httpRequest = http.request;
+  const hostnames: Array<string | undefined> = [];
+  t.mock.method(http, "request", (options: http.RequestOptions, callback: (response: http.IncomingMessage) => void) => {
+    hostnames.push(options.hostname ?? undefined);
+    return httpRequest(options, callback);
+  });
+  const exporter = new LocalOtlpHttpExporter(`http://localhost:${address.port}`);
+  const result = await exporter.export({ resourceMetrics: [] }, 500);
+  assert.deepEqual(hostnames, ["127.0.0.1"]);
+  assert.deepEqual(result, { ok: false, dropped: true, statusCode: 307 });
+  assert.equal(requests, 1);
+});
