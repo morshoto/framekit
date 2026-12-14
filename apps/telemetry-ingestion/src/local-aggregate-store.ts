@@ -1,5 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
-import { TELEMETRY_POLICY, type ProductionTelemetryBatch, type ProductionTelemetryPoint } from "@framekit/runtime";
+import { telemetryLateArrivalCutoff, TELEMETRY_POLICY, type ProductionTelemetryBatch, type ProductionTelemetryPoint } from "@framekit/runtime";
 
 const MAX_OBSERVATIONS_PER_SERIES = 10_000_000;
 
@@ -12,6 +12,7 @@ export class LocalTelemetryAggregateStore {
     this.database.exec(`
       PRAGMA busy_timeout = 1000;
       PRAGMA journal_mode = WAL;
+      CREATE TABLE IF NOT EXISTS sealed_buckets (bucket TEXT PRIMARY KEY) STRICT;
       CREATE TABLE IF NOT EXISTS aggregates (
         bucket TEXT NOT NULL,
         metric TEXT NOT NULL,
@@ -33,6 +34,9 @@ export class LocalTelemetryAggregateStore {
     `);
     this.database.exec("BEGIN IMMEDIATE");
     try {
+      if (this.database.prepare("SELECT 1 FROM sealed_buckets WHERE bucket = ?").get(batch.timeBucket)) {
+        throw new Error("Aggregate bucket is sealed.");
+      }
       for (const point of batch.points) {
         const key = [batch.timeBucket, point.metric, JSON.stringify(point.attributes)] as const;
         const current = read.get(...key);
@@ -54,7 +58,12 @@ export class LocalTelemetryAggregateStore {
     }
   }
 
-  readReportable(bucket: string): ProductionTelemetryPoint[] {
+  readReportable(bucket: string, nowMs: number): ProductionTelemetryPoint[] {
+    const cutoff = telemetryLateArrivalCutoff(nowMs);
+    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:00:00Z$/.test(bucket) || !(Date.parse(bucket) < cutoff)) return [];
+
+    // The seal commits before readback because writers check it in their write transaction.
+    this.database.prepare("INSERT OR IGNORE INTO sealed_buckets (bucket) VALUES (?)").run(bucket);
     return this.database.prepare(`
       SELECT metric, attributes, count, histogram FROM aggregates
       WHERE bucket = ? AND count >= ? ORDER BY metric, attributes

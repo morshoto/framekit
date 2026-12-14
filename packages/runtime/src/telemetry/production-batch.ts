@@ -84,8 +84,8 @@ function validateBatch(input: unknown, nowMs: number): ProductionTelemetryBatch 
     || input.points.length === 0 || input.points.length > MAX_POINTS) return undefined;
   const { schemaVersion, temporality, timeBucket } = input;
   const bucketMs = Date.parse(timeBucket);
-  const currentHourMs = Math.floor(nowMs / HOUR_MS) * HOUR_MS;
-  if (bucketMs !== currentHourMs && bucketMs !== currentHourMs - HOUR_MS) return undefined;
+  const oldestAcceptedHourMs = telemetryLateArrivalCutoff(nowMs);
+  if (bucketMs !== oldestAcceptedHourMs && bucketMs !== oldestAcceptedHourMs + HOUR_MS) return undefined;
 
   const points: ProductionTelemetryPoint[] = [];
   const seen = new Set<string>();
@@ -130,6 +130,11 @@ function stringAttributes(attributes: readonly { key: string; value: { stringVal
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return value != null && typeof value === "object" && !Array.isArray(value);
+}
+
+/** Start of the previous UTC hour, the oldest bucket still open to intake. */
+export function telemetryLateArrivalCutoff(nowMs: number): number {
+  return isValidTime(nowMs) ? (Math.floor(nowMs / HOUR_MS) - 1) * HOUR_MS : NaN;
 }
 
 function isValidTime(nowMs: number): boolean {
