@@ -1,0 +1,88 @@
+mock_provider "google" {
+  mock_resource "google_project" {
+    defaults = { number = "123456789012" }
+  }
+  mock_resource "google_service_account" {
+    defaults = {
+      email = "telemetry-ingest@framekit-test.iam.gserviceaccount.com"
+      name  = "projects/framekit-test/serviceAccounts/telemetry-ingest@framekit-test.iam.gserviceaccount.com"
+    }
+  }
+}
+
+variables {
+  project_id      = "framekit-test"
+  folder_id       = "123456789012"
+  billing_account = "000000-000000-000000"
+  region          = "us-central1"
+  budget_units    = 10
+  viewer_members  = ["group:telemetry-readers@example.org"]
+}
+
+run "production_has_no_service_or_deployment_identity" {
+  command = plan
+
+  variables {
+    environment = "production"
+  }
+
+  assert {
+    condition     = length(google_cloud_run_v2_service.ingestion) == 0 && length(google_service_account.ingestion) == 0
+    error_message = "Production must have no ingestion service or writer."
+  }
+
+  assert {
+    condition     = google_logging_project_exclusion.telemetry.filter == "resource.type = \"cloud_run_revision\""
+    error_message = "The default sink must exclude all revision logs, including request, container and system logs."
+  }
+}
+
+run "staging_is_off_without_a_candidate" {
+  command = plan
+
+  variables {
+    environment = "staging"
+  }
+
+  assert {
+    condition     = length(google_cloud_run_v2_service.ingestion) == 0
+    error_message = "Staging must remain off until an approved image and invoker are supplied."
+  }
+}
+
+run "staging_uses_authenticated_bounded_ingress" {
+  command = plan
+
+  variables {
+    environment    = "staging"
+    staging_image  = "us-central1-docker.pkg.dev/framekit-test/telemetry/ingestion@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    staging_tester = "serviceAccount:staging-qa@framekit-test.iam.gserviceaccount.com"
+  }
+
+  assert {
+    condition = (
+      google_cloud_run_v2_service.ingestion[0].invoker_iam_disabled == false &&
+      google_cloud_run_v2_service.ingestion[0].template[0].scaling[0].max_instance_count == 1 &&
+      google_cloud_run_v2_service.ingestion[0].template[0].max_instance_request_concurrency == 4 &&
+      google_cloud_run_v2_service_iam_member.tester[0].member == var.staging_tester
+    )
+    error_message = "Synthetic staging requires authenticated invocation and bounded capacity."
+  }
+
+  assert {
+    condition     = google_billing_budget.telemetry.budget_filter[0].projects == toset(["projects/123456789012"])
+    error_message = "The billing alert must cover only this deployment project."
+  }
+}
+
+run "production_rejects_a_candidate" {
+  command = plan
+
+  variables {
+    environment    = "production"
+    staging_image  = "us-central1-docker.pkg.dev/framekit-test/telemetry/ingestion@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    staging_tester = "serviceAccount:staging-qa@framekit-test.iam.gserviceaccount.com"
+  }
+
+  expect_failures = [var.staging_image]
+}
