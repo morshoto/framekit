@@ -4,6 +4,7 @@ import {
   decodeProductionTelemetryBatch,
   encodeProductionTelemetryBatch,
   InMemoryTelemetryExporter,
+  ProductionTelemetryHttpsExporter,
   createTelemetry,
   TELEMETRY_METRIC_REGISTRY,
 } from "@framekit/runtime";
@@ -66,4 +67,62 @@ test("packaged production wire strips local-only points, timestamps and resource
   assert.deepEqual(decodeProductionTelemetryBatch(JSON.stringify(encoded), now), encoded);
   assert.doesNotMatch(JSON.stringify(encoded), /qa.assertions|TimeUnixNano|service.name|headless.render/);
   await telemetry.shutdown();
+});
+
+async function produceDelta() {
+  const capture = new InMemoryTelemetryExporter();
+  const telemetry = createTelemetry({ mode: "local", exporter: capture, collectProcessMetrics: false, exportIntervalMs: 0 });
+  telemetry.recordServerStart({ transport: "stdio", editorMode: "headless", installChannel: "npm" });
+  await telemetry.flush();
+  await telemetry.shutdown();
+  return capture.payloads[0]!;
+}
+
+test("production transport refuses cleartext, requires a send gate, and never retries or follows a redirect", async () => {
+  let enabled = false;
+  const destination = "https://collector.example/v1/metrics";
+  let seen = 0;
+  const options = {
+    canSend: () => enabled,
+    now: () => now,
+    send: (async (input, init) => {
+      seen += 1;
+      assert.equal(input, destination);
+      assert.equal(init?.method, "POST");
+      assert.equal(init?.credentials, "omit");
+      assert.equal(init?.redirect, "error");
+      assert.deepEqual(init?.headers, { "content-type": "application/json" });
+      assert.ok(decodeProductionTelemetryBatch(String(init?.body), now));
+      return new Response(null, { status: 307 });
+    }) as typeof fetch,
+  };
+  assert.throws(() => new ProductionTelemetryHttpsExporter("http://collector.example/v1/metrics", options), /HTTPS/);
+  const exporter = new ProductionTelemetryHttpsExporter(destination, options);
+  const payload = await produceDelta();
+  assert.equal((await exporter.export(payload, 100)).ok, false);
+  assert.equal(seen, 0);
+  enabled = true;
+  assert.equal((await exporter.export(payload, 100)).ok, false);
+  assert.equal(seen, 1);
+});
+
+test("production transport drops concurrent sends and aborts active sends on shutdown", async () => {
+  const destination = "https://collector.example/v1/metrics";
+  let signal: AbortSignal | null | undefined;
+  const exporter = new ProductionTelemetryHttpsExporter(destination, {
+    canSend: () => true,
+    now: () => now,
+    send: (_input, init) => new Promise((_resolve, reject) => {
+      signal = init?.signal;
+      signal?.addEventListener("abort", () => reject(signal?.reason), { once: true });
+    }),
+  });
+  const payload = await produceDelta();
+  const inFlight = exporter.export(payload, 500);
+  assert.ok(signal);
+  assert.equal((await exporter.export(payload, 500)).dropped, true);
+  await exporter.shutdown();
+  assert.equal(signal.aborted, true);
+  assert.equal((await inFlight).dropped, true);
+  assert.equal((await exporter.export(payload, 500)).dropped, true);
 });
