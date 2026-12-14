@@ -2,7 +2,9 @@ import type { Meta, StoryObj } from '@storybook/nextjs-vite';
 import { GitHubStarCta } from './index';
 
 const meta = {
+  title: 'Controls/GitHub star',
   component: GitHubStarCta,
+  parameters: { docs: { description: { component: 'Link readers to the Framekit repository. Use the compact placements in the site header and footer, and the explanatory placement below an article.' } } },
   args: {
     locale: 'en',
     placement: 'article',

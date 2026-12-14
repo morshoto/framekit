@@ -1,5 +1,19 @@
 Start with the symptom below. Project and editor diagnostics are **read-only** unless marked otherwise; commands can still write local caches as noted below. Messages can describe one step of a longer workflow; inspect the current project and artifacts before deciding what happened. For exact coded meanings, use the [Error Reference](/en/docs/error-reference/).
 
+## Check a packaged runtime
+
+Run `framekit doctor runtime` from an installed package, or add `--json` for schema version 1 with stable check IDs and result codes. The command exits with status 1 if a required check fails. It checks the shipped runtime files and direct dependency entry points, Node.js, FFmpeg and ffprobe (including `FFMPEG_BIN` and `FFPROBE_BIN` overrides), and whether Framekit can access or create its state directory. The check itself creates no directories.
+
+On Windows, a `DISCOVERED` media-tool result confirms executable discovery. The doctor does not start external media tools on Windows.
+
+Final Cut Pro and analyzer checks are optional. Final Cut integration is available on macOS, and the doctor checks the standard application location without connecting to an editor. Configured analyzers are reported as unchecked until tested separately. Headless rendering only requires the checks marked required.
+
+## Prepare a local support report
+
+Run `framekit support report` to display a report. Add `--json` for a versioned machine-readable report, or `--output framekit-support.json` with `--json` to save a new file. Existing files are preserved. On POSIX systems the new report uses owner-only permissions. On Windows the report inherits the destination folder’s access rules.
+
+The report includes the package version, platform family, and fixed result codes for package availability, FFmpeg and ffprobe discovery, and Final Cut platform support. Discovery honors configured media executables or checks up to 128 PATH entries. If discovery reaches the limit before finding a tool, the report marks the check incomplete. It does not start tools or contact Final Cut, and it excludes paths, environment values, project contents, logs, and credentials. Open and review the entire output before manually pasting or attaching it to a [GitHub issue](https://github.com/morshoto/framekit/issues).
+
 ## Codex or MCP cannot connect
 
 **Symptoms:** Framekit tools are missing or the connection is unavailable. Possible causes include an uninstalled plugin, an old Codex session, or an unavailable server.

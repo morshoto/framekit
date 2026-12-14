@@ -38,7 +38,8 @@ jobs:
               run: |
                   if [ -z "$GH_TOKEN_FRAMEKIT_PRJ" ]; then
                     echo "ready=false" >> "$GITHUB_OUTPUT"
-                    echo "::warning::Set the GH_TOKEN_FRAMEKIT_PRJ repository secret to enable project status sync."
+                    echo "::error::Set the GH_TOKEN_FRAMEKIT_PRJ repository secret to enable project status sync."
+                    exit 1
                   else
                     echo "ready=true" >> "$GITHUB_OUTPUT"
                   fi

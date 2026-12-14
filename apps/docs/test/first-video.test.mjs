@@ -48,10 +48,14 @@ test('the proposed prompt uses the separately licensed sample', async () => {
   assert.match(guide, /400 × 290[^\n]*12 fps/);
 });
 
-test('includes an actual output frame for the licensed sample', async () => {
+test('links to the recorded output and a frame for optional inspection', async () => {
   const guide = await read('../content/docs/en/your-first-video.mdx');
-  assert.match(guide, /\/images\/first-video-cc0-output\.png/);
-  assert.ok((await readFile(new URL('../public/images/first-video-cc0-output.png', import.meta.url))).length > 0);
+  for (const extension of ['mp4', 'png']) {
+    const artifact = `/images/first-video-cc0-output.${extension}`;
+    assert.ok(guide.includes(`](${artifact})`));
+    assert.ok((await readFile(new URL(`../public${artifact}`, import.meta.url))).length > 0);
+  }
+  assert.doesNotMatch(guide, /!\[[^\]]*\]\(\/images\/first-video-cc0-output/);
 });
 
 test('gives a pinned, reproducible direct MCP path', async () => {

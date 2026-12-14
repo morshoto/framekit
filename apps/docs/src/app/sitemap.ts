@@ -1,5 +1,8 @@
 import { documents } from '../lib/docs/source';
-import { sitemapEntries, siteUrl } from '../lib/docs/sitemap';
+import { docsMayBeIndexed, docsSeoSite } from '../lib/docs/seo-routes';
+import { sitemapEntries } from '../lib/docs/sitemap';
 
 export const dynamic = 'force-static';
-export default function sitemap() { return sitemapEntries(documents, siteUrl); }
+export default function sitemap() {
+  return sitemapEntries(documents, docsSeoSite(), docsMayBeIndexed());
+}

@@ -1195,7 +1195,65 @@
       "platforms": [
         "any"
       ],
-      "network": "none"
+      "network": "none",
+      "expectedSkips": [
+        {
+          "name": "consumer doctor rejects dangling state links and accepts directory links",
+          "reason": "Requires POSIX shell, symlink, or signal behavior",
+          "platforms": [
+            "win32"
+          ],
+          "kind": "platform"
+        },
+        {
+          "name": "consumer doctor probes the configured render executables",
+          "reason": "Requires POSIX shell, symlink, or signal behavior",
+          "platforms": [
+            "win32"
+          ],
+          "kind": "platform"
+        },
+        {
+          "name": "consumer doctor times out a nonresponsive version probe and discards its output",
+          "reason": "Requires POSIX shell, symlink, or signal behavior",
+          "platforms": [
+            "win32"
+          ],
+          "kind": "platform"
+        },
+        {
+          "name": "interrupting the consumer doctor stops its version probes",
+          "reason": "Requires POSIX shell, symlink, or signal behavior",
+          "platforms": [
+            "win32"
+          ],
+          "kind": "platform"
+        },
+        {
+          "name": "support report refuses malformed arguments and existing files without echoing paths",
+          "reason": "Requires POSIX file modes, symlinks, or PATH behavior",
+          "platforms": [
+            "win32"
+          ],
+          "kind": "platform"
+        },
+        {
+          "name": "support report recognizes empty POSIX PATH entries without executing tools",
+          "reason": "Requires POSIX file modes, symlinks, or PATH behavior",
+          "platforms": [
+            "win32"
+          ],
+          "kind": "platform"
+        },
+        {
+          "name": "support report discovers configured media tools without running them",
+          "reason": "Requires POSIX file modes, symlinks, or PATH behavior",
+          "platforms": [
+            "win32"
+          ],
+          "kind": "platform"
+        }
+      ]
     },
     {
       "path": "tests/cli/cli-development.test.ts",
@@ -1235,6 +1293,74 @@
         "any"
       ],
       "network": "none"
+    },
+    {
+      "path": "tests/cli/cli-star-prompt.test.ts",
+      "owner": "apps/cli",
+      "reviewed": true,
+      "tags": [
+        "fast-integration",
+        "integration"
+      ],
+      "evidence": "process",
+      "dependsOn": [
+        "apps/cli",
+        "packages/headless-application",
+        "packages/runtime"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none",
+      "conditionalRequires": [
+        {
+          "platform": "darwin",
+          "executables": [
+            "python3"
+          ]
+        },
+        {
+          "platform": "linux",
+          "executables": [
+            "python3"
+          ]
+        }
+      ],
+      "expectedSkips": [
+        {
+          "name": "interactive workflow renders normal output before a single prompt and persists each choice",
+          "reason": "Requires a POSIX pseudo-terminal",
+          "platforms": [
+            "win32"
+          ],
+          "kind": "platform"
+        },
+        {
+          "name": "a terminal timeout or Escape consumes the display and preserves success",
+          "reason": "Requires a POSIX pseudo-terminal",
+          "platforms": [
+            "win32"
+          ],
+          "kind": "platform"
+        },
+        {
+          "name": "terminal suppression preserves normal output, exit code and eligible local state",
+          "reason": "Requires a POSIX pseudo-terminal",
+          "platforms": [
+            "win32"
+          ],
+          "kind": "platform"
+        },
+        {
+          "name": "malformed local state leaves an offline terminal workflow unchanged",
+          "reason": "Requires a POSIX pseudo-terminal",
+          "platforms": [
+            "win32"
+          ],
+          "kind": "platform"
+        }
+      ]
     },
     {
       "path": "tests/cli/cli-workspace-identity.test.ts",
@@ -2909,6 +3035,23 @@
       "network": "none"
     },
     {
+      "path": "tests/runtime/star-prompt/star-prompt-store.test.ts",
+      "owner": "packages/runtime",
+      "reviewed": true,
+      "tags": [
+        "unit"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "packages/runtime"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/runtime/telemetry/telemetry-contract.test.ts",
       "owner": "packages/runtime",
       "reviewed": true,
@@ -4517,6 +4660,25 @@
         "packages/runtime",
         "scripts"
       ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/workflows/rough-cut/manual-handoff-integrity.test.ts",
+      "owner": "scripts",
+      "reviewed": true,
+      "tags": [
+        "fixture-e2e",
+        "headless",
+        "integration"
+      ],
+      "evidence": "process",
+      "dependsOn": [
+        "scripts"
+      ],
+      "requires": [],
       "platforms": [
         "any"
       ],

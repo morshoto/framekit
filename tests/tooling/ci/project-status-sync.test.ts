@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import test from 'node:test';
@@ -172,6 +173,18 @@ test('reconciliation uses current PR state, keeps closed issues Done, and combin
 	pullRequests = [pr];
 	await syncPullRequestStatuses({ client, source });
 	assert.deepEqual(updates, ['label:8:In review', 'board:issue-8:In review']);
+});
+
+test('PR workflow fails visibly when the project token is missing', async () => {
+	const workflow = await readRepositoryFile('.github/workflows/project-pr-status.yml');
+	const guard = workflow.match(/- name: Check project token\n[\s\S]*?run: \|\n([\s\S]*?)\n              env:/)?.[1];
+	assert.ok(guard, 'project token guard must exist');
+	const result = spawnSync('bash', ['-e', '-c', guard], {
+		env: { ...process.env, GH_TOKEN_FRAMEKIT_PRJ: '', GITHUB_OUTPUT: '/dev/null' },
+		encoding: 'utf8',
+	});
+	assert.notEqual(result.status, 0, 'missing token must fail the workflow');
+	assert.match(result.stdout + result.stderr, /GH_TOKEN_FRAMEKIT_PRJ/);
 });
 
 test('PR workflow reacts to lifecycle, review, CI and base changes without executing PR code', async () => {

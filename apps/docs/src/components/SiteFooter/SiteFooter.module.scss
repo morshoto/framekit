@@ -1,0 +1,12 @@
+.footer {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 32px 24px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.8125rem;
+
+  nav { display: flex; flex-wrap: wrap; gap: 12px 24px; }
+  a { color: inherit; }
+  p { margin: 20px 0; }
+}

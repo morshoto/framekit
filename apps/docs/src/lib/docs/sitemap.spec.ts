@@ -10,7 +10,7 @@ describe('crawler metadata', () => {
     const entries = sitemapEntries(documents, site);
     expect(entries.map(entry => entry.url)).toEqual([
       `${site}/en/`, `${site}/ja/`,
-      ...['en', 'ja'].flatMap(locale => ['tutorials', 'blog'].map(section => `${site}/${locale}/${section}/`)),
+      `${site}/en/tutorials/`, `${site}/en/blog/`,
       ...editorialRoutes(articles).map(route => `${site}${route}`),
       ...documents.filter(doc => doc.status === 'ready').map(doc => `${site}/${doc.locale}/docs/${doc.slug}/`),
     ]);

@@ -1,13 +1,26 @@
 ## What is Framekit?
 
-Framekit is a local-first video editing runtime and MCP server. It lets an MCP client inspect capabilities and work with a Framekit-owned project and timeline. Integrations connect that model to media, rendering, and Final Cut Pro.
+Framekit is a local-first video editing runtime and MCP server. From a client such as Codex, you can register media, preview changes to a timeline, and verify the result after an edit.
+
+## Make your first edit
+
+Create a new Framekit project, take the first two seconds of a sample clip, and render an MP4. Follow [Your First Video](/en/docs/your-first-video/) to download the sample and install the pinned tools. The example runs locally in a disposable project.
+
+```sh
+node first-video.mjs sample.webm
+```
+
+1. **Register the clip.** The script creates an empty timeline and registers the sample with Framekit.
+2. **Review the preview.** Check that the first two seconds of the source are placed at the start of the timeline. Type `yes` to approve that edit.
+3. **Render and check the result.** Framekit applies the edit and writes `first-video.mp4` and `evidence.json` to a new directory. In the verified run, the timeline went from zero clips to one, and `ffprobe` counted 24 frames at 12 fps over two seconds.
+
+The [full walkthrough](/en/docs/your-first-video/#inspect-and-verify) shows how to inspect the saved timeline and check the MP4 yourself. The [interview short](/en/docs/your-first-video/#review-an-interview-short) adds a title and music to a ten-second excerpt.
 
 ## Choose a path
 
-- **Headless editing** works with Framekit-owned projects without opening or installing Final Cut Pro. See [Headless Editing](/en/docs/headless-editing/).
-- **Final Cut Pro** connects to an explicitly configured Workflow Extension. Available operations depend on the provider and its reported capabilities. See [Final Cut Pro](/en/docs/final-cut-pro/).
-- **Contributors** can start a deterministic fixture server from a checkout. See [Fixture setup](/en/docs/getting-started/).
+- [Install the Codex plugin](/en/docs/installation/) and [check the connection](/en/docs/quick-start/).
+- [Edit local media](/en/docs/headless-editing/) in a Framekit-owned project.
+- [Use Final Cut Pro](/en/docs/final-cut-pro/) through the Workflow Extension.
+- [Develop Framekit](/en/docs/getting-started/) with the fixture server.
 
-Start with [Installation](/en/docs/installation/) and [Quick Start](/en/docs/quick-start/). Fixture results and FCPXML artifacts do not prove that a live Final Cut timeline changed.
-
-Compare workflows and their evidence limits in [Editing Capabilities](/en/docs/editing-capabilities/).
+See [Editing Capabilities](/en/docs/editing-capabilities/) for the operations each workflow supports.

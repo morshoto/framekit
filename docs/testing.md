@@ -80,6 +80,50 @@ results do not establish real Final Cut dispatch terminality, reservation
 release, canonical readback, Undo, or headed acceptance. The PR test action
 runs this command separately from native acceptance.
 
+### Local observability regression
+
+With Docker Compose, Node 22, pnpm, FFmpeg and FFprobe on your PATH, run from a
+clean checkout. Use a new report directory outside the checkout and pass an
+exact registry version when comparing against a published build. On Linux, the
+runner uses `unshare`, `setpriv`, and `ip` to create a loopback-only network
+namespace and uses noninteractive `sudo` when invoked by a non-root user.
+On macOS it uses the system `sandbox-exec`.
+
+```sh
+pnpm install --frozen-lockfile
+qa_dir=$(mktemp -d)
+pnpm run qa:observability --output "$qa_dir/report" --published 0.3.0
+```
+
+The `Local observability` workflow runs this check on the PR head in Linux and
+attaches `report.json` and `report.md`. A macOS job runs the sandbox probe with
+the production MCP process and verifies both the denied connection and
+successful OTLP delivery through the allowed relay without needing Docker. The command pins the checkout commit, hashes the
+packed npm candidate, and tests both through MCP stdio. Each channel uses new
+loopback ports, a disposable Compose project and isolated Framekit state.
+The OS restricts egress for the workload and its descendants, including
+FFmpeg. Each workload proves the restriction with a subprocess that is denied
+access to a separate live host listener. The workload can reach its disposable
+OTLP relay over loopback. Preparing the npm
+consumer and pulling Compose images may use the public registries before the
+workload. The runner queries Prometheus for exact tool, render and export
+counts, verifies the approved label schema and checks synthetic argument and
+path canaries. It also checks that MCP remains usable after a stalled exporter
+request or an HTTP 503. The source-only simulated-native lost-reply test reuses
+the #845 scripted receiver and verifies uncertainty, reservation retention and
+the absence of replay or verified success.
+
+The reports include independently decoded 30-fps video timing and color,
+decoded audio signal checks for the 440 Hz source, FCPXML source and timing
+checks, exact PromQL
+and query results, and three paired runs with telemetry off and on. The
+comparison records edit/render/export wall time and MCP process CPU and peak
+RSS. FFmpeg subprocess resource use, headed Final Cut behavior, release
+acceptance and production telemetry are outside these measurements. Treat the
+results as local regression evidence from a small synthetic project. The
+published package is marked unsupported only when its tarball predates the
+instrumentation. Failures in a telemetry-capable package fail the check.
+
 For native source changes, also run:
 
 ```sh
@@ -182,6 +226,162 @@ Final Cut import and export provenance unverified.
 Apple documents [XML import](https://support.apple.com/guide/final-cut-pro/verdbd66ae/mac)
 and [Export File](https://support.apple.com/guide/final-cut-pro/export-final-mastering-files-ver0192a47b8/mac).
 
+#### Project preservation during a manual handoff
+
+##### Offline contributor checks
+
+This short QA check runs on any platform that supports the repository toolchain.
+
+```sh
+pnpm run test:manual-handoff-qa
+```
+
+It checks delayed replies and reservation retention with a simulated receiver
+and local fixtures. It also checks duplicate project and sequence UIDs,
+sentinel timing, source integrity, and evidence-pack verification after
+relocation. The regular PR test suite runs the same tests. Measure Final Cut
+latency during the manual QA below.
+
+Contributors can also rerun the verifier against an approved evidence bundle.
+Keep the reviewed manifest digest and input bytes intact, and run where
+the original file URLs resolve to the captured media. Preserve raw captures
+when preparing sanitized or relocated copies and record the changes and
+new digests for those copies. An offline pass establishes the comparison
+result for the supplied files. The release requires the native evidence
+described below.
+
+##### Portable evidence for an independent reviewer
+
+On the operator's Mac, prepare a session directory with this layout. Use
+synthetic media and neutral paths because the raw XML retains its original
+file URLs. Keep the reviewed manifest, pre-import captures, approved B/C XML,
+and sources at the locations recorded in the manifest.
+
+```text
+session/
+  preservation.json
+  post-inventory.json
+  post-sentinel.fcpxml
+  session.json
+  observations/
+```
+
+In `session.json`, record the candidate commit/tree and verifier commit,
+operator and reviewer identities, macOS and Final Cut version/build, approved
+library/event and operations, capture times with timezone, and evidence linking
+the two exports to the same sentinel. Note when each import and export starts
+and when the new project or export becomes visible. Record the elapsed time
+and any unexpected waiting, prompts, or focus changes you observe. These
+observations describe the operator experience. Use the XML to compare the
+project's clip and timeline timing.
+
+Retain the raw observations that support the inventory's completeness and
+any UIDs absent from the XML in `observations/`, using flat regular files.
+
+After the post-import capture, run from the verifier checkout:
+
+```sh
+node --import tsx scripts/manual-handoff-integrity.ts pack SESSION_DIR REVIEWED_MANIFEST_SHA256 PACK_DIR
+```
+
+Choose a new output directory. The command copies the recorded evidence and
+source files without changing their bytes and reports the pack manifest
+digest plus the comparison result. A completed pack with a failed comparison
+can still be reviewed. If copying fails before `pack.json` is written, retry
+with a new output directory.
+
+Share the completed directory and provide its reported `packManifestSha256`
+separately. Review the raw files and paths before sharing. With the verifier
+checkout and its frozen dependencies installed, the collaborator runs this
+command on macOS or Linux:
+
+```sh
+node --import tsx scripts/manual-handoff-integrity.ts verify-pack PACK_DIR PACK_MANIFEST_SHA256
+```
+
+The verifier resolves original media paths through the pack's copies while
+comparing the unchanged XML and checking the copied bytes. The reviewer checks
+`hashes.reviewManifest` against the digest they retained before import, then
+reviews the raw observations for scope, completeness, and provenance. Record
+the candidate, pack digest, per-check result and independent native verdict in
+#831. A synthetic rehearsal uses the same commands and keeps native acceptance
+unverified.
+
+##### Native release acceptance
+
+The [preservation gate](https://github.com/morshoto/framekit/issues/831)
+requires a fresh before/after capture on the exact candidate and disposable
+target. A maintainer or OSS collaborator runs the manual QA on an available
+Mac when it meets the safety requirements below. An independent reviewer
+verifies the evidence pack on their own machine. Before interacting with
+Final Cut, establish the supported
+receiver and writer safety guarantees from
+[#670](https://github.com/morshoto/framekit/issues/670),
+[#676](https://github.com/morshoto/framekit/issues/676), and
+[#703](https://github.com/morshoto/framekit/issues/703), or establish an
+independent environment with separate receiver, queues, storage and writers.
+Record specific authorization for the target and each native operation. If
+either prerequisite is unresolved, record native acceptance as **BLOCKED**.
+
+1. Record the candidate commit and tree, running macOS and Final Cut
+   versions/builds, observer and verifier identities, and the disposable
+   library and event. Use non-private source media. Create sentinel project
+   A before importing either approved handoff. Capture a complete inventory
+   of pre-existing projects and export A's baseline FCPXML to a new path.
+   Record each project's name and library, event, project and sequence UIDs
+   from independently observed evidence.
+2. Before the imports, retain the raw inventory and XML and independently
+   review and hash them, the two approved versioned FCPXML inputs, and all
+   original media referenced by those inputs or A. Pin these hashes in
+   `preservation.json`, then record that manifest's SHA-256 separately.
+3. Import the approved versions as distinct new projects B and C in the
+   authorized event. Stop on ambiguous identity, a source mismatch,
+   duplicate UID, unexpected inventory change, an overwrite prompt or a
+   focus/dialog anomaly. Export the same A by UID to a different new path
+   and capture the complete post-run inventory, including B and C.
+4. Run the offline verifier with the independently retained manifest digest.
+   Retain the raw captures and JSON report with the candidate and operator
+   evidence.
+
+```sh
+node --import tsx scripts/manual-handoff-integrity.ts preservation.json REVIEWED_MANIFEST_SHA256 post-inventory.json post-sentinel.fcpxml
+```
+
+Both inventory files use `{"complete":true,"projects":[...]}`. Each project
+entry has `name`, `libraryUid`, `eventUid`, `projectUid` and `sequenceUid`.
+Set `complete` only after verifying the observed inventory's scope and
+completeness. Preserve the observations used to establish it.
+
+The manifest uses `schemaVersion: 1`, full `candidateCommit` and
+`candidateTree` Git IDs, and `sentinelUid` equal to A's project UID.
+`expectedAdditions` contains B and C's distinct names, library UID and event
+UID. Include their project and sequence UIDs if they can be pinned in advance.
+`baseline` has `inventory` and `sentinel` file records. List the two input
+FCPXML file records in `approvedHandoffs` in the same order as their expected
+additions. `sources` lists distinct original file records covering A and both
+handoffs. Each file record has `path` and `sha256`. Relative file paths resolve
+from the manifest directory.
+
+The verifier checks unchanged inventory identities and exactly the two
+expected additions, rehashes pinned evidence and sources, and compares the
+ordered XML tree and resource bindings of the same sentinel. It ignores
+XML declarations, comments, structural indentation and attribute order.
+The project's `modDate` is retained in the hashed raw XML and excluded from
+the semantic comparison as timestamp metadata. The verifier preserves title
+text and every other XML attribute, including UIDs, references and rational
+time strings. Where a
+Final Cut export lacks library, event or sequence UIDs, retain the independent
+identity observations that bind the export to the inventory.
+
+The report gives per-check `PASS`, `FAIL` or `UNVERIFIED`. Exit code 0
+indicates an offline comparison passed. Independently review candidate
+identity, capture completeness, source scope, the operator's observations
+and the safety record before recording a bounded native verdict. The report
+cannot establish live provenance or inventory completeness from supplied
+files alone and leaves native acceptance `UNVERIFIED`.
+
+#### Publisher QA
+
 For publisher QA, `pnpm run test:final-cut-publisher-headed --help` lists the
 approved artifact digest, verified rough-cut execution, clean candidate commit,
 new library destination, and explicit mutation consent required by the runner.
@@ -191,6 +391,131 @@ dispatches once and requests semantic readback separately; if dispatch is
 uncertain, inspect the recorded job rather than dispatching again. Its output
 keeps the issue verdict at NO-GO until the remaining identity and integrity
 evidence has been independently reviewed.
+
+### Create-only Final Cut release acceptance
+
+Use the independently approved v0.3.0 inputs from
+[#924](https://github.com/morshoto/framekit/issues/924) and the immutable
+interchange revision from [#926](https://github.com/morshoto/framekit/issues/926).
+The [release acceptance issue](https://github.com/morshoto/framekit/issues/925)
+records the verdict for the exact v0.3.1 candidate.
+
+1. Keep a local `pins.json` with the candidate commit and package hash,
+   accepted brief digest, full Framekit revision, production evidence summary,
+   independent semantic reference, MP4, FCPXML, and original source hashes.
+   Obtain expected hashes from the reviewed evidence before reading the
+   candidate files. Record the reviewed summary hash with the other pins.
+   Each file entry has a local path (absolute or relative to `pins.json`) and
+   lowercase SHA-256. Use a separate source ID per original media file.
+   Keep the exact files and reports in a private evidence bundle outside
+   disposable worktrees and temporary directories. Prefer paths relative to
+   `pins.json` within that bundle so it can be rechecked from a fresh worktree.
+   Re-run the verifier after moving the bundle, using the same reviewed hashes.
+
+   ```json
+   {
+     "schemaVersion": 1,
+     "candidate": {
+       "commit": "FULL_CANDIDATE_COMMIT",
+       "version": "0.3.0",
+       "package": { "path": "framekit.tgz", "sha256": "PACKAGE_SHA256" }
+     },
+     "approval": { "briefDigest": "ACCEPTED_BRIEF_SHA256" },
+     "revision": { "id": "ir:TIMELINE_SHA256", "sequence": 5, "timestamp": "2026-12-04T12:11:52.468Z" },
+     "evidenceSummary": { "path": "summary.json", "sha256": "SUMMARY_SHA256" },
+     "independentReference": { "path": "reference.json", "sha256": "REFERENCE_SHA256" },
+     "video": { "path": "output.mp4", "sha256": "VIDEO_SHA256" },
+     "fcpxml": { "path": "output.fcpxml", "sha256": "FCPXML_SHA256" },
+     "sources": [{ "id": "interview", "path": "interview.mp4", "sha256": "INTERVIEW_SHA256" }]
+   }
+   ```
+
+   Replace the example values and include every referenced original source,
+   including music. Use the accepted evidence summary with the candidate
+   `package` identity (`schemaVersion`, `commit`, `version`), `briefDigest`,
+   full `revision`, `videoSha256`, `xmlSha256`, and `evidenceStatus: "observed"`.
+
+   ```sh
+   node --import tsx scripts/manual-delivery-inputs.ts /path/to/pins.json
+   ```
+
+   Retain the verifier's report and compare the reviewed reference to the
+   handoff XML independently. Check the declared XML version, frame grid,
+   ordered cuts, source identities and exact ranges, basic title text and
+   timing, and music range and gain. Record frame and audio sample points and
+   tolerances before the pilot. The input verifier checks byte identity and the
+   summary's bindings. It reports native acceptance as `BLOCKED`.
+
+2. Pin the exact packaged v0.3.1 candidate and its build identity. Read the
+   selected published revision in a fresh process using its reviewed envelope
+   digest, including the `sha256:` prefix.
+
+   ```sh
+   node --import tsx scripts/manual-delivery-inputs.ts versioned /path/to/interchange REVISION_ID ENVELOPE_DIGEST --require-multi-cut --reference /path/to/reference.json
+   ```
+
+   The verifier requires a versioned destination and exact source-range
+   coverage in the reviewed manifest. Pass `--require-multi-cut` to reject
+   single-cut drafts or revisions missing a basic title or music, and
+   `--reference` to verify ordered primary cuts, source ranges, timing, title
+   text, and music against the independent semantic reference. Retain the report
+   with the manifest, artifact and selection digests (when present), project
+   revision, source hashes and delivery approval. Compare its
+   create-only FCPXML and original media to the independent reference. If a
+   referenced path is unavailable, retain the original and correct the offline
+   delivery inputs before requesting permission to import. Preserve the
+   approved source identity when preparing any separately authorized relink.
+
+3. Before any Final Cut interaction, record the cross-release recovery and
+   writer-exclusion evidence for [#670](https://github.com/morshoto/framekit/issues/670),
+   [#676](https://github.com/morshoto/framekit/issues/676) and
+   [#703](https://github.com/morshoto/framekit/issues/703). Obtain explicit
+   authorization for the exact candidate artifact, disposable library/event,
+   new project, operations, and export paths, including those needed to capture
+   the independent [#831 preservation baseline](https://github.com/morshoto/framekit/issues/831).
+   If safety, identity, or authorization is unresolved, stop at `BLOCKED`.
+   Preserve retained native reservations and queued work.
+
+4. After the gates clear, record the running macOS and Final Cut versions/builds,
+   the authorized library/event and independent #831 baseline. The user
+   selects the disposable destination and uses **File > Import > XML** once.
+   Record all dialogs and the newly created project's identity. Stop if Final
+   Cut offers to replace, merge into, or update an existing project, or if the
+   destination or source binding is ambiguous. For missing original media,
+   verify candidate file hashes and, with specific consent, use
+   **File > Relink Files > Original Media** on the new project only. Record the
+   selections and resulting source bindings. If XML version, media format, or
+   title resources cannot be resolved on this candidate, record the failure.
+   [Apple's XML import guide](https://support.apple.com/guide/final-cut-pro/verdbd66ae/mac)
+   and [relink guide](https://support.apple.com/guide/final-cut-pro/ver26f5c8c9/mac)
+   describe the menus.
+
+5. Observe actual playback across each cut and title/music boundary. Read back
+   the selected project independently using **File > Export XML** to a new path
+   and compare exact timing and supported semantics against the reference.
+   Observe an authorized title-text change and music-parameter change on the
+   disposable project to show the native elements are editable. Preserve the
+   original-semantic readback and export before these probes, or independently
+   verify the original state again before measuring the export.
+   Use **File > Share > Export File** to a new movie path. Record its Final
+   Cut provenance and SHA-256, inspect decoded frames around cuts and titles,
+   and compare audio samples against the declared music and source windows.
+   Recheck the source hashes and #831 project inventory and sentinel semantics
+   after the pilot.
+
+6. To select a prior Framekit revision, read it by its immutable ID and verify
+   the same digests again. For restoration, publish to a fresh output path and
+   keep the previous outputs. Treat a later native import as a new operation
+   with its own disposable target and consent. Framekit revision selection
+   and restoration leave the Final Cut Undo history as a separate concern.
+
+Record actual steps, warnings and workarounds, and mark each check `PASS`,
+`FAIL`, or `BLOCKED` with evidence. Separate fixture and historical results
+from verified real-provider inputs and exact-candidate native observations.
+An unrun or inconclusive native gate gives a `NO-GO` for editable-project
+distribution. After acceptance and explicit release approval, verify the tag,
+published package, release artifacts and clean client against the accepted
+candidate using the [release checklist](./release.md).
 
 ## Project status automation
 
@@ -497,3 +822,22 @@ machine-aligned; mixed speakers and selected windows limit comparison. Unmatched
 predictions are not confirmed hallucinations or false positives, and measured
 timing differences do not establish safe edit boundaries. The output contains
 local audio and transcripts and should not be committed.
+
+
+## Packaged runtime performance
+
+Use the **Packaged runtime benchmark** workflow for a report on one hosted runner, or run the same comparison locally with Node.js, npm, FFmpeg, ffprobe and `ps`. Use separate directories for the baseline and candidate tarballs.
+
+```sh
+benchmark=$(mktemp -d)
+mkdir "$benchmark/baseline" "$benchmark/candidate"
+npm pack --ignore-scripts --pack-destination "$benchmark/baseline" @morshoto/framekit@0.3.0
+pnpm run build:package
+npm pack --ignore-scripts --pack-destination "$benchmark/candidate"
+node scripts/benchmarks/packaged-runtime/run.mjs \
+  --baseline "$benchmark/baseline"/morshoto-framekit-*.tgz \
+  --candidate "$benchmark/candidate"/morshoto-framekit-*.tgz \
+  --output "$benchmark/comparison"
+```
+
+The runner alternates the order of at least three baseline and candidate pairs and starts a fresh process and state directory for every sample. It measures stdio initialization plus tool discovery, read-only project inspection, and synthetic rendering. Render wall time includes the runtime's render call. Render RSS is the peak sampled sum for the MCP process and its descendants. The report records the runner, package commits and digests, dependency versions, raw samples, and median and range. Independent video and audio checks must pass before render metrics are included. Unsupported or failed samples remain in the JSON, and CI applies no timing thresholds.
