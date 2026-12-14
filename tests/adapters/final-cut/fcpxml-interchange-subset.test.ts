@@ -52,7 +52,7 @@ const FIXTURE_A = `<?xml version="1.0" encoding="UTF-8"?>
                   <text-style font="Helvetica" fontSize="64" fontFace="Regular" alignment="center"/>
                 </text-style-def>
               </title>
-              <asset-clip ref="a2" lane="-1" offset="10010/30000s" name="Underscore" start="0s" duration="90090/30000s" role="music" format="r2">
+              <asset-clip ref="a2" lane="-1" offset="10010/30000s" name="Underscore" start="0s" duration="90090/30000s" audioRole="music" format="r2">
                 <adjust-volume amount="-14dB"/>
               </asset-clip>
             </asset-clip>
@@ -93,7 +93,7 @@ const FIXTURE_EXTERNAL = `<?xml version="1.0" encoding="UTF-8"?>
                   <text-style font="Helvetica" fontSize="64" fontFace="Regular" alignment="center"/>
                 </text-style-def>
               </title>
-              <asset-clip ref="a2" lane="-1" offset="10010/30000s" name="Underscore" start="0s" duration="45045/30000s" role="music" format="r2">
+              <asset-clip ref="a2" lane="-1" offset="10010/30000s" name="Underscore" start="0s" duration="45045/30000s" audioRole="music" format="r2">
                 <adjust-volume amount="-14dB"/>
               </asset-clip>
             </asset-clip>
