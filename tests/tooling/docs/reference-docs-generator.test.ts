@@ -8,7 +8,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { AgentVideoRuntime } from "@framekit/runtime";
 import { InMemoryEditorAdapter } from "@framekit/testkit";
 import { createMcpServer } from "../../../apps/mcp-server/src/server.js";
-import { CLI_COMMANDS, formatCliHelp } from "../../../apps/cli/src/commands.js";
+import { CLI_COMMANDS, formatCliHelp } from "../../../apps/cli/src/main.js";
 import {
   buildExampleCall,
   checkReferenceDocs,
