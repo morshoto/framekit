@@ -1,14 +1,110 @@
+{/* 出荷される MCP ツールスキーマと CLI コマンド定義から自動生成されています。更新するには `pnpm run docs:generate-reference` を実行してください。 */}
+
 ## コマンドの実行方法
 
 Framekit の CLI は `framekit` です。公開パッケージでは `npx -y @morshoto/framekit`、リポジトリでは `pnpm run framekit --` に続けて次のコマンドを指定します。
 
 | コマンド | 用途 |
 | --- | --- |
-| `help` | CLI の使い方を表示します。 |
-| `mcp` | MCP サーバーを起動します。フィクスチャを使うには `--editor fixture` を指定します。 |
-| `mcp --headless` | ライブバックエンドをヘッドレスモードで起動します。 |
-| `doctor finalcut` | Final Cut Pro に接続できる状態かを診断します。`--json` を付けると結果を JSON で出力します。 |
-| `doctor dev --profile fixture` | 開発環境を診断します。`headless` と `native` プロファイルも選べます。 |
-| `connect finalcut --development` | 開発用拡張をビルドして接続します。Final Cut Pro が再読み込みされることがあります。 |
+| [`framekit help`](#framekit-help) | CLI の使い方と利用可能なコマンドを表示します。 |
+| [`framekit connect finalcut [--development] [--json]`](#framekit-connect-finalcut---development---json) | Final Cut Pro Workflow Extension との接続を確認・確立します。--development を付けると開発用拡張をビルドして接続します（Final Cut Pro が再読み込みされることがあります）。 |
+| [`framekit doctor runtime [--json]`](#framekit-doctor-runtime---json) | パッケージ版 Framekit のランタイム依存関係とローカル環境の準備状況を診断します。 |
+| [`framekit support report [--json] [--output NEW_FILE]`](#framekit-support-report---json---output-new_file) | トラブルシューティングやサポート用に、個人情報を含まない診断レポートを生成します。 |
+| [`framekit doctor finalcut [--json]`](#framekit-doctor-finalcut---json) | Final Cut Pro の導入状況、Workflow Extension、ソケット接続の準備状況を診断します。 |
+| [`framekit doctor dev [--profile fixture|headless|native] [--json]`](#framekit-doctor-dev---profile-fixtureheadlessnative---json) | 指定したプロファイルの開発環境・依存ツールの準備状況を診断します。 |
+| [`framekit mcp --editor final-cut-live [--headless] [--development]`](#framekit-mcp---editor-final-cut-live---headless---development) | Framekit MCP サーバーを stdio で起動します。フィクスチャを使うには --editor fixture、ヘッドレス編集には --headless を指定します。 |
+
+## コマンド詳細
+
+### `framekit help`
+
+CLI の使い方と利用可能なコマンドを表示します。
+
+```sh
+framekit help
+```
+
+### `framekit connect finalcut [--development] [--json]`
+
+Final Cut Pro Workflow Extension との接続を確認・確立します。--development を付けると開発用拡張をビルドして接続します（Final Cut Pro が再読み込みされることがあります）。
+
+| オプション | 説明 |
+| --- | --- |
+| `--development` | 接続確認の前に開発用 Workflow Extension をビルドしてインストールします。 |
+| `--json` | 接続状態を構造化 JSON で出力します。 |
+
+```sh
+framekit connect finalcut --json
+```
+
+### `framekit doctor runtime [--json]`
+
+パッケージ版 Framekit のランタイム依存関係とローカル環境の準備状況を診断します。
+
+| オプション | 説明 |
+| --- | --- |
+| `--json` | 診断結果を構造化 JSON で出力します。 |
+
+```sh
+framekit doctor runtime --json
+```
+
+### `framekit support report [--json] [--output NEW_FILE]`
+
+トラブルシューティングやサポート用に、個人情報を含まない診断レポートを生成します。
+
+| オプション | 説明 |
+| --- | --- |
+| `--json` | サポートレポートを JSON 形式で出力します。 |
+| `--output NEW_FILE` | 既存ファイルを上書きせず、新しいファイルパスにレポートを書き出します。 |
+
+```sh
+framekit support report --json
+```
+
+### `framekit doctor finalcut [--json]`
+
+Final Cut Pro の導入状況、Workflow Extension、ソケット接続の準備状況を診断します。
+
+| オプション | 説明 |
+| --- | --- |
+| `--json` | 診断結果を構造化 JSON で出力します。 |
+
+```sh
+framekit doctor finalcut --json
+```
+
+### `framekit doctor dev [--profile fixture|headless|native] [--json]`
+
+指定したプロファイルの開発環境・依存ツールの準備状況を診断します。
+
+| オプション | 説明 |
+| --- | --- |
+| `--profile fixture|headless|native` | 対象の開発プロファイル（既定は fixture）。 |
+| `--json` | 診断レポートを構造化 JSON で出力します。 |
+
+```sh
+framekit doctor dev --profile fixture --json
+```
+
+### `framekit mcp --editor final-cut-live [--headless] [--development]`
+
+Framekit MCP サーバーを stdio で起動します。フィクスチャを使うには --editor fixture、ヘッドレス編集には --headless を指定します。
+
+| オプション | 説明 |
+| --- | --- |
+| `--editor final-cut-live|fixture` | エディタバックエンドを選択します（既定は final-cut-live）。 |
+| `--headless` | ネイティブ書き込みを無効にしてライブバックエンドをヘッドレスモードで起動します。 |
+| `--development` | 起動前に開発用 Final Cut 拡張をビルドして接続します。 |
+
+```sh
+framekit mcp --editor final-cut-live --headless
+```
+
+## Codex 登録
+
+```sh
+codex mcp add framekit -- framekit mcp --editor final-cut-live --headless
+```
 
 最新の使い方は `framekit help` で確認してください。コンパイル済みファイルのパスは内部実装の一部で、公開 API としての互換性は保証されません。
