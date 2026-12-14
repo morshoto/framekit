@@ -129,8 +129,9 @@ FRAMEKIT_TELEMETRY_OTLP_ENDPOINT=http://127.0.0.1:4318/v1/metrics \
 pnpm run mcp
 ```
 
-Only credential-free `http:` loopback endpoints (`127.0.0.1`, `localhost`,
-`[::1]`) are accepted in `local` mode; non-loopback endpoints, unsupported
+Only credential-free `http:` loopback endpoints are accepted in local mode.
+`localhost` connects directly to `127.0.0.1` and IPv6 collectors use `[::1]`.
+Redirect responses are discarded. Non-loopback endpoints, unsupported
 modes, and `production` mode fail closed to `off`. Export failures and
 unreachable collectors drop batches silently without altering MCP tool results
 or stdio output. Telemetry records only bounded registry metrics from
