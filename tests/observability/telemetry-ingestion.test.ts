@@ -9,11 +9,12 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { createTelemetryIntake } from "../../apps/telemetry-ingestion/src/intake.js";
 import { LocalTelemetryAggregateStore } from "../../apps/telemetry-ingestion/src/local-aggregate-store.js";
-import { TELEMETRY_METRIC_REGISTRY } from "@framekit/runtime";
+import { decodeProductionTelemetryBatch, TELEMETRY_METRIC_REGISTRY } from "@framekit/runtime";
 
 const now = Date.parse("2026-12-14T02:20:00Z");
 const currentHour = "2026-12-14T02:00:00Z";
 const previousHour = "2026-12-14T01:00:00Z";
+const reportTime = Date.parse("2026-12-14T04:00:00Z");
 const point = {
   metric: "framekit.mcp.tool.executions",
   attributes: { editor_mode: "headless", outcome: "ok", tool_family: "headless" },
@@ -49,7 +50,7 @@ test("intake persists only canonical aggregate deltas across concurrent handles 
   const send = (body: string) => fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body });
   try {
     assert.equal((await send(batch())).status, 204);
-    assert.deepEqual(b.readReportable(currentHour), [], "low-count buckets stay private");
+    assert.deepEqual(b.readReportable(currentHour, now), [], "low-count buckets stay private");
     assert.deepEqual(await Promise.all([send(batch(previousHour)), send(batch())]).then(r => r.map(x => x.status)), [204, 204]);
     const rejected = await send(batch(currentHour, [{ ...point, prompt: "sensitive-canary" }]));
     assert.equal(rejected.status, 400);
@@ -60,11 +61,11 @@ test("intake persists only canonical aggregate deltas across concurrent handles 
   }
   const reopened = new LocalTelemetryAggregateStore(path);
   t.after(() => reopened.close());
-  assert.deepEqual(reopened.readReportable(currentHour), [
+  assert.deepEqual(reopened.readReportable(currentHour, reportTime), [
     { ...latency, buckets: latency.buckets.map(n => n * 2) },
     { ...point, value: 20 },
   ]);
-  assert.deepEqual(reopened.readReportable(previousHour), []);
+  assert.deepEqual(reopened.readReportable(previousHour, reportTime), []);
 });
 
 test("intake rejects oversized and disabled requests and caps endpoint rate without client identifiers", async t => {
@@ -117,5 +118,28 @@ test("independent ingest processes accumulate deltas without lost updates", asyn
 
   const reloaded = new LocalTelemetryAggregateStore(path);
   t.after(() => reloaded.close());
-  assert.deepEqual(reloaded.readReportable(currentHour), [{ ...point, value: 60 }]);
+  assert.deepEqual(reloaded.readReportable(currentHour, reportTime), [{ ...point, value: 60 }]);
+});
+
+test("reports seal closed buckets durably and leave live buckets writable", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-sealed-report-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, "metrics.sqlite");
+  const delta = decodeProductionTelemetryBatch(batch(currentHour, [point]), now);
+  assert.ok(delta);
+  const store = new LocalTelemetryAggregateStore(path);
+  try {
+    store.append(delta);
+    store.append(delta);
+    assert.deepEqual(store.readReportable(currentHour, reportTime - 1), []);
+    store.append(delta);
+    assert.deepEqual(store.readReportable(currentHour, reportTime), [{ ...point, value: 30 }]);
+  } finally {
+    store.close();
+  }
+
+  const reopened = new LocalTelemetryAggregateStore(path);
+  t.after(() => reopened.close());
+  assert.throws(() => reopened.append(delta), /sealed/i);
+  assert.deepEqual(reopened.readReportable(currentHour, reportTime), [{ ...point, value: 30 }]);
 });
