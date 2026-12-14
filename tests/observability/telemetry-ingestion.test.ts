@@ -143,3 +143,39 @@ test("reports seal closed buckets durably and leave live buckets writable", asyn
   assert.throws(() => reopened.append(delta), /sealed/i);
   assert.deepEqual(reopened.readReportable(currentHour, reportTime), [{ ...point, value: 30 }]);
 });
+
+test("a stalled storage write receives cancellation and returns a bounded failure", async t => {
+  let writes = 0;
+  let aborted = false;
+  const server = createTelemetryIntake({
+    now: () => now,
+    enabled: () => true,
+    storageTimeoutMs: 30,
+    append: (_delta, signal) => {
+      if (++writes > 1) return;
+      return new Promise<void>((resolve) => {
+        signal.addEventListener("abort", () => {
+          aborted = true;
+          resolve();
+        }, { once: true });
+      });
+    },
+  });
+  t.after(() => server.close());
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== "string");
+  const send = () => fetch(`http://127.0.0.1:${addr.port}/v1/metrics`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: batch(),
+    signal: AbortSignal.timeout(1000),
+  });
+
+  const failed = await send();
+  assert.equal(failed.status, 503);
+  assert.equal(await failed.text(), "");
+  assert.equal(aborted, true);
+  assert.equal((await send()).status, 204);
+});
