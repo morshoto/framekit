@@ -6,6 +6,171 @@ import { promisify } from "node:util";
 import { FinalCutConnectionManager } from "@framekit/final-cut";
 import { collectDevDoctorReport, type DevDoctorProfile, type DevDoctorReport } from "./dev-doctor.js";
 
+export interface CliOptionDefinition {
+  flag: string;
+  description: string;
+  jaDescription: string;
+}
+
+export interface CliCommandDefinition {
+  id: string;
+  command: string;
+  usage: string;
+  summary: string;
+  jaSummary: string;
+  options: CliOptionDefinition[];
+  example: string;
+  showInHelp: boolean;
+}
+
+export const CLI_CODEX_REGISTRATION = "codex mcp add framekit -- framekit mcp --editor final-cut-live --headless";
+
+export const CLI_COMMANDS: readonly CliCommandDefinition[] = Object.freeze([
+  {
+    id: "help",
+    command: "help",
+    usage: "framekit help",
+    summary: "Show CLI usage and available commands.",
+    jaSummary: "CLI の使い方と利用可能なコマンドを表示します。",
+    options: [],
+    example: "framekit help",
+    showInHelp: false,
+  },
+  {
+    id: "connect-finalcut",
+    command: "connect finalcut",
+    usage: "framekit connect finalcut [--development] [--json]",
+    summary: "Check or establish the Final Cut Pro Workflow Extension connection. Passing --development builds and installs the development extension, which can reload Final Cut Pro.",
+    jaSummary: "Final Cut Pro Workflow Extension との接続を確認・確立します。--development を付けると開発用拡張をビルドして接続します（Final Cut Pro が再読み込みされることがあります）。",
+    options: [
+      {
+        flag: "--development",
+        description: "Build and install the development Workflow Extension before probing.",
+        jaDescription: "接続確認の前に開発用 Workflow Extension をビルドしてインストールします。",
+      },
+      {
+        flag: "--json",
+        description: "Emit structured JSON connection status.",
+        jaDescription: "接続状態を構造化 JSON で出力します。",
+      },
+    ],
+    example: "framekit connect finalcut --json",
+    showInHelp: true,
+  },
+  {
+    id: "doctor-runtime",
+    command: "doctor runtime",
+    usage: "framekit doctor runtime [--json]",
+    summary: "Verify packaged Framekit runtime dependencies and local environment readiness.",
+    jaSummary: "パッケージ版 Framekit のランタイム依存関係とローカル環境の準備状況を診断します。",
+    options: [
+      {
+        flag: "--json",
+        description: "Emit a structured JSON diagnostics report.",
+        jaDescription: "診断結果を構造化 JSON で出力します。",
+      },
+    ],
+    example: "framekit doctor runtime --json",
+    showInHelp: true,
+  },
+  {
+    id: "support-report",
+    command: "support report",
+    usage: "framekit support report [--json] [--output NEW_FILE]",
+    summary: "Generate a sanitized local diagnostics report for troubleshooting and support.",
+    jaSummary: "トラブルシューティングやサポート用に、個人情報を含まない診断レポートを生成します。",
+    options: [
+      {
+        flag: "--json",
+        description: "Print the support report as JSON.",
+        jaDescription: "サポートレポートを JSON 形式で出力します。",
+      },
+      {
+        flag: "--output NEW_FILE",
+        description: "Write the report to a new file path instead of overwriting an existing file.",
+        jaDescription: "既存ファイルを上書きせず、新しいファイルパスにレポートを書き出します。",
+      },
+    ],
+    example: "framekit support report --json",
+    showInHelp: true,
+  },
+  {
+    id: "doctor-finalcut",
+    command: "doctor finalcut",
+    usage: "framekit doctor finalcut [--json]",
+    summary: "Check Final Cut Pro installation, Workflow Extension installation, and socket readiness.",
+    jaSummary: "Final Cut Pro の導入状況、Workflow Extension、ソケット接続の準備状況を診断します。",
+    options: [
+      {
+        flag: "--json",
+        description: "Emit structured JSON status output.",
+        jaDescription: "診断結果を構造化 JSON で出力します。",
+      },
+    ],
+    example: "framekit doctor finalcut --json",
+    showInHelp: true,
+  },
+  {
+    id: "doctor-dev",
+    command: "doctor dev",
+    usage: "framekit doctor dev [--profile fixture|headless|native] [--json]",
+    summary: "Check local contributor and development dependencies for the selected profile.",
+    jaSummary: "指定したプロファイルの開発環境・依存ツールの準備状況を診断します。",
+    options: [
+      {
+        flag: "--profile fixture|headless|native",
+        description: "Target development profile (defaults to fixture).",
+        jaDescription: "対象の開発プロファイル（既定は fixture）。",
+      },
+      {
+        flag: "--json",
+        description: "Emit structured JSON report output.",
+        jaDescription: "診断レポートを構造化 JSON で出力します。",
+      },
+    ],
+    example: "framekit doctor dev --profile fixture --json",
+    showInHelp: true,
+  },
+  {
+    id: "mcp",
+    command: "mcp",
+    usage: "framekit mcp --editor final-cut-live [--headless] [--development]",
+    summary: "Start the Framekit MCP server over stdio. Use --editor fixture for the deterministic fixture backend or --headless for Framekit-owned headless projects.",
+    jaSummary: "Framekit MCP サーバーを stdio で起動します。フィクスチャを使うには --editor fixture、ヘッドレス編集には --headless を指定します。",
+    options: [
+      {
+        flag: "--editor final-cut-live|fixture",
+        description: "Select the editor backend (defaults to final-cut-live).",
+        jaDescription: "エディタバックエンドを選択します（既定は final-cut-live）。",
+      },
+      {
+        flag: "--headless",
+        description: "Start the live backend in headless mode with native writes disabled.",
+        jaDescription: "ネイティブ書き込みを無効にしてライブバックエンドをヘッドレスモードで起動します。",
+      },
+      {
+        flag: "--development",
+        description: "Build and connect the development Final Cut extension before starting.",
+        jaDescription: "起動前に開発用 Final Cut 拡張をビルドして接続します。",
+      },
+    ],
+    example: "framekit mcp --editor final-cut-live --headless",
+    showInHelp: true,
+  },
+]);
+
+export function formatCliHelp(commands: readonly CliCommandDefinition[] = CLI_COMMANDS): string {
+  return [
+    "Framekit local editor connection",
+    "",
+    ...commands.filter((command) => command.showInHelp).map((command) => `  ${command.usage}`),
+    "",
+    "Codex registration:",
+    `  ${CLI_CODEX_REGISTRATION}`,
+    "",
+  ].join("\n");
+}
+
 const execFile = promisify(execFileCallback);
 type StatusOutput = Pick<NodeJS.WriteStream, "write">;
 
@@ -183,20 +348,7 @@ function printDevDoctorReport(report: DevDoctorReport, json: boolean): void {
 }
 
 function printHelp(): void {
-  process.stdout.write([
-    "Framekit local editor connection",
-    "",
-    "  framekit connect finalcut [--development] [--json]",
-    "  framekit doctor runtime [--json]",
-    "  framekit support report [--json] [--output NEW_FILE]",
-    "  framekit doctor finalcut [--json]",
-    "  framekit doctor dev [--profile fixture|headless|native] [--json]",
-    "  framekit mcp --editor final-cut-live [--headless] [--development]",
-    "",
-    "Codex registration:",
-    "  codex mcp add framekit -- framekit mcp --editor final-cut-live --headless",
-    "",
-  ].join("\n"));
+  process.stdout.write(formatCliHelp());
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
