@@ -350,6 +350,33 @@
       "network": "none"
     },
     {
+      "path": "tests/adapters/final-cut/fcpxml-interchange-subset.test.ts",
+      "owner": "adapters/final-cut/typescript",
+      "tags": [
+        "unit",
+        "contract"
+      ],
+      "requires": [],
+      "reviewed": true,
+      "evidence": "unit",
+      "dependsOn": [
+        "adapters/final-cut/typescript"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none",
+      "expectedSkips": [
+        {
+          "name": "validates A, external, and emitted B against Final Cut Pro's FCPXML 1.11 DTD",
+          "reason": "requires installed Final Cut Pro FCPXML 1.11 DTD and xmllint; run on macOS with Final Cut Pro",
+          "platforms": [
+            "any"
+          ]
+        }
+      ]
+    },
+    {
       "path": "tests/adapters/final-cut/fcpxml-media-representation.test.ts",
       "owner": "adapters/final-cut/typescript",
       "tags": [
