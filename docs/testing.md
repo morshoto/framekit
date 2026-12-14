@@ -527,7 +527,7 @@ pnpm exec node --import tsx --test tests/runtime/telemetry/telemetry-production-
 
 The intake fixture uses a loopback HTTP server and a temporary SQLite
 database. It proves bounded delta decoding, hourly aggregation across
-reopened connections, rejection of sensitive fields, minimum-count
+independent processes and reopened connections, rejection of sensitive fields, minimum-count
 suppression, and closed behavior when ingestion is disabled or the global
 request limit is exhausted.
 

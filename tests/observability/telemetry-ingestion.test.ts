@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { once } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { createTelemetryIntake } from "../../apps/telemetry-ingestion/src/intake.js";
 import { LocalTelemetryAggregateStore } from "../../apps/telemetry-ingestion/src/local-aggregate-store.js";
 import { TELEMETRY_METRIC_REGISTRY } from "@framekit/runtime";
@@ -86,4 +89,33 @@ test("intake rejects oversized and disabled requests and caps endpoint rate with
   assert.equal((await send(batch())).status, 204);
   assert.equal((await send(batch())).status, 429);
   assert.equal(writes, 1);
+});
+
+test("independent ingest processes accumulate deltas without lost updates", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-ingest-processes-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, "metrics.sqlite");
+  new LocalTelemetryAggregateStore(path).close();
+
+  const worker = `
+    import { decodeProductionTelemetryBatch } from "./packages/runtime/src/telemetry/production-batch.ts";
+    import { LocalTelemetryAggregateStore } from "./apps/telemetry-ingestion/src/local-aggregate-store.ts";
+    const [path, body, now] = process.argv.slice(1);
+    const store = new LocalTelemetryAggregateStore(path);
+    try {
+      const payload = decodeProductionTelemetryBatch(body, Number(now));
+      store.append(payload);
+      store.append(payload);
+    } finally {
+      store.close();
+    }
+  `;
+  const cwd = fileURLToPath(new URL("../../", import.meta.url));
+  await Promise.all(Array.from({ length: 3 }, () => promisify(execFile)(process.execPath, [
+    "--import", "tsx", "--input-type=module", "--eval", worker, path, batch(currentHour, [point]), String(now),
+  ], { cwd })));
+
+  const reloaded = new LocalTelemetryAggregateStore(path);
+  t.after(() => reloaded.close());
+  assert.deepEqual(reloaded.readReportable(currentHour), [{ ...point, value: 60 }]);
 });
