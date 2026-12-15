@@ -12,6 +12,7 @@ Framekit の CLI は `framekit` です。公開パッケージでは `npx -y @mo
 | [`framekit support report [--json] [--output NEW_FILE]`](#framekit-support-report---json---output-new_file) | トラブルシューティングやサポート用に、個人情報を含まない診断レポートを生成します。 |
 | [`framekit doctor finalcut [--json]`](#framekit-doctor-finalcut---json) | Final Cut Pro の導入状況、Workflow Extension、ソケット接続の準備状況を診断します。 |
 | [`framekit doctor dev [--profile fixture|headless|native] [--json]`](#framekit-doctor-dev---profile-fixtureheadlessnative---json) | 指定したプロファイルの開発環境・依存ツールの準備状況を診断します。 |
+| [`framekit telemetry status | enable --local | enable --production | disable`](#framekit-telemetry-status-enable---local-enable---production-disable) | テレメトリの設定を確認または変更します。本番への送信には利用者の明示的な同意とリリース時の有効化が必要です。 |
 | [`framekit mcp --editor final-cut-live [--headless] [--development]`](#framekit-mcp---editor-final-cut-live---headless---development) | Framekit MCP サーバーを stdio で起動します。フィクスチャを使うには --editor fixture、ヘッドレス編集には --headless を指定します。 |
 
 ## コマンド詳細
@@ -85,6 +86,20 @@ framekit doctor finalcut --json
 
 ```sh
 framekit doctor dev --profile fixture --json
+```
+
+### `framekit telemetry status | enable --local | enable --production | disable`
+
+テレメトリの設定を確認または変更します。本番への送信には利用者の明示的な同意とリリース時の有効化が必要です。
+
+| オプション | 説明 |
+| --- | --- |
+| `--local` | ループバック上のコレクターにテレメトリを送信します。 |
+| `--production` | 本番テレメトリの説明と同意用コマンドを表示します。 |
+| `--accept-policy VERSION` | 現在の本番テレメトリポリシーに対する明示的な同意を保存します。 |
+
+```sh
+framekit telemetry status
 ```
 
 ### `framekit mcp --editor final-cut-live [--headless] [--development]`

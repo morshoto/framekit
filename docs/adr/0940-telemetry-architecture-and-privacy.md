@@ -111,7 +111,7 @@ The following data classes are strictly prohibited from production telemetry and
 
 - **Default OFF**: fresh installations and upgrades never transmit production telemetry without explicit user opt-in.
 - **Explicit opt-in**: implemented in #944 via dedicated CLI/configuration controls and environment variables (`FRAMEKIT_TELEMETRY_MODE=off|local|production`, with explicit opt-in confirmation required for `production`).
-- **Immediate opt-out**: setting `FRAMEKIT_TELEMETRY_MODE=off` (or running the opt-out command in #944) takes effect immediately, drops any in-memory buffered metrics without flushing to the network, and disables all exporters.
+- **Opt-out**: `framekit telemetry disable` persists a revocation. Running exporters check it before each send and every 250 ms while enabled, discard buffered metrics and cancel active requests where possible. A startup environment of `FRAMEKIT_TELEMETRY_MODE=off` disables exporters for that process. Re-enabling requires restarting any process that observed a preference change.
 - **No silent escalation**: misconfigured `local` mode (for example, collector unreachable) never falls back to `production`, and misconfigured `production` mode never falls back to another network endpoint.
 
 ### Exporter failure semantics
@@ -175,7 +175,7 @@ These parameters are encoded in `TELEMETRY_POLICY` and govern downstream issues 
 - **CLI and environment conventions** (implemented in #944):
   - `FRAMEKIT_TELEMETRY_MODE` (`off` default, `local`, `production`).
   - `FRAMEKIT_TELEMETRY_OTLP_ENDPOINT` (loopback-only in `local` mode).
-  - Explicit CLI commands (`framekit telemetry status|enable|disable`) deferred to #944.
+  - `framekit telemetry status|enable|disable` shows or saves the consent preference. Production export remains release-gated.
 
 ## Google Cloud staging bootstrap and shutdown
 
@@ -253,6 +253,6 @@ deployment and an independent retained-data inspection.
 
 ## Known limitations
 
-- Shared runtime and MCP OpenTelemetry instrumentation (#941) is implemented for `off` and loopback `local` modes only; the [local Grafana stack](../getting-started.md#optional-local-opentelemetry-metrics) (#942) provides a loopback-only metrics pipeline. Automated QA integration (#943), consent UX (#944), and GCP infrastructure (#945–#947) remain unimplemented.
+- Shared runtime and MCP OpenTelemetry instrumentation (#941) is implemented for `off` and loopback `local` modes only; the [local Grafana stack](../getting-started.md#optional-local-opentelemetry-metrics) (#942) provides a loopback-only metrics pipeline. The CLI consent controls (#944) persist a policy-versioned preference. GCP infrastructure and production activation are tracked in #945–#947.
 - Aggregate metrics cannot measure unique users, retention, or per-user workflows by design.
 - Anonymous public HTTPS ingestion cannot cryptographically prevent a determined third party from submitting schema-valid synthetic counts; ingestion rate limits, budget caps, and anomaly review mitigate abuse without introducing client identity tracking.
