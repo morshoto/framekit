@@ -6,7 +6,8 @@
   "exports": {},
   "dependencies": {
     "@framekit/final-cut": "workspace:*",
-    "@framekit/headless-application": "workspace:*"
+    "@framekit/headless-application": "workspace:*",
+    "@framekit/headless-renderer": "workspace:*"
   },
   "scripts": {
     "start": "tsx src/main.ts"

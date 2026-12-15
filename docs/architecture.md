@@ -48,7 +48,7 @@ cycle checks follow runtime edges.
 | `packages/testkit` | `packages/runtime` | Node built-ins only. |
 | TypeScript adapters | `packages/runtime` | `adapters/final-cut/typescript`: `fast-xml-parser`; headless adapter: Node built-ins only. |
 | `apps/mcp-server` | Runtime, headless application, and both TypeScript adapters | `@modelcontextprotocol/sdk`, `zod`, and Node built-ins. |
-| `apps/cli` | Final Cut adapter and headless application | Node built-ins only. |
+| `apps/cli` | Final Cut adapter, headless application and headless renderer | Node built-ins only. |
 
 The MCP bootstrap's fixture fallback is the sole `apps/mcp-server` import of
 `packages/testkit`; keep it in `apps/mcp-server/src/main.ts`. The CLI declares

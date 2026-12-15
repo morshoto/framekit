@@ -37,6 +37,32 @@ export const CLI_COMMANDS: readonly CliCommandDefinition[] = Object.freeze([
     showInHelp: false,
   },
   {
+    id: "export-fcpxml",
+    command: "export fcpxml",
+    usage: "framekit export fcpxml --project PROJECT_ID --output NEW_FILE.fcpxml [--json]",
+    summary: "Export the current revision of a Framekit project to a new, verified FCPXML file.",
+    jaSummary: "Framekit プロジェクトの現在のリビジョンを、検証済みの新しい FCPXML ファイルに書き出します。",
+    options: [
+      {
+        flag: "--project PROJECT_ID",
+        description: "Choose a project from the configured Framekit state directory.",
+        jaDescription: "設定された Framekit の状態ディレクトリからプロジェクトを指定します。",
+      },
+      {
+        flag: "--output NEW_FILE.fcpxml",
+        description: "Write to a new FCPXML file. Existing files are preserved.",
+        jaDescription: "新しい FCPXML ファイルに書き出します。既存のファイルは保持されます。",
+      },
+      {
+        flag: "--json",
+        description: "Print the artifact, revision provenance, and coverage as JSON.",
+        jaDescription: "成果物、リビジョンの来歴、対応範囲を JSON で出力します。",
+      },
+    ],
+    example: "framekit export fcpxml --project PROJECT_ID --output ./delivery.fcpxml",
+    showInHelp: true,
+  },
+  {
     id: "connect-finalcut",
     command: "connect finalcut",
     usage: "framekit connect finalcut [--development] [--json]",
@@ -210,6 +236,11 @@ async function main(): Promise<void> {
   const argv = process.argv.slice(2);
   if (argv[0] === "--") argv.shift();
   const [command = "help", ...args] = argv;
+  if (command === "export" && args[0] === "fcpxml") {
+    const { runFcpxmlExport } = await import("./export-fcpxml.js");
+    await runFcpxmlExport(args.slice(1));
+    return;
+  }
   if (command === "connect") {
     await connectFinalCut(args);
     return;

@@ -7,6 +7,7 @@ Framekit の CLI は `framekit` です。公開パッケージでは `npx -y @mo
 | コマンド | 用途 |
 | --- | --- |
 | [`framekit help`](#framekit-help) | CLI の使い方と利用可能なコマンドを表示します。 |
+| [`framekit export fcpxml --project PROJECT_ID --output NEW_FILE.fcpxml [--json]`](#framekit-export-fcpxml---project-project_id---output-new_filefcpxml---json) | Framekit プロジェクトの現在のリビジョンを、検証済みの新しい FCPXML ファイルに書き出します。 |
 | [`framekit connect finalcut [--development] [--json]`](#framekit-connect-finalcut---development---json) | Final Cut Pro Workflow Extension との接続を確認・確立します。--development を付けると開発用拡張をビルドして接続します（Final Cut Pro が再読み込みされることがあります）。 |
 | [`framekit doctor runtime [--json]`](#framekit-doctor-runtime---json) | パッケージ版 Framekit のランタイム依存関係とローカル環境の準備状況を診断します。 |
 | [`framekit support report [--json] [--output NEW_FILE]`](#framekit-support-report---json---output-new_file) | トラブルシューティングやサポート用に、個人情報を含まない診断レポートを生成します。 |
@@ -23,6 +24,20 @@ CLI の使い方と利用可能なコマンドを表示します。
 
 ```sh
 framekit help
+```
+
+### `framekit export fcpxml --project PROJECT_ID --output NEW_FILE.fcpxml [--json]`
+
+Framekit プロジェクトの現在のリビジョンを、検証済みの新しい FCPXML ファイルに書き出します。
+
+| オプション | 説明 |
+| --- | --- |
+| `--project PROJECT_ID` | 設定された Framekit の状態ディレクトリからプロジェクトを指定します。 |
+| `--output NEW_FILE.fcpxml` | 新しい FCPXML ファイルに書き出します。既存のファイルは保持されます。 |
+| `--json` | 成果物、リビジョンの来歴、対応範囲を JSON で出力します。 |
+
+```sh
+framekit export fcpxml --project PROJECT_ID --output ./delivery.fcpxml
 ```
 
 ### `framekit connect finalcut [--development] [--json]`

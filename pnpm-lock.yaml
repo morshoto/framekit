@@ -262,6 +262,9 @@ importers:
       '@framekit/headless-application':
         specifier: workspace:*
         version: link:../../packages/headless-application
+      '@framekit/headless-renderer':
+        specifier: workspace:*
+        version: link:../../adapters/headless/typescript
     devDependencies:
       '@types/node':
         specifier: 24.19.4

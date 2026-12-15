@@ -26,7 +26,7 @@ export const FRAMEKIT_BOUNDARY_POLICY = {
     "final-cut": ["runtime"],
     "headless-renderer": ["runtime"],
     "mcp-server": ["runtime", "final-cut", "headless-application", "headless-renderer"],
-    cli: ["final-cut", "headless-application"],
+    cli: ["final-cut", "headless-application", "headless-renderer"],
   },
   allowedExternalDependencies: {
     runtime: [],
