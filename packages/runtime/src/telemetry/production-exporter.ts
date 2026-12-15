@@ -1,9 +1,18 @@
+import { resolveTelemetryConsent } from "./consent.js";
 import { TELEMETRY_POLICY } from "./contract.js";
 import { encodeProductionTelemetryBatch } from "./production-batch.js";
 import type { OtlpExportMetricsServiceRequest, TelemetryExporter, TelemetryExportResult } from "./otlp.js";
 
 interface ProductionTransportOptions {
   readonly canSend: () => boolean;
+  readonly now?: () => number;
+  readonly send?: typeof fetch;
+}
+
+export interface ConsentGatedProductionTransportOptions {
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  /** Defaults to TELEMETRY_POLICY.productionActivated (false in shipped releases). */
+  readonly releaseActivated?: boolean;
   readonly now?: () => number;
   readonly send?: typeof fetch;
 }
@@ -63,4 +72,24 @@ export class ProductionTelemetryHttpsExporter implements TelemetryExporter {
     this.closed = true;
     this.active?.abort();
   }
+}
+
+/**
+ * Bind ProductionTelemetryHttpsExporter to the revocable #944 consent snapshot.
+ * Production remains disabled by default unless releaseActivated is explicitly enabled.
+ */
+export function createConsentGatedProductionExporter(
+  endpoint: string,
+  options: ConsentGatedProductionTransportOptions = {},
+): ProductionTelemetryHttpsExporter {
+  const releaseActivated = options.releaseActivated ?? TELEMETRY_POLICY.productionActivated;
+  const consent = resolveTelemetryConsent(options.env ?? process.env, {});
+  const initialProductionConsent =
+    consent.status.requestedMode === "production" && consent.status.reason === "release-disabled";
+
+  return new ProductionTelemetryHttpsExporter(endpoint, {
+    canSend: () => releaseActivated && initialProductionConsent && consent.stillAllowed(),
+    now: options.now,
+    send: options.send,
+  });
 }
