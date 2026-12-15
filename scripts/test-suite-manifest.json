@@ -3080,6 +3080,24 @@
       "network": "none"
     },
     {
+      "path": "tests/runtime/telemetry/telemetry-consent.test.ts",
+      "owner": "packages/runtime",
+      "reviewed": true,
+      "tags": [
+        "integration",
+        "contract"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "packages/runtime"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/runtime/telemetry/telemetry-contract.test.ts",
       "owner": "packages/runtime",
       "reviewed": true,

@@ -45,6 +45,7 @@ export * from "./application/creative-brief-store.js";
 export * from "./application/interchange-revision-store.js";
 export * from "./telemetry/contract.js";
 export * from "./telemetry/config.js";
+export { getTelemetryConsentStatus, setTelemetryPreference, TELEMETRY_CONSENT_POLICY_VERSION } from "./telemetry/consent.js";
 export * from "./telemetry/otlp.js";
 export * from "./telemetry/instrumentation.js";
 export * from "./star-prompt/contract.js";
