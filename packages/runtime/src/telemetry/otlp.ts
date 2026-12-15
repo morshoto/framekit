@@ -368,7 +368,7 @@ export class LocalOtlpHttpExporter implements TelemetryExporter {
         resolve(result);
       };
 
-      const hostname = url.hostname.replace(/^\[|\]$/g, "");
+      const hostname = url.hostname === "localhost" ? "127.0.0.1" : url.hostname.replace(/^\[|\]$/g, "");
       const request = http.request(
         {
           protocol: "http:",

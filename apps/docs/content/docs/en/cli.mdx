@@ -12,6 +12,7 @@
 | [`framekit support report [--json] [--output NEW_FILE]`](#framekit-support-report---json---output-new_file) | Generate a sanitized local diagnostics report for troubleshooting and support. |
 | [`framekit doctor finalcut [--json]`](#framekit-doctor-finalcut---json) | Check Final Cut Pro installation, Workflow Extension installation, and socket readiness. |
 | [`framekit doctor dev [--profile fixture|headless|native] [--json]`](#framekit-doctor-dev---profile-fixtureheadlessnative---json) | Check local contributor and development dependencies for the selected profile. |
+| [`framekit telemetry status | enable --local | enable --production | disable`](#framekit-telemetry-status-enable---local-enable---production-disable) | Inspect or set your local telemetry preference. Production requires explicit consent and release activation. |
 | [`framekit mcp --editor final-cut-live [--headless] [--development]`](#framekit-mcp---editor-final-cut-live---headless---development) | Start the Framekit MCP server over stdio. Use --editor fixture for the deterministic fixture backend or --headless for Framekit-owned headless projects. |
 
 ## Commands
@@ -85,6 +86,20 @@ Check local contributor and development dependencies for the selected profile.
 
 ```sh
 framekit doctor dev --profile fixture --json
+```
+
+### `framekit telemetry status | enable --local | enable --production | disable`
+
+Inspect or set your local telemetry preference. Production requires explicit consent and release activation.
+
+| Option | Description |
+| --- | --- |
+| `--local` | Enable telemetry to a loopback collector. |
+| `--production` | Show the production disclosure and consent command. |
+| `--accept-policy VERSION` | Record explicit consent for the current production policy version. |
+
+```sh
+framekit telemetry status
 ```
 
 ### `framekit mcp --editor final-cut-live [--headless] [--development]`
