@@ -132,6 +132,32 @@ export const CLI_COMMANDS: readonly CliCommandDefinition[] = Object.freeze([
     showInHelp: true,
   },
   {
+    id: "telemetry",
+    command: "telemetry",
+    usage: "framekit telemetry status | enable --local | enable --production | disable",
+    summary: "Inspect or set your local telemetry preference. Production requires explicit consent and release activation.",
+    jaSummary: "テレメトリの設定を確認または変更します。本番への送信には利用者の明示的な同意とリリース時の有効化が必要です。",
+    options: [
+      {
+        flag: "--local",
+        description: "Enable telemetry to a loopback collector.",
+        jaDescription: "ループバック上のコレクターにテレメトリを送信します。",
+      },
+      {
+        flag: "--production",
+        description: "Show the production disclosure and consent command.",
+        jaDescription: "本番テレメトリの説明と同意用コマンドを表示します。",
+      },
+      {
+        flag: "--accept-policy VERSION",
+        description: "Record explicit consent for the current production policy version.",
+        jaDescription: "現在の本番テレメトリポリシーに対する明示的な同意を保存します。",
+      },
+    ],
+    example: "framekit telemetry status",
+    showInHelp: true,
+  },
+  {
     id: "mcp",
     command: "mcp",
     usage: "framekit mcp --editor final-cut-live [--headless] [--development]",
@@ -194,6 +220,11 @@ async function main(): Promise<void> {
       return;
     }
     await doctorFinalCut(args);
+    return;
+  }
+  if (command === "telemetry") {
+    const { runTelemetryCommand } = await import("./telemetry.js");
+    await runTelemetryCommand(args);
     return;
   }
   if (command === "mcp") {

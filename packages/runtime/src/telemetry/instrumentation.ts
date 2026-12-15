@@ -1,3 +1,4 @@
+import { resolveTelemetryConsent } from "./consent.js";
 import {
   TELEMETRY_METRIC_REGISTRY,
   TELEMETRY_SCHEMA_VERSION,
@@ -208,6 +209,8 @@ class LocalOtlpTelemetry implements FramekitTelemetry {
   private drainPromise: Promise<void> | undefined;
   private intervalHandle: ReturnType<typeof setInterval> | undefined;
   private closed = false;
+  private revoked = false;
+  private consentMonitor?: ReturnType<typeof setInterval>;
 
   private droppedMetrics = 0;
   private droppedBatches = 0;
@@ -215,7 +218,11 @@ class LocalOtlpTelemetry implements FramekitTelemetry {
   private exportSuccesses = 0;
   private exportFailures = 0;
 
-  public constructor(config: TelemetryConfig, exporter: TelemetryExporter) {
+  public constructor(
+    config: TelemetryConfig,
+    exporter: TelemetryExporter,
+    private readonly stillAllowed?: () => boolean,
+  ) {
     this.config = config;
     this.exporter = exporter;
     this.resourceAttributes = Object.freeze([
@@ -225,6 +232,10 @@ class LocalOtlpTelemetry implements FramekitTelemetry {
       { key: "framekit.telemetry.schema_version", value: { intValue: String(config.resource["framekit.telemetry.schema_version"]) } },
     ]);
 
+    if (stillAllowed) {
+      this.consentMonitor = setInterval(() => this.checkConsent(), 250);
+      this.consentMonitor.unref();
+    }
     if (config.exportIntervalMs > 0) {
       this.intervalHandle = setInterval(() => {
         void this.flush();
@@ -346,7 +357,7 @@ class LocalOtlpTelemetry implements FramekitTelemetry {
   }
 
   public async flush(): Promise<void> {
-    if (this.closed) return;
+    if (this.closed || !this.checkConsent()) return;
     try {
       const payload = this.snapshotBatch();
       if (!payload) return;
@@ -357,7 +368,7 @@ class LocalOtlpTelemetry implements FramekitTelemetry {
   }
 
   public async shutdown(): Promise<void> {
-    if (this.closed) return;
+    if (this.revoked || this.closed || !this.checkConsent()) return;
     if (this.intervalHandle) {
       clearInterval(this.intervalHandle);
       this.intervalHandle = undefined;
@@ -377,6 +388,7 @@ class LocalOtlpTelemetry implements FramekitTelemetry {
     };
 
     await raceWithDeadline(flushAndDrain(), deadline);
+    clearInterval(this.consentMonitor);
 
     while (this.pendingQueue.length > 0) {
       const dropped = this.pendingQueue.shift();
@@ -408,6 +420,25 @@ class LocalOtlpTelemetry implements FramekitTelemetry {
       exportSuccesses: this.exportSuccesses,
       exportFailures: this.exportFailures,
     });
+  }
+
+  private checkConsent(): boolean {
+    if (this.revoked) return false;
+    if (!this.stillAllowed || this.stillAllowed()) return true;
+
+    this.revoked = true;
+    this.closed = true;
+    clearInterval(this.intervalHandle);
+    clearInterval(this.consentMonitor);
+    this.counters.clear();
+    this.histograms.clear();
+    this.gauges.clear();
+    this.droppedBatches += this.pendingQueue.length;
+    for (const pending of this.pendingQueue.splice(0)) pending.resolve();
+    if (this.exporter.shutdown) {
+      void Promise.resolve().then(() => this.exporter.shutdown!(0)).catch(() => undefined);
+    }
+    return false;
   }
 
   private recordCounter(name: string, value: number, attributes: Record<string, string>): void {
@@ -697,7 +728,7 @@ class LocalOtlpTelemetry implements FramekitTelemetry {
 
   private async drainQueue(): Promise<void> {
     try {
-      while (this.pendingQueue.length > 0) {
+      while (this.pendingQueue.length > 0 && this.checkConsent()) {
         const next = this.pendingQueue.shift()!;
         this.exportedBatches += 1;
         try {
@@ -745,8 +776,10 @@ export function createTelemetryFromEnv(
   env: Readonly<Record<string, string | undefined>> = process.env,
   overrides: CreateTelemetryOptions = {},
 ): FramekitTelemetry {
+  const consent = resolveTelemetryConsent(env, overrides);
   const config = parseTelemetryConfig(env, {
     ...overrides,
+    mode: consent.status.effectiveMode,
     hasCustomExporter: Boolean(overrides.exporter),
   });
   if (config.mode === "off") {
@@ -755,7 +788,7 @@ export function createTelemetryFromEnv(
 
   const exporter = overrides.exporter
     ?? (config.endpoint ? new LocalOtlpHttpExporter(config.endpoint) : new NoopTelemetryExporter());
-  return new LocalOtlpTelemetry(config, exporter);
+  return new LocalOtlpTelemetry(config, exporter, consent.stillAllowed);
 }
 
 function validateAttributes(
