@@ -1,11 +1,17 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import {
+  createConsentGatedProductionExporter,
   decodeProductionTelemetryBatch,
   encodeProductionTelemetryBatch,
   InMemoryTelemetryExporter,
   ProductionTelemetryHttpsExporter,
   createTelemetry,
+  setTelemetryPreference,
+  TELEMETRY_CONSENT_POLICY_VERSION,
   TELEMETRY_METRIC_REGISTRY,
 } from "@framekit/runtime";
 
@@ -126,4 +132,42 @@ test("production transport drops concurrent sends and aborts active sends on shu
   assert.equal(signal.aborted, true);
   assert.equal((await inFlight).dropped, true);
   assert.equal((await exporter.export(payload, 500)).dropped, true);
+});
+
+test("consent-gated production exporter stays release-disabled by default and honors live revocation", async () => {
+  const stateDir = await mkdtemp(join(tmpdir(), "framekit-prod-consent-"));
+  const destination = "https://collector.example/v1/metrics";
+  try {
+    const payload = await produceDelta();
+    const env = { FRAMEKIT_STATE_DIR: stateDir, FRAMEKIT_TELEMETRY_MODE: "production" };
+    let sends = 0;
+    const send = (async () => {
+      sends += 1;
+      return new Response(null, { status: 204 });
+    }) as typeof fetch;
+
+    // Missing saved consent cannot be bypassed by FRAMEKIT_TELEMETRY_MODE=production even if releaseActivated is true.
+    const unconsented = createConsentGatedProductionExporter(destination, { env, releaseActivated: true, now: () => now, send });
+    assert.equal((await unconsented.export(payload, 200)).dropped, true);
+    assert.equal(sends, 0);
+
+    // Explicit policy-versioned consent still stays off under the default shipped policy (releaseActivated defaults to false).
+    await setTelemetryPreference(env, "production", String(TELEMETRY_CONSENT_POLICY_VERSION));
+    const defaultPolicy = createConsentGatedProductionExporter(destination, { env, now: () => now, send });
+    assert.equal((await defaultPolicy.export(payload, 200)).dropped, true);
+    assert.equal(sends, 0);
+
+    // When release activation is explicitly enabled for synthetic staging tests, saved consent allows export until revoked.
+    const activated = createConsentGatedProductionExporter(destination, { env, releaseActivated: true, now: () => now, send });
+    assert.equal((await activated.export(payload, 200)).ok, true);
+    assert.equal(sends, 1);
+
+    // Revoking consent immediately blocks subsequent exports without restarting.
+    await setTelemetryPreference(env, "off");
+    assert.equal((await activated.export(payload, 200)).dropped, true);
+    assert.equal(sends, 1);
+    await activated.shutdown();
+  } finally {
+    await rm(stateDir, { recursive: true, force: true });
+  }
 });
