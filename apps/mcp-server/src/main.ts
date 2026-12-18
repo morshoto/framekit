@@ -1,9 +1,11 @@
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { createHash } from "node:crypto";
+import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { InMemoryEditorAdapter } from "@framekit/testkit";
 import {
   createCommandAnalyzers,
+  selectAnalyzerEnvironment,
   createFinalCutLiveAdapter,
   FcpxmlDocumentAdapter,
   FinalCutAssetRegistry,
@@ -27,13 +29,17 @@ import {
   isFinalCutVideoProbeAvailable,
 } from "@framekit/final-cut";
 import { FixtureAudioAnalyzer, FixtureMetadataAnalyzer, FixtureSpeechAnalyzer, FixtureVisualAnalyzer } from "@framekit/testkit";
-import { AgentVideoRuntime, JsonSemanticMediaIndexStore } from "@framekit/runtime";
-import { HeadlessProjectService } from "@framekit/headless-application";
+import { AgentVideoRuntime, createTelemetryFromEnv, FileAnalysisArtifactStore, JsonCreativeBriefStore, JsonSemanticMediaIndexStore, verifyLocalMediaSource } from "@framekit/runtime";
+import { assertCreativeBriefProjectBinding, HeadlessCreativeBriefService, HeadlessProjectService } from "@framekit/headless-application";
 import { createMcpServer } from "./server.js";
+import { HeadlessDecisionPlanService } from "./headless-decision-plan.js";
+import { projectSnapshotFromTimelineIr } from "./headless-project-snapshot.js";
 import { createCanonicalSessionChangeSource } from "./headless-sessions.js";
 import { createCanonicalNativeSnapshotReader } from "./canonical-native-snapshot.js";
-import { FfmpegMediaMetadataProbe, FfmpegRenderVerifier, FfmpegTimelineRenderer } from "@framekit/headless-renderer";
+import { FfmpegMediaMetadataProbe, FfmpegRenderVerifier, FfmpegTimelineRenderer, FfmpegStoryboardRenderer, FfmpegRenderFrameExtractor, inspectSourceSignal } from "@framekit/headless-renderer";
 import { shouldConfigureFinalCutProjectPublisher } from "./final-cut-runtime-config.js";
+import { resolveTelemetryEditorMode, resolveTelemetryInstallChannel } from "./telemetry.js";
+import { FRAMEKIT_VERSION } from "./version.js";
 
 const fixture = new InMemoryEditorAdapter({
   projectId: "project-1",
@@ -204,8 +210,18 @@ const analyzers = liveMode
   ? createCommandAnalyzers({
       speechCommand: process.env.FRAMEKIT_SPEECH_ANALYZER,
       speechProviderVersion: process.env.FRAMEKIT_SPEECH_ANALYZER_VERSION,
+      speechModelIdentity: process.env.FRAMEKIT_SPEECH_ANALYZER_MODEL_ID,
+      speechModelAssetPath: process.env.FRAMEKIT_SPEECH_MODEL_ASSET_PATH,
+      speechModelAssetSha256: process.env.FRAMEKIT_SPEECH_MODEL_ASSET_SHA256,
+      speechVadModelAssetPath: process.env.FRAMEKIT_SILERO_VAD_MODEL?.trim() && process.env.FRAMEKIT_SILERO_VAD_SHA256?.trim()
+        ? process.env.FRAMEKIT_SILERO_VAD_MODEL.trim() : undefined,
+      speechVadModelAssetSha256: process.env.FRAMEKIT_SILERO_VAD_MODEL?.trim() && process.env.FRAMEKIT_SILERO_VAD_SHA256?.trim()
+        ? process.env.FRAMEKIT_SILERO_VAD_SHA256.trim().toLowerCase() : undefined,
       speechRequireVad: process.env.FRAMEKIT_SPEECH_REQUIRE_VAD === "1",
+      ...(process.env.FRAMEKIT_SPEECH_ENV_ALLOWLIST !== undefined
+        ? { speechEnvironment: selectAnalyzerEnvironment(process.env.FRAMEKIT_SPEECH_ENV_ALLOWLIST, process.env) } : {}),
       audioCommand: process.env.FRAMEKIT_AUDIO_ANALYZER,
+      audioProviderVersion: process.env.FRAMEKIT_AUDIO_ANALYZER_VERSION,
       visualCommand: process.env.FRAMEKIT_VISUAL_ANALYZER,
       metadataCommand: process.env.FRAMEKIT_METADATA_ANALYZER,
       timeoutMs: parseTimeout(process.env.FRAMEKIT_ANALYZER_TIMEOUT_MS),
@@ -217,15 +233,18 @@ const analyzers = liveMode
       metadataAnalyzer: new FixtureMetadataAnalyzer(),
     };
 
+const semanticMediaIndexStore = new JsonSemanticMediaIndexStore(join(framekitStateDirectory, "semantic-media-index.json"));
 const runtime = new AgentVideoRuntime(editor, {
   ...analyzers,
-  semanticMediaIndexStore: new JsonSemanticMediaIndexStore(join(framekitStateDirectory, "semantic-media-index.json")),
+  semanticMediaIndexStore,
 });
 const headlessProjects = new HeadlessProjectService({
   directory: join(framekitStateDirectory, "projects"),
   protectedStateDirectory: framekitStateDirectory,
   mediaProbe: new FfmpegMediaMetadataProbe(),
   renderer: new FfmpegTimelineRenderer(),
+  storyboard: new FfmpegStoryboardRenderer(),
+  renderFrames: new FfmpegRenderFrameExtractor(),
   verifier: new FfmpegRenderVerifier(),
 });
 const disposableNative = liveMode && !headlessFinalCut && !fcpxmlPath && nativeEditor
@@ -299,7 +318,34 @@ const videoExporter = liveMode && !headlessFinalCut && process.env.FRAMEKIT_FINA
       nativeOperationLease,
     })
   : undefined;
+const briefStoreForProject = (projectId: string) => new JsonCreativeBriefStore(join(framekitStateDirectory, "creative-briefs", `${createHash("sha256").update(projectId).digest("hex")}.json`),
+  (binding, operation) => headlessProjects.withProjectLock(projectId, async (lockedProject) => {
+    assertCreativeBriefProjectBinding(binding, await headlessProjects.open(projectId));
+    return operation(lockedProject);
+  }));
+const analysisArtifacts = new FileAnalysisArtifactStore(join(framekitStateDirectory, "analysis-artifacts"));
+const currentAnalysisProvider = async (kind: "speech" | "vad" | "audio") => {
+  const analyzer = kind === "audio" ? analyzers.audioAnalyzer : analyzers.speechAnalyzer;
+  if (analyzer && "verifyProviderIdentity" in analyzer && typeof analyzer.verifyProviderIdentity === "function") {
+    await analyzer.verifyProviderIdentity();
+  }
+  return analyzer?.descriptor;
+};
+
+const telemetry = createTelemetryFromEnv(process.env, {
+  resource: { serviceName: "framekit-mcp", serviceVersion: FRAMEKIT_VERSION },
+});
+const telemetryEditorMode = resolveTelemetryEditorMode({
+  envEditor: process.env.FRAMEKIT_EDITOR,
+  fcpxmlPath,
+  canonicalNativeProviderEnabled,
+  hasNativeEditor: Boolean(nativeEditor),
+  hasHeadlessProjects: true,
+});
+
 const server = createMcpServer(runtime, {
+  telemetry,
+  editorMode: telemetryEditorMode,
   processMode: liveMode && !headlessFinalCut ? "headed" : "headless",
   connectionStatus: () => connection?.ensureConnected(),
   nativeEditor,
@@ -317,6 +363,20 @@ const server = createMcpServer(runtime, {
   sessionChangeSource: createCanonicalSessionChangeSource(() => runtime.inspectProject()),
   materializationDirectory: join(framekitStateDirectory, "materializations"),
   headlessProjects,
+  headlessBriefs: new HeadlessCreativeBriefService({
+    openProject: (projectId) => headlessProjects.open(projectId),
+    withProjectLock: (projectId, operation) => headlessProjects.withProjectLock(projectId, operation),
+    storeForProject: briefStoreForProject,
+    inspectSourceSignal,
+    render: { inspect: (renderId) => headlessProjects.inspectRender(renderId), reverify: (renderId) => headlessProjects.reverifyRender(renderId) },
+  }),
+  analysisEvidence: { index: semanticMediaIndexStore, artifacts: analysisArtifacts,
+    currentProvider: currentAnalysisProvider },
+  headlessDecisionPlans: new HeadlessDecisionPlanService({
+    readProject: async (projectId) => projectSnapshotFromTimelineIr((await headlessProjects.open(projectId)).timeline),
+    storeForProject: briefStoreForProject, artifacts: analysisArtifacts, index: semanticMediaIndexStore, verifySource: verifyLocalMediaSource,
+    currentProvider: currentAnalysisProvider,
+  }),
 });
 const transport = new StdioServerTransport();
 let shuttingDown = false;
@@ -328,6 +388,7 @@ async function shutdown(signal: string): Promise<void> {
   process.stderr.write(`framekit MCP server shutting down (${signal})\n`);
   await transport.close();
   await server.close();
+  await telemetry.shutdown().catch(() => undefined);
   process.exit(0);
 }
 
@@ -336,6 +397,11 @@ process.once("SIGTERM", () => void shutdown("SIGTERM"));
 process.stdin.once("end", () => void shutdown("stdin"));
 
 await server.connect(transport);
+telemetry.recordServerStart({
+  transport: "stdio",
+  editorMode: telemetryEditorMode,
+  installChannel: resolveTelemetryInstallChannel(import.meta.url),
+});
 
 function parseTimeout(value: string | undefined): number | undefined {
   if (!value) return undefined;

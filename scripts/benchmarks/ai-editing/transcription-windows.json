@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "designation": "exploratory; initial windows selected after annotation inspection; added windows declared before inspection; mixed original and separate meeting, not held out",
+  "source": "AMI Consortium / University of Edinburgh, The AMI Meeting Corpus, CC BY 4.0",
+  "mirror": "https://huggingface.co/datasets/FluidInference/ami-corpus-mirror/tree/722d8891643e1e4dc62cfd0d198fa05a1646c3cc",
+  "annotation": {
+    "filename": "ami-manual.zip",
+    "sha256": "b56e5babb2496b8795deeeda7e71178d7fbc9963f94276cf2a3f4b56ebbc9f9d",
+    "note": "Manual text with automatically aligned, not human-verified, word times."
+  },
+  "windows": [
+    { "meeting": "EN2002a", "start": 60, "duration": 30 },
+    { "meeting": "ES2004a", "start": 120, "duration": 30 },
+    { "meeting": "IS1009a", "start": 90, "duration": 30 },
+    { "meeting": "EN2002a", "start": 30, "duration": 30 },
+    { "meeting": "ES2004a", "start": 60, "duration": 30 },
+    { "meeting": "IS1009a", "start": 60, "duration": 30 },
+    { "meeting": "TS3003a", "start": 30, "duration": 30 },
+    { "meeting": "TS3003a", "start": 60, "duration": 30 }
+  ]
+}

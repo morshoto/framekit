@@ -1,0 +1,147 @@
+import { readFile } from 'node:fs/promises';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+const read = path => readFile(new URL(path, import.meta.url), 'utf8');
+test('first video guide is discoverable and describes independent verification', async () => {
+  const guide = await read('../content/docs/en/your-first-video.mdx');
+  for (const phrase of ['ffmpeg', 'ffprobe', 'preview', 'FCPXML', 'troubleshooting']) assert.match(guide, new RegExp(phrase, 'i'));
+  assert.match(await read('../content/docs/en/quick-start.mdx'), /\/en\/docs\/your-first-video\//);
+  assert.match(await read('../src/lib/docs/source.ts'), /slug: 'your-first-video'/);
+});
+
+test('first video routes failures to the symptom guide', async () => {
+  assert.match(await read('../content/docs/en/your-first-video.mdx'), /\/en\/docs\/troubleshooting\//);
+});
+
+test('does not assert an unspecified repository license', async () => {
+  assert.doesNotMatch(await read('../content/docs/en/your-first-video.mdx'), /under its license/i);
+});
+
+test('records the approved current-environment prompt run without claiming plugin installation', async () => {
+  const guide = await read('../content/docs/en/your-first-video.mdx');
+  assert.match(guide, /framekit-local[^\n]*current Codex[^\n]*7168ccca/i);
+  assert.match(guide, /user approved[^\n]*preview/i);
+  assert.doesNotMatch(guide, /prompt was exercised with the installed/i);
+});
+
+test('distinguishes the scripted workflow from the plugin prompt run', async () => {
+  const guide = await read('../content/docs/en/your-first-video.mdx');
+  assert.match(guide, /scripted[^\n]*separate[^\n]*framekit-local/i);
+});
+
+test('shows how to inspect before and after timeline evidence', async () => {
+  const guide = await read('../content/docs/en/your-first-video.mdx');
+  assert.match(guide, /evidence\.before/);
+  assert.match(guide, /evidence\.after/);
+});
+
+test('attributes the independently licensed sample and pins its bytes', async () => {
+  const guide = await read('../content/docs/en/your-first-video.mdx');
+  assert.match(guide, /Sample_Flash_Animation\.webm/);
+  assert.match(guide, /CC0 1\.0/);
+  assert.match(guide, /e96efec0c3bf57836b54cbead8d195564ee4e1303a320b343b4fda6642ce5904/);
+});
+
+test('the proposed prompt uses the separately licensed sample', async () => {
+  const guide = await read('../content/docs/en/your-first-video.mdx');
+  assert.match(guide, /Use the downloaded sample\.webm/);
+  assert.match(guide, /400 × 290[^\n]*12 fps/);
+});
+
+test('links to the recorded output and a frame for optional inspection', async () => {
+  const guide = await read('../content/docs/en/your-first-video.mdx');
+  for (const extension of ['mp4', 'png']) {
+    const artifact = `/images/first-video-cc0-output.${extension}`;
+    assert.ok(guide.includes(`](${artifact})`));
+    assert.ok((await readFile(new URL(`../public${artifact}`, import.meta.url))).length > 0);
+  }
+  assert.doesNotMatch(guide, /!\[[^\]]*\]\(\/images\/first-video-cc0-output/);
+});
+
+test('gives a pinned, reproducible direct MCP path', async () => {
+  const guide = await read('../content/docs/en/your-first-video.mdx');
+  assert.match(guide, /@morshoto\/framekit@0\.2\.6/);
+  assert.match(guide, /first-video\.mjs sample\.webm/);
+  assert.match(guide, /Type `yes`/);
+});
+
+test('explains how to interpret an interrupted render checkpoint', async () => {
+  const guide = await read('../content/docs/en/your-first-video.mdx');
+  assert.match(guide, /`edited`[^\n]*revision/i);
+  assert.match(guide, /`previewed`[^\n]*does not prove/i);
+});
+
+test('provides an independent source-to-output frame check', async () => {
+  const guide = await read('../content/docs/en/your-first-video.mdx');
+  assert.match(guide, /\[source\]\[render\]ssim/);
+  assert.match(guide, /SSIM[^\n]*audio/i);
+});
+
+test('explains that the sample audio is silent', async () => {
+  const guide = await read('../content/docs/en/your-first-video.mdx');
+  assert.match(guide, /sample[^\n]*audio[^\n]*silent/i);
+});
+
+test('describes candidate identity and missing-package diagnostics', async () => {
+  const guide = await read('../content/docs/en/your-first-video.mdx');
+  assert.match(guide, /embedded[^\n]*version[^\n]*commit/i);
+  assert.match(guide, /server not found[^\n]*install/i);
+});
+
+test('explains that registered media is checked before preview', async () => {
+  const guide = await read('../content/docs/en/your-first-video.mdx');
+  assert.match(guide, /registered[^\n]*digest[^\n]*before preview/i);
+});
+
+test('publishes the verified prompt and describes observed calls', async () => {
+  const guide = await read('../content/docs/en/your-first-video.mdx');
+  assert.match(guide, /headless\.edit\.approved-preview[^\n]*headless\.edit\.approved-execute[^\n]*headless\.render/);
+  assert.doesNotMatch(guide, /not yet been verified/i);
+  assert.match(await read('../src/lib/docs/source.ts'), /slug: 'your-first-video'[^\n]*status: 'ready'/);
+});
+
+test('distinguishes current local MCP evidence from the plugin run', async () => {
+  const guide = await read('../content/docs/en/your-first-video.mdx');
+  assert.match(guide, /framekit-local[^\n]*current Codex/i);
+  assert.match(guide, /framekit-local[^\n]*not[^\n]*published.plugin/i);
+});
+
+test('published interview short walkthrough installs v0.3.0 without candidate caveats', async () => {
+  const guide = await read('../content/docs/en/your-first-video.mdx');
+  const walkthrough = guide.split('## Review an interview short')[1];
+  assert.ok(walkthrough, 'published interview short walkthrough exists');
+  assert.doesNotMatch(guide, /^## Candidate:/m);
+  assert.doesNotMatch(guide, /morshoto-framekit-0\.3\.0\.tgz/);
+  assert.doesNotMatch(guide, /d24989ac/);
+  assert.doesNotMatch(guide, /do not assert that 0\.3\.0 has been published/i);
+  assert.doesNotMatch(guide, /not yet been independently exercised/i);
+  assert.match(walkthrough, /npm install --prefix client --no-save --no-package-lock @morshoto\/framekit@0\.3\.0 @modelcontextprotocol\/sdk@1\.32\.2/);
+  assert.match(walkthrough, /3183c31c93fba54e1d5df23a5199451f4e8502af/);
+});
+
+test('interview short walkthrough configures source audio analysis and preserves boundaries', async () => {
+  const guide = await read('../content/docs/en/your-first-video.mdx');
+  const walkthrough = guide.split('## Review an interview short')[1];
+  assert.ok(walkthrough, 'published interview short walkthrough exists');
+  const config = walkthrough.match(/```toml\n([\s\S]*?)```/)?.[1];
+  assert.ok(config, 'walkthrough client configuration exists');
+  assert.match(config, /^\[mcp_servers\.framekit-tutorial\]$/m);
+  assert.doesNotMatch(config, /framekit-candidate/);
+  assert.match(config, /^FRAMEKIT_AUDIO_ANALYZER = "\/absolute\/path\/to\/runtime\/ffmpeg-audio-backend\.py"$/m);
+  assert.match(config, /^FRAMEKIT_AUDIO_ANALYZER_VERSION = "[^"]+"$/m);
+  assert.match(walkthrough, /audio backend requires Python 3\.9 or newer/);
+  assert.match(walkthrough, /source.audio analysis[^.]*not[^.]*audib/i);
+  assert.match(walkthrough, /FCPXML is an interchange artifact, not\s+proof of import, playback, editability or Undo in Final Cut Pro/i);
+});
+
+test('interview short walkthrough provides a bounded prompt and verified observations', async () => {
+  const guide = await read('../content/docs/en/your-first-video.mdx');
+  const walkthrough = guide.split('## Review an interview short')[1];
+  assert.ok(walkthrough, 'published interview short walkthrough exists');
+  assert.doesNotMatch(walkthrough, /29\s+caption/i);
+  assert.match(walkthrough, /10-second/i);
+  assert.match(walkthrough, /300 decoded video frames/i);
+  assert.match(walkthrough, /10\.000000/);
+  assert.match(walkthrough, /d4d3ea4e5d486b0fd7750e6e697e6dd059337e4d084bf7a4caab0619dcdf4dff/);
+  assert.match(walkthrough, /2965a6f3eb0ee48ed75b98e1742b6fe8cf93cd2c9e03ab8d5581d743df261597/);
+});

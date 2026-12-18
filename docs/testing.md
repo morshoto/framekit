@@ -74,6 +74,56 @@ compatibility check retains Xcode 16.4 / SDK 15.5. Hosted validation lists the
 project and type-checks the Swift source against a shim; it does not build the
 extension or validate headed Final Cut behavior.
 
+For fast offline native-boundary regression checks, run `pnpm run test:simulated-native`.
+It uses the isolated test runner and a scripted receiver; its `simulated-native`
+results do not establish real Final Cut dispatch terminality, reservation
+release, canonical readback, Undo, or headed acceptance. The PR test action
+runs this command separately from native acceptance.
+
+### Local observability regression
+
+With Docker Compose, Node 22, pnpm, FFmpeg and FFprobe on your PATH, run from a
+clean checkout. Use a new report directory outside the checkout and pass an
+exact registry version when comparing against a published build. On Linux, the
+runner uses `unshare`, `setpriv`, and `ip` to create a loopback-only network
+namespace and uses noninteractive `sudo` when invoked by a non-root user.
+On macOS it uses the system `sandbox-exec`.
+
+```sh
+pnpm install --frozen-lockfile
+qa_dir=$(mktemp -d)
+pnpm run qa:observability --output "$qa_dir/report" --published 0.3.0
+```
+
+The `Local observability` workflow runs this check on the PR head in Linux and
+attaches `report.json` and `report.md`. A macOS job runs the sandbox probe with
+the production MCP process and verifies both the denied connection and
+successful OTLP delivery through the allowed relay without needing Docker. The command pins the checkout commit, hashes the
+packed npm candidate, and tests both through MCP stdio. Each channel uses new
+loopback ports, a disposable Compose project and isolated Framekit state.
+The OS restricts egress for the workload and its descendants, including
+FFmpeg. Each workload proves the restriction with a subprocess that is denied
+access to a separate live host listener. The workload can reach its disposable
+OTLP relay over loopback. Preparing the npm
+consumer and pulling Compose images may use the public registries before the
+workload. The runner queries Prometheus for exact tool, render and export
+counts, verifies the approved label schema and checks synthetic argument and
+path canaries. It also checks that MCP remains usable after a stalled exporter
+request or an HTTP 503. The source-only simulated-native lost-reply test reuses
+the #845 scripted receiver and verifies uncertainty, reservation retention and
+the absence of replay or verified success.
+
+The reports include independently decoded 30-fps video timing and color,
+decoded audio signal checks for the 440 Hz source, FCPXML source and timing
+checks, exact PromQL
+and query results, and three paired runs with telemetry off and on. The
+comparison records edit/render/export wall time and MCP process CPU and peak
+RSS. FFmpeg subprocess resource use, headed Final Cut behavior, release
+acceptance and production telemetry are outside these measurements. Treat the
+results as local regression evidence from a small synthetic project. The
+published package is marked unsupported only when its tarball predates the
+instrumentation. Failures in a telemetry-capable package fail the check.
+
 For native source changes, also run:
 
 ```sh
@@ -87,6 +137,251 @@ not launch or activate Final Cut Pro. Keep private media, raw tool output,
 credentials, local filesystem paths, and crash dumps out of committed test
 fixtures and reports.
 
+### Manual FCPXML import and export QA
+
+The following workflow prepares disposable, non-private media and an FCPXML
+artifact through production MCP. It does not open Final Cut or operate on a
+native project. Create the fixture in a **new** directory; the command refuses
+to reuse an existing one:
+
+```sh
+node --import tsx scripts/manual-import-qa.ts prepare /path/to/new-qa-fixture
+```
+
+`reference.json` records the candidate commit, whether the checkout was dirty,
+source and artifact SHA-256 hashes, and independently stated clip ranges,
+title, music, and expected samples. Use a clean checkout and pin the exact
+candidate. The three video inputs have a black lead-in; the JSON edit selects a
+one-second colored range starting at one second from each. A successful artifact
+check does not prove Final Cut behavior.
+
+The exclusive fixture directory also contains `input-edit.json`,
+`preview-receipt.json`, and `execution-receipt.json`: the submitted edit, its
+preview digest, and the approved execution and export identities. Their hashes
+are recorded in `reference.json`. These files do not establish native import.
+
+For the headed portion, obtain explicit approval for the exact disposable
+library, generated FCPXML, operations, and new export path. In Final Cut,
+create and select a new isolated library; use **File > Import > XML** and import
+`edit.fcpxml`. Confirm the import targets the disposable library before
+proceeding; stop if the destination is ambiguous or an existing project could
+be overwritten. Confirm all three trimmed clips are present in red, green, blue
+order, play the timeline, and inspect the basic title and static music. Verify
+that the title text can be edited independently in the disposable project.
+Record the actual Framekit, Final Cut, and macOS versions, library and project
+identities, the import path, any warnings, and sanitized observations.
+
+Select the disposable project and use **File > Share > Export File** to a new
+movie path. After Final Cut finishes its export, run:
+
+```sh
+node --import tsx scripts/manual-import-qa.ts inspect /path/to/qa-fixture /path/to/final-cut-export.mov /path/to/new-observation-directory
+```
+
+The inspector rechecks artifact and source hashes, checks duration, frame rate and frame count, samples
+clip interiors and adjacent boundary frames, measures the 880 Hz music tone,
+and saves a frame for human title-visibility inspection. It never asserts that
+a movie came from Final Cut, that import succeeded, or that the title is
+editable. Record those observations separately and verify title text in the
+saved frame. Missing media, import errors, missing/unsupported title assets,
+failed measurements, or ambiguous provenance are FAIL or BLOCKED; never
+convert an unobserved condition into PASS. Do not clear or replay a retained
+native reservation. A synthetic or FFmpeg-rendered movie is not a substitute
+for the actual Final Cut export.
+
+For the fixed two-second synthetic dissolve diagnostic (30 fps, six-frame
+red-to-blue transition, 440/880 Hz source audio and a 1760 Hz music bed), a
+separate measurement report can be created without overwriting an existing
+directory:
+
+```sh
+node --import tsx scripts/manual-import-qa.ts inspect-dissolve /path/to/video /path/to/new-dissolve-report
+```
+
+The report checks selected frame and audio windows and binds the inspected
+video hash. It does not verify the approved manifest, native import, Final Cut
+export provenance, title visibility or editability, or visual color parity.
+Record those checks independently; this diagnostic is not a release verdict.
+
+For the 720p fixture, compare a 48 kHz stereo reference and a 48 kHz mono
+candidate using the agreed sampled color, title-bounds, and audio-level limits:
+
+```sh
+node --import tsx scripts/manual-import-qa.ts compare-dissolve /path/to/reference.mov /path/to/candidate.mp4 /path/to/new-parity-report
+```
+
+The default signal profile expects the fixture music at −12 dB. For the
+otherwise identical approved revision at −9 dB, append `--music-gain=-9`;
+the report records the selected profile. These profiles apply only to the
+known synthetic source levels, not arbitrary music. The −9 dB profile
+requires the music-to-outgoing tone amplitude ratio to be 0.315–0.399
+(approximately ±1 dB around the expected ratio).
+
+The reference is downmixed as `0.7071067811865476 * left +
+0.7071067811865476 * right`. Title measurement detects white pixels in the
+fixture's central region at frame 27; it does not identify the text. A sampled
+pass leaves source lineage, exact boundaries, editable title/transition, and
+Final Cut import and export provenance unverified.
+
+Apple documents [XML import](https://support.apple.com/guide/final-cut-pro/verdbd66ae/mac)
+and [Export File](https://support.apple.com/guide/final-cut-pro/export-final-mastering-files-ver0192a47b8/mac).
+
+#### Project preservation during a manual handoff
+
+##### Offline contributor checks
+
+This short QA check runs on any platform that supports the repository toolchain.
+
+```sh
+pnpm run test:manual-handoff-qa
+```
+
+It checks delayed replies and reservation retention with a simulated receiver
+and local fixtures. It also checks duplicate project and sequence UIDs,
+sentinel timing, source integrity, and evidence-pack verification after
+relocation. The regular PR test suite runs the same tests. Measure Final Cut
+latency during the manual QA below.
+
+Contributors can also rerun the verifier against an approved evidence bundle.
+Keep the reviewed manifest digest and input bytes intact, and run where
+the original file URLs resolve to the captured media. Preserve raw captures
+when preparing sanitized or relocated copies and record the changes and
+new digests for those copies. An offline pass establishes the comparison
+result for the supplied files. The release requires the native evidence
+described below.
+
+##### Portable evidence for an independent reviewer
+
+On the operator's Mac, prepare a session directory with this layout. Use
+synthetic media and neutral paths because the raw XML retains its original
+file URLs. Keep the reviewed manifest, pre-import captures, approved B/C XML,
+and sources at the locations recorded in the manifest.
+
+```text
+session/
+  preservation.json
+  post-inventory.json
+  post-sentinel.fcpxml
+  session.json
+  observations/
+```
+
+In `session.json`, record the candidate commit/tree and verifier commit,
+operator and reviewer identities, macOS and Final Cut version/build, approved
+library/event and operations, capture times with timezone, and evidence linking
+the two exports to the same sentinel. Note when each import and export starts
+and when the new project or export becomes visible. Record the elapsed time
+and any unexpected waiting, prompts, or focus changes you observe. These
+observations describe the operator experience. Use the XML to compare the
+project's clip and timeline timing.
+
+Retain the raw observations that support the inventory's completeness and
+any UIDs absent from the XML in `observations/`, using flat regular files.
+
+After the post-import capture, run from the verifier checkout:
+
+```sh
+node --import tsx scripts/manual-handoff-integrity.ts pack SESSION_DIR REVIEWED_MANIFEST_SHA256 PACK_DIR
+```
+
+Choose a new output directory. The command copies the recorded evidence and
+source files without changing their bytes and reports the pack manifest
+digest plus the comparison result. A completed pack with a failed comparison
+can still be reviewed. If copying fails before `pack.json` is written, retry
+with a new output directory.
+
+Share the completed directory and provide its reported `packManifestSha256`
+separately. Review the raw files and paths before sharing. With the verifier
+checkout and its frozen dependencies installed, the collaborator runs this
+command on macOS or Linux:
+
+```sh
+node --import tsx scripts/manual-handoff-integrity.ts verify-pack PACK_DIR PACK_MANIFEST_SHA256
+```
+
+The verifier resolves original media paths through the pack's copies while
+comparing the unchanged XML and checking the copied bytes. The reviewer checks
+`hashes.reviewManifest` against the digest they retained before import, then
+reviews the raw observations for scope, completeness, and provenance. Record
+the candidate, pack digest, per-check result and independent native verdict in
+#831. A synthetic rehearsal uses the same commands and keeps native acceptance
+unverified.
+
+##### Native release acceptance
+
+The [preservation gate](https://github.com/morshoto/framekit/issues/831)
+requires a fresh before/after capture on the exact candidate and disposable
+target. A maintainer or OSS collaborator runs the manual QA on an available
+Mac when it meets the safety requirements below. An independent reviewer
+verifies the evidence pack on their own machine. Before interacting with
+Final Cut, establish the supported
+receiver and writer safety guarantees from
+[#670](https://github.com/morshoto/framekit/issues/670),
+[#676](https://github.com/morshoto/framekit/issues/676), and
+[#703](https://github.com/morshoto/framekit/issues/703), or establish an
+independent environment with separate receiver, queues, storage and writers.
+Record specific authorization for the target and each native operation. If
+either prerequisite is unresolved, record native acceptance as **BLOCKED**.
+
+1. Record the candidate commit and tree, running macOS and Final Cut
+   versions/builds, observer and verifier identities, and the disposable
+   library and event. Use non-private source media. Create sentinel project
+   A before importing either approved handoff. Capture a complete inventory
+   of pre-existing projects and export A's baseline FCPXML to a new path.
+   Record each project's name and library, event, project and sequence UIDs
+   from independently observed evidence.
+2. Before the imports, retain the raw inventory and XML and independently
+   review and hash them, the two approved versioned FCPXML inputs, and all
+   original media referenced by those inputs or A. Pin these hashes in
+   `preservation.json`, then record that manifest's SHA-256 separately.
+3. Import the approved versions as distinct new projects B and C in the
+   authorized event. Stop on ambiguous identity, a source mismatch,
+   duplicate UID, unexpected inventory change, an overwrite prompt or a
+   focus/dialog anomaly. Export the same A by UID to a different new path
+   and capture the complete post-run inventory, including B and C.
+4. Run the offline verifier with the independently retained manifest digest.
+   Retain the raw captures and JSON report with the candidate and operator
+   evidence.
+
+```sh
+node --import tsx scripts/manual-handoff-integrity.ts preservation.json REVIEWED_MANIFEST_SHA256 post-inventory.json post-sentinel.fcpxml
+```
+
+Both inventory files use `{"complete":true,"projects":[...]}`. Each project
+entry has `name`, `libraryUid`, `eventUid`, `projectUid` and `sequenceUid`.
+Set `complete` only after verifying the observed inventory's scope and
+completeness. Preserve the observations used to establish it.
+
+The manifest uses `schemaVersion: 1`, full `candidateCommit` and
+`candidateTree` Git IDs, and `sentinelUid` equal to A's project UID.
+`expectedAdditions` contains B and C's distinct names, library UID and event
+UID. Include their project and sequence UIDs if they can be pinned in advance.
+`baseline` has `inventory` and `sentinel` file records. List the two input
+FCPXML file records in `approvedHandoffs` in the same order as their expected
+additions. `sources` lists distinct original file records covering A and both
+handoffs. Each file record has `path` and `sha256`. Relative file paths resolve
+from the manifest directory.
+
+The verifier checks unchanged inventory identities and exactly the two
+expected additions, rehashes pinned evidence and sources, and compares the
+ordered XML tree and resource bindings of the same sentinel. It ignores
+XML declarations, comments, structural indentation and attribute order.
+The project's `modDate` is retained in the hashed raw XML and excluded from
+the semantic comparison as timestamp metadata. The verifier preserves title
+text and every other XML attribute, including UIDs, references and rational
+time strings. Where a
+Final Cut export lacks library, event or sequence UIDs, retain the independent
+identity observations that bind the export to the inventory.
+
+The report gives per-check `PASS`, `FAIL` or `UNVERIFIED`. Exit code 0
+indicates an offline comparison passed. Independently review candidate
+identity, capture completeness, source scope, the operator's observations
+and the safety record before recording a bounded native verdict. The report
+cannot establish live provenance or inventory completeness from supplied
+files alone and leaves native acceptance `UNVERIFIED`.
+
+#### Publisher QA
+
 For publisher QA, `pnpm run test:final-cut-publisher-headed --help` lists the
 approved artifact digest, verified rough-cut execution, clean candidate commit,
 new library destination, and explicit mutation consent required by the runner.
@@ -97,14 +392,148 @@ uncertain, inspect the recorded job rather than dispatching again. Its output
 keeps the issue verdict at NO-GO until the remaining identity and integrity
 evidence has been independently reviewed.
 
+### Create-only Final Cut release acceptance
+
+Use the independently approved v0.3.0 inputs from
+[#924](https://github.com/morshoto/framekit/issues/924) and the immutable
+interchange revision from [#926](https://github.com/morshoto/framekit/issues/926).
+The [release acceptance issue](https://github.com/morshoto/framekit/issues/925)
+records the verdict for the exact v0.3.1 candidate.
+
+1. Keep a local `pins.json` with the candidate commit and package hash,
+   accepted brief digest, full Framekit revision, production evidence summary,
+   independent semantic reference, MP4, FCPXML, and original source hashes.
+   Obtain expected hashes from the reviewed evidence before reading the
+   candidate files. Record the reviewed summary hash with the other pins.
+   Each file entry has a local path (absolute or relative to `pins.json`) and
+   lowercase SHA-256. Use a separate source ID per original media file.
+   Keep the exact files and reports in a private evidence bundle outside
+   disposable worktrees and temporary directories. Prefer paths relative to
+   `pins.json` within that bundle so it can be rechecked from a fresh worktree.
+   Re-run the verifier after moving the bundle, using the same reviewed hashes.
+
+   ```json
+   {
+     "schemaVersion": 1,
+     "candidate": {
+       "commit": "FULL_CANDIDATE_COMMIT",
+       "version": "0.3.0",
+       "package": { "path": "framekit.tgz", "sha256": "PACKAGE_SHA256" }
+     },
+     "approval": { "briefDigest": "ACCEPTED_BRIEF_SHA256" },
+     "revision": { "id": "ir:TIMELINE_SHA256", "sequence": 5, "timestamp": "2026-12-04T12:11:52.468Z" },
+     "evidenceSummary": { "path": "summary.json", "sha256": "SUMMARY_SHA256" },
+     "independentReference": { "path": "reference.json", "sha256": "REFERENCE_SHA256" },
+     "video": { "path": "output.mp4", "sha256": "VIDEO_SHA256" },
+     "fcpxml": { "path": "output.fcpxml", "sha256": "FCPXML_SHA256" },
+     "sources": [{ "id": "interview", "path": "interview.mp4", "sha256": "INTERVIEW_SHA256" }]
+   }
+   ```
+
+   Replace the example values and include every referenced original source,
+   including music. Use the accepted evidence summary with the candidate
+   `package` identity (`schemaVersion`, `commit`, `version`), `briefDigest`,
+   full `revision`, `videoSha256`, `xmlSha256`, and `evidenceStatus: "observed"`.
+
+   ```sh
+   node --import tsx scripts/manual-delivery-inputs.ts /path/to/pins.json
+   ```
+
+   Retain the verifier's report and compare the reviewed reference to the
+   handoff XML independently. Check the declared XML version, frame grid,
+   ordered cuts, source identities and exact ranges, basic title text and
+   timing, and music range and gain. Record frame and audio sample points and
+   tolerances before the pilot. The input verifier checks byte identity and the
+   summary's bindings. It reports native acceptance as `BLOCKED`.
+
+2. Pin the exact packaged v0.3.1 candidate and its build identity. Read the
+   selected published revision in a fresh process using its reviewed envelope
+   digest, including the `sha256:` prefix.
+
+   ```sh
+   node --import tsx scripts/manual-delivery-inputs.ts versioned /path/to/interchange REVISION_ID ENVELOPE_DIGEST --require-multi-cut --reference /path/to/reference.json
+   ```
+
+   The verifier requires a versioned destination and exact source-range
+   coverage in the reviewed manifest. Pass `--require-multi-cut` to reject
+   single-cut drafts or revisions missing a basic title or music, and
+   `--reference` to verify ordered primary cuts, source ranges, timing, title
+   text, and music against the independent semantic reference. Retain the report
+   with the manifest, artifact and selection digests (when present), project
+   revision, source hashes and delivery approval. Compare its
+   create-only FCPXML and original media to the independent reference. If a
+   referenced path is unavailable, retain the original and correct the offline
+   delivery inputs before requesting permission to import. Preserve the
+   approved source identity when preparing any separately authorized relink.
+
+3. Before any Final Cut interaction, record the cross-release recovery and
+   writer-exclusion evidence for [#670](https://github.com/morshoto/framekit/issues/670),
+   [#676](https://github.com/morshoto/framekit/issues/676) and
+   [#703](https://github.com/morshoto/framekit/issues/703). Obtain explicit
+   authorization for the exact candidate artifact, disposable library/event,
+   new project, operations, and export paths, including those needed to capture
+   the independent [#831 preservation baseline](https://github.com/morshoto/framekit/issues/831).
+   If safety, identity, or authorization is unresolved, stop at `BLOCKED`.
+   Preserve retained native reservations and queued work.
+
+4. After the gates clear, record the running macOS and Final Cut versions/builds,
+   the authorized library/event and independent #831 baseline. The user
+   selects the disposable destination and uses **File > Import > XML** once.
+   Record all dialogs and the newly created project's identity. Stop if Final
+   Cut offers to replace, merge into, or update an existing project, or if the
+   destination or source binding is ambiguous. For missing original media,
+   verify candidate file hashes and, with specific consent, use
+   **File > Relink Files > Original Media** on the new project only. Record the
+   selections and resulting source bindings. If XML version, media format, or
+   title resources cannot be resolved on this candidate, record the failure.
+   [Apple's XML import guide](https://support.apple.com/guide/final-cut-pro/verdbd66ae/mac)
+   and [relink guide](https://support.apple.com/guide/final-cut-pro/ver26f5c8c9/mac)
+   describe the menus.
+
+5. Observe actual playback across each cut and title/music boundary. Read back
+   the selected project independently using **File > Export XML** to a new path
+   and compare exact timing and supported semantics against the reference.
+   Observe an authorized title-text change and music-parameter change on the
+   disposable project to show the native elements are editable. Preserve the
+   original-semantic readback and export before these probes, or independently
+   verify the original state again before measuring the export.
+   Use **File > Share > Export File** to a new movie path. Record its Final
+   Cut provenance and SHA-256, inspect decoded frames around cuts and titles,
+   and compare audio samples against the declared music and source windows.
+   Recheck the source hashes and #831 project inventory and sentinel semantics
+   after the pilot.
+
+6. To select a prior Framekit revision, read it by its immutable ID and verify
+   the same digests again. For restoration, publish to a fresh output path and
+   keep the previous outputs. Treat a later native import as a new operation
+   with its own disposable target and consent. Framekit revision selection
+   and restoration leave the Final Cut Undo history as a separate concern.
+
+Record actual steps, warnings and workarounds, and mark each check `PASS`,
+`FAIL`, or `BLOCKED` with evidence. Separate fixture and historical results
+from verified real-provider inputs and exact-candidate native observations.
+An unrun or inconclusive native gate gives a `NO-GO` for editable-project
+distribution. After acceptance and explicit release approval, verify the tag,
+published package, release artifacts and clean client against the accepted
+candidate using the [release checklist](./release.md).
+
 ## Project status automation
 
 The `Assign` workflow keeps issue `Status:` labels and Project #3's Status
-field aligned. Opening or reopening an issue selects Backlog; closing selects
-Done. Adding a status label selects that status and removes the previous status
+field aligned. Issue templates apply `Status: Backlog`. Opening or reopening an issue selects
+Backlog; closing selects Done. To signal local work before opening a PR, add
+`Status: In progress`. Adding a status label selects that status and removes the previous status
 label. Removing the last status label resets it to Backlog. Manual dispatch
 backfills existing issue cards, using a single status label first or seeding a
 missing label from the board. Multiple labels are reported as conflicts.
+To retry milestone synchronization for an open, same-repository PR without
+running the issue backfill, dispatch `gh workflow run assign.yml --ref main -f
+pr_number=123`. The repair reads the current PR body and skips closed, missing,
+or fork PRs. It is an operator-triggered retry; it does not guarantee automatic
+recovery of a missed event. Repository label definitions are reconciled on
+changes to `.github/labels/labels.json`, by `gh workflow run
+repository-labels.yml --ref main`, and on a six-hour schedule. GitHub may delay
+or skip scheduled runs, so the schedule is not a hard recovery deadline.
 
 The `PR project status` workflow updates existing open issue cards referenced
 in a PR body (`Refs #123`, closing keywords, same-repository qualified references
@@ -112,8 +541,8 @@ or issue URLs), as well as GitHub's linked closing issues:
 
 | Current related PR state | Issue label and project status |
 | --- | --- |
-| Open PR, including a draft | In progress |
-| Submitted review or inline review comments | In review |
+| Open draft PR | In progress |
+| Open PR ready for review | In review |
 | Failed required CI, merge conflict, or branch behind the base | Pending |
 
 Pending takes precedence over In review, which takes precedence over In progress
@@ -125,11 +554,24 @@ existing issue status remains unchanged; merging a PR does not close an issue
 unless GitHub's normal closing-link behavior does so.
 
 PR, review, CI-completion, commit-status, and `main` push events trigger a
-refresh. A roughly 15-minute scheduled refresh also handles delayed mergeability
-updates, checks from other providers, and fork reviews whose event cannot access
-the secret. Manual dispatch runs the same refresh. Each run reads current PR
-and check state instead of replaying the triggering event. The workflow checks
-out only the default branch and runs without installing PR dependencies.
+refresh. Attributable PR, review, CI-completion, and commit-status events run
+targeted reconciliation only after verifying that the immediately preceding
+workflow run completed successfully; they load a lightweight open-PR link index
+to resolve all competing PRs for the affected issues (including previously
+referenced or closed-PR links) and fetch full check/mergeability details and
+Project #3 items only for those PRs and issues. When a preceding run was
+cancelled (including superseded queued runs), failed, or cannot be verified—and for
+`main` pushes, ambiguous events, manual dispatch, and scheduled repair—the
+workflow automatically falls back to batched full reconciliation so coalesced
+or failed events converge on the next completed run rather than relying solely
+on the schedule. A roughly 15-minute scheduled full refresh also handles
+delayed mergeability updates, dropped webhooks, checks from other providers,
+and fork reviews whose event cannot access the secret (GitHub may delay or skip
+scheduled runs, so the schedule is not a hard deadline; manual dispatch
+provides on-demand full repair). Each run reads current PR and check state
+instead of replaying the triggering event. The workflow checks out only the
+default branch with read-only `contents` and `actions` token permissions and
+runs without installing PR dependencies.
 
 Both workflows require the `GH_TOKEN_FRAMEKIT_PRJ` repository secret with access
 to read PRs, checks, and projects and to update issue labels and Project #3.
@@ -156,6 +598,37 @@ pull request, workflow run, or release. Detailed QA transcripts, one-time
 plans, and ephemeral run logs do not belong in the maintained `docs/` tree.
 
 ## Focused validation commands
+
+### Analysis provider preflight
+
+Generate the non-private synthetic speech fixtures, configure the existing
+speech/audio command variables and version pins described in
+[getting started](getting-started.md), then run:
+
+```sh
+node scripts/generate-codex-video-speech-fixtures.mjs artifacts/analysis-preflight/fixtures
+pnpm exec tsx scripts/run-analysis-provider-preflight.ts --fixtures artifacts/analysis-preflight/fixtures --output artifacts/analysis-preflight/report.json
+```
+
+This runner invokes production MCP analysis tools against a headless fixture
+adapter. It checks source hashes before and after analysis, records requested
+and observed speech ranges, and compares transcription with tokens declared in
+the fixture specification before inference. Transcription, required VAD and
+source-audio measurements have independent availability. Unconfigured or
+unversioned providers remain unavailable; missing VAD is never synthesized.
+The preflight honors `FRAMEKIT_SPEECH_REQUIRE_VAD`, retains detector intervals
+and explicit failure reasons, and distinguishes valid empty detection from an
+unavailable detector. Generated speech fixtures still require some detected
+activity for readiness; interval presence alone is not an accuracy assessment.
+
+Exit code 0 means provider readiness only; code 2 records a blocked preflight,
+and code 1 reports an execution or fixture-integrity failure. Every report keeps
+native acceptance `not-run`, including a ready result. Expected-token matches
+do not establish transcription accuracy, calibrated VAD/loudness tolerances,
+native source binding, occurrence/output measurements or edit/Undo acceptance.
+Models and their dependencies are optional external setup and are not installed
+by repository tests. Keep local models, generated media and raw output ignored;
+attach sanitized provenance and results to the issue or PR.
 
 ```sh
 pnpm run evaluate
@@ -234,6 +707,14 @@ Dialogue normalization requires the runner's complete declared Skill
 capability set before it can record headed-native evidence.
 
 The separate Basic Final Cut Editing MVP fixture gate is not native proof.
+The neutral Skill conformance gate in
+`tests/workflows/basic-editing/skill-conformance.test.ts` exercises the
+editor-independent `fixture.add-marker` Skill across in-memory and FCPXML
+adapters through both `@framekit/runtime` and the generic MCP tools
+(`skill.list`, `skill.inspect`, `skill.preview`, `skill.execute`), including
+expired/reused/unknown/stale preview token rejection, complete transaction
+rollback on verification failure, and fail-closed unavailability in
+metadata-only live mode.
 For optional incremental-sync headed validation, use
 `pnpm run test:final-cut-incremental-sync-headed` with a disposable
 `FRAMEKIT_FINAL_CUT_E2E_PROJECT`, `FRAMEKIT_FINAL_CUT_E2E_PROJECT_ID`,
@@ -250,6 +731,146 @@ disposable target, and records `sourceIdentity` with verified, failed,
 unavailable, or unrun statuses. It does not promote unavailable native
 capabilities into a successful result.
 
+### Detached publisher status observation
+
+For an existing QA run with an uncertain publisher dispatch and recorded job
+ID, a detached worker can read one existing publisher-store status after the
+initiating client exits. Create a private JSON input containing
+`{"observationId":"status-0","directory":"/absolute/path/to/publisher-store"}`,
+then run:
+
+```sh
+node --import tsx scripts/native-qa/cli.ts start-publisher-observation "$QA_ROOT" "$QA_RUN_ID" observation.json
+node --import tsx scripts/native-qa/cli.ts publisher-observation "$QA_ROOT" "$QA_RUN_ID" status-0
+```
+
+IDs range from `status-0` through `status-31`. Repeating an ID never schedules
+another worker; `pending-or-interrupted` does not establish that one is still
+running. A new ID may be used for another **read-only** observation. Results
+are historical store snapshots; missing or mismatched status stays blocked.
+They do not contact Final Cut, prove receiver quiescence, authorize a write, or
+release or replay a reservation. The status directory path is not stored in the
+result.
+
+### Detached publisher simulation
+
+For deterministic supervision tests, use a **separate private QA root** and a
+synthetic publisher fixture. Do not use a real run or its authorization in this
+simulation. Prepare a run manifest whose artifact, source, and target digests
+match the fixture, and a private JSON specification with `artifactPath`,
+`target` (the library path and baseline project, sequence, and revision IDs),
+and `mode` (`pending`, `accepted-response-lost`, or `intent-before-dispatch`). The target digest is computed
+with `publisherTargetDigest` from `scripts/native-qa/publisher-supervision.ts`.
+
+```sh
+node --import tsx scripts/native-qa/cli.ts start-publisher-simulation "$QA_ROOT" manifest.json simulation.json
+node --import tsx scripts/native-qa/cli.ts publisher-simulation "$QA_ROOT" "$QA_RUN_ID"
+node --import tsx scripts/native-qa/cli.ts evidence-bundle "$QA_ROOT" "$QA_RUN_ID"
+```
+
+The detached worker calls a fixed in-process fake receiver and cannot contact
+Final Cut. Repeating the same start is inspection-only; changed inputs are
+rejected. `pending-or-interrupted` does not establish whether a worker is alive.
+Even a recorded simulated dispatch remains `BLOCKED` and cannot establish
+native receiver quiescence, independent readback, or permission to publish.
+QA registration uses a bounded mutex to serialize index updates. If a process
+dies while holding it, later registration returns `QA_REGISTRATION_BUSY` and
+does not remove it automatically; inspect and reconcile the QA root before
+any recovery. This mutex is separate from native reservations.
+
 ### CodeQL baselines for stacked pull requests
 
 The JavaScript CodeQL policy requires an analysis of the exact base branch commit. Security scans pushes to branches for this baseline; full validation and Swift scanning remain limited to main on push. Existing branches must first contain this workflow change and receive a push, or run the Security workflow manually on that branch. If the child PR scan finishes before its base scan, rerun the child's CodeQL workflow after the base scan completes. Missing or stale baseline evidence fails the policy closed. The trusted policy is loaded from the default branch, so changes to it take effect only after merging.
+
+### Pinned editorial speech subset
+
+For the optional exploratory speech corpus, create a disposable Python
+virtual environment, install
+`scripts/benchmarks/ai-editing/editorial-requirements.txt`, then run:
+
+```sh
+python scripts/benchmarks/ai-editing/editorial-pinned.py NEW_OUTPUT_DIRECTORY
+```
+
+The downloader reads the needed row groups from revision-addressed public
+Parquet files, verifies the pinned audio and reference hashes, and refuses an
+existing output directory. It can download tens of megabytes and requires HTTP
+range support. The dataset-viewer alternative `editorial-subset.mjs` only works
+while its upstream row response still refers to the pinned revision; it fails
+closed if that revision changes. Neither path establishes editorial quality or
+native acceptance.
+
+### Exploratory transcription screening
+
+For the exploratory, non-held-out AMI windows in
+`scripts/benchmarks/ai-editing/transcription-windows.json`, place the pinned
+meeting WAV files and `ami-manual.zip` in an asset directory. Use a local MLX
+Whisper environment and a local model directory; model downloads are disabled.
+For each configuration, choose a new output directory:
+
+```sh
+node --import tsx scripts/benchmarks/ai-editing/run-transcription-ami.mjs \
+  ASSET_DIR EN2002a 60 PYTHON MODEL_DIR NEW_OUTPUT_DIR
+```
+
+A final optional argument supplies the model's initial prompt. The runner
+checks source and annotation hashes, records the decoded window and model
+hashes, and reports filler matches and unmatched predictions, non-filler word
+errors, insertion and repetition screening, and matched-word timing errors
+separately. Its reference text is manually transcribed but timestamps are
+machine-aligned; mixed speakers and selected windows limit comparison. Unmatched
+predictions are not confirmed hallucinations or false positives, and measured
+timing differences do not establish safe edit boundaries. The output contains
+local audio and transcripts and should not be committed.
+
+
+## Packaged runtime performance
+
+Use the **Packaged runtime benchmark** workflow for a report on one hosted runner, or run the same comparison locally with Node.js, npm, FFmpeg, ffprobe and `ps`. Use separate directories for the baseline and candidate tarballs.
+
+```sh
+benchmark=$(mktemp -d)
+mkdir "$benchmark/baseline" "$benchmark/candidate"
+npm pack --ignore-scripts --pack-destination "$benchmark/baseline" @morshoto/framekit@0.3.0
+pnpm run build:package
+npm pack --ignore-scripts --pack-destination "$benchmark/candidate"
+node scripts/benchmarks/packaged-runtime/run.mjs \
+  --baseline "$benchmark/baseline"/morshoto-framekit-*.tgz \
+  --candidate "$benchmark/candidate"/morshoto-framekit-*.tgz \
+  --output "$benchmark/comparison"
+```
+
+The runner alternates the order of at least three baseline and candidate pairs and starts a fresh process and state directory for every sample. It measures stdio initialization plus tool discovery, read-only project inspection, and synthetic rendering. Render wall time includes the runtime's render call. Render RSS is the peak sampled sum for the MCP process and its descendants. The report records the runner, package commits and digests, dependency versions, raw samples, and median and range. Independent video and audio checks must pass before render metrics are included. Unsupported or failed samples remain in the JSON, and CI applies no timing thresholds.
+
+### Reviewed FCPXML occurrence mapping
+
+The document-only entrypoint `@morshoto/framekit/fcpxml` exposes
+`reviewFcpxmlReconciliation` and `publishFcpxmlReconciliation`. Use the
+FCPXML 1.11 subset with a single project, declared project and event UIDs,
+original local media and a frame grid. Run the offline controls with
+`pnpm test --file tests/adapters/final-cut/fcpxml-reconciliation.test.ts`.
+
+1. Supply the exact UTF-8 baseline and external XML strings, the trusted
+   current revision digest and independently pinned source URLs and SHA-256
+   digests (with the `sha256:` prefix). Supply a complete zero-based
+   `mapping` of baseline to external primary ordinals, one `rename` by
+   baseline ordinal, target library/event and new project identity, and a
+   fresh absolute output directory. Reject invalid UTF-8 before decoding.
+2. Review both manifests, every before/after pair, the intended result and
+   digest. Each external range must be contained in exactly one original
+   range on the same source. Reordering and unambiguous trims are supported.
+   A conflict stops review. Splits, lost identity, proxies and relinks need
+   separate investigation. There is no automatic rebase.
+3. Record explicit approval outside the request. Pass the same inputs and a
+   trusted callback that reads the current approved digest and live revision
+   on each call, returning undefined on revocation. Never echo the proposal
+   as approval. Serialize approval, revision and filesystem changes during
+   publication. Use a private local directory with stable, canonical paths,
+   no shared writers, links or concurrent media changes. File checks detect
+   substitutions but cannot fence a hostile filesystem.
+4. Keep the exclusive directory as a replay guard. Verify the receipt and
+   its hashes against the reviewed digest before consuming B. Preserve A and
+   the external XML for comparison. An interrupted directory without a
+   verified receipt is uncertain. Preserve it and review a fresh destination.
+   This document workflow does not authorize native operations or establish
+   Final Cut identity, playback or Undo.

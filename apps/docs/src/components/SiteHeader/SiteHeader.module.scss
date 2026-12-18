@@ -30,8 +30,7 @@
   align-items: center;
   gap: 12px;
 }
-.locale,
-.github {
+.locale {
   font-size: 0.875rem;
   color: var(--text-muted);
 }
@@ -82,4 +81,15 @@
   .inner {
     min-height: 56px;
   }
+}
+
+.skipLink {
+  position: fixed;
+  inset-block-start: 0.75rem;
+  inset-inline-start: 0.75rem;
+  z-index: 1;
+  padding: 0.5rem 0.75rem;
+  background: var(--surface);
+  color: var(--text);
+  &:not(:focus) { clip-path: inset(50%); }
 }

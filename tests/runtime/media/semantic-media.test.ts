@@ -13,7 +13,7 @@ import {
   FixtureVisualAnalyzer,
   InMemoryEditorAdapter,
 } from "@framekit/testkit";
-import { AgentVideoRuntime, InMemorySemanticMediaIndexStore, JsonSemanticMediaIndexStore, type MediaContext } from "@framekit/runtime";
+import { AgentVideoRuntime, DIALOGUE_NORMALIZATION_DEFAULTS, InMemorySemanticMediaIndexStore, JsonSemanticMediaIndexStore, type MediaContext, type AudioAnalysis } from "@framekit/runtime";
 import { createMcpServer } from "../../../apps/mcp-server/src/server.js";
 
 function textFrom(result: unknown): string {
@@ -110,6 +110,20 @@ test("media understanding preserves source identity and analyzer provenance", as
   assert.deepEqual(metadata?.provenance?.ranges, [fixture.usableRange]);
 });
 
+test("project source recheck rejects analysis before index publication", async () => {
+  const fixture = semanticFixture();
+  const store = new InMemorySemanticMediaIndexStore();
+  const runtime = new AgentVideoRuntime(fixture.adapter, { metadataAnalyzer: new FixtureMetadataAnalyzer(), semanticMediaIndexStore: store });
+  const project = await fixture.adapter.readProject();
+  const reject = async () => { throw new Error("MEDIA_CHANGED: source changed"); };
+  await assert.rejects(runtime.understandMediaInProject("media-semantic-1", project, reject), /MEDIA_CHANGED/);
+  assert.deepEqual(await store.list(), []);
+  await runtime.understandMediaInProject("media-semantic-1", project);
+  const prior = await store.list();
+  await assert.rejects(runtime.understandMediaInProject("media-semantic-1", project, reject), /MEDIA_CHANGED/);
+  assert.deepEqual(await store.list(), prior);
+});
+
 test("local speech and audio analysis return source-bound range evidence", async () => {
   const fixture = semanticFixture();
   const runtime = new AgentVideoRuntime(fixture.adapter, {
@@ -199,6 +213,44 @@ test("audio analysis rejects a requested range outside the source duration", asy
     runtime.analyzeAudio("media-semantic-1", { start: 11, end: 15 }),
     /ANALYSIS_INVALID: requested audio range must be finite, positive, and inside the source duration/,
   );
+});
+
+test("audio requests reject contradictory rational ranges before provider dispatch", async (t) => {
+  const cases = [
+    { label: "contradictory start", startTime: { value: "2", timescale: "1" } },
+    { label: "contradictory duration", durationTime: { value: "3", timescale: "1" } },
+    { label: "invalid denominator", startTime: { value: "1", timescale: "0" } },
+    { label: "negative start", startTime: { value: "-1", timescale: "1" } },
+  ];
+  for (const { label, ...coordinates } of cases) {
+    await t.test(label, async () => {
+      const fixture = semanticFixture();
+      const before = await fixture.adapter.readProject();
+      let calls = 0;
+      const runtime = new AgentVideoRuntime(fixture.adapter, {
+        audioAnalyzer: { analyze: async () => {
+          calls++;
+          return { integratedLufs: -18, truePeakDb: -1, silenceMs: 0 };
+        } },
+      });
+      await assert.rejects(
+        runtime.analyzeAudio("media-semantic-1", { start: 1, end: 3, ...coordinates }),
+        /ANALYSIS_INVALID/,
+      );
+      assert.equal(calls, 0);
+      assert.deepEqual(await fixture.adapter.readProject(), before);
+    });
+  }
+  const fixture = semanticFixture();
+  const range = {
+    start: 1, end: 3,
+    startTime: { value: "24000", timescale: "24000" },
+    durationTime: { value: "48000", timescale: "24000" },
+  };
+  const runtime = new AgentVideoRuntime(fixture.adapter, { audioAnalyzer: new FixtureAudioAnalyzer() });
+  const result = await runtime.analyzeAudio("media-semantic-1", range);
+  assert.deepEqual(result.requestedRange, range);
+  assert.deepEqual(result.measuredRange, range);
 });
 
 test("post-write audio reanalysis rejects stale revisions before verification", async () => {
@@ -682,6 +734,38 @@ test("semantic media index persists source-bound understanding and reuses matchi
   }
 });
 
+test("cached and indexed speech reject contradictory original provenance", async (t) => {
+  for (const field of ["source", "provider", "revision"] as const) {
+    await t.test(field, async (caseT) => {
+      const fixture = semanticFixture();
+      const store = new InMemorySemanticMediaIndexStore();
+      const delegate = new FixtureSpeechAnalyzer();
+      let calls = 0;
+      const analyzer = {
+        descriptor: delegate.descriptor,
+        capabilities: delegate.capabilities,
+        analyze: async (...args: Parameters<FixtureSpeechAnalyzer["analyze"]>) => { calls++; return delegate.analyze(...args); },
+      };
+      const first = new AgentVideoRuntime(fixture.adapter, { speechAnalyzer: analyzer, semanticMediaIndexStore: store });
+      const evidence = await first.understandMedia("media-semantic-1");
+      assert.ok(evidence.speech?.sourceIdentity && evidence.speech.provider && evidence.speech.revision);
+      if (field === "source") evidence.speech.sourceIdentity.source = "/different.mov";
+      if (field === "provider") evidence.speech.provider.version = "different";
+      if (field === "revision") evidence.speech.revision.timestamp = new Date(1).toISOString();
+      await store.save(evidence);
+      const fresh = semanticFixture();
+      const runtime = new AgentVideoRuntime(fresh.adapter, { speechAnalyzer: analyzer, semanticMediaIndexStore: store });
+      await caseT.test("index rejects evidence", async () => {
+        assert.equal((await runtime.indexMedia({ query: "hello" })).length, 0);
+      });
+      await caseT.test("understanding reruns analyzer", async () => {
+        await runtime.understandMedia("media-semantic-1");
+        assert.equal(calls, 2);
+      });
+    });
+  }
+});
+
 test("semantic media index invalidates when analyzer provenance changes", async () => {
   const directory = await mkdtemp(join(tmpdir(), "framekit-semantic-index-"));
   try {
@@ -709,4 +793,371 @@ test("semantic media index invalidates when analyzer provenance changes", async 
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test("semantic cache requires content identity before reusing source analysis", async () => {
+  const fixture = semanticFixture();
+  fixture.adapter.replaceMedia({ sourceDigest: undefined });
+  const delegate = new FixtureSpeechAnalyzer();
+  let calls = 0;
+  const analyzer = {
+    descriptor: delegate.descriptor,
+    analyze: async (...args: Parameters<FixtureSpeechAnalyzer["analyze"]>) => {
+      calls += 1;
+      return delegate.analyze(...args);
+    },
+  };
+  const store = new InMemorySemanticMediaIndexStore();
+  await new AgentVideoRuntime(fixture.adapter, { speechAnalyzer: analyzer, semanticMediaIndexStore: store })
+    .understandMedia("media-semantic-1");
+  await new AgentVideoRuntime(fixture.adapter, { speechAnalyzer: analyzer, semanticMediaIndexStore: store })
+    .understandMedia("media-semantic-1");
+  assert.equal(calls, 2, "a path and revision alone cannot prove unchanged content");
+});
+
+test("semantic cache cannot relabel partial source analysis as whole-source evidence", async () => {
+  const fixture = semanticFixture();
+  const delegate = new FixtureSpeechAnalyzer();
+  let calls = 0;
+  const analyzer = {
+    descriptor: delegate.descriptor,
+    analyze: async (...args: Parameters<FixtureSpeechAnalyzer["analyze"]>) => {
+      calls += 1;
+      return delegate.analyze(...args);
+    },
+  };
+  const store = new InMemorySemanticMediaIndexStore();
+  const first = await new AgentVideoRuntime(fixture.adapter, { speechAnalyzer: analyzer, semanticMediaIndexStore: store })
+    .understandMedia("media-semantic-1");
+  first.speech!.requestedRange = { start: 0, end: 6 };
+  first.speech!.observedRange = { start: 0, end: 6 };
+  await store.save(first);
+  const result = await new AgentVideoRuntime(fixture.adapter, { speechAnalyzer: analyzer, semanticMediaIndexStore: store })
+    .understandMedia("media-semantic-1");
+  assert.equal(calls, 2);
+  assert.deepEqual(result.speech?.requestedRange, { start: 0, end: 12 });
+});
+
+test("semantic cache does not preserve analysis from a removed provider", async () => {
+  const fixture = semanticFixture();
+  const store = new InMemorySemanticMediaIndexStore();
+  await new AgentVideoRuntime(fixture.adapter, {
+    speechAnalyzer: new FixtureSpeechAnalyzer(), semanticMediaIndexStore: store,
+  }).understandMedia("media-semantic-1");
+  const result = await new AgentVideoRuntime(fixture.adapter, { semanticMediaIndexStore: store })
+    .understandMedia("media-semantic-1");
+  assert.equal(result.speech, undefined);
+  assert.equal(result.analysis.find((status) => status.capability === "speech")?.status, "unavailable");
+});
+
+test("semantic cache reuses unchanged source evidence after a timeline-only revision", async () => {
+  const fixture = semanticFixture();
+  const delegate = new FixtureSpeechAnalyzer();
+  let calls = 0;
+  const analyzer = {
+    descriptor: delegate.descriptor,
+    analyze: async (...args: Parameters<FixtureSpeechAnalyzer["analyze"]>) => {
+      calls += 1;
+      return delegate.analyze(...args);
+    },
+  };
+  const runtime = new AgentVideoRuntime(fixture.adapter, {
+    speechAnalyzer: analyzer, semanticMediaIndexStore: new InMemorySemanticMediaIndexStore(),
+  });
+  const first = await runtime.understandMedia("media-semantic-1");
+  await runtime.edit({ type: "rename-clip", clipId: "clip-semantic-1", name: "Renamed" }, { assertions: [] });
+  const second = await runtime.understandMedia("media-semantic-1");
+  assert.equal(calls, 1, "a timeline-only edit must not discard verified source evidence");
+  assert.notEqual(second.analysisRevision.id, first.analysisRevision.id);
+  assert.deepEqual(second.speech?.revision, (await runtime.inspectProject()).revision);
+  assert.deepEqual(second.sourceIdentity, first.sourceIdentity);
+});
+
+for (const changedField of ["model", "configurationDigest"] as const) {
+  test(`semantic cache invalidates when provider ${changedField} changes`, async () => {
+    const fixture = semanticFixture();
+    const store = new InMemorySemanticMediaIndexStore();
+    let calls = 0;
+    const analyzer = (value: string) => ({
+      descriptor: { id: "configured.speech", provider: "local", version: "1", [changedField]: value },
+      analyze: async () => {
+        calls += 1;
+        return { words: [{ text: "configured", start: 1, end: 2, confidence: 0.9 }] };
+      },
+    });
+    await new AgentVideoRuntime(fixture.adapter, { speechAnalyzer: analyzer("first"), semanticMediaIndexStore: store })
+      .understandMedia("media-semantic-1");
+    await new AgentVideoRuntime(fixture.adapter, { speechAnalyzer: analyzer("second"), semanticMediaIndexStore: store })
+      .understandMedia("media-semantic-1");
+    assert.equal(calls, 2);
+  });
+}
+
+test("source audio analysis cannot authorize an occurrence gain edit", async () => {
+  const fixture = semanticFixture();
+  const runtime = new AgentVideoRuntime(fixture.adapter, {
+    audioAnalyzer: {
+      analyze: async () => ({ integratedLufs: -20, truePeakDb: -6, silenceMs: 0, dialoguePresent: true }),
+    },
+  });
+  const before = await runtime.inspectProject();
+  const preview = await runtime.previewDialogueNormalization({
+    ...DIALOGUE_NORMALIZATION_DEFAULTS,
+    mediaId: "media-semantic-1", occurrenceId: "clip-semantic-1", baseRevision: before.revision,
+  });
+  assert.equal(preview.measurement.signalScope, "source");
+  assert.equal(preview.measurement.valid, false);
+  assert.equal(preview.measurement.invalidReason, "OCCURRENCE_SIGNAL_UNAVAILABLE");
+  assert.equal(preview.plan.decision, "SKIP");
+  assert.deepEqual(preview.operations, []);
+  assert.deepEqual(await runtime.inspectProject(), before);
+});
+
+test("source audio results explicitly identify the measured signal", async () => {
+  const fixture = semanticFixture();
+  const runtime = new AgentVideoRuntime(fixture.adapter, { audioAnalyzer: new FixtureAudioAnalyzer() });
+  const result = await runtime.analyzeAudio("media-semantic-1", { start: 1, end: 3 });
+  assert.equal(result.signalScope, "source");
+});
+
+test("audio measurements reject a different occurrence before previewing edits", async () => {
+  const fixture = semanticFixture();
+  const runtime = new AgentVideoRuntime(fixture.adapter, {
+    audioAnalyzer: {
+      analyze: async () => ({
+        signalScope: "occurrence" as const, occurrenceId: "wrong-occurrence",
+        integratedLufs: -20, truePeakDb: -6, silenceMs: 0, dialoguePresent: true,
+      }),
+    },
+  });
+  const before = await runtime.inspectProject();
+  await assert.rejects(runtime.previewDialogueNormalization({
+    ...DIALOGUE_NORMALIZATION_DEFAULTS,
+    mediaId: "media-semantic-1", occurrenceId: "clip-semantic-1", baseRevision: before.revision,
+  }), /TARGET_MISMATCH: audio occurrence/);
+  assert.deepEqual(await runtime.inspectProject(), before);
+});
+
+test("semantic cache cannot rebind occurrence loudness as reusable source analysis", async () => {
+  const fixture = semanticFixture();
+  const store = new InMemorySemanticMediaIndexStore();
+  let calls = 0;
+  const analyzer = {
+    descriptor: { id: "fixture.audio", provider: "fixture", version: "1" },
+    analyze: async () => {
+      calls += 1;
+      return { integratedLufs: -20, truePeakDb: -6, silenceMs: 0 };
+    },
+  };
+  const runtime = () => new AgentVideoRuntime(fixture.adapter, { audioAnalyzer: analyzer, semanticMediaIndexStore: store });
+  const first = await runtime().understandMedia("media-semantic-1");
+  first.audio!.signalScope = "occurrence";
+  first.audio!.occurrenceId = "old-occurrence";
+  await store.save(first);
+  const result = await runtime().understandMedia("media-semantic-1");
+  assert.equal(calls, 2);
+  assert.equal(result.audio?.signalScope, "source");
+  assert.equal(result.audio?.occurrenceId, undefined);
+});
+
+test("cached audio payloads cannot bypass analysis validation", async (t) => {
+  const cases = [
+    ["nonfinite measurement", { integratedLufs: NaN }],
+    ["provider-rejected measurement", { valid: false, invalidReason: "signal was not measured" }],
+    ["different media identity", { mediaId: "other-media" }],
+    ["different source identity", { sourceIdentity: {
+      mediaId: "media-semantic-1", source: "/fixtures/other.mov", sourceDigest: "other-source", mediaKind: "video", duration: 12,
+    } }],
+    ["different provider identity", { provider: { id: "other.audio", provider: "fixture", version: "99" } }],
+    ["different revision identity", { revision: { id: "foreign", sequence: 9, timestamp: "1970-01-01T00:00:00.000Z" } }],
+    ["invalid source clock", { sourceTimebase: { value: "1", timescale: "0" } }],
+    ["invalid signal format", { signalFormat: { sampleRate: 48000, channels: 0 } }],
+    ["contradictory range", { measuredRange: {
+      start: 0, end: 12, durationTime: { value: "20", timescale: "1" },
+    } }],
+  ] as const;
+  for (const [label, patch] of cases) {
+    for (const entrypoint of ["understanding", "index", "timeline context"]) {
+      await t.test(label + " / " + entrypoint, async () => {
+        const fixture = semanticFixture();
+        const store = new InMemorySemanticMediaIndexStore();
+        let calls = 0;
+        const analyzer = {
+          descriptor: { id: "fixture.cache-audio", provider: "fixture", version: "1" },
+          analyze: async () => {
+            calls += 1;
+            return { integratedLufs: -18, truePeakDb: -1, silenceMs: 0 };
+          },
+        };
+        const createRuntime = () => new AgentVideoRuntime(fixture.adapter, {
+          audioAnalyzer: analyzer, semanticMediaIndexStore: store,
+        });
+        const original = await createRuntime().understandMedia("media-semantic-1");
+        original.audio = { ...original.audio!, ...patch };
+        await store.save(original);
+        const before = await fixture.adapter.readProject();
+        const runtime = createRuntime();
+        if (entrypoint === "understanding") {
+          const result = await runtime.understandMedia("media-semantic-1");
+          assert.equal(calls, 2, "incompatible cached audio must be analyzed again");
+          assert.equal(result.audio?.integratedLufs, -18);
+          assert.notEqual(result.audio?.valid, false);
+        } else if (entrypoint === "index") {
+          const entries = await runtime.indexMedia();
+          assert.equal(entries.some((entry) => entry.audio !== undefined), false);
+          assert.equal(entries.some((entry) => entry.semantic.audio?.present), false);
+        } else {
+          const context = await runtime.inspectTimelineSemanticContext({ occurrenceIds: ["clip-semantic-1"] });
+          assert.equal(context.occurrences[0]?.status, "unavailable");
+          assert.deepEqual(context.occurrences[0]?.observations, []);
+        }
+        assert.deepEqual(await fixture.adapter.readProject(), before);
+      });
+    }
+  }
+});
+
+test("cached speech payloads cannot bypass analysis validation", async (t) => {
+  const cases = [
+    ["nonfinite word", { words: [{ text: "hello", start: NaN, end: 2, confidence: 1 }] }],
+    ["word outside coverage", { words: [{ text: "hello", start: 11, end: 13, confidence: 1 }] }],
+    ["invalid source clock", { sourceTimebase: { value: "1", timescale: "0" } }],
+    ["invalid VAD", { vadSegments: [{ start: 4, end: 3, kind: "speech", confidence: 1 }] }],
+  ] as const;
+  for (const [label, patch] of cases) {
+    for (const entrypoint of ["understanding", "index", "timeline"] as const) {
+      await t.test(`${label} / ${entrypoint}`, async () => {
+        const fixture = semanticFixture();
+        const store = new InMemorySemanticMediaIndexStore();
+        const delegate = new FixtureSpeechAnalyzer();
+        let calls = 0;
+        const analyzer = { descriptor: delegate.descriptor, capabilities: delegate.capabilities,
+          analyze: async (...args: Parameters<FixtureSpeechAnalyzer["analyze"]>) => { calls++; return delegate.analyze(...args); } };
+        const createRuntime = () => new AgentVideoRuntime(fixture.adapter, { speechAnalyzer: analyzer, semanticMediaIndexStore: store });
+        const original = await createRuntime().understandMedia("media-semantic-1");
+        Object.assign(original.speech!, patch);
+        await store.save(original);
+        const runtime = createRuntime();
+        if (entrypoint === "understanding") {
+          const result = await runtime.understandMedia("media-semantic-1");
+          assert.equal(calls, 2);
+          assert.equal(result.speech?.words[0]?.text, "hello");
+        } else if (entrypoint === "index") {
+          assert.equal((await runtime.indexMedia({ query: "hello" })).length, 0);
+        } else {
+          const result = await runtime.inspectTimelineSemanticContext({ occurrenceIds: ["clip-semantic-1"] });
+          assert.equal(result.occurrences[0]?.status, "unavailable");
+          assert.deepEqual(result.occurrences[0]?.observations, []);
+        }
+      });
+    }
+  }
+});
+
+test("production MCP rejects malformed audio while transcription stays available", async (t) => {
+  const fixture = semanticFixture();
+  const base = { integratedLufs: -18, truePeakDb: -1, silenceMs: 0 };
+  let output: unknown = base;
+  const runtime = new AgentVideoRuntime(fixture.adapter, {
+    speechAnalyzer: new FixtureSpeechAnalyzer(),
+    audioAnalyzer: { analyze: async () => output as AudioAnalysis },
+  });
+  const server = createMcpServer(runtime);
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "audio-validation-regression", version: "1" });
+  const before = await fixture.adapter.readProject();
+  try {
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    const cases: Array<[string, unknown]> = [
+      ["infinite loudness", { ...base, integratedLufs: Infinity }],
+      ["nonfinite peak", { ...base, truePeakDb: -Infinity }],
+      ["negative silence", { ...base, silenceMs: -1 }],
+      ["nonfinite duration", { ...base, analyzedDurationSeconds: NaN }],
+      ["fractional sample count", { ...base, audibleSamples: 1.5 }],
+      ["invalid source clock", { ...base, sourceTimebase: { value: "1", timescale: "0" } }],
+      ["nonpositive source clock", { ...base, sourceTimebase: { value: "0", timescale: "48000" } }],
+      ["contradictory measured start", { ...base, measuredRange: {
+        start: 2, end: 5, startTime: { value: "200", timescale: "1" },
+      } }],
+      ["contradictory measured duration", { ...base, measuredRange: {
+        start: 2, end: 5, durationTime: { value: "4", timescale: "1" },
+      } }],
+      ["zero channels", { ...base, signalFormat: { sampleRate: 48000, channels: 0 } }],
+      ["nonfinite sample rate", { ...base, signalFormat: { sampleRate: Infinity, channels: 2 } }],
+      ["malformed channel layout", { ...base, signalFormat: { sampleRate: 48000, channels: 2, channelLayout: "" } }],
+      ["invalid validity flag", { ...base, valid: "false" }],
+      ["invalid dialogue flag", { ...base, dialoguePresent: "yes" }],
+      ["invalid diagnostic type", { ...base, invalidReason: 12 }],
+      ["null response", null],
+      ["array response", []],
+      ["missing loudness", { truePeakDb: -1, silenceMs: 0 }],
+    ];
+    for (const [label, value] of cases) {
+      await t.test(label, async () => {
+        output = value;
+        const result = await client.callTool({
+          name: "audio.analyze", arguments: { mediaId: "media-semantic-1", range: { start: 2, end: 5 } },
+        });
+        assert.equal(result.isError, true, label);
+        assert.match(textFrom(result), /ANALYSIS_INVALID/);
+        const understanding = JSON.parse(textFrom(await client.callTool({
+          name: "media.understand", arguments: { mediaId: "media-semantic-1" },
+        })));
+        assert.equal(understanding.audio, undefined);
+        assert.equal(understanding.analysis.find((status: { capability: string }) => status.capability === "audio")?.status, "unavailable");
+        assert.match(understanding.analysis.find((status: { capability: string }) => status.capability === "audio")?.reason ?? "", /ANALYSIS_INVALID/);
+        assert.equal(understanding.speech.capability, "transcription-only");
+        assert.equal(understanding.speech.vadSegments, undefined);
+        assert.equal(understanding.analysis.find((status: { capability: string }) => status.capability === "speech")?.status, "analyzed");
+        assert.deepEqual(await fixture.adapter.readProject(), before);
+      });
+    }
+  } finally {
+    await client.close();
+    await server.close();
+  }
+});
+
+test("media understanding does not publish provider-rejected audio as analyzed evidence", async () => {
+  const fixture = semanticFixture();
+  const runtime = new AgentVideoRuntime(fixture.adapter, {
+    speechAnalyzer: new FixtureSpeechAnalyzer(),
+    audioAnalyzer: { analyze: async () => ({
+      integratedLufs: -18, truePeakDb: -1, silenceMs: 0,
+      valid: false, invalidReason: "provider could not measure the requested signal",
+    }) },
+  });
+  const result = await runtime.understandMedia("media-semantic-1");
+  assert.equal(result.audio, undefined);
+  const audio = result.analysis.find((entry) => entry.capability === "audio");
+  assert.equal(audio?.status, "unavailable");
+  assert.match(audio?.reason ?? "", /provider could not measure/);
+  assert.equal(result.analysis.find((entry) => entry.capability === "speech")?.status, "analyzed");
+});
+
+test("audio occurrence measurement retains declared source clock and signal format", async () => {
+  const fixture = semanticFixture();
+  const format = { sampleRate: 48000, channels: 2, channelLayout: "stereo" };
+  const clock = { value: "1", timescale: "48000" };
+  const runtime = new AgentVideoRuntime(fixture.adapter, {
+    audioAnalyzer: { analyze: async ({ occurrenceId }) => ({
+      signalScope: "occurrence" as const, occurrenceId,
+      integratedLufs: -20, truePeakDb: -6, silenceMs: 0, dialoguePresent: true,
+      signalFormat: format, sourceTimebase: clock,
+    }) },
+  });
+  const before = await runtime.inspectProject();
+  const preview = await runtime.previewDialogueNormalization({
+    ...DIALOGUE_NORMALIZATION_DEFAULTS,
+    mediaId: "media-semantic-1", occurrenceId: "clip-semantic-1", baseRevision: before.revision,
+  });
+  assert.deepEqual(preview.measurement.signalFormat, format);
+  assert.deepEqual(preview.measurement.sourceTimebase, clock);
+  assert.equal(preview.plan.decision, "APPLY");
+  format.channels = 9;
+  clock.timescale = "1";
+  assert.equal(preview.measurement.signalFormat?.channels, 2);
+  assert.equal(preview.measurement.sourceTimebase?.timescale, "48000");
+  assert.deepEqual(await fixture.adapter.readProject(), before);
 });

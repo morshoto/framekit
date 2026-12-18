@@ -1,0 +1,19 @@
+AI-assisted editing can start with a small, reviewable task. Framekit's headless workflow lets you inspect a proposed timeline and approve the edit before it runs. The result is a video rendered from a Framekit-owned project; it does not open or edit Final Cut Pro.
+
+## Start with a verified example
+
+Follow [Your First Video](/en/docs/your-first-video/) for the maintained setup, sample media, commands, checksums, and expected results. The two-second example was checked with the published Framekit 0.2.6 package and a CC0 sample. That page also documents a separate interview walkthrough tested with Framekit 0.3.0 and real speech.
+
+## Review before editing
+
+In the example, Framekit registers the sample, previews the proposed two-second timeline, and asks for confirmation. Inspect the source, timing, and output path before approving. If an operation fails or its outcome is uncertain, inspect the retained state before retrying.
+
+## Verify the result
+
+Play the resulting MP4 and use the tutorial's independent `ffprobe` check. The sample's initial audio is silent; this example does not verify audible audio handling. A rendered video or generated FCPXML is not evidence that Final Cut imported the project or that its timeline is editable.
+
+## Related content
+
+- [Your First Video](/en/docs/your-first-video/) — complete instructions and evidence.
+- [Headless Editing](/en/docs/headless-editing/) — how Framekit-owned projects work.
+- [Editing Capabilities](/en/docs/editing-capabilities/) — compare supported paths and their limits.

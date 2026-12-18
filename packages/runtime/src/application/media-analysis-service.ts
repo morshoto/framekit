@@ -16,6 +16,8 @@ import type {
   NoiseAnalysis,
   NoiseMeasurement,
   SpeechAnalysis,
+  SpeechOccurrenceMapping,
+  VadCoverageSpan,
   RevisionBoundSpeechAnalysis,
   TimelineSemanticContext,
   TimelineSemanticContextQuery,
@@ -23,7 +25,7 @@ import type {
   TimelineSemanticOccurrenceContext,
   VisualAnalysis,
 } from "../domain/media.js";
-import { sameMediaSourceIdentity } from "../domain/media.js";
+import { sameAnalyzerDescriptor, sameMediaSourceIdentity } from "../domain/media.js";
 import type { EditTransaction } from "../domain/editing.js";
 import type { ProjectSnapshot } from "../domain/project.js";
 import type { TimeRange } from "../domain/primitives.js";
@@ -33,7 +35,9 @@ import type { RuntimeOptions } from "./runtime-options.js";
 import { CapabilityUnavailableError } from "../domain/capabilities.js";
 import { planRoughCut } from "../planning/rough-cut.js";
 import { bindSpeechAnalysis } from "../speech/analysis.js";
-import { parseRational } from "../timeline/rational-time.js";
+import { mapSpeechAnalysisToOccurrence } from "../speech/mapping.js";
+import { validateAudioAnalysisPayload, validateAudioAnalysisRange } from "../audio/analysis.js";
+import { addRationalTimes, parseRational } from "../timeline/rational-time.js";
 
 export interface PostWriteAnalysisRequirements {
   speech?: boolean;
@@ -52,15 +56,23 @@ export class MediaAnalysisService {
   public async analyzeSpeech(mediaId: string, range?: TimeRange): Promise<RevisionBoundSpeechAnalysis> {
     if (!this.options.speechAnalyzer) throw new Error("CAPABILITY_UNAVAILABLE: speech analysis");
     const project = await this.project.inspectProject();
-    const media = findMedia(project, mediaId);
-    return this.analyzeSpeechForProject(project, media, range);
+    return this.analyzeSpeechInProject(mediaId, project, range);
+  }
+
+  public async analyzeSpeechInProject(mediaId: string, project: ProjectSnapshot, range?: TimeRange): Promise<RevisionBoundSpeechAnalysis> {
+    if (!this.options.speechAnalyzer) throw new Error("CAPABILITY_UNAVAILABLE: speech analysis");
+    return this.analyzeSpeechForProject(project, findMedia(project, mediaId), range);
   }
 
   public async analyzeAudio(mediaId: string, range?: TimeRange): Promise<AudioAnalysis> {
     if (!this.options.audioAnalyzer) throw new Error("CAPABILITY_UNAVAILABLE: audio analysis");
     const project = await this.project.inspectProject();
-    const media = findMedia(project, mediaId);
-    return this.analyzeAudioForProject(project, media, range);
+    return this.analyzeAudioInProject(mediaId, project, range);
+  }
+
+  public async analyzeAudioInProject(mediaId: string, project: ProjectSnapshot, range?: TimeRange): Promise<AudioAnalysis> {
+    if (!this.options.audioAnalyzer) throw new Error("CAPABILITY_UNAVAILABLE: audio analysis");
+    return this.analyzeAudioForProject(project, findMedia(project, mediaId), range);
   }
 
   public async analyzeNoise(mediaId: string, range?: TimeRange): Promise<NoiseAnalysis> {
@@ -79,15 +91,17 @@ export class MediaAnalysisService {
       throw new Error(`TARGET_MISMATCH: occurrence ${occurrenceId} does not reference media ${mediaId}`);
     }
     const media = findMedia(project, mediaId);
-    const sourceStart = clip.sourceStart ?? 0;
-    const requestedRange = { start: sourceStart, end: sourceStart + clip.duration };
-    const analysis = await this.analyzeAudioForProject(project, media, requestedRange);
+    const sourceStart = clip.sourceStartTime ? rationalSeconds(clip.sourceStartTime) : clip.sourceStart ?? 0;
+    const duration = clip.durationTime ? rationalSeconds(clip.durationTime) : clip.duration;
+    const requestedRange = { start: sourceStart, end: sourceStart + duration };
+    const analysis = await this.analyzeAudioForProject(project, media, requestedRange, occurrenceId);
     const measuredRange = analysis.measuredRange ?? requestedRange;
     const analyzedDurationSeconds = analysis.analyzedDurationSeconds ?? measuredRange.end - measuredRange.start;
     if (Math.abs(analyzedDurationSeconds - (measuredRange.end - measuredRange.start)) > 0.000001) {
       throw new Error("ANALYSIS_INVALID: audio measured duration does not match its measured range");
     }
-    const valid = analysis.valid !== false
+    const signalScope = analysis.signalScope ?? "source";
+    const valid = signalScope === "occurrence" && analysis.valid !== false
       && Number.isFinite(analysis.integratedLufs)
       && Number.isFinite(analysis.truePeakDb)
       && Number.isFinite(analysis.silenceMs)
@@ -96,6 +110,10 @@ export class MediaAnalysisService {
     return {
       mediaId,
       occurrenceId,
+      signalScope,
+      sourceIdentity: sourceIdentityOf(media),
+      ...(analysis.sourceTimebase ? { sourceTimebase: structuredClone(analysis.sourceTimebase) } : {}),
+      ...(analysis.signalFormat ? { signalFormat: structuredClone(analysis.signalFormat) } : {}),
       requestedRange,
       measuredRange,
       revision: project.revision,
@@ -107,7 +125,9 @@ export class MediaAnalysisService {
       silenceMs: analysis.silenceMs,
       analyzedDurationSeconds,
       valid,
-      ...(analysis.invalidReason ? { invalidReason: analysis.invalidReason } : {}),
+      ...(signalScope === "source"
+        ? { invalidReason: "OCCURRENCE_SIGNAL_UNAVAILABLE" }
+        : analysis.invalidReason ? { invalidReason: analysis.invalidReason } : {}),
     };
   }
 
@@ -164,17 +184,26 @@ export class MediaAnalysisService {
     mediaId: string,
     project: ProjectSnapshot,
     attachToLiveContext = false,
+    validateBeforePublish?: () => Promise<void>,
   ): Promise<MediaUnderstanding> {
     const media = findMedia(project, mediaId);
     const cached = await this.loadCachedUnderstanding(project, media);
     if (cached) {
+      await validateBeforePublish?.();
       if (attachToLiveContext) this.context.attachMediaUnderstanding(cached);
       return structuredClone(cached);
     }
     const input = { project, media };
     const [speechResult, audioResult, noiseResult, visualResult, metadataResult] = await Promise.all([
       settle(() => this.options.speechAnalyzer ? this.analyzeSpeechForProject(project, media) : undefined),
-      settle(() => this.options.audioAnalyzer ? this.analyzeAudioForProject(project, media) : undefined),
+      settle(async () => {
+        if (!this.options.audioAnalyzer) return undefined;
+        const result = await this.analyzeAudioForProject(project, media);
+        if (result.valid === false) {
+          throw new Error(`ANALYSIS_INVALID: ${result.invalidReason?.trim() || "audio provider rejected the measurement"}`);
+        }
+        return result;
+      }),
       settle(() => this.options.noiseAnalyzer?.analyze(input)),
       settle(() => this.options.visualAnalyzer?.analyze(input)),
       settle(() => this.options.metadataAnalyzer?.analyze(input)),
@@ -196,14 +225,15 @@ export class MediaAnalysisService {
       ...(visual ? { visual } : {}),
       semantic: semanticFromAnalyses(speech, audio, visual, metadata),
       analysis: [
-        analysisStatus("speech", this.options.speechAnalyzer, sourceIdentity, Boolean(speech), [], failureReason(speechResult)),
-        analysisStatus("audio", this.options.audioAnalyzer, sourceIdentity, Boolean(audio), [], failureReason(audioResult)),
+        analysisStatus("speech", this.options.speechAnalyzer, sourceIdentity, Boolean(speech), speech?.observedRange ? [speech.observedRange] : [], failureReason(speechResult)),
+        analysisStatus("audio", this.options.audioAnalyzer, sourceIdentity, Boolean(audio), audio?.measuredRange ? [audio.measuredRange] : [], failureReason(audioResult)),
         analysisStatus("noise", this.options.noiseAnalyzer, sourceIdentity, Boolean(noise), noise?.affectedRanges, failureReason(noiseResult)),
         analysisStatus("visual", this.options.visualAnalyzer, sourceIdentity, Boolean(visual), [], failureReason(visualResult)),
         analysisStatus("metadata", this.options.metadataAnalyzer, sourceIdentity, Boolean(metadata), metadata?.usableRanges, failureReason(metadataResult)),
       ],
       analysisRevision: project.revision,
     };
+    await validateBeforePublish?.();
     if (attachToLiveContext) this.context.attachMediaUnderstanding(understanding);
     await this.options.semanticMediaIndexStore?.save(understanding);
     return structuredClone(understanding);
@@ -220,8 +250,8 @@ export class MediaAnalysisService {
 
   public async indexMedia(query: MediaIndexQuery = {}): Promise<MediaIndexEntry[]> {
     const project = await this.project.inspectProject();
-    const current = this.indexFromProject(project, query);
-    const persisted = await this.persistedIndexEntries(query);
+    const current = await this.indexFromProject(project, query);
+    const persisted = await this.persistedIndexEntries(query, project);
     return mergeIndexEntries(persisted, current);
   }
 
@@ -232,8 +262,8 @@ export class MediaAnalysisService {
 
   public async planRoughCutInProject(request: RoughCutPlanRequest, project: ProjectSnapshot): Promise<RoughCutPlan> {
     const { maxShots: _maxShots, ...query } = request;
-    const current = this.indexFromProject(project, query);
-    const persisted = await this.persistedIndexEntries(query);
+    const current = await this.indexFromProject(project, query);
+    const persisted = await this.persistedIndexEntries(query, project);
     const projectMedia = project.media.map(sourceIdentityOf);
     const matchingPersisted = persisted.filter((entry) => projectMedia.some((source) =>
       sameMediaSourceIdentity(source, entry.sourceIdentity)));
@@ -272,11 +302,13 @@ export class MediaAnalysisService {
     if (!clip.mediaId) return unavailableTimelineOccurrence(clip.id, "timeline occurrence has no media binding");
     const media = project.media.find((candidate) => candidate.mediaId === clip.mediaId);
     if (!media) return unavailableTimelineOccurrence(clip.id, `media binding is unavailable: ${clip.mediaId}`, clip.mediaId);
-    const sourceStart = clip.sourceStart ?? (clip.sourceStartTime ? rationalSeconds(clip.sourceStartTime) : 0);
+    const sourceStart = clip.sourceStartTime ? rationalSeconds(clip.sourceStartTime) : clip.sourceStart ?? 0;
     const sourceDuration = clip.durationTime ? rationalSeconds(clip.durationTime) : clip.duration;
     const sourceRange: TimeRange = {
       start: sourceStart,
-      end: sourceStart + sourceDuration,
+      end: clip.sourceStartTime && clip.durationTime
+        ? rationalSeconds(addRationalTimes(clip.sourceStartTime, clip.durationTime))
+        : sourceStart + sourceDuration,
       ...(clip.sourceStartTime ? { startTime: structuredClone(clip.sourceStartTime) } : {}),
       durationTime: structuredClone(clip.durationTime),
     };
@@ -288,10 +320,38 @@ export class MediaAnalysisService {
     }
 
     const sourceIdentity = sourceIdentityOf(media);
-    const understanding = await this.options.semanticMediaIndexStore?.load(sourceIdentity)
-      ?? understandingFromMediaContext(media, project.revision);
+    try {
+      await this.validateCurrentSource(project, media);
+    } catch (error) {
+      return unavailableTimelineOccurrence(clip.id, String(error), clip.mediaId, sourceRange, sourceIdentity);
+    }
+    const persisted = media.sourceDigest?.trim()
+      ? await this.options.semanticMediaIndexStore?.load(sourceIdentity) : undefined;
+    const understanding = persisted ?? understandingFromMediaContext(media, project.revision);
     if (!understanding) {
       return unavailableTimelineOccurrence(clip.id, "source-bound semantic index entry is unavailable", clip.mediaId, sourceRange, sourceIdentity);
+    }
+    const audioEvidence = persisted ? understanding : { ...understanding, analysisRevision: media.analysisRevision };
+    if (!analyzedProvidersMatch(understanding, this.options) || !sourceAudioIsReusable(audioEvidence)) {
+      return unavailableTimelineOccurrence(clip.id, "cached analyzer provenance is incompatible with current source analysis",
+        clip.mediaId, sourceRange, sourceIdentity);
+    }
+    if ((!query.includeSpeechMappings || !persisted)
+      && !sourceSpeechIsReusable(understanding, persisted ? understanding.analysisRevision : media.analysisRevision, project)) {
+      return unavailableTimelineOccurrence(clip.id, "cached speech provenance or coverage is incompatible with current source analysis",
+        clip.mediaId, sourceRange, sourceIdentity);
+    }
+    let speechMapping: SpeechOccurrenceMapping | undefined;
+    if (query.includeSpeechMappings) {
+      try {
+        speechMapping = mapTimelineSpeech(understanding, project, media, clip, sourceRange);
+      } catch (error) {
+        return unavailableTimelineOccurrence(clip.id, String(error), clip.mediaId, sourceRange, sourceIdentity);
+      }
+    }
+    if (!timelineEvidenceCovers(understanding, sourceRange)) {
+      return unavailableTimelineOccurrence(clip.id, "source analysis coverage does not include the timeline occurrence",
+        clip.mediaId, sourceRange, sourceIdentity);
     }
     const observations = timelineSemanticObservations(understanding, sourceRange);
     const filtered = query.query
@@ -306,7 +366,13 @@ export class MediaAnalysisService {
       observations: filtered,
       analysis: structuredClone(understanding.analysis),
       analysisRevision: understanding.analysisRevision.id,
+      ...(speechMapping ? { speechMapping } : {}),
     };
+  }
+
+  private async validateCurrentSource(project: ProjectSnapshot, media: MediaContext): Promise<void> {
+    await Promise.all([this.options.speechAnalyzer, this.options.audioAnalyzer]
+      .map((analyzer) => analyzer?.validateSource?.({ project, media })));
   }
 
   private async loadCachedUnderstanding(
@@ -315,8 +381,22 @@ export class MediaAnalysisService {
   ): Promise<MediaUnderstanding | undefined> {
     const store = this.options.semanticMediaIndexStore;
     if (!store) return undefined;
+    // A path, media label, or timeline revision alone cannot prove unchanged bytes.
+    if (!media.sourceDigest?.trim()) return undefined;
     const cached = await store.load(sourceIdentityOf(media));
     if (!cached || !cacheMatchesAnalyzers(cached, this.options)) return undefined;
+    if (cached.speech && (!coversWholeSource(cached.speech.requestedRange, media.duration)
+      || !coversWholeSource(cached.speech.observedRange, media.duration))) return undefined;
+    if (!sourceSpeechIsReusable(cached, cached.analysisRevision, project)) return undefined;
+    if (!sourceAudioIsReusable(cached)) return undefined;
+    if (cached.audio && (!coversWholeSource(cached.audio.requestedRange, media.duration)
+      || !coversWholeSource(cached.audio.measuredRange, media.duration))) return undefined;
+    try {
+      await this.validateCurrentSource(project, media);
+    } catch {
+      // Fresh analyzer calls report independent source/provider unavailability.
+      return undefined;
+    }
     const rebound = structuredClone(cached);
     const sourceIdentity = sourceIdentityOf(media);
     rebound.sourceIdentity = sourceIdentity;
@@ -336,15 +416,32 @@ export class MediaAnalysisService {
     return rebound;
   }
 
-  private async persistedIndexEntries(query: MediaIndexQuery): Promise<MediaIndexEntry[]> {
+  private async persistedIndexEntries(query: MediaIndexQuery, project: ProjectSnapshot): Promise<MediaIndexEntry[]> {
     const entries = await this.options.semanticMediaIndexStore?.list() ?? [];
-    return entries
+    return this.validIndexEntries(entries
+      .filter((entry) => entry.sourceIdentity.sourceDigest?.trim() && sourceAudioIsReusable(entry)
+        && sourceSpeechIsReusable(entry, entry.analysisRevision, project))
       .map(understandingToIndexEntry)
-      .filter((entry) => matchesMediaIndexQuery(entry, query));
+      .filter((entry) => matchesMediaIndexQuery(entry, query)), project);
   }
 
-  private indexFromProject(project: ProjectSnapshot, query: MediaIndexQuery): MediaIndexEntry[] {
-    return project.media
+  private async validIndexEntries(entries: MediaIndexEntry[], project: ProjectSnapshot): Promise<MediaIndexEntry[]> {
+    const valid: MediaIndexEntry[] = [];
+    for (const entry of entries) {
+      if (!analyzedProvidersMatch(entry, this.options)
+        || !sourceAudioIsReusable(entry) || !sourceSpeechIsReusable(entry, entry.analysisRevision, project)) continue;
+      try {
+        await this.validateCurrentSource(project, { ...entry.sourceIdentity });
+        valid.push(entry);
+      } catch {
+        // Read-only semantic indexing must not return evidence for replaced/offline bytes.
+      }
+    }
+    return valid;
+  }
+
+  private async indexFromProject(project: ProjectSnapshot, query: MediaIndexQuery): Promise<MediaIndexEntry[]> {
+    const entries = project.media
       .map((media) => ({
         sourceIdentity: sourceIdentityOf(media),
         semantic: media.semantic ?? emptySemanticDescription(),
@@ -364,6 +461,7 @@ export class MediaAnalysisService {
         ...(media.analysisRevision ? { analysisRevision: media.analysisRevision } : {}),
       }))
       .filter((entry) => matchesMediaIndexQuery(entry, query));
+    return this.validIndexEntries(entries, project);
   }
 
   public async reanalyzeAffectedRanges(
@@ -457,18 +555,21 @@ export class MediaAnalysisService {
     project: ProjectSnapshot,
     media: MediaContext,
     range?: TimeRange,
+    occurrenceId?: string,
   ): Promise<AudioAnalysis> {
     const analyzer = this.options.audioAnalyzer;
     if (!analyzer) throw new Error("CAPABILITY_UNAVAILABLE: audio analysis");
     const requestedRange = range ?? (media.duration === undefined ? undefined : { start: 0, end: media.duration });
     validateRequestedAudioRange(requestedRange, media.duration, "requested audio range");
-    const analysis = await analyzer.analyze({ project, media }, requestedRange);
+    const analysis = await analyzer.analyze({ project, media, ...(occurrenceId ? { occurrenceId } : {}) }, requestedRange);
+    validateAudioAnalysisPayload(analysis);
     validateAudioProvenance(analysis, {
       media,
       mediaId: media.mediaId,
       project,
       provider: analyzer.descriptor,
       requestedRange,
+      occurrenceId,
     });
     const measuredRange = analysis.measuredRange ?? (requestedRange ? structuredClone(requestedRange) : undefined);
     if (measuredRange && requestedRange) validateAudioRange(measuredRange, requestedRange, "measured audio range");
@@ -482,6 +583,8 @@ export class MediaAnalysisService {
     }
     return {
       ...structuredClone(analysis),
+      coverageProvenance: analysis.measuredRange === undefined || analysis.coverageProvenance === "inferred" ? "inferred" : "provider",
+      signalScope: analysis.signalScope ?? "source",
       schemaVersion: 1,
       mediaId: media.mediaId,
       sourceIdentity: sourceIdentityOf(media),
@@ -512,6 +615,12 @@ function mergeSpeechAnalyses(
 ): RevisionBoundSpeechAnalysis {
   const latest = analyses[analyses.length - 1];
   if (!latest) throw new Error("ANALYSIS_INVALID: speech reanalysis returned no results");
+  if (analyses.some((analysis) => !sameDescriptor(analysis.provider, latest.provider))) {
+    throw new Error("ANALYSIS_INVALID: speech evidence providers cannot be combined");
+  }
+  if (analyses.some((analysis) => !sameRational(analysis.sourceTimebase, latest.sourceTimebase))) {
+    throw new Error("ANALYSIS_INVALID: speech evidence timebases cannot be combined");
+  }
   if (previous?.provider && !sameDescriptor(previous.provider, latest.provider)) {
     throw new Error("ANALYSIS_INVALID: speech evidence providers cannot be combined");
   }
@@ -523,18 +632,31 @@ function mergeSpeechAnalyses(
     ...(previous?.requestedRange ? [previous.requestedRange] : []),
     ...analyses.map((analysis) => analysis.requestedRange),
   ]);
-  const observedRange = encompassingRange([
-    ...(previous?.observedRange ? [previous.observedRange] : []),
+  const observedRanges = mergeRanges([
+    ...(previous?.observedRange ? subtractObservedRanges(previous.observedRange, updatedRanges) : []),
     ...analyses.map((analysis) => analysis.observedRange),
   ]);
+  if (observedRanges.length !== 1) {
+    throw new Error("ANALYSIS_INVALID: speech observation coverage has gaps");
+  }
+  const observedRange = observedRanges[0]!;
   const words = mergeSpeechEvidence(
     previous?.words,
     analyses.map((analysis) => analysis.words),
     updatedRanges,
   );
-  const hasVad = previous?.vadSegments !== undefined || analyses.some((analysis) => analysis.vadSegments !== undefined);
-  const vadSegments = hasVad
-    ? mergeSpeechEvidence(previous?.vadSegments, analyses.map((analysis) => analysis.vadSegments ?? []), updatedRanges)
+  const vadCoverage = [
+    ...speechVadCoverage(previous).flatMap((span) => subtractVadCoverage(span, updatedRanges)),
+    ...analyses.flatMap((analysis) => speechVadCoverage(analysis)),
+  ].sort((left, right) => left.start - right.start || left.end - right.end);
+  let vadCursor = observedRange.start;
+  const completeVad = vadCoverage.length > 0 && vadCoverage.every((span) => {
+    if (span.status !== "available" || span.start !== vadCursor) return false;
+    vadCursor = span.end;
+    return true;
+  }) && vadCursor === observedRange.end;
+  const vadSegments = completeVad
+    ? vadCoverage.flatMap((span) => span.status === "available" ? span.segments : [])
     : undefined;
   const hasSilence = previous?.silenceSegments !== undefined || analyses.some((analysis) => analysis.silenceSegments !== undefined);
   const silenceSegments = hasSilence
@@ -545,16 +667,59 @@ function mergeSpeechAnalyses(
     ? mergeSpeechEvidence(previous?.protectedSegments, analyses.map((analysis) => analysis.protectedSegments ?? []), updatedRanges)
     : undefined;
 
+  const { vadSegments: _segments, vadUnavailableReason: _reason, vadCoverage: _coverage, capability: _capability, ...latestWithoutVad } = latest;
   return bindSpeechAnalysis({
-    ...latest,
+    ...latestWithoutVad,
+    coverageProvenance: (!previous || previous.coverageProvenance === "provider") && analyses.every((item) => item.coverageProvenance === "provider") ? "provider" : "inferred",
     requestedRange,
     observedRange,
-    capability: vadSegments ? "transcription-plus-vad" : latest.capability,
+    capability: completeVad ? "transcription-plus-vad" : "transcription-only",
     words,
     ...(vadSegments ? { vadSegments } : {}),
+    ...(vadCoverage.length ? { vadCoverage } : {}),
+    ...(!completeVad ? { vadUnavailableReason: "VAD_INCOMPLETE_COVERAGE" } : {}),
     ...(silenceSegments ? { silenceSegments } : {}),
     ...(protectedSegments ? { protectedSegments } : {}),
   }, context);
+}
+
+function speechVadCoverage(analysis: SpeechAnalysis | undefined): VadCoverageSpan[] {
+  if (!analysis) return [];
+  if (analysis.vadCoverage !== undefined) return structuredClone(analysis.vadCoverage);
+  if (!analysis.observedRange) {
+    if (analysis.vadSegments !== undefined || analysis.vadUnavailableReason !== undefined) {
+      throw new Error("ANALYSIS_INVALID: cannot combine VAD without an observed range");
+    }
+    return [];
+  }
+  const { start, end } = analysis.observedRange;
+  return analysis.vadSegments !== undefined
+    ? [{ start, end, status: "available", segments: structuredClone(analysis.vadSegments) }]
+    : [{ start, end, status: "unavailable", reason: analysis.vadUnavailableReason ?? "VAD_NOT_REPORTED" }];
+}
+
+function subtractObservedRanges(observed: TimeRange, updatedRanges: TimeRange[]): TimeRange[] {
+  let ranges: TimeRange[] = [{ start: observed.start, end: observed.end }];
+  for (const update of updatedRanges) {
+    ranges = ranges.flatMap((range) => {
+      if (!rangesOverlap(range, update)) return [range];
+      return [
+        ...(range.start < update.start ? [{ start: range.start, end: Math.min(range.end, update.start) }] : []),
+        ...(range.end > update.end ? [{ start: Math.max(range.start, update.end), end: range.end }] : []),
+      ];
+    });
+  }
+  return ranges;
+}
+
+function subtractVadCoverage(span: VadCoverageSpan, updatedRanges: TimeRange[]): VadCoverageSpan[] {
+  const ranges = subtractObservedRanges(span, updatedRanges);
+  return ranges.map((range) => span.status === "unavailable"
+    ? { ...range, status: "unavailable" as const, reason: span.reason }
+    : { ...range, status: "available" as const, segments: span.segments.flatMap((segment) => {
+      const start = Math.max(segment.start, range.start), end = Math.min(segment.end, range.end);
+      return start < end ? [{ ...segment, start, end }] : [];
+    }) });
 }
 
 function mergeSpeechEvidence<T extends { start: number; end: number }>(
@@ -598,7 +763,7 @@ function mergeRanges(ranges: TimeRange[]): TimeRange[] {
 }
 
 function sameDescriptor(left: AnalyzerDescriptor, right: AnalyzerDescriptor): boolean {
-  return left.id === right.id && left.provider === right.provider && left.version === right.version;
+  return sameAnalyzerDescriptor(left, right);
 }
 
 function sameRational(left: { value: string; timescale: string }, right: { value: string; timescale: string }): boolean {
@@ -661,12 +826,56 @@ function understandingFromMediaContext(
     ...(media.visual ? { visual: structuredClone(media.visual) } : {}),
     semantic: structuredClone(media.semantic ?? emptySemanticDescription()),
     analysis: structuredClone(media.analysis ?? []),
-    analysisRevision: {
+    analysisRevision: media.speech?.revision && media.speech.revision.id === media.analysisRevision
+      ? structuredClone(media.speech.revision) : {
       id: media.analysisRevision ?? revision.id,
       sequence: revision.sequence,
       timestamp: revision.timestamp,
     },
   };
+}
+
+function mapTimelineSpeech(
+  understanding: MediaUnderstanding,
+  project: ProjectSnapshot,
+  media: MediaContext,
+  clip: ProjectSnapshot["timeline"]["clips"][number],
+  sourceRange: TimeRange,
+): SpeechOccurrenceMapping {
+  const speech = understanding.speech;
+  const provenance = understanding.analysis.find((entry) => entry.capability === "speech" && entry.status === "analyzed")?.provenance;
+  if (!speech || !provenance) {
+    throw new Error("CAPABILITY_UNAVAILABLE: source-bound speech analysis is required for occurrence mapping");
+  }
+  const sourceIdentity = sourceIdentityOf(media);
+  if (!sameMediaSourceIdentity(understanding.sourceIdentity, sourceIdentity)
+    || !sameMediaSourceIdentity(provenance.source, sourceIdentity)) {
+    throw new Error("ANALYSIS_INVALID: cached speech provenance does not match the current source");
+  }
+  if (!speech.sourceTimebase || !speech.observedRange) {
+    throw new Error("ANALYSIS_INVALID: occurrence mapping requires declared speech clock and observed coverage");
+  }
+  const sourceStartTime = clip.sourceStartTime
+    ?? (clip.sourceStart === undefined || clip.sourceStart === 0 ? { value: "0", timescale: "1" } : undefined);
+  if (!sourceStartTime || !clip.startTime || !clip.durationTime || !project.timeline.frameDuration) {
+    throw new Error("AMBIGUOUS_MAPPING: occurrence mapping requires exact source and sequence timing");
+  }
+  // Validate the original record before rebinding reusable source evidence.
+  const bound = bindSpeechAnalysis(speech, {
+    input: { project: { ...project, revision: understanding.analysisRevision }, media },
+    provider: provenance.analyzer,
+  });
+  const start = rationalSeconds(clip.startTime);
+  return mapSpeechAnalysisToOccurrence({ ...bound, revision: structuredClone(project.revision) }, {
+    occurrenceId: clip.id,
+    mediaId: media.mediaId,
+    revision: project.revision,
+    sourceRange: { ...sourceRange, startTime: sourceStartTime },
+    sequenceRange: {
+      start, end: rationalSeconds(addRationalTimes(clip.startTime, clip.durationTime)),
+      startTime: clip.startTime, durationTime: clip.durationTime,
+    },
+  }, { sequenceFrameDuration: project.timeline.frameDuration });
 }
 
 function timelineSemanticObservations(
@@ -797,6 +1006,96 @@ function indexEntryScore(entry: MediaIndexEntry): number {
     + (entry.semantic.transcript?.trim() ? 1 : 0);
 }
 
+type SourceAudioEvidence = Pick<MediaUnderstanding, "audio" | "sourceIdentity" | "analysis"> & {
+  analysisRevision?: MediaUnderstanding["analysisRevision"] | string;
+};
+
+function sourceAudioIsReusable(evidence: SourceAudioEvidence): boolean {
+  const audio = evidence.audio;
+  if (audio === undefined) return true;
+  try {
+    validateAudioAnalysisPayload(audio);
+    if ((audio.signalScope ?? "source") !== "source" || audio.valid === false) return false;
+    const provenance = evidence.analysis.find((entry) => entry.capability === "audio" && entry.status === "analyzed")?.provenance;
+    if (!provenance || !sameMediaSourceIdentity(provenance.source, evidence.sourceIdentity)) return false;
+    if (audio.mediaId !== undefined && audio.mediaId !== evidence.sourceIdentity.mediaId) return false;
+    if (audio.sourceIdentity !== undefined && !sameMediaSourceIdentity(audio.sourceIdentity, evidence.sourceIdentity)) return false;
+    if (audio.provider !== undefined && !sameDescriptor(audio.provider, provenance.analyzer)) return false;
+    if (audio.revision !== undefined) {
+      const revision = evidence.analysisRevision;
+      if (!revision || (typeof revision === "string"
+        ? audio.revision.id !== revision
+        : !sameContextRevision(audio.revision, revision))) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function sourceSpeechIsReusable(
+  evidence: Pick<MediaUnderstanding, "speech" | "sourceIdentity" | "analysis">,
+  revision: MediaUnderstanding["analysisRevision"] | string | undefined,
+  project: ProjectSnapshot,
+): boolean {
+  const speech = evidence.speech;
+  if (!speech) return true;
+  const provenance = evidence.analysis.find((entry) => entry.capability === "speech" && entry.status === "analyzed")?.provenance;
+  if (!provenance || !sameMediaSourceIdentity(provenance.source, evidence.sourceIdentity)) return false;
+  if (speech.mediaId !== undefined && speech.mediaId !== evidence.sourceIdentity.mediaId) return false;
+  if (speech.sourceIdentity !== undefined && !sameMediaSourceIdentity(speech.sourceIdentity, evidence.sourceIdentity)) return false;
+  if (speech.provider !== undefined && !sameDescriptor(speech.provider, provenance.analyzer)) return false;
+  if (speech.revision !== undefined && (!revision || (typeof revision === "string"
+    ? speech.revision.id !== revision : !sameContextRevision(speech.revision, revision)))) return false;
+  try {
+    const analysisRevision = typeof revision === "object" ? revision : speech.revision ?? project.revision;
+    bindSpeechAnalysis(speech, {
+      input: { project: { ...project, revision: analysisRevision }, media: evidence.sourceIdentity },
+      provider: provenance.analyzer,
+    });
+  } catch {
+    return false;
+  }
+  return true;
+}
+
+function timelineEvidenceCovers(understanding: MediaUnderstanding, range: TimeRange): boolean {
+  const covers = (candidate: TimeRange | undefined) => Boolean(candidate
+    && Number.isFinite(candidate.start) && Number.isFinite(candidate.end)
+    && candidate.start <= range.start && candidate.end >= range.end);
+  for (const [capability, evidence, requested, observed] of [
+    ["speech", understanding.speech, understanding.speech?.requestedRange, understanding.speech?.observedRange],
+    ["audio", understanding.audio, understanding.audio?.requestedRange, understanding.audio?.measuredRange],
+  ] as const) {
+    if (!evidence) continue;
+    if (requested || observed) {
+      if (!covers(requested) || !covers(observed)) return false;
+    } else {
+      const provenance = understanding.analysis.find((record) => record.capability === capability && record.status === "analyzed")?.provenance;
+      if (!provenance?.ranges.some(covers)) return false;
+    }
+  }
+  return true;
+}
+
+function analyzedProvidersMatch(understanding: Pick<MediaUnderstanding, "analysis">, options: RuntimeOptions): boolean {
+  const configured = {
+    speech: options.speechAnalyzer, audio: options.audioAnalyzer, noise: options.noiseAnalyzer,
+    visual: options.visualAnalyzer, metadata: options.metadataAnalyzer,
+  };
+  return understanding.analysis.every((record) => {
+    const analyzer = configured[record.capability];
+    if (record.status !== "analyzed" || !analyzer) return true;
+    return record.provenance?.analyzer !== undefined
+      && sameDescriptor(record.provenance.analyzer, analyzer.descriptor ?? { id: `framekit.${record.capability}`, provider: "unknown" });
+  });
+}
+
+function coversWholeSource(range: TimeRange | undefined, duration: number | undefined): boolean {
+  return duration !== undefined && Number.isFinite(duration) && duration > 0
+    && range !== undefined && range.start === 0 && range.end === duration;
+}
+
 function cacheMatchesAnalyzers(understanding: MediaUnderstanding, options: RuntimeOptions): boolean {
   const configured: Array<[MediaAnalysisCapability, { descriptor?: AnalyzerDescriptor } | undefined]> = [
     ["speech", options.speechAnalyzer],
@@ -806,8 +1105,8 @@ function cacheMatchesAnalyzers(understanding: MediaUnderstanding, options: Runti
     ["metadata", options.metadataAnalyzer],
   ];
   return configured.every(([capability, analyzer]) => {
-    if (!analyzer) return true;
     const record = understanding.analysis.find((candidate) => candidate.capability === capability);
+    if (!analyzer) return record?.status !== "analyzed";
     return record?.status === "analyzed"
       && record.provenance?.analyzer !== undefined
       && sameDescriptor(record.provenance.analyzer, analyzer.descriptor ?? { id: `framekit.${capability}`, provider: "unknown" });
@@ -926,8 +1225,16 @@ function validateAudioProvenance(
     project: ProjectSnapshot;
     provider?: AnalyzerDescriptor;
     requestedRange?: TimeRange;
+    occurrenceId?: string;
   },
 ): void {
+  if (analysis.signalScope !== undefined && analysis.signalScope !== "source" && analysis.signalScope !== "occurrence") {
+    throw new Error("ANALYSIS_INVALID: unsupported audio signal scope");
+  }
+  if (analysis.signalScope === "occurrence"
+    && (!expected.occurrenceId || analysis.occurrenceId !== expected.occurrenceId)) {
+    throw new Error("TARGET_MISMATCH: audio occurrence signal does not match the requested occurrence");
+  }
   if (analysis.schemaVersion !== undefined && analysis.schemaVersion !== 1) {
     throw new Error("ANALYSIS_INVALID: unsupported audio analysis schema version");
   }
@@ -966,6 +1273,7 @@ function validateRequestedAudioRange(range: TimeRange | undefined, duration: num
     || (duration !== undefined && range.end > duration)) {
     throw new Error(`ANALYSIS_INVALID: ${label} must be finite, positive, and inside the source duration`);
   }
+  validateAudioAnalysisRange(range, label);
 }
 
 function sameContextRevision(left: { id: string; sequence: number; timestamp: string }, right: { id: string; sequence: number; timestamp: string }): boolean {

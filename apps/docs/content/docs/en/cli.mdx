@@ -1,14 +1,140 @@
+{/* Auto-generated from shipped MCP tool schemas and CLI command definitions. Run `pnpm run docs:generate-reference` to update. */}
+
 ## Entry point
 
 `framekit` is the supported CLI. With the published package, invoke it through `npx -y @morshoto/framekit`; from a checkout use `pnpm run framekit --` before the arguments below.
 
 | Command | Purpose |
 | --- | --- |
-| `help` | Show CLI usage. |
-| `mcp` | Start the MCP server; use `--editor fixture` for the fixture backend. |
-| `mcp --headless` | Start the live backend in headless mode. |
-| `doctor finalcut` | Check Final Cut connection readiness; `--json` emits structured status. |
-| `doctor dev --profile fixture` | Check the development environment; profiles also include `headless` and `native`. |
-| `connect finalcut --development` | Build and connect the development extension; this can reload Final Cut. |
+| [`framekit help`](#framekit-help) | Show CLI usage and available commands. |
+| [`framekit export fcpxml --project PROJECT_ID --output NEW_FILE.fcpxml [--json]`](#framekit-export-fcpxml---project-project_id---output-new_filefcpxml---json) | Export the current revision of a Framekit project to a new, verified FCPXML file. |
+| [`framekit connect finalcut [--development] [--json]`](#framekit-connect-finalcut---development---json) | Check or establish the Final Cut Pro Workflow Extension connection. Passing --development builds and installs the development extension, which can reload Final Cut Pro. |
+| [`framekit doctor runtime [--json]`](#framekit-doctor-runtime---json) | Verify packaged Framekit runtime dependencies and local environment readiness. |
+| [`framekit support report [--json] [--output NEW_FILE]`](#framekit-support-report---json---output-new_file) | Generate a sanitized local diagnostics report for troubleshooting and support. |
+| [`framekit doctor finalcut [--json]`](#framekit-doctor-finalcut---json) | Check Final Cut Pro installation, Workflow Extension installation, and socket readiness. |
+| [`framekit doctor dev [--profile fixture|headless|native] [--json]`](#framekit-doctor-dev---profile-fixtureheadlessnative---json) | Check local contributor and development dependencies for the selected profile. |
+| [`framekit telemetry status | enable --local | enable --production | disable`](#framekit-telemetry-status-enable---local-enable---production-disable) | Inspect or set your local telemetry preference. Production requires explicit consent and release activation. |
+| [`framekit mcp --editor final-cut-live [--headless] [--development]`](#framekit-mcp---editor-final-cut-live---headless---development) | Start the Framekit MCP server over stdio. Use --editor fixture for the deterministic fixture backend or --headless for Framekit-owned headless projects. |
+
+## Commands
+
+### `framekit help`
+
+Show CLI usage and available commands.
+
+```sh
+framekit help
+```
+
+### `framekit export fcpxml --project PROJECT_ID --output NEW_FILE.fcpxml [--json]`
+
+Export the current revision of a Framekit project to a new, verified FCPXML file.
+
+| Option | Description |
+| --- | --- |
+| `--project PROJECT_ID` | Choose a project from the configured Framekit state directory. |
+| `--output NEW_FILE.fcpxml` | Write to a new FCPXML file. Existing files are preserved. |
+| `--json` | Print the artifact, revision provenance, and coverage as JSON. |
+
+```sh
+framekit export fcpxml --project PROJECT_ID --output ./delivery.fcpxml
+```
+
+### `framekit connect finalcut [--development] [--json]`
+
+Check or establish the Final Cut Pro Workflow Extension connection. Passing --development builds and installs the development extension, which can reload Final Cut Pro.
+
+| Option | Description |
+| --- | --- |
+| `--development` | Build and install the development Workflow Extension before probing. |
+| `--json` | Emit structured JSON connection status. |
+
+```sh
+framekit connect finalcut --json
+```
+
+### `framekit doctor runtime [--json]`
+
+Verify packaged Framekit runtime dependencies and local environment readiness.
+
+| Option | Description |
+| --- | --- |
+| `--json` | Emit a structured JSON diagnostics report. |
+
+```sh
+framekit doctor runtime --json
+```
+
+### `framekit support report [--json] [--output NEW_FILE]`
+
+Generate a sanitized local diagnostics report for troubleshooting and support.
+
+| Option | Description |
+| --- | --- |
+| `--json` | Print the support report as JSON. |
+| `--output NEW_FILE` | Write the report to a new file path instead of overwriting an existing file. |
+
+```sh
+framekit support report --json
+```
+
+### `framekit doctor finalcut [--json]`
+
+Check Final Cut Pro installation, Workflow Extension installation, and socket readiness.
+
+| Option | Description |
+| --- | --- |
+| `--json` | Emit structured JSON status output. |
+
+```sh
+framekit doctor finalcut --json
+```
+
+### `framekit doctor dev [--profile fixture|headless|native] [--json]`
+
+Check local contributor and development dependencies for the selected profile.
+
+| Option | Description |
+| --- | --- |
+| `--profile fixture|headless|native` | Target development profile (defaults to fixture). |
+| `--json` | Emit structured JSON report output. |
+
+```sh
+framekit doctor dev --profile fixture --json
+```
+
+### `framekit telemetry status | enable --local | enable --production | disable`
+
+Inspect or set your local telemetry preference. Production requires explicit consent and release activation.
+
+| Option | Description |
+| --- | --- |
+| `--local` | Enable telemetry to a loopback collector. |
+| `--production` | Show the production disclosure and consent command. |
+| `--accept-policy VERSION` | Record explicit consent for the current production policy version. |
+
+```sh
+framekit telemetry status
+```
+
+### `framekit mcp --editor final-cut-live [--headless] [--development]`
+
+Start the Framekit MCP server over stdio. Use --editor fixture for the deterministic fixture backend or --headless for Framekit-owned headless projects.
+
+| Option | Description |
+| --- | --- |
+| `--editor final-cut-live|fixture` | Select the editor backend (defaults to final-cut-live). |
+| `--headless` | Start the live backend in headless mode with native writes disabled. |
+| `--development` | Build and connect the development Final Cut extension before starting. |
+
+```sh
+framekit mcp --editor final-cut-live --headless
+```
+
+## Codex registration
+
+```sh
+codex mcp add framekit -- framekit mcp --editor final-cut-live --headless
+```
 
 Use `framekit help` for current usage. Compiled application files are private implementation paths, not stable package APIs.

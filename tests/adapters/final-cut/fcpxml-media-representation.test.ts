@@ -29,6 +29,47 @@ test("original media representations preserve canonical content across export di
   }
 });
 
+test("FCPXML original representations honor the default kind and reject ambiguous sources", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-original-representations-"));
+  try {
+    const path = join(directory, "Info.fcpxml");
+    await writeFile(path, `<fcpxml version="1.10"><resources>
+      <asset id="default" duration="1s"><media-rep src="file:///fixtures/original.mov"/></asset>
+      <asset id="ambiguous" duration="1s"><media-rep kind="original-media" src="file:///fixtures/a.mov"/><media-rep kind="original-media" src="file:///fixtures/b.mov"/></asset>
+      <asset id="mixed" src="file:///fixtures/a.mov" duration="1s"><media-rep kind="original-media" src="file:///fixtures/b.mov"/></asset>
+      </resources><library><event><project uid="p" name="QA"><sequence uid="s" duration="1s"><spine>
+      <asset-clip ref="default" offset="0s" duration="1s"/>
+      </spine></sequence></project></event></library></fcpxml>`);
+    const snapshot = await new FcpxmlDocumentAdapter(path).readProject();
+    assert.deepEqual(snapshot.media.map(({ mediaId, source }) => ({ mediaId, source })), [
+      { mediaId: "default", source: "/fixtures/original.mov" },
+      { mediaId: "ambiguous", source: "" },
+      { mediaId: "mixed", source: "" },
+    ]);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("FCPXML retains an explicit exact source range without inventing a missing origin", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-source-range-"));
+  try {
+    const path = join(directory, "Info.fcpxml");
+    await writeFile(path, `<fcpxml version="1.11"><resources>
+      <asset id="a" start="10s" duration="4004/24000s" src="file:///fixtures/a.mov"/>
+      <asset id="b" duration="1s" src="file:///fixtures/b.mov"/>
+      </resources><library><event><project uid="p" name="QA"><sequence uid="s" duration="1s"><spine>
+      <asset-clip ref="a" start="10s" offset="0s" duration="1001/24000s"/>
+      </spine></sequence></project></event></library></fcpxml>`);
+    const snapshot = await new FcpxmlDocumentAdapter(path).readProject();
+    const range = (media: typeof snapshot.media[number]) => (media as typeof media & { sourceRange?: unknown }).sourceRange;
+    assert.deepEqual(range(snapshot.media[0]!), { start: { value: "10", timescale: "1" }, duration: { value: "1001", timescale: "6000" } });
+    assert.equal(range(snapshot.media[1]!), undefined);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("same-named sources and nested overlapping occurrences retain distinct bindings", async () => {
   const directory = await mkdtemp(join(tmpdir(), "framekit-collision-fixture-"));
   try {
@@ -86,6 +127,28 @@ test("missing original media paths are not invented from resource names or IDs",
     const remoteClip = { ...snapshot.timeline.clips[0]!, mediaId: "r5" };
     await assert.rejects(resolve(remoteClip, snapshot), /TARGET_MISMATCH: independently observed Browser source/);
     assert.equal(searches, 0);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("FCPXML snapshots preserve explicit sequence timecode origin without inventing one", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-sequence-origin-"));
+  try {
+    const read = async (attribute: string) => {
+      const path = join(directory, attribute ? "explicit.fcpxml" : "missing.fcpxml");
+      await writeFile(path, `<fcpxml version="1.11"><resources><format id="f" frameDuration="1001/24000s"/><asset id="a" duration="2s" hasVideo="1"><media-rep kind="original-media" src="file:///fixtures/a.mov"/></asset></resources><library><event><project uid="project" name="QA"><sequence uid="sequence" format="f" duration="2s" ${attribute}><spine><asset-clip ref="a" offset="3600s" start="0s" duration="2s"/></spine></sequence></project></event></library></fcpxml>`);
+      return new FcpxmlDocumentAdapter(path).readProject();
+    };
+    const explicit = await read('tcStart="3600s"');
+    const missing = await read("");
+    assert.deepEqual(explicit.timeline.timecodeStart, { value: "3600", timescale: "1" });
+    assert.equal(missing.timeline.timecodeStart, undefined);
+    assert.notEqual(canonicalSnapshotDigest(explicit), canonicalSnapshotDigest(missing));
+    const { createTimelineIrFromProjectSnapshot } = await import("@framekit/runtime");
+    assert.deepEqual(createTimelineIrFromProjectSnapshot(explicit).sequence.timecodeStart, { value: "3600", timescale: "1" });
+    assert.equal(createTimelineIrFromProjectSnapshot(missing).sequence.timecodeStart, undefined);
+    await assert.rejects(read('tcStart="bad"'), /FCPXML_INVALID_TIME/);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

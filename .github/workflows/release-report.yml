@@ -1,0 +1,99 @@
+name: Release milestone report
+
+on:
+    workflow_dispatch:
+        inputs:
+            release_tag:
+                description: Published minor or major release tag
+                required: true
+                type: string
+
+permissions:
+    contents: read
+
+concurrency:
+    group: release-report-${{ inputs.release_tag }}
+    cancel-in-progress: false
+
+jobs:
+    milestone-report:
+        if: github.ref == 'refs/heads/main'
+        runs-on: ubuntu-latest
+        permissions:
+            contents: write
+            issues: read
+            pull-requests: read
+        steps:
+            - name: Require a published milestone release
+              env:
+                  RELEASE_TAG: ${{ inputs.release_tag }}
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.0$ ]]
+                  test "$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = false
+
+            - name: Check out release tag
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+              with:
+                  ref: ${{ inputs.release_tag }}
+                  fetch-depth: 0
+                  persist-credentials: false
+
+            - name: Set up pnpm
+              uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+
+            - name: Set up Node.js
+              uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+              with:
+                  node-version: 24.23.0
+                  cache: pnpm
+
+            - name: Install dependencies
+              run: pnpm install --frozen-lockfile
+
+            - name: Install FFmpeg fixture toolchain
+              run: sudo apt-get update && sudo apt-get install --no-install-recommends -y ffmpeg
+
+            - name: Generate and attach milestone report
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  GITHUB_REPOSITORY: ${{ github.repository }}
+                  RELEASE_TAG: ${{ inputs.release_tag }}
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  mapfile -t milestone_tags < <(git tag --list 'v*.*.0' --sort=v:refname)
+                  baseline_tag=""
+                  for candidate in "${milestone_tags[@]}"; do
+                    if [ "${candidate}" = "${RELEASE_TAG}" ]; then
+                      break
+                    fi
+                    baseline_tag="${candidate}"
+                  done
+                  if [ -z "${baseline_tag}" ]; then
+                    echo "No previous milestone tag found for ${RELEASE_TAG}" >&2
+                    exit 1
+                  fi
+
+                  current_coverage="${RUNNER_TEMP}/framekit-current-coverage"
+                  baseline_coverage="${RUNNER_TEMP}/framekit-baseline-coverage"
+                  baseline_worktree="${RUNNER_TEMP}/framekit-baseline-worktree"
+                  C8_REPORTS_DIR="${current_coverage}" pnpm run test:coverage
+                  git worktree add --detach "${baseline_worktree}" "${baseline_tag}"
+                  trap 'git worktree remove --force "${baseline_worktree}"' EXIT
+                  pnpm --dir "${baseline_worktree}" install --frozen-lockfile
+                  C8_REPORTS_DIR="${baseline_coverage}" pnpm --dir "${baseline_worktree}" run test:coverage
+                  pnpm run release-report \
+                    --baseline-tag "${baseline_tag}" \
+                    --current-tag "${RELEASE_TAG}" \
+                    --baseline-coverage "${baseline_coverage}/coverage-summary.json" \
+                    --current-coverage "${current_coverage}/coverage-summary.json" \
+                    --output-dir artifacts/release-report
+                  gh release upload "${RELEASE_TAG}" \
+                    artifacts/release-report/report.json \
+                    artifacts/release-report/report.md \
+                    artifacts/release-report/charts/coverage.svg \
+                    artifacts/release-report/charts/roadmap-progress.svg \
+                    artifacts/release-report/charts/contributors.svg \
+                    --repo "${GITHUB_REPOSITORY}" \
+                    --clobber

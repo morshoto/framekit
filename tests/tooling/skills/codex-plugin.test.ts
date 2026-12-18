@@ -225,15 +225,12 @@ test("tagpr releases publish the package consumed by the plugin", async () => {
   });
 
   const workflow = await readFile(resolve(repository, ".github/workflows/release.yml"), "utf8");
-  assert.match(workflow, /publish-npm:/);
+  assert.match(workflow, /check-package:/);
   assert.match(
     workflow,
-    /publish-npm:[\s\S]*?actions\/checkout@(?:v7|[0-9a-f]{40}[ \t]+# v7)\s+with:\s+ref: \$\{\{ needs\.tagpr\.outputs\.release-tag \}\}\s+persist-credentials:\s+false/,
+    /check-package:[\s\S]*?actions\/checkout@(?:v7|[0-9a-f]{40}[ \t]+# v7)\s+with:\s+ref: \$\{\{ needs\.resolve\.outputs\.sha \}\}[\s\S]*?persist-credentials:\s+false/,
   );
-  assert.match(workflow, /needs:\s+tagpr/);
-  assert.match(workflow, /needs\.tagpr\.outputs\.release-tag != ''/);
-  assert.match(workflow, /git tag --points-at HEAD/);
-  assert.match(workflow, /tagpr:[\s\S]*?persist-credentials: false/);
+  assert.match(workflow, /needs: \[resolve, check-package, build-native\]/);
   assert.match(workflow, /id-token:\s+write/);
   assert.match(workflow, /npm install --global npm@11\.5\.1/);
   assert.match(workflow, /npm publish --access public/);

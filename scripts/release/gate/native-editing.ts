@@ -74,6 +74,7 @@ export interface ReleaseProvenanceInput {
     headSha?: string;
     tagSha?: string;
     checkedOutTagSha?: string;
+    deployment?: { status: string; conclusion: string };
   };
   npmVersion?: string;
   nativeAssets?: Array<{ name: string; sha256?: string; content?: string }>;
@@ -200,12 +201,15 @@ export function assessReleaseProvenance(input: ReleaseProvenanceInput): ReleaseP
   }
 
   if (input.workflow) {
-    const successful = input.workflow.status === "completed" && input.workflow.conclusion === "success";
-    const checkedOutCommit = input.workflow.checkedOutTagSha ?? input.workflow.headSha;
+    const { deployment } = input.workflow;
+    const execution = deployment ?? input.workflow;
+    const successful = execution.status === "completed" && execution.conclusion === "success";
+    const checkedOutCommit = input.workflow.checkedOutTagSha ?? (deployment ? undefined : input.workflow.headSha);
     const tagMatches = Boolean(input.workflow.tagSha && checkedOutCommit && input.workflow.tagSha === checkedOutCommit);
+    const subject = deployment ? "release deployment job" : "release workflow";
     checks.push(successful && tagMatches
-      ? verified("release-workflow", "release workflow completed successfully")
-      : failed("release-workflow", "release workflow is incomplete, failed, or points at a different commit"));
+      ? verified("release-workflow", `${subject} completed successfully`)
+      : failed("release-workflow", `${subject} is incomplete, failed, or points at a different commit`));
   } else {
     checks.push(unrun("release-workflow", "release workflow state was not supplied"));
   }

@@ -48,7 +48,7 @@ cycle checks follow runtime edges.
 | `packages/testkit` | `packages/runtime` | Node built-ins only. |
 | TypeScript adapters | `packages/runtime` | `adapters/final-cut/typescript`: `fast-xml-parser`; headless adapter: Node built-ins only. |
 | `apps/mcp-server` | Runtime, headless application, and both TypeScript adapters | `@modelcontextprotocol/sdk`, `zod`, and Node built-ins. |
-| `apps/cli` | Final Cut adapter and headless application | Node built-ins only. |
+| `apps/cli` | Final Cut adapter, headless application and headless renderer | Node built-ins only. |
 
 The MCP bootstrap's fixture fallback is the sole `apps/mcp-server` import of
 `packages/testkit`; keep it in `apps/mcp-server/src/main.ts`. The CLI declares
@@ -76,7 +76,24 @@ validation and reconciliation contracts beyond this gate's scope.
 Operations bind to stable project and sequence identities,
 revision, and the affected media or occurrence identity when applicable.
 `TimelineTarget` carries those stable identities and revision; rational
-`frameDuration` and timeline times preserve frame-accurate values.
+`frameDuration` and timeline times preserve frame-accurate values. An explicit
+FCPXML sequence `tcStart` is retained as `timecodeStart` in snapshots and
+Timeline IR; absence remains unknown. Explicit nonzero timecode origins cannot
+yet be compiled or rendered from Timeline IR because their handling is not established. This
+artifact value is not proof of the live sequence origin or target freshness.
+Timeline targets can bind a provider-supplied `frameGridOrigin` in sequence
+coordinates; resolution and readback reject a changed origin or frame duration.
+They also reject a change in whether the origin was supplied, including an
+explicit zero becoming absent. The target's presence marker records only what
+the snapshot supplied; it does not establish independent native observation.
+Snapshots without that field retain the existing zero-origin targeting policy,
+which is not evidence of a live Final Cut frame grid. FCPXML `tcStart` is not
+automatically treated as `frameGridOrigin`.
+Timeline IR retains a supplied grid origin and rejects split points off that
+grid using exact rational arithmetic. Without an explicit grid origin, the
+existing generic split behavior remains unchanged; it is not native frame-grid
+proof. Nonzero grid origins are not yet supported by FCPXML compilation or the
+headless renderer.
 `playheadTime` describes the editor playhead; it is not a substitute for a
 stable target or timeline revision. Read-after-write verifies a mutation
 against the same target and revision contract. Canonical native rename, trim,
@@ -113,6 +130,18 @@ Equal-named Browser items are distinguishable only when every candidate has an
 observed source and exactly one matches the canonical path.
 An incomplete Accessibility occurrence scan fails rather than treating its
 partial results as a complete or unique match.
+Direct Blade preview requires the selected UI identity to match the requested
+occurrence. Execution checks that identity and the previewed project, sequence,
+revision, frame timing and playhead again before dispatch. A
+command or readback failure after dispatch is reported as an uncertain Blade
+outcome without automatically retrying it.
+The Browser handle must remain available and unchanged for the post-command UI
+scan. That scan is name-based and its result is explicitly unverified; the
+Browser identity is not evidence of the timeline occurrence's original source.
+Blade Undo checks the original project and sequence. Once dispatched, it remains
+unverified and requires recovery because canonical restoration and source
+coverage cannot currently be read back; the in-process operation cannot retry.
+These checks do not establish canonical source binding or verified split/Undo.
 
 The current source-binding decision is **NO-GO** for the bundled adapter:
 
@@ -122,6 +151,19 @@ The current source-binding decision is **NO-GO** for the bundled adapter:
 | Separately authorized [Final Cut FCPXML export](https://support.apple.com/guide/final-cut-pro/use-xml-to-transfer-projects-verdbd66ae/mac) | The exported document can describe project editing decisions and references to resources; an [original media representation](https://developer.apple.com/documentation/professional-video-applications/media-rep) can contain a source URL. | This is an export snapshot, not an identity for an Accessibility element. A target-bound, fresh export and an independently proven mapping would still be required; missing, remote, or proxy-only sources do not establish a local original. |
 | Read-only Accessibility scan | The adapter observes accessible timeline elements and their exposed attributes without selecting them. | The current scan does not independently expose their original source. Names, timing, ordering, and a requested Browser item are not proof of the mapping, including when occurrences repeat or names collide. |
 | Generated or imported FCPXML | A proposal or import describes intended content. | It is not native readback and cannot prove what the active timeline contains. |
+
+When an FCPXML resource explicitly supplies both source start and duration,
+snapshots retain that exact `sourceRange`; a missing start remains unknown.
+Canonical snapshot digests and media diffs include supplied source bounds, so
+adding or changing those bounds changes the digest. This is artifact evidence,
+not proof of a live native occurrence or current source media.
+Timeline IR preserves supplied bounds and FCPXML compilation preserves them,
+rejecting a clip if frame rounding would move it outside those bounds. The
+FFmpeg renderer rejects nonzero source origins until their seek semantics are
+established.
+Publish readback compares supplied source bounds by exact rational value and
+rejects missing, changed or malformed bounds; that comparison does not prove
+receiver quiescence.
 
 This decision concerns the supported observations assessed here, not a claim
 that no future public API can provide the missing evidence. Until a supported,
@@ -144,6 +186,17 @@ dispatch retains the reservation. A failure before dispatch releases it. Direct
 disposable execute and Undo and disposable native session jobs also reserve the
 same path through canonical verification or verified rollback. Native timeline
 command executions use the reservation through their native verification. Native
+media append and insert require project and sequence identities in the preview,
+recheck the approved insertion position before dispatch, and do not automatically
+retry the insertion command after an error because dispatch may have occurred.
+An error after dispatch begins reports an uncertain outcome and requires recovery.
+A placement Undo is also attempted at most once per in-process operation handle;
+after invocation, an error or inconclusive readback does not permit replay.
+A duration and revision change alone does not verify the inserted source or its
+canonical placement, so direct insertion results remain unverified and require
+recovery. Inconclusive post-dispatch readback does not trigger automatic Undo.
+Placement Undo also remains unverified without canonical restoration and source
+integrity evidence. Native
 focus, search, selection, and preview calls also reserve it while they can change
 UI state; their previews do not write the timeline. Native
 media imports also reserve it; an incomplete or partial import keeps the
@@ -245,11 +298,101 @@ evidence.
 `*` or `?` return a structured unsupported error before Browser UI access.
 If standalone Browser search automation exceeds its deadline, it reports
 `FINAL_CUT_NATIVE_SEARCH_TIMEOUT`; import discovery retains its separate timeout.
+If Browser traversal reports an inaccessible descendant or unscanned children
+at its depth limit, search returns `FINAL_CUT_NATIVE_SEARCH_UNAVAILABLE` rather
+than an empty or partial result. Empty results require an explicit completed-scan
+response; missing or malformed responses are unavailable. These checks do not
+prove that every native Browser layout is fully observable.
+
+The bundled native adapter cannot independently observe the original source of a
+Browser asset. It reports native media import unavailable and rejects file and
+directory execution before dispatch; directory preview remains non-mutating.
+An explicitly injected source observer must bind the Browser identity and
+original local path to the approved library, event, project, sequence, and
+revision. The import target is supplied as `expectedImportTarget`; directory
+preview binds it into the preview token. Fixture observers do not establish a
+supported live Final Cut capability, complete timeline integrity, or native
+acceptance. Existing recovery reservations remain authoritative.
 
 MCP Skills use the generic `skill.list`, `skill.inspect`, `skill.preview`, and
 `skill.execute` lifecycle. An execution must use the selected candidate and
 the exact preview target and revision; verification and rollback status remain
 part of the result.
+
+### Skill authoring
+
+Public Skill contracts are exported from `@framekit/runtime`. A `SkillDefinition`
+pairs a versioned `SkillManifest` with a separate `SkillHandler` so manifests
+remain inspectable without executing handler code:
+
+- **Manifests and inputs**: `SkillManifest` declares `contractVersion: 1`, a
+  stable `id`, a semantic `version` pinned by preview tokens, `inputSchema`,
+  and optional version-pinned `defaults`. Inputs are validated against
+  `inputSchema` and normalized by `handler.normalize` before planning.
+- **Requirements**: `requirements` uses `allOf` and `anyOf` trees over `editor`
+  capabilities, `analyzer` capabilities, and semantic `operation` names.
+  Missing or unknown requirements fail closed with `SKILL_REQUIREMENTS_UNMET`
+  before snapshot reads or planning.
+- **Handlers and plans**: `SkillHandler.plan` receives a read-only
+  `SkillPlanningContext` (project snapshot, capabilities, base revision, and
+  optional read-only analyzers) and returns a `SkillPlan` containing semantic
+  operations, `affectedRanges`, `warnings`, and optional `verification` policy.
+  Handlers never import the MCP SDK or editor-specific adapters.
+- **Previews, execution, verification, and rollback**: `previewSkill` /
+  `skill.preview` produces a non-mutating `SkillPreview` with a short-lived,
+  single-use `previewToken` bound to the base revision. `executeSkill` /
+  `skill.execute` accepts only a valid token (rejecting unknown, expired,
+  reused, or stale tokens), runs the plan through the transaction manager,
+  applies runtime and optional `handler.verify` checks, and rolls back the
+  complete transaction on verification failure.
+
+```ts
+import type { SkillDefinition } from "@framekit/runtime";
+
+export const addMarkerSkill: SkillDefinition = {
+  manifest: {
+    contractVersion: 1,
+    id: "example.add-marker",
+    version: "1.0.0",
+    title: "Add marker",
+    description: "Add a review marker to the active timeline.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string", minLength: 1 },
+        start: { type: "number", minimum: 0 },
+      },
+      required: ["name", "start"],
+      additionalProperties: false,
+    },
+    requirements: { type: "operation", operation: "add-marker" },
+  },
+  handler: {
+    normalize: (input) => input as Record<string, unknown>,
+    plan: (context, input) => ({
+      operations: [{
+        type: "add-marker",
+        timelineId: context.project.timeline.id,
+        marker: {
+          id: `marker-${String(input.start)}`,
+          start: input.start as number,
+          duration: 0,
+          name: input.name as string,
+        },
+      }],
+      affectedRanges: [{ start: input.start as number, end: input.start as number }],
+      warnings: [],
+    }),
+  },
+};
+```
+
+The generic v0.0.2 Skill contract covers in-process registration, capability
+resolution, non-mutating previews, token-gated transaction execution, generic
+MCP tools, and the neutral `add-marker` conformance fixture. Product workflows
+(v0.0.3, such as filler removal and dialogue normalization) and observability /
+workflow history (v0.0.4) are follow-up scope built on this contract; dynamic
+third-party loading is out of scope.
 
 ## Headless and native editing
 
@@ -272,9 +415,23 @@ The artifact-first workflow uses separate capability and evidence boundaries:
 An unavailable native surface does not disable a side-effect-free headless
 operation. Evidence from one row does not establish the result of another.
 
+FFmpeg headless rendering requires primary video to cover the sequence through its
+end. A trailing primary gap is reported in edit preview and execution warnings,
+and rendering it is unavailable, including when music continues through the gap.
+
 FFmpeg headless renders normalize audio to AAC at 48 kHz mono. Verification
 checks this emitted format while preserving registered source metadata; other
 renderer backends are checked against their source audio metadata.
+The FFmpeg verifier rejects a container duration more than one requested output
+frame away from the sequence duration; an explicit tolerance can only tighten
+that bound. Frame count and nominal/average frame rates are checked separately.
+When `headless.render` records a failed or unavailable render or verification, its MCP result
+sets `isError` and includes the failed record. `headless.render.inspect` can
+retrieve that record later using its `renderId`.
+`headless.render.inspect` returns historical evidence and does not recheck the
+file. `headless.render.reverify` compares the current artifact with that record
+using the configured verifier; its point-in-time result does not authenticate
+the record, editing approvals, brief conformance, or native execution.
 
 For `ripple-delete`, preview rejects ranges outside the active sequence bounds
 before issuing a preview token. The structured error reports the requested
@@ -331,7 +488,11 @@ dispatch cannot be reclaimed just because its owner exited or the library has
 not appeared. The publisher retains the dispatched FCPXML across process
 restarts while the import is unresolved and removes it after successful
 verification. Native acceptance requires matching project and sequence
-readback. `editor.inspect` reports `artifactPublishDispatchGuarantee`
+readback. When comparing transitions, readback includes the observed video and
+audio effect identities, enabled states, and simple parameters. Unknown,
+disabled, or incompletely observed transition effects cannot establish a match;
+parameter defaults omitted by one export are not assumed equivalent. This does
+not infer canonical endpoint IDs or prove native editability. `editor.inspect` reports `artifactPublishDispatchGuarantee`
 as `requested-unverified`; the publishing capability's `native-verified`
 guarantee describes the evidence required for a completed handoff, not the
 result of its dispatch step.
@@ -339,6 +500,9 @@ result of its dispatch step.
 ## Persistence and synchronization
 
 Framekit-owned projects persist provider-neutral Timeline IR and revision history.
+Timeline IR split operations reject occurrences with fades, connected occurrences,
+or story-element references until those relationships can be preserved across
+both results.
 External editor state is synchronized through an adapter and reconciled
 against the bound revision before applying edits. A conflict, stale revision,
 or uncertain source state blocks materialization and publication until the
@@ -355,6 +519,83 @@ separate contracts and adapters; the semantic media index already follows this
 pattern, while session persistence can adopt it in its own change without
 changing project storage.
 
+### Analysis provider identity
+
+Analyzer provenance can include a model identity and a configuration digest.
+Speech binding rejects conflicting configured provider, version, model or
+configuration identities; source cache compatibility checks compare all those
+fields. Command speech/audio providers capture their execution environment,
+use that same environment for subprocesses, and fingerprint the command path,
+environment, declared version and VAD requirement. Only the digest is returned,
+not raw environment values. Executable/model data at unchanged paths must have
+a newly pinned provider version when their contents change. Provider identity
+does not establish native source binding or acceptance.
+
+### Local analyzer source verification
+
+Command analyzers stream a SHA-256 check before provider execution and compare
+any supplied source digest (hex or `sha256:`-prefixed hex) with the actual
+source bytes. A mismatch returns `ANALYZER_SOURCE_CHANGED` before starting the
+provider. Successful provider output is accepted only after a second content
+check; a changed or unreadable source invalidates that output. This check
+verifies local source content, not the independent binding between a native
+Final Cut occurrence and that source. Sources without a supplied digest are
+checked for changes during analysis but do not gain cross-run identity evidence.
+
+Audio analysis reports `signalScope: source` by default. An occurrence measurement
+request includes the exact `occurrenceId`; an occurrence-aware provider must echo
+that ID and return `signalScope: occurrence` with its measured signal. A
+mismatched occurrence is rejected. Source-file loudness cannot authorize or
+verify an occurrence gain change: normalization reports an unavailable
+occurrence measurement, and a source-only post-write response causes verified
+rollback rather than an output-loudness claim. Reusable source analysis and
+occurrence/output measurements remain distinct.
+
+Persisted source evidence is revalidated through the configured speech/audio
+providers' optional `validateSource` port before understanding, timeline
+semantic context, semantic indexing or rough-cut planning reuses it. Command
+providers compare current local bytes with the registered digest. Replaced or
+offline sources cannot supply cached semantic claims; fresh analysis retains
+independent unavailable reasons. Occurrence loudness is not a source-cache
+entry. A provider without a physical-source validator still relies on its
+current canonical source-identity contract; this does not supply missing
+native occurrence/source observation.
+
+Speech occurrence mapping requires observed source coverage for the complete
+occurrence and rejects conflicting numeric/rational source coordinates. It
+represents speech boundaries on the provider's declared analysis clock before
+sequence-frame alignment, preserving exact fractional offsets instead of
+rounding them to microseconds. Off-clock evidence is explicitly ambiguous.
+The editor's source clock may differ from the analysis clock; the mapper
+validates both clocks and translates their source-relative rational times.
+The restart/cache matrix verifies trim, reorder, split and repeated-source
+mapping against independently stated rational positions in deterministic
+snapshots; native acceptance remains separate.
+
+`timeline.semantic.inspect` accepts `includeSpeechMappings: true` to return a
+`speechMapping` for each available occurrence, including source, sequence and
+frame-aligned word/activity ranges. This read-only path validates stored source,
+provider and revision provenance before rebinding source evidence to the current
+canonical revision. It requires declared speech clock/coverage and exact
+occurrence timing; the canonical zero-source-start default remains supported.
+Missing, conflicting, off-clock or boundary-crossing evidence makes that
+occurrence unavailable with a reason. The option does not run an analyzer or
+authorize an edit. Omitting it retains the source-range semantic response.
+
+The shared runtime audio payload gate validates metrics, counters, flags,
+declared source clocks, rational source ranges and signal-format metadata for
+both command adapters and application provider ports. This prevents nonfinite
+values from becoming successful JSON null measurements. Provider-rejected
+audio is unavailable in semantic understanding without disabling successful
+transcription. Source/occurrence results retain declared clock and sample
+format, while missing metadata remains unknown; shape validation alone does
+not verify a provider's physical measurements.
+
+Cached audio passes the same payload gate before understanding, indexing or
+timeline context can reuse it. Provider-rejected measurements and conflicting
+nested media, source, provider or revision identities are excluded before
+rebinding cached evidence to the current snapshot.
+
 ### FCPXML document interchange
 
 Headless project workflows import `@framekit/final-cut/fcpxml`, which exposes
@@ -366,3 +607,24 @@ compatible. The import-graph check restricts this entrypoint and headless
 application workflows to document modules within the Final Cut adapter,
 including transitive and type-only imports. Artifact round trips establish
 document compatibility; native acceptance still requires separate evidence.
+
+### OpenTelemetry instrumentation
+
+The shared telemetry module in `packages/runtime/src/telemetry/` implements
+registry-validated, zero-dependency OTLP/HTTP JSON metric export without
+relaxing `packages/runtime` external-dependency boundaries or enabling
+automatic host/environment resource detection. Resource attributes are
+restricted to explicit `service.name`, `service.version`,
+`deployment.environment.name`, and `framekit.telemetry.schema_version` values.
+
+`apps/mcp-server/src/telemetry.ts` instruments the MCP tool execution boundary
+using existing result contracts (distinguishing completed, rejected,
+unavailable, failed, cancelled, and uncertain native dispatch outcomes) rather
+than inferring success from MCP transport status. Default `off` mode leaves
+tool registration unwrapped and performs zero network I/O; `local` mode
+enforces loopback-only HTTP endpoints, bounded series cardinality, bounded
+export queues, bounded export/shutdown timeouts, fail-open editing semantics,
+and fail-closed export validation. Telemetry never writes to stdio, never
+modifies native recovery reservations, and does not establish native
+terminality. Production telemetry remains inactive until separate consent and
+activation gates pass.

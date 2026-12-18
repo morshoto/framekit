@@ -83,16 +83,15 @@ export class SkillRuntime {
 
   public async preview(request: SkillPreviewRequest): Promise<SkillPreview> {
     const definition = this.registry.lookup(request.skillId, request.version);
-    const before = await this.project.inspectProject();
-    if (!sameRevision(request.baseRevision, before.revision)) {
-      throw new Error("STALE_CONTEXT: Skill preview base revision does not match current editor state");
-    }
     const inspected = await this.project.inspectEditor();
     assertSkillRequirements(definition.manifest, {
       capabilities: inspected.capabilities,
       editor: inspected.identity,
-      revision: before.revision,
     });
+    const before = await this.project.inspectProject();
+    if (!sameRevision(request.baseRevision, before.revision)) {
+      throw new Error("STALE_CONTEXT: Skill preview base revision does not match current editor state");
+    }
     this.assertInputSchema(definition.manifest.inputSchema, request.input);
     const normalizedInput = await normalizeInput(definition, request.input);
     const handlerContext = Object.freeze({
@@ -144,16 +143,16 @@ export class SkillRuntime {
       throw new Error("SKILL_PREVIEW_TOKEN_EXPIRED: Skill preview has expired");
     }
     const definition = this.registry.lookup(session.preview.plan.skillId, session.preview.plan.skillVersion);
-    const before = await this.project.inspectProject();
-    if (!sameRevision(session.preview.plan.baseRevision, before.revision)) {
-      throw new Error("STALE_CONTEXT: Skill preview base revision does not match current editor state");
-    }
     const inspected = await this.project.inspectEditor();
     assertSkillRequirements(definition.manifest, {
       capabilities: inspected.capabilities,
       editor: inspected.identity,
-      revision: before.revision,
+      revision: session.preview.plan.baseRevision,
     });
+    const before = await this.project.inspectProject();
+    if (!sameRevision(session.preview.plan.baseRevision, before.revision)) {
+      throw new Error("STALE_CONTEXT: Skill preview base revision does not match current editor state");
+    }
     if (!session.editPreviewToken) {
       return {
         status: session.preview.plan.decision === "NO_OP" || !session.preview.plan.decision ? "VERIFIED" : "SKIPPED",

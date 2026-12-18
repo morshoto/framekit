@@ -10,13 +10,14 @@
     }
   },
   "dependencies": {
-    "@framekit/runtime": "workspace:*"
+    "@framekit/runtime": "workspace:*",
+    "fontkit": "^3.0.0"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json"
   },
   "devDependencies": {
-    "@types/node": "24.19.2",
+    "@types/node": "24.19.4",
     "typescript": "7.0.2"
   }
 }

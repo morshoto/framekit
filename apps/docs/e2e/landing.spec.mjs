@@ -44,24 +44,26 @@ test("all English entry points offer working product and contributor routes", as
   page,
   site,
 }) => {
-  for (const route of ["/", "/en/", "/en/docs/"]) {
+  for (const route of ["/", "/en/"]) {
     await page.goto(`${site}${route}`);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(
-      /Video editing,\s*in your own words/,
+      "Video editing with AI",
     );
     await expect(
       page.getByRole("navigation", { name: "Breadcrumb" }),
     ).toHaveCount(0);
-    await page.getByRole("link", { name: /^Get started/ }).click();
+    await page.getByRole("link", { name: "Install Framekit" }).click();
     await expect(page).toHaveURL(`${site}/en/docs/installation/`);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(
       "Installation",
     );
   }
+  await page.goto(`${site}/en/docs/`);
+  await expect(page).toHaveURL(`${site}/en/docs/introduction/`);
   for (const [name, slug, heading] of [
     [/Work with a Framekit project/, "headless-editing", "Headless Editing"],
     [/Set up the integration/, "final-cut-pro", "Final Cut Pro"],
-    [/Contributor guide/, "development", "Development"],
+    [/Become a contributor/, "development", "Development"],
   ]) {
     await page.goto(`${site}/`);
     await page.getByRole("link", { name }).click();
@@ -95,28 +97,18 @@ test("community includes automated contributors and survives GitHub failures", a
   ).toBeVisible();
 });
 
-test("normal scrolling reverses the illustration and reduced motion restores static content", async ({
-  page,
-  site,
-}) => {
-  await page.emulateMedia({ reducedMotion: "no-preference" });
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto(`${site}/`);
-  const demo = page.locator("[data-workflow-demo]");
-  const progress = () =>
-    demo.evaluate((element) =>
-      Number(element.style.getPropertyValue("--demo-progress")),
-    );
-  await expect(demo).toHaveAttribute("data-scroll-ready", "");
-  const initial = await progress();
-  await page.evaluate(() => window.scrollTo(0, 500));
-  await expect.poll(progress).toBeGreaterThan(initial);
-  await page.evaluate(() => window.scrollTo(0, 0));
-  await expect.poll(progress).toBeCloseTo(initial, 3);
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  await expect(demo).not.toHaveAttribute("data-scroll-ready");
-  await expect(page.locator("[data-current]")).toHaveCount(0);
-  await expect(page.getByText(/Do not edit anything/)).toBeVisible();
+test("the landing page links to a real edit in the documentation", async ({ page, site }) => {
+  await page.goto(`${site}/en/`);
+  await expect(page.locator("video")).toHaveCount(0);
+  await expect(page.getByRole("figure", { name: "Framekit workflow illustration" })).toBeVisible();
+  await page.getByRole("link", { name: "Try a sample edit" }).click();
+  await expect(page).toHaveURL(`${site}/en/docs/introduction/#make-your-first-edit`);
+  await expect(page.getByRole("heading", { name: "Make your first edit" })).toBeVisible();
+  await expect(page.getByText("node first-video.mjs sample.webm", { exact: true })).toBeVisible();
+  await page.getByRole("main").getByRole("link", { name: "Your First Video", exact: true }).click();
+  await expect(page).toHaveURL(`${site}/en/docs/your-first-video/`);
+  await expect(page.getByRole("link", { name: "recorded example", exact: true })).toBeVisible();
+  await expect(page.locator("video")).toHaveCount(0);
 });
 
 test("responsive themes and enlarged text stay readable and accessible", async ({
@@ -138,19 +130,20 @@ test("responsive themes and enlarged text stay readable and accessible", async (
         `${theme} at ${width}`,
       ).toBe(true);
       await expect(
-        page.getByRole("link", { name: /^Get started/ }),
+        page.getByRole("link", { name: "Install Framekit" }),
       ).toBeVisible();
-      const figureWidth = await page
-        .getByRole("figure")
-        .evaluate((element) => element.getBoundingClientRect().width);
-      const heroWidth = await page
-        .locator('section[aria-labelledby="hero-title"]')
-        .evaluate((element) => element.getBoundingClientRect().width);
-      expect(
-        Math.abs(figureWidth - heroWidth),
-        "demo uses the available content width",
-      ).toBeLessThan(2);
+      await expect(page.getByRole("link", { name: "Try a sample edit" })).toBeVisible();
       if ([375, 1440].includes(width)) {
+        await expect(page.getByRole("banner")).toHaveCSS("border-bottom-width", "0px");
+        await expect(page.getByRole("contentinfo")).toHaveCSS("border-top-width", "0px");
+        await expect(page.locator("[data-workflow-demo]")).toHaveCSS("border-top-width", "0px");
+        if (width === 1440) {
+          expect(await page.getByRole("heading", { level: 1 }).evaluate(element => {
+            const range = document.createRange();
+            range.selectNodeContents(element);
+            return range.getClientRects().length;
+          })).toBe(1);
+        }
         expect((await new AxeBuilder({ page }).analyze()).violations).toEqual(
           [],
         );
@@ -166,7 +159,7 @@ test("responsive themes and enlarged text stay readable and accessible", async (
   }
   await page.setViewportSize({ width: 375, height: 800 });
   await page.goto(`${site}/`, { waitUntil: "networkidle" });
-  const description = page.getByText(/Bring your video workflow into Codex/);
+  const description = page.getByText(/Use Framekit to inspect your project/);
   const before = await description.evaluate((element) =>
     parseFloat(getComputedStyle(element).fontSize),
   );
@@ -183,8 +176,8 @@ test("responsive themes and enlarged text stay readable and accessible", async (
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   ).toBe(true);
-  await page.getByRole("link", { name: /^Get started/ }).focus();
-  await expect(page.getByRole("link", { name: /^Get started/ })).toBeFocused();
+  await page.getByRole("link", { name: "Install Framekit" }).focus();
+  await expect(page.getByRole("link", { name: "Install Framekit" })).toBeFocused();
 });
 
 test("landing content and navigation work without JavaScript", async ({
@@ -196,13 +189,21 @@ test("landing content and navigation work without JavaScript", async ({
   try {
     await page.goto(`${site}/`);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(
-      /Video editing/,
+      "Video editing with AI",
     );
-    await expect(page.getByText(/not an application screenshot/)).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: "Try a sample edit" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("figure", { name: "Framekit workflow illustration" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("contentinfo").getByRole("link", { name: "Releases" }),
+    ).toBeVisible();
     await expect(
       page.getByRole("link", { name: "Become a sponsor" }),
     ).toBeVisible();
-    await page.getByRole("link", { name: /^Get started/ }).click();
+    await page.getByRole("link", { name: "Install Framekit" }).click();
     await expect(page).toHaveURL(`${site}/en/docs/installation/`);
   } finally {
     await context.close();

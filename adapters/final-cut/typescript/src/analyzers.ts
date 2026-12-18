@@ -1,6 +1,8 @@
 import { spawn } from "node:child_process";
-import { access } from "node:fs/promises";
-import { bindSpeechAnalysis, sameMediaSourceIdentity } from "@framekit/runtime";
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { isAbsolute } from "node:path";
+import { bindSpeechAnalysis, sameMediaSourceIdentity, validateAudioAnalysisPayload } from "@framekit/runtime";
 import type {
   AnalysisInput,
   AudioAnalysis,
@@ -20,7 +22,26 @@ export interface CommandAnalyzerOptions {
   command: string;
   timeoutMs?: number;
   providerVersion?: string;
+  modelIdentity?: string;
+  /** Optional operator-pinned asset; opaque commands may still load other files. */
+  modelAsset?: { path: string; sha256: string };
+  /** Optional pinned VAD detector asset; checked independently of speech weights. */
+  vadModelAsset?: { path: string; sha256: string };
   requireVad?: boolean;
+  /** Captured at construction and used for both execution and configuration identity. */
+  environment?: Record<string, string | undefined>;
+}
+
+/** Select the complete child environment when an operator opts in. */
+export function selectAnalyzerEnvironment(keys: string, source: Record<string, string | undefined>): Record<string, string> {
+  const names = keys.split(",").map((name) => name.trim());
+  if (!names.length || names.some((name) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) || new Set(names).size !== names.length) {
+    throw new Error("ANALYZER_SETUP_REQUIRED: speech environment allowlist must contain unique valid variable names");
+  }
+  if (names.some((name) => !Object.prototype.hasOwnProperty.call(source, name) || typeof source[name] !== "string")) {
+    throw new Error("ANALYZER_SETUP_REQUIRED: every allowlisted speech environment variable must be set");
+  }
+  return Object.fromEntries(names.map((name) => [name, source[name]!]));
 }
 
 interface AnalyzerRequest extends AnalysisInput {
@@ -30,8 +51,15 @@ interface AnalyzerRequest extends AnalysisInput {
 export function createCommandAnalyzers(options: {
   speechCommand?: string;
   speechProviderVersion?: string;
+  speechModelIdentity?: string;
+  speechModelAssetPath?: string;
+  speechModelAssetSha256?: string;
+  speechVadModelAssetPath?: string;
+  speechVadModelAssetSha256?: string;
   speechRequireVad?: boolean;
+  speechEnvironment?: Record<string, string | undefined>;
   audioCommand?: string;
+  audioProviderVersion?: string;
   visualCommand?: string;
   metadataCommand?: string;
   timeoutMs?: number;
@@ -41,16 +69,28 @@ export function createCommandAnalyzers(options: {
   visualAnalyzer?: VisualAnalyzer;
   metadataAnalyzer?: MetadataAnalyzer;
 } {
+  if ((options.speechModelAssetPath === undefined) !== (options.speechModelAssetSha256 === undefined)) {
+    throw new Error("ANALYZER_SETUP_REQUIRED: both speech model asset path and SHA-256 are required");
+  }
+  if ((options.speechVadModelAssetPath === undefined) !== (options.speechVadModelAssetSha256 === undefined)) {
+    throw new Error("ANALYZER_SETUP_REQUIRED: both VAD model asset path and SHA-256 are required");
+  }
   return {
     ...(options.speechCommand ? {
       speechAnalyzer: new CommandSpeechAnalyzer({
         command: options.speechCommand,
         timeoutMs: options.timeoutMs,
+        ...(options.speechEnvironment !== undefined ? { environment: options.speechEnvironment } : {}),
         ...(options.speechProviderVersion ? { providerVersion: options.speechProviderVersion } : {}),
+        ...(options.speechModelIdentity ? { modelIdentity: options.speechModelIdentity } : {}),
+        ...(options.speechModelAssetPath !== undefined && options.speechModelAssetSha256 !== undefined
+          ? { modelAsset: { path: options.speechModelAssetPath, sha256: options.speechModelAssetSha256 } } : {}),
+        ...(options.speechVadModelAssetPath !== undefined && options.speechVadModelAssetSha256 !== undefined
+          ? { vadModelAsset: { path: options.speechVadModelAssetPath, sha256: options.speechVadModelAssetSha256 } } : {}),
         ...(options.speechRequireVad ? { requireVad: true } : {}),
       }),
     } : {}),
-    ...(options.audioCommand ? { audioAnalyzer: new CommandAudioAnalyzer({ command: options.audioCommand, timeoutMs: options.timeoutMs }) } : {}),
+    ...(options.audioCommand ? { audioAnalyzer: new CommandAudioAnalyzer({ command: options.audioCommand, timeoutMs: options.timeoutMs, providerVersion: options.audioProviderVersion }) } : {}),
     ...(options.visualCommand ? { visualAnalyzer: new CommandVisualAnalyzer({ command: options.visualCommand, timeoutMs: options.timeoutMs }) } : {}),
     ...(options.metadataCommand ? { metadataAnalyzer: new CommandMetadataAnalyzer({ command: options.metadataCommand, timeoutMs: options.timeoutMs }) } : {}),
   };
@@ -61,24 +101,46 @@ export class CommandSpeechAnalyzer implements SpeechAnalyzer {
   public readonly capabilities: { transcription: true; vad: boolean };
 
   public constructor(private readonly options: CommandAnalyzerOptions) {
+    this.options = captureCommandOptions(options);
+    for (const asset of [this.options.modelAsset, this.options.vadModelAsset]) {
+      if (asset && (!isAbsolute(asset.path) || !/^[a-f0-9]{64}$/.test(asset.sha256))) {
+        throw new Error("ANALYZER_SETUP_REQUIRED: model assets require absolute paths and lowercase SHA-256");
+      }
+    }
     if (options.requireVad === true && !options.providerVersion?.trim()) {
       throw new Error("ANALYZER_SETUP_REQUIRED: speech provider version is required when VAD is required");
     }
-    this.descriptor = {
-      id: "command.speech",
-      provider: "command",
-      ...(options.providerVersion ? { version: options.providerVersion } : {}),
-    };
+    this.descriptor = commandDescriptor(this.options, "speech");
     this.capabilities = { transcription: true, vad: options.requireVad === true };
   }
 
+  public async verifyProviderIdentity(): Promise<void> {
+    for (const asset of [this.options.modelAsset, this.options.vadModelAsset]) {
+      if (!asset) continue;
+      let actual: string;
+      try { actual = await digestAnalyzerSource(asset.path, "model asset", this.options.timeoutMs ?? 120_000); }
+      catch { throw new Error("ANALYZER_MODEL_UNAVAILABLE: configured model asset cannot be verified"); }
+      if (actual !== asset.sha256) throw new Error("ANALYZER_MODEL_CHANGED: configured model asset digest changed");
+    }
+  }
+
+  public async validateSource(input: AnalysisInput): Promise<void> {
+    await this.verifyProviderIdentity();
+    await verifyAnalyzerSource(input.media, "speech", this.options.timeoutMs ?? 120_000);
+  }
+
   public async analyze(input: AnalysisInput, range?: TimeRange): Promise<SpeechAnalysis> {
+    await this.verifyProviderIdentity();
     const result = await runCommand<unknown>(this.options, { ...input, range }, "speech");
+    await this.verifyProviderIdentity();
     try {
       if (this.options.requireVad) {
         requireStrictSpeechProvenance(result, input, range, this.descriptor);
       }
-      const analysis = bindSpeechAnalysis(result, { input, range, provider: this.descriptor });
+      const response = withCommandProvenance(result, this.descriptor);
+      const raw = response as Record<string, unknown>;
+      const analysis = bindSpeechAnalysis({ ...raw, coverageProvenance: raw?.coverageProvenance === undefined
+        ? raw?.observedRange === undefined ? "inferred" : "provider" : raw.coverageProvenance }, { input, range, provider: this.descriptor });
       if (this.options.requireVad && analysis.capability !== "transcription-plus-vad") {
         throw new Error("ANALYZER_INVALID_OUTPUT: configured speech provider must return VAD evidence");
       }
@@ -90,12 +152,19 @@ export class CommandSpeechAnalyzer implements SpeechAnalyzer {
 }
 
 export class CommandAudioAnalyzer implements AudioAnalyzer {
-  public readonly descriptor = { id: "command.audio", provider: "command" };
+  public readonly descriptor: AnalyzerDescriptor;
 
-  public constructor(private readonly options: CommandAnalyzerOptions) {}
+  public constructor(private readonly options: CommandAnalyzerOptions) {
+    this.options = captureCommandOptions(options);
+    this.descriptor = commandDescriptor(this.options, "audio");
+  }
+
+  public async validateSource(input: AnalysisInput): Promise<void> {
+    await verifyAnalyzerSource(input.media, "audio", this.options.timeoutMs ?? 120_000);
+  }
 
   public async analyze(input: AnalysisInput, range?: TimeRange): Promise<AudioAnalysis> {
-    return runCommand<AudioAnalysis>(this.options, { ...input, range }, "audio");
+    return withCommandProvenance(await runCommand<AudioAnalysis>(this.options, { ...input, range }, "audio"), this.descriptor);
   }
 }
 
@@ -119,21 +188,47 @@ export class CommandMetadataAnalyzer implements MetadataAnalyzer {
   }
 }
 
+function captureCommandOptions(options: CommandAnalyzerOptions): CommandAnalyzerOptions {
+  return { ...options, ...(options.modelAsset ? { modelAsset: { ...options.modelAsset } } : {}),
+    ...(options.vadModelAsset ? { vadModelAsset: { ...options.vadModelAsset } } : {}), environment: { ...(options.environment ?? process.env) } };
+}
+
+function commandDescriptor(options: CommandAnalyzerOptions, kind: string): AnalyzerDescriptor {
+  const environment = Object.entries(options.environment ?? {}).filter(([, value]) => value !== undefined)
+    .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0);
+  const configurationDigest = createHash("sha256").update(JSON.stringify({
+    command: options.command, environment, requireVad: options.requireVad === true,
+    providerVersion: options.providerVersion, modelIdentity: options.modelIdentity, modelAsset: options.modelAsset, vadModelAsset: options.vadModelAsset,
+  })).digest("hex");
+  return {
+    id: `command.${kind}`, provider: "command",
+    ...(options.providerVersion ? { version: options.providerVersion } : {}),
+    ...(options.modelIdentity ? { model: options.modelIdentity } : {}),
+    configurationDigest,
+  };
+}
+
+function withCommandProvenance<T>(value: T, descriptor: AnalyzerDescriptor): T {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  const result = value as Record<string, unknown>;
+  if (result.provider === undefined) return { ...result, provider: structuredClone(descriptor) } as T;
+  if (result.provider && typeof result.provider === "object" && !Array.isArray(result.provider)) {
+    return { ...result, provider: { ...descriptor, ...result.provider } } as T;
+  }
+  return value;
+}
+
 async function runCommand<T>(options: CommandAnalyzerOptions, request: AnalyzerRequest, kind: string): Promise<T> {
   const source = request.media.source;
-  try {
-    await access(source);
-  } catch {
-    throw new Error(`ANALYZER_MEDIA_UNAVAILABLE: ${kind} source is not readable: ${source}`);
-  }
-
   const timeoutMs = options.timeoutMs ?? 120_000;
-  const child = spawn(options.command, [], { stdio: ["pipe", "pipe", "pipe"] });
+  const initialDigest = await verifyAnalyzerSource(request.media, kind, timeoutMs);
+
+  const child = spawn(options.command, [], { stdio: ["pipe", "pipe", "pipe"], env: options.environment });
   const stdout: Buffer[] = [];
   const stderr: Buffer[] = [];
   let settled = false;
 
-  return new Promise<T>((resolve, reject) => {
+  const result = await new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => {
       if (settled) return;
       settled = true;
@@ -160,7 +255,7 @@ async function runCommand<T>(options: CommandAnalyzerOptions, request: AnalyzerR
       }
       try {
         const value: unknown = JSON.parse(Buffer.concat(stdout).toString("utf8"));
-        validateResult(value, kind);
+        validateResult(value, kind, request);
         resolve(value as T);
       } catch (error) {
         reject(new Error(`ANALYZER_INVALID_OUTPUT: ${kind} analyzer returned invalid JSON or schema: ${String(error)}`));
@@ -169,6 +264,47 @@ async function runCommand<T>(options: CommandAnalyzerOptions, request: AnalyzerR
 
     child.stdin.end(JSON.stringify(commandRequest(request, kind)));
   });
+  if (await digestAnalyzerSource(source, kind, timeoutMs) !== initialDigest) {
+    throw new Error(`ANALYZER_SOURCE_CHANGED: ${kind} source bytes changed while analysis was running`);
+  }
+  return result;
+}
+
+async function verifyAnalyzerSource(media: AnalysisInput["media"], kind: string, timeoutMs: number): Promise<string> {
+  const digest = await digestAnalyzerSource(media.source, kind, timeoutMs);
+  const expectedDigest = media.sourceDigest?.replace(/^sha256:/, "");
+  if (expectedDigest !== undefined && expectedDigest !== digest) {
+    throw new Error(`ANALYZER_SOURCE_CHANGED: ${kind} source bytes do not match the requested source digest`);
+  }
+  return digest;
+}
+
+async function digestAnalyzerSource(source: string, kind: string, timeoutMs: number): Promise<string> {
+  const stream = createReadStream(source);
+  let timedOut = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      (async () => {
+        const digest = createHash("sha256");
+        for await (const chunk of stream) digest.update(chunk);
+        return digest.digest("hex");
+      })(),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          timedOut = true;
+          stream.destroy();
+          reject(new Error(`ANALYZER_TIMEOUT: ${kind} source verification exceeded ${timeoutMs}ms`));
+        }, timeoutMs);
+      }),
+    ]);
+  } catch {
+    if (timedOut) throw new Error(`ANALYZER_TIMEOUT: ${kind} source verification exceeded ${timeoutMs}ms`);
+    throw new Error(`ANALYZER_MEDIA_UNAVAILABLE: ${kind} source cannot be read for content verification: ${source}`);
+  } finally {
+    if (timer) clearTimeout(timer);
+    stream.destroy();
+  }
 }
 
 function commandRequest(request: AnalyzerRequest, kind: string): unknown {
@@ -228,7 +364,9 @@ function sameAnalyzerDescriptor(value: unknown, expected: AnalyzerDescriptor): b
   const descriptor = value as Record<string, unknown>;
   return descriptor.id === expected.id
     && descriptor.provider === expected.provider
-    && descriptor.version === expected.version;
+    && descriptor.version === expected.version
+    && (descriptor.model === undefined || descriptor.model === expected.model)
+    && (descriptor.configurationDigest === undefined || descriptor.configurationDigest === expected.configurationDigest);
 }
 
 function sameRange(value: unknown, expected: TimeRange): boolean {
@@ -237,7 +375,7 @@ function sameRange(value: unknown, expected: TimeRange): boolean {
   return range.start === expected.start && range.end === expected.end;
 }
 
-function validateResult(value: unknown, kind: string): void {
+function validateResult(value: unknown, kind: string, request: AnalyzerRequest): void {
   if (!value || typeof value !== "object") throw new Error("result must be an object");
   const record = value as Record<string, unknown>;
   if (kind === "speech") {
@@ -245,7 +383,11 @@ function validateResult(value: unknown, kind: string): void {
     return;
   }
   if (kind === "audio") {
-    if (!["integratedLufs", "truePeakDb", "silenceMs"].every((key) => typeof record[key] === "number")) throw new Error("audio result requires loudness fields");
+    validateAudioAnalysisPayload(value);
+    if (record.signalScope === "occurrence"
+      && (!request.occurrenceId || record.occurrenceId !== request.occurrenceId)) {
+      throw new Error("audio occurrence identity does not match the requested occurrence");
+    }
     return;
   }
   if (kind === "metadata") {

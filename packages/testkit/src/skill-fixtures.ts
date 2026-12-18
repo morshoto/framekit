@@ -1,4 +1,11 @@
-import type { SkillDefinition } from "@framekit/runtime";
+import assert from "node:assert/strict";
+import type {
+  AgentVideoRuntime,
+  RuntimeCapabilities,
+  SkillDefinition,
+  VerificationEngine,
+} from "@framekit/runtime";
+import { InMemoryEditorAdapter } from "./in-memory-editor.js";
 
 /** Neutral Skill used to conformance-test runtime and adapter boundaries. */
 export function createAddMarkerSkill(): SkillDefinition {
@@ -62,5 +69,98 @@ export function createAddMarkerSkill(): SkillDefinition {
         warnings: [],
       }),
     },
+  };
+}
+
+/** Deterministic in-memory adapter sized for generic Skill conformance tests. */
+export function createSkillConformanceAdapter(projectId = "conformance-memory"): InMemoryEditorAdapter {
+  return new InMemoryEditorAdapter({
+    projectId,
+    projectName: "Conformance",
+    timelineId: `${projectId}-timeline`,
+    timelineName: "Main",
+    clips: [],
+  });
+}
+
+/** Metadata-only live capabilities that must keep mutation Skills unavailable. */
+export function createMetadataOnlyCapabilities(): RuntimeCapabilities {
+  return {
+    editor: {
+      projectRead: false,
+      timelineSnapshotRead: false,
+      timelineWrite: false,
+      timelineArtifactWrite: false,
+      readAfterWrite: false,
+      incrementalChanges: false,
+      rollback: false,
+      assetDiscovery: false,
+      liveStateRead: true,
+      playheadWrite: false,
+      frameCapture: false,
+      canonicalTimelineMode: "metadata-only",
+      projectCatalogRead: false,
+      projectSelection: false,
+      semanticOperations: {},
+    },
+    analyzers: {
+      speechTranscribe: false,
+      speechVad: false,
+      audioLoudness: false,
+      visualTrack: false,
+    },
+  };
+}
+
+/** Deterministic verification engine that forces rollback in conformance tests. */
+export function createFailingVerificationEngine(detail = "forced verification failure"): VerificationEngine {
+  return {
+    verify: async () => ({
+      passed: false,
+      checks: [{ name: "conformance-fixture", passed: false, status: "failed", detail }],
+    }),
+  };
+}
+
+export interface AddMarkerConformanceResult {
+  operationType: string | undefined;
+  status: string;
+  markerName: string | undefined;
+  transactionId: string;
+}
+
+/** Run the neutral add-marker Skill discovery-to-verify lifecycle against any capable runtime. */
+export async function runAddMarkerSkillConformance(
+  runtime: AgentVideoRuntime,
+  input: { name: string; start: number } = { name: "Conformance", start: 1 },
+): Promise<AddMarkerConformanceResult> {
+  const skill = createAddMarkerSkill();
+  runtime.registerSkill(skill);
+  const before = await runtime.inspectProject();
+  const listed = runtime.listSkills();
+  assert.ok(listed.some((item) => item.id === skill.manifest.id && item.version === skill.manifest.version));
+  assert.equal(runtime.inspectSkill(skill.manifest.id, skill.manifest.version).version, skill.manifest.version);
+  const availability = await runtime.inspectSkillAvailability(skill.manifest.id, skill.manifest.version);
+  assert.equal(availability.availability.available, true);
+  const preview = await runtime.previewSkill({
+    skillId: skill.manifest.id,
+    version: skill.manifest.version,
+    baseRevision: before.revision,
+    input,
+  });
+  assert.deepEqual(await runtime.inspectProject(), before);
+  const execution = await runtime.executeSkill(preview.previewToken);
+  assert.equal(execution.status, "VERIFIED");
+  assert.equal(execution.rollback.attempted, false);
+  assert.equal(execution.transactionIds.length, 1);
+  const transactionId = execution.transactionIds[0]!;
+  assert.equal(runtime.getTransaction(transactionId).status, "VERIFIED");
+  const after = await runtime.inspectProject();
+  assert.equal(after.timeline.markers[0]?.name, input.name);
+  return {
+    operationType: preview.plan.operations[0]?.type,
+    status: execution.status,
+    markerName: after.timeline.markers[0]?.name,
+    transactionId,
   };
 }

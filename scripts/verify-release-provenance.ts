@@ -18,10 +18,16 @@ import {
   assessReleaseProvenance,
   type ReleaseProvenanceInput,
 } from "./release/gate/native-editing.js";
+import { latestReleaseJob, type ReleaseWorkflowJob } from "./release/workflow-evidence.js";
 import { FRAMEKIT_VERSION } from "../apps/mcp-server/src/version.js";
 
 const exec = promisify(execFile);
-const repositoryRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
+const repositoryRoot = process.env.FRAMEKIT_RELEASE_SOURCE
+  ?? resolve(fileURLToPath(new URL("..", import.meta.url)));
+const evidenceRunId = process.env.FRAMEKIT_RELEASE_EVIDENCE_RUN_ID;
+if (evidenceRunId && (!/^\d+$/.test(evidenceRunId) || evidenceRunId !== process.env.GITHUB_RUN_ID)) {
+  throw new Error("Release evidence must come from the current GitHub Actions run");
+}
 const releaseTag = requireEnvironment("RELEASE_TAG");
 const githubRepository = requireEnvironment("GITHUB_REPOSITORY");
 const outputDirectory = process.env.RELEASE_PROVENANCE_OUTPUT_DIR
@@ -42,7 +48,12 @@ const tagSha = await command("git", ["rev-list", "--verify", "-n", "1", `refs/ta
 const checkoutMatchesTag = headSha.toLowerCase() === tagSha.toLowerCase();
 const checkoutIsClean = (await command("git", ["status", "--porcelain", "--untracked-files=all"])).length === 0;
 const version = packageManifest.version ?? "";
-const nativePackagingResult = await readNativePackagingResult();
+const jobs = await readReleaseJobs();
+const nativeJob = latestReleaseJob(jobs, "Package signed native assets");
+const nativePackagingResult = nativeJob?.status === "completed"
+  ? nativeJob.conclusion ?? "unavailable"
+  : nativeJob?.status ?? "unavailable";
+const deploymentJob = evidenceRunId ? latestReleaseJob(jobs, "Deploy checked release assets") : undefined;
 const temporaryDirectory = await mkdtemp(join(os.tmpdir(), "framekit-release-provenance-"));
 
 try {
@@ -57,8 +68,10 @@ try {
   const codex = cleanEvidence?.clients.find((client) => client.name === "Codex");
   const cleanEvidenceMatchesTag = Boolean(
     workflowEvidence.run
-    && workflowEvidence.run.status === "completed"
-    && workflowEvidence.run.conclusion === "success"
+    && (evidenceRunId
+      ? deploymentJob?.status === "completed" && deploymentJob.conclusion === "success"
+        && String(workflowEvidence.run.databaseId) === evidenceRunId
+      : workflowEvidence.run.status === "completed" && workflowEvidence.run.conclusion === "success")
     && cleanEvidence?.passed === true
     && cleanEvidence.environment.sourceClean === true
     && cleanEvidence.environment.gitCommit?.toLowerCase() === tagSha.toLowerCase()
@@ -161,15 +174,23 @@ try {
   const provenanceInput: ReleaseProvenanceInput = {
     packageManifest,
     pluginManifest,
-    serverVersion: FRAMEKIT_VERSION,
+    serverVersion: evidenceRunId ? mcpFingerprint?.version : FRAMEKIT_VERSION,
     releaseTag,
     githubRelease: githubRelease ? {
       tagName: githubRelease.tag_name,
       draft: githubRelease.draft,
     } : undefined,
+    // The final verifier runs after the deploy job, while GitHub still marks
+    // the overall run in progress. Assess the completed deployment job here.
     workflow: workflowEvidence.run ? {
       status: workflowEvidence.run.status,
       conclusion: workflowEvidence.run.conclusion,
+      ...(evidenceRunId ? {
+        deployment: {
+          status: deploymentJob?.status ?? "unavailable",
+          conclusion: deploymentJob?.conclusion ?? "unavailable",
+        },
+      } : {}),
       headSha: workflowEvidence.run.headSha,
       tagSha,
       checkedOutTagSha: cleanEvidence?.environment.gitCommit,
@@ -243,21 +264,19 @@ async function readGithubRelease(): Promise<{ tag_name?: string; draft?: boolean
   }
 }
 
-async function readNativePackagingResult(): Promise<string> {
+async function readReleaseJobs(): Promise<ReleaseWorkflowJob[]> {
   const runId = process.env.GITHUB_RUN_ID;
-  if (!runId || !/^\d+$/.test(runId)) return "unavailable";
+  if (!runId || !/^\d+$/.test(runId)) return [];
   try {
-    const jobs = await command("gh", [
-      "api",
-      `repos/${githubRepository}/actions/runs/${runId}/jobs`,
-      "--jq",
-      '.jobs[] | select(.name == "Package signed native assets") | [.status, (.conclusion // "")] | @tsv',
-    ]);
-    const [status, conclusion] = jobs.split(/\r?\n/)[0]?.split("\t") ?? [];
-    if (!status) return "unavailable";
-    return status === "completed" ? conclusion || "unavailable" : status;
+    // A failed-job rerun can keep signing or deployment from an earlier
+    // attempt. For each job, use the latest execution across the whole run.
+    const pages = JSON.parse(await command("gh", [
+      "api", "--paginate", "--slurp",
+      `repos/${githubRepository}/actions/runs/${runId}/jobs?filter=all&per_page=100`,
+    ])) as Array<{ jobs: ReleaseWorkflowJob[] }>;
+    return pages.flatMap(({ jobs }) => jobs);
   } catch {
-    return "unavailable";
+    return [];
   }
 }
 
@@ -292,21 +311,28 @@ interface ReleaseWorkflowEvidence {
 async function readReleaseWorkflowEvidence(temporaryDirectory: string): Promise<ReleaseWorkflowEvidence> {
   let runs: ReleaseWorkflowRun[];
   try {
-    runs = JSON.parse(await command("gh", [
-      "run", "list",
-      "--repo", githubRepository,
-      "--workflow", "release.yml",
-      "--limit", "100",
-      "--json", "databaseId,status,conclusion,headSha,event,createdAt",
-    ])) as ReleaseWorkflowRun[];
+    const fields = "databaseId,status,conclusion,headSha,event,createdAt";
+    if (evidenceRunId) {
+      const run = JSON.parse(await command("gh", [
+        "run", "view", evidenceRunId, "--repo", githubRepository, "--json", fields,
+      ])) as ReleaseWorkflowRun;
+      runs = [run];
+    } else {
+      runs = JSON.parse(await command("gh", [
+        "run", "list", "--repo", githubRepository, "--workflow", "release.yml",
+        "--limit", "100", "--json", fields,
+      ])) as ReleaseWorkflowRun[];
+    }
   } catch {
     return { issue: "release workflow history is unavailable" };
   }
 
-  const successfulRuns = runs
-    .filter((run) => run.status === "completed" && run.conclusion === "success")
+  const candidateRuns = runs
+    .filter((run) => evidenceRunId
+      ? String(run.databaseId) === evidenceRunId
+      : run.status === "completed" && run.conclusion === "success")
     .sort((left, right) => (right.createdAt ?? "").localeCompare(left.createdAt ?? ""));
-  for (const run of successfulRuns) {
+  for (const run of candidateRuns) {
     const artifactDirectory = join(temporaryDirectory, `release-run-${run.databaseId}`);
     await mkdir(artifactDirectory, { recursive: true });
     try {
@@ -323,8 +349,8 @@ async function readReleaseWorkflowEvidence(temporaryDirectory: string): Promise<
     }
   }
   return {
-    run: successfulRuns[0],
-    issue: successfulRuns.length === 0
+    run: candidateRuns[0],
+    issue: candidateRuns.length === 0
       ? "no completed successful release workflow run is available"
       : "clean MCP evidence for this release tag is unavailable",
   };

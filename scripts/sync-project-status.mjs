@@ -1,3 +1,4 @@
+import { createGitHubRequestPolicy, isReadOnlyGraphQL } from './github-request-policy.mjs';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -90,6 +91,78 @@ const PROJECT_QUERY = `
 	}
 `;
 
+const PROJECT_METADATA_FIELDS = `
+	id
+	fields(first: 100) {
+		nodes {
+			__typename
+			... on ProjectV2SingleSelectField { id name options { id name } }
+		}
+	}
+`;
+
+const PROJECT_ITEM_FIELDS = `
+	id
+	project { id }
+	fieldValues(first: 100) {
+		nodes {
+			... on ProjectV2ItemFieldSingleSelectValue {
+				name
+				field { ... on ProjectV2SingleSelectField { id name } }
+			}
+		}
+	}
+`;
+
+const PROJECT_FOR_ISSUES_QUERY = `
+	query($login: String!, $number: Int!, $ids: [ID!]!) {
+		user(login: $login) {
+			projectV2(number: $number) {
+				${PROJECT_METADATA_FIELDS}
+			}
+		}
+		nodes(ids: $ids) {
+			... on Issue {
+				id
+				projectItems(first: 20, includeArchived: false) {
+					nodes { ${PROJECT_ITEM_FIELDS} }
+					pageInfo { hasNextPage endCursor }
+				}
+			}
+		}
+	}
+`;
+
+const ISSUE_PROJECT_ITEMS_BATCH_QUERY = `
+	query($ids: [ID!]!) {
+		nodes(ids: $ids) {
+			... on Issue {
+				id
+				projectItems(first: 20, includeArchived: false) {
+					nodes { ${PROJECT_ITEM_FIELDS} }
+					pageInfo { hasNextPage endCursor }
+				}
+			}
+		}
+	}
+`;
+
+const ISSUE_PROJECT_ITEMS_PAGE_QUERY = `
+	query($id: ID!, $after: String) {
+		node(id: $id) {
+			... on Issue {
+				id
+				projectItems(first: 20, includeArchived: false, after: $after) {
+					nodes { ${PROJECT_ITEM_FIELDS} }
+					pageInfo { hasNextPage endCursor }
+				}
+			}
+		}
+	}
+`;
+
+const PROJECT_ISSUE_BATCH_SIZE = 50;
+
 const ADD_ITEM_MUTATION = `
 	mutation($project: ID!, $content: ID!) {
 		addProjectV2ItemById(input: { projectId: $project, contentId: $content }) {
@@ -136,32 +209,25 @@ export function createProjectStatusClient({
 		'X-GitHub-Api-Version': '2022-11-28',
 		'Content-Type': 'application/json',
 	};
-	const rest = async (path, { method = 'GET', body, allowNotFound = false } = {}) => {
-		const url = `${apiRoot}/repos/${repository}${path}`;
-		const response = await fetchImpl(url, {
-			method,
-			headers,
-			...(body === undefined ? {} : { body: JSON.stringify(body) }),
-		});
-		if (allowNotFound && response.status === 404) return null;
-		if (!response.ok) {
-			throw new Error(`GITHUB_API_REQUEST_FAILED: ${method} ${new URL(url).pathname} returned ${response.status}`);
+	const request = createGitHubRequestPolicy({ fetchImpl });
+	const rest = (path, { method = 'GET', body, allowNotFound = false } = {}) => request(
+		`${apiRoot}/repos/${repository}${path}`,
+		{ method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) },
+		{ readOnly: method === 'GET', allowNotFound },
+	);
+	const graphql = (query, variables) => request(`${apiRoot}/graphql`, {
+		method: 'POST', headers, body: JSON.stringify({ query, variables }),
+	}, { graphql: true, readOnly: isReadOnlyGraphQL(query) });
+
+	const parseProjectMetadata = (project) => {
+		if (!project) throw new Error('PROJECT_NOT_FOUND_OR_UNAVAILABLE');
+		const statusField = project.fields.nodes.find((field) => field.name === 'Status' && field.options);
+		if (!statusField) throw new Error('PROJECT_STATUS_FIELD_NOT_FOUND');
+		const options = new Map(statusField.options.map((option) => [option.name, option.id]));
+		for (const status of PROJECT_STATUSES) {
+			if (!options.has(status)) throw new Error(`PROJECT_STATUS_OPTION_NOT_FOUND: ${status}`);
 		}
-		if (response.status === 204) return null;
-		return response.json();
-	};
-	const graphql = async (query, variables) => {
-		const url = `${apiRoot}/graphql`;
-		const response = await fetchImpl(url, { method: 'POST', headers, body: JSON.stringify({ query, variables }) });
-		if (!response.ok) {
-			throw new Error(`GITHUB_GRAPHQL_REQUEST_FAILED: returned ${response.status}`);
-		}
-		const result = await response.json();
-		if (result.errors?.length) {
-			const messages = result.errors.map((error) => error.message).join('; ');
-			throw new Error(`GITHUB_GRAPHQL_REQUEST_FAILED: ${messages}`);
-		}
-		return result.data;
+		return { id: project.id, statusField, options };
 	};
 
 	const getProject = async () => {
@@ -176,33 +242,89 @@ export function createProjectStatusClient({
 			after = project.items.pageInfo.hasNextPage ? project.items.pageInfo.endCursor : null;
 		} while (after);
 
-		const statusField = project.fields.nodes.find((field) => field.name === 'Status' && field.options);
-		if (!statusField) throw new Error('PROJECT_STATUS_FIELD_NOT_FOUND');
-		const options = new Map(statusField.options.map((option) => [option.name, option.id]));
-		for (const status of PROJECT_STATUSES) {
-			if (!options.has(status)) throw new Error(`PROJECT_STATUS_OPTION_NOT_FOUND: ${status}`);
+		return { ...parseProjectMetadata(project), items };
+	};
+
+	const getProjectForIssues = async (issueNodeIds) => {
+		const ids = [...new Set(issueNodeIds.filter((id) => typeof id === 'string' && id))];
+		let meta = null;
+		const items = [];
+		const collectIssueItems = async (node) => {
+			if (!node?.id || !node.projectItems) return;
+			const entries = [...node.projectItems.nodes];
+			let page = node.projectItems.pageInfo;
+			while (page?.hasNextPage) {
+				const next = await graphql(ISSUE_PROJECT_ITEMS_PAGE_QUERY, { id: node.id, after: page.endCursor });
+				const connection = next.node?.projectItems;
+				if (!connection) break;
+				entries.push(...connection.nodes);
+				page = connection.pageInfo;
+			}
+			for (const entry of entries) {
+				if (entry.project?.id === meta.id) {
+					items.push({ id: entry.id, content: { id: node.id }, fieldValues: entry.fieldValues });
+				}
+			}
+		};
+		for (let offset = 0; offset < ids.length || !meta; offset += PROJECT_ISSUE_BATCH_SIZE) {
+			const batch = ids.slice(offset, offset + PROJECT_ISSUE_BATCH_SIZE);
+			const data = !meta
+				? await graphql(PROJECT_FOR_ISSUES_QUERY, { login: projectOwner, number: projectNumber, ids: batch })
+				: await graphql(ISSUE_PROJECT_ITEMS_BATCH_QUERY, { ids: batch });
+			if (!meta) meta = parseProjectMetadata(data.user?.projectV2);
+			for (const node of data.nodes ?? []) await collectIssueItems(node);
+			if (offset + PROJECT_ISSUE_BATCH_SIZE >= ids.length) break;
 		}
-		return { id: project.id, statusField, options, items };
+		return { ...meta, items };
 	};
 
 	const setProjectStatus = async (project, itemId, status, previousStatus) => {
 		if (status === previousStatus) return false;
-		await graphql(UPDATE_STATUS_MUTATION, {
-			project: project.id,
-			item: itemId,
-			field: project.statusField.id,
-			option: project.options.get(status),
-		});
+		try {
+			await graphql(UPDATE_STATUS_MUTATION, {
+				project: project.id,
+				item: itemId,
+				field: project.statusField.id,
+				option: project.options.get(status),
+			});
+		} catch {
+			// A fresh observation is not a lock or proof of who made the change.
+			// Do not replay this mutation, even when the desired value is absent.
+			let observed = 'unavailable';
+			try {
+				const refreshed = await getProject();
+				if (refreshed.id === project.id && refreshed.statusField.id === project.statusField.id) {
+					const item = refreshed.items.find((entry) => entry.id === itemId);
+					observed = !item ? 'missing' : statusValue(item, refreshed.statusField.id) === status ? 'desired' : 'different';
+				}
+			} catch { /* Report the original failure even if the read fails. */ }
+			throw new Error(`PARTIAL_STATUS_SYNC: project observation=${observed}`);
+		}
 		return true;
 	};
 
 	const setIssueStatusLabel = async (issue, status) => {
 		const changes = statusLabelChanges(issueLabels(issue), status);
-		if (changes.add.length) {
-			await rest(`/issues/${issue.number}/labels`, { method: 'POST', body: { labels: changes.add } });
-		}
-		for (const label of changes.remove) {
-			await rest(`/issues/${issue.number}/labels/${encodeURIComponent(label)}`, { method: 'DELETE' });
+		let completed = 0;
+		try {
+			if (changes.add.length) {
+				await rest(`/issues/${issue.number}/labels`, { method: 'POST', body: { labels: changes.add } });
+				completed += 1;
+			}
+			for (const label of changes.remove) {
+				await rest(`/issues/${issue.number}/labels/${encodeURIComponent(label)}`, { method: 'DELETE', allowNotFound: true });
+				completed += 1;
+			}
+		} catch {
+			// Observation is point-in-time only; never replay or overwrite a newer decision.
+			let observed = 'unavailable';
+			try {
+				const current = await rest(`/issues/${issue.number}`);
+				observed = !current ? 'unavailable' : current.state === 'closed' ? 'closed'
+					: statusLabelChanges(issueLabels(current), status).add.length === 0
+						&& statusLabelChanges(issueLabels(current), status).remove.length === 0 ? 'desired' : 'different';
+			} catch { /* Preserve the original partial failure. */ }
+			throw new Error(`PARTIAL_STATUS_SYNC: labels completed=${completed} observation=${observed}`);
 		}
 	};
 
@@ -222,6 +344,7 @@ export function createProjectStatusClient({
 
 	return {
 		getProject,
+		getProjectForIssues,
 		readIssue: (number, options) => rest(`/issues/${number}`, options),
 		setIssueStatusLabel,
 		setProjectStatus,

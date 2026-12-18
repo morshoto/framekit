@@ -56,6 +56,9 @@ implementation subpaths are not stable package APIs.
 
 Start the deterministic in-memory MCP server from the repository root:
 
+The server uses the official MCP TypeScript SDK v2 with stdio transport. The
+existing Codex and Claude Code registration commands below remain applicable.
+
 ```sh
 pnpm run mcp
 ```
@@ -72,6 +75,625 @@ project. `FRAMEKIT_FINAL_CUT_SOCKET` selects the local Workflow Extension
 socket. Inspect the reported capabilities before choosing an operation. A
 ready metadata-only bridge does not imply canonical timeline read or write.
 
+### Optional local OpenTelemetry metrics
+
+Use `framekit telemetry status` to see the requested behavior for the current
+shell and state directory. `framekit telemetry enable --local` saves the local
+preference. `framekit telemetry enable --production` shows the disclosure and
+the command for explicitly accepting the current policy. The current release
+keeps production off even when you save consent.
+
+Production telemetry is limited to aggregate workflow and reliability counts
+and timings. It excludes prompts, paths, media, and persistent identifiers.
+`framekit telemetry disable` saves an off preference, drops queued telemetry
+and cancels active requests where possible. In-flight data may already have
+reached the collector. Aggregates already received cannot be recalled
+individually. Restart a running MCP process to apply a new enabled preference.
+
+The preference is stored in `telemetry-consent.json` under
+`FRAMEKIT_STATE_DIR` or `~/.framekit`. A saved disable or an explicit
+`FRAMEKIT_TELEMETRY_MODE=off` takes priority. Missing state starts off unless
+you explicitly select local with `FRAMEKIT_TELEMETRY_MODE=local`. Malformed or
+outdated state disables exports until you save a fresh preference.
+
+MCP telemetry is disabled by default (`FRAMEKIT_TELEMETRY_MODE=off`), sends
+zero network requests, and adds no background timers. For local contributor
+debugging or QA, start the pinned local stack from the repository root. Use
+Docker Desktop with Compose v2 or Docker Engine 28+ with the Compose v2
+plugin. The first run downloads the pinned images. Source and npm smoke tests
+also need the repository's Node.js and pnpm toolchain.
+
+```sh
+docker compose -f observability/local/compose.yaml up -d --wait
+```
+
+| Loopback address | Service |
+| --- | --- |
+| `http://127.0.0.1:3000` | Grafana dashboard with local anonymous Viewer access |
+| `http://127.0.0.1:4318/v1/metrics` | OpenTelemetry Collector, OTLP/HTTP JSON |
+| `http://127.0.0.1:9090` | Prometheus read-only host endpoint and query API |
+
+The Collector, Prometheus, and Grafana share an internal Docker network. The
+loopback gateway forwards to fixed local services, and the Collector forwards
+metrics only to Prometheus. The all-in-one Grafana LGTM image bundles Loki,
+Tempo, and external export options, so this stack uses separate services to
+provision only the metrics pipeline supported by Framekit. It requires no
+account or credentials. Prometheus retains metrics for seven days.
+
+To send metrics from a synthetic source MCP session, start the server for
+your MCP client with:
+
+```sh
+FRAMEKIT_EDITOR=fixture FRAMEKIT_TELEMETRY_MODE=local \
+FRAMEKIT_TELEMETRY_OTLP_ENDPOINT=http://127.0.0.1:4318/v1/metrics \
+pnpm run mcp
+```
+
+Only credential-free `http:` loopback endpoints are accepted in local mode.
+`localhost` connects directly to `127.0.0.1` and IPv6 collectors use `[::1]`.
+Redirect responses are discarded. Non-loopback endpoints, unsupported
+modes, and `production` mode fail closed to `off`. Export failures and
+unreachable collectors drop batches silently without altering MCP tool results
+or stdio output. Telemetry records only bounded registry metrics from
+[ADR 0940](./adr/0940-telemetry-architecture-and-privacy.md) and never proves
+native receiver terminality or releases native reservations. Production
+consent UX, CLI commands, and cloud ingestion remain disabled until downstream
+milestones.
+
+Grafana's **Framekit MCP observability** dashboard groups tool counts,
+outcomes, p95 latency, render verification, native uncertainty, and server
+starts by package version. Server starts also show the installation channel.
+An empty panel means there are no recent samples for that query. For exact
+counts, run one fixture per fresh store. Equal versions and matching metric
+labels share series across sessions.
+
+#### Verify and reset local metrics
+
+From the repository root, install the frozen dependencies and run the
+fixture on a fresh stack:
+
+```sh
+pnpm install --frozen-lockfile
+node observability/local/smoke.mjs
+curl -fsS --get http://127.0.0.1:9090/api/v1/query \
+  --data-urlencode 'query=sum(framekit_mcp_tool_executions_total)'
+```
+
+The fixture checks one MCP startup, two successful connection calls, one
+invalid speech request, matching latency histogram counts, and Grafana
+provisioning. It prints the exact PromQL and observed counts as JSON.
+
+To verify an npm candidate, build the tarball, install it into a temporary
+consumer, and reset the store before running the same fixture:
+
+```sh
+candidate=$(mktemp -d)
+git rev-parse HEAD
+pnpm pack --pack-destination "$candidate"
+openssl dgst -sha256 "$candidate"/*.tgz
+npm install --ignore-scripts --no-audit --no-fund \
+  --prefix "$candidate/consumer" "$candidate"/*.tgz
+docker compose -f observability/local/compose.yaml down --volumes
+docker compose -f observability/local/compose.yaml up -d --wait
+node observability/local/smoke.mjs --empty
+node observability/local/smoke.mjs --npm \
+  "$candidate/consumer/node_modules/@morshoto/framekit/bin/framekit.mjs"
+```
+
+Use a tarball built from a commit containing #941 or an npm release that
+includes the same instrumentation. The published `@morshoto/framekit@0.3.0`
+predates telemetry. The candidate can also carry version `0.3.0`, so record
+its Git commit and archive SHA-256 when collecting evidence.
+
+Use `docker compose -f observability/local/compose.yaml down --volumes` to
+delete the stack's metrics and Grafana state. Use `down` without
+`--volumes` to preserve both. If startup fails, check whether ports 3000,
+4318, or 9090 are occupied and run
+`docker compose -f observability/local/compose.yaml logs --tail=50`.
+If data is absent, check the fixture's startup and query results and confirm
+that the MCP process inherited local telemetry mode.
+
+Invalid MCP tool arguments return an error result with a JSON text payload
+containing `code: "INPUT_INVALID"` and an actionable `message`. Correct the
+named arguments using the tool's published input schema before retrying. Execute
+operations requiring approval still require a preview and `approved: true`.
+
+### Export a Framekit project to FCPXML
+
+Export the current saved revision of a Framekit-owned project to a new file.
+Use the project ID returned by `headless.project.list` and the same
+`FRAMEKIT_STATE_DIR` as the MCP session that created it.
+
+```sh
+framekit export fcpxml --project PROJECT_ID --output ./delivery.fcpxml
+```
+
+The command verifies the written artifact and uses a versioned project
+identity. It requires FFmpeg and FFprobe for local source verification when
+the project contains registered media. It leaves importing and playback to
+Final Cut Pro. Use `--json` to receive the artifact, revision provenance and
+coverage as JSON.
+
+After repeated successful interactive exports, Framekit may ask whether
+you would like to star the repository. The preference is stored locally
+and the command makes no GitHub status request. Choose **Don't ask again**
+or set `FRAMEKIT_STAR_PROMPT=off` to disable the prompt. MCP, JSON output,
+redirected terminals, CI, and QA omit it.
+
+### Create an edit from JSON
+
+An MCP client can turn an AI-authored edit into a Framekit-owned project and a
+new editable FCPXML file without starting Final Cut Pro. Install FFmpeg and
+ffprobe to register local sources. Start the MCP server in headless mode, then:
+
+1. Call `headless.project.create` with a required `timeline` Timeline IR object
+   containing `schemaVersion: 1`, `project` (`id`, `name`), `sequence` (`id`,
+   `name`, `durationTime`, `frameDuration`, `occurrences`, `storyElements`,
+   `markers`, `captions`), `resources`, and `revision` (`id`, `sequence`,
+   `timestamp`). Omitted or structurally invalid arguments return
+   `INPUT_INVALID`; semantically invalid Timeline IR values return
+   `TIMELINE_IR_INVALID` (or `HEADLESS_PROJECT_INVALID` for unsafe project IDs).
+   For example, use the timeline below; choose fresh project and sequence IDs
+   for each edit.
+2. Call `headless.media.register` for each local video and audio file. Pass the
+   current `expectedRevision` each time and use the returned revision in the
+   next call. Save each returned `resource.id`; filenames are not identities.
+3. Replace the three media ID placeholders in the edit below with those IDs.
+   Call `headless.edit-json.preview` with `projectId`, `sequenceId`, the latest
+   `expectedRevision`, and the edit as `edit`. Review its proposed timeline.
+4. Call `headless.edit-json.execute` with the same arguments, `approved: true`,
+   and the `planDigest` returned by preview. Use the returned
+   `after.timeline.revision` as `expectedRevision` for
+   `headless.fcpxml.export`; provide a new output path and an explicit Final Cut
+   target with `materialization: "versioned"`.
+
+To review a creative brief for a headless project, call `headless.brief.create`
+with `projectId`, `sequenceId`, the current `expectedRevision`, and `brief`.
+For each required content item, provide source coverage with the registered
+resource ID, its SHA-256 `sourceDigest`, and a start and end time in seconds.
+Use `headless.brief.inspect` to review missing decisions and coverage. Once the
+user has reviewed and explicitly confirmed the brief, call `headless.brief.accept`
+with the same target, the returned `record.digest` as `expectedDigest`, and
+`confirmed: true`. Use `headless.brief.revise` with the current digest and the
+updated brief to return it to draft. If a source or revision changes, inspect
+and revise against the current project before accepting again.
+Guarded use of an accepted brief requires the accepted project revision and
+timeline to match the current project. Reaccept the reviewed brief after a
+project change. The existing headless edit tools do not enforce brief acceptance
+or bind it to an edit approval. The guard is a foundation for a downstream
+integration, not a gate on those tools. Cooperating headless project writers are
+excluded during a guarded operation; external source changes and native operations
+require their own verification and operation-specific authorization.
+For a project-bound accepted brief, `headless.brief.inspect-timeline-coverage`
+reports whether each required source range appears in the current headless
+timeline, including across split occurrences. It checks source identity and
+timeline placement at that moment; it does not establish the meaning, visibility,
+audibility, rendered output, or native acceptance of that content.
+`headless.brief.inspect-render` compares a reverified render's duration and
+aspect ratio to an accepted brief bound to the same project revision and
+timeline. Source and caption conformance remain unavailable. For a brief that
+requires background music, a reverified output with no audio stream or a
+negative-infinite decoded true peak fails the music check. Non-silent output
+does not establish that music is present or audible, so that check otherwise
+remains unavailable. The result does not authenticate the editing approval
+chain or establish native acceptance.
+When the artifact is bound and reverified, the response also includes per-source
+`timelineCoverage` for that exact render plan. A `missing` range identifies a
+timeline gap for review; `present` only means the source range is placed in the
+timeline and does not establish what is visible or audible in the output.
+The `timelineMusic` list reports music-role occurrences, their placement,
+enabled state and uniquely registered source digest in that same bound timeline. An empty list means no occurrence has
+the music role; other source audio may still contain music. This list does not
+verify the content or audibility of the rendered mix. For up to four music
+occurrences, `sourceSignal` reports `silent` only when the exact source range
+decodes to digital zero, `nonzero` when it contains a nonzero sample, or
+`unavailable` when it cannot be measured. The check requires one mono or stereo
+audio stream with zero start offset, sample-aligned bounds and at most 32 MiB of
+decoded samples; it checks the source digest before and after decoding. It does
+not establish that the source is music or that it is audible in the output.
+For a background-music brief, the music check explains when there is no
+music-role occurrence, all such occurrences are disabled, or an enabled source
+range is digitally silent. These findings require review and do not establish
+whether another source supplies music. The list is also included in
+`headless.evidence.inspect` when the artifact and edit observations are bound.
+The overall result is `failed` when the reverified duration or aspect ratio does
+not match, or a required source range is missing from the bound timeline. It is
+`incomplete` when no such failure is established but other checks remain
+unavailable; neither status certifies rendered source, music or caption content.
+For same-process headless tracking, `headless.evidence.begin` starts at an
+explicitly confirmed, accepted brief and current revision; previous project
+history is outside its scope. After separately approving edits and rendering,
+reaccept the unchanged brief at the final revision and call
+`headless.evidence.inspect` with the session and render IDs. An observed chain
+requires contiguous tracked edits including a decision-bound edit, a render
+produced in the same process, and current artifact reverification. Untracked
+changes, unavailable verification, process restart, or session expiry make the
+chain unavailable. This is not tamper-proof, human authentication, complete
+brief conformance, content review, or evidence of a Final Cut operation.
+For an aspect-ratio mismatch, `headless.brief.preview-render-correction` can
+propose smaller even output dimensions for review. It does not render or edit,
+and the sizing change can stretch or distort footage. Duration correction is
+not generated; choose and separately approve any editorial change.
+If acceptance is interrupted, the brief may report
+`BRIEF_RECONCILIATION_REQUIRED` and remains unavailable until the interrupted
+state is inspected and reconciled; do not treat it as approval for an edit.
+
+A matching source digest establishes source identity, not that the footage
+satisfies the requirement; review the content separately. Brief acceptance does
+not authorize or apply timeline edits and is not evidence of a Final Cut import.
+
+For a review-only integrated proposal, call `headless.decision.plan` with
+`projectId`, `timelineId`, the current `revision`, the target `occurrenceId`,
+caption grouping options, and music placement and context options.
+`headless.decision.plan` requires an existing placed timeline occurrence; if the
+timeline is empty, it fails closed with `status: "unavailable"`,
+`code: "EMPTY_TIMELINE"`, and a `nextStep` directing you to place initial source
+media first with `headless.edit.approved-preview` and
+`headless.edit.approved-execute` before re-accepting the brief, re-pinning
+analysis for the new revision, and planning. Pass the
+`ref` from `headless.analysis.pin` as `speechRef`, `vadRef`, or `audioRef` as
+appropriate. The server loads the current project and accepted brief; it
+rejects stale targets, mismatched configured analyzer descriptors, missing or
+changed pinned evidence, relevant changes to
+the current analysis index, and brief or project changes observed during planning. Review the returned decisions and warnings. If no safe cut is proposed, warnings can identify low-confidence words or a VAD-bounded pause that is too short; they are not proof that all speech was recognized. When VAD only partially overlaps an adjacent transcript word, a candidate retains both transcript and VAD boundaries, carries reduced confidence, and requires careful listening and review.
+To review a shorter retained pause, set `pauseMarginSeconds` from 0.1 to 0.2
+seconds in the decision input. The default is 0.2 seconds on each speech
+boundary. A smaller value reduces the cushion and adds a listening warning;
+the requested value changes the plan digest and must be included in the
+separate preview. Transcript, VAD and protected ranges remain excluded, but
+their timing estimates can be wrong and require human review. A warning may also flag a possible spoken correction when a recognized “no” follows a comma; it is a heuristic for review, can be wrong, and does not propose a correction cut.
+
+Set `includeFillerObservations: true` with a pinned `speechRef` to list
+potential fillers in the target occurrence. These observations report the
+recognized word, confidence and source/timeline ranges; they are not safe
+removals or executable edits. A detected overlap with a speech-protected
+segment is marked, while other protection is not evaluated. Partial or missing
+speech evidence does not produce observations. Transcription may omit fillers,
+so an empty list does not establish that no fillers were spoken. Review the
+actual speech, protection and context separately before considering any edit.
+To review an agent-suggested range, provide `agentCutProposals` with exact
+sequence `startTime`, `durationTime`, a rationale and an `intent` of `silence`,
+`filler` or `semantic`, plus complete pinned
+`speechRef` and `vadRef`. The plan reports overlapping recognized words and
+VAD speech, withholds protected or required source coverage, and keeps these
+proposals distinct from native cuts. Candidate boundaries inside recognized words
+are rejected without shifting the proposed range; silence or filler intents that
+conflict with recognized speech are rejected. Remaining candidates identify
+filler, semantic speech, VAD-only speech, or apparent silence as unverified;
+word times are estimates and missing or uncertain speech is not proof of safety.
+A frame-aligned proposal may touch either occurrence edge but cannot remove the
+entire occurrence.
+Use the headless decision preview and separate approval only after
+reviewing the speech and intended edit; this does not authorize native edits.
+
+If frame sampling cannot form safe caption groups around short words, the
+plan identifies the affected transcript words in a `caption-unavailable`
+decision and retains other independently reviewable decisions. No captions are
+proposed in that case. Adjust the grouping or review the speech and timing;
+stale or mismatched evidence is still rejected.
+
+To correct a recognized word in the caption proposal, supply
+`caption.wordCorrections` entries with the transcript `wordIndex` and replacement
+`text`. The plan keeps the original text, timing and analysis reference visible;
+the correction itself still requires review and changes the plan digest. It does
+not alter the source transcript; supply it again when regenerating a plan.
+Caption preview rejects a proposed title that overlaps an existing title on
+the same lane. To replace existing titles, pass their explicit `replaceTitleIds`
+to the caption preview. Each selected title must match exactly one proposed
+caption's lane, start and duration; its identity, timing and style are retained.
+Other overlapping titles remain protected. The plan digest binds the correction,
+while the separately reviewed preview and single-use execution token bind the
+selected replacements and exact operations. Timing changes require a separate
+edit. Titles that only touch at a boundary are allowed.
+
+To omit a recognized word from the displayed captions, provide its pinned
+transcript index in `caption.omitWordIndices`. The decision plan retains the
+original word, confidence, source and sequence timing, and analysis reference
+as a `caption-word-omission` for review; it does not remove or authenticate the
+speech evidence. Omissions change the plan digest and must be supplied again
+when replanning. Omitting all mapped words proposes no caption titles. An
+omitted word cannot also be corrected or emphasized. Existing title replacement
+still requires a separately reviewed supported preview, and regrouped ranges
+may make exact replacement unavailable.
+
+Music capability and speech-presence inputs are caller-supplied context, not
+independent capability discovery or verified speech detection.
+
+For a reviewed cut, call `headless.decision.preview-cut` with the same planning
+inputs, the `planDigest`, and the zero-based `candidateIndex` of the cut in
+`decisions`. The current implementation supports contiguous primary video clips with no
+overlays, transitions, markers or other timeline content; other timelines return
+unavailable. Later clips move earlier by the selected cut duration.
+To execute it, review `headless.decision.approved-preview-cut` and pass its
+single-use `previewToken`, the project and sequence IDs, and `approved: true`
+to `headless.decision.approved-execute-cut`. The server rechecks the accepted
+brief and pinned evidence, then reloads the saved headless project. An
+`applied-unverified` result requires inspection of the edit and Undo record.
+These point-in-time checks do not establish native editing or lock media files.
+Before a later approved edit, review and accept the brief against the new project
+revision, repin any analysis references at that revision, and create a new plan
+and approval. A prior acceptance or preview token cannot authorize the next edit.
+
+For reviewed basic captions, call `headless.decision.preview-captions` with the
+same planning inputs and `planDigest`. To prepare execution, call
+`headless.decision.approved-preview-captions`, review the exact text, timing,
+and bound font, then call `headless.decision.approved-execute-captions` with
+the project and sequence IDs, returned `previewToken`, and `approved: true`.
+The token is single-use and expires after ten minutes or a server restart.
+The server rechecks the accepted brief, pinned evidence and project, and reloads
+the project after execution. An `applied-unverified` result means the edit
+committed but a subsequent verification failed; inspect the returned edit and
+Undo information. Emphasis remains a review suggestion rather than styling.
+Review transcript text and word timing even when recognition confidence is high;
+the confidence score does not verify either one.
+When outward-rounded word ranges cannot form non-overlapping groups, the plan
+may use frame-sample timing instead and warns that a caption can start up to one
+frame after a word begins. Original word timing remains available for review;
+words with no representable frame remain unavailable.
+These operations affect only the Framekit-owned headless timeline and do not
+prove editable native Final Cut titles or continuous media-file fencing.
+
+For a proposed background-music placement, call
+`headless.decision.preview-music` with the same planning inputs and returned
+`planDigest`. Supply frame-aligned rational `startTime` and `durationTime` in
+the placement and a positive headless audio track. The server rechecks the
+accepted brief, evidence, project and music source and returns the headless
+timeline preview. This preview neither approves nor executes an edit. Native
+edit support remains unavailable, and the digest is not edit authorization.
+Source audio analysis does not verify the resulting mix or dialogue audibility.
+Plans identify overlapping timeline music and warn that source audio may already
+contain music. A no-music brief with existing music occurrences requires review;
+it does not silently remove them or claim the rendered output is music-free.
+When a pinned VAD reference is supplied, the music decision also includes its
+reference and speech-overlap ranges mapped to the selected occurrence. Review
+the ranges and coverage; they do not verify the edited mix or intelligibility.
+
+To execute this supported **headless** placement, call
+`headless.decision.approved-preview-music` with the same inputs and plan digest,
+review its returned preview, then call `headless.decision.approved-execute-music`
+with the project and sequence IDs, returned `previewToken`, and `approved: true`.
+The token is single-use and expires after ten minutes or a server restart. The
+server rechecks the plan, holds the brief's cooperative writer lock during
+execution, and independently reloads the headless project. If it returns
+`applied-unverified`, the edit committed but a later readback, source or
+analysis check failed: inspect the returned edit and Undo information
+before continuing. These checks are point-in-time; they do not lock media files
+or establish native execution, dialogue audibility, or crash-atomic updates
+across project, brief and analysis stores.
+
+If an edit returns `HEADLESS_EDIT_UNCERTAIN`, a save was attempted but its
+outcome is unknown. The error includes a candidate revision and Undo ID; they
+are not proof that the edit committed. Reopen and inspect the exact project
+before deciding whether to use Undo. Do not repeat the edit based on the error
+alone. Undo checks the target, revision and recorded content before restoring.
+
+For later Timeline IR revisions that require explicit approval, call
+`headless.edit.approved-preview` with the project, sequence, current revision
+and operations. Review the result, then call `headless.edit.approved-execute`
+with the same project and sequence, `approved: true`, and its `previewToken`.
+Execution uses the stored previewed operations and rejects changed base or result
+contents, even if a revision ID is reused. The token is single-use, expires
+after ten minutes, and does not survive a server restart. Preview again
+if it expires, the server restarts, or execution fails. The existing
+`headless.edit.execute` remains available for direct revision-bound edits and
+does not require an approved preview.
+
+Headless edit previews and executions include `warnings` for primary-lane gaps
+or overlaps that prevent rendering, and for unsupported-timeline or dissolve
+FCPXML preflight failures on timelines with transitions. Review these before
+committing; an empty list does not guarantee every render or export will succeed.
+
+For render-only rough cuts, call `headless.rough-cut.preview` with the project,
+sequence, semantic plan, and `render` parameters, omitting `fcpxml`. The preview
+reports FCPXML as `not-requested`. Execute the same request with `approved: true`
+and its `planDigest` to commit and render without an FCPXML artifact. To export,
+include `fcpxml` with a path and explicit target in both calls; adding or removing
+the target requires a new preview because the digest binds the output intent.
+
+To visually review a completed headless render, call `headless.render.frames`
+with its `renderId` and either `times` (1–12 seconds values) or `titleOffset`
+(start with `0`) to sample each title in pages of up to 12. With `titleOffset`,
+`titlePhase` selects `early`, `middle` (the default), or `late`, at 10%, 50%,
+or 90% of each title's duration. Request all three and additional `times` at
+cuts or background changes; these are still samples, not continuous coverage.
+The result contains ordered PNG images and matching title IDs, text and times;
+use `nextTitleOffset` while `hasMore` is true. The tool checks the render before
+and after extraction and returns no images if the artifact changed. Inspect
+all pages for face overlap and contrast, revise the edit through the normal
+preview and approval flow when needed, then inspect the new render again. These
+images sample the actual output, but do not show motion, audio, all frames or
+native Final Cut behavior. Extraction verifies the presentation timestamp of
+the frame containing each requested time and fails if it cannot be established.
+
+For a semantic rough-cut plan, `headless.rough-cut.preview` also returns an MCP
+PNG image and storyboard metadata alongside the existing JSON preview. The
+sheet samples each primary shot start and each title midpoint in chronological
+order; metadata identifies each sample's timeline and source time, media
+digest, proposed revision, and plan digest. Inspect the image, revise the plan
+or operations if needed, and preview again before executing with the new
+digest and explicit approval. Preview does not change the project or source
+media. A later rough cut appends its shots to the existing primary storyline;
+it does not replace earlier edits. Use the current revision and review the new
+preview before executing. The sheet is limited to 12 samples and a maximum of 640 × 360 pixels per
+sample. It does not show motion or audio, and frame-rate conversion can select
+a nearby source frame. Unsupported visual compositions or sample limits return
+JSON and a plan digest without an image; `storyboardUnavailable` explains why.
+FFmpeg and its drawtext support are required for storyboard rendering.
+
+Publishing an approved rough cut requires its verified video and FCPXML to
+remain as regular files at their approved paths with unchanged contents;
+symbolic links are not accepted. The publish preview's
+`sourceProof.renderArtifact` reports the checked video path, SHA-256 digest,
+and byte count; `sourceProof.renderer` reports the renderer identity recorded at
+execution. Older rough-cut execution records without a verified video or
+renderer identity cannot be published. Restore the project to its pre-execution state,
+or recreate the intended edit in a fresh project, then use new output paths and
+run a new approved preview and execution to create current evidence.
+Publication also rejects a saved render plan or verification record that does
+not match the approved timeline, revision, target and output, including for
+edits without titles.
+
+Headless title rendering checks glyph coverage in the selected font and fails
+when a glyph is missing or a variation or joined sequence cannot be verified.
+It also rejects titles whose measured horizontal or conservative vertical font
+bounds cannot fit the requested output and position. This check is not a visual
+verification: inspect the rendered text, including line breaks and edges.
+Set `FRAMEKIT_RENDER_FONT` to a suitable font file when the default lacks the
+needed characters. An unavailable configured font fails rendering instead of
+falling back to another font. Rough-cut previews with titles require a renderer
+that can inspect the selected font and cover the requested characters. The preview
+binds the font digest, family, face and renderer identity; execution rejects a changed font and
+renders from a checked copy. The video and FCPXML output paths must not replace that font, including
+through an alias. Publish verification checks the saved render's font binding
+against the approval and reports the verified headless font digest and renderer.
+The rough-cut FCPXML requests the same family and face and records the font digest;
+it reports native font availability as unverified until checked on the Final Cut target.
+Title-bearing approvals created before font and face binding
+must be previewed again. A storyboard using a different or unverified font is
+reported unavailable. Glyph coverage alone does not establish visual correctness
+or shaping. Unstyled titles use a canvas-scaled size (44 pixels at 720p) and a
+black outline in headless renders; titles with only an explicit font size retain
+the outline. Unstyled, unpositioned titles use a centered baseline; unpositioned
+titles with a style object center the text box vertically.
+Storyboards reject timelines containing styled or positioned titles, including titles
+with only a font size. The outline is not encoded in FCPXML; native
+Final Cut appearance remains unverified. Explicitly styled or positioned titles
+retain their requested settings.
+For standalone FCPXML export, a positioned basic title is represented by a
+height-normalized title transform using the project video format. Export fails
+if format dimensions are unavailable or primary video dimensions differ. Native
+position and round-trip behavior remain unverified; styled titles remain unsupported
+by this exporter.
+
+For a headless cross-dissolve, the incoming source must have a pre-roll handle
+at least as long as the transition. The blend uses that handle before the cut,
+while frames and audio after the cut retain the approved source timing. The
+renderer rejects insufficient handles before writing the output.
+For explicitly tagged limited-range BT.709 video, the headless dissolve uses
+linear-light blending with frame-center sampling. Before a dissolve handoff,
+Framekit re-probes referenced media and rejects metadata that differs from the
+stored registration. FCPXML handoff supports one dissolve between two primary
+clips with explicitly tagged limited-range BT.709 video and either matched
+mono 48 kHz audio or no clip audio; independent audio must also be mono at
+48 kHz. Other combinations fail before handoff.
+
+When all used audio streams are mono, the headless mono output applies a
+−3.01 dB adjustment after mixing. This matches the standard mono downmix of
+the tested 48 kHz Final Cut stereo reference; other input channel layouts
+retain their existing headless behavior and are not covered by that result.
+
+Headless render verification measures the first output audio stream's decoded
+true peak using FFmpeg. The reported peak must be below 0 dBFS; a value rounded
+to 0.0 dBFS fails conservatively. If verification reports an excessive peak,
+reduce the mix gain and render again. A measurement failure also fails
+verification. Silent audio is accepted.
+
+It also counts decoded video frames and compares the count with the requested
+frame rate and timeline duration. An exact whole-frame count must match; when
+the requested duration contains a fractional frame, either adjacent whole-frame
+count is accepted. The output container duration must be within one requested
+output frame of the timeline. A missing or mismatched count or excessive
+duration fails verification. Counting frames decodes the video and can increase
+verification time for long outputs.
+
+For a timeline of 0.2 to 120 seconds with up to 32 contiguous, untransformed
+video clips and no titles or transitions, verification also compares black
+output intervals of at least 0.2 seconds with the corresponding unchanged
+registered source ranges. It rejects an interval when the source is
+substantially non-black; intentional black source ranges are allowed. This
+narrow comparison does not verify visual content in other timelines or prove
+that a non-black output matches its source. The comparison is limited to eight
+source-range pieces and 30 seconds of analysis; a black interval that crosses a
+clip boundary with a piece under 0.2 seconds cannot be compared. If the
+comparison cannot complete, verification is unavailable.
+
+Empty `timeline` for step 1:
+
+```json
+{
+  "schemaVersion": 1,
+  "project": { "id": "example-project", "name": "My edit" },
+  "sequence": {
+    "id": "example-sequence", "name": "My edit",
+    "durationTime": { "value": "0", "timescale": "1" },
+    "frameDuration": { "value": "1", "timescale": "30" },
+    "occurrences": [], "storyElements": [], "markers": [], "captions": [],
+    "titles": [], "transitions": []
+  },
+  "resources": [],
+  "revision": { "id": "initial", "sequence": 0, "timestamp": "2026-01-01T00:00:00.000Z" }
+}
+```
+
+Example `edit` for step 3, with two one-second clips and a two-second music bed:
+
+Version 1 requires at least one clip; `title` and `music` are independently
+optional. When present, each section must satisfy its normal validation rules.
+An individual video clip may specify `nativeAudioRole` as `dialogue` or a
+`dialogue` subrole such as `dialogue.alternate` when its registered source has
+exactly one audio stream. Framekit re-probes the source before accepting the role
+and before rendering or export, rejecting changed or unverifiable metadata. The
+role is included in the approved preview and exported FCPXML; omitting it leaves
+the native role unspecified. Tabs, carriage returns and newlines are rejected
+because XML would normalize them.
+
+New or changed local connected audio in headless edits requires exactly one audio
+stream with verified bounds covering the requested source range. Rough-cut output,
+FCPXML export, headless rendering and publication proof require those bounds for
+all local connected audio. Files with ambiguous streams or unavailable bounds are
+rejected. Framekit re-probes referenced connected audio and rejects metadata that
+differs from the registered source. Older registrations without stream bounds
+need to be registered in a new project. Music `gainDb` must be between -60 and +12 dB
+inclusive. This bound does not guarantee that the combined audio mix avoids
+clipping.
+
+```json
+{
+  "schemaVersion": 1,
+  "clips": [
+    { "id": "shot-1", "mediaId": "VIDEO_ID_1", "sourceStartTime": { "value": "0", "timescale": "1" }, "durationTime": { "value": "1", "timescale": "1" } },
+    { "id": "shot-2", "mediaId": "VIDEO_ID_2", "sourceStartTime": { "value": "1", "timescale": "1" }, "durationTime": { "value": "1", "timescale": "1" } }
+  ],
+  "title": { "id": "opening", "text": "Hello", "startTime": { "value": "0", "timescale": "1" }, "durationTime": { "value": "1", "timescale": "1" } },
+  "music": { "id": "bed", "mediaId": "AUDIO_ID", "sourceStartTime": { "value": "0", "timescale": "1" }, "startTime": { "value": "0", "timescale": "1" }, "durationTime": { "value": "2", "timescale": "1" }, "gainDb": -12 }
+}
+```
+
+For step 4, an export request has this shape; use the revision returned by the
+execute call and choose a new file path and unique target IDs:
+
+```json
+{
+  "projectId": "example-project", "sequenceId": "example-sequence",
+  "expectedRevision": { "id": "EXECUTED_REVISION_ID", "sequence": 4, "timestamp": "EXECUTED_REVISION_TIMESTAMP" },
+  "outputPath": "/path/to/new-edit.fcpxml",
+  "target": { "provider": "final-cut", "libraryUid": "my-library", "eventUid": "my-event", "projectUid": "my-project-v1", "sequenceUid": "my-sequence-v1", "materialization": "versioned" }
+}
+```
+
+Copy the complete revision object from the execute result; the revision values
+above are placeholders, not a fixed sequence number.
+
+Times are exact rational seconds and must align to the sequence frame grid.
+Video source starts and durations must also align to the registered source frame
+rate; source ranges must fit the probed video stream. If stream bounds are unavailable,
+register the source in a new project or use media with probeable stream timing.
+Version 1 supports an
+ordered primary video sequence, one basic unstyled title contained in a single
+clip, and one audio-only music source with static gain. The edit requires an
+empty timeline; styling, unsupported effects, stale revisions, changed media,
+and invalid or ambiguous sources are rejected. Preview and execute check
+FCPXML support before committing an edit. For a title, preview selects a font
+covering its text and binds its face and file digest to the edit. If the font
+changes, preview the edit again; later rendering and FCPXML export also reject
+a changed bound font. Standalone rendering and FCPXML export reject titles
+without a bound font; create a new previewed edit to bind one. Rough-cut
+execution already produces its approved video and FCPXML, but its canonical
+titles may need a bound-font edit before a separate render or export. The exported FCPXML requests that face, but its availability
+on the Final Cut target remains unverified. The resulting file is a candidate
+for manual import: artifact verification does not prove Final Cut import,
+playback, editability, or video export.
+
 ### Optional analysis providers
 
 Optional local analysis commands are selected with
@@ -81,6 +703,148 @@ receives one JSON request on standard input and returns a typed JSON result on
 standard output. `FRAMEKIT_ANALYZER_TIMEOUT_MS` changes the bounded provider
 timeout. Missing providers report unavailable analysis; they do not invent
 media descriptions.
+
+For a Framekit-owned headless project, pass its `projectId` and a registered
+`mediaId` to `speech.analyze`, `audio.analyze`, or `media.understand`. Speech
+and audio also accept an optional source-relative `range`. The project is
+reopened before and after analysis, so an observed missing or changed source or
+project revision fails the request before a new understanding is saved. This is a source-file check, not proof of
+native Final Cut occurrence identity or continuous filesystem fencing.
+
+To pin existing provider-reported analysis, call `headless.analysis.pin` with
+`projectId`, `sequenceId`, the current `expectedRevision`, registered `mediaId`,
+`kind` (`speech`, `vad`, or `audio`), and a source-relative `range`. The tool
+returns a content-addressed `ref` containing source, provider, revision, range,
+and artifact identities. It checks the registered source, current project, and configured analyzer descriptor;
+missing, incomplete, inferred, or conflicting analysis is rejected. Re-analyze when the source, provider, or coverage changes; pin again for the
+current project revision.
+Pinning is not an edit approval, native occurrence proof, or proof of an edited
+mix; editing workflows must verify the reference again at their own boundary.
+
+Pin speech and audio provider/model revisions with
+`FRAMEKIT_SPEECH_ANALYZER_VERSION` and `FRAMEKIT_AUDIO_ANALYZER_VERSION`.
+To include model identity in speech provenance, set
+`FRAMEKIT_SPEECH_ANALYZER_MODEL_ID` to the exact model identity and revision. This is a declared identity; update it
+when the model changes. To additionally check one local model asset, set both
+`FRAMEKIT_SPEECH_MODEL_ASSET_PATH` to its absolute file path and
+`FRAMEKIT_SPEECH_MODEL_ASSET_SHA256` to its lowercase SHA-256. Framekit checks
+that file before and after speech analysis, when reusing cached speech, when
+pinning speech evidence, and around evidence-bound headless decision execution.
+Missing or changed bytes are rejected. This is
+point-in-time verification of the configured file: an opaque command may load
+other files or ignore it, so it does not prove the complete model that ran.
+Command providers capture their execution environment and report a
+`configurationDigest` derived from that environment, executable path and
+declared provider version. Configuration changes invalidate incompatible cached
+analysis. Raw environment values are not included in provenance. Update the
+declared version when executable or model data changes at an unchanged path.
+
+Audio results identify their measured signal with `signalScope`. Existing
+source-file providers default to `source`; those results are useful for source
+analysis but cannot verify timeline gain changes. Occurrence-aware providers
+receive an explicit `occurrenceId` and must return that same ID with
+`signalScope: occurrence`. Source-only or mismatched evidence cannot be used
+as a post-edit occurrence measurement.
+
+Audio payloads require finite loudness/peak values and nonnegative silence and
+sample counts. Malformed payloads fail `audio.analyze`; `media.understand`
+reports audio unavailable while preserving successful transcription and other
+analysis. Providers may report `sourceTimebase` as a positive rational clock and
+`signalFormat` with positive integer `sampleRate`/`channels` and an optional
+nonempty `channelLayout`. Declared range timing and format are validated and
+retained. `coverageProvenance` distinguishes provider-reported coverage from
+a runtime-inferred range; inferred coverage does not establish observed evidence.
+
+For source-file loudness in a checkout, the optional
+`apps/mcp-server/runtime/ffmpeg-audio-backend.py` command requires Python 3,
+`ffmpeg` and `ffprobe` on `PATH`. Select it with `FRAMEKIT_AUDIO_ANALYZER` and
+pin the installed FFmpeg and backend versions as part of your environment. Set
+`FRAMEKIT_AUDIO_ANALYZER_VERSION` to record that provider version in analysis
+provenance. The
+executable also ships in the package's MCP runtime assets. It measures one
+mono/stereo source audio stream with zero stream offset, returning integrated
+LUFS, oversampled true peak and silence below -60 dB for at least 100 ms.
+Requested bounds are quantized inward to sample coordinates; decoded coverage,
+measured ranges, source clock and channel format are retained. Ambiguous
+streams, short/silent or truncated signals and invalid tool output are
+unavailable. Occurrence/output requests are rejected before media tools run;
+this source measurement cannot verify a timeline gain change.
+
+The existing Whisper backend can optionally run local Silero VAD. Install
+`silero-vad`/PyTorch and provide a local JIT model through
+`FRAMEKIT_SILERO_VAD_MODEL` plus its required SHA-256 in
+`FRAMEKIT_SILERO_VAD_SHA256`; the backend never downloads a model. When both
+are set, Framekit also rechecks the VAD file at the provider evidence
+checkpoints. The VAD path must be absolute. As with speech assets, this does
+not prove that an arbitrary command used the file. Include the
+package/model/backend revisions in `FRAMEKIT_SPEECH_ANALYZER_VERSION`.
+For an npm installation, the executables are under
+`node_modules/@morshoto/framekit/dist-package/apps/mcp-server/runtime/`:
+set `FRAMEKIT_SPEECH_ANALYZER` to `speech-analyzer-wrapper.mjs`,
+`FRAMEKIT_SPEECH_BACKEND` to `whisper-speech-backend.py`, and
+`FRAMEKIT_AUDIO_ANALYZER` to `ffmpeg-audio-backend.py`. Put the Python
+environment containing the selected Whisper and optional Silero dependencies
+on `PATH`, and set `FRAMEKIT_WHISPER_MODEL` to a locally prepared model.
+For example, from a directory with a local npm installation on Apple silicon:
+
+```sh
+python3 -m venv .venv-framekit-analysis
+. .venv-framekit-analysis/bin/activate
+python -m pip install 'mlx-whisper==0.4.3' 'silero-vad==6.3' 'torch==2.15.0'
+runtime="$(npm root)/@morshoto/framekit/dist-package/apps/mcp-server/runtime"
+export FRAMEKIT_SPEECH_ANALYZER="$runtime/speech-analyzer-wrapper.mjs"
+export FRAMEKIT_SPEECH_BACKEND="$runtime/whisper-speech-backend.py"
+export FRAMEKIT_AUDIO_ANALYZER="$runtime/ffmpeg-audio-backend.py"
+export FRAMEKIT_WHISPER_BACKEND=mlx-whisper
+export FRAMEKIT_WHISPER_MODEL="/absolute/path/to/prepared-local-model"
+export FRAMEKIT_SPEECH_ANALYZER_VERSION="mlx-whisper-0.4.3:YOUR_MODEL_REVISION:silero-6.3"
+export FRAMEKIT_SPEECH_ANALYZER_MODEL_ID="YOUR_MODEL_REVISION"
+export FRAMEKIT_AUDIO_ANALYZER_VERSION="YOUR_FFMPEG_AND_BACKEND_VERSION"
+export FRAMEKIT_SILERO_VAD_MODEL="$(python -c 'import importlib.util,pathlib; print(pathlib.Path(importlib.util.find_spec("silero_vad").origin).parent / "data/silero_vad.jit")')"
+export FRAMEKIT_SILERO_VAD_SHA256="$(shasum -a 256 "$FRAMEKIT_SILERO_VAD_MODEL" | cut -d ' ' -f 1)"
+export HF_HUB_OFFLINE=1
+```
+
+Replace the model path and version placeholders with the model actually
+prepared and the installed FFmpeg/backend versions. FFmpeg and ffprobe must
+also be on `PATH`. Set `FRAMEKIT_SPEECH_REQUIRE_VAD=1` only when the pinned VAD
+model must be available; otherwise a detector failure remains an explicit
+unavailable VAD result. The example uses a local model path and does not upload
+media. Model files and Python dependencies are optional and are not bundled.
+FFmpeg decodes the first audio stream to mono 16 kHz. The detector uses threshold
+0.5, 250 ms minimum speech, 100 ms minimum silence and 30 ms speech padding.
+Detected sample intervals are validated and clipped to the requested source
+range; ASR word or segment timestamps are never substituted for VAD.
+
+With optional VAD, detector failure leaves transcription available and reports
+`vadUnavailableReason` without activity segments. `FRAMEKIT_SPEECH_REQUIRE_VAD=1`
+instead rejects a combined result if VAD is unavailable. Successful results
+retain request/source/revision/provider provenance and a 1/16000 analysis clock.
+For a reproducible speech provider environment across MCP restarts, optionally set
+`FRAMEKIT_SPEECH_ENV_ALLOWLIST` to comma-separated variable names. The speech
+command receives **only** those variables, and every named variable must be set;
+its complete selected environment remains bound to the analyzer identity. Include
+all variables the chosen provider needs, such as `PATH`, `HOME`,
+`FRAMEKIT_SPEECH_BACKEND`, `FRAMEKIT_WHISPER_BACKEND`, `FRAMEKIT_WHISPER_MODEL`,
+`FRAMEKIT_SPEECH_ANALYZER_VERSION`, and, when used, the Silero model, digest and
+`FRAMEKIT_SPEECH_REQUIRE_VAD`. Include offline or language settings when needed.
+Omitting this option preserves the default of capturing the full inherited
+environment; changing either mode or a selected value invalidates old evidence.
+This setting applies only to the speech command, not other analyzers. It does
+not sandbox the command or prove which files it reads.
+
+The Whisper transcription clock remains 1/16000 when optional VAD is unavailable;
+it describes the decoded analysis signal, not the original media's sample rate.
+After partial reanalysis, `vadCoverage` retains available segments and
+unavailable reasons by source range. If coverage is incomplete, the merged
+result reports transcription-only capability and omits top-level `vadSegments`;
+partial VAD must not be treated as complete edit-safety evidence.
+Reanalysis rejects legacy VAD evidence without an observed range instead of
+silently assigning that evidence to a source range.
+Reanalysis also rejects a merged speech result when the retained and newly
+observed ranges leave a gap, rather than reporting continuous coverage.
+These source-file capabilities do not establish native source observation,
+sample-accurate activity reference labels or edit/Undo acceptance.
 
 Use `connection.status` for connection diagnostics, `editor.inspect` for
 backend and capability details, and `editing.route` for the requested

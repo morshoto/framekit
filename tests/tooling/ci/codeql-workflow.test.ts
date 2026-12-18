@@ -337,9 +337,9 @@ test('post-merge security calls reusable CodeQL and release publishing requires 
 	assert.match(security, /issues: write/);
 	assert.match(security, /queue: max/);
 	assert.match(release, /verify-release-policy\.mjs/);
-	const publish = getJob(release, 'publish-npm');
+	const publish = getJob(release, 'build-native');
 	assert.ok(publish);
-	assert.match(publish, /- swift-release-gate/);
+	assert.match(publish, /needs: \[resolve, swift-release-gate\]/);
 });
 
 test('security failure reporting identifies repeated attempts without duplicating comments', async () => {

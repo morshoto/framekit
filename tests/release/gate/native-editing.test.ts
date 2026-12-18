@@ -267,6 +267,27 @@ test("release provenance accepts a workflow that checked out the exact tag commi
   assert.equal(report.checks.find((check) => check.name === "release-workflow")?.status, "verified");
 });
 
+test("in-progress release provenance requires successful deployment evidence for the tag SHA", () => {
+  const sha = "c".repeat(40);
+  const workflow = {
+    status: "in_progress",
+    headSha: "a".repeat(40),
+    tagSha: sha,
+    checkedOutTagSha: sha,
+    deployment: { status: "completed", conclusion: "success" },
+  };
+  const check = (input: typeof workflow) => assessReleaseProvenance({
+    packageManifest: { version: "0.1.6" },
+    pluginManifest: { version: "0.1.6" },
+    workflow: input,
+  }).checks.find(({ name }) => name === "release-workflow");
+
+  assert.equal(check(workflow)?.status, "verified");
+  assert.match(check(workflow)?.detail ?? "", /deployment job/);
+  assert.equal(check({ ...workflow, deployment: { status: "completed", conclusion: "failure" } })?.status, "failed");
+  assert.equal(check({ ...workflow, checkedOutTagSha: "d".repeat(40) })?.status, "failed");
+});
+
 test("release provenance rejects clean evidence from a different tag commit", () => {
 
   const report = assessReleaseProvenance({
@@ -519,4 +540,22 @@ test("canonical release evidence requires the rename-specific safety record", ()
     change(broken);
     assert.throws(() => summarizeHeadedEvidence(broken, workflow), /canonical/i);
   }
+});
+
+test("release job evidence survives failed-job reruns and selects the newest execution", async () => {
+  const { latestReleaseJob } = await import(new URL('../../../scripts/release/workflow-evidence.ts', import.meta.url).href);
+  const jobs = [
+    { id: 101, run_attempt: 1, name: 'Sign', status: 'completed', conclusion: 'success' },
+    { id: 106, run_attempt: 1, name: 'Deploy', status: 'completed', conclusion: 'failure' },
+    { id: 107, run_attempt: 2, name: 'Deploy', status: 'completed', conclusion: 'success' },
+    { id: 114, run_attempt: 3, name: 'Verify', status: 'in_progress', conclusion: null },
+  ];
+  assert.equal(latestReleaseJob(jobs, 'Sign')?.conclusion, 'success');
+  assert.equal(latestReleaseJob(jobs, 'Deploy')?.conclusion, 'success');
+  assert.equal(latestReleaseJob(jobs, 'Verify')?.status, 'in_progress');
+  assert.equal(latestReleaseJob(jobs, 'Unknown'), undefined);
+  assert.equal(latestReleaseJob([
+    { ...jobs[2], id: 118, run_attempt: 4, status: 'completed', conclusion: 'failure' },
+    ...jobs,
+  ], 'Deploy')?.conclusion, 'failure');
 });

@@ -1,14 +1,25 @@
+import { prepareCaptionOperations } from "./caption-conflict.js";
+import { reviewedCutOperations, verifyReviewedCutReadback } from "./headless-decision-cut.js";
+import { HeadlessSessionEvidenceLedger } from "./headless-session-evidence.js";
+import { recordPossibleNativeDispatch, recordRetainedNativeReservation, withNativeReservationGuidance } from "./tools/recovery-guidance.js";
+import { registerValidatedTool } from "./tools/validated-tool.js";
 import type { SessionSqliteObservationProvider } from "./headless-sessions.js";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { McpServer } from "@modelcontextprotocol/server";
 import { createHash, randomUUID } from "node:crypto";
 import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs";
-import { types as utilTypes } from "node:util";
+import { isDeepStrictEqual, types as utilTypes } from "node:util";
 import { isAbsolute, resolve as resolvePath } from "node:path";
-import { z } from "zod/v3";
+import { z } from "zod/v4";
 import {
   AgentVideoRuntime,
   canonicalSnapshotDigest,
+  pinAnalysisEvidence,
+  sameAnalyzerDescriptor,
+  type AnalyzerDescriptor,
+  verifyLocalMediaSource,
+  timelineIrDigest,
+  type SemanticMediaIndexStore,
+  type AnalysisArtifactStore,
   createCapabilityPreflight,
   resolveEditingIntent,
   serializeCapabilityUnavailableError,
@@ -23,8 +34,10 @@ import {
   type EditorIdentity,
   type EditTransaction,
   type EditTarget,
+  type FramekitTelemetry,
   type RuntimeCapabilities,
   type RoughCutPlan,
+  type TelemetryEditorMode,
   type TimelineFrameCapture,
   type TimelineIr,
   type TimelineIrEditOperation,
@@ -32,6 +45,7 @@ import {
 import {
   type BackgroundRenderExportProvider,
   NATIVE_MEDIA_IMPORT_DIRECTORY_ERROR_CODE,
+  NativeFinalCutMediaImportError,
   serializeFinalCutLibraryInspectionError,
   serializeNativeFinalCutMediaImportError,
   nativeMediaSearchQueryError,
@@ -72,13 +86,20 @@ import {
   type SessionMaterializationPublisher,
 } from "./materialization-jobs.js";
 import {
+  HeadlessEditUncertainError,
+  externalEditOperations,
+  externalEditPlanDigest,
+  verifyExternalEditExportable,
   type HeadlessProjectWorkflow,
+  type HeadlessCreativeBriefService,
   type HeadlessRoughCutExecutionRequest,
   type HeadlessRoughCutRequest,
 } from "@framekit/headless-application";
 import { projectSnapshotFromTimelineIr } from "./headless-project-snapshot.js";
+import type { HeadlessDecisionPlanService, HeadlessDecisionRequest } from "./headless-decision-plan.js";
 import { chooseTimelineReadback } from "./readback-policy.js";
 import { registerSkillTools, skillPreviewResult } from "./tools/skills/register.js";
+import { instrumentMcpServerTools, resolveTelemetryEditorMode } from "./telemetry.js";
 
 export type { SessionMaterializationPublisher } from "./materialization-jobs.js";
 
@@ -92,11 +113,38 @@ const builtInMapGet = Map.prototype.get;
 const builtInMapSet = Map.prototype.set;
 const builtInMapHas = Map.prototype.has;
 
+// Target identities are opaque: reject blank values without rewriting the
+// caller's approval before the adapter compares it with the observed target.
+const nativeImportTargetIdentity = z.string().min(1).refine((value) => value.trim().length > 0);
+const nativeImportTargetSchema = z.object({
+  libraryId: nativeImportTargetIdentity,
+  eventId: nativeImportTargetIdentity,
+  projectId: nativeImportTargetIdentity,
+  sequenceId: nativeImportTargetIdentity,
+  revision: nativeImportTargetIdentity,
+});
+
 const revisionValueSchema = z.object({
   id: z.string(),
   sequence: z.number().int().nonnegative(),
   timestamp: z.string(),
 });
+const briefChoiceSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("specified"), value: z.string().min(1) }).strict(),
+  z.object({ kind: z.literal("no-preference") }).strict(),
+]);
+const creativeBriefSchema = z.object({
+  schemaVersion: z.literal(1), id: z.string().min(1), version: z.number().int().positive(),
+  purpose: briefChoiceSchema, audience: briefChoiceSchema,
+  durationSeconds: z.object({ min: z.number().finite(), max: z.number().finite() }).strict(),
+  aspectRatio: z.string().min(1), theme: z.string().min(1), visualDirection: z.string().min(1),
+  requiredContent: z.array(z.string().min(1)), excludedContent: z.array(z.string().min(1)),
+  speechPolicy: briefChoiceSchema, musicPolicy: briefChoiceSchema, captionPolicy: briefChoiceSchema,
+  sourceCoverage: z.array(z.object({ requirement: z.string().min(1), sourceId: z.string().min(1), sourceDigest: z.string().optional(), start: z.number().finite(), end: z.number().finite() }).strict()),
+  inferences: z.array(z.object({ field: z.string().min(1), value: z.string().min(1), reason: z.string().min(1), accepted: z.boolean() }).strict()),
+  reviewPrompts: z.array(z.string().min(1)),
+}).strict();
+const briefTargetSchema = { projectId: z.string().min(1), sequenceId: z.string().min(1), expectedRevision: revisionValueSchema };
 const revisionSchema = revisionValueSchema.optional();
 const contextTargetSchema = z.object({
   projectId: z.string().min(1),
@@ -117,6 +165,43 @@ const rationalTimeSchema = z.object({
   value: z.string().regex(/^-?\d+$/),
   timescale: z.string().regex(/^\d+$/).refine((value) => Number(value) > 0),
 });
+const timelineIrTextSchema = z.string().min(1).refine((value) => value.trim().length > 0, {
+  message: "must not be blank",
+});
+const timelineIrBindingSchema = z.object({
+  provider: timelineIrTextSchema,
+  kind: z.enum(["project", "sequence", "resource", "occurrence", "story-element"]),
+  identity: timelineIrTextSchema,
+}).strict();
+const headlessTimelineInputSchema = z.object({
+  schemaVersion: z.literal(1),
+  project: z.object({
+    id: timelineIrTextSchema,
+    name: timelineIrTextSchema,
+    binding: timelineIrBindingSchema.optional(),
+  }).strict(),
+  sequence: z.object({
+    id: timelineIrTextSchema,
+    name: timelineIrTextSchema,
+    durationTime: rationalTimeSchema,
+    timecodeStart: rationalTimeSchema.optional(),
+    frameGridOrigin: rationalTimeSchema.optional(),
+    frameDuration: rationalTimeSchema,
+    occurrences: z.array(z.unknown()),
+    storyElements: z.array(z.unknown()),
+    markers: z.array(z.unknown()),
+    captions: z.array(z.unknown()),
+    titles: z.array(z.unknown()).optional(),
+    transitions: z.array(z.unknown()).optional(),
+    binding: timelineIrBindingSchema.optional(),
+  }).strict(),
+  resources: z.array(z.unknown()),
+  revision: z.object({
+    id: timelineIrTextSchema,
+    sequence: z.number().int().nonnegative(),
+    timestamp: timelineIrTextSchema,
+  }).strict(),
+}).strict();
 const rangeSchema = z.object({
   start: z.number().nonnegative(),
   end: z.number().positive(),
@@ -124,6 +209,30 @@ const rangeSchema = z.object({
   message: "end must be greater than start",
   path: ["end"],
 });
+const evidenceRangeSchema = z.object({ start: z.number().finite().nonnegative(), end: z.number().finite().positive(),
+  startTime: rationalTimeSchema.optional(), durationTime: rationalTimeSchema.optional() }).strict().refine((r) => r.end > r.start);
+const evidenceSourceSchema = z.object({ mediaId: z.string().min(1), source: z.string().min(1), sourceDigest: z.string().min(1).optional(),
+  mediaKind: z.enum(["video", "audio"]).optional(), duration: z.number().finite().positive().optional() }).strict();
+const evidenceProviderSchema = z.object({ id: z.string().min(1), provider: z.string().min(1), version: z.string().optional(),
+  model: z.string().optional(), configurationDigest: z.string().optional() }).strict();
+const analysisRefSchema = z.object({ schemaVersion: z.literal(1), kind: z.enum(["speech", "vad", "audio"]), source: evidenceSourceSchema,
+  provider: evidenceProviderSchema, revision: revisionValueSchema, range: evidenceRangeSchema, artifactDigest: z.string().regex(/^sha256:[a-f0-9]{64}$/),
+  analysisRevision: revisionValueSchema }).strict();
+const decisionPlanSchema = {
+  projectId: z.string().min(1), timelineId: z.string().min(1), revision: revisionValueSchema, occurrenceId: z.string().min(1),
+  speechRef: analysisRefSchema.optional(), vadRef: analysisRefSchema.optional(), audioRef: analysisRefSchema.optional(),
+  pauseMarginSeconds: z.number().min(0.1).max(0.2).optional(),
+  includeFillerObservations: z.boolean().optional(),
+  agentCutProposals: z.array(z.object({ startTime: rationalTimeSchema, durationTime: rationalTimeSchema, rationale: z.string().trim().min(1).max(400), intent: z.enum(["silence", "filler", "semantic"]) }).strict().refine((value) => [value.startTime.value, value.startTime.timescale, value.durationTime.value, value.durationTime.timescale].every((part) => part.length <= 30))).max(10).optional(),
+  caption: z.object({ style: z.string(), maxWordsPerGroup: z.number().int(), maxCharsPerLine: z.number().int(), maxLines: z.number().int(),
+    emphasisWordIndices: z.array(z.number().int()).optional(), wordSeparator: z.enum([" ", ""]).optional(),
+    omitWordIndices: z.array(z.number().int().nonnegative()).max(500).optional(),
+    wordCorrections: z.array(z.object({ wordIndex: z.number().int().nonnegative(), text: z.string().min(1).max(400) }).strict()).max(500).optional() }).strict(),
+  music: z.object({ occurrenceId: z.string().min(1), music: evidenceSourceSchema.optional(), placement: evidenceRangeSchema,
+    gainDb: z.number().finite().optional(), targetLane: z.number().int(), context: z.object({ speech: z.enum(["present", "absent", "unknown"]),
+      audioEvidence: z.enum(["available", "unavailable"]) }).strict(), capabilities: z.object({ staticMusicPreview: z.boolean(), ducking: z.boolean(), fades: z.boolean() }).strict(),
+    requestedDucking: z.boolean().optional(), requestedFades: z.boolean().optional() }).strict(),
+};
 const mediaIndexQuerySchema = z.object({
   query: z.string().optional(),
   subject: z.string().optional(),
@@ -136,6 +245,7 @@ const mediaIndexQuerySchema = z.object({
   capabilities: z.array(z.enum(["metadata", "speech", "audio", "noise", "visual"])).optional(),
 });
 const timelineSemanticContextQuerySchema = z.object({
+  includeSpeechMappings: z.boolean().optional(),
   query: z.string().optional(),
   occurrenceIds: z.array(z.string().min(1)).optional(),
   confirmHeadedRead: z.boolean().optional(),
@@ -349,27 +459,12 @@ const verificationPolicySchema = z.object({
   loudnessToleranceDb: z.number().finite().nonnegative().optional(),
   assertions: z.array(verificationAssertionSchema).optional(),
 }).strict();
-function mcpObjectSchema<Schema extends z.ZodTypeAny>(schema: Schema): Schema {
-  // The MCP SDK only serializes schemas it recognizes as object-shaped.
-  Object.defineProperty(schema, "shape", { value: {}, enumerable: false });
-  return schema;
+function mcpDiscriminatedUnion<const Options extends readonly [z.ZodObject, ...z.ZodObject[]]>(options: Options) {
+  return z.discriminatedUnion("type", options);
 }
 
-function mcpDiscriminatedUnion<const Options extends readonly [z.AnyZodObject, ...z.AnyZodObject[]]>(
-  options: Options,
-): z.ZodType<z.output<Options[number]>, z.ZodTypeDef, z.input<Options[number]>> {
-  const schema = z.discriminatedUnion("type", options as unknown as [
-    z.ZodDiscriminatedUnionOption<"type">,
-    ...z.ZodDiscriminatedUnionOption<"type">[],
-  ]);
-  return mcpObjectSchema(schema);
-}
-
-function mcpUnion<const Options extends readonly [z.AnyZodObject, ...z.AnyZodObject[]]>(
-  options: Options,
-): z.ZodType<z.output<Options[number]>, z.ZodTypeDef, z.input<Options[number]>> {
-  const schema = z.union(options as unknown as [z.ZodTypeAny, z.ZodTypeAny, ...z.ZodTypeAny[]]);
-  return mcpObjectSchema(schema);
+function mcpUnion<const Options extends readonly [z.ZodObject, z.ZodObject, ...z.ZodObject[]]>(options: Options) {
+  return z.union(options);
 }
 
 function createEditToolInputSchema<Target extends z.ZodRawShape = {}>(
@@ -397,43 +492,6 @@ const editorTimelineEditToolInputSchema = createEditToolInputSchema({
   sequenceId: z.string().trim().min(1),
   path: editingPathSchema,
 }, revisionValueSchema);
-
-type JsonSchema = {
-  anyOf?: JsonSchema[];
-  properties?: Record<string, unknown>;
-  [key: string]: unknown;
-};
-
-function exposeObjectRoot(schema: unknown): unknown {
-  if (!isRecord(schema) || !Array.isArray(schema.anyOf)) return schema;
-  const properties: Record<string, unknown> = {};
-  for (const branch of schema.anyOf as JsonSchema[]) {
-    for (const [key, value] of Object.entries(branch.properties ?? {})) {
-      if (key !== "type") properties[key] = value;
-    }
-  }
-  return { ...schema, type: "object", properties };
-}
-
-function installMcpSchemaCompatibility(server: McpServer): void {
-  type RequestHandler = (request: unknown, extra: unknown) => Promise<unknown>;
-  type ToolListResponse = { tools?: Array<Record<string, unknown>>; [key: string]: unknown };
-  const handlers = (server.server as unknown as { _requestHandlers?: Map<string, RequestHandler> })._requestHandlers;
-  const listToolsHandler = handlers?.get("tools/list");
-  if (!listToolsHandler) throw new Error("MCP tools/list handler was not initialized");
-
-  server.server.removeRequestHandler("tools/list");
-  server.server.setRequestHandler(ListToolsRequestSchema, async (request, extra) => {
-    const response = await listToolsHandler(request, extra) as ToolListResponse;
-    return {
-      ...response,
-      tools: response.tools?.map((tool) => ({
-        ...tool,
-        inputSchema: exposeObjectRoot(tool.inputSchema),
-      })) ?? [],
-    };
-  });
-}
 
 const artifactPublishInputSchema = z.object({
   artifactPath: z.string().trim().min(1),
@@ -784,9 +842,9 @@ const nativeOperationSessionJobSchema = {
 };
 
 function jsonResult(value: unknown) {
-  return {
+  return withNativeReservationGuidance({
     content: [{ type: "text" as const, text: JSON.stringify(value) }],
-  };
+  }, value);
 }
 
 async function sessionResult(action: () => Promise<unknown>) {
@@ -798,7 +856,8 @@ async function sessionResult(action: () => Promise<unknown>) {
       isError: true,
       content: [{
         type: "text" as const,
-        text: JSON.stringify({ code: message.split(":", 1)[0] || "SESSION_ERROR", message }),
+        text: JSON.stringify({ code: message.split(":", 1)[0] || "SESSION_ERROR", message,
+          ...(error instanceof HeadlessEditUncertainError ? { recovery: error.recovery } : {}) }),
       }],
     };
   }
@@ -826,10 +885,10 @@ function capabilityErrorResult(operation: string, capabilityName: string, capabi
 function nativeMediaImportErrorResult(error: unknown) {
   const serialized = serializeNativeFinalCutMediaImportError(error);
   if (serialized) {
-    return {
+    return withNativeReservationGuidance({
       isError: true,
       content: [{ type: "text" as const, text: JSON.stringify(serialized) }],
-    };
+    }, error);
   }
   if (!isDirectoryMediaImportError(error)) throw error;
   return {
@@ -851,10 +910,10 @@ async function nativeMutationResult(action: () => Promise<unknown>) {
   } catch (error) {
     const serialized = serializeNativeFinalCutPartialMutationError(error);
     if (!serialized) throw error;
-    return {
+    return withNativeReservationGuidance({
       isError: true,
       content: [{ type: "text" as const, text: JSON.stringify(serialized) }],
-    };
+    }, error);
   }
 }
 
@@ -989,9 +1048,19 @@ export interface McpServerOptions {
   materializationDirectory?: string;
   sessionMaterializationPublisher?: SessionMaterializationPublisher;
   headlessProjects?: HeadlessProjectWorkflow;
+  headlessBriefs?: HeadlessCreativeBriefService;
+  headlessDecisionPlans?: HeadlessDecisionPlanService;
+  analysisEvidence?: { index: SemanticMediaIndexStore; artifacts: AnalysisArtifactStore;
+    currentProvider(kind: "speech" | "vad" | "audio"): AnalyzerDescriptor | undefined | Promise<AnalyzerDescriptor | undefined> };
+  telemetry?: FramekitTelemetry;
+  editorMode?: TelemetryEditorMode;
 }
 
 export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOptions = {}): McpServer {
+  const sessionEvidence = new HeadlessSessionEvidenceLedger();
+  // Inspect only inert descriptors before wrapping. Unknown providers remain
+  // guarded rather than being executed to determine whether dispatch is safe.
+  const builtinImportUnavailable = isBuiltinImportObservationUnavailable(options.nativeEditor);
   runtime.registerBuiltinSkills();
   if (options.requireBuildAlignment) {
     const assertAlignment = () => assertRequiredBuildAlignment(runtime, options);
@@ -1058,6 +1127,11 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     { name: "framekit", version: FRAMEKIT_VERSION },
     { instructions: options.headlessProjects ? HEADLESS_FIRST_MCP_INSTRUCTIONS : EDITOR_FIRST_MCP_INSTRUCTIONS },
   );
+  const telemetryEditorMode = options.editorMode ?? resolveTelemetryEditorMode({
+    hasNativeEditor: Boolean(options.nativeEditor),
+    hasHeadlessProjects: Boolean(options.headlessProjects),
+  });
+  instrumentMcpServerTools(server, options.telemetry, telemetryEditorMode);
   const nativeTransitionAssets = new Map<string, NativeFinalCutTransitionMatch>();
   const sessions = options.sessionDirectory
     ? new EditingSessionRepository(options.sessionDirectory, options.sessionChangeSource)
@@ -1077,6 +1151,26 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   const requireHeadlessProjects = (): HeadlessProjectWorkflow => {
     if (!options.headlessProjects) throw new Error("HEADLESS_PROJECT_UNAVAILABLE: headless project storage is not configured");
     return options.headlessProjects;
+  };
+
+  const requireHeadlessBriefs = (): HeadlessCreativeBriefService => {
+    if (!options.headlessBriefs) throw new Error("BRIEF_STORAGE_UNAVAILABLE: headless brief storage is not configured");
+    return options.headlessBriefs;
+  };
+
+  const samePreviewBase = (left: TimelineIr, right: TimelineIr) => left.revision.id === right.revision.id
+    && left.revision.sequence === right.revision.sequence && left.revision.timestamp === right.revision.timestamp
+    && timelineIrDigest(left) === timelineIrDigest(right);
+
+  const trackApprovedEdit = async (projectId: string, sequenceId: string,
+    edit: Awaited<ReturnType<HeadlessProjectWorkflow["executeApprovedEdit"]>>,
+    kind: "approved-edit" | "approved-decision", planDigest?: string) => {
+    if (!sessionEvidence.hasTarget(projectId, sequenceId)) return;
+    try {
+      const observed = await requireHeadlessProjects().open(projectId);
+      if (!isDeepStrictEqual(observed.timeline, edit.after.timeline)) { sessionEvidence.invalidate(projectId, sequenceId); return; }
+      sessionEvidence.recordEdit(projectId, sequenceId, { ...edit, after: { ...edit.after, timeline: observed.timeline } }, kind, planDigest);
+    } catch { sessionEvidence.invalidate(projectId, sequenceId); }
   };
 
   const prepareSessionReadback = async (sessionId: string, requestedCanonical: boolean, finalVerification: boolean) => {
@@ -1109,12 +1203,12 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
 
   const sessionOperationSchema = z.array(z.unknown());
 
-  server.registerTool("session.create", {
+  registerValidatedTool(server, "session.create", {
     description: "Create and atomically persist a provider-neutral editing session without mutating Final Cut.",
     inputSchema: {
       sessionId: z.string().min(1).optional(),
       provider: z.object({ id: z.string().min(1), version: z.string().min(1).optional() }).optional(),
-      base: z.unknown(),
+      base: z.unknown().optional(),
     },
   }, async ({ sessionId, provider, base }) => sessionResult(async () => requireSessions().create({
     ...(sessionId ? { sessionId } : {}),
@@ -1122,12 +1216,12 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     base: base as TimelineIr,
   })));
 
-  server.registerTool("session.inspect", {
+  registerValidatedTool(server, "session.inspect", {
     description: "Inspect a persisted editing session and its exact base and desired Timeline IR.",
     inputSchema: { sessionId: z.string().min(1) },
   }, async ({ sessionId }) => sessionResult(async () => requireSessions().inspect(sessionId)));
 
-  server.registerTool("session.edit.preview", {
+  registerValidatedTool(server, "session.edit.preview", {
     description: "Preview provider-neutral session edits without persisting or mutating Final Cut.",
     inputSchema: {
       sessionId: z.string().min(1),
@@ -1140,7 +1234,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     expectedRevision,
   )));
 
-  server.registerTool("session.edit.execute", {
+  registerValidatedTool(server, "session.edit.execute", {
     description: "Apply edits only to a persisted session's desired Timeline IR.",
     inputSchema: {
       sessionId: z.string().min(1),
@@ -1153,17 +1247,17 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     expectedRevision,
   )));
 
-  server.registerTool("session.status", {
+  registerValidatedTool(server, "session.status", {
     description: "Read editing-session readiness, provider binding, and revisions.",
     inputSchema: { sessionId: z.string().min(1) },
   }, async ({ sessionId }) => sessionResult(async () => requireSessions().status(sessionId)));
 
-  server.registerTool("session.reconcile", {
+  registerValidatedTool(server, "session.reconcile", {
     description: "Reconcile a fresh provider Timeline IR with the session base and desired state.",
     inputSchema: {
       sessionId: z.string().min(1),
       provider: z.object({ id: z.string().min(1), version: z.string().min(1).optional() }),
-      providerState: z.unknown(),
+      providerState: z.unknown().optional(),
     },
   }, async ({ sessionId, provider, providerState }) => sessionResult(async () => requireSessions().reconcile(
     sessionId,
@@ -1171,7 +1265,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     providerState as TimelineIr,
   )));
 
-  server.registerTool("session.observe", {
+  registerValidatedTool(server, "session.observe", {
     description: "Bind read-only non-canonical Final Cut SQLite evidence to session freshness.",
     inputSchema: { sessionId: z.string().min(1), sourcePath: z.string().min(1) },
   }, async ({ sessionId, sourcePath }) => sessionResult(async () => {
@@ -1191,12 +1285,12 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     materialization: z.literal("versioned").optional(),
   }).strict();
 
-  server.registerTool("session.materialize.preview", {
+  registerValidatedTool(server, "session.materialize.preview", {
     description: "Preview deterministic versioned FCPXML materialization without staging or publishing it.",
     inputSchema: { sessionId: z.string().min(1), target: sessionMaterializationTargetSchema },
   }, async ({ sessionId, target }) => sessionResult(async () => requireMaterializations().preview(sessionId, target)));
 
-  server.registerTool("session.materialize.execute", {
+  registerValidatedTool(server, "session.materialize.execute", {
     description: "Confirm, stage, checkpoint, and request publication of a versioned FCPXML project.",
     inputSchema: { sessionId: z.string().min(1), target: sessionMaterializationTargetSchema, confirm: z.boolean() },
   }, async ({ sessionId, target, confirm }) => sessionResult(async () => {
@@ -1204,12 +1298,12 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     return requireMaterializations().execute(sessionId, target, confirm);
   }));
 
-  server.registerTool("session.materialize.status", {
+  registerValidatedTool(server, "session.materialize.status", {
     description: "Inspect a persisted materialization job after completion, blockage, or server restart.",
     inputSchema: { jobId: z.string().min(1) },
   }, async ({ jobId }) => sessionResult(async () => requireMaterializations().status(jobId)));
 
-  server.registerTool("session.materialize.retry", {
+  registerValidatedTool(server, "session.materialize.retry", {
     description: "Resume a retryable persisted materialization job with its verified immutable artifact.",
     inputSchema: { jobId: z.string().min(1) },
   }, async ({ jobId }) => sessionResult(async () => {
@@ -1217,24 +1311,24 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     return requireMaterializations().retry(jobId);
   }));
 
-  server.registerTool("session.materialize.resync", {
+  registerValidatedTool(server, "session.materialize.resync", {
     description: "Read the completed versioned handoff target and create a fresh editing-session baseline for continuation.",
     inputSchema: { jobId: z.string().min(1), sessionId: z.string().min(1) },
   }, async ({ jobId, sessionId }) => sessionResult(async () => requireMaterializations().resync(jobId, sessionId)));
 
-  server.registerTool("connection.status", {
+  registerValidatedTool(server, "connection.status", {
     description: "Read Framekit's Final Cut connection state before editor-first capability discovery.",
     inputSchema: {},
   }, async () => jsonResult(await effectiveConnectionStatus(runtime, options)));
 
-  server.registerTool("editor.native.handoff.readiness", {
+  registerValidatedTool(server, "editor.native.handoff.readiness", {
     description: "Read native Final Cut handoff readiness without launching, activating, importing, or mutating Final Cut.",
     inputSchema: { publishJobId: z.string().trim().min(1).optional() },
   }, async ({ publishJobId }) => jsonResult(
     await inspectNativeHandoffReadiness(runtime, options, publishJobId),
   ));
 
-  server.registerTool("editor.native.recovery.evidence.inspect", {
+  registerValidatedTool(server, "editor.native.recovery.evidence.inspect", {
     description: "Read point-in-time native reservation and sender evidence without changing state or proving receiver quiescence. Recovery eligibility is unavailable.",
     inputSchema: {},
   }, async () => sessionResult(async () => {
@@ -1242,7 +1336,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     return options.canonicalRecovery.inspectNativeRecoveryEvidence();
   }));
 
-  server.registerTool("editor.native.recovery.inspect", {
+  registerValidatedTool(server, "editor.native.recovery.inspect", {
     description: "Inspect recovery checkpoint evidence in the configured state directory without contacting Final Cut or clearing the checkpoint.",
     inputSchema: {},
   }, async () => sessionResult(async () => {
@@ -1260,7 +1354,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       : { status: "clear", scope: "configured-state-directory" };
   }));
 
-  server.registerTool("editor.native.recovery.preview", {
+  registerValidatedTool(server, "editor.native.recovery.preview", {
     description: "Compare a separately authorized headed canonical read with one target-bound checkpoint. Confirmation alone does not establish authorization. Never clears the checkpoint or proves native operation quiescence.",
     inputSchema: {
       confirmHeadedRead: z.boolean().optional(),
@@ -1322,7 +1416,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
 
   registerSkillTools(server, runtime);
 
-  server.registerTool("project.inspect", {
+  registerValidatedTool(server, "project.inspect", {
     description: "Read a bound session baseline or perform an explicit canonical project resync before editing.route selects a capability-checked path.",
     inputSchema: timelineReadbackSchema,
   }, async ({ sessionId, requestedCanonical, finalVerification, confirmHeadedRead, expectedTarget }) => {
@@ -1344,12 +1438,12 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       () => runtime.inspectProject(), (result) => ({ projectId: result.projectId, sequenceId: result.timeline.id }));
   });
 
-  server.registerTool("artifact.inspect", {
+  registerValidatedTool(server, "artifact.inspect", {
     description: "Identify the managed FCPXML artifact used by the background artifact.edit and artifact.publish workflows.",
     inputSchema: {},
   }, async () => jsonResult(await runtime.inspectArtifact()));
 
-  server.registerTool("project.list", {
+  registerValidatedTool(server, "project.list", {
     description: "List projects and their stable Final Cut sequence identities, including the active target.",
     inputSchema: {},
   }, async () => {
@@ -1367,7 +1461,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     }
   });
 
-  server.registerTool("project.select", {
+  registerValidatedTool(server, "project.select", {
     description: "Select one project and, when it has multiple sequences, one explicit sequence; ambiguous targets fail closed.",
     inputSchema: {
       projectId: z.string().min(1),
@@ -1381,27 +1475,88 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     }
   });
 
-  server.registerTool("headless.project.create", {
+  registerValidatedTool(server, "headless.project.create", {
     description: "Create and persist a Framekit-owned canonical project without contacting Final Cut Pro.",
-    inputSchema: { timeline: z.unknown() },
+    inputSchema: { timeline: headlessTimelineInputSchema },
   }, async ({ timeline }) => sessionResult(async () => requireHeadlessProjects().create(timeline as TimelineIr)));
 
-  server.registerTool("headless.project.list", {
+  registerValidatedTool(server, "headless.project.list", {
     description: "List persisted Framekit-owned projects and their stable canonical revisions.",
     inputSchema: {},
   }, async () => sessionResult(() => requireHeadlessProjects().list()));
 
-  server.registerTool("headless.project.open", {
+  registerValidatedTool(server, "headless.project.open", {
     description: "Open a persisted Framekit-owned project and fail closed if registered media changed or is missing.",
     inputSchema: { projectId: z.string().min(1) },
   }, async ({ projectId }) => sessionResult(() => requireHeadlessProjects().open(projectId)));
 
-  server.registerTool("headless.project.inspect", {
+  registerValidatedTool(server, "headless.project.inspect", {
     description: "Inspect the current persisted Framekit Timeline IR and exact revision.",
     inputSchema: { projectId: z.string().min(1) },
   }, async ({ projectId }) => sessionResult(() => requireHeadlessProjects().inspect(projectId)));
 
-  server.registerTool("headless.media.register", {
+  registerValidatedTool(server, "headless.brief.create", {
+    description: "Create a reviewable creative-brief draft for an exact headless project revision. This does not edit the timeline.",
+    inputSchema: { ...briefTargetSchema, brief: creativeBriefSchema },
+  }, async (input) => sessionResult(() => requireHeadlessBriefs().create(input)));
+
+  registerValidatedTool(server, "headless.brief.inspect", {
+    description: "Inspect the current brief, pending review items and registered source coverage for an exact headless project revision.",
+    inputSchema: briefTargetSchema,
+  }, async (input) => sessionResult(() => requireHeadlessBriefs().inspect(input)));
+
+  registerValidatedTool(server, "headless.brief.inspect-timeline-coverage", {
+    description: "Inspect exact source-range placement in the accepted headless timeline. This does not verify rendered output, content meaning, visibility, audibility, or native edits.",
+    inputSchema: briefTargetSchema,
+  }, async (input) => sessionResult(() => requireHeadlessBriefs().inspectTimelineCoverage(input)));
+
+  registerValidatedTool(server, "headless.brief.inspect-render", {
+    description: "Compare a reverified headless artifact's duration and aspect ratio with an accepted brief at the same revision. This does not authenticate the edit chain or establish complete brief or native acceptance.",
+    inputSchema: { ...briefTargetSchema, renderId: z.string().min(1) },
+  }, async (input) => sessionResult(() => requireHeadlessBriefs().inspectRender(input)));
+
+  registerValidatedTool(server, "headless.brief.preview-render-correction", {
+    description: "Propose review-only dimensions for an aspect-ratio mismatch on a reverified render. This may stretch footage and does not authorize a render or edit.",
+    inputSchema: { ...briefTargetSchema, renderId: z.string().min(1) },
+  }, async (input) => sessionResult(() => requireHeadlessBriefs().previewRenderCorrection(input)));
+
+  registerValidatedTool(server, "headless.evidence.begin", {
+    description: "Start a same-process headless evidence segment from a caller-confirmed, accepted brief and exact project revision. This does not authorize any edit.",
+    inputSchema: { ...briefTargetSchema, confirmed: z.literal(true) },
+  }, async ({ confirmed, ...target }) => sessionResult(async () => {
+    const current = await requireHeadlessBriefs().inspectTimelineCoverage(target);
+    return { sessionId: sessionEvidence.begin(current.binding, confirmed), binding: current.binding,
+      notice: "Headless same-process tracking only; this does not authenticate a human or authorize an edit." };
+  }));
+
+  registerValidatedTool(server, "headless.evidence.inspect", {
+    description: "Inspect a same-process chain of caller-approved headless edits and a captured, reverified render. This is not native acceptance or complete brief conformance.",
+    inputSchema: { ...briefTargetSchema, sessionId: z.string().min(1), renderId: z.string().min(1) },
+  }, async ({ sessionId, renderId, ...target }) => sessionResult(async () => {
+    const inspection = await requireHeadlessBriefs().inspectRender({ ...target, renderId });
+    if (inspection.status === "unavailable" || !inspection.binding) return { status: "unavailable", notice: "Current brief or artifact evidence is unavailable." };
+    const render = await requireHeadlessProjects().inspectRender(renderId);
+    const { artifactDigest, ...binding } = inspection.binding;
+    const tracked = sessionEvidence.inspect(sessionId, binding, render);
+    if (tracked.status !== "observed") return tracked;
+    const current = await requireHeadlessBriefs().inspectTimelineCoverage(target);
+    if (!isDeepStrictEqual(current.binding, binding)) return { status: "unavailable", notice: "Project or brief changed during evidence inspection." };
+    return { ...tracked, artifactDigest, briefChecks: inspection.checks, ...(inspection.timelineCoverage ? { timelineCoverage: inspection.timelineCoverage } : {}),
+      ...(inspection.timelineMusic ? { timelineMusic: inspection.timelineMusic } : {}),
+      nativeAcceptance: "unavailable", conformance: inspection.status };
+  }));
+
+  registerValidatedTool(server, "headless.brief.revise", {
+    description: "Revise a brief from its reviewed digest; this invalidates its previous acceptance and does not edit the timeline.",
+    inputSchema: { ...briefTargetSchema, expectedDigest: z.string().min(1), brief: creativeBriefSchema },
+  }, async (input) => sessionResult(() => requireHeadlessBriefs().revise(input)));
+
+  registerValidatedTool(server, "headless.brief.accept", {
+    description: "Record explicit user acceptance of the exact reviewed brief and source coverage. Only call after the user confirms; this does not authorize an editor operation.",
+    inputSchema: { ...briefTargetSchema, expectedDigest: z.string().min(1), confirmed: z.boolean() },
+  }, async (input) => sessionResult(() => requireHeadlessBriefs().accept(input)));
+
+  registerValidatedTool(server, "headless.media.register", {
     description: "Register one local source file in the canonical Framekit project with digest and ffprobe metadata.",
     inputSchema: {
       projectId: z.string().min(1),
@@ -1410,12 +1565,81 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     },
   }, async ({ projectId, sourcePath, expectedRevision }) => sessionResult(() => requireHeadlessProjects().registerMedia(projectId, sourcePath, expectedRevision)));
 
-  server.registerTool("headless.media.search", {
+  registerValidatedTool(server, "headless.media.search", {
     description: "Search one Framekit-owned project's registered media by ID, name, or source path without contacting Final Cut.",
     inputSchema: { projectId: z.string().min(1), query: z.string() },
   }, async ({ projectId, query }) => sessionResult(() => requireHeadlessProjects().searchMedia(projectId, query)));
 
-  server.registerTool("headless.edit.preview", {
+  const externalEditSchema = z.object({
+    schemaVersion: z.literal(1),
+    clips: z.array(z.object({
+      id: z.string().min(1), mediaId: z.string().min(1),
+      sourceStartTime: rationalTimeSchema, durationTime: rationalTimeSchema,
+      nativeAudioRole: z.string().regex(/^dialogue(?:\.[^.]+)?$/).refine((role) => !/[\t\r\n]/.test(role)).optional(),
+    }).strict()).min(1),
+    title: z.object({
+      id: z.string().min(1), text: z.string().min(1),
+      startTime: rationalTimeSchema, durationTime: rationalTimeSchema,
+    }).strict().optional(),
+    music: z.object({
+      id: z.string().min(1), mediaId: z.string().min(1), sourceStartTime: rationalTimeSchema,
+      startTime: rationalTimeSchema, durationTime: rationalTimeSchema, gainDb: z.number().finite(),
+    }).strict().optional(),
+  }).strict();
+  registerValidatedTool(server, "headless.edit-json.preview", {
+    description: "Preview a versioned external edit against a Framekit project without mutation.",
+    inputSchema: { projectId: z.string().min(1), sequenceId: z.string().min(1), expectedRevision: revisionValueSchema, edit: externalEditSchema },
+  }, async ({ projectId, sequenceId, expectedRevision, edit }) => sessionResult(async () => {
+    const service = requireHeadlessProjects();
+    const project = await service.inspect(projectId);
+    let operations = externalEditOperations(edit, project.timeline, expectedRevision);
+    if (edit.title) {
+      const unbound = await service.previewEdit(projectId, { schemaVersion: 1, expectedRevision, operations }, sequenceId);
+      verifyExternalEditExportable(unbound.after.timeline);
+      const font = service.selectTitleFont([edit.title.text]);
+      operations = operations.map((operation) => operation.type === "add-title" ? { ...operation, title: { ...operation.title, font } } : operation);
+    }
+    const preview = await service.previewEdit(projectId, { schemaVersion: 1, expectedRevision, operations }, sequenceId);
+    verifyExternalEditExportable(preview.after.timeline);
+    return { ...preview, planDigest: externalEditPlanDigest(preview.command) };
+  }));
+
+  registerValidatedTool(server, "headless.edit-json.execute", {
+    description: "Execute a versioned external edit against a Framekit project revision and record the approved transition in an active headless.evidence session.",
+    inputSchema: { projectId: z.string().min(1), sequenceId: z.string().min(1), expectedRevision: revisionValueSchema, edit: externalEditSchema, approved: z.literal(true), planDigest: z.string().regex(/^[a-f0-9]{64}$/) },
+  }, async ({ projectId, sequenceId, expectedRevision, edit, planDigest }) => sessionResult(async () => {
+    const service = requireHeadlessProjects();
+    const project = await service.inspect(projectId);
+    let operations = externalEditOperations(edit, project.timeline, expectedRevision);
+    if (edit.title) {
+      const unbound = await service.previewEdit(projectId, { schemaVersion: 1, expectedRevision, operations }, sequenceId);
+      if (!samePreviewBase(project.timeline, unbound.before.timeline)) {
+        throw new Error("EXTERNAL_EDIT_STALE_PREVIEW: project changed during preview verification");
+      }
+      verifyExternalEditExportable(unbound.after.timeline);
+      const font = service.selectTitleFont([edit.title.text]);
+      operations = operations.map((operation) => operation.type === "add-title" ? { ...operation, title: { ...operation.title, font } } : operation);
+    }
+    const preview = await service.previewEdit(projectId, { schemaVersion: 1, expectedRevision, operations }, sequenceId);
+    if (!samePreviewBase(project.timeline, preview.before.timeline)) {
+      throw new Error("EXTERNAL_EDIT_STALE_PREVIEW: project changed during preview verification");
+    }
+    verifyExternalEditExportable(preview.after.timeline);
+    if (externalEditPlanDigest(preview.command) !== planDigest) throw new Error("EXTERNAL_EDIT_STALE_PREVIEW: approved edit does not match preview");
+    try {
+      const executed = await service.executeEdit(projectId, { schemaVersion: 1, expectedRevision, operations }, sequenceId, {
+        baseDigest: timelineIrDigest(preview.before.timeline),
+        resultDigest: timelineIrDigest(preview.after.timeline),
+      });
+      await trackApprovedEdit(projectId, sequenceId, executed, "approved-edit", planDigest);
+      return executed;
+    } catch (error) {
+      if (error instanceof HeadlessEditUncertainError) sessionEvidence.invalidate(projectId, sequenceId);
+      throw error;
+    }
+  }));
+
+  registerValidatedTool(server, "headless.edit.preview", {
     description: "Preview supported Framekit Timeline IR edits without persisting or mutating the project.",
     inputSchema: {
       projectId: z.string().min(1),
@@ -1429,7 +1653,40 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     operations: operations as TimelineIrEditOperation[],
   }, sequenceId)));
 
-  server.registerTool("headless.edit.execute", {
+  registerValidatedTool(server, "headless.edit.approved-preview", {
+    description: "Preview a revision-bound headless edit and issue a single-use approval token.",
+    inputSchema: {
+      projectId: z.string().min(1),
+      sequenceId: z.string().min(1),
+      expectedRevision: revisionValueSchema,
+      operations: z.array(z.unknown()),
+    },
+  }, async ({ projectId, sequenceId, expectedRevision, operations }) => sessionResult(() => requireHeadlessProjects().previewApprovedEdit(projectId, {
+    schemaVersion: 1,
+    expectedRevision,
+    operations: operations as TimelineIrEditOperation[],
+  }, sequenceId)));
+
+  registerValidatedTool(server, "headless.edit.approved-execute", {
+    description: "Execute exactly the previously previewed headless edit after explicit approval.",
+    inputSchema: {
+      projectId: z.string().min(1),
+      sequenceId: z.string().min(1),
+      previewToken: z.string().min(1),
+      approved: z.literal(true),
+    },
+  }, async ({ projectId, sequenceId, previewToken }) => sessionResult(async () => {
+    try {
+      const edit = await requireHeadlessProjects().executeApprovedEdit(projectId, sequenceId, previewToken);
+      await trackApprovedEdit(projectId, sequenceId, edit, "approved-edit");
+      return edit;
+    } catch (error) {
+      if (error instanceof HeadlessEditUncertainError) sessionEvidence.invalidate(projectId, sequenceId);
+      throw error;
+    }
+  }));
+
+  registerValidatedTool(server, "headless.edit.execute", {
     description: "Execute supported Framekit Timeline IR edits against the expected canonical revision and persist exactly one revision.",
     inputSchema: {
       projectId: z.string().min(1),
@@ -1443,7 +1700,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     operations: operations as TimelineIrEditOperation[],
   }, sequenceId)));
 
-  server.registerTool("headless.edit.undo", {
+  registerValidatedTool(server, "headless.edit.undo", {
     description: "Restore the prior Framekit-owned timeline at the expected revision and independently verify the persisted result.",
     inputSchema: { projectId: z.string().min(1), sequenceId: z.string().min(1), undoId: z.string().min(1), expectedRevision: revisionValueSchema },
   }, async ({ projectId, sequenceId, undoId, expectedRevision }) => sessionResult(() => requireHeadlessProjects().undoEdit(projectId, sequenceId, undoId, expectedRevision)));
@@ -1460,7 +1717,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   const roughCutExecutionPlanSchema = z.object({
     planner: z.object({ id: z.string().min(1), version: z.number().int().nonnegative() }).strict(),
     revision: revisionValueSchema,
-    query: z.record(z.unknown()),
+    query: z.record(z.string(), z.unknown()),
     shots: z.array(z.object({
       order: z.number().int().positive(),
       sourceIdentity: z.object({
@@ -1506,7 +1763,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     eventName: z.string().min(1).optional(),
     materialization: z.enum(["versioned", "reuse-existing"]).optional(),
   }).strict();
-  server.registerTool("headless.fcpxml.export", {
+  registerValidatedTool(server, "headless.fcpxml.export", {
     description: "Compile an exact Framekit-owned project revision to a new FCPXML artifact without contacting Final Cut.",
     inputSchema: { projectId: z.string().min(1), sequenceId: z.string().min(1), expectedRevision: revisionValueSchema, outputPath: z.string().min(1), target: headlessFcpxmlTargetSchema },
   }, async ({ projectId, sequenceId, expectedRevision, outputPath, target }) => sessionResult(() => requireHeadlessProjects().exportFcpxml(projectId, sequenceId, expectedRevision, outputPath, target)));
@@ -1521,10 +1778,10 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       path: z.string().min(1),
       target: headlessFcpxmlTargetSchema,
       overwrite: z.boolean().optional(),
-    }).strict(),
+    }).strict().optional(),
   }).strict();
 
-  server.registerTool("headless.render", {
+  registerValidatedTool(server, "headless.render", {
     description: "Render and independently verify one immutable Framekit revision without launching an NLE.",
     inputSchema: {
       projectId: z.string().min(1),
@@ -1532,26 +1789,81 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       expectedRevision: revisionValueSchema.optional(),
       parameters: headlessRenderParametersSchema,
     },
-  }, async ({ projectId, sequenceId, expectedRevision, parameters }) => sessionResult(() => requireHeadlessProjects().render(projectId, sequenceId, parameters, expectedRevision)));
+  }, async ({ projectId, sequenceId, expectedRevision, parameters }) => {
+    try {
+      const record = await requireHeadlessProjects().render(projectId, sequenceId, parameters, expectedRevision);
+      sessionEvidence.recordRender(projectId, sequenceId, record);
+      return { ...jsonResult(record), ...(record.status !== "passed" ? { isError: true } : {}) };
+    } catch (error) {
+      return sessionResult(async () => { throw error; });
+    }
+  });
 
-  server.registerTool("headless.rough-cut.preview", {
-    description: "Preview a semantic rough-cut plan with optional Timeline IR operations; the digest binds both, and preview returns provenance and FCPXML output intent without mutation.",
+  registerValidatedTool(server, "headless.rough-cut.preview", {
+    description: "Preview a semantic rough-cut plan and a bounded storyboard; the digest binds the plan and operations without mutating the timeline.",
     inputSchema: headlessRoughCutRequestSchema.shape,
-  }, async (request) => sessionResult(() => requireHeadlessProjects().previewRoughCut(request as unknown as HeadlessRoughCutRequest)));
+  }, async (request, extra) => {
+    try {
+      const preview = await requireHeadlessProjects().previewRoughCut(request as unknown as HeadlessRoughCutRequest, extra.mcpReq.signal, true);
+      if (!preview.storyboard && preview.storyboardUnavailable) return jsonResult(preview);
+      if (!preview.storyboard) throw new Error("HEADLESS_STORYBOARD_UNAVAILABLE: storyboard renderer returned no image");
+      const { data, mimeType, ...metadata } = preview.storyboard;
+      return { content: [
+        { type: "text" as const, text: JSON.stringify({ ...preview, storyboard: { mimeType, ...metadata } }) },
+        { type: "image" as const, data, mimeType },
+      ] };
+    } catch (error) {
+      return sessionResult(async () => { throw error; });
+    }
+  });
 
-  server.registerTool("headless.rough-cut.execute", {
-    description: "Execute an explicitly approved semantic rough-cut plan and its digest-bound Timeline IR operations headlessly, verify MP4 output, and write equivalent editable FCPXML.",
+  registerValidatedTool(server, "headless.rough-cut.execute", {
+    description: "Execute an explicitly approved semantic rough-cut plan and its digest-bound Timeline IR operations headlessly, verify MP4 output, and optionally write equivalent editable FCPXML. Recorded in persisted rough-cut execution history, not in the headless.evidence same-process ledger.",
     inputSchema: {
       ...headlessRoughCutRequestSchema.shape,
       approved: z.boolean(),
       planDigest: z.string().regex(/^[a-f0-9]{64}$/),
     },
-  }, async (request) => sessionResult(() => requireHeadlessProjects().executeRoughCut(request as unknown as HeadlessRoughCutExecutionRequest)));
+  }, async (request) => sessionResult(async () => {
+    try {
+      const executed = await requireHeadlessProjects().executeRoughCut(request as unknown as HeadlessRoughCutExecutionRequest);
+      sessionEvidence.invalidate(request.projectId, request.sequenceId);
+      return {
+        ...executed,
+        sessionEvidence: {
+          tracked: false,
+          scope: "rough-cut-execution-record" as const,
+          notice: "Recorded in persisted rough-cut execution history, not in the headless.evidence same-process ledger.",
+        },
+      };
+    } catch (error) {
+      if (error instanceof HeadlessEditUncertainError
+        || (error instanceof Error && error.message.startsWith("HEADLESS_ROUGH_CUT_HISTORY_UNCONFIRMED:"))) {
+        sessionEvidence.invalidate(request.projectId, request.sequenceId);
+      }
+      throw error;
+    }
+  }));
 
-  server.registerTool("headless.render.inspect", {
+  registerValidatedTool(server, "headless.render.inspect", {
     description: "Inspect a persisted headless render record, provenance, and independent verification evidence.",
     inputSchema: { renderId: z.string().min(1) },
   }, async ({ renderId }) => sessionResult(() => requireHeadlessProjects().inspectRender(renderId)));
+
+  registerValidatedTool(server, "headless.render.reverify", {
+    description: "Recheck current artifact bytes against a historical headless render record. This does not authenticate the record, approved edits, brief conformance, or native execution.",
+    inputSchema: { renderId: z.string().min(1) },
+  }, async ({ renderId }) => sessionResult(() => requireHeadlessProjects().reverifyRender(renderId)));
+
+  registerValidatedTool(server, "headless.render.frames", {
+    description: "Return actual frames from a reverified headless render for visual review; this does not edit or render a video.",
+    inputSchema: { renderId: z.string().min(1), times: z.array(z.number().finite().nonnegative()).min(1).max(12).optional(), titleOffset: z.number().int().nonnegative().optional(), titlePhase: z.enum(["early", "middle", "late"]).optional() },
+  }, async ({ renderId, times, titleOffset, titlePhase }, extra) => {
+    try {
+      const { images, ...metadata } = await requireHeadlessProjects().renderFrames(renderId, { times, titleOffset, titlePhase }, extra.mcpReq.signal);
+      return { content: [{ type: "text" as const, text: JSON.stringify(metadata) }, ...images.map((image) => ({ type: "image" as const, ...image }))] };
+    } catch (error) { return sessionResult(async () => { throw error; }); }
+  });
 
   server.registerTool("editor.inspect", {
     description: "Read editor identity and machine-readable capabilities before selecting an editing path.",
@@ -1574,14 +1886,14 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     });
   });
 
-  server.registerTool("editing.intent.resolve", {
+  registerValidatedTool(server, "editing.intent.resolve", {
     description: "Map a supported natural-language editing request to one explicit operation without executing it.",
     inputSchema: { request: z.string().trim().min(1) },
   }, async ({ request }) => jsonResult(resolveEditingIntent(request, {
     availableCapabilities: nativeMediaIntentCapabilities(options.nativeEditor),
   })));
 
-  server.registerTool("editing.route", {
+  registerValidatedTool(server, "editing.route", {
     description: "Resolve the default headless SSoT path or an explicitly requested headed path after capability checks; never fall back to native UI implicitly, and require explicit external-renderer fallback selection.",
     inputSchema: {
       operation: z.enum([
@@ -1616,63 +1928,77 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     }, context));
   });
 
-  server.registerTool("editing.duration.plan", {
+  registerValidatedTool(server, "editing.duration.plan", {
     description: "Plan requested duration against unique footage and return explicit quality-preserving alternatives without editing.",
     inputSchema: durationPolicyInputSchema,
   }, async (request) => jsonResult(runtime.planDuration(request)));
 
-  server.registerTool("editor.native.inspect", {
+  registerValidatedTool(server, "editor.native.inspect", {
     description: "Inspect the active Final Cut selection/playhead before a native UI edit.",
     inputSchema: {},
   }, async (_args, extra) => jsonResult(options.nativeEditor
-    ? await options.nativeEditor.inspect({ signal: extra.signal })
+    ? await options.nativeEditor.inspect({ signal: extra.mcpReq.signal })
     : { available: false, error: { code: "CAPABILITY_UNAVAILABLE", message: "Final Cut native writes are not configured" } }));
 
-  server.registerTool("editor.native.focus", {
+  registerValidatedTool(server, "editor.native.focus", {
     description: "Activate Final Cut Pro and focus its timeline without changing project or timeline content.",
     inputSchema: {},
   }, async (_args, extra) => jsonResult(options.nativeEditor
-    ? await options.nativeEditor.focusTimeline({ signal: extra.signal })
+    ? await options.nativeEditor.focusTimeline({ signal: extra.mcpReq.signal })
     : { available: false, error: { code: "CAPABILITY_UNAVAILABLE", message: "Final Cut native writes are not configured" } }));
 
-  server.registerTool("editor.native.media.import", {
+  registerValidatedTool(server, "editor.native.media.import", {
     description: "Import one local video or audio file into the active Final Cut Browser and wait for a stable media handle.",
-    inputSchema: { path: z.string().min(1) },
-  }, async ({ path }, extra) => {
+    inputSchema: { path: z.string().min(1), expectedImportTarget: nativeImportTargetSchema.optional() },
+  }, async ({ path, expectedImportTarget }, extra) => {
     if (!options.nativeEditor) throw new Error("CAPABILITY_UNAVAILABLE: Final Cut native media import is not configured");
+    if (builtinImportUnavailable) {
+      await options.canonicalRecovery?.assertClear();
+      return nativeMediaImportErrorResult(new NativeFinalCutMediaImportError(
+        "CAPABILITY_UNAVAILABLE", "native media import requires independently observed original source binding",
+        { stage: "pre-import-browser-discovery", elapsedMs: 0, stageElapsedMs: 0, partialImportPossible: false },
+      ));
+    }
     try {
-      return jsonResult(await options.nativeEditor.importMedia(path, { signal: extra.signal }));
+      return jsonResult(await options.nativeEditor.importMedia(path, { signal: extra.mcpReq.signal, ...(expectedImportTarget ? { expectedImportTarget } : {}) }));
     } catch (error) {
       return nativeMediaImportErrorResult(error);
     }
   });
 
-  server.registerTool("editor.native.media.directory.preview", {
+  registerValidatedTool(server, "editor.native.media.directory.preview", {
     description: "Enumerate supported top-level video files in a local directory without mutating Final Cut and return an expiring import preview.",
-    inputSchema: { path: z.string().trim().min(1) },
-  }, async ({ path }, extra) => {
+    inputSchema: { path: z.string().trim().min(1), expectedImportTarget: nativeImportTargetSchema.optional() },
+  }, async ({ path, expectedImportTarget }, extra) => {
     if (!options.nativeEditor) throw new Error("CAPABILITY_UNAVAILABLE: Final Cut native media import is not configured");
-    return jsonResult(await options.nativeEditor.previewImportMediaDirectory(path, { signal: extra.signal }));
+    return jsonResult(await options.nativeEditor.previewImportMediaDirectory(path, { signal: extra.mcpReq.signal, ...(expectedImportTarget ? { expectedImportTarget } : {}) }));
   });
 
-  server.registerTool("editor.native.media.directory.execute", {
+  registerValidatedTool(server, "editor.native.media.directory.execute", {
     description: "Import every file from a directory preview after explicit confirmation and return per-file stable media handles or failures.",
     inputSchema: { previewToken: z.string().min(1), confirm: z.literal(true) },
   }, async ({ previewToken, confirm }, extra) => {
     if (!options.nativeEditor) throw new Error("CAPABILITY_UNAVAILABLE: Final Cut native media import is not configured");
-    return jsonResult(await options.nativeEditor.executeImportMediaDirectory(previewToken, confirm, { signal: extra.signal }));
+    if (builtinImportUnavailable) {
+      await options.canonicalRecovery?.assertClear();
+      return nativeMediaImportErrorResult(new NativeFinalCutMediaImportError(
+        "CAPABILITY_UNAVAILABLE", "native media import requires independently observed original source binding",
+        { stage: "pre-import-browser-discovery", elapsedMs: 0, stageElapsedMs: 0, partialImportPossible: false },
+      ));
+    }
+    return jsonResult(await options.nativeEditor.executeImportMediaDirectory(previewToken, confirm, { signal: extra.mcpReq.signal }));
   });
 
-  server.registerTool("editor.native.edit", {
+  registerValidatedTool(server, "editor.native.edit", {
     description: "Apply a guarded native Final Cut UI edit to the active selection or playhead.",
     inputSchema: nativeEditToolInputSchema,
   }, async (input, extra) => {
     if (!options.nativeEditor) throw new Error("CAPABILITY_UNAVAILABLE: Final Cut native writes are not configured");
     const operation = nativeEditSchema.parse(input);
-    return nativeMutationResult(() => options.nativeEditor!.edit(operation, { signal: extra.signal }));
+    return nativeMutationResult(() => options.nativeEditor!.edit(operation, { signal: extra.mcpReq.signal }));
   });
 
-  server.registerTool("editor.native.disposable.preview", {
+  registerValidatedTool(server, "editor.native.disposable.preview", {
     description: "Preview a disposable native Final Cut rename after canonical target, revision, and native preflight checks.",
     inputSchema: disposableNativePreviewSchema,
   }, async ({ clipId, name, baseRevision }) => {
@@ -1680,7 +2006,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     return jsonResult(await options.disposableNative.preview({ clipId, name, baseRevision }));
   });
 
-  server.registerTool("editor.native.disposable.execute", {
+  registerValidatedTool(server, "editor.native.disposable.execute", {
     description: "Execute a disposable native Final Cut edit and return canonical diff, verification, and rollback state.",
     inputSchema: { previewToken: z.string().min(1) },
   }, async ({ previewToken }, extra) => {
@@ -1688,7 +2014,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     return jsonResult(await options.disposableNative.execute(previewToken));
   });
 
-  server.registerTool("editor.native.disposable.undo", {
+  registerValidatedTool(server, "editor.native.disposable.undo", {
     description: "Undo a verified disposable native Final Cut edit and verify canonical restoration.",
     inputSchema: { operationId: z.string().min(1) },
   }, async ({ operationId }) => {
@@ -1696,7 +2022,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     return jsonResult(await options.disposableNative.undo(operationId));
   });
 
-  server.registerTool("editor.native.operation.submit", {
+  registerValidatedTool(server, "editor.native.operation.submit", {
     description: "Accept a previewed native Final Cut operation as a resumable job without waiting for headed readiness.",
     inputSchema: nativeOperationSessionSubmitSchema,
   }, async (request) => {
@@ -1704,7 +2030,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     return jsonResult(await options.nativeOperationSession.submit(request));
   });
 
-  server.registerTool("editor.native.operation.status", {
+  registerValidatedTool(server, "editor.native.operation.status", {
     description: "Poll a resumable native Final Cut operation for readiness, completion, verification, and restoration evidence.",
     inputSchema: nativeOperationSessionJobSchema,
   }, async ({ jobId }) => {
@@ -1712,7 +2038,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     return jsonResult(await options.nativeOperationSession.status(jobId));
   });
 
-  server.registerTool("editor.native.operation.retry", {
+  registerValidatedTool(server, "editor.native.operation.retry", {
     description: "Retry a waiting native Final Cut operation after the required headed session becomes ready.",
     inputSchema: nativeOperationSessionJobSchema,
   }, async ({ jobId }) => {
@@ -1720,7 +2046,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     return jsonResult(await options.nativeOperationSession.retry(jobId));
   });
 
-  server.registerTool("editor.native.operation.cancel", {
+  registerValidatedTool(server, "editor.native.operation.cancel", {
     description: "Cancel a pending native Final Cut operation or report recovery when mutation has already started.",
     inputSchema: nativeOperationSessionJobSchema,
   }, async ({ jobId }) => {
@@ -1728,47 +2054,47 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     return jsonResult(await options.nativeOperationSession.cancel(jobId));
   });
 
-  server.registerTool("editor.native.title.add.preview", {
+  registerValidatedTool(server, "editor.native.title.add.preview", {
     description: "Preview adding an installed Final Cut title at the live playhead or an explicit timeline range.",
     inputSchema: nativeTitlePreviewSchema,
   }, async ({ assetId, text, start, duration }, extra) => {
     if (!options.nativeEditor) throw new Error("CAPABILITY_UNAVAILABLE: Final Cut native title placement is not configured");
     const asset = await resolveNativeTitleAsset(runtime, assetId);
-    return jsonResult(await options.nativeEditor.previewTitleAdd({ asset, text, start, duration }, { signal: extra.signal }));
+    return jsonResult(await options.nativeEditor.previewTitleAdd({ asset, text, start, duration }, { signal: extra.mcpReq.signal }));
   });
 
-  server.registerTool("editor.native.title.add.execute", {
+  registerValidatedTool(server, "editor.native.title.add.execute", {
     description: "Execute a previously previewed native Final Cut title placement and return its verification and Undo handle.",
     inputSchema: { previewToken: z.string().min(1) },
   }, async ({ previewToken }, extra) => {
     if (!options.nativeEditor) throw new Error("CAPABILITY_UNAVAILABLE: Final Cut native title placement is not configured");
-    return nativeMutationResult(() => options.nativeEditor!.executeTitleAdd(previewToken, { signal: extra.signal }));
+    return nativeMutationResult(() => options.nativeEditor!.executeTitleAdd(previewToken, { signal: extra.mcpReq.signal }));
   });
 
-  server.registerTool("editor.native.picture-in-picture.preview", {
+  registerValidatedTool(server, "editor.native.picture-in-picture.preview", {
     description: "Preview connecting selected Final Cut Browser video to a stable timeline occurrence with verified transform properties.",
     inputSchema: nativePictureInPicturePreviewSchema,
   }, async (request, extra) => {
     if (!options.nativeEditor) throw new Error("CAPABILITY_UNAVAILABLE: Final Cut native picture-in-picture placement is not configured");
     await requireEditingRoute(runtime, options, "editor.native.picture-in-picture");
-    return jsonResult(await options.nativeEditor.previewPictureInPicture(request, { signal: extra.signal }));
+    return jsonResult(await options.nativeEditor.previewPictureInPicture(request, { signal: extra.mcpReq.signal }));
   });
 
-  server.registerTool("editor.native.picture-in-picture.execute", {
+  registerValidatedTool(server, "editor.native.picture-in-picture.execute", {
     description: "Execute a native Final Cut picture-in-picture preview and return transform readback, revision, and Undo verification.",
     inputSchema: { previewToken: z.string().min(1) },
   }, async ({ previewToken }, extra) => {
     if (!options.nativeEditor) throw new Error("CAPABILITY_UNAVAILABLE: Final Cut native picture-in-picture placement is not configured");
     await requireEditingRoute(runtime, options, "editor.native.picture-in-picture");
-    return nativeMutationResult(() => options.nativeEditor!.executePictureInPicture(previewToken, { signal: extra.signal }));
+    return nativeMutationResult(() => options.nativeEditor!.executePictureInPicture(previewToken, { signal: extra.mcpReq.signal }));
   });
 
-  server.registerTool("editor.native.transition.search", {
+  registerValidatedTool(server, "editor.native.transition.search", {
     description: "Search the visible Final Cut Transitions browser and return only transitions with stable native identities.",
     inputSchema: { query: z.string().trim().min(1) },
   }, async ({ query }, extra) => {
     if (!options.nativeEditor) throw new Error("CAPABILITY_UNAVAILABLE: Final Cut native transition discovery is not configured");
-    const matches = await options.nativeEditor.searchTransitions(query, { signal: extra.signal });
+    const matches = await options.nativeEditor.searchTransitions(query, { signal: extra.mcpReq.signal });
     for (const match of matches) {
       nativeTransitionAssets.set(match.id, match);
       nativeTransitionAssets.set(`final-cut:transition:${match.identity}`, match);
@@ -1776,53 +2102,53 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     return jsonResult(matches);
   });
 
-  server.registerTool("editor.native.transition.add.preview", {
+  registerValidatedTool(server, "editor.native.transition.add.preview", {
     description: "Preview adding a discovered native transition between two adjacent occurrence handles at an exact duration.",
     inputSchema: nativeTransitionPreviewSchema,
   }, async ({ assetId, beforeOccurrenceHandle, afterOccurrenceHandle, duration }, extra) => {
     if (!options.nativeEditor) throw new Error("CAPABILITY_UNAVAILABLE: Final Cut native transition placement is not configured");
-    const asset = await resolveNativeTransitionAsset(runtime, options.nativeEditor, assetId, nativeTransitionAssets, extra.signal);
+    const asset = await resolveNativeTransitionAsset(runtime, options.nativeEditor, assetId, nativeTransitionAssets, extra.mcpReq.signal);
     return jsonResult(await options.nativeEditor.previewTransitionAdd({
       asset,
       beforeOccurrenceHandle,
       afterOccurrenceHandle,
       duration,
-    }, { signal: extra.signal }));
+    }, { signal: extra.mcpReq.signal }));
   });
 
-  server.registerTool("editor.native.transition.add.execute", {
+  registerValidatedTool(server, "editor.native.transition.add.execute", {
     description: "Execute a previously previewed native transition placement and return verified revision and Undo state.",
     inputSchema: { previewToken: z.string().min(1) },
   }, async ({ previewToken }, extra) => {
     if (!options.nativeEditor) throw new Error("CAPABILITY_UNAVAILABLE: Final Cut native transition placement is not configured");
-    return nativeMutationResult(() => options.nativeEditor!.executeTransitionAdd(previewToken, { signal: extra.signal }));
+    return nativeMutationResult(() => options.nativeEditor!.executeTransitionAdd(previewToken, { signal: extra.mcpReq.signal }));
   });
 
-  server.registerTool("editor.native.mask.preview", {
+  registerValidatedTool(server, "editor.native.mask.preview", {
     description: "Preview adding a bounded native Final Cut Draw Mask to one located occurrence without mutating the timeline.",
     inputSchema: nativeMaskPreviewSchema,
   }, async ({ occurrenceHandle, mask }, extra) => {
     if (!options.nativeEditor) throw new Error("CAPABILITY_UNAVAILABLE: Final Cut native masking is not configured");
-    return jsonResult(await options.nativeEditor.previewMask({ occurrenceHandle, mask }, { signal: extra.signal }));
+    return jsonResult(await options.nativeEditor.previewMask({ occurrenceHandle, mask }, { signal: extra.mcpReq.signal }));
   });
 
-  server.registerTool("editor.native.mask.execute", {
+  registerValidatedTool(server, "editor.native.mask.execute", {
     description: "Execute a previously previewed native Draw Mask and return readback verification and native Undo state.",
     inputSchema: { previewToken: z.string().trim().min(1) },
   }, async ({ previewToken }, extra) => {
     if (!options.nativeEditor) throw new Error("CAPABILITY_UNAVAILABLE: Final Cut native masking is not configured");
-    return nativeMutationResult(() => options.nativeEditor!.executeMask(previewToken, { signal: extra.signal }));
+    return nativeMutationResult(() => options.nativeEditor!.executeMask(previewToken, { signal: extra.mcpReq.signal }));
   });
 
-  server.registerTool("editor.native.undo", {
+  registerValidatedTool(server, "editor.native.undo", {
     description: "Undo a previously accepted native Final Cut UI edit using Final Cut's native Undo command.",
     inputSchema: { operationId: z.string().min(1) },
   }, async ({ operationId }, extra) => {
     if (!options.nativeEditor) throw new Error("CAPABILITY_UNAVAILABLE: Final Cut native writes are not configured");
-    return jsonResult(await options.nativeEditor.undo(operationId, { signal: extra.signal }));
+    return jsonResult(await options.nativeEditor.undo(operationId, { signal: extra.mcpReq.signal }));
   });
 
-  server.registerTool("editor.native.media.search", {
+  registerValidatedTool(server, "editor.native.media.search", {
     description: "Search the active Final Cut Browser by literal text and return short-lived media handles; wildcard operators are unsupported.",
     inputSchema: { query: z.string().min(1) },
   }, async ({ query }, extra) => {
@@ -1834,130 +2160,130 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
         content: [{ type: "text" as const, text: JSON.stringify(queryError) }],
       };
     }
-    return jsonResult(await options.nativeEditor.searchMedia(query, { signal: extra.signal }));
+    return jsonResult(await options.nativeEditor.searchMedia(query, { signal: extra.mcpReq.signal }));
   });
 
-  server.registerTool("editor.native.media.select", {
+  registerValidatedTool(server, "editor.native.media.select", {
     description: "Select one live Final Cut Browser media result using its short-lived handle.",
     inputSchema: { mediaHandle: z.string().min(1) },
   }, async ({ mediaHandle }, extra) => {
     if (!options.nativeEditor) throw new Error("CAPABILITY_UNAVAILABLE: Final Cut native media selection is not configured");
-    return jsonResult(await options.nativeEditor.selectMedia(mediaHandle, { signal: extra.signal }));
+    return jsonResult(await options.nativeEditor.selectMedia(mediaHandle, { signal: extra.mcpReq.signal }));
   });
 
-  server.registerTool("editor.native.media.append.preview", {
+  registerValidatedTool(server, "editor.native.media.append.preview", {
     description: "Preview appending the selected Final Cut Browser media to the end of the active timeline.",
     inputSchema: { mediaHandle: z.string().min(1) },
   }, async ({ mediaHandle }, extra) => {
     if (!options.nativeEditor) throw new Error("CAPABILITY_UNAVAILABLE: Final Cut native media append is not configured");
-    return jsonResult(await options.nativeEditor.previewAppendMedia(mediaHandle, { signal: extra.signal }));
+    return jsonResult(await options.nativeEditor.previewAppendMedia(mediaHandle, { signal: extra.mcpReq.signal }));
   });
 
-  server.registerTool("editor.native.media.append.execute", {
+  registerValidatedTool(server, "editor.native.media.append.execute", {
     description: "Execute a previously previewed append of selected Final Cut Browser media.",
     inputSchema: { previewToken: z.string().min(1) },
   }, async ({ previewToken }, extra) => {
     if (!options.nativeEditor) throw new Error("CAPABILITY_UNAVAILABLE: Final Cut native media append is not configured");
-    return nativeMutationResult(() => options.nativeEditor!.executeAppendMedia(previewToken, { signal: extra.signal }));
+    return nativeMutationResult(() => options.nativeEditor!.executeAppendMedia(previewToken, { signal: extra.mcpReq.signal }));
   });
 
-  server.registerTool("editor.native.media.append.selected.preview", {
+  registerValidatedTool(server, "editor.native.media.append.selected.preview", {
     description: "Preview appending the currently selected Final Cut Browser media to the end of the active timeline.",
     inputSchema: {},
   }, async (_args, extra) => {
     if (!options.nativeEditor) throw new Error("CAPABILITY_UNAVAILABLE: Final Cut native selected-media append is not configured");
-    return jsonResult(await options.nativeEditor.previewAppendSelectedMedia({ signal: extra.signal }));
+    return jsonResult(await options.nativeEditor.previewAppendSelectedMedia({ signal: extra.mcpReq.signal }));
   });
 
-  server.registerTool("editor.native.media.append.selected.execute", {
+  registerValidatedTool(server, "editor.native.media.append.selected.execute", {
     description: "Execute a previously previewed append of the currently selected Final Cut Browser media.",
     inputSchema: { previewToken: z.string().min(1) },
   }, async ({ previewToken }, extra) => {
     if (!options.nativeEditor) throw new Error("CAPABILITY_UNAVAILABLE: Final Cut native selected-media append is not configured");
-    return nativeMutationResult(() => options.nativeEditor!.executeAppendSelectedMedia(previewToken, { signal: extra.signal }));
+    return nativeMutationResult(() => options.nativeEditor!.executeAppendSelectedMedia(previewToken, { signal: extra.mcpReq.signal }));
   });
 
-  server.registerTool("editor.native.media.insert.preview", {
+  registerValidatedTool(server, "editor.native.media.insert.preview", {
     description: "Preview inserting the selected Final Cut Browser media at the current playhead.",
     inputSchema: { mediaHandle: z.string().min(1) },
   }, async ({ mediaHandle }, extra) => {
     if (!options.nativeEditor) throw new Error("CAPABILITY_UNAVAILABLE: Final Cut native media insert is not configured");
-    return jsonResult(await options.nativeEditor.previewInsertMedia(mediaHandle, { signal: extra.signal }));
+    return jsonResult(await options.nativeEditor.previewInsertMedia(mediaHandle, { signal: extra.mcpReq.signal }));
   });
 
-  server.registerTool("editor.native.media.insert.execute", {
+  registerValidatedTool(server, "editor.native.media.insert.execute", {
     description: "Execute a previously previewed insertion of selected Final Cut Browser media at the playhead.",
     inputSchema: { previewToken: z.string().min(1) },
   }, async ({ previewToken }, extra) => {
     if (!options.nativeEditor) throw new Error("CAPABILITY_UNAVAILABLE: Final Cut native media insert is not configured");
-    return nativeMutationResult(() => options.nativeEditor!.executeInsertMedia(previewToken, { signal: extra.signal }));
+    return nativeMutationResult(() => options.nativeEditor!.executeInsertMedia(previewToken, { signal: extra.mcpReq.signal }));
   });
 
-  server.registerTool("editor.native.timeline.locate", {
+  registerValidatedTool(server, "editor.native.timeline.locate", {
     description: "Locate matching occurrences of a live Browser media result in the active Final Cut timeline.",
     inputSchema: { mediaHandle: z.string().min(1) },
   }, async ({ mediaHandle }, extra) => {
     if (!options.nativeEditor) throw new Error("CAPABILITY_UNAVAILABLE: Final Cut timeline occurrence location is not configured");
-    return jsonResult(await options.nativeEditor.locateOccurrence(mediaHandle, { signal: extra.signal }));
+    return jsonResult(await options.nativeEditor.locateOccurrence(mediaHandle, { signal: extra.mcpReq.signal }));
   });
 
-  server.registerTool("editor.native.media.target", {
+  registerValidatedTool(server, "editor.native.media.target", {
     description: "Search Final Cut's Browser and target exactly one timeline occurrence with a deterministic live playhead.",
     inputSchema: { query: z.string().min(1) },
   }, async ({ query }, extra) => {
     if (!options.nativeEditor) throw new Error("CAPABILITY_UNAVAILABLE: Final Cut native media targeting is not configured");
-    return jsonResult(await options.nativeEditor.targetMedia(query, { signal: extra.signal }));
+    return jsonResult(await options.nativeEditor.targetMedia(query, { signal: extra.mcpReq.signal }));
   });
 
-  server.registerTool("editor.native.blade.preview", {
+  registerValidatedTool(server, "editor.native.blade.preview", {
     description: "Prepare a short-lived confirmation token for a Blade-at-playhead operation.",
     inputSchema: { occurrenceHandle: z.string().min(1) },
   }, async ({ occurrenceHandle }, extra) => {
     if (!options.nativeEditor) throw new Error("CAPABILITY_UNAVAILABLE: Final Cut native Blade is not configured");
-    return jsonResult(await options.nativeEditor.previewBlade(occurrenceHandle, { signal: extra.signal }));
+    return jsonResult(await options.nativeEditor.previewBlade(occurrenceHandle, { signal: extra.mcpReq.signal }));
   });
 
-  server.registerTool("editor.native.blade.execute", {
+  registerValidatedTool(server, "editor.native.blade.execute", {
     description: "Execute a previously previewed Blade-at-playhead operation in Final Cut Pro.",
     inputSchema: { previewToken: z.string().min(1) },
   }, async ({ previewToken }, extra) => {
     if (!options.nativeEditor) throw new Error("CAPABILITY_UNAVAILABLE: Final Cut native Blade is not configured");
-    return nativeMutationResult(() => options.nativeEditor!.executeBlade(previewToken, { signal: extra.signal }));
+    return nativeMutationResult(() => options.nativeEditor!.executeBlade(previewToken, { signal: extra.mcpReq.signal }));
   });
 
-  server.registerTool("editor.native.delete-range.preview", {
+  registerValidatedTool(server, "editor.native.delete-range.preview", {
     description: "Preview a destructive ripple-delete of an explicit rational time range from the Final Cut primary storyline.",
     inputSchema: { start: rationalTimeSchema, end: rationalTimeSchema },
   }, async ({ start, end }, extra) => {
     if (!options.nativeEditor) throw new Error("CAPABILITY_UNAVAILABLE: Final Cut native range deletion is not configured");
-    return jsonResult(await options.nativeEditor.previewDeleteRange({ start, end }, { signal: extra.signal }));
+    return jsonResult(await options.nativeEditor.previewDeleteRange({ start, end }, { signal: extra.mcpReq.signal }));
   });
 
-  server.registerTool("editor.native.delete-range.execute", {
+  registerValidatedTool(server, "editor.native.delete-range.execute", {
     description: "Execute a previously previewed primary-storyline ripple-delete range operation in Final Cut Pro.",
     inputSchema: { previewToken: z.string().min(1) },
   }, async ({ previewToken }, extra) => {
     if (!options.nativeEditor) throw new Error("CAPABILITY_UNAVAILABLE: Final Cut native range deletion is not configured");
-    return nativeMutationResult(() => options.nativeEditor!.executeDeleteRange(previewToken, { signal: extra.signal }));
+    return nativeMutationResult(() => options.nativeEditor!.executeDeleteRange(previewToken, { signal: extra.mcpReq.signal }));
   });
 
-  server.registerTool("editor.native.trim-to-duration.preview", {
+  registerValidatedTool(server, "editor.native.trim-to-duration.preview", {
     description: "Preview a destructive operation that preserves the beginning of the Final Cut sequence and removes everything after the requested rational duration.",
     inputSchema: { duration: rationalTimeSchema },
   }, async ({ duration }, extra) => {
     if (!options.nativeEditor) throw new Error("CAPABILITY_UNAVAILABLE: Final Cut native duration trimming is not configured");
-    return jsonResult(await options.nativeEditor.previewTrimToDuration(duration, { signal: extra.signal }));
+    return jsonResult(await options.nativeEditor.previewTrimToDuration(duration, { signal: extra.mcpReq.signal }));
   });
 
-  server.registerTool("editor.native.trim-to-duration.execute", {
+  registerValidatedTool(server, "editor.native.trim-to-duration.execute", {
     description: "Execute a previously previewed trim-to-duration operation in Final Cut Pro.",
     inputSchema: { previewToken: z.string().min(1) },
   }, async ({ previewToken }, extra) => {
     if (!options.nativeEditor) throw new Error("CAPABILITY_UNAVAILABLE: Final Cut native duration trimming is not configured");
-    return nativeMutationResult(() => options.nativeEditor!.executeTrimToDuration(previewToken, { signal: extra.signal }));
+    return nativeMutationResult(() => options.nativeEditor!.executeTrimToDuration(previewToken, { signal: extra.mcpReq.signal }));
   });
 
-  server.registerTool("artifact.publish.preview", {
+  registerValidatedTool(server, "artifact.publish.preview", {
     description: "Prepare an experimental, opt-in native handoff from a verified artifact without opening Final Cut.",
     inputSchema: {
       artifactPath: z.string().trim().min(1),
@@ -2000,7 +2326,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     return jsonResult({ ...job, ...(sourceProof ? { sourceProof } : {}) });
   });
 
-  server.registerTool("artifact.publish.execute", {
+  registerValidatedTool(server, "artifact.publish.execute", {
     description: "Dispatch a prepared native handoff with confirm=true; for a pending job separately authorize headed readback with confirmVerification=true. Dispatch does not prove project creation.",
     inputSchema: {
       jobId: z.string().trim().min(1),
@@ -2015,7 +2341,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     return jsonResult(await options.projectPublisher.executePublishJob(jobId, confirm, confirmVerification));
   });
 
-  server.registerTool("artifact.publish.status", {
+  registerValidatedTool(server, "artifact.publish.status", {
     description: "Read the current state of a prepared artifact publish job without opening Final Cut or retrying it.",
     inputSchema: { jobId: z.string().trim().min(1) },
   }, async ({ jobId }) => {
@@ -2023,7 +2349,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     return jsonResult(await options.projectPublisher.loadPublishJob(jobId));
   });
 
-  server.registerTool("artifact.publish", {
+  registerValidatedTool(server, "artifact.publish", {
     description: "Experimental direct import; explicitly confirm both creation and headed readback for this artifact. Dispatch alone does not prove project creation.",
     inputSchema: artifactPublishInputSchema,
   }, async ({ artifactPath, targetLibraryPath, transactionId, confirm, confirmVerification }) => {
@@ -2051,7 +2377,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     }));
   });
 
-  server.registerTool("timeline.publish.new-project", {
+  registerValidatedTool(server, "timeline.publish.new-project", {
     description: "Experimental direct import of a verified artifact; explicitly confirm creation and headed readback before verified delivery.",
     inputSchema: {
       transactionId: z.string().min(1),
@@ -2084,7 +2410,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     }));
   });
 
-  server.registerTool("timeline.export", {
+  registerValidatedTool(server, "timeline.export", {
     description: "Export the active Final Cut timeline to a local video file, wait for completion, verify its media metadata, and optionally bind the result to a verified edit transaction.",
     inputSchema: {
       outputPath: z.string().trim().min(1),
@@ -2143,7 +2469,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     });
   });
 
-  server.registerTool("context.inspect", {
+  registerValidatedTool(server, "context.inspect", {
     description: "Read editing context passively, or explicitly confirm a headed read for the expected project and sequence.",
     inputSchema: {
       confirmHeadedRead: z.boolean().optional(),
@@ -2164,7 +2490,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     return context;
   }));
 
-  server.registerTool("context.changes", {
+  registerValidatedTool(server, "context.changes", {
     description: "Read incremental timeline, live-state, and native-asset changes after a context revision.",
     inputSchema: {
       cursor: contextCursorSchema.optional(),
@@ -2182,7 +2508,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     return jsonResult(await runtime.contextChangesSince(after, waitMs ?? 0));
   });
 
-  server.registerTool("editor.live.inspect", {
+  registerValidatedTool(server, "editor.live.inspect", {
     description: "Read observed live Final Cut state without requiring canonical timeline snapshot capability.",
     inputSchema: {},
   }, async () => {
@@ -2198,7 +2524,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     }
   });
 
-  server.registerTool("editor.live.changes", {
+  registerValidatedTool(server, "editor.live.changes", {
     description: "Read live Final Cut timeline change events after a revision; optionally wait for new events.",
     inputSchema: {
       sequence: z.number().int().nonnegative(),
@@ -2210,7 +2536,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     timestamp: new Date(sequence).toISOString(),
   }, waitMs ?? 0)));
 
-  server.registerTool("timeline.inspect", {
+  registerValidatedTool(server, "timeline.inspect", {
     description: "Read a bound session baseline or perform an explicit canonical timeline resync after canonical capability checks.",
     inputSchema: timelineReadbackSchema,
   }, async ({ sessionId, requestedCanonical, finalVerification, confirmHeadedRead, expectedTarget }) => {
@@ -2235,7 +2561,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       () => runtime.inspectTimeline(), (result) => ({ sequenceId: result.id }));
   });
 
-  server.registerTool("timeline.semantic.inspect", {
+  registerValidatedTool(server, "timeline.semantic.inspect", {
     description: "Enrich timeline occurrences with source-range-bound semantic speech, visual, and metadata context without mutating the timeline.",
     inputSchema: timelineSemanticContextQuerySchema.shape,
   }, async (query) => {
@@ -2244,7 +2570,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       () => runtime.inspectTimelineSemanticContext(contextQuery), (result) => ({ sequenceId: result.timelineId }));
   });
 
-  server.registerTool("timeline.frame.capture", {
+  registerValidatedTool(server, "timeline.frame.capture", {
     description: "Capture an image at an exact timeline position with project, sequence, clip, and optional visual-analysis metadata.",
     inputSchema: {
       position: rationalTimeSchema,
@@ -2252,12 +2578,12 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     },
   }, async ({ position, analyze }) => frameResult(await runtime.captureFrame(position, { analyze })));
 
-  server.registerTool("media.inspect", {
+  registerValidatedTool(server, "media.inspect", {
     description: "Read normalized context and available analysis for one media item.",
     inputSchema: { mediaId: z.string().min(1) },
   }, async ({ mediaId }) => jsonResult(await runtime.inspectMedia(mediaId)));
 
-  server.registerTool("media.search", {
+  registerValidatedTool(server, "media.search", {
     description: "Search normalized media references by id or source path.",
     inputSchema: { query: z.string() },
   }, async ({ query }) => {
@@ -2273,12 +2599,12 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     }
   });
 
-  server.registerTool("media.index", {
+  registerValidatedTool(server, "media.index", {
     description: "Query analyzed media by semantic properties, source identity, capabilities, and usable ranges.",
     inputSchema: mediaIndexQuerySchema.shape,
   }, async (query) => jsonResult(await runtime.indexMedia(query)));
 
-  server.registerTool("visual.analyze", {
+  registerValidatedTool(server, "visual.analyze", {
     description: "Analyze scenes, subjects, motion, and keyframes for one media item.",
     inputSchema: {
       mediaId: z.string().min(1),
@@ -2286,18 +2612,332 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     },
   }, async ({ mediaId, range }) => jsonResult(await runtime.analyzeVisual(mediaId, range)));
 
-  server.registerTool("media.understand", {
+  registerValidatedTool(server, "headless.decision.plan", {
+    description: "Create a read-only review plan for an existing placed timeline occurrence using the current headless project, accepted brief and pinned evidence. Requires at least one placed occurrence on the timeline; on an empty timeline, place initial source media first with headless.edit.approved-preview and headless.edit.approved-execute before planning. This does not approve or execute edits.",
+    inputSchema: decisionPlanSchema,
+  }, async (input) => sessionResult(async () => {
+    if (!options.headlessDecisionPlans) throw new Error("DECISION_PLAN_UNAVAILABLE: headless planning is not configured");
+    return options.headlessDecisionPlans.plan(input);
+  }));
+
+  const decisionCutApprovals = new Map<string, { input: HeadlessDecisionRequest; planDigest: string; candidateIndex: number; editToken: string; expiresAt: number }>();
+  const previewDecisionCut = async (input: HeadlessDecisionRequest, planDigest: string, candidateIndex: number) => {
+    const plans = options.headlessDecisionPlans;
+    if (!plans) throw new Error("DECISION_PLAN_UNAVAILABLE: headless planning is not configured");
+    const initial = await plans.plan(input);
+    if (initial.status !== "available" || initial.plan.planDigest !== planDigest) throw new Error("STALE_DECISION_PLAN: review the current plan before previewing");
+    const decision = initial.plan.decisions[candidateIndex];
+    if (!decision || (decision.kind !== "cut" && decision.kind !== "agent-cut")) throw new Error("CUT_PREVIEW_UNAVAILABLE: select a reviewed cut decision");
+    const service = requireHeadlessProjects();
+    const before = await service.open(input.projectId);
+    if (before.timeline.project.id !== input.projectId || before.timeline.sequence.id !== input.timelineId) throw new Error("STALE_DECISION_PLAN: target changed");
+    const operations = reviewedCutOperations(before.timeline, decision.candidate, planDigest);
+    const preview = await service.previewEdit(input.projectId, { schemaVersion: 1, expectedRevision: input.revision, operations }, input.timelineId);
+    if (!samePreviewBase(before.timeline, preview.before.timeline)) throw new Error("STALE_DECISION_PLAN: project changed during preview");
+    const current = await plans.plan(input);
+    if (current.status !== "available" || current.plan.planDigest !== planDigest) throw new Error("STALE_DECISION_PLAN: inputs changed during preview");
+    const after = await service.open(input.projectId);
+    if (!samePreviewBase(after.timeline, preview.before.timeline)) throw new Error("STALE_DECISION_PLAN: project changed during preview");
+    return { scope: "headless-preview", planDigest, candidateIndex, preview, notice: "Review only; this is not approval or native editing." };
+  };
+  registerValidatedTool(server, "headless.decision.preview-cut", {
+    description: "Preview one reviewed cut in a contiguous headless primary storyline without executing it.",
+    inputSchema: { ...decisionPlanSchema, planDigest: z.string().regex(/^sha256:[a-f0-9]{64}$/), candidateIndex: z.number().int().nonnegative() },
+  }, async ({ planDigest, candidateIndex, ...input }) => sessionResult(() => previewDecisionCut(input, planDigest, candidateIndex)));
+  registerValidatedTool(server, "headless.decision.approved-preview-cut", {
+    description: "Prepare a single-use headless cut preview bound to the reviewed decision plan.",
+    inputSchema: { ...decisionPlanSchema, planDigest: z.string().regex(/^sha256:[a-f0-9]{64}$/), candidateIndex: z.number().int().nonnegative() },
+  }, async ({ planDigest, candidateIndex, ...input }) => sessionResult(async () => {
+    const reviewed = await previewDecisionCut(input, planDigest, candidateIndex);
+    const approved = await requireHeadlessProjects().previewApprovedEdit(input.projectId, {
+      schemaVersion: 1, expectedRevision: input.revision, operations: reviewed.preview.command.operations,
+    }, input.timelineId);
+    if (!samePreviewBase(approved.before.timeline, reviewed.preview.before.timeline)
+      || timelineIrDigest(approved.after.timeline) !== timelineIrDigest(reviewed.preview.after.timeline)) throw new Error("STALE_DECISION_PLAN: approved preview differs from the reviewed proposal");
+    await previewDecisionCut(input, planDigest, candidateIndex);
+    const now = Date.now();
+    for (const [token, entry] of decisionCutApprovals) if (entry.expiresAt <= now) decisionCutApprovals.delete(token);
+    while (decisionCutApprovals.size >= 256) decisionCutApprovals.delete(decisionCutApprovals.keys().next().value!);
+    const previewToken = `decision-cut-${randomUUID()}`;
+    decisionCutApprovals.set(previewToken, { input: structuredClone(input), planDigest, candidateIndex, editToken: approved.previewToken, expiresAt: now + 10 * 60 * 1000 });
+    return { ...reviewed, previewToken };
+  }));
+  registerValidatedTool(server, "headless.decision.approved-execute-cut", {
+    description: "Execute one separately approved, decision-bound headless cut; native Final Cut is not used.",
+    inputSchema: { projectId: z.string().min(1), sequenceId: z.string().min(1), previewToken: z.string().min(1), approved: z.literal(true) },
+  }, async ({ projectId, sequenceId, previewToken }) => sessionResult(async () => {
+    const entry = decisionCutApprovals.get(previewToken);
+    if (!entry || entry.expiresAt <= Date.now() || entry.input.projectId !== projectId || entry.input.timelineId !== sequenceId) {
+      throw new Error("DECISION_PREVIEW_INVALID: token is unknown, expired or belongs to another target");
+    }
+    decisionCutApprovals.delete(previewToken);
+    const plans = options.headlessDecisionPlans;
+    if (!plans) throw new Error("DECISION_PLAN_UNAVAILABLE: headless planning is not configured");
+    try {
+    const result = await plans.executeAcceptedPlan(entry.input, entry.planDigest, (lockedProject) =>
+      requireHeadlessProjects().executeApprovedEdit(projectId, sequenceId, entry.editToken, lockedProject), async (edit, plan) => {
+      const observed = await requireHeadlessProjects().open(projectId);
+      const revision = observed.timeline.revision; const expected = edit.after.timeline.revision;
+      if (observed.timeline.project.id !== projectId || observed.timeline.sequence.id !== sequenceId
+        || revision.id !== expected.id || revision.sequence !== expected.sequence || revision.timestamp !== expected.timestamp
+        || timelineIrDigest(observed.timeline) !== timelineIrDigest(edit.after.timeline)) {
+        throw new Error("HEADLESS_DECISION_READBACK_MISMATCH: committed project differs from independent readback");
+      }
+      const decision = plan.decisions[entry.candidateIndex];
+      if (!decision || (decision.kind !== "cut" && decision.kind !== "agent-cut")) throw new Error("HEADLESS_DECISION_READBACK_MISMATCH: reviewed cut is unavailable");
+      verifyReviewedCutReadback(edit.before.timeline, observed.timeline, decision.candidate, entry.planDigest);
+    });
+    if (result.status === "applied") await trackApprovedEdit(projectId, sequenceId, result.edit, "approved-decision", entry.planDigest);
+    else sessionEvidence.invalidate(projectId, sequenceId);
+    return result;
+    } catch (error) {
+      if (error instanceof HeadlessEditUncertainError) sessionEvidence.invalidate(projectId, sequenceId);
+      throw error;
+    }
+  }));
+
+  const decisionMusicApprovals = new Map<string, { input: HeadlessDecisionRequest; planDigest: string; editToken: string; expiresAt: number }>();
+  const previewDecisionMusic = async (input: HeadlessDecisionRequest, planDigest: string) => {
+    const plans = options.headlessDecisionPlans;
+    if (!plans) throw new Error("DECISION_PLAN_UNAVAILABLE: headless planning is not configured");
+    const initial = await plans.plan(input);
+    if (initial.status !== "available" || initial.plan.planDigest !== planDigest) throw new Error("STALE_DECISION_PLAN: review the current plan before previewing");
+    const decision = initial.plan.decisions.find((item) => item.kind === "music-proposal");
+    const placement = decision?.kind === "music-proposal" && decision.musicPlan.decision === "propose-music" ? decision.musicPlan.placement : undefined;
+    const source = input.music.music;
+    if (!placement || !source || !placement.range.startTime || !placement.range.durationTime || placement.targetLane < 1) {
+      throw new Error("MUSIC_PREVIEW_UNAVAILABLE: an exact rational range and a positive headless audio track are required");
+    }
+    await verifyLocalMediaSource(source);
+    const preview = await requireHeadlessProjects().previewEdit(input.projectId, {
+      schemaVersion: 1, expectedRevision: input.revision, operations: [{ type: "insert-occurrence", occurrence: {
+        id: placement.occurrenceId, name: placement.occurrenceId, mediaId: placement.mediaId, role: "music", track: placement.targetLane,
+        startTime: placement.range.startTime, durationTime: placement.range.durationTime,
+        sourceStartTime: { value: "0", timescale: "1" }, gainDb: placement.gainDb,
+      } }],
+    }, input.timelineId);
+    const frame = preview.before.timeline.sequence.frameDuration;
+    const aligned = (time: { value: string; timescale: string }) =>
+      (BigInt(time.value) * BigInt(frame.timescale)) % (BigInt(time.timescale) * BigInt(frame.value)) === 0n;
+    if (!aligned(placement.range.startTime) || !aligned(placement.range.durationTime)) throw new Error("MUSIC_PREVIEW_UNAVAILABLE: placement must align to the sequence frame grid");
+    await verifyLocalMediaSource(source);
+    const current = await plans.plan(input);
+    if (current.status !== "available" || current.plan.planDigest !== planDigest) throw new Error("STALE_DECISION_PLAN: inputs changed during preview");
+    const after = await requireHeadlessProjects().open(input.projectId);
+    if (!samePreviewBase(after.timeline, preview.before.timeline)) throw new Error("STALE_DECISION_PLAN: project changed during preview");
+    return { scope: "headless-preview", planDigest, preview, notice: "Review only; this is not approval, native placement, or proof of dialogue audibility." };
+  };
+  registerValidatedTool(server, "headless.decision.preview-music", {
+    description: "Preview the exact reviewed music proposal in the Framekit-owned headless timeline. This does not approve or execute an edit.",
+    inputSchema: { ...decisionPlanSchema, planDigest: z.string().regex(/^sha256:[a-f0-9]{64}$/) },
+  }, async ({ planDigest, ...input }) => sessionResult(() => previewDecisionMusic(input, planDigest)));
+
+  registerValidatedTool(server, "headless.decision.approved-preview-music", {
+    description: "Prepare a single-use headless music preview bound to the reviewed decision plan; execution requires separate approval.",
+    inputSchema: { ...decisionPlanSchema, planDigest: z.string().regex(/^sha256:[a-f0-9]{64}$/) },
+  }, async ({ planDigest, ...input }) => sessionResult(async () => {
+    const reviewed = await previewDecisionMusic(input, planDigest);
+    const approved = await requireHeadlessProjects().previewApprovedEdit(input.projectId, {
+      schemaVersion: 1, expectedRevision: input.revision, operations: reviewed.preview.command.operations,
+    }, input.timelineId);
+    if (!samePreviewBase(approved.before.timeline, reviewed.preview.before.timeline)
+      || timelineIrDigest(approved.after.timeline) !== timelineIrDigest(reviewed.preview.after.timeline)) throw new Error("STALE_DECISION_PLAN: approved preview differs from the reviewed proposal");
+    await previewDecisionMusic(input, planDigest);
+    const now = Date.now();
+    for (const [token, entry] of decisionMusicApprovals) if (entry.expiresAt <= now) decisionMusicApprovals.delete(token);
+    while (decisionMusicApprovals.size >= 256) decisionMusicApprovals.delete(decisionMusicApprovals.keys().next().value!);
+    const previewToken = `decision-music-${randomUUID()}`;
+    decisionMusicApprovals.set(previewToken, { input: structuredClone(input), planDigest, editToken: approved.previewToken, expiresAt: now + 10 * 60 * 1000 });
+    return { ...reviewed, previewToken };
+  }));
+
+  registerValidatedTool(server, "headless.decision.approved-execute-music", {
+    description: "Execute one separately approved, decision-bound headless music preview; native Final Cut is not used.",
+    inputSchema: { projectId: z.string().min(1), sequenceId: z.string().min(1), previewToken: z.string().min(1), approved: z.literal(true) },
+  }, async ({ projectId, sequenceId, previewToken }) => sessionResult(async () => {
+    const entry = decisionMusicApprovals.get(previewToken);
+    if (!entry || entry.expiresAt <= Date.now() || entry.input.projectId !== projectId || entry.input.timelineId !== sequenceId) {
+      throw new Error("DECISION_PREVIEW_INVALID: token is unknown, expired or belongs to another target");
+    }
+    decisionMusicApprovals.delete(previewToken);
+    const plans = options.headlessDecisionPlans;
+    if (!plans) throw new Error("DECISION_PLAN_UNAVAILABLE: headless planning is not configured");
+    try {
+    const result = await plans.executeAcceptedPlan(entry.input, entry.planDigest, async (lockedProject) => {
+      if (!entry.input.music.music) throw new Error("MUSIC_PREVIEW_UNAVAILABLE: registered music is required");
+      await verifyLocalMediaSource(entry.input.music.music);
+      return requireHeadlessProjects().executeApprovedEdit(projectId, sequenceId, entry.editToken, lockedProject);
+    }, async (edit) => {
+      const observed = await requireHeadlessProjects().open(projectId);
+      const revision = observed.timeline.revision; const expected = edit.after.timeline.revision;
+      if (observed.timeline.project.id !== projectId || observed.timeline.sequence.id !== sequenceId
+        || revision.id !== expected.id || revision.sequence !== expected.sequence || revision.timestamp !== expected.timestamp
+        || timelineIrDigest(observed.timeline) !== timelineIrDigest(edit.after.timeline)) {
+        throw new Error("HEADLESS_DECISION_READBACK_MISMATCH: committed project differs from independent readback");
+      }
+    });
+    if (result.status === "applied") await trackApprovedEdit(projectId, sequenceId, result.edit, "approved-decision", entry.planDigest);
+    else sessionEvidence.invalidate(projectId, sequenceId);
+    return result;
+    } catch (error) {
+      if (error instanceof HeadlessEditUncertainError) sessionEvidence.invalidate(projectId, sequenceId);
+      throw error;
+    }
+  }));
+
+  const decisionCaptionApprovals = new Map<string, { input: HeadlessDecisionRequest; planDigest: string; editToken: string; expiresAt: number }>();
+  const previewDecisionCaptions = async (input: HeadlessDecisionRequest, planDigest: string, replaceTitleIds: string[] = []) => {
+    const plans = options.headlessDecisionPlans;
+    if (!plans) throw new Error("DECISION_PLAN_UNAVAILABLE: headless planning is not configured");
+    const initial = await plans.plan(input);
+    if (initial.status !== "available" || initial.plan.planDigest !== planDigest) throw new Error("STALE_DECISION_PLAN: review the current plan before previewing");
+    const captions = initial.plan.decisions.filter((item) => item.kind === "caption");
+    if (!captions.length || captions.some((item) => !item.range.startTime || !item.range.durationTime)) {
+      throw new Error("CAPTION_PREVIEW_UNAVAILABLE: exact reviewed caption ranges are required");
+    }
+    const service = requireHeadlessProjects();
+    const font = service.selectTitleFont(captions.map((item) => item.group.lines.join("\n")));
+    const proposed = captions.map((item, index) => ({
+      id: `decision-caption-${planDigest.slice(7, 23)}-${index}`, text: item.group.lines.join("\n"),
+      startTime: item.range.startTime!, durationTime: item.range.durationTime!, lane: 1, font: structuredClone(font),
+    }));
+    const opened = await service.open(input.projectId);
+    const { operations, replacedTitleIds } = prepareCaptionOperations(opened.timeline.sequence.titles ?? [], proposed, replaceTitleIds);
+    const preview = await service.previewEdit(input.projectId, { schemaVersion: 1, expectedRevision: input.revision, operations }, input.timelineId);
+    if (!samePreviewBase(opened.timeline, preview.before.timeline)) throw new Error("STALE_DECISION_PLAN: project changed during caption replacement preview");
+    const frame = preview.before.timeline.sequence.frameDuration;
+    const aligned = (time: { value: string; timescale: string }) =>
+      (BigInt(time.value) * BigInt(frame.timescale)) % (BigInt(time.timescale) * BigInt(frame.value)) === 0n;
+    if (proposed.some((title) => !aligned(title.startTime) || !aligned(title.durationTime))) {
+      throw new Error("CAPTION_PREVIEW_UNAVAILABLE: captions must align to the sequence frame grid");
+    }
+    const current = await plans.plan(input);
+    if (current.status !== "available" || current.plan.planDigest !== planDigest) throw new Error("STALE_DECISION_PLAN: inputs changed during preview");
+    const after = await service.open(input.projectId);
+    if (!samePreviewBase(after.timeline, preview.before.timeline)) throw new Error("STALE_DECISION_PLAN: project changed during preview");
+    return { scope: "headless-preview", planDigest, preview, replacedTitleIds, notice: "Basic text only; replacements preserve selected title timing and style. The outline is headless-only and is not encoded in FCPXML; native appearance is unverified. This is not approval." };
+  };
+  registerValidatedTool(server, "headless.decision.preview-captions", {
+    description: "Preview reviewed basic captions in a Framekit-owned headless timeline without executing edits.",
+    inputSchema: { ...decisionPlanSchema, planDigest: z.string().regex(/^sha256:[a-f0-9]{64}$/), replaceTitleIds: z.array(z.string().min(1)).max(500).optional() },
+  }, async ({ planDigest, replaceTitleIds, ...input }) => sessionResult(() => previewDecisionCaptions(input, planDigest, replaceTitleIds)));
+  registerValidatedTool(server, "headless.decision.approved-preview-captions", {
+    description: "Prepare a single-use headless caption preview bound to the reviewed decision plan.",
+    inputSchema: { ...decisionPlanSchema, planDigest: z.string().regex(/^sha256:[a-f0-9]{64}$/), replaceTitleIds: z.array(z.string().min(1)).max(500).optional() },
+  }, async ({ planDigest, replaceTitleIds, ...input }) => sessionResult(async () => {
+    const reviewed = await previewDecisionCaptions(input, planDigest, replaceTitleIds);
+    const approved = await requireHeadlessProjects().previewApprovedEdit(input.projectId, {
+      schemaVersion: 1, expectedRevision: input.revision, operations: reviewed.preview.command.operations,
+    }, input.timelineId);
+    if (!samePreviewBase(approved.before.timeline, reviewed.preview.before.timeline)
+      || timelineIrDigest(approved.after.timeline) !== timelineIrDigest(reviewed.preview.after.timeline)) throw new Error("STALE_DECISION_PLAN: approved preview differs from the reviewed proposal");
+    await previewDecisionCaptions(input, planDigest, replaceTitleIds);
+    const now = Date.now();
+    for (const [token, entry] of decisionCaptionApprovals) if (entry.expiresAt <= now) decisionCaptionApprovals.delete(token);
+    while (decisionCaptionApprovals.size >= 256) decisionCaptionApprovals.delete(decisionCaptionApprovals.keys().next().value!);
+    const previewToken = `decision-captions-${randomUUID()}`;
+    decisionCaptionApprovals.set(previewToken, { input: structuredClone(input), planDigest, editToken: approved.previewToken, expiresAt: now + 10 * 60 * 1000 });
+    return { ...reviewed, previewToken };
+  }));
+  registerValidatedTool(server, "headless.decision.approved-execute-captions", {
+    description: "Execute one separately approved, decision-bound headless caption preview; native Final Cut is not used.",
+    inputSchema: { projectId: z.string().min(1), sequenceId: z.string().min(1), previewToken: z.string().min(1), approved: z.literal(true) },
+  }, async ({ projectId, sequenceId, previewToken }) => sessionResult(async () => {
+    const entry = decisionCaptionApprovals.get(previewToken);
+    if (!entry || entry.expiresAt <= Date.now() || entry.input.projectId !== projectId || entry.input.timelineId !== sequenceId) {
+      throw new Error("DECISION_PREVIEW_INVALID: token is unknown, expired or belongs to another target");
+    }
+    decisionCaptionApprovals.delete(previewToken);
+    const plans = options.headlessDecisionPlans;
+    if (!plans) throw new Error("DECISION_PLAN_UNAVAILABLE: headless planning is not configured");
+    try {
+    const result = await plans.executeAcceptedPlan(entry.input, entry.planDigest, (lockedProject) =>
+      requireHeadlessProjects().executeApprovedEdit(projectId, sequenceId, entry.editToken, lockedProject), async (edit) => {
+      const observed = await requireHeadlessProjects().open(projectId);
+      const revision = observed.timeline.revision; const expected = edit.after.timeline.revision;
+      if (observed.timeline.project.id !== projectId || observed.timeline.sequence.id !== sequenceId
+        || revision.id !== expected.id || revision.sequence !== expected.sequence || revision.timestamp !== expected.timestamp
+        || timelineIrDigest(observed.timeline) !== timelineIrDigest(edit.after.timeline)) {
+        throw new Error("HEADLESS_DECISION_READBACK_MISMATCH: committed project differs from independent readback");
+      }
+    });
+    if (result.status === "applied") await trackApprovedEdit(projectId, sequenceId, result.edit, "approved-decision", entry.planDigest);
+    else sessionEvidence.invalidate(projectId, sequenceId);
+    return result;
+    } catch (error) {
+      if (error instanceof HeadlessEditUncertainError) sessionEvidence.invalidate(projectId, sequenceId);
+      throw error;
+    }
+  }));
+
+  registerValidatedTool(server, "headless.analysis.pin", {
+    description: "Pin existing provider-reported source analysis for a headless project. This read-only reference does not approve or authorize an edit.",
+    inputSchema: { projectId: z.string().min(1), sequenceId: z.string().min(1), expectedRevision: revisionValueSchema,
+      mediaId: z.string().min(1), kind: z.enum(["speech", "vad", "audio"]), range: rangeSchema },
+  }, async ({ projectId, sequenceId, expectedRevision, mediaId, kind, range }) => sessionResult(async () => {
+    if (!options.analysisEvidence) throw new Error("ANALYSIS_UNAVAILABLE: evidence storage is not configured");
+    const projects = requireHeadlessProjects();
+    const before = await projects.open(projectId);
+    const unchanged = (after: typeof before) => before.timeline.revision.id === after.timeline.revision.id
+      && before.timeline.revision.sequence === after.timeline.revision.sequence
+      && before.timeline.revision.timestamp === after.timeline.revision.timestamp
+      && timelineIrDigest(before.timeline) === timelineIrDigest(after.timeline);
+    if (before.timeline.project.id !== projectId || before.timeline.sequence.id !== sequenceId
+      || JSON.stringify(before.timeline.revision) !== JSON.stringify(expectedRevision)) throw new Error("STALE_CONTEXT: project target or revision changed");
+    const resources = before.timeline.resources.filter((resource) => resource.id === mediaId && resource.sourceKind === "local-file" && resource.sourceDigest);
+    const sources = projectSnapshotFromTimelineIr(before.timeline).media.filter((source) => source.mediaId === mediaId);
+    if (resources.length !== 1 || sources.length !== 1) throw new Error("ANALYSIS_UNAVAILABLE: a unique registered source is required");
+    const source = sources[0]!;
+    const record = await options.analysisEvidence.index.load(source);
+    const matches = record?.analysis.filter((item) => item.capability === (kind === "vad" ? "speech" : kind) && item.status === "analyzed") ?? [];
+    const provider = matches.length === 1 ? matches[0]?.provenance?.analyzer : undefined;
+    if (!provider) throw new Error("ANALYSIS_UNAVAILABLE: unique analysis provenance is required");
+    const configured = await options.analysisEvidence.currentProvider(kind);
+    if (!configured || !sameAnalyzerDescriptor(provider, configured)) {
+      throw new Error("ANALYSIS_STALE_PROVIDER: configured analyzer differs from stored provenance");
+    }
+    const context = { kind, source, provider, revision: expectedRevision, range };
+    const ref = await pinAnalysisEvidence(options.analysisEvidence.index, options.analysisEvidence.artifacts, context, verifyLocalMediaSource);
+    const after = await projects.open(projectId);
+    if (!unchanged(after)) throw new Error("STALE_CONTEXT: project changed during evidence pinning");
+    const currentProvider = await options.analysisEvidence.currentProvider(kind);
+    if (!currentProvider || !sameAnalyzerDescriptor(ref.provider, currentProvider)) {
+      throw new Error("ANALYSIS_STALE_PROVIDER: configured analyzer changed during evidence pinning");
+    }
+    const currentRecord = await options.analysisEvidence.index.load(source);
+    if (!currentRecord || `sha256:${createHash("sha256").update(JSON.stringify(currentRecord)).digest("hex")}` !== ref.artifactDigest) {
+      throw new Error("ANALYSIS_STALE: analysis changed during evidence pinning");
+    }
+    const finalProject = await projects.open(projectId);
+    if (!unchanged(finalProject)) throw new Error("STALE_CONTEXT: project changed during evidence pinning");
+    const finalProvider = await options.analysisEvidence.currentProvider(kind);
+    if (!finalProvider || !sameAnalyzerDescriptor(ref.provider, finalProvider)) {
+      throw new Error("ANALYSIS_STALE_PROVIDER: configured analyzer changed during evidence pinning");
+    }
+    const finalCheckedProject = await projects.open(projectId);
+    if (!unchanged(finalCheckedProject)) throw new Error("STALE_CONTEXT: project changed during evidence pinning");
+    return { ref, notice: "Pinned source evidence is not edit approval or native occurrence proof." };
+  }));
+
+  registerValidatedTool(server, "media.understand", {
     description: "Return combined speech, audio, and visual understanding for one media item in the selected editor project or a named headless project.",
     inputSchema: { mediaId: z.string().min(1), projectId: z.string().min(1).optional() },
   }, async ({ mediaId, projectId }) => {
     if (!projectId) return jsonResult(await runtime.understandMedia(mediaId));
     return sessionResult(async () => {
-      const project = await requireHeadlessProjects().open(projectId);
-      return runtime.understandMediaInProject(mediaId, projectSnapshotFromTimelineIr(project.timeline));
+      const projects = requireHeadlessProjects();
+      const project = await projects.open(projectId);
+      if (!project.timeline.resources.some((resource) => resource.id === mediaId && resource.sourceKind === "local-file" && resource.sourceDigest)) {
+        throw new Error("MEDIA_NOT_REGISTERED: analysis requires registered local media");
+      }
+      return runtime.understandMediaInProject(mediaId, projectSnapshotFromTimelineIr(project.timeline), async () => {
+        const current = await projects.open(projectId);
+        if (JSON.stringify(current.timeline.revision) !== JSON.stringify(project.timeline.revision)) throw new Error("STALE_CONTEXT: project changed during media analysis");
+      });
     });
   });
 
-  server.registerTool("rough-cut.plan", {
+  registerValidatedTool(server, "rough-cut.plan", {
     description: "Create a deterministic, explainable, read-only shot plan from analyzed editor or named headless project media; does not mutate the timeline.",
     inputSchema: roughCutPlanSchema.shape,
   }, async (request) => {
@@ -2309,7 +2949,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     });
   });
 
-  server.registerTool("editor.assets", {
+  registerValidatedTool(server, "editor.assets", {
     description: "Search installed transitions, effects, titles, generators, and templates; filesystem discovery is the default and native Browser discovery is explicit.",
     inputSchema: {
       query: z.string().optional(),
@@ -2319,7 +2959,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     },
   }, async (query) => jsonResult(await runtime.listAssets(query)));
 
-  server.registerTool("timeline.changes", {
+  registerValidatedTool(server, "timeline.changes", {
     description: "Return ordered canonical timeline changes for one selected project and sequence.",
     inputSchema: {
       projectId: z.string().min(1).optional(),
@@ -2360,7 +3000,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       : result);
   });
 
-  server.registerTool("timeline.edit", {
+  registerValidatedTool(server, "timeline.edit", {
     description: "Apply one supported edit after editing.route confirms the required capabilities; return read-after-write plus its diff.",
     inputSchema: editToolInputSchema,
   }, async (input) => {
@@ -2370,17 +3010,17 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     return jsonResult(await runtime.edit(parsedOperation, verification ?? {}));
   });
 
-  server.registerTool("rough-cut.construction.plan", {
+  registerValidatedTool(server, "rough-cut.construction.plan", {
     description: "Build a deterministic ordered rough-cut construction plan without changing the active project.",
     inputSchema: roughCutConstructionPlanInputSchema,
   }, async (request) => jsonResult(await runtime.planRoughCutConstruction(request)));
 
-  server.registerTool("rough-cut.construction.preview", {
+  registerValidatedTool(server, "rough-cut.construction.preview", {
     description: "Preview a deterministic rough cut with capability and revision checks before execution.",
     inputSchema: roughCutConstructionPlanInputSchema,
   }, async (request) => jsonResult(await runtime.previewRoughCutConstruction(request)));
 
-  server.registerTool("artifact.edit", {
+  registerValidatedTool(server, "artifact.edit", {
     description: "Edit the identified managed FCPXML artifact in the background and return its artifact target, new revision, read-after-write, and diff.",
     inputSchema: artifactEditToolInputSchema,
   }, async (input) => {
@@ -2390,7 +3030,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     return jsonResult({ ...transaction, ...withTransactionProvenance(transaction) });
   });
 
-  server.registerTool("editor.timeline.edit", {
+  registerValidatedTool(server, "editor.timeline.edit", {
     description: "Edit the active Final Cut project and sequence identified by IDs and base revision; return the live timeline target, read-after-write, and diff.",
     inputSchema: editorTimelineEditToolInputSchema,
   }, async (input) => {
@@ -2404,22 +3044,22 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     ));
   });
 
-  server.registerTool("music.add", {
+  registerValidatedTool(server, "music.add", {
     description: "Preview adding a searched or imported music bed with placement, gain, and fades; execute the returned token with music.add.execute.",
     inputSchema: musicAddInputSchema,
   }, async (request) => jsonResult(await runtime.previewMusic(request)));
 
-  server.registerTool("music.add.preview", {
+  registerValidatedTool(server, "music.add.preview", {
     description: "Preview adding a searched or imported music bed without mutating the timeline.",
     inputSchema: musicAddInputSchema,
   }, async (request) => jsonResult(await runtime.previewMusic(request)));
 
-  server.registerTool("music.add.execute", {
+  registerValidatedTool(server, "music.add.execute", {
     description: "Execute a previously previewed music add and return verified placement and audio state.",
     inputSchema: { previewToken: z.string().min(1) },
   }, async ({ previewToken }) => jsonResult(await runtime.executeEdit(previewToken)));
 
-  server.registerTool("timeline.edit.preview", {
+  registerValidatedTool(server, "timeline.edit.preview", {
     description: "Validate and preview one ordered, atomic Basic Editing MVP workflow after editing.route confirms capabilities; do not mutate the project.",
     inputSchema: {
       baseRevision: revisionValueSchema,
@@ -2433,7 +3073,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     return jsonResult(await runtime.previewEdit(editRequest));
   });
 
-  server.registerTool("timeline.mask.add.preview", {
+  registerValidatedTool(server, "timeline.mask.add.preview", {
     description: "Preview a bounded or supplied-alpha mask against an explicit project, sequence, revision, and occurrence without mutation.",
     inputSchema: timelineMaskInputSchema,
   }, async ({ projectId, sequenceId, baseRevision, occurrenceId, mask, verification }) => {
@@ -2448,7 +3088,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     ));
   });
 
-  server.registerTool("artifact.edit.preview", {
+  registerValidatedTool(server, "artifact.edit.preview", {
     description: "Validate and preview an ordered background FCPXML artifact edit without mutating it or the open Final Cut timeline.",
     inputSchema: {
       artifactPath: z.string().trim().min(1),
@@ -2464,7 +3104,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     ).then(withArtifactPreviewProvenance));
   });
 
-  server.registerTool("editor.timeline.edit.preview", {
+  registerValidatedTool(server, "editor.timeline.edit.preview", {
     description: "Validate and preview an ordered live timeline edit against the identified active project and sequence without mutating it.",
     inputSchema: {
       projectId: z.string().trim().min(1),
@@ -2482,7 +3122,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     ));
   });
 
-  server.registerTool("artifact.edit.execute", {
+  registerValidatedTool(server, "artifact.edit.execute", {
     description: "Execute one short-lived background artifact edit preview token exactly once and verify the FCPXML artifact transaction.",
     inputSchema: { previewToken: z.string().min(1) },
   }, async ({ previewToken }) => {
@@ -2491,7 +3131,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     return jsonResult({ ...transaction, ...withTransactionProvenance(transaction) });
   });
 
-  server.registerTool("artifact.edit.diff", {
+  registerValidatedTool(server, "artifact.edit.diff", {
     description: "Read the deterministic diff for a background FCPXML artifact transaction.",
     inputSchema: artifactTransactionInputSchema,
   }, async ({ artifactPath, transactionId }) => {
@@ -2499,7 +3139,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     return jsonResult({ ...runtime.getDiff(transactionId), ...withTransactionProvenance(transaction) });
   });
 
-  server.registerTool("artifact.edit.verify", {
+  registerValidatedTool(server, "artifact.edit.verify", {
     description: "Read verification checks for a background FCPXML artifact transaction.",
     inputSchema: artifactTransactionInputSchema,
   }, async ({ artifactPath, transactionId }) => {
@@ -2507,7 +3147,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     return jsonResult({ ...(await runtime.verifyTransaction(transactionId)), ...withTransactionProvenance(transaction) });
   });
 
-  server.registerTool("artifact.edit.undo", {
+  registerValidatedTool(server, "artifact.edit.undo", {
     description: "Restore a background FCPXML artifact transaction without changing the open Final Cut timeline.",
     inputSchema: artifactTransactionInputSchema,
   }, async ({ artifactPath, transactionId }) => {
@@ -2520,7 +3160,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     });
   });
 
-  server.registerTool("editor.timeline.edit.execute", {
+  registerValidatedTool(server, "editor.timeline.edit.execute", {
     description: "Execute one short-lived live timeline edit preview token exactly once and verify the timeline transaction.",
     inputSchema: { previewToken: z.string().min(1), path: editingPathSchema },
   }, async ({ previewToken, path }) => {
@@ -2528,7 +3168,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     return jsonResult(await runtime.executeEdit(previewToken));
   });
 
-  server.registerTool("timeline.edit.execute", {
+  registerValidatedTool(server, "timeline.edit.execute", {
     description: "Execute one short-lived composite edit preview token exactly once after editing.route capability checks, then verify the transaction.",
     inputSchema: { previewToken: z.string().min(1), path: editingPathSchema },
   }, async ({ previewToken, path }) => {
@@ -2536,7 +3176,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     return jsonResult(await runtime.executeEdit(previewToken));
   });
 
-  server.registerTool("timeline.mask.add.execute", {
+  registerValidatedTool(server, "timeline.mask.add.execute", {
     description: "Execute one short-lived mask preview token after capability and revision checks, then verify the mask state.",
     inputSchema: { previewToken: z.string().trim().min(1) },
   }, async ({ previewToken }) => {
@@ -2544,32 +3184,58 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     return jsonResult(await runtime.executeEdit(previewToken));
   });
 
-  server.registerTool("speech.analyze", {
-    description: "Analyze speech words, filler markers, and optional VAD for one media item or source range.",
-    inputSchema: { mediaId: z.string().min(1), range: rangeSchema.optional() },
-  }, async ({ mediaId, range }) => jsonResult(await runtime.analyzeSpeech(mediaId, range)));
+  registerValidatedTool(server, "speech.analyze", {
+    description: "Analyze speech words, filler markers, and optional VAD for one media item or source range in the editor or a named headless project.",
+    inputSchema: { mediaId: z.string().min(1), range: rangeSchema.optional(), projectId: z.string().min(1).optional() },
+  }, async ({ mediaId, range, projectId }) => {
+    if (!projectId) return jsonResult(await runtime.analyzeSpeech(mediaId, range));
+    return sessionResult(async () => {
+      const projects = requireHeadlessProjects();
+      const project = await projects.open(projectId);
+      if (!project.timeline.resources.some((resource) => resource.id === mediaId && resource.sourceKind === "local-file" && resource.sourceDigest)) {
+        throw new Error("MEDIA_NOT_REGISTERED: analysis requires registered local media");
+      }
+      const result = await runtime.analyzeSpeechInProject(mediaId, projectSnapshotFromTimelineIr(project.timeline), range);
+      const current = await projects.open(projectId);
+      if (JSON.stringify(current.timeline.revision) !== JSON.stringify(project.timeline.revision)) throw new Error("STALE_CONTEXT: project changed during speech analysis");
+      return result;
+    });
+  });
 
-  server.registerTool("speech.filler.remove.preview", {
+  registerValidatedTool(server, "speech.filler.remove.preview", {
     description: "Analyze a selected canonical timeline range and preview removal of high-confidence filler words with safe rational delete ranges.",
     inputSchema: fillerRemovalInputSchema,
   }, async (request) => jsonResult(await runtime.previewFillerRemoval(request)));
 
-  server.registerTool("speech.filler.remove.execute", {
+  registerValidatedTool(server, "speech.filler.remove.execute", {
     description: "Execute a previously previewed filler removal, re-analyze adjacent speech, and return the verified or rolled-back transaction.",
     inputSchema: { previewToken: z.string().min(1) },
   }, async ({ previewToken }) => jsonResult(await runtime.executeFillerRemoval(previewToken)));
 
-  server.registerTool("audio.analyze", {
-    description: "Analyze loudness, true peak, and silence for one media item or source range.",
-    inputSchema: { mediaId: z.string().min(1), range: rangeSchema.optional() },
-  }, async ({ mediaId, range }) => jsonResult(await runtime.analyzeAudio(mediaId, range)));
+  registerValidatedTool(server, "audio.analyze", {
+    description: "Analyze loudness, true peak, and silence for one media item or source range in the editor or a named headless project.",
+    inputSchema: { mediaId: z.string().min(1), range: rangeSchema.optional(), projectId: z.string().min(1).optional() },
+  }, async ({ mediaId, range, projectId }) => {
+    if (!projectId) return jsonResult(await runtime.analyzeAudio(mediaId, range));
+    return sessionResult(async () => {
+      const projects = requireHeadlessProjects();
+      const project = await projects.open(projectId);
+      if (!project.timeline.resources.some((resource) => resource.id === mediaId && resource.sourceKind === "local-file" && resource.sourceDigest)) {
+        throw new Error("MEDIA_NOT_REGISTERED: analysis requires registered local media");
+      }
+      const result = await runtime.analyzeAudioInProject(mediaId, projectSnapshotFromTimelineIr(project.timeline), range);
+      const current = await projects.open(projectId);
+      if (JSON.stringify(current.timeline.revision) !== JSON.stringify(project.timeline.revision)) throw new Error("STALE_CONTEXT: project changed during audio analysis");
+      return result;
+    });
+  });
 
-  server.registerTool("audio.noise.analyze", {
+  registerValidatedTool(server, "audio.noise.analyze", {
     description: "Analyze unwanted background noise for one media item when a noise analyzer is configured.",
     inputSchema: { mediaId: z.string().min(1), range: rangeSchema.optional() },
   }, async ({ mediaId, range }) => jsonResult(await runtime.analyzeNoise(mediaId, range)));
 
-  server.registerTool("audio.noise.reduce.preview", {
+  registerValidatedTool(server, "audio.noise.reduce.preview", {
     description: "Preview a bounded noise-reduction adjustment and its affected ranges without mutating the editor.",
     inputSchema: noiseReductionInputSchema,
   }, async (request) => {
@@ -2581,12 +3247,12 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     }));
   });
 
-  server.registerTool("audio.noise.reduce.execute", {
+  registerValidatedTool(server, "audio.noise.reduce.execute", {
     description: "Execute one previewed noise-reduction adjustment and return post-write measurement verification and rollback state.",
     inputSchema: { previewToken: z.string().min(1) },
   }, async ({ previewToken }) => jsonResult(await runtime.executeSkill(previewToken)));
 
-  server.registerTool("color.correction.preview", {
+  registerValidatedTool(server, "color.correction.preview", {
     description: "Preview a clip-scoped basic color correction with before/after values without mutating the editor.",
     inputSchema: colorCorrectionInputSchema,
   }, async (request) => {
@@ -2598,12 +3264,12 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     }));
   });
 
-  server.registerTool("color.correction.execute", {
+  registerValidatedTool(server, "color.correction.execute", {
     description: "Execute one previewed basic color correction and return the target verification, diff, and rollback state.",
     inputSchema: { previewToken: z.string().min(1) },
   }, async ({ previewToken }) => jsonResult(await runtime.executeSkill(previewToken)));
 
-  server.registerTool("edit.diff", {
+  registerValidatedTool(server, "edit.diff", {
     description: "Read the deterministic diff for a completed edit transaction.",
     inputSchema: { transactionId: z.string().min(1) },
   }, async ({ transactionId }) => {
@@ -2611,7 +3277,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     return jsonResult({ ...runtime.getDiff(transactionId), ...withTransactionProvenance(transaction) });
   });
 
-  server.registerTool("edit.verify", {
+  registerValidatedTool(server, "edit.verify", {
     description: "Read verification checks for a completed transaction.",
     inputSchema: { transactionId: z.string().min(1) },
   }, async ({ transactionId }) => {
@@ -2619,7 +3285,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     return jsonResult({ ...(await runtime.verifyTransaction(transactionId)), ...withTransactionProvenance(transaction) });
   });
 
-  server.registerTool("edit.undo", {
+  registerValidatedTool(server, "edit.undo", {
     description: "Restore the pre-edit snapshot for a completed transaction.",
     inputSchema: { transactionId: z.string().min(1) },
   }, async ({ transactionId }) => {
@@ -2632,7 +3298,6 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     });
   });
 
-  installMcpSchemaCompatibility(server);
   return server;
 }
 
@@ -3374,6 +4039,15 @@ function managedArtifactChanged(path: string, digest: string): boolean {
   }
 }
 
+function isBuiltinImportObservationUnavailable(provider: NativeFinalCutEditor | undefined): boolean {
+  if (!provider || utilTypes.isProxy(provider) || Object.getPrototypeOf(provider) !== FinalCutNativeAutomationAdapter.prototype) return false;
+  const observer = Object.getOwnPropertyDescriptor(provider, "importSourceObserver");
+  if (!observer || !("value" in observer) || observer.value !== undefined) return false;
+  return ["importMedia", "executeImportMediaDirectory", "capabilities"].every((key) =>
+    !Object.getOwnPropertyDescriptor(provider, key)
+      && Object.getOwnPropertyDescriptor(FinalCutNativeAutomationAdapter.prototype, key)?.value === builtInNativeMethods.get(key));
+}
+
 function withRecoveryCheckpointGuard<T extends object>(
   provider: T,
   recovery: Pick<FileCanonicalRecoveryGuard, "assertClear" | "beginNative">,
@@ -3490,10 +4164,13 @@ function withRecoveryCheckpointGuard<T extends object>(
               : evidence?.verification?.verified === true && (property !== "undo" || evidence.undone === true);
             if (!untrustedProvider && (verified || (!dispatched && contextMethods.has(property) && prepared?.available === false))) {
               await reservation.release();
+            } else {
+              recordRetainedNativeReservation(result);
             }
             return result;
           } catch (error) {
-            if (!dispatched) await reservation.release();
+            if (dispatched) throw recordPossibleNativeDispatch(error);
+            await reservation.release();
             throw error;
           }
         }

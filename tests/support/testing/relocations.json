@@ -117,7 +117,6 @@
     "tests/integration/phase2.test.ts": "tests/runtime/projects/incremental-context.test.ts",
     "tests/integration/picture-in-picture-evidence.test.ts": "tests/runtime/editing/picture-in-picture-evidence.test.ts",
     "tests/integration/picture-in-picture.test.ts": "tests/runtime/editing/picture-in-picture.test.ts",
-    "tests/integration/pr-milestone-sync.test.ts": "tests/tooling/ci/pr-milestone-sync.test.ts",
     "tests/integration/project-catalog-reconciliation.test.ts": "tests/adapters/final-cut/project-catalog-reconciliation.test.ts",
     "tests/integration/project-finishing-objects.test.ts": "tests/runtime/projects/project-finishing-objects.test.ts",
     "tests/integration/project-inspect-capabilities.test.ts": "tests/runtime/projects/project-inspect-capabilities.test.ts",
@@ -328,7 +327,6 @@
       "tests/integration/phase2.test.ts",
       "tests/integration/picture-in-picture-evidence.test.ts",
       "tests/integration/picture-in-picture.test.ts",
-      "tests/integration/pr-milestone-sync.test.ts",
       "tests/integration/project-catalog-reconciliation.test.ts",
       "tests/integration/project-finishing-objects.test.ts",
       "tests/integration/project-inspect-capabilities.test.ts",
@@ -596,7 +594,6 @@
       "tests/integration/phase2.test.ts",
       "tests/integration/picture-in-picture-evidence.test.ts",
       "tests/integration/picture-in-picture.test.ts",
-      "tests/integration/pr-milestone-sync.test.ts",
       "tests/integration/project-catalog-reconciliation.test.ts",
       "tests/integration/project-finishing-objects.test.ts",
       "tests/integration/project-inspect-capabilities.test.ts",
@@ -746,7 +743,6 @@
       "tests/integration/phase2.test.ts",
       "tests/integration/picture-in-picture-evidence.test.ts",
       "tests/integration/picture-in-picture.test.ts",
-      "tests/integration/pr-milestone-sync.test.ts",
       "tests/integration/project-catalog-reconciliation.test.ts",
       "tests/integration/project-finishing-objects.test.ts",
       "tests/integration/project-inspect-capabilities.test.ts",
@@ -924,7 +920,7 @@
     "tests/documentation/ci-workflow.test.mjs": [
       "'aggregate always checks every job without serializing lint and tests'",
       "'the existing required test context runs the full deterministic inventory before merge'",
-      "'Docs checks run once and both export profiles remain covered'",
+      "'Docs checks run once and cover production and beta exports'",
       "'all jobs are bounded and manual runs cannot collide with PR runs'",
       "'dependency setup is shared and workflow syntax is checked'",
       "'Docs and package smoke retain failure diagnostics'",
@@ -1181,7 +1177,8 @@
       "\"mutable live-state availability cannot establish non-dispatch\"",
       "\"built-in publisher without readback rejects safely before dispatch\"",
       "\"mutable readback availability cannot establish non-dispatch\"",
-      "\"live-state configuration changes during acquisition remain uncertain\""
+      "\"live-state configuration changes during acquisition remain uncertain\"",
+      "\"simulated-native: failed Undo keeps the reservation\""
     ],
     "tests/integration/canonical-native-provider.test.ts": [
       "\"canonical native provider exposes one explicit active project and sequence\"",
@@ -1533,12 +1530,12 @@
     "tests/integration/disposable-native.test.ts": [
       "\"disposable native preview binds the canonical target without mutating it\"",
       "\"disposable native workflow prepares the canonical target before native preflight\"",
-      "\"disposable native execute returns a canonical diff and explicit undo restores the digest\"",
+      "\"simulated-native: disposable native execute returns a canonical diff and explicit undo restores the digest\"",
       "\"disposable native restoration evidence names the requested non-first target\"",
       "\"disposable native workflow bounds retained operations while preserving the newest undo\"",
-      "\"disposable native execute rejects a stale preview before native mutation\"",
-      "\"disposable native execute rejects changed native targets before mutation\"",
-      "\"disposable native verification failure compensates with native Undo\"",
+      "\"simulated-native: disposable native execute rejects a stale preview before native mutation\"",
+      "\"simulated-native: disposable native execute rejects changed native targets before mutation\"",
+      "\"simulated-native: disposable native verification failure compensates with native Undo\"",
       "\"disposable native workflow fails closed when canonical snapshots are unavailable\"",
       "\"disposable native workflow accepts an active canonical target without project selection\""
     ],
@@ -1578,6 +1575,7 @@
     "tests/integration/edit-tool-schema.test.ts": [
       "\"single-edit tools advertise operation-specific required fields\"",
       "\"published root schema validates non-last edit operations\"",
+      "\"music add discovery permits both placement variants\"",
       "\"editor.timeline.edit validates trim duration before its handler\"",
       "\"single-edit tools reject fields from another operation\""
     ],
@@ -1613,7 +1611,8 @@
       "\"previews and applies deterministic edits while Final Cut is unavailable\"",
       "\"rejects stale desired revisions before changing the session\"",
       "\"blocks stale session plans without changing BASE or OURS\"",
-      "\"can construct an IR from a canonical snapshot without leaking editor types\""
+      "\"can construct an IR from a canonical snapshot without leaking editor types\"",
+      "\"canonical dissolve recovery rejects invalid provider readback\""
     ],
     "tests/integration/editor-first-routing.test.ts": [
       "\"routing selects the connected editor when required capabilities are available\"",
@@ -1666,6 +1665,7 @@
       "\"video exporter preserves the existing output until a replacement is verified\"",
       "\"video exporter replaces an existing output only after verification\"",
       "\"video exporter refuses a pre-existing output unless overwrite is explicit\"",
+      "\"video exporter sanitizes probe failures and preserves existing output\"",
       "\"video exporter detects completion before probing metadata\"",
       "\"video exporter rejects unsupported presets before automation\"",
       "\"video exporter verifies every requested media property\"",
@@ -1962,12 +1962,20 @@
       "\"runtime dependency scan includes side-effect imports and value re-exports\""
     ],
     "tests/integration/headless-project-mcp.test.ts": [
+      "\"reviewed headless cuts preserve exact source ranges and reject other timeline content\"",
+      "\"approved reviewed headless cut executes once and independently reads back\"",
+      "\"same-session and fresh-session renders retain all frames after JSON and gain edits\"",
+      "\"production MCP preserves approval for an unsampled dissolve\"",
       "\"production rough-cut tools expose digest-bound edit operations\"",
       "\"headless project media can be understood and planned without a Final Cut connection\"",
       "\"production rough-cut MCP workflow previews and commits B-A-C video, title, and mixed music\"",
+      "\"rough-cut dissolve preview binds render and FCPXML output\"",
       "\"production stdio MCP persists and reopens the headless project and render record\"",
       "\"headless project open fails closed when local media has no metadata probe\"",
+      "\"concurrent MCP edit reports a spaced stale-project error\"",
+      "\"media probing reports actionable coded failures\"",
       "\"headless rough-cut preview and execution preserve provenance and produce verified artifacts\"",
+      "\"rough cut binds appended titles to an existing selected font\"",
       "\"inferred rough-cut ranges align duration to the sequence frame grid\""
     ],
     "tests/integration/headless-release-gate.test.ts": [
@@ -1977,10 +1985,15 @@
       "\"headless render fixtures are reproducible and encode the canonical QA assertions\""
     ],
     "tests/integration/headless-renderer.test.ts": [
+      "\"FFmpeg renderer rejects titles with unavailable glyphs\"",
+      "\"FFmpeg renders a supported mixed-script title without tofu\"",
+      "\"FFmpeg dissolve preserves incoming video and audio timing\"",
       "\"FFmpeg renderer preserves apostrophes in title text\"",
+      "\"FFmpeg renderer ends titles before the cut frame\"",
       "\"FFmpeg renderer keeps title text separate from drawtext options\"",
       "\"FFmpeg Timeline IR renderer honors explicit output frame rate without mutating sources\"",
       "\"FFmpeg renderer fills a trailing video gap with black while music continues\"",
+      "\"FFmpeg preserves a silent tail after short music ends\"",
       "\"FFmpeg renders a title during a cross-dissolve\"",
       "\"FFmpeg mixes independent music with source audio at the requested gain\"",
       "\"FFmpeg renders both occurrences that reuse one music resource\"",
@@ -2075,9 +2088,16 @@
       "\"materialization tracker lookup occurs only with a reservation\"",
       "\"an overridden built-in publisher does not use the unavailable shortcut\"",
       "\"invalid persisted provenance is rejected before materialization reservation\"",
-      "\"invalid provenance is checked before the unavailable-provider shortcut\""
+      "\"invalid provenance is checked before the unavailable-provider shortcut\"",
+      "\"simulated-native: lost reply retains a reservation through MCP reconnect\"",
+      "\"simulated-native: wrong canonical target cannot become a verified success\"",
+      "\"simulated-native: partial write fails canonical verification\"",
+      "\"simulated-native: pre-dispatch disconnect is inspectable after reconnect\"",
+      "\"simulated-native: concurrent clients cannot dispatch twice\"",
+      "\"simulated-native: separate MCP process restart never replays lost dispatch\""
     ],
     "tests/integration/mcp.test.ts": [
+      "\"MCP presents invalid tool arguments as actionable coded errors\"",
       "\"Phase 0 exposes read/write/diff through MCP stdio\""
     ],
     "tests/integration/media-role-preservation.test.ts": [
@@ -2319,6 +2339,7 @@
     "tests/integration/package-distribution.test.ts": [
       "\"development checkout launcher prefers source over a stale dist package\"",
       "\"published package contains the runnable Framekit CLI and MCP sources\"",
+      "\"clean package analyzes registered headless media with configured providers\"",
       "\"clean local and global installs expose the supported CLI and MCP entrypoints\""
     ],
     "tests/integration/pasteboard-snapshot.test.ts": [
@@ -2382,18 +2403,6 @@
       "\"PIP verification rejects a mismatched construction attachment\"",
       "\"FCPXML PIP preview and undo preserve canonical artifact state\"",
       "\"FCPXML transactions restore artifact state after a later operation fails\""
-    ],
-    "tests/integration/pr-milestone-sync.test.ts": [
-      "'extracts unique GitHub issue references from a PR body'",
-      "'selects the single milestone shared by linked issues'",
-      "'leaves the PR unchanged when links have no milestone'",
-      "'selects the lowest milestone number regardless of issue order'",
-      "'updates the PR with the lowest linked milestone number'",
-      "'does not write when the PR already has the resolved milestone'",
-      "'updates a PR only after GitHub confirms the issue cross-reference'",
-      "'retries an initially empty timeline until GitHub publishes the cross-reference'",
-      "'ignores body references that GitHub has not linked to the PR'",
-      "'rechecks same-repository PR body edits with write permission for milestones'"
     ],
     "tests/integration/project-catalog-reconciliation.test.ts": [
       "\"stable project and sequence IDs reconcile with observed live timing\"",
@@ -2606,6 +2615,10 @@
       "\"ffprobe verifier treats missing output as failure\"",
       "\"ffprobe verifier requires canonical audio streams\"",
       "\"ffprobe verifier accepts renderer audio resampling\"",
+      "\"render verification measures decoded mix true peak\"",
+      "\"ffprobe verifier rejects a sparse video despite its nominal frame rate\"",
+      "\"ffprobe verifier requires decoded frame count despite matching rate metadata\"",
+      "\"source signal checks exact sample ranges and source identity\"",
       "\"ffprobe verifier requires AAC for FFmpeg headless renders\"",
       "\"ffprobe verifier rejects output identity or bytes changing during verification\"",
       "\"render-and-verify preserves explicit unavailable state\""
@@ -2687,6 +2700,7 @@
     ],
     "tests/integration/semantic-media.test.ts": [
       "\"media understanding preserves source identity and analyzer provenance\"",
+      "\"project source recheck rejects analysis before index publication\"",
       "\"local speech and audio analysis return source-bound range evidence\"",
       "\"local audio analysis rejects a source identity mismatch\"",
       "\"media understanding rejects stale audio revisions instead of caching them\"",
@@ -2751,6 +2765,7 @@
       "\"the public Skill contract exposes the editor-independent lifecycle\""
     ],
     "tests/integration/skill-mcp-contract.test.ts": [
+      "\"public v2 registration preserves union discovery and branch validation\"",
       "\"skill tools register independently with the same names, schemas, and error mapping\"",
       "\"generic MCP Skill tools delegate discovery, inspection, preview, and token-only execution\"",
       "\"generic MCP maps unavailable Skill requirements to structured errors\""
@@ -2794,6 +2809,10 @@
       "\"discovery includes documentation but deliberately delegates Docs app runners\""
     ],
     "tests/integration/timeline-ir-fcpxml.test.ts": [
+      "\"native dissolve without canonical metadata stays unbound\"",
+      "\"exports an adjacent cross-dissolve with its media references\"",
+      "\"unverified dissolve export fails closed\"",
+      "\"dissolve planning preserves fractional frame timing and bounds\"",
       "\"materialization round trips plain dialogue on a video occurrence\"",
       "\"materialization retains native dialogue subroles\"",
       "\"compiled FCPXML validates against Final Cut's 1.11 DTD\"",
@@ -3061,6 +3080,77 @@
     "tests/integration/composite-transactions.test.ts": [
       "\"single-operation previews require an explicit provider guarantee when batches are unavailable\""
     ],
+    "tests/integration/cli-headless-projects.test.ts": [
+      "\"standalone export creates and verifies a versioned file and refuses to overwrite it\""
+    ],
+    "tests/integration/cli-dev-doctor.test.ts": [
+      "\"Windows runtime diagnostics discovers media tools without spawning them\"",
+      "\"interrupting the consumer doctor stops its version probes\"",
+      "\"consumer doctor rejects dangling state links and accepts directory links\"",
+      "\"consumer doctor probes the configured render executables\"",
+      "\"consumer doctor reports prerequisites without creating state or exposing paths\"",
+      "\"consumer doctor times out a nonresponsive version probe and discards its output\"",
+      "\"support report allowlists local facts under network and subprocess denial\"",
+      "\"support report refuses malformed arguments and existing files without echoing paths\"",
+      "\"support report stages Windows drive-relative output beside the destination\"",
+      "\"support report recognizes empty POSIX PATH entries without executing tools\"",
+      "\"support report discovers configured media tools without running them\""
+    ],
+    "tests/documentation/check-docs.test.mjs": [
+      "\"both README entry points lead to the verified example and onboarding\"",
+      "\"Docs component files live inside component folders\"",
+      "\"Docs component folders require separate source, index, styles, story, and test files\""
+    ],
+    "tests/integration/render-and-verify.test.ts": [
+      "\"verification rejects a fully black replacement of a bright source but permits intended black\"",
+      "\"reverified artifact distinguishes total output silence from unknown music audibility\"",
+      "\"a valid 60 fps render satisfies the output-frame duration bound\"",
+      "\"ffprobe verifier rejects a container tail over one requested output frame\"",
+      "\"duration tolerance follows the output frame rate and cannot be widened\""
+    ],
+    "tests/integration/headless-session-mcp.test.ts": [
+      "\"stale analysis points to the named headless project\"",
+      "\"analysis pin rejects a configured provider changed while publishing evidence\"",
+      "\"analysis pin rejects index changes while publishing evidence\"",
+      "\"decision caption preview rejects revision-only drift after replanning\"",
+      "\"decision cut semantic mismatch retains committed Undo\"",
+      "\"headless.edit-json.execute tracks approved edits, preserves continuity, and invalidates on uncertain save\"",
+      "\"headless.rough-cut.execute declares non-ledger scope and invalidates active evidence sessions\""
+    ],
+    "tests/integration/mcp.test.ts": [
+      "\"MCP preserves omitted opaque input behavior across SDK migration\"",
+      "\"all tools with required root inputs reject empty arguments\"",
+      "\"MCP stdio restarts after clean shutdown\"",
+      "\"headless.project.create requires a structured timeline and rejects missing or malformed input\""
+    ],
+    "tests/integration/clean-mcp-clients.test.ts": [
+      "\"clean client diagnostics can select the packed candidate\"",
+      "\"MCP server uses the stable v2 server dependency\""
+    ],
+    "tests/integration/skill-mcp-contract.test.ts": [
+      "\"public v2 registration validates raw tool schemas\"",
+      "\"v2 discovery preserves v1 object constraints\"",
+      "\"public v2 registration rejects invalid input before invoking the handler\"",
+      "\"public v2 registration skips handlers cancelled during validation\"",
+      "\"production server is built with the v2 SDK\""
+    ],
+    "tests/integration/editing-session.test.ts": [
+      "\"title font identity persists and rejects incomplete assets\""
+    ],
+    "tests/integration/release-notes-format.test.ts": [
+      "'CLI fetches paginated milestone descriptions and preserves manual notes'",
+      "'matches exactly one nonempty milestone description by release version'",
+      "'omits categories and description when no milestone matches'",
+      "'release preparation formats tagpr previews and draft release notes'"
+    ],
+    "tests/integration/phase1.test.ts": [
+      "\"post-write speech reanalysis preserves mixed VAD coverage without advertising complete VAD\"",
+      "\"post-write speech reanalysis rejects inconsistent provenance across disjoint ranges\"",
+      "\"post-write speech reanalysis refuses gaps in observed source coverage\""
+    ],
+    "tests/speech/filler-components.test.ts": [
+      "\"resolver does not authorize a cut from partial VAD coverage\""
+    ],
     "tests/integration/test-suites.test.ts": [
       "\"relocations preserve every reviewed suite member exactly once\"",
       "\"duplicate inventory entries are rejected rather than executing a test twice\"",
@@ -3074,7 +3164,12 @@
       "'package branch baselines retain unmeasured packages and reject invalid counters'"
     ],
     "tests/documentation/ci-workflow.test.mjs": [
-      "'deterministic PR coverage reports package branches even when tests fail'"
+      "'deterministic PR coverage reports package branches even when tests fail'",
+      "'milestone warnings compare releases numerically and ignore unknown milestones'",
+      "'milestone warnings create, update, resolve and avoid duplicate comments'",
+      "'milestone warning reconciliation checks both sides and skips other repositories'",
+      "'milestone warning API paginates dependencies and fails on GraphQL errors'",
+      "'assign workflow schedules and serializes milestone warnings'"
     ],
     "tests/integration/final-cut-library-inspection.test.ts": [
       "\"read-only library inspection preserves frontmost application\""
@@ -3084,10 +3179,44 @@
       "\"a lock left by a dead process remains reserved after restart\"",
       "\"an empty lock being initialized cannot be stolen by a concurrent writer\"",
       "\"a failed lock initialization retains its reservation\"",
-      "\"a legacy writer removing an initializing lock can bypass upgraded writer exclusion\""
+      "\"a legacy writer removing an initializing lock can bypass upgraded writer exclusion\"",
+      "\"a scoped project lock permits a nested save and rejects a leaked capability\"",
+      "\"a scoped project lock excludes other writers until its callback finishes\"",
+      "\"a scoped lock waits for an unawaited save and rejects concurrent saves\"",
+      "\"a scoped lock reports a failed unawaited save\""
     ],
     "tests/integration/headless-project-mcp.test.ts": [
+      "\"production MCP returns actionable EMPTY_TIMELINE guidance on empty timeline and succeeds after approved initial placement\"",
+      "\"production MCP preserves session evidence continuity across headless.edit-json.execute and decision edits\"",
+      "\"production MCP rejects a black replacement of a non-black source\"",
+      "\"production MCP previews and applies reviewed word omissions without altering speech evidence\"",
+      "\"production MCP keeps an independent cut reviewable when short captions cannot be grouped\"",
+      "\"production MCP rebinds source speech after split reorder and restart\"",
+      "\"HeadlessProjectService.create rejects missing or malformed timeline without throwing TypeError\"",
+
+      "\"production brief verification fails silent and absent output without guessing masked music\"",
+      "\"trimming the final primary clip warns about a trailing gap\"",
+      "\"production MCP rejects a trailing gap created by trimming over music\"",
+      "\"production MCP rejects sparse video from a same-session render\"",
+      "\"production MCP rejects a missing frame from a same-session render\"",
+      "\"production MCP rejects a render with an excessive audio tail\"",
+      "\"reviewed agent cuts can trim either occurrence edge with verified ripple\"",
+
+      "\"production MCP reports an unavailable render as an error\"",
+      "\"production decision planning pins real FFmpeg source audio\"",
+      "\"a lost save acknowledgement preserves recovery information for a committed headless edit\"",
+      "\"reviewed music decision previews the exact headless placement without changing the project\"",
+      "\"production MCP persists creative brief review across restarts\"",
+      "\"production rough-cut renders without FCPXML and rejects changed export intent\"",
+      "\"approved headless edit tokens expire without mutation\"",
+      "\"headless edit reports primary gaps in preview and execution\"",
+      "\"an approved headless edit commits under its scoped project lock\"",
+      "\"approved headless edits report overlap and unsupported dissolve consequences\"",
+      "\"approved headless edit rejects a changed base with the same revision\"",
+      "\"approved headless edits execute only a matching issued preview\"",
       "\"headless media search returns both registered same-name sources through production MCP\"",
+      "\"external edit JSON previews registered clips, a title and music without mutation\"",
+      "\"external JSON binds one font through preview, render and FCPXML\"",
       "\"headless project list includes valid project IDs that resemble render records\"",
       "\"headless project list rejects a project whose stored ID differs from its filename\"",
       "\"rough-cut history failure reports the committed revision without execution proof\"",
@@ -3099,10 +3228,12 @@
       "\"headless Undo rejects changed or missing media and a validation race\"",
       "\"headless Undo reports save and independent readback failures without verified success\"",
       "\"concurrent headless Undo attempts cannot both restore the same revision\"",
-      "\"artifact-first production MCP edits, restores, exports and renders fractional-frame media\""
+      "\"artifact-first production MCP edits, restores, exports and renders fractional-frame media\"",
+      "\"storyboard rejects stale media and cleans up after cancellation\""
     ],
     "tests/integration/project-status-sync.test.ts": [
-      "'PR creation starts progress; submitted review comments select review'",
+      "'PR workflow fails visibly when the project token is missing'",
+      "'draft PRs select progress and ready PRs select review'",
       "'only failed required CI, conflicts, or behind branches select Pending'",
       "'issue references include Refs and closing links but exclude other repositories'",
       "'missing reference targets are skipped without hiding real API failures'",
@@ -3116,17 +3247,220 @@
       "\"rejects splitting clips with fades before changing the project\"",
       "\"rejects a split when a connected occurrence cannot be safely remapped\"",
       "\"rejects splitting an occurrence referenced by a story element\"",
-      "\"rejects splitting an attached occurrence without remapping its parent\""
+      "\"rejects splitting an attached occurrence without remapping its parent\"",
+      "\"previews and applies a fractional-frame split without changing another use of the source\"",
+      "\"split preview uses an explicit nonzero fractional frame grid without rounding\""
     ],
     "tests/integration/focused-runner.test.ts": [
       "'selection reports do not count a name filter as a selected file'"
     ],
     "tests/integration/release-workflow.test.ts": [
-      "'release publication requires the headless artifact workflow suite'"
+      "'checked Linux and native artifacts gate deployment in the same run'",
+      "'deployment retries attach only missing native assets and reject conflicts'",
+      "'deployment retries reuse matching npm bytes and reject a conflicting version'",
+      "'native archive validation accepts the configured certificate fingerprint or name'",
+      "'recovery selects exactly one reachable stable draft'",
+      "'release deployment starts only by dispatch from main'",
+      "'release documentation describes all three operator actions'"
     ],
     "tests/integration/boundary-policy.test.ts": [
       "\"document entrypoint preserves existing compiler and parser exports without native controls\"",
       "`document import restrictions reject transitive native reachability: ${statement}`"
+    ],
+    "tests/integration/dialogue-normalization-skill.test.ts": [
+      "\"source-only post-write analysis cannot verify an occurrence gain edit\""
+    ],
+    "tests/integration/semantic-media.test.ts": [
+      "\"source audio analysis cannot authorize an occurrence gain edit\"",
+      "\"source audio results explicitly identify the measured signal\"",
+      "\"audio measurements reject a different occurrence before previewing edits\"",
+      "\"production MCP rejects malformed audio while transcription stays available\"",
+      "\"media understanding does not publish provider-rejected audio as analyzed evidence\"",
+      "\"audio occurrence measurement retains declared source clock and signal format\"",
+      "\"semantic cache requires content identity before reusing source analysis\"",
+      "\"semantic cache cannot relabel partial source analysis as whole-source evidence\"",
+      "\"semantic cache does not preserve analysis from a removed provider\"",
+      "\"semantic cache reuses unchanged source evidence after a timeline-only revision\"",
+      "`semantic cache invalidates when provider ${changedField} changes`",
+      "\"semantic cache cannot rebind occurrence loudness as reusable source analysis\"",
+      "\"cached audio payloads cannot bypass analysis validation\"",
+      "\"audio requests reject contradictory rational ranges before provider dispatch\"",
+      "\"cached and indexed speech reject contradictory original provenance\"",
+      "\"cached speech payloads cannot bypass analysis validation\""
+    ],
+    "tests/speech/command-analyzer.test.ts": [
+      "`${kind} rejects replaced source bytes before starting the provider`",
+      "`${kind} rejects a source replaced while its provider is running`",
+      "`${kind} analyzes matching source content without changing media or timeline`",
+      "`command audio rejects invalid ${label}`",
+      "\"command speech identity changes with effective model configuration\"",
+      "\"command audio identity distinguishes executable and provider version\"",
+      "\"command provider executes the environment bound to its analysis identity\"",
+      "\"configured speech model asset is checked before and after provider execution\"",
+      "\"command speech analyzer preserves explicit coverage provenance\"",
+      "`persisted ${kind} cache rechecks source bytes after restart`",
+      "\"command audio rejects invalid or mismatched occurrence signal provenance\"",
+      "\"command audio bounds source verification before and after the provider\"",
+      "\"an explicitly selected analyzer environment binds only variables passed to the child\"",
+      "\"factory runs the analyzer with only the explicitly selected environment\""
+    ],
+    "tests/speech/revision-bound-analysis.test.ts": [
+      "\"speech binding preserves configured model and configuration provenance\"",
+      "`speech binding rejects mismatched configured provider ${Object.keys(change)[0]}`",
+      "\"speech binding retains an unavailable VAD reason without inventing activity\"",
+      "\"speech binding rejects conflicting VAD availability evidence\"",
+      "\"speech binding rejects malformed or misleading VAD coverage\""
+    ],
+    "tests/integration/canonical-native-mcp.test.ts": [
+      "\"unguarded native Undo errors prohibit replay and require fresh approval\"",
+      "\"confirmed rollback only requires recovery inspection while a reservation remains\"",
+      "\"serialized partial native imports preserve uncertain recovery guidance\"",
+      "\"standalone search timeout reports a read-only retry without query metadata\"",
+      "\"uncertain placement outcomes block subsequent native edits\"",
+      "\"unavailable built-in media import does not create or release a reservation\"",
+      "\"native import forwards the caller-approved target to file and directory preview\"",
+      "\"native import preserves the exact approved target identifiers\"",
+      "\"uncertain Blade readback blocks subsequent native edits\""
+    ],
+    "tests/integration/native.test.ts": [
+      "\"native append Undo cannot verify same-duration wrong content\"",
+      "\"native insert duration and revision do not verify placement or Undo\"",
+      "\"concurrent placement Undo requests dispatch at most once\"",
+      "\"native media insertion requires recovery after duration growth without a new revision\"",
+      "\"native media insertion does not retry an uncertain append focus error\"",
+      "\"native media placement rejects a switched project before insertion\"",
+      "\"native media placement rechecks project after Browser reselection\"",
+      "\"native placement preview requires a sequence identity\"",
+      "\"native append rejects a changed sequence start before dispatch\"",
+      "\"native media insertion never retries an uncertain focus failure after dispatch\"",
+      "\"native placement refuses changed post-dispatch targets without undoing them\"",
+      "\"native placement Undo rejects an interleaved context target before dispatch\"",
+      "\"native placement undo does not replay an uncertain focus failure\"",
+      "\"native placement undo rejects restored duration on a different target\"",
+      "\"native Browser search rejects incomplete scans instead of reporting empty or partial matches\"",
+      "\"native Browser search rejects malformed and truncated scan records\"",
+      "\"native Browser search distinguishes missing output from a completed empty scan\"",
+      "\"native Browser search marks unscanned descendants at its traversal limit\"",
+      "\"native media import is unavailable without independently observed source binding\"",
+      "\"directory import does not dispatch when source observation is unavailable\"",
+      "\"native import rejects independently observed source and target mismatches\"",
+      "\"native import requires the independently observed target to match approval before dispatch\"",
+      "\"native import stops before dispatch if the approved target changes during Browser discovery\"",
+      "\"directory preview binds approved import target and rejects missing approval\"",
+      "\"native capabilities do not advertise source-verified import without source observation\"",
+      "\"directory import stops after an uncertain file outcome\"",
+      "\"native Blade undo requires canonical restoration even when revision advances\"",
+      "\"native Blade passes the Browser identity to its post-command scan\"",
+      "\"native Blade rejects missing Browser identity before dispatch\"",
+      "\"native Blade rejects a changed Browser identity after preview\"",
+      "\"native Blade reports recovery required when post-dispatch readback fails\"",
+      "\"native Blade preserves structured recovery details when Undo is unbound\"",
+      "\"native Blade Undo rejects another project or sequence before dispatch\"",
+      "\"native Blade Undo is never replayed after an uncertain dispatch\"",
+      "\"native Blade rejects changed preview scope and playhead before dispatch\"",
+      "\"native Blade rejects same-name wrong selected occurrence before dispatch\"",
+      "\"native Blade never retries an uncertain dispatched command\"",
+      "\"native Blade rechecks the playhead after occurrence validation\""
+    ],
+    "tests/integration/canonical-native-provider.test.ts": [
+      "\"canonical resolver rejects nonpositive target duration before discovery\"",
+      "\"canonical resolver rejects overlapping same-source occurrences before discovery\"",
+      "\"canonical resolver permits adjacent repeated source occurrences\"",
+      "\"canonical ripple delete requires source observation of the affected occurrence\"",
+      "\"ripple source observation preserves checkpoint when discovery may dispatch\"",
+      "\"canonical resolver rejects unrecorded overlapping native occurrences before selection\"",
+      "\"canonical resolver rejects a partial scan of repeated source occurrences\"",
+      "\"canonical resolver rejects unexpected or displaced repeated native occurrences\""
+    ],
+    "tests/integration/final-cut-publish-readback.test.ts": [
+      "\"FCPXML comparison requires explicit exports and fails on changed source content\"",
+      "\"publish readback compares explicit source bounds and rejects lost evidence\"",
+      "\"publish readback rejects swapped bounds for occurrences of the same source\""
+    ],
+    "tests/integration/canonical-evidence.test.ts": [
+      "\"evidence and runtime digests agree when exact source bounds are supplied\"",
+      "\"headed runner digests retain supplied source bounds\""
+    ],
+    "tests/integration/canonical-live.test.ts": [
+      "\"live canonical snapshots reject malformed exact source bounds\""
+    ],
+    "tests/integration/fcpxml-media-representation.test.ts": [
+      "\"FCPXML retains an explicit exact source range without inventing a missing origin\"",
+      "\"FCPXML snapshots preserve explicit sequence timecode origin without inventing one\"",
+      "\"FCPXML original representations honor the default kind and reject ambiguous sources\""
+    ],
+    "tests/integration/local-media-registration.test.ts": [
+      "\"dissolve metadata verification rejects mismatched probe data and changed files\""
+    ],
+    "tests/integration/headless-renderer.test.ts": [
+      "\"FFmpeg renderer rejects a trailing primary video gap\"",
+      "\"render review selects the containing frame for one-frame titles and the final frame\"",
+      "\"FFmpeg renderer rejects a trailing gap even when music continues\"",
+      "\"FFmpeg renders differently scaled occurrences across cuts and dissolves\"",
+      "\"FFmpeg renderer rejects caption text wider than the output\"",
+      "\"FFmpeg renderer rejects vertically clipped titles\"",
+      "\"FFmpeg renderer rejects a missing explicitly configured title font\"",
+      "\"FFmpeg renderer refuses an unimplemented nonzero source origin\"",
+      "\"FFmpeg renderer rejects an explicit nonzero sequence timecode origin\"",
+      "\"media probe retains declared video color metadata\"",
+      "\"basic titles retain contrast over bright and dark footage\"",
+      "\"changed basic title rendering rejects old renderer plans\"",
+      "\"basic 720p title fits the observed Final Cut bounds\"",
+      "\"BT.709 dissolve samples meet the 720p Final Cut reference bounds\""
+    ],
+    "tests/integration/timeline-ir-fcpxml.test.ts": [
+      "\"encodes an explicitly selected basic title font\"",
+      "\"dissolve plans preserve source frames across rates and odd durations\"",
+      "\"native dissolve readback preserves visible semantics without inventing stripped IDs\"",
+      "\"dissolve planning rejects unknown or non-BT.709 colors\"",
+      "\"FCPXML compilation preserves explicit nonzero source bounds\"",
+      "\"FCPXML frame rounding cannot move an occurrence outside source bounds\"",
+      "\"FCPXML compilation refuses to discard an explicit nonzero timecode origin\"",
+      "\"FCPXML compilation refuses to discard a nonzero frame-grid origin\""
+    ],
+    "tests/integration/timeline-targets.test.ts": [
+      "\"stable targets bind an explicit fractional frame-grid origin\"",
+      "\"stable targets reject a caller-supplied origin that shifts the grid\"",
+      "\"stable targets reject loss or introduction of explicit zero-grid evidence\""
+    ],
+    "tests/integration/timeline-semantic-context.test.ts": [
+      "\"timeline semantic context uses authoritative rational source coordinates\"",
+      "\"timeline semantic context rejects cached evidence from a different configured provider\"",
+      "\"MCP speech mapping rejects incomplete and contradictory cached evidence\"",
+      "\"timeline semantic context rejects incompatible attached provider evidence\"",
+      "\"timeline inspection compares attached audio revision by ID and persisted audio by full revision\"",
+      "\"default timeline inspection rejects source evidence outside observed coverage\"",
+      "\"default timeline inspection rejects speech with missing observed coverage\"",
+      "\"default timeline inspection rejects contradictory speech provenance\"",
+      "\"attached index rejects contradictory speech provenance\"",
+      "\"legacy source audio remains available while occurrence audio is rejected\"",
+      "\"attached speech maps after a timeline-only revision change\""
+    ],
+    "tests/speech/mapping.test.ts": [
+      "\"speech occurrence mapping refuses unobserved source coverage\"",
+      "`speech mapping rejects contradictory ${label} timing`",
+      "\"source range translation rejects conflicting exact evidence coordinates\"",
+      "\"speech mapping treats exact occurrence endpoints as half-open\"",
+      "\"speech mapping retains the declared source clock at fractional frame offsets\"",
+      "\"speech mapping rejects evidence outside its declared source clock\"",
+      "\"speech mapping uses the analysis clock independently of the editor source clock\"",
+      "\"cached speech remaps rational trim reorder and split snapshots after restart\"",
+      "\"speech mapping retains partial VAD coverage and only advertises fully covered occurrences\"",
+      "\"clipped VAD coverage retains exact fractional occurrence duration\""
+    ],
+    "tests/release-gate/native-editing.test.ts": [
+      "\"in-progress release provenance requires successful deployment evidence for the tag SHA\"",
+      "\"release job evidence survives failed-job reruns and selects the newest execution\""
+    ],
+    "tests/integration/skill-conformance.test.ts": [
+      "\"expired, reused, unknown, and stale preview tokens are rejected for the fixture Skill\"",
+      "\"verification failure rolls back the complete transaction on in-memory and FCPXML adapters\"",
+      "\"Skill handler verification failure rolls back the complete transaction\"",
+      "\"generic MCP release gate exercises discovery, parity, token checks, rollback, and fail-closed live mode\""
+    ],
+    "tests/integration/release-gate-docs.test.ts": [
+      "\"architecture docs cover public Skill authoring without Final Cut-specific commands\"",
+      "\"testing docs record the neutral Skill conformance release gate\""
     ]
   },
   "identityDiscoveryCorrections": {
@@ -3134,8 +3468,31 @@
   },
   "baselineNotes": "The pre-migration snapshot records the existing 184 TypeScript files and seven aggregate documentation files, plus the new focused-runner contract file introduced before relocation. Suite tags are preserved; golden/filler aliases add reviewed tags. Recorded at 37a92fa1 before the migration.",
   "removedTestNames": {
+    "tests/integration/headless-renderer.test.ts": [
+      "\"FFmpeg renderer fills a trailing video gap with black while music continues\""
+    ],
     "packages/runtime/test/project-store.test.ts": [
       "\"a stale lock left by a dead process is recovered after restart\""
+    ],
+    "tests/integration/native.test.ts": [
+      "\"native Final Cut adapter previews, appends selected media, verifies duration and revision, and undoes\"",
+      "\"native Final Cut adapter previews, inserts selected media at the playhead, verifies duration and revision, and undoes\"",
+      "\"native media insertion reselects Browser media before a focus-recovery retry\"",
+      "\"native media insertion rolls back when post-command verification observes duration growth without a new revision\"",
+      "\"native Blade undo uses Final Cut's Undo Blade command\""
+    ],
+    "tests/integration/release-workflow.test.ts": [
+      "'native release is automatic and validates the published tag'",
+      "'native release verifies the uploaded archive from a clean download before provenance'",
+      "'published releases package native assets independently of npm publication'",
+      "'release documentation explains automatic native asset packaging'",
+      "'release retries do not republish an existing npm version'",
+      "'release retries tolerate a duplicate npm publish after a visibility race'",
+      "'release workflow can retry an exact existing tag'",
+      "'release workflow validates the package before publishing'"
+    ],
+    "tests/integration/release-notes-format.test.ts": [
+      "'format workflows target tag PR previews, draft releases, and published releases'"
     ]
   },
   "upstreamReplacements": [
@@ -3169,7 +3526,7 @@
         "\"render and rough-cut execution history cannot replace projects with matching IDs\""
       ],
       "tests/integration/project-status-sync.test.ts": [
-        "'PR creation starts progress; submitted review comments select review'",
+        "'draft PRs select progress and ready PRs select review'",
         "'only failed required CI, conflicts, or behind branches select Pending'",
         "'issue references include Refs and closing links but exclude other repositories'",
         "'missing reference targets are skipped without hiding real API failures'",
@@ -3224,6 +3581,426 @@
         ],
         "tests/integration/release-workflow.test.ts": [
           "'release publication requires the headless artifact workflow suite'"
+        ]
+      }
+    }
+  ],
+  "featureIntegrations": [
+    {
+      "pullRequests": [740],
+      "reason": "Keep the provider analysis clock distinct from the editor source clock during rational mapping.",
+      "addedTestNames": {
+        "tests/speech/mapping.test.ts": [
+          "\"speech mapping uses the analysis clock independently of the editor source clock\""
+        ]
+      }
+    },
+    {
+      "pullRequests": [740],
+      "reason": "Compare attached audio against its recorded revision ID without weakening persisted revision checks.",
+      "addedTestNames": {
+        "tests/integration/timeline-semantic-context.test.ts": [
+          "\"timeline inspection compares attached audio revision by ID and persisted audio by full revision\""
+        ]
+      }
+    },
+    {
+      "pullRequests": [738],
+      "reason": "Do not represent unobserved gaps as continuous post-write speech coverage.",
+      "addedTestNames": {
+        "tests/integration/phase1.test.ts": [
+          "\"post-write speech reanalysis refuses gaps in observed source coverage\""
+        ]
+      }
+    },
+    {
+      "pullRequests": [738],
+      "reason": "Reject conflicting provider and clock provenance across disjoint reanalysis ranges.",
+      "addedTestNames": {
+        "tests/integration/phase1.test.ts": [
+          "\"post-write speech reanalysis rejects inconsistent provenance across disjoint ranges\""
+        ]
+      }
+    },
+    {
+      "pullRequests": [738],
+      "reason": "Preserve range-scoped VAD availability through partial reanalysis without exposing incomplete top-level VAD.",
+      "addedTestNames": {
+        "tests/integration/phase1.test.ts": [
+          "\"post-write speech reanalysis preserves mixed VAD coverage without advertising complete VAD\""
+        ],
+        "tests/speech/filler-components.test.ts": [
+          "\"resolver does not authorize a cut from partial VAD coverage\""
+        ],
+        "tests/speech/mapping.test.ts": [
+          "\"speech mapping retains partial VAD coverage and only advertises fully covered occurrences\""
+        ],
+        "tests/speech/revision-bound-analysis.test.ts": [
+          "\"speech binding rejects malformed or misleading VAD coverage\""
+        ]
+      }
+    },
+    {
+      "pullRequests": [738],
+      "reason": "Bound source verification before and after command analysis.",
+      "addedTestNames": {
+        "tests/speech/command-analyzer.test.ts": [
+          "\"command audio bounds source verification before and after the provider\""
+        ]
+      }
+    },
+    {
+      "pullRequests": [738],
+      "reason": "Reject invalid command analyzer signal scope and mismatched occurrence identity.",
+      "addedTestNames": {
+        "tests/speech/command-analyzer.test.ts": [
+          "\"command audio rejects invalid or mismatched occurrence signal provenance\""
+        ]
+      }
+    },
+    {
+      "pullRequests": [
+        738
+      ],
+      "commit": "fc76990b84b1761f18dfc0dd34ec38e5c18b365a",
+      "reason": "Add source-integrity and signal-scope regressions; no baseline test identities removed.",
+      "addedTestNames": {
+        "tests/integration/dialogue-normalization-skill.test.ts": [
+          "\"source-only post-write analysis cannot verify an occurrence gain edit\""
+        ],
+        "tests/integration/semantic-media.test.ts": [
+          "\"source audio analysis cannot authorize an occurrence gain edit\"",
+          "\"source audio results explicitly identify the measured signal\"",
+          "\"audio measurements reject a different occurrence before previewing edits\""
+        ],
+        "tests/speech/command-analyzer.test.ts": [
+          "`${kind} rejects replaced source bytes before starting the provider`",
+          "`${kind} rejects a source replaced while its provider is running`",
+          "`${kind} analyzes matching source content without changing media or timeline`"
+        ]
+      }
+    },
+    {
+      "pullRequests": [
+        738
+      ],
+      "reason": "Add production MCP audio payload and declared signal provenance regressions; no baseline identities removed.",
+      "addedTestNames": {
+        "tests/integration/semantic-media.test.ts": [
+          "\"production MCP rejects malformed audio while transcription stays available\"",
+          "\"media understanding does not publish provider-rejected audio as analyzed evidence\"",
+          "\"audio occurrence measurement retains declared source clock and signal format\""
+        ],
+        "tests/speech/command-analyzer.test.ts": [
+          "`command audio rejects invalid ${label}`"
+        ]
+      }
+    },
+    {
+      "pullRequests": [
+        740
+      ],
+      "reason": "Add reviewed cache, provenance, physical-source validation and rational mapping regressions; no baseline identities removed.",
+      "addedTestNames": {
+        "tests/integration/semantic-media.test.ts": [
+          "\"semantic cache requires content identity before reusing source analysis\"",
+          "\"semantic cache cannot relabel partial source analysis as whole-source evidence\"",
+          "\"semantic cache does not preserve analysis from a removed provider\"",
+          "\"semantic cache reuses unchanged source evidence after a timeline-only revision\"",
+          "`semantic cache invalidates when provider ${changedField} changes`",
+          "\"semantic cache cannot rebind occurrence loudness as reusable source analysis\""
+        ],
+        "tests/integration/timeline-semantic-context.test.ts": [
+          "\"timeline semantic context uses authoritative rational source coordinates\"",
+          "\"timeline semantic context rejects cached evidence from a different configured provider\""
+        ],
+        "tests/speech/command-analyzer.test.ts": [
+          "\"command speech identity changes with effective model configuration\"",
+          "\"command audio identity distinguishes executable and provider version\"",
+          "\"command provider executes the environment bound to its analysis identity\"",
+          "`persisted ${kind} cache rechecks source bytes after restart`"
+        ],
+        "tests/speech/mapping.test.ts": [
+          "\"speech occurrence mapping refuses unobserved source coverage\"",
+          "`speech mapping rejects contradictory ${label} timing`",
+          "\"source range translation rejects conflicting exact evidence coordinates\"",
+          "\"speech mapping retains the declared source clock at fractional frame offsets\"",
+          "\"speech mapping rejects evidence outside its declared source clock\"",
+          "\"cached speech remaps rational trim reorder and split snapshots after restart\""
+        ],
+        "tests/speech/revision-bound-analysis.test.ts": [
+          "\"speech binding preserves configured model and configuration provenance\"",
+          "`speech binding rejects mismatched configured provider ${Object.keys(change)[0]}`"
+        ]
+      }
+    },
+    {
+      "pullRequests": [
+        740
+      ],
+      "reason": "Add persisted audio payload/provenance validation across understanding, indexing and timeline context; no baseline test identities removed.",
+      "addedTestNames": {
+        "tests/integration/semantic-media.test.ts": [
+          "\"cached audio payloads cannot bypass analysis validation\""
+        ]
+      }
+    },
+    {
+      "pullRequests": [
+        738
+      ],
+      "reason": "Validate direct runtime rational audio requests before provider dispatch; no baseline identities removed.",
+      "addedTestNames": {
+        "tests/integration/semantic-media.test.ts": [
+          "\"audio requests reject contradictory rational ranges before provider dispatch\""
+        ]
+      }
+    },
+    {
+      "pullRequests": [
+        740
+      ],
+      "reason": "Exercise optional production MCP speech mapping and unavailable evidence controls; no baseline identities removed.",
+      "addedTestNames": {
+        "tests/integration/timeline-semantic-context.test.ts": [
+          "\"MCP speech mapping rejects incomplete and contradictory cached evidence\""
+        ]
+      }
+    },
+    {
+      "pullRequests": [
+        738
+      ],
+      "reason": "Retain independent VAD unavailability and reject contradictory activity evidence; no baseline identities removed.",
+      "addedTestNames": {
+        "tests/speech/revision-bound-analysis.test.ts": [
+          "\"speech binding retains an unavailable VAD reason without inventing activity\"",
+          "\"speech binding rejects conflicting VAD availability evidence\""
+        ]
+      }
+    },
+    {
+      "pullRequests": [
+        719
+      ],
+      "reason": "Issue 615 deliberately replaces duration-only verification and uncertain retry expectations with canonical-proof/recovery requirements; test bodies remain covered and the frozen baseline is retained.",
+      "replacedTestNames": {
+        "tests/integration/native.test.ts": {
+          "native Final Cut adapter previews, appends selected media, verifies duration and revision, and undoes": "native append Undo cannot verify same-duration wrong content",
+          "native Final Cut adapter previews, inserts selected media at the playhead, verifies duration and revision, and undoes": "native insert duration and revision do not verify placement or Undo",
+          "native media insertion reselects Browser media before a focus-recovery retry": "native media insertion does not retry an uncertain append focus error",
+          "native media insertion rolls back when post-command verification observes duration growth without a new revision": "native media insertion requires recovery after duration growth without a new revision"
+        }
+      }
+    },
+    {
+      "pullRequests": [
+        719
+      ],
+      "reason": "Preserve both feature behavior and all added tests across current main test relocations; no reviewed identities removed.",
+      "addedTestNames": {
+        "tests/integration/canonical-native-mcp.test.ts": [
+          "\"uncertain placement outcomes block subsequent native edits\""
+        ],
+        "tests/integration/native.test.ts": [
+          "\"native append Undo cannot verify same-duration wrong content\"",
+          "\"native insert duration and revision do not verify placement or Undo\"",
+          "\"native media insertion requires recovery after duration growth without a new revision\"",
+          "\"native media insertion does not retry an uncertain append focus error\"",
+          "\"native media placement rejects a switched project before insertion\"",
+          "\"native media placement rechecks project after Browser reselection\"",
+          "\"native placement preview requires a sequence identity\"",
+          "\"native append rejects a changed sequence start before dispatch\"",
+          "\"native media insertion never retries an uncertain focus failure after dispatch\"",
+          "\"native placement refuses changed post-dispatch targets without undoing them\"",
+          "\"native placement undo does not replay an uncertain focus failure\"",
+          "\"native placement undo rejects restored duration on a different target\""
+        ]
+      }
+    },
+    {
+      "pullRequests": [
+        718
+      ],
+      "reason": "Preserve both feature behavior and all added tests across current main test relocations; no reviewed identities removed.",
+      "addedTestNames": {
+        "tests/integration/canonical-native-provider.test.ts": [
+          "\"canonical resolver rejects nonpositive target duration before discovery\"",
+          "\"canonical resolver rejects overlapping same-source occurrences before discovery\"",
+          "\"canonical resolver permits adjacent repeated source occurrences\"",
+          "\"canonical ripple delete requires source observation of the affected occurrence\"",
+          "\"ripple source observation preserves checkpoint when discovery may dispatch\"",
+          "\"canonical resolver rejects unrecorded overlapping native occurrences before selection\"",
+          "\"canonical resolver rejects a partial scan of repeated source occurrences\"",
+          "\"canonical resolver rejects unexpected or displaced repeated native occurrences\""
+        ],
+        "tests/integration/final-cut-publish-readback.test.ts": [
+          "\"FCPXML comparison requires explicit exports and fails on changed source content\""
+        ]
+      }
+    },
+    {
+      "pullRequests": [
+        721
+      ],
+      "reason": "Preserve both feature behavior and all added tests across current main test relocations; no reviewed identities removed.",
+      "addedTestNames": {
+        "tests/integration/native.test.ts": [
+          "\"native Browser search rejects incomplete scans instead of reporting empty or partial matches\"",
+          "\"native Browser search rejects malformed and truncated scan records\"",
+          "\"native Browser search distinguishes missing output from a completed empty scan\"",
+          "\"native Browser search marks unscanned descendants at its traversal limit\""
+        ]
+      }
+    },
+    {
+      "pullRequests": [
+        720
+      ],
+      "reason": "Preserve both feature behavior and all added tests across current main test relocations; no reviewed identities removed.",
+      "addedTestNames": {
+        "tests/integration/canonical-evidence.test.ts": [
+          "\"evidence and runtime digests agree when exact source bounds are supplied\"",
+          "\"headed runner digests retain supplied source bounds\""
+        ],
+        "tests/integration/canonical-live.test.ts": [
+          "\"live canonical snapshots reject malformed exact source bounds\""
+        ],
+        "tests/integration/fcpxml-media-representation.test.ts": [
+          "\"FCPXML retains an explicit exact source range without inventing a missing origin\""
+        ],
+        "tests/integration/final-cut-publish-readback.test.ts": [
+          "\"publish readback compares explicit source bounds and rejects lost evidence\"",
+          "\"publish readback rejects swapped bounds for occurrences of the same source\""
+        ],
+        "tests/integration/headless-renderer.test.ts": [
+          "\"FFmpeg renderer refuses an unimplemented nonzero source origin\""
+        ],
+        "tests/integration/timeline-ir-fcpxml.test.ts": [
+          "\"FCPXML compilation preserves explicit nonzero source bounds\"",
+          "\"FCPXML frame rounding cannot move an occurrence outside source bounds\""
+        ]
+      }
+    },
+    {
+      "pullRequests": [
+        711
+      ],
+      "reason": "Preserve import source/target safeguards and all additive tests across the responsibility-based relocation; no baseline identities removed.",
+      "addedTestNames": {
+        "tests/integration/native.test.ts": [
+          "\"native media import is unavailable without independently observed source binding\"",
+          "\"directory import does not dispatch when source observation is unavailable\"",
+          "\"native import rejects independently observed source and target mismatches\"",
+          "\"native import requires the independently observed target to match approval before dispatch\"",
+          "\"native import stops before dispatch if the approved target changes during Browser discovery\"",
+          "\"directory preview binds approved import target and rejects missing approval\"",
+          "\"native capabilities do not advertise source-verified import without source observation\"",
+          "\"directory import stops after an uncertain file outcome\""
+        ],
+        "tests/integration/canonical-native-mcp.test.ts": [
+          "\"unavailable built-in media import does not create or release a reservation\"",
+          "\"native import forwards the caller-approved target to file and directory preview\"",
+          "\"native import preserves the exact approved target identifiers\""
+        ]
+      }
+    },
+    {
+      "pullRequests": [
+        713
+      ],
+      "reason": "Issue 616 intentionally rejects revision-only Blade Undo verification and repeated uncertain Undo; retain the frozen baseline and explicit stricter replacement.",
+      "replacedTestNames": {
+        "tests/integration/native.test.ts": {
+          "native Blade undo uses Final Cut's Undo Blade command": "native Blade undo requires canonical restoration even when revision advances"
+        }
+      }
+    },
+    {
+      "pullRequests": [
+        713
+      ],
+      "reason": "Preserve both feature behavior and all added tests across current main test relocations; no reviewed identities removed.",
+      "addedTestNames": {
+        "tests/integration/canonical-native-mcp.test.ts": [
+          "\"uncertain Blade readback blocks subsequent native edits\""
+        ],
+        "tests/integration/fcpxml-media-representation.test.ts": [
+          "\"FCPXML snapshots preserve explicit sequence timecode origin without inventing one\""
+        ],
+        "tests/integration/headless-renderer.test.ts": [
+          "\"FFmpeg renderer rejects an explicit nonzero sequence timecode origin\""
+        ],
+        "tests/integration/native.test.ts": [
+          "\"native Blade undo requires canonical restoration even when revision advances\"",
+          "\"native Blade passes the Browser identity to its post-command scan\"",
+          "\"native Blade rejects missing Browser identity before dispatch\"",
+          "\"native Blade rejects a changed Browser identity after preview\"",
+          "\"native Blade reports recovery required when post-dispatch readback fails\"",
+          "\"native Blade preserves structured recovery details when Undo is unbound\"",
+          "\"native Blade Undo rejects another project or sequence before dispatch\"",
+          "\"native Blade Undo is never replayed after an uncertain dispatch\"",
+          "\"native Blade rejects changed preview scope and playhead before dispatch\"",
+          "\"native Blade never retries an uncertain dispatched command\"",
+          "\"native Blade rechecks the playhead after occurrence validation\""
+        ],
+        "tests/integration/project-transactions.test.ts": [
+          "\"previews and applies a fractional-frame split without changing another use of the source\"",
+          "\"split preview uses an explicit nonzero fractional frame grid without rounding\""
+        ],
+        "tests/integration/timeline-ir-fcpxml.test.ts": [
+          "\"FCPXML compilation refuses to discard an explicit nonzero timecode origin\"",
+          "\"FCPXML compilation refuses to discard a nonzero frame-grid origin\""
+        ],
+        "tests/integration/timeline-targets.test.ts": [
+          "\"stable targets bind an explicit fractional frame-grid origin\"",
+          "\"stable targets reject a caller-supplied origin that shifts the grid\"",
+          "\"stable targets reject loss or introduction of explicit zero-grid evidence\""
+        ]
+      }
+    },
+    {
+      "pullRequests": [
+        738
+      ],
+      "reason": "Reject invalid command analyzer signal scope and mismatched occurrence identity.",
+      "addedTestNames": {
+        "tests/speech/command-analyzer.test.ts": [
+          "\"command audio rejects invalid or mismatched occurrence signal provenance\""
+        ]
+      }
+    },
+    {
+      "pullRequests": [
+        740
+      ],
+      "reason": "Reject ambiguous original representations and recognize the FCPXML default media kind.",
+      "addedTestNames": {
+        "tests/integration/fcpxml-media-representation.test.ts": [
+          "\"FCPXML original representations honor the default kind and reject ambiguous sources\""
+        ]
+      }
+    },
+    {
+      "pullRequests": [
+        738
+      ],
+      "reason": "Bound source verification before and after command analysis.",
+      "addedTestNames": {
+        "tests/speech/command-analyzer.test.ts": [
+          "\"command audio bounds source verification before and after the provider\""
+        ]
+      }
+    },
+    {
+      "pullRequests": [877],
+      "reason": "Preserve fractional VAD timing and reject vertically clipped titles.",
+      "addedTestNames": {
+        "tests/speech/mapping.test.ts": [
+          "\"clipped VAD coverage retains exact fractional occurrence duration\""
+        ],
+        "tests/integration/headless-renderer.test.ts": [
+          "\"FFmpeg renderer rejects vertically clipped titles\""
         ]
       }
     }

@@ -47,3 +47,16 @@ test('checks registered localized pages in both directions', async () => {
     assert.ok(errors.some(error => error.includes('missing content file')));
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+test('checks editorial content and rejects broken links and missing registrations', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'framekit-editorial-'));
+  try {
+    const content = join(dir, 'content'); const editorial = join(dir, 'editorial'); const pub = join(dir, 'public');
+    for (const root of [content, editorial]) for (const locale of ['en', 'ja']) await mkdir(join(root, locale), { recursive: true });
+    await mkdir(pub);
+    await writeFile(join(content, 'en', 'guide.mdx'), '## Guide');
+    await writeFile(join(editorial, 'en', 'post.mdx'), '[good](/en/docs/guide/#guide) [bad](/en/docs/missing/)');
+    const errors = await checkContentLinks(content, pub, [{ locale: 'en', slug: 'guide' }], editorial, [{ locale: 'en', slug: 'post' }, { locale: 'en', slug: 'missing' }]);
+    assert.ok(errors.some(error => error.includes('/en/docs/missing/')));
+    assert.ok(errors.some(error => error.includes('missing content file')));
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

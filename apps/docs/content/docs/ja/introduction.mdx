@@ -1,24 +1,24 @@
-## 概要
+## Framekit とは
 
-これは **青いランタン** という検索用の架空のサンプルです。
+Framekit はローカルで動作する動画編集ランタイム兼 MCP サーバーです。Codex などのクライアントからメディアを登録し、タイムラインの変更をプレビューして、編集結果を確認できます。
 
-### リストの例
+## 最初の編集を試す
 
-- サンプル一
-- サンプル二
+Framekit に新しいプロジェクトを作り、サンプル動画の先頭 2 秒を切り出して MP4 に書き出します。[Your First Video（英語）](/en/docs/your-first-video/) の手順でサンプルとツールを用意してください。作業はローカルの練習用プロジェクトで行います。
 
-1. 例を選ぶ。
-2. 結果を確認する。
+```sh
+node first-video.mjs sample.webm
+```
 
-> これは仮の注記です。
+1. **クリップを登録する。** スクリプトが空のタイムラインを作り、サンプルを Framekit に登録します。
+2. **プレビューを確認する。** 元の動画の先頭 2 秒がタイムラインの先頭に配置されることを確認し、`yes` と入力して編集を承認します。
+3. **書き出して確認する。** Framekit が編集を適用し、新しいディレクトリに `first-video.mp4` と `evidence.json` を出力します。検証時はタイムラインにクリップが 1 つ追加され、`ffprobe` で 2 秒間に 24 フレーム（12 fps）あることを確認しました。
 
-![二つの例を示す架空の図](/images/mock-diagram.svg)
+[検証手順（英語）](/en/docs/your-first-video/#inspect-and-verify) では、保存されたタイムラインと MP4 を自分で確認できます。[インタビュー動画の例（英語）](/en/docs/your-first-video/#review-an-interview-short) では、10 秒の映像にタイトルと音楽を加えます。
 
-## 表の例
+## 用途に合わせて始める
 
-| 名前 | 値 |
-| --- | --- |
-| ランタン | 青 |
-| 例 | 仮 |
-
-[はじめの一歩](/ja/docs/getting-started/) と [GitHub](https://github.com/morshoto/framekit) を参照してください。
+- [Codex プラグインをインストール](/ja/docs/installation/)し、[接続を確認する](/ja/docs/quick-start/)。
+- Framekit のプロジェクトで[手元のメディアを編集する](/ja/docs/headless-editing/)。
+- Workflow Extension を使って [Final Cut Pro に接続する](/ja/docs/final-cut-pro/)。
+- フィクスチャサーバーを使って [Framekit を開発する](/ja/docs/getting-started/)。

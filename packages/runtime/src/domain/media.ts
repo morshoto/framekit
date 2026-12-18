@@ -51,6 +51,15 @@ export interface AnalyzerDescriptor {
   id: string;
   provider: string;
   version?: string;
+  model?: string;
+  /** Identity of effective provider settings, including externally pinned model data. */
+  configurationDigest?: string;
+}
+
+/** Compare every declared component of an analyzer's reproducible identity. */
+export function sameAnalyzerDescriptor(left: AnalyzerDescriptor, right: AnalyzerDescriptor): boolean {
+  return left.id === right.id && left.provider === right.provider && left.version === right.version
+    && left.model === right.model && left.configurationDigest === right.configurationDigest;
 }
 
 export interface MediaSourceIdentity {
@@ -180,7 +189,42 @@ export interface RoughCutPlan {
   warnings: string[];
 }
 
+export interface MappedSpeechWord {
+  word: SpeechWord;
+  sourceRange: TimeRange;
+  sequenceRange: TimeRange;
+  frameAlignedRange: TimeRange;
+}
+
+export interface MappedSpeechSegment {
+  segment: SpeechSegment;
+  sourceRange: TimeRange;
+  sequenceRange: TimeRange;
+  frameAlignedRange: TimeRange;
+}
+
+export type MappedVadCoverage =
+  | { sourceRange: TimeRange; sequenceRange: TimeRange; status: "available"; segments: MappedSpeechSegment[] }
+  | { sourceRange: TimeRange; sequenceRange: TimeRange; status: "unavailable"; reason: string };
+
+export interface SpeechOccurrenceMapping {
+  occurrenceId: string;
+  mediaId: string;
+  revision: ContextRevision;
+  sourceRange: TimeRange;
+  sequenceRange: TimeRange;
+  sourceTimebase: RationalTime;
+  sequenceFrameDuration: RationalTime;
+  capability: RevisionBoundSpeechAnalysis["capability"];
+  words: MappedSpeechWord[];
+  vadSegments?: MappedSpeechSegment[];
+  vadCoverage?: MappedVadCoverage[];
+  silenceSegments?: MappedSpeechSegment[];
+  protectedSegments?: MappedSpeechSegment[];
+}
+
 export interface TimelineSemanticContextQuery {
+  includeSpeechMappings?: boolean;
   query?: string;
   occurrenceIds?: string[];
 }
@@ -195,6 +239,7 @@ export interface TimelineSemanticObservation {
 }
 
 export interface TimelineSemanticOccurrenceContext {
+  speechMapping?: SpeechOccurrenceMapping;
   occurrenceId: string;
   status: "available" | "unavailable";
   mediaId?: string;
@@ -214,7 +259,14 @@ export interface TimelineSemanticContext {
   occurrences: TimelineSemanticOccurrenceContext[];
 }
 
+/** VAD observations retained for one source range, including unavailable spans. */
+export type VadCoverageSpan =
+  | { start: number; end: number; status: "available"; segments: SpeechSegment[] }
+  | { start: number; end: number; status: "unavailable"; reason: string };
+
 export interface SpeechAnalysis {
+  /** Whether observed coverage was declared by the analyzer or inferred by the runtime. */
+  coverageProvenance?: "provider" | "inferred";
   /** Provenance fields are optional for backwards-compatible provider ports. */
   schemaVersion?: typeof SPEECH_ANALYSIS_SCHEMA_VERSION;
   mediaId?: string;
@@ -223,10 +275,15 @@ export interface SpeechAnalysis {
   observedRange?: TimeRange;
   revision?: ContextRevision;
   provider?: AnalyzerDescriptor;
+  /** Provider timestamp clock for source-relative speech evidence, not the original media sample rate. */
   sourceTimebase?: RationalTime;
   capability?: SpeechAnalysisCapability;
   words: SpeechWord[];
   vadSegments?: SpeechSegment[];
+  /** Range-scoped VAD observations; partial coverage does not authorize top-level VAD. */
+  vadCoverage?: VadCoverageSpan[];
+  /** Optional detector failure; transcription can remain available independently. */
+  vadUnavailableReason?: string;
   silenceSegments?: SpeechSegment[];
   protectedSegments?: SpeechSegment[];
 }
@@ -244,7 +301,23 @@ export interface RevisionBoundSpeechAnalysis extends SpeechAnalysis {
   capability: SpeechAnalysisCapability;
 }
 
+export interface AudioSignalFormat {
+  sampleRate: number;
+  channels: number;
+  channelLayout?: string;
+}
+
 export interface AudioAnalysis {
+  /** Whether measured coverage was declared by the analyzer or inferred by the runtime. */
+  coverageProvenance?: "provider" | "inferred";
+  /** Declared source reference clock; absent means unavailable, never inferred. */
+  sourceTimebase?: RationalTime;
+  /** Format of the measured signal, interpreted with signalScope. */
+  signalFormat?: AudioSignalFormat;
+  /** Omitted legacy scope means source-file audio, never post-edit output. */
+  signalScope?: "source" | "occurrence";
+  /** Required when signalScope is occurrence; echoes an explicit measurement request. */
+  occurrenceId?: string;
   schemaVersion?: 1;
   mediaId?: string;
   sourceIdentity?: MediaSourceIdentity;
@@ -285,6 +358,10 @@ export interface NoiseMeasurement extends NoiseAnalysis {
 
 /** Revision-bound audio evidence for one complete timeline occurrence. */
 export interface AudioMeasurement {
+  sourceTimebase?: RationalTime;
+  signalFormat?: AudioSignalFormat;
+  signalScope: "source" | "occurrence";
+  sourceIdentity?: MediaSourceIdentity;
   mediaId: string;
   occurrenceId: string;
   requestedRange: TimeRange;
@@ -361,6 +438,8 @@ export interface TimelineFrameCapture {
 export interface MediaContext {
   mediaId: string;
   source: string;
+  /** Exact source-coordinate bounds supplied by the snapshot provider, when available. */
+  sourceRange?: { start: RationalTime; duration: RationalTime };
   mediaKind?: "video" | "audio";
   duration?: number;
   sourceDigest?: string;
@@ -392,18 +471,26 @@ export interface MediaUnderstanding {
 }
 
 export interface AnalysisInput {
+  /** Explicit occurrence signal request; absent for source-file analysis. */
+  occurrenceId?: string;
   project: ProjectSnapshot;
   media: MediaContext;
 }
 
 export interface SpeechAnalyzer {
   analyze(input: AnalysisInput, range?: TimeRange): Promise<SpeechAnalysis>;
+  /** Recheck any explicitly bound provider assets; absence does not prove model identity. */
+  verifyProviderIdentity?(): Promise<void>;
+  /** Revalidate physical source content before reusing persisted evidence. */
+  validateSource?(input: AnalysisInput): Promise<void>;
   readonly descriptor?: AnalyzerDescriptor;
   readonly capabilities?: SpeechAnalyzerCapabilities;
 }
 
 export interface AudioAnalyzer {
   analyze(input: AnalysisInput, range?: TimeRange): Promise<AudioAnalysis>;
+  /** Revalidate physical source content before reusing persisted evidence. */
+  validateSource?(input: AnalysisInput): Promise<void>;
   readonly descriptor?: AnalyzerDescriptor;
 }
 

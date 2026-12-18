@@ -7,7 +7,7 @@ test('landing and localized articles load with healthy assets', async ({ page, s
   page.on('response', response => { if (response.url().startsWith(site + '/') && response.status() >= 400) failures.push(`${response.status()} ${response.url()}`); });
   await page.goto(`${site}/`, { waitUntil: 'networkidle' });
   await expect(page.getByRole('main')).toHaveCount(1);
-  await expect(page.getByRole('link', { name: /View on GitHub/ })).toBeVisible();
+  await expect(page.getByRole('contentinfo').getByRole('link', { name: 'GitHub', exact: true })).toBeVisible();
   for (const locale of ['en', 'ja']) {
     await page.goto(`${site}/${locale}/docs/introduction/`, { waitUntil: 'networkidle' });
     await expect(page.locator('html')).toHaveAttribute('lang', locale);
@@ -25,8 +25,8 @@ test('localized navigation and search work', async ({ page, site }) => {
   await page.keyboard.press('ControlOrMeta+k');
   const dialog = page.getByRole('dialog', { name: 'Search documentation' });
   await expect(dialog).toBeVisible();
-  await dialog.getByRole('combobox').fill('ランタン');
-  await expect(dialog.getByText('No results found.')).toBeVisible();
+  await dialog.getByRole('combobox').fill('インストール');
+  await expect(dialog.locator('[role=option][href*="/ja/docs/installation/"]').first()).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
   await page.goBack();
@@ -64,13 +64,37 @@ test('static content works with JavaScript disabled and missing routes return 40
   const page = await context.newPage();
   await page.goto(`${site}/en/docs/introduction/`);
   await expect(page.getByRole('heading', { name: 'What is Framekit?' })).toBeVisible();
-  await page.getByRole('main').getByRole('link', { name: 'Fixture setup', exact: true }).click();
+  await page.getByRole('main').getByRole('link', { name: 'Develop Framekit', exact: true }).click();
   await expect(page).toHaveURL(/\/en\/docs\/getting-started\/$/);
   await expect(page.getByRole('heading', { name: 'Fixture setup', level: 1 })).toBeVisible();
   const response = await page.goto(`${site}/en/docs/not-real/`);
   expect(response.status()).toBe(404);
   await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
   await context.close();
+});
+
+test('missing routes keep chrome, the chosen theme, and recovery paths', async ({ page, site, isMobile }) => {
+  const failures = [];
+  page.on('pageerror', error => failures.push(error.message));
+  await page.goto(`${site}/en/docs/introduction/`);
+  await page.evaluate(() => localStorage.setItem('framekit-docs-theme', 'dark'));
+  const response = await page.goto(`${site}/definitely-not-a-page/`, { waitUntil: 'networkidle' });
+  expect(response.status()).toBe(404);
+  await expect(page).toHaveTitle('Page not found | Framekit Docs');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  const header = page.getByRole('banner');
+  await expect(header.getByRole('link', { name: /Framekit/ })).toBeVisible();
+  if (!isMobile) await expect(header.getByRole('link', { name: 'GitHub' })).toBeVisible();
+  await expect(header.getByRole('button', { name: 'Switch to light theme' })).toBeVisible();
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await page.getByRole('main').getByRole('button', { name: 'Search the documentation' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Search documentation' });
+  await dialog.getByRole('combobox').fill('install');
+  await expect(dialog.locator('[role=option][href*="/en/docs/installation/"]').first()).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.getByRole('list', { name: 'Suggested pages' }).getByRole('link', { name: /Quick Start/ }).click();
+  await expect(page).toHaveURL(/\/en\/docs\/quick-start\/$/);
+  expect(failures).toEqual([]);
 });
 
 test('article navigation, anchors, pager, and history', async ({ page, site }) => {
@@ -85,6 +109,26 @@ test('article navigation, anchors, pager, and history', async ({ page, site }) =
   await expect(page).toHaveURL(/\/en\/docs\/introduction\/$/);
   await page.goBack();
   await expect(page).toHaveURL(/\/en\/docs\/installation\/$/);
+});
+
+test('mobile contents jumps below the sticky header', async ({ page, site }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${site}/en/docs/installation/`);
+
+  const contents = page.getByRole('navigation', { name: 'On this page' });
+  await expect(contents).toBeHidden();
+  await page.getByText('On this page', { exact: true }).filter({ visible: true }).click();
+  const link = contents.getByRole('link', { name: 'Install the Codex plugin' });
+  await link.click();
+  await expect(page).toHaveURL(/#install-the-codex-plugin$/);
+
+  const heading = page.locator('#install-the-codex-plugin');
+  const header = page.getByRole('banner');
+  await expect.poll(async () => {
+    const target = await heading.boundingBox();
+    const banner = await header.boundingBox();
+    return target.y - (banner.y + banner.height);
+  }).toBeGreaterThanOrEqual(0);
 });
 
 test('theme persists and reduced motion is respected', async ({ page, site }) => {
@@ -142,15 +186,18 @@ test('mobile drawer closes by button, backdrop, and navigation', async ({ page, 
 });
 
 test('search results open the correct localized articles', async ({ page, site }) => {
-  for (const [locale, query] of [['en', 'local-first']]) {
+  for (const [locale, query, title, slug] of [
+    ['en', 'local-first', 'Introduction', 'introduction'],
+    ['ja', 'HEADLESS_UNDO_UNVERIFIED', 'エラーリファレンス', 'error-reference'],
+  ]) {
     await page.goto(`${site}/${locale}/`);
     const trigger = page.getByRole('button', { name: /^Search docs/ });
     await trigger.click();
     const dialog = page.getByRole('dialog', { name: 'Search documentation' });
     await dialog.getByRole('combobox').fill(query);
     await expect(dialog.getByRole('option').first()).toBeVisible();
-    await dialog.getByRole('option').filter({ hasText: locale === 'en' ? 'Introduction' : 'はじめに' }).first().click();
-    await expect(page).toHaveURL(new RegExp(`/${locale}/docs/introduction/`));
+    await dialog.getByRole('option').filter({ hasText: title }).first().click();
+    await expect(page).toHaveURL(new RegExp(`/${locale}/docs/${slug}/`));
     await page.reload(); await expect(page.locator('html')).toHaveAttribute('lang', locale);
   }
 });
@@ -170,7 +217,7 @@ test('mobile controls meet minimum touch size and article assets load', async ({
     expect(box.height, `${name} height`).toBeGreaterThanOrEqual(44);
   }
   await expect(page.getByRole('heading', { name: 'What is Framekit?' })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Headless Editing' }).first()).toHaveAttribute('href', /headless-editing/);
+  await expect(page.getByRole('main').getByRole('link', { name: 'Edit local media' })).toHaveAttribute('href', /headless-editing/);
 });
 
 
@@ -192,17 +239,16 @@ test('keyboard search traps focus and returns it to the trigger', async ({ page,
   await expect(trigger).toBeFocused();
 });
 
-test('landing offers distinct paths and unfinished Japanese pages offer English', async ({ page, site }) => {
+test('landing offers distinct paths and Japanese pages show translated content', async ({ page, site }) => {
   await page.goto(`${site}/`);
-  await expect(page.getByRole('link', { name: 'Get started' })).toHaveAttribute('href', /\/en\/docs\/installation\/$/);
-  for (const text of ['Work with a Framekit project', 'Set up the integration', 'Contributor guide']) await expect(page.getByRole('link', { name: new RegExp(text) })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Install Framekit' })).toHaveAttribute('href', /\/en\/docs\/installation\/$/);
+  for (const text of ['Work with a Framekit project', 'Set up the integration', 'Become a contributor']) await expect(page.getByRole('link', { name: new RegExp(text) })).toBeVisible();
   await page.goto(`${site}/en/docs/quick-start/`);
   await expect(page.getByText('Use Framekit to check the connection status', { exact: false })).toBeVisible();
   await page.getByRole('link', { name: '日本語' }).click();
-  await expect(page.getByRole('link', { name: '英語版を読む' })).toHaveAttribute('href', /\/en\/docs\/quick-start\/$/);
-  await expect(page.getByRole('navigation', { name: 'On this page' })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: '1. 接続を確認する' })).toBeVisible();
   await page.goto(`${site}/ja/`);
-  await expect(page.getByRole('link', { name: '英語版のドキュメントを読む' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'インストール手順' })).toBeVisible();
 });
 
 test('landing paths remain readable on narrow screens', async ({ page, site }) => {
@@ -210,7 +256,55 @@ test('landing paths remain readable on narrow screens', async ({ page, site }) =
     await page.setViewportSize({ width, height: 900 });
     await page.goto(`${site}/`, { waitUntil: 'networkidle' });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `landing overflow at ${width}px`).toBe(true);
-    await expect(page.getByRole('link', { name: 'Get started' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Install Framekit' })).toBeVisible();
     await expect(page.getByRole('link', { name: /Work with a Framekit project/ })).toBeVisible();
   }
+});
+
+test('localized GitHub star CTA is accessible, keyboard focusable, and works without JavaScript', async ({ page, browser, site }) => {
+  await page.goto(`${site}/en/docs/introduction/`, { waitUntil: 'networkidle' });
+  const enRegion = page.getByRole('region', { name: 'Support Framekit on GitHub' });
+  await expect(enRegion).toBeVisible();
+  const enLink = enRegion.getByRole('link', { name: 'Star on GitHub (opens in a new tab)' });
+  await expect(enLink).toHaveAttribute('href', 'https://github.com/morshoto/framekit');
+  await expect(enLink).toHaveAttribute('target', '_blank');
+  await expect(enLink).toHaveAttribute('rel', 'noopener noreferrer');
+  await enLink.focus();
+  await expect(enLink).toBeFocused();
+
+  await page.goto(`${site}/ja/docs/introduction/`, { waitUntil: 'networkidle' });
+  const jaRegion = page.getByRole('region', { name: 'GitHub で Framekit を応援する' });
+  await expect(jaRegion).toBeVisible();
+  const jaLink = jaRegion.getByRole('link', { name: 'GitHub でスターを付ける（新しいタブで開きます）' });
+  await expect(jaLink).toHaveAttribute('href', 'https://github.com/morshoto/framekit');
+  expect(
+    (await new AxeBuilder({ page }).include('section[aria-label="GitHub で Framekit を応援する"]').analyze()).violations,
+  ).toEqual([]);
+
+  const context = await browser.newContext({ javaScriptEnabled: false });
+  const staticPage = await context.newPage();
+  try {
+    await staticPage.goto(`${site}/en/docs/introduction/`);
+    await expect(
+      staticPage.getByRole('region', { name: 'Support Framekit on GitHub' }).getByRole('link', { name: /Star on GitHub/ }),
+    ).toHaveAttribute('href', 'https://github.com/morshoto/framekit');
+  } finally {
+    await context.close();
+  }
+});
+
+test('tutorial and blog discovery link to verified content on mobile', async ({ page, site }) => {
+  await page.setViewportSize({ width: 375, height: 800 });
+  await page.goto(`${site}/en/docs/introduction/`);
+  await page.getByRole('button', { name: 'Open navigation' }).click();
+  await page.getByRole('dialog', { name: 'Documentation navigation' }).getByRole('link', { name: 'Blog' }).click();
+  await expect(page).toHaveURL(/\/en\/blog\/$/);
+  await page.getByRole('link', { name: /How to make your first AI-edited video/ }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('AI-edited video');
+  await expect(page.getByRole('link', { name: 'Your First Video' }).first()).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Support Framekit on GitHub' }).getByRole('link', { name: /Star on GitHub/ })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.getByRole('button', { name: /^Search docs/ }).click();
+  await page.getByRole('combobox').fill('AI-edited video');
+  await expect(page.locator('[role=option][href*="/en/blog/make-your-first-ai-edited-video/"]').first()).toBeVisible();
 });

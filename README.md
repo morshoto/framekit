@@ -11,28 +11,45 @@
 
 # Framekit
 
-Agentic video editing runtime and MCP server for Final Cut Pro.
+English | [日本語](./README.ja.md)
 
-## Get started
+Framekit helps MCP-compatible AI agents work with video: organize local media, review an editing plan, and produce a headless video and FCPXML handoff for Final Cut Pro.
 
-For repository development, you need:
+## What you can do
+
+- Register local media, analyze it with configured providers, and review a rough-cut plan before applying edits.
+- Render an MP4 and export a versioned FCPXML interchange artifact from a Framekit-owned project without opening Final Cut Pro.
+- Connect supported MCP clients, including Codex and Claude Code. Live Final Cut capabilities depend on the separately installed Workflow Extension and the capabilities it exposes.
+
+Framekit does not guarantee that a generated FCPXML file imports, plays, or is editable in Final Cut Pro. Native publishing is experimental, and unsupported operations are reported as unavailable. See [architecture and capability boundaries](./docs/architecture.md).
+
+## Quick start
+
+Install the Codex plugin marketplace (Node.js 20 or newer is required):
+
+```sh
+codex plugin marketplace add morshoto/framekit
+```
+
+In Codex, open `/plugins`, install **Framekit**, and start a new Codex session. The plugin uses the published package; no repository checkout is needed. The Workflow Extension is a separate installation for live Final Cut capabilities; see [installation and other MCP clients](./docs/getting-started.md).
+
+## Try a verified example
+
+[Your First Video](./apps/docs/content/docs/en/your-first-video.mdx) walks through a reproducible headless example, from preview and approval to MP4 inspection. This image is a frame from an earlier v0.2.6 headless render of the same public-domain source and edit; it is not a Final Cut screenshot. The tutorial records the sample, verification and version details.
+
+![Frame from a headless render of a public-domain animation](./apps/docs/public/images/first-video-cc0-output.png)
+
+For the fuller production workflow, see the [Codex video production runbook](./plugins/framekit/references/tests/codex-video-production-e2e.md). If Framekit is useful to you, consider [giving the project a Star](https://github.com/morshoto/framekit/stargazers).
+
+## Contributor setup
 
 Contributor toolchain: Node.js 22.23.5 and pnpm 12.18.0.
 Consumer runtime: Node.js >=20.
 CI tests this contributor pair; the pre-commit hook accepts Node.js 22.23 or newer.
 Install pnpm 12.18.0 using Corepack or your preferred package manager.
+Xcode 16.4 and the macOS 15.5 SDK are required only for native Workflow Extension development. The optional Nix environment is available with `nix develop ./nix`.
 
-Xcode 16.4 and the macOS 15.5 SDK are required for native Final Cut work.
-
-The Xcode requirement is only needed for the native Workflow Extension. The
-optional Nix shell provides Node.js 22, pinned pnpm, FFmpeg/ffprobe, and SQLite
-for fixture and headless work:
-
-```sh
-nix develop ./nix
-```
-
-From the repository root, install dependencies and run the deterministic checks:
+See [CONTRIBUTING.md](./CONTRIBUTING.md) for the repository workflow. To run the deterministic checks:
 
 ```sh
 pnpm install --frozen-lockfile
@@ -41,57 +58,14 @@ pnpm run check:git-config
 pnpm run build
 pnpm run test
 pnpm run check:boundaries
+pnpm run check:docs
 ```
 
-## Try the local MCP server
-
-The local MCP server uses a deterministic in-memory fixture and communicates over
-stdio. Start it from the repository root and connect it to an MCP client:
-
-```sh
-pnpm run mcp
-```
-
-See [Getting started](./docs/getting-started.md) for local and live-backend
-setup, and [Architecture](./docs/architecture.md) for capability boundaries.
-
-## Connect Codex to Final Cut
-
-The Codex plugin provides the MCP integration; the Final Cut Workflow Extension
-is installed separately. Download a signed extension from a
-[Framekit GitHub release](https://github.com/morshoto/framekit/releases) when a
-release asset is available, then configure the Framekit marketplace once:
-
-```sh
-codex plugin marketplace add morshoto/framekit
-```
-
-Open `/plugins` in Codex, find **Framekit**, and select **Install**. Start a new
-Codex session to load the Framekit MCP tools. No repository checkout or manual
-`codex mcp add` is required.
-
-The plugin runs the published package in headless mode. For live Final Cut
-capabilities, it connects only to an existing Workflow Extension bridge and
-does not launch, activate, focus, or edit Final Cut through macOS UI automation.
-Framekit-owned video projects can register local media, analyze it, create an
-approved rough-cut plan, and render a verified MP4 plus editable FCPXML without
-a connected Final Cut session. Optional native publishing is experimental and
-is not guaranteed in v0.1.18: a document-open dispatch does not prove that
-Final Cut completed an import or created a native project. See the
-[Codex video production runbook](./plugins/framekit/references/tests/codex-video-production-e2e.md)
-and [first-run setup and capability boundaries](./docs/getting-started.md).
-
-For local native development, use the checkout's CLI wrapper from the repository
-root:
-
-```sh
-pnpm run xcode:check
-bash adapters/final-cut/swift-bridge/FinalCutWorkflowExtension/build.sh
-pnpm run framekit -- connect finalcut --development
-```
+For an in-memory fixture MCP server, run `pnpm run mcp`; see [Getting started](./docs/getting-started.md) for client and live-backend configuration.
 
 ## Further Docs
 
+- [English Docs source](./apps/docs/content/docs/en/introduction.mdx) and [Japanese Docs source](./apps/docs/content/docs/ja/introduction.mdx) (site deployment status is tracked separately)
 - [Documentation index](./docs/README.md)
 - [Getting started](./docs/getting-started.md)
 - [Architecture](./docs/architecture.md)
@@ -102,3 +76,6 @@ pnpm run framekit -- connect finalcut --development
 
 Contributor setup, repository layout, native checks, and the local pre-commit
 hook are documented in [CONTRIBUTING.md](CONTRIBUTING.md).
+
+When changing public setup, commands, or capability descriptions, update both
+README language entry points together.
