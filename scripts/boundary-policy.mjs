@@ -48,6 +48,7 @@ export const FRAMEKIT_BOUNDARY_POLICY = {
       "adapters/final-cut/typescript/src/documents.ts",
       "adapters/final-cut/typescript/src/fcpxml.ts",
       "adapters/final-cut/typescript/src/fcpxml-interchange-subset.ts",
+      "adapters/final-cut/typescript/src/fcpxml-reconciliation.ts",
       "adapters/final-cut/typescript/src/fcpxml-transition-plan.ts",
       "adapters/final-cut/typescript/src/timeline-ir-fcpxml.ts",
     ],
