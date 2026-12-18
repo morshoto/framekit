@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { assessQaPreflight, type QaPreflightObservation } from "../../../scripts/native-qa/preflight.js";
+import { assessQaPreflight, assessQaPreflightResume, type QaPreflightObservation } from "../../../scripts/native-qa/preflight.js";
 
 const identity = { candidateCommit: "a".repeat(40), candidateTree: "b".repeat(40), packageDigest: "1".repeat(64), mcpDigest: "8".repeat(64), pluginDigest: "2".repeat(64), extensionDigest: "3".repeat(64) };
 const ready: QaPreflightObservation = { headlessPassed: true, expected: identity, observed: { ...identity }, console: "unlocked", finalCut: "frontmost", recovery: "clear" };
@@ -117,4 +117,54 @@ test("a changed candidate invalidates the completed headless check", async () =>
     runRenderContract: async () => {},
   });
   assert.equal(result, "candidate-changed");
+});
+
+test("waiting state stays paused until the named condition changes", () => {
+  const locked = assessQaPreflight({ ...ready, console: "locked" });
+  const stillLocked = assessQaPreflightResume(locked, { ...ready, console: "locked" });
+  assert.equal(stillLocked.state, "WAITING");
+  assert.equal(stillLocked.nextAction, "unlock-console");
+  assert.equal(stillLocked.conditionChanged, false);
+  assert.equal(stillLocked.resumed, false);
+  assert.equal(stillLocked.dispatchAllowed, false);
+
+  const unlockedButBackground = assessQaPreflightResume(locked, { ...ready, finalCut: "not-frontmost" });
+  assert.equal(unlockedButBackground.state, "WAITING");
+  assert.equal(unlockedButBackground.nextAction, "make-final-cut-frontmost");
+  assert.equal(unlockedButBackground.conditionChanged, true);
+  assert.equal(unlockedButBackground.resumed, false);
+  assert.equal(unlockedButBackground.dispatchAllowed, false);
+
+  const resumed = assessQaPreflightResume(unlockedButBackground, ready);
+  assert.equal(resumed.state, "AWAITING_AUTHORIZATION");
+  assert.equal(resumed.nextAction, "authorize-exact-operation");
+  assert.equal(resumed.conditionChanged, true);
+  assert.equal(resumed.resumed, true);
+  assert.equal(resumed.dispatchAllowed, false);
+});
+
+test("identity mismatch stays blocked until the mismatched component aligns", () => {
+  const mismatched = assessQaPreflight({ ...ready, observed: { ...identity, extensionDigest: "9".repeat(64) } });
+  const stillMismatched = assessQaPreflightResume(mismatched, { ...ready, observed: { ...identity, extensionDigest: "9".repeat(64) } });
+  assert.equal(stillMismatched.state, "BLOCKED");
+  assert.equal(stillMismatched.nextAction, "resolve-identity-mismatch");
+  assert.deepEqual(stillMismatched.mismatchedIdentities, ["extensionDigest"]);
+  assert.equal(stillMismatched.conditionChanged, false);
+  assert.equal(stillMismatched.resumed, false);
+
+  const aligned = assessQaPreflightResume(mismatched, ready);
+  assert.equal(aligned.state, "AWAITING_AUTHORIZATION");
+  assert.equal(aligned.nextAction, "authorize-exact-operation");
+  assert.equal(aligned.conditionChanged, true);
+  assert.equal(aligned.resumed, true);
+  assert.equal(aligned.dispatchAllowed, false);
+});
+
+test("preflight resume fails closed on invalid prior state", () => {
+  const invalid = assessQaPreflightResume({ state: "WAITING", nextAction: "unlock-console", dispatchAllowed: true as unknown as false, evidence: "preflight-only" }, ready);
+  assert.equal(invalid.state, "BLOCKED");
+  assert.equal(invalid.nextAction, "inspect-readiness");
+  assert.equal(invalid.conditionChanged, false);
+  assert.equal(invalid.resumed, false);
+  assert.equal(invalid.dispatchAllowed, false);
 });
