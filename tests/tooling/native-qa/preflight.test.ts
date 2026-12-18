@@ -167,4 +167,31 @@ test("preflight resume fails closed on invalid prior state", () => {
   assert.equal(invalid.conditionChanged, false);
   assert.equal(invalid.resumed, false);
   assert.equal(invalid.dispatchAllowed, false);
+
+  for (const malformedMismatches of [
+    { length: 0 },
+    "candidateCommit",
+    ["notARealIdentityKey"],
+  ]) {
+    const prior = {
+      state: "WAITING" as const,
+      nextAction: "unlock-console" as const,
+      mismatchedIdentities: malformedMismatches as unknown as Array<keyof typeof identity>,
+      dispatchAllowed: false as const,
+      evidence: "preflight-only" as const,
+    };
+    const onLocked = assessQaPreflightResume(prior, { ...ready, console: "locked" });
+    assert.equal(onLocked.state, "BLOCKED");
+    assert.equal(onLocked.nextAction, "inspect-readiness");
+    assert.equal(onLocked.conditionChanged, false);
+    assert.equal(onLocked.resumed, false);
+    assert.equal(onLocked.dispatchAllowed, false);
+
+    const onReady = assessQaPreflightResume(prior, ready);
+    assert.equal(onReady.state, "BLOCKED");
+    assert.equal(onReady.nextAction, "inspect-readiness");
+    assert.equal(onReady.conditionChanged, false);
+    assert.equal(onReady.resumed, false);
+    assert.equal(onReady.dispatchAllowed, false);
+  }
 });

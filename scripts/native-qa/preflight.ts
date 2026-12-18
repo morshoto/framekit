@@ -54,10 +54,16 @@ export function assessQaPreflight(observation: QaPreflightObservation): QaPrefli
   return result("AWAITING_AUTHORIZATION", "authorize-exact-operation");
 }
 
+const validIdentityKeys = new Set<keyof QaBuildIdentity>(keys);
+function validMismatchedIdentities(value: unknown): value is Array<keyof QaBuildIdentity> | undefined {
+  return value === undefined || (Array.isArray(value) && value.every(entry => typeof entry === "string" && validIdentityKeys.has(entry as keyof QaBuildIdentity)));
+}
+
 /** Re-evaluate a waiting or blocked preflight only after the named condition changes; never authorizes dispatch. */
 export function assessQaPreflightResume(previous: QaPreflightResult, nextObservation: QaPreflightObservation): QaPreflightResumeResult {
   if (!previous || typeof previous !== "object" || !validStates.has(previous.state)
-    || !validActions.has(previous.nextAction) || previous.dispatchAllowed !== false || previous.evidence !== "preflight-only") {
+    || !validActions.has(previous.nextAction) || previous.dispatchAllowed !== false
+    || previous.evidence !== "preflight-only" || !validMismatchedIdentities(previous.mismatchedIdentities)) {
     return {
       ...result("BLOCKED", "inspect-readiness"),
       previousState: "BLOCKED",
