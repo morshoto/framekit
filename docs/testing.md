@@ -841,3 +841,36 @@ node scripts/benchmarks/packaged-runtime/run.mjs \
 ```
 
 The runner alternates the order of at least three baseline and candidate pairs and starts a fresh process and state directory for every sample. It measures stdio initialization plus tool discovery, read-only project inspection, and synthetic rendering. Render wall time includes the runtime's render call. Render RSS is the peak sampled sum for the MCP process and its descendants. The report records the runner, package commits and digests, dependency versions, raw samples, and median and range. Independent video and audio checks must pass before render metrics are included. Unsupported or failed samples remain in the JSON, and CI applies no timing thresholds.
+
+### Reviewed FCPXML occurrence mapping
+
+The document-only entrypoint `@morshoto/framekit/fcpxml` exposes
+`reviewFcpxmlReconciliation` and `publishFcpxmlReconciliation`. Use the
+FCPXML 1.11 subset with a single project, declared project and event UIDs,
+original local media and a frame grid. Run the offline controls with
+`pnpm test --file tests/adapters/final-cut/fcpxml-reconciliation.test.ts`.
+
+1. Supply the exact UTF-8 baseline and external XML strings, the trusted
+   current revision digest and independently pinned source URLs and SHA-256
+   digests (with the `sha256:` prefix). Supply a complete zero-based
+   `mapping` of baseline to external primary ordinals, one `rename` by
+   baseline ordinal, target library/event and new project identity, and a
+   fresh absolute output directory. Reject invalid UTF-8 before decoding.
+2. Review both manifests, every before/after pair, the intended result and
+   digest. Each external range must be contained in exactly one original
+   range on the same source. Reordering and unambiguous trims are supported.
+   A conflict stops review. Splits, lost identity, proxies and relinks need
+   separate investigation. There is no automatic rebase.
+3. Record explicit approval outside the request. Pass the same inputs and a
+   trusted callback that reads the current approved digest and live revision
+   on each call, returning undefined on revocation. Never echo the proposal
+   as approval. Serialize approval, revision and filesystem changes during
+   publication. Use a private local directory with stable, canonical paths,
+   no shared writers, links or concurrent media changes. File checks detect
+   substitutions but cannot fence a hostile filesystem.
+4. Keep the exclusive directory as a replay guard. Verify the receipt and
+   its hashes against the reviewed digest before consuming B. Preserve A and
+   the external XML for comparison. An interrupted directory without a
+   verified receipt is uncertain. Preserve it and review a fresh destination.
+   This document workflow does not authorize native operations or establish
+   Final Cut identity, playback or Undo.

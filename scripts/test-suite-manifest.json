@@ -415,6 +415,24 @@
       "network": "none"
     },
     {
+      "path": "tests/adapters/final-cut/fcpxml-reconciliation.test.ts",
+      "owner": "adapters/final-cut/typescript",
+      "tags": [
+        "unit",
+        "contract"
+      ],
+      "requires": [],
+      "reviewed": true,
+      "evidence": "unit",
+      "dependsOn": [
+        "adapters/final-cut/typescript"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/adapters/final-cut/final-cut-assets.test.ts",
       "owner": "adapters/final-cut/typescript",
       "tags": [
