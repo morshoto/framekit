@@ -10,10 +10,11 @@ import { readQaEvidenceBundle } from "./evidence-bundle.js";
 import { readQaPluginEvidence, verifyQaPluginIdentity } from "./plugin-evidence.js";
 import { readQaPublisherObservation, startQaPublisherObservation } from "./publisher-observation.js";
 import { readQaPublisherSimulation, startQaPublisherSimulation, type QaPublisherSimulationSpec } from "./publisher-simulation.js";
+import { readQaEvidenceReuseAssessment, recordQaEvidenceReuseAssessment, type QaEvidenceReuseInput } from "./evidence-reuse.js";
 
 const [command, root, input, ...extra] = process.argv.slice(2);
-const commands = ["start", "inspect", "evidence", "evidence-bundle", "record-authorization", "resume-headless", "verify-artifact", "artifact-evidence", "inspect-publisher-store", "verify-publisher-fixture", "publisher-fixture-evidence", "verify-publisher-sources", "publisher-source-evidence", "publisher-stages", "start-publisher-fixture", "resume-publisher-fixture", "verify-plugin", "plugin-evidence", "start-publisher-observation", "publisher-observation", "start-publisher-simulation", "publisher-simulation"];
-const expectsExtra = command === "verify-plugin" || command === "record-authorization" || command === "verify-artifact" || command === "inspect-publisher-store" || command === "verify-publisher-fixture" || command === "verify-publisher-sources" || command === "start-publisher-fixture" || command === "resume-publisher-fixture" || command === "start-publisher-observation" || command === "publisher-observation" || command === "start-publisher-simulation";
+const commands = ["start", "inspect", "evidence", "evidence-bundle", "record-authorization", "resume-headless", "verify-artifact", "artifact-evidence", "inspect-publisher-store", "verify-publisher-fixture", "publisher-fixture-evidence", "verify-publisher-sources", "publisher-source-evidence", "publisher-stages", "start-publisher-fixture", "resume-publisher-fixture", "verify-plugin", "plugin-evidence", "start-publisher-observation", "publisher-observation", "start-publisher-simulation", "publisher-simulation", "assess-evidence-reuse", "evidence-reuse"];
+const expectsExtra = command === "verify-plugin" || command === "record-authorization" || command === "verify-artifact" || command === "inspect-publisher-store" || command === "verify-publisher-fixture" || command === "verify-publisher-sources" || command === "start-publisher-fixture" || command === "resume-publisher-fixture" || command === "start-publisher-observation" || command === "publisher-observation" || command === "start-publisher-simulation" || command === "assess-evidence-reuse";
 const allowsOptionalArtifact = command === "start" || command === "resume-headless";
 if (!root || !input || !commands.includes(command ?? "") || (expectsExtra ? extra.length !== 1 : allowsOptionalArtifact ? extra.length > 1 : extra.length !== 0)) throw new Error("QA_CLI_ARGUMENTS_INVALID");
 let result: unknown;
@@ -46,6 +47,12 @@ else if (command === "publisher-fixture-evidence") result = await readQaPublishe
 else if (command === "verify-publisher-sources") result = await verifyQaPublisherSources(root, input, extra[0]!);
 else if (command === "publisher-source-evidence") result = await readQaPublisherSourceEvidence(root, input);
 else if (command === "publisher-stages") result = await readQaPublisherStages(root, input);
+else if (command === "assess-evidence-reuse") {
+  let spec: unknown;
+  try { spec = JSON.parse(await readQaRecord(extra[0]!)); } catch { throw new Error("QA_REUSE_INPUT_INVALID"); }
+  result = await recordQaEvidenceReuseAssessment(root, input, spec as QaEvidenceReuseInput);
+}
+else if (command === "evidence-reuse") result = await readQaEvidenceReuseAssessment(root, input);
 else if (command === "evidence-bundle") result = await readQaEvidenceBundle(root, input);
 else if (command === "record-authorization") {
   const run = await inspectRun(root, input);
