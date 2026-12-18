@@ -119,6 +119,23 @@ function isHex(value: unknown, length: number): value is string {
   return typeof value === "string" && value.length === length && /^[a-f0-9]+$/.test(value);
 }
 
+function canonicalizeIdentity(identity: QaReuseEvidenceIdentity): QaReuseEvidenceIdentity {
+  return {
+    candidateCommit: identity.candidateCommit,
+    candidateTree: identity.candidateTree,
+    packageDigest: identity.packageDigest,
+    mcpDigest: identity.mcpDigest,
+    pluginDigest: identity.pluginDigest,
+    extensionDigest: identity.extensionDigest,
+    artifactDigest: identity.artifactDigest,
+    sourceDigest: identity.sourceDigest,
+    targetDigest: identity.targetDigest,
+    runtimeFingerprint: identity.runtimeFingerprint,
+    semanticFingerprint: identity.semanticFingerprint,
+    operation: identity.operation,
+  };
+}
+
 function validateIdentity(value: unknown, errorCode: string): asserts value is QaReuseEvidenceIdentity {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(errorCode);
   const item = value as Record<string, unknown>;
@@ -238,7 +255,25 @@ function validatePersistedRecord(value: unknown, manifest: QaRunManifest): QaEvi
   if (item.scope !== "evidence-reuse-assessment" || item.dispatchAllowed !== false || item.replayAllowed !== false) {
     throw new Error("QA_REUSE_EVIDENCE_CORRUPT");
   }
-  return item as unknown as QaEvidenceReuseRecord;
+  if (item.decision === "reusable") {
+    if (
+      item.priorEvidenceClass !== "headed-native"
+      || item.readbackStatus !== "verified"
+      || item.priorAuthorizationDigest === null
+      || item.createdTargetId === null
+      || (item.invalidatedFields as QaReuseIdentityKey[]).length > 0
+      || item.reason !== "exact-headed-native-evidence-match"
+      || item.nextAction !== "reuse-prior-evidence"
+    ) {
+      throw new Error("QA_REUSE_EVIDENCE_CORRUPT");
+    }
+  } else if (item.reason === "exact-headed-native-evidence-match" || item.nextAction === "reuse-prior-evidence") {
+    throw new Error("QA_REUSE_EVIDENCE_CORRUPT");
+  }
+  return {
+    ...(item as unknown as QaEvidenceReuseRecord),
+    candidateIdentity: canonicalizeIdentity(candidate),
+  };
 }
 
 /** Persist one sanitized evidence-reuse assessment for a QA run; never authorizes or replays dispatch. */
@@ -273,7 +308,7 @@ export async function recordQaEvidenceReuseAssessment(
     priorAuthorizationDigest: bound.prior.authorizationDigest,
     createdTargetId: bound.prior.createdTargetId,
     readbackStatus: bound.prior.readbackStatus,
-    candidateIdentity: bound.candidate,
+    candidateIdentity: canonicalizeIdentity(bound.candidate),
     ...decision,
     scope: "evidence-reuse-assessment",
   };
@@ -301,7 +336,7 @@ export async function readQaEvidenceReuseAssessment(root: string, qaRunId: strin
     throw new Error("QA_REUSE_EVIDENCE_CORRUPT");
   }
   const record = validatePersistedRecord(parsed, run.manifest);
-  if (run.dispatch === "UNKNOWN_AFTER_DISPATCH" && record.decision === "reusable") {
+  if (run.dispatch === "UNKNOWN_AFTER_DISPATCH") {
     return {
       ...record,
       decision: "invalidated",

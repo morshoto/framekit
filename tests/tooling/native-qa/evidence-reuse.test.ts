@@ -291,6 +291,133 @@ test("evidence bundle and CLI expose persisted evidence reuse assessment without
     assert.equal(bundle.dispatchAllowed, false);
     assert.equal(bundle.evidenceReuse?.decision, "reusable");
     assert.equal(bundle.evidenceReuse?.priorQaRunId, verifiedNativePrior.qaRunId);
+    assert.equal(bundle.evidenceReuseError, null);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("idempotent reuse recording ignores candidate property order while rejecting changed values", async () => {
+  const root = await makePrivateRoot();
+  try {
+    await createOrInspectRun(root, runManifest);
+    const recorded = await recordQaEvidenceReuseAssessment(root, runManifest.qaRunId, {
+      candidate: candidateIdentity,
+      prior: verifiedNativePrior,
+    });
+
+    const reorderedCandidate: QaReuseEvidenceIdentity = {
+      operation: candidateIdentity.operation,
+      semanticFingerprint: candidateIdentity.semanticFingerprint,
+      runtimeFingerprint: candidateIdentity.runtimeFingerprint,
+      targetDigest: candidateIdentity.targetDigest,
+      sourceDigest: candidateIdentity.sourceDigest,
+      artifactDigest: candidateIdentity.artifactDigest,
+      extensionDigest: candidateIdentity.extensionDigest,
+      pluginDigest: candidateIdentity.pluginDigest,
+      mcpDigest: candidateIdentity.mcpDigest,
+      packageDigest: candidateIdentity.packageDigest,
+      candidateTree: candidateIdentity.candidateTree,
+      candidateCommit: candidateIdentity.candidateCommit,
+    };
+
+    const repeated = await recordQaEvidenceReuseAssessment(root, runManifest.qaRunId, {
+      candidate: reorderedCandidate,
+      prior: verifiedNativePrior,
+    });
+    assert.deepEqual(repeated, recorded);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("rejects contradictory persisted reuse decisions on read", async () => {
+  const root = await makePrivateRoot();
+  try {
+    await createOrInspectRun(root, runManifest);
+    const valid = await recordQaEvidenceReuseAssessment(root, runManifest.qaRunId, {
+      candidate: candidateIdentity,
+      prior: verifiedNativePrior,
+    });
+
+    const contradictoryMutations: Array<Record<string, unknown>> = [
+      { ...valid, readbackStatus: "pending" },
+      { ...valid, priorEvidenceClass: "headless-only" },
+      { ...valid, priorAuthorizationDigest: null },
+      { ...valid, createdTargetId: null },
+      { ...valid, invalidatedFields: ["artifactDigest"] },
+      { ...valid, reason: "readback-pending-verification-only" },
+      { ...valid, nextAction: "verification-only-resume" },
+      { ...valid, decision: "invalidated", reason: "exact-headed-native-evidence-match" },
+      { ...valid, decision: "invalidated", nextAction: "reuse-prior-evidence" },
+    ];
+
+    for (const tampered of contradictoryMutations) {
+      await writeFile(join(root, runManifest.qaRunId, "evidence-reuse.json"), `${JSON.stringify(tampered)}\n`);
+      await assert.rejects(
+        readQaEvidenceReuseAssessment(root, runManifest.qaRunId),
+        /QA_REUSE_EVIDENCE_CORRUPT/,
+      );
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("later uncertain dispatch overrides persisted verification-only assessment on read and keeps recording idempotent", async () => {
+  const root = await makePrivateRoot();
+  try {
+    const authorizedManifest = { ...runManifest, qaRunId: "reuse-pending-later-uncertain", authorizationDigest: "f".repeat(64) };
+    await createOrInspectRun(root, authorizedManifest);
+    const pendingInput: QaEvidenceReuseInput = {
+      candidate: candidateIdentity,
+      prior: { ...verifiedNativePrior, readbackStatus: "pending" },
+    };
+    const initial = await recordQaEvidenceReuseAssessment(root, authorizedManifest.qaRunId, pendingInput);
+    assert.equal(initial.decision, "invalidated");
+    assert.equal(initial.reason, "readback-pending-verification-only");
+    assert.equal(initial.nextAction, "verification-only-resume");
+
+    await claimDispatchIntent(root, authorizedManifest, "pub-job-uncertain-3");
+
+    const reread = await readQaEvidenceReuseAssessment(root, authorizedManifest.qaRunId);
+    assert.equal(reread?.decision, "invalidated");
+    assert.equal(reread?.reason, "current-run-dispatch-uncertain");
+    assert.equal(reread?.nextAction, "inspect-and-recover-reservation");
+    assert.equal(reread?.dispatchAllowed, false);
+    assert.equal(reread?.replayAllowed, false);
+
+    // Repeating the same assessment after uncertain dispatch remains idempotent rather than conflicting.
+    const repeated = await recordQaEvidenceReuseAssessment(root, authorizedManifest.qaRunId, pendingInput);
+    assert.deepEqual(repeated, reread);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("evidence bundle isolates corrupt or unsafe reuse record without hiding remaining evidence or confusing it with absence", async () => {
+  const root = await makePrivateRoot();
+  try {
+    await createOrInspectRun(root, runManifest);
+    const absentBundle = await readQaEvidenceBundle(root, runManifest.qaRunId);
+    assert.equal(absentBundle.evidenceReuse, null);
+    assert.equal(absentBundle.evidenceReuseError, null);
+
+    await writeFile(join(root, runManifest.qaRunId, "evidence-reuse.json"), "{corrupt");
+    const corruptBundle = await readQaEvidenceBundle(root, runManifest.qaRunId);
+    assert.equal(corruptBundle.run.manifest.qaRunId, runManifest.qaRunId);
+    assert.equal(corruptBundle.verdict, "BLOCKED");
+    assert.equal(corruptBundle.dispatchAllowed, false);
+    assert.equal(corruptBundle.evidenceReuse, null);
+    assert.equal(corruptBundle.evidenceReuseError, "QA_REUSE_EVIDENCE_CORRUPT");
+
+    const symlinkManifest = { ...runManifest, qaRunId: "bundle-reuse-symlink", artifactDigest: "c".repeat(64) };
+    await createOrInspectRun(root, symlinkManifest);
+    await symlink("/etc/hosts", join(root, symlinkManifest.qaRunId, "evidence-reuse.json"));
+    const unsafeBundle = await readQaEvidenceBundle(root, symlinkManifest.qaRunId);
+    assert.equal(unsafeBundle.run.manifest.qaRunId, symlinkManifest.qaRunId);
+    assert.equal(unsafeBundle.evidenceReuse, null);
+    assert.equal(unsafeBundle.evidenceReuseError, "QA_RUN_UNSAFE_PATH");
   } finally {
     await rm(root, { recursive: true, force: true });
   }
