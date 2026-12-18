@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { chmod, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { readQaEvidenceBundle } from "../../../scripts/native-qa/evidence-bundle.js";
 import {
   assessQaEvidenceReuse,
   readQaEvidenceReuseAssessment,
@@ -252,6 +254,43 @@ test("later uncertain dispatch on the same run invalidates a previously recorded
     assert.equal(reread?.nextAction, "inspect-and-recover-reservation");
     assert.equal(reread?.dispatchAllowed, false);
     assert.equal(reread?.replayAllowed, false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("evidence bundle and CLI expose persisted evidence reuse assessment without authorizing dispatch", async () => {
+  const root = await makePrivateRoot();
+  try {
+    await createOrInspectRun(root, runManifest);
+    const inputPath = join(root, "reuse-input.json");
+    await writeFile(inputPath, JSON.stringify({ candidate: candidateIdentity, prior: verifiedNativePrior }), { mode: 0o600 });
+
+    const assessCli = spawnSync(
+      process.execPath,
+      ["--import", "tsx", "scripts/native-qa/cli.ts", "assess-evidence-reuse", root, runManifest.qaRunId, inputPath],
+      { encoding: "utf8", timeout: 10000 },
+    );
+    assert.equal(assessCli.status, 0, assessCli.stderr);
+    const assessed = JSON.parse(assessCli.stdout) as { decision: string; reason: string; dispatchAllowed: boolean; replayAllowed: boolean };
+    assert.equal(assessed.decision, "reusable");
+    assert.equal(assessed.reason, "exact-headed-native-evidence-match");
+    assert.equal(assessed.dispatchAllowed, false);
+    assert.equal(assessed.replayAllowed, false);
+
+    const readCli = spawnSync(
+      process.execPath,
+      ["--import", "tsx", "scripts/native-qa/cli.ts", "evidence-reuse", root, runManifest.qaRunId],
+      { encoding: "utf8", timeout: 10000 },
+    );
+    assert.equal(readCli.status, 0, readCli.stderr);
+    assert.deepEqual(JSON.parse(readCli.stdout), assessed);
+
+    const bundle = await readQaEvidenceBundle(root, runManifest.qaRunId);
+    assert.equal(bundle.verdict, "BLOCKED");
+    assert.equal(bundle.dispatchAllowed, false);
+    assert.equal(bundle.evidenceReuse?.decision, "reusable");
+    assert.equal(bundle.evidenceReuse?.priorQaRunId, verifiedNativePrior.qaRunId);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
