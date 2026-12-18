@@ -3074,9 +3074,6 @@
   },
   "recordedAtCommit": "37a92fa1",
   "addedTestNames": {
-    "tests/integration/canonical-native-provider.test.ts": [
-      "\"canonical single-edit readiness never advertises recoverable batches through MCP\""
-    ],
     "tests/integration/composite-transactions.test.ts": [
       "\"single-operation previews require an explicit provider guarantee when batches are unavailable\""
     ],
@@ -3363,6 +3360,7 @@
       "\"native Blade rechecks the playhead after occurrence validation\""
     ],
     "tests/integration/canonical-native-provider.test.ts": [
+      "\"canonical single-edit readiness never advertises recoverable batches through MCP\"",
       "\"canonical resolver rejects nonpositive target duration before discovery\"",
       "\"canonical resolver rejects overlapping same-source occurrences before discovery\"",
       "\"canonical resolver permits adjacent repeated source occurrences\"",
