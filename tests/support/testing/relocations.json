@@ -3255,7 +3255,7 @@
       "'PR source paginates links/checks, uses current heads and test-merge results, and skips closed PRs'",
       "'PR source fails before status writes if GitHub cannot return complete state'",
       "'reconciliation uses current PR state, keeps closed issues Done, and combines related PRs'",
-      "'PR workflow reacts to lifecycle, review, CI and base changes without executing PR code'",
+      "'PR workflow supports manual sync without executing PR code'",
       "'delayed PR label events cannot move an already closed issue out of Done'"
     ],
     "tests/integration/project-transactions.test.ts": [
