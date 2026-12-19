@@ -706,7 +706,9 @@ A short detection remains visible but blocks readiness. These tolerances
 apply only to the continuous synthetic speech fixtures.
 
 Readiness requires provider-observed coverage of each exact fixture range for
-both speech and source loudness. The generated clips have mono audio at the
+both speech and source loudness. The `speech.analyze` response reports
+`sourceTimebaseProvenance` as `provider` or `inferred`. A default clock
+keeps timestamps usable but cannot establish readiness. The generated clips have mono audio at the
 fixture sample rate. Missing audio clock or format evidence, mismatched format,
 and partial or inferred coverage leave `coverageVerified` false even when the
 provider returned measurements. Duplicate manifest entries fail before analysis.

@@ -268,6 +268,18 @@ test("provider readiness requires observed coverage and audio provenance for eac
     assert.equal(report.assets[0]!.vad.activityPresent, true);
     assert.equal(report.status, expected);
   }
+  for (const [firstEnd, expected] of [[8.6, "ready"], [8.59999, "blocked"]] as const) {
+    const report = await runAnalysisProviderPreflight({
+      fixtures: directory, audioAnalyzer: audio,
+      speechAnalyzer: { ...complete, analyze: async (input, range) => {
+        const value = await complete.analyze(input, range);
+        return input.media.mediaId !== "preflight-B" ? value : { ...value, vadSegments: [
+          { start: 5, end: firstEnd, kind: "speech" as const }, { start: 9.4, end: 13, kind: "speech" as const },
+        ] };
+      } },
+    });
+    assert.equal(report.status, expected);
+  }
   const sparse = await runAnalysisProviderPreflight({
     fixtures: directory, audioAnalyzer: audio,
     speechAnalyzer: { ...complete, analyze: async (input, range) => ({
@@ -279,12 +291,14 @@ test("provider readiness requires observed coverage and audio provenance for eac
     }) },
   });
   assert.equal(sparse.status, "blocked");
-  for (const fault of ["speech-inferred", "speech-partial", "audio-inferred", "audio-partial", "clock", "format", "wrong-rate", "wrong-channels"] as const) {
+  for (const fault of ["speech-clock", "speech-clock-rebound", "speech-inferred", "speech-partial", "audio-inferred", "audio-partial", "clock", "format", "wrong-rate", "wrong-channels"] as const) {
     const report = await runAnalysisProviderPreflight({
       fixtures: directory,
       speechAnalyzer: { ...complete, analyze: async (input, range) => {
         const result = await complete.analyze(input, range);
         if (input.media.mediaId !== "preflight-B") return result;
+        if (fault === "speech-clock-rebound") return { ...result, sourceTimebaseProvenance: "inferred" };
+        if (fault === "speech-clock") return { ...result, sourceTimebase: undefined };
         if (fault === "speech-inferred") return { ...result, coverageProvenance: "inferred" };
         if (fault !== "speech-partial") return result;
         const observedRange = { start: range!.start, end: range!.end - 1 };
@@ -307,6 +321,7 @@ test("provider readiness requires observed coverage and audio provenance for eac
     assert.equal(report.assets[1]!.speech.expectedTokensMatched, true);
     assert.equal(report.assets[1]!.vad.activityPresent, true);
     assert.equal(report.assets[1]!.audio.status, "available");
+    assert.equal(report.assets[1]!.speech.sourceTimebaseProvenance, fault.startsWith("speech-clock") ? "inferred" : "provider");
     assert.equal(report.assets[1]!.speech.coverageVerified, !fault.startsWith("speech"), fault);
     assert.equal(report.assets[1]!.audio.coverageVerified, fault.startsWith("speech"), fault);
     assert.equal(report.assets[2]!.audio.coverageVerified, true);

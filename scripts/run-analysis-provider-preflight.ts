@@ -22,6 +22,7 @@ interface SpeechResult extends CapabilityResult {
   transcript?: string;
   expectedTokensMatched?: boolean;
   sourceTimebase?: RationalTime;
+  sourceTimebaseProvenance?: RevisionBoundSpeechAnalysis["sourceTimebaseProvenance"];
   requestedRange?: TimeRange;
   observedRange?: TimeRange;
 }
@@ -104,7 +105,9 @@ export async function runAnalysisProviderPreflight(options: {
           const value = result.value;
           const tokens = value.words.flatMap(({ text }) => text.toLowerCase().match(/[a-z]+/g) ?? []);
           speech = {
-            coverageVerified: value.coverageProvenance === "provider" && exactRange(value.observedRange, range),
+            coverageVerified: value.coverageProvenance === "provider" && value.sourceTimebaseProvenance === "provider"
+              && exactRange(value.observedRange, range),
+            sourceTimebaseProvenance: value.sourceTimebaseProvenance,
             status: "available", provider: value.provider, capability: value.capability,
             transcript: value.words.map(({ text }) => text).join(" "),
             expectedTokensMatched: clip.expectedTokens.every((token) => tokens.includes(token)),
@@ -159,8 +162,9 @@ function matchesContinuousSpeech(segments: TimeRange[], range: TimeRange): boole
     active += segment.end - segment.start;
     cursor = segment.end;
   }
+  const rounding = Number.EPSILON * Math.max(1, range.end) * (segments.length + 1);
   return segments.length > 0 && segments[0]!.start - range.start <= 0.25
-    && range.end - cursor <= 0.25 && active >= 0.9 * (range.end - range.start);
+    && range.end - cursor <= 0.25 && active + rounding >= 0.9 * (range.end - range.start);
 }
 
 // The synthetic fixture uses whole-second boundaries exactly representable on both source clocks.
