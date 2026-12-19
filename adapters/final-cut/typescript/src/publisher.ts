@@ -12,6 +12,9 @@ import { FcpxmlDocumentAdapter } from "./fcpxml.js";
 import { verifyFinalCutPublishReadback, type FinalCutPublishReadbackEvidence } from "./publish-readback.js";
 import type { FinalCutFcpxmlDelivery } from "./live.js";
 
+import { isVerifiedPublishJob, normalizePersistedPublishJob } from "./publisher-status.js";
+export { readPersistedFinalCutPublishJobStatus } from "./publisher-status.js";
+
 const execFile = promisify(execFileCallback);
 
 export interface FinalCutPublishSourceMediaDigest {
@@ -213,7 +216,7 @@ interface PublishJobRuntime {
   approvedSourceMediaDigests?: FinalCutPublishSourceMediaDigest[];
 }
 
-interface PersistedPublishJob {
+export interface PersistedPublishJob {
   version: 1;
   job: FinalCutProjectPublishJob;
   runtime?: PublishJobRuntime;
@@ -413,9 +416,26 @@ export class FinalCutProjectPublisher {
     confirm: boolean,
     confirmVerification = false,
   ): Promise<FinalCutProjectPublishJob> {
+    return this.executePublishJobInternal(jobId, confirm, confirmVerification, false);
+  }
+
+  /** Resume readback only; a prepared or retryable job must never be dispatched here. */
+  public async verifyPublishJob(jobId: string): Promise<FinalCutProjectPublishJob> {
+    return this.executePublishJobInternal(jobId, true, true, true);
+  }
+
+  private async executePublishJobInternal(
+    jobId: string,
+    confirm: boolean,
+    confirmVerification: boolean,
+    verificationOnly: boolean,
+  ): Promise<FinalCutProjectPublishJob> {
     const storedJob = this.publishJobs.get(jobId) ?? await this.loadPublishJob(jobId);
     const job = clonePublishJob(storedJob);
     if (job.state === "verified") return clonePublishJob(job);
+    if (verificationOnly && job.state !== "verification-pending") {
+      throw new Error("PUBLISH_VERIFICATION_ONLY_UNAVAILABLE: job is not awaiting verification; no import was attempted");
+    }
     if (job.state === "failed" && !job.retryable) return clonePublishJob(job);
     if (!confirm) throw new Error("PUBLISH_CONFIRMATION_REQUIRED: set confirm=true to create a new Final Cut project");
 
@@ -989,33 +1009,9 @@ export class FinalCutProjectPublisher {
       } catch (error) {
         throw new Error(`PUBLISH_JOB_STORE_INVALID: could not read ${path}`, { cause: error });
       }
-      const job = persisted?.job;
-      const validStates: FinalCutProjectPublishJobState[] = [
-        "awaiting-confirmation",
-        "awaiting-final-cut",
-        "verification-pending",
-        "verified",
-        "failed",
-      ];
-      if (!persisted || persisted.version !== 1 || !job || typeof job.jobId !== "string"
-        || !/^publish-job-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(job.jobId)
-        || !validStates.includes(job.state) || name !== `${job.jobId}.json`) {
-        throw new Error(`PUBLISH_JOB_STORE_INVALID: invalid publish job record ${path}`);
-      }
-      if (job.state === "verification-pending" && !persisted.runtime) {
-        throw new Error(`PUBLISH_JOB_STORE_INVALID: pending job is missing recovery state ${path}`);
-      }
-      if (persisted.runtime?.importAttempted === true && job.state !== "verification-pending" && job.state !== "verified") {
-        throw new Error(`PUBLISH_JOB_STORE_INVALID: spent import has a re-dispatchable state ${path}`);
-      }
-      if (job.state === "verified" && !isVerifiedPublishJob(job, job.jobId)) {
-        throw new Error(`PUBLISH_JOB_STORE_INVALID: verified job is missing consistent native target proof ${path}`);
-      }
-      job.handoff.route ??= "background-document-open";
-      if (job.handoff.route !== "background-document-open" && job.handoff.route !== "headed-apple-event") {
-        throw new Error(`PUBLISH_JOB_STORE_INVALID: invalid publish route in ${path}`);
-      }
-      if (!job.delivery && persisted.runtime?.delivery) job.delivery = structuredClone(persisted.runtime.delivery);
+      const normalized = normalizePersistedPublishJob(persisted, name);
+      const job = normalized.job;
+      persisted = normalized;
       this.publishJobs.set(job.jobId, job);
       if (persisted.runtime) this.publishJobRuntime.set(job.jobId, persisted.runtime);
     }
@@ -1486,39 +1482,6 @@ function normalizeLibraryPath(path: string): string {
 
 function clonePublishJob(job: FinalCutProjectPublishJob): FinalCutProjectPublishJob {
   return structuredClone(job);
-}
-
-function isVerifiedPublishJob(value: unknown, jobId: string): value is FinalCutProjectPublishJob {
-  if (!value || typeof value !== "object") return false;
-  const job = value as FinalCutProjectPublishJob;
-  return job.jobId === jobId
-    && job.state === "verified"
-    && job.result?.verified === true
-    && sameNativeTargetIdentity(job.createdTarget, job.result.createdTarget);
-}
-
-function sameNativeTargetIdentity(
-  left: FinalCutProjectPublishResult["createdTarget"] | undefined,
-  right: FinalCutProjectPublishResult["createdTarget"] | undefined,
-): boolean {
-  if (!hasStableNativeTargetIds(left) || !hasStableNativeTargetIds(right)) return false;
-  return left.kind === right.kind
-    && left.projectId === right.projectId
-    && left.sequenceId === right.sequenceId
-    && left.libraryId === right.libraryId
-    && left.eventId === right.eventId;
-}
-
-function hasStableNativeTargetIds(
-  value: FinalCutProjectPublishResult["createdTarget"] | undefined,
-): value is FinalCutProjectPublishResult["createdTarget"] {
-  return value?.kind === "editor.project"
-    && typeof value.projectId === "string"
-    && value.projectId.trim().length > 0
-    && typeof value.sequenceId === "string"
-    && value.sequenceId.trim().length > 0
-    && (value.libraryId === undefined || (typeof value.libraryId === "string" && value.libraryId.trim().length > 0))
-    && (value.eventId === undefined || (typeof value.eventId === "string" && value.eventId.trim().length > 0));
 }
 
 function publishResult(
