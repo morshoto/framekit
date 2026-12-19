@@ -131,7 +131,13 @@ Release workflow's **Run workflow** menu. Select `main` and leave the tag
 field blank. Recovery requires exactly one draft with an existing stable tag
 reachable from `main`. With zero or multiple eligible drafts, the resolve job
 stops and prints the reason. Use the original run to retry verification after
-the draft has been published.
+the draft has been published. If the original verifier itself is broken,
+a failed-job retry still runs the old code. For an already public v0.3.2,
+confirm that the tag, public release, original checked tarball and npm
+integrity match before dispatching the repaired workflow from `main` with
+`release_tag=v0.3.2`. It rechecks the package and security gates, skips npm
+publication on matching integrity and leaves the public release unchanged.
+Missing or conflicting npm evidence stops this path.
 
 Deployment retries compare the existing npm version's registry integrity with
 the checked tarball. Reuse an identical published version and stop on an
