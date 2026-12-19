@@ -1,5 +1,21 @@
 # Changelog
 
+## [v0.3.3](https://github.com/morshoto/framekit/compare/v0.3.2...v0.3.3) - 2026-12-19
+
+### New Features
+- feat: guide headless MCP tool selection and compare agent traces by @morshoto in https://github.com/morshoto/framekit/pull/1081
+- feat: recommend measured static BGM levels by @morshoto in https://github.com/morshoto/framekit/pull/1082
+- feat: render and verify still overlays and picture-in-picture by @morshoto in https://github.com/morshoto/framekit/pull/1084
+- feat: improve caption readability and timing by @morshoto in https://github.com/morshoto/framekit/pull/1086
+- feat: refine speech cut boundaries by @morshoto in https://github.com/morshoto/framekit/pull/1087
+- feat: preview feedback on verified headless renders by @morshoto in https://github.com/morshoto/framekit/pull/1085
+### Bug Fixes
+- fix: verify release tags and guard published retries by @morshoto in https://github.com/morshoto/framekit/pull/1070
+- fix: verify tagpr draft association before dispatch by @morshoto in https://github.com/morshoto/framekit/pull/1080
+- fix: preserve speech onset in headless AAC renders by @morshoto in https://github.com/morshoto/framekit/pull/1093
+### Documentation
+- test: benchmark paired editorial quality by @morshoto in https://github.com/morshoto/framekit/pull/1083
+
 ## [v0.3.2](https://github.com/morshoto/framekit/compare/v0.3.1...v0.3.2) - 2026-12-19
 
 ### New Features
