@@ -26,6 +26,46 @@ export function summarizeListening(id, packageId, votes) {
   return { status, counts };
 }
 
+// Embed this same self-contained function in each offline page.
+export function bindReviewControls(document, packageId) {
+  const players = document.querySelectorAll('video,audio');
+  function pauseOthers(active) {
+    for (const player of players) if (player !== active && !player.paused) player.pause();
+  }
+  for (const player of players) {
+    player.addEventListener('play', () => { if (!player.paused) pauseOthers(player); });
+  }
+  for (const jump of document.querySelectorAll('[data-time]')) {
+    jump.onclick = () => {
+      pauseOthers();
+      for (const media of jump.closest('section').querySelectorAll('video,audio')) {
+        media.currentTime = Math.max(0, Number(jump.dataset.time)-1.5);
+      }
+    };
+  }
+  document.querySelector('form').onsubmit = event => {
+    event.preventDefault();
+    const form = event.target;
+    const status = document.querySelector('[role=status]');
+    const reviewer = form.elements.reviewer.value.trim();
+    const context = form.elements.context.value.trim();
+    if (!reviewer || !context) { status.textContent='Please enter a reviewer and listening conditions.'; return; }
+    const votes = [];
+    for (const section of form.querySelectorAll('section')) {
+      const choice = section.querySelector('select').value;
+      if (!choice) continue;
+      const rationale = section.querySelector('input').value.trim();
+      if (!rationale) { status.textContent='Please add a reason for each reviewed case.'; return; }
+      votes.push({ packageId, id:section.dataset.id, reviewer, context, choice, rationale });
+    }
+    if (!votes.length) { status.textContent='Select a case to review first.'; return; }
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([JSON.stringify(votes,null,2)],{type:'application/json'}));
+    link.download='framekit-review.json'; link.click(); setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+    status.textContent='Review exported locally.';
+  };
+}
+
 function reviewPage(packageId, rows) {
   return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Framekit · Listening review</title>
@@ -40,35 +80,7 @@ button{background:#134f67;color:white;border:0;border-radius:6px;cursor:pointer}
 <form><label>Reviewer <input required name="reviewer"></label><label>Listening conditions <input required name="context" placeholder="e.g. headphones"></label>
 ${rows.join('\n')}
 <button>Save review JSON</button><span role="status"></span></form>
-<script>
-for (const jump of document.querySelectorAll('[data-time]')) {
-  jump.onclick = () => {
-    for (const media of jump.closest('section').querySelectorAll('video,audio')) {
-      media.pause();
-      media.currentTime = Math.max(0, Number(jump.dataset.time)-1.5);
-    }
-  };
-}
-document.querySelector('form').onsubmit = event => {
-  event.preventDefault();
-  const form = event.target;
-  const status = document.querySelector('[role=status]');
-  const votes = [];
-  for (const section of form.querySelectorAll('section')) {
-    const choice = section.querySelector('select').value;
-    if (!choice) continue;
-    const rationale = section.querySelector('input').value.trim();
-    if (!rationale) { status.textContent='Please add a reason for each reviewed case.'; return; }
-    votes.push({ packageId:'${packageId}', id:section.dataset.id, reviewer:form.elements.reviewer.value.trim(),
-      context:form.elements.context.value.trim(), choice, rationale });
-  }
-  if (!votes.length) { status.textContent='Select a case to review first.'; return; }
-  const link = document.createElement('a');
-  link.href = URL.createObjectURL(new Blob([JSON.stringify(votes,null,2)],{type:'application/json'}));
-  link.download='framekit-review.json'; link.click(); setTimeout(()=>URL.revokeObjectURL(link.href),1000);
-  status.textContent='Review exported locally.';
-};
-</script></html>`;
+<script>(${bindReviewControls.toString()})(document, ${JSON.stringify(packageId)});</script></html>`;
 }
 
 export async function buildReview(cases, output) {

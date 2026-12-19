@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { loadPairedCases, scoreRender, compareScores, markerSamples, inspectFrameOrder } from '../../../scripts/benchmarks/ai-editing/paired-quality.mjs';
-import { buildReview, summarizeListening, scoreReviews } from '../../../scripts/benchmarks/ai-editing/paired-review.mjs';
+import { bindReviewControls, buildReview, summarizeListening, scoreReviews } from '../../../scripts/benchmarks/ai-editing/paired-review.mjs';
 import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -105,6 +105,28 @@ test('listening requires bound reviewer choices and keeps ties, disagreements an
   assert.equal(result('A','uncertain').status, 'REVIEW_REQUIRED');
   assert.equal(result('A','A').status, 'A');
   assert.throws(() => summarizeListening('case', 'package-id', [{ id:'case', packageId:'different' }]), /review/i);
+});
+
+test('review playback is exclusive across cases and blank reviewer details cannot be exported', () => {
+  const players = Array.from({length:6},()=>Object.assign(new EventTarget(),{
+    paused:true, pause(){ this.paused=true; }, play(){ this.paused=false; this.dispatchEvent(new Event('play')); },
+  }));
+  const jump = {dataset:{time:'2'},closest:()=>({querySelectorAll:()=>players.slice(0,3)})};
+  const status = {};
+  const form = {elements:{reviewer:{},context:{}},querySelectorAll:()=>[]};
+  const document = {querySelector:selector=>selector==='form'?form:status,querySelectorAll:selector=>selector==='[data-time]'?[jump]:players};
+  bindReviewControls(document,'test-package');
+  for (const i of [0,1,4]) players[i].play();
+  assert.deepEqual(players.map(p=>p.paused),[true,true,true,true,false,true]);
+  jump.onclick();
+  assert.ok(players.every(p=>p.paused));
+  assert.deepEqual(players.map(p=>p.currentTime),[.5,.5,.5,undefined,undefined,undefined]);
+  for (const [reviewer,context] of [['  ','headphones'],['listener','  ']]) {
+    form.elements.reviewer.value=reviewer;
+    form.elements.context.value=context;
+    form.onsubmit({target:form,preventDefault(){}});
+    assert.match(status.textContent,/reviewer.*listening conditions/i);
+  }
 });
 
 test('paired review copies blinded media, escapes case text and rejects changed bytes', async () => {
