@@ -124,7 +124,7 @@ Framekit MCP サーバーを stdio で起動します。フィクスチャを使
 | オプション | 説明 |
 | --- | --- |
 | `--editor final-cut-live|fixture` | エディタバックエンドを選択します（既定は final-cut-live）。 |
-| `--headless` | ネイティブ書き込みを無効にしてライブバックエンドをヘッドレスモードで起動します。 |
+| `--headless` | ネイティブ書き込みを無効にします。FRAMEKIT_AUTO_CONNECT=1 を指定した場合だけブリッジに接続します。--development と併用できません。 |
 | `--development` | 起動前に開発用 Final Cut 拡張をビルドして接続します。 |
 
 ```sh

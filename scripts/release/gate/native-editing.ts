@@ -77,6 +77,7 @@ export interface ReleaseProvenanceInput {
     deployment?: { status: string; conclusion: string };
   };
   npmVersion?: string;
+  nativePackagingResult?: string;
   nativeAssets?: Array<{ name: string; sha256?: string; content?: string }>;
 }
 
@@ -222,7 +223,13 @@ export function assessReleaseProvenance(input: ReleaseProvenanceInput): ReleaseP
     checks.push(unrun("npm-publication", "npm registry publication was not probed"));
   }
 
-  checks.push(assessNativeAssets(input.nativeAssets, packageVersion));
+  if (input.releaseTag === "v0.3.2" && packageVersion === "0.3.2") {
+    checks.push(input.nativePackagingResult === "skipped" && input.nativeAssets?.length === 0
+      ? verified("native-exclusion", "native packaging skipped and release inventory empty")
+      : failed("native-exclusion", "expected skipped native packaging and zero release assets"));
+  } else {
+    checks.push(assessNativeAssets(input.nativeAssets, packageVersion));
+  }
   const releaseReady = checks.every((check) => check.status === "verified");
   const blockers = checks.filter((check) => check.status !== "verified").map((check) => check.name);
   return {

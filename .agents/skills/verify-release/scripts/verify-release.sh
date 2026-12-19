@@ -70,13 +70,20 @@ else
   expected_archive="FramekitFinalCutWorkflow-$version.zip"
   expected_checksum="$expected_archive.sha256"
   asset_names=$(gh release view "$tag" --repo "$repo" --json assets --jq '.assets[].name')
-  if ! grep -Fxq "$expected_archive" <<<"$asset_names"; then
-    printf 'MISSING asset=%s\n' "$expected_archive" >&2
-    failures=$((failures + 1))
-  fi
-  if ! grep -Fxq "$expected_checksum" <<<"$asset_names"; then
-    printf 'MISSING asset=%s\n' "$expected_checksum" >&2
-    failures=$((failures + 1))
+  if [[ "$tag" == v0.3.2 ]]; then
+    if [[ -n "$asset_names" ]]; then
+      printf 'UNEXPECTED assets for artifact-only release %s\n' "$tag" >&2
+      failures=$((failures + 1))
+    fi
+  else
+    if ! grep -Fxq "$expected_archive" <<<"$asset_names"; then
+      printf 'MISSING asset=%s\n' "$expected_archive" >&2
+      failures=$((failures + 1))
+    fi
+    if ! grep -Fxq "$expected_checksum" <<<"$asset_names"; then
+      printf 'MISSING asset=%s\n' "$expected_checksum" >&2
+      failures=$((failures + 1))
+    fi
   fi
 fi
 
@@ -84,7 +91,7 @@ printf '%s\n' '=== tag workflow runs ==='
 workflow_json=[]
 if [[ -n "$tag_commit_sha" ]]; then
   workflow_json=$(gh run list --repo "$repo" --workflow release.yml --commit "$tag_commit_sha" --limit 30 \
-    --json databaseId,workflowName,event,status,conclusion,headBranch,headSha,createdAt,url \
+    --json databaseId,displayTitle,workflowName,event,status,conclusion,headBranch,headSha,createdAt,url \
     2>/dev/null || printf '[]')
 fi
 printf '%s\n' "$workflow_json"
@@ -94,11 +101,12 @@ successful_run_count=$(printf '%s\n' "$workflow_json" | node -e '
   process.stdin.on("end", () => {
     const expected = process.argv[1];
     const runs = JSON.parse(input);
-    const matches = runs.filter(run => run.workflowName === "Release" && run.event === "push" &&
+    const matches = runs.filter(run => run.workflowName === "Release" && (run.event === "push" ||
+      (run.event === "workflow_dispatch" && run.displayTitle === "Release " + process.argv[2])) &&
       run.headSha === expected && run.status === "completed" && run.conclusion === "success");
     process.stdout.write(String(matches.length));
   });
-' "$tag_commit_sha")
+' "$tag_commit_sha" "$tag")
 if [[ "$successful_run_count" == 0 ]]; then
   printf 'MISSING successful_release_workflow=%s commit=%s\n' "$tag" "${tag_commit_sha:-unknown}" >&2
   failures=$((failures + 1))

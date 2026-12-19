@@ -563,3 +563,21 @@ test("release job evidence survives failed-job reruns and selects the newest exe
     ...jobs,
   ], 'Deploy')?.conclusion, 'failure');
 });
+
+test("artifact provenance requires a skipped signing job and an empty public inventory only for v0.3.2", () => {
+  const verify = (version: string, signing: string, assets: Array<{ name: string }>) => assessReleaseProvenance({
+    packageManifest: { name: "@morshoto/framekit", version },
+    pluginManifest: { name: "framekit", version },
+    serverVersion: version,
+    releaseTag: "v" + version,
+    githubRelease: { tagName: "v" + version, draft: false },
+    workflow: { status: "completed", conclusion: "success", headSha: "c".repeat(40), tagSha: "c".repeat(40) },
+    npmVersion: version,
+    nativePackagingResult: signing,
+    nativeAssets: assets,
+  }).releaseReady;
+  assert.equal(verify("0.3.2", "skipped", []), true);
+  assert.equal(verify("0.3.2", "success", []), false);
+  assert.equal(verify("0.3.2", "skipped", [{ name: "old.zip" }]), false);
+  assert.equal(verify("0.3.3", "skipped", []), false);
+});
