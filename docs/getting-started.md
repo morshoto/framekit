@@ -726,6 +726,49 @@ on the Final Cut target remains unverified. The resulting file is a candidate
 for manual import: artifact verification does not prove Final Cut import,
 playback, editability, or video export.
 
+### Place a still or picture-in-picture overlay
+
+Register a single-frame PNG (including alpha), JPEG or silent video with
+`headless.media.register`. After placing the primary clip, pass an operation
+like this to `headless.edit.approved-preview` with the latest revision.
+Substitute the registered media ID and the primary occurrence ID.
+
+```json
+{
+  "type": "insert-occurrence",
+  "occurrence": {
+    "id": "logo-1", "name": "Logo", "role": "video", "track": 2,
+    "mediaId": "registered-logo", "attachedTo": "primary-1",
+    "startTime": { "value": "1", "timescale": "1" },
+    "durationTime": { "value": "2", "timescale": "1" },
+    "transform": { "scaleX": 0.5, "scaleY": 0.5, "positionX": 400, "positionY": 200 }
+  }
+}
+```
+
+The interval starts in sequence time and excludes its end. Keep both ends
+on the sequence frame grid and inside one primary clip. Stills use the
+occurrence duration with zero source offset. Picture-in-picture needs a
+single silent video stream at the sequence frame rate and a frame-aligned
+source offset. Use the same frame rate for output. Rotation, animated images
+and transitions with overlays are unsupported.
+
+Scale multiplies source dimensions. Use equal factors to preserve aspect
+ratio. Offsets move the center in output pixels, right and up positive.
+Higher positive tracks draw on top. Avoid overlapping items on the same
+track. Edges outside the canvas are cropped. Review the proposed placement
+before passing the single-use token and explicit approval to
+`headless.edit.approved-execute`.
+
+Render with `headless.render`. Verification compares decoded RGB samples
+against independently decoded layers on the first and last active frames.
+It can return unavailable for fully obscured layers, insufficient visible
+pixels, more than 32 overlays, frames above 4096 × 2160 pixels in area or a
+30-second decode budget overrun. Review the actual result with
+`headless.render.frames`. For FCPXML use matching primary dimensions as the
+output canvas. Export rejects mixed primary dimensions and combinations
+with titles or transitions. XML verification does not establish native import.
+
 ### Optional analysis providers
 
 Optional local analysis commands are selected with
