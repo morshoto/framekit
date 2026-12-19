@@ -227,6 +227,9 @@ const decisionPlanSchema = {
     .strict().optional().describe("Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval."),
   agentCutProposals: z.array(z.object({ startTime: rationalTimeSchema, durationTime: rationalTimeSchema, rationale: z.string().trim().min(1).max(400), intent: z.enum(["silence", "filler", "semantic"]) }).strict().refine((value) => [value.startTime.value, value.startTime.timescale, value.durationTime.value, value.durationTime.timescale].every((part) => part.length <= 30))).max(10).optional(),
   caption: z.object({ style: z.string(), maxWordsPerGroup: z.number().int(), maxCharsPerLine: z.number().int(), maxLines: z.number().int(),
+    readability: z.object({ language: z.enum(["en", "ja"]), maxCharactersPerSecond: z.number().min(1).max(100),
+      minDurationSeconds: z.number().positive().max(10), minGapSeconds: z.number().min(0).max(2), retimeExisting: z.boolean().optional() })
+      .strict().optional().describe("Reflow and extend cues inside the occurrence. Review group.readability.unmet before approval."),
     emphasisWordIndices: z.array(z.number().int()).optional(), wordSeparator: z.enum([" ", ""]).optional(),
     omitWordIndices: z.array(z.number().int().nonnegative()).max(500).optional(),
     wordCorrections: z.array(z.object({ wordIndex: z.number().int().nonnegative(), text: z.string().min(1).max(400) }).strict()).max(500).optional() }).strict(),
@@ -2820,7 +2823,9 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       startTime: item.range.startTime!, durationTime: item.range.durationTime!, lane: 1, font: structuredClone(font),
     }));
     const opened = await service.open(input.projectId);
-    const { operations, replacedTitleIds } = prepareCaptionOperations(opened.timeline.sequence.titles ?? [], proposed, replaceTitleIds);
+    const originalDurations = input.caption.readability?.retimeExisting
+      ? captions.map((item) => item.group.readability?.originalRange.durationTime) : undefined;
+    const { operations, replacedTitleIds } = prepareCaptionOperations(opened.timeline.sequence.titles ?? [], proposed, replaceTitleIds, originalDurations);
     const preview = await service.previewEdit(input.projectId, { schemaVersion: 1, expectedRevision: input.revision, operations }, input.timelineId);
     if (!samePreviewBase(opened.timeline, preview.before.timeline)) throw new Error("STALE_DECISION_PLAN: project changed during caption replacement preview");
     const frame = preview.before.timeline.sequence.frameDuration;
@@ -2833,7 +2838,10 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     if (current.status !== "available" || current.plan.planDigest !== planDigest) throw new Error("STALE_DECISION_PLAN: inputs changed during preview");
     const after = await service.open(input.projectId);
     if (!samePreviewBase(after.timeline, preview.before.timeline)) throw new Error("STALE_DECISION_PLAN: project changed during preview");
-    return { scope: "headless-preview", planDigest, preview, replacedTitleIds, notice: "Basic text only; replacements preserve selected title timing and style. The outline is headless-only and is not encoded in FCPXML; native appearance is unverified. This is not approval." };
+    return { scope: "headless-preview", planDigest, preview, replacedTitleIds,
+      ...(input.caption.readability ? { readability: captions.map((item) => item.group.readability) } : {}),
+      notice: originalDurations ? "Review duration changes to selected matching captions. Styling is retained. This preview is not approval or native verification."
+        : "Basic text only; replacements preserve selected title timing and style. The outline is headless-only and is not encoded in FCPXML; native appearance is unverified. This is not approval." };
   };
   registerValidatedTool(server, "headless.decision.preview-captions", {
     description: "Preview reviewed basic captions in a Framekit-owned headless timeline without executing edits.",

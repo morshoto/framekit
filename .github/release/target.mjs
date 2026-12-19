@@ -25,7 +25,7 @@ export function selectRelease(releases, requestedTag, resolveTag) {
   throw new Error(`Multiple eligible pending drafts: ${candidates.map(({ tag }) => tag).join(', ')}.`);
 }
 
-function listReleases() {
+export function listReleases() {
   const json = execFileSync('gh', [
     'api', '--paginate', '--slurp', `repos/${process.env.GITHUB_REPOSITORY}/releases?per_page=100`,
   ], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
