@@ -64,8 +64,9 @@ npm trust github @morshoto/framekit \
    checksum to the draft. For v0.3.2, stop if any assets are attached.
    Publish the checked npm tarball through OIDC, verify public registry
    integrity and a clean Codex MCP installation, then publish the GitHub
-   release. Run `pnpm run verify-release-provenance` to verify the tag,
-   commit, npm package and public asset list.
+   release. The workflow then runs `pnpm run verify-release-provenance`
+   automatically with `RELEASE_TAG` and `GITHUB_REPOSITORY` set. It verifies
+   the tag, commit, npm package and public asset list.
    Full releases also require downloading and checking both native assets.
 
 ## Native release assets
