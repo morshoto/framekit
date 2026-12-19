@@ -3286,6 +3286,8 @@
       "'selection reports do not count a name filter as a selected file'"
     ],
     "tests/integration/release-workflow.test.ts": [
+      "'preparation binds only a unique empty tagpr draft to an existing reachable release commit'",
+      "'draft binding CLI checks remote tag identity and ancestry before its only PATCH'",
       "'checked Linux and native artifacts gate deployment in the same run'",
       "'deployment retries attach only missing native assets and reject conflicts'",
       "'deployment retries reuse matching npm bytes and reject a conflicting version'",
