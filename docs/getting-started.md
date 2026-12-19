@@ -449,6 +449,22 @@ words with no representable frame remain unavailable.
 These operations affect only the Framekit-owned headless timeline and do not
 prove editable native Final Cut titles or continuous media-file fencing.
 
+For a measured static background level, pass a pinned `vadRef` and
+`music.measuredGain: { "targetDifferenceDb": 16 }` to the decision planner.
+Omit `music.gainDb` to use the recommendation. An explicit gain wins and is
+identified as manual. The target is 6–30 dB below dialogue (default 16).
+Review `musicPlan.gainRecommendation` for speech-window RMS levels, confidence,
+the proposed gain and estimated peak headroom. It requires at least 0.5 s of
+speech under one placement of up to 60 s within one VAD-covered occurrence.
+The local decoder supports one zero-offset mono or stereo stream per source.
+The estimate includes occurrence gains and budgets conservatively for up to
+eight other static beds, including repeated music. Missing evidence, silence or
+an exhausted level budget can withhold a recommendation. The planner never
+boosts a bed or recommends less than −60 dB. Listen to the rendered mix to
+check speech clarity and clipping. Source sound can include noise or other
+music, and the 3 dB sample-peak margin cannot guarantee encoded peaks.
+This option does not apply ducking.
+
 For a proposed background-music placement, call
 `headless.decision.preview-music` with the same planning inputs and returned
 `planDigest`. Supply frame-aligned rational `startTime` and `durationTime` in
