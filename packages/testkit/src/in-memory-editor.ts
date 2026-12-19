@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type {
   Caption,
   Clip,
@@ -50,6 +51,9 @@ export interface InMemoryFixture extends InMemoryProjectFixture {
 export class InMemoryEditorAdapter implements EditorPort {
   public getManagedArtifact?: () => Promise<ManagedArtifact>;
   private snapshot: ProjectSnapshot;
+  // Fixture writes commit synchronously. A private per-call key distinguishes
+  // another writer even when it used equivalent revision values and commands.
+  private readonly receipts = new WeakMap<ContextRevision, { operations: WorkflowOperation[]; after: ProjectSnapshot }>();
   private readonly assets: EditorAsset[];
   private readonly history = new Map<string, ProjectSnapshot>();
   private readonly snapshotsByTarget: Map<string, ProjectSnapshot>;
@@ -248,6 +252,7 @@ export class InMemoryEditorAdapter implements EditorPort {
       throw new Error("STALE_CONTEXT: editor revision changed before write");
     }
     this.snapshot = this.nextSnapshot(this.applyOperation(this.snapshot, operation));
+    this.receipts.set(expectedRevision, { operations: [structuredClone(operation)], after: structuredClone(this.snapshot) });
     return structuredClone(this.snapshot.revision);
   }
 
@@ -273,6 +278,17 @@ export class InMemoryEditorAdapter implements EditorPort {
       structuredClone(this.snapshot),
     );
     this.snapshot = this.nextSnapshot(next);
+    this.receipts.set(expectedRevision, { operations: structuredClone(operations), after: structuredClone(this.snapshot) });
+  }
+
+  public async ownsFailedTransaction(
+    operations: WorkflowOperation[], dispatchRevision: ContextRevision, observed: ProjectSnapshot,
+  ): Promise<boolean> {
+    const receipt = this.receipts.get(dispatchRevision);
+    this.receipts.delete(dispatchRevision);
+    return Boolean(receipt && receipt.operations.length > 0
+      && isDeepStrictEqual(receipt.operations, operations.slice(0, receipt.operations.length))
+      && isDeepStrictEqual(receipt.after, this.snapshot) && isDeepStrictEqual(receipt.after, observed));
   }
 
   public async restore(snapshot: ProjectSnapshot, expectedRevision: ContextRevision): Promise<void> {

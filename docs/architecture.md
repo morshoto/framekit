@@ -262,6 +262,15 @@ Supported FCPXML dialogue subroles are retained as `nativeAudioRole` on
 canonical clips and editing-session occurrences, including during materialization
 and publish readback comparison. Unsupported roles on audio elements fail closed.
 
+Edit and filler-removal services serialize writes and Undo on each shared adapter
+instance. A concurrent caller receives `WRITE_IN_PROGRESS`. After a failed
+dispatch, compensation requires the provider to attest that the observed change
+is the terminal prefix of that transaction. A snapshot alone cannot establish
+ownership or completion. Uncertain outcomes and unverified restoration block
+further writes and Undo on that instance with `RECOVERY_REQUIRED`. Native
+providers still need durable exclusion across processes. Multi-cut filler
+removal requires composite transaction support and verifies the ripple result.
+
 An incremental result must match its target and revision cursor. Concurrency
 conflicts and stale-write errors, ambiguous or incomplete observations, and
 unavailable providers require a fresh canonical

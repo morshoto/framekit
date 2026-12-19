@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { resolve as resolvePath } from "node:path";
 import { diffSnapshots } from "../timeline/snapshot-diff.js";
-import { canonicalSnapshotDigest } from "../timeline/snapshot-digest.js";
+import { compensateFailedDispatch, recoveryRequired, restoreAndVerify, transactionDigest, withEditorWrite } from "./transaction-guard.js";
 import type { EditorPort } from "../domain/ports.js";
 import type {
   ArtifactEditTarget,
@@ -29,7 +29,7 @@ import { addRationalTimes, parseRational } from "../timeline/rational-time.js";
 import { assertValidVerificationPolicy } from "../verification/verification.js";
 
 export class EditService {
-  private readonly editPreviews = new Map<string, CompositeEditPreview>();
+  private readonly editPreviews = new Map<string, { preview: CompositeEditPreview; baseline: string }>();
 
   public constructor(
     private readonly adapter: EditorPort,
@@ -41,6 +41,10 @@ export class EditService {
   ) {}
 
   public async edit(operation: EditOperation, policy: VerificationPolicy = {}): Promise<EditTransaction> {
+    return withEditorWrite(this.adapter, () => this.editGuarded(operation, policy));
+  }
+
+  private async editGuarded(operation: EditOperation, policy: VerificationPolicy = {}): Promise<EditTransaction> {
     const verificationPolicy = structuredClone(policy);
     assertValidVerificationPolicy(verificationPolicy);
     const before = await this.project.inspectProject();
@@ -54,11 +58,27 @@ export class EditService {
     operation: EditOperation,
     policy: VerificationPolicy = {},
   ): Promise<EditTransaction> {
+    return withEditorWrite(this.adapter, () => this.editArtifactGuarded(targetInput, operation, policy));
+  }
+
+  private async editArtifactGuarded(
+    targetInput: ArtifactEditTargetInput,
+    operation: EditOperation,
+    policy: VerificationPolicy = {},
+  ): Promise<EditTransaction> {
     const target = await this.artifactTarget(targetInput);
     return this.editWithTarget(operation, policy, target);
   }
 
   public async editTimeline(
+    targetInput: EditorTimelineEditTargetInput,
+    operation: EditOperation,
+    policy: VerificationPolicy = {},
+  ): Promise<EditTransaction> {
+    return withEditorWrite(this.adapter, () => this.editTimelineGuarded(targetInput, operation, policy));
+  }
+
+  private async editTimelineGuarded(
     targetInput: EditorTimelineEditTargetInput,
     operation: EditOperation,
     policy: VerificationPolicy = {},
@@ -95,8 +115,7 @@ export class EditService {
       attemptedAfter = await this.project.inspectProject();
     } catch (readError) {
       try {
-        await this.adapter.restore(before, appliedRevision);
-        this.assertRestored(before, await this.project.inspectProject());
+        await restoreAndVerify(this.adapter, this.project, before, appliedRevision);
       } catch (rollbackError) {
         throw new Error(`READ_AFTER_WRITE_FAILED: compensating rollback failed (${String(readError)}; ${String(rollbackError)})`);
       }
@@ -122,8 +141,7 @@ export class EditService {
     try {
       await this.reanalyzeForVerification(transaction, verificationPolicy);
     } catch (error) {
-      await this.adapter.restore(before, attemptedAfter.revision);
-      this.assertRestored(before, await this.project.inspectProject());
+      await restoreAndVerify(this.adapter, this.project, before, attemptedAfter.revision);
       throw new Error(`ANALYSIS_FAILED: post-write verification analysis failed (${String(error)})`);
     }
     try {
@@ -133,8 +151,7 @@ export class EditService {
       };
     } catch (verificationError) {
       try {
-        await this.adapter.restore(before, attemptedAfter.revision);
-        this.assertRestored(before, await this.project.inspectProject());
+        await restoreAndVerify(this.adapter, this.project, before, attemptedAfter.revision);
       } catch (rollbackError) {
         throw new Error(`VERIFICATION_FAILED: compensating rollback failed (${String(verificationError)}; ${String(rollbackError)})`);
       }
@@ -143,9 +160,7 @@ export class EditService {
     if (transaction.verification.passed) {
       transaction.status = "VERIFIED";
     } else {
-      await this.adapter.restore(before, attemptedAfter.revision);
-      transaction.after = await this.project.inspectProject();
-      this.assertRestored(before, transaction.after);
+      transaction.after = await restoreAndVerify(this.adapter, this.project, before, attemptedAfter.revision);
       transaction.status = "ROLLED_BACK";
     }
     this.transactions.set(transaction);
@@ -220,15 +235,20 @@ export class EditService {
       if (oldestToken === undefined) break;
       this.editPreviews.delete(oldestToken);
     }
-    this.editPreviews.set(previewToken, preview);
+    this.editPreviews.set(previewToken, { preview, baseline: transactionDigest(before) });
     return structuredClone(preview);
   }
 
   public async executeEdit(previewToken: string, policy: VerificationPolicy = {}): Promise<EditTransaction> {
+    return withEditorWrite(this.adapter, () => this.executeEditGuarded(previewToken, policy));
+  }
+
+  private async executeEditGuarded(previewToken: string, policy: VerificationPolicy = {}): Promise<EditTransaction> {
     const requestedPolicy = structuredClone(policy);
     assertValidVerificationPolicy(requestedPolicy);
-    const preview = this.editPreviews.get(previewToken);
-    if (!preview) throw new Error(`PREVIEW_TOKEN_INVALID: unknown or already used preview ${previewToken}`);
+    const record = this.editPreviews.get(previewToken);
+    if (!record) throw new Error(`PREVIEW_TOKEN_INVALID: unknown or already used preview ${previewToken}`);
+    const { preview } = record;
     this.editPreviews.delete(previewToken);
     if (this.now() > Date.parse(preview.expiresAt)) {
       throw new Error("PREVIEW_TOKEN_EXPIRED: composite edit preview has expired");
@@ -244,6 +264,7 @@ export class EditService {
       throw new Error("STALE_CONTEXT: preview base revision does not match current editor state");
     }
     this.assertTarget(preview.target, before);
+    if (record.baseline !== transactionDigest(before)) throw new Error("STALE_CONTEXT: canonical content changed after preview");
     preview.operations.forEach(assertValidWorkflowOperation);
     const executionCapabilities = (await this.adapter.getCapabilities()).editor;
     await this.assertCompositeCapabilities(preview.operations, preview.target.kind, executionCapabilities);
@@ -254,21 +275,27 @@ export class EditService {
       ? { ...structuredClone(preview.verification ?? {}), ...requestedPolicy }
       : structuredClone(preview.verification ?? {});
     assertValidVerificationPolicy(verificationPolicy);
+    const dispatchRevision = structuredClone(before.revision);
     try {
-      await this.adapter.applyTransaction(preview.operations, before.revision);
+      await this.adapter.applyTransaction(structuredClone(preview.operations), dispatchRevision);
     } catch (error) {
-      const partiallyApplied = await this.project.inspectProject();
-      if (!sameRevision(partiallyApplied.revision, before.revision)) {
-        try {
-          await this.adapter.restore(before, partiallyApplied.revision);
-        } catch (rollbackError) {
-          throw new Error(`TRANSACTION_FAILED: ${String(error)}; rollback failed: ${String(rollbackError)}`);
-        }
-      }
-      throw new Error(`TRANSACTION_FAILED: ${String(error)}; transaction was rolled back`);
+      return compensateFailedDispatch(this.adapter, this.project, before, preview.operations, dispatchRevision, error, "TRANSACTION_FAILED");
     }
-    const attemptedAfter = await this.project.inspectProject();
-    const artifactDigest = await this.readArtifactDigest(preview.target);
+    let attemptedAfter: ProjectSnapshot;
+    let artifactDigest: string | undefined;
+    try {
+      attemptedAfter = await this.project.inspectProject();
+      artifactDigest = await this.readArtifactDigest(preview.target);
+      if (attemptedAfter.projectId !== before.projectId || attemptedAfter.timeline.id !== before.timeline.id) {
+        throw new Error("TARGET_MISMATCH: editor target changed after dispatch");
+      }
+      if (sameRevision(attemptedAfter.revision, before.revision)
+        && transactionDigest(attemptedAfter) !== transactionDigest(before)) {
+        throw new Error("READ_AFTER_WRITE_FAILED: changed content has no new revision");
+      }
+    } catch (error) {
+      throw recoveryRequired(this.adapter, error);
+    }
     const transaction: EditTransaction = {
       id: `txn-${randomUUID()}`,
       target: structuredClone(preview.target),
@@ -305,8 +332,7 @@ export class EditService {
     try {
       await this.reanalyzeForVerification(transaction, verificationPolicy);
     } catch (error) {
-      await this.adapter.restore(before, attemptedAfter.revision);
-      this.assertRestored(before, await this.project.inspectProject());
+      await restoreAndVerify(this.adapter, this.project, before, attemptedAfter.revision);
       throw new Error(`ANALYSIS_FAILED: post-write verification analysis failed (${String(error)})`);
     }
     try {
@@ -316,8 +342,7 @@ export class EditService {
       };
     } catch (verificationError) {
       try {
-        await this.adapter.restore(before, attemptedAfter.revision);
-        this.assertRestored(before, await this.project.inspectProject());
+        await restoreAndVerify(this.adapter, this.project, before, attemptedAfter.revision);
       } catch (rollbackError) {
         throw new Error(`VERIFICATION_FAILED: compensating rollback failed (${String(verificationError)}; ${String(rollbackError)})`);
       }
@@ -333,9 +358,7 @@ export class EditService {
     if (transaction.verification.passed) {
       transaction.status = "VERIFIED";
     } else {
-      await this.adapter.restore(before, attemptedAfter.revision);
-      transaction.after = await this.project.inspectProject();
-      this.assertRestored(before, transaction.after);
+      transaction.after = await restoreAndVerify(this.adapter, this.project, before, attemptedAfter.revision);
       transaction.status = "ROLLED_BACK";
     }
     this.transactions.set(transaction);
@@ -365,6 +388,10 @@ export class EditService {
   }
 
   public async undo(transactionId: string): Promise<ProjectSnapshot> {
+    return withEditorWrite(this.adapter, () => this.undoGuarded(transactionId));
+  }
+
+  private async undoGuarded(transactionId: string): Promise<ProjectSnapshot> {
     const transaction = this.getTransaction(transactionId);
     const currentArtifactDigest = await this.readArtifactDigest(transaction.target);
     if (transaction.target?.kind === "artifact"
@@ -378,19 +405,10 @@ export class EditService {
         `TARGET_MISMATCH: cannot undo ${transaction.before.projectId}/${transaction.before.timeline.id} while ${current.projectId}/${current.timeline.id} is active`,
       );
     }
-    if (!sameRevision(current.revision, transaction.after.revision)) {
+    if (!sameRevision(current.revision, transaction.after.revision) || transactionDigest(current) !== transactionDigest(transaction.after)) {
       throw new Error(`STALE_CONTEXT: transaction ${transactionId} changed after edit`);
     }
-    await this.adapter.restore(transaction.before, current.revision);
-    const restored = await this.project.inspectProject();
-    this.assertRestored(transaction.before, restored);
-    return restored;
-  }
-
-  private assertRestored(expected: ProjectSnapshot, actual: ProjectSnapshot): void {
-    if (canonicalSnapshotDigest(expected) !== canonicalSnapshotDigest(actual)) {
-      throw new Error("ROLLBACK_FAILED: restored canonical digest does not match pre-edit state");
-    }
+    return restoreAndVerify(this.adapter, this.project, transaction.before, current.revision);
   }
 
   private async assertCompositeCapabilities(
@@ -536,7 +554,7 @@ export class EditService {
 
   private pruneEditPreviews(): void {
     const now = this.now();
-    for (const [previewToken, preview] of this.editPreviews) {
+    for (const [previewToken, { preview }] of this.editPreviews) {
       if (now > Date.parse(preview.expiresAt)) this.editPreviews.delete(previewToken);
     }
   }
@@ -554,7 +572,7 @@ function postWriteAnalysisRequirements(policy: VerificationPolicy): PostWriteAna
   };
 }
 
-function sameDiffContent(left: TimelineDiff, right: TimelineDiff, requestedMarkerId?: string, existingMarkerIds: string[] = []): boolean {
+export function sameDiffContent(left: TimelineDiff, right: TimelineDiff, requestedMarkerId?: string, existingMarkerIds: string[] = []): boolean {
   const actual = structuredClone(left);
   const expectedMarker = right.markerChanges[0];
   const actualMarker = actual.markerChanges[0];
