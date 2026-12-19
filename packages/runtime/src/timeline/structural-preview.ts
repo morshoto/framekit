@@ -1,4 +1,4 @@
-import { isAbsolute, normalize } from "node:path";
+import { normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import type { MediaContext } from "../domain/media.js";
@@ -45,7 +45,7 @@ function assertConsistentSourceDigests(snapshot: ProjectSnapshot): void {
   for (const { source, sourceDigest } of snapshot.media) {
     if (sourceDigest === undefined) continue;
     if (typeof sourceDigest !== "string" || !/^[a-f0-9]{64}$/.test(sourceDigest)
-      || typeof source !== "string" || !source.trim() || source.includes("\0")) {
+      || typeof source !== "string" || !source.trim() || source !== source.trim() || source.includes("\0")) {
       throw new Error(invalid + ": malformed original source evidence");
     }
     let locator = source;
@@ -55,7 +55,8 @@ function assertConsistentSourceDigests(snapshot: ProjectSnapshot): void {
       locator = fileURLToPath(url);
       if (locator.includes("\0")) throw new Error(invalid + ": unsupported original URL");
     }
-    if (isAbsolute(locator)) locator = normalize(locator);
+    // Relative sources share the snapshot's base. Never resolve against process.cwd().
+    if (!/^[a-z][a-z0-9+.-]*:/i.test(locator)) locator = normalize(locator);
     const prior = bySource.get(locator);
     if (prior && prior !== sourceDigest) throw new Error(invalid + ": conflicting digests for one original");
     bySource.set(locator, sourceDigest);

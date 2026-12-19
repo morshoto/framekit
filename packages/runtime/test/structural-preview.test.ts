@@ -217,6 +217,24 @@ test("assembly preserves repeated trimmed originals across placement, split, mov
 
 test("one original cannot carry contradictory digests across file URLs and media aliases", () => {
   for (const edit of [placement, split, reorder]) {
+    for (const source of [" /media/one.mov", "/media/one.mov ", " media/one.mov"]) {
+      const before = baseline();
+      before.media[1]!.source = source;
+      assert.throws(() => previewPrimaryStorylineEdit(before, edit), /malformed original source/);
+    }
+    for (const source of ["./media/one.mov", "media/./one.mov", "media//one.mov"]) {
+      const before = baseline();
+      before.media[0]!.source = "media/one.mov";
+      before.media[1]!.source = source;
+      assert.throws(() => previewPrimaryStorylineEdit(before, edit), /conflicting digests/);
+      before.media[1]!.sourceDigest = before.media[0]!.sourceDigest!;
+      assert.equal(previewPrimaryStorylineEdit(before, edit).authorization, "not-authorized");
+    }
+    // Opaque provider URIs are not filesystem paths. Distinct spelling stays distinct.
+    const provider = baseline();
+    provider.media[0]!.source = "fixture://media/one.mov";
+    provider.media[1]!.source = "fixture:/media/one.mov";
+    assert.equal(previewPrimaryStorylineEdit(provider, edit).authorization, "not-authorized");
     for (const source of ["file:///media/%00clip.mov", "file:///media/clip.mov?", "file:///media/clip.mov#"]) {
       const before = baseline();
       before.media[1]!.source = source;
