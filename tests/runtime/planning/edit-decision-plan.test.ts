@@ -2022,6 +2022,37 @@ test("take review groups nested filler overlaps and protects a surrounding quota
   }
 });
 
+test("take review protects nested quotations without suppressing a later unquoted filler", async () => {
+  const outcomes = [];
+  for (const tokens of [
+    ["「『ここ』","えっと","次」"],
+    ["“He","said","‘hello’","um","again”"],
+    ['"He',"said","'hello'","um",'again"'],
+    ['"He',"said",String.raw`\"hello\"`,"um",'again"'],
+    ["「『ここ」","えっと","次』"],
+    ["“She’s","here","um","again.”"],
+    ["「『ここ』です」","えっと","次"],
+    ["“He","said","‘hello’","again.”","um","next."],
+    ["It's","the","editors'","um","choice."],
+  ]) {
+    const f = await takeFixture(tokens);
+    try {
+      const result = await f.run();
+      assert.equal(result.status,"available",JSON.stringify(result));
+      if (result.status !== "available") return;
+      const group = result.plan.decisions.find(d=>d.kind==="take-review" && d.group.kind==="filler");
+      assert.ok(group && group.kind==="take-review",tokens.join(" "));
+      const removal = await f.run({groupId:group.group.id,action:"remove-filler"});
+      const canRemove = group.group.actions.includes("remove-filler");
+      assert.equal(removal.status,canRemove ? "available" : "unavailable");
+      if (canRemove && removal.status==="available") assert.equal(removal.plan.decisions.filter(d=>d.kind==="agent-cut").length,1);
+      else assert.ok(group.group.reasons.includes("Keep quoted speech."));
+      outcomes.push(canRemove);
+    } finally { await rm(f.dir,{recursive:true,force:true}); }
+  }
+  assert.deepEqual(outcomes,[false,false,false,false,false,false,true,true,true]);
+});
+
 test("required brief coverage, new analysis or another occurrence prevents a stale take selection", async () => {
   const f = await takeFixture(["Here.","I","wa-","I","want","tea.","Done."]);
   try {

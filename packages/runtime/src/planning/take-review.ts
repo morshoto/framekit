@@ -83,17 +83,30 @@ function findMatches(mapping: SpeechOccurrenceMapping, words: MappedSpeechWord[]
 export function compareTakes(mapping: SpeechOccurrenceMapping, sourceDigest: string, evidence: string, request: TakeReviewRequest,
   protectedSource: TimeRange[], edges: SpeechCutPolicy) {
   const words = [...mapping.words].sort((a,b) => a.sourceRange.start-b.sourceRange.start);
-  let insideQuote = false;
+  // Keep nested speech protected until its own matching delimiter closes.
+  // A mismatched inner close cannot release a surrounding quotation.
+  const pairs = new Map([["「","」"],["『","』"],["“","”"],["‘","’"],["«","»"],["‹","›"]]);
+  const closers: string[] = [];
   const quoted = words.map(({word}) => {
-    const text = word.text.trim();
-    if (/^['‘]/u.test(text)) insideQuote = true;
-    let protect = insideQuote;
-    for (const character of text) {
-      if (/[“「『]/u.test(character)) insideQuote = protect = true;
-      else if (/[”」』]/u.test(character)) { insideQuote = false; protect = true; }
-      else if (character === '"') { insideQuote = !insideQuote; protect = true; }
+    let protect = closers.length > 0;
+    const chars = [...word.text.trim()];
+    for (const [i,ch] of chars.entries()) {
+      const closing = pairs.get(ch);
+      if (closing) {
+        closers.push(closing);
+        protect = true;
+        continue;
+      }
+      if (!/["'’”」』»›]/u.test(ch)) continue;
+      const before = /[\p{L}\p{N}]/u.test(chars[i-1] ?? "");
+      const after = /[\p{L}\p{N}]/u.test(chars[i+1] ?? "");
+      if ((ch==="'" || ch==="’") && before && after) continue; // It's, we’re
+      protect = true;
+      const straight = ch==='"' || ch==="'";
+      if (straight && !before && after) closers.push(ch);
+      else if (closers.at(-1)===ch) closers.pop();
+      else if (straight && !before) closers.push(ch);
     }
-    if (/['’][.!?。！？,，]*$/u.test(text)) { insideQuote = false; protect = true; }
     return protect;
   });
   const transcript = (tokens: string[]) => tokens.join(tokens.some(token =>
