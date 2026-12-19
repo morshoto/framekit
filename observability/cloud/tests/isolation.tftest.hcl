@@ -34,7 +34,7 @@ run "production_has_no_service_or_deployment_identity" {
   }
 
   assert {
-    condition     = length(google_cloud_run_v2_service.ingestion) == 0 && length(google_service_account.ingestion) == 0 && length(google_service_account.deployment) == 0 && length(google_storage_bucket.aggregates) == 0 && length(google_storage_bucket_iam_member.writer) == 0
+    condition     = length(google_cloud_run_v2_service.ingestion) == 0 && length(google_service_account.ingestion) == 0 && length(google_service_account.deployment) == 0 && length(google_storage_bucket.aggregates) == 0 && length(google_storage_bucket_iam_member.writer) == 0 && length(google_project_iam_custom_role.revision_update) == 0
     error_message = "Production must have no ingestion service or writer."
   }
 
@@ -60,6 +60,23 @@ run "staging_is_off_without_a_candidate" {
 run "staging_uses_authenticated_bounded_ingress" {
   command = plan
 
+  override_resource {
+    target          = google_project_iam_custom_role.revision_update[0]
+    override_during = plan
+    values = {
+      name = "projects/framekit-test/roles/framekitSyntheticRevisionUpdater"
+    }
+  }
+
+  override_resource {
+    target          = google_service_account.deployment[0]
+    override_during = plan
+    values = {
+      email = "telemetry-deploy@framekit-test.iam.gserviceaccount.com"
+      name  = "projects/framekit-test/serviceAccounts/telemetry-deploy@framekit-test.iam.gserviceaccount.com"
+    }
+  }
+
   variables {
     environment                  = "staging"
     staging_image                = "us-central1-docker.pkg.dev/framekit-test/telemetry/ingestion@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -80,7 +97,11 @@ run "staging_uses_authenticated_bounded_ingress" {
   assert {
     condition = (
       google_service_account_iam_member.federated_deployer[0].member == var.staging_deployment_principal &&
-      google_cloud_run_v2_service_iam_member.deployer[0].role == "roles/run.developer" &&
+      google_cloud_run_v2_service_iam_member.deployer[0].role == google_project_iam_custom_role.revision_update[0].name &&
+      toset(google_project_iam_custom_role.revision_update[0].permissions) == toset(["run.services.get", "run.services.update"]) &&
+      google_cloud_run_v2_service_iam_member.deployer[0].member == "serviceAccount:telemetry-deploy@framekit-test.iam.gserviceaccount.com" &&
+      google_cloud_run_v2_service_iam_member.deployer[0].member != google_project_iam_member.metric_writer[0].member &&
+      google_cloud_run_v2_service_iam_member.tester[0].role == "roles/run.invoker" &&
       google_project_iam_member.monitoring_viewer["group:telemetry-readers@example.org"].role == "roles/monitoring.viewer"
     )
     error_message = "Deployment, invocation, and Monitoring read access must use separate grants."

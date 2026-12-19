@@ -222,7 +222,10 @@ An owner can grant a single restricted workload-pool subject keyless impersonati
 through `staging_deployment_principal`. Scope its OIDC provider to the approved
 repository's immutable IDs and the designated protected deployment workflow.
 The deployer can publish images in the staging registry and update the staging
-service after the owner provisions it. The runtime can write Monitoring metrics and replace objects only in the
+service after the owner provisions it. Its service-level grant permits only
+`run.services.get` and `run.services.update`. Check invocation denial for
+both the runtime and deployer, including inherited roles. The runtime can
+write Monitoring metrics and replace objects only in the
 dedicated synthetic aggregate bucket. The deployer can change code that runs
 as the runtime, so approve the workflow and inspect the actual revision,
 service account, IAM policy, scaling and image digest before sending data.

@@ -223,12 +223,23 @@ resource "google_artifact_registry_repository_iam_member" "publisher" {
   member     = "serviceAccount:${google_service_account.deployment[0].email}"
 }
 
+# roles/run.developer includes invocation. Keep the deployer unable to call
+# the service or change the IAM policy even while an update is authorized.
+resource "google_project_iam_custom_role" "revision_update" {
+  count       = var.environment == "staging" ? 1 : 0
+  project     = local.project_id
+  role_id     = "framekitSyntheticRevisionUpdater"
+  title       = "Framekit synthetic service revision updater"
+  permissions = ["run.services.get", "run.services.update"]
+  depends_on  = [google_project_service.telemetry]
+}
+
 resource "google_cloud_run_v2_service_iam_member" "deployer" {
   count    = local.deploy_staging ? length(google_service_account.deployment) : 0
   project  = local.project_id
   location = var.region
   name     = google_cloud_run_v2_service.ingestion[0].name
-  role     = "roles/run.developer"
+  role     = google_project_iam_custom_role.revision_update[0].name
   member   = "serviceAccount:${google_service_account.deployment[0].email}"
 }
 
