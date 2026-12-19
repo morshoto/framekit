@@ -1,3 +1,4 @@
+import { locales } from '../src/lib/i18n/config.mjs';
 import { test, expect } from './fixture.mjs';
 import AxeBuilder from '@axe-core/playwright';
 
@@ -8,7 +9,7 @@ test('landing and localized articles load with healthy assets', async ({ page, s
   await page.goto(`${site}/`, { waitUntil: 'networkidle' });
   await expect(page.getByRole('main')).toHaveCount(1);
   await expect(page.getByRole('contentinfo').getByRole('link', { name: 'GitHub', exact: true })).toBeVisible();
-  for (const locale of ['en', 'ja']) {
+  for (const locale of locales) {
     await page.goto(`${site}/${locale}/docs/introduction/`, { waitUntil: 'networkidle' });
     await expect(page.locator('html')).toHaveAttribute('lang', locale);
     await expect(page.getByRole('main')).toHaveCount(1);

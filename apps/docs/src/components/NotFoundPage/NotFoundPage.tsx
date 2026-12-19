@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import type { NotFoundSuggestion } from '../../lib/docs/not-found';
-import type { Locale } from '../../lib/i18n/locales';
+import { defaultLocale, type Locale } from '../../lib/i18n/locales';
 import type { NavGroup } from '../../lib/navigation';
 import { Button } from '../Button';
 import layoutStyles from '../DocsLayout/DocsLayout.module.scss';
@@ -18,7 +18,7 @@ export interface NotFoundPageProps {
   suggestions: NotFoundSuggestion[];
 }
 
-export function NotFoundPage({ locale = 'en', groups, suggestions }: NotFoundPageProps) {
+export function NotFoundPage({ locale = defaultLocale, groups, suggestions }: NotFoundPageProps) {
   const [open, setOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
 
