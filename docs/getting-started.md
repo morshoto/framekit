@@ -387,11 +387,29 @@ To protect speech edges after ranking, pass `cutRefinement` with integer
 the pinned speech and VAD references. This can only shrink a removal within
 one occurrence. Inspect `refinement` for original and adjusted times, affected
 words, margins and rationale. The first ten ranked gaps and up to ten explicit
-proposals are checked. Silence cuts also require a decoded mono peak at or
-below −45 dBFS. Missing audio, conflicting timing or an unsafe boundary can
+proposals are checked. Silence cuts also require a decoded peak at or below
+−45 dBFS in every source channel (mono or stereo). Missing audio, conflicting timing or an unsafe boundary can
 produce a review-required `cut-unavailable` decision. Listen to both sides.
 Preview and separately approve the revised cut. A new approval preview for an
 overlapping refinement supersedes the earlier token on that occurrence.
+
+To request a specific pause, use `pausePolicy` instead of `pauseMarginSeconds`
+or manual proposals. For example, `{"minimumGapSeconds":1,"targetPauseSeconds":0.6}`
+asks for sentence breaks of at least one second to retain 0.6 seconds.
+The target must be positive and smaller than the minimum, which can be up
+to 60 seconds. `protectedRanges` accepts up to 100 sequence intervals such as
+`[{"start":3.2,"end":4.1}]`. Any overlap protects the whole pause. Include
+`includeHesitations:true` only to review mid-sentence gaps for shortening.
+
+Inspect each decision’s `pause` for its classification and original, proposed
+removal and remaining durations. The planner checks gaps between adjacent
+words in a single occurrence. Breaths, overlapping music, possible speech
+and conflicting evidence stay for review. It checks at most 100 eligible
+gaps and measures up to ten proposed cuts per plan. Each edge keeps at least
+one frame unless `cutRefinement` requests a larger guard. Targets are rounded
+to retain up to one extra frame. Listen before approving a single cut. After
+an edit, inspect the surviving occurrences, accept the brief again, pin
+current evidence and replan. Gaps across a cut are never shortened again.
 
 If frame sampling cannot form safe caption groups around short words, the
 plan identifies the affected transcript words in a `caption-unavailable`

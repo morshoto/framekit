@@ -139,7 +139,7 @@ export async function checkQuietCut(
   const { adjusted, ...base } = result;
   const duration = adjusted.end-adjusted.start;
   const start = mapping.sourceRange.start + (adjusted.start-mapping.sequenceRange.start);
-  const signal = await read?.({source:structuredClone(source), role:"dialogue", start, duration, windows:[{ start:0,end:duration }]});
+  const signal = await read?.({source:structuredClone(source), role:"dialogue", preserveChannels:true, start, duration, windows:[{ start:0,end:duration }]});
   if (!signal || !Number.isFinite(signal.peak) || signal.peak < 0 || !Number.isFinite(signal.rms)
     || signal.rms < 0 || signal.rms > signal.peak) {
     return { ...base, status:"review-required", reason:"Source-bound acoustic evidence is unavailable. Check the proposed gap manually." };
