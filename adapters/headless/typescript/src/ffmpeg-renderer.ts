@@ -645,6 +645,7 @@ function addTitleOverlays(
     );
     const style = title.style;
     const color = escapeFilterValue(style?.color ?? "white");
+    const background = style?.backgroundColor ? `:box=1:boxcolor=${escapeFilterValue(style.backgroundColor)}` : "";
     const basicDefault = style === undefined;
     const size = formatNumber(style?.fontSize ?? (basicDefault ? model.height * 44 / 720 : 32));
     const x = title.position
@@ -658,7 +659,7 @@ function addTitleOverlays(
     const font = fontFile ? `fontfile='${escapeFilterValue(fontFile)}':` : "";
     const textFile = titleTextFiles[index];
     if (!textFile) throw new FfmpegRenderError("HEADLESS_RENDER_FAILED", `title text file is missing: ${index}`);
-    filters.push(`[${current}]drawtext=${font}textfile='${textFile}':expansion=none:fontcolor=${color}:fontsize=${size}${outline}:x=${x}:y=${y}:enable='gte(n,${startFrame})*lt(n,${endFrame})'[${output}]`);
+    filters.push(`[${current}]drawtext=${font}textfile='${textFile}':expansion=none:fontcolor=${color}${background}:fontsize=${size}${outline}:x=${x}:y=${y}:enable='gte(n,${startFrame})*lt(n,${endFrame})'[${output}]`);
     current = output;
   }
   return current;
