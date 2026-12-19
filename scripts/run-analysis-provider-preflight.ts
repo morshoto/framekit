@@ -51,7 +51,7 @@ export interface AnalysisProviderPreflight {
     sourceDigest: string;
     requestedRange: TimeRange;
     speech: SpeechResult;
-    vad: CapabilityResult & { segmentCount?: number; activityPresent?: boolean; segments?: RevisionBoundSpeechAnalysis["vadSegments"] };
+    vad: CapabilityResult & { segmentCount?: number; activityPresent?: boolean; fixtureActivityMatched?: boolean; segments?: RevisionBoundSpeechAnalysis["vadSegments"] };
     audio: AudioResult;
   }>;
 }
@@ -112,7 +112,7 @@ export async function runAnalysisProviderPreflight(options: {
           };
           const segments = value.vadSegments?.filter((segment) => segment.kind === "speech") ?? [];
           vad = value.capability === "transcription-plus-vad"
-            ? { status: "available", segmentCount: segments.length, activityPresent: segments.length > 0, segments }
+            ? { status: "available", segmentCount: segments.length, activityPresent: segments.length > 0, fixtureActivityMatched: matchesContinuousSpeech(segments, range), segments }
             : unavailable(value.vadUnavailableReason ?? "required-vad-unavailable");
         } else speech = unavailable(result.reason!);
       }
@@ -144,9 +144,23 @@ export async function runAnalysisProviderPreflight(options: {
   return {
     schemaVersion: 1, evidence: "headless-command-provider", nativeAcceptance: "not-run",
     status: assets.every((asset) => asset.speech.status === "available" && asset.speech.expectedTokensMatched && asset.speech.coverageVerified
-      && asset.vad.status === "available" && asset.vad.activityPresent && asset.audio.status === "available" && asset.audio.coverageVerified) ? "ready" : "blocked",
+      && asset.vad.status === "available" && asset.vad.fixtureActivityMatched && asset.audio.status === "available" && asset.audio.coverageVerified) ? "ready" : "blocked",
     sourceIntegrity: "unchanged", fixtureSpecDigest: createHash("sha256").update(specBytes).digest("hex"), assets,
   };
+}
+
+// The generated sentence spans the requested interval. This is a fixture check,
+// not a minimum activity requirement for ordinary speech analysis.
+function matchesContinuousSpeech(segments: TimeRange[], range: TimeRange): boolean {
+  let cursor = range.start;
+  let active = 0;
+  for (const segment of segments) {
+    if (segment.start < cursor || segment.end <= segment.start || segment.end > range.end) return false;
+    active += segment.end - segment.start;
+    cursor = segment.end;
+  }
+  return segments.length > 0 && segments[0]!.start - range.start <= 0.25
+    && range.end - cursor <= 0.25 && active >= 0.9 * (range.end - range.start);
 }
 
 // The synthetic fixture uses whole-second boundaries exactly representable on both source clocks.

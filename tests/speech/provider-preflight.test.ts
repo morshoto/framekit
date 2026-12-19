@@ -257,6 +257,28 @@ test("provider preflight reports an independent expected-token mismatch", async 
 test("provider readiness requires observed coverage and audio provenance for each source range", async t => {
   const directory = await fixtures(t);
   const complete = speech(true);
+  for (const [offset, expected] of [[0.2, "ready"], [0.5, "blocked"], [1, "blocked"]] as const) {
+    const report = await runAnalysisProviderPreflight({
+      fixtures: directory, audioAnalyzer: audio,
+      speechAnalyzer: { ...complete, analyze: async (input, range) => ({
+        ...await complete.analyze(input, range),
+        vadSegments: [{ start: range!.start + offset, end: range!.end, kind: "speech" as const }],
+      }) },
+    });
+    assert.equal(report.assets[0]!.vad.activityPresent, true);
+    assert.equal(report.status, expected);
+  }
+  const sparse = await runAnalysisProviderPreflight({
+    fixtures: directory, audioAnalyzer: audio,
+    speechAnalyzer: { ...complete, analyze: async (input, range) => ({
+      ...await complete.analyze(input, range),
+      vadSegments: [
+        { start: range!.start, end: range!.start + 1, kind: "speech" as const },
+        { start: range!.end - 1, end: range!.end, kind: "speech" as const },
+      ],
+    }) },
+  });
+  assert.equal(sparse.status, "blocked");
   for (const fault of ["speech-inferred", "speech-partial", "audio-inferred", "audio-partial", "clock", "format", "wrong-rate", "wrong-channels"] as const) {
     const report = await runAnalysisProviderPreflight({
       fixtures: directory,
