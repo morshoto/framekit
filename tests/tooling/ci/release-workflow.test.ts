@@ -503,8 +503,21 @@ test('only the exact 0.3.2 candidate permits artifact-only distribution', async 
 
 test('artifact-only publication and retries require accurate notes and zero attachments', async () => {
 	const { assertArtifactRelease, artifactNotes } = await import('../../../.github/release/scope.mjs' as string);
-	const draft = { tag_name: 'v0.3.2', draft: true, prerelease: false, assets: [], body: artifactNotes };
+	const body = '<!-- Release notes generated -->\n\n<!-- Framekit formatted release notes -->\n\n## Summary\n\n' + artifactNotes + '\n\n## Changelog\n';
+	const draft = { tag_name: 'v0.3.2', draft: true, prerelease: false, assets: [], body };
+	for (const bad of ['<!--\n' + artifactNotes + '\n-->', body + '## Summary\nNative included', body.replace(artifactNotes, 'Native included') + artifactNotes]) {
+		assert.throws(() => assertArtifactRelease({ ...draft, body: bad }, false));
+	}
+	const { assertPackageFiles } = await import('../../../.github/release/scope.mjs' as string);
+	const files = ['package/package.json', 'package/bin/framekit.mjs', 'package/dist-package/apps/mcp-server/src/main.js'];
+	assertPackageFiles(files);
+	for (const bad of ['old.zip', 'old.zip.sha256', 'Framekit.app/Contents/MacOS/Framekit', '../outside.js']) {
+		assert.throws(() => assertPackageFiles([...files, 'package/dist-package/' + bad]));
+	}
 	assertArtifactRelease(draft, false);
+	for (const ref of ['main', 'a'.repeat(40)]) {
+		assertArtifactRelease({ ...draft, body: body.replace('generated -->', 'generated using configuration in .github/release.yml at ' + ref + ' -->') }, false);
+	}
 	assertArtifactRelease({ ...draft, draft: false }, true);
 	assert.throws(() => assertArtifactRelease(draft, true));
 	for (const change of [{ tag_name: 'v0.3.3' }, { body: '' }, { prerelease: true }, { assets: undefined },
@@ -538,6 +551,7 @@ test('artifact deploy still requires Swift policy, checked package and explicit 
 	assert.ok(deploy.includes("needs.resolve.outputs.scope == 'artifact-only' && needs.build-native.result == 'skipped'"));
 	assert.ok(deploy.includes("needs.resolve.outputs.scope == 'full' && needs.build-native.result == 'success'"));
 	assert.equal(deploy.match(/if: needs.resolve.outputs.scope == 'full'/g)?.length, 3);
-	assert.ok(deploy.indexOf('run: node ../.github/release/scope.mjs\n') < deploy.indexOf('npm publish --access public'));
+	const preflight = deploy.indexOf('run: node ../.github/release/scope.mjs package');
+	assert.ok(preflight > 0 && preflight < deploy.indexOf('npm publish --access public'));
 	assert.match(deploy, /scope.mjs public/);
 });
