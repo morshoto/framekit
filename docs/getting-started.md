@@ -198,6 +198,28 @@ containing `code: "INPUT_INVALID"` and an actionable `message`. Correct the
 named arguments using the tool's published input schema before retrying. Execute
 operations requiring approval still require a preview and `approved: true`.
 
+### Export a Framekit project to FCPXML
+
+Export the current saved revision of a Framekit-owned project to a new file.
+Use the project ID returned by `headless.project.list` and the same
+`FRAMEKIT_STATE_DIR` as the MCP session that created it.
+
+```sh
+framekit export fcpxml --project PROJECT_ID --output ./delivery.fcpxml
+```
+
+The command verifies the written artifact and uses a versioned project
+identity. It requires FFmpeg and FFprobe for local source verification when
+the project contains registered media. It leaves importing and playback to
+Final Cut Pro. Use `--json` to receive the artifact, revision provenance and
+coverage as JSON.
+
+After repeated successful interactive exports, Framekit may ask whether
+you would like to star the repository. The preference is stored locally
+and the command makes no GitHub status request. Choose **Don't ask again**
+or set `FRAMEKIT_STAR_PROMPT=off` to disable the prompt. MCP, JSON output,
+redirected terminals, CI, and QA omit it.
+
 ### Create an edit from JSON
 
 An MCP client can turn an AI-authored edit into a Framekit-owned project and a
@@ -922,3 +944,23 @@ native-write setup.
 
 For safe validation commands and the distinction between fixture, artifact,
 metadata, canonical-live, and headed-native proof, see [Testing](./testing.md).
+
+## When a native operation is interrupted
+
+If Framekit reports `FINAL_CUT_CANONICAL_RECOVERY_REQUIRED`, stop native
+work. The action may still execute. Keep the existing state and use
+`editor.native.recovery.inspect` and `editor.native.recovery.evidence.inspect`
+with `{}` in that same configured MCP session or after restart. Both read
+local evidence. To prevent background bridge probes when starting the
+installed CLI, use `FRAMEKIT_AUTO_CONNECT=0 framekit mcp --headless` with the
+same state directory. This does not authorize other live tools.
+Save the reservation ID, operation and redacted status.
+Treat `unknown`, inspection errors and `recovery-required` as blocked.
+A `clear` observation only covers that path at that time.
+
+Do not retry, clear files, change state directories, switch libraries or
+attempt native Undo. Report the evidence to the maintainer for review.
+A new approval alone cannot make a pending operation safe. There is no
+supported release procedure for an uncertain reservation. You can continue
+independent headless edits, renders and artifact checks on separate outputs.
+Restoring a Framekit revision does not undo changes in Final Cut.

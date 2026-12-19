@@ -1731,14 +1731,18 @@ test("publish verification rejects a replaced reservation", async () => {
     const dispatched = await client.callTool({ name: "artifact.publish.execute", arguments: { jobId: "job-1", confirm: true } });
     assert.equal(dispatched.isError ?? false, false, textFrom(dispatched));
     await rm(path);
-    const replacement = await other.beginNative("native.publish.replacement");
+    await assert.rejects(other.beginNative("native.publish.replacement"), /RECOVERY_REQUIRED/);
+    // A legacy writer can still replace the reservation outside this guard.
+    const replacementBytes = JSON.stringify({ version: 2, kind: "native-operation",
+      owner: "00000000-0000-4000-8000-000000000001", operation: "native.publish.replacement" });
+    await writeFile(path, replacementBytes, { flag: "wx" });
     const previousLookups = lookups;
     const verification = await client.callTool({ name: "artifact.publish.execute", arguments: { jobId: "job-1", confirm: true, confirmVerification: true } });
     assert.equal(verification.isError, true);
     assert.equal(verifications, 0);
     assert.equal(lookups, previousLookups);
-    assert.equal((await other.inspectNativeReservation())?.reservationId, replacement.reservationId);
-    await replacement.release();
+    assert.equal((await other.inspectNativeReservation())?.reservationId, createHash("sha256").update(replacementBytes).digest("hex"));
+    assert.equal(await readFile(path, "utf8"), replacementBytes);
   } finally {
     await client.close();
     await server.close();

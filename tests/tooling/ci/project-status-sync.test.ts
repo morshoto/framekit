@@ -72,6 +72,46 @@ test('missing reference targets are skipped without hiding real API failures', a
 	await assert.rejects(client.readIssue(999), /GITHUB_API_REQUEST_FAILED/);
 });
 
+test('project reads retry transient gateway failures but do not retry writes or permanent errors', async () => {
+	let calls = 0;
+	const client = createProjectStatusClient({
+		repository: 'morshoto/framekit', token: 'fixture', sleep: async () => {},
+		fetchImpl: async () => ++calls === 1 ? new Response('', { status: 502 }) : Response.json({ number: 1 }),
+	});
+	assert.equal((await client.readIssue(1)).number, 1);
+	assert.equal(calls, 2);
+	for (const status of [403, 503]) {
+		const methods: string[] = [];
+		const failing = createProjectStatusClient({
+			repository: 'morshoto/framekit', token: 'fixture', sleep: async () => {},
+			fetchImpl: async (_, init) => { methods.push(init?.method ?? 'GET'); return new Response('', { status }); },
+		});
+		await assert.rejects(failing.readIssue(1), status === 503 ? /server .*exhausted-or-deferred/ : /authorization-or-unknown/);
+		const reads = Array(status === 503 ? 4 : 1).fill('GET');
+		assert.deepEqual(methods, reads);
+		methods.length = 0;
+		await assert.rejects(failing.setIssueStatusLabel({ number: 1, labels: [] }, 'Pending'), /PARTIAL_STATUS_SYNC/);
+		assert.deepEqual(methods, ['POST', ...reads]);
+	}
+});
+
+test('project GraphQL queries retry gateway failures without retrying mutations', async () => {
+	const operations: string[] = [];
+	const client = createProjectStatusClient({
+		repository: 'morshoto/framekit', token: 'fixture', sleep: async () => {},
+		fetchImpl: async (_, init) => {
+			operations.push(JSON.parse(String(init?.body)).query.trim().split(/[\s(]/)[0]);
+			return new Response('', { status: 504 });
+		},
+	});
+	await assert.rejects(client.getProject(), /server .*exhausted-or-deferred/);
+	const reads = Array(4).fill('query');
+	assert.deepEqual(operations, reads);
+	operations.length = 0;
+	await assert.rejects(client.setProjectStatus({ id: 'p', statusField: { id: 's', name: 'Status' }, options: new Map([['Pending', 'o']]), items: [] }, 'i', 'Pending', 'Backlog'), /PARTIAL_STATUS_SYNC/);
+	assert.deepEqual(operations, ['mutation', ...reads]);
+});
+
 test('PR source paginates links/checks, uses current heads and test-merge results, and skips closed PRs', async () => {
 	const pageInfo = (endCursor: string | null = null) => ({ hasNextPage: endCursor !== null, endCursor });
 	const calls: Array<Record<string, unknown>> = [];

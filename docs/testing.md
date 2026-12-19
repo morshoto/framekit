@@ -759,6 +759,39 @@ disposable target, and records `sourceIdentity` with verified, failed,
 unavailable, or unrun statuses. It does not promote unavailable native
 capabilities into a successful result.
 
+### Rechecking detached QA evidence offline
+
+Use the existing private QA root and run ID. After a client disconnect,
+inspect the saved run first. The checkout CLI uses Node and tsx.
+
+```sh
+node --import tsx scripts/native-qa/cli.ts evidence-bundle "$QA_ROOT" "$QA_RUN_ID"
+node --import tsx scripts/native-qa/cli.ts assess-evidence-reuse "$QA_ROOT" "$QA_RUN_ID" assessment.json
+node --import tsx scripts/native-qa/cli.ts evidence-reuse "$QA_ROOT" "$QA_RUN_ID"
+```
+
+Supply `candidate` and a separately reviewed external `prior` as defined by
+`QaEvidenceReuseInput` in `scripts/native-qa/evidence-reuse.ts`. The caller
+must authenticate the original evidence and approval independently. The
+comparison checks consistency only. A local run cannot supply verified native
+proof. Preserve the report outside the checkout and pin its digest separately.
+
+Compare commit, tree, package, MCP, plugin, extension, operation, artifact,
+sources, target, runtime and semantic coverage. A mismatch invalidates reuse.
+A pending matching readback can suggest verification only with confirmed
+dispatch, authorization, created target and proven quiescence. Unknown
+dispatch or unproven quiescence requires retention and inspection. No
+assessment authorizes any operation. Headless and simulated evidence counts
+only for its own checks. Never promote it to headed acceptance.
+
+The write-once v2 assessment retains both identities and dispatch states.
+Identical retries return the saved result. Conflicts, local prior IDs and
+contradictory records fail closed. Preserve v1 reports as historical evidence.
+They lack the prior inputs needed for revalidation and appear as corrupt in
+the bundle. Do not overwrite them or repeat a native operation to fill gaps.
+Reassess only with independently reviewed source evidence. For offline
+regression testing, select the suites affected by changed inputs or coverage.
+
 ### Detached publisher status observation
 
 For an existing QA run with an uncertain publisher dispatch and recorded job
@@ -869,3 +902,36 @@ node scripts/benchmarks/packaged-runtime/run.mjs \
 ```
 
 The runner alternates the order of at least three baseline and candidate pairs and starts a fresh process and state directory for every sample. It measures stdio initialization plus tool discovery, read-only project inspection, and synthetic rendering. Render wall time includes the runtime's render call. Render RSS is the peak sampled sum for the MCP process and its descendants. The report records the runner, package commits and digests, dependency versions, raw samples, and median and range. Independent video and audio checks must pass before render metrics are included. Unsupported or failed samples remain in the JSON, and CI applies no timing thresholds.
+
+### Reviewed FCPXML occurrence mapping
+
+The document-only entrypoint `@morshoto/framekit/fcpxml` exposes
+`reviewFcpxmlReconciliation` and `publishFcpxmlReconciliation`. Use the
+FCPXML 1.11 subset with a single project, declared project and event UIDs,
+original local media and a frame grid. Run the offline controls with
+`pnpm test --file tests/adapters/final-cut/fcpxml-reconciliation.test.ts`.
+
+1. Supply the exact UTF-8 baseline and external XML strings, the trusted
+   current revision digest and independently pinned source URLs and SHA-256
+   digests (with the `sha256:` prefix). Supply a complete zero-based
+   `mapping` of baseline to external primary ordinals, one `rename` by
+   baseline ordinal, target library/event and new project identity, and a
+   fresh absolute output directory. Reject invalid UTF-8 before decoding.
+2. Review both manifests, every before/after pair, the intended result and
+   digest. Each external range must be contained in exactly one original
+   range on the same source. Reordering and unambiguous trims are supported.
+   A conflict stops review. Splits, lost identity, proxies and relinks need
+   separate investigation. There is no automatic rebase.
+3. Record explicit approval outside the request. Pass the same inputs and a
+   trusted callback that reads the current approved digest and live revision
+   on each call, returning undefined on revocation. Never echo the proposal
+   as approval. Serialize approval, revision and filesystem changes during
+   publication. Use a private local directory with stable, canonical paths,
+   no shared writers, links or concurrent media changes. File checks detect
+   substitutions but cannot fence a hostile filesystem.
+4. Keep the exclusive directory as a replay guard. Verify the receipt and
+   its hashes against the reviewed digest before consuming B. Preserve A and
+   the external XML for comparison. An interrupted directory without a
+   verified receipt is uncertain. Preserve it and review a fresh destination.
+   This document workflow does not authorize native operations or establish
+   Final Cut identity, playback or Undo.
