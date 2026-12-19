@@ -47,7 +47,9 @@ export interface EditorPort extends EditorAdapter {
    * unchanged snapshot is sufficient evidence. Omit when proof is unavailable.
    */
   ownsFailedTransaction?(operations: WorkflowOperation[], dispatchRevision: ContextRevision, observed: ProjectSnapshot): Promise<boolean>;
-  applyTransaction?(operations: WorkflowOperation[], expectedRevision: ContextRevision): Promise<void>;
+  /** Return the committed revision directly, or supply it via a single-use dispatch receipt. */
+  applyTransaction?(operations: WorkflowOperation[], expectedRevision: ContextRevision): Promise<ContextRevision | void>;
+  takeTransactionRevision?(dispatchRevision: ContextRevision): ContextRevision | undefined;
 }
 
 export interface ManagedArtifact {

@@ -181,3 +181,74 @@ test("restoration rejects changed source bytes even when the timeline is identic
   };
   await assert.rejects(runtime.undo(transaction.id), /RECOVERY_REQUIRED.*ROLLBACK_FAILED/);
 });
+
+test("a separate writer after successful composite dispatch is never overwritten", async () => {
+  const { adapter, runtime } = fixture();
+  const before = await runtime.inspectProject();
+  const plan = await runtime.previewEdit({ baseRevision: before.revision, operations });
+  const apply = adapter.applyTransaction.bind(adapter);
+  adapter.applyTransaction = async (...args) => {
+    await apply(...args);
+    await adapter.apply({ type: "rename-clip", clipId: "a", name: "External" }, (await adapter.readProject()).revision);
+  };
+  let restores = 0;
+  adapter.restore = async () => { restores++; };
+  await assert.rejects(runtime.executeEdit(plan.previewToken), /RECOVERY_REQUIRED/);
+  assert.equal(restores, 0);
+  assert.equal((await adapter.readProject()).timeline.clips[0]!.name, "External");
+  await assert.rejects(runtime.edit({ type: "rename-clip", clipId: "a", name: "unsafe" }), /RECOVERY_REQUIRED/);
+});
+
+test("a lost single operation acknowledgement blocks further writes and Undo", async () => {
+  const { adapter, runtime } = fixture();
+  const apply = adapter.apply.bind(adapter);
+  adapter.apply = async (...args) => {
+    await apply(...args);
+    throw new Error("acknowledgement lost");
+  };
+  await assert.rejects(runtime.edit({ type: "rename-clip", clipId: "a", name: "first" }), /RECOVERY_REQUIRED/);
+  adapter.apply = apply;
+  await assert.rejects(runtime.edit({ type: "rename-clip", clipId: "a", name: "second" }), /RECOVERY_REQUIRED/);
+  await assert.rejects(runtime.undo("unknown"), /RECOVERY_REQUIRED/);
+  assert.equal((await adapter.readProject()).timeline.clips[0]!.name, "first");
+});
+
+test("a single write cannot claim the original revision after changing the timeline", async () => {
+  const { adapter, runtime } = fixture();
+  const apply = adapter.apply.bind(adapter);
+  const read = adapter.readProject.bind(adapter);
+  let restores = 0;
+  adapter.restore = async () => { restores++; };
+  adapter.apply = async (operation, revision) => {
+    await apply(operation, revision);
+    adapter.readProject = async () => ({ ...await read(), revision: structuredClone(revision) });
+    return revision;
+  };
+  await assert.rejects(runtime.edit({ type: "rename-clip", clipId: "a", name: "changed" }), /RECOVERY_REQUIRED/);
+  assert.equal(restores, 0);
+  await assert.rejects(runtime.edit({ type: "rename-clip", clipId: "a", name: "unsafe" }), /RECOVERY_REQUIRED/);
+});
+
+test("a composite success without a receipt never authorizes compensation after readback", async () => {
+  const { adapter, runtime } = fixture();
+  const before = await runtime.inspectProject();
+  const plan = await runtime.previewEdit({ baseRevision: before.revision, operations });
+  adapter.takeTransactionRevision = () => undefined;
+  let restores = 0;
+  adapter.restore = async () => { restores++; };
+  await assert.rejects(runtime.executeEdit(plan.previewToken), /RECOVERY_REQUIRED/);
+  assert.equal(restores, 0);
+  await assert.rejects(runtime.edit({ type: "rename-clip", clipId: "a", name: "unsafe" }), /RECOVERY_REQUIRED/);
+});
+
+test("a missing receipt plus a failed single readback must not attempt blind restoration", async () => {
+  const { adapter, runtime } = fixture();
+  let restores = 0;
+  adapter.restore = async () => { restores++; };
+  adapter.apply = async () => {
+    adapter.readProject = async () => { throw new Error("offline"); };
+    return undefined as never;
+  };
+  await assert.rejects(runtime.edit({ type: "rename-clip", clipId: "a", name: "maybe" }), /RECOVERY_REQUIRED/);
+  assert.equal(restores, 0);
+});

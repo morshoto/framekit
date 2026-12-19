@@ -281,6 +281,12 @@ export class InMemoryEditorAdapter implements EditorPort {
     this.receipts.set(expectedRevision, { operations: structuredClone(operations), after: structuredClone(this.snapshot) });
   }
 
+  public takeTransactionRevision(dispatchRevision: ContextRevision): ContextRevision | undefined {
+    const receipt = this.receipts.get(dispatchRevision);
+    this.receipts.delete(dispatchRevision);
+    return structuredClone(receipt?.after.revision);
+  }
+
   public async ownsFailedTransaction(
     operations: WorkflowOperation[], dispatchRevision: ContextRevision, observed: ProjectSnapshot,
   ): Promise<boolean> {

@@ -1,7 +1,8 @@
+import type { ContextRevision } from "../domain/primitives.js";
 import { randomUUID } from "node:crypto";
 import { resolve as resolvePath } from "node:path";
 import { diffSnapshots } from "../timeline/snapshot-diff.js";
-import { compensateFailedDispatch, recoveryRequired, restoreAndVerify, transactionDigest, withEditorWrite } from "./transaction-guard.js";
+import { committedRevision, compensateFailedDispatch, recoveryRequired, restoreAndVerify, transactionDigest, withEditorWrite } from "./transaction-guard.js";
 import type { EditorPort } from "../domain/ports.js";
 import type {
   ArtifactEditTarget,
@@ -109,7 +110,13 @@ export class EditService {
     if (!capabilities.editor.timelineSnapshotRead || !capabilities.editor.readAfterWrite || !capabilities.editor.rollback) {
       throw new Error(`CAPABILITY_UNAVAILABLE: ${target.kind === "artifact" ? "artifact" : "editor timeline"} mutation requires snapshot, read-after-write, and rollback`);
     }
-    const appliedRevision = await this.adapter.apply(operation, before.revision);
+    let appliedRevision: ContextRevision;
+    try {
+      const receipt = await this.adapter.apply(structuredClone(operation), structuredClone(before.revision));
+      appliedRevision = committedRevision(receipt, before.revision);
+    } catch (cause) {
+      throw recoveryRequired(this.adapter, cause);
+    }
     let attemptedAfter: ProjectSnapshot;
     try {
       attemptedAfter = await this.project.inspectProject();
@@ -121,7 +128,11 @@ export class EditService {
       }
       throw new Error(`READ_AFTER_WRITE_FAILED: canonical state was restored (${String(readError)})`);
     }
-    const artifactDigest = await this.readArtifactDigest(target);
+    if (attemptedAfter.projectId !== before.projectId || attemptedAfter.timeline.id !== before.timeline.id
+      || !sameRevision(appliedRevision, attemptedAfter.revision)) {
+      throw recoveryRequired(this.adapter, "READ_AFTER_WRITE_FAILED: the single edit no longer owns the observed target revision");
+    }
+    const artifactDigest = await this.readArtifactDigest(target).catch(cause => { throw recoveryRequired(this.adapter, cause); });
     const transaction: EditTransaction = {
       id: `txn-${randomUUID()}`,
       target: structuredClone(target),
@@ -276,22 +287,23 @@ export class EditService {
       : structuredClone(preview.verification ?? {});
     assertValidVerificationPolicy(verificationPolicy);
     const dispatchRevision = structuredClone(before.revision);
+    let committed: ContextRevision | void;
     try {
-      await this.adapter.applyTransaction(structuredClone(preview.operations), dispatchRevision);
+      committed = await this.adapter.applyTransaction(structuredClone(preview.operations), dispatchRevision);
     } catch (error) {
       return compensateFailedDispatch(this.adapter, this.project, before, preview.operations, dispatchRevision, error, "TRANSACTION_FAILED");
     }
     let attemptedAfter: ProjectSnapshot;
     let artifactDigest: string | undefined;
     try {
+      const appliedRevision = committedRevision(committed ?? this.adapter.takeTransactionRevision?.(dispatchRevision), before.revision);
       attemptedAfter = await this.project.inspectProject();
+      if (!sameRevision(appliedRevision, attemptedAfter.revision)) {
+        throw new Error("READ_AFTER_WRITE_FAILED: composite dispatch does not own the observed revision");
+      }
       artifactDigest = await this.readArtifactDigest(preview.target);
       if (attemptedAfter.projectId !== before.projectId || attemptedAfter.timeline.id !== before.timeline.id) {
         throw new Error("TARGET_MISMATCH: editor target changed after dispatch");
-      }
-      if (sameRevision(attemptedAfter.revision, before.revision)
-        && transactionDigest(attemptedAfter) !== transactionDigest(before)) {
-        throw new Error("READ_AFTER_WRITE_FAILED: changed content has no new revision");
       }
     } catch (error) {
       throw recoveryRequired(this.adapter, error);

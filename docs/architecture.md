@@ -263,7 +263,9 @@ canonical clips and editing-session occurrences, including during materializatio
 and publish readback comparison. Unsupported roles on audio elements fail closed.
 
 Edit and filler-removal services serialize writes and Undo on each shared adapter
-instance. A concurrent caller receives `WRITE_IN_PROGRESS`. After a failed
+instance. A concurrent caller receives `WRITE_IN_PROGRESS`. Successful mutations
+must return a new committed revision that matches the readback. A different
+revision may belong to another writer and cannot be rolled back. After a failed
 dispatch, compensation requires the provider to attest that the observed change
 is the terminal prefix of that transaction. A snapshot alone cannot establish
 ownership or completion. Uncertain outcomes and unverified restoration block

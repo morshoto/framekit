@@ -1123,9 +1123,9 @@ export class FinalCutCanonicalNativeProvider implements EditorPort, LiveEditorSt
   public async applyTransaction(
     operations: WorkflowOperation[],
     expectedRevision: ContextRevision,
-  ): Promise<void> {
+  ): Promise<ContextRevision> {
     const operation = supportedCanonicalOperation(operations);
-    await this.apply(operation, expectedRevision);
+    return this.apply(operation, expectedRevision);
   }
 
   public async apply(operation: EditOperation, expectedRevision: ContextRevision): Promise<ContextRevision> {

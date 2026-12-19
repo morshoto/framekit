@@ -12,7 +12,7 @@ import type {
   FillerRemovalTarget,
 } from "../speech/filler-removal.js";
 import { sameRevision } from "../context/revision.js";
-import { compensateFailedDispatch, recoveryRequired, restoreAndVerify, transactionDigest, withEditorWrite } from "./transaction-guard.js";
+import { committedRevision, compensateFailedDispatch, recoveryRequired, restoreAndVerify, transactionDigest, withEditorWrite } from "./transaction-guard.js";
 import { sameDiffContent } from "./edit-service.js";
 import { planFillerRemoval } from "../speech/filler-removal.js";
 import { bindSpeechAnalysis } from "../speech/analysis.js";
@@ -137,16 +137,16 @@ export class FillerRemovalService {
     let appliedRevision;
     try {
       if (operations.length === 1) appliedRevision = await this.adapter.apply(operations[0]!, dispatchRevision);
-      else await this.adapter.applyTransaction!(operations, dispatchRevision);
+      else appliedRevision = await this.adapter.applyTransaction!(operations, dispatchRevision);
     } catch (error) {
       return compensateFailedDispatch(this.adapter, this.project, before, record.preview.operations, dispatchRevision, error, "FILLER_REMOVAL_FAILED");
     }
     let current: ProjectSnapshot;
     try {
+      appliedRevision = committedRevision(appliedRevision ?? this.adapter.takeTransactionRevision?.(dispatchRevision), before.revision);
       current = await this.project.inspectProject();
       if (current.projectId !== before.projectId || current.timeline.id !== before.timeline.id
-        || sameRevision(current.revision, before.revision)
-        || (appliedRevision && !sameRevision(current.revision, appliedRevision))
+        || !sameRevision(current.revision, appliedRevision)
         || !record.preview.expectedDiff || !sameDiffContent(diffSnapshots(before, current), record.preview.expectedDiff)) {
         throw new Error("READ_AFTER_WRITE_FAILED: filler-removal readback differs from preview");
       }

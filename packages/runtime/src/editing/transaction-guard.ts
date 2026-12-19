@@ -27,6 +27,13 @@ export function recoveryRequired(adapter: EditorPort, cause: unknown): Error {
   return new Error(`RECOVERY_REQUIRED: ${String(cause)}`, { cause });
 }
 
+export function committedRevision(value: ContextRevision | void, before: ContextRevision): ContextRevision {
+  if (!value || typeof value.id !== "string" || !value.id.trim() || !Number.isSafeInteger(value.sequence)
+    || value.sequence < 0 || typeof value.timestamp !== "string" || !value.timestamp.trim()
+    || sameRevision(value, before)) throw new Error("READ_AFTER_WRITE_FAILED: missing or stale commit receipt");
+  return structuredClone(value);
+}
+
 /** Keep analysis caches out of the baseline but bind the observed source bytes and media types. */
 export function transactionDigest(snapshot: ProjectSnapshot): string {
   const sources = snapshot.media.map(({ mediaId, sourceDigest, mediaKind, duration }) => ({ mediaId, sourceDigest, mediaKind, duration }));
