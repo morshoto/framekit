@@ -3074,6 +3074,9 @@
   },
   "recordedAtCommit": "37a92fa1",
   "addedTestNames": {
+    "tests/integration/cli-development.test.ts": [
+      "\"headless MCP startup only passes through an explicit bridge opt-in\""
+    ],
     "tests/integration/composite-transactions.test.ts": [
       "\"single-operation previews require an explicit provider guarantee when batches are unavailable\""
     ],
@@ -3137,6 +3140,7 @@
       "\"headless.rough-cut.execute declares non-ledger scope and invalidates active evidence sessions\""
     ],
     "tests/integration/mcp.test.ts": [
+      "\"headless MCP startup leaves the bridge disconnected without explicit opt-in\"",
       "\"MCP preserves omitted opaque input behavior across SDK migration\"",
       "\"all tools with required root inputs reject empty arguments\"",
       "\"MCP stdio restarts after clean shutdown\"",
