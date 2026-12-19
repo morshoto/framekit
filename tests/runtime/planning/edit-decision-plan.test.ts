@@ -1603,6 +1603,26 @@ test("measured music is pinned to VAD, reviewed gain and current source levels",
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
 
+test("a reviewed insertion requires evidence and protects missing speech from same-plan cuts", async () => {
+  const f = await fixture();
+  try {
+    const start = { value: "25", timescale: "10" };
+    const inserted = { text: "extra", sourceStartTime: start, sequenceStartTime: start, reviewed: true as const,
+      durationTime: { value: "5", timescale: "10" }, uncertaintySeconds: 0.2 };
+    const request = { ...f.request, caption: { ...f.request.caption, insertions: [inserted] } };
+    const missing = await createEditDecisionPlan({ ...request, speechRef: undefined, speechContext: undefined }, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    assert.equal(missing.status, "unavailable");
+    const result = await createEditDecisionPlan(request, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    assert.equal(result.status, "available");
+    if (result.status !== "available") return;
+    assert.ok(result.plan.decisions.some((item) => item.kind === "caption" && item.group.insertion?.text === "extra"));
+    assert.ok(!result.plan.decisions.some((item) => item.kind === "cut" && item.range.start < 3.2 && item.range.end > 2.3));
+    assert.ok(result.plan.decisions.some((item) => item.kind === "cut-unavailable" && /reviewer/i.test(item.rationale)));
+    const revised = { ...request, caption: { ...request.caption, insertions: [{ ...inserted, text: "changed" }] } };
+    assert.notEqual((await assertEditDecisionPlanCurrent(revised, result.plan, f.artifacts, verifyLocalMediaSource, f.briefStore)).status, "current");
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
+
 const quietCutReader = async () => ({ peak:0, rms:0, channels:1 as const });
 
 test("opt-in boundary refinement preserves partial words, binds the policy and never enlarges a deletion", async () => {
