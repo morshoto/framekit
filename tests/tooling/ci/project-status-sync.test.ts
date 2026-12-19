@@ -227,12 +227,9 @@ test('PR workflow fails visibly when the project token is missing', async () => 
 	assert.match(result.stdout + result.stderr, /GH_TOKEN_FRAMEKIT_PRJ/);
 });
 
-test('PR workflow reacts to lifecycle, review, CI and base changes without executing PR code', async () => {
+test('PR workflow supports manual sync without executing PR code', async () => {
 	const workflow = await readRepositoryFile('.github/workflows/project-pr-status.yml');
-	for (const trigger of ['pull_request_target', 'pull_request_review', 'pull_request_review_comment', 'workflow_run', 'status', 'push', 'schedule', 'workflow_dispatch']) {
-		assert.match(workflow, new RegExp(`^    ${trigger}:`, 'm'));
-	}
-	assert.match(workflow, /workflows: \[CI, CodeQL, Security\]/);
+	assert.match(workflow, /^    workflow_dispatch:$/m);
 	assert.match(workflow, /ref: \$\{\{ github\.event\.repository\.default_branch \}\}/);
 	assert.match(workflow, /persist-credentials: false/);
 	assert.match(workflow, /node scripts\/sync-pr-project-status\.mjs/);

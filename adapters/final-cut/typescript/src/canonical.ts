@@ -877,6 +877,8 @@ interface PendingNativeOperation {
  * to one exported occurrence before Accessibility is allowed to edit it.
  */
 export class FinalCutCanonicalNativeProvider implements EditorPort, LiveEditorStatePort {
+  public readonly sourceAnalysisUnavailableReason = "native analysis requires independently observed original source identity";
+
   private readonly live: FinalCutCanonicalNativeProviderOptions["live"];
   private readonly native: CanonicalNativeMutationPort;
   private readonly readSnapshotSource: () => Promise<ProjectSnapshot>;
@@ -927,6 +929,15 @@ export class FinalCutCanonicalNativeProvider implements EditorPort, LiveEditorSt
       ? { available: true, backend: "final-cut-native-canonical", guarantee: "canonical-read" as const, evidenceTier: "headed-native" as const }
       : unavailableCanonicalSnapshot(snapshotProbe.reason);
     const sourceBindingAvailable = hasCanonicalSourceBinding(this.resolveTarget);
+    const canEdit = (type: CanonicalOperation["type"]) => snapshotProbe.available
+      && (type === "add-marker" || sourceBindingAvailable) && canonicalMethodAvailable(this.native, type);
+    const semanticOperations = {
+      "rename-clip": canEdit("rename-clip"),
+      "trim-clip": canEdit("trim-clip"),
+      "add-marker": canEdit("add-marker"),
+      "ripple-delete": canEdit("ripple-delete"),
+      "set-gain": canEdit("set-gain"),
+    };
     const capabilities = withCapabilityFamilies({
       editor: {
         projectRead: snapshotProbe.available,
@@ -945,15 +956,12 @@ export class FinalCutCanonicalNativeProvider implements EditorPort, LiveEditorSt
         projectSelection: selection.available,
         projectSelectionMode: selection.mode,
         backgroundLibraryInspection: Boolean(backgroundCatalog),
-        compositeTransactions: snapshotProbe.available,
-        ...(snapshotProbe.available && this.native.addMarkerAtTime ? { markerIdentityMode: "editor-assigned" as const } : {}),
-        semanticOperations: {
-          "rename-clip": snapshotProbe.available && sourceBindingAvailable,
-          "trim-clip": snapshotProbe.available && sourceBindingAvailable && Boolean(this.native.trimSelectedClipToRange),
-          "add-marker": snapshotProbe.available && Boolean(this.native.addMarkerAtTime),
-          "ripple-delete": snapshotProbe.available && sourceBindingAvailable && Boolean(this.native.rippleDeleteRange),
-          "set-gain": snapshotProbe.available && sourceBindingAvailable && Boolean(this.native.setSelectedClipGain),
-        },
+        // The native Undo port retains only the latest edit. A readable snapshot
+        // and verified single-operation restoration cannot guarantee a batch.
+        compositeTransactions: false,
+        singleOperationTransactions: Object.values(semanticOperations).some(Boolean),
+        ...(semanticOperations["add-marker"] ? { markerIdentityMode: "editor-assigned" as const } : {}),
+        semanticOperations,
       },
       analyzers: {
         speechTranscribe: false,
@@ -997,6 +1005,7 @@ export class FinalCutCanonicalNativeProvider implements EditorPort, LiveEditorSt
           readAfterWrite: false,
           rollback: false,
           compositeTransactions: false,
+          singleOperationTransactions: false,
           markerIdentityMode: undefined,
           semanticOperations: {},
         },
@@ -1021,6 +1030,7 @@ export class FinalCutCanonicalNativeProvider implements EditorPort, LiveEditorSt
         readAfterWrite: false,
         rollback: false,
         compositeTransactions: false,
+        singleOperationTransactions: false,
       },
     });
   }
@@ -1114,8 +1124,8 @@ export class FinalCutCanonicalNativeProvider implements EditorPort, LiveEditorSt
     assertSameRevision(expectedRevision, before.revision);
     const operation = supportedCanonicalOperation(operations);
     assertCanonicalSourceBindingAvailable(this.resolveTarget, operation);
-    assertCanonicalOperationAvailable(this.native, operation);
     const preview = projectCanonicalOperation(before, operation);
+    assertCanonicalOperationAvailable(this.native, operation);
     preview.revision = previewRevision(preview, before.revision);
     return preview;
   }
@@ -2013,12 +2023,23 @@ function assertMarkerReadback(
   }
 }
 
+function canonicalMethodAvailable(native: CanonicalNativeMutationPort, type: CanonicalOperation["type"]): boolean {
+  if (typeof native.undo !== "function") return false;
+  switch (type) {
+    case "rename-clip": return typeof native.renameSelectedClip === "function";
+    case "trim-clip": return typeof native.trimSelectedClipToRange === "function";
+    case "add-marker": return typeof native.addMarkerAtTime === "function";
+    case "ripple-delete": return typeof native.rippleDeleteRange === "function";
+    case "set-gain": return typeof native.setSelectedClipGain === "function";
+  }
+}
+
 function assertCanonicalOperationAvailable(
   native: CanonicalNativeMutationPort,
   operation: CanonicalOperation,
 ): void {
-  if (operation.type === "trim-clip" && !native.trimSelectedClipToRange) {
-    throw new Error("CAPABILITY_UNAVAILABLE: final-cut native canonical trim");
+  if (!canonicalMethodAvailable(native, operation.type)) {
+    throw new Error(`CAPABILITY_UNAVAILABLE: final-cut native canonical ${operation.type} or Undo`);
   }
 }
 

@@ -24,6 +24,8 @@ export interface EditorAdapter {
 }
 
 export interface EditorPort extends EditorAdapter {
+  /** Reject analysis before reading a snapshot when the editor cannot establish original media. */
+  readonly sourceAnalysisUnavailableReason?: string;
   /** Share a single canonical observation only within this read operation. */
   withCanonicalReadScope?<T>(operation: () => Promise<T>): Promise<T>;
   getIdentity(): Promise<EditorIdentity>;
