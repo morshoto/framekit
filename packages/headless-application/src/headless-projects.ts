@@ -41,6 +41,7 @@ import {
   type TimelineIrToFcpxmlTarget,
 } from "@framekit/final-cut/fcpxml";
 
+import { affectsFeedbackTarget, feedbackDifference, planReviewFeedback, type ReviewFeedback } from "./review-feedback.js";
 import { verifyConnectedAudioBounds } from "./external-edit.js";
 
 function connectedMediaToVerify(timeline: TimelineIr, previousTimeline?: TimelineIr): TimelineIrResource[] {
@@ -155,8 +156,9 @@ export interface HeadlessProjectWorkflow {
     sequenceId: string,
     approvedDigests?: { baseDigest: string; resultDigest: string },
   ): Promise<ProjectEditResult & { undoId: string; warnings: string[] }>;
+  previewFeedback?: HeadlessProjectService["previewFeedback"];
   previewApprovedEdit(projectId: string, command: HeadlessProjectEditCommand, sequenceId: string): Promise<Awaited<ReturnType<ProjectTransactionService["preview"]>> & { previewToken: string; warnings: string[] }>;
-  executeApprovedEdit(projectId: string, sequenceId: string, previewToken: string, lockedProject?: ProjectStore): Promise<ProjectEditResult & { undoId: string; warnings: string[] }>;
+  executeApprovedEdit(projectId: string, sequenceId: string, previewToken: string, lockedProject?: ProjectStore): Promise<ProjectEditResult & { undoId: string; seriesUndoId?: string; warnings: string[] }>;
   undoEdit(projectId: string, sequenceId: string, undoId: string, expectedRevision: ContextRevision): Promise<HeadlessUndoResult>;
   exportFcpxml(projectId: string, sequenceId: string, expectedRevision: ContextRevision, outputPath: string, target: TimelineIrToFcpxmlTarget): Promise<{ artifact: { path: string; digest: string; bytes: number; verified: true }; provenance: TimelineIrToFcpxmlResult["provenance"]; coverage: TimelineIrToFcpxmlResult["coverage"] }>;
   previewRoughCut(request: HeadlessRoughCutRequest, signal?: AbortSignal, requireStoryboard?: boolean): Promise<HeadlessRoughCutPreview>;
@@ -203,6 +205,7 @@ interface HeadlessUndoRecord {
   beforeDigest: string;
   afterDigest: string;
   afterRevision: ContextRevision;
+  feedbackDigest?: string;
   checksum: string;
 }
 
@@ -387,7 +390,7 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
   private readonly storyboard?: StoryboardRenderer;
   private readonly frameExtractor?: RenderedFrameExtractor;
   private readonly clock: () => string;
-  private readonly approvedEdits = new Map<string, { projectId: string; sequenceId: string; command: HeadlessProjectEditCommand; baseDigest: string; resultDigest: string; expiresAt: number }>();
+  private readonly approvedEdits = new Map<string, { projectId: string; sequenceId: string; command: HeadlessProjectEditCommand; baseDigest: string; resultDigest: string; expiresAt: number; feedback?: ReviewFeedback }>();
 
   public constructor(options: HeadlessProjectServiceOptions) {
     this.directory = options.directory;
@@ -503,12 +506,66 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
 
   public async previewApprovedEdit(projectId: string, command: HeadlessProjectEditCommand, sequenceId: string) {
     const preview = await this.previewEdit(projectId, command, sequenceId);
+    return { ...preview, previewToken: this.retainPreview(preview) };
+  }
+
+  private async verifyFeedbackArtifact(input: ReviewFeedback, timeline: TimelineIr) {
+    const { renderId, expectedRevision, projectId, sequenceId } = input;
+    const stale = () => new Error("HEADLESS_FEEDBACK_STALE: re-open the project and review a verified render of the current revision");
+    if (timeline.project.id !== projectId || timeline.sequence.id !== sequenceId || !sameRevision(timeline.revision, expectedRevision)) throw stale();
+    const record = await this.inspectRender(renderId).catch(() => undefined);
+    const plan = (record?.outcome as FramekitRenderAndVerifyResult | undefined)?.plan;
+    const unit = timeline.sequence.frameDuration, rate = plan?.parameters.frameRate;
+    if (!record || record.projectId !== projectId || record.sequenceId !== sequenceId || !isDeepStrictEqual(record.requestedRevision, expectedRevision)
+      || !plan || !isDeepStrictEqual(plan.timeline, timeline) || !unit || !rate
+      || BigInt(unit.value) * BigInt(rate.value) !== BigInt(unit.timescale) * BigInt(rate.timescale)) throw stale();
+    const { observation, status } = await this.reverifyRender(renderId);
+    if (status !== "verified" || observation?.status !== "passed" || observation.fileDigest !== input.artifactDigest
+      || observation.target.projectId !== projectId || observation.target.sequenceId !== sequenceId
+      || !isDeepStrictEqual(observation.revision, expectedRevision) || !isDeepStrictEqual(record, await this.inspectRender(renderId))
+      || !isDeepStrictEqual(timeline, (await this.open(projectId)).timeline)) throw stale();
+  }
+
+  public async previewFeedback(input: ReviewFeedback) {
+    input = structuredClone(input);
+    const { projectId, sequenceId, expectedRevision, decision } = input;
+    const project = await this.open(projectId);
+    await this.verifyFeedbackArtifact(input, project.timeline);
+    if (input.priorFeedbackUndoId) await this.feedbackAncestor(input, project);
+    const feedbackDigest = "sha256:" + hash(stableJson(input));
+    const operations = planReviewFeedback(project.timeline, input, feedbackDigest);
+    const preview = operations.length ? await this.previewEdit(projectId, { schemaVersion: 1, expectedRevision, operations }, sequenceId) : undefined;
+    if (preview && !isDeepStrictEqual(project.timeline, preview.before.timeline)) {
+      throw new Error("HEADLESS_FEEDBACK_STALE: project changed during preview");
+    }
+    // Synchronous check and insertion, including concurrent requests for the same range.
+    for (const [token, entry] of this.approvedEdits) {
+      const prior = entry.feedback;
+      if (!prior || entry.expiresAt <= Date.now() || prior.projectId !== projectId || prior.sequenceId !== sequenceId
+        || !sameRevision(prior.expectedRevision, expectedRevision)) continue;
+      const overlaps = prior.occurrenceId === input.occurrenceId && prior.startFrame < input.endFrame && input.startFrame < prior.endFrame;
+      if (!overlaps && !affectsFeedbackTarget(entry.command.operations, input) && !affectsFeedbackTarget(operations, prior)) continue;
+      if (decision === "reject" && overlaps && prior.startFrame === input.startFrame && prior.endFrame === input.endFrame
+        && prior.renderId === input.renderId && prior.artifactDigest === input.artifactDigest) {
+        this.approvedEdits.delete(token);
+        return { status: "unchanged", decision, withdrawn: true, feedbackDigest };
+      }
+      if (stableJson(prior) === stableJson(input)) throw new Error("HEADLESS_FEEDBACK_DUPLICATE: this change already has a pending preview");
+      throw new Error("HEADLESS_FEEDBACK_CONFLICT: reject the pending change for this range before revising it");
+    }
+    if (!preview) return { status: decision === "adjust" ? "review-required" : "unchanged", decision, feedbackDigest };
+    return { status: "preview", feedbackDigest, feedback: input, ...feedbackDifference(preview), warnings: preview.warnings,
+      previewToken: this.retainPreview(preview, input) };
+  }
+
+  private retainPreview(preview: ProjectEditPreview, feedback?: ReviewFeedback) {
+    const { projectId, sequenceId } = preview.command.target;
     const now = Date.now();
     for (const [token, entry] of this.approvedEdits) if (entry.expiresAt <= now) this.approvedEdits.delete(token);
     while (this.approvedEdits.size >= 256) this.approvedEdits.delete(this.approvedEdits.keys().next().value!);
     const previewToken = `headless-edit-${randomUUID()}`;
-    this.approvedEdits.set(previewToken, { projectId, sequenceId, command: structuredClone(preview.command), baseDigest: timelineIrDigest(preview.before.timeline), resultDigest: timelineIrDigest(preview.after.timeline), expiresAt: now + 10 * 60 * 1000 });
-    return { ...preview, previewToken };
+    this.approvedEdits.set(previewToken, { projectId, sequenceId, feedback: structuredClone(feedback), command: structuredClone(preview.command), baseDigest: timelineIrDigest(preview.before.timeline), resultDigest: timelineIrDigest(preview.after.timeline), expiresAt: now + 10 * 60 * 1000 });
+    return previewToken;
   }
 
   public async executeApprovedEdit(projectId: string, sequenceId: string, previewToken: string, lockedProject?: ProjectStore) {
@@ -519,10 +576,15 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
     }
     // Consume synchronously before the first await so concurrent requests cannot reuse the token.
     this.approvedEdits.delete(previewToken);
-    return this.executeEdit(projectId, entry.command, sequenceId, entry, lockedProject);
+    return this.commitEdit(projectId, entry.command, sequenceId, entry, lockedProject, entry.feedback);
   }
 
   public async executeEdit(projectId: string, command: HeadlessProjectEditCommand, sequenceId: string, approvedDigests?: { baseDigest: string; resultDigest: string }, lockedProject?: ProjectStore) {
+    return this.commitEdit(projectId, command, sequenceId, approvedDigests, lockedProject);
+  }
+
+  private async commitEdit(projectId: string, command: HeadlessProjectEditCommand, sequenceId: string,
+    approvedDigests?: { baseDigest: string; resultDigest: string }, lockedProject?: ProjectStore, feedback?: ReviewFeedback) {
     if (lockedProject && !this.store(projectId).ownsProjectLock(lockedProject)) throw new Error("PROJECT_LOCK_INVALID: project lock is expired or belongs to another project");
     const project = await this.open(projectId);
     const timestamp = this.clock();
@@ -539,21 +601,19 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
       || timelineIrDigest(preview.after.timeline) !== approvedDigests.resultDigest)) {
       throw new Error("HEADLESS_EDIT_PREVIEW_MISMATCH: project or proposed edit differs from the approved preview");
     }
-    const recordId = `undo-${randomUUID()}`;
+    if (feedback) await this.verifyFeedbackArtifact(feedback, preview.before.timeline);
+    const prior = feedback?.priorFeedbackUndoId ? await this.feedbackAncestor(feedback, project) : undefined;
     const afterDigest = timelineIrDigest(preview.after.timeline);
     const record = {
-      version: 1 as const, undoId: recordId, projectId, sequenceId,
+      version: 1 as const, projectId, sequenceId,
+      ...(feedback ? { feedbackDigest: "sha256:" + hash(stableJson(feedback)) } : {}),
       before: preview.before,
       beforeDigest: timelineIrDigest(preview.before.timeline),
       afterDigest,
       afterRevision: { id: `ir:${afterDigest}`, sequence: preview.before.timeline.revision.sequence + 1, timestamp },
     };
-    const directory = join(this.directory, "undo");
-    await mkdir(directory, { recursive: true });
-    const serialized = JSON.stringify({ ...record, checksum: hash(stableJson(record)) });
-    // The client retains this commitment independently of the stored record.
-    const undoId = `${recordId}-${hash(serialized)}`;
-    await writeFile(join(directory, `${recordId}.json`), serialized, { encoding: "utf8", flag: "wx" });
+    const undoId = await this.writeUndo(record);
+    const seriesUndoId = prior ? await this.writeUndo({ ...record, before: prior.before, beforeDigest: prior.beforeDigest }) : undefined;
     const recovery = { projectId, sequenceId, undoId, expectedRevision: record.afterRevision, nextAction: "inspect-before-undo" as const };
     let result: ProjectEditResult;
     try { result = await transaction.execute(editCommand); }
@@ -567,10 +627,28 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
     if (!sameRevision(result.after.timeline.revision, record.afterRevision) || timelineIrDigest(result.after.timeline) !== afterDigest) {
       throw new HeadlessEditUncertainError(recovery);
     }
-    return { ...result, undoId, warnings: editConsequences(result.after.timeline) };
+    return { ...result, undoId, ...(seriesUndoId ? { seriesUndoId } : {}), warnings: editConsequences(result.after.timeline) };
   }
 
-  public async undoEdit(projectId: string, sequenceId: string, undoId: string, expectedRevision: ContextRevision): Promise<HeadlessUndoResult> {
+  private async writeUndo(snapshot: Omit<HeadlessUndoRecord, "undoId" | "checksum">) {
+    const recordId = `undo-${randomUUID()}`;
+    const record = { ...snapshot, undoId: recordId };
+    const directory = join(this.directory, "undo");
+    await mkdir(directory, { recursive: true });
+    const serialized = JSON.stringify({ ...record, checksum: hash(stableJson(record)) });
+    // The client retains this commitment independently of the stored record.
+    const undoId = `${recordId}-${hash(serialized)}`;
+    await writeFile(join(directory, `${recordId}.json`), serialized, { encoding: "utf8", flag: "wx" });
+    return undoId;
+  }
+
+  private async feedbackAncestor(input: ReviewFeedback, current: FramekitProjectDocument) {
+    const prior = await this.readUndo(input.projectId, input.sequenceId, input.priorFeedbackUndoId!, input.expectedRevision, current);
+    if (!prior.feedbackDigest) throw new Error("HEADLESS_UNDO_INVALID: series must continue a feedback edit");
+    return prior;
+  }
+
+  private async readUndo(projectId: string, sequenceId: string, undoId: string, expectedRevision: ContextRevision, current: FramekitProjectDocument) {
     const handle = /^(undo-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})-([0-9a-f]{64})$/.exec(undoId);
     if (!handle) {
       throw new Error("HEADLESS_UNDO_INVALID: invalid Undo identifier");
@@ -588,11 +666,16 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
     } catch {
       throw new Error("HEADLESS_UNDO_INVALID: Undo record is missing or invalid");
     }
-    const current = await this.open(projectId);
     if (current.timeline.sequence.id !== sequenceId || !sameRevision(current.timeline.revision, expectedRevision)
       || !sameRevision(current.timeline.revision, record.afterRevision) || timelineIrDigest(current.timeline) !== record.afterDigest) {
       throw new Error("HEADLESS_UNDO_STALE: current target or revision differs from the recorded edit");
     }
+    return record;
+  }
+
+  public async undoEdit(projectId: string, sequenceId: string, undoId: string, expectedRevision: ContextRevision): Promise<HeadlessUndoResult> {
+    const current = await this.open(projectId);
+    const record = await this.readUndo(projectId, sequenceId, undoId, expectedRevision, current);
     const restored = structuredClone(record.before);
     const timestamp = this.clock();
     restored.metadata.updatedAt = timestamp;
