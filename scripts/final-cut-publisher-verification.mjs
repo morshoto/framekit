@@ -68,6 +68,7 @@ export function verifyAcceptanceFixture(snapshot) {
 }
 
 export async function runPublishStages(call, input, onStage, beforeDispatch = async () => {}, options = {}) {
+  const stopAfterDispatch = options.stopAfterDispatch === true;
   const boundInput = structuredClone(input);
   const { artifactDigest, ...previewInput } = boundInput;
   const preview = structuredClone(await call("artifact.publish.preview", previewInput));
@@ -101,7 +102,7 @@ export async function runPublishStages(call, input, onStage, beforeDispatch = as
     throw new Error(`PUBLISH_DISPATCH_INCOMPLETE: job ${preview.jobId} is ${dispatched?.state ?? "unknown"} (${dispatched?.error?.code ?? "unconfirmed"}); inspect status and do not redispatch`);
   }
   await recordAfterDispatch("dispatched", dispatched, "PUBLISH_DISPATCH_UNCERTAIN");
-  if (options.stopAfterDispatch === true) return dispatched;
+  if (stopAfterDispatch) return dispatched;
   let verified;
   try { verified = structuredClone(await call("artifact.publish.execute", { jobId: preview.jobId, confirm: true, confirmVerification: true })); }
   catch (cause) {
@@ -117,8 +118,8 @@ export async function runPublishStages(call, input, onStage, beforeDispatch = as
       throw new Error(`PUBLISH_SOURCE_INTEGRITY_MISMATCH: job ${preview.jobId} does not preserve the approved source digests; inspect status and do not redispatch`);
     }
   }
-  const recoveryReservation = verified.recoveryReservation ?? dispatched.recoveryReservation;
-  if (recoveryReservation) {
+  const recoveryReservation = dispatched.recoveryReservation ?? verified.recoveryReservation;
+  if (recoveryReservation != null) {
     await recordAfterDispatch("verification-recovery-required", { ...verified, recoveryReservation }, "PUBLISH_RECOVERY_REQUIRED");
     throw new Error(`PUBLISH_RECOVERY_REQUIRED: job ${preview.jobId} has verified readback but native quiescence is unproven; retain the reservation and do not redispatch`);
   }

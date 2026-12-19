@@ -380,11 +380,31 @@ test("publisher stage recorder cannot change the prepared job identity", async (
 });
 
 test("publisher stage recorder cannot erase a recovery reservation", async () => {
-  await assert.rejects(runPublishStages(async (name, args) => {
-    if (name === "artifact.publish.preview") return { jobId: "job-1", state: "awaiting-confirmation", artifactDigest: "a".repeat(64), targetLibraryPath: "/tmp/new.fcpbundle" };
-    if (!args.confirmVerification) return { jobId: "job-1", state: "verification-pending", nextAction: "confirm-verification", delivery: { status: "dispatched" }, recoveryReservation: { reservationId: "reservation-1" } };
+  const input = { artifactPath: "/tmp/source.fcpxml", transactionId: "txn-1", targetLibraryPath: "/tmp/new.fcpbundle", artifactDigest: "a".repeat(64) };
+  const preview = { jobId: "job-1", state: "awaiting-confirmation", artifactDigest: input.artifactDigest, targetLibraryPath: input.targetLibraryPath };
+  const dispatched = { jobId: "job-1", state: "verification-pending", nextAction: "confirm-verification", delivery: { status: "dispatched" } };
+  for (const recoveryReservation of [undefined, false, 0, ""]) {
+    const recorded: unknown[] = [];
+    await assert.rejects(runPublishStages(async (name, args) => {
+      if (name === "artifact.publish.preview") return preview;
+      if (!args.confirmVerification) return { ...dispatched, recoveryReservation: { reservationId: "reservation-1" } };
+      return { jobId: "job-1", state: "verified", result: { verified: true }, recoveryReservation };
+    }, input, (stage, snapshot) => {
+      if (stage === "verification-recovery-required") recorded.push(snapshot.recoveryReservation);
+      delete snapshot.recoveryReservation;
+    }), /PUBLISH_RECOVERY_REQUIRED/);
+    assert.deepEqual(recorded, [{ reservationId: "reservation-1" }]);
+  }
+  const options = { stopAfterDispatch: true };
+  const calls: string[] = [];
+  const result = await runPublishStages(async (name, args) => {
+    calls.push(name);
+    if (name === "artifact.publish.preview") return preview;
+    if (!args.confirmVerification) return dispatched;
     return { jobId: "job-1", state: "verified", result: { verified: true } };
-  }, { artifactPath: "/tmp/source.fcpxml", transactionId: "txn-1", targetLibraryPath: "/tmp/new.fcpbundle", artifactDigest: "a".repeat(64) }, (_stage, snapshot) => { delete snapshot.recoveryReservation; }), /PUBLISH_RECOVERY_REQUIRED/);
+  }, input, () => { options.stopAfterDispatch = false; }, undefined, options);
+  assert.deepEqual(result, dispatched);
+  assert.deepEqual(calls, ["artifact.publish.preview", "artifact.publish.execute"]);
 });
 
 test("publisher handles a missing dispatch response without permitting retry", async () => {
