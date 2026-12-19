@@ -1757,3 +1757,107 @@ test("ranked cuts independently check the decoded peak and abstain on quiet spee
     }
   } finally { await rm(f.dir,{recursive:true,force:true}); }
 });
+
+test("pause policy measures exact thresholds and preserves compliant and explicitly protected gaps", async () => {
+  const f = await fixture();
+  try {
+    const pausePolicy = { minimumGapSeconds:2, targetPauseSeconds:0.5 };
+    const run = (options: typeof pausePolicy & { protectedRanges?: {start:number;end:number}[] }) =>
+      createEditDecisionPlan({...f.request,pausePolicy:options},f.artifacts,verifyLocalMediaSource,f.briefStore,quietCutReader);
+    const accepted = await run(pausePolicy);
+    assert.equal(accepted.status,"available",JSON.stringify(accepted));
+    if (accepted.status !== "available") return;
+    const cut = accepted.plan.decisions.find(item => item.kind === "cut");
+    assert.ok(cut && cut.kind === "cut" && cut.pause);
+    assert.equal(cut.pause.kind,"sentence-break");
+    assert.equal(cut.pause.originalSeconds,2);
+    assert.equal(cut.pause.removedSeconds,1.5);
+    assert.equal(cut.pause.remainingSeconds,0.5);
+    assert.deepEqual([cut.range.start,cut.range.end],[2.2,3.7]);
+    assert.equal(cut.refinement?.status,"unchanged");
+    const changed = {...f.request,pausePolicy:{...pausePolicy,targetPauseSeconds:0.6}};
+    assert.equal((await assertEditDecisionPlanCurrent(changed,accepted.plan,f.artifacts,verifyLocalMediaSource,
+      f.briefStore,quietCutReader)).status,"stale");
+    for (const policy of [{...pausePolicy,minimumGapSeconds:2.001},
+      {...pausePolicy,protectedRanges:[{start:2,end:2.1}]}]) {
+      const held = await run(policy);
+      assert.equal(held.status,"available");
+      if (held.status !== "available") return;
+      assert.ok(!held.plan.decisions.some(d => d.kind === "cut"));
+    }
+    for (const invalid of [{...pausePolicy,targetPauseSeconds:2},{...pausePolicy,minimumGapSeconds:Infinity},
+      {...pausePolicy,protectedRanges:[{start:2.4,end:2.4}]}]) assert.equal((await run(invalid)).status,"unavailable");
+  } finally { await rm(f.dir,{recursive:true,force:true}); }
+});
+
+test("adjacent pauses stay independent, and breaths, non-speech beds and low-energy speech stay for review", async () => {
+  const f = await fixture();
+  try {
+    const words = [...f.record.speech.words,{text:"Again!",start:7,end:8,confidence:0.98}];
+    const speech = {...f.record.speech,words,vadSegments:words.map(({start,end}) => ({kind:"speech" as const,start,end}))};
+    const run = async (extra: {kind:"breath"|"speech";start:number;end:number}[], includeHesitations=false,
+      peak=0, role?: "music") => {
+      await f.index.save({...f.record,speech:{...speech,vadSegments:[...speech.vadSegments,...extra].sort((a,b) => a.start-b.start)}});
+      const speechRef = await pinAnalysisEvidence(f.index,f.artifacts,f.request.speechContext,verifyLocalMediaSource);
+      const vadRef = await pinAnalysisEvidence(f.index,f.artifacts,f.request.vadContext,verifyLocalMediaSource);
+      const snapshot = structuredClone(f.request.snapshot);
+      if (role) Object.assign(snapshot.timeline.clips[0]!,{role});
+      const request = {...f.request,snapshot,speechRef,vadRef,pausePolicy:{minimumGapSeconds:0.8,targetPauseSeconds:0.4,includeHesitations}};
+      const plan = await createEditDecisionPlan(request,f.artifacts,verifyLocalMediaSource,f.briefStore,async () => ({peak,rms:peak/2,channels:1}));
+      assert.equal(plan.status,"available",JSON.stringify(plan));
+
+      return plan.plan.decisions.filter(d => d.kind === "cut" || d.kind === "cut-unavailable");
+    };
+    const both = await run([],true);
+    assert.deepEqual(both.filter(d=> d.kind === "cut").map(d => [d.pause?.kind,d.range.start,d.range.end]),
+      [["sentence-break",2.2,3.8],["hesitation",5.2,6.8]]);
+    const defaults = await run([]);
+    assert.equal(defaults.filter(d=>d.kind === "cut").length,1);
+    assert.ok(defaults.some(d=>d.kind === "cut-unavailable" && d.pause?.kind === "hesitation"));
+    for (const kind of ["breath","speech"] as const) {
+      const plan = await run([{kind,start:2.8,end:3.1}],true);
+      assert.equal(plan.filter(d=>d.kind === "cut").length,1);
+      assert.ok(plan.some(d=>d.kind === "cut-unavailable" && d.pause?.kind === (kind==="breath" ? "breath" : "possible-speech")));
+    }
+    assert.ok(!(await run([],true,0.009)).some(d=>d.kind === "cut"));
+    assert.ok(!(await run([],true,0,"music")).some(d=>d.kind === "cut"));
+  } finally { await rm(f.dir,{recursive:true,force:true}); }
+});
+
+test("a compliant gap, changed sources and impossible pause guards cannot authorize another shortening", async () => {
+  const f = await fixture();
+  try {
+    const frame = { value: "1001", timescale: "30000" };
+    const snapshot = structuredClone(f.request.snapshot);
+    snapshot.timeline.frameDuration = frame;
+    const clip = snapshot.timeline.clips[0]!;
+    clip.durationTime = {value:"270270",timescale:"30000"};
+    clip.duration = 9.009;
+    const pausePolicy = { minimumGapSeconds: 1, targetPauseSeconds: 0.6 };
+    const request = {...f.request,snapshot,pausePolicy};
+    const plan = await createEditDecisionPlan(request,f.artifacts,verifyLocalMediaSource,f.briefStore,quietCutReader);
+    assert.equal(plan.status,"available",JSON.stringify(plan));
+    if (plan.status !== "available") return;
+    const cut = plan.plan.decisions.find(d=>d.kind === "cut");
+    assert.ok(cut && cut.kind === "cut" && cut.pause);
+    assert.ok(cut.pause.remainingSeconds >= 0.6 && cut.pause.remainingSeconds < 0.6+1001/30000);
+    assert.equal(Number(cut.range.durationTime!.value) % 1001,0);
+    const guarded = await createEditDecisionPlan({...request,cutRefinement:{guardFrames:14,maxAdjustmentFrames:10}},
+      f.artifacts,verifyLocalMediaSource,f.briefStore,quietCutReader);
+    assert.equal(guarded.status,"available");
+    if (guarded.status === "available") assert.ok(!guarded.plan.decisions.some(d => d.kind === "cut"));
+    const shortened = [{start:1,end:2},{start:2.6,end:3.6}];
+    const speech = {...f.record.speech,words:f.record.speech.words.map((word,i) => ({...word,...shortened[i]!})),
+      vadSegments:shortened.map(range=>({...range,kind:"speech" as const}))};
+    await f.index.save({...f.record,speech});
+    const speechRef = await pinAnalysisEvidence(f.index,f.artifacts,f.request.speechContext,verifyLocalMediaSource);
+    const vadRef = await pinAnalysisEvidence(f.index,f.artifacts,f.request.vadContext,verifyLocalMediaSource);
+    const compliant = await createEditDecisionPlan({...request,speechRef,vadRef},f.artifacts,verifyLocalMediaSource,
+      f.briefStore,async () => { throw new Error("A compliant gap does not need decoding"); });
+    assert.equal(compliant.status,"available");
+    if (compliant.status === "available") assert.ok(!compliant.plan.decisions.some(d => d.kind === "cut"));
+    await writeFile(f.path,"source changed");
+    assert.equal((await assertEditDecisionPlanCurrent(request,plan.plan,f.artifacts,verifyLocalMediaSource,
+      f.briefStore,quietCutReader)).status,"stale");
+  } finally { await rm(f.dir,{recursive:true,force:true}); }
+});

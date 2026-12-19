@@ -65,26 +65,28 @@ async function probeAudio(source: MediaSourceIdentity, options: { ffprobePath?: 
 
 /** Mirrors source trim, resampling and mono output. Use the full placement
  * for peak protection and only the requested speech windows for RMS. */
-export const readMusicLevels: MusicLevelReader = async ({ source, start, duration, windows }) => {
+export const readMusicLevels: MusicLevelReader = async ({ source, start, duration, windows, preserveChannels }) => {
   try {
     if (!Number.isFinite(start) || start < 0 || !(duration > 0 && duration <= 60)) return;
     const stream = await probeAudio(source, {});
     if (!stream || (stream.channels !== 1 && stream.channels !== 2)) return;
     const rate = HEADLESS_AUDIO_SAMPLE_RATE;
+    const channels = preserveChannels ? stream.channels : 1;
     const { stdout } = await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", [
       "-hide_banner", "-nostdin", "-v", "error", "-i", source.source, "-map", "0:a:0", "-vn",
-      "-af", `atrim=start=${start}:duration=${duration},asetpts=PTS-STARTPTS,aresample=${rate},aformat=channel_layouts=mono`,
+      "-af", `atrim=start=${start}:duration=${duration},asetpts=PTS-STARTPTS,aresample=${rate},aformat=channel_layouts=${channels === 2 ? "stereo" : "mono"}`,
       "-c:a", "pcm_f32le", "-f", "f32le", "pipe:1",
     ], { encoding: "buffer", maxBuffer: MAX_BYTES, timeout: 30_000 });
     await verifyLocalMediaSource(source);
-    if (stdout.length % 4 || Math.abs(stdout.length / 4 - Math.round(duration * rate)) > 2) return;
+    if (stdout.length % (4 * channels) || Math.abs(stdout.length / (4 * channels) - Math.round(duration * rate)) > 2) return;
     let peak = 0; let sum = 0; let count = 0; let index = 0;
     for (let sample = 0; sample < stdout.length / 4; sample++) {
       const value = stdout.readFloatLE(sample * 4);
       if (!Number.isFinite(value)) return;
       peak = Math.max(peak, Math.abs(value));
-      while (windows[index] && sample >= Math.round(windows[index]!.end * rate)) index++;
-      if (windows[index] && sample >= Math.round(windows[index]!.start * rate)) {
+      const position = Math.floor(sample / channels);
+      while (windows[index] && position >= Math.round(windows[index]!.end * rate)) index++;
+      if (windows[index] && position >= Math.round(windows[index]!.start * rate)) {
         sum += value * value;
         count++;
       }

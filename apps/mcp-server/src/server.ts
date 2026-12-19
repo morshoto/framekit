@@ -222,6 +222,11 @@ const decisionPlanSchema = {
   projectId: z.string().min(1), timelineId: z.string().min(1), revision: revisionValueSchema, occurrenceId: z.string().min(1),
   speechRef: analysisRefSchema.optional(), vadRef: analysisRefSchema.optional(), audioRef: analysisRefSchema.optional(),
   pauseMarginSeconds: z.number().min(0.1).max(0.2).optional(),
+  pausePolicy: z.object({
+    minimumGapSeconds: z.number().positive().max(60), targetPauseSeconds: z.number().positive().max(60),
+    includeHesitations: z.boolean().optional(),
+    protectedRanges: z.array(z.object({ start: z.number().nonnegative(), end: z.number().positive() }).strict()).max(100).optional(),
+  }).strict().optional().describe("Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds."),
   includeFillerObservations: z.boolean().optional(),
   cutRefinement: z.object({ guardFrames: z.number().int().min(1).max(30), maxAdjustmentFrames: z.number().int().min(0).max(300) })
     .strict().optional().describe("Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval."),
@@ -2671,7 +2676,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     // A freshly reviewed overlapping edit replaces the old approval scope.
     // Read-only planning and unrelated occurrences leave existing previews alone.
     for (const [token, entry] of decisionCutApprovals) {
-      const superseded = (input.cutRefinement || entry.input.cutRefinement)
+      const superseded = (input.cutRefinement || entry.input.cutRefinement || input.pausePolicy || entry.input.pausePolicy)
         && input.projectId === entry.input.projectId && input.timelineId === entry.input.timelineId
         && input.occurrenceId === entry.input.occurrenceId && isDeepStrictEqual(input.revision, entry.input.revision)
         && originalRange.start < entry.originalRange.end && entry.originalRange.start < originalRange.end
