@@ -968,12 +968,13 @@ Enumerate supported top-level video files in a local directory without mutating 
 
 ### `editor.native.media.import`
 
-Import one local video or audio file into the active Final Cut Browser and wait for a stable media handle.
+Import one approved local file. Source-capable Final Cut automation requires expectedImportTarget and the lowercase SHA-256 expectedSourceDigest.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `path` | `string` | yes | — |
 | `expectedImportTarget` | `object` | no | — |
+| `expectedSourceDigest` | `string` | no | — |
 
 ```json
 {

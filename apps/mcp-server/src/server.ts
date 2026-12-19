@@ -1948,9 +1948,9 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     : { available: false, error: { code: "CAPABILITY_UNAVAILABLE", message: "Final Cut native writes are not configured" } }));
 
   registerValidatedTool(server, "editor.native.media.import", {
-    description: "Import one local video or audio file into the active Final Cut Browser and wait for a stable media handle.",
-    inputSchema: { path: z.string().min(1), expectedImportTarget: nativeImportTargetSchema.optional() },
-  }, async ({ path, expectedImportTarget }, extra) => {
+    description: "Import one approved local file. Source-capable Final Cut automation requires expectedImportTarget and the lowercase SHA-256 expectedSourceDigest.",
+    inputSchema: { path: z.string().min(1), expectedImportTarget: nativeImportTargetSchema.optional(), expectedSourceDigest: z.string().regex(/^[a-f0-9]{64}$/).optional() },
+  }, async ({ path, expectedImportTarget, expectedSourceDigest }, extra) => {
     if (!options.nativeEditor) throw new Error("CAPABILITY_UNAVAILABLE: Final Cut native media import is not configured");
     if (builtinImportUnavailable) {
       await options.canonicalRecovery?.assertClear();
@@ -1960,7 +1960,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       ));
     }
     try {
-      return jsonResult(await options.nativeEditor.importMedia(path, { signal: extra.mcpReq.signal, ...(expectedImportTarget ? { expectedImportTarget } : {}) }));
+      return jsonResult(await options.nativeEditor.importMedia(path, { signal: extra.mcpReq.signal, ...(expectedSourceDigest ? { expectedSourceDigest } : {}), ...(expectedImportTarget ? { expectedImportTarget } : {}) }));
     } catch (error) {
       return nativeMediaImportErrorResult(error);
     }

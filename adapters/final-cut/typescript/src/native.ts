@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { execFile as execFileCallback } from "node:child_process";
-import { access, constants, readdir, stat } from "node:fs/promises";
+import { access, constants, lstat, open, readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, extname, isAbsolute, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -107,6 +107,7 @@ export function serializeNativeFinalCutMediaImportError(error: unknown): NativeF
 }
 
 export interface NativeFinalCutMediaImportResult {
+  sourceDigest: string;
   mediaHandle: string;
   sourcePath: string;
   sourceIdentity: string;
@@ -137,6 +138,7 @@ export class NativeFinalCutMediaImportDirectoryError extends Error {
 export const SUPPORTED_VIDEO_EXTENSIONS = Object.freeze([".m4v", ".mov", ".mp4"]);
 
 export interface NativeFinalCutMediaImportDirectoryFile {
+  sourceDigest: string;
   sourcePath: string;
   name: string;
   kind: "video";
@@ -741,6 +743,7 @@ export interface NativeFinalCutImportSourceObserver {
   observeImportedSource(sourceIdentity: string): Promise<{
     sourceIdentity: string;
     originalSourcePath: string;
+    online: boolean;
     target: NativeFinalCutImportTarget;
   }>;
 }
@@ -766,6 +769,7 @@ export interface NativeFinalCutAutomationOptions {
 }
 
 export interface NativeFinalCutRequestOptions {
+  expectedSourceDigest?: string;
   signal?: AbortSignal;
   expectedImportTarget?: NativeFinalCutImportTarget;
 }
@@ -1346,7 +1350,7 @@ export class FinalCutNativeAutomationAdapter implements NativeFinalCutEditor {
         stage: "pre-import-browser-discovery", elapsedMs: 0, stageElapsedMs: 0, partialImportPossible: false,
       });
     }
-    return this.withNativeUi(() => this.importMediaNative(sourcePath, expectedTarget), options.signal);
+    return this.withNativeUi(() => this.importMediaNative(sourcePath, expectedTarget, options.expectedSourceDigest), options.signal);
   }
 
   public async previewImportMediaDirectory(directoryPath: string, options: NativeFinalCutRequestOptions = {}): Promise<NativeFinalCutMediaImportDirectoryPreview> {
@@ -1358,7 +1362,7 @@ export class FinalCutNativeAutomationAdapter implements NativeFinalCutEditor {
     const trimmedPath = directoryPath.trim();
     if (!trimmedPath) throw new Error("INVALID_OPERATION: local media directory path cannot be empty");
     const normalizedPath = resolveLocalPath(trimmedPath, this.homeDirectory);
-    const snapshot = await snapshotSupportedVideoFiles(normalizedPath);
+    const snapshot = await snapshotSupportedVideoFiles(normalizedPath, this.requestContext.getStore()?.signal);
     const expectedImportTarget = normalizeNativeImportTarget(this.requestContext.getStore()?.expectedImportTarget);
     const expiresAt = this.now() + 30_000;
     const previewToken = opaqueHandle("media-directory-preview");
@@ -1391,7 +1395,7 @@ export class FinalCutNativeAutomationAdapter implements NativeFinalCutEditor {
     return this.withNativeUi(() => this.executeImportMediaDirectoryNative(previewToken, confirm), options.signal);
   }
 
-  private async importMediaNative(sourcePath: string, approvedTarget: NativeFinalCutImportTarget): Promise<NativeFinalCutMediaImportResult> {
+  private async importMediaNative(sourcePath: string, approvedTarget: NativeFinalCutImportTarget, expectedDigest?: string): Promise<NativeFinalCutMediaImportResult> {
     this.assertEnabled();
     const importStartedAt = this.now();
     let stage: NativeFinalCutMediaImportStage = "pre-import-browser-discovery";
@@ -1426,15 +1430,22 @@ export class FinalCutNativeAutomationAdapter implements NativeFinalCutEditor {
     try {
       const observer = this.importSourceObserver;
       if (!observer) return fail("CAPABILITY_UNAVAILABLE", "independent original source observation is unavailable", false);
+      if (!expectedDigest || !/^[a-f0-9]{64}$/.test(expectedDigest)) {
+        return fail("FINAL_CUT_NATIVE_MEDIA_IMPORT_SOURCE_MISMATCH", "an approved source SHA-256 digest is required", false);
+      }
+      const signal = this.requestContext.getStore()?.signal;
+      const approved = await importSourceEvidence(normalizedPath, signal);
+      if (approved.digest !== expectedDigest) {
+        return fail("FINAL_CUT_NATIVE_MEDIA_IMPORT_SOURCE_MISMATCH", "source bytes do not match approval", false);
+      }
       const expectedTarget = normalizeNativeImportTarget(await observer.captureTarget());
       if (!expectedTarget) return fail("CAPABILITY_UNAVAILABLE", "independent native import target observation is unavailable", false);
       if (!sameNativeImportTarget(approvedTarget, expectedTarget)) return fail("TARGET_MISMATCH", "observed native import target does not match approval", false);
       const beforeDiscoveryDeadline = this.now() + this.mediaImportDiscoveryTimeoutMs;
       await this.ensureBrowserReady(beforeDiscoveryDeadline, "FINAL_CUT_NATIVE_MEDIA_IMPORT_DISCOVERY_TIMEOUT");
-      const beforeMatches = await this.searchMediaNative(name, beforeDiscoveryDeadline, "FINAL_CUT_NATIVE_MEDIA_IMPORT_DISCOVERY_TIMEOUT");
+      const beforeMatches = await this.searchMediaNative(name, beforeDiscoveryDeadline, "FINAL_CUT_NATIVE_MEDIA_IMPORT_DISCOVERY_TIMEOUT", false);
       const beforeIdentities = new Set(
         beforeMatches
-          .filter((match) => match.name.toLowerCase() === name.toLowerCase())
           .map((match) => browserMediaIdentity(match))
           .filter((identity): identity is string => Boolean(identity)),
       );
@@ -1452,6 +1463,9 @@ export class FinalCutNativeAutomationAdapter implements NativeFinalCutEditor {
         return fail("TARGET_MISMATCH", "native import target changed during Browser discovery", false);
       }
 
+      if (approved.identity !== await importSourceIdentity(normalizedPath)) {
+        return fail("FINAL_CUT_NATIVE_MEDIA_IMPORT_SOURCE_MISMATCH", "source changed during Browser discovery", false);
+      }
       beginStage("native-import-ui");
       partialImportPossible = true;
       try {
@@ -1463,10 +1477,10 @@ export class FinalCutNativeAutomationAdapter implements NativeFinalCutEditor {
       beginStage("post-import-browser-discovery");
       const discoveryDeadline = this.now() + this.mediaImportDiscoveryTimeoutMs;
       let sawPreExistingMatch = false;
-      while (this.now() <= discoveryDeadline) {
+      while (this.now() < discoveryDeadline) {
         let matches: NativeFinalCutMediaMatch[] = [];
         try {
-          matches = await this.searchMediaNative(name, discoveryDeadline, "FINAL_CUT_NATIVE_MEDIA_IMPORT_DISCOVERY_TIMEOUT");
+          matches = await this.searchMediaNative(name, discoveryDeadline, "FINAL_CUT_NATIVE_MEDIA_IMPORT_DISCOVERY_TIMEOUT", false);
         } catch (error) {
           const code = nativeMediaImportErrorCode(error);
           const diagnostics = code === "FINAL_CUT_NATIVE_MEDIA_IMPORT_DISCOVERY_TIMEOUT"
@@ -1502,20 +1516,33 @@ export class FinalCutNativeAutomationAdapter implements NativeFinalCutEditor {
           // not evidence that the item actually references the original source.
           const observed = await observer.observeImportedSource(identity);
           const observedTarget = normalizeNativeImportTarget(observed?.target);
-          const currentTarget = normalizeNativeImportTarget(await observer.captureTarget());
-          if (!observed || observed.sourceIdentity !== identity
+          if (!observed || observed.online !== true || observed.sourceIdentity !== identity
             || typeof observed.originalSourcePath !== "string" || !isAbsolute(observed.originalSourcePath)
             || observed.originalSourcePath !== normalizedPath
-            || !sameNativeImportTarget(expectedTarget, observedTarget)
-            || !sameNativeImportTarget(expectedTarget, currentTarget)) {
+            || !sameNativeImportTarget(expectedTarget, observedTarget)) {
             return fail("FINAL_CUT_NATIVE_MEDIA_IMPORT_SOURCE_MISMATCH", "independent original source or native target observation does not match the approved import", true);
           }
+          const verified = await importSourceEvidence(normalizedPath, signal);
+          if (approved.identity !== verified.identity || verified.digest !== expectedDigest) {
+            return fail("FINAL_CUT_NATIVE_MEDIA_IMPORT_SOURCE_MISMATCH", "original source changed during import", true);
+          }
+          const currentTarget = normalizeNativeImportTarget(await observer.captureTarget());
+          if (!sameNativeImportTarget(expectedTarget, currentTarget)) {
+            return fail("FINAL_CUT_NATIVE_MEDIA_IMPORT_SOURCE_MISMATCH", "native target changed during source verification", true);
+          }
+          // The independent target read can yield after hashing. Do not issue
+          // a handle for an original that changed while that read was pending.
+          if (approved.identity !== await importSourceIdentity(normalizedPath)) {
+            return fail("FINAL_CUT_NATIVE_MEDIA_IMPORT_SOURCE_MISMATCH", "source changed during final target verification", true);
+          }
+          signal?.throwIfAborted();
           const mediaHandle = this.stableMediaHandle(identity);
           const stableMatch = { ...match, handle: mediaHandle };
           this.stableMediaHandles.set(identity, mediaHandle);
           this.mediaHandles.set(mediaHandle, stableMatch);
           return {
             mediaHandle,
+            sourceDigest: verified.digest,
             sourcePath: normalizedPath,
             sourceIdentity: identity,
             name,
@@ -1536,7 +1563,7 @@ export class FinalCutNativeAutomationAdapter implements NativeFinalCutEditor {
       }
       fail("FINAL_CUT_NATIVE_MEDIA_IMPORT_DISCOVERY_TIMEOUT", `Final Cut imported ${name}, but Browser Accessibility did not expose a stable media identity before the ${this.mediaImportDiscoveryTimeoutMs}ms discovery deadline`, true, diagnostics);
     } catch (error) {
-      if (error instanceof NativeFinalCutMediaImportError) throw error;
+      if (error instanceof NativeFinalCutMediaImportError && error.details.partialImportPossible === partialImportPossible) throw error;
       fail(nativeMediaImportErrorCode(error), nativeErrorMessage(error), partialImportPossible);
     }
     return fail("FINAL_CUT_NATIVE_AUTOMATION_FAILED", "native media import ended without a result", partialImportPossible);
@@ -1552,7 +1579,7 @@ export class FinalCutNativeAutomationAdapter implements NativeFinalCutEditor {
     if (!preview) throw new Error("FINAL_CUT_NATIVE_PREVIEW_STALE: unknown media directory preview");
     this.mediaImportDirectoryPreviews.delete(previewToken);
     if (this.now() > preview.expiresAt) throw new Error("FINAL_CUT_NATIVE_PREVIEW_STALE: media directory preview has expired");
-    await assertMediaImportDirectoryPreviewFresh(preview);
+    await assertMediaImportDirectoryPreviewFresh(preview, this.requestContext.getStore()?.signal);
 
     const results: NativeFinalCutMediaImportDirectoryFileResult[] = [];
     let stopped = false;
@@ -1562,7 +1589,7 @@ export class FinalCutNativeAutomationAdapter implements NativeFinalCutEditor {
         continue;
       }
       try {
-        const media = await this.importMedia(file.sourcePath, { expectedImportTarget: preview.expectedImportTarget });
+        const media = await this.importMedia(file.sourcePath, { expectedImportTarget: preview.expectedImportTarget, expectedSourceDigest: file.sourceDigest });
         results.push({
           sourcePath: file.sourcePath,
           name: file.name,
@@ -1616,7 +1643,7 @@ export class FinalCutNativeAutomationAdapter implements NativeFinalCutEditor {
     return this.withNativeUi(() => this.searchMediaNative(query), options.signal);
   }
 
-  private async searchMediaNative(query: string, deadline?: number, timeoutCode = "FINAL_CUT_NATIVE_SEARCH_TIMEOUT"): Promise<NativeFinalCutMediaMatch[]> {
+  private async searchMediaNative(query: string, deadline?: number, timeoutCode = "FINAL_CUT_NATIVE_SEARCH_TIMEOUT", publishHandles = true): Promise<NativeFinalCutMediaMatch[]> {
     this.assertEnabled();
     if (!query.trim()) throw new Error("INVALID_OPERATION: media search query cannot be empty");
     if (/[\0\r\n\x1e\x1f]/.test(query)) throw new Error("INVALID_OPERATION: unsupported Browser query control character");
@@ -1638,6 +1665,9 @@ export class FinalCutNativeAutomationAdapter implements NativeFinalCutEditor {
         const diagnostics = await this.readBrowserMediaDiagnostics(query);
         throw new Error(`FINAL_CUT_NATIVE_MEDIA_ID_UNAVAILABLE: matching Browser media has no AXIdentifier${diagnostics ? `; diagnostics=${diagnostics}` : ""}`);
       }
+      // Import discovery must not publish a usable handle until independent
+      // original-source and target verification has completed.
+      if (!publishHandles) return rawMatches;
       const matches = rawMatches.map(match => {
         const identity = browserMediaIdentity(match)!;
         const stableHandle = this.stableMediaHandles.get(identity) ?? this.stableMediaHandle(identity);
@@ -7390,7 +7420,7 @@ function resolveLocalPath(sourcePath: string, homeDirectory = homedir()): string
   return resolve(trimmed);
 }
 
-async function enumerateSupportedVideoFiles(directoryPath: string): Promise<NativeFinalCutMediaImportDirectoryFile[]> {
+async function enumerateSupportedVideoFiles(directoryPath: string): Promise<Omit<NativeFinalCutMediaImportDirectoryFile, "sourceDigest">[]> {
   let details;
   try {
     details = await stat(directoryPath);
@@ -7427,15 +7457,40 @@ async function enumerateSupportedVideoFiles(directoryPath: string): Promise<Nati
   return files;
 }
 
-async function snapshotSupportedVideoFiles(directoryPath: string): Promise<{
+/** Local evidence only. Receiver-side fencing is still required during application. */
+async function importSourceEvidence(path: string, signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const before = await file.stat({ bigint: true });
+    if (!before.isFile()) throw new Error("not a regular file");
+    const hash = createHash("sha256");
+    for await (const chunk of file.createReadStream({ autoClose: false, signal })) hash.update(chunk);
+    const identity = [before.dev, before.ino, before.size, before.mtimeNs, before.ctimeNs].join("/");
+    if (identity !== await importSourceIdentity(path)) throw new Error("source changed during hashing");
+    return { identity, digest: hash.digest("hex") };
+  } finally {
+    await file.close();
+  }
+}
+
+async function importSourceIdentity(path: string): Promise<string> {
+  const current = await lstat(path, { bigint: true });
+  if (!current.isFile()) throw new Error("not a regular file");
+  return [current.dev, current.ino, current.size, current.mtimeNs, current.ctimeNs].join("/");
+}
+
+async function snapshotSupportedVideoFiles(directoryPath: string, signal?: AbortSignal): Promise<{
   files: NativeFinalCutMediaImportDirectoryFile[];
   fileIdentities: Map<string, NativeFinalCutMediaImportDirectoryFileIdentity>;
 }> {
-  const files = await enumerateSupportedVideoFiles(directoryPath);
+  const entries = await enumerateSupportedVideoFiles(directoryPath);
+  const files: NativeFinalCutMediaImportDirectoryFile[] = [];
   const fileIdentities = new Map<string, NativeFinalCutMediaImportDirectoryFileIdentity>();
-  for (const file of files) {
+  for (const file of entries) {
     try {
       const details = await stat(file.sourcePath);
+      files.push({ ...file, sourceDigest: (await importSourceEvidence(file.sourcePath, signal)).digest });
       await access(file.sourcePath, constants.R_OK);
       if (!details.isFile()) throw new Error("path is not a file");
       fileIdentities.set(file.sourcePath, {
@@ -7454,10 +7509,11 @@ async function snapshotSupportedVideoFiles(directoryPath: string): Promise<{
 
 async function assertMediaImportDirectoryPreviewFresh(
   preview: NativeFinalCutMediaImportDirectoryPreviewRecord,
+  signal?: AbortSignal,
 ): Promise<void> {
   let current: Awaited<ReturnType<typeof snapshotSupportedVideoFiles>>;
   try {
-    current = await snapshotSupportedVideoFiles(preview.directoryPath);
+    current = await snapshotSupportedVideoFiles(preview.directoryPath, signal);
   } catch (error) {
     throw new Error(`FINAL_CUT_NATIVE_PREVIEW_STALE: media directory contents changed after preview (${String(error)})`);
   }
@@ -7467,7 +7523,8 @@ async function assertMediaImportDirectoryPreviewFresh(
       const currentFile = current.files[index];
       return currentFile?.sourcePath === file.sourcePath
         && currentFile.name === file.name
-        && currentFile.kind === file.kind;
+        && currentFile.kind === file.kind
+        && currentFile.sourceDigest === file.sourceDigest;
     });
   if (!sameFileSet) {
     throw new Error("FINAL_CUT_NATIVE_PREVIEW_STALE: media directory contents changed after preview");
