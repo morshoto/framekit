@@ -87,7 +87,9 @@ export function compareTakes(mapping: SpeechOccurrenceMapping, sourceDigest: str
   // A mismatched inner close cannot release a surrounding quotation.
   const pairs = new Map([["「","」"],["『","』"],["“","”"],["‘","’"],["«","»"],["‹","›"]]);
   const closers: string[] = [];
-  const quoted = words.map(({word}) => {
+  const lastSingleClose = new Map<string, number>();
+  const quoted: boolean[] = [];
+  for (const {word} of words) {
     let protect = closers.length > 0;
     const chars = [...word.text.trim()];
     for (const [i,ch] of chars.entries()) {
@@ -104,11 +106,18 @@ export function compareTakes(mapping: SpeechOccurrenceMapping, sourceDigest: str
       protect = true;
       const straight = ch==='"' || ch==="'";
       if (straight && !before && after) closers.push(ch);
-      else if (closers.at(-1)===ch) closers.pop();
-      else if (straight && !before) closers.push(ch);
+      else if (closers.at(-1)===ch) {
+        closers.pop();
+        if (ch==="'" || ch==="’") lastSingleClose.set(ch,quoted.length);
+      } else if (lastSingleClose.has(ch) && !after && (i > 0 || !straight)) {
+        // In ‘the editors’ um choice.’ the first close might be a possessive.
+        // Protect the disputed span, then resume at the next unquoted word.
+        quoted.fill(true,lastSingleClose.get(ch));
+        lastSingleClose.delete(ch);
+      } else if (straight && !before) closers.push(ch);
     }
-    return protect;
-  });
+    quoted.push(protect);
+  }
   const transcript = (tokens: string[]) => tokens.join(tokens.some(token =>
     /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u.test(token)) ? "" : " ");
   const span = ([first,end]: Interval): Span => {
