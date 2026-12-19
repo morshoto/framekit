@@ -193,6 +193,57 @@ test('trusted policy reports failures on head and merge commits', async () => {
 	]);
 });
 
+test('trusted CodeQL publisher waits only for an absent matching base report and rechecks the entire policy', async (t) => {
+	const { evaluatePullRequest } = await import(
+		new URL('../../../.github/codeql/post-codeql-policy-check.mjs', import.meta.url).href
+	);
+	const head = 'a'.repeat(40), merge = 'b'.repeat(40), base = 'c'.repeat(40);
+	const pull = { state: 'open', draft: false, base: { ref: 'main', sha: base }, head: { sha: head }, merge_commit_sha: merge };
+	for (const scenario of ['arrived', 'timeout', 'head', 'merge', 'branch', 'ref', 'draft', 'failed', 'no rules', 'HTTP', 'missing PR', 'changed SARIF']) {
+		await t.test(scenario, async (t) => {
+			const states: string[] = [];
+			const waits: number[] = [];
+			let alertReads = 0;
+			t.mock.method(globalThis, 'fetch', async (input: string | URL | Request, init?: RequestInit) => {
+				const url = new URL(String(input));
+				const retry = Boolean(waits.length);
+				if (url.pathname.endsWith('/pulls/7')) {
+					if (retry && scenario === 'head') return Response.json({ ...pull, head: { sha: base } });
+					if (retry && scenario === 'merge') return Response.json({ ...pull, merge_commit_sha: head });
+					if (retry && scenario === 'ref') return Response.json({ ...pull, base: { ref: 'replacement', sha: base } });
+					return Response.json({ ...pull, draft: retry && scenario === 'draft' });
+				}
+				if (url.pathname.includes('/branches/')) return Response.json({ commit: { sha: retry && scenario === 'branch' ? head : base } });
+				if (url.pathname.endsWith('/code-scanning/alerts')) { alertReads++; return Response.json([]); }
+				if (url.pathname.endsWith('/analyses/42')) {
+					return Response.json({ runs: retry && scenario === 'changed SARIF' ? [] : [{ tool: { driver: { name: 'CodeQL' } }, results: [] }] });
+				}
+				if (url.pathname.endsWith('/code-scanning/analyses')) {
+					const ref = url.searchParams.get('ref');
+					const scan = { id: 42, ref, category: '/language:javascript-typescript', tool: { name: 'CodeQL' }, rules_count: 87, results_count: 0 };
+					if (ref === 'refs/pull/7/merge') return Response.json(scenario === 'missing PR' ? [] : [{ ...scan, commit_sha: merge }]);
+					if (scenario === 'HTTP') return new Response(null, { status: 403 });
+					if (scenario === 'failed') return Response.json([{ ...scan, commit_sha: base, error: 'failed' }]);
+					if (scenario === 'no rules') return Response.json([{ ...scan, commit_sha: base, rules_count: 0 }]);
+					return Response.json([{ ...scan, commit_sha: retry && scenario !== 'timeout' ? base : 'previous' }]);
+				}
+				if (url.pathname.includes('/statuses/')) {
+					states.push(JSON.parse(String(init?.body)).state);
+					return Response.json({});
+				}
+				throw new Error('Unexpected route');
+			});
+			await evaluatePullRequest({ apiUrl: 'https://api.github.com', repository: 'o/r', token: 'test',
+				workflowRun: { head_sha: head, conclusion: 'success' }, pullRequestNumber: 7, expectedHeadSha: head },
+				async (delay: number) => { waits.push(delay); });
+			const outcome = scenario === 'arrived' ? 'success' : 'failure';
+			assert.deepEqual(states, ['pending', 'pending', outcome, outcome]);
+			assert.deepEqual(waits, ['failed', 'no rules', 'HTTP', 'missing PR'].includes(scenario) ? [] : [30_000]);
+			if (scenario === 'arrived') assert.equal(alertReads, 2);
+		});
+	}
+});
+
 test('trusted policy reports success only after current analysis is verified', async () => {
 	const { evaluatePullRequest } = await import(
 		new URL('../../../.github/codeql/post-codeql-policy-check.mjs', import.meta.url).href
@@ -318,6 +369,8 @@ test('release analysis must map every SARIF finding to a GitHub alert', async ()
 		new URL('../../../.github/codeql/sarif-evidence.mjs', import.meta.url).href
 	) as { extractCodeQLAlertNumbers: (sarif: unknown, resultsCount: number) => number[] };
 	const sarif = { runs: [{ tool: { driver: { name: 'CodeQL' } }, results: [{ properties: { 'github/alertNumber': 6 } }] }] };
+	assert.throws(() => extractCodeQLAlertNumbers({ runs: [] }, 0), /unavailable/i);
+	assert.deepEqual(extractCodeQLAlertNumbers({ runs: [{ tool: { driver: { name: 'CodeQL' } }, results: [] }] }, 0), []);
 	assert.deepEqual(extractCodeQLAlertNumbers(sarif, 1), [6]);
 	assert.throws(() => extractCodeQLAlertNumbers(sarif, 2), /result count/i);
 	assert.throws(() => extractCodeQLAlertNumbers({ runs: [{ tool: { driver: { name: 'CodeQL' } }, results: [{}] }] }, 1), /alert number/i);
