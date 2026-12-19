@@ -438,6 +438,41 @@ apart from line breaks. The preview shows the new duration. Regrouped cues,
 changed text with changed timing, or other timing changes require a separate
 edit. Titles that only touch at a boundary are allowed.
 
+If a reviewer hears speech missing from the pinned transcript, add an
+`insertions` array to the basic `caption` request. The following example assumes
+a 30 fps occurrence starting at zero in both the source and the sequence.
+Each time uses seconds expressed as `value / timescale`.
+
+```json
+{
+  "insertions": [
+    {
+      "text": "abstract",
+      "sourceStartTime": { "value": "15", "timescale": "30" },
+      "sequenceStartTime": { "value": "15", "timescale": "30" },
+      "durationTime": { "value": "18", "timescale": "30" },
+      "uncertaintySeconds": 0.034,
+      "reviewed": true
+    }
+  ]
+}
+```
+
+Review the word and both boundaries against the original recording before
+setting `reviewed`. This field records the caller's assertion. Framekit cannot
+authenticate the reviewer or verify the supplied text. Report the estimated
+boundary uncertainty in seconds. Use up to 100 spans with explicit line breaks
+inside the requested layout limits. Sequence timing must be frame-aligned,
+map exactly into the selected occurrence and avoid all transcript words
+(including omitted ones) and other insertions.
+
+Inspect `group.insertion` in the decision plan and `insertions` in the preview.
+Each manual cue keeps its exact reviewed duration even when readability limits
+are unmet. Cuts in this plan that overlap a manual cue or its uncertainty are
+withheld. The pinned transcript stays unchanged. Existing titles still require
+an explicit matching replacement. If text, timing, evidence or the project
+changes, replan and review a fresh preview before separate approval.
+
 To omit a recognized word from the displayed captions, provide its pinned
 transcript index in `caption.omitWordIndices`. The decision plan retains the
 original word, confidence, source and sequence timing, and analysis reference
