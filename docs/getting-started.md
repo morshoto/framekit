@@ -449,6 +449,22 @@ words with no representable frame remain unavailable.
 These operations affect only the Framekit-owned headless timeline and do not
 prove editable native Final Cut titles or continuous media-file fencing.
 
+For a measured static background level, pass a pinned `vadRef` and
+`music.measuredGain: { "targetDifferenceDb": 16 }` to the decision planner.
+Omit `music.gainDb` to use the recommendation. An explicit gain wins and is
+identified as manual. The target is 6–30 dB below dialogue (default 16).
+Review `musicPlan.gainRecommendation` for speech-window RMS levels, confidence,
+the proposed gain and estimated peak headroom. It requires at least 0.5 s of
+speech under one placement of up to 60 s within one VAD-covered occurrence.
+The local decoder supports one zero-offset mono or stereo stream per source.
+The estimate includes occurrence gains and budgets conservatively for up to
+eight other static beds, including repeated music. Missing evidence, silence or
+an exhausted level budget can withhold a recommendation. The planner never
+boosts a bed or recommends less than −60 dB. Listen to the rendered mix to
+check speech clarity and clipping. Source sound can include noise or other
+music, and the 3 dB sample-peak margin cannot guarantee encoded peaks.
+This option does not apply ducking.
+
 For a proposed background-music placement, call
 `headless.decision.preview-music` with the same planning inputs and returned
 `planDigest`. Supply frame-aligned rational `startTime` and `durationTime` in
@@ -709,6 +725,49 @@ titles may need a bound-font edit before a separate render or export. The export
 on the Final Cut target remains unverified. The resulting file is a candidate
 for manual import: artifact verification does not prove Final Cut import,
 playback, editability, or video export.
+
+### Place a still or picture-in-picture overlay
+
+Register a single-frame PNG (including alpha), JPEG or silent video with
+`headless.media.register`. After placing the primary clip, pass an operation
+like this to `headless.edit.approved-preview` with the latest revision.
+Substitute the registered media ID and the primary occurrence ID.
+
+```json
+{
+  "type": "insert-occurrence",
+  "occurrence": {
+    "id": "logo-1", "name": "Logo", "role": "video", "track": 2,
+    "mediaId": "registered-logo", "attachedTo": "primary-1",
+    "startTime": { "value": "1", "timescale": "1" },
+    "durationTime": { "value": "2", "timescale": "1" },
+    "transform": { "scaleX": 0.5, "scaleY": 0.5, "positionX": 400, "positionY": 200 }
+  }
+}
+```
+
+The interval starts in sequence time and excludes its end. Keep both ends
+on the sequence frame grid and inside one primary clip. Stills use the
+occurrence duration with zero source offset. Picture-in-picture needs a
+single silent video stream at the sequence frame rate and a frame-aligned
+source offset. Use the same frame rate for output. Rotation, animated images
+and transitions with overlays are unsupported.
+
+Scale multiplies source dimensions. Use equal factors to preserve aspect
+ratio. Offsets move the center in output pixels, right and up positive.
+Higher positive tracks draw on top. Avoid overlapping items on the same
+track. Edges outside the canvas are cropped. Review the proposed placement
+before passing the single-use token and explicit approval to
+`headless.edit.approved-execute`.
+
+Render with `headless.render`. Verification compares decoded RGB samples
+against independently decoded layers on the first and last active frames.
+It can return unavailable for fully obscured layers, insufficient visible
+pixels, more than 32 overlays, frames above 4096 × 2160 pixels in area or a
+30-second decode budget overrun. Review the actual result with
+`headless.render.frames`. For FCPXML use matching primary dimensions as the
+output canvas. Export rejects mixed primary dimensions and combinations
+with titles or transitions. XML verification does not establish native import.
 
 ### Optional analysis providers
 

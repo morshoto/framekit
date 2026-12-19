@@ -1436,3 +1436,105 @@ async function meanVolume(videoPath: string, directory: string, label: string): 
   assert.ok(match, `volumedetect did not produce mean volume for ${label}`);
   return Number(match[1]);
 }
+
+test("connected stills preserve alpha, pixel position, layer order and frame boundaries", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-overlay-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await mediaFixtures.copyTo(directory);
+  const source = await timeline(join(directory, "fixture-red-440hz.mp4"), join(directory, "fixture-blue-880hz.mp4"));
+  source.sequence.titles = [];
+  source.sequence.transitions = [];
+  delete source.sequence.occurrences[0]!.transform;
+  source.sequence.occurrences[0]!.sourceStartTime = { value: "1", timescale: "5" };
+  const probe = new FfmpegMediaMetadataProbe();
+  for (const [id, color] of [["lower", "blue"], ["upper", "white@0.5"]] as const) {
+    const path = join(directory, id + ".png");
+    await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=" + color + ":s=80x40,format=rgba", "-frames:v", "1", "-threads", "1", path]);
+    const metadata = await probe.probe(path);
+    assert.equal(metadata.stillImage, true);
+    source.resources.push({ id, name: id, sourceKind: "local-file", source: path, sourceDigest: await digest(path), mediaKind: "image", metadata });
+    source.sequence.occurrences.unshift({ id, name: id, mediaId: id, track: id === "lower" ? 1 : 2, role: "video", attachedTo: "occurrence-red",
+      transform: { scaleX: 0.5, scaleY: 0.5, positionX: -90, positionY: 45 },
+      startTime: { value: id === "lower" ? "6" : "9", timescale: "30" }, durationTime: { value: id === "lower" ? "12" : "3", timescale: "30" } });
+  }
+  const renderer = new FfmpegTimelineRenderer();
+  const output = join(directory, "overlay.mp4");
+  const request = () => createFramekitRenderRequest({ timeline: source, target: { projectId: source.project.id, sequenceId: source.sequence.id }, parameters: parameters(output) });
+  const plan = createFramekitRenderPlan(request(), renderer.capabilities(request()));
+  const result = await renderer.render(plan);
+  const verified = await new FfmpegRenderVerifier().verify(plan, result);
+  assert.equal(verified.status, "passed");
+  assert.equal(verified.checks.filter(check => check.name === "overlay-appearance" && check.passed).length, 2);
+  for (const n of [5, 6, 8, 9, 11, 12, 17, 18]) {
+    const frame = await frameAt(output, n / 30, directory, "boundary-" + n);
+    const { r, g, b } = ppmPixel(frame, 70, 45);
+    if (n < 6 || n >= 18) assert.ok(r > 180 && b < 50);
+    else if (n >= 9 && n < 12) assert.ok(r > 90 && r < 160 && g > 90 && b > 210);
+    else assert.ok(b > 190 && r < 50);
+    for (const [x, y] of [[44, 45], [96, 45], [70, 29], [70, 61]] as const) assert.ok(ppmPixel(frame, x, y).r > 180);
+  }
+  for (const resource of source.resources) assert.equal(await digest(resource.source!), resource.sourceDigest);
+  const compile = () => compileTimelineIrToFcpxml(source, { target: { provider: "final-cut", libraryUid: "library", eventUid: "event", projectUid: "project", sequenceUid: "sequence" } });
+  const xml = compile();
+  const placed = source.sequence.occurrences.splice(0, 2);
+  assert.match(compile().xml, /<format id="r1"[^>]*width="320" height="180"/);
+  source.sequence.occurrences.unshift(...placed);
+  placed[0]!.transform!.positionX = 5000;
+  assert.throws(compile, /invalid overlay rectangle/);
+  placed[0]!.transform!.positionX = -90;
+  assert.match(xml.xml, /name="upper" offset="1\/2s" duration="1\/10s" lane="2"/);
+  assert.match(xml.xml, /<adjust-conform type="none" \/>\s*<adjust-transform position="-50 25" scale="0.5 0.5" \/>/);
+  assert.ok(xml.coverage.exact.includes("image-overlays"));
+  const bare = structuredClone(source);
+  bare.sequence.occurrences = bare.sequence.occurrences.filter(item => item.track === 0);
+  const bareRequest = createFramekitRenderRequest({ timeline: bare, target: request().target,
+    parameters: parameters(join(directory, "missing-overlay.mp4")) });
+  const missing = await renderer.render(createFramekitRenderPlan(bareRequest, renderer.capabilities(bareRequest)));
+  const wrong = await new FfmpegRenderVerifier().verify(plan, { ...result, output: missing.output });
+  assert.equal(wrong.status, "failed");
+  assert.ok(wrong.checks.some(check => check.name === "overlay-appearance" && !check.passed));
+  const upper = source.sequence.occurrences[0]!;
+  upper.startTime = { value: "1", timescale: "100" };
+  assert.throws(request, /frame aligned/);
+  upper.startTime = { value: "29", timescale: "30" };
+  assert.throws(request, /outside.*anchor/);
+});
+
+test("silent picture-in-picture follows source time, clips at canvas edges and rejects ambiguous layering", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-pip-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await mediaFixtures.copyTo(directory);
+  const source = await timeline(join(directory, "fixture-red-440hz.mp4"), join(directory, "fixture-blue-880hz.mp4"));
+  source.sequence.titles = [];
+  source.sequence.transitions = [];
+  delete source.sequence.occurrences[0]!.transform;
+  const path = join(directory, "silent.mp4");
+  await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=white:s=64x64:r=30:d=1", "-vf", "drawbox=color=blue:t=fill:enable='gte(n,15)'", "-c:v", "libx264", "-threads", "1", path]);
+  const metadata = await new FfmpegMediaMetadataProbe().probe(path);
+  source.resources.push({ id: "pip", name: "pip", sourceKind: "local-file", source: path, sourceDigest: await digest(path), mediaKind: "video", metadata });
+  const overlay = { id: "pip", name: "pip", mediaId: "pip", role: "video" as const, attachedTo: "occurrence-red", track: 1,
+    startTime: { value: "6", timescale: "30" }, sourceStartTime: { value: "12", timescale: "30" },
+    durationTime: { value: "6", timescale: "30" }, transform: { scaleX: 1, scaleY: 1, positionX: -160, positionY: 0 } };
+  source.sequence.occurrences.push(overlay);
+  const renderer = new FfmpegTimelineRenderer();
+  const output = join(directory, "pip-result.mp4");
+  const request = () => createFramekitRenderRequest({ timeline: source, target: { projectId: source.project.id, sequenceId: source.sequence.id }, parameters: parameters(output) });
+  await renderer.render(createFramekitRenderPlan(request(), renderer.capabilities(request())));
+  for (const n of [5, 6, 8, 9, 11, 12]) {
+    const frame = await frameAt(output, n / 30, directory, "pip-" + n);
+    const { r, g, b } = ppmPixel(frame, 10, 90);
+    assert.ok(ppmPixel(frame, 42, 90).r > 180);
+    if (n < 6 || n >= 12) assert.ok(r > 180 && b < 50);
+    else if (n < 9) assert.ok(r > 200 && g > 200 && b > 200);
+    else assert.ok(b > 190 && r < 50, "wrong source frame " + n);
+  }
+  source.sequence.occurrences.push({ ...overlay, id: "other" });
+  assert.throws(request, /same overlay lane/);
+  source.sequence.occurrences.pop();
+  metadata.streams[0]!.frameRate = { value: "24", timescale: "1" };
+  overlay.sourceStartTime = { value: "29", timescale: "30" };
+  overlay.durationTime = { value: "1", timescale: "30" };
+  assert.throws(request, /matching.*frame rate/);
+  overlay.mediaId = "media-blue";
+  assert.throws(request, /silent video/);
+});

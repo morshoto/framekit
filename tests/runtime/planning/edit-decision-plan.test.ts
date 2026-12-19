@@ -1566,3 +1566,39 @@ test("headless decision service and MCP tool description surface empty-timeline 
     }
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
+
+test("measured music is pinned to VAD, reviewed gain and current source levels", async () => {
+  const f = await fixture();
+  try {
+    const music = { mediaId: "music", source: "music.wav", sourceDigest: "sha256:music", mediaKind: "audio" as const, duration: 10 };
+    const brief = { ...f.request.brief, musicPolicy: { kind: "specified" as const, value: "background" } };
+    const store = new JsonCreativeBriefStore(join(f.dir, "music-brief.json"));
+    const draft = await store.create("p", brief); await store.accept("p", draft.digest);
+    const input = { ...f.request, brief, accepted: acceptCreativeBrief(brief), snapshot: { ...f.request.snapshot, media: [...f.request.snapshot.media, music] },
+      music: { ...f.request.music, music, measuredGain: {}, capabilities: { ...f.request.music.capabilities, staticMusicPreview: true } } };
+    const read = async () => ({ rms: 0.1, peak: 0.2, channels: 1 as const });
+    const result = await createEditDecisionPlan(input, f.artifacts, verifyLocalMediaSource, store, read);
+    assert.equal(result.status, "available");
+    if (result.status !== "available") return;
+    const proposal = result.plan.decisions.find((decision) => decision.kind === "music-proposal")!.musicPlan;
+    assert.equal(proposal.placement?.gainDb, -16);
+    assert.equal(proposal.gainSelection, "measured");
+    assert.equal(proposal.gainRecommendation?.status, "measured");
+    assert.equal((await assertEditDecisionPlanCurrent(input, result.plan, f.artifacts, verifyLocalMediaSource, store, read)).status, "current");
+    assert.equal((await assertEditDecisionPlanCurrent(input, result.plan, f.artifacts, verifyLocalMediaSource, store,
+      async () => ({ rms: 0.05, peak: 0.2, channels: 1 }))).status, "stale");
+    const manual = await createEditDecisionPlan({ ...input, music: { ...input.music, gainDb: -24 } }, f.artifacts, verifyLocalMediaSource, store, read);
+    assert.equal(manual.status, "available");
+    if (manual.status !== "available") return;
+    const overridden = manual.plan.decisions.find((decision) => decision.kind === "music-proposal")!.musicPlan;
+    assert.equal(overridden.placement?.gainDb, -24);
+    assert.equal(overridden.gainSelection, "manual");
+    assert.notEqual(result.plan.planDigest, manual.plan.planDigest);
+    const missing = await createEditDecisionPlan({ ...input, vadRef: undefined, vadContext: undefined }, f.artifacts, verifyLocalMediaSource, store, read);
+    assert.equal(missing.status, "available");
+    if (missing.status !== "available") return;
+    const withheld = missing.plan.decisions.find((decision) => decision.kind === "music-proposal")!.musicPlan;
+    assert.equal(withheld.placement, undefined);
+    assert.match(withheld.reason, /VAD/);
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});

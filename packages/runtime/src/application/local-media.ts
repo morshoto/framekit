@@ -89,7 +89,7 @@ export class LocalMediaRegistrar {
     const resource: TimelineIrResource = {
       id: stableMediaId(source.path, digest),
       name: basename(source.path),
-      mediaKind: metadata.streams.some((stream) => stream.kind === "video") ? "video" : "audio",
+      mediaKind: metadata.stillImage ? "image" : metadata.streams.some((stream) => stream.kind === "video") ? "video" : "audio",
       source: source.path,
       sourceKind: "local-file",
       sourceDigest: digest,
