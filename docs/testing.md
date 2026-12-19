@@ -699,8 +699,19 @@ source-audio measurements have independent availability. Unconfigured or
 unversioned providers remain unavailable; missing VAD is never synthesized.
 The preflight honors `FRAMEKIT_SPEECH_REQUIRE_VAD`, retains detector intervals
 and explicit failure reasons, and distinguishes valid empty detection from an
-unavailable detector. Generated speech fixtures still require some detected
-activity for readiness; interval presence alone is not an accuracy assessment.
+unavailable detector. The generated sentences span each requested interval.
+For these fixtures, `fixtureActivityMatched` requires at least 90% detected
+speech with both endpoints within 250 ms of the interval boundaries.
+A short detection remains visible but blocks readiness. These tolerances
+apply only to the continuous synthetic speech fixtures.
+
+Readiness requires provider-observed coverage of each exact fixture range for
+both speech and source loudness. The `speech.analyze` response reports
+`sourceTimebaseProvenance` as `provider` or `inferred`. A default clock
+keeps timestamps usable but cannot establish readiness. The generated clips have mono audio at the
+fixture sample rate. Missing audio clock or format evidence, mismatched format,
+and partial or inferred coverage leave `coverageVerified` false even when the
+provider returned measurements. Duplicate manifest entries fail before analysis.
 
 Exit code 0 means provider readiness only; code 2 records a blocked preflight,
 and code 1 reports an execution or fixture-integrity failure. Every report keeps
