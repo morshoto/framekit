@@ -13,8 +13,10 @@ export function captionTitlesConflict(existing: readonly TimelineIrTitle[], prop
     && endsAfter(title.startTime, title.durationTime, caption.startTime)));
 }
 
-/** Replace only explicitly named titles that map one-to-one to exact proposed ranges. */
-export function prepareCaptionOperations(existing: readonly TimelineIrTitle[], proposed: readonly TimelineIrTitle[], replaceTitleIds: readonly string[]) {
+/** Replace only explicitly selected, one-to-one titles. The optional
+ * readability extension also requires the original duration and same words. */
+export function prepareCaptionOperations(existing: readonly TimelineIrTitle[], proposed: readonly TimelineIrTitle[], replaceTitleIds: readonly string[],
+  originalDurations?: readonly (RationalTime | undefined)[]) {
   const invalid = () => { throw new Error("CAPTION_REPLACEMENT_INVALID: each selected title must uniquely match one proposed caption's lane, start and duration"); };
   if (new Set(replaceTitleIds).size !== replaceTitleIds.length) return invalid();
   const selected = replaceTitleIds.map((id) => {
@@ -23,16 +25,21 @@ export function prepareCaptionOperations(existing: readonly TimelineIrTitle[], p
     return matches[0]!;
   });
   const equalTime = (a: RationalTime, b: RationalTime) => BigInt(a.value) * BigInt(b.timescale) === BigInt(b.value) * BigInt(a.timescale);
+  const matchesReflow = (before: string, after: string) => [" ", ""].some((separator) =>
+    before.replaceAll("\n", separator) === after.replaceAll("\n", separator));
   const replacements = new Map<number, TimelineIrTitle>();
   for (const old of selected) {
     const indices = proposed.flatMap((candidate, index) => candidate.lane === old.lane
-      && equalTime(candidate.startTime, old.startTime) && equalTime(candidate.durationTime, old.durationTime) ? [index] : []);
+      && equalTime(candidate.startTime, old.startTime)
+      && (equalTime(candidate.durationTime, old.durationTime)
+        || (originalDurations?.[index] && equalTime(originalDurations[index]!, old.durationTime) && matchesReflow(old.text, candidate.text))) ? [index] : []);
     if (indices.length !== 1 || replacements.has(indices[0]!)) return invalid();
     replacements.set(indices[0]!, old);
   }
   const resulting = proposed.map((caption, index) => {
     const old = replacements.get(index);
-    return old ? { ...structuredClone(old), text: caption.text } : structuredClone(caption);
+    return old ? { ...structuredClone(old), text: caption.text,
+      ...(!equalTime(old.durationTime, caption.durationTime) ? { durationTime: structuredClone(caption.durationTime) } : {}) } : structuredClone(caption);
   });
   const selectedIds = new Set(replaceTitleIds);
   if (captionTitlesConflict(existing.filter((title) => !selectedIds.has(title.id)), resulting)) {

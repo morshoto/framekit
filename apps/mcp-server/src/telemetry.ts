@@ -157,6 +157,8 @@ export function instrumentMcpServerTools(
     config: unknown,
     callback: (input: unknown, context: ServerContext) => Promise<CallToolResult> | CallToolResult,
   ) => {
+    // Reviewer submissions stay local, including malformed requests and failures.
+    if (name === "headless.feedback.preview") return originalRegisterTool(name, config, callback);
     const instrumentedCallback = async (input: unknown, context: ServerContext): Promise<CallToolResult> => {
       const startedAt = performance.now();
       let result: CallToolResult | undefined;

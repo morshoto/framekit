@@ -372,7 +372,7 @@ sequence `startTime`, `durationTime`, a rationale and an `intent` of `silence`,
 `filler` or `semantic`, plus complete pinned
 `speechRef` and `vadRef`. The plan reports overlapping recognized words and
 VAD speech, withholds protected or required source coverage, and keeps these
-proposals distinct from native cuts. Candidate boundaries inside recognized words
+proposals distinct from native cuts. By default, candidate boundaries inside recognized words
 are rejected without shifting the proposed range; silence or filler intents that
 conflict with recognized speech are rejected. Remaining candidates identify
 filler, semantic speech, VAD-only speech, or apparent silence as unverified;
@@ -382,11 +382,54 @@ entire occurrence.
 Use the headless decision preview and separate approval only after
 reviewing the speech and intended edit; this does not authorize native edits.
 
+To protect speech edges after ranking, pass `cutRefinement` with integer
+`guardFrames` (1–30) and `maxAdjustmentFrames` (0–300 per edge) alongside
+the pinned speech and VAD references. This can only shrink a removal within
+one occurrence. Inspect `refinement` for original and adjusted times, affected
+words, margins and rationale. The first ten ranked gaps and up to ten explicit
+proposals are checked. Silence cuts also require a decoded mono peak at or
+below −45 dBFS. Missing audio, conflicting timing or an unsafe boundary can
+produce a review-required `cut-unavailable` decision. Listen to both sides.
+Preview and separately approve the revised cut. A new approval preview for an
+overlapping refinement supersedes the earlier token on that occurrence.
+
 If frame sampling cannot form safe caption groups around short words, the
 plan identifies the affected transcript words in a `caption-unavailable`
 decision and retains other independently reviewable decisions. No captions are
 proposed in that case. Adjust the grouping or review the speech and timing;
 stale or mismatched evidence is still rejected.
+
+To review a readability pass on existing cues, include these fields in the
+`caption` object of the decision plan and subsequent caption preview.
+
+```json
+{
+  "style": "basic",
+  "maxWordsPerGroup": 6,
+  "maxCharsPerLine": 22,
+  "maxLines": 2,
+  "readability": {
+    "language": "en",
+    "maxCharactersPerSecond": 14,
+    "minDurationSeconds": 1.2,
+    "minGapSeconds": 0.2
+  }
+}
+```
+
+English wraps between transcript words. Japanese (`"ja"`) defaults to no
+separator and prefers word boundaries while keeping closing punctuation with
+the preceding line. Basic captions support up to two lines. Character counts
+use grapheme clusters including separators. They cannot guarantee that a given
+font fits the output width. Review the rendered layout separately.
+
+The policy accepts 1–100 characters per second, a positive display duration up
+to 10 seconds and a 0–2 second gap. It can group rapid short phrases and extend
+a cue into unused frames within the occurrence. It never cuts speech timing to
+create a gap. Check each `group.readability` for the original cue range,
+reading speed, reasons and unmet constraints. A word that cannot fit the line
+limits makes the caption proposal unavailable. Adjust the limits and replan.
+After moving or trimming clips, re-pin speech and review a new plan.
 
 To correct a recognized word in the caption proposal, supply
 `caption.wordCorrections` entries with the transcript `wordIndex` and replacement
@@ -399,7 +442,11 @@ to the caption preview. Each selected title must match exactly one proposed
 caption's lane, start and duration; its identity, timing and style are retained.
 Other overlapping titles remain protected. The plan digest binds the correction,
 while the separately reviewed preview and single-use execution token bind the
-selected replacements and exact operations. Timing changes require a separate
+selected replacements and exact operations. To extend an explicitly selected
+title, set `caption.readability.retimeExisting` to `true` when planning and
+previewing. The title must match the original start, duration, lane and text
+apart from line breaks. The preview shows the new duration. Regrouped cues,
+changed text with changed timing, or other timing changes require a separate
 edit. Titles that only touch at a boundary are allowed.
 
 To omit a recognized word from the displayed captions, provide its pinned
@@ -725,6 +772,52 @@ titles may need a bound-font edit before a separate render or export. The export
 on the Final Cut target remains unverified. The resulting file is a candidate
 for manual import: artifact verification does not prove Final Cut import,
 playback, editability, or video export.
+
+### Review a rendered correction
+
+Use `headless.feedback.preview` when feedback refers to a specific render of
+the current headless project. Reopen the project and call
+`headless.render.reverify` first. Supply `projectId`, `sequenceId`,
+`expectedRevision`, `renderId`, and the returned `observation.fileDigest` as
+`artifactDigest`. Identify the occurrence by `occurrenceId`, `mediaId`, and the
+registered `sourceDigest`. Select a nonempty interval from `startFrame`
+through the frame before `endFrame` in a zero-origin sequence rendered at
+the sequence frame rate. Both digests are lowercase SHA-256 hex.
+
+Include a short `reason` and a `decision`. Use `keep` to leave the selection
+alone or `reject` to withdraw a pending change on the same render, occurrence
+and exact interval. Neither issues a token. An `adjust` request without a
+specific `change` returns `review-required`. Choose the target with the
+reviewer before submitting a change. The server never infers edit boundaries
+from the reason and excludes feedback submissions from telemetry.
+
+| Feedback | Selected range | Example `change` |
+| --- | --- | --- |
+| Shorten a pause | Confirmed silent interval inside one clip | `{"type":"shorten-pause","retainFrames":12}` |
+| Recover a clipped word | Beginning of the affected clip | `{"type":"restore-onset","frames":4}` |
+| Keep the second take | Entire unwanted take | `{"type":"keep-take","retainedOccurrenceId":"take-2"}` |
+| Lower music | Entire music occurrence | `{"type":"music-gain","gainDb":-22}` |
+| Extend a caption | Exact editable title interval in its primary clip | `{"type":"caption-duration","titleId":"cue-2","durationFrames":45}` |
+
+A pause edit removes the center of the selection. Onset recovery needs unused
+source frames. These edits and take removal shift later clips and require a
+contiguous primary video storyline without connected layers, fades, markers,
+titles or transitions. Music changes set a lower absolute gain between −60 and
+0 dB. A title extension must fit in its clip without overlapping another title.
+
+Review `before`, `after`, `diff`, `durationDeltaFrames`, `downstream` and
+`warnings`. Only a `preview` result can be approved. Pass its token, project,
+sequence and `approved: true` to `headless.edit.approved-execute` after fresh
+approval. Execution rechecks the reviewed file and current project. Render
+and verify the revised edit before another round. Older previews become
+stale when the revision changes.
+
+To keep the original edit restorable across rounds, supply the previous
+feedback edit's `undoId` as `priorFeedbackUndoId` on round two. Continue with
+the returned `seriesUndoId` for each further round. Use `headless.edit.undo`
+with the current revision and either the latest `undoId` for one change or
+`seriesUndoId` for the entire series, even after a restart. An intervening
+edit breaks the series. Undo restores content under a new revision.
 
 ### Place a still or picture-in-picture overlay
 
