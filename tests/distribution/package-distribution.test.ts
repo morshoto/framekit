@@ -365,7 +365,16 @@ test("clean local and global installs expose the supported CLI and MCP entrypoin
       "--input-type=module", "--eval", `
         import assert from "node:assert/strict";
         import { writeFile } from "node:fs/promises";
-        import { FcpxmlDocumentAdapter, compileTimelineIrToFcpxml } from "@morshoto/framekit/fcpxml";
+        import {
+          FcpxmlDocumentAdapter, compileTimelineIrToFcpxml, FileInterchangeRevisionStore,
+          buildInterchangeSubsetManifest, buildInterchangeSelectionReference, InterchangeRevisionError, verifyLocalMediaSource,
+        } from "@morshoto/framekit/fcpxml";
+        const revisions = new FileInterchangeRevisionStore(process.cwd() + "/revisions");
+        assert.deepEqual(await revisions.list(), []);
+        await assert.rejects(revisions.read("missing"), InterchangeRevisionError);
+        assert.equal(typeof verifyLocalMediaSource, "function");
+        assert.equal(typeof buildInterchangeSubsetManifest, "function");
+        assert.equal(typeof buildInterchangeSelectionReference, "function");
         const timeline = {
           schemaVersion: 1,
           project: { id: "document-project", name: "Document" },

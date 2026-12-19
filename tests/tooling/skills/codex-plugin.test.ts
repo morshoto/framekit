@@ -98,6 +98,10 @@ test("Framekit plugin exposes a headless video workflow and separately authorize
   assert.match(manifest.interface?.longDescription ?? "", /headless media analysis/i);
   assert.ok(manifest.interface?.defaultPrompt?.some((prompt) => /rough cut from local media/i.test(prompt)));
 
+  const prompts = manifest.interface?.defaultPrompt?.join(" ") ?? "";
+  assert.match(prompts, /versioned FCPXML/i);
+  assert.doesNotMatch(prompts, /live Final Cut|current Final Cut project/i);
+
   const skill = await readFile(resolve(repository, "plugins/framekit/skills/framekit/SKILL.md"), "utf8");
   for (const expected of [
     "headless video production",
