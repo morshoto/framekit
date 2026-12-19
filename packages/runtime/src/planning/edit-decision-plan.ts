@@ -19,7 +19,8 @@ import { planCaptionGroups } from "./caption-planning.js";
 import type { CaptionGroup, CaptionPlanRequest, CaptionWord } from "./caption-planning.js";
 import { assertBriefBinding, assertBriefSourceCoverage } from "./creative-brief.js";
 import type { AcceptedCreativeBrief, CreativeBrief } from "./creative-brief.js";
-import { planMusic } from "./music-planning.js";
+import type { MusicLevelReader } from "./measured-music.js";
+import { planMusic, planMeasuredMusic } from "./music-planning.js";
 import type { MusicPlan, MusicPlanRequest } from "./music-planning.js";
 import { rankNarrativeCutsWithEvidence } from "./narrative-cuts.js";
 import type { NarrativeCutCandidate } from "./narrative-cuts.js";
@@ -42,7 +43,7 @@ export interface EditDecisionPlanRequest {
   includeFillerObservations?: boolean;
   agentCutProposals?: { startTime: RationalTime; durationTime: RationalTime; rationale: string; intent: "silence" | "filler" | "semantic" }[];
   caption: Omit<CaptionPlanRequest, "snapshot" | "projectId" | "timelineId" | "revision" | "occurrenceId">;
-  music: Omit<MusicPlanRequest, "snapshot" | "projectId" | "timelineId" | "revision" | "brief" | "accepted">;
+  music: Omit<MusicPlanRequest, "snapshot" | "projectId" | "timelineId" | "revision" | "brief" | "accepted"> & { measuredGain?: { targetDifferenceDb?: number } };
 }
 export type EditDecision =
   | { kind: "agent-cut"; support: "unavailable"; rationale: string; reviewRequired: true; range: TimeRange; candidate: NarrativeCutCandidate; analysisRef: AnalysisRef; boundaryAssessment: AgentCutBoundaryAssessment }
@@ -157,7 +158,7 @@ export function hasValidEditDecisionPlanDigest(plan: EditDecisionPlan): boolean 
 }
 
 /** Integrate verified proposals without executing or silently switching editor backends. */
-export async function createEditDecisionPlan(request: EditDecisionPlanRequest, artifacts: AnalysisArtifactStore, verifySource: AnalysisSourceVerifier, briefStore: CreativeBriefStore): Promise<EditDecisionPlanResult> {
+export async function createEditDecisionPlan(request: EditDecisionPlanRequest, artifacts: AnalysisArtifactStore, verifySource: AnalysisSourceVerifier, briefStore: CreativeBriefStore, readMusicLevels?: MusicLevelReader): Promise<EditDecisionPlanResult> {
   try {
     request = structuredClone(request);
     if (typeof verifySource === "function") {
@@ -423,8 +424,11 @@ export async function createEditDecisionPlan(request: EditDecisionPlanRequest, a
       }, { sequenceFrameDuration: snapshot.timeline.frameDuration });
       await verifySource(source);
     }
-    const music = planMusic({ ...request.music, ...(pinnedMusicSpeech ? { speechMapping: pinnedMusicSpeech } : {}), snapshot, projectId: request.projectId, timelineId: request.timelineId,
-      revision: request.revision, brief: request.brief, accepted: request.accepted });
+    const musicInput = { ...request.music, ...(pinnedMusicSpeech ? { speechMapping: pinnedMusicSpeech } : {}), snapshot, projectId: request.projectId, timelineId: request.timelineId,
+      revision: request.revision, brief: request.brief, accepted: request.accepted };
+    const music = request.music.measuredGain
+      ? await planMeasuredMusic({ ...musicInput, speechMapping: pinnedMusicSpeech }, request.music.measuredGain.targetDifferenceDb ?? 16, readMusicLevels)
+      : planMusic(musicInput);
     const decisions: EditDecision[] = [
       ...cutDecisions,
       ...agentDecisions,
@@ -468,11 +472,11 @@ export async function createEditDecisionPlan(request: EditDecisionPlanRequest, a
 }
 
 /** Recompute against current evidence; a matching plan is not execution authorization. */
-export async function assertEditDecisionPlanCurrent(request: EditDecisionPlanRequest, plan: EditDecisionPlan, artifacts: AnalysisArtifactStore, verifySource: AnalysisSourceVerifier, briefStore: CreativeBriefStore): Promise<EditDecisionPlanValidity> {
+export async function assertEditDecisionPlanCurrent(request: EditDecisionPlanRequest, plan: EditDecisionPlan, artifacts: AnalysisArtifactStore, verifySource: AnalysisSourceVerifier, briefStore: CreativeBriefStore, readMusicLevels?: MusicLevelReader): Promise<EditDecisionPlanValidity> {
   let expected: EditDecisionPlan;
   try { expected = structuredClone(plan); }
   catch { return { status: "stale", reason: "Plan cannot be safely inspected." }; }
-  const current = await createEditDecisionPlan(request, artifacts, verifySource, briefStore);
+  const current = await createEditDecisionPlan(request, artifacts, verifySource, briefStore, readMusicLevels);
   if (current.status !== "available") return { status: "stale", reason: current.reason };
   return isDeepStrictEqual(current.plan, expected) ? { status: "current" } : { status: "stale", reason: "Plan inputs, decisions or digest changed." };
 }

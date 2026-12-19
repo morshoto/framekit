@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { assertBriefSourceCoverage, assertCurrentAcceptedBrief, createEditDecisionPlan, sameAnalyzerDescriptor } from "@framekit/runtime";
-import type { AnalysisArtifactStore, AnalysisEvidenceContext, AnalysisRef, AnalysisSourceVerifier, CreativeBriefStore, EditDecisionPlan, EditDecisionPlanRequest, EditDecisionPlanResult, ProjectSnapshot, ProjectStore, SemanticMediaIndexStore, MediaUnderstanding, AnalyzerDescriptor } from "@framekit/runtime";
+import type { MusicLevelReader, AnalysisArtifactStore, AnalysisEvidenceContext, AnalysisRef, AnalysisSourceVerifier, CreativeBriefStore, EditDecisionPlan, EditDecisionPlanRequest, EditDecisionPlanResult, ProjectSnapshot, ProjectStore, SemanticMediaIndexStore, MediaUnderstanding, AnalyzerDescriptor } from "@framekit/runtime";
 
 export type HeadlessDecisionRequest = Omit<EditDecisionPlanRequest, "snapshot" | "brief" | "accepted" | "speechContext" | "vadContext" | "audioContext">;
 
@@ -14,6 +14,7 @@ export class HeadlessDecisionPlanService {
     index: SemanticMediaIndexStore;
     currentProvider(kind: "speech" | "vad" | "audio"): AnalyzerDescriptor | undefined | Promise<AnalyzerDescriptor | undefined>;
     verifySource: AnalysisSourceVerifier;
+    readMusicLevels?: MusicLevelReader;
   }) {}
 
   async plan(input: HeadlessDecisionRequest): Promise<EditDecisionPlanResult> {
@@ -29,7 +30,7 @@ export class HeadlessDecisionPlanService {
       await this.assertCurrentEvidence(input);
       const result = await createEditDecisionPlan({ ...input, snapshot: before, brief: brief.brief, accepted: brief.accepted,
         speechContext: context(input.speechRef), vadContext: context(input.vadRef), audioContext: context(input.audioRef),
-      }, this.options.artifacts, this.options.verifySource, store);
+      }, this.options.artifacts, this.options.verifySource, store, this.options.readMusicLevels);
       if (result.status !== "available" && result.code !== "EMPTY_TIMELINE") return result;
       const drift = await this.verifyPlanStability(input, before, store, brief.accepted);
       if (drift) return drift;
