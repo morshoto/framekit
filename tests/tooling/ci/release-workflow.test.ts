@@ -564,3 +564,81 @@ test('artifact deploy still requires Swift policy, checked package and explicit 
 	assert.ok(preflight > 0 && preflight < deploy.indexOf('npm publish --access public'));
 	assert.match(deploy, /scope.mjs public/);
 });
+
+test('preparation binds only a unique empty tagpr draft to an existing reachable release commit', async () => {
+	const { selectRelease } = await import('../../../.github/release/target.mjs' as string);
+	const { bindDraft } = await import('../../../.github/release/bind-draft.mjs' as string);
+	const sha = '96ea66102fa659ad06e966489084172dea3aa5b8';
+	const tag = 'v0.3.2';
+	const draft = { id: 42, tag_name: 'untagged-9cf8399e5b27b2efd8a4', name: tag,
+		target_commitish: sha, draft: true, prerelease: false, assets: [], body: 'manual' };
+	assert.throws(() => selectRelease([draft], tag, () => sha), /No release/);
+	const patches: unknown[] = [];
+	let current = draft;
+	const io = {
+		list: () => [current], read: () => current, reachableTag: () => sha,
+		patch: (id: number, patch: Partial<typeof draft>) => {
+			patches.push([id, patch]);
+			current = { ...current, ...patch };
+		},
+	};
+	const run = (overrides = {}) => bindDraft(tag, sha, '0.3.2', { ...io, ...overrides });
+	for (const change of [{ name: 'v0.3.1' }, { tag_name: 'v0.3.1' }, { draft: false },
+		{ prerelease: true }, { assets: [{}] }, { assets: undefined }, { target_commitish: 'main' },
+		{ target_commitish: '0'.repeat(40) }, { tag_name: 'untagged-not-a-hash' }]) {
+		assert.throws(() => run({ list: () => [{ ...draft, ...change }] }));
+	}
+	for (const conflict of [{ ...draft, id: 43 }, { ...draft, id: 43, name: 'other', tag_name: tag, draft: false }]) {
+		assert.throws(() => run({ list: () => [draft, conflict] }));
+	}
+	assert.throws(() => run({ reachableTag: () => undefined }));
+	assert.throws(() => run({ reachableTag: () => '0'.repeat(40) }));
+	assert.throws(() => run({ read: () => ({ ...draft, draft: false }) }));
+	assert.throws(() => bindDraft(tag, sha, '0.3.3', io));
+	assert.deepEqual(patches, []);
+	assert.throws(() => run({ patch: () => {} }));
+	assert.equal(run().id, 42);
+	assert.equal(run().id, 42);
+	assert.deepEqual(patches, [[42, { tag_name: tag }]]);
+	assert.deepEqual(selectRelease([current], tag, () => sha), { id: 42, tag, sha });
+	assert.equal(current.body, 'manual');
+	const workflow = await readFile(resolve(repository, '.github/workflows/prepare-release.yml'), 'utf8');
+	assert.match(workflow, /node \.github\/release\/bind-draft\.mjs[\s\S]+Dispatch release deployment/);
+});
+
+test('draft binding CLI checks remote tag identity and ancestry before its only PATCH', async (t) => {
+	const directory = await mkdtemp(join(tmpdir(), 'framekit-draft-'));
+	t.after(() => rm(directory, { recursive: true, force: true }));
+	await writeFile(join(directory, 'package.json'), '{"version":"1.2.3"}');
+	await writeFile(join(directory, 'gh'), `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+const path = args.find(arg => arg.startsWith('repos/mock/project/'))?.slice(19);
+const sha = process.env.GITHUB_SHA;
+const draft = { id: 1, name: 'v1.2.3', draft: true, prerelease: false, assets: [],
+  tag_name: fs.existsSync('writes') ? 'v1.2.3' : 'untagged-9cf8399e5b27b2efd8a4', target_commitish: sha };
+if (args.includes('PATCH')) fs.appendFileSync('writes', JSON.stringify(args));
+const responses = {
+  'releases?per_page=100': [[draft]],
+  'releases/1': draft,
+  'git/ref/tags/v1.2.3': { object: { type: 'tag', sha: 'b'.repeat(40) } },
+  ['git/tags/' + 'b'.repeat(40)]: { object: { type: 'commit', sha: process.env.BAD_TAG || sha } },
+  ['compare/' + sha + '...main?per_page=1']: { merge_base_commit: { sha: process.env.BAD_BASE || sha } }
+};
+if (!responses[path]) throw Error(path);
+console.log(JSON.stringify(responses[path]));
+`, { mode: 0o755 });
+	const run = (changes = {}) => spawnSync(process.execPath, [join(repository, '.github/release/bind-draft.mjs')], {
+		cwd: directory, encoding: 'utf8', env: { PATH: directory + ':' + process.env.PATH,
+			GITHUB_REPOSITORY: 'mock/project', GITHUB_SHA: 'a'.repeat(40), RELEASE_TAG: 'v1.2.3', ...changes },
+	});
+	for (const change of [{ BAD_TAG: 'c'.repeat(40) }, { BAD_BASE: 'd'.repeat(40) }]) {
+		assert.match(run(change).stderr, /does not resolve to the expected commit/);
+		await assert.rejects(readFile(join(directory, 'writes')), { code: 'ENOENT' });
+	}
+	const result = run();
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(JSON.parse(result.stdout).tag_name, 'v1.2.3');
+	assert.deepEqual(JSON.parse(await readFile(join(directory, 'writes'), 'utf8')),
+		['api', 'repos/mock/project/releases/1', '--method', 'PATCH', '-f', 'tag_name=v1.2.3']);
+});

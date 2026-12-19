@@ -11,6 +11,21 @@ When tagpr produces a tag, preparation dispatches one `release.yml` run from
 `main`. The default release verifies the installable npm package and the
 signed, notarized Final Cut Workflow Extension.
 
+### Temporary tagpr draft names
+
+Before dispatch, preparation checks that the package version, stable Git tag
+and push commit agree and that the commit is reachable from main. It binds
+a single empty, non-prerelease draft named for that version with a temporary
+`untagged-<20 hex digits>` tag to the existing Git tag. Only the draft's
+tag association changes during repair. Preparation reads it back before
+formatting notes. A matching association needs no repair.
+
+If preparation stops, inspect the release inventory, draft target SHA,
+attachments and remote tag before retrying. Resolve conflicts with a
+maintainer. Never create or move a tag to repair a draft. After an uncertain
+write, read back the draft first. Use deployment recovery only after the
+stable association is verified.
+
 ## v0.3.2 only
 
 The [maintainer decision](https://github.com/morshoto/framekit/issues/899#issuecomment-7866811396)
