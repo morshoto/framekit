@@ -131,7 +131,8 @@ async function exists(path: string): Promise<boolean> {
 
 /** A missing pending file cannot disprove dispatch if sender records survived. */
 export async function hasNativeSenderRecords(path: string): Promise<boolean> {
-  const name = basename(path);
+  // Directory listings preserve spelling even when the volume aliases case.
+  const name = basename(path).normalize("NFC").toLowerCase();
   let directory;
   try {
     directory = await opendir(dirname(path));
@@ -141,8 +142,9 @@ export async function hasNativeSenderRecords(path: string): Promise<boolean> {
   }
   // Inspect names only. Even an unreadable or truncated marker blocks entry.
   for await (const entry of directory) {
-    if (entry.name.startsWith(name + ".dispatch-") || entry.name === name + ".sender-settled"
-      || entry.name === name + ".lock" || entry.name === name + ".active") return true;
+    const file = entry.name.normalize("NFC").toLowerCase();
+    if (file.startsWith(name + ".dispatch-") || file === name + ".sender-settled"
+      || file === name + ".lock" || file === name + ".active") return true;
   }
   return false;
 }

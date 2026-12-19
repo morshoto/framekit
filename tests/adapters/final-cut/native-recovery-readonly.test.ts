@@ -473,7 +473,7 @@ test("pre-dispatch release retains changed intent even when owner and version ma
   assert.equal(await readFile(path, "utf8"), bytes);
 }));
 
-for (const suffix of [".active", ".lock"]) {
+for (const suffix of [".active", ".lock", ".ACTIVE", ".Dispatch-partial"]) {
   test(`orphan ${suffix} blocks entry and acquisition even without pending bytes`, async () => fixture(async (path) => {
     await writeFile(path + suffix, "interrupted");
     const guard = new FileCanonicalRecoveryGuard(path);
