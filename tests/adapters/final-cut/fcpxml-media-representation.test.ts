@@ -161,7 +161,7 @@ test("FCPXML does not silently normalize ambiguous file URLs into trusted local 
     const invalid = [
       "file:///fixtures/a.mov?version=other", "file:///fixtures/a.mov#other",
       "file:///fixtures/%2e%2e/fixtures/a.mov", "file:///fixtures/%00a.mov",
-      "file:fixtures/a.mov", "file://remote/fixtures/a.mov",
+      "file:fixtures/a.mov", "file://remote/fixtures/a.mov", "file:///fixtures/a.mov%20",
     ];
     const resources = invalid.map((src, index) =>
       '<asset id="r' + index + '" duration="1s"><media-rep kind="original-media" src="' + src + '"/></asset>').join("");

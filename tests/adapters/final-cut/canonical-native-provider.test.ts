@@ -3419,6 +3419,7 @@ test("canonical discovery and Inspector require independent online original evid
     for (const mutation of [
       { projectId: "other" }, { sequenceId: "other" }, { revision: { id: "source-revision", sequence: 0 } },
       { revision: { id: "live-revision", sequence: 2 } }, { revision: undefined },
+      { source: "tmp/clip.mov" }, { source: "./tmp/clip.mov" }, { source: "/tmp//clip.mov" },
       { source: "/other/clip.mov" }, { source: "file:tmp/clip.mov" }, { source: "/tmp/../tmp/clip.mov" },
       { representation: "proxy-media" }, { online: false }, { online: undefined },
       { identity: "other" }, { occurrenceId: "different" }, { occurrenceId: undefined },
@@ -3544,11 +3545,11 @@ test("canonical discovery rejects malformed rationals and occurrences outside su
 
 test("canonical original digests agree across local URL aliases, discovery and Inspector", async () => {
   const digest = "d".repeat(64);
-  for (const stage of ["consistent", "alias", "malformed", "missing", "discovery", "Inspector"]) {
+  for (const stage of ["consistent", "alias", "separators", "malformed", "missing", "discovery", "Inspector"]) {
     const project = sourceSnapshot();
     project.media[0]!.sourceDigest = digest;
-    project.media.push({ ...project.media[0]!, source: "file:///tmp/clip.mov", mediaId: "alias",
-      sourceDigest: stage === "alias" ? "f".repeat(64) : stage === "malformed" ? [digest] as never : digest });
+    project.media.push({ ...project.media[0]!, source: stage === "separators" ? "/tmp//clip.mov" : "file:///tmp/clip.mov", mediaId: "alias",
+      sourceDigest: stage === "alias" || stage === "separators" ? "f".repeat(64) : stage === "malformed" ? [digest] as never : digest });
     const observation = (where: string) => ({
       ...originalObservation(), sourceDigest: stage === "missing" ? undefined : stage === where ? "f".repeat(64) : digest,
     });
@@ -3568,7 +3569,7 @@ test("canonical original digests agree across local URL aliases, discovery and I
     const action = resolver(project.timeline.clips[0]!, project);
     if (stage === "consistent") await action;
     else await assert.rejects(action, /AMBIGUOUS_PROJECT_TARGET|TARGET_MISMATCH/, stage);
-    assert.deepEqual(calls, stage === "alias" || stage === "malformed" ? []
+    assert.deepEqual(calls, stage === "alias" || stage === "malformed" || stage === "separators" ? []
       : stage === "discovery" || stage === "missing" ? ["search"] : ["search", "select", "inspect"]);
   }
 });

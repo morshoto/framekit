@@ -1192,7 +1192,7 @@ export function exactLocalSourcePath(source: string): string | undefined {
     const decoded = fileUrl ? decodeURIComponent(source) : source;
     if (/(?:^|\/)\.{1,2}(?:\/|$)/.test(decoded) || decoded.includes("\0")) return undefined;
     const path = fileUrl ? fileURLToPath(source) : source;
-    return isAbsolute(path) ? path : undefined;
+    return isAbsolute(path) && path === path.trim() ? path : undefined;
   } catch {
     return undefined;
   }

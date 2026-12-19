@@ -2,7 +2,7 @@ import { execFile as execFileCallback } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdtemp, rm, stat } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, normalize } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
@@ -782,8 +782,14 @@ export function createFinalCutNativeTargetResolver(
         && (!bound.sourceStartTime || !clip.sourceStartTime || !sameRational(bound.sourceStartTime, clip.sourceStartTime)))) {
       throw new Error("TARGET_MISMATCH: requested occurrence does not match the canonical snapshot");
     }
+    // Lexical aliases can contradict one another, but normalization never
+    // proves two observations refer to the same physical file.
+    const locator = normalize(expectedSource);
     const snapshotDigest = uniqueOriginalDigest(snapshot.media
-      .filter(item => exactLocalSourcePath(item.source) === expectedSource)
+      .filter(item => {
+        const original = exactLocalSourcePath(item.source);
+        return original !== undefined && normalize(original) === locator;
+      })
       .map(item => item.sourceDigest));
     assertOriginalBounds(clip, media.sourceRange);
     const relatedClips = [clip];
@@ -793,7 +799,10 @@ export function createFinalCutNativeTargetResolver(
       const otherSource = otherMedia?.source ? exactLocalSourcePath(otherMedia.source) : undefined;
       // Discovery is source-scoped. Different resources can still alias one source.
       // Unknown source identity cannot prove that another occurrence is unrelated.
-      if (other.mediaId !== clip.mediaId && otherSource && otherSource !== expectedSource) continue;
+      if (other.mediaId !== clip.mediaId && otherSource && otherSource !== expectedSource) {
+        if (normalize(otherSource) === locator) throw new Error("AMBIGUOUS_PROJECT_TARGET: inconsistent original locators");
+        continue;
+      }
       if (!otherSource) throw new Error("AMBIGUOUS_PROJECT_TARGET: timeline occurrence source is incomplete");
       assertOriginalBounds(other, otherMedia?.sourceRange);
       relatedClips.push(other);
