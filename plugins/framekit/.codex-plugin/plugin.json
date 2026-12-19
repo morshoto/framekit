@@ -12,14 +12,14 @@
   "interface": {
     "displayName": "Framekit",
     "shortDescription": "Video production through Framekit MCP",
-    "longDescription": "Perform headless media analysis, create reviewable rough cuts, and hand off to Final Cut only after separate explicit authorization.",
+    "longDescription": "Perform headless media analysis, create reviewable rough cuts, render video and export versioned FCPXML. Live Final Cut access requires a separate setup.",
     "developerName": "Framekit Contributors",
     "category": "Developer Tools",
     "capabilities": ["Interactive"],
     "defaultPrompt": [
       "Create a reviewable video rough cut from local media",
-      "Check my live Final Cut connection and available capabilities",
-      "Inspect the current Final Cut project and playhead state"
+      "Preview changes to my Framekit timeline before applying them",
+      "Verify my rendered video and export versioned FCPXML"
     ]
   },
   "mcpServers": "./.mcp.json"
