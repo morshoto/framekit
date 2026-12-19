@@ -187,7 +187,24 @@ export interface NativeFinalCutMediaImportDirectoryResult {
   status: "completed" | "partial" | "failed";
 }
 
+/** Independent provider evidence, never populated from the Browser request or clip name. */
+export interface NativeFinalCutOccurrenceSourceObservation {
+  identity: string;
+  occurrenceId: string;
+  projectId: string;
+  sequenceId: string;
+  /** Live editor revision. A generated canonical revision is not an editor observation. */
+  revision: Pick<ContextRevision, "id" | "sequence">;
+  representation: "original-media" | "proxy-media";
+  sourceDigest?: string;
+  online: boolean;
+  source: string;
+  sourceStartTime: RationalTime;
+  durationTime: RationalTime;
+}
+
 export interface NativeFinalCutOccurrence {
+  observedSource?: NativeFinalCutOccurrenceSourceObservation;
   handle: string;
   mediaHandle: string;
   name: string;
@@ -784,7 +801,7 @@ export interface NativeFinalCutEditor {
   locateOccurrenceForCanonicalTarget?(mediaHandle: string, options?: NativeFinalCutRequestOptions): Promise<NativeFinalCutOccurrenceSearchResult>;
   selectOccurrence(occurrenceHandle: string, options?: NativeFinalCutRequestOptions): Promise<NativeFinalCutContext>;
   /** Observe Inspector source and range independently, binding them to the currently selected identity; fail closed on drift. */
-  inspectSelectedOccurrenceSource?(options?: NativeFinalCutRequestOptions): Promise<{ identity: string; source: string; sourceStartTime: RationalTime; durationTime: RationalTime } | undefined>;
+  inspectSelectedOccurrenceSource?(options?: NativeFinalCutRequestOptions): Promise<NativeFinalCutOccurrenceSourceObservation | undefined>;
   selectCanonicalOccurrence(name: string, occurrenceIndex: number, options?: NativeFinalCutRequestOptions): Promise<NativeFinalCutContext>;
   targetMedia(query: string, options?: NativeFinalCutRequestOptions): Promise<NativeFinalCutTargetResult>;
   previewBlade(occurrenceHandle: string, options?: NativeFinalCutRequestOptions): Promise<NativeFinalCutBladePreview>;

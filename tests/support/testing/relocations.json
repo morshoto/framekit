@@ -3074,6 +3074,23 @@
   },
   "recordedAtCommit": "37a92fa1",
   "addedTestNames": {
+    "tests/integration/composite-transactions.test.ts": [
+      "\"single-operation previews require an explicit provider guarantee when batches are unavailable\""
+    ],
+    "tests/integration/publisher-e2e.test.ts": [
+      "\"publisher handles a missing dispatch response without permitting retry\"",
+      "\"publisher handles a missing verification response without permitting retry\"",
+      "\"publisher binds inputs before asynchronous preview\"",
+      "\"publisher stage recorder cannot change the prepared job identity\"",
+      "\"publisher stage recorder cannot erase a recovery reservation\"",
+      "\"publisher waits for asynchronous stage recording before proceeding\"",
+      "\"publisher never starts verification when recording dispatch fails\"",
+      "\"publisher never treats failed verified-stage recording as permission to redispatch\"",
+      "\"publisher reports lost verification response without allowing redispatch\""
+    ],
+    "tests/integration/runtime-alignment.test.ts": [
+      "\"handoff readiness rejects incomplete, substituted or mutable native identity before exposing a target\""
+    ],
     "tests/integration/native-recovery-readonly.test.ts": [
       "\"pre-dispatch release retains changed intent even when owner and version match\"",
       "`orphan ${suffix} blocks entry and acquisition even without pending bytes`",
@@ -3244,7 +3261,7 @@
       "'PR source paginates links/checks, uses current heads and test-merge results, and skips closed PRs'",
       "'PR source fails before status writes if GitHub cannot return complete state'",
       "'reconciliation uses current PR state, keeps closed issues Done, and combines related PRs'",
-      "'PR workflow reacts to lifecycle, review, CI and base changes without executing PR code'",
+      "'PR workflow supports manual sync without executing PR code'",
       "'delayed PR label events cannot move an already closed issue out of Done'"
     ],
     "tests/integration/project-transactions.test.ts": [
@@ -3275,6 +3292,9 @@
       "\"source-only post-write analysis cannot verify an occurrence gain edit\""
     ],
     "tests/integration/semantic-media.test.ts": [
+      "\"editor analysis rejects drift before returning or caching provider evidence\"",
+      "\"ambiguous or unresolved editor sources never reach an analyzer\"",
+      "\"MCP rejects unbound native sources before inspection while named snapshots stay independent\"",
       "\"source audio analysis cannot authorize an occurrence gain edit\"",
       "\"source audio results explicitly identify the measured signal\"",
       "\"audio measurements reject a different occurrence before previewing edits\"",
@@ -3370,6 +3390,8 @@
       "\"selected Browser verification rejects synthetic identity, sibling aliasing and truncated reads\""
     ],
     "tests/integration/canonical-native-provider.test.ts": [
+      "\"missing native methods reject single edits before checkpoint or dispatch\"",
+      "\"canonical single-edit readiness never advertises recoverable batches through MCP\"",
       "\"canonical resolver rejects nonpositive target duration before discovery\"",
       "\"canonical resolver rejects overlapping same-source occurrences before discovery\"",
       "\"canonical resolver permits adjacent repeated source occurrences\"",
@@ -3377,7 +3399,13 @@
       "\"ripple source observation preserves checkpoint when discovery may dispatch\"",
       "\"canonical resolver rejects unrecorded overlapping native occurrences before selection\"",
       "\"canonical resolver rejects a partial scan of repeated source occurrences\"",
-      "\"canonical resolver rejects unexpected or displaced repeated native occurrences\""
+      "\"canonical resolver rejects unexpected or displaced repeated native occurrences\"",
+      "\"canonical discovery and Inspector require independent online original evidence for the live revision\"",
+      "\"canonical discovery rejects contradictory repeated-source observations before selection\"",
+      "\"canonical resolver refuses unavailable or selecting discovery before Browser access\"",
+      "\"canonical discovery rejects aliased Browser and snapshot identities before selection\"",
+      "\"canonical discovery rejects malformed rationals and occurrences outside supplied original bounds\"",
+      "\"canonical original digests agree across local URL aliases, discovery and Inspector\""
     ],
     "tests/integration/final-cut-publish-readback.test.ts": [
       "\"FCPXML comparison requires explicit exports and fails on changed source content\"",
@@ -3394,7 +3422,8 @@
     "tests/integration/fcpxml-media-representation.test.ts": [
       "\"FCPXML retains an explicit exact source range without inventing a missing origin\"",
       "\"FCPXML snapshots preserve explicit sequence timecode origin without inventing one\"",
-      "\"FCPXML original representations honor the default kind and reject ambiguous sources\""
+      "\"FCPXML original representations honor the default kind and reject ambiguous sources\"",
+      "\"FCPXML does not silently normalize ambiguous file URLs into trusted local originals\""
     ],
     "tests/integration/local-media-registration.test.ts": [
       "\"dissolve metadata verification rejects mismatched probe data and changed files\""
@@ -3551,6 +3580,13 @@
       ]
     }
   },
+  "featureIntegrations": [
+    {
+      "pullRequest": 743,
+      "commit": "6cbe62525247336c6d7cca9f51c571e4c91a8d25",
+      "reason": "Retain the canonical capability and single-operation rollback regressions while integrating the main test relocation. Both original test identities are registered as additions; no baseline assertions are removed."
+    }
+  ],
   "upstreamIntegrations": [
     {
       "commit": "7dc138dc27aaaf103d234e86fb076444f59c761c",
