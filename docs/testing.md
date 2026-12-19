@@ -725,11 +725,16 @@ golden workflow corpus protects against zero silent corruption. CI runs the
 required regression gate for background provider and routing; its separate
 `pnpm run test:final-cut-background-headed` runner is opt-in.
 
-The optional `pnpm run test:final-cut-rough-cut-headed` reports
-`headed-native-rough-cut-acceptance`, accepts only a
-disposable target, and records `sourceIdentity` with verified, failed,
-unavailable, or unrun statuses. It does not promote unavailable native
-capabilities into a successful result.
+The optional `pnpm run test:final-cut-rough-cut-headed` requires an approved
+disposable target. Use `--help` for the exact library, event, project, sequence,
+initial revision and media inputs. After the disposable trim and Undo, the
+operator must confirm the restored revision in a terminal before import. This
+confirmation covers only import. Other native operations require separate
+approval. The runner checks the exact original path and Browser
+`sourceIdentity` and omits private handles and paths from the report.
+Version 2 of `headed-native-rough-cut-acceptance` records Undo under
+`preflight`. The assembly remains in the disposable project and its Undo
+status is `unrun`. Missing capabilities remain unavailable.
 
 ### Rechecking detached QA evidence offline
 

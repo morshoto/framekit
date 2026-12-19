@@ -32,6 +32,15 @@ test("rough-cut headed acceptance is wired as an opt-in MCP runner", async () =>
   assert.match(runner, /FRAMEKIT_FINAL_CUT_E2E_MEDIA_PATH/);
   assert.match(runner, /FRAMEKIT_FINAL_CUT_E2E_MEDIA_DIRECTORY/);
   assert.match(runner, /result\.sourceIdentity/);
+  assert.match(runner, /assertRoughCutImportBinding\(resolution.path, imported, results\)/);
+  assert.match(runner, /expectedImportTarget/);
+  for (const field of ["LIBRARY_ID", "EVENT_ID", "PROJECT_ID", "SEQUENCE_ID", "REVISION_ID"]) {
+    assert.ok(runner.includes("FRAMEKIT_FINAL_CUT_E2E_" + field));
+  }
+  const preflight = runner.indexOf("await disposableUndoPreflight(liveBefore)");
+  const approval = runner.indexOf("await approveImport(preflight.restored)");
+  assert.ok(preflight >= 0 && approval > preflight && approval < runner.indexOf('callJson("editor.native.media.import"'));
+  assert.ok(runner.indexOf("assertRoughCutImportBinding(resolution.path") < runner.indexOf('callJson("editor.native.media.select"'));
   assert.match(runner, /post-import-browser-discovery/);
   assert.match(runner, /status: "unrun"/);
   assert.match(runner, /"unavailable"/);

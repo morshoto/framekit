@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { sanitizeRoughCutEvidence } from "../../../scripts/final-cut-evidence.mjs";
+import { approvedRoughCutImportTarget, assertRoughCutImportBinding, sanitizeRoughCutEvidence } from "../../../scripts/final-cut-evidence.mjs";
 
 const environment = {
   framekitVersion: "0.1.7",
@@ -13,7 +13,7 @@ const environment = {
 };
 
 test("rough-cut headed evidence preserves the verified workflow without private state", () => {
-  const evidence = sanitizeRoughCutEvidence({
+  const run = {
     passed: true,
     recordedAt: "2026-09-11T00:00:00.000Z",
     editor: { name: "Final Cut Pro", version: "10.7.1", backend: "workflow-extension-ipc" },
@@ -83,9 +83,9 @@ test("rough-cut headed evidence preserves the verified workflow without private 
       range: { start: "0/1", duration: "3/1" },
       verified: true,
     },
-    revisions: { before: "rev-1", after: "rev-2", restored: "rev-3" },
-    verification: { import: true, placement: true, animation: true, undo: true },
-    rollback: { status: "passed", restored: true },
+    revisions: { before: "rev-1", after: "rev-2" },
+    verification: { import: true, placement: true, animation: true },
+    preflight: { operation: "trim-to-duration", beforeRevision: "initial", trimmedRevision: "trimmed", restoredRevision: "rev-1", undoVerified: true },
     stepResults: [
       { name: "media.resolve", status: "passed" },
       { name: "media.placement.execute", status: "passed" },
@@ -103,7 +103,12 @@ test("rough-cut headed evidence preserves the verified workflow without private 
       { name: "editor.native.title.add.execute", status: "passed" },
       { name: "editor.native.undo", status: "passed" },
     ],
-  }, environment);
+  };
+  const evidence = sanitizeRoughCutEvidence(run, environment);
+  assert.throws(() => sanitizeRoughCutEvidence({ ...run, preflight: undefined }, environment), /preflight/i);
+  assert.throws(() => sanitizeRoughCutEvidence({ ...run, preflight: { ...run.preflight, restoredRevision: "trimmed" } }, environment), /revision/i);
+  assert.throws(() => sanitizeRoughCutEvidence({ ...run, project: { ...run.project, after: { ...run.project.after, id: "other" } } }, environment), /project/i);
+  assert.throws(() => sanitizeRoughCutEvidence({ ...run, sequence: { ...run.sequence, after: { ...run.sequence.after, id: "other" } } }, environment), /sequence/i);
 
   assert.equal(evidence.evidenceType, "headed-native-rough-cut-acceptance");
   assert.deepEqual(evidence.project, {
@@ -114,10 +119,14 @@ test("rough-cut headed evidence preserves the verified workflow without private 
     before: { id: "sequence-1", name: "Main" },
     after: { id: "sequence-1", name: "Main" },
   });
-  assert.deepEqual(evidence.revisions, { before: "rev-1", after: "rev-2", restored: "rev-3" });
+  assert.equal(evidence.schemaVersion, 2);
+  assert.deepEqual(evidence.revisions, { before: "rev-1", after: "rev-2" });
+  assert.deepEqual(evidence.preflight, run.preflight);
+  assert.equal(evidence.assemblyUndo, "unrun");
+  assert.ok(!("rollback" in evidence));
   assert.equal(evidence.media.occurrence.id, "occurrence-rough-cut");
   assert.deepEqual(evidence.placement.range, { start: "10/1", duration: "5/1" });
-  assert.deepEqual(evidence.verification, { import: true, placement: true, animation: true, undo: true });
+  assert.deepEqual(evidence.verification, { import: true, placement: true, animation: true });
   assert.deepEqual(evidence.steps, [
     { name: "media.resolve", status: "passed" },
     { name: "media.placement.execute", status: "passed" },
@@ -169,4 +178,30 @@ test("rough-cut headed evidence rejects an unverified animation", () => {
     }, environment),
     /animation was not verified/,
   );
+});
+
+test("rough-cut import requires the exact original and one matching Browser identity", () => {
+  const path = "/media/source.mov";
+  const imported = { mediaHandle: "handle", sourceIdentity: "source", sourcePath: path };
+  const match = { handle: "handle", sourceIdentity: "source", source: path };
+  assertRoughCutImportBinding(path, imported, [match]);
+  assertRoughCutImportBinding(path, imported, [{ ...match, source: "file:///media/source.mov" }]);
+  const target = { libraryId: "library", eventId: "event", projectId: "project", sequenceId: "sequence" };
+  const restored = { project: { id: "project" }, sequence: { id: "sequence" }, revision: { id: "restored" } };
+  assert.deepEqual(approvedRoughCutImportTarget(target, restored, "restored"), { ...target, revision: "restored" });
+  for (const answer of ["", "yes", "initial", "restored ", ["restored"]]) {
+    assert.throws(() => approvedRoughCutImportTarget(target, restored, answer));
+  }
+  for (const changed of [{ libraryId: "" }, { eventId: " " }, { projectId: "other" }, { sequenceId: "other" }]) {
+    assert.throws(() => approvedRoughCutImportTarget({ ...target, ...changed }, restored, "restored"));
+  }
+  for (const changed of [
+    { sourcePath: "/other/source.mov" }, { sourcePath: "source.mov" }, { sourcePath: [path] },
+    { sourceIdentity: " " }, { sourceIdentity: ["source"] }, { mediaHandle: "" },
+  ]) assert.throws(() => assertRoughCutImportBinding(path, { ...imported, ...changed }, [match]));
+  for (const results of [
+    undefined, [], [match, match], [{ ...match, sourceIdentity: "other" }], [{ ...match, handle: "other" }],
+    [{ ...match, source: undefined }], [{ ...match, source: "file:///media/source.mov?proxy" }],
+    [{ ...match, source: "/other/source.mov" }], [{ ...match, sourceIdentity: undefined }],
+  ]) assert.throws(() => assertRoughCutImportBinding(path, imported, results));
 });

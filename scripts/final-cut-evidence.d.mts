@@ -29,6 +29,10 @@ export function sanitizeNativeTitleEvidence(run: unknown, environment: EvidenceE
 export function sanitizeMaskEvidence(run: unknown, environment: EvidenceEnvironment): any;
 export function sanitizeFillerRemovalEvidence(run: unknown, environment: EvidenceEnvironment): any;
 export function sanitizeDialogueNormalizationEvidence(run: unknown, environment: EvidenceEnvironment): any;
+export function approvedRoughCutImportTarget(target: unknown, restored: unknown, answer: unknown): {
+  libraryId: string; eventId: string; projectId: string; sequenceId: string; revision: string;
+};
+export function assertRoughCutImportBinding(path: string, imported: unknown, results: unknown): void;
 export function sanitizeRoughCutEvidence(run: unknown, environment: EvidenceEnvironment): any;
 export function sanitizeCanonicalReadEvidence(run: unknown, environment: EvidenceEnvironment): unknown;
 export function sanitizeIncrementalSyncEvidence(run: unknown, environment: EvidenceEnvironment): any;
