@@ -380,7 +380,7 @@ test("changed basic title rendering rejects old renderer plans", async () => {
   const timeline = timelineWithoutMedia();
   const request = createFramekitRenderRequest({ timeline, target: { projectId: timeline.project.id, sequenceId: timeline.sequence.id }, parameters: parameters("/tmp/framekit-title-old-plan.mp4") });
   const current = new FfmpegTimelineRenderer();
-  for (const version of ["0.1.0", "0.2.0"]) {
+  for (const version of ["0.1.0", "0.2.0", "0.3.0"]) {
     const previous = new FfmpegTimelineRenderer({ version });
     const oldPlan = createFramekitRenderPlan(request, previous.capabilities(request));
     await assert.rejects(current.render(oldPlan), /HEADLESS_RENDER_PLAN_MISMATCH.*renderer version/);
@@ -936,6 +936,9 @@ test("FFmpeg renders a title during a cross-dissolve", async () => {
     const plan = createFramekitRenderPlan(request, renderer.capabilities(request));
     await renderer.render(plan);
     const ffmpegArgs = JSON.parse(await readFile(filterArgsPath, "utf8")) as string[];
+    assert.equal(ffmpegArgs[ffmpegArgs.indexOf("-b:a") + 1], "192k");
+    assert.equal(ffmpegArgs[ffmpegArgs.indexOf("-ar") + 1], "48000");
+    assert.equal(ffmpegArgs[ffmpegArgs.indexOf("-ac") + 1], "1");
     const filterGraph = ffmpegArgs[ffmpegArgs.indexOf("-filter_complex") + 1];
     assert.match(filterGraph!, /\[video-xfade-padded\]format=yuv420p\[video-titles-base\];\[video-titles-base\]drawtext=/);
 
@@ -1537,4 +1540,42 @@ test("silent picture-in-picture follows source time, clips at canvas edges and r
   assert.throws(request, /matching.*frame rate/);
   overlay.mediaId = "media-blue";
   assert.throws(request, /silent video/);
+});
+
+test("uncut AAC preserves the onset of a quiet voiced burst at frame 15", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-aac-onset-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const ffmpeg = process.env.FFMPEG_BIN || "ffmpeg";
+  const input = join(directory, "voice.mov"), output = join(directory, "render.mp4");
+  const samples = new Float32Array(96_000);
+  for (let i = 24_000; i < 48_000; i++) {
+    const phase = 2 * Math.PI * 173 * (i - 24_000) / 48_000;
+    for (let harmonic = 1; harmonic <= 36; harmonic++) {
+      samples[i] = samples[i]! + 0.035 * Math.sin(phase * harmonic) / harmonic;
+    }
+  }
+  const pcm = join(directory, "burst.f32");
+  await writeFile(pcm, Buffer.from(samples.buffer));
+  await execFileAsync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "color=black:s=320x180:r=30:d=2",
+    "-f", "f32le", "-ar", "48000", "-ac", "1", "-i", pcm, "-c:v", "libx264", "-c:a", "pcm_f32le", input]);
+  const source = timelineWithoutMedia();
+  source.resources = [resource("media-red", input, await digest(input))];
+  source.sequence.occurrences = [{ id: "voice", name: "Voice", track: 0, role: "video", mediaId: "media-red",
+    startTime: { value: "0", timescale: "1" }, sourceStartTime: { value: "0", timescale: "1" }, durationTime: source.sequence.durationTime }];
+  source.sequence.transitions = [];
+  source.sequence.titles = [];
+  const request = createFramekitRenderRequest({ timeline: source, target: { projectId: source.project.id, sequenceId: source.sequence.id }, parameters: parameters(output) });
+  const renderer = new FfmpegTimelineRenderer();
+  await renderer.render(createFramekitRenderPlan(request, renderer.capabilities(request)));
+  const { stdout } = await execFileAsync(ffmpeg, ["-v", "error", "-i", output, "-map", "0:a:0", "-f", "f32le", "pipe:1"], { encoding: "buffer" });
+  assert.ok(Math.abs(stdout.length / 4 - samples.length) <= 1024, "only AAC frame padding is allowed");
+  let residual = 0, reference = 0;
+  for (let i = 24_000; i < 25_600; i++) {
+    // Account for the renderer's existing mono mix gain before measuring codec error.
+    const expected = samples[i]! * Math.SQRT1_2;
+    residual += (stdout.readFloatLE(i * 4) - expected) ** 2;
+    reference += expected ** 2;
+  }
+  const limit = Math.max(0.004, 0.35 * Math.sqrt(reference / 1600));
+  assert.ok(Math.sqrt(residual / 1600) <= limit, "word-onset residual exceeds the retained-speech limit");
 });

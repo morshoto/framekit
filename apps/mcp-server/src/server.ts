@@ -237,6 +237,10 @@ const decisionPlanSchema = {
       minDurationSeconds: z.number().positive().max(10), minGapSeconds: z.number().min(0).max(2), retimeExisting: z.boolean().optional() })
       .strict().optional().describe("Reflow and extend cues inside the occurrence. Review group.readability.unmet before approval."),
     emphasisWordIndices: z.array(z.number().int()).optional(), wordSeparator: z.enum([" ", ""]).optional(),
+    insertions: z.array(z.object({ text: z.string().min(1).max(400), sourceStartTime: rationalTimeSchema,
+      sequenceStartTime: rationalTimeSchema, durationTime: rationalTimeSchema, uncertaintySeconds: z.number().finite().nonnegative(),
+      reviewed: z.literal(true) }).strict()).max(100).optional()
+      .describe("Reviewer-supplied missing speech with explicit source and sequence timing. Requires a pinned speechRef, a new preview and separate approval."),
     omitWordIndices: z.array(z.number().int().nonnegative()).max(500).optional(),
     wordCorrections: z.array(z.object({ wordIndex: z.number().int().nonnegative(), text: z.string().min(1).max(400) }).strict()).max(500).optional() }).strict(),
   music: z.object({ occurrenceId: z.string().min(1), music: evidenceSourceSchema.optional(), placement: evidenceRangeSchema,
@@ -1507,7 +1511,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   }, async ({ projectId }) => sessionResult(() => requireHeadlessProjects().open(projectId)));
 
   registerValidatedTool(server, "headless.project.inspect", {
-    description: "Inspect the current persisted Framekit Timeline IR and exact revision.",
+    description: "Inspect the current persisted Framekit Timeline IR, exact revision and optional timeline.project.brandKit. Use approved-preview with set-brand-kit to review project defaults.",
     inputSchema: { projectId: z.string().min(1) },
   }, async ({ projectId }) => sessionResult(() => requireHeadlessProjects().inspect(projectId)));
 
@@ -2869,6 +2873,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     const after = await service.open(input.projectId);
     if (!samePreviewBase(after.timeline, preview.before.timeline)) throw new Error("STALE_DECISION_PLAN: project changed during preview");
     return { scope: "headless-preview", planDigest, preview, replacedTitleIds,
+      ...(input.caption.insertions?.length ? { insertions: captions.flatMap((item) => item.group.insertion ? [item.group.insertion] : []) } : {}),
       ...(input.caption.readability ? { readability: captions.map((item) => item.group.readability) } : {}),
       notice: originalDurations ? "Review duration changes to selected matching captions. Styling is retained. This preview is not approval or native verification."
         : "Basic text only; replacements preserve selected title timing and style. The outline is headless-only and is not encoded in FCPXML; native appearance is unverified. This is not approval." };
@@ -2889,7 +2894,15 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       || timelineIrDigest(approved.after.timeline) !== timelineIrDigest(reviewed.preview.after.timeline)) throw new Error("STALE_DECISION_PLAN: approved preview differs from the reviewed proposal");
     await previewDecisionCaptions(input, planDigest, replaceTitleIds);
     const now = Date.now();
-    for (const [token, entry] of decisionCaptionApprovals) if (entry.expiresAt <= now) decisionCaptionApprovals.delete(token);
+    // Only a successful new approval preview replaces the previous manual
+    // speech review. Failed previews and other occurrences leave it intact.
+    for (const [token, entry] of decisionCaptionApprovals) {
+      const previous = entry.input;
+      const superseded = previous.projectId === input.projectId && previous.timelineId === input.timelineId
+        && previous.occurrenceId === input.occurrenceId && isDeepStrictEqual(previous.revision, input.revision)
+        && !isDeepStrictEqual(previous.caption.insertions ?? [], input.caption.insertions ?? []);
+      if (entry.expiresAt <= now || superseded) decisionCaptionApprovals.delete(token);
+    }
     while (decisionCaptionApprovals.size >= 256) decisionCaptionApprovals.delete(decisionCaptionApprovals.keys().next().value!);
     const previewToken = `decision-captions-${randomUUID()}`;
     decisionCaptionApprovals.set(previewToken, { input: structuredClone(input), planDigest, editToken: approved.previewToken, expiresAt: now + 10 * 60 * 1000 });
