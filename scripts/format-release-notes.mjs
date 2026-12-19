@@ -1,3 +1,4 @@
+import { artifactNotes } from "../.github/release/scope.mjs";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
@@ -192,7 +193,14 @@ async function main() {
   } else if (!markdown.includes(FORMATTED_RELEASE_NOTES_MARKER) && !version) {
     process.stderr.write("::warning::Release version unavailable; skipping milestone description\n");
   }
-  process.stdout.write(formatReleaseNotes(markdown, description));
+  if (version === "v0.3.2") description = artifactNotes;
+  const formatted = formatReleaseNotes(markdown, description);
+  if (version === "v0.3.2" && formatted.includes(FORMATTED_RELEASE_NOTES_MARKER)) {
+    const summary = FORMATTED_RELEASE_NOTES_MARKER + "\n\n## Summary\n\n" + artifactNotes + "\n\n";
+    process.stdout.write(formatted.replace(/<!-- Framekit formatted release notes -->\s*(?:## Summary\s+[\s\S]*?)?(?=^## Changelog\s*$)/m, summary));
+    return;
+  }
+  process.stdout.write(formatted);
 }
 
 if (process.argv[1] && new URL(import.meta.url).pathname === process.argv[1]) {

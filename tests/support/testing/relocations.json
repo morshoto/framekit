@@ -3286,7 +3286,11 @@
       "'native archive validation accepts the configured certificate fingerprint or name'",
       "'recovery selects exactly one reachable stable draft'",
       "'release deployment starts only by dispatch from main'",
-      "'release documentation describes all three operator actions'"
+      "'release documentation describes all three operator actions'",
+      "'only the exact 0.3.2 candidate permits artifact-only distribution'",
+      "'artifact-only publication and retries require accurate notes and zero attachments'",
+      "'artifact notes replace stale generated scope exactly once and preserve the changelog'",
+      "'artifact deploy still requires Swift policy, checked package and explicit native exclusion'"
     ],
     "tests/integration/boundary-policy.test.ts": [
       "\"document entrypoint preserves existing compiler and parser exports without native controls\"",
@@ -3496,7 +3500,8 @@
     ],
     "tests/release-gate/native-editing.test.ts": [
       "\"in-progress release provenance requires successful deployment evidence for the tag SHA\"",
-      "\"release job evidence survives failed-job reruns and selects the newest execution\""
+      "\"release job evidence survives failed-job reruns and selects the newest execution\"",
+      "\"artifact provenance requires a skipped signing job and an empty public inventory only for v0.3.2\""
     ],
     "tests/integration/skill-conformance.test.ts": [
       "\"expired, reused, unknown, and stale preview tokens are rejected for the fixture Skill\"",
