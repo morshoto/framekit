@@ -29,7 +29,7 @@ amends the original decision below. It grants no operational authority.
    existing evidence. A sender return, successful observation or settled job
    does not rule out later receiver effects. Retention may be indefinite.
 3. On `FINAL_CUT_CANONICAL_RECOVERY_REQUIRED`, stop. Treat the outcome as
-   uncertain and retry as never. Use `editor.native.recovery.inspect` and
+   uncertain and never retry a possibly dispatched operation. Use `editor.native.recovery.inspect` and
    `editor.native.recovery.evidence.inspect` with empty arguments against
    the configured state. Preserve the reservation ID and redacted diagnostics.
    `recovery-required` blocks conflicting work. An inspection error or
@@ -38,6 +38,15 @@ amends the original decision below. It grants no operational authority.
    `recoveryEligibility: unavailable`. Escalate to #703 with the evidence.
    Do not switch directory, client, library or target to continue native work.
    Do not use headed preview as a local diagnostic.
+
+A blocked materialization job can report `retryable: true` and
+`providerRequested: false` when reservation acquisition fails. This describes
+the losing job only. It says nothing about the blocking operation. Consider
+a fresh authorized attempt only after confirming an acquisition race, no
+tracker or provider entry for the losing job, independently established safe
+completion of the winner, and fresh inspection showing no remaining blocker.
+The flags alone cannot prove these conditions. A failed marker write, partial
+acquisition or any uncertainty about dispatch remains blocked.
 
 The guard controls cooperating Framekit callers and local files. It assumes
 trusted storage and exclusive participation. It cannot constrain another
