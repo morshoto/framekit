@@ -2674,7 +2674,13 @@ test("native Final Cut current Browser layout reveals its custom search field", 
   assert.match(searchScript, /on browserSearchRootForToggle\(browserContainer\)/);
   assert.match(searchScript, /on findBrowserMediaRoot\(containerItem, depth\)/);
   assert.match(searchScript, /if matchedRoot is not missing value then error "FINAL_CUT_NATIVE_SEARCH_UNAVAILABLE: multiple Browser results roots"/);
-  assert.match(searchScript, /if candidateRole is "AXUnknown" then error "unsupported Browser descendant"/);
+  const classifier = searchScript.slice(searchScript.indexOf("on browserItemRole("), searchScript.indexOf("end browserItemRole"));
+  assert.match(classifier, /"AXGroup".*then return true/);
+  assert.match(classifier, /"AXScrollArea".*then return false/);
+  assert.doesNotMatch(classifier, /AXUnknown|AXLink|AXListItem/);
+  assert.match(classifier, /error "unsupported Browser descendant"/);
+  assert.match(searchScript, /set candidateMayBeMedia to my browserItemRole\(candidateRole\)/);
+  assert.match(searchScript, /if candidateName is "" then error "unreadable Browser item"/);
   assert.match(searchScript, /if \(focused of searchField\) is not true then error [^\n]+\n    key code 36/);
   assert.match(searchScript, /on findBrowserSearchToggle\(containerItem, depth, inheritedBrowserContext, inheritedBrowserRoot\)/);
   assert.match(searchScript, /candidateText contains "toggle search bar"/);
@@ -5311,7 +5317,7 @@ test("native Browser search refuses repeated opaque identifiers and ambiguous em
   });
   for (const result of [
     browserReceipt("AXRow") + browserReceipt("AXRow"), browserReceipt("AXGroup") + browserReceipt("AXStaticText"),
-    browserReceipt("AXUnknown"), browserReceipt("AXRow", "root/0"), browserReceipt("AXRow", "root/1", "missing value"),
+    browserReceipt("AXUnknown"), browserReceipt("AXLink"), browserReceipt("AXListItem"), browserReceipt("AXRow", "root/0"), browserReceipt("AXRow", "root/1", "missing value"),
     browserReceipt("AXRow", "root/1", " shared "), browserReceipt("AXRow", "root/1") + browserReceipt("AXRow", "root/1", "other"),
     browserReceipt("AXRow", "root/1", "shared", "Unrelated"),
     "__FRAMEKIT_BROWSER_SCAN_EMPTY__" + String.fromCharCode(30) + browserReceipt("AXRow"),
@@ -5345,4 +5351,6 @@ test("selected Browser verification rejects synthetic identity, sibling aliasing
   assert.equal(preview.media.sourceIdentity, "shared");
   const traversal = script.slice(script.indexOf("on collectSelectedBrowserMedia("), script.indexOf("end collectSelectedBrowserMedia"));
   assert.doesNotMatch(traversal, /seenIdentities|Ignore inaccessible descendants/);
+  assert.match(traversal, /if my browserItemRole\(candidateRole\) then\s+set candidateSelected to selected of candidate\s+if candidateSelected is not true and candidateSelected is not false then error "unreadable Browser selection"/);
+  assert.match(traversal, /on error\s+error "incomplete Browser selection"/);
 });

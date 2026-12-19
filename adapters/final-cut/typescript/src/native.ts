@@ -5514,6 +5514,12 @@ function browserMediaTraversalScript(): string {
       return "fcp-ax://browser/" & browserPath & "|" & candidateRole & "|" & candidateName
     end accessibilityMediaIdentity
 
+    on browserItemRole(candidateRole)
+      if candidateRole is in {"AXBrowserMedia", "AXRow", "AXCell", "AXButton", "AXGroup", "AXStaticText", "AXImage", "AXTextField"} then return true
+      if candidateRole is in {"AXScrollArea", "AXScrollBar", "AXSplitter", "AXSplitGroup", "AXOutline", "AXList", "AXTable", "AXColumn", "AXCollection", "AXLayoutArea", "AXToolbar"} then return false
+      error "unsupported Browser descendant"
+    end browserItemRole
+
     on browserMediaRole(candidateRole, mediaContext, candidateSelected, candidateSourceIdentity)
       if candidateRole is "AXBrowserMedia" or candidateRole is "AXRow" or candidateRole is "AXCell" then return true
       if candidateRole is "AXTextField" then return mediaContext
@@ -5553,10 +5559,9 @@ function browserMediaTraversalScript(): string {
               set candidate to contents of item candidateIndex of candidateItems
               set candidatePath to browserPath & "/" & (candidateIndex as text)
               set candidateRole to role of candidate as text
-              if candidateRole is "AXUnknown" then error "unsupported Browser descendant"
               set candidateMediaContext to my mediaContainer(candidate, mediaContext)
               set candidateName to ""
-              set candidateMayBeMedia to candidateRole is "AXBrowserMedia" or candidateRole is "AXRow" or candidateRole is "AXCell" or candidateRole is "AXButton" or candidateRole is "AXGroup" or candidateRole is "AXStaticText" or candidateRole is "AXImage" or candidateRole is "AXTextField"
+              set candidateMayBeMedia to my browserItemRole(candidateRole)
               set candidateSourceIdentity to ""
               set candidateSelected to false
               set isBrowserMedia to false
@@ -5577,7 +5582,7 @@ function browserMediaTraversalScript(): string {
                   end try
                 end if
                 if candidateName is "missing value" then set candidateName to ""
-                if candidateName is "" and (candidateRole is "AXBrowserMedia" or candidateRole is "AXRow" or candidateRole is "AXCell") then error "unreadable Browser item"
+                if candidateName is "" then error "unreadable Browser item"
                 if candidateName contains searchQuery then
                   try
                     set candidateSourceIdentity to value of attribute "AXIdentifier" of candidate as text
@@ -5588,6 +5593,7 @@ function browserMediaTraversalScript(): string {
                     end try
                   end if
                   set isBrowserMedia to my browserMediaRole(candidateRole, candidateMediaContext, candidateSelected, candidateSourceIdentity)
+                  if not isBrowserMedia then error "unverified Browser item"
                   set inBrowserRegion to candidateMediaContext
                   if not inBrowserRegion then
                     set candidatePosition to position of candidate
@@ -5628,10 +5634,12 @@ function browserMediaTraversalScript(): string {
             try
               set candidate to contents of item candidateIndex of candidateItems
               set candidatePath to browserPath & "/" & (candidateIndex as text)
+              set candidateRole to role of candidate as text
               set candidateSelected to false
-              try
-                set candidateSelected to (selected of candidate) is true
-              end try
+              if my browserItemRole(candidateRole) then
+                set candidateSelected to selected of candidate
+                if candidateSelected is not true and candidateSelected is not false then error "unreadable Browser selection"
+              end if
               set candidateName to ""
               try
                 set candidateName to value of candidate as text
@@ -5649,7 +5657,6 @@ function browserMediaTraversalScript(): string {
                 end try
               end if
               if candidateName is "missing value" then set candidateName to ""
-              set candidateRole to role of candidate as text
               set candidatePosition to position of candidate
               set candidateSourceIdentity to ""
               try
@@ -5659,6 +5666,7 @@ function browserMediaTraversalScript(): string {
               set isBrowserMedia to my browserMediaRole(candidateRole, candidateMediaContext, candidateSelected, candidateSourceIdentity)
               set inBrowserRegion to my browserRegion(candidatePosition, origin, candidateMediaContext)
               if candidateSourceIdentity is "" and isBrowserMedia then set candidateSourceIdentity to my accessibilityMediaIdentity(candidate, candidateName, candidateRole, candidateMediaContext, candidatePath)
+              if candidateSelected and not isBrowserMedia then error "unverified Browser selection"
               if candidateSelected and isBrowserMedia and inBrowserRegion then
                 if candidateName is "" then error "unreadable selected Browser item"
                 if candidateName contains (ASCII character 30) or candidateName contains (ASCII character 31) or candidateSourceIdentity contains (ASCII character 30) or candidateSourceIdentity contains (ASCII character 31) then error "invalid Browser record"
