@@ -230,13 +230,27 @@ and [Export File](https://support.apple.com/guide/final-cut-pro/export-final-mas
 
 ##### Offline contributor checks
 
-This short QA check runs on any platform that supports the repository toolchain.
+Run these checks from the repository root with the pinned toolchain.
+They use local fixtures and require neither a second Mac nor a running
+Final Cut session. Record the commit, platform, pass and skip counts,
+and any unavailable DTD checks.
+
+- [Preservation fixtures](https://github.com/morshoto/framekit/issues/831)
+  check the sentinel and unrelated projects.
+- [Create-only delivery](https://github.com/morshoto/framekit/issues/925)
+  checks the artifact and the independent multi-cut reference.
+- [Round-trip fixtures](https://github.com/morshoto/framekit/issues/929)
+  check the supported subset, explicit mapping and revision restoration.
 
 ```sh
+pnpm install --frozen-lockfile
+pnpm run build
 pnpm run test:manual-handoff-qa
+pnpm test --file tests/workflows/rough-cut/manual-import-qa.test.ts --file tests/workflows/rough-cut/headless-interchange-revision.test.ts
+pnpm test --file tests/adapters/final-cut/fcpxml-interchange-subset.test.ts --file tests/adapters/final-cut/fcpxml-reconciliation.test.ts --file tests/runtime/projects/interchange-revision-store.test.ts
 ```
 
-It checks delayed replies and reservation retention with a simulated receiver
+The preservation suite checks delayed replies and reservation retention with a simulated receiver
 and local fixtures. It also checks duplicate project and sequence UIDs,
 sentinel timing, source integrity, and evidence-pack verification after
 relocation. The regular PR test suite runs the same tests. Measure Final Cut
@@ -304,14 +318,20 @@ comparing the unchanged XML and checking the copied bytes. The reviewer checks
 `hashes.reviewManifest` against the digest they retained before import, then
 reviews the raw observations for scope, completeness, and provenance. Record
 the candidate, pack digest, per-check result and independent native verdict in
-#831. A synthetic rehearsal uses the same commands and keeps native acceptance
-unverified.
+[#1045](https://github.com/morshoto/framekit/issues/1045). A synthetic rehearsal
+uses the same commands and keeps native acceptance unverified.
 
 ##### Native release acceptance
 
-The [preservation gate](https://github.com/morshoto/framekit/issues/831)
-requires a fresh before/after capture on the exact candidate and disposable
-target. A maintainer or OSS collaborator runs the manual QA on an available
+The [Final Cut distribution gate](https://github.com/morshoto/framekit/issues/1045)
+owns three separate verdicts for the exact candidate. Record preservation
+(A), create-only delivery (B) and round-trip acceptance (C) there. Retain
+the reviewed baseline and capture fresh before/after evidence for each
+new run on the disposable target.
+Reuse prior evidence only when candidate, inputs, target, runtime and
+verified behavior are demonstrably equivalent.
+
+A maintainer or OSS collaborator runs the manual QA on an available
 Mac when it meets the safety requirements below. An independent reviewer
 verifies the evidence pack on their own machine. Before interacting with
 Final Cut, establish the supported
@@ -397,8 +417,10 @@ evidence has been independently reviewed.
 Use the independently approved v0.3.0 inputs from
 [#924](https://github.com/morshoto/framekit/issues/924) and the immutable
 interchange revision from [#926](https://github.com/morshoto/framekit/issues/926).
-The [release acceptance issue](https://github.com/morshoto/framekit/issues/925)
-records the verdict for the exact v0.3.1 candidate.
+Record the exact candidate verdict under
+[stage B of #1045](https://github.com/morshoto/framekit/issues/1045).
+Approval of a preview covers its editorial content only. Obtain separate
+approval for the exact multi-cut delivery revision and destination.
 
 1. Keep a local `pins.json` with the candidate commit and package hash,
    accepted brief digest, full Framekit revision, production evidence summary,
@@ -446,7 +468,7 @@ records the verdict for the exact v0.3.1 candidate.
    tolerances before the pilot. The input verifier checks byte identity and the
    summary's bindings. It reports native acceptance as `BLOCKED`.
 
-2. Pin the exact packaged v0.3.1 candidate and its build identity. Read the
+2. Pin the exact packaged release candidate and its build identity. Read the
    selected published revision in a fresh process using its reviewed envelope
    digest, including the `sha256:` prefix.
 
@@ -472,12 +494,12 @@ records the verdict for the exact v0.3.1 candidate.
    [#703](https://github.com/morshoto/framekit/issues/703). Obtain explicit
    authorization for the exact candidate artifact, disposable library/event,
    new project, operations, and export paths, including those needed to capture
-   the independent [#831 preservation baseline](https://github.com/morshoto/framekit/issues/831).
+   the independent [stage A preservation baseline](https://github.com/morshoto/framekit/issues/1045).
    If safety, identity, or authorization is unresolved, stop at `BLOCKED`.
    Preserve retained native reservations and queued work.
 
 4. After the gates clear, record the running macOS and Final Cut versions/builds,
-   the authorized library/event and independent #831 baseline. The user
+   the authorized library/event and independent stage A baseline. The user
    selects the disposable destination and uses **File > Import > XML** once.
    Record all dialogs and the newly created project's identity. Stop if Final
    Cut offers to replace, merge into, or update an existing project, or if the
@@ -500,7 +522,7 @@ records the verdict for the exact v0.3.1 candidate.
    Use **File > Share > Export File** to a new movie path. Record its Final
    Cut provenance and SHA-256, inspect decoded frames around cuts and titles,
    and compare audio samples against the declared music and source windows.
-   Recheck the source hashes and #831 project inventory and sentinel semantics
+   Recheck the source hashes and stage A project inventory and sentinel semantics
    after the pilot.
 
 6. To select a prior Framekit revision, read it by its immutable ID and verify
@@ -999,3 +1021,13 @@ original local media and a frame grid. Run the offline controls with
    verified receipt is uncertain. Preserve it and review a fresh destination.
    This document workflow does not authorize native operations or establish
    Final Cut identity, playback or Undo.
+
+For [stage C of #1045](https://github.com/morshoto/framekit/issues/1045),
+complete stages A and B first. Before live round-trip work, check the
+supported baseline XML and rendered movie against the independently
+reviewed reference, including frame and audio samples. Obtain separate
+approval for each operation. Capture the external edit and export in
+Final Cut, review the explicit mapping and any conflicts, publish to a fresh path,
+then import the approved result into a new project. Verify editability,
+playback, XML readback, movie samples and unrelated-project integrity.
+Record Framekit revision restoration separately from native Undo.
