@@ -3074,6 +3074,17 @@
   },
   "recordedAtCommit": "37a92fa1",
   "addedTestNames": {
+    "tests/integration/publisher-e2e.test.ts": [
+      "\"publisher handles a missing dispatch response without permitting retry\"",
+      "\"publisher handles a missing verification response without permitting retry\"",
+      "\"publisher binds inputs before asynchronous preview\"",
+      "\"publisher stage recorder cannot change the prepared job identity\"",
+      "\"publisher stage recorder cannot erase a recovery reservation\"",
+      "\"publisher waits for asynchronous stage recording before proceeding\"",
+      "\"publisher never starts verification when recording dispatch fails\"",
+      "\"publisher never treats failed verified-stage recording as permission to redispatch\"",
+      "\"publisher reports lost verification response without allowing redispatch\""
+    ],
     "tests/integration/runtime-alignment.test.ts": [
       "\"handoff readiness rejects incomplete, substituted or mutable native identity before exposing a target\""
     ],
@@ -3247,7 +3258,7 @@
       "'PR source paginates links/checks, uses current heads and test-merge results, and skips closed PRs'",
       "'PR source fails before status writes if GitHub cannot return complete state'",
       "'reconciliation uses current PR state, keeps closed issues Done, and combines related PRs'",
-      "'PR workflow reacts to lifecycle, review, CI and base changes without executing PR code'",
+      "'PR workflow supports manual sync without executing PR code'",
       "'delayed PR label events cannot move an already closed issue out of Done'"
     ],
     "tests/integration/project-transactions.test.ts": [
