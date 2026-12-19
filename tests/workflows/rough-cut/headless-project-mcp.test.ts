@@ -4477,6 +4477,22 @@ test("approved reviewed headless cut executes once and independently reads back"
       assert.equal((await previewInserted({ caption: { ...input.caption, insertions: [{ ...insertion, ...change }] } })).isError, true);
     }
     assert.equal((await previewInserted({ speechRef: { ...speechRef, artifactDigest: "sha256:" + "0".repeat(64) } })).isError, true);
+    let pendingCaption = payload(await previewInserted());
+    for (const revised of [
+      { ...insertion, text: "Revised words" },
+      { ...insertion, text: "Revised words", durationTime: { value: "1", timescale: "1" } },
+      undefined,
+    ]) {
+      const next = { ...input, caption: { ...input.caption, ...(revised ? { insertions: [revised] } : {}) } };
+      const proposed = payload(await client.callTool({ name: "headless.decision.plan", arguments: next }));
+      const superseding = payload(await previewInserted({ ...next, planDigest: proposed.plan.planDigest }));
+      const superseded = await client.callTool({ name: "headless.decision.approved-execute-captions",
+        arguments: { projectId, sequenceId, previewToken: pendingCaption.previewToken, approved: true } });
+      assert.equal(superseded.isError, true);
+      assert.match(JSON.stringify(superseded.content), /DECISION_PREVIEW_INVALID/);
+      assert.deepEqual(payload(await client.callTool({ name: "headless.project.inspect", arguments: { projectId } })).timeline, placed.after.timeline);
+      pendingCaption = superseding;
+    }
     const manualPreview = payload(await previewInserted());
     assert.deepEqual(manualPreview.preview.after.timeline.sequence.titles.map((title: { text: string }) => title.text), ["Hello.", "New words", "Again"]);
     assert.equal(manualPreview.insertions[0].origin, "reviewer");

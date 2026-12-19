@@ -472,6 +472,8 @@ are unmet. Cuts in this plan that overlap a manual cue or its uncertainty are
 withheld. The pinned transcript stays unchanged. Existing titles still require
 an explicit matching replacement. If text, timing, evidence or the project
 changes, replan and review a fresh preview before separate approval.
+A new approval preview that changes or removes insertions invalidates earlier
+caption approvals for that occurrence at the same revision.
 
 To omit a recognized word from the displayed captions, provide its pinned
 transcript index in `caption.omitWordIndices`. The decision plan retains the

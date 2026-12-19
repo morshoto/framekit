@@ -2851,7 +2851,15 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       || timelineIrDigest(approved.after.timeline) !== timelineIrDigest(reviewed.preview.after.timeline)) throw new Error("STALE_DECISION_PLAN: approved preview differs from the reviewed proposal");
     await previewDecisionCaptions(input, planDigest, replaceTitleIds);
     const now = Date.now();
-    for (const [token, entry] of decisionCaptionApprovals) if (entry.expiresAt <= now) decisionCaptionApprovals.delete(token);
+    // Only a successful new approval preview replaces the previous manual
+    // speech review. Failed previews and other occurrences leave it intact.
+    for (const [token, entry] of decisionCaptionApprovals) {
+      const previous = entry.input;
+      const superseded = previous.projectId === input.projectId && previous.timelineId === input.timelineId
+        && previous.occurrenceId === input.occurrenceId && isDeepStrictEqual(previous.revision, input.revision)
+        && !isDeepStrictEqual(previous.caption.insertions ?? [], input.caption.insertions ?? []);
+      if (entry.expiresAt <= now || superseded) decisionCaptionApprovals.delete(token);
+    }
     while (decisionCaptionApprovals.size >= 256) decisionCaptionApprovals.delete(decisionCaptionApprovals.keys().next().value!);
     const previewToken = `decision-captions-${randomUUID()}`;
     decisionCaptionApprovals.set(previewToken, { input: structuredClone(input), planDigest, editToken: approved.previewToken, expiresAt: now + 10 * 60 * 1000 });

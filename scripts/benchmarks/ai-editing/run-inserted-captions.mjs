@@ -56,6 +56,16 @@ async function run(cli, version, manual) {
         await assert.rejects(preview({ ...input, caption: { ...input.caption, insertions: [{ ...insertion, ...change }] } }), /STALE_DECISION_PLAN/);
       }
     }
+    if (manual) {
+      const old = await preview(input);
+      const revised = { ...input, caption: { ...input.caption, insertions: [{ ...insertion, text: 'alternative' }] } };
+      const next = await call('headless.decision.plan', revised);
+      assert.equal(next.status, 'available', next.reason);
+      await call('headless.decision.approved-preview-captions', { ...revised, planDigest: next.plan.planDigest });
+      await assert.rejects(call('headless.decision.approved-execute-captions',
+        { projectId, sequenceId, previewToken: old.previewToken, approved: true }), /DECISION_PREVIEW_INVALID/);
+      assert.deepEqual(await inspect(), original);
+    }
     const approved = await preview(input);
     if (manual) assert.deepEqual(approved.insertions, [groups[1].insertion]);
     assert.deepEqual(await inspect(), original);
