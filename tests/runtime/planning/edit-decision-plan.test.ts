@@ -1821,6 +1821,12 @@ test("adjacent pauses stay independent, and breaths, non-speech beds and low-ene
     }
     assert.ok(!(await run([],true,0.009)).some(d=>d.kind === "cut"));
     assert.ok(!(await run([],true,0,"music")).some(d=>d.kind === "cut"));
+    for (const text of ["I went to...", "Wait…", "“Wait...”", "えっと・・・", "えっと。。。", "Wait . . ."]) {
+      words[0] = {...words[0]!,text};
+      assert.ok(!(await run([])).some(d=>d.kind === "cut"),text);
+      const optedIn = await run([],true);
+      assert.deepEqual(optedIn.filter(d=>d.kind === "cut").map(d=>d.pause?.kind),["hesitation","hesitation"]);
+    }
   } finally { await rm(f.dir,{recursive:true,force:true}); }
 });
 

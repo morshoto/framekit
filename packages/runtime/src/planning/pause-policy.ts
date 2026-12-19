@@ -57,7 +57,9 @@ export async function planPauses(
     const originalSeconds = range.end - range.start;
     if (originalSeconds + 1e-9 < policy.minimumGapSeconds || originalSeconds <= policy.targetPauseSeconds) continue;
     if (output.length >= 100) { limited = true; break; }
-    const sentence = /[。！？.!?]["'”’」』）)]*$/u.test(left.word.text.trim());
+    // A trailing ellipsis may mark a restart or an intentional hesitation.
+    const ending = left.word.text.trim().replace(/["'”’」』）)]+$/u, "").trimEnd();
+    const sentence = /[。！？.!?]$/u.test(ending) && !/[.。]\s*[.。]$/u.test(ending);
     const pause: PauseReview = { kind: sentence ? "sentence-break" : "hesitation", range, originalSeconds,
       removedSeconds: 0, remainingSeconds: originalSeconds, targetPauseSeconds: policy.targetPauseSeconds };
     const hold = (kind: PauseReview["kind"], rationale: string, refinement?: SpeechCutRefinement) => {
