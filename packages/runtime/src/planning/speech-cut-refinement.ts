@@ -30,6 +30,15 @@ export function validateSpeechCutPolicy(policy: SpeechCutPolicy) {
 
 const overlap = (a: TimeRange, b: TimeRange) => a.start < b.end && b.start < a.end;
 
+/** Check the full word, including any retained part of an alternative take. */
+export function corroboratesWord(mapping: SpeechOccurrenceMapping, word: MappedSpeechWord) {
+  return word.word.confidence >= 0.8 && !!mapping.vadSegments?.some(entry => entry.segment.kind === "speech"
+    && (entry.segment.confidence ?? 1) >= 0.8
+    && entry.sourceRange.start <= word.sourceRange.start && entry.sourceRange.end >= word.sourceRange.end)
+    && !mapping.vadSegments.some(entry => entry.segment.kind === "silence" && overlap(entry.sourceRange, word.sourceRange))
+    && !mapping.silenceSegments?.some(entry => overlap(entry.sourceRange, word.sourceRange));
+}
+
 /** The mapper has already rounded evidence outward on the selected occurrence's
  * frame grid. Keep whole requested words or abstain; never add a new removal. */
 export function refineSpeechCut(
@@ -71,11 +80,9 @@ export function refineSpeechCut(
   if (!mapping.vadSegments || mapping.capability !== "transcription-plus-vad") return review("Complete VAD coverage is required.");
   if (intent !== "silence" && !targets.size) return review("No whole requested word fits inside the proposed removal.");
   if (!left || !right) return review("Both neighboring words must belong to this occurrence. Check the adjacent clip.");
-  const speech = mapping.vadSegments.filter(entry => entry.segment.kind === "speech");
   const silence = [...(mapping.silenceSegments ?? []), ...mapping.vadSegments.filter(entry => entry.segment.kind === "silence")];
   for (const word of [left, right, ...targets]) {
-    if (word.word.confidence < 0.8 || !speech.some(entry => entry.sourceRange.start <= word.sourceRange.start && entry.sourceRange.end >= word.sourceRange.end)
-      || silence.some(entry => overlap(entry.sourceRange, word.sourceRange))) {
+    if (!corroboratesWord(mapping,word)) {
       return review("Low confidence or conflicting word and VAD timing. Review the adjacent speech.");
     }
   }

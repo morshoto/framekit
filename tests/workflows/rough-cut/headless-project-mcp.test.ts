@@ -4506,6 +4506,16 @@ test("approved reviewed headless cut executes once and independently reads back"
     assert.equal(fillerPlan.plan.decisions.some((item: any) => item.kind === "filler-observation"), false);
     assert.ok(fillerPlan.plan.warnings.some((warning: string) => /not safe removals/i.test(warning)));
     assert.notEqual(fillerPlan.plan.planDigest, plan.plan.planDigest);
+    const takes = payload(await client.callTool({ name: "headless.decision.plan", arguments: { ...input, takeReview: {} } }));
+    assert.equal(takes.status, "available");
+    assert.ok(!takes.plan.decisions.some((d:{kind:string}) => ["agent-cut","take-review","cut"].includes(d.kind)));
+    const missing = payload(await client.callTool({name:"headless.decision.plan",arguments:{...input,
+      takeReview:{selection:{groupId:"sha256:"+"a".repeat(64),action:"retain-first"}}}}));
+    assert.equal(missing.status,"unavailable");
+    assert.match(missing.reason,/TAKE_SELECTION_STALE/);
+    const invalidTake = await client.callTool({name:"headless.decision.plan",arguments:{...input,
+      takeReview:{selection:{groupId:"sha256:"+"b".repeat(64),action:"remove-all"}}}});
+    assert.equal(invalidTake.isError,true);
     assert.deepEqual(payload(await client.callTool({ name: "headless.project.inspect", arguments: { projectId } })).timeline, beforeFillerPlan.timeline);
     for (const start of ["0", "144"]) {
       const edgeInput = { ...input, agentCutProposals: [{ startTime: { value: start, timescale: "30" }, durationTime: { value: "6", timescale: "30" }, rationale: "Review edge trim.", intent: "semantic" }] };
