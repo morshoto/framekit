@@ -1,6 +1,8 @@
+import { createConsentGatedProductionExporter } from "./production-exporter.js";
 import { resolveTelemetryConsent } from "./consent.js";
 import {
   TELEMETRY_METRIC_REGISTRY,
+  TELEMETRY_POLICY,
   TELEMETRY_SCHEMA_VERSION,
   telemetryToolFamily,
   type TelemetryMetricDefinition,
@@ -56,7 +58,7 @@ export type TelemetryQaRunOutcome = "pass" | "fail" | "error" | "skipped";
 export type TelemetryQaAssertionOutcome = "pass" | "fail" | "skipped";
 
 export interface TelemetryDiagnostics {
-  readonly mode: "off" | "local";
+  readonly mode: "off" | "local" | "production";
   readonly active: boolean;
   readonly droppedMetrics: number;
   readonly droppedBatches: number;
@@ -66,7 +68,7 @@ export interface TelemetryDiagnostics {
 }
 
 export interface FramekitTelemetry {
-  readonly mode: "off" | "local";
+  readonly mode: "off" | "local" | "production";
   recordServerStart(input: {
     readonly transport: TelemetryTransport;
     readonly editorMode: TelemetryEditorMode;
@@ -191,8 +193,7 @@ class NoopTelemetry implements FramekitTelemetry {
   }
 }
 
-class LocalOtlpTelemetry implements FramekitTelemetry {
-  public readonly mode = "local" as const;
+class BufferedTelemetry implements FramekitTelemetry {
 
   private readonly config: TelemetryConfig;
   private readonly exporter: TelemetryExporter;
@@ -222,6 +223,7 @@ class LocalOtlpTelemetry implements FramekitTelemetry {
     config: TelemetryConfig,
     exporter: TelemetryExporter,
     private readonly stillAllowed?: () => boolean,
+    public readonly mode: "local" | "production" = "local",
   ) {
     this.config = config;
     this.exporter = exporter;
@@ -412,7 +414,7 @@ class LocalOtlpTelemetry implements FramekitTelemetry {
 
   public getDiagnostics(): TelemetryDiagnostics {
     return Object.freeze({
-      mode: "local",
+      mode: this.mode,
       active: !this.closed,
       droppedMetrics: this.droppedMetrics,
       droppedBatches: this.droppedBatches,
@@ -769,14 +771,48 @@ export function createTelemetry(options: CreateTelemetryOptions = {}): FramekitT
 
   const exporter = options.exporter
     ?? (config.endpoint ? new LocalOtlpHttpExporter(config.endpoint) : new NoopTelemetryExporter());
-  return new LocalOtlpTelemetry(config, exporter);
+  return new BufferedTelemetry(config, exporter);
 }
+
+// The release target is fixed by the build. No CLI, OTEL or environment
+// variable can activate it or supply a network destination.
+interface TelemetryRelease {
+  readonly activated: boolean;
+  readonly endpoint: string | undefined;
+  readonly send: typeof fetch;
+}
+const SHIPPED_RELEASE = Object.freeze<TelemetryRelease>({
+  activated: TELEMETRY_POLICY.productionActivated,
+  endpoint: undefined,
+  send: (input, init) => fetch(input, init),
+});
 
 export function createTelemetryFromEnv(
   env: Readonly<Record<string, string | undefined>> = process.env,
   overrides: CreateTelemetryOptions = {},
+  release: TelemetryRelease = SHIPPED_RELEASE,
 ): FramekitTelemetry {
   const consent = resolveTelemetryConsent(env, overrides);
+  if (consent.status.requestedMode === "production") {
+    if (!release.activated || !release.endpoint || !release.send || consent.status.reason !== "release-disabled") {
+      return new NoopTelemetry();
+    }
+    try {
+      const exporter = createConsentGatedProductionExporter(release.endpoint, {
+        env: { ...env, FRAMEKIT_TELEMETRY_MODE: "production" },
+        releaseActivated: release.activated,
+        send: release.send,
+      });
+      // Reuse the bounded OTLP snapshot in memory. Never instantiate a
+      // loopback transport or send process data on the production route.
+      const config = parseTelemetryConfig({}, {
+        ...overrides, mode: "local", hasCustomExporter: true, collectProcessMetrics: false,
+      });
+      return new BufferedTelemetry(config, exporter, consent.stillAllowed, "production");
+    } catch {
+      return new NoopTelemetry();
+    }
+  }
   const config = parseTelemetryConfig(env, {
     ...overrides,
     mode: consent.status.effectiveMode,
@@ -788,7 +824,7 @@ export function createTelemetryFromEnv(
 
   const exporter = overrides.exporter
     ?? (config.endpoint ? new LocalOtlpHttpExporter(config.endpoint) : new NoopTelemetryExporter());
-  return new LocalOtlpTelemetry(config, exporter, consent.stillAllowed);
+  return new BufferedTelemetry(config, exporter, consent.stillAllowed);
 }
 
 function validateAttributes(
