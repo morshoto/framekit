@@ -7,6 +7,7 @@ import {
   createCommandAnalyzers,
   selectAnalyzerEnvironment,
   createFinalCutLiveAdapter,
+  FinalCutLiveAdapter,
   FcpxmlDocumentAdapter,
   FinalCutAssetRegistry,
   FinalCutMediaRegistry,
@@ -108,9 +109,17 @@ const connection = liveMode
       existingSocketOnly: process.env.FRAMEKIT_FINAL_CUT_EXISTING_SOCKET_ONLY === "1",
     })
   : undefined;
-const autoConnect = liveMode && process.env.FRAMEKIT_AUTO_CONNECT !== "0";
+const offlineHeadless = headlessFinalCut && process.env.FRAMEKIT_AUTO_CONNECT !== "1";
+const autoConnect = liveMode && !offlineHeadless && process.env.FRAMEKIT_AUTO_CONNECT !== "0";
 if (autoConnect) connection?.startAutoConnect();
-const liveAdapter = liveMode ? createFinalCutLiveAdapter() : undefined;
+// Capability discovery also reads the live adapter without the connection manager.
+const liveAdapter = offlineHeadless
+  ? new FinalCutLiveAdapter({
+      async request() {
+        throw new Error("CAPABILITY_UNAVAILABLE: live Final Cut editor state is disabled for this headless session");
+      },
+    })
+  : liveMode ? createFinalCutLiveAdapter() : undefined;
 const backgroundLibraryProvider = liveMode ? new FinalCutLibraryInspectionProvider() : undefined;
 const nativeOperationLease = autoConnect
   ? createNativeOperationLease(
@@ -347,7 +356,7 @@ const server = createMcpServer(runtime, {
   telemetry,
   editorMode: telemetryEditorMode,
   processMode: liveMode && !headlessFinalCut ? "headed" : "headless",
-  connectionStatus: () => connection?.ensureConnected(),
+  connectionStatus: () => offlineHeadless ? connection?.getStatus() : connection?.ensureConnected(),
   nativeEditor,
   disposableNative,
   nativeOperationSession,

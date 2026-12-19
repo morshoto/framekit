@@ -124,7 +124,7 @@ Start the Framekit MCP server over stdio. Use --editor fixture for the determini
 | Option | Description |
 | --- | --- |
 | `--editor final-cut-live|fixture` | Select the editor backend (defaults to final-cut-live). |
-| `--headless` | Start the live backend in headless mode with native writes disabled. |
+| `--headless` | Disable native writes and leave the bridge disconnected unless FRAMEKIT_AUTO_CONNECT=1. Cannot be combined with --development. |
 | `--development` | Build and connect the development Final Cut extension before starting. |
 
 ```sh
