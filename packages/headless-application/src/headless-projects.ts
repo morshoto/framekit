@@ -46,6 +46,12 @@ import { verifyConnectedAudioBounds } from "./external-edit.js";
 
 function connectedMediaToVerify(timeline: TimelineIr, previousTimeline?: TimelineIr): TimelineIrResource[] {
   const resources = new Map<string, TimelineIrResource>();
+  const logo = timeline.project.brandKit?.logo;
+  if (logo && !isDeepStrictEqual(logo, previousTimeline?.project.brandKit?.logo)) {
+    const image = timeline.resources.find(item => item.id === logo.mediaId);
+    if (!image || image.sourceDigest !== logo.sourceDigest) throw new Error("BRAND_LOGO_UNAVAILABLE: registered logo changed");
+    resources.set(image.id, image);
+  }
   for (const occurrence of timeline.sequence.occurrences) {
     const connectedAudio = occurrence.role === "music" || occurrence.role === "audio";
     const videoAudioRole = occurrence.role === "video" && occurrence.nativeAudioRole !== undefined;
@@ -493,13 +499,51 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
     };
   }
 
+  private resolveBrandAssets(command: HeadlessProjectEditCommand, timeline: TimelineIr): HeadlessProjectEditCommand {
+    if (!Array.isArray(command.operations)) return command;
+    return { ...command, operations: command.operations.map(operation => {
+      if (operation?.type !== "set-brand-kit" || !operation.kit) return operation;
+      if (typeof operation.kit !== "object" || Array.isArray(operation.kit)
+          || Object.keys(operation).some(key => !["type", "kit"].includes(key))) {
+        throw new Error("BRAND_KIT_INVALID: expected a kit object");
+      }
+      const kit = structuredClone(operation.kit);
+      const font = this.selectTitleFont(["Aa"]);
+      if (kit.font !== undefined && !isDeepStrictEqual(kit.font, font)) {
+        throw new Error("BRAND_FONT_UNAVAILABLE: configured face or digest does not match the requested font");
+      }
+      kit.font = font;
+      if (kit.logo) {
+        const source = timeline.resources.find(item => item.id === kit.logo!.mediaId);
+        if (source?.mediaKind !== "image" || !source.sourceDigest
+            || kit.logo.sourceDigest !== undefined && kit.logo.sourceDigest !== source.sourceDigest) {
+          throw new Error("BRAND_LOGO_UNAVAILABLE: register the requested still and check its digest");
+        }
+        kit.logo.sourceDigest = source.sourceDigest;
+      }
+      return { type: "set-brand-kit" as const, kit };
+    }) };
+  }
+
+  private verifyBrandedTitles(timeline: TimelineIr, operations: TimelineIrEditOperation[]): void {
+    if (!operations.some(item => item.type === "add-title") || !timeline.project.brandKit
+        && !operations.some(item => item.type === "set-brand-kit")) return;
+    const titles = timeline.sequence.titles ?? [];
+    const font = this.selectTitleFont(titles.map(title => title.text));
+    if (titles.some(title => title.font && !isDeepStrictEqual(title.font, font))) {
+      throw new Error("BRAND_FONT_UNAVAILABLE: configured title font does not match the approved font");
+    }
+  }
+
   public async previewEdit(projectId: string, command: HeadlessProjectEditCommand, sequenceId: string) {
     const project = await this.open(projectId);
+    command = this.resolveBrandAssets(command, project.timeline);
     const transaction = new ProjectTransactionService(this.snapshotStore(projectId, project), { clock: this.clock });
     const preview = await transaction.preview({
       ...command,
       target: command.target ?? { projectId, sequenceId },
     });
+    this.verifyBrandedTitles(preview.after.timeline, command.operations);
     await this.verifyConnectedMediaMetadata(projectId, preview.after.timeline, preview.before.timeline);
     return { ...preview, warnings: editConsequences(preview.after.timeline) };
   }
@@ -591,11 +635,18 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
     const store = this.snapshotStore(projectId, project, lockedProject);
     let saveAttempted = false;
     const transaction = new ProjectTransactionService({ ...store, save: async (...args) => { saveAttempted = true; return store.save(...args); } }, { clock: () => timestamp });
+    if (!approvedDigests && Array.isArray(command.operations) && command.operations.some(item =>
+      item?.type === "set-brand-kit" || item?.type === "add-brand-logo"
+      || item?.type === "add-title" && project.timeline.project.brandKit)) {
+      throw new Error("BRAND_APPROVAL_REQUIRED: use approved-preview and approved-execute");
+    }
+    command = this.resolveBrandAssets(command, project.timeline);
     const editCommand = {
       ...command,
       target: command.target ?? { projectId, sequenceId },
     };
     const preview = await transaction.preview(editCommand);
+    this.verifyBrandedTitles(preview.after.timeline, command.operations);
     await this.verifyConnectedMediaMetadata(projectId, preview.after.timeline, preview.before.timeline);
     if (approvedDigests && (timelineIrDigest(preview.before.timeline) !== approvedDigests.baseDigest
       || timelineIrDigest(preview.after.timeline) !== approvedDigests.resultDigest)) {
