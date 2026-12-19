@@ -3,7 +3,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { createInterface } from "node:readline/promises";
 import { basename, dirname, isAbsolute, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
-import { approvedRoughCutImportTarget, assertRoughCutImportBinding, evidenceEnvironment, sanitizeRoughCutEvidence } from "./final-cut-evidence.mjs";
+import { approveRoughCutAction, approvedRoughCutImportTarget, hashCanonicalSourceMedia, assertRoughCutImportBinding, evidenceEnvironment, sanitizeRoughCutEvidence } from "./final-cut-evidence.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const expectedProject = process.env.FRAMEKIT_FINAL_CUT_E2E_PROJECT;
@@ -26,12 +26,13 @@ if (process.argv.includes("--help")) {
     "",
     "Required:",
     "  FRAMEKIT_FINAL_CUT_E2E_PROJECT=exact-disposable-project-name",
+    "  FRAMEKIT_FINAL_CUT_NATIVE_WRITES=1 (enables the provider, grants no approval)",
     "  FRAMEKIT_FINAL_CUT_E2E_LIBRARY_ID=approved-library-id",
     "  FRAMEKIT_FINAL_CUT_E2E_EVENT_ID=approved-event-id",
     "  FRAMEKIT_FINAL_CUT_E2E_PROJECT_ID=approved-project-id",
     "  FRAMEKIT_FINAL_CUT_E2E_SEQUENCE_ID=approved-sequence-id",
     "  FRAMEKIT_FINAL_CUT_E2E_REVISION_ID=approved-initial-revision",
-    "  Interactive terminal for exact post-preflight import approval",
+    "  Interactive terminal for a separate confirmation of each native operation",
     "  FRAMEKIT_FINAL_CUT_E2E_MEDIA_PATH=/absolute/path/to/exact-video.mov",
     "  FRAMEKIT_FINAL_CUT_E2E_TITLE_QUERY=title-browser-search-query",
     "",
@@ -52,6 +53,9 @@ const titleDuration = parseRational(process.env.FRAMEKIT_FINAL_CUT_E2E_TITLE_DUR
 if (!expectedProject || !titleQuery) {
   throw new Error("Set FRAMEKIT_FINAL_CUT_E2E_PROJECT and FRAMEKIT_FINAL_CUT_E2E_TITLE_QUERY before running the headed rough-cut E2E");
 }
+if (process.env.FRAMEKIT_FINAL_CUT_NATIVE_WRITES !== "1") {
+  throw new Error("CAPABILITY_UNAVAILABLE: enable native writes explicitly for this disposable run");
+}
 if (!process.stdin.isTTY || !process.stderr.isTTY || !initialRevision?.trim()
   || Object.values(approvedTarget).some((id) => !id?.trim())) {
   throw new Error("FINAL_CUT_E2E_TARGET_UNAVAILABLE: approved target IDs, initial revision and an interactive terminal are required");
@@ -71,7 +75,6 @@ const transport = new StdioClientTransport({
     FRAMEKIT_EDITOR: "final-cut-live",
     FRAMEKIT_AUTO_CONNECT: "1",
     FRAMEKIT_FINAL_CUT_HEADLESS: "0",
-    FRAMEKIT_FINAL_CUT_NATIVE_WRITES: "1",
   },
   stderr: "pipe",
 });
@@ -161,9 +164,10 @@ async function run() {
     });
 
     const resolution = await runStep("media.resolve", async () => resolveMediaInput(mediaPath, mediaDirectory));
+    const digest = await sourceDigest();
     const preflight = await disposableUndoPreflight(liveBefore);
     const imported = await runStep("media.import", async () => {
-      const expectedImportTarget = await approveImport(preflight.restored);
+      const expectedImportTarget = await approveImport(preflight.restored, digest);
       const result = await callJson("editor.native.media.import", { path: resolution.path, expectedImportTarget });
       recordTool("editor.native.media.import");
       if (
@@ -188,6 +192,9 @@ async function run() {
     });
 
     await runStep("media.select", async () => {
+      await confirmAction("select", preflight.restored.revision.id, {
+        mediaHandle: discovered.handle, sourceIdentity: discovered.sourceIdentity, path: mediaPath, sha256: digest,
+      });
       const result = await callJson("editor.native.media.select", { mediaHandle: discovered.handle });
       recordTool("editor.native.media.select");
       if (!result.target || result.target.kind !== "browser-media" || result.target.name !== discovered.name) {
@@ -206,7 +213,7 @@ async function run() {
       return result;
     });
 
-    const mediaPlacement = await placeMedia(discovered, workflowBefore);
+    const mediaPlacement = await placeMedia(discovered, workflowBefore, digest);
     const occurrence = await runStep("media.occurrence.verify", async () => {
       const located = await callJson("editor.native.timeline.locate", { mediaHandle: discovered.handle });
       recordTool("editor.native.timeline.locate");
@@ -250,6 +257,7 @@ async function run() {
       return result;
     });
 
+    if (await sourceDigest() !== digest) throw new Error("FINAL_CUT_E2E_SOURCE_CHANGED: original media changed");
     const evidence = sanitizeRoughCutEvidence({
       passed: true,
       recordedAt: new Date().toISOString(),
@@ -326,16 +334,27 @@ async function run() {
   }
 }
 
-async function approveImport(restored) {
-  const revision = restored.revision.id;
-  if (!/^[a-zA-Z0-9_.:-]+$/.test(revision)) throw new Error("FINAL_CUT_E2E_REVISION_UNVERIFIED: unsafe approval identity");
-  const prompt = createInterface({ input: process.stdin, output: process.stderr });
-  try {
-    const answer = await prompt.question(
-      `Approve importing ${JSON.stringify(mediaPath)} into ${JSON.stringify(approvedTarget)} after trim Undo. Type the restored revision ${revision} to approve import only. `,
-    );
-    return approvedRoughCutImportTarget(approvedTarget, restored, answer);
-  } finally { prompt.close(); }
+async function confirmAction(action, revision, details) {
+  return approveRoughCutAction({ action, revision, target: approvedTarget, details }, async (message) => {
+    const prompt = createInterface({ input: process.stdin, output: process.stderr });
+    try { return await prompt.question(message); } finally { prompt.close(); }
+  }, async () => {
+    if (details.sha256 && await sourceDigest() !== details.sha256) throw new Error("FINAL_CUT_E2E_SOURCE_CHANGED: original changed during approval");
+    const current = await callJson("editor.live.inspect");
+    recordTool("editor.live.inspect");
+    requireLiveTarget(current, expectedProject);
+    return current;
+  });
+}
+
+async function sourceDigest() {
+  const [source] = await hashCanonicalSourceMedia({ media: [{ mediaId: "original", source: mediaPath }] });
+  return source.sha256;
+}
+
+async function approveImport(restored, digest) {
+  const answer = await confirmAction("import", restored.revision.id, { path: mediaPath, sha256: digest });
+  return approvedRoughCutImportTarget(approvedTarget, restored, answer);
 }
 
 async function disposableUndoPreflight(liveBefore) {
@@ -348,10 +367,15 @@ async function disposableUndoPreflight(liveBefore) {
   const preview = await runStep("preflight.trim.preview", async () => {
     const result = await callJson("editor.native.trim-to-duration.preview", { duration: targetDuration });
     recordTool("editor.native.trim-to-duration.preview");
-    if (!result.previewToken || result.sequenceId !== approvedTarget.sequenceId || result.revision !== initialRevision) throw new Error("FINAL_CUT_E2E_PREFLIGHT_FAILED: trim preview did not return a token");
+    if (!result.previewToken || result.sequenceId !== approvedTarget.sequenceId || result.revision !== initialRevision
+      || result.operation !== "trim-to-duration" || !sameRational(result.beforeDuration, originalDuration)
+      || !sameRational(result.expectedAfterDuration, targetDuration)) {
+      throw new Error("FINAL_CUT_E2E_PREFLIGHT_FAILED: trim preview does not match the initial target and range");
+    }
     return result;
   });
   const trimmed = await runStep("preflight.trim.execute", async () => {
+    await confirmAction("trim", initialRevision, { previewToken: preview.previewToken, originalDuration, targetDuration });
     const result = await callJson("editor.native.trim-to-duration.execute", { previewToken: preview.previewToken });
     recordTool("editor.native.trim-to-duration.execute");
     if (result.verification?.verified !== true || !result.operationId || result.beforeRevision?.id !== initialRevision
@@ -359,6 +383,7 @@ async function disposableUndoPreflight(liveBefore) {
     return result;
   });
   const undo = await runStep("preflight.undo", async () => {
+    await confirmAction("undo", trimmed.afterRevision.id, { operationId: trimmed.operationId, originalDuration, targetDuration });
     const result = await callJson("editor.native.undo", { operationId: trimmed.operationId });
     recordTool("editor.native.undo");
     if (result.operationId !== trimmed.operationId || result.undone !== true || result.verification?.verified !== true) throw new Error("FINAL_CUT_E2E_PREFLIGHT_UNDO_FAILED: disposable Undo was not verified");
@@ -378,7 +403,7 @@ async function disposableUndoPreflight(liveBefore) {
   return { trimmed, undo, restored };
 }
 
-async function placeMedia(discovered, before) {
+async function placeMedia(discovered, before, digest) {
   const mediaHandle = discovered.handle;
   const previewName = placement === "append" ? "editor.native.media.append.preview" : "editor.native.media.insert.preview";
   const executeName = placement === "append" ? "editor.native.media.append.execute" : "editor.native.media.insert.execute";
@@ -393,6 +418,10 @@ async function placeMedia(discovered, before) {
     return result;
   });
   const result = await runStep("media.placement.execute", async () => {
+    await confirmAction(placement, before.revision.id, {
+      previewToken: preview.previewToken, mediaHandle, sourceIdentity: discovered.sourceIdentity, path: mediaPath, sha256: digest,
+      insertionTime: preview.insertionTime, beforeDuration: preview.beforeDuration,
+    });
     const next = await callJson(executeName, { previewToken: preview.previewToken });
     recordTool(executeName);
     if (next.verification?.verified !== true || next.beforeRevision?.id !== before.revision.id || !next.afterRevision?.id || !next.afterDuration || next.beforeRevision?.id === next.afterRevision?.id) {
@@ -444,12 +473,17 @@ async function placeTitle(revision) {
       duration: titleDuration,
     });
     recordTool("editor.native.title.add.preview");
-    if (!result.previewToken || result.asset?.id !== assets.id || !result.start || !result.duration || result.revision !== revision || result.sequenceId !== approvedTarget.sequenceId) {
+    if (!result.previewToken || result.asset?.id !== assets.id || !result.start || !result.duration
+      || result.text !== titleText || !sameRational(result.duration, titleDuration)
+      || result.revision !== revision || result.sequenceId !== approvedTarget.sequenceId) {
       throw new Error("FINAL_CUT_E2E_TITLE_PREVIEW_FAILED: native title preview did not preserve identity, range, and revision");
     }
     return result;
   });
   const result = await runStep("animation.execute", async () => {
+    await confirmAction("title", revision, {
+      previewToken: preview.previewToken, assetId: assets.id, text: titleText, start: preview.start, duration: preview.duration,
+    });
     const next = await callJson("editor.native.title.add.execute", { previewToken: preview.previewToken });
     recordTool("editor.native.title.add.execute");
     if (next.verification?.verified !== true || next.beforeRevision?.id !== revision || !next.afterRevision?.id

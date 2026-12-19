@@ -3074,8 +3074,16 @@
   },
   "recordedAtCommit": "37a92fa1",
   "addedTestNames": {
-    "tests/integration/rough-cut-headed-evidence.test.ts": [
-      "\"rough-cut import requires the exact original and one matching Browser identity\""
+    "tests/integration/publisher-e2e.test.ts": [
+      "\"publisher handles a missing dispatch response without permitting retry\"",
+      "\"publisher handles a missing verification response without permitting retry\"",
+      "\"publisher binds inputs before asynchronous preview\"",
+      "\"publisher stage recorder cannot change the prepared job identity\"",
+      "\"publisher stage recorder cannot erase a recovery reservation\"",
+      "\"publisher waits for asynchronous stage recording before proceeding\"",
+      "\"publisher never starts verification when recording dispatch fails\"",
+      "\"publisher never treats failed verified-stage recording as permission to redispatch\"",
+      "\"publisher reports lost verification response without allowing redispatch\""
     ],
     "tests/integration/native-recovery-readonly.test.ts": [
       "\"pre-dispatch release retains changed intent even when owner and version match\"",
@@ -3247,7 +3255,7 @@
       "'PR source paginates links/checks, uses current heads and test-merge results, and skips closed PRs'",
       "'PR source fails before status writes if GitHub cannot return complete state'",
       "'reconciliation uses current PR state, keeps closed issues Done, and combines related PRs'",
-      "'PR workflow reacts to lifecycle, review, CI and base changes without executing PR code'",
+      "'PR workflow supports manual sync without executing PR code'",
       "'delayed PR label events cannot move an already closed issue out of Done'"
     ],
     "tests/integration/project-transactions.test.ts": [
@@ -3278,6 +3286,9 @@
       "\"source-only post-write analysis cannot verify an occurrence gain edit\""
     ],
     "tests/integration/semantic-media.test.ts": [
+      "\"editor analysis rejects drift before returning or caching provider evidence\"",
+      "\"ambiguous or unresolved editor sources never reach an analyzer\"",
+      "\"MCP rejects unbound native sources before inspection while named snapshots stay independent\"",
       "\"source audio analysis cannot authorize an occurrence gain edit\"",
       "\"source audio results explicitly identify the measured signal\"",
       "\"audio measurements reject a different occurrence before previewing edits\"",
@@ -3368,6 +3379,10 @@
       "\"native Blade rejects same-name wrong selected occurrence before dispatch\"",
       "\"native Blade never retries an uncertain dispatched command\"",
       "\"native Blade rechecks the playhead after occurrence validation\""
+    ],
+    "tests/integration/rough-cut-headed-evidence.test.ts": [
+      "\"rough-cut import requires the exact original and one matching Browser identity\"",
+      "\"each rough-cut mutation needs fresh action approval and unchanged live target\""
     ],
     "tests/integration/canonical-native-provider.test.ts": [
       "\"canonical resolver rejects nonpositive target duration before discovery\"",

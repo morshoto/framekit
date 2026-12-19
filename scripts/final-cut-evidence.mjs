@@ -1,5 +1,5 @@
 import { execFile as execFileCallback } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open, readFile } from "node:fs/promises";
 import os from "node:os";
@@ -474,6 +474,27 @@ export function sanitizePictureInPictureEvidence(run, environment) {
       omitted: ["media sources", "native handles", "operation identifiers", "raw diagnostics"],
     },
   };
+}
+
+/** The interactive response is single-use and specific to the displayed action and revision. */
+export async function approveRoughCutAction(request, ask, inspect) {
+  const { action, target, revision, details } = structuredClone(request);
+  if (!["trim", "undo", "import", "select", "append", "insert", "title"].includes(action)
+    || ![target?.libraryId, target?.eventId, target?.projectId, target?.sequenceId, revision].every(isNonEmptyString)
+    || !/^[a-zA-Z0-9_.:-]+$/.test(revision) || !details || Object.keys(details).length === 0) {
+    throw new Error("FINAL_CUT_E2E_ACTION_UNAPPROVED: incomplete operation scope");
+  }
+  const scope = JSON.stringify({ action, target, revision, details });
+  const nonce = createHash("sha256").update(randomUUID()).update(scope).digest("hex").slice(0, 12);
+  const challenge = `approve ${action} ${revision} ${nonce}`;
+  const answer = await ask(`Review this one operation: ${scope}\nType "${challenge}" to proceed: `, challenge);
+  if (answer !== challenge) throw new Error("FINAL_CUT_E2E_ACTION_UNAPPROVED: exact confirmation required");
+  const current = await inspect();
+  if (current?.project?.id !== target.projectId || current?.sequence?.id !== target.sequenceId
+    || current?.revision?.id !== revision || JSON.stringify(request.details) !== JSON.stringify(details)) {
+    throw new Error("FINAL_CUT_E2E_TARGET_CHANGED: live state or operation details changed during approval");
+  }
+  return revision;
 }
 
 export function approvedRoughCutImportTarget(target, restored, answer) {

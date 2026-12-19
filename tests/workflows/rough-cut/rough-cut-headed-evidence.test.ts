@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { approvedRoughCutImportTarget, assertRoughCutImportBinding, sanitizeRoughCutEvidence } from "../../../scripts/final-cut-evidence.mjs";
+import { approveRoughCutAction, approvedRoughCutImportTarget, assertRoughCutImportBinding, sanitizeRoughCutEvidence } from "../../../scripts/final-cut-evidence.mjs";
 
 const environment = {
   framekitVersion: "0.1.7",
@@ -204,4 +204,31 @@ test("rough-cut import requires the exact original and one matching Browser iden
     [{ ...match, source: undefined }], [{ ...match, source: "file:///media/source.mov?proxy" }],
     [{ ...match, source: "/other/source.mov" }], [{ ...match, sourceIdentity: undefined }],
   ]) assert.throws(() => assertRoughCutImportBinding(path, imported, results));
+});
+
+test("each rough-cut mutation needs fresh action approval and unchanged live target", async () => {
+  const target = { libraryId: "library", eventId: "event", projectId: "project", sequenceId: "sequence" };
+  const live = { project: { id: "project" }, sequence: { id: "sequence" }, revision: { id: "before" } };
+  let previous = "";
+  for (const action of ["trim", "undo", "import", "select", "append", "insert", "title"]) {
+    const request = { action, revision: "before", target, details: { operation: "bound" } };
+    let reads = 0;
+    const read = async () => { reads++; return live; };
+    for (const answer of ["", "yes", "before", previous]) {
+      await assert.rejects(approveRoughCutAction(request, async () => answer, read), /UNAPPROVED/);
+    }
+    assert.equal(reads, 0);
+    const approve = async (prompt: string, challenge: string) => {
+      assert.ok(prompt.includes(action) && prompt.includes("bound") && prompt.includes("sequence") && prompt.includes("before"));
+      previous = challenge;
+      return challenge;
+    };
+    for (const changed of [{ project: { id: "other" } }, { sequence: { id: "other" } }, { revision: { id: "other" } }]) {
+      await assert.rejects(approveRoughCutAction(request, approve, async () => ({ ...live, ...changed })), /TARGET_CHANGED/);
+    }
+    await approveRoughCutAction(request, approve, read);
+    assert.equal(reads, 1);
+    await assert.rejects(approveRoughCutAction(request, async () => previous, read), /UNAPPROVED/);
+    assert.equal(reads, 1);
+  }
 });

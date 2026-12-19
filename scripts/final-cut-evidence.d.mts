@@ -29,6 +29,7 @@ export function sanitizeNativeTitleEvidence(run: unknown, environment: EvidenceE
 export function sanitizeMaskEvidence(run: unknown, environment: EvidenceEnvironment): any;
 export function sanitizeFillerRemovalEvidence(run: unknown, environment: EvidenceEnvironment): any;
 export function sanitizeDialogueNormalizationEvidence(run: unknown, environment: EvidenceEnvironment): any;
+export function approveRoughCutAction(request: unknown, ask: (prompt: string, challenge: string) => Promise<string>, inspect: () => Promise<unknown>): Promise<string>;
 export function approvedRoughCutImportTarget(target: unknown, restored: unknown, answer: unknown): {
   libraryId: string; eventId: string; projectId: string; sequenceId: string; revision: string;
 };
