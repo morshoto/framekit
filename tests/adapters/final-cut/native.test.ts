@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, unlink, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import os from "node:os";
 import { dirname, join, relative } from "node:path";
 import test from "node:test";
@@ -16,12 +18,14 @@ import { finalCutBrowserSearchAccessibilityFixture } from "../../fixtures/final-
 const separator = String.fromCharCode(31);
 
 // Fixture-only observer: values represent independently recorded observations.
+const sourceDigest = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
 const fixtureImportTarget = { libraryId: "fixture-library", eventId: "fixture-event", projectId: "fixture-project", sequenceId: "fixture-sequence", revision: "fixture-revision" };
 function fixtureImportSourceObserver(paths: Record<string, string> = {}) {
   const target = fixtureImportTarget;
   return {
     captureTarget: async () => target,
     observeImportedSource: async (sourceIdentity: string) => ({
+      online: true,
       sourceIdentity,
       originalSourcePath: paths[sourceIdentity] ?? "",
       target,
@@ -3538,8 +3542,8 @@ test("native Final Cut imports local video and audio, waits for Browser availabi
     },
   });
 
-  const video = await adapter.importMedia(videoPath, { expectedImportTarget: fixtureImportTarget });
-  const audio = await adapter.importMedia(audioPath, { expectedImportTarget: fixtureImportTarget });
+  const video = await adapter.importMedia(videoPath, { expectedSourceDigest: sourceDigest(videoPath), expectedImportTarget: fixtureImportTarget });
+  const audio = await adapter.importMedia(audioPath, { expectedSourceDigest: sourceDigest(audioPath), expectedImportTarget: fixtureImportTarget });
   assert.equal(video.name, "interview.mov");
   assert.equal(video.kind, "video");
   assert.equal(video.sourceIdentity, "file:///imported/interview.mov");
@@ -3647,7 +3651,7 @@ test("native import rejects independently observed source and target mismatches"
           targetReads += 1;
           return mismatch === "active-target" && targetReads > 2 ? { ...target, projectId: "changed-project" } : target;
         },
-        observeImportedSource: async () => ({
+        observeImportedSource: async () => ({ online: true,
           sourceIdentity: mismatch === "identity" ? "different" : "browser-source",
           originalSourcePath: mismatch === "source" ? join(directory, "other.mov") : sourcePath,
           target: { ...target, ...(mismatch === "target" ? { eventId: "other-event" } : {}), ...(mismatch === "revision" ? { revision: "other-revision" } : {}) },
@@ -3667,12 +3671,14 @@ test("native import rejects independently observed source and target mismatches"
         },
       };
       const adapter = new FinalCutNativeAutomationAdapter(options);
-      await assert.rejects(adapter.importMedia(sourcePath, { expectedImportTarget: target }), (error: unknown) => {
+      await assert.rejects(adapter.importMedia(sourcePath, { expectedSourceDigest: sourceDigest(sourcePath), expectedImportTarget: target }), (error: unknown) => {
         assert.ok(error instanceof NativeFinalCutMediaImportError);
         assert.equal(error.code, "FINAL_CUT_NATIVE_MEDIA_IMPORT_SOURCE_MISMATCH");
         assert.equal(error.details.partialImportPossible, true);
         return true;
       }, mismatch);
+      const unverifiedHandle = "media-import-" + createHash("sha256").update("browser-source").digest("hex").slice(0, 24);
+      await assert.rejects(adapter.selectMedia(unverifiedHandle), /FINAL_CUT_NATIVE_MEDIA_HANDLE_STALE/);
     }
   } finally {
     await rm(directory, { recursive: true, force: true });
@@ -3690,7 +3696,7 @@ test("native import requires the independently observed target to match approval
     enabled: true,
     importSourceObserver: {
       captureTarget: async () => target,
-      observeImportedSource: async () => ({ sourceIdentity: "browser-source", originalSourcePath: sourcePath, target }),
+      observeImportedSource: async () => ({ online: true, sourceIdentity: "browser-source", originalSourcePath: sourcePath, target }),
     },
     executor: async (script: string) => {
       scripts.push(script);
@@ -3706,7 +3712,7 @@ test("native import requires the independently observed target to match approval
   try {
     const adapter = new FinalCutNativeAutomationAdapter(options);
     await assert.rejects(adapter.importMedia(sourcePath), /TARGET_MISMATCH|CAPABILITY_UNAVAILABLE/);
-    await assert.rejects(adapter.importMedia(sourcePath, { expectedImportTarget: { ...target, eventId: "wrong-event" } } as never), /TARGET_MISMATCH/);
+    await assert.rejects(adapter.importMedia(sourcePath, { expectedSourceDigest: sourceDigest(sourcePath), expectedImportTarget: { ...target, eventId: "wrong-event" } } as never), /TARGET_MISMATCH/);
     assert.equal(scripts.some((script) => script.includes("FRAMEKIT_IMPORT_MEDIA")), false);
   } finally {
     await rm(directory, { recursive: true, force: true });
@@ -3723,7 +3729,7 @@ test("native import stops before dispatch if the approved target changes during 
     enabled: true,
     importSourceObserver: {
       captureTarget: async () => discovered ? { ...fixtureImportTarget, eventId: "other-event" } : fixtureImportTarget,
-      observeImportedSource: async () => ({ sourceIdentity: "browser-source", originalSourcePath: sourcePath, target: fixtureImportTarget }),
+      observeImportedSource: async () => ({ online: true, sourceIdentity: "browser-source", originalSourcePath: sourcePath, target: fixtureImportTarget }),
     },
     executor: async (script) => {
       scripts.push(script);
@@ -3733,13 +3739,50 @@ test("native import stops before dispatch if the approved target changes during 
     },
   });
   try {
-    await assert.rejects(adapter.importMedia(sourcePath, { expectedImportTarget: fixtureImportTarget }), (error: unknown) => {
+    await assert.rejects(adapter.importMedia(sourcePath, { expectedSourceDigest: sourceDigest(sourcePath), expectedImportTarget: fixtureImportTarget }), (error: unknown) => {
       assert.ok(error instanceof NativeFinalCutMediaImportError);
       assert.equal(error.code, "TARGET_MISMATCH");
       assert.equal(error.details.partialImportPossible, false);
       return true;
     });
     assert.equal(scripts.some((script) => script.includes("FRAMEKIT_IMPORT_MEDIA")), false);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("native directory import rechecks later files against approved bytes during a batch", async () => {
+  const directory = await mkdtemp(join(os.tmpdir(), "framekit-directory-bytes-"));
+  const first = join(directory, "a.mov");
+  const next = join(directory, "b.mov");
+  try {
+    await writeFile(first, "first");
+    await writeFile(next, "approved");
+    let dispatches = 0;
+    const adapter = new FinalCutNativeAutomationAdapter({
+      enabled: true,
+      importSourceObserver: fixtureImportSourceObserver({ first }),
+      executor: async script => {
+        if (script.includes('set frontWindow to window "Final Cut Pro"')) return context(true, "Final Cut Pro", "", 0, false);
+        if (script.includes("FRAMEKIT_IMPORT_MEDIA")) {
+          dispatches++;
+          await writeFile(next, "altered!");
+          return "import-requested";
+        }
+        if (script.includes("set value of searchField to searchQuery")) {
+          return dispatches ? ["a.mov", "AXBrowserMedia", "first", "first"].join(separator) + "\x1e" : "__FRAMEKIT_BROWSER_SCAN_EMPTY__";
+        }
+        return "";
+      },
+    });
+    const preview = await adapter.previewImportMediaDirectory(directory, { expectedImportTarget: fixtureImportTarget });
+    assert.equal(preview.files[1]?.sourceDigest, sourceDigest(next));
+    preview.files[1]!.sourceDigest = createHash("sha256").update("altered!").digest("hex");
+    const result = await adapter.executeImportMediaDirectory(preview.previewToken, true);
+    assert.equal(result.importedCount, 1);
+    assert.equal(result.failedCount, 1);
+    assert.match(JSON.stringify(result), /FINAL_CUT_NATIVE_MEDIA_IMPORT_SOURCE_MISMATCH/);
+    assert.equal(dispatches, 1);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -3816,7 +3859,7 @@ test("native Final Cut expands a user-home path before validating and importing 
 
   try {
     const requestedPath = "~/home-import.mov";
-    const imported = await adapter.importMedia(requestedPath, { expectedImportTarget: fixtureImportTarget });
+    const imported = await adapter.importMedia(requestedPath, { expectedSourceDigest: sourceDigest(sourcePath), expectedImportTarget: fixtureImportTarget });
 
     assert.equal(imported.sourcePath, sourcePath);
     assert.equal(imported.name, "home-import.mov");
@@ -3854,7 +3897,7 @@ test("native Final Cut resolves relative paths from the process cwd", async () =
   });
 
   try {
-    const imported = await adapter.importMedia(relative(process.cwd(), sourcePath), { expectedImportTarget: fixtureImportTarget });
+    const imported = await adapter.importMedia(relative(process.cwd(), sourcePath), { expectedSourceDigest: sourceDigest(sourcePath), expectedImportTarget: fixtureImportTarget });
 
     assert.equal(imported.sourcePath, sourcePath);
     assert.equal(imported.name, "relative-import.mov");
@@ -3885,9 +3928,9 @@ test("native Final Cut previews top-level supported video files in deterministic
   const preview = await adapter.previewImportMediaDirectory(directory);
 
   assert.deepEqual(preview.files, [
-    { sourcePath: join(directory, "alpha.MP4"), name: "alpha.MP4", kind: "video" },
-    { sourcePath: join(directory, "middle.m4v"), name: "middle.m4v", kind: "video" },
-    { sourcePath: join(directory, "zulu.mov"), name: "zulu.mov", kind: "video" },
+    { sourcePath: join(directory, "alpha.MP4"), sourceDigest: sourceDigest(join(directory, "alpha.MP4")), name: "alpha.MP4", kind: "video" },
+    { sourcePath: join(directory, "middle.m4v"), sourceDigest: sourceDigest(join(directory, "middle.m4v")), name: "middle.m4v", kind: "video" },
+    { sourcePath: join(directory, "zulu.mov"), sourceDigest: sourceDigest(join(directory, "zulu.mov")), name: "zulu.mov", kind: "video" },
   ]);
   assert.equal(preview.directoryPath, directory);
   assert.equal(nativeExecutorCalls, 0);
@@ -3935,6 +3978,7 @@ test("native Final Cut directory import fails closed and reports partial complet
     }
     return {
       mediaHandle: "media-imported",
+      sourceDigest: sourceDigest(sourcePath),
       sourcePath,
       sourceIdentity: `file:///imported/${sourcePath.split("/").pop()}`,
       name: "a-imported.mov",
@@ -4011,6 +4055,7 @@ test("native Final Cut rejects directory imports when files change after preview
     importCalls += 1;
     return {
       mediaHandle: "media-imported",
+      sourceDigest: sourceDigest(sourcePath),
       sourcePath,
       sourceIdentity: `file:///imported/${sourcePath.split("/").pop()}`,
       name: sourcePath.split("/").pop()!,
@@ -4075,7 +4120,7 @@ test("native Final Cut keeps an imported media handle usable after an unrelated 
     },
   });
 
-  const imported = await adapter.importMedia(sourcePath, { expectedImportTarget: fixtureImportTarget });
+  const imported = await adapter.importMedia(sourcePath, { expectedSourceDigest: sourceDigest(sourcePath), expectedImportTarget: fixtureImportTarget });
   const unrelated = await adapter.searchMedia("other.mov");
   assert.equal(unrelated[0]?.name, "other.mov");
 
@@ -4113,7 +4158,7 @@ test("native Final Cut ignores a pre-existing same-name Browser item during impo
     },
   });
 
-  const imported = await adapter.importMedia(sourcePath, { expectedImportTarget: fixtureImportTarget });
+  const imported = await adapter.importMedia(sourcePath, { expectedSourceDigest: sourceDigest(sourcePath), expectedImportTarget: fixtureImportTarget });
   const matches = await adapter.searchMedia("interview.mov");
   const existing = matches.find((match) => match.sourceIdentity === existingIdentity);
   const newlyImported = matches.find((match) => match.sourceIdentity === importedIdentity);
@@ -4146,7 +4191,7 @@ test("native Final Cut rejects synthetic Browser identities during import", asyn
     },
   });
 
-  await assert.rejects(adapter.importMedia(sourcePath, { expectedImportTarget: fixtureImportTarget }), (error) => {
+  await assert.rejects(adapter.importMedia(sourcePath, { expectedSourceDigest: sourceDigest(sourcePath), expectedImportTarget: fixtureImportTarget }), (error) => {
     assert.ok(error instanceof NativeFinalCutMediaImportError);
     assert.equal(error.code, "FINAL_CUT_NATIVE_MEDIA_IMPORT_IDENTITY_UNAVAILABLE");
     assert.equal(error.details.stage, "post-import-browser-discovery");
@@ -4177,7 +4222,7 @@ test("native Final Cut import reports staged Browser discovery timeout diagnosti
     },
   });
 
-  await assert.rejects(adapter.importMedia(sourcePath, { expectedImportTarget: fixtureImportTarget }), (error) => {
+  await assert.rejects(adapter.importMedia(sourcePath, { expectedSourceDigest: sourceDigest(sourcePath), expectedImportTarget: fixtureImportTarget }), (error) => {
     assert.ok(error instanceof NativeFinalCutMediaImportError);
     assert.equal(error.details.stage, "post-import-browser-discovery");
     assert.equal(error.details.elapsedMs, 20);
@@ -4219,7 +4264,7 @@ test("native Final Cut import aborts a stalled native executor at its deadline",
     },
   });
 
-  await assert.rejects(adapter.importMedia(sourcePath, { expectedImportTarget: fixtureImportTarget }), (error) => {
+  await assert.rejects(adapter.importMedia(sourcePath, { expectedSourceDigest: sourceDigest(sourcePath), expectedImportTarget: fixtureImportTarget }), (error) => {
     const message = String(error);
     assert.match(message, /FINAL_CUT_NATIVE_MEDIA_IMPORT_TIMEOUT/);
     assert.match(message, /stage=native-import-ui/);

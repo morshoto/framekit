@@ -3324,7 +3324,8 @@
       "\"unavailable built-in media import does not create or release a reservation\"",
       "\"native import forwards the caller-approved target to file and directory preview\"",
       "\"native import preserves the exact approved target identifiers\"",
-      "\"uncertain Blade readback blocks subsequent native edits\""
+      "\"uncertain Blade readback blocks subsequent native edits\"",
+      "\"native MCP import binds approved bytes and a new exact Browser identity without retry\""
     ],
     "tests/integration/native.test.ts": [
       "\"native append Undo cannot verify same-duration wrong content\"",
@@ -3364,7 +3365,8 @@
       "\"native Blade rejects changed preview scope and playhead before dispatch\"",
       "\"native Blade rejects same-name wrong selected occurrence before dispatch\"",
       "\"native Blade never retries an uncertain dispatched command\"",
-      "\"native Blade rechecks the playhead after occurrence validation\""
+      "\"native Blade rechecks the playhead after occurrence validation\"",
+      "\"native directory import rechecks later files against approved bytes during a batch\""
     ],
     "tests/integration/canonical-native-provider.test.ts": [
       "\"canonical resolver rejects nonpositive target duration before discovery\"",

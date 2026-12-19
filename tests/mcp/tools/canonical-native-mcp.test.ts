@@ -423,6 +423,92 @@ test("live MCP observes checkpoints when the canonical provider is disabled", as
   }
 });
 
+test("native MCP import binds approved bytes and a new exact Browser identity without retry", async () => {
+  const target = { libraryId: "library", eventId: "event", projectId: "project", sequenceId: "sequence", revision: "revision" };
+  const digest = createHash("sha256").update("approved").digest("hex");
+  const row = (id: string, name = "fixture.mov") => [name, "AXBrowserMedia", id, id].join("\x1f") + "\x1e";
+  for (const mode of ["success", "missing-digest", "stale", "discovery-change", "post-change", "offline", "missing", "ambiguous", "renamed", "identity", "target", "revision", "timeout"] as const) {
+    const directory = await mkdtemp(join(tmpdir(), "framekit-import-binding-"));
+    const path = join(directory, "fixture.mov");
+    if (mode !== "missing") await writeFile(path, mode === "stale" ? "altered!" : "approved");
+    const guard = new FileCanonicalRecoveryGuard(join(directory, "state", "pending.json"));
+    let dispatches = 0;
+    let captures = 0;
+    let clock = 0;
+    const observations: string[] = [];
+    const nativeEditor = new FinalCutNativeAutomationAdapter({
+      enabled: true,
+      now: () => clock,
+      sleep: async ms => { clock += ms; },
+      mediaImportDiscoveryTimeoutMs: 2_000,
+      mediaImportPollMs: 500,
+      importSourceObserver: {
+        captureTarget: async () => ++captures === 2 && mode === "target" ? { ...target, eventId: "changed" } : target,
+        observeImportedSource: async (id) => {
+          observations.push(id);
+          if (mode === "post-change") await writeFile(path, "altered!");
+          return {
+            sourceIdentity: mode === "identity" ? "old" : id,
+            originalSourcePath: path,
+            online: mode !== "offline",
+            target: mode === "revision" ? { ...target, revision: "changed" } : target,
+          };
+        },
+      },
+      executor: async (script) => {
+        if (script.includes('set frontWindow to window "Final Cut Pro"')) {
+          return ["true", "Final Cut Pro", "0", "", "", "true", "true", "", "", "", "true", "true", "timeline", "0", "", "", "Final Cut Pro", "false", "Undo", ""].join("\x1f");
+        }
+        if (script.includes("FRAMEKIT_IMPORT_MEDIA")) {
+          dispatches++;
+          if (mode === "timeout") throw new Error("FINAL_CUT_NATIVE_TIMEOUT: no acknowledgement");
+          return "import-requested";
+        }
+        if (script.includes("set value of searchField to searchQuery")) {
+          if (!dispatches && mode === "discovery-change") await writeFile(path, "altered!");
+          if (mode === "renamed") return row("old", dispatches ? "fixture.mov" : "fixture.mov copy");
+          return row("old") + (dispatches ? row("new") + (mode === "ambiguous" ? row("extra") : "") : "");
+        }
+        return "";
+      },
+    });
+    const { client, server } = await connect(createRuntime([]), { canonicalRecovery: guard, nativeEditor });
+    try {
+      const request = { name: "editor.native.media.import", arguments: {
+        path, expectedImportTarget: target, ...(mode === "missing-digest" ? {} : { expectedSourceDigest: digest }),
+      } };
+      const result = await client.callTool(request);
+      const text = textFrom(result);
+      const preflight = ["missing-digest", "stale", "discovery-change", "target", "missing"].includes(mode);
+      assert.equal(dispatches, preflight ? 0 : 1, mode + text);
+      if (mode === "success") {
+        const media = JSON.parse(text);
+        assert.equal(media.sourceIdentity, "new");
+        assert.equal(media.sourceDigest, digest);
+        assert.ok(media.mediaHandle);
+        assert.deepEqual(observations, ["new"]);
+      } else {
+        assert.equal(result.isError, true, mode + text);
+        if (mode !== "missing") assert.equal(JSON.parse(text).details.partialImportPossible, !preflight, mode + text);
+        if (mode === "renamed") {
+          assert.match(text, /FINAL_CUT_NATIVE_MEDIA_IMPORT_PRE_EXISTING/);
+          assert.deepEqual(observations, []);
+        }
+      }
+      if (dispatches) {
+        await assert.rejects(guard.assertClear(), /FINAL_CUT_CANONICAL_RECOVERY_REQUIRED/);
+        const retry = await client.callTool(request);
+        assert.match(textFrom(retry), /FINAL_CUT_CANONICAL_RECOVERY_REQUIRED/);
+        assert.equal(dispatches, 1);
+      }
+    } finally {
+      await client.close();
+      await server.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  }
+});
+
 test("unavailable built-in media import does not create or release a reservation", async () => {
   for (const mode of ["file", "directory", "held"] as const) {
     const directory = await mkdtemp(join(tmpdir(), "framekit-import-preflight-"));

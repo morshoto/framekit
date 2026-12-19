@@ -300,9 +300,14 @@ The bundled native adapter cannot independently observe the original source of a
 Browser asset. It reports native media import unavailable and rejects file and
 directory execution before dispatch; directory preview remains non-mutating.
 An explicitly injected source observer must bind the Browser identity and
-original local path to the approved library, event, project, sequence, and
-revision. The import target is supplied as `expectedImportTarget`; directory
-preview binds it into the preview token. Fixture observers do not establish a
+online original local path to the approved library, event, project, sequence,
+and revision. For this adapter, `editor.native.media.import` requires
+`expectedImportTarget` and `expectedSourceDigest` (64 lowercase SHA-256 hex
+digits). Directory preview binds the target and each file's `sourceDigest` to
+the token. The adapter hashes the regular file before discovery, checks file
+identity immediately before dispatch, and verifies the original bytes and
+target again before publishing the imported handle and `sourceDigest`.
+These local checks cannot fence the receiver during application. Fixture observers do not establish a
 supported live Final Cut capability, complete timeline integrity, or native
 acceptance. Existing recovery reservations remain authoritative.
 
