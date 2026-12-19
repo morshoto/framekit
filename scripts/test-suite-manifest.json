@@ -1792,6 +1792,25 @@
       "network": "none"
     },
     {
+      "path": "tests/observability/telemetry-cloud.test.ts",
+      "owner": "apps/telemetry-ingestion",
+      "reviewed": true,
+      "tags": [
+        "integration",
+        "contract"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "apps/telemetry-ingestion",
+        "packages/runtime"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/observability/telemetry-ingestion.test.ts",
       "owner": "apps/telemetry-ingestion",
       "reviewed": true,

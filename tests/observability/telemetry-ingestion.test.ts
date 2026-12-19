@@ -179,3 +179,34 @@ test("a stalled storage write receives cancellation and returns a bounded failur
   assert.equal(aborted, true);
   assert.equal((await send()).status, 204);
 });
+
+test("premature body close without an error releases every intake slot and listener", async t => {
+  const { connect } = await import("node:net");
+  let writes = 0;
+  const server = createTelemetryIntake({ now: () => now, enabled: () => true, append: () => { writes++; } });
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  for (let i = 0; i < 4; i++) {
+    const received = once(server, "request");
+    const socket = connect(address.port, "127.0.0.1");
+    socket.on("error", () => undefined);
+    t.after(() => socket.destroy());
+    socket.write("POST /v1/metrics HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{");
+    const [request] = await received;
+    assert.equal(request.complete, false);
+    // Simulate a transport that sends only close. Node usually emits error first.
+    request.emit("close");
+    assert.equal(request.listenerCount("data"), 0);
+    assert.equal(request.listenerCount("error"), 0);
+    assert.equal(request.listenerCount("close"), 0);
+    socket.destroy();
+  }
+  const response = await fetch(`http://127.0.0.1:${address.port}/v1/metrics`, {
+    method: "POST", headers: { "content-type": "Application/JSON; charset=utf-8" }, body: batch(),
+  });
+  assert.equal(response.status, 204);
+  assert.equal(writes, 1);
+});

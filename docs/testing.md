@@ -519,31 +519,84 @@ candidate using the [release checklist](./release.md).
 
 ## Synthetic telemetry ingestion checks
 
-Run the wire and intake contract tests without a cloud project or credentials.
+Run the wire, ingestion, storage and MCP tests with synthetic fixtures. No
+cloud account, production endpoint or Final Cut connection is needed.
 
 ```sh
-pnpm exec node --import tsx --test tests/runtime/telemetry/telemetry-production-batch.test.ts tests/observability/telemetry-ingestion.test.ts
+pnpm test --file tests/runtime/telemetry/telemetry-production-batch.test.ts --file tests/runtime/telemetry/telemetry-consent.test.ts --file tests/observability/telemetry-ingestion.test.ts --file tests/observability/telemetry-cloud.test.ts --file tests/mcp/tools/telemetry-mcp.test.ts
 ```
 
-The intake fixture uses a loopback HTTP server and a temporary SQLite
-database. It proves bounded delta decoding, hourly aggregation across
-independent processes and reopened connections, rejection of sensitive fields,
-minimum-count suppression, and closed behavior when ingestion is disabled or
-the global request limit is exhausted. Reports wait until an hour is outside
-the intake window, which accepts the current and previous UTC hours. Reading a
-closed hour seals it before readback. The seal survives restarts and prevents
-later writes from changing the reported results. A stalled asynchronous
-storage write receives cancellation and the client gets a status-only 503.
-The write holds its concurrency slot until the store settles. The exporter
-drops an ambiguous batch rather than retrying and risking a duplicate.
+The MCP bootstrap uses the same consent snapshot and revocation checks for
+exporter selection and each send. The shipped release has no production URL
+and production remains disabled. The selection test supplies a controlled
+release and sender in memory. It checks tool results, backpressure, outage,
+revocation and absence of local fallback.
 
-The wire carries bounded deltas assigned to the snapshot hour. It omits
-installation identifiers and precise observation times. Replaying a valid
-batch counts it again. A missing batch contributes nothing. The totals are
-directional, and the transport should avoid retrying a request with an
-ambiguous result. The standalone HTTPS transport has no release activation. Hosted acceptance
-requires compatible shared aggregate storage, a staging endpoint and
-independent privacy and reliability evidence.
+The HTTPS wire accepts only bounded deltas for the current or previous UTC
+hour, assigned at snapshot time. No sampling correction or deduplication is
+applied. A duplicate counts twice and a lost batch contributes nothing.
+The exporter drops failed or ambiguous sends without retrying. The service
+allows at most 32 KiB, 128 points per batch, 1,000 observations per point,
+256 series per metric per hour and 10 million observations per series per
+hour. Limits of four in-flight writes and 120 requests per minute apply per
+server process and reset at restart. They cannot enforce a project-wide cap.
+A storage timeout aborts the write and returns an empty 503 response. The
+slot remains occupied until the operation settles.
+
+The SQLite fixture tests aggregation across independent processes. The
+synthetic Cloud Run service instead replaces one private Cloud Storage object
+per UTC hour. It validates the stored snapshot and uses generation conditions
+to prevent lost updates. Only explicit conflicts can be retried, with at most
+four attempts. The credential-free REST emulator covers competing writers,
+restart, malformed snapshots, uncertain results and shutdown. These checks
+cannot establish actual IAM, retention or provider behavior.
+
+### Owner-authorized synthetic staging
+
+Build a standalone Node 22 service and generate request bodies offline.
+
+```sh
+work=$(mktemp -d)
+pnpm exec esbuild apps/telemetry-ingestion/src/main.ts --bundle --platform=node --format=esm --target=node22 --outfile="$work/ingest.mjs"
+node --import tsx apps/telemetry-ingestion/src/synthetic-cases.ts > "$work/cases.json"
+```
+
+Only after infrastructure approval, package the bundle with an approved
+Node 22 runtime and run `node ingest.mjs` as a non-root user. Use the reviewed
+digest in the isolated staging project from #945. Cloud Run must enforce IAM
+before forwarding requests. The service requires `FRAMEKIT_TELEMETRY_STAGE=synthetic`,
+`FRAMEKIT_TELEMETRY_PROJECT` and the matching `FRAMEKIT_TELEMETRY_BUCKET`
+named `<project>-telemetry-synthetic`. Its attached service account obtains a
+short-lived token from the workload metadata server. Do not supply a key.
+
+1. Start in a fresh test hour without other traffic. Use the owner's
+   authenticated client for the approved service. Verify unauthenticated
+   access is denied. POST each body string from the cases file as
+   `application/json` to `/v1/metrics`. Expect `rejected` to return 400 and
+   `oversized` to return 413. Send `valid` twice from independent clients
+   and `suppressed` once. Each should return 204. Inspect the private
+   `hourly/<timeBucket>.json` aggregate after restarting the service.
+2. Two UTC hour boundaries after the fixture hour starts, POST an empty
+   body to `/v1/publish`. This action considers only the most recently
+   closed hour. A staging operator must invoke it once per hour. The server
+   seals the snapshot before sending any points. Repeating this action
+   cannot replay a sealed hour. A crash, missed hour or ambiguous response
+   can lose all or part of a publication. Read back Monitoring independently.
+3. Expect a count of 20 under
+   `custom.googleapis.com/framekit_synthetic/v1/framekit/mcp/tool/executions`.
+   The cancelled series with 10 observations must be absent. A histogram
+   with at least 20 observations publishes one hourly integer gauge per
+   registry bin under `framekit/mcp/tool/duration/bin_<index>` in the same
+   namespace. Expect 6 in the first bin, 14 in the overflow bin and zeros
+   elsewhere. This preserves exact bucket counts without inventing a mean.
+   Each timestamp is the end of its source hour.
+4. Search every retained destination, including inherited sinks, request
+   logs, audit entries and aggregate storage, for the rejected marker and
+   prohibited metadata. Record redacted counts and the revision and digest.
+   Verify shutdown, writer removal, rollback, actual cleanup and cost controls
+   with the cloud owner. A successful emulator run cannot authorize production.
+   The 90-day aggregate retention policy and zero raw/IP retention still
+   require independent evidence and privacy approval.
 
 ## Project status automation
 

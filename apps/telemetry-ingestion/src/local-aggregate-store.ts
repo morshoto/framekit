@@ -1,7 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
-import { telemetryLateArrivalCutoff, TELEMETRY_POLICY, type ProductionTelemetryBatch, type ProductionTelemetryPoint } from "@framekit/runtime";
-
-const MAX_OBSERVATIONS_PER_SERIES = 10_000_000;
+import { MAX_HOURLY_OBSERVATIONS, telemetryLateArrivalCutoff, TELEMETRY_POLICY, type ProductionTelemetryBatch, type ProductionTelemetryPoint } from "@framekit/runtime";
 
 /** Local synthetic evidence adapter. The deployed writer needs durable shared storage. */
 export class LocalTelemetryAggregateStore {
@@ -46,7 +44,7 @@ export class LocalTelemetryAggregateStore {
         const counts = point.buckets;
         const observed = counts?.reduce((sum, n) => sum + n, 0) ?? point.value!;
         const count = Number(current?.count ?? 0) + observed;
-        if (count > MAX_OBSERVATIONS_PER_SERIES) throw new Error("Aggregate count limit reached.");
+        if (count > MAX_HOURLY_OBSERVATIONS) throw new Error("Aggregate count limit reached.");
         const previous = typeof current?.histogram === "string" ? JSON.parse(current.histogram) as number[] : undefined;
         const histogram = counts?.map((n, i) => n + (previous?.[i] ?? 0));
         upsert.run(...key, count, histogram ? JSON.stringify(histogram) : null);
@@ -62,7 +60,18 @@ export class LocalTelemetryAggregateStore {
     const cutoff = telemetryLateArrivalCutoff(nowMs);
     if (!/^\d{4}-\d{2}-\d{2}T\d{2}:00:00Z$/.test(bucket) || !(Date.parse(bucket) < cutoff)) return [];
 
-    // The seal commits before readback because writers check it in their write transaction.
+    this.database.exec("BEGIN IMMEDIATE");
+    try {
+      const result = this.sealAndRead(bucket);
+      this.database.exec("COMMIT");
+      return result;
+    } catch (error) {
+      this.database.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  private sealAndRead(bucket: string): ProductionTelemetryPoint[] {
     this.database.prepare("INSERT OR IGNORE INTO sealed_buckets (bucket) VALUES (?)").run(bucket);
     return this.database.prepare(`
       SELECT metric, attributes, count, histogram FROM aggregates

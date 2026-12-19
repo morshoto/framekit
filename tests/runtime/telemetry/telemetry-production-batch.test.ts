@@ -171,3 +171,24 @@ test("consent-gated production exporter stays release-disabled by default and ho
     await rm(stateDir, { recursive: true, force: true });
   }
 });
+
+test("wire schema rejects deterministic mutations at each depth and ambiguous numeric forms", () => {
+  const keys = ["__proto__", "constructor", "ip", "traceId", "media.path", "raw.arguments", "client.address",
+    "exception.stacktrace", ...Array.from({ length: 100 }, (_, i) => "unbounded_" + i)];
+  for (const key of keys) {
+    const marker = { [key]: "synthetic-canary" };
+    for (const altered of [
+      { ...batch, ...marker },
+      { ...batch, points: [histogram, { ...counter, ...marker }] },
+      { ...batch, points: [histogram, { ...counter, attributes: { ...counter.attributes, ...marker } }] },
+      { ...batch, points: [histogram, { ...counter, attributes: { ...counter.attributes, outcome: key } }] },
+    ]) assert.equal(decodeProductionTelemetryBatch(JSON.stringify(altered), now), undefined);
+  }
+  for (const value of [null, 0, -1, 0.01, "1", 1_001, true, [], {}]) {
+    const invalid = { ...batch, points: [{ ...counter, value }] };
+    assert.equal(decodeProductionTelemetryBatch(JSON.stringify(invalid), now), undefined);
+  }
+  for (const length of [0, 129, 256]) {
+    assert.equal(decodeProductionTelemetryBatch(JSON.stringify({ ...batch, points: Array(length).fill(counter) }), now), undefined);
+  }
+});

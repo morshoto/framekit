@@ -1,4 +1,4 @@
-import { TELEMETRY_METRIC_REGISTRY, TELEMETRY_SCHEMA_VERSION, validateTelemetryRecord } from "./contract.js";
+import { TELEMETRY_METRIC_REGISTRY, TELEMETRY_POLICY, TELEMETRY_SCHEMA_VERSION, validateTelemetryRecord } from "./contract.js";
 import type { OtlpExportMetricsServiceRequest } from "./otlp.js";
 
 export const MAX_PRODUCTION_TELEMETRY_BYTES = 32 * 1024;
@@ -87,9 +87,24 @@ function validateBatch(input: unknown, nowMs: number): ProductionTelemetryBatch 
   const oldestAcceptedHourMs = telemetryLateArrivalCutoff(nowMs);
   if (bucketMs !== oldestAcceptedHourMs && bucketMs !== oldestAcceptedHourMs + HOUR_MS) return undefined;
 
+  const points = normalizePoints(input.points, timeBucket, MAX_COUNT_PER_POINT);
+  return points && { schemaVersion, temporality, timeBucket, points };
+}
+
+export const MAX_HOURLY_OBSERVATIONS = 10_000_000;
+
+/** Revalidate sealed or in-progress storage independently of the intake clock. */
+export function normalizeHourlyTelemetryPoints(input: unknown, timeBucket: string): ProductionTelemetryPoint[] | undefined {
+  if (!Array.isArray(input) || input.length === 0 ||
+      input.length > PRODUCTION_METRICS.size * TELEMETRY_POLICY.aggregation.maxSeriesPerMetric) return undefined;
+  return normalizePoints(input, timeBucket, MAX_HOURLY_OBSERVATIONS);
+}
+
+function normalizePoints(input: unknown[], timeBucket: string, limit: number): ProductionTelemetryPoint[] | undefined {
   const points: ProductionTelemetryPoint[] = [];
   const seen = new Set<string>();
-  for (const point of input.points) {
+  const series = new Map<string, number>();
+  for (const point of input) {
     if (!isObject(point) || Object.keys(point).length !== 3 || typeof point.metric !== "string"
       || !isObject(point.attributes)) return undefined;
     const definition = PRODUCTION_METRICS.get(point.metric);
@@ -105,7 +120,7 @@ function validateBatch(input: unknown, nowMs: number): ProductionTelemetryBatch 
       if (typeof point.value !== "number") return undefined;
       value = point.value;
     }
-    if (!Number.isSafeInteger(value) || value < 1 || value > MAX_COUNT_PER_POINT) return undefined;
+    if (!Number.isSafeInteger(value) || value < 1 || value > limit) return undefined;
     const attributes: Record<string, string> = {};
     for (const key of Object.keys(definition.attributes).sort()) {
       const observed = point.attributes[key];
@@ -113,15 +128,18 @@ function validateBatch(input: unknown, nowMs: number): ProductionTelemetryBatch 
       attributes[key] = observed;
     }
     if (!validateTelemetryRecord({
-      schemaVersion, timeBucket, metric: point.metric, attributes, value,
+      schemaVersion: TELEMETRY_SCHEMA_VERSION, timeBucket, metric: point.metric, attributes, value,
     }, { mode: "production" }).valid) return undefined;
 
     const key = JSON.stringify([point.metric, attributes]);
     if (seen.has(key)) return undefined;
     seen.add(key);
+    const total = (series.get(point.metric) ?? 0) + 1;
+    if (total > TELEMETRY_POLICY.aggregation.maxSeriesPerMetric) return undefined;
+    series.set(point.metric, total);
     points.push(Array.isArray(buckets) ? { metric: point.metric, attributes, buckets } : { metric: point.metric, attributes, value });
   }
-  return { schemaVersion, temporality, timeBucket, points };
+  return points;
 }
 
 function stringAttributes(attributes: readonly { key: string; value: { stringValue?: string } }[]): Record<string, string> {

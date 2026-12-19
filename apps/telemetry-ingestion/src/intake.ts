@@ -10,6 +10,8 @@ interface IntakeOptions {
   readonly enabled: () => boolean;
   /** Async stores should cancel any pending work when the signal aborts. */
   readonly append: (delta: ProductionTelemetryBatch, signal: AbortSignal) => void | Promise<void>;
+  /** Optional authenticated synthetic service action. The server chooses the hour. */
+  readonly publish?: (signal: AbortSignal) => Promise<void>;
   readonly storageTimeoutMs?: number;
   readonly requestsPerMinute?: number;
 }
@@ -21,6 +23,7 @@ export function createTelemetryIntake({
   now = Date.now,
   enabled,
   append,
+  publish,
   requestsPerMinute = 120,
   storageTimeoutMs = 1500,
 }: IntakeOptions) {
@@ -35,7 +38,8 @@ export function createTelemetryIntake({
   return server;
 
   async function ingest(request: IncomingMessage, send: (status: number, close?: boolean) => void) {
-    if (request.method !== "POST" || request.url !== "/v1/metrics") return send(404, true);
+    const publication = request.url === "/v1/publish" ? publish : undefined;
+    if (request.method !== "POST" || (!publication && request.url !== "/v1/metrics")) return send(404, true);
     if (!enabled()) return send(503, true);
     const minute = Math.floor(now() / 60_000);
     if (minute > rateWindow) {
@@ -44,20 +48,27 @@ export function createTelemetryIntake({
     }
     if (received >= requestsPerMinute || active >= 4) return send(429, true);
     received += 1;
-    if (request.headers["content-type"] !== "application/json" ||
-      (request.headers["content-encoding"] && request.headers["content-encoding"] !== "identity")) return send(415, true);
+    if (publication && (request.headers["transfer-encoding"] || (request.headers["content-length"] ?? "0") !== "0")) return send(400, true);
+    if (!publication && (!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(request.headers["content-type"] ?? "") ||
+      (request.headers["content-encoding"] && request.headers["content-encoding"] !== "identity"))) return send(415, true);
     if (Number(request.headers["content-length"]) > MAX_PRODUCTION_TELEMETRY_BYTES) return send(413, true);
 
     active += 1;
     try {
-      let text: string;
-      try {
-        text = await readBody(request);
-      } catch (error) {
-        return send(error instanceof OversizedRequest ? 413 : 400, true);
+      let store: (signal: AbortSignal) => void | Promise<void>;
+      if (publication) {
+        store = publication;
+      } else {
+        let text: string;
+        try {
+          text = await readBody(request);
+        } catch (error) {
+          return send(error instanceof OversizedRequest ? 413 : 400, true);
+        }
+        const batch = decodeProductionTelemetryBatch(text, now());
+        if (!batch) return send(400);
+        store = signal => append(batch, signal);
       }
-      const batch = decodeProductionTelemetryBatch(text, now());
-      if (!batch) return send(400);
       if (!enabled()) return send(503, true);
       const controller = new AbortController();
       const deadline = setTimeout(() => {
@@ -66,7 +77,7 @@ export function createTelemetryIntake({
       }, storageTimeoutMs);
       deadline.unref();
       try {
-        await append(batch, controller.signal);
+        await store(controller.signal);
         if (!controller.signal.aborted) send(204);
       } finally {
         // Keep the slot occupied until the store settles, even after a timeout.
@@ -92,11 +103,16 @@ function readBody(request: IncomingMessage): Promise<string> {
       clearTimeout(deadline);
       request.off("data", onData);
       request.off("end", onEnd);
+      request.off("error", fail);
+      request.off("close", onClose);
     };
     const fail = (error: Error) => {
       release();
       request.pause();
       reject(error);
+    };
+    const onClose = () => {
+      if (!request.complete) fail(new Error("Incomplete request body."));
     };
     const onData = (chunk: Buffer) => {
       bytes += chunk.length;
@@ -116,5 +132,6 @@ function readBody(request: IncomingMessage): Promise<string> {
     request.on("data", onData);
     request.once("end", onEnd);
     request.once("error", fail);
+    request.once("close", onClose);
   });
 }
