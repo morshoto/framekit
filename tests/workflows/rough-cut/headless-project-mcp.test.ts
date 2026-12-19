@@ -5474,4 +5474,26 @@ test("project brand kit binds logo and typography to approval and supplies rende
   const restored = await reopened.undoEdit(projectId, sequenceId, edit.undoId, revision);
   await assert.rejects(reopened.executeApprovedEdit(projectId, sequenceId, pending.previewToken), /STALE/);
   assert.equal(restored.project.timeline.project.brandKit, undefined);
+
+  const commit = async (operations: object[]) => {
+    const before = await inspect();
+    const proposal = await call("headless.edit.approved-preview", { sequenceId, expectedRevision: before.revision, operations });
+    assert.deepEqual(await inspect(), before);
+    const result = await call("headless.edit.approved-execute", { sequenceId, previewToken: proposal.previewToken, approved: true });
+    assert.equal(result.after.timeline.revision.sequence, before.revision.sequence + 1);
+    return proposal;
+  };
+  const legacy = { id: "legacy", text: "ORIGINAL", lane: 2, startTime: zero, durationTime: one };
+  await commit([operations[1]!, { type: "add-title", title: legacy }]);
+  const prior = (await inspect()).sequence.titles[0];
+  const set = await commit([operations[0]!]);
+  assert.equal(set.diff.brandKitChanged, true);
+  assert.deepEqual((await inspect()).project.brandKit, bound);
+  const changed = { titleStyle: { ...kit.titleStyle, color: "#ffee99" } };
+  await commit([{ type: "set-brand-kit", kit: changed }]);
+  assert.deepEqual((await inspect()).project.brandKit.titleStyle, changed.titleStyle);
+  await commit([{ type: "remove-title", titleId: legacy.id }, { type: "add-title", title: { ...prior, durationTime: two } }]);
+  assert.deepEqual((await inspect()).sequence.titles[0], { ...prior, durationTime: two });
+  await commit([{ type: "set-brand-kit", kit: null }]);
+  assert.equal((await inspect()).project.brandKit, undefined);
 });

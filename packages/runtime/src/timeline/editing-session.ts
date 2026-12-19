@@ -241,6 +241,7 @@ export interface TimelineIrPreview {
   before: TimelineIr;
   after: TimelineIr;
   operations: TimelineIrEditOperation[];
+  brandKitChanged?: true;
   changedOccurrenceIds: string[];
   changedMarkerIds: string[];
   changedTitleIds: string[];
@@ -415,7 +416,7 @@ export class EditingSession {
 
   private nextTimeline(before: TimelineIr, operations: TimelineIrEditOperation[]): TimelineIr {
     const after = structuredClone(before);
-    for (const operation of operations) applyOperation(after, operation);
+    for (const operation of operations) applyOperation(after, operation, before);
     validateTimelineIr(after);
     return after;
   }
@@ -821,7 +822,7 @@ export function timelineIrDigest(timeline: TimelineIr): string {
   return createHash("sha256").update(stableJson(content)).digest("hex");
 }
 
-function applyOperation(timeline: TimelineIr, operation: TimelineIrEditOperation): void {
+function applyOperation(timeline: TimelineIr, operation: TimelineIrEditOperation, before?: TimelineIr): void {
   const occurrenceId = "occurrenceId" in operation ? operation.occurrenceId : undefined;
   const occurrence = occurrenceId ? timeline.sequence.occurrences.find(({ id }) => id === occurrenceId) : undefined;
   if (![
@@ -957,7 +958,8 @@ function applyOperation(timeline: TimelineIr, operation: TimelineIrEditOperation
       validateTitle(operation.title);
       const title = structuredClone(operation.title);
       const kit = timeline.project.brandKit;
-      if (kit) {
+      // A timing correction can remove and reinsert an existing title within one edit.
+      if (kit && !before?.sequence.titles?.some(existing => existing.id === title.id)) {
         title.font ??= structuredClone(kit.font);
         title.style = { ...kit.titleStyle, ...title.style };
         validateBrandStyle(title.style);
@@ -1238,7 +1240,7 @@ function sameRevision(left: ContextRevision, right: ContextRevision): boolean {
   return left.id === right.id && left.sequence === right.sequence;
 }
 
-function changedIds(before: TimelineIr, after: TimelineIr): Pick<TimelineIrPreview, "changedOccurrenceIds" | "changedMarkerIds" | "changedTitleIds" | "changedTransitionIds"> {
+function changedIds(before: TimelineIr, after: TimelineIr): Pick<TimelineIrPreview, "brandKitChanged" | "changedOccurrenceIds" | "changedMarkerIds" | "changedTitleIds" | "changedTransitionIds"> {
   const occurrenceIds = new Set([...before.sequence.occurrences, ...after.sequence.occurrences].map(({ id }) => id));
   const markerIds = new Set([...before.sequence.markers, ...after.sequence.markers].map(({ id }) => id));
   const titleIds = new Set([
@@ -1250,6 +1252,7 @@ function changedIds(before: TimelineIr, after: TimelineIr): Pick<TimelineIrPrevi
     ...(after.sequence.transitions ?? []).map(({ id }) => id),
   ]);
   return {
+    ...(stableJson(before.project.brandKit) !== stableJson(after.project.brandKit) ? { brandKitChanged: true as const } : {}),
     changedOccurrenceIds: [...occurrenceIds].filter((id) => JSON.stringify(before.sequence.occurrences.find((item) => item.id === id)) !== JSON.stringify(after.sequence.occurrences.find((item) => item.id === id))),
     changedMarkerIds: [...markerIds].filter((id) => JSON.stringify(before.sequence.markers.find((item) => item.id === id)) !== JSON.stringify(after.sequence.markers.find((item) => item.id === id))),
     changedTitleIds: [...titleIds].filter((id) => JSON.stringify(before.sequence.titles?.find((item) => item.id === id)) !== JSON.stringify(after.sequence.titles?.find((item) => item.id === id))),
@@ -1257,8 +1260,9 @@ function changedIds(before: TimelineIr, after: TimelineIr): Pick<TimelineIrPrevi
   };
 }
 
-function changedTimelineElements(changed: Pick<TimelineIrPreview, "changedOccurrenceIds" | "changedMarkerIds" | "changedTitleIds" | "changedTransitionIds">): boolean {
-  return changed.changedOccurrenceIds.length > 0
+function changedTimelineElements(changed: Pick<TimelineIrPreview, "brandKitChanged" | "changedOccurrenceIds" | "changedMarkerIds" | "changedTitleIds" | "changedTransitionIds">): boolean {
+  return changed.brandKitChanged === true
+    || changed.changedOccurrenceIds.length > 0
     || changed.changedMarkerIds.length > 0
     || changed.changedTitleIds.length > 0
     || changed.changedTransitionIds.length > 0;

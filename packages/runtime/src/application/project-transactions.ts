@@ -27,6 +27,7 @@ export interface ProjectEditDiff {
   beforeDigest: string;
   afterDigest: string;
   operations: TimelineIrEditOperation[];
+  brandKitChanged?: true;
   changedOccurrenceIds: string[];
   changedMarkerIds: string[];
   changedTitleIds: string[];
@@ -38,6 +39,7 @@ export interface ProjectEditPreview {
   before: FramekitProjectDocument;
   after: FramekitProjectDocument;
   diff: ProjectEditDiff;
+  brandKitChanged?: true;
   changedOccurrenceIds: string[];
   changedMarkerIds: string[];
   changedTitleIds: string[];
@@ -163,6 +165,7 @@ function buildPreview(
     beforeDigest: timelineIrDigest(result.before),
     afterDigest: timelineIrDigest(result.after),
     operations: structuredClone(command.operations),
+    ...(result.brandKitChanged ? { brandKitChanged: true as const } : {}),
     changedOccurrenceIds: [...result.changedOccurrenceIds],
     changedMarkerIds: [...result.changedMarkerIds],
     changedTitleIds: [...result.changedTitleIds],
@@ -173,6 +176,7 @@ function buildPreview(
     before,
     after,
     diff,
+    ...(result.brandKitChanged ? { brandKitChanged: true as const } : {}),
     changedOccurrenceIds: [...result.changedOccurrenceIds],
     changedMarkerIds: [...result.changedMarkerIds],
     changedTitleIds: [...result.changedTitleIds],
