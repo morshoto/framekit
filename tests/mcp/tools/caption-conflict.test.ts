@@ -31,3 +31,17 @@ test("caption replacements preserve selected title identity and reject unsafe ma
   assert.throws(() => prepareCaptionOperations([old], [proposed, { ...proposed, id: "new-2" }], ["old"]), /CAPTION_REPLACEMENT_INVALID/);
   assert.equal(prepareCaptionOperations([unrelated], [proposed], []).operations.length, 1);
 });
+
+test("retiming requires an explicitly selected matching original cue and protects adjacent titles", () => {
+  const original = { ...title("caption", 1, "30", "10"), text: "Hello world", style: { color: "white" } };
+  const proposed = { ...title("proposal", 1, "30", "30"), text: "Hello\nworld" };
+  const timing = [original.durationTime];
+  const edit = prepareCaptionOperations([original], [proposed], [original.id], timing);
+  assert.deepEqual(edit.operations, [{ type: "remove-title", titleId: original.id },
+    { type: "add-title", title: { ...original, durationTime: proposed.durationTime, text: proposed.text } }]);
+  assert.throws(() => prepareCaptionOperations([original], [proposed], [], timing), /OVERLAP/);
+  assert.throws(() => prepareCaptionOperations([original], [proposed], [original.id]), /INVALID/);
+  assert.throws(() => prepareCaptionOperations([original], [proposed], [original.id], [{ value: "9", timescale: "30" }]), /INVALID/);
+  assert.throws(() => prepareCaptionOperations([original], [{ ...proposed, text: "Different" }], [original.id], timing), /INVALID/);
+  assert.throws(() => prepareCaptionOperations([original, title("protected", 1, "45", "5")], [proposed], [original.id], timing), /OVERLAP/);
+});

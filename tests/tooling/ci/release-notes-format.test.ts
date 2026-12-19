@@ -153,7 +153,10 @@ test('release preparation formats tagpr previews and draft release notes', async
 	assert.match(workflow, /pull_request:\s*\n\s+types: \[opened, synchronize, reopened\]/);
 	assert.match(workflow, /startsWith\(github\.head_ref, 'tagpr-from-'\)/);
 	assert.match(workflow, /pull-requests: write/);
-	assert.equal(workflow.match(/node scripts\/format-release-notes\.mjs/g)?.length, 2);
+	assert.equal(workflow.match(/node scripts\/format-release-notes\.mjs/g)?.length, 1);
+	assert.match(workflow, /node \.github\/release\/bind-draft\.mjs/);
+	const binding = await readFile(resolve(repository, '.github/release/bind-draft.mjs'), 'utf8');
+	assert.match(binding, /execFileSync\(process\.execPath, \['scripts\/format-release-notes\.mjs'\]/);
 	assert.match(workflow, /name: Format draft release notes[\s\S]*?steps\.run-tagpr\.outputs\.tag/);
 	assert.match(workflow, /name: Format generated release notes in tagpr PR/);
 	assert.doesNotMatch(workflow, /^    release:/m);

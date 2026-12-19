@@ -547,14 +547,14 @@ Map a supported natural-language editing request to one explicit operation witho
 
 ### `editing.route`
 
-Resolve the default headless SSoT path or an explicitly requested headed path after capability checks; never fall back to native UI implicitly, and require explicit external-renderer fallback selection.
+Check capability without executing an edit. For headless timeline.edit supply editType. Stop on unavailable. A headed path or external renderer requires explicit selection.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `operation` | `"project.list" \| "project.select" \| "project.inspect" \| "timeline.inspect" \| "editor.live.inspect" \| "timeline.edit" \| "artifact.edit" \| "timeline.mask.add" \| "editor.native.edit" \| "editor.native.picture-in-picture" \| "timeline.publish.new-project" \| "timeline.export"` | yes | — |
 | `fallback` | `"none" \| "external-renderer"` | no | — |
 | `path` | `"headless" \| "headed"` | no | — |
-| `editType` | `"insert-occurrence" \| "rename-occurrence" \| "trim-occurrence" \| "move-occurrence" \| "split-occurrence" \| "set-gain" \| "set-transform" \| "remove-occurrence" \| "add-marker" \| "add-title" \| "remove-title" \| "add-transition" \| "remove-transition" \| "rename-clip" \| "trim-clip" \| "reduce-noise" \| "set-color-correction" \| "ripple-delete"` | no | — |
+| `editType` | `"insert-occurrence" \| "rename-occurrence" \| "trim-occurrence" \| "move-occurrence" \| "split-occurrence" \| "set-gain" \| "set-transform" \| "remove-occurrence" \| "add-marker" \| "add-title" \| "remove-title" \| "add-transition" \| "remove-transition" \| "rename-clip" \| "trim-clip" \| "reduce-noise" \| "set-color-correction" \| "ripple-delete"` | no | Required for headless timeline.edit. Use the concrete Timeline IR operation type. |
 
 ```json
 {
@@ -1512,7 +1512,7 @@ Validate and preview an ordered live timeline edit against the identified active
 
 ### `headless.analysis.pin`
 
-Pin existing provider-reported source analysis for a headless project. This read-only reference does not approve or authorize an edit.
+Pin registered source evidence for headless.decision.plan at the current revision. First run speech.analyze, audio.analyze or media.understand with projectId. Pinning does not authorize edits.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -2099,7 +2099,7 @@ Prepare a single-use headless music preview bound to the reviewed decision plan;
 
 ### `headless.decision.plan`
 
-Create a read-only review plan for an existing placed timeline occurrence using the current headless project, accepted brief and pinned evidence. Requires at least one placed occurrence on the timeline; on an empty timeline, place initial source media first with headless.edit.approved-preview and headless.edit.approved-execute before planning. This does not approve or execute edits.
+Create a read-only review plan for an existing placed timeline occurrence using the current headless project, accepted brief and pinned evidence. For an empty timeline, place media first with headless.edit.approved-preview and headless.edit.approved-execute. Use caption.wordCorrections for transcript fixes, music for a bed or agentCutProposals for pauses. Review planDigest with the corresponding preview tool. This does not approve or execute edits.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -2430,14 +2430,14 @@ Preview a versioned external edit against a Framekit project without mutation.
 
 ### `headless.edit.approved-execute`
 
-Execute exactly the previously previewed headless edit after explicit approval.
+Persist the exact headless.edit.approved-preview after explicit approval. Inspect the new revision and keep undoId. For decision plans use the matching decision execution tool.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `projectId` | `string` | yes | — |
 | `sequenceId` | `string` | yes | — |
-| `previewToken` | `string` | yes | — |
-| `approved` | `true` | yes | — |
+| `previewToken` | `string` | yes | Single-use token from headless.edit.approved-preview in this server process. Preview again after ten minutes, restart or failure. |
+| `approved` | `true` | yes | Only after the user approves this exact preview. |
 
 ```json
 {
@@ -2453,14 +2453,14 @@ Execute exactly the previously previewed headless edit after explicit approval.
 
 ### `headless.edit.approved-preview`
 
-Preview a revision-bound headless edit and issue a single-use approval token.
+Preview Timeline IR operations against the current headless revision without changing the timeline. Review warnings and changes, then ask for explicit approval before headless.edit.approved-execute.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `projectId` | `string` | yes | — |
 | `sequenceId` | `string` | yes | — |
 | `expectedRevision` | `object` | yes | — |
-| `operations` | `unknown[]` | yes | — |
+| `operations` | `unknown[]` | yes | Ordered Timeline IR operations. Check each type with editing.route using timeline.edit and editType. |
 
 ```json
 {
@@ -2482,7 +2482,7 @@ Preview a revision-bound headless edit and issue a single-use approval token.
 
 ### `headless.edit.execute`
 
-Execute supported Framekit Timeline IR edits against the expected canonical revision and persist exactly one revision.
+Direct headless write that checks the revision but does not enforce approval. For reviewed edits use headless.edit.approved-preview and headless.edit.approved-execute.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -2511,7 +2511,7 @@ Execute supported Framekit Timeline IR edits against the expected canonical revi
 
 ### `headless.edit.preview`
 
-Preview supported Framekit Timeline IR edits without persisting or mutating the project.
+Inspect a headless Timeline IR edit without mutation or approval token. For approval use headless.edit.approved-preview instead.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -2540,7 +2540,7 @@ Preview supported Framekit Timeline IR edits without persisting or mutating the 
 
 ### `headless.edit.undo`
 
-Restore the prior Framekit-owned timeline at the expected revision and independently verify the persisted result.
+Restore and verify the prior headless timeline using the matching undoId and current revision. This writes a revision. Arbitrary saved-revision readback is a JavaScript API outside MCP.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -2623,7 +2623,7 @@ Inspect a same-process chain of caller-approved headless edits and a captured, r
 
 ### `headless.fcpxml.export`
 
-Compile an exact Framekit-owned project revision to a new FCPXML artifact without contacting Final Cut.
+Export the inspected headless revision to a new FCPXML file for an explicit target. Check artifact.verified. This does not open Final Cut or create a native project.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -2658,13 +2658,13 @@ Compile an exact Framekit-owned project revision to a new FCPXML artifact withou
 
 ### `headless.media.register`
 
-Register one local source file in the canonical Framekit project with digest and ffprobe metadata.
+Register a local file in an existing headless project. This writes a revision with digest and ffprobe metadata. Use the returned media ID for analysis or preview insert-occurrence for placement.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `projectId` | `string` | yes | — |
-| `sourcePath` | `string` | yes | — |
-| `expectedRevision` | `object` | no | — |
+| `sourcePath` | `string` | yes | Local media file accessible to the server. |
+| `expectedRevision` | `object` | no | Current revision from headless.project.inspect. Refresh after every write. |
 
 ```json
 {
@@ -2697,7 +2697,7 @@ Search one Framekit-owned project's registered media by ID, name, or source path
 
 ### `headless.project.create`
 
-Create and persist a Framekit-owned canonical project without contacting Final Cut Pro.
+Create and persist a new headless project from Timeline IR. For an existing project use headless.project.open. Register local sources with headless.media.register.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -2799,7 +2799,7 @@ Open a persisted Framekit-owned project and fail closed if registered media chan
 
 ### `headless.render`
 
-Render and independently verify one immutable Framekit revision without launching an NLE.
+Write and verify an MP4 or MOV from a placed headless timeline. Pin the inspected revision. Only status passed indicates success. Use headless.render.reverify before reusing an artifact.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -3624,13 +3624,13 @@ Validate and preview a registered Skill without mutating the editor.
 
 ### `speech.analyze`
 
-Analyze speech words, filler markers, and optional VAD for one media item or source range in the editor or a named headless project.
+Analyze speech, fillers and optional VAD with a configured provider. For headless sources pass projectId and a registered mediaId. Check availability before headless.analysis.pin. Without projectId this targets the editor.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `mediaId` | `string` | yes | — |
 | `range` | `object` | no | — |
-| `projectId` | `string` | no | — |
+| `projectId` | `string` | no | Supply the headless project that owns this media ID. Omit only for the selected editor. |
 
 ```json
 {

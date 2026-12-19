@@ -39,7 +39,9 @@ export * from "./planning/narrative-cuts.js";
 export * from "./planning/analysis-evidence.js";
 export * from "./planning/creative-brief.js";
 export * from "./planning/music-planning.js";
+export * from "./planning/measured-music.js";
 export * from "./planning/caption-planning.js";
+export type { CaptionReadabilityPolicy, CaptionReadabilityReview } from "./planning/caption-readability.js";
 
 export * from "./planning/edit-decision-plan.js";
 export * from "./application/creative-brief-store.js";

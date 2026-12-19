@@ -6,6 +6,8 @@ import type { ProjectSnapshot } from "../domain/project.js";
 import { bindSpeechAnalysis } from "../speech/analysis.js";
 import { mapSpeechAnalysisToOccurrence } from "../speech/mapping.js";
 import { addRationalTimes, parseRational, subtractRationalTimes } from "../timeline/rational-time.js";
+import { readableLines, reviewCaptionTiming, validReadability } from "./caption-readability.js";
+import type { CaptionReadabilityPolicy, CaptionReadabilityReview } from "./caption-readability.js";
 import { verifyAnalysisEvidence } from "./analysis-evidence.js";
 import type { AnalysisArtifactStore, AnalysisEvidenceContext, AnalysisRef, AnalysisSourceVerifier } from "./analysis-evidence.js";
 
@@ -16,6 +18,7 @@ export interface CaptionPlanRequest {
   revision: ContextRevision;
   occurrenceId: string;
   style: string;
+  readability?: CaptionReadabilityPolicy;
   maxWordsPerGroup: number;
   maxCharsPerLine: number;
   maxLines: number;
@@ -38,6 +41,7 @@ export interface CaptionWord {
 }
 export interface CaptionGroup {
   lines: string[];
+  readability?: CaptionReadabilityReview;
   words: CaptionWord[];
   sequenceRange: TimeRange;
   emphasis: { wordIndex: number; reason: string }[];
@@ -100,6 +104,8 @@ export async function planCaptionGroups(
       || (request.wordSeparator !== undefined && request.wordSeparator !== " " && request.wordSeparator !== "")) {
       return { status: "unsupported", reason: "Caption grouping options are invalid or unsupported." };
     }
+    const policy = request.readability;
+    if (policy !== undefined && !validReadability(policy)) return { status: "unsupported", reason: "Caption readability policy is invalid." };
     const snapshot = request.snapshot;
     if (!snapshot || !request.projectId?.trim() || !request.timelineId?.trim() || !request.occurrenceId?.trim()
       || snapshot.projectId !== request.projectId || snapshot.timeline.id !== request.timelineId
@@ -138,7 +144,7 @@ export async function planCaptionGroups(
     const corrections = request.wordCorrections ?? [];
     if (!Array.isArray(corrections) || corrections.length > 500 || corrections.some((item) => !item || !Number.isSafeInteger(item.wordIndex)
       || item.wordIndex < 0 || item.wordIndex >= analysis.words.length || typeof item.text !== "string" || !item.text.trim()
-      || item.text !== item.text.trim() || /[\r\n\u0000-\u001f]/u.test(item.text) || count(item.text) > request.maxCharsPerLine)
+      || item.text !== item.text.trim() || /[\r\n\u0000-\u001f]/u.test(item.text) || count(item.text) > (policy ? request.maxCharsPerLine * request.maxLines : request.maxCharsPerLine))
       || new Set(corrections.map((item) => item.wordIndex)).size !== corrections.length) {
       return { status: "unsupported", reason: "Caption corrections must identify unique transcript words and valid replacement text." };
     }
@@ -163,14 +169,27 @@ export async function planCaptionGroups(
     const mapped = allMapped.filter((word) => !omissions.includes(word.wordIndex));
     if (selected.some((index) => !mapped.some((word) => word.wordIndex === index))) return { status: "unavailable", reason: "An emphasized word is outside the mapped occurrence." };
     if (corrections.some((item) => !mapped.some((word) => word.wordIndex === item.wordIndex))) return { status: "unavailable", reason: "A corrected word is outside the mapped occurrence." };
-    const separator = request.wordSeparator ?? " ";
+    const separator = request.wordSeparator ?? (policy?.language === "ja" ? "" : " ");
+    const layout = (words: CaptionWord[]) => policy
+      ? readableLines(words, separator, request.maxCharsPerLine, request.maxLines, policy.language)
+      : wrap(words, separator, request.maxCharsPerLine, request.maxLines);
     let grouped: CaptionWord[][] = [];
     let currentWords: CaptionWord[] = [];
     for (const word of mapped) {
-      if (/[\r\n\u0000-\u001f]/u.test(word.text) || count(word.text) > request.maxCharsPerLine) return { status: "unsupported", reason: "A transcript word cannot fit the requested basic caption format." };
+      if (/[\r\n\u0000-\u001f]/u.test(word.text) || !layout([word])) {
+        if (policy) return { status: "unavailable", code: "UNREPRESENTABLE_WORDS", ...(omittedWords.length ? { omittedWords } : {}),
+          reason: `Caption line limits cannot represent word ${word.wordIndex} (${JSON.stringify(word.text)}). Increase the line length or line count.` };
+        return { status: "unsupported", reason: "A transcript word cannot fit the requested basic caption format." };
+      }
       const trial = [...currentWords, word];
-      const fits = wrap(trial, separator, request.maxCharsPerLine, request.maxLines) !== undefined;
-      if (currentWords.length && (trial.length > request.maxWordsPerGroup || !fits || /[.!?。！？]["'”’）)]*$/u.test(currentWords[currentWords.length - 1]!.text))) {
+      const fits = layout(trial) !== undefined;
+      const previous = currentWords.at(-1);
+      const pause = policy && previous && word.sequenceRange.start - previous.sequenceRange.end >= 0.6;
+      const sentence = previous && /[.!?。！？]["'”’）)]*$/u.test(previous.text);
+      const rapid = policy && !policy.retimeExisting && previous && (
+        word.frameAlignedRange.start - previous.frameAlignedRange.end < policy.minGapSeconds - 1e-9
+        || word.frameAlignedRange.start - currentWords[0]!.frameAlignedRange.start < policy.minDurationSeconds + policy.minGapSeconds - 1e-9);
+      if (currentWords.length && (trial.length > request.maxWordsPerGroup || !fits || pause || (sentence && !rapid))) {
         grouped.push(currentWords);
         currentWords = [word];
       } else currentWords = trial;
@@ -179,7 +198,7 @@ export async function planCaptionGroups(
     const warnings = ["Transcript and emphasis require human review; recognition confidence does not verify text or timing; native editable title support is not established."];
     let sampledTiming = false;
     if (grouped.some((words, i) => i > 0 && grouped[i - 1]![grouped[i - 1]!.length - 1]!.frameAlignedRange.end > words[0]!.frameAlignedRange.start + 1e-9)) {
-      const alternative = frameSafeGroups(mapped, separator, request.maxWordsPerGroup, request.maxCharsPerLine, request.maxLines);
+      const alternative = frameSafeGroups(mapped, request.maxWordsPerGroup, layout);
       if (alternative) {
         grouped = alternative;
         warnings.push("Caption boundaries were regrouped to avoid frame overlap; review sentence breaks.");
@@ -189,7 +208,7 @@ export async function planCaptionGroups(
           return range && { ...word, frameAlignedRange: range };
         });
         if (sampled.some((word) => !word)) return { status: "unavailable", reason: "Caption timing cannot be mapped to the sequence frame grid." };
-        const sampledGroups = frameSafeGroups(sampled as CaptionWord[], separator, request.maxWordsPerGroup, request.maxCharsPerLine, request.maxLines, true);
+        const sampledGroups = frameSafeGroups(sampled as CaptionWord[], request.maxWordsPerGroup, layout, true);
         if (!sampledGroups) {
           const sampleFree = (sampled as CaptionWord[]).filter((word) => word.frameAlignedRange.end <= word.frameAlignedRange.start);
           if (sampleFree.length) return { status: "unavailable", code: "UNREPRESENTABLE_WORDS", ...(omittedWords.length ? { omittedWords } : {}), reason: `Cannot form nonoverlapping caption groups, including sample-free transcript words: ${sampleFree.map((word) => `${word.wordIndex} (${JSON.stringify(word.text)})`).join(", ")}.` };
@@ -214,10 +233,16 @@ export async function planCaptionGroups(
       const range = { start: first.frameAlignedRange.start, end: last.frameAlignedRange.end, startTime: first.frameAlignedRange.startTime!, durationTime };
       if (groups.length && groups[groups.length - 1]!.sequenceRange.end > range.start + 1e-9) return { status: "unavailable", reason: "Frame rounding causes caption groups to overlap." };
       if (words.some((word, i) => i > 0 && words[i - 1]!.frameAlignedRange.end > word.frameAlignedRange.start + 1e-9)) warnings.push("Word frame ranges overlap after rounding.");
-      const lines = wrap(words, separator, request.maxCharsPerLine, request.maxLines);
+      const lines = layout(words);
       if (!lines) return { status: "unsupported", reason: "Caption lines exceed the requested format." };
       const evidenceWords = sampledTiming ? words.map((word) => mapped.find((original) => original.wordIndex === word.wordIndex)!) : words;
       groups.push({ lines, words: evidenceWords, sequenceRange: range, emphasis: words.filter((word) => selected.includes(word.wordIndex)).map((word) => ({ wordIndex: word.wordIndex, reason: "Requested for human review; not automatic styling." })) });
+    }
+    if (policy) {
+      reviewCaptionTiming(groups, clip, snapshot.timeline.frameDuration, policy, separator);
+      for (const [index, group] of groups.entries()) {
+        if (group.readability?.unmet.length) warnings.push(`Cue ${index + 1} has unmet readability constraints: ${group.readability.unmet.join(", ")}. Review the timing and text.`);
+      }
     }
     return { status: "available", plan: { projectId: request.projectId, timelineId: request.timelineId, occurrenceId: request.occurrenceId,
       revision: structuredClone(request.revision), analysisRef: structuredClone(ref), inputDigest: digest({ request, ref }), groups, ...(omittedWords.length ? { omittedWords } : {}), warnings, reviewRequired: true, nativeTitleStatus: "unavailable" } };
@@ -247,14 +272,14 @@ function sampledFrameRange(range: TimeRange, frame: { value: string; timescale: 
 function sameWord(a: SpeechWord, b: SpeechWord): boolean {
   return a.text === b.text && a.start === b.start && a.end === b.end && a.confidence === b.confidence;
 }
-function frameSafeGroups(words: CaptionWord[], separator: string, maxWords: number, maxChars: number, maxLines: number, requireSample = false): CaptionWord[][] | undefined {
+function frameSafeGroups(words: CaptionWord[], maxWords: number, layout: (group: CaptionWord[]) => string[] | undefined, requireSample = false): CaptionWord[][] | undefined {
   const next = new Array<number | undefined>(words.length + 1);
   next[words.length] = words.length;
   for (let start = words.length - 1; start >= 0; start--) {
     let hasSample = false;
     for (let end = start + 1; end <= Math.min(words.length, start + maxWords); end++) {
       hasSample ||= words[end - 1]!.frameAlignedRange.end > words[end - 1]!.frameAlignedRange.start + 1e-9;
-      if (!wrap(words.slice(start, end), separator, maxChars, maxLines)) break;
+      if (!layout(words.slice(start, end))) break;
       if (next[end] !== undefined && (!requireSample || hasSample)
         && (end === words.length || words[end - 1]!.frameAlignedRange.end <= words[end]!.frameAlignedRange.start + 1e-9)) next[start] = end;
     }

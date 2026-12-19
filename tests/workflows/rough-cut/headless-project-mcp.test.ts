@@ -4745,6 +4745,20 @@ test("approved reviewed headless cut executes once and independently reads back"
     const correctedPlan = payload(await client.callTool({ name: "headless.decision.plan", arguments: correctionInput }));
     assert.equal(correctedPlan.status, "available", correctedPlan.reason);
     const oldIds = captionPreview.preview.command.operations.map((operation: any) => operation.title.id);
+    const readableInput = { ...replanInput, caption: { ...replanInput.caption, readability: {
+      language: "en", maxCharactersPerSecond: 12, minDurationSeconds: 1, minGapSeconds: 0.1, retimeExisting: true,
+    } } };
+    const readablePlan = payload(await client.callTool({ name: "headless.decision.plan", arguments: readableInput }));
+    assert.equal(readablePlan.status, "available", readablePlan.reason);
+    const readableArgs = { ...readableInput, planDigest: readablePlan.plan.planDigest, replaceTitleIds: oldIds };
+    const readablePreview = payload(await client.callTool({ name: "headless.decision.approved-preview-captions", arguments: readableArgs }));
+    assert.equal(readablePreview.readability.length, oldIds.length);
+    assert.deepEqual(readablePreview.readability[0].unmet, []);
+    const extended = readablePreview.preview.after.timeline.sequence.titles.find((title: any) => title.id === finalTitle.id);
+    assert.equal(Number(extended.durationTime.value) / Number(extended.durationTime.timescale), 1);
+    assert.deepEqual({ ...extended, durationTime: finalTitle.durationTime }, finalTitle);
+    assert.equal((await client.callTool({ name: "headless.decision.preview-captions", arguments: { ...readableArgs,
+      caption: { ...readableInput.caption, readability: { ...readableInput.caption.readability, minDurationSeconds: 1.5 } } } })).isError, true);
     const correctionArgs = { ...correctionInput, planDigest: correctedPlan.plan.planDigest, replaceTitleIds: oldIds };
     const invalidReplacement = await client.callTool({ name: "headless.decision.approved-preview-captions", arguments: { ...correctionArgs, replaceTitleIds: ["unrelated"] } });
     assert.equal(invalidReplacement.isError, true);
@@ -4764,6 +4778,9 @@ test("approved reviewed headless cut executes once and independently reads back"
     assert.deepEqual(await readFile(vadArtifact), transcriptBefore);
     const staleExecution = await client.callTool({ name: "headless.decision.approved-execute-captions", arguments: { projectId, sequenceId, previewToken: staleCorrection.previewToken, approved: true } });
     assert.equal(staleExecution.isError, true);
+    const staleReadability = await client.callTool({ name: "headless.decision.approved-execute-captions", arguments: {
+      projectId, sequenceId, previewToken: readablePreview.previewToken, approved: true } });
+    assert.equal(staleReadability.isError, true);
     assert.deepEqual(payload(await client.callTool({ name: "headless.project.inspect", arguments: { projectId } })).timeline, updated.timeline);
     assert.equal((await client.callTool({ name: "headless.decision.approved-execute-captions", arguments: { projectId, sequenceId, previewToken: correctionPreview.previewToken, approved: true } })).isError, true);
 
@@ -5343,4 +5360,52 @@ test("production MCP preserves session evidence continuity across headless.edit-
     await transport?.close();
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test("approved JPEG overlay rechecks source bytes, persists, exports and restores", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-still-project-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const options = { directory: join(directory, "projects"), mediaProbe: new FfmpegMediaMetadataProbe(),
+    renderer: new FfmpegTimelineRenderer(), verifier: new FfmpegRenderVerifier() };
+  const service = new HeadlessProjectService(options);
+  const initial = await service.create(emptyTimeline());
+  const project = initial.timeline.project.id;
+  const sequence = initial.timeline.sequence.id;
+  const jpeg = join(directory, "stamp.jpg");
+  const video = join(directory, "primary.mp4");
+  const ffmpeg = process.env.FFMPEG_BIN || "ffmpeg";
+  await execFileAsync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "color=white:s=32x32", "-frames:v", "1", "-threads", "1", jpeg]);
+  await execFileAsync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "color=red:s=320x180:r=30:d=1", "-c:v", "libx264", "-threads", "1", video]);
+  const base = await service.registerMedia(project, video, initial.timeline.revision);
+  const still = await service.registerMedia(project, jpeg, base.project.timeline.revision);
+  assert.equal(still.resource.mediaKind, "image");
+  const command = { schemaVersion: 1 as const, expectedRevision: still.project.timeline.revision, operations: [
+    { type: "insert-occurrence" as const, occurrence: occurrence("primary", base.resource.id) },
+    { type: "insert-occurrence" as const, occurrence: { ...occurrence("badge", still.resource.id), attachedTo: "primary", track: 1 } },
+  ] };
+  const first = await service.previewApprovedEdit(project, command, sequence);
+  const original = await readFile(jpeg);
+  await writeFile(jpeg, "changed");
+  await assert.rejects(service.executeApprovedEdit(project, sequence, first.previewToken), /MEDIA_CHANGED/);
+  await writeFile(jpeg, original);
+  assert.deepEqual((await service.open(project)).timeline, still.project.timeline);
+  const preview = await service.previewApprovedEdit(project, command, sequence);
+  const edit = await service.executeApprovedEdit(project, sequence, preview.previewToken);
+  await assert.rejects(service.executeApprovedEdit(project, sequence, preview.previewToken), /PREVIEW_INVALID/);
+  const reopened = new HeadlessProjectService(options);
+  const revision = edit.after.timeline.revision;
+  const outputPath = join(directory, "result.mp4");
+  const render = await reopened.render(project, sequence, { outputPath, format: "mp4", width: 320, height: 180, frameRate: { value: "30", timescale: "1" } }, revision);
+  assert.equal(render.status, "passed");
+  const xml = join(directory, "result.fcpxml");
+  const target = { provider: "final-cut" as const, libraryUid: "library", eventUid: "event", projectUid: "project", sequenceUid: "sequence" };
+  const exported = await reopened.exportFcpxml(project, sequence, revision, xml, target);
+  assert.ok(exported.coverage.exact.includes("image-overlays"));
+  assert.match(await readFile(xml, "utf8"), /name="badge".*lane="1"/);
+  assert.deepEqual(await readFile(jpeg), original);
+  await writeFile(jpeg, Buffer.concat([original, Buffer.from("modified")]));
+  assert.notEqual((await reopened.reverifyRender(render.renderId)).status, "verified");
+  await writeFile(jpeg, original);
+  const undo = await reopened.undoEdit(project, sequence, edit.undoId, revision);
+  assert.deepEqual(undo.project.timeline.sequence.occurrences, []);
 });

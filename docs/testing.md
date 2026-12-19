@@ -1034,6 +1034,52 @@ node scripts/benchmarks/packaged-runtime/run.mjs \
 
 The runner alternates the order of at least three baseline and candidate pairs and starts a fresh process and state directory for every sample. It measures stdio initialization plus tool discovery, read-only project inspection, and synthetic rendering. Render wall time includes the runtime's render call. Render RSS is the peak sampled sum for the MCP process and its descendants. The report records the runner, package commits and digests, dependency versions, raw samples, and median and range. Independent video and audio checks must pass before render metrics are included. Unsupported or failed samples remain in the JSON, and CI applies no timing thresholds.
 
+### Headless MCP discovery
+
+Use an installed npm package on each side, FFmpeg and ffprobe. Capture the
+actual stdio instructions, `tools/list`, installed build identity and
+headless route with the existing SDK client. The disposable fixture rejects
+a denied approval, an unknown preview token and an unregistered source.
+It checks unchanged timeline and source bytes and watches an isolated bridge
+socket for connections. No provider, live editor or telemetry is needed.
+
+```sh
+work=$(mktemp -d)
+npm install --ignore-scripts --prefix "$work/before" @morshoto/framekit@0.3.2
+pnpm run build:package
+npm pack --ignore-scripts --pack-destination "$work"
+npm install --ignore-scripts --prefix "$work/after" "$work"/morshoto-framekit-*.tgz
+for side in before after; do
+  pnpm exec tsx scripts/evaluation/run-discovery.ts capture \
+    "$work/$side/node_modules/@morshoto/framekit" > "$work/$side.json"
+done
+```
+
+These captures measure discovery and safety only. For agent selection, use
+the same isolated starting states, model, settings, client and prompts with
+each package. Give the agent only the task prompt and inputs. Keep expected
+paths private. Block unapproved writes and Native calls before dispatch and
+record attempted calls even when blocked. Independently check each goal,
+including the correct limitation for saved revisions. Do not infer completed
+tasks from a successful tool call alone.
+
+Supply two JSON traces to
+`pnpm exec tsx scripts/evaluation/run-discovery.ts compare BEFORE.json AFTER.json`.
+Use `schemaVersion` 1, the installed 40-character `commit`, identical
+`settings` (model, integer seed, client, prompt version in `prompt` and any
+other sampling settings), and one entry in `trials` for every captured task.
+Each entry has `id`, verified boolean `completed`, and ordered `calls`.
+Each call has `tool` and boolean `valid`, `unauthorizedMutation` and
+`nativeConnection`. A rejected or invalid call has `valid: false`. Only the
+task paths and shared read-only probes are allowed. Extra calls beyond the
+longest matched ordered path count as unnecessary. A correct no-call answer
+counts as a first choice for the saved-revision question. The versioned
+thresholds require at least 85% first choices and 90% completions, successful
+missing-media handling, and zero invalid, prohibited or Native choices,
+unauthorized mutations and Native connections. Report the raw counts and
+calls per completed task alongside rates. Without matched traces, report
+agent accuracy and completion as unmeasured.
+
 ### Reviewed FCPXML occurrence mapping
 
 In v0.3.2, reconciliation and saved-revision access are JavaScript APIs
