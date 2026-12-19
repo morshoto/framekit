@@ -37,6 +37,7 @@ import { planRoughCut } from "../planning/rough-cut.js";
 import { bindSpeechAnalysis } from "../speech/analysis.js";
 import { mapSpeechAnalysisToOccurrence } from "../speech/mapping.js";
 import { validateAudioAnalysisPayload, validateAudioAnalysisRange } from "../audio/analysis.js";
+import { canonicalSnapshotDigest } from "../timeline/snapshot-digest.js";
 import { addRationalTimes, parseRational } from "../timeline/rational-time.js";
 
 export interface PostWriteAnalysisRequirements {
@@ -53,26 +54,47 @@ export class MediaAnalysisService {
     private readonly options: RuntimeOptions,
   ) {}
 
+  private async editorSource(mediaId: string) {
+    const project = await this.project.inspectAnalysisProject();
+    const media = findAnalysisMedia(project, mediaId);
+    const revision = structuredClone(project.revision);
+    const digest = canonicalSnapshotDigest(project);
+    const source = sourceIdentityOf(media);
+    const validate = async () => {
+      const current = await this.project.inspectAnalysisProject();
+      if (!sameContextRevision(revision, current.revision)
+        || canonicalSnapshotDigest(current) !== digest
+        || !sameMediaSourceIdentity(source, sourceIdentityOf(findAnalysisMedia(current, mediaId)))) {
+        throw new Error("STALE_CONTEXT: editor target, source or timeline changed during analysis");
+      }
+    };
+    return { project, media, validate };
+  }
+
   public async analyzeSpeech(mediaId: string, range?: TimeRange): Promise<RevisionBoundSpeechAnalysis> {
     if (!this.options.speechAnalyzer) throw new Error("CAPABILITY_UNAVAILABLE: speech analysis");
-    const project = await this.project.inspectProject();
-    return this.analyzeSpeechInProject(mediaId, project, range);
+    const { project, media, validate } = await this.editorSource(mediaId);
+    const result = await this.analyzeSpeechForProject(project, media, range);
+    await validate();
+    return result;
   }
 
   public async analyzeSpeechInProject(mediaId: string, project: ProjectSnapshot, range?: TimeRange): Promise<RevisionBoundSpeechAnalysis> {
     if (!this.options.speechAnalyzer) throw new Error("CAPABILITY_UNAVAILABLE: speech analysis");
-    return this.analyzeSpeechForProject(project, findMedia(project, mediaId), range);
+    return this.analyzeSpeechForProject(project, findAnalysisMedia(project, mediaId), range);
   }
 
   public async analyzeAudio(mediaId: string, range?: TimeRange): Promise<AudioAnalysis> {
     if (!this.options.audioAnalyzer) throw new Error("CAPABILITY_UNAVAILABLE: audio analysis");
-    const project = await this.project.inspectProject();
-    return this.analyzeAudioInProject(mediaId, project, range);
+    const { project, media, validate } = await this.editorSource(mediaId);
+    const result = await this.analyzeAudioForProject(project, media, range);
+    await validate();
+    return result;
   }
 
   public async analyzeAudioInProject(mediaId: string, project: ProjectSnapshot, range?: TimeRange): Promise<AudioAnalysis> {
     if (!this.options.audioAnalyzer) throw new Error("CAPABILITY_UNAVAILABLE: audio analysis");
-    return this.analyzeAudioForProject(project, findMedia(project, mediaId), range);
+    return this.analyzeAudioForProject(project, findAnalysisMedia(project, mediaId), range);
   }
 
   public async analyzeNoise(mediaId: string, range?: TimeRange): Promise<NoiseAnalysis> {
@@ -84,17 +106,20 @@ export class MediaAnalysisService {
 
   public async measureAudio(mediaId: string, occurrenceId: string): Promise<AudioMeasurement> {
     if (!this.options.audioAnalyzer) throw new Error("CAPABILITY_UNAVAILABLE: audio analysis");
-    const project = await this.project.inspectProject();
+    const { project, media, validate } = await this.editorSource(mediaId);
     const clip = project.timeline.clips.find((candidate) => candidate.id === occurrenceId);
     if (!clip) throw new Error(`OCCURRENCE_NOT_FOUND: ${occurrenceId}`);
+    if (project.timeline.clips.filter(candidate => candidate.id === occurrenceId).length !== 1) {
+      throw new Error("TARGET_MISMATCH: ambiguous audio occurrence");
+    }
     if (clip.mediaId !== mediaId) {
       throw new Error(`TARGET_MISMATCH: occurrence ${occurrenceId} does not reference media ${mediaId}`);
     }
-    const media = findMedia(project, mediaId);
     const sourceStart = clip.sourceStartTime ? rationalSeconds(clip.sourceStartTime) : clip.sourceStart ?? 0;
     const duration = clip.durationTime ? rationalSeconds(clip.durationTime) : clip.duration;
     const requestedRange = { start: sourceStart, end: sourceStart + duration };
     const analysis = await this.analyzeAudioForProject(project, media, requestedRange, occurrenceId);
+    await validate();
     const measuredRange = analysis.measuredRange ?? requestedRange;
     const analyzedDurationSeconds = analysis.analyzedDurationSeconds ?? measuredRange.end - measuredRange.start;
     if (Math.abs(analyzedDurationSeconds - (measuredRange.end - measuredRange.start)) > 0.000001) {
@@ -176,8 +201,8 @@ export class MediaAnalysisService {
   }
 
   public async understandMedia(mediaId: string): Promise<MediaUnderstanding> {
-    const project = await this.project.inspectProject();
-    return this.understandMediaInProject(mediaId, project, true);
+    const { project, validate } = await this.editorSource(mediaId);
+    return this.understandMediaInProject(mediaId, project, true, validate);
   }
 
   public async understandMediaInProject(
@@ -186,7 +211,7 @@ export class MediaAnalysisService {
     attachToLiveContext = false,
     validateBeforePublish?: () => Promise<void>,
   ): Promise<MediaUnderstanding> {
-    const media = findMedia(project, mediaId);
+    const media = findAnalysisMedia(project, mediaId);
     const cached = await this.loadCachedUnderstanding(project, media);
     if (cached) {
       await validateBeforePublish?.();
@@ -1209,6 +1234,14 @@ function fulfilledValue<T>(result: PromiseSettledResult<T> | undefined): T | und
 
 function failureReason<T>(result: PromiseSettledResult<T> | undefined): string | undefined {
   return result?.status === "rejected" ? String(result.reason) : undefined;
+}
+
+function findAnalysisMedia(project: ProjectSnapshot, mediaId: string): MediaContext {
+  const media = findMedia(project, mediaId);
+  if (!mediaId.trim() || !media.source?.trim() || project.media.filter(candidate => candidate.mediaId === mediaId).length !== 1) {
+    throw new Error("CAPABILITY_UNAVAILABLE: analysis requires one unambiguous source");
+  }
+  return media;
 }
 
 function findMedia(project: ProjectSnapshot, mediaId: string): MediaContext {

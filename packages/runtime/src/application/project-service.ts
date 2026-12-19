@@ -18,6 +18,12 @@ export class ProjectService {
     private readonly options: RuntimeOptions,
   ) {}
 
+  public async inspectAnalysisProject(): Promise<ProjectSnapshot> {
+    const reason = this.adapter.sourceAnalysisUnavailableReason;
+    if (reason) throw new Error(`CAPABILITY_UNAVAILABLE: ${reason}`);
+    return this.inspectProject();
+  }
+
   public async inspectProject(): Promise<ProjectSnapshot> {
     const inspect = () => this.inspectProjectInScope();
     return this.adapter.withCanonicalReadScope?.(inspect) ?? inspect();
@@ -139,10 +145,11 @@ export class ProjectService {
     const identity = await this.adapter.getIdentity();
     const capabilities = withCapabilityFamilies(await this.adapter.getCapabilities(options), { backend: identity.backend });
     const speechAnalyzer = this.options.speechAnalyzer;
-    const speechTranscribe = capabilities.analyzers.speechTranscribe
-      || (speechAnalyzer ? speechAnalyzer.capabilities?.transcription ?? true : false);
-    const speechVad = capabilities.analyzers.speechVad
-      || (speechAnalyzer?.capabilities?.vad ?? false);
+    const reason = this.adapter.sourceAnalysisUnavailableReason;
+    const speechTranscribe = !reason && (capabilities.analyzers.speechTranscribe
+      || (speechAnalyzer ? speechAnalyzer.capabilities?.transcription ?? true : false));
+    const speechVad = !reason && (capabilities.analyzers.speechVad
+      || (speechAnalyzer?.capabilities?.vad ?? false));
     const analyzers = {
       ...capabilities.analyzers,
       speechTranscribe,
@@ -150,7 +157,7 @@ export class ProjectService {
       speechCapability: speechTranscribe
         ? speechVad ? "transcription-plus-vad" as const : "transcription-only" as const
         : "unavailable" as const,
-      audioLoudness: capabilities.analyzers.audioLoudness || Boolean(this.options.audioAnalyzer),
+      audioLoudness: !reason && (capabilities.analyzers.audioLoudness || Boolean(this.options.audioAnalyzer)),
       audioNoise: capabilities.analyzers.audioNoise || Boolean(this.options.noiseAnalyzer),
       visualTrack: capabilities.analyzers.visualTrack || Boolean(this.options.visualAnalyzer),
       metadataDescribe: capabilities.analyzers.metadataDescribe || Boolean(this.options.metadataAnalyzer),
@@ -162,15 +169,16 @@ export class ProjectService {
       audioNoise: this.options.noiseAnalyzer?.descriptor?.provider,
       visualTrack: this.options.visualAnalyzer?.descriptor?.provider,
     };
-    return {
-      identity,
-      capabilities: {
-        ...withCapabilityFamilies({ ...capabilities, analyzers }, {
-          backend: identity.backend,
-          analyzerBackends,
-        }),
-      },
-    };
+    const observed = withCapabilityFamilies({ ...capabilities, analyzers }, {
+      backend: identity.backend,
+      analyzerBackends,
+    });
+    if (reason) {
+      for (const key of ["speechTranscribe", "speechVad", "audioLoudness"] as const) {
+        observed.families.analyzers[key].unavailableReason = reason;
+      }
+    }
+    return { identity, capabilities: observed };
   }
 
   public async listAssets(query?: AssetSearchQuery): Promise<EditorAsset[]> {

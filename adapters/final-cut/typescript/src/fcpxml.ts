@@ -326,7 +326,7 @@ export class FcpxmlDocumentAdapter implements EditorPort {
   public async applyTransaction(
     operations: import("@framekit/runtime").WorkflowOperation[],
     expectedRevision: ContextRevision,
-  ): Promise<void> {
+  ): Promise<ContextRevision> {
     await this.ensureLoaded();
     if (!sameRevision(expectedRevision, this.revision())) {
       throw new Error("STALE_CONTEXT: FCPXML document changed before transaction");
@@ -342,6 +342,7 @@ export class FcpxmlDocumentAdapter implements EditorPort {
       }
       this.sequence += 1;
       await this.persist();
+      return this.revision();
     } catch (error) {
       this.xml = originalXml;
       this.sequence = originalSequence;

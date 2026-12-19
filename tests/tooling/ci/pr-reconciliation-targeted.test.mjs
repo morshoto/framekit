@@ -719,10 +719,7 @@ test('PR project status workflow grants read-only actions access and passes GITH
 
 test('privileged PR status job uses pinned actions and only trusted inputs', () => {
 	const workflow = load(readFileSync('.github/workflows/project-pr-status.yml', 'utf8'));
-	assert.deepEqual(workflow.on.pull_request_target.types, [
-		'opened', 'reopened', 'edited', 'synchronize', 'closed', 'ready_for_review', 'converted_to_draft',
-	]);
-	assert.ok(workflow.on.schedule.length > 0);
+	assert.deepEqual(workflow.on, { workflow_dispatch: null });
 
 	const job = workflow.jobs.sync;
 	assert.deepEqual(Object.keys(workflow.jobs), ['sync']);
