@@ -30,7 +30,7 @@ import type {
 interface FinalCutSessionOptions {
   snapshot?: EditorPort;
   mutation?: EditorPort;
-  live?: LiveEditorStatePort & Partial<Pick<EditorPort, "readProject" | "apply" | "restore" | "previewTransaction" | "applyTransaction" | "takeTransactionRevision" | "withCanonicalReadScope">> & {
+  live?: LiveEditorStatePort & Partial<Pick<EditorPort, "sourceAnalysisUnavailableReason" | "readProject" | "apply" | "restore" | "previewTransaction" | "applyTransaction" | "takeTransactionRevision" | "withCanonicalReadScope">> & {
     getIdentity(): Promise<EditorIdentity>;
     getCapabilities(options?: CapabilityInspectionOptions): Promise<RuntimeCapabilities>;
     listProjects?(): Promise<ProjectCatalog>;
@@ -47,6 +47,10 @@ interface FinalCutSessionOptions {
 /** Composes the independent Final Cut live, snapshot, and mutation surfaces. */
 export class FinalCutSessionAdapter implements EditorPort, LiveEditorStatePort {
   public constructor(private readonly options: FinalCutSessionOptions) {}
+
+  public get sourceAnalysisUnavailableReason(): string | undefined {
+    return (this.options.snapshot ?? this.options.live)?.sourceAnalysisUnavailableReason;
+  }
 
   public withCanonicalReadScope<T>(operation: () => Promise<T>): Promise<T> {
     const provider = this.options.snapshot ?? this.options.live;
@@ -206,6 +210,11 @@ export class FinalCutSessionAdapter implements EditorPort, LiveEditorStatePort {
         projectSelection,
         projectSelectionMode: selectionMode,
         compositeTransactions,
+        singleOperationTransactions: Boolean(
+          operationCapabilities?.singleOperationTransactions
+          && hasTransactionMethods
+          && canReadAfterWrite,
+        ),
       },
       analyzers: {
         speechTranscribe: Boolean(snapshot?.analyzers.speechTranscribe || mutation?.analyzers.speechTranscribe || live?.analyzers.speechTranscribe),
