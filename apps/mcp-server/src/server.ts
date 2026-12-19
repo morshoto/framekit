@@ -229,6 +229,8 @@ const decisionPlanSchema = {
     omitWordIndices: z.array(z.number().int().nonnegative()).max(500).optional(),
     wordCorrections: z.array(z.object({ wordIndex: z.number().int().nonnegative(), text: z.string().min(1).max(400) }).strict()).max(500).optional() }).strict(),
   music: z.object({ occurrenceId: z.string().min(1), music: evidenceSourceSchema.optional(), placement: evidenceRangeSchema,
+    measuredGain: z.object({ targetDifferenceDb: z.number().min(6).max(30).optional() }).strict().optional()
+      .describe("Estimate a static bed level from pinned VAD and decoded overlap (default 16 dB below dialogue). Explicit gainDb overrides it."),
     gainDb: z.number().finite().optional(), targetLane: z.number().int(), context: z.object({ speech: z.enum(["present", "absent", "unknown"]),
       audioEvidence: z.enum(["available", "unavailable"]) }).strict(), capabilities: z.object({ staticMusicPreview: z.boolean(), ducking: z.boolean(), fades: z.boolean() }).strict(),
     requestedDucking: z.boolean().optional(), requestedFades: z.boolean().optional() }).strict(),
