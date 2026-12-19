@@ -554,7 +554,7 @@ Check capability without executing an edit. For headless timeline.edit supply ed
 | `operation` | `"project.list" \| "project.select" \| "project.inspect" \| "timeline.inspect" \| "editor.live.inspect" \| "timeline.edit" \| "artifact.edit" \| "timeline.mask.add" \| "editor.native.edit" \| "editor.native.picture-in-picture" \| "timeline.publish.new-project" \| "timeline.export"` | はい | — |
 | `fallback` | `"none" \| "external-renderer"` | いいえ | — |
 | `path` | `"headless" \| "headed"` | いいえ | — |
-| `editType` | `"insert-occurrence" \| "rename-occurrence" \| "trim-occurrence" \| "move-occurrence" \| "split-occurrence" \| "set-gain" \| "set-transform" \| "remove-occurrence" \| "add-marker" \| "add-title" \| "remove-title" \| "add-transition" \| "remove-transition" \| "rename-clip" \| "trim-clip" \| "reduce-noise" \| "set-color-correction" \| "ripple-delete"` | いいえ | Required for headless timeline.edit. Use the concrete Timeline IR operation type. |
+| `editType` | `"insert-occurrence" \| "rename-occurrence" \| "trim-occurrence" \| "move-occurrence" \| "split-occurrence" \| "set-gain" \| "set-transform" \| "set-brand-kit" \| "add-brand-logo" \| "remove-occurrence" \| "add-marker" \| "add-title" \| "remove-title" \| "add-transition" \| "remove-transition" \| "rename-clip" \| "trim-clip" \| "reduce-noise" \| "set-color-correction" \| "ripple-delete"` | いいえ | Required for headless timeline.edit. Use the concrete Timeline IR operation type. |
 
 ```json
 {
@@ -2804,7 +2804,7 @@ Create and persist a new headless project from Timeline IR. For an existing proj
 
 ### `headless.project.inspect`
 
-Inspect the current persisted Framekit Timeline IR and exact revision.
+Inspect the current persisted Framekit Timeline IR, exact revision and optional timeline.project.brandKit. Use approved-preview with set-brand-kit to review project defaults.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
