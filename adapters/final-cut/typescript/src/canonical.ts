@@ -719,6 +719,15 @@ function assertOriginalBounds(
   }
 }
 
+function uniqueOriginalDigest(values: (string | undefined)[]): string | undefined {
+  const supplied = new Set(values.filter(value => value !== undefined));
+  const [digest] = supplied;
+  if (supplied.size > 1 || (digest !== undefined && (typeof digest !== "string" || !/^[a-f0-9]{64}$/.test(digest)))) {
+    throw new Error("AMBIGUOUS_PROJECT_TARGET: original source digests conflict or are invalid");
+  }
+  return digest;
+}
+
 function matchesOriginalObservation(
   observed: NativeFinalCutOccurrenceSourceObservation | undefined,
   identity: string,
@@ -726,6 +735,7 @@ function matchesOriginalObservation(
   clip: ProjectSnapshot["timeline"]["clips"][number],
   snapshot: ProjectSnapshot,
   liveRevision: Pick<ContextRevision, "id" | "sequence">,
+  expectedDigest: string | undefined,
 ): boolean {
   const sameTime = (actual: RationalTime, expected: RationalTime | undefined) =>
     Boolean(expected && sameRational(actual, expected));
@@ -733,7 +743,7 @@ function matchesOriginalObservation(
     && observed.projectId === snapshot.projectId && observed.sequenceId === snapshot.timeline.id
     && observed.revision?.id === liveRevision.id && observed.revision.sequence === liveRevision.sequence
     && observed.online === true && observed.representation === "original-media"
-    && exactLocalSourcePath(observed.source) === expectedSource
+    && exactLocalSourcePath(observed.source) === expectedSource && observed.sourceDigest === expectedDigest
     && sameTime(observed.sourceStartTime, clip.sourceStartTime) && sameTime(observed.durationTime, clip.durationTime));
 }
 
@@ -772,6 +782,9 @@ export function createFinalCutNativeTargetResolver(
         && (!bound.sourceStartTime || !clip.sourceStartTime || !sameRational(bound.sourceStartTime, clip.sourceStartTime)))) {
       throw new Error("TARGET_MISMATCH: requested occurrence does not match the canonical snapshot");
     }
+    const snapshotDigest = uniqueOriginalDigest(snapshot.media
+      .filter(item => exactLocalSourcePath(item.source) === expectedSource)
+      .map(item => item.sourceDigest));
     assertOriginalBounds(clip, media.sourceRange);
     const relatedClips = [clip];
     for (const other of snapshot.timeline.clips) {
@@ -868,6 +881,7 @@ export function createFinalCutNativeTargetResolver(
     if (located.status !== (located.occurrences.length === 1 ? "unique" : "ambiguous")) {
       throw new Error("AMBIGUOUS_PROJECT_TARGET: discovery status contradicts the occurrence count");
     }
+    const expectedDigest = uniqueOriginalDigest([snapshotDigest, ...located.occurrences.map(item => item.observedSource?.sourceDigest)]);
     const remaining = new Map(relatedClips.map(item => [item.id, item]));
     const handles = new Set<string>();
     const identities = new Set<string>();
@@ -894,7 +908,7 @@ export function createFinalCutNativeTargetResolver(
       }
       remaining.delete(related.id);
       if (!related.sourceStartTime) throw new Error("TARGET_MISMATCH: selected Inspector verification requires a canonical source range");
-      if (!matchesOriginalObservation(candidate.observedSource, identity, expectedSource, related, snapshot, liveRevision)) {
+      if (!matchesOriginalObservation(candidate.observedSource, identity, expectedSource, related, snapshot, liveRevision, expectedDigest)) {
         throw new Error("TARGET_MISMATCH: native discovery did not independently bind the original source and range");
       }
     }
@@ -905,7 +919,7 @@ export function createFinalCutNativeTargetResolver(
       throw new Error(`TARGET_MISMATCH: selected native occurrence identity changed for ${clip.id}`);
     }
     const observed = await native.inspectSelectedOccurrenceSource();
-    if (!matchesOriginalObservation(observed, expectedSelectedIdentity, expectedSource, clip, snapshot, liveRevision)) {
+    if (!matchesOriginalObservation(observed, expectedSelectedIdentity, expectedSource, clip, snapshot, liveRevision, expectedDigest)) {
       throw new Error(`TARGET_MISMATCH: selected Inspector source or range changed for ${clip.id}`);
     }
   };

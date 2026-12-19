@@ -3379,7 +3379,8 @@
       "\"canonical discovery rejects contradictory repeated-source observations before selection\"",
       "\"canonical resolver refuses unavailable or selecting discovery before Browser access\"",
       "\"canonical discovery rejects aliased Browser and snapshot identities before selection\"",
-      "\"canonical discovery rejects malformed rationals and occurrences outside supplied original bounds\""
+      "\"canonical discovery rejects malformed rationals and occurrences outside supplied original bounds\"",
+      "\"canonical original digests agree across local URL aliases, discovery and Inspector\""
     ],
     "tests/integration/final-cut-publish-readback.test.ts": [
       "\"FCPXML comparison requires explicit exports and fails on changed source content\"",

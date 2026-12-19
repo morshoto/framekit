@@ -3541,3 +3541,34 @@ test("canonical discovery rejects malformed rationals and occurrences outside su
     assert.deepEqual(calls, [], kind);
   }
 });
+
+test("canonical original digests agree across local URL aliases, discovery and Inspector", async () => {
+  const digest = "d".repeat(64);
+  for (const stage of ["consistent", "alias", "malformed", "missing", "discovery", "Inspector"]) {
+    const project = sourceSnapshot();
+    project.media[0]!.sourceDigest = digest;
+    project.media.push({ ...project.media[0]!, source: "file:///tmp/clip.mov", mediaId: "alias",
+      sourceDigest: stage === "alias" ? "f".repeat(64) : stage === "malformed" ? [digest] as never : digest });
+    const observation = (where: string) => ({
+      ...originalObservation(), sourceDigest: stage === "missing" ? undefined : stage === where ? "f".repeat(64) : digest,
+    });
+    const calls: string[] = [];
+    const resolver = fixtureResolver({
+      searchMedia: async () => {
+        calls.push("search");
+        return [{ handle: "media", name: "clip.mov", sourceIdentity: "source", source: "/tmp/clip.mov" }];
+      },
+      locateOccurrence: async () => ({ status: "unique", occurrences: [{
+        handle: "occ", mediaHandle: "media", identity: "native-1", sourceIdentity: "source", name: "Original",
+        start: "0/24", duration: "96/24", sequenceId: project.timeline.id, observedSource: observation("discovery"),
+      }] }),
+      selectOccurrence: async () => { calls.push("select"); return { target: { kind: "selected-clip", identity: "native-1" } } as never; },
+      inspectSelectedOccurrenceSource: async () => { calls.push("inspect"); return observation("Inspector"); },
+    });
+    const action = resolver(project.timeline.clips[0]!, project);
+    if (stage === "consistent") await action;
+    else await assert.rejects(action, /AMBIGUOUS_PROJECT_TARGET|TARGET_MISMATCH/, stage);
+    assert.deepEqual(calls, stage === "alias" || stage === "malformed" ? []
+      : stage === "discovery" || stage === "missing" ? ["search"] : ["search", "select", "inspect"]);
+  }
+});

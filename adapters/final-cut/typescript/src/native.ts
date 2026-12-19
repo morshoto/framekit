@@ -196,6 +196,7 @@ export interface NativeFinalCutOccurrenceSourceObservation {
   /** Live editor revision. A generated canonical revision is not an editor observation. */
   revision: Pick<ContextRevision, "id" | "sequence">;
   representation: "original-media" | "proxy-media";
+  sourceDigest?: string;
   online: boolean;
   source: string;
   sourceStartTime: RationalTime;

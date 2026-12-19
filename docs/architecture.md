@@ -118,7 +118,9 @@ bound to the selected identity, with source path and source range matching the
 canonical snapshot. For every occurrence of that source, a provider must
 independently observe the online original, its exact source range, native
 identity, canonical occurrence ID, project, sequence and live revision. The
-selected Inspector must confirm the same binding. Neither the canonical digest
+selected Inspector must confirm the same binding. When a source SHA-256 is
+supplied, aliases of the same local path must agree and both observations
+must confirm it. Neither the canonical digest
 nor a matching position substitutes for the live revision. The bundled adapter
 does not yet supply these observations.
 The observed Browser source must also match the canonical snapshot's
