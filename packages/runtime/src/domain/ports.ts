@@ -43,7 +43,15 @@ export interface EditorPort extends EditorAdapter {
   /** Capture only if the active editor target still matches the inspected revision. */
   captureFrame?(position: RationalTime, expectedRevision: ContextRevision): Promise<CapturedFrameSource>;
   previewTransaction?(operations: WorkflowOperation[], expectedRevision: ContextRevision): Promise<ProjectSnapshot>;
-  applyTransaction?(operations: WorkflowOperation[], expectedRevision: ContextRevision): Promise<void>;
+  /**
+   * True only for a terminal, exclusively owned prefix of this exact failed dispatch.
+   * The revision object is scoped to one call. Neither an observed change nor an
+   * unchanged snapshot is sufficient evidence. Omit when proof is unavailable.
+   */
+  ownsFailedTransaction?(operations: WorkflowOperation[], dispatchRevision: ContextRevision, observed: ProjectSnapshot): Promise<boolean>;
+  /** Return the committed revision directly, or supply it via a single-use dispatch receipt. */
+  applyTransaction?(operations: WorkflowOperation[], expectedRevision: ContextRevision): Promise<ContextRevision | void>;
+  takeTransactionRevision?(dispatchRevision: ContextRevision): ContextRevision | undefined;
 }
 
 export interface ManagedArtifact {

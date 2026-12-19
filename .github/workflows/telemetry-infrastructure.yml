@@ -1,0 +1,31 @@
+name: Telemetry infrastructure
+
+on:
+  pull_request:
+    paths:
+      - "observability/cloud/**"
+      - ".github/workflows/telemetry-infrastructure.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  terraform:
+    name: Offline Terraform validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+        with:
+          terraform_version: 1.13.5
+          terraform_wrapper: false
+      - name: Validate provider schema and mock plans
+        working-directory: observability/cloud
+        run: |
+          terraform fmt -check -recursive
+          terraform init -backend=false -input=false -lockfile=readonly
+          terraform validate
+          terraform test

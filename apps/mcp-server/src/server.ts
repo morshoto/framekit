@@ -1948,9 +1948,9 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     : { available: false, error: { code: "CAPABILITY_UNAVAILABLE", message: "Final Cut native writes are not configured" } }));
 
   registerValidatedTool(server, "editor.native.media.import", {
-    description: "Import one local video or audio file into the active Final Cut Browser and wait for a stable media handle.",
-    inputSchema: { path: z.string().min(1), expectedImportTarget: nativeImportTargetSchema.optional() },
-  }, async ({ path, expectedImportTarget }, extra) => {
+    description: "Import one approved local file. Source-capable Final Cut automation requires expectedImportTarget and the lowercase SHA-256 expectedSourceDigest.",
+    inputSchema: { path: z.string().min(1), expectedImportTarget: nativeImportTargetSchema.optional(), expectedSourceDigest: z.string().regex(/^[a-f0-9]{64}$/).optional() },
+  }, async ({ path, expectedImportTarget, expectedSourceDigest }, extra) => {
     if (!options.nativeEditor) throw new Error("CAPABILITY_UNAVAILABLE: Final Cut native media import is not configured");
     if (builtinImportUnavailable) {
       await options.canonicalRecovery?.assertClear();
@@ -1960,7 +1960,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       ));
     }
     try {
-      return jsonResult(await options.nativeEditor.importMedia(path, { signal: extra.mcpReq.signal, ...(expectedImportTarget ? { expectedImportTarget } : {}) }));
+      return jsonResult(await options.nativeEditor.importMedia(path, { signal: extra.mcpReq.signal, ...(expectedSourceDigest ? { expectedSourceDigest } : {}), ...(expectedImportTarget ? { expectedImportTarget } : {}) }));
     } catch (error) {
       return nativeMediaImportErrorResult(error);
     }
@@ -3642,6 +3642,12 @@ async function createNativeHandoffReadiness(
 ): Promise<NativeHandoffReadiness> {
   const publisherReadiness = inspectProjectPublisherReadiness(publisher);
   const reasons = [...publisherReadiness.reasons];
+  if ((publisherReadiness.available !== true || publisherReadiness.targetBindingAvailable !== true) && reasons.length === 0) {
+    reasons.push({
+      code: "FINAL_CUT_PUBLISH_TARGET_BINDING_UNAVAILABLE",
+      message: "Publisher or native target binding is unavailable",
+    });
+  }
   if (buildAlignment.status !== "matched") {
     reasons.push({
       code: buildAlignment.status === "mismatched"
@@ -3664,15 +3670,21 @@ async function createNativeHandoffReadiness(
         const job = typeof publisher.loadPublishJob === "function"
           ? await publisher.loadPublishJob(publishJobId)
           : publisher.getPublishJob(publishJobId);
+        if (job.jobId !== publishJobId) throw new Error("publisher returned a different job");
         publish = { jobId: job.jobId, state: job.state };
-        const resultTarget = job.result?.createdTarget;
+        const resultTarget = structuredClone(job.result?.createdTarget);
         const targetMatches = job.createdTarget
           && resultTarget
           && nativeTargetIdentityMatches(job.createdTarget, resultTarget);
         if (job.state === "verified" && job.result?.verified === true && targetMatches) {
-          if (typeof publisher.verifyCreatedTarget === "function") {
+          if (reasons.length > 0) {
+            reasons.push({
+              code: "FINAL_CUT_PUBLISH_TARGET_REBIND_FAILED",
+              message: "Publisher readiness and matching builds are required before target revalidation",
+            });
+          } else if (typeof publisher.verifyCreatedTarget === "function") {
             try {
-              const reboundTarget = await publisher.verifyCreatedTarget(job.jobId);
+              const reboundTarget = structuredClone(await publisher.verifyCreatedTarget(publishJobId));
               if (!nativeTargetIdentityMatches(resultTarget, reboundTarget)) {
                 throw new Error("persisted target identity changed during live rebind");
               }
@@ -3737,7 +3749,8 @@ function nativeTargetIdentityMatches(
     eventId?: string;
   },
 ): boolean {
-  return left.kind === right.kind
+  return left.kind === "editor.project" && right.kind === "editor.project"
+    && [left.projectId, left.sequenceId, left.libraryId, left.eventId].every(id => typeof id === "string" && id.trim().length > 0)
     && left.projectId === right.projectId
     && left.sequenceId === right.sequenceId
     && left.libraryId === right.libraryId
