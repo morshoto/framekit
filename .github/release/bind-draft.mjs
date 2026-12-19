@@ -29,11 +29,21 @@ export function bindDraft(tag, sha, version, io) {
     return draft;
   }
 
-  const draft = inspect();
-  if (draft.tag_name === tag) return draft;
-  io.patch(draft.id, { tag_name: tag });
-  const updated = inspect(draft.id);
-  if (updated.tag_name !== tag) throw new Error('Release tag association was not persisted');
+  const before = inspect();
+  const body = io.prepare ? io.prepare(before.body) : before.body;
+  const patch = {};
+  if (before.tag_name !== tag) patch.tag_name = tag;
+  if (body !== before.body) patch.body = body;
+  if (!Object.keys(patch).length) return before;
+
+  // Formatting may involve network requests. Abort if another writer intervened.
+  const current = inspect(before.id);
+  if (current.tag_name !== before.tag_name || current.body !== before.body || current.updated_at !== before.updated_at) {
+    throw new Error("Release draft changed while preparing notes");
+  }
+  io.patch(before.id, patch);
+  const updated = inspect(before.id);
+  if (updated.tag_name !== tag || updated.body !== body) throw new Error('Release tag or prepared notes were not persisted');
   return updated;
 }
 
@@ -53,13 +63,23 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       const comparison = api('compare/' + sha + '...main?per_page=1');
       return comparison.merge_base_commit.sha === sha ? sha : undefined;
     },
-    patch: (id, { tag_name }) => api('releases/' + id, '--method', 'PATCH', '-f', 'tag_name=' + tag_name),
+    prepare(body) {
+      if (!body?.includes('<!-- Release notes generated')) return body;
+      return execFileSync(process.execPath, ['scripts/format-release-notes.mjs'], {
+        input: body, encoding: 'utf8', env: { ...process.env, RELEASE_VERSION: tag },
+      });
+    },
+    patch(id, patch) {
+      execFileSync('gh', ['api', 'repos/' + repo + '/releases/' + id, '--method', 'PATCH', '--input', '-', '--silent'],
+        { input: JSON.stringify(patch) });
+    },
   };
   // Retry visibility only before any write. Never replay an uncertain PATCH.
   for (const delay of [0, 2, 5, 10, 20]) {
     if (delay) await new Promise((resolve) => setTimeout(resolve, delay * 1000));
     try {
-      console.log(JSON.stringify(bindDraft(tag, sha, version, io)));
+      const draft = bindDraft(tag, sha, version, io);
+      console.log(`Verified draft ${draft.id} for ${tag}`);
       break;
     } catch (error) {
       if (error.cause !== 'missing' || delay === 20) throw error;

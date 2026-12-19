@@ -16,15 +16,19 @@ signed, notarized Final Cut Workflow Extension.
 Before dispatch, preparation checks that the package version, stable Git tag
 and push commit agree and that the commit is reachable from main. It binds
 a single empty, non-prerelease draft named for that version with a temporary
-`untagged-<20 hex digits>` tag to the existing Git tag. Only the draft's
-tag association changes during repair. Preparation reads it back before
-formatting notes. A matching association needs no repair.
+`untagged-<20 hex digits>` tag to the existing Git tag. Preparation formats generated notes first,
+rechecks the draft, then writes any changed notes and association in one
+request and verifies both. It preserves manual notes.
+
+Preparation owns the draft exclusively while the job runs. Before changing
+it manually, stop preparation and wait for it to finish. The final read and
+write are separate requests, so concurrent manual edits can still race.
 
 If preparation stops, inspect the release inventory, draft target SHA,
 attachments and remote tag before retrying. Resolve conflicts with a
 maintainer. Never create or move a tag to repair a draft. After an uncertain
 write, read back the draft first. Use deployment recovery only after the
-stable association is verified.
+stable association and intended release notes are both verified.
 
 ## v0.3.2 only
 

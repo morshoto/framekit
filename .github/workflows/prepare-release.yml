@@ -44,29 +44,7 @@ jobs:
               shell: bash
               run: |
                   set -euo pipefail
-                  original="${RUNNER_TEMP}/draft-release-body.md"
-                  formatted="${RUNNER_TEMP}/draft-release-body-formatted.md"
-                  payload="${RUNNER_TEMP}/draft-release-body.json"
-                  release_json="${RUNNER_TEMP}/draft-release.json"
-
-                  node .github/release/bind-draft.mjs > "${release_json}"
-                  release_id="$(jq -er '.id' "${release_json}")"
-                  jq -r '.body // ""' "${release_json}" > "${original}"
-                  if ! grep -Fq '<!-- Release notes generated' "${original}"; then
-                    echo "Draft body is not GitHub-generated; preserving it without edits."
-                    exit 0
-                  fi
-
-                  node scripts/format-release-notes.mjs < "${original}" > "${formatted}"
-                  if cmp -s "${original}" "${formatted}"; then
-                    exit 0
-                  fi
-
-                  jq -Rs '{body: .}' < "${formatted}" > "${payload}"
-                  gh api --method PATCH \
-                    "repos/${GITHUB_REPOSITORY}/releases/${release_id}" \
-                    --input "${payload}" \
-                    --silent
+                  node .github/release/bind-draft.mjs
 
             - name: Dispatch release deployment
               if: steps.run-tagpr.outputs.tag != ''

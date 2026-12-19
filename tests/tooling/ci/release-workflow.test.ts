@@ -602,6 +602,18 @@ test('preparation binds only a unique empty tagpr draft to an existing reachable
 	assert.deepEqual(patches, [[42, { tag_name: tag }]]);
 	assert.deepEqual(selectRelease([current], tag, () => sha), { id: 42, tag, sha });
 	assert.equal(current.body, 'manual');
+	const snapshot = { ...draft };
+	current = draft;
+	assert.throws(() => run({ prepare: () => {
+		current = { ...draft, tag_name: 'untagged-1234567890abcdef1234' };
+		return 'formatted';
+	} }), /changed/);
+	assert.equal(patches.length, 1);
+	current = snapshot;
+	assert.throws(() => run({ prepare: () => { throw new Error('format failed'); } }), /format failed/);
+	assert.equal(patches.length, 1);
+	assert.equal(run({ prepare: () => 'formatted' }).body, 'formatted');
+	assert.deepEqual(patches[1], [42, { tag_name: tag, body: 'formatted' }]);
 	const workflow = await readFile(resolve(repository, '.github/workflows/prepare-release.yml'), 'utf8');
 	assert.match(workflow, /node \.github\/release\/bind-draft\.mjs[\s\S]+Dispatch release deployment/);
 });
@@ -617,7 +629,7 @@ const path = args.find(arg => arg.startsWith('repos/mock/project/'))?.slice(19);
 const sha = process.env.GITHUB_SHA;
 const draft = { id: 1, name: 'v1.2.3', draft: true, prerelease: false, assets: [],
   tag_name: fs.existsSync('writes') ? 'v1.2.3' : 'untagged-9cf8399e5b27b2efd8a4', target_commitish: sha };
-if (args.includes('PATCH')) fs.appendFileSync('writes', JSON.stringify(args));
+if (args.includes('PATCH')) fs.appendFileSync('writes', JSON.stringify([args, JSON.parse(fs.readFileSync(0, 'utf8'))]));
 const responses = {
   'releases?per_page=100': [[draft]],
   'releases/1': draft,
@@ -638,7 +650,7 @@ console.log(JSON.stringify(responses[path]));
 	}
 	const result = run();
 	assert.equal(result.status, 0, result.stderr);
-	assert.equal(JSON.parse(result.stdout).tag_name, 'v1.2.3');
+	assert.match(result.stdout, /Verified draft 1 for v1\.2\.3/);
 	assert.deepEqual(JSON.parse(await readFile(join(directory, 'writes'), 'utf8')),
-		['api', 'repos/mock/project/releases/1', '--method', 'PATCH', '-f', 'tag_name=v1.2.3']);
+		[['api', 'repos/mock/project/releases/1', '--method', 'PATCH', '--input', '-', '--silent'], { tag_name: 'v1.2.3' }]);
 });
