@@ -54,7 +54,7 @@ export function basicTitleOutlineWidth(height: number): number {
 /** A size-only style retains the basic white title's readable outline. */
 export function hasBasicTitleOutline(title: TimelineIrTitle): boolean {
   const style = title.style;
-  return style === undefined || (style.fontSize !== undefined && style.color === undefined && style.fontFamily === undefined && style.alignment === undefined);
+  return style === undefined || (style.fontSize !== undefined && style.color === undefined && style.backgroundColor === undefined && style.fontFamily === undefined && style.alignment === undefined);
 }
 
 /** Conservatively check shaped text bounds against the requested canvas. */

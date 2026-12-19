@@ -11,7 +11,7 @@ export const time = (value, timescale = 1) => ({ value: String(value), timescale
 
 /** Programmatic fixture confirmation only. The supplied observations are test
  * data, not a claim that a recognizer or a listener verified these words. */
-export async function installedFixture({ cli, directory, video, music, duration, words, vadSegments, existingGainDb }, run) {
+export async function installedFixture({ cli, directory, video, music, duration, words, vadSegments, existingGainDb, font }, run) {
   await mkdir(directory);
   const analyzer = join(directory, 'fixture-speech.mjs');
   await writeFile(analyzer, `#!/usr/bin/env node
@@ -26,7 +26,8 @@ process.stdout.write(JSON.stringify({
   const env = {
     ...headlessProbeEnvironment({ PATH: process.env.PATH, HOME: directory }, directory),
     FRAMEKIT_AUDIO_ANALYZER: '', FRAMEKIT_SPEECH_ANALYZER: analyzer, FRAMEKIT_SPEECH_ANALYZER_VERSION: 'fixture-vad@1',
-    FRAMEKIT_SPEECH_REQUIRE_VAD: '1', FRAMEKIT_SPEECH_ANALYZER_MODEL_ID: 'fixture', FRAMEKIT_TELEMETRY: '0',
+    FRAMEKIT_SPEECH_REQUIRE_VAD: '1', FRAMEKIT_SPEECH_ANALYZER_MODEL_ID: 'fixture', FRAMEKIT_TELEMETRY_MODE: 'off',
+    ...(font ? { FRAMEKIT_RENDER_FONT: font } : {}),
   };
   const transport = new StdioClientTransport({ command: process.execPath, args: [cli, 'mcp', '--headless'], env, stderr: 'pipe' });
   const client = new Client({ name: 'installed-editorial-fixture', version: '1.0.0' });
@@ -75,7 +76,7 @@ process.stdout.write(JSON.stringify({
         outputPath, format: 'mp4', width: 640, height: 360, frameRate: time(30) } });
       assert.equal(result.status, 'passed', JSON.stringify(result));
     };
-    return await run({ call, input, render, projectId, sequenceId });
+    return await run({ call, input, render, projectId, sequenceId, briefDigest: draft.record.digest });
   } finally {
     await client.close();
     await transport.close();

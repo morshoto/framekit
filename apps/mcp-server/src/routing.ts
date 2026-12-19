@@ -31,6 +31,8 @@ export const HEADLESS_TIMELINE_EDIT_TYPES = [
   "split-occurrence",
   "set-gain",
   "set-transform",
+  "set-brand-kit",
+  "add-brand-logo",
   "remove-occurrence",
   "add-marker",
   "add-title",

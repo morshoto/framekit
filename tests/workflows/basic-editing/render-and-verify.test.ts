@@ -728,6 +728,14 @@ test("source signal checks exact sample ranges and source identity", async () =>
     const source = { mediaId: "source", source: path, sourceDigest: createHash("sha256").update(await readFile(path)).digest("hex"), mediaKind: "audio" as const };
     const request = { source, startTime: { value: "0", timescale: "1" }, durationTime: { value: "1", timescale: "1" }, sampleRate: 48000, channels: 1 };
     const segment = { source, role: "music" as const, start: 0, duration: 2, windows: [{ start: 0, end: 1 }] };
+    const stereo = join(directory, "opposite-polarity.wav");
+    await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-f", "lavfi", "-i",
+      "sine=frequency=440:sample_rate=48000:duration=1", "-af", "pan=stereo|c0=c0|c1=-1*c0", "-c:a", "pcm_s16le", stereo]);
+    const opposed = { ...segment, duration: 1, role:"dialogue" as const,
+      source: { ...source, source: stereo, sourceDigest: createHash("sha256").update(await readFile(stereo)).digest("hex") } };
+    assert.ok((await readMusicLevels(opposed))!.peak < 0.001);
+    assert.ok((await readMusicLevels({ ...opposed, preserveChannels:true }))!.peak > 0.12,
+      "speech present in either channel vetoes a pause even if the mono sum cancels");
     const quiet = await readMusicLevels(segment);
     assert.equal(quiet?.rms, 0);
     assert.ok(quiet && quiet.peak > 0.12, "peak covers the full placement, including non-speech");
@@ -962,3 +970,20 @@ async function meanVolume(videoPath: string): Promise<number> {
   assert.ok(match, `volumedetect did not produce mean volume for ${videoPath}`);
   return Number(match[1]);
 }
+
+test("overlay exclusion requires a verified still or video stream with no audio track", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-overlay-audio-"));
+  try {
+    for (const [filename, audio] of [["picture.png", false], ["video.mp4", false], ["silent-audio.mp4", true]] as const) {
+      const path = join(directory, filename);
+      await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=blue:s=32x32:r=30:d=1",
+        ...(audio ? ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono:d=1"] : []),
+        ...(filename.endsWith(".png") ? ["-frames:v", "1"] : ["-c:v", "libx264"]), "-threads", "1", path]);
+      const source = { mediaId: "overlay", source: path, sourceDigest: createHash("sha256").update(await readFile(path)).digest("hex") };
+      const { signal } = new AbortController();
+      assert.equal(await readMusicLevels.verifyVisualOnly?.(source, signal), !audio, filename);
+      assert.equal(await readMusicLevels.verifyVisualOnly?.(source, AbortSignal.abort()), false);
+      assert.equal(await readMusicLevels.verifyVisualOnly?.({ ...source, sourceDigest: "0".repeat(64) }, signal), false);
+    }
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});

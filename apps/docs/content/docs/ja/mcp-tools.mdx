@@ -1,9 +1,9 @@
 {/* 出荷される MCP ツールスキーマと CLI コマンド定義から自動生成されています。更新するには `pnpm run docs:generate-reference` を実行してください。 */}
-{/* English SHA-256: dbd14395a643566e0bb475ea9dd90466185611c34eaf3a3f495678ebf8ae93d3 */}
+{/* English SHA-256: a3e9e54de863cce208fde2260bcc504c7436e32eb5f342c353f99253934c4660 */}
 
 ## 利用可能な機能を調べる
 
-現在の Framekit MCP サーバーは **160 tools**（18 グループ）を公開しています。まず `connection.status` で接続を診断し、`editor.inspect` でバックエンドの機能を調べ、`editing.route` で目的の操作に使える経路を確認してください。`CAPABILITY_UNAVAILABLE` は選択した操作が利用できないことを示します。
+現在の Framekit MCP サーバーは **161 tools**（18 グループ）を公開しています。まず `connection.status` で接続を診断し、`editor.inspect` でバックエンドの機能を調べ、`editing.route` で目的の操作に使える経路を確認してください。`CAPABILITY_UNAVAILABLE` は選択した操作が利用できないことを示します。
 
 操作を選ぶ前に[ヘッドレス編集](/ja/docs/headless-editing/)と [Final Cut Pro](/ja/docs/final-cut-pro/) を参照してください。
 
@@ -19,7 +19,7 @@
 | 編集 (edit) | 3 | [`edit.diff`](#editdiff), [`edit.undo`](#editundo), [`edit.verify`](#editverify) |
 | 編集ルート (editing) | 3 | [`editing.duration.plan`](#editingdurationplan), [`editing.intent.resolve`](#editingintentresolve), [`editing.route`](#editingroute) |
 | エディタ・ネイティブ (editor) | 50 | [`editor.assets`](#editorassets), [`editor.inspect`](#editorinspect), [`editor.live.changes`](#editorlivechanges), [`editor.live.inspect`](#editorliveinspect), [`editor.native.blade.execute`](#editornativebladeexecute), [`editor.native.blade.preview`](#editornativebladepreview), [`editor.native.delete-range.execute`](#editornativedelete-rangeexecute), [`editor.native.delete-range.preview`](#editornativedelete-rangepreview), [`editor.native.disposable.execute`](#editornativedisposableexecute), [`editor.native.disposable.preview`](#editornativedisposablepreview), [`editor.native.disposable.undo`](#editornativedisposableundo), [`editor.native.edit`](#editornativeedit), [`editor.native.focus`](#editornativefocus), [`editor.native.handoff.readiness`](#editornativehandoffreadiness), [`editor.native.inspect`](#editornativeinspect), [`editor.native.mask.execute`](#editornativemaskexecute), [`editor.native.mask.preview`](#editornativemaskpreview), [`editor.native.media.append.execute`](#editornativemediaappendexecute), [`editor.native.media.append.preview`](#editornativemediaappendpreview), [`editor.native.media.append.selected.execute`](#editornativemediaappendselectedexecute), [`editor.native.media.append.selected.preview`](#editornativemediaappendselectedpreview), [`editor.native.media.directory.execute`](#editornativemediadirectoryexecute), [`editor.native.media.directory.preview`](#editornativemediadirectorypreview), [`editor.native.media.import`](#editornativemediaimport), [`editor.native.media.insert.execute`](#editornativemediainsertexecute), [`editor.native.media.insert.preview`](#editornativemediainsertpreview), [`editor.native.media.search`](#editornativemediasearch), [`editor.native.media.select`](#editornativemediaselect), [`editor.native.media.target`](#editornativemediatarget), [`editor.native.operation.cancel`](#editornativeoperationcancel), [`editor.native.operation.retry`](#editornativeoperationretry), [`editor.native.operation.status`](#editornativeoperationstatus), [`editor.native.operation.submit`](#editornativeoperationsubmit), [`editor.native.picture-in-picture.execute`](#editornativepicture-in-pictureexecute), [`editor.native.picture-in-picture.preview`](#editornativepicture-in-picturepreview), [`editor.native.recovery.evidence.inspect`](#editornativerecoveryevidenceinspect), [`editor.native.recovery.inspect`](#editornativerecoveryinspect), [`editor.native.recovery.preview`](#editornativerecoverypreview), [`editor.native.timeline.locate`](#editornativetimelinelocate), [`editor.native.title.add.execute`](#editornativetitleaddexecute), [`editor.native.title.add.preview`](#editornativetitleaddpreview), [`editor.native.transition.add.execute`](#editornativetransitionaddexecute), [`editor.native.transition.add.preview`](#editornativetransitionaddpreview), [`editor.native.transition.search`](#editornativetransitionsearch), [`editor.native.trim-to-duration.execute`](#editornativetrim-to-durationexecute), [`editor.native.trim-to-duration.preview`](#editornativetrim-to-durationpreview), [`editor.native.undo`](#editornativeundo), [`editor.timeline.edit`](#editortimelineedit), [`editor.timeline.edit.execute`](#editortimelineeditexecute), [`editor.timeline.edit.preview`](#editortimelineeditpreview) |
-| ヘッドレスプロジェクト (headless) | 40 | [`headless.analysis.pin`](#headlessanalysispin), [`headless.brief.accept`](#headlessbriefaccept), [`headless.brief.create`](#headlessbriefcreate), [`headless.brief.inspect`](#headlessbriefinspect), [`headless.brief.inspect-render`](#headlessbriefinspect-render), [`headless.brief.inspect-timeline-coverage`](#headlessbriefinspect-timeline-coverage), [`headless.brief.preview-render-correction`](#headlessbriefpreview-render-correction), [`headless.brief.revise`](#headlessbriefrevise), [`headless.decision.approved-execute-captions`](#headlessdecisionapproved-execute-captions), [`headless.decision.approved-execute-cut`](#headlessdecisionapproved-execute-cut), [`headless.decision.approved-execute-music`](#headlessdecisionapproved-execute-music), [`headless.decision.approved-preview-captions`](#headlessdecisionapproved-preview-captions), [`headless.decision.approved-preview-cut`](#headlessdecisionapproved-preview-cut), [`headless.decision.approved-preview-music`](#headlessdecisionapproved-preview-music), [`headless.decision.plan`](#headlessdecisionplan), [`headless.decision.preview-captions`](#headlessdecisionpreview-captions), [`headless.decision.preview-cut`](#headlessdecisionpreview-cut), [`headless.decision.preview-music`](#headlessdecisionpreview-music), [`headless.edit-json.execute`](#headlessedit-jsonexecute), [`headless.edit-json.preview`](#headlessedit-jsonpreview), [`headless.edit.approved-execute`](#headlesseditapproved-execute), [`headless.edit.approved-preview`](#headlesseditapproved-preview), [`headless.edit.execute`](#headlesseditexecute), [`headless.edit.preview`](#headlesseditpreview), [`headless.edit.undo`](#headlesseditundo), [`headless.evidence.begin`](#headlessevidencebegin), [`headless.evidence.inspect`](#headlessevidenceinspect), [`headless.fcpxml.export`](#headlessfcpxmlexport), [`headless.media.register`](#headlessmediaregister), [`headless.media.search`](#headlessmediasearch), [`headless.project.create`](#headlessprojectcreate), [`headless.project.inspect`](#headlessprojectinspect), [`headless.project.list`](#headlessprojectlist), [`headless.project.open`](#headlessprojectopen), [`headless.render`](#headlessrender), [`headless.render.frames`](#headlessrenderframes), [`headless.render.inspect`](#headlessrenderinspect), [`headless.render.reverify`](#headlessrenderreverify), [`headless.rough-cut.execute`](#headlessrough-cutexecute), [`headless.rough-cut.preview`](#headlessrough-cutpreview) |
+| ヘッドレスプロジェクト (headless) | 41 | [`headless.analysis.pin`](#headlessanalysispin), [`headless.brief.accept`](#headlessbriefaccept), [`headless.brief.create`](#headlessbriefcreate), [`headless.brief.inspect`](#headlessbriefinspect), [`headless.brief.inspect-render`](#headlessbriefinspect-render), [`headless.brief.inspect-timeline-coverage`](#headlessbriefinspect-timeline-coverage), [`headless.brief.preview-render-correction`](#headlessbriefpreview-render-correction), [`headless.brief.revise`](#headlessbriefrevise), [`headless.decision.approved-execute-captions`](#headlessdecisionapproved-execute-captions), [`headless.decision.approved-execute-cut`](#headlessdecisionapproved-execute-cut), [`headless.decision.approved-execute-music`](#headlessdecisionapproved-execute-music), [`headless.decision.approved-preview-captions`](#headlessdecisionapproved-preview-captions), [`headless.decision.approved-preview-cut`](#headlessdecisionapproved-preview-cut), [`headless.decision.approved-preview-music`](#headlessdecisionapproved-preview-music), [`headless.decision.plan`](#headlessdecisionplan), [`headless.decision.preview-captions`](#headlessdecisionpreview-captions), [`headless.decision.preview-cut`](#headlessdecisionpreview-cut), [`headless.decision.preview-music`](#headlessdecisionpreview-music), [`headless.edit-json.execute`](#headlessedit-jsonexecute), [`headless.edit-json.preview`](#headlessedit-jsonpreview), [`headless.edit.approved-execute`](#headlesseditapproved-execute), [`headless.edit.approved-preview`](#headlesseditapproved-preview), [`headless.edit.execute`](#headlesseditexecute), [`headless.edit.preview`](#headlesseditpreview), [`headless.edit.undo`](#headlesseditundo), [`headless.evidence.begin`](#headlessevidencebegin), [`headless.evidence.inspect`](#headlessevidenceinspect), [`headless.fcpxml.export`](#headlessfcpxmlexport), [`headless.feedback.preview`](#headlessfeedbackpreview), [`headless.media.register`](#headlessmediaregister), [`headless.media.search`](#headlessmediasearch), [`headless.project.create`](#headlessprojectcreate), [`headless.project.inspect`](#headlessprojectinspect), [`headless.project.list`](#headlessprojectlist), [`headless.project.open`](#headlessprojectopen), [`headless.render`](#headlessrender), [`headless.render.frames`](#headlessrenderframes), [`headless.render.inspect`](#headlessrenderinspect), [`headless.render.reverify`](#headlessrenderreverify), [`headless.rough-cut.execute`](#headlessrough-cutexecute), [`headless.rough-cut.preview`](#headlessrough-cutpreview) |
 | メディア (media) | 4 | [`media.index`](#mediaindex), [`media.inspect`](#mediainspect), [`media.search`](#mediasearch), [`media.understand`](#mediaunderstand) |
 | 音楽 (music) | 3 | [`music.add`](#musicadd), [`music.add.execute`](#musicaddexecute), [`music.add.preview`](#musicaddpreview) |
 | プロジェクト (project) | 3 | [`project.inspect`](#projectinspect), [`project.list`](#projectlist), [`project.select`](#projectselect) |
@@ -555,7 +555,7 @@ Check capability without executing an edit. For headless timeline.edit supply ed
 | `operation` | `"project.list" \| "project.select" \| "project.inspect" \| "timeline.inspect" \| "editor.live.inspect" \| "timeline.edit" \| "artifact.edit" \| "timeline.mask.add" \| "editor.native.edit" \| "editor.native.picture-in-picture" \| "timeline.publish.new-project" \| "timeline.export"` | はい | — |
 | `fallback` | `"none" \| "external-renderer"` | いいえ | — |
 | `path` | `"headless" \| "headed"` | いいえ | — |
-| `editType` | `"insert-occurrence" \| "rename-occurrence" \| "trim-occurrence" \| "move-occurrence" \| "split-occurrence" \| "set-gain" \| "set-transform" \| "remove-occurrence" \| "add-marker" \| "add-title" \| "remove-title" \| "add-transition" \| "remove-transition" \| "rename-clip" \| "trim-clip" \| "reduce-noise" \| "set-color-correction" \| "ripple-delete"` | いいえ | Required for headless timeline.edit. Use the concrete Timeline IR operation type. |
+| `editType` | `"insert-occurrence" \| "rename-occurrence" \| "trim-occurrence" \| "move-occurrence" \| "split-occurrence" \| "set-gain" \| "set-transform" \| "set-brand-kit" \| "add-brand-logo" \| "remove-occurrence" \| "add-marker" \| "add-title" \| "remove-title" \| "add-transition" \| "remove-transition" \| "rename-clip" \| "trim-clip" \| "reduce-noise" \| "set-color-correction" \| "ripple-delete"` | いいえ | Required for headless timeline.edit. Use the concrete Timeline IR operation type. |
 
 ```json
 {
@@ -1917,7 +1917,7 @@ Execute one separately approved, decision-bound headless music preview; native F
 
 ### `headless.decision.approved-preview-captions`
 
-Prepare a single-use headless caption preview bound to the reviewed decision plan.
+Prepare a single-use headless caption preview bound to the reviewed decision plan. First call headless.decision.plan. Repeat its exact inputs including both caption and music, then add the returned planDigest.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
@@ -1927,13 +1927,16 @@ Prepare a single-use headless caption preview bound to the reviewed decision pla
 | `occurrenceId` | `string` | はい | — |
 | `speechRef` | `object` | いいえ | — |
 | `vadRef` | `object` | いいえ | — |
-| `audioRef` | `object` | いいえ | — |
+| `audioRef` | `object` | いいえ | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |
 | `pauseMarginSeconds` | `number` | いいえ | — |
+| `pausePolicy` | `object` | いいえ | Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds. |
 | `includeFillerObservations` | `boolean` | いいえ | — |
+| `takeReview` | `object` | いいえ | Compare pinned takes, corrections and fillers. Choose one current group action before previewing a removal. |
+| `cutRefinement` | `object` | いいえ | Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval. |
 | `agentCutProposals` | `object[]` | いいえ | — |
-| `caption` | `object` | はい | — |
-| `music` | `object` | はい | — |
-| `planDigest` | `string` | はい | — |
+| `caption` | `object` | はい | Required even for music or cut requests. Reuse the supplied caption settings unchanged. Omit absent optional fields. |
+| `music` | `object` | はい | Required even for caption or cut requests. Reuse the supplied music settings unchanged. Omit absent optional fields. |
+| `planDigest` | `string` | はい | Use the returned plan.planDigest with the original planning inputs unchanged. |
 | `replaceTitleIds` | `string[]` | いいえ | — |
 
 ```json
@@ -1978,7 +1981,7 @@ Prepare a single-use headless caption preview bound to the reviewed decision pla
 
 ### `headless.decision.approved-preview-cut`
 
-Prepare a single-use headless cut preview bound to the reviewed decision plan.
+Prepare a single-use headless cut preview bound to the reviewed decision plan. First call headless.decision.plan. Repeat its exact inputs including both caption and music, then add the returned planDigest.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
@@ -1988,14 +1991,17 @@ Prepare a single-use headless cut preview bound to the reviewed decision plan.
 | `occurrenceId` | `string` | はい | — |
 | `speechRef` | `object` | いいえ | — |
 | `vadRef` | `object` | いいえ | — |
-| `audioRef` | `object` | いいえ | — |
+| `audioRef` | `object` | いいえ | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |
 | `pauseMarginSeconds` | `number` | いいえ | — |
+| `pausePolicy` | `object` | いいえ | Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds. |
 | `includeFillerObservations` | `boolean` | いいえ | — |
+| `takeReview` | `object` | いいえ | Compare pinned takes, corrections and fillers. Choose one current group action before previewing a removal. |
+| `cutRefinement` | `object` | いいえ | Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval. |
 | `agentCutProposals` | `object[]` | いいえ | — |
-| `caption` | `object` | はい | — |
-| `music` | `object` | はい | — |
-| `planDigest` | `string` | はい | — |
-| `candidateIndex` | `integer` | はい | — |
+| `caption` | `object` | はい | Required even for music or cut requests. Reuse the supplied caption settings unchanged. Omit absent optional fields. |
+| `music` | `object` | はい | Required even for caption or cut requests. Reuse the supplied music settings unchanged. Omit absent optional fields. |
+| `planDigest` | `string` | はい | Use the returned plan.planDigest with the original planning inputs unchanged. |
+| `candidateIndex` | `integer` | はい | Zero-based index of a reviewed cut or agent-cut in plan.decisions. |
 
 ```json
 {
@@ -2040,7 +2046,7 @@ Prepare a single-use headless cut preview bound to the reviewed decision plan.
 
 ### `headless.decision.approved-preview-music`
 
-Prepare a single-use headless music preview bound to the reviewed decision plan; execution requires separate approval.
+Prepare a single-use headless music preview bound to the reviewed decision plan. Execution requires separate approval. First call headless.decision.plan. Repeat its exact inputs including both caption and music, then add the returned planDigest.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
@@ -2050,13 +2056,16 @@ Prepare a single-use headless music preview bound to the reviewed decision plan;
 | `occurrenceId` | `string` | はい | — |
 | `speechRef` | `object` | いいえ | — |
 | `vadRef` | `object` | いいえ | — |
-| `audioRef` | `object` | いいえ | — |
+| `audioRef` | `object` | いいえ | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |
 | `pauseMarginSeconds` | `number` | いいえ | — |
+| `pausePolicy` | `object` | いいえ | Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds. |
 | `includeFillerObservations` | `boolean` | いいえ | — |
+| `takeReview` | `object` | いいえ | Compare pinned takes, corrections and fillers. Choose one current group action before previewing a removal. |
+| `cutRefinement` | `object` | いいえ | Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval. |
 | `agentCutProposals` | `object[]` | いいえ | — |
-| `caption` | `object` | はい | — |
-| `music` | `object` | はい | — |
-| `planDigest` | `string` | はい | — |
+| `caption` | `object` | はい | Required even for music or cut requests. Reuse the supplied caption settings unchanged. Omit absent optional fields. |
+| `music` | `object` | はい | Required even for caption or cut requests. Reuse the supplied music settings unchanged. Omit absent optional fields. |
+| `planDigest` | `string` | はい | Use the returned plan.planDigest with the original planning inputs unchanged. |
 
 ```json
 {
@@ -2100,7 +2109,7 @@ Prepare a single-use headless music preview bound to the reviewed decision plan;
 
 ### `headless.decision.plan`
 
-Create a read-only review plan for an existing placed timeline occurrence using the current headless project, accepted brief and pinned evidence. For an empty timeline, place media first with headless.edit.approved-preview and headless.edit.approved-execute. Use caption.wordCorrections for transcript fixes, music for a bed or agentCutProposals for pauses. Review planDigest with the corresponding preview tool. This does not approve or execute edits.
+Create a read-only plan for an existing placed occurrence using the accepted brief and pinned evidence. Always supply both caption and music, even for a single feature. Copy supplied settings exactly and omit absent optional fields. Use caption.wordCorrections for transcript fixes, music for a bed or agentCutProposals for pauses. Review planDigest before preview. On an empty timeline, place media first using headless.edit.approved-preview and headless.edit.approved-execute with approval.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
@@ -2110,12 +2119,15 @@ Create a read-only review plan for an existing placed timeline occurrence using 
 | `occurrenceId` | `string` | はい | — |
 | `speechRef` | `object` | いいえ | — |
 | `vadRef` | `object` | いいえ | — |
-| `audioRef` | `object` | いいえ | — |
+| `audioRef` | `object` | いいえ | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |
 | `pauseMarginSeconds` | `number` | いいえ | — |
+| `pausePolicy` | `object` | いいえ | Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds. |
 | `includeFillerObservations` | `boolean` | いいえ | — |
+| `takeReview` | `object` | いいえ | Compare pinned takes, corrections and fillers. Choose one current group action before previewing a removal. |
+| `cutRefinement` | `object` | いいえ | Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval. |
 | `agentCutProposals` | `object[]` | いいえ | — |
-| `caption` | `object` | はい | — |
-| `music` | `object` | はい | — |
+| `caption` | `object` | はい | Required even for music or cut requests. Reuse the supplied caption settings unchanged. Omit absent optional fields. |
+| `music` | `object` | はい | Required even for caption or cut requests. Reuse the supplied music settings unchanged. Omit absent optional fields. |
 
 ```json
 {
@@ -2158,7 +2170,7 @@ Create a read-only review plan for an existing placed timeline occurrence using 
 
 ### `headless.decision.preview-captions`
 
-Preview reviewed basic captions in a Framekit-owned headless timeline without executing edits.
+Preview reviewed basic captions in a Framekit-owned headless timeline without executing edits. First call headless.decision.plan. Repeat its exact inputs including both caption and music, then add the returned planDigest.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
@@ -2168,13 +2180,16 @@ Preview reviewed basic captions in a Framekit-owned headless timeline without ex
 | `occurrenceId` | `string` | はい | — |
 | `speechRef` | `object` | いいえ | — |
 | `vadRef` | `object` | いいえ | — |
-| `audioRef` | `object` | いいえ | — |
+| `audioRef` | `object` | いいえ | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |
 | `pauseMarginSeconds` | `number` | いいえ | — |
+| `pausePolicy` | `object` | いいえ | Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds. |
 | `includeFillerObservations` | `boolean` | いいえ | — |
+| `takeReview` | `object` | いいえ | Compare pinned takes, corrections and fillers. Choose one current group action before previewing a removal. |
+| `cutRefinement` | `object` | いいえ | Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval. |
 | `agentCutProposals` | `object[]` | いいえ | — |
-| `caption` | `object` | はい | — |
-| `music` | `object` | はい | — |
-| `planDigest` | `string` | はい | — |
+| `caption` | `object` | はい | Required even for music or cut requests. Reuse the supplied caption settings unchanged. Omit absent optional fields. |
+| `music` | `object` | はい | Required even for caption or cut requests. Reuse the supplied music settings unchanged. Omit absent optional fields. |
+| `planDigest` | `string` | はい | Use the returned plan.planDigest with the original planning inputs unchanged. |
 | `replaceTitleIds` | `string[]` | いいえ | — |
 
 ```json
@@ -2219,7 +2234,7 @@ Preview reviewed basic captions in a Framekit-owned headless timeline without ex
 
 ### `headless.decision.preview-cut`
 
-Preview one reviewed cut in a contiguous headless primary storyline without executing it.
+Preview one reviewed cut in a contiguous headless primary storyline without executing it. First call headless.decision.plan. Repeat its exact inputs including both caption and music, then add the returned planDigest.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
@@ -2229,14 +2244,17 @@ Preview one reviewed cut in a contiguous headless primary storyline without exec
 | `occurrenceId` | `string` | はい | — |
 | `speechRef` | `object` | いいえ | — |
 | `vadRef` | `object` | いいえ | — |
-| `audioRef` | `object` | いいえ | — |
+| `audioRef` | `object` | いいえ | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |
 | `pauseMarginSeconds` | `number` | いいえ | — |
+| `pausePolicy` | `object` | いいえ | Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds. |
 | `includeFillerObservations` | `boolean` | いいえ | — |
+| `takeReview` | `object` | いいえ | Compare pinned takes, corrections and fillers. Choose one current group action before previewing a removal. |
+| `cutRefinement` | `object` | いいえ | Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval. |
 | `agentCutProposals` | `object[]` | いいえ | — |
-| `caption` | `object` | はい | — |
-| `music` | `object` | はい | — |
-| `planDigest` | `string` | はい | — |
-| `candidateIndex` | `integer` | はい | — |
+| `caption` | `object` | はい | Required even for music or cut requests. Reuse the supplied caption settings unchanged. Omit absent optional fields. |
+| `music` | `object` | はい | Required even for caption or cut requests. Reuse the supplied music settings unchanged. Omit absent optional fields. |
+| `planDigest` | `string` | はい | Use the returned plan.planDigest with the original planning inputs unchanged. |
+| `candidateIndex` | `integer` | はい | Zero-based index of a reviewed cut or agent-cut in plan.decisions. |
 
 ```json
 {
@@ -2281,7 +2299,7 @@ Preview one reviewed cut in a contiguous headless primary storyline without exec
 
 ### `headless.decision.preview-music`
 
-Preview the exact reviewed music proposal in the Framekit-owned headless timeline. This does not approve or execute an edit.
+Preview the exact reviewed music proposal in the Framekit-owned headless timeline. This does not approve or execute an edit. First call headless.decision.plan. Repeat its exact inputs including both caption and music, then add the returned planDigest.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
@@ -2291,13 +2309,16 @@ Preview the exact reviewed music proposal in the Framekit-owned headless timelin
 | `occurrenceId` | `string` | はい | — |
 | `speechRef` | `object` | いいえ | — |
 | `vadRef` | `object` | いいえ | — |
-| `audioRef` | `object` | いいえ | — |
+| `audioRef` | `object` | いいえ | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |
 | `pauseMarginSeconds` | `number` | いいえ | — |
+| `pausePolicy` | `object` | いいえ | Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds. |
 | `includeFillerObservations` | `boolean` | いいえ | — |
+| `takeReview` | `object` | いいえ | Compare pinned takes, corrections and fillers. Choose one current group action before previewing a removal. |
+| `cutRefinement` | `object` | いいえ | Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval. |
 | `agentCutProposals` | `object[]` | いいえ | — |
-| `caption` | `object` | はい | — |
-| `music` | `object` | はい | — |
-| `planDigest` | `string` | はい | — |
+| `caption` | `object` | はい | Required even for music or cut requests. Reuse the supplied caption settings unchanged. Omit absent optional fields. |
+| `music` | `object` | はい | Required even for caption or cut requests. Reuse the supplied music settings unchanged. Omit absent optional fields. |
+| `planDigest` | `string` | はい | Use the returned plan.planDigest with the original planning inputs unchanged. |
 
 ```json
 {
@@ -2657,6 +2678,51 @@ Export the inspected headless revision to a new FCPXML file for an explicit targ
 }
 ```
 
+### `headless.feedback.preview`
+
+Review a correction against the current verified headless render. Bind one occurrence and a half-open sequence frame range. Keep or reject without editing, or adjust with an explicit change. Review the diff and downstream moves before headless.edit.approved-execute with fresh approval.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `projectId` | `string` | はい | — |
+| `sequenceId` | `string` | はい | — |
+| `expectedRevision` | `object` | はい | — |
+| `renderId` | `string` | はい | — |
+| `artifactDigest` | `string` | はい | observation.fileDigest from headless.render.reverify |
+| `occurrenceId` | `string` | はい | — |
+| `mediaId` | `string` | はい | — |
+| `sourceDigest` | `string` | はい | — |
+| `startFrame` | `integer` | はい | — |
+| `endFrame` | `integer` | はい | — |
+| `decision` | `"keep" \| "reject" \| "adjust"` | はい | — |
+| `reason` | `string` | はい | — |
+| `priorFeedbackUndoId` | `string` | いいえ | Immediate prior feedback undoId or seriesUndoId to extend a restorable series |
+| `change` | `object` | いいえ | — |
+
+```json
+{
+  "tool": "headless.feedback.preview",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "renderId": "<renderId>",
+    "artifactDigest": "<artifactDigest>",
+    "occurrenceId": "<occurrenceId>",
+    "mediaId": "<mediaId>",
+    "sourceDigest": "<sourceDigest>",
+    "startFrame": 0,
+    "endFrame": 1,
+    "decision": "keep",
+    "reason": "<reason>"
+  }
+}
+```
+
 ### `headless.media.register`
 
 Register a local file in an existing headless project. This writes a revision with digest and ffprobe metadata. Use the returned media ID for analysis or preview insert-occurrence for placement.
@@ -2753,7 +2819,7 @@ Create and persist a new headless project from Timeline IR. For an existing proj
 
 ### `headless.project.inspect`
 
-Inspect the current persisted Framekit Timeline IR and exact revision.
+Inspect the current persisted Framekit Timeline IR, exact revision and optional timeline.project.brandKit. Use approved-preview with set-brand-kit to review project defaults.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
