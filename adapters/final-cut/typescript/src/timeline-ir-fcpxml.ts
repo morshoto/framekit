@@ -7,7 +7,7 @@ import type {
   TimelineIrOccurrence,
   TimelineIrTitle,
 } from "@framekit/runtime";
-import { timelineIrDigest, validateTimelineIr } from "@framekit/runtime";
+import { isVisualOverlay, overlayRectangle, timelineIrDigest, validateTimelineIr } from "@framekit/runtime";
 
 export const FRAMEKIT_FCPXML_VERSION = "1.11" as const;
 const AUDIO_CROSSFADE_EFFECT_ID = "effect-audio-crossfade";
@@ -94,6 +94,7 @@ interface RenderableElement {
   enabled?: boolean;
   text?: string;
   position?: TimelineIrTitle["position"];
+  overlay?: TimelineIrOccurrence["transform"];
   frameAlignmentAdjusted?: boolean;
   sourceRangeAdjusted?: boolean;
   beforeId?: string;
@@ -192,15 +193,20 @@ export function compileTimelineIrToFcpxml(
   }
   const formatId = "r1";
   const positionedTitles = titles.some((title) => title.position !== undefined);
+  const hasOverlays = elements.some(element => element.overlay);
+  if (hasOverlays && (dissolve || titles.length)) {
+    throw new Error("FCPXML_UNSUPPORTED_TIMELINE_FEATURE: overlay ordering with transitions or titles");
+  }
   const primaryMediaIds = new Set(timeline.sequence.occurrences.filter((occurrence) => occurrence.track === 0
     && (occurrence.role === undefined || occurrence.role === "video")).map((occurrence) => occurrence.mediaId));
-  const formatResources = positionedTitles ? resources.filter((resource) => primaryMediaIds.has(resource.id)) : resources;
+  const formatResources = positionedTitles || hasOverlays ? resources.filter((resource) => primaryMediaIds.has(resource.id))
+    : resources.filter(resource => resource.mediaKind !== "image");
   const projectVideo = formatResources.flatMap((resource) => resource.metadata?.streams.filter((stream) =>
     stream.kind === "video" && stream.width !== undefined && stream.height !== undefined) ?? [])[0];
-  if (positionedTitles && (!projectVideo?.width || !projectVideo.height)) {
+  if ((positionedTitles || hasOverlays) && (!projectVideo?.width || !projectVideo.height)) {
     throw new Error("FCPXML_TITLE_POSITION_DIMENSIONS_UNAVAILABLE: positioned titles require an explicit project video format");
   }
-  if (positionedTitles) {
+  if (positionedTitles || hasOverlays) {
     for (const mediaId of primaryMediaIds) {
       const video = resources.find((resource) => resource.id === mediaId)?.metadata?.streams.find((stream) => stream.kind === "video");
       if (!video?.width || !video.height) {
@@ -208,6 +214,17 @@ export function compileTimelineIrToFcpxml(
       }
       if (video.width !== projectVideo!.width || video.height !== projectVideo!.height) {
         throw new Error("FCPXML_TITLE_POSITION_FORMAT_AMBIGUOUS: positioned titles require matching dimensions for all primary video sources");
+      }
+    }
+  }
+  if (hasOverlays) {
+    for (const item of timeline.sequence.occurrences.filter(isVisualOverlay)) {
+      const resource = resources.find(resource => resource.id === item.mediaId);
+      if (!resource) throw new Error("FCPXML_UNSUPPORTED_TIMELINE_FEATURE: missing overlay resource");
+      try {
+        overlayRectangle(item, resource, { width: projectVideo!.width!, height: projectVideo!.height! });
+      } catch (error) {
+        throw new Error("FCPXML_UNSUPPORTED_TIMELINE_FEATURE: invalid overlay rectangle", { cause: error });
       }
     }
   }
@@ -288,7 +305,7 @@ function unsupportedFeatures(timeline: TimelineIr): string[] {
     unsupported.add("styled-titles");
   }
   for (const occurrence of timeline.sequence.occurrences) {
-    if (occurrence.transform !== undefined) unsupported.add("transforms");
+    if (occurrence.transform !== undefined && !(isVisualOverlay(occurrence) && timeline.resources.some(r => r.id === occurrence.mediaId && r.sourceKind === "local-file"))) unsupported.add("transforms");
     if (occurrence.fadeIn !== undefined || occurrence.fadeOut !== undefined) unsupported.add("audio-fades");
     if (occurrence.role === "title") unsupported.add("title-occurrences");
   }
@@ -322,6 +339,8 @@ function materializationCoverage(
     exact.delete("source-ranges");
     degraded.add("transition-audio-and-roundtrip-unverified");
   }
+  const images = new Set(timeline.resources.filter(resource => resource.mediaKind === "image").map(resource => resource.id));
+  if (timeline.sequence.occurrences.some(item => item.mediaId && images.has(item.mediaId))) exact.add("image-overlays");
   if (elements.some(({ parentId }) => parentId !== undefined)) exact.add("connected-elements");
   if (timeline.sequence.occurrences.some(({ role }) => role !== undefined)) exact.add("roles");
   if (timeline.sequence.occurrences.some(({ gainDb }) => gainDb !== undefined)) exact.add("gain");
@@ -470,7 +489,7 @@ function createResourceIds(timeline: TimelineIr): Map<string, string> {
   const ids = new Map<string, string>();
   const used = new Set<string>();
   for (const resource of [...timeline.resources].sort((left, right) => left.id.localeCompare(right.id))) {
-    if (resource.mediaKind !== "video" && resource.mediaKind !== "audio") {
+    if (resource.mediaKind !== "video" && resource.mediaKind !== "image" && resource.mediaKind !== "audio") {
       throw new Error(`FCPXML_UNSUPPORTED_RESOURCE_KIND: ${resource.mediaKind}`);
     }
     requireText(resource.source, `resource ${resource.id}.source`);
@@ -512,16 +531,16 @@ function renderResource(
   } catch (error) {
     throw new Error(`FCPXML_RESOURCE_SOURCE_UNSUPPORTED: resource ${resource.id} has an invalid file URL: ${error instanceof Error ? error.message : String(error)}`);
   }
-  const videoAttribute = resource.mediaKind === "video" ? ' hasVideo="1"' : ' hasVideo="0"';
+  const videoAttribute = resource.mediaKind !== "audio" ? ' hasVideo="1"' : ' hasVideo="0"';
   const metadata = resource.metadata;
   const video = metadata?.streams.find((stream) => stream.kind === "video");
   const audio = metadata?.streams.find((stream) => stream.kind === "audio");
-  const timingAttributes = resource.sourceRange
+  const timingAttributes = resource.mediaKind === "image" ? ' start="0s"' : resource.sourceRange
     ? ` start="${formatRational(resource.sourceRange.start, `resource ${resource.id}.sourceRange.start`)}" duration="${formatRational(resource.sourceRange.duration, `resource ${resource.id}.sourceRange.duration`)}"`
     : metadata
       ? ` start="0s" duration="${formatRational(metadata.durationTime, `resource ${resource.id}.durationTime`)}"`
       : "";
-  const formatAttribute = video?.width && video.height && video.frameRate
+  const formatAttribute = video?.width && video.height && (video.frameRate || resource.mediaKind === "image")
     ? ` format="format-${id}"`
     : resource.mediaKind === "audio"
       ? ` format="${AUDIO_FORMAT_ID}"`
@@ -540,6 +559,9 @@ function renderResource(
 
 function renderResourceFormat(resource: TimelineIr["resources"][number], id: string): string[] {
   const video = resource.metadata?.streams.find((stream) => stream.kind === "video");
+  if (resource.mediaKind === "image" && video?.width && video.height) {
+    return [`    <format id="format-${id}" name="FFFrameRateUndefined" width="${video.width}" height="${video.height}" />`];
+  }
   if (!video?.width || !video.height || !video.frameRate) return [];
   const frameDuration = { value: video.frameRate.timescale, timescale: video.frameRate.value };
   const formatName = predefinedVideoFormatName(video.width, video.height, frameDuration);
@@ -648,7 +670,7 @@ function renderOccurrence(
   const resourceDefinition = occurrence.mediaId === undefined
     ? undefined
     : timeline.resources.find(({ id }) => id === occurrence.mediaId);
-  if (resourceDefinition && (occurrence.role === "video" && resourceDefinition.mediaKind !== "video"
+  if (resourceDefinition && (occurrence.role === "video" && resourceDefinition.mediaKind !== "video" && resourceDefinition.mediaKind !== "image"
     || (occurrence.role === "audio" || occurrence.role === "music") && resourceDefinition.mediaKind !== "audio")) {
     throw new Error(`FCPXML_MEDIA_ROLE_MISMATCH: occurrence ${occurrence.id} cannot use ${resourceDefinition.mediaKind} resource as ${occurrence.role}`);
   }
@@ -656,11 +678,16 @@ function renderOccurrence(
     throw new Error(`FCPXML_ATTACHMENT_TARGET_NOT_FOUND: ${occurrence.id} -> ${occurrence.attachedTo}`);
   }
   const parentId = occurrence.attachedTo ?? musicAttachmentTarget(occurrence, timeline);
+  const visualOverlay = isVisualOverlay(occurrence) && resourceDefinition?.sourceKind === "local-file";
+  if (visualOverlay && resourceDefinition?.metadata?.streams.some(stream => stream.kind === "audio")) {
+    throw new Error("FCPXML_UNSUPPORTED_TIMELINE_FEATURE: picture-in-picture requires silent video");
+  }
   return {
     id: occurrence.id,
     kind: "asset-clip",
     startTime: occurrence.startTime,
     durationTime: occurrence.durationTime,
+    ...(visualOverlay ? { overlay: occurrence.transform ?? { scaleX: 1, scaleY: 1 } } : {}),
     ...(occurrence.track > 0 ? { lane: occurrence.track } : {}),
     ...(parentId !== undefined ? { parentId } : {}),
     name: occurrence.name,
@@ -719,7 +746,7 @@ function renderElements(elements: RenderableElement[], titleFont?: TimelineIrToF
         : parentElement?.startTime;
       if (!parentStartTime) throw new Error(`FCPXML_ATTACHMENT_TARGET_NOT_FOUND: ${element.id} -> ${element.parentId}`);
       const sourceRelative = parentElement?.kind === "asset-clip"
-        && (element.kind === "title" || element.kind === "caption" || element.kind === "marker" || element.role === "music")
+        && (element.kind === "title" || element.kind === "caption" || element.kind === "marker" || element.role === "music" || element.overlay !== undefined)
         && parentElement.sourceStartTime !== undefined;
       const offsetTime = subtractRational(
         sourceRelative ? addExactTimes(element.startTime, parentElement.sourceStartTime!) : element.startTime,
@@ -793,6 +820,13 @@ function renderElements(elements: RenderableElement[], titleFont?: TimelineIrToF
         const x = formatPercent(element.position.x * 50 * dimensions.width / dimensions.height);
         const y = formatPercent(element.position.y * 50);
         lines.push(`${indent}  <adjust-transform position="${x} ${y}" />`);
+      }
+      if (element.overlay) {
+        if (!dimensions) throw new Error("FCPXML_OVERLAY_DIMENSIONS_UNAVAILABLE");
+        const { positionX = 0, positionY = 0, scaleX, scaleY } = element.overlay;
+        const percent = (pixels: number) => Number((pixels * 100 / dimensions.height).toFixed(8));
+        lines.push(`${indent}  <adjust-conform type="none" />`);
+        lines.push(`${indent}  <adjust-transform position="${percent(positionX)} ${percent(positionY)}" scale="${scaleX} ${scaleY}" />`);
       }
       if (element.gainDb !== undefined) {
         lines.push(`${indent}  <adjust-volume amount="${formatDb(element.gainDb, element.id)}" />`);

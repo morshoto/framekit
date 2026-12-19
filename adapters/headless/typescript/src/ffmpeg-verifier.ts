@@ -1,3 +1,4 @@
+import { verifyOverlayFrames } from "./overlay-verification.js";
 import { createHash } from "node:crypto";
 import { execFile, spawn } from "node:child_process";
 import { constants, createReadStream } from "node:fs";
@@ -124,6 +125,11 @@ export class FfmpegRenderVerifier implements FramekitRenderArtifactVerifier {
     checks.push({ name: "audio-stream", passed: audioPassed, detail: "audio stream matches the expected output contract", expected: expectedAudio ?? { kind: "none" }, observed: audio ?? { kind: "none" } });
     checks.push({ name: "duration", passed: durationPassed, detail: `output duration is within ${tolerance} seconds of the canonical sequence`, expected: expectedDuration, observed: probe.format.duration });
     if (checks.every((check) => check.passed)) {
+      try {
+        checks.push(...await verifyOverlayFrames(plan, outputPath, this.ffmpegPath, this.environment));
+      } catch {
+        return unavailable("could not independently sample visible overlay frames", "RENDER_VISUAL_CHECK_UNAVAILABLE");
+      }
       const source = untransformedSources(plan);
       if (source) {
         try {
@@ -271,6 +277,7 @@ interface ProbeResult {
 /** Compare black intervals only when no supported visual edit can explain them. */
 function untransformedSources(plan: FramekitRenderPlan): { duration: number; clips: Array<{ path: string; digest: string; timelineStart: number; sourceStart: number; duration: number }> } | undefined {
   if (plan.renderer.id !== "ffmpeg-headless" || plan.timeline.sequence.titles?.length || plan.timeline.sequence.transitions?.length) return undefined;
+  if (plan.timeline.sequence.occurrences.some(item => item.track > 0 && item.role === "video")) return undefined;
   const clips = plan.timeline.sequence.occurrences.filter((item) => item.track === 0 && (item.role === undefined || item.role === "video"));
   if (clips.length === 0 || clips.length > 32) return undefined;
   const sequenceDuration = rationalSeconds(plan.timeline.sequence.durationTime);

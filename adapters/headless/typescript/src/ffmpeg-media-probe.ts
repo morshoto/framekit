@@ -36,6 +36,20 @@ export class FfmpegMediaMetadataProbe implements LocalMediaMetadataProbe {
       streams?: Array<{ codec_type?: string; codec_name?: string; width?: number; height?: number; r_frame_rate?: string; sample_rate?: string; channels?: number; time_base?: string; start_pts?: number; duration_ts?: number; color_primaries?: string; color_transfer?: string; color_space?: string; color_range?: string }>;
       format?: { duration?: string; start_time?: string; format_name?: string };
     };
+    const [image] = parsed.streams ?? [];
+    if (parsed.streams?.length === 1 && image?.codec_type === "video" && image.width && image.height
+        && ((parsed.format?.format_name === "png_pipe" && image.codec_name === "png")
+          || (parsed.format?.format_name === "jpeg_pipe" && image.codec_name === "mjpeg"))) {
+      // Stills have no intrinsic playback duration. Reject concatenated frames.
+      const count = await execFileAsync(this.ffprobePath, ["-v", "error", "-count_frames", "-show_entries",
+        "stream=nb_read_frames", "-of", "csv=p=0", sourcePath], { env: this.environment });
+      if (count.stderr || count.stdout.trim() !== "1") throw new Error("HEADLESS_MEDIA_INVALID: expected one complete still image");
+      return { stillImage: true, durationTime: { value: "0", timescale: "1" },
+        streams: [{ kind: "video", codec: image.codec_name, width: image.width, height: image.height }] };
+    }
+    if (["apng", "gif", "image2", "webp_pipe"].includes(parsed.format?.format_name ?? "")) {
+      throw new Error("HEADLESS_MEDIA_INVALID: only static PNG and JPEG images are supported");
+    }
     const duration = decimalToRational(Number(parsed.format?.duration));
     if (!parsed.streams || !duration) throw new Error("HEADLESS_MEDIA_INVALID: ffprobe returned incomplete metadata");
     const streams: TimelineIrMediaStream[] = parsed.streams.flatMap((stream) => {

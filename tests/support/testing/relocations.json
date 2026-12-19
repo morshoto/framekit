@@ -3209,6 +3209,7 @@
       "\"a scoped lock reports a failed unawaited save\""
     ],
     "tests/integration/headless-project-mcp.test.ts": [
+      "\"approved JPEG overlay rechecks source bytes, persists, exports and restores\"",
       "\"production MCP returns actionable EMPTY_TIMELINE guidance on empty timeline and succeeds after approved initial placement\"",
       "\"production MCP preserves session evidence continuity across headless.edit-json.execute and decision edits\"",
       "\"production MCP rejects a black replacement of a non-black source\"",
@@ -3443,6 +3444,8 @@
       "\"dissolve metadata verification rejects mismatched probe data and changed files\""
     ],
     "tests/integration/headless-renderer.test.ts": [
+      "\"silent picture-in-picture follows source time, clips at canvas edges and rejects ambiguous layering\"",
+      "\"connected stills preserve alpha, pixel position, layer order and frame boundaries\"",
       "\"FFmpeg renderer rejects a trailing primary video gap\"",
       "\"render review selects the containing frame for one-frame titles and the final frame\"",
       "\"FFmpeg renderer rejects a trailing gap even when music continues\"",
