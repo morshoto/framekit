@@ -1,3 +1,5 @@
+import { once } from "node:events";
+import { createServer } from "node:net";
 import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -297,7 +299,18 @@ test("clean local and global installs expose the supported CLI and MCP entrypoin
   try {
     const { archive } = await packageArtifact();
     await exec("npm", ["install", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund", archive], { cwd: directory });
-    await verifyInstalledSafeFailure(directory, archive, message => t.diagnostic(message));
+    const socketRoot = await mkdtemp("/tmp/framekit-probe-");
+    const socketPath = join(socketRoot, "probe.sock");
+    let probes = 0;
+    const sentinel = createServer(socket => { probes++; socket.destroy(); });
+    t.after(async () => {
+      if (sentinel.listening) await new Promise<void>(resolve => sentinel.close(() => resolve()));
+      await rm(socketRoot, { recursive: true, force: true });
+    });
+    sentinel.listen(socketPath);
+    await once(sentinel, "listening");
+    await verifyInstalledSafeFailure(directory, archive, socketPath, message => t.diagnostic(message));
+    assert.equal(probes, 0, "local inspection and headless editing must not probe a native receiver");
     const installedManifest = JSON.parse(
       await readFile(join(directory, "node_modules", "@morshoto", "framekit", "package.json"), "utf8"),
     ) as { version?: string };
@@ -419,7 +432,7 @@ test("clean local and global installs expose the supported CLI and MCP entrypoin
   }
 });
 
-async function verifyInstalledSafeFailure(directory: string, archive: string, diagnostic: (message: string) => void) {
+async function verifyInstalledSafeFailure(directory: string, archive: string, socketPath: string, diagnostic: (message: string) => void) {
   const hash = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex");
   diagnostic(`package sha256 ${hash(await readFile(archive))}`);
   const state = join(directory, "state");
@@ -428,7 +441,7 @@ async function verifyInstalledSafeFailure(directory: string, archive: string, di
   const bytes = JSON.stringify({ version: 2, kind: "native-operation",
     owner: "00000000-0000-4000-8000-000000000001", operation: "native.searchmedia" }) + "\n";
   await writeFile(pending, bytes, { flag: "wx" });
-  const env = { PATH: process.env.PATH!, HOME: directory, FRAMEKIT_STATE_DIR: state,
+  const env = { PATH: process.env.PATH!, HOME: directory, FRAMEKIT_STATE_DIR: state, FRAMEKIT_FINAL_CUT_SOCKET: socketPath,
     FRAMEKIT_AUTO_CONNECT: "0", FRAMEKIT_FINAL_CUT_NATIVE_WRITES: "0", FRAMEKIT_FINAL_CUT_HEADLESS: "1" };
   for (const phase of ["initial", "restart", "partial"]) {
     if (phase === "partial") await writeFile(pending, "{");

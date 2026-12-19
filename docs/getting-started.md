@@ -951,7 +951,10 @@ If Framekit reports `FINAL_CUT_CANONICAL_RECOVERY_REQUIRED`, stop native
 work. The action may still execute. Keep the existing state and use
 `editor.native.recovery.inspect` and `editor.native.recovery.evidence.inspect`
 with `{}` in that same configured MCP session or after restart. Both read
-local evidence. Save the reservation ID, operation and redacted status.
+local evidence. To prevent background bridge probes when starting the
+installed CLI, use `FRAMEKIT_AUTO_CONNECT=0 framekit mcp --headless` with the
+same state directory. This does not authorize other live tools.
+Save the reservation ID, operation and redacted status.
 Treat `unknown`, inspection errors and `recovery-required` as blocked.
 A `clear` observation only covers that path at that time.
 
