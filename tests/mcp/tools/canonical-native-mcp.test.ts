@@ -427,7 +427,7 @@ test("native MCP import binds approved bytes and a new exact Browser identity wi
   const target = { libraryId: "library", eventId: "event", projectId: "project", sequenceId: "sequence", revision: "revision" };
   const digest = createHash("sha256").update("approved").digest("hex");
   const row = (id: string, name = "fixture.mov") => [name, "AXBrowserMedia", id, id].join("\x1f") + "\x1e";
-  for (const mode of ["success", "missing-digest", "stale", "discovery-change", "post-change", "offline", "missing", "ambiguous", "renamed", "identity", "target", "revision", "timeout"] as const) {
+  for (const mode of ["success", "missing-digest", "stale", "discovery-change", "post-change", "final-change", "offline", "missing", "ambiguous", "renamed", "identity", "target", "revision", "timeout"] as const) {
     const directory = await mkdtemp(join(tmpdir(), "framekit-import-binding-"));
     const path = join(directory, "fixture.mov");
     if (mode !== "missing") await writeFile(path, mode === "stale" ? "altered!" : "approved");
@@ -443,7 +443,11 @@ test("native MCP import binds approved bytes and a new exact Browser identity wi
       mediaImportDiscoveryTimeoutMs: 2_000,
       mediaImportPollMs: 500,
       importSourceObserver: {
-        captureTarget: async () => ++captures === 2 && mode === "target" ? { ...target, eventId: "changed" } : target,
+        captureTarget: async () => {
+          captures++;
+          if (captures === 3 && mode === "final-change") await writeFile(path, "altered!");
+          return captures === 2 && mode === "target" ? { ...target, eventId: "changed" } : target;
+        },
         observeImportedSource: async (id) => {
           observations.push(id);
           if (mode === "post-change") await writeFile(path, "altered!");

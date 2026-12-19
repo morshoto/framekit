@@ -1513,6 +1513,12 @@ export class FinalCutNativeAutomationAdapter implements NativeFinalCutEditor {
           if (!sameNativeImportTarget(expectedTarget, currentTarget)) {
             return fail("FINAL_CUT_NATIVE_MEDIA_IMPORT_SOURCE_MISMATCH", "native target changed during source verification", true);
           }
+          // The independent target read can yield after hashing. Do not issue
+          // a handle for an original that changed while that read was pending.
+          if (approved.identity !== await importSourceIdentity(normalizedPath)) {
+            return fail("FINAL_CUT_NATIVE_MEDIA_IMPORT_SOURCE_MISMATCH", "source changed during final target verification", true);
+          }
+          signal?.throwIfAborted();
           const mediaHandle = this.stableMediaHandle(identity);
           const stableMatch = { ...match, handle: mediaHandle };
           this.stableMediaHandles.set(identity, mediaHandle);
