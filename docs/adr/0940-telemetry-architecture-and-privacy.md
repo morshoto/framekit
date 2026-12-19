@@ -180,7 +180,8 @@ These parameters are encoded in `TELEMETRY_POLICY` and govern downstream issues 
 ## Google Cloud staging bootstrap and shutdown
 
 The Terraform root in `observability/cloud` provisions a dedicated project
-per environment. The cloud owner must approve billing, location, project IDs,
+per environment or uses an existing, dedicated staging project. The cloud
+owner must approve billing, location, project IDs,
 the staging tester and any deployment identity. Configure a separate private
 GCS state bucket for each environment, using uniform bucket access, public
 access prevention, versioning and a location approved for staging data. The
@@ -190,17 +191,26 @@ linking, API enablement and IAM are owner-managed prerequisites.
 Validate the provider schema and review the mock plans without cloud credentials.
 
 ```sh
-terraform -chdir=observability/cloud init -backend=false
+terraform -chdir=observability/cloud init -backend=false -input=false -lockfile=readonly
 terraform -chdir=observability/cloud validate
 terraform -chdir=observability/cloud test
 ```
 
 For an authorized staging plan, use a separate Terraform data directory and
 initialize with that environment's backend. Supply the approved project ID,
-folder ID, billing account, region, whole-unit budget and optional read-only
-Monitoring members in a private staging variables file. Start with
-`environment = "staging"` and omit the image and tester. Review the
-project-only plan before the owner applies it.
+billing account ID, region, whole-unit budget and optional read-only Monitoring
+members in a private staging variables file. Supply a folder ID when Terraform
+creates the project. To use a dedicated project already created in the console,
+start with a fresh staging state and set `use_existing_project = true`. Terraform
+reads the project and verifies its billing association without managing its
+name, parent, or billing link. The owner verifies that billing is active on the
+project before applying the plan. Start with `environment = "staging"` and omit
+the image and tester. Review the plan before applying the staging infrastructure.
+
+When using user Application Default Credentials from `gcloud`, use an
+authorized quota project with the Cloud Billing Budget API enabled. Set
+`GOOGLE_BILLING_PROJECT` to that project and `USER_PROJECT_OVERRIDE=true`
+for the Terraform commands so the provider sends the required quota project.
 
 ```sh
 export TF_DATA_DIR="$STAGING_DATA_DIR"
@@ -212,23 +222,39 @@ An owner can grant a single restricted workload-pool subject keyless impersonati
 through `staging_deployment_principal`. Scope its OIDC provider to the approved
 repository's immutable IDs and the designated protected deployment workflow.
 The deployer can publish images in the staging registry and update the staging
-service after the owner provisions it. The runtime can write Monitoring metrics.
+service after the owner provisions it. The runtime can write Monitoring metrics and replace objects only in the
+dedicated synthetic aggregate bucket. The deployer can change code that runs
+as the runtime, so approve the workflow and inspect the actual revision,
+service account, IAM policy, scaling and image digest before sending data.
 The tester can invoke staging. The viewer role can read Monitoring. A
 digest-pinned staging image and approved tester activate the authenticated
 synthetic service. There is no production service or production writer.
 
+Staging creates a separate regional `<project>-telemetry-synthetic` bucket.
+Use a single approved region, for example `us-central1`. Uniform access and
+public access prevention are enabled. Object generation preconditions protect
+concurrent updates. Soft delete is disabled and a two-day lifecycle rule
+requests asynchronous cleanup. Verify actual deletion, inherited policies and
+any replication separately. This bucket must only contain synthetic hourly
+aggregates. Production provisions neither a bucket nor an ingestion identity.
+
 The staged service scales from zero to one instance, with four concurrent
 requests and a five-second timeout. Request byte limits and aggregate quotas
 belong to #946. The configured budget sends alerts at 50%, 80% and 100% of the
-approved amount. Before live validation, the owner should configure and verify
+approved amount. Set `notification_channels` to approved Monitoring email
+channel resource names in the same project to supplement the default IAM
+recipients. Test notification delivery. Budget alerts do not stop spending.
+Before live validation, the owner should configure and verify
 the eligible [Cloud Run spend cap](https://docs.cloud.google.com/billing/docs/how-to/budgets-spend-caps)
 alongside the budget. Enforcement uses estimated usage and fixed resources can
-still incur charges.
+still incur charges. Require owner evidence of a hard cap and automatic
+shutdown before staging exit. Mock plans cannot establish enforcement.
 
 For emergency shutdown, remove the staging tester's Cloud Run invoker grant
 and verify that test requests fail, then unset the staging image and tester and
 apply the plan that removes the service. Verify that the service no longer
-exists and the staging writer grant is removed. To roll back a candidate,
+exists and the staging writer grants to Monitoring and the bucket are removed.
+Retain the private bucket for independent inspection and verify cleanup. To roll back a candidate,
 restore the last reviewed image digest and tester, review the plan and repeat
 the staging checks.
 

@@ -15,11 +15,14 @@ provider "google" {
 }
 
 locals {
+  project_id     = var.use_existing_project ? data.google_project.existing[0].project_id : google_project.telemetry[0].project_id
+  project_number = var.use_existing_project ? data.google_project.existing[0].number : google_project.telemetry[0].number
   deploy_staging = var.environment == "staging" && var.staging_image != null && var.staging_tester != null
   services = toset(concat(["logging.googleapis.com", "monitoring.googleapis.com"], var.environment == "staging" ? [
     "artifactregistry.googleapis.com",
     "iam.googleapis.com",
     "run.googleapis.com",
+    "storage.googleapis.com",
   ] : []))
 }
 
@@ -31,7 +34,13 @@ resource "terraform_data" "environment" {
   }
 }
 
+moved {
+  from = google_project.telemetry
+  to   = google_project.telemetry[0]
+}
+
 resource "google_project" "telemetry" {
+  count               = var.use_existing_project ? 0 : 1
   project_id          = var.project_id
   name                = "Framekit telemetry ${var.environment}"
   folder_id           = var.folder_id
@@ -40,16 +49,28 @@ resource "google_project" "telemetry" {
   deletion_policy     = "PREVENT"
 }
 
+data "google_project" "existing" {
+  count      = var.use_existing_project ? 1 : 0
+  project_id = var.project_id
+
+  lifecycle {
+    postcondition {
+      condition     = self.billing_account != "" && self.billing_account == var.billing_account
+      error_message = "Link the existing staging project to the configured billing account before planning telemetry resources."
+    }
+  }
+}
+
 resource "google_project_service" "telemetry" {
   for_each           = local.services
-  project            = google_project.telemetry.project_id
+  project            = local.project_id
   service            = each.value
   disable_on_destroy = false
 }
 
 resource "google_logging_project_exclusion" "telemetry" {
   name        = "discard-cloud-run-revision-logs"
-  project     = google_project.telemetry.project_id
+  project     = local.project_id
   description = "Exclude request, container, and system logs from the Default sink."
   filter      = "resource.type = \"cloud_run_revision\""
   depends_on  = [google_project_service.telemetry]
@@ -57,7 +78,7 @@ resource "google_logging_project_exclusion" "telemetry" {
 
 resource "google_project_iam_member" "monitoring_viewer" {
   for_each   = var.viewer_members
-  project    = google_project.telemetry.project_id
+  project    = local.project_id
   role       = "roles/monitoring.viewer"
   member     = each.value
   depends_on = [google_project_service.telemetry]
@@ -68,12 +89,20 @@ resource "google_billing_budget" "telemetry" {
   display_name    = "Framekit telemetry ${var.environment}"
 
   budget_filter {
-    projects = ["projects/${google_project.telemetry.number}"]
+    projects = ["projects/${local.project_number}"]
   }
 
   amount {
     specified_amount {
       units = var.budget_units
+    }
+  }
+
+  dynamic "all_updates_rule" {
+    for_each = length(var.notification_channels) > 0 ? [1] : []
+    content {
+      monitoring_notification_channels = var.notification_channels
+      disable_default_iam_recipients   = false
     }
   }
 
@@ -87,7 +116,7 @@ resource "google_billing_budget" "telemetry" {
 
 resource "google_artifact_registry_repository" "staging" {
   count         = var.environment == "staging" ? 1 : 0
-  project       = google_project.telemetry.project_id
+  project       = local.project_id
   location      = var.region
   repository_id = "telemetry"
   format        = "DOCKER"
@@ -96,7 +125,7 @@ resource "google_artifact_registry_repository" "staging" {
 
 resource "google_service_account" "ingestion" {
   count        = local.deploy_staging ? 1 : 0
-  project      = google_project.telemetry.project_id
+  project      = local.project_id
   account_id   = "telemetry-ingest"
   display_name = "Synthetic staging metric writer"
   depends_on   = [google_project_service.telemetry]
@@ -104,7 +133,7 @@ resource "google_service_account" "ingestion" {
 
 resource "google_project_iam_member" "metric_writer" {
   count   = local.deploy_staging ? 1 : 0
-  project = google_project.telemetry.project_id
+  project = local.project_id
   role    = "roles/monitoring.metricWriter"
   member  = "serviceAccount:${google_service_account.ingestion[0].email}"
 }
@@ -113,7 +142,7 @@ resource "google_cloud_run_v2_service" "ingestion" {
   count                = local.deploy_staging ? 1 : 0
   name                 = "framekit-telemetry-staging"
   location             = var.region
-  project              = google_project.telemetry.project_id
+  project              = local.project_id
   ingress              = "INGRESS_TRAFFIC_ALL"
   invoker_iam_disabled = false
   deletion_protection  = false
@@ -140,15 +169,25 @@ resource "google_cloud_run_v2_service" "ingestion" {
         name  = "FRAMEKIT_TELEMETRY_STAGE"
         value = "synthetic"
       }
+
+      env {
+        name  = "FRAMEKIT_TELEMETRY_PROJECT"
+        value = local.project_id
+      }
+
+      env {
+        name  = "FRAMEKIT_TELEMETRY_BUCKET"
+        value = google_storage_bucket.aggregates[0].name
+      }
     }
   }
 
-  depends_on = [google_logging_project_exclusion.telemetry, google_project_iam_member.metric_writer]
+  depends_on = [google_logging_project_exclusion.telemetry, google_project_iam_member.metric_writer, google_storage_bucket_iam_member.writer, google_billing_budget.telemetry]
 }
 
 resource "google_cloud_run_v2_service_iam_member" "tester" {
   count    = local.deploy_staging ? 1 : 0
-  project  = google_project.telemetry.project_id
+  project  = local.project_id
   location = var.region
   name     = google_cloud_run_v2_service.ingestion[0].name
   role     = "roles/run.invoker"
@@ -162,7 +201,7 @@ output "staging_ingestion_url" {
 # Keep deploy access separate from the synthetic test invoke and Monitoring viewer roles.
 resource "google_service_account" "deployment" {
   count        = var.staging_deployment_principal == null ? 0 : 1
-  project      = google_project.telemetry.project_id
+  project      = local.project_id
   account_id   = "telemetry-deploy"
   display_name = "Keyless staging image publisher and deployer"
   depends_on   = [google_project_service.telemetry]
@@ -177,7 +216,7 @@ resource "google_service_account_iam_member" "federated_deployer" {
 
 resource "google_artifact_registry_repository_iam_member" "publisher" {
   count      = length(google_service_account.deployment)
-  project    = google_project.telemetry.project_id
+  project    = local.project_id
   location   = var.region
   repository = google_artifact_registry_repository.staging[0].name
   role       = "roles/artifactregistry.writer"
@@ -186,7 +225,7 @@ resource "google_artifact_registry_repository_iam_member" "publisher" {
 
 resource "google_cloud_run_v2_service_iam_member" "deployer" {
   count    = local.deploy_staging ? length(google_service_account.deployment) : 0
-  project  = google_project.telemetry.project_id
+  project  = local.project_id
   location = var.region
   name     = google_cloud_run_v2_service.ingestion[0].name
   role     = "roles/run.developer"
@@ -198,4 +237,51 @@ resource "google_service_account_iam_member" "deployer_act_as" {
   service_account_id = google_service_account.ingestion[0].name
   role               = "roles/iam.serviceAccountUser"
   member             = "serviceAccount:${google_service_account.deployment[0].email}"
+}
+
+# The writer replaces one synthetic object per UTC hour using generation preconditions.
+# Keep data across service shutdown, without retaining historical object generations.
+resource "google_storage_bucket" "aggregates" {
+  count                       = var.environment == "staging" ? 1 : 0
+  project                     = local.project_id
+  name                        = "${local.project_id}-telemetry-synthetic"
+  location                    = var.region
+  uniform_bucket_level_access = true
+  public_access_prevention    = "enforced"
+  force_destroy               = false
+
+  soft_delete_policy {
+    retention_duration_seconds = 0
+  }
+
+  lifecycle_rule {
+    action {
+      type = "Delete"
+    }
+    condition {
+      age = 2
+    }
+  }
+
+  depends_on = [google_project_service.telemetry]
+}
+
+resource "google_project_iam_custom_role" "aggregates" {
+  count       = var.environment == "staging" ? 1 : 0
+  project     = local.project_id
+  role_id     = "framekitSyntheticAggregateWriter"
+  title       = "Framekit synthetic aggregate object writer"
+  permissions = ["storage.objects.get", "storage.objects.create", "storage.objects.delete"]
+  depends_on  = [google_project_service.telemetry]
+}
+
+resource "google_storage_bucket_iam_member" "writer" {
+  count  = local.deploy_staging ? 1 : 0
+  bucket = google_storage_bucket.aggregates[0].name
+  role   = google_project_iam_custom_role.aggregates[0].name
+  member = "serviceAccount:${google_service_account.ingestion[0].email}"
+}
+
+output "staging_aggregate_bucket" {
+  value = one(google_storage_bucket.aggregates[*].name)
 }

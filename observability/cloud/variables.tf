@@ -10,8 +10,22 @@ variable "project_id" {
   type = string
 }
 
+variable "use_existing_project" {
+  type    = bool
+  default = false
+  validation {
+    condition     = !var.use_existing_project || var.environment == "staging"
+    error_message = "An existing project can only be used for staging."
+  }
+}
+
 variable "folder_id" {
-  type = string
+  type    = string
+  default = null
+  validation {
+    condition     = var.use_existing_project || (var.folder_id != null && var.folder_id != "")
+    error_message = "A folder ID is required when Terraform creates the project."
+  }
 }
 
 variable "billing_account" {
@@ -58,8 +72,11 @@ variable "staging_tester" {
   default  = null
   nullable = true
   validation {
-    condition     = var.staging_tester == null ? true : can(regex("^serviceAccount:[^ :]+\\.iam\\.gserviceaccount\\.com$", var.staging_tester))
-    error_message = "Use one explicit staging test service account."
+    condition = var.staging_tester == null ? true : (
+      can(regex("^serviceAccount:[a-z][a-z0-9-]{4,28}[a-z0-9]@[a-z][a-z0-9-]{4,28}[a-z0-9]\\.iam\\.gserviceaccount\\.com$", var.staging_tester)) &&
+      !can(regex("^serviceAccount:telemetry-(deploy|ingest)@", var.staging_tester))
+    )
+    error_message = "Use one explicit staging test service account distinct from the runtime and deployer."
   }
 }
 
@@ -73,5 +90,18 @@ variable "staging_deployment_principal" {
       can(regex("^principal://iam\\.googleapis\\.com/projects/[0-9]+/locations/global/workloadIdentityPools/[a-z0-9-]+/subject/[^*]+$", var.staging_deployment_principal))
     )
     error_message = "Use one exact subject from a dedicated, restricted staging workload identity pool."
+  }
+}
+
+variable "notification_channels" {
+  type    = set(string)
+  default = []
+  validation {
+    condition = length(var.notification_channels) <= 5 && alltrue([
+      for channel in var.notification_channels :
+      startswith(channel, "projects/${var.project_id}/notificationChannels/") &&
+      can(regex("^projects/[^/]+/notificationChannels/[0-9]+$", channel))
+    ])
+    error_message = "Supply up to five approved Monitoring email channels from this project."
   }
 }

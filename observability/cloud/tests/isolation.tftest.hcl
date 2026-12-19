@@ -3,6 +3,12 @@ mock_provider "google" {
   mock_resource "google_project" {
     defaults = { number = "123456789012" }
   }
+  mock_data "google_project" {
+    defaults = {
+      number          = "234567890123"
+      billing_account = "000000-000000-000000"
+    }
+  }
   mock_resource "google_service_account" {
     defaults = {
       email = "telemetry-ingest@framekit-test.iam.gserviceaccount.com"
@@ -28,7 +34,7 @@ run "production_has_no_service_or_deployment_identity" {
   }
 
   assert {
-    condition     = length(google_cloud_run_v2_service.ingestion) == 0 && length(google_service_account.ingestion) == 0 && length(google_service_account.deployment) == 0
+    condition     = length(google_cloud_run_v2_service.ingestion) == 0 && length(google_service_account.ingestion) == 0 && length(google_service_account.deployment) == 0 && length(google_storage_bucket.aggregates) == 0 && length(google_storage_bucket_iam_member.writer) == 0
     error_message = "Production must have no ingestion service or writer."
   }
 
@@ -96,4 +102,67 @@ run "production_rejects_a_candidate" {
   }
 
   expect_failures = [var.staging_image]
+}
+
+run "staging_can_use_an_existing_project" {
+  command = plan
+
+  variables {
+    environment          = "staging"
+    use_existing_project = true
+    folder_id            = null
+  }
+
+  assert {
+    condition = (
+      length(google_project.telemetry) == 0 &&
+      google_project_service.telemetry["logging.googleapis.com"].project == var.project_id &&
+      google_billing_budget.telemetry.budget_filter[0].projects == toset(["projects/234567890123"]) &&
+      length(google_cloud_run_v2_service.ingestion) == 0
+    )
+    error_message = "Existing staging must use the supplied project and its number without managing the project or activating ingestion."
+  }
+}
+
+run "existing_project_requires_the_configured_billing_account" {
+  command = plan
+
+  variables {
+    environment          = "staging"
+    use_existing_project = true
+    billing_account      = "111111-111111-111111"
+  }
+
+  expect_failures = [data.google_project.existing]
+}
+
+run "production_rejects_an_existing_staging_project" {
+  command = plan
+
+  variables {
+    environment          = "production"
+    use_existing_project = true
+  }
+
+  expect_failures = [var.use_existing_project]
+}
+
+run "deployer_cannot_invoke" {
+  command = plan
+  variables {
+    environment    = "staging"
+    staging_image  = "us-central1-docker.pkg.dev/framekit-test/telemetry/ingestion@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    staging_tester = "serviceAccount:telemetry-deploy@framekit-test.iam.gserviceaccount.com"
+  }
+  expect_failures = [var.staging_tester]
+}
+
+run "runtime_cannot_invoke" {
+  command = plan
+  variables {
+    environment    = "staging"
+    staging_image  = "us-central1-docker.pkg.dev/framekit-test/telemetry/ingestion@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    staging_tester = "serviceAccount:telemetry-ingest@framekit-test.iam.gserviceaccount.com"
+  }
+  expect_failures = [var.staging_tester]
 }
