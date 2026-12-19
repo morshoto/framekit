@@ -1479,6 +1479,8 @@
         "package"
       ],
       "requires": [
+        "ffmpeg",
+        "ffprobe",
         "npm",
         "pnpm",
         "python3"
@@ -1487,7 +1489,9 @@
       "evidence": "process",
       "dependsOn": [
         "apps/cli",
-        "apps/mcp-server"
+        "apps/mcp-server",
+        "adapters/final-cut/typescript",
+        "observability/local"
       ],
       "platforms": [
         "darwin",

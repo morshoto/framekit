@@ -11,7 +11,23 @@ export class FileCanonicalRecoveryGuard implements CanonicalRecoveryGuard {
 
   public constructor(private readonly path: string) {}
 
+  private async requireAbsent(path: string): Promise<void> {
+    try {
+      await lstat(path);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+      throw new Error("FINAL_CUT_CANONICAL_RECOVERY_REQUIRED: cannot inspect sender evidence", { cause: error });
+    }
+    throw new Error("FINAL_CUT_CANONICAL_RECOVERY_REQUIRED: conflicting sender evidence exists");
+  }
+
+  private async checkSender(): Promise<void> {
+    await this.requireAbsent(this.path + ".active");
+    await this.requireAbsent(this.path + ".lock");
+  }
+
   public async assertClear(): Promise<void> {
+    await this.checkSender();
     try {
       await lstat(this.path);
     } catch (error) {
@@ -35,7 +51,7 @@ export class FileCanonicalRecoveryGuard implements CanonicalRecoveryGuard {
   public async inspectNativeReservation(): Promise<{ reservationId: string; operation: string } | undefined> {
     let handle;
     try {
-      handle = await open(this.path, constants.O_RDONLY | constants.O_NOFOLLOW);
+      handle = await open(this.path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
       const info = await handle.stat();
       if (!info.isFile() || info.size > 16_384) throw new Error("invalid reservation file");
       const contents = await handle.readFile("utf8");
@@ -49,7 +65,7 @@ export class FileCanonicalRecoveryGuard implements CanonicalRecoveryGuard {
       }
       return { reservationId: createHash("sha256").update(contents).digest("hex"), operation: record.operation };
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") { await this.checkSender(); return undefined; }
       throw new Error("FINAL_CUT_CANONICAL_RECOVERY_REQUIRED: cannot inspect native reservation", { cause: error });
     } finally {
       await handle?.close();
@@ -60,6 +76,7 @@ export class FileCanonicalRecoveryGuard implements CanonicalRecoveryGuard {
   public async beginNative(operation: string, context?: NativeMaterializationRecoveryContext | NativePublishRecoveryContext): Promise<{ readonly reservationId: string; markDispatchPossible(): Promise<void>; bindRecoveryContext(context: NativeMaterializationRecoveryContext | NativePublishRecoveryContext): Promise<void>; release(): Promise<void> }> {
     if (!/^[a-z][a-z0-9.-]{0,127}$/.test(operation)) throw new Error("INVALID_OPERATION: invalid native reservation operation");
     if (context && !validRecoveryContext(context, operation)) throw new Error("INVALID_OPERATION: invalid native recovery context");
+    await this.checkSender();
     await mkdir(dirname(this.path), { recursive: true, mode: 0o700 });
     const owner = randomUUID();
     let version = context ? 3 : 2;
@@ -79,12 +96,19 @@ export class FileCanonicalRecoveryGuard implements CanonicalRecoveryGuard {
     let dispatchPossible = false;
     let reservationId = createHash("sha256").update(contents).digest("hex");
     let bindingStarted = false;
+    const requireOriginalIntent = async () => {
+      const evidence = await this.inspectNativeRecoveryEvidence();
+      if (evidence.reservation?.reservationId !== reservationId || evidence.sender.status !== "untracked") {
+        throw new Error("FINAL_CUT_CANONICAL_RECOVERY_REQUIRED: reservation or sender evidence changed");
+      }
+    };
     return { get reservationId() { return reservationId; }, markDispatchPossible: async () => {
       if (released || dispatchPossible) throw new Error("FINAL_CUT_CANONICAL_RECOVERY_REQUIRED: native dispatch boundary is unavailable");
       // Mark first: even a failed or interrupted write must never authorize release.
       dispatchPossible = true;
       let marker;
       try {
+        await requireOriginalIntent();
         marker = await open(`${this.path}.dispatch-${reservationId}`, "wx", 0o600);
         await marker.writeFile(JSON.stringify({ version: 1, reservationId, owner }) + "\n", "utf8");
         await marker.sync();
@@ -163,14 +187,16 @@ export class FileCanonicalRecoveryGuard implements CanonicalRecoveryGuard {
       // Block dispatch immediately, including while the filesystem release is pending.
       // A failed release remains closed instead of reopening the dispatch boundary.
       released = true;
-      await this.completeOwned(owner, version);
+      await requireOriginalIntent();
+      await this.requireAbsent(`${this.path}.dispatch-${reservationId}`);
+      await this.completeOwned(owner, version, contents);
     } };
   }
 
   public async inspectVersioned(): Promise<{ checkpointId: string; checkpoint: CanonicalRecoveryCheckpoint } | undefined> {
     let handle;
     try {
-      handle = await open(this.path, constants.O_RDONLY | constants.O_NOFOLLOW);
+      handle = await open(this.path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
       const info = await handle.stat();
       if (!info.isFile() || info.size > 16_384) throw new Error("invalid checkpoint file");
       const contents = await handle.readFile("utf8");
@@ -196,7 +222,7 @@ export class FileCanonicalRecoveryGuard implements CanonicalRecoveryGuard {
           ...(typeof expectedRestoreDigest === "string" ? { expectedRestoreDigest } : {}) },
       };
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") { await this.checkSender(); return undefined; }
       throw new Error("FINAL_CUT_CANONICAL_RECOVERY_REQUIRED: cannot inspect recovery evidence", { cause: error });
     } finally {
       await handle?.close();
@@ -204,6 +230,7 @@ export class FileCanonicalRecoveryGuard implements CanonicalRecoveryGuard {
   }
 
   public async begin(checkpoint: CanonicalRecoveryCheckpoint): Promise<void> {
+    await this.checkSender();
     await mkdir(dirname(this.path), { recursive: true, mode: 0o700 });
     let handle;
     try {
@@ -225,11 +252,13 @@ export class FileCanonicalRecoveryGuard implements CanonicalRecoveryGuard {
     this.owner = undefined;
   }
 
-  private async completeOwned(owner: string, version: number): Promise<void> {
+  private async completeOwned(owner: string, version: number, expected?: string): Promise<void> {
     try {
       const info = await lstat(this.path);
       if (!info.isFile() || info.isSymbolicLink()) throw new Error("invalid checkpoint");
-      const record = JSON.parse(await readFile(this.path, "utf8")) as { version?: unknown; owner?: unknown };
+      const contents = await readFile(this.path, "utf8");
+      if (expected !== undefined && contents !== expected) throw new Error("reservation contents changed");
+      const record = JSON.parse(contents) as { version?: unknown; owner?: unknown };
       if (record.version !== version || record.owner !== owner) throw new Error("checkpoint ownership changed");
       await unlink(this.path);
     } catch (error) {
