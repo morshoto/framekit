@@ -356,7 +356,7 @@ export async function runMcp(args: string[], dependencies: McpStartupDependencie
         ? {
             FRAMEKIT_FINAL_CUT_HEADLESS: "1",
             FRAMEKIT_FINAL_CUT_NATIVE_WRITES: "0",
-            FRAMEKIT_AUTO_CONNECT: "1",
+            FRAMEKIT_AUTO_CONNECT: process.env.FRAMEKIT_AUTO_CONNECT === "0" ? "0" : "1",
           }
         : {}),
     },

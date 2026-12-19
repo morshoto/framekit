@@ -1,7 +1,99 @@
 # ADR 0676: Native recovery proof and legacy exclusion
 
-Status: **B — deferred for the current production integration**, 2026-11-04.
+Original status: **B — deferred for the current production integration**, 2026-11-04.
 Related: [#676](https://github.com/morshoto/framekit/issues/676), [#670](https://github.com/morshoto/framekit/issues/670), [#673](https://github.com/morshoto/framekit/pull/673).
+
+## Staged decision — 2026-12-19
+
+Proposed for independent review and maintainer acceptance under #676. This
+amends the original decision below. It grants no operational authority.
+
+| Route | L1 Safe Failure | L2 Assisted Recovery | L3 Autonomous Recovery |
+| --- | --- | --- | --- |
+| Guarded publish and materialization | GO for sender containment in one cooperating state domain, subject to #670 validation | NO-GO for release or continuation, including after matching readback | NO-GO |
+| Other native operations, including UI changes | Retain uncertain reservations. Entry checks alone cannot guarantee mutual exclusion. NO-GO for a claim of global safety | NO-GO | NO-GO |
+| Manual FCPXML | GO for offline preparation. Headed A/B/C BLOCKED under #1045 | Manual import cannot reconcile an earlier dispatch. NO-GO | NO-GO |
+| Independent headless projects, renders and artifact checks | GO on independent inputs and outputs, with ordinary revision and integrity checks | Framekit revision restoration stays local | No native authority |
+
+### L1 sender contract and operator procedure
+
+1. Before acquisition, reject invalid or stale intent locally. Only positively
+   inert preflight failures permit a corrected new request. Exclusive creation
+   reserves the shared checkpoint. Only its owner may release an unchanged
+   reservation before any possible dispatch. Interrupted acquisition, an
+   abandoned reservation or ambiguous ownership blocks conflicting work.
+2. Persist intent and mark possible dispatch before provider entry on guarded
+   routes. A marker write failure stops entry and retains uncertainty. Timeout,
+   lost response, crash, concurrent client, partial record or identity conflict
+   cannot justify retry, automatic Undo, takeover or release. Restart reads
+   existing evidence. A sender return, successful observation or settled job
+   does not rule out later receiver effects. Retention may be indefinite.
+3. On `FINAL_CUT_CANONICAL_RECOVERY_REQUIRED`, stop. Treat the outcome as
+   uncertain and never retry a possibly dispatched operation. Use `editor.native.recovery.inspect` and
+   `editor.native.recovery.evidence.inspect` with empty arguments against
+   the configured state. Preserve the reservation ID and redacted diagnostics.
+   `recovery-required` blocks conflicting work. An inspection error or
+   `unknown` also blocks it. `clear` describes only that instant and path.
+   Sender status cannot upgrade `nativeQuiescence: unproven` or
+   `recoveryEligibility: unavailable`. Escalate to #703 with the evidence.
+   Do not switch directory, client, library or target to continue native work.
+   Do not use headed preview as a local diagnostic.
+
+A blocked materialization job can report `retryable: true` and
+`providerRequested: false` when reservation acquisition fails. This describes
+the losing job only. It says nothing about the blocking operation. Consider
+a fresh authorized attempt only after confirming an acquisition race, no
+tracker or provider entry for the losing job, independently established safe
+completion of the winner, and fresh inspection showing no remaining blocker.
+The flags alone cannot prove these conditions. A failed marker write, partial
+acquisition or any uncertainty about dispatch remains blocked.
+
+The guard controls cooperating Framekit callers and local files. It assumes
+trusted storage and exclusive participation. It cannot constrain another
+writer, a restored queue, Final Cut, or work already delegated to another
+process. Loss or replacement of storage invalidates that assumption. Stop
+the affected route if the boundary is uncertain. Manual work needs separate
+session proof covering receiver, queues, storage and writers, plus explicit
+candidate, operation and target approvals. Native distribution stays NO-GO.
+
+### Promotion and stopping rules
+
+- **#670** owns deterministic faults and installed-package MCP evidence for
+  L1. #695 recorded the interface review, #696 added inspection, #697 tested
+  synthetic sender lifetimes and #702 retained uncertain intent. #590 owns
+  offline evidence identity and a separately blocked headed pilot.
+- **#703** may start L2 only after #676 review approves the receiver contract
+  below or a fence enforced at every effect, including restored work. Require
+  independent canonical verification, legacy exclusion, validated migration,
+  operator review and separate consent. Recheck under exclusion, then record
+  proof before idempotent release. Interruptions return to retained uncertainty.
+  Require crash, duplicate, stale target and concurrent writer controls plus
+  separately authorized headed validation per route before enablement.
+- **Historical v2 is independently NO-GO.** A quiet receiver and queued work
+  can leave identical sender bytes. A future epoch cannot certify that past
+  operation. Retain it under #703 unless independent evidence covers that
+  exact execution, outstanding delegates and all integrity checks.
+- **#902** parks L3 until L2 holds and automation proves monotonic decisions
+  across restart, concurrency, stale generations, corruption and interrupted
+  verification without redispatch or expanded authority. Reopen only on a new
+  documented receiver guarantee or enforceable effect boundary. First test
+  one delayed, already accepted old-generation action across restart in an
+  isolated model. Stop on any unchecked participant or late effect. A passing
+  model alone cannot authorize production.
+- **#899** owns roadmap decisions. #1045 requires actual preservation,
+  delivery and round-trip proof per claim. Neither an ADR nor L1 closes that
+  gate or the separate direct-editing gates.
+
+The [#902 counterexamples](https://github.com/morshoto/framekit/issues/902#issuecomment-7238081257)
+and [v2 analysis](https://github.com/morshoto/framekit/issues/902#issuecomment-7238751275)
+support this conservative decision. A local journal can serialize its own
+claims. It cannot recall preaccepted work. Draft #907 at `3aa33548` also
+needs a malformed generation control before relying on its positive results.
+The #901 surface comparison and #904 prior art provide no authenticated
+execution fence. These are historical and synthetic findings, with no new
+headed observations.
+
+## Original decision — 2026-11-04
 
 ## Decision and scope
 
