@@ -3451,6 +3451,7 @@
       "\"dissolve metadata verification rejects mismatched probe data and changed files\""
     ],
     "tests/integration/headless-renderer.test.ts": [
+      "\"uncut AAC preserves the onset of a quiet voiced burst at frame 15\"",
       "\"silent picture-in-picture follows source time, clips at canvas edges and rejects ambiguous layering\"",
       "\"connected stills preserve alpha, pixel position, layer order and frame boundaries\"",
       "\"FFmpeg renderer rejects a trailing primary video gap\"",
