@@ -86,6 +86,14 @@ headless suite includes artifact-first editing, verified
 Undo, FCPXML readback, and rendered-output test. Its result does not verify a
 manual handoff or any native Final Cut operation; record those separately.
 
+For Final Cut distribution, review the three candidate verdicts in
+[#1045](https://github.com/morshoto/framekit/issues/1045). The
+[offline contributor checks](./testing.md#offline-contributor-checks)
+cover fixtures and artifacts. If preservation, editable delivery or
+round-trip acceptance is blocked or inconclusive, keep Final Cut distribution
+at **NO-GO**. An artifact-only release requires a separate maintainer
+decision under [#899](https://github.com/morshoto/framekit/issues/899).
+
 For v0.2.2, artifact-first editing is the required delivery scope. The
 headless workflow and artifact generation gates must pass on the exact merged
 candidate, with independent restoration and output checks. Manual handoff,
