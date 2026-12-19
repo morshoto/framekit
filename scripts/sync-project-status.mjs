@@ -197,6 +197,7 @@ export function createProjectStatusClient({
 	projectNumber = 3,
 	apiUrl = 'https://api.github.com',
 	fetchImpl = fetch,
+	sleep,
 }) {
 	if (!/^[^/]+\/[^/]+$/.test(repository)) throw new Error('GITHUB_REPOSITORY_INVALID');
 	if (!token) throw new Error('FRAMEKIT_PROJECT_TOKEN_REQUIRED');
@@ -209,7 +210,7 @@ export function createProjectStatusClient({
 		'X-GitHub-Api-Version': '2022-11-28',
 		'Content-Type': 'application/json',
 	};
-	const request = createGitHubRequestPolicy({ fetchImpl });
+	const request = createGitHubRequestPolicy({ fetchImpl, sleep });
 	const rest = (path, { method = 'GET', body, allowNotFound = false } = {}) => request(
 		`${apiRoot}/repos/${repository}${path}`,
 		{ method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) },
