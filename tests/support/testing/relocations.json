@@ -3344,7 +3344,8 @@
       "\"unavailable built-in media import does not create or release a reservation\"",
       "\"native import forwards the caller-approved target to file and directory preview\"",
       "\"native import preserves the exact approved target identifiers\"",
-      "\"uncertain Blade readback blocks subsequent native edits\""
+      "\"uncertain Blade readback blocks subsequent native edits\"",
+      "\"native MCP import binds approved bytes and a new exact Browser identity without retry\""
     ],
     "tests/integration/native.test.ts": [
       "\"native append Undo cannot verify same-duration wrong content\"",
@@ -3387,7 +3388,8 @@
       "\"native Blade rechecks the playhead after occurrence validation\"",
       "\"native Browser search only groups direct decorations within one observed item\"",
       "\"native Browser search refuses repeated opaque identifiers and ambiguous empty receipts\"",
-      "\"selected Browser verification rejects synthetic identity, sibling aliasing and truncated reads\""
+      "\"selected Browser verification rejects synthetic identity, sibling aliasing and truncated reads\"",
+      "\"native directory import rechecks later files against approved bytes during a batch\""
     ],
     "tests/integration/canonical-native-provider.test.ts": [
       "\"missing native methods reject single edits before checkpoint or dispatch\"",
