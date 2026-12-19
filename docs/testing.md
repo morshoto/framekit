@@ -731,6 +731,39 @@ disposable target, and records `sourceIdentity` with verified, failed,
 unavailable, or unrun statuses. It does not promote unavailable native
 capabilities into a successful result.
 
+### Rechecking detached QA evidence offline
+
+Use the existing private QA root and run ID. After a client disconnect,
+inspect the saved run first. The checkout CLI uses Node and tsx.
+
+```sh
+node --import tsx scripts/native-qa/cli.ts evidence-bundle "$QA_ROOT" "$QA_RUN_ID"
+node --import tsx scripts/native-qa/cli.ts assess-evidence-reuse "$QA_ROOT" "$QA_RUN_ID" assessment.json
+node --import tsx scripts/native-qa/cli.ts evidence-reuse "$QA_ROOT" "$QA_RUN_ID"
+```
+
+Supply `candidate` and a separately reviewed external `prior` as defined by
+`QaEvidenceReuseInput` in `scripts/native-qa/evidence-reuse.ts`. The caller
+must authenticate the original evidence and approval independently. The
+comparison checks consistency only. A local run cannot supply verified native
+proof. Preserve the report outside the checkout and pin its digest separately.
+
+Compare commit, tree, package, MCP, plugin, extension, operation, artifact,
+sources, target, runtime and semantic coverage. A mismatch invalidates reuse.
+A pending matching readback can suggest verification only with confirmed
+dispatch, authorization, created target and proven quiescence. Unknown
+dispatch or unproven quiescence requires retention and inspection. No
+assessment authorizes any operation. Headless and simulated evidence counts
+only for its own checks. Never promote it to headed acceptance.
+
+The write-once v2 assessment retains both identities and dispatch states.
+Identical retries return the saved result. Conflicts, local prior IDs and
+contradictory records fail closed. Preserve v1 reports as historical evidence.
+They lack the prior inputs needed for revalidation and appear as corrupt in
+the bundle. Do not overwrite them or repeat a native operation to fill gaps.
+Reassess only with independently reviewed source evidence. For offline
+regression testing, select the suites affected by changed inputs or coverage.
+
 ### Detached publisher status observation
 
 For an existing QA run with an uncertain publisher dispatch and recorded job

@@ -422,3 +422,53 @@ test("evidence bundle isolates corrupt or unsafe reuse record without hiding rem
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("an undispatched run cannot cite itself as verified prior proof", async t => {
+  const root = await makePrivateRoot();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await createOrInspectRun(root, runManifest);
+  await assert.rejects(recordQaEvidenceReuseAssessment(root, runManifest.qaRunId, {
+    candidate: candidateIdentity, prior: { ...verifiedNativePrior, qaRunId: runManifest.qaRunId },
+  }), /QA_REUSE_INPUT_INVALID/);
+  assert.equal(await readQaEvidenceReuseAssessment(root, runManifest.qaRunId), null);
+});
+
+test("different prior inputs yielding the same invalidation are conflicting evidence", async t => {
+  const root = await makePrivateRoot();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await createOrInspectRun(root, runManifest);
+  const prior = { ...verifiedNativePrior, identity: { ...candidateIdentity, sourceDigest: "a".repeat(64) } };
+  const record = (changes: Partial<QaPriorEvidenceRecord>) => recordQaEvidenceReuseAssessment(root,
+    runManifest.qaRunId, { candidate: candidateIdentity, prior: { ...prior, ...changes } });
+  const initial = await record({});
+  assert.deepEqual(initial.invalidatedFields, ["sourceDigest"]);
+  await assert.rejects(record({ identity: { ...prior.identity, sourceDigest: "b".repeat(64) } }), /QA_REUSE_EVIDENCE_CONFLICT/);
+  await assert.rejects(record({ dispatch: "NOT_DISPATCHED" }), /QA_REUSE_EVIDENCE_CONFLICT/);
+  assert.deepEqual(await record({}), initial);
+});
+
+test("readback recomputes verification-only eligibility and rejects incomplete historical records", async t => {
+  const root = await makePrivateRoot();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await createOrInspectRun(root, runManifest);
+  const value = await recordQaEvidenceReuseAssessment(root, runManifest.qaRunId, {
+    candidate: candidateIdentity, prior: { ...verifiedNativePrior, readbackStatus: "pending" },
+  });
+  for (const change of [{ priorQaRunId: runManifest.qaRunId }, { schemaVersion: 1 },
+    { priorDispatch: "NOT_DISPATCHED" }, { priorNativeQuiescence: "unproven" },
+    { priorIdentity: { ...candidateIdentity, sourceDigest: "a".repeat(64) } }, { readbackStatus: "failed" }]) {
+    await writeFile(join(root, runManifest.qaRunId, "evidence-reuse.json"), JSON.stringify({ ...value, ...change }));
+    await assert.rejects(readQaEvidenceReuseAssessment(root, runManifest.qaRunId), /QA_REUSE_EVIDENCE_CORRUPT/);
+  }
+});
+
+test("external proof cannot shadow a local run, even after the assessment was recorded", async t => {
+  const root = await makePrivateRoot();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await createOrInspectRun(root, runManifest);
+  const input = { candidate: candidateIdentity, prior: verifiedNativePrior };
+  await recordQaEvidenceReuseAssessment(root, runManifest.qaRunId, input);
+  await createOrInspectRun(root, { ...runManifest, qaRunId: verifiedNativePrior.qaRunId, sourceDigest: "d".repeat(64) });
+  await assert.rejects(readQaEvidenceReuseAssessment(root, runManifest.qaRunId), /QA_REUSE_EVIDENCE_CORRUPT/);
+  await assert.rejects(recordQaEvidenceReuseAssessment(root, runManifest.qaRunId, input), /QA_REUSE_INPUT_INVALID/);
+});
