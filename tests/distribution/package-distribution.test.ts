@@ -1,8 +1,11 @@
+import { once } from "node:events";
+import { createServer } from "node:net";
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -195,6 +198,36 @@ test("clean package analyzes registered headless media with configured providers
     assert.equal(await readFile(statePath, "utf8"), eligibleState);
     await assert.rejects(readFile(join(environment.FRAMEKIT_STATE_DIR, STAR_PROMPT_POLICY.storage.lockFileName)), { code: "ENOENT" });
 
+    // Exercise the shipped command itself with a real project and terminal.
+    const excluded = [
+      ...STAR_PROMPT_POLICY.suppressionEnvVars.ciIndicators,
+      ...STAR_PROMPT_POLICY.suppressionEnvVars.qaIndicators,
+      ...STAR_PROMPT_POLICY.suppressionEnvVars.optOutVars,
+    ];
+    const terminalEnv = Object.fromEntries(Object.entries(environment).filter(([key]) => !excluded.includes(key)));
+    const pty = fileURLToPath(new URL("../cli/star-prompt-pty.py", import.meta.url));
+    const exportArgs = (filename: string) => ["export", "fcpxml", "--project", projectId, "--output", join(directory, filename)];
+    const initial = { ...JSON.parse(eligibleState), successfulOperations: 4, successfulEditingOperations: 0 };
+    await writeFile(statePath, JSON.stringify(initial));
+    const runTerminal = (filename: string, reply: string, overrides = {}) => exec("python3", [
+      pty, "terminal", reply, executable, ...exportArgs(filename),
+    ], { env: { ...terminalEnv, ...overrides, TERM: "dumb" }, cwd: directory, timeout: 15_000 });
+    const ciExport = await runTerminal("ci.fcpxml", "", { CI: "1" });
+    assert.doesNotMatch(ciExport.stdout, /Enjoying Framekit/);
+    assert.deepEqual(JSON.parse(await readFile(statePath, "utf8")), initial);
+    const jsonExport = await exec(executable, [...exportArgs("automation.fcpxml"), "--json"], { env: terminalEnv, cwd: directory });
+    assert.equal(JSON.parse(jsonExport.stdout).artifact.verified, true);
+    assert.deepEqual(JSON.parse(await readFile(statePath, "utf8")), initial);
+    const terminalExport = await runTerminal("delivery.fcpxml", "2");
+    assert.equal(terminalExport.stderr, "");
+    assert.match(terminalExport.stdout, /Verified FCPXML.*Enjoying Framekit/s);
+    assert.match(await readFile(join(directory, "delivery.fcpxml"), "utf8"), /<fcpxml version="1.11">/);
+    const stored = JSON.parse(await readFile(statePath, "utf8"));
+    assert.equal(stored.successfulOperations, 5);
+    assert.equal(stored.successfulEditingOperations, 0);
+    assert.equal(stored.preference, "dont_ask_again");
+    assert.doesNotMatch((await runTerminal("another.fcpxml", "")).stdout, /Enjoying Framekit/);
+
     const speech = await invoke("speech.analyze", { projectId, mediaId });
     assert.equal(speech.words[0].text, "fixture");
     assert.equal(speech.sourceIdentity.sourceDigest, registered.resource.sourceDigest);
@@ -258,7 +291,7 @@ test("clean package analyzes registered headless media with configured providers
   } finally { await client?.close(); await transport?.close(); await rm(directory, { recursive: true, force: true }); }
 });
 
-test("clean local and global installs expose the supported CLI and MCP entrypoints", { timeout: 180_000 }, async () => {
+test("clean local and global installs expose the supported CLI and MCP entrypoints", { timeout: 180_000 }, async t => {
   const directory = await mkdtemp(join(os.tmpdir(), "framekit-package-smoke-"));
   let client: Client | undefined;
   let transport: StdioClientTransport | undefined;
@@ -266,6 +299,18 @@ test("clean local and global installs expose the supported CLI and MCP entrypoin
   try {
     const { archive } = await packageArtifact();
     await exec("npm", ["install", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund", archive], { cwd: directory });
+    const socketRoot = await mkdtemp("/tmp/framekit-probe-");
+    const socketPath = join(socketRoot, "probe.sock");
+    let probes = 0;
+    const sentinel = createServer(socket => { probes++; socket.destroy(); });
+    t.after(async () => {
+      if (sentinel.listening) await new Promise<void>(resolve => sentinel.close(() => resolve()));
+      await rm(socketRoot, { recursive: true, force: true });
+    });
+    sentinel.listen(socketPath);
+    await once(sentinel, "listening");
+    await verifyInstalledSafeFailure(directory, archive, socketPath, message => t.diagnostic(message));
+    assert.equal(probes, 0, "local inspection and headless editing must not probe a native receiver");
     const installedManifest = JSON.parse(
       await readFile(join(directory, "node_modules", "@morshoto", "framekit", "package.json"), "utf8"),
     ) as { version?: string };
@@ -386,3 +431,64 @@ test("clean local and global installs expose the supported CLI and MCP entrypoin
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+async function verifyInstalledSafeFailure(directory: string, archive: string, socketPath: string, diagnostic: (message: string) => void) {
+  const hash = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex");
+  diagnostic(`package sha256 ${hash(await readFile(archive))}`);
+  const state = join(directory, "state");
+  const pending = join(state, "canonical-recovery", "pending.json");
+  await mkdir(dirname(pending), { recursive: true });
+  const bytes = JSON.stringify({ version: 2, kind: "native-operation",
+    owner: "00000000-0000-4000-8000-000000000001", operation: "native.searchmedia" }) + "\n";
+  await writeFile(pending, bytes, { flag: "wx" });
+  const env = { PATH: process.env.PATH!, HOME: directory, FRAMEKIT_STATE_DIR: state, FRAMEKIT_FINAL_CUT_SOCKET: socketPath,
+    FRAMEKIT_AUTO_CONNECT: "0", FRAMEKIT_FINAL_CUT_NATIVE_WRITES: "0", FRAMEKIT_FINAL_CUT_HEADLESS: "1" };
+  const marker = pending + ".dispatch-" + hash(bytes);
+  for (const phase of ["initial", "restart", "partial", "orphan"]) {
+    if (phase === "orphan") {
+      // Model incomplete synthetic state without touching the user's reservation.
+      await writeFile(marker, "{", { flag: "wx" });
+      await rm(pending);
+    }
+    if (phase === "partial") await writeFile(pending, "{");
+    const client = new Client({ name: "safe-failure-test", version: "1" });
+    const transport = new StdioClientTransport({ command: join(directory, "node_modules", ".bin", "framekit"),
+      args: ["mcp", "--editor", "final-cut-live", "--headless"], cwd: directory, env, stderr: "pipe" });
+    try {
+      await client.connect(transport);
+      const inspect = await client.callTool({ name: "editor.native.recovery.inspect", arguments: {} });
+      const evidence = await client.callTool({ name: "editor.native.recovery.evidence.inspect", arguments: {} });
+      const payload = (result: typeof inspect) => JSON.parse((result.content as Array<{ text: string }>)[0]!.text);
+      assert.ok(!evidence.isError, JSON.stringify(evidence.content));
+      assert.equal(payload(evidence).nativeQuiescence, "unproven");
+      assert.equal(payload(evidence).recoveryEligibility, "unavailable");
+      if (phase === "partial" || phase === "orphan") {
+        assert.equal(payload(evidence).status, "unknown");
+        assert.equal(inspect.isError, true);
+        assert.equal(payload(inspect).code, "FINAL_CUT_CANONICAL_RECOVERY_REQUIRED");
+        assert.deepEqual(inspect._meta?.["framekit/recovery"], { outcome: "uncertain", retry: "never",
+          nextReadOnlyTool: "editor.native.recovery.inspect", requiresFreshApproval: true });
+      } else {
+        assert.equal(payload(inspect).status, "recovery-required");
+        assert.equal(payload(inspect).nativeReservation.reservationId, hash(bytes));
+        assert.equal(payload(evidence).reservation.reservationId, hash(bytes));
+        assert.equal(payload(evidence).dispatchState, "possibly-dispatched");
+        assert.deepEqual(payload(evidence).safeNextActions, ["inspect", "retain-reservation"]);
+        if (phase === "restart") {
+          const workload = await import(new URL("../../observability/local/qa-workload.mjs", import.meta.url).href);
+          const { artifact } = await workload.exerciseHeadless(client, env, directory, "safe-failure",
+            (_name: string, run: () => Promise<void>) => run(), { inspect: true, render: true });
+          assert.equal(hash(await readFile(join(directory, "export.fcpxml"))), artifact.fcpxmlSha256);
+          assert.equal(hash(await readFile(join(directory, "render.mp4"))), artifact.renderSha256);
+        }
+      }
+    } finally { await client.close(); }
+    if (phase === "orphan") {
+      assert.equal(await readFile(marker, "utf8"), "{");
+      assert.deepEqual(await readdir(dirname(pending)), [basename(marker)]);
+      continue;
+    }
+    assert.equal(await readFile(pending, "utf8"), phase === "partial" ? "{" : bytes);
+    assert.deepEqual(await readdir(dirname(pending)), ["pending.json"]);
+  }
+}

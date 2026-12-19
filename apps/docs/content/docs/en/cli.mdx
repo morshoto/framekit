@@ -7,6 +7,7 @@
 | Command | Purpose |
 | --- | --- |
 | [`framekit help`](#framekit-help) | Show CLI usage and available commands. |
+| [`framekit export fcpxml --project PROJECT_ID --output NEW_FILE.fcpxml [--json]`](#framekit-export-fcpxml---project-project_id---output-new_filefcpxml---json) | Export the current revision of a Framekit project to a new, verified FCPXML file. |
 | [`framekit connect finalcut [--development] [--json]`](#framekit-connect-finalcut---development---json) | Check or establish the Final Cut Pro Workflow Extension connection. Passing --development builds and installs the development extension, which can reload Final Cut Pro. |
 | [`framekit doctor runtime [--json]`](#framekit-doctor-runtime---json) | Verify packaged Framekit runtime dependencies and local environment readiness. |
 | [`framekit support report [--json] [--output NEW_FILE]`](#framekit-support-report---json---output-new_file) | Generate a sanitized local diagnostics report for troubleshooting and support. |
@@ -23,6 +24,20 @@ Show CLI usage and available commands.
 
 ```sh
 framekit help
+```
+
+### `framekit export fcpxml --project PROJECT_ID --output NEW_FILE.fcpxml [--json]`
+
+Export the current revision of a Framekit project to a new, verified FCPXML file.
+
+| Option | Description |
+| --- | --- |
+| `--project PROJECT_ID` | Choose a project from the configured Framekit state directory. |
+| `--output NEW_FILE.fcpxml` | Write to a new FCPXML file. Existing files are preserved. |
+| `--json` | Print the artifact, revision provenance, and coverage as JSON. |
+
+```sh
+framekit export fcpxml --project PROJECT_ID --output ./delivery.fcpxml
 ```
 
 ### `framekit connect finalcut [--development] [--json]`

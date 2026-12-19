@@ -415,6 +415,24 @@
       "network": "none"
     },
     {
+      "path": "tests/adapters/final-cut/fcpxml-reconciliation.test.ts",
+      "owner": "adapters/final-cut/typescript",
+      "tags": [
+        "unit",
+        "contract"
+      ],
+      "requires": [],
+      "reviewed": true,
+      "evidence": "unit",
+      "dependsOn": [
+        "adapters/final-cut/typescript"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/adapters/final-cut/final-cut-assets.test.ts",
       "owner": "adapters/final-cut/typescript",
       "tags": [
@@ -1461,14 +1479,19 @@
         "package"
       ],
       "requires": [
+        "ffmpeg",
+        "ffprobe",
         "npm",
-        "pnpm"
+        "pnpm",
+        "python3"
       ],
       "reviewed": true,
       "evidence": "process",
       "dependsOn": [
         "apps/cli",
-        "apps/mcp-server"
+        "apps/mcp-server",
+        "adapters/final-cut/typescript",
+        "observability/local"
       ],
       "platforms": [
         "darwin",
@@ -4089,6 +4112,23 @@
       "dependsOn": [
         "scripts"
       ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/tooling/native-qa/evidence-reuse.test.ts",
+      "owner": "scripts",
+      "reviewed": true,
+      "tags": [
+        "unit"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "scripts"
+      ],
+      "requires": [],
       "platforms": [
         "any"
       ],
