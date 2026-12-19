@@ -10,11 +10,11 @@ export interface MusicLevelRequest {
   /** Speech windows relative to the decoded segment. Peak covers the full segment. */
   windows: TimeRange[];
 }
-export type MusicLevelReader = (input: MusicLevelRequest) => Promise<{
-  rms: number;
-  peak: number;
-  channels: 1 | 2;
-} | undefined>;
+export interface MusicLevelReader {
+  (input: MusicLevelRequest): Promise<{ rms: number; peak: number; channels: 1 | 2 } | undefined>;
+  /** Probe digest-bound source streams. An audio track with silent PCM still counts as audio. */
+  verifyVisualOnly?(source: MediaSourceIdentity): Promise<boolean>;
+}
 
 interface GainRequest {
   media: MediaSourceIdentity[];
@@ -50,13 +50,27 @@ export async function recommendMusicGain(input: GainRequest, read?: MusicLevelRe
   }
   const overlapSeconds = seconds(windows);
   if (overlapSeconds < 0.5) return unavailable("At least 0.5 seconds of speech overlap is required.");
-  const active = input.clips.filter((clip) => clip.enabled !== false && clip.role !== "title"
+  const overlapping = input.clips.filter((clip) => clip.enabled !== false && clip.role !== "title"
     && clip.start < placement.end && clip.start + clip.duration > placement.start);
-  const dialogue = active.find((clip) => clip.id === overlap.occurrenceId);
-  if (!dialogue || dialogue.role === "music" || dialogue.start > placement.start || dialogue.start + dialogue.duration < placement.end
-    || active.some((clip) => clip !== dialogue && clip.role !== "music")
-    || active.some((clip) => clip.fadeIn || clip.fadeOut || clip.noiseReductionDb || !Number.isFinite(clip.gainDb ?? 0))
-    || active.length > 9) return unavailable("Measure one enabled dialogue occurrence and up to eight static music beds.");
+  const dialogue = overlapping.find((clip) => clip.id === overlap.occurrenceId);
+  const active = overlapping.filter((clip) => clip === dialogue || clip.role === "music");
+  if (!dialogue || active.length > 9 || dialogue.role === "music" || dialogue.start > placement.start || dialogue.start + dialogue.duration < placement.end
+    || overlapping.some((clip) => clip.fadeIn || clip.fadeOut || clip.noiseReductionDb || !Number.isFinite(clip.gainDb ?? 0))) {
+    return unavailable("Measure one enabled dialogue occurrence and up to eight static music beds.");
+  }
+  const verified = new Set<string>();
+  for (const clip of overlapping) {
+    if (clip === dialogue || clip.role === "music") continue;
+    const sources = input.media.filter((item) => item.mediaId === clip.mediaId);
+    const source = sources[0];
+    if (dialogue.track !== 0 || clip.role !== "video" || !Number.isInteger(clip.track) || clip.track <= 0 || clip.attachedTo !== dialogue.id
+      || clip.gainDb !== undefined || clip.nativeAudioRole !== undefined || clip.fadeIn !== undefined || clip.fadeOut !== undefined
+      || sources.length !== 1 || !source?.sourceDigest || source.mediaKind === "audio"
+      || (!verified.has(source.mediaId) && await read.verifyVisualOnly?.(source) !== true)) {
+      return unavailable("Another overlapping source may contain audio. Verify that every overlay has only a video stream.");
+    }
+    verified.add(source.mediaId);
+  }
   const measure = async (role: MusicLevelRequest["role"], source: MediaSourceIdentity | undefined, clip?: Clip) => {
     if (!source?.sourceDigest || input.media.filter((item) => item.mediaId === source.mediaId).length !== 1) return;
     const start = clip ? Math.max(placement.start, clip.start) : placement.start;

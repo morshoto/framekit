@@ -74,3 +74,23 @@ test("uses the whole placement peak and withholds gains below the supported floo
   const unsafe = await recommendMusicGain(request, async ({ source }) => source.mediaId === "video" ? levels(0.1, 0.7079) : levels(0.1, 1));
   assert.equal(unsafe.status, "unavailable");
 });
+
+test("music measurement excludes only verified video-only overlays on the dialogue occurrence", async () => {
+  const source = { ...video, mediaId: "overlay", source: "logo.png", sourceDigest: "logo-digest" };
+  const overlay = { ...clip("logo", "video"), mediaId: "overlay", track: 2, attachedTo: "talk" };
+  const input = { ...request, media: [...request.media, source], clips: [...request.clips, overlay] };
+  const verified = Object.assign(reader(0.2), { verifyVisualOnly: async (item: { mediaId: string }) => item.mediaId === source.mediaId });
+  const baseline = await recommendMusicGain(request, reader(0.2));
+  const otherAnchor = { ...request.clips[0]!, track: 1 };
+  assert.equal((await recommendMusicGain({ ...input, clips: [otherAnchor, overlay] }, verified)).status, "unavailable");
+  assert.deepEqual(await recommendMusicGain(input, verified), baseline);
+  for (const invalid of [
+    { attachedTo: undefined }, { attachedTo: "other" }, { role: "audio" as const }, { track: 0 }, { track: 0.5 }, { mediaId: "missing" },
+    { gainDb: 0 }, { nativeAudioRole: "dialogue" }, { fadeOut: 1 },
+  ]) {
+    assert.equal((await recommendMusicGain({ ...input, clips: [...request.clips, { ...overlay, ...invalid }] }, verified)).status, "unavailable");
+  }
+  assert.equal((await recommendMusicGain(input, reader(0.2))).status, "unavailable");
+  assert.equal((await recommendMusicGain(input, Object.assign(reader(0.2), { verifyVisualOnly: async () => false }))).status, "unavailable");
+  assert.equal((await recommendMusicGain({ ...input, media: [...input.media, source] }, verified)).status, "unavailable");
+});

@@ -962,3 +962,18 @@ async function meanVolume(videoPath: string): Promise<number> {
   assert.ok(match, `volumedetect did not produce mean volume for ${videoPath}`);
   return Number(match[1]);
 }
+
+test("overlay exclusion requires a verified still or video stream with no audio track", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-overlay-audio-"));
+  try {
+    for (const [filename, audio] of [["picture.png", false], ["video.mp4", false], ["silent-audio.mp4", true]] as const) {
+      const path = join(directory, filename);
+      await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=blue:s=32x32:r=30:d=1",
+        ...(audio ? ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono:d=1"] : []),
+        ...(filename.endsWith(".png") ? ["-frames:v", "1"] : ["-c:v", "libx264"]), "-threads", "1", path]);
+      const source = { mediaId: "overlay", source: path, sourceDigest: createHash("sha256").update(await readFile(path)).digest("hex") };
+      assert.equal(await readMusicLevels.verifyVisualOnly?.(source), !audio, filename);
+      assert.equal(await readMusicLevels.verifyVisualOnly?.({ ...source, sourceDigest: "0".repeat(64) }), false);
+    }
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});

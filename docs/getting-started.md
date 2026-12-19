@@ -457,6 +457,9 @@ Review `musicPlan.gainRecommendation` for speech-window RMS levels, confidence,
 the proposed gain and estimated peak headroom. It requires at least 0.5 s of
 speech under one placement of up to 60 s within one VAD-covered occurrence.
 The local decoder supports one zero-offset mono or stereo stream per source.
+A still or picture-in-picture overlay attached to that occurrence can remain
+in place when a fresh probe verifies one video stream and no audio track.
+An audio track containing silence still counts as an audio track.
 The estimate includes occurrence gains and budgets conservatively for up to
 eight other static beds, including repeated music. Missing evidence, silence or
 an exhausted level budget can withhold a recommendation. The planner never
