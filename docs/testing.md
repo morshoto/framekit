@@ -954,6 +954,40 @@ while its upstream row response still refers to the pinned revision; it fails
 closed if that revision changes. Neither path establishes editorial quality or
 native acceptance.
 
+### Paired editorial listening and render checks
+
+Use two installed package roots (the directories containing `dist-package`),
+one from npm `@morshoto/framekit@0.3.2` and one from the local candidate tarball.
+Use Node, FFmpeg and ffprobe. In a disposable asset directory supply either or
+both of these public recordings. Missing recordings are reported as unsupported.
+A SHA-256 mismatch aborts the run.
+
+- `EN2002a.wav` from the EN2002a entry of `scripts/benchmarks/ai-editing/corpus.json`.
+- `sample-00.wav` from `extract-human-targets.py PARQUET human-timing-case.json NEW_DIR`
+  in that same benchmark directory. Use Python with PyArrow and verify the
+  download against `parquetSha256` in the case file before extraction.
+
+```sh
+bench=scripts/benchmarks/ai-editing
+node "$bench/run-paired-quality.mjs" INSTALLED_032 INSTALLED_CANDIDATE ASSETS NEW_RUN
+node "$bench/paired-review.mjs" --score NEW_RUN/review BALLOT.json
+```
+
+The first command uses isolated headless MCP projects and approves only
+the fixture edits after preview. Pass `-` for ASSETS to run synthetic timing
+markers alone. The case manifest pins the expected edits and tolerances.
+`report.json` distinguishes deliberately different edits from the same edit
+run on both packages. Markers test timing and signal retention. Neither those
+labels nor the scripted cuts measure speech recognition or planning accuracy.
+
+Reviewers open `NEW_RUN/review/index.html`, compare the original and randomized
+pair, then export local JSON. Keep `review-key.json` private until voting ends.
+The scoring command accepts multiple ballots from that run and reports missing
+reviews, ties, uncertainty and disagreements. Keep media and ballots local.
+To combine multiple local runs before voting, run
+`node "$bench/paired-review.mjs" NEW_REVIEW RUN1/review-cases.json RUN2/review-cases.json`
+with unique case IDs. That creates a new randomization and requires new ballots.
+
 ### Exploratory transcription screening
 
 For the exploratory, non-held-out AMI windows in

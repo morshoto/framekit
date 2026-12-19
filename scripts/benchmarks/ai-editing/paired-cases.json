@@ -1,0 +1,82 @@
+{
+  "version": 1,
+  "fps": 30,
+  "sampleRate": 48000,
+  "limits": { "boundaryFrames": 0, "pauseFrames": 1, "quietRms": 0.002, "minimumCorrelation": 0.85, "ptsSeconds": 0.0001, "audioPaddingSamples": 1024 },
+  "designation": "Half-open source frames. Diagnostic edits are prescribed for each package. Their differences test the benchmark and do not measure agent or planner improvement. Synthetic labels identify generated nonverbal markers, not perceived words.",
+  "cases": [
+    {
+      "id":"ami-open", "frames":900, "brief":"Compare the word edges around the repeated open with the original meeting.",
+      "natural":{"id":"EN2002a","filename":"EN2002a.wav","offset":60,"sha256":"a15017d0d3c871866971ee178052a0ce3a7e44d6fbf89fc23dcab326511b65f5",
+        "credit":"AMI Consortium / University of Edinburgh, The AMI Meeting Corpus, CC BY 4.0. Excerpt at 60–90 s, resampled and edited. https://groups.inf.ed.ac.uk/ami/corpus/ https://creativecommons.org/licenses/by/4.0/",
+        "reference":"#405 reported this six-frame edit clipped open. The two token ranges are automatic alignment estimates with conflicting ASR evidence, not verified word boundaries. Retain the full recording as control.",
+        "targetSeconds":[20.34,21.6]},
+      "words":[["open",610,615],["open",615,648]], "baseline":[610,616], "expectedRemoval":null
+    },
+    {
+      "id":"natural-onset", "frames":65, "brief":"Keep the whole word abstract in the read sentence.",
+      "natural":{"id":"EN_S001_A_001","filename":"sample-00.wav","offset":0,"sha256":"8b817f7f4869b27eaecf0d6a90c1b33e7a64ce208b927c31196d370d4b20b318","credit":"Haitong Sun, Stephen McIntosh, Kwanghee Choi, Eunjung Yeo, Daisuke Saito and Nobuaki Minematsu, Prosodic ABX, CC BY 4.0. Excerpt, resampled, padded and edited. https://huggingface.co/datasets/HaitongSUN/prosodic-abx https://creativecommons.org/licenses/by/4.0/","targetSeconds":[0.53,1.09]},
+      "words":[["abstract",15,33]], "baseline":[15,21], "expectedRemoval":null,
+      "referenceCaptions":[["I read the abstract before the full article.",0,65]]
+    },
+    {
+      "id":"natural-music", "frames":65, "brief":"Check the read sentence over a synthetic chord.",
+      "natural":{"id":"EN_S001_A_001","filename":"sample-00.wav","offset":0,"sha256":"8b817f7f4869b27eaecf0d6a90c1b33e7a64ce208b927c31196d370d4b20b318","credit":"Haitong Sun, Stephen McIntosh, Kwanghee Choi, Eunjung Yeo, Daisuke Saito and Nobuaki Minematsu, Prosodic ABX, CC BY 4.0. Excerpt, resampled, padded and mixed with generated tones. https://huggingface.co/datasets/HaitongSUN/prosodic-abx https://creativecommons.org/licenses/by/4.0/","targetSeconds":[0.53,1.09]},
+      "words":[["abstract",15,33]], "baseline":null, "musicAmplitude":0.025, "expectedRemoval":null,
+      "referenceCaptions":[["I read the abstract before the full article.",0,65]]
+    },
+    {
+      "id":"clipped-onset", "frames":645, "brief":"Retain both edges around the six-frame open regression. Marker equivalent.",
+      "words":[["please",590,609],["open",613,638]], "baseline":[610,616], "expectedRemoval":[610,612]
+    },
+    {
+      "id":"clipped-ending", "frames":90, "brief":"Keep the end of the first marker.",
+      "words":[["finish",8,33],["now",48,75]], "baseline":[29,45], "expectedRemoval":[34,45]
+    },
+    {
+      "id":"excessive-silence", "frames":120, "brief":"Reduce the two-second pause to 400 ms.",
+      "words":[["first",5,30],["next",90,115]], "baseline":null, "expectedRemoval":[36,84], "pause":[30,90,12]
+    },
+    {
+      "id":"dramatic-pause", "frames":120, "brief":"Preserve a deliberate two-second pause.",
+      "words":[["wait",5,30],["now",90,115]], "baseline":null, "expectedRemoval":null, "pause":[30,90,60]
+    },
+    {
+      "id":"breathing", "frames":90, "brief":"Preserve the soft breath between phrases.",
+      "words":[["before",5,25],["breath",32,47,0.018],["after",54,80]], "baseline":null, "expectedRemoval":null
+    },
+    {
+      "id":"filler", "frames":90, "brief":"Remove only the Japanese filler.",
+      "words":[["えっと",5,18],["今日は",25,45],["新しい機能を紹介します。",46,81]], "baseline":null, "expectedRemoval":[3,20], "correction":true
+    },
+    {
+      "id":"false-start", "frames":120, "brief":"Keep the complete Tokyo take.",
+      "words":[["I went to…",4,34],["I went to Tokyo.",45,110]], "baseline":null, "expectedRemoval":[2,37], "correction":true
+    },
+    {
+      "id":"corrected-take", "frames":150, "brief":"Use the corrected version number.",
+      "words":[["We released version",4,50],["two, sorry, version",55,99],["three.",105,137]], "baseline":null, "expectedRemoval":[52,102], "correction":true
+    },
+    {
+      "id":"corrected-japanese", "frames":105, "brief":"Keep the corrected day.",
+      "words":[["昨日、いや、",6,31],["一昨日の話ですが…",39,96]], "baseline":null, "expectedRemoval":[4,35], "correction":true
+    },
+    {
+      "id":"deliberate-repetition", "frames":90, "brief":"Keep both repetitions for emphasis.",
+      "words":[["very",4,21],["very",25,42],["important",45,76]], "baseline":null, "expectedRemoval":null
+    },
+    {
+      "id":"quiet-speech", "frames":90, "brief":"Keep low-level content.",
+      "words":[["keep",5,22],["quiet",27,48,0.012],["words",55,78]], "baseline":null, "expectedRemoval":null
+    },
+    {
+      "id":"music", "frames":90, "brief":"Check marker audibility over a sustained bed.",
+      "words":[["one",4,35],["two",48,77]], "musicAmplitude":0.06, "baseline":null, "expectedRemoval":null
+    },
+    {
+      "id":"dense-captions", "frames":60, "brief":"Preserve every cue in the reference. This control measures audio and frames only.",
+      "words":[["one",4,10],["two",10,16],["three",16,22],["four",22,28],["five",28,36]],
+      "referenceCaptions":[["one two",4,16],["three four",16,28],["five",28,36]], "baseline":null, "expectedRemoval":null
+    }
+  ]
+}
