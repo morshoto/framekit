@@ -21,3 +21,27 @@ test('states the native extension deployment target separately from its build SD
   assert.match(guide, /macOS 15\.0/);
   assert.match(guide, /macOS 15\.5 SDK/);
 });
+
+test('both installation paths pin the headless server and keep native downloads out of v0.3.2', async () => {
+  for (const locale of ['en', 'ja']) {
+    const install = await read(`../content/docs/${locale}/installation.mdx`);
+    assert.match(install, /npx -y @morshoto\/framekit@0\.3\.2 mcp --headless/);
+    const native = await read(`../content/docs/${locale}/final-cut-pro.mdx`);
+    for (const page of [install, native]) {
+      assert.match(page, locale === 'en'
+        ? /v0\.3\.2 does not ship (?:a |the )?Workflow Extension/
+        : /v0\.3\.2 では Workflow Extension を配布していません/);
+      assert.doesNotMatch(page, /releases\/(?:latest|download\/v0\.3\.2)/);
+    }
+  }
+});
+
+test('headless guides distinguish approved MCP edits from document APIs and direct edits', async () => {
+  for (const locale of ['en', 'ja']) {
+    const guide = await read(`../content/docs/${locale}/headless-editing.mdx`);
+    for (const name of ['headless.edit.approved-preview', 'headless.edit.approved-execute',
+      'headless.edit.execute', '@morshoto/framekit/fcpxml', 'FileInterchangeRevisionStore']) {
+      assert.ok(guide.includes(name), `${locale}: missing ${name}`);
+    }
+  }
+});

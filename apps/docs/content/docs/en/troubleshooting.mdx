@@ -24,9 +24,11 @@ The report includes the package version, platform family, and fixed result codes
 
 ## Final Cut bridge not ready
 
+**Framekit v0.3.2** ships no Workflow Extension. Continue with [headless editing](/en/docs/headless-editing/). The connection checks below apply only to versions with a matching native build.
+
 **Symptoms:** the bridge is disconnected, or a connected editor lacks an expected capability. The extension may not be running or may not match the installed version.
 
-**Diagnostic:** Run `npx -y @morshoto/framekit doctor finalcut` (npx may download the published package into its cache), then inspect `connection.status` and `editor.inspect`. A ready metadata connection alone does not prove a canonical timeline or write capability. Inspect build alignment (`preflight.buildAlignment`) and native handoff readiness when reported: a runtime and extension version mismatch can block native handoff even while the connection is ready. Install matching release components and recheck; do not proceed with a blocked handoff. Follow [Final Cut Pro](/en/docs/final-cut-pro/) for extension setup. Stop if the required capability is unavailable.
+**Diagnostic:** Run `framekit doctor finalcut` with the matching CLI (npx may download the published package into its cache), then inspect `connection.status` and `editor.inspect`. A ready metadata connection alone does not prove a canonical timeline or write capability. Inspect build alignment (`preflight.buildAlignment`) and native handoff readiness when reported: a runtime and extension version mismatch can block native handoff even while the connection is ready. Install matching release components and recheck; do not proceed with a blocked handoff. Follow [Final Cut Pro](/en/docs/final-cut-pro/) for extension setup. Stop if the required capability is unavailable.
 
 If the native path reports `FINAL_CUT_NATIVE_PERMISSION_REQUIRED`, inspect the MCP host's Accessibility and Automation permissions for Final Cut Pro in macOS Privacy & Security settings. The candidate maps authorization errors to this symptom; a permission change is a system setting change and should be made only for a host you trust. Changing permissions does not resolve an already dispatched, uncertain native edit: stop and preserve its evidence as described below. See the [candidate native error mapping](https://github.com/morshoto/framekit/blob/2f6f03b6a0cba5b5cb5d4a3ea0f44c3ffa9cdf6c/adapters/final-cut/typescript/src/native.ts).
 

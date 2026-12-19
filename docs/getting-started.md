@@ -1,8 +1,24 @@
 # Getting started
 
-Framekit can run as a local MCP server for deterministic headless editing or
-connect to an explicitly configured Final Cut provider. Start with the
-headless fixture; it does not launch or activate Final Cut Pro.
+Framekit v0.3.2 runs locally without Final Cut Pro. For a stdio MCP client,
+use Node.js 20 or newer and configure this server command once the version
+is available on npm. Install FFmpeg and ffprobe for video work.
+
+```sh
+npx -y @morshoto/framekit@0.3.2 mcp --headless
+```
+
+The headless server skips the automatic bridge connection by default.
+Keep `FRAMEKIT_AUTO_CONNECT=0` to explicitly disable it. Only
+`FRAMEKIT_AUTO_CONNECT=1` opts in to automatic connection in headless mode.
+The v0.3.2 package does not provide a Workflow Extension. Live Final Cut
+instructions below apply to separate development or compatible native builds.
+
+Use `headless.edit.approved-preview` and `headless.edit.approved-execute`
+when a timeline change requires explicit approval. The direct
+`headless.edit.execute` tool checks the revision without enforcing approval.
+Use the [JavaScript document API](./testing.md#reviewed-fcpxml-occurrence-mapping)
+for supported FCPXML reconciliation and saved-revision readback outside MCP.
 
 ## Development setup
 
@@ -864,12 +880,14 @@ codex plugin marketplace add morshoto/framekit
 Then open `/plugins`, install **Framekit**, and start a new Codex session. The
 published MCP server runs through `npx` and needs no repository checkout or
 manual `codex mcp add` command. The plugin can also be installed from its
-marketplace with `codex plugin add framekit@framekit`. The signed Workflow
-Extension is a separate release asset; install it from the matching
-[GitHub release](https://github.com/morshoto/framekit/releases) when a live
-Final Cut connection is required.
+marketplace with `codex plugin add framekit@framekit`.
 
-Check connection readiness without starting MCP with:
+### Diagnostics for separate native builds
+
+Skip this section for v0.3.2. For a version that distributes a signed
+extension, use only the assets listed for that exact [GitHub release](https://github.com/morshoto/framekit/releases).
+Check that the npm package selected by `npx` matches the extension before
+running the connection diagnostic:
 
 ```sh
 npx -y @morshoto/framekit doctor finalcut

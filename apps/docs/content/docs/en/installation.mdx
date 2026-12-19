@@ -14,9 +14,15 @@ codex plugin marketplace add morshoto/framekit
 
 Open `/plugins` in Codex, install **Framekit**, and start a new Codex session. A checkout is not required.
 
-## Optional: connect Final Cut Pro
+## Pin the headless MCP server
 
-The Final Cut Workflow Extension is a separate release asset. When you need a live connection, obtain it from a matching [GitHub release](https://github.com/morshoto/framekit/releases); see [Final Cut Pro](/en/docs/final-cut-pro/) for connection and capability details.
+For a stdio client, use this command once v0.3.2 is available on npm. Install FFmpeg and ffprobe for local media and rendering.
+
+```sh
+npx -y @morshoto/framekit@0.3.2 mcp --headless
+```
+
+Framekit v0.3.2 does not ship a Workflow Extension. You can render video and export FCPXML without installing Final Cut Pro. See [handoff limits](/en/docs/final-cut-pro/).
 
 Continue to [Quick Start](/en/docs/quick-start/) to check your connection.
 
