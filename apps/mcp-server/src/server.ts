@@ -1,5 +1,4 @@
 import { prepareCaptionOperations } from "./caption-conflict.js";
-import { reviewedCutOperations, verifyReviewedCutReadback } from "./headless-decision-cut.js";
 import { HeadlessSessionEvidenceLedger } from "./headless-session-evidence.js";
 import { recordPossibleNativeDispatch, recordRetainedNativeReservation, withNativeReservationGuidance } from "./tools/recovery-guidance.js";
 import { registerValidatedTool } from "./tools/validated-tool.js";
@@ -87,6 +86,8 @@ import {
 } from "./materialization-jobs.js";
 import {
   HeadlessEditUncertainError,
+  reviewedCutOperations,
+  verifyReviewedCutReadback,
   externalEditOperations,
   externalEditPlanDigest,
   verifyExternalEditExportable,
@@ -1655,6 +1656,30 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     expectedRevision,
     operations: operations as TimelineIrEditOperation[],
   }, sequenceId)));
+
+  registerValidatedTool(server, "headless.feedback.preview", {
+    description: "Review a correction against the current verified headless render. Bind one occurrence and a half-open sequence frame range. Keep or reject without editing, or adjust with an explicit change. Review the diff and downstream moves before headless.edit.approved-execute with fresh approval.",
+    inputSchema: z.object({
+      ...briefTargetSchema,
+      renderId: z.string().min(1),
+      artifactDigest: z.string().regex(/^[a-f0-9]{64}$/).describe("observation.fileDigest from headless.render.reverify"),
+      occurrenceId: z.string().min(1), mediaId: z.string().min(1), sourceDigest: z.string().regex(/^[a-f0-9]{64}$/),
+      startFrame: z.number().int().nonnegative(), endFrame: z.number().int().positive(),
+      decision: z.enum(["keep", "reject", "adjust"]), reason: z.string().trim().min(1).max(400),
+      priorFeedbackUndoId: z.string().min(1).optional().describe("Immediate prior feedback undoId or seriesUndoId to extend a restorable series"),
+      change: z.discriminatedUnion("type", [
+        z.object({ type: z.literal("shorten-pause"), retainFrames: z.number().int().nonnegative() }).strict(),
+        z.object({ type: z.literal("restore-onset"), frames: z.number().int().positive() }).strict(),
+        z.object({ type: z.literal("keep-take"), retainedOccurrenceId: z.string().min(1) }).strict(),
+        z.object({ type: z.literal("music-gain"), gainDb: z.number().finite().min(-60).max(0) }).strict(),
+        z.object({ type: z.literal("caption-duration"), titleId: z.string().min(1), durationFrames: z.number().int().positive() }).strict(),
+      ]).optional(),
+    }).strict(),
+  }, async input => sessionResult(async () => {
+    const projects = requireHeadlessProjects();
+    if (!projects.previewFeedback) throw new Error("HEADLESS_FEEDBACK_UNAVAILABLE: this provider cannot bind verified renders");
+    return projects.previewFeedback(input);
+  }));
 
   registerValidatedTool(server, "headless.edit.approved-preview", {
     description: "Preview Timeline IR operations against the current headless revision without changing the timeline. Review warnings and changes, then ask for explicit approval before headless.edit.approved-execute.",

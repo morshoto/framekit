@@ -276,6 +276,9 @@ test("MCP instrumentation emits registry-conformant metrics for completed, rejec
     const invalidRes = await client.callTool({ name: "speech.analyze", arguments: {} });
     assert.equal(invalidRes.isError, true);
 
+    const invalidFeedback = await client.callTool({ name: "headless.feedback.preview", arguments: { reason: "private reviewer note" } });
+    assert.equal(invalidFeedback.isError, true);
+
     // 5. FCPXML export verified.
     const fcpxmlRes = await client.callTool({
       name: "headless.fcpxml.export",
@@ -338,6 +341,9 @@ test("MCP instrumentation emits registry-conformant metrics for completed, rejec
     assert.deepEqual(validateOtlpExportPayload(exporter.payloads[0]!, { mode: "local" }), { valid: true });
 
     const execPoints = collectCounterPoints(exporter.payloads, "framekit.mcp.tool.executions");
+    // Only the denied approval was counted. Feedback bypasses instrumentation, including input rejection.
+    assert.equal(sumMatching(execPoints, { tool_family: "headless", outcome: "invalid_input" }), 1);
+    assert.doesNotMatch(JSON.stringify(exporter.payloads), /private reviewer note/);
     assert.equal(sumMatching(execPoints, { tool_family: "connection", outcome: "ok", editor_mode: "fixture" }), 1);
     assert.equal(sumMatching(execPoints, { tool_family: "connection", outcome: "unavailable", editor_mode: "fixture" }), 1);
     assert.equal(sumMatching(execPoints, { tool_family: "skill", outcome: "ok", editor_mode: "fixture" }), 1);
