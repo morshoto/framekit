@@ -8,6 +8,7 @@ import { mapSpeechAnalysisToOccurrence } from "../speech/mapping.js";
 import { addRationalTimes, parseRational, subtractRationalTimes } from "../timeline/rational-time.js";
 import { readableLines, reviewCaptionTiming, validReadability } from "./caption-readability.js";
 import type { CaptionReadabilityPolicy, CaptionReadabilityReview } from "./caption-readability.js";
+import { bindCaptionInsertions, spansInsertion, type CaptionInsertionEvidence, type CaptionInsertionRequest } from "./caption-insertions.js";
 import { verifyAnalysisEvidence } from "./analysis-evidence.js";
 import type { AnalysisArtifactStore, AnalysisEvidenceContext, AnalysisRef, AnalysisSourceVerifier } from "./analysis-evidence.js";
 
@@ -19,6 +20,7 @@ export interface CaptionPlanRequest {
   occurrenceId: string;
   style: string;
   readability?: CaptionReadabilityPolicy;
+  insertions?: CaptionInsertionRequest[];
   maxWordsPerGroup: number;
   maxCharsPerLine: number;
   maxLines: number;
@@ -42,6 +44,7 @@ export interface CaptionWord {
 export interface CaptionGroup {
   lines: string[];
   readability?: CaptionReadabilityReview;
+  insertion?: CaptionInsertionEvidence;
   words: CaptionWord[];
   sequenceRange: TimeRange;
   emphasis: { wordIndex: number; reason: string }[];
@@ -165,12 +168,13 @@ export async function planCaptionGroups(
         confidence: item.word.confidence, sourceRange: item.sourceRange, sequenceRange: item.sequenceRange, frameAlignedRange: item.frameAlignedRange };
     }).sort((a, b) => a.sequenceRange.start - b.sequenceRange.start);
     if (omissions.some((index) => !allMapped.some((word) => word.wordIndex === index))) return { status: "unavailable", reason: "An omitted word is outside the mapped occurrence." };
+    const manual = bindCaptionInsertions(request, ref, clip, allMapped);
     const omittedWords = allMapped.filter((word) => omissions.includes(word.wordIndex));
     const mapped = allMapped.filter((word) => !omissions.includes(word.wordIndex));
     if (selected.some((index) => !mapped.some((word) => word.wordIndex === index))) return { status: "unavailable", reason: "An emphasized word is outside the mapped occurrence." };
     if (corrections.some((item) => !mapped.some((word) => word.wordIndex === item.wordIndex))) return { status: "unavailable", reason: "A corrected word is outside the mapped occurrence." };
     const separator = request.wordSeparator ?? (policy?.language === "ja" ? "" : " ");
-    const layout = (words: CaptionWord[]) => policy
+    const layout = (words: CaptionWord[]) => spansInsertion(words, manual) ? undefined : policy
       ? readableLines(words, separator, request.maxCharsPerLine, request.maxLines, policy.language)
       : wrap(words, separator, request.maxCharsPerLine, request.maxLines);
     let grouped: CaptionWord[][] = [];
@@ -223,7 +227,7 @@ export async function planCaptionGroups(
     if (corrections.length) warnings.push("User-supplied caption corrections require review and do not alter the pinned transcript; confidence refers to the original recognition.");
     if (mapped.some((word) => Math.abs(word.sequenceRange.start - word.frameAlignedRange.start) > 1e-9 || Math.abs(word.sequenceRange.end - word.frameAlignedRange.end) > 1e-9)) warnings.push("Word timing was rounded outward to the sequence frame grid.");
     if (allMapped.length === 0) warnings.push("No transcript words are available in this occurrence.");
-    else if (mapped.length === 0) warnings.push("All mapped transcript words were omitted; no caption titles are proposed.");
+    else if (!manual.length && mapped.length === 0) warnings.push("All mapped transcript words were omitted; no caption titles are proposed.");
     if (mapped.some((word) => word.confidence < 0.8)) warnings.push("Low-confidence transcript words require correction before use.");
     const groups: CaptionGroup[] = [];
     for (const words of grouped) {
@@ -237,6 +241,14 @@ export async function planCaptionGroups(
       if (!lines) return { status: "unsupported", reason: "Caption lines exceed the requested format." };
       const evidenceWords = sampledTiming ? words.map((word) => mapped.find((original) => original.wordIndex === word.wordIndex)!) : words;
       groups.push({ lines, words: evidenceWords, sequenceRange: range, emphasis: words.filter((word) => selected.includes(word.wordIndex)).map((word) => ({ wordIndex: word.wordIndex, reason: "Requested for human review; not automatic styling." })) });
+    }
+    if (manual.length) {
+      warnings.push("Reviewer-supplied text and timing are unverified estimates. Neither the pinned transcript nor VAD establishes these words or boundaries.");
+      groups.push(...manual);
+      groups.sort((left, right) => left.sequenceRange.start - right.sequenceRange.start);
+      if (groups.some((group, i) => i > 0 && groups[i - 1]!.sequenceRange.end > group.sequenceRange.start + 1e-9)) {
+        return { status: "unavailable", reason: "Manual timing conflicts with a regrouped caption." };
+      }
     }
     if (policy) {
       reviewCaptionTiming(groups, clip, snapshot.timeline.frameDuration, policy, separator);

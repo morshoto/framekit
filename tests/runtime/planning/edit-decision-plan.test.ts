@@ -1603,6 +1603,26 @@ test("measured music is pinned to VAD, reviewed gain and current source levels",
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
 
+test("a reviewed insertion requires evidence and protects missing speech from same-plan cuts", async () => {
+  const f = await fixture();
+  try {
+    const start = { value: "25", timescale: "10" };
+    const inserted = { text: "extra", sourceStartTime: start, sequenceStartTime: start, reviewed: true as const,
+      durationTime: { value: "5", timescale: "10" }, uncertaintySeconds: 0.2 };
+    const request = { ...f.request, caption: { ...f.request.caption, insertions: [inserted] } };
+    const missing = await createEditDecisionPlan({ ...request, speechRef: undefined, speechContext: undefined }, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    assert.equal(missing.status, "unavailable");
+    const result = await createEditDecisionPlan(request, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    assert.equal(result.status, "available");
+    if (result.status !== "available") return;
+    assert.ok(result.plan.decisions.some((item) => item.kind === "caption" && item.group.insertion?.text === "extra"));
+    assert.ok(!result.plan.decisions.some((item) => item.kind === "cut" && item.range.start < 3.2 && item.range.end > 2.3));
+    assert.ok(result.plan.decisions.some((item) => item.kind === "cut-unavailable" && /reviewer/i.test(item.rationale)));
+    const revised = { ...request, caption: { ...request.caption, insertions: [{ ...inserted, text: "changed" }] } };
+    assert.notEqual((await assertEditDecisionPlanCurrent(revised, result.plan, f.artifacts, verifyLocalMediaSource, f.briefStore)).status, "current");
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
+
 const quietCutReader = async () => ({ peak:0, rms:0, channels:1 as const });
 
 test("opt-in boundary refinement preserves partial words, binds the policy and never enlarges a deletion", async () => {
@@ -1756,4 +1776,362 @@ test("ranked cuts independently check the decoded peak and abstain on quiet spee
       assert.equal((await assertEditDecisionPlanCurrent(input,result.plan,f.artifacts,verifyLocalMediaSource,f.briefStore,read)).status,"stale");
     }
   } finally { await rm(f.dir,{recursive:true,force:true}); }
+});
+
+test("pause policy measures exact thresholds and preserves compliant and explicitly protected gaps", async () => {
+  const f = await fixture();
+  try {
+    const pausePolicy = { minimumGapSeconds:2, targetPauseSeconds:0.5 };
+    const run = (options: typeof pausePolicy & { protectedRanges?: {start:number;end:number}[] }) =>
+      createEditDecisionPlan({...f.request,pausePolicy:options},f.artifacts,verifyLocalMediaSource,f.briefStore,quietCutReader);
+    const accepted = await run(pausePolicy);
+    assert.equal(accepted.status,"available",JSON.stringify(accepted));
+    if (accepted.status !== "available") return;
+    const cut = accepted.plan.decisions.find(item => item.kind === "cut");
+    assert.ok(cut && cut.kind === "cut" && cut.pause);
+    assert.equal(cut.pause.kind,"sentence-break");
+    assert.equal(cut.pause.originalSeconds,2);
+    assert.equal(cut.pause.removedSeconds,1.5);
+    assert.equal(cut.pause.remainingSeconds,0.5);
+    assert.deepEqual([cut.range.start,cut.range.end],[2.2,3.7]);
+    assert.equal(cut.refinement?.status,"unchanged");
+    const changed = {...f.request,pausePolicy:{...pausePolicy,targetPauseSeconds:0.6}};
+    assert.equal((await assertEditDecisionPlanCurrent(changed,accepted.plan,f.artifacts,verifyLocalMediaSource,
+      f.briefStore,quietCutReader)).status,"stale");
+    for (const policy of [{...pausePolicy,minimumGapSeconds:2.001},
+      {...pausePolicy,protectedRanges:[{start:2,end:2.1}]}]) {
+      const held = await run(policy);
+      assert.equal(held.status,"available");
+      if (held.status !== "available") return;
+      assert.ok(!held.plan.decisions.some(d => d.kind === "cut"));
+    }
+    for (const invalid of [{...pausePolicy,targetPauseSeconds:2},{...pausePolicy,minimumGapSeconds:Infinity},
+      {...pausePolicy,protectedRanges:[{start:2.4,end:2.4}]}]) assert.equal((await run(invalid)).status,"unavailable");
+  } finally { await rm(f.dir,{recursive:true,force:true}); }
+});
+
+test("adjacent pauses stay independent, and breaths, non-speech beds and low-energy speech stay for review", async () => {
+  const f = await fixture();
+  try {
+    const words = [...f.record.speech.words,{text:"Again!",start:7,end:8,confidence:0.98}];
+    const speech = {...f.record.speech,words,vadSegments:words.map(({start,end}) => ({kind:"speech" as const,start,end}))};
+    const run = async (extra: {kind:"breath"|"speech";start:number;end:number}[], includeHesitations=false,
+      peak=0, role?: "music") => {
+      await f.index.save({...f.record,speech:{...speech,vadSegments:[...speech.vadSegments,...extra].sort((a,b) => a.start-b.start)}});
+      const speechRef = await pinAnalysisEvidence(f.index,f.artifacts,f.request.speechContext,verifyLocalMediaSource);
+      const vadRef = await pinAnalysisEvidence(f.index,f.artifacts,f.request.vadContext,verifyLocalMediaSource);
+      const snapshot = structuredClone(f.request.snapshot);
+      if (role) Object.assign(snapshot.timeline.clips[0]!,{role});
+      const request = {...f.request,snapshot,speechRef,vadRef,pausePolicy:{minimumGapSeconds:0.8,targetPauseSeconds:0.4,includeHesitations}};
+      const plan = await createEditDecisionPlan(request,f.artifacts,verifyLocalMediaSource,f.briefStore,async () => ({peak,rms:peak/2,channels:1}));
+      assert.equal(plan.status,"available",JSON.stringify(plan));
+
+      return plan.plan.decisions.filter(d => d.kind === "cut" || d.kind === "cut-unavailable");
+    };
+    const both = await run([],true);
+    assert.deepEqual(both.filter(d=> d.kind === "cut").map(d => [d.pause?.kind,d.range.start,d.range.end]),
+      [["sentence-break",2.2,3.8],["hesitation",5.2,6.8]]);
+    const defaults = await run([]);
+    assert.equal(defaults.filter(d=>d.kind === "cut").length,1);
+    assert.ok(defaults.some(d=>d.kind === "cut-unavailable" && d.pause?.kind === "hesitation"));
+    for (const kind of ["breath","speech"] as const) {
+      const plan = await run([{kind,start:2.8,end:3.1}],true);
+      assert.equal(plan.filter(d=>d.kind === "cut").length,1);
+      assert.ok(plan.some(d=>d.kind === "cut-unavailable" && d.pause?.kind === (kind==="breath" ? "breath" : "possible-speech")));
+    }
+    assert.ok(!(await run([],true,0.009)).some(d=>d.kind === "cut"));
+    assert.ok(!(await run([],true,0,"music")).some(d=>d.kind === "cut"));
+    for (const text of ["I went to...", "Wait…", "“Wait...”", "えっと・・・", "えっと。。。", "Wait . . ."]) {
+      words[0] = {...words[0]!,text};
+      assert.ok(!(await run([])).some(d=>d.kind === "cut"),text);
+      const optedIn = await run([],true);
+      assert.deepEqual(optedIn.filter(d=>d.kind === "cut").map(d=>d.pause?.kind),["hesitation","hesitation"]);
+    }
+  } finally { await rm(f.dir,{recursive:true,force:true}); }
+});
+
+test("a compliant gap, changed sources and impossible pause guards cannot authorize another shortening", async () => {
+  const f = await fixture();
+  try {
+    const frame = { value: "1001", timescale: "30000" };
+    const snapshot = structuredClone(f.request.snapshot);
+    snapshot.timeline.frameDuration = frame;
+    const clip = snapshot.timeline.clips[0]!;
+    clip.durationTime = {value:"270270",timescale:"30000"};
+    clip.duration = 9.009;
+    const pausePolicy = { minimumGapSeconds: 1, targetPauseSeconds: 0.6 };
+    const request = {...f.request,snapshot,pausePolicy};
+    const plan = await createEditDecisionPlan(request,f.artifacts,verifyLocalMediaSource,f.briefStore,quietCutReader);
+    assert.equal(plan.status,"available",JSON.stringify(plan));
+    if (plan.status !== "available") return;
+    const cut = plan.plan.decisions.find(d=>d.kind === "cut");
+    assert.ok(cut && cut.kind === "cut" && cut.pause);
+    assert.ok(cut.pause.remainingSeconds >= 0.6 && cut.pause.remainingSeconds < 0.6+1001/30000);
+    assert.equal(Number(cut.range.durationTime!.value) % 1001,0);
+    const guarded = await createEditDecisionPlan({...request,cutRefinement:{guardFrames:14,maxAdjustmentFrames:10}},
+      f.artifacts,verifyLocalMediaSource,f.briefStore,quietCutReader);
+    assert.equal(guarded.status,"available");
+    if (guarded.status === "available") assert.ok(!guarded.plan.decisions.some(d => d.kind === "cut"));
+    const shortened = [{start:1,end:2},{start:2.6,end:3.6}];
+    const speech = {...f.record.speech,words:f.record.speech.words.map((word,i) => ({...word,...shortened[i]!})),
+      vadSegments:shortened.map(range=>({...range,kind:"speech" as const}))};
+    await f.index.save({...f.record,speech});
+    const speechRef = await pinAnalysisEvidence(f.index,f.artifacts,f.request.speechContext,verifyLocalMediaSource);
+    const vadRef = await pinAnalysisEvidence(f.index,f.artifacts,f.request.vadContext,verifyLocalMediaSource);
+    const compliant = await createEditDecisionPlan({...request,speechRef,vadRef},f.artifacts,verifyLocalMediaSource,
+      f.briefStore,async () => { throw new Error("A compliant gap does not need decoding"); });
+    assert.equal(compliant.status,"available");
+    if (compliant.status === "available") assert.ok(!compliant.plan.decisions.some(d => d.kind === "cut"));
+    await writeFile(f.path,"source changed");
+    assert.equal((await assertEditDecisionPlanCurrent(request,plan.plan,f.artifacts,verifyLocalMediaSource,
+      f.briefStore,quietCutReader)).status,"stale");
+  } finally { await rm(f.dir,{recursive:true,force:true}); }
+});
+
+async function takeFixture(tokens: string[], confidence = 0.98, protectedIndex?: number) {
+  const f = await fixture();
+  const words = tokens.map((text,i) => tokens.length > 15
+    ? { text, start:(i*3+1)/10, end:(i*3+2)/10, confidence }
+    : { text, start:(i*6+2)/10, end:(i*6+5)/10, confidence });
+  const ranges = words.map(({start,end})=>({start,end,kind:"speech" as const}));
+  await f.index.save({...f.record,speech:{...f.record.speech,words,vadSegments:ranges,
+    ...(protectedIndex !== undefined ? {protectedSegments:[ranges[protectedIndex]!]} : {})}});
+  const speechRef = await pinAnalysisEvidence(f.index,f.artifacts,f.request.speechContext,verifyLocalMediaSource);
+  const vadRef = await pinAnalysisEvidence(f.index,f.artifacts,f.request.vadContext,verifyLocalMediaSource);
+  const request = {...f.request,speechRef,vadRef};
+  const run = async (selection?: {groupId:string; action:"keep-all"|"reject"|"retain-first"|"retain-second"|"remove-filler"}) => {
+    const takeReview = selection ? {selection} : {};
+    return createEditDecisionPlan({...request,takeReview},f.artifacts,verifyLocalMediaSource,f.briefStore);
+  };
+  return {...f,run,request};
+}
+
+test("take comparison identifies a restart and requires an explicit, bound retained alternative", async () => {
+  const f = await takeFixture(["Today","I","went","to...","I","went","to","Tokyo.","Next."]);
+  try {
+    const plan = await f.run();
+    assert.equal(plan.status,"available",JSON.stringify(plan));
+    if (plan.status !== "available") return;
+    const group = plan.plan.decisions.find(item=>item.kind === "take-review")?.group;
+    assert.ok(group);
+    assert.equal(group.kind,"false-start");
+    assert.equal(group.first.transcript,"I went to...");
+    assert.equal(group.second?.transcript,"I went to Tokyo.");
+    assert.equal(group.proposedRetention,"second");
+    assert.deepEqual(group.alternatives.map(option=>[option.action,option.retainedTranscript]),
+      [["retain-second","Today I went to Tokyo. Next."]]);
+    assert.equal(group.occurrenceId,"clip");
+    assert.equal(group.sourceDigest,f.request.speechRef.source.sourceDigest);
+    assert.equal(group.revision.id,f.request.revision.id);
+    assert.equal(group.confidence,0.98);
+    assert.equal(plan.plan.decisions.some(d => d.kind === "agent-cut"),false);
+    for (const action of ["keep-all","reject"] as const) {
+      const kept = await f.run({groupId:group.id,action});
+      assert.equal(kept.status,"available");
+      if (kept.status !== "available") return;
+      assert.ok(!kept.plan.decisions.some(d=>d.kind === "agent-cut"));
+      assert.notEqual(kept.plan.planDigest,plan.plan.planDigest);
+    }
+    const selected = await f.run({groupId:group.id,action:"retain-second"});
+    assert.equal(selected.status,"available",JSON.stringify(selected));
+    if (selected.status !== "available") return;
+    const cut = selected.plan.decisions.find(d => d.kind === "agent-cut");
+    assert.ok(cut && cut.kind === "agent-cut");
+    assert.equal(cut.takeGroupId,group.id);
+    assert.deepEqual([cut.range.start,cut.range.end],[0.8,2.3]);
+    assert.deepEqual(cut.refinement?.affectedWords.filter(w=>w.disposition === "requested-removal").map(w=>w.text),["I","went","to..."]);
+    assert.equal((await f.run({groupId:"sha256:"+"0".repeat(64),action:"retain-second"})).status,"unavailable");
+    assert.equal((await f.run({groupId:group.id,action:"retain-first"})).status,"unavailable");
+  } finally { await rm(f.dir,{recursive:true,force:true}); }
+});
+
+test("take comparisons preserve quoted speech, emphasis, key facts, low confidence and protected material", async () => {
+  for (const [tokens,kind,confidence,protectedIndex] of [
+    [["Today","we","released","version","two,","sorry,","version","three.","Next."],"correction"],
+    [["では","昨日、","いや、","一昨日の話ですが...","続き。"],"correction"],
+    [["Today.","Meet","Monday,","no,","Tuesday.","Next."],"correction"],
+    [["He","said","“I","went","to...","I","went","to","Tokyo.”","Then."],"false-start"],
+    [["It","is","very,","very","important."],"repetition"],
+    [["Start.","We","begin?","Retake.","We","begin.","Next."],"retake"],
+    [["Start.","Wait!","Retake.","Wait?","Next."],"retake"],
+    [["Start."," ‘Listen","I","went","to...","I","went","to","Tokyo.","Please.’"],"false-start"],
+    [["This","is","um","good."],"filler",0.5],
+    [["This","is","um","good."],"filler",0.98,2],
+  ] as const) {
+    const f = await takeFixture([...tokens],confidence,protectedIndex);
+    try {
+      const result = await f.run();
+      assert.equal(result.status,"available",JSON.stringify(result));
+      if (result.status !== "available") return;
+      const group = result.plan.decisions.find(d=>d.kind === "take-review" && d.group.kind === kind);
+      assert.ok(group && group.kind === "take-review",tokens.join(" "));
+      assert.deepEqual(group.group.actions,["keep-all","reject"]);
+      assert.equal(group.group.proposedRetention,"all");
+      assert.equal((await f.run({groupId:group.group.id,action:kind === "filler" ? "remove-filler" : "retain-second"})).status,"unavailable");
+    } finally { await rm(f.dir,{recursive:true,force:true}); }
+  }
+});
+
+test("a clear second recording permits either whole take, and a Japanese filler stays an observation until selected", async () => {
+  for (const [tokens,actions] of [
+    [["Start.","We","begin.","Retake.","We","begin.","Next."],["retain-first","retain-second"]],
+    [["では、","えっと、","今日は","新しい機能を紹介します。"],["remove-filler"]],
+  ] as const) {
+    const f = await takeFixture([...tokens]);
+    try {
+      const result = await f.run();
+      assert.equal(result.status,"available");
+      if (result.status !== "available") return;
+      const review = result.plan.decisions.find(d=>d.kind === "take-review");
+      assert.ok(review && review.kind === "take-review");
+      const requested = new Set<string>();
+      for (const action of actions) {
+        assert.ok(review.group.actions.includes(action));
+        const alternative: { retainedTranscript: string } | undefined = review.group.alternatives.find(option=>option.action===action);
+        assert.ok(alternative);
+        assert.equal(alternative.retainedTranscript,action==="remove-filler" ? "では、今日は" : "Start. We begin. Next.");
+        const selected = await f.run({groupId:review.group.id,action});
+        assert.equal(selected.status,"available",JSON.stringify(selected));
+        if (selected.status !== "available") return;
+        const cuts = selected.plan.decisions.filter(d=>d.kind === "agent-cut");
+        assert.equal(cuts.length,1);
+        requested.add(JSON.stringify(cuts[0]!.range));
+        assert.ok(cuts[0]!.refinement?.adjusted);
+      }
+      assert.equal(requested.size,actions.length);
+    } finally { await rm(f.dir,{recursive:true,force:true}); }
+  }
+});
+
+test("take review groups nested filler overlaps and protects a surrounding quotation or one-word emphasis", async () => {
+  for (const words of [
+    ["Start.","I","um","said...","I","um","said","yes.","Done."],
+    ["Start.","“Listen","I","went","to...","I","went","to","Tokyo.","Please.”"],
+    ["Listen.","Very...","very","good."],
+  ]) {
+    const f = await takeFixture(words);
+    try {
+      const result = await f.run();
+      assert.equal(result.status,"available");
+      if (result.status !== "available") return;
+      const groups = result.plan.decisions.filter(d=> d.kind === "take-review");
+      assert.equal(groups.length,1);
+      assert.deepEqual(groups[0]!.group.actions,["keep-all","reject"]);
+      if (words.includes("um")) assert.equal(groups[0]!.group.overlapping.length,2);
+    } finally { await rm(f.dir,{recursive:true,force:true}); }
+  }
+});
+
+test("take review protects nested quotations without suppressing a later unquoted filler", async () => {
+  const protectedCases = [
+    ["「『ここ』","えっと","次」"],
+    ["“He","said","‘hello’","um","again”"],
+    ['"He',"said","'hello'","um",'again"'],
+    ['"He',"said",String.raw`\"hello\"`,"um",'again"'],
+    ["「『ここ」","えっと","次』"],
+    ["“She’s","here","um","again.”"],
+    ["‘The","editors’","um","choice.’"],
+    ["'The","editors'","um","choice.'"],
+    ["'Start.'","'","This","um","line.","'"],
+  ];
+  const unquotedCases = [
+    ["「『ここ』です」","えっと","次"],
+    ["“He","said","‘hello’","again.”","um","next."],
+    ["It's","the","editors'","um","choice."],
+    ["‘It’s","clear.’","um","next."],
+  ];
+  for (const tokens of [...protectedCases,...unquotedCases]) {
+    const f = await takeFixture(tokens);
+    try {
+      const result = await f.run();
+      assert.equal(result.status,"available",JSON.stringify(result));
+      if (result.status !== "available") return;
+      const group = result.plan.decisions.find(d=>d.kind==="take-review" && d.group.kind==="filler");
+      assert.ok(group && group.kind==="take-review",tokens.join(" "));
+      const removal = await f.run({groupId:group.group.id,action:"remove-filler"});
+      const canRemove = group.group.actions.includes("remove-filler");
+      assert.equal(removal.status,canRemove ? "available" : "unavailable");
+      if (canRemove && removal.status==="available") assert.equal(removal.plan.decisions.filter(d=>d.kind==="agent-cut").length,1);
+      else assert.ok(group.group.reasons.includes("Keep quoted speech."));
+      assert.equal(canRemove,unquotedCases.includes(tokens),tokens.join(" "));
+    } finally { await rm(f.dir,{recursive:true,force:true}); }
+  }
+});
+
+test("required brief coverage, new analysis or another occurrence prevents a stale take selection", async () => {
+  const f = await takeFixture(["Here.","I","wa-","I","want","tea.","Done."]);
+  try {
+    const plain = await f.run();
+    assert.equal(plain.status,"available");
+    if (plain.status !== "available") return;
+    const group = plain.plan.decisions.find(d=>d.kind === "take-review")?.group;
+    assert.ok(group && group.actions.includes("retain-second"));
+    const takeReview = {selection:{groupId:group.id,action:"retain-second" as const}};
+    const input = {...f.request,takeReview};
+    const selected = await createEditDecisionPlan(input,f.artifacts,verifyLocalMediaSource,f.briefStore);
+    assert.equal(selected.status,"available");
+    if (selected.status !== "available") return;
+    const combined = {...input,agentCutProposals:[{startTime:{value:"8",timescale:"10"},durationTime:{value:"9",timescale:"10"},
+      intent:"semantic" as const,rationale:"Repeat the same deletion."}]};
+    assert.equal((await createEditDecisionPlan(combined,f.artifacts,verifyLocalMediaSource,f.briefStore)).status,"unavailable");
+    assert.equal((await createEditDecisionPlan({...input,pausePolicy:{minimumGapSeconds:1,targetPauseSeconds:0.4}},
+      f.artifacts,verifyLocalMediaSource,f.briefStore)).status,"unavailable");
+    const snapshot = structuredClone(f.request.snapshot);
+    snapshot.timeline.clips[0]!.id = "copy";
+    assert.equal((await createEditDecisionPlan({...input,snapshot,occurrenceId:"copy"},f.artifacts,verifyLocalMediaSource,f.briefStore)).status,"unavailable");
+    const different = {...input,cutRefinement:{guardFrames:2,maxAdjustmentFrames:0}};
+    assert.equal((await assertEditDecisionPlanCurrent(different,selected.plan,f.artifacts,verifyLocalMediaSource,f.briefStore)).status,"stale");
+    const brief = {...input.brief,requiredContent:["opening"],sourceCoverage:[{requirement:"opening",sourceId:"m",
+      sourceDigest:f.request.speechContext.source.sourceDigest,start:0,end:1.2}]};
+    const store = new JsonCreativeBriefStore(join(f.dir,"take-coverage.json"));
+    const draft = await store.create("p",brief);
+    await store.accept("p",draft.digest);
+    const required = {...input,brief,accepted:acceptCreativeBrief(brief)};
+    assert.equal((await createEditDecisionPlan(required,f.artifacts,verifyLocalMediaSource,store)).status,"unavailable");
+    const reviewed = await createEditDecisionPlan({...required,takeReview:{}},f.artifacts,verifyLocalMediaSource,store);
+    assert.equal(reviewed.status,"available",JSON.stringify(reviewed));
+    if (reviewed.status === "available") assert.deepEqual(reviewed.plan.decisions.find(d=>d.kind==="take-review")?.group.actions,["keep-all","reject"]);
+    await f.index.save(f.record);
+    const speechRef = await pinAnalysisEvidence(f.index,f.artifacts,f.request.speechContext,verifyLocalMediaSource);
+    const vadRef = await pinAnalysisEvidence(f.index,f.artifacts,f.request.vadContext,verifyLocalMediaSource);
+    assert.equal((await createEditDecisionPlan({...input,speechRef,vadRef},f.artifacts,verifyLocalMediaSource,f.briefStore)).status,"unavailable");
+  } finally { await rm(f.dir,{recursive:true,force:true}); }
+});
+
+test("unsupported VAD on the retained suffix blocks a take, even away from the proposed edges", async () => {
+  const tokens = ["Start.","We","need...","We","need","a","break.","Next."];
+  const f = await takeFixture(tokens);
+  try {
+    const words = tokens.map((text,i) => ({text,start:(i*6+2)/10,end:(i*6+5)/10,confidence:0.98}));
+    const vadSegments = words.map(({start,end},i) => ({start,end,kind:"speech" as const,confidence:i === 6 ? 0.2 : 0.99}));
+    await f.index.save({...f.record,speech:{...f.record.speech,words,vadSegments}});
+    const speechRef = await pinAnalysisEvidence(f.index,f.artifacts,f.request.speechContext,verifyLocalMediaSource);
+    const vadRef = await pinAnalysisEvidence(f.index,f.artifacts,f.request.vadContext,verifyLocalMediaSource);
+    const result = await createEditDecisionPlan({...f.request,speechRef,vadRef,takeReview:{}},f.artifacts,verifyLocalMediaSource,f.briefStore);
+    assert.equal(result.status,"available");
+    if (result.status !== "available") return;
+    const group = result.plan.decisions.find(d=>d.kind==="take-review")?.group;
+    assert.deepEqual(group?.actions,["keep-all","reject"]);
+    assert.ok(group?.reasons.some(reason => reason.includes("VAD")));
+  } finally { await rm(f.dir,{recursive:true,force:true}); }
+});
+
+test("a retake that exceeds either comparison boundary cannot be selected based on its shared prefix", async () => {
+  const twelve = "We will always be able to process the requested materials by Friday".split(" ");
+  const complete = [...twelve.slice(0,-1),"Friday."];
+  for (const tokens of [
+    ["Start.",...complete,"Retake.",...twelve,"unless","conditions","change.","Next."],
+    ["Start.","Perhaps",...complete,"Retake.",...complete,"Next."],
+  ]) {
+    const f = await takeFixture(tokens);
+    try {
+      const result = await f.run();
+      assert.equal(result.status,"available",JSON.stringify(result));
+      if (result.status !== "available") return;
+      const group = result.plan.decisions.find(d=>d.kind === "take-review")?.group;
+      assert.ok(group);
+      assert.deepEqual(group.actions,["keep-all","reject"]);
+      assert.ok(group.reasons.some(reason=>reason.includes("incomplete")));
+    } finally { await rm(f.dir,{recursive:true,force:true}); }
+  }
 });
