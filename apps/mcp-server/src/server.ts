@@ -1496,7 +1496,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   }, async ({ projectId }) => sessionResult(() => requireHeadlessProjects().open(projectId)));
 
   registerValidatedTool(server, "headless.project.inspect", {
-    description: "Inspect the current persisted Framekit Timeline IR and exact revision.",
+    description: "Inspect the current persisted Framekit Timeline IR, exact revision and optional timeline.project.brandKit. Use approved-preview with set-brand-kit to review project defaults.",
     inputSchema: { projectId: z.string().min(1) },
   }, async ({ projectId }) => sessionResult(() => requireHeadlessProjects().inspect(projectId)));
 

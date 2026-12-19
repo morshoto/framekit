@@ -769,6 +769,47 @@ pixels, more than 32 overlays, frames above 4096 × 2160 pixels in area or a
 output canvas. Export rejects mixed primary dimensions and combinations
 with titles or transitions. XML verification does not establish native import.
 
+### Set project brand defaults
+
+Read `timeline.project.brandKit` through `headless.project.inspect`. When
+absent, existing title defaults apply. To set it, send this operation in
+`headless.edit.approved-preview` at the inspected revision. Omit `logo` if
+you only need typography. Otherwise, register the image first.
+
+```json
+{
+  "type": "set-brand-kit",
+  "kit": {
+    "titleStyle": {
+      "color": "#fffaf0", "backgroundColor": "#102030",
+      "fontSize": 36, "alignment": "center"
+    },
+    "logo": {
+      "mediaId": "registered-logo",
+      "transform": { "scaleX": 0.5, "scaleY": 0.5, "positionX": 120, "positionY": 60 }
+    }
+  }
+}
+```
+
+Use six-digit hex colors, a positive font size up to 1024 pixels and optional
+`left`, `center` or `right` alignment. The background is an optional box behind
+the text. Preview resolves the server's configured title font and the logo
+digest. To require a specific face, supply the inspected `font` object with
+its family, style, PostScript name and digest. The renderer currently uses
+one configured face. A mismatch, missing glyph or missing asset blocks the
+operation. Review the resolved values before approving and executing.
+
+New `add-title` operations inherit defaults field by field. Explicit supported
+styles take precedence. To place a logo, use `add-brand-logo` with a new
+`id`, primary `attachedTo`, positive `track`, `startTime` and `durationTime`.
+An explicit `transform` replaces the logo transform. The same overlay limits
+apply. Review the resolved title and logo in the proposed timeline.
+Use `set-brand-kit` with `kit: null` to clear defaults. Changing or clearing
+the kit creates a new project revision and leaves existing placements and
+titles intact. Styled titles are headless-render only. FCPXML export and
+storyboard generation reject unsupported styling.
+
 ### Optional analysis providers
 
 Optional local analysis commands are selected with

@@ -110,6 +110,7 @@ export interface TimelineIrTitleStyle {
   fontFamily?: string;
   fontSize?: number;
   color?: string;
+  backgroundColor?: string;
   alignment?: "left" | "center" | "right";
 }
 
@@ -119,6 +120,12 @@ export interface TimelineIrTitleFont {
   style: string;
   postscriptName: string;
   digest: string;
+}
+
+export interface BrandKit {
+  titleStyle: { fontSize: number; color: string; backgroundColor?: string; alignment?: TimelineIrTitleStyle["alignment"] };
+  font: TimelineIrTitleFont;
+  logo?: { mediaId: string; sourceDigest: string; transform: TimelineIrTransform };
 }
 
 export interface TimelineIrTitle {
@@ -152,6 +159,7 @@ export interface TimelineIrCaption {
 export interface TimelineIr {
   schemaVersion: typeof TIMELINE_IR_SCHEMA_VERSION;
   project: {
+    brandKit?: BrandKit;
     id: string;
     name: string;
     binding?: TimelineIrBinding;
@@ -178,6 +186,8 @@ export interface TimelineIr {
 }
 
 export type TimelineIrEditOperation =
+  | { type: "set-brand-kit"; kit: BrandKit | null }
+  | { type: "add-brand-logo"; id: string; attachedTo: string; track: number; startTime: RationalTime; durationTime: RationalTime; transform?: TimelineIrTransform }
   | { type: "insert-occurrence"; occurrence: TimelineIrOccurrence; placement?: "append" | "insert" }
   | { type: "rename-occurrence"; occurrenceId: string; name: string }
   | { type: "trim-occurrence"; occurrenceId: string; sourceStartTime?: RationalTime; durationTime: RationalTime }
@@ -588,6 +598,7 @@ export function validateTimelineIr(timeline: TimelineIr): void {
     }
     validateBinding(resource.binding, `resource ${resource.id}.binding`);
   }
+  if (timeline.project.brandKit !== undefined) validateBrandKit(timeline, timeline.project.brandKit);
   requireObjectEntries(timeline.sequence.occurrences, "occurrence");
   const occurrenceIds = uniqueIds(timeline.sequence.occurrences.map((occurrence) => occurrence.id), "occurrence");
   for (const occurrence of timeline.sequence.occurrences) {
@@ -815,6 +826,8 @@ function applyOperation(timeline: TimelineIr, operation: TimelineIrEditOperation
   const occurrence = occurrenceId ? timeline.sequence.occurrences.find(({ id }) => id === occurrenceId) : undefined;
   if (![
     "add-marker",
+    "set-brand-kit",
+    "add-brand-logo",
     "insert-occurrence",
     "add-title",
     "remove-title",
@@ -824,6 +837,26 @@ function applyOperation(timeline: TimelineIr, operation: TimelineIrEditOperation
     throw new Error(`TIMELINE_IR_OPERATION_INVALID: occurrence not found: ${occurrenceId}`);
   }
   switch (operation.type) {
+    case "set-brand-kit": {
+      if (operation.kit === null) delete timeline.project.brandKit;
+      else {
+        validateBrandKit(timeline, operation.kit);
+        timeline.project.brandKit = structuredClone(operation.kit);
+      }
+      return;
+    }
+    case "add-brand-logo": {
+      const logo = timeline.project.brandKit?.logo;
+      if (!logo) throw new Error("BRAND_LOGO_UNAVAILABLE: set a registered logo before placement");
+      if (Object.keys(operation).some(key => !["type", "id", "track", "attachedTo", "startTime", "durationTime", "transform"].includes(key))) {
+        throw new Error("BRAND_LOGO_INVALID: unsupported placement field");
+      }
+      const { id, track, attachedTo, startTime, durationTime, transform } = operation;
+      return applyOperation(timeline, { type: "insert-occurrence", occurrence: {
+        id, name: id, track, attachedTo, startTime, durationTime, role: "video",
+        mediaId: logo.mediaId, transform: transform ?? logo.transform,
+      } });
+    }
     case "insert-occurrence": {
       if (timeline.sequence.occurrences.some(({ id }) => id === operation.occurrence.id)) {
         throw new Error(`TIMELINE_IR_OPERATION_INVALID: occurrence already exists: ${operation.occurrence.id}`);
@@ -922,7 +955,15 @@ function applyOperation(timeline: TimelineIr, operation: TimelineIrEditOperation
       const titles = timeline.sequence.titles ??= [];
       if (titles.some(({ id }) => id === operation.title.id)) throw new Error(`TIMELINE_IR_OPERATION_INVALID: title already exists: ${operation.title.id}`);
       validateTitle(operation.title);
-      titles.push(structuredClone(operation.title));
+      const title = structuredClone(operation.title);
+      const kit = timeline.project.brandKit;
+      if (kit) {
+        title.font ??= structuredClone(kit.font);
+        title.style = { ...kit.titleStyle, ...title.style };
+        validateBrandStyle(title.style);
+        validateTitle(title);
+      }
+      titles.push(title);
       recomputeSequenceDuration(timeline);
       return;
     }
@@ -978,21 +1019,52 @@ function validateMarker(marker: TimelineIrMarker): void {
   validateRational(marker.durationTime, `marker ${marker.id}.durationTime`, false);
 }
 
+function validateBrandStyle(style: TimelineIrTitleStyle): void {
+  if (!style || typeof style !== "object" || Array.isArray(style)
+      || Object.keys(style).some(key => !["fontSize", "color", "backgroundColor", "alignment"].includes(key))
+      || typeof style.color !== "string" || !/^#[0-9a-fA-F]{6}$/.test(style.color)
+      || style.backgroundColor !== undefined && (typeof style.backgroundColor !== "string" || !/^#[0-9a-fA-F]{6}$/.test(style.backgroundColor))
+      || !Number.isFinite(style.fontSize) || style.fontSize! <= 0 || style.fontSize! > 1024
+      || style.alignment !== undefined && !["left", "center", "right"].includes(style.alignment)) {
+    throw new Error("BRAND_STYLE_UNSUPPORTED: use #RRGGBB, a positive fontSize up to 1024 and optional alignment");
+  }
+}
+
+function validateBrandKit(timeline: TimelineIr, kit: BrandKit): void {
+  if (!kit || typeof kit !== "object" || Array.isArray(kit)
+      || Object.keys(kit).some(key => !["titleStyle", "font", "logo"].includes(key)) || !kit.font) {
+    throw new Error("BRAND_KIT_INVALID: expected titleStyle, resolved font and optional logo");
+  }
+  validateBrandStyle(kit.titleStyle);
+  validateFont(kit.font, "BRAND_FONT_INVALID");
+  if (kit.logo !== undefined) {
+    const logo = kit.logo;
+    const resource = timeline.resources.find(item => item.id === logo?.mediaId);
+    if (!logo || Object.keys(logo).some(key => !["mediaId", "sourceDigest", "transform"].includes(key))
+        || resource?.mediaKind !== "image" || !resource.sourceDigest || resource.sourceDigest !== logo.sourceDigest
+        || logo.transform?.rotationDegrees !== undefined) {
+      throw new Error("BRAND_LOGO_UNAVAILABLE: expected a digest-bound registered still and supported transform");
+    }
+    validateTransform(logo.transform, "BRAND_LOGO_INVALID");
+  }
+}
+
+function validateFont(font: TimelineIrTitleFont, field: string): void {
+  if (!font || typeof font !== "object" || Array.isArray(font)
+      || Object.keys(font).some((key) => !["family", "style", "postscriptName", "digest"].includes(key))
+      || ![font.family, font.style, font.postscriptName].every((value) => typeof value === "string" && value.trim())
+      || typeof font.digest !== "string" || !/^[a-f0-9]{64}$/.test(font.digest)) {
+    throw new Error(`${field} requires an identifiable face and SHA-256`);
+  }
+}
+
 function validateTitle(title: TimelineIrTitle): void {
   requireText(title.id, "title.id");
   requireText(title.text, `title ${title.id}.text`);
   validateRational(title.startTime, `title ${title.id}.startTime`, false);
   validateRational(title.durationTime, `title ${title.id}.durationTime`, true);
   if (!Number.isInteger(title.lane) || title.lane < 1) throw new Error(`TIMELINE_IR_INVALID: title ${title.id}.lane must be a positive integer`);
-  if (title.font !== undefined) {
-    const font = title.font;
-    if (!font || typeof font !== "object" || Array.isArray(font)
-      || Object.keys(font).some((key) => !["family", "style", "postscriptName", "digest"].includes(key))
-      || ![font.family, font.style, font.postscriptName].every((value) => typeof value === "string" && value.trim())
-      || typeof font.digest !== "string" || !/^[a-f0-9]{64}$/.test(font.digest)) {
-      throw new Error(`TIMELINE_IR_INVALID: title ${title.id}.font requires an identifiable face and SHA-256`);
-    }
-  }
+  if (title.font !== undefined) validateFont(title.font, `TIMELINE_IR_INVALID: title ${title.id}.font`);
   if (title.position && (![title.position.x, title.position.y].every(Number.isFinite)
     || ![title.position.x, title.position.y].every((value) => value >= -1 && value <= 1))) {
     throw new Error(`TIMELINE_IR_INVALID: title ${title.id}.position must use normalized coordinates in [-1, 1]`);
@@ -1001,6 +1073,10 @@ function validateTitle(title: TimelineIrTitle): void {
     if (title.style.fontFamily !== undefined) requireText(title.style.fontFamily, `title ${title.id}.style.fontFamily`);
     if (title.style.fontSize !== undefined && (!Number.isFinite(title.style.fontSize) || title.style.fontSize <= 0)) {
       throw new Error(`TIMELINE_IR_INVALID: title ${title.id}.style.fontSize must be positive`);
+    }
+    if (title.style.backgroundColor !== undefined && (typeof title.style.backgroundColor !== "string"
+        || !/^#[0-9a-fA-F]{6}$/.test(title.style.backgroundColor))) {
+      throw new Error("TIMELINE_IR_INVALID: title background requires #RRGGBB");
     }
     if (title.style.color !== undefined) requireText(title.style.color, `title ${title.id}.style.color`);
     if (title.style.alignment !== undefined && !["left", "center", "right"].includes(title.style.alignment)) {
