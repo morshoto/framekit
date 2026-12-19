@@ -621,6 +621,12 @@ and explicit failure reasons, and distinguishes valid empty detection from an
 unavailable detector. Generated speech fixtures still require some detected
 activity for readiness; interval presence alone is not an accuracy assessment.
 
+Readiness requires provider-observed coverage of each exact fixture range for
+both speech and source loudness. The generated clips have mono audio at the
+fixture sample rate. Missing audio clock or format evidence, mismatched format,
+and partial or inferred coverage leave `coverageVerified` false even when the
+provider returned measurements. Duplicate manifest entries fail before analysis.
+
 Exit code 0 means provider readiness only; code 2 records a blocked preflight,
 and code 1 reports an execution or fixture-integrity failure. Every report keeps
 native acceptance `not-run`, including a ready result. Expected-token matches

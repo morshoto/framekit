@@ -16,6 +16,7 @@ interface CapabilityResult {
 }
 
 interface SpeechResult extends CapabilityResult {
+  coverageVerified?: boolean;
   provider?: AnalyzerDescriptor;
   capability?: RevisionBoundSpeechAnalysis["capability"];
   transcript?: string;
@@ -26,6 +27,7 @@ interface SpeechResult extends CapabilityResult {
 }
 
 interface AudioResult extends CapabilityResult {
+  coverageVerified?: boolean;
   provider?: AnalyzerDescriptor;
   signalScope?: AudioAnalysis["signalScope"];
   sourceTimebase?: RationalTime;
@@ -60,7 +62,7 @@ export async function runAnalysisProviderPreflight(options: {
   audioAnalyzer?: AudioAnalyzer;
 }): Promise<AnalysisProviderPreflight> {
   const specBytes = await readFile(new URL("../tests/fixtures/codex-video-speech/fixture-spec.json", import.meta.url));
-  const spec = JSON.parse(specBytes.toString()) as { clips: Array<{
+  const spec = JSON.parse(specBytes.toString()) as { video: { sampleRate: number }; clips: Array<{
     id: string; filename: string; durationSeconds: number; requestedRange: [number, number]; expectedTokens: string[];
   }> };
   const manifest = JSON.parse(await readFile(join(options.fixtures, "fixture-manifest.json"), "utf8")) as {
@@ -68,8 +70,9 @@ export async function runAnalysisProviderPreflight(options: {
   };
   const sources = await Promise.all(spec.clips.map(async (clip) => {
     const source = join(resolve(options.fixtures), clip.filename);
-    const expected = manifest.assets.find((asset) => asset.filename === clip.filename)?.sha256;
-    if (!expected || !/^[a-f0-9]{64}$/.test(expected) || await digest(source) !== expected) {
+    const matches = manifest.assets.filter((asset) => asset.filename === clip.filename);
+    const expected = matches[0]?.sha256;
+    if (matches.length !== 1 || typeof expected !== "string" || !/^[a-f0-9]{64}$/.test(expected) || await digest(source) !== expected) {
       throw new Error("PREFLIGHT_SOURCE_CHANGED: fixture content does not match its recorded digest");
     }
     return { clip, source, expected };
@@ -101,6 +104,7 @@ export async function runAnalysisProviderPreflight(options: {
           const value = result.value;
           const tokens = value.words.flatMap(({ text }) => text.toLowerCase().match(/[a-z]+/g) ?? []);
           speech = {
+            coverageVerified: value.coverageProvenance === "provider" && exactRange(value.observedRange, range),
             status: "available", provider: value.provider, capability: value.capability,
             transcript: value.words.map(({ text }) => text).join(" "),
             expectedTokensMatched: clip.expectedTokens.every((token) => tokens.includes(token)),
@@ -116,6 +120,9 @@ export async function runAnalysisProviderPreflight(options: {
       if (options.audioAnalyzer?.descriptor?.version?.trim()) {
         const result = await analyze<AudioAnalysis>(client, "audio.analyze", args);
         audio = result.value && result.value.valid !== false ? {
+          coverageVerified: result.value.coverageProvenance === "provider" && exactRange(result.value.measuredRange, range)
+            && result.value.signalScope === "source" && result.value.sourceTimebase !== undefined
+            && result.value.signalFormat?.sampleRate === spec.video.sampleRate && result.value.signalFormat.channels === 1,
           status: "available", provider: result.value.provider, signalScope: result.value.signalScope,
           sourceTimebase: result.value.sourceTimebase, signalFormat: result.value.signalFormat,
           measuredRange: result.value.measuredRange, analyzedDurationSeconds: result.value.analyzedDurationSeconds,
@@ -136,10 +143,15 @@ export async function runAnalysisProviderPreflight(options: {
   }
   return {
     schemaVersion: 1, evidence: "headless-command-provider", nativeAcceptance: "not-run",
-    status: assets.every((asset) => asset.speech.status === "available" && asset.speech.expectedTokensMatched
-      && asset.vad.status === "available" && asset.vad.activityPresent && asset.audio.status === "available") ? "ready" : "blocked",
+    status: assets.every((asset) => asset.speech.status === "available" && asset.speech.expectedTokensMatched && asset.speech.coverageVerified
+      && asset.vad.status === "available" && asset.vad.activityPresent && asset.audio.status === "available" && asset.audio.coverageVerified) ? "ready" : "blocked",
     sourceIntegrity: "unchanged", fixtureSpecDigest: createHash("sha256").update(specBytes).digest("hex"), assets,
   };
+}
+
+// The synthetic fixture uses whole-second boundaries exactly representable on both source clocks.
+function exactRange(observed: TimeRange | undefined, requested: TimeRange): boolean {
+  return observed?.start === requested.start && observed.end === requested.end;
 }
 
 function unavailable(reason: string): CapabilityResult { return { status: "unavailable", reason }; }
