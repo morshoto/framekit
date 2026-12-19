@@ -1809,6 +1809,44 @@
       "network": "none"
     },
     {
+      "path": "tests/observability/telemetry-cloud.test.ts",
+      "owner": "apps/telemetry-ingestion",
+      "reviewed": true,
+      "tags": [
+        "integration",
+        "contract"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "apps/telemetry-ingestion",
+        "packages/runtime"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/observability/telemetry-ingestion.test.ts",
+      "owner": "apps/telemetry-ingestion",
+      "reviewed": true,
+      "tags": [
+        "integration",
+        "contract"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "apps/telemetry-ingestion",
+        "packages/runtime"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/release/acceptance/v0112-acceptance.test.ts",
       "owner": "scripts/release",
       "tags": [
@@ -2659,6 +2697,25 @@
       "network": "none"
     },
     {
+      "path": "tests/runtime/editing/transaction-recovery.test.ts",
+      "owner": "packages/runtime",
+      "tags": [
+        "fast-integration",
+        "integration"
+      ],
+      "requires": [],
+      "reviewed": true,
+      "evidence": "fixture",
+      "dependsOn": [
+        "packages/runtime",
+        "packages/testkit"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/runtime/editing/unattended-editing.test.ts",
       "owner": "adapters/final-cut/typescript",
       "tags": [
@@ -3156,6 +3213,24 @@
     },
     {
       "path": "tests/runtime/telemetry/telemetry-instrumentation.test.ts",
+      "owner": "packages/runtime",
+      "reviewed": true,
+      "tags": [
+        "unit",
+        "contract"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "packages/runtime"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/runtime/telemetry/telemetry-production-batch.test.ts",
       "owner": "packages/runtime",
       "reviewed": true,
       "tags": [

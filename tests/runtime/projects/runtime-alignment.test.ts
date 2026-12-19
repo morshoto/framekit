@@ -395,6 +395,8 @@ test("native handoff readiness reports missing and mismatched extension fingerpr
 test("native handoff readiness withholds targets until a publish job is verified", async () => {
   const createdTarget = {
     kind: "editor.project",
+    libraryId: "native-library",
+    eventId: "native-event",
     projectId: "native-project",
     sequenceId: "native-sequence",
     projectName: "Published Project",
@@ -908,4 +910,36 @@ test("metadata-only project and media operations return structured capability fa
       unavailableReason: "media observation is unavailable",
     });
   });
+});
+
+test("handoff readiness rejects incomplete, substituted or mutable native identity before exposing a target", async () => {
+  const target = { kind: "editor.project" as const, libraryId: "library", eventId: "event", projectId: "project", sequenceId: "sequence", projectName: "New", sequenceName: "Timeline" };
+  for (const fault of ["wrong-job", "blank-project", "missing-event", "missing-library", "invalid-kind", "disabled", "no-binding", "changed-during-rebind"]) {
+    const saved = { ...target,
+      ...(fault === "blank-project" ? { projectId: " " } : {}),
+      ...(fault === "missing-event" ? { eventId: undefined } : {}),
+      ...(fault === "missing-library" ? { libraryId: undefined } : {}),
+      ...(fault === "invalid-kind" ? { kind: "artifact" } : {}),
+    };
+    const job = { jobId: fault === "wrong-job" ? "other" : "requested", state: "verified", createdTarget: saved, result: { verified: true, createdTarget: saved } };
+    let reads = 0;
+    const publisher = {
+      inspectReadiness: () => ({ available: fault !== "disabled", targetBindingAvailable: fault !== "no-binding", reasons: [] }),
+      getPublishJob: () => job,
+      verifyCreatedTarget: async () => {
+        reads++;
+        if (fault === "changed-during-rebind") saved.sequenceId = "substituted";
+        return saved;
+      },
+    } as unknown as FinalCutProjectPublisher;
+    await withClient(metadataOnlyRuntime(), async client => {
+      const result = JSON.parse(textFrom(await client.callTool({
+        name: "editor.native.handoff.readiness", arguments: { publishJobId: "requested" },
+      })));
+      assert.equal(result.status, "blocked", fault);
+      assert.equal("createdTarget" in result, false);
+      assert.ok(result.reasons.length > 0);
+      assert.equal(reads, fault === "changed-during-rebind" ? 1 : 0, fault);
+    }, { projectPublisher: publisher });
+  }
 });

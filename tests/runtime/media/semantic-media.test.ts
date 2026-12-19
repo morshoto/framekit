@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { createCommandAnalyzers } from "@framekit/final-cut";
+import { createCommandAnalyzers, FinalCutCanonicalNativeProvider, FinalCutSessionAdapter } from "@framekit/final-cut";
 import {
   FixtureAudioAnalyzer,
   FixtureMetadataAnalyzer,
@@ -1160,4 +1160,94 @@ test("audio occurrence measurement retains declared source clock and signal form
   assert.equal(preview.measurement.signalFormat?.channels, 2);
   assert.equal(preview.measurement.sourceTimebase?.timescale, "48000");
   assert.deepEqual(await fixture.adapter.readProject(), before);
+});
+
+test("editor analysis rejects drift before returning or caching provider evidence", async () => {
+  for (const action of ["speech", "audio", "understand"] as const) {
+    for (const drift of ["project", "sequence", "revision", "digest", "trim"] as const) {
+      const { adapter } = semanticFixture();
+      const read = adapter.readProject.bind(adapter);
+      let changed = false;
+      adapter.readProject = async () => {
+        const current = await read();
+        if (changed) {
+          if (drift === "project") current.projectId = "other";
+          if (drift === "sequence") current.timeline.id = "other";
+          if (drift === "revision") current.revision.sequence++;
+          if (drift === "digest") current.media[0]!.sourceDigest = "sha256:replacement";
+          if (drift === "trim") current.timeline.clips[0]!.sourceStart = 1;
+        }
+        return current;
+      };
+      const store = new InMemorySemanticMediaIndexStore();
+      const runtime = new AgentVideoRuntime(adapter, {
+        speechAnalyzer: { analyze: async () => { changed = true; return { words: [] }; } },
+        audioAnalyzer: { analyze: async () => { changed = true; return { integratedLufs: -20, truePeakDb: -1, silenceMs: 0 }; } },
+        semanticMediaIndexStore: store,
+      });
+      const id = "media-semantic-1";
+      await assert.rejects(action === "speech" ? runtime.analyzeSpeech(id)
+        : action === "audio" ? runtime.analyzeAudio(id) : runtime.understandMedia(id), /STALE_CONTEXT/, action + " " + drift);
+      assert.deepEqual(await store.list(), []);
+    }
+  }
+});
+
+test("ambiguous or unresolved editor sources never reach an analyzer", async () => {
+  for (const kind of ["duplicate", "missing"] as const) {
+    const { adapter } = semanticFixture();
+    const read = adapter.readProject.bind(adapter);
+    adapter.readProject = async () => {
+      const snapshot = await read();
+      if (kind === "duplicate") snapshot.media.push({ ...snapshot.media[0]!, source: "/other/interview.mov" });
+      else snapshot.media[0]!.source = " ";
+      return snapshot;
+    };
+    let calls = 0;
+    const runtime = new AgentVideoRuntime(adapter, {
+      speechAnalyzer: { analyze: async () => { calls++; return { words: [] }; } },
+    });
+    await assert.rejects(runtime.analyzeSpeech("media-semantic-1"), /CAPABILITY_UNAVAILABLE/);
+    assert.equal(calls, 0);
+  }
+});
+
+test("MCP rejects unbound native sources before inspection while named snapshots stay independent", async () => {
+  let probes = 0;
+  const unexpected = async (): Promise<never> => { probes++; throw new Error("unexpected editor interaction"); };
+  const provider = new FinalCutCanonicalNativeProvider({
+    live: {
+      getIdentity: async () => ({ name: "Mock", version: "1", backend: "fixture" }),
+      readLiveState: unexpected, liveChangesSince: unexpected,
+    },
+    native: { renameSelectedClip: unexpected, undo: unexpected },
+    readSnapshot: unexpected, resolveTarget: unexpected,
+  });
+  const runtime = new AgentVideoRuntime(new FinalCutSessionAdapter({ live: provider }), {
+    speechAnalyzer: new FixtureSpeechAnalyzer(), audioAnalyzer: new FixtureAudioAnalyzer(),
+  });
+  const server = createMcpServer(runtime);
+  const client = new Client({ name: "source-analysis-qa", version: "1" });
+  const [left, right] = InMemoryTransport.createLinkedPair();
+  try {
+    await Promise.all([client.connect(left), server.connect(right)]);
+    for (const name of ["speech.analyze", "audio.analyze", "media.understand"]) {
+      const response = await client.callTool({ name, arguments: { mediaId: "media-semantic-1" } });
+      assert.equal(response.isError, true);
+      assert.match(textFrom(response), /CAPABILITY_UNAVAILABLE.*original source identity/);
+    }
+    const project = await semanticFixture().adapter.readProject();
+    assert.equal((await runtime.analyzeAudioInProject("media-semantic-1", project)).signalScope, "source");
+    assert.equal((await runtime.analyzeSpeechInProject("media-semantic-1", project)).words[0]?.text, "hello");
+    assert.equal(probes, 0);
+    const { capabilities } = await runtime.inspectEditor({ probeCanonicalSnapshot: false });
+    for (const key of ["speechTranscribe", "speechVad", "audioLoudness"] as const) {
+      assert.equal(capabilities.analyzers[key], false);
+      assert.equal(capabilities.families.analyzers[key].available, false);
+      assert.match(capabilities.families.analyzers[key].unavailableReason ?? "", /original source identity/);
+    }
+  } finally {
+    await client.close();
+    await server.close();
+  }
 });

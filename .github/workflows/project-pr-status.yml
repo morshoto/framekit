@@ -1,29 +1,13 @@
 name: PR project status
 
+# Keep automatic sync paused until project token authentication is verified.
 on:
-    pull_request_target:
-        types: [opened, reopened, edited, synchronize, closed, ready_for_review, converted_to_draft]
-    pull_request_review:
-        types: [submitted, edited, dismissed]
-    pull_request_review_comment:
-        types: [created, edited, deleted]
-    workflow_run:
-        workflows: [CI, CodeQL, Security]
-        types: [completed]
-    status:
-    push:
-        branches: [main]
-    schedule:
-        - cron: '7,22,37,52 * * * *'
     workflow_dispatch:
 
 permissions:
     contents: read
     actions: read
 
-# Attributable events run targeted reconciliation only when the immediately
-# preceding workflow run completed successfully; coalesced/cancelled, failed,
-# ambiguous, push, scheduled, and manual runs fall back to full reconciliation.
 concurrency:
     group: project-pr-status
     cancel-in-progress: false
