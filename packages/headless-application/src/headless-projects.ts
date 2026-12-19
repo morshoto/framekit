@@ -29,6 +29,7 @@ import {
   type TimelineIr,
   type TimelineIrTitleFont,
   type TimelineIrResource,
+  isVisualOverlay,
   timelineIrDigest,
   validateTimelineIr,
 } from "@framekit/runtime";
@@ -43,12 +44,12 @@ import {
 import { affectsFeedbackTarget, feedbackDifference, planReviewFeedback, type ReviewFeedback } from "./review-feedback.js";
 import { verifyConnectedAudioBounds } from "./external-edit.js";
 
-function verifyConnectedAudioOccurrences(timeline: TimelineIr, previousTimeline?: TimelineIr): TimelineIrResource[] {
+function connectedMediaToVerify(timeline: TimelineIr, previousTimeline?: TimelineIr): TimelineIrResource[] {
   const resources = new Map<string, TimelineIrResource>();
   for (const occurrence of timeline.sequence.occurrences) {
     const connectedAudio = occurrence.role === "music" || occurrence.role === "audio";
     const videoAudioRole = occurrence.role === "video" && occurrence.nativeAudioRole !== undefined;
-    if (!connectedAudio && !videoAudioRole) continue;
+    if (!connectedAudio && !videoAudioRole && !isVisualOverlay(occurrence)) continue;
     const previous = previousTimeline?.sequence.occurrences.find((item) => item.id === occurrence.id);
     if (previous && stableJson(previous) === stableJson(occurrence)) continue;
     const resource = timeline.resources.find((item) => item.id === occurrence.mediaId);
@@ -110,7 +111,7 @@ function editConsequences(timeline: TimelineIr): string[] {
   if (primary.length && seconds(timeline.sequence.durationTime) - end > 1e-7) {
     warnings.push("HEADLESS_RENDER_UNSUPPORTED: trailing primary lane gap; render requires video through the sequence end");
   }
-  if (timeline.sequence.transitions?.length) {
+  if (timeline.sequence.transitions?.length || timeline.sequence.occurrences.some(isVisualOverlay)) {
     try {
       compileTimelineIrToFcpxml(timeline, { target: { provider: "final-cut", libraryUid: "preflight", eventUid: "preflight", projectUid: "preflight", sequenceUid: "preflight" } });
     } catch (error) {
@@ -499,7 +500,7 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
       ...command,
       target: command.target ?? { projectId, sequenceId },
     });
-    await this.verifyConnectedAudioMetadata(projectId, preview.after.timeline, preview.before.timeline);
+    await this.verifyConnectedMediaMetadata(projectId, preview.after.timeline, preview.before.timeline);
     return { ...preview, warnings: editConsequences(preview.after.timeline) };
   }
 
@@ -595,7 +596,7 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
       target: command.target ?? { projectId, sequenceId },
     };
     const preview = await transaction.preview(editCommand);
-    await this.verifyConnectedAudioMetadata(projectId, preview.after.timeline, preview.before.timeline);
+    await this.verifyConnectedMediaMetadata(projectId, preview.after.timeline, preview.before.timeline);
     if (approvedDigests && (timelineIrDigest(preview.before.timeline) !== approvedDigests.baseDigest
       || timelineIrDigest(preview.after.timeline) !== approvedDigests.resultDigest)) {
       throw new Error("HEADLESS_EDIT_PREVIEW_MISMATCH: project or proposed edit differs from the approved preview");
@@ -706,7 +707,7 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
         throw new Error("HEADLESS_TITLE_FONT_UNAVAILABLE: selected font does not match the approved title font");
       }
     }
-    await this.verifyConnectedAudioMetadata(projectId, project.timeline);
+    await this.verifyConnectedMediaMetadata(projectId, project.timeline);
     await this.verifyDissolveMetadata(project.timeline);
     const compiled = compileTimelineIrToFcpxml(project.timeline, { target });
     const artifact = await writeVerifiedFcpxml(resolve(outputPath), compiled.xml, compiled.digest, false);
@@ -980,7 +981,7 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
       || !sameRevision(project.timeline.revision, record.canonicalRevision)) {
       throw new Error("HEADLESS_ROUGH_CUT_STALE_REVISION: canonical project changed after the approved rough cut");
     }
-    await this.verifyConnectedAudioMetadata(record.projectId, project.timeline);
+    await this.verifyConnectedMediaMetadata(record.projectId, project.timeline);
     const readApprovedArtifact = async (): Promise<string> => {
       try {
         const file = await open(record.artifactPath!, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -1156,7 +1157,7 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
     if ((project.timeline.sequence.titles ?? []).some((title) => !title.font)) {
       throw new Error("HEADLESS_TITLE_FONT_UNBOUND: every title must bind an approved font before rendering");
     }
-    await this.verifyConnectedAudioMetadata(projectId, project.timeline);
+    await this.verifyConnectedMediaMetadata(projectId, project.timeline);
     const outcome = await renderAndVerifyFramekitProject(request, this.renderer, this.verifier);
     const renderId = `render-${randomUUID()}`;
     const record: HeadlessRenderRecord = {
@@ -1418,7 +1419,7 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
     transaction = new ProjectTransactionService(this.snapshotStore(request.projectId, prepared.project), { clock: () => timestamp }),
   ): Promise<{ preview: ProjectEditPreview; fcpxml: TimelineIrToFcpxmlResult | undefined }> {
     const rawPreview = await transaction.preview(prepared.command);
-    await this.verifyConnectedAudioMetadata(request.projectId, rawPreview.after.timeline);
+    await this.verifyConnectedMediaMetadata(request.projectId, rawPreview.after.timeline);
     const canonicalRevision: ContextRevision = {
       id: `ir:${timelineIrDigest(rawPreview.after.timeline)}`,
       sequence: rawPreview.before.timeline.revision.sequence + 1,
@@ -1435,10 +1436,10 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
     return { preview, fcpxml };
   }
 
-  private async verifyConnectedAudioMetadata(projectId: string, timeline: TimelineIr, previousTimeline?: TimelineIr): Promise<void> {
-    const resources = verifyConnectedAudioOccurrences(timeline, previousTimeline);
+  private async verifyConnectedMediaMetadata(projectId: string, timeline: TimelineIr, previousTimeline?: TimelineIr): Promise<void> {
+    const resources = connectedMediaToVerify(timeline, previousTimeline);
     if (!resources.length) return;
-    if (!this.mediaProbe) throw new Error("HEADLESS_MEDIA_PROBE_UNAVAILABLE: audio roles require a source metadata probe");
+    if (!this.mediaProbe) throw new Error("HEADLESS_MEDIA_PROBE_UNAVAILABLE: connected media require a source metadata probe");
     await new LocalMediaRegistrar(this.store(projectId), this.mediaProbe).verifyMetadata(resources);
   }
 

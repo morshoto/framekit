@@ -16,7 +16,7 @@ import {
   type FramekitRenderParameters,
   type TimelineIr,
 } from "@framekit/runtime";
-import { FfmpegRenderVerifier, FfmpegTimelineRenderer, inspectSourceSignal } from "../../../adapters/headless/typescript/src/index.js";
+import { FfmpegRenderVerifier, FfmpegTimelineRenderer, inspectSourceSignal, readMusicLevels } from "../../../adapters/headless/typescript/src/index.js";
 
 const execFileAsync = promisify(execFile);
 const repositoryRoot = process.cwd();
@@ -727,6 +727,14 @@ test("source signal checks exact sample ranges and source identity", async () =>
       "-map", "[out]", "-c:a", "pcm_s16le", "-y", path]);
     const source = { mediaId: "source", source: path, sourceDigest: createHash("sha256").update(await readFile(path)).digest("hex"), mediaKind: "audio" as const };
     const request = { source, startTime: { value: "0", timescale: "1" }, durationTime: { value: "1", timescale: "1" }, sampleRate: 48000, channels: 1 };
+    const segment = { source, role: "music" as const, start: 0, duration: 2, windows: [{ start: 0, end: 1 }] };
+    const quiet = await readMusicLevels(segment);
+    assert.equal(quiet?.rms, 0);
+    assert.ok(quiet && quiet.peak > 0.12, "peak covers the full placement, including non-speech");
+    const active = await readMusicLevels({ ...segment, start: 1, duration: 1 });
+    assert.ok(active && Math.abs(active.rms - 0.125 / Math.SQRT2) < 0.001);
+    assert.equal(await readMusicLevels({ ...segment, duration: 3 }), undefined);
+    assert.equal(await readMusicLevels({ ...segment, source: { ...source, sourceDigest: "0".repeat(64) } }), undefined);
     assert.equal(await inspectSourceSignal(request), "silent");
     assert.equal(await inspectSourceSignal({ ...request, startTime: { value: "1", timescale: "1" } }), "nonzero");
     assert.equal(await inspectSourceSignal({ ...request, durationTime: { value: "2", timescale: "1" } }), "nonzero");

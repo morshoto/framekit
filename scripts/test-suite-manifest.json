@@ -2927,6 +2927,24 @@
       "network": "none"
     },
     {
+      "path": "tests/runtime/planning/measured-music.test.ts",
+      "owner": "packages/runtime",
+      "tags": [
+        "unit",
+        "fast-integration"
+      ],
+      "requires": [],
+      "reviewed": true,
+      "evidence": "fixture",
+      "dependsOn": [
+        "packages/runtime"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/runtime/planning/music-planning.test.ts",
       "owner": "packages/runtime",
       "tags": [

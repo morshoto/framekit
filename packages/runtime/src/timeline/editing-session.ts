@@ -10,7 +10,7 @@ import { reconcileTimelineIr, type TimelineReconciliationResult } from "./drift-
 export const TIMELINE_IR_SCHEMA_VERSION = 1 as const;
 
 export type TimelineIrRole = "video" | "audio" | "music" | "title";
-export type TimelineIrResourceKind = "video" | "audio" | "unknown";
+export type TimelineIrResourceKind = "video" | "audio" | "image" | "unknown";
 export type TimelineIrBindingKind = "project" | "sequence" | "resource" | "occurrence" | "story-element";
 
 /** Provider identity is kept at the edge of the IR, not in core timeline fields. */
@@ -39,6 +39,8 @@ export interface TimelineIrResource {
 }
 
 export interface TimelineIrMediaMetadata {
+  /** Static PNG or JPEG. The occurrence supplies the display duration. */
+  stillImage?: true;
   durationTime: RationalTime;
   streams: TimelineIrMediaStream[];
 }
@@ -559,7 +561,7 @@ export function validateTimelineIr(timeline: TimelineIr): void {
   const resourceIds = uniqueIds(timeline.resources.map((resource) => resource.id), "resource");
   for (const resource of timeline.resources) {
     requireText(resource.name, `resource ${resource.id}.name`);
-    if (!["video", "audio", "unknown"].includes(resource.mediaKind)) {
+    if (!["video", "audio", "image", "unknown"].includes(resource.mediaKind)) {
       throw new Error(`TIMELINE_IR_INVALID: resource ${resource.id} has unsupported mediaKind`);
     }
     if (resource.sourceKind !== undefined && resource.sourceKind !== "local-file") {
@@ -572,6 +574,10 @@ export function validateTimelineIr(timeline: TimelineIr): void {
       }
     }
     if (resource.metadata) validateMediaMetadata(resource.metadata, `resource ${resource.id}.metadata`);
+    if ((resource.mediaKind === "image") !== (resource.metadata?.stillImage === true)
+        || resource.mediaKind === "image" && (resource.sourceKind !== "local-file" || resource.sourceRange)) {
+      throw new Error("TIMELINE_IR_INVALID: image requires registered still metadata without a source range");
+    }
     if (resource.sourceRange !== undefined) {
       if (!resource.sourceRange || typeof resource.sourceRange !== "object") throw new Error(`TIMELINE_IR_INVALID: resource ${resource.id} source range is malformed`);
       parseRational(resource.sourceRange.start, "TIMELINE_IR_INVALID");
@@ -599,7 +605,14 @@ export function validateTimelineIr(timeline: TimelineIr): void {
     }
     if (occurrence.sourceStartTime) validateRational(occurrence.sourceStartTime, `occurrence ${occurrence.id}.sourceStartTime`, false);
     const resource = occurrence.mediaId ? timeline.resources.find(({ id }) => id === occurrence.mediaId) : undefined;
-    if (resource?.sourceRange || resource?.metadata) {
+    if (resource?.mediaKind === "image" || isVisualOverlay(occurrence) && resource?.sourceKind === "local-file") {
+      validateOverlay(timeline, occurrence, resource);
+    }
+    if (resource?.mediaKind === "image") {
+      if (occurrence.sourceStartTime && BigInt(occurrence.sourceStartTime.value) !== 0n) {
+        throw new Error("TIMELINE_IR_INVALID: still images have no source offset");
+      }
+    } else if (resource?.sourceRange || resource?.metadata) {
       const sourceStartTime = occurrence.sourceStartTime ?? { value: "0", timescale: "1" };
       const sourceEndTime = addRationalTimes(sourceStartTime, occurrence.durationTime, "TIMELINE_IR_INVALID");
       const lower = resource.sourceRange?.start ?? { value: "0", timescale: "1" };
@@ -683,11 +696,77 @@ function validateEditingSessionObservation(observation: EditingSessionObservatio
   }
 }
 
+export function isVisualOverlay(item: TimelineIrOccurrence): boolean {
+  return item.track > 0 && item.role === "video" && !!item.attachedTo;
+}
+
+/** Source-relative scale and center offsets on an integer-pixel output canvas. */
+export function overlayRectangle(item: TimelineIrOccurrence, resource: TimelineIrResource, canvas: { width: number; height: number }) {
+  const stream = resource.metadata?.streams.find(stream => stream.kind === "video");
+  if (!stream?.width || !stream.height) throw new Error("OVERLAY_UNSUPPORTED: missing source dimensions");
+  const width = Math.round(stream.width * (item.transform?.scaleX ?? 1));
+  const height = Math.round(stream.height * (item.transform?.scaleY ?? 1));
+  const x = Math.round((canvas.width - width) / 2 + (item.transform?.positionX ?? 0));
+  const y = Math.round((canvas.height - height) / 2 - (item.transform?.positionY ?? 0));
+  if (width < 1 || height < 1 || width > 8192 || height > 8192 || x >= canvas.width || y >= canvas.height
+      || x + width <= 0 || y + height <= 0) {
+    throw new Error("OVERLAY_UNSUPPORTED: dimensions or position outside supported canvas");
+  }
+  return { x, y, width, height };
+}
+
+function validateOverlay(timeline: TimelineIr, item: TimelineIrOccurrence, resource: TimelineIrResource): void {
+  const anchor = timeline.sequence.occurrences.find(({ id }) => id === item.attachedTo);
+  if (!isVisualOverlay(item) || !anchor || anchor.track !== 0
+      || (anchor.role !== undefined && anchor.role !== "video") || item.gainDb !== undefined
+      || item.nativeAudioRole !== undefined || item.fadeIn !== undefined || item.fadeOut !== undefined
+      || item.transform?.rotationDegrees !== undefined || item.enabled === false) {
+    throw new Error("TIMELINE_IR_INVALID: overlays require a positive video lane and a primary anchor without audio or rotation");
+  }
+  if (resource.mediaKind !== "image" && (resource.mediaKind !== "video" || resource.metadata?.streams.length !== 1
+      || resource.metadata.streams[0]?.kind !== "video")) {
+    throw new Error("TIMELINE_IR_INVALID: picture-in-picture requires a silent video stream");
+  }
+  const frame = timeline.sequence.frameDuration;
+  if (resource.mediaKind === "video") {
+    const rate = resource.metadata?.streams[0]?.frameRate;
+    if (!rate || BigInt(rate.value) * BigInt(frame.value) !== BigInt(rate.timescale) * BigInt(frame.timescale)) {
+      throw new Error("TIMELINE_IR_INVALID: picture-in-picture requires a matching sequence frame rate");
+    }
+  }
+  const times = [item.startTime, item.durationTime];
+  if (item.sourceStartTime) times.push(item.sourceStartTime);
+  for (const time of times) {
+    if ((BigInt(time.value) * BigInt(frame.timescale)) % (BigInt(time.timescale) * BigInt(frame.value)) !== 0n) {
+      throw new Error("TIMELINE_IR_INVALID: overlay must be frame aligned");
+    }
+  }
+  const end = addRationalTimes(item.startTime, item.durationTime);
+  if (compareRational(item.startTime, anchor.startTime) < 0
+      || compareRational(end, addRationalTimes(anchor.startTime, anchor.durationTime)) > 0
+      || compareRational(end, timeline.sequence.durationTime) > 0) {
+    throw new Error("TIMELINE_IR_INVALID: overlay outside its primary anchor");
+  }
+  if (timeline.sequence.occurrences.some(other => other.id !== item.id && other.track === item.track
+      && compareRational(other.startTime, end) < 0
+      && compareRational(item.startTime, addRationalTimes(other.startTime, other.durationTime)) < 0)) {
+    throw new Error("TIMELINE_IR_INVALID: overlapping occurrences on the same overlay lane");
+  }
+}
+
 function validateMediaMetadata(metadata: TimelineIrMediaMetadata, field: string): void {
   if (!metadata || typeof metadata !== "object") throw new Error(`TIMELINE_IR_INVALID: ${field} must be an object`);
-  validateRational(metadata.durationTime, `${field}.durationTime`, true);
+  validateRational(metadata.durationTime, `${field}.durationTime`, !metadata.stillImage);
   if (!Array.isArray(metadata.streams) || metadata.streams.length === 0) {
     throw new Error(`TIMELINE_IR_INVALID: ${field}.streams must be non-empty`);
+  }
+  if (metadata.stillImage !== undefined) {
+    const [image] = metadata.streams;
+    if (metadata.stillImage !== true || metadata.streams.length !== 1 || image?.kind !== "video"
+        || !["png", "mjpeg"].includes(image.codec ?? "") || !image.width || !image.height
+        || image.frameRate || image.sourceRange || BigInt(metadata.durationTime.value) !== 0n) {
+      throw new Error("TIMELINE_IR_INVALID: invalid still metadata");
+    }
   }
   for (const [index, stream] of metadata.streams.entries()) {
     const streamField = `${field}.streams[${index}]`;
@@ -715,6 +794,7 @@ function validateMediaMetadata(metadata: TimelineIrMediaMetadata, field: string)
         requirePositiveInteger(stream.width, `${streamField}.width`);
         requirePositiveInteger(stream.height, `${streamField}.height`);
       }
+      if (metadata.stillImage) continue;
       if (!stream.frameRate) throw new Error(`TIMELINE_IR_INVALID: ${streamField}.frameRate is required`);
       validateRational(stream.frameRate, `${streamField}.frameRate`, true);
     } else {

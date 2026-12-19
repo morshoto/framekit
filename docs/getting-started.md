@@ -388,6 +388,38 @@ decision and retains other independently reviewable decisions. No captions are
 proposed in that case. Adjust the grouping or review the speech and timing;
 stale or mismatched evidence is still rejected.
 
+To review a readability pass on existing cues, include these fields in the
+`caption` object of the decision plan and subsequent caption preview.
+
+```json
+{
+  "style": "basic",
+  "maxWordsPerGroup": 6,
+  "maxCharsPerLine": 22,
+  "maxLines": 2,
+  "readability": {
+    "language": "en",
+    "maxCharactersPerSecond": 14,
+    "minDurationSeconds": 1.2,
+    "minGapSeconds": 0.2
+  }
+}
+```
+
+English wraps between transcript words. Japanese (`"ja"`) defaults to no
+separator and prefers word boundaries while keeping closing punctuation with
+the preceding line. Basic captions support up to two lines. Character counts
+use grapheme clusters including separators. They cannot guarantee that a given
+font fits the output width. Review the rendered layout separately.
+
+The policy accepts 1–100 characters per second, a positive display duration up
+to 10 seconds and a 0–2 second gap. It can group rapid short phrases and extend
+a cue into unused frames within the occurrence. It never cuts speech timing to
+create a gap. Check each `group.readability` for the original cue range,
+reading speed, reasons and unmet constraints. A word that cannot fit the line
+limits makes the caption proposal unavailable. Adjust the limits and replan.
+After moving or trimming clips, re-pin speech and review a new plan.
+
 To correct a recognized word in the caption proposal, supply
 `caption.wordCorrections` entries with the transcript `wordIndex` and replacement
 `text`. The plan keeps the original text, timing and analysis reference visible;
@@ -399,7 +431,11 @@ to the caption preview. Each selected title must match exactly one proposed
 caption's lane, start and duration; its identity, timing and style are retained.
 Other overlapping titles remain protected. The plan digest binds the correction,
 while the separately reviewed preview and single-use execution token bind the
-selected replacements and exact operations. Timing changes require a separate
+selected replacements and exact operations. To extend an explicitly selected
+title, set `caption.readability.retimeExisting` to `true` when planning and
+previewing. The title must match the original start, duration, lane and text
+apart from line breaks. The preview shows the new duration. Regrouped cues,
+changed text with changed timing, or other timing changes require a separate
 edit. Titles that only touch at a boundary are allowed.
 
 To omit a recognized word from the displayed captions, provide its pinned
@@ -448,6 +484,22 @@ frame after a word begins. Original word timing remains available for review;
 words with no representable frame remain unavailable.
 These operations affect only the Framekit-owned headless timeline and do not
 prove editable native Final Cut titles or continuous media-file fencing.
+
+For a measured static background level, pass a pinned `vadRef` and
+`music.measuredGain: { "targetDifferenceDb": 16 }` to the decision planner.
+Omit `music.gainDb` to use the recommendation. An explicit gain wins and is
+identified as manual. The target is 6–30 dB below dialogue (default 16).
+Review `musicPlan.gainRecommendation` for speech-window RMS levels, confidence,
+the proposed gain and estimated peak headroom. It requires at least 0.5 s of
+speech under one placement of up to 60 s within one VAD-covered occurrence.
+The local decoder supports one zero-offset mono or stereo stream per source.
+The estimate includes occurrence gains and budgets conservatively for up to
+eight other static beds, including repeated music. Missing evidence, silence or
+an exhausted level budget can withhold a recommendation. The planner never
+boosts a bed or recommends less than −60 dB. Listen to the rendered mix to
+check speech clarity and clipping. Source sound can include noise or other
+music, and the 3 dB sample-peak margin cannot guarantee encoded peaks.
+This option does not apply ducking.
 
 For a proposed background-music placement, call
 `headless.decision.preview-music` with the same planning inputs and returned
@@ -755,6 +807,49 @@ the returned `seriesUndoId` for each further round. Use `headless.edit.undo`
 with the current revision and either the latest `undoId` for one change or
 `seriesUndoId` for the entire series, even after a restart. An intervening
 edit breaks the series. Undo restores content under a new revision.
+
+### Place a still or picture-in-picture overlay
+
+Register a single-frame PNG (including alpha), JPEG or silent video with
+`headless.media.register`. After placing the primary clip, pass an operation
+like this to `headless.edit.approved-preview` with the latest revision.
+Substitute the registered media ID and the primary occurrence ID.
+
+```json
+{
+  "type": "insert-occurrence",
+  "occurrence": {
+    "id": "logo-1", "name": "Logo", "role": "video", "track": 2,
+    "mediaId": "registered-logo", "attachedTo": "primary-1",
+    "startTime": { "value": "1", "timescale": "1" },
+    "durationTime": { "value": "2", "timescale": "1" },
+    "transform": { "scaleX": 0.5, "scaleY": 0.5, "positionX": 400, "positionY": 200 }
+  }
+}
+```
+
+The interval starts in sequence time and excludes its end. Keep both ends
+on the sequence frame grid and inside one primary clip. Stills use the
+occurrence duration with zero source offset. Picture-in-picture needs a
+single silent video stream at the sequence frame rate and a frame-aligned
+source offset. Use the same frame rate for output. Rotation, animated images
+and transitions with overlays are unsupported.
+
+Scale multiplies source dimensions. Use equal factors to preserve aspect
+ratio. Offsets move the center in output pixels, right and up positive.
+Higher positive tracks draw on top. Avoid overlapping items on the same
+track. Edges outside the canvas are cropped. Review the proposed placement
+before passing the single-use token and explicit approval to
+`headless.edit.approved-execute`.
+
+Render with `headless.render`. Verification compares decoded RGB samples
+against independently decoded layers on the first and last active frames.
+It can return unavailable for fully obscured layers, insufficient visible
+pixels, more than 32 overlays, frames above 4096 × 2160 pixels in area or a
+30-second decode budget overrun. Review the actual result with
+`headless.render.frames`. For FCPXML use matching primary dimensions as the
+output canvas. Export rejects mixed primary dimensions and combinations
+with titles or transitions. XML verification does not establish native import.
 
 ### Optional analysis providers
 
