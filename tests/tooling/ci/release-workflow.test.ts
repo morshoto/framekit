@@ -184,7 +184,7 @@ test('release deployment starts only by dispatch from main', async () => {
 test('checked Linux and native artifacts gate deployment in the same run', async () => {
 	const workflow = await readFile(resolve(repository, '.github/workflows/release.yml'), 'utf8');
 	assert.match(workflow, /build-native:[\s\S]*?needs: \[resolve, swift-release-gate\]/);
-	assert.match(workflow, /deploy:[\s\S]*?needs: \[resolve, check-package, build-native\]/);
+	assert.match(workflow, /deploy:[\s\S]*?needs: \[resolve, check-package, build-native, swift-release-gate\]/);
 	assert.match(workflow, /check-package:[\s\S]*?needs: \[resolve, build-package\]/);
 	assert.match(workflow, /scan_sha: \$\{\{ needs\.resolve\.outputs\.sha \}\}/);
 	assert.match(workflow, /ref: \$\{\{ needs\.resolve\.outputs\.sha \}\}/);
@@ -485,4 +485,59 @@ esac
 	} finally {
 		await rm(directory, { recursive: true, force: true });
 	}
+});
+
+test('only the exact 0.3.2 candidate permits artifact-only distribution', async () => {
+	const { releaseScope } = await import('../../../.github/release/scope.mjs' as string);
+	const sha = 'a'.repeat(40);
+	assert.equal(releaseScope('v0.3.2', sha, '0.3.2'), 'artifact-only');
+	for (const version of ['0.3.1', '0.3.3', '1.0.0']) {
+		assert.equal(releaseScope('v' + version, sha, version), 'full');
+		assert.throws(() => releaseScope('v' + version, sha, version, 'artifact-only'));
+	}
+	for (const scope of ['', 'full', 'unknown']) assert.throws(() => releaseScope('v0.3.2', sha, '0.3.2', scope));
+	for (const args of [['v0.3.2', '', '0.3.2'], ['v0.3.2', sha, '0.3.1'], ['v0.3.2-rc', sha, '0.3.2-rc']]) {
+		assert.throws(() => releaseScope(...args));
+	}
+});
+
+test('artifact-only publication and retries require accurate notes and zero attachments', async () => {
+	const { assertArtifactRelease, artifactNotes } = await import('../../../.github/release/scope.mjs' as string);
+	const draft = { tag_name: 'v0.3.2', draft: true, prerelease: false, assets: [], body: artifactNotes };
+	assertArtifactRelease(draft, false);
+	assertArtifactRelease({ ...draft, draft: false }, true);
+	assert.throws(() => assertArtifactRelease(draft, true));
+	for (const change of [{ tag_name: 'v0.3.3' }, { body: '' }, { prerelease: true }, { assets: undefined },
+		{ assets: [{ name: 'FramekitFinalCutWorkflow-0.3.2.zip' }] }, { assets: [{ name: 'old.zip.sha256' }] }]) {
+		assert.throws(() => assertArtifactRelease({ ...draft, ...change }, false));
+	}
+});
+
+test('artifact notes replace stale generated scope exactly once and preserve the changelog', async () => {
+	const { artifactNotes } = await import('../../../.github/release/scope.mjs' as string);
+	const format = (input: string) => {
+		const result = spawnSync(process.execPath, ['scripts/format-release-notes.mjs'], {
+			cwd: repository, env: { RELEASE_VERSION: 'v0.3.2' }, input, encoding: 'utf8',
+		});
+		assert.equal(result.status, 0, result.stderr);
+		return result.stdout;
+	};
+	const source = "<!-- Release notes generated -->\n## What's Changed\n* fix: example by @user in https://github.com/example/repo/pull/1\n\n**Full Changelog**: https://github.com/example/repo/compare/v0.3.1...v0.3.2\n";
+	const result = format(source);
+	assert.equal(result.split(artifactNotes).length, 2);
+	assert.match(result, /## Changelog[\s\S]*\[#1\]/);
+	assert.equal(format(result.replace(artifactNotes, 'Stale summary')), result);
+	assert.equal(format(result), result);
+});
+
+test('artifact deploy still requires Swift policy, checked package and explicit native exclusion', async () => {
+	const workflow = await readFile(resolve(repository, '.github/workflows/release.yml'), 'utf8');
+	assert.match(workflow, /build-native:\s+name: Package signed native assets\s+if: needs.resolve.outputs.scope == 'full'/);
+	const deploy = workflow.slice(workflow.indexOf('    deploy:'), workflow.indexOf('    verify-provenance:'));
+	for (const job of ['resolve', 'check-package', 'swift-release-gate']) assert.ok(deploy.includes("needs." + job + ".result == 'success'"));
+	assert.ok(deploy.includes("needs.resolve.outputs.scope == 'artifact-only' && needs.build-native.result == 'skipped'"));
+	assert.ok(deploy.includes("needs.resolve.outputs.scope == 'full' && needs.build-native.result == 'success'"));
+	assert.equal(deploy.match(/if: needs.resolve.outputs.scope == 'full'/g)?.length, 3);
+	assert.ok(deploy.indexOf('run: node ../.github/release/scope.mjs\n') < deploy.indexOf('npm publish --access public'));
+	assert.match(deploy, /scope.mjs public/);
 });

@@ -16,8 +16,13 @@ jobs:
     resolve:
         if: github.ref == 'refs/heads/main'
         name: Resolve release target
+        # GitHub only lists unpublished drafts for callers with push access.
+        # This job runs trusted main code only and never executes the candidate.
+        permissions:
+            contents: write
         runs-on: ubuntu-latest
         outputs:
+            scope: ${{ steps.target.outputs.scope }}
             tag: ${{ steps.target.outputs.tag }}
             sha: ${{ steps.target.outputs.sha }}
             id: ${{ steps.target.outputs.id }}
@@ -195,6 +200,7 @@ jobs:
 
     build-native:
         name: Package signed native assets
+        if: needs.resolve.outputs.scope == 'full'
         needs: [resolve, swift-release-gate]
         runs-on: [self-hosted, macOS, framekit-release]
         timeout-minutes: 60
@@ -251,7 +257,12 @@ jobs:
 
     deploy:
         name: Deploy checked release assets
-        needs: [resolve, check-package, build-native]
+        needs: [resolve, check-package, build-native, swift-release-gate]
+        if: >-
+            !cancelled() && needs.resolve.result == 'success' &&
+            needs.check-package.result == 'success' && needs.swift-release-gate.result == 'success' &&
+            ((needs.resolve.outputs.scope == 'full' && needs.build-native.result == 'success') ||
+             (needs.resolve.outputs.scope == 'artifact-only' && needs.build-native.result == 'skipped'))
         runs-on: ubuntu-latest
         timeout-minutes: 45
         concurrency:
@@ -264,6 +275,8 @@ jobs:
             run:
                 working-directory: candidate
         env:
+            RELEASE_SCOPE: ${{ needs.resolve.outputs.scope }}
+            RELEASE_SHA: ${{ needs.resolve.outputs.sha }}
             GH_TOKEN: ${{ github.token }}
             RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
             RELEASE_ID: ${{ needs.resolve.outputs.id }}
@@ -295,6 +308,7 @@ jobs:
                   name: candidate-npm-${{ needs.resolve.outputs.sha }}
                   path: ${{ runner.temp }}/npm
             - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+              if: needs.resolve.outputs.scope == 'full'
               with:
                   name: candidate-native-${{ needs.resolve.outputs.sha }}
                   path: ${{ runner.temp }}/native
@@ -319,7 +333,10 @@ jobs:
               env:
                   RELEASE_SHA: ${{ needs.resolve.outputs.sha }}
               run: node ../.github/release/artifacts.mjs verify-tag "$RELEASE_TAG" "$RELEASE_SHA"
+            - name: Validate candidate scope and draft before npm publication
+              run: node ../.github/release/scope.mjs
             - name: Attach checked native assets to draft
+              if: needs.resolve.outputs.scope == 'full'
               run: node ../.github/release/artifacts.mjs attach "$RUNNER_TEMP/native" "$(mktemp -d)"
             - name: Publish npm package
               if: steps.npm-status.outputs.published != 'true'
@@ -401,12 +418,16 @@ jobs:
               run: |
                   set -euo pipefail
                   node ../.github/release/artifacts.mjs verify-tag "$RELEASE_TAG" "$RELEASE_SHA"
+                  node ../.github/release/scope.mjs
                   endpoint="repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID"
                   if [ "$(gh api "$endpoint" --jq .draft)" = true ]; then
                     gh api --method PATCH "$endpoint" \
                       -f tag_name="$RELEASE_TAG" -F draft=false --silent
                   fi
+            - name: Verify public distribution scope
+              run: node ../.github/release/scope.mjs public
             - name: Verify public native archive and checksum
+              if: needs.resolve.outputs.scope == 'full'
               run: node ../.github/release/artifacts.mjs public "$RUNNER_TEMP/native" "$(mktemp -d)"
             - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
               with:
@@ -418,6 +439,7 @@ jobs:
     verify-provenance:
         name: Verify complete release provenance
         needs: [resolve, deploy]
+        if: "!cancelled() && needs.deploy.result == 'success'"
         runs-on: ubuntu-latest
         permissions:
             actions: read
@@ -461,7 +483,7 @@ jobs:
     dispatch-report:
         name: Start independent milestone report
         needs: [resolve, verify-provenance]
-        if: endsWith(needs.resolve.outputs.tag, '.0')
+        if: "!cancelled() && needs.verify-provenance.result == 'success' && endsWith(needs.resolve.outputs.tag, '.0')"
         continue-on-error: true
         runs-on: ubuntu-latest
         permissions:

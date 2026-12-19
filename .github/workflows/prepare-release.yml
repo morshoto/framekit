@@ -49,9 +49,13 @@ jobs:
                   payload="${RUNNER_TEMP}/draft-release-body.json"
                   release_json="${RUNNER_TEMP}/draft-release.json"
 
-                  release_id="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
-                    | jq -sr --arg tag "${RELEASE_TAG}" \
-                      '[.[][] | select(.draft == true and (.name == $tag or .tag_name == $tag)) | .id][0] // empty')"
+                  for delay in 0 2 5 10 20; do
+                    sleep "$delay"
+                    release_id="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+                      | jq -sr --arg tag "${RELEASE_TAG}" \
+                        '[.[][] | select(.draft == true and (.name == $tag or .tag_name == $tag)) | .id][0] // empty')"
+                    if [ -n "$release_id" ]; then break; fi
+                  done
                   if [ -z "${release_id}" ]; then
                     echo "No draft release for ${RELEASE_TAG}; nothing to format."
                     exit 0
