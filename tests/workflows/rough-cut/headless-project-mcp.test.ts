@@ -4745,6 +4745,20 @@ test("approved reviewed headless cut executes once and independently reads back"
     const correctedPlan = payload(await client.callTool({ name: "headless.decision.plan", arguments: correctionInput }));
     assert.equal(correctedPlan.status, "available", correctedPlan.reason);
     const oldIds = captionPreview.preview.command.operations.map((operation: any) => operation.title.id);
+    const readableInput = { ...replanInput, caption: { ...replanInput.caption, readability: {
+      language: "en", maxCharactersPerSecond: 12, minDurationSeconds: 1, minGapSeconds: 0.1, retimeExisting: true,
+    } } };
+    const readablePlan = payload(await client.callTool({ name: "headless.decision.plan", arguments: readableInput }));
+    assert.equal(readablePlan.status, "available", readablePlan.reason);
+    const readableArgs = { ...readableInput, planDigest: readablePlan.plan.planDigest, replaceTitleIds: oldIds };
+    const readablePreview = payload(await client.callTool({ name: "headless.decision.approved-preview-captions", arguments: readableArgs }));
+    assert.equal(readablePreview.readability.length, oldIds.length);
+    assert.deepEqual(readablePreview.readability[0].unmet, []);
+    const extended = readablePreview.preview.after.timeline.sequence.titles.find((title: any) => title.id === finalTitle.id);
+    assert.equal(Number(extended.durationTime.value) / Number(extended.durationTime.timescale), 1);
+    assert.deepEqual({ ...extended, durationTime: finalTitle.durationTime }, finalTitle);
+    assert.equal((await client.callTool({ name: "headless.decision.preview-captions", arguments: { ...readableArgs,
+      caption: { ...readableInput.caption, readability: { ...readableInput.caption.readability, minDurationSeconds: 1.5 } } } })).isError, true);
     const correctionArgs = { ...correctionInput, planDigest: correctedPlan.plan.planDigest, replaceTitleIds: oldIds };
     const invalidReplacement = await client.callTool({ name: "headless.decision.approved-preview-captions", arguments: { ...correctionArgs, replaceTitleIds: ["unrelated"] } });
     assert.equal(invalidReplacement.isError, true);
@@ -4764,6 +4778,9 @@ test("approved reviewed headless cut executes once and independently reads back"
     assert.deepEqual(await readFile(vadArtifact), transcriptBefore);
     const staleExecution = await client.callTool({ name: "headless.decision.approved-execute-captions", arguments: { projectId, sequenceId, previewToken: staleCorrection.previewToken, approved: true } });
     assert.equal(staleExecution.isError, true);
+    const staleReadability = await client.callTool({ name: "headless.decision.approved-execute-captions", arguments: {
+      projectId, sequenceId, previewToken: readablePreview.previewToken, approved: true } });
+    assert.equal(staleReadability.isError, true);
     assert.deepEqual(payload(await client.callTool({ name: "headless.project.inspect", arguments: { projectId } })).timeline, updated.timeline);
     assert.equal((await client.callTool({ name: "headless.decision.approved-execute-captions", arguments: { projectId, sequenceId, previewToken: correctionPreview.previewToken, approved: true } })).isError, true);
 

@@ -387,3 +387,91 @@ test("omissions outside an occurrence fail and omitting every word proposes no t
     if (outside.status === "unavailable") assert.match(outside.reason, /omitted word.*outside/i);
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
+
+const readability = { language: "en" as const, maxCharactersPerSecond: 10, minDurationSeconds: 1, minGapSeconds: 0.2 };
+
+test("readability extends short cues on frame boundaries without changing the transcript or emphasis", async () => {
+  const f = await fixture();
+  try {
+    const source = await f.artifacts.get(f.ref.artifactDigest);
+    const result = await planCaptionGroups({ ...f.request, readability, maxCharsPerLine: 6 }, f.ref, f.current, f.artifacts, verifyLocalMediaSource);
+    assert.equal(result.status, "available");
+    if (result.status !== "available") return;
+    const [first, second] = result.plan.groups;
+    assert.deepEqual(first!.lines, ["Hello", "world."]);
+    assert.equal(first!.sequenceRange.start, 21);
+    assert.equal(first!.sequenceRange.end, 22.2);
+    assert.equal(first!.readability?.originalRange.end, 22);
+    assert.equal(first!.readability?.charactersPerSecond, 10);
+    assert.deepEqual(first!.readability?.unmet, []);
+    assert.equal(first!.emphasis[0]?.wordIndex, 0);
+    assert.equal(second!.sequenceRange.end, 24);
+    assert.ok(second!.readability?.reasons.some((reason) => /dwell/i.test(reason)));
+    assert.deepEqual(result.plan.groups.flatMap((group) => group.words.map((word) => word.wordIndex)), [0, 1, 2]);
+    assert.deepEqual(await f.artifacts.get(f.ref.artifactDigest), source);
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
+
+test("Japanese reflow can break one ASR phrase without losing characters or orphaning punctuation", async () => {
+  const f = await fixture([{ text: "今日は、新しい機能です。", start: 1, end: 2, confidence: 0.98 }]);
+  try {
+    const result = await planCaptionGroups({ ...f.request, readability: { ...readability, language: "ja" }, maxCharsPerLine: 7 }, f.ref, f.current, f.artifacts, verifyLocalMediaSource);
+    assert.equal(result.status, "available");
+    if (result.status !== "available") return;
+    const cue = result.plan.groups[0]!;
+    assert.equal(cue.lines.join(""), "今日は、新しい機能です。");
+    assert.ok(cue.lines.length === 2 && cue.lines.every((line) => Array.from(line).length <= 7 && !/^[、。]/.test(line)));
+    assert.equal(cue.words.length, 1);
+    assert.equal(cue.words[0]?.text, "今日は、新しい機能です。");
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
+
+test("rapid speech retains every word and reports impossible dwell, speed and gap constraints at clip edges", async () => {
+  const f = await fixture([{ text: "Fast.", start: 9.6, end: 9.8, confidence: 0.99 }, { text: "Again.", start: 9.8, end: 10, confidence: 0.95 }]);
+  try {
+    const result = await planCaptionGroups({ ...f.request, readability, maxWordsPerGroup: 1 }, f.ref, f.current, f.artifacts, verifyLocalMediaSource);
+    assert.equal(result.status, "available");
+    if (result.status !== "available") return;
+    const [a, b] = result.plan.groups;
+    assert.deepEqual(result.plan.groups.flatMap((cue) => cue.lines), ["Fast.", "Again."]);
+    assert.ok(a!.sequenceRange.end <= b!.sequenceRange.start && b!.sequenceRange.end <= 30);
+    assert.deepEqual(a!.readability?.unmet, ["minDurationSeconds", "maxCharactersPerSecond", "minGapSeconds"]);
+    assert.ok(result.plan.warnings.some((warning) => /unmet/i.test(warning)));
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
+
+test("readability keeps rapid short phrases together when a separate cue cannot meet the requested gap", async () => {
+  const f = await fixture([{ text: "Wait.", start: 1, end: 1.2, confidence: 0.95 }, { text: "Go!", start: 1.3, end: 1.6, confidence: 0.96 }]);
+  try {
+    const result = await planCaptionGroups({ ...f.request, readability }, f.ref, f.current, f.artifacts, verifyLocalMediaSource);
+    assert.equal(result.status, "available");
+    if (result.status !== "available") return;
+    assert.deepEqual(result.plan.groups.map((group) => group.lines), [["Wait. Go!"]]);
+    assert.equal(result.plan.groups[0]!.sequenceRange.end, 22);
+    assert.deepEqual(result.plan.groups[0]!.readability?.unmet, []);
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
+
+test("a trimmed, reordered cue retains source identity and cannot extend beyond the new clip", async () => {
+  const f = await fixture();
+  try {
+    const next = { ...revision, sequence: 2, id: "next" };
+    const current = { ...f.current, revision: next };
+    const ref = await pinAnalysisEvidence(f.index, f.artifacts, current, verifyLocalMediaSource);
+    const trimmed = { ...f.snapshot.timeline.clips[0]!, start: 5, startTime: { value: "5", timescale: "1" },
+      sourceStart: 1, sourceStartTime: { value: "1", timescale: "1" }, duration: 1, durationTime: { value: "1", timescale: "1" } };
+    const snapshot = { ...f.snapshot, revision: next, timeline: { ...f.snapshot.timeline, clips: [trimmed] } };
+    const request = { ...f.request, snapshot, revision: next, readability };
+    assert.equal((await planCaptionGroups(request, f.ref, current, f.artifacts, verifyLocalMediaSource)).status, "unavailable");
+    const result = await planCaptionGroups(request, ref, current, f.artifacts, verifyLocalMediaSource);
+    assert.equal(result.status, "available");
+    if (result.status !== "available") return;
+    assert.equal(result.plan.groups[0]?.sequenceRange.start, 5);
+    assert.equal(result.plan.groups[0]?.sequenceRange.end, 6);
+    assert.equal(result.plan.groups[0]?.words[0]?.sourceRange.start, 1);
+    assert.deepEqual(result.plan.groups[0]?.readability?.unmet, ["maxCharactersPerSecond"]);
+    const impossible = await planCaptionGroups({ ...request, maxCharsPerLine: 3 }, ref, current, f.artifacts, verifyLocalMediaSource);
+    assert.equal(impossible.status, "unavailable");
+    assert.match(impossible.reason, /Hello/);
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
