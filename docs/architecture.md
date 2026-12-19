@@ -467,7 +467,10 @@ new `.fcpbundle` is a separate operation with an explicit destination and
 confirmation; a dispatch acknowledgment is not proof that Final Cut imported
 it. Verified publish jobs can be recovered after restart; handoff readiness
 revalidates the saved library, event, project, and sequence against the live
-target before reporting them as rebound. Pending publish status may include a `delivery` dispatch acknowledgment;
+target before reporting them as rebound. It requires the requested job ID,
+matching builds, an available publisher and binding provider, and four nonempty
+native IDs that agree across the saved job, verified result and fresh observation.
+Pending publish status may include a `delivery` dispatch acknowledgment;
 that evidence remains unverified and does not include a created target or
 verified result. An unacknowledged import attempt retains its `dispatchError`
 even if a later verification produces a different error. A pending job may
