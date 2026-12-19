@@ -3074,6 +3074,9 @@
   },
   "recordedAtCommit": "37a92fa1",
   "addedTestNames": {
+    "tests/integration/composite-transactions.test.ts": [
+      "\"single-operation previews require an explicit provider guarantee when batches are unavailable\""
+    ],
     "tests/integration/publisher-e2e.test.ts": [
       "\"publisher handles a missing dispatch response without permitting retry\"",
       "\"publisher handles a missing verification response without permitting retry\"",
@@ -3381,6 +3384,8 @@
       "\"native Blade rechecks the playhead after occurrence validation\""
     ],
     "tests/integration/canonical-native-provider.test.ts": [
+      "\"missing native methods reject single edits before checkpoint or dispatch\"",
+      "\"canonical single-edit readiness never advertises recoverable batches through MCP\"",
       "\"canonical resolver rejects nonpositive target duration before discovery\"",
       "\"canonical resolver rejects overlapping same-source occurrences before discovery\"",
       "\"canonical resolver permits adjacent repeated source occurrences\"",
@@ -3562,6 +3567,13 @@
       ]
     }
   },
+  "featureIntegrations": [
+    {
+      "pullRequest": 743,
+      "commit": "6cbe62525247336c6d7cca9f51c571e4c91a8d25",
+      "reason": "Retain the canonical capability and single-operation rollback regressions while integrating the main test relocation. Both original test identities are registered as additions; no baseline assertions are removed."
+    }
+  ],
   "upstreamIntegrations": [
     {
       "commit": "7dc138dc27aaaf103d234e86fb076444f59c761c",
