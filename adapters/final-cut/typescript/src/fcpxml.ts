@@ -1184,13 +1184,24 @@ export class FcpxmlDocumentAdapter implements EditorPort {
   }
 }
 
+/** Do not let URL parsing erase ambiguity before comparing observed originals. */
+export function exactLocalSourcePath(source: string): string | undefined {
+  try {
+    const fileUrl = source.startsWith("file:");
+    if (fileUrl && (!/^file:\/\/(?:localhost)?\//i.test(source)
+      || /[?#\\\r\n\t]/.test(source) || source.trim() !== source)) return undefined;
+    const decoded = fileUrl ? decodeURIComponent(source) : source;
+    if (/(?:^|\/)\.{1,2}(?:\/|$)/.test(decoded) || decoded.includes("\0")) return undefined;
+    const path = fileUrl ? fileURLToPath(source) : source;
+    return isAbsolute(path) && path === path.trim() ? path : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function resolveMediaSource(source: string, documentPath: string): string {
   if (source.startsWith("file://")) {
-    try {
-      return fileURLToPath(source);
-    } catch {
-      return source;
-    }
+    return exactLocalSourcePath(source) ?? source;
   }
   if (/^[a-z][a-z0-9+.-]*:/i.test(source)) return source;
   if (isAbsolute(source)) return source;
