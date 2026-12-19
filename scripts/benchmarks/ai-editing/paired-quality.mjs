@@ -58,6 +58,28 @@ function pauseLength(samples, item, shifted, threshold) {
   return longest;
 }
 
+// Independent audio check. A normalized correlation alone survives near-muting,
+// and a valid video edit can still leave an unwanted word in the soundtrack.
+function comparePcm(source, decoded, cutStart, removed, expectedFrames, limits) {
+  const errors = [];
+  for (let frame = 0; frame < expectedFrames; frame++) {
+    const offset = frame * samplesPerFrame;
+    const original = (frame < cutStart ? frame : frame + removed) * samplesPerFrame;
+    let power = 0, residual = 0;
+    for (let i=0; i<samplesPerFrame; i++) {
+      const reference = source[original+i];
+      power += reference * reference;
+      residual += (decoded[offset+i]-reference) ** 2;
+    }
+    const referenceRms = Math.sqrt(power/samplesPerFrame);
+    const residualRms = Math.sqrt(residual/samplesPerFrame);
+    if (!Number.isFinite(residualRms) || residualRms > Math.max(limits.residualNoiseFloorRms, referenceRms*limits.maximumResidualFraction)) {
+      errors.push({ frame, referenceRms, residualRms });
+    }
+  }
+  return errors;
+}
+
 export function scoreRender(item, cut, source, decoded, timestamps, limits, dialogue) {
   if (cut !== null) requireRange(cut, item.frames);
   const [start, end] = cut ?? [0,0];
@@ -67,6 +89,7 @@ export function scoreRender(item, cut, source, decoded, timestamps, limits, dial
     Number.isFinite(t) && Math.abs(t - i/30) <= limits.ptsSeconds);
   const audioValid = decoded.length >= expectedFrames * samplesPerFrame
     && decoded.length <= expectedFrames * samplesPerFrame + limits.audioPaddingSamples;
+  const residualErrors = comparePcm(source,decoded,start,removed,expectedFrames,limits);
   const expected = item.expectedRemoval;
   const boundariesValid = cut && expected ? cut.every((n,i) => Math.abs(n - expected[i]) <= limits.boundaryFrames) : cut === expected;
   const words = item.words.map(([text,a,b]) => {
@@ -75,18 +98,27 @@ export function scoreRender(item, cut, source, decoded, timestamps, limits, dial
     const outputFrame = a >= end ? a - removed : a;
     const reference = source.subarray(a*samplesPerFrame,b*samplesPerFrame);
     const match = estimateOffsetFrames(reference, decoded, outputFrame*samplesPerFrame, samplesPerFrame, 0);
-    const retained = !overlap && (match?.correlation ?? 0) >= limits.minimumCorrelation;
-    return { text, sourceFrames:[a,b], target, overlap, outputFrame, correlation:match?.correlation ?? null, retained };
+    const actual = decoded.subarray(outputFrame*samplesPerFrame,outputFrame*samplesPerFrame+reference.length);
+    const change = 20 * Math.log10(rms(actual)/rms(reference));
+    const levelChangeDb = Number.isFinite(change) ? change : null;
+    const retained = !overlap && (match?.correlation ?? 0) >= limits.minimumCorrelation
+      && levelChangeDb !== null && Math.abs(levelChangeDb) <= limits.maximumLevelChangeDb;
+    const prefix = reference.subarray(0,3*samplesPerFrame);
+    const leaked = !target && residualErrors.some(({frame}) => {
+      const signal = estimateOffsetFrames(prefix,decoded,frame*samplesPerFrame,samplesPerFrame,0);
+      return signal && signal.correlation >= limits.minimumCorrelation;
+    });
+    return { text, sourceFrames:[a,b], target, overlap, outputFrame, correlation:match?.correlation ?? null, levelChangeDb, retained, leaked };
   });
   const falseRemovals = words.filter(w => w.target && !w.retained).length;
-  const missedCorrections = item.correction ? words.filter(w => !w.target && w.overlap !== w.sourceFrames[1]-w.sourceFrames[0]).length : 0;
+  const missedCorrections = item.correction ? words.filter(w => !w.target && (w.leaked || w.overlap !== w.sourceFrames[1]-w.sourceFrames[0])).length : 0;
   const remainingPauseFrames = item.pause ? pauseLength(decoded,item,removed,limits.quietRms) : null;
   const pauseValid = !item.pause || Math.abs(remainingPauseFrames-item.pause[2]) <= limits.pauseFrames;
   const mix = item.musicAmplitude && decoded.length >= source.length
     ? measureMix(dialogue ?? markerSamples(item,'speech'),markerSamples(item,'music'),decoded.subarray(0,source.length)) : null;
-  return { technical:framesValid && audioValid && boundariesValid && !falseRemovals && !missedCorrections && pauseValid ? 'PASS' : 'FAIL',
+  return { technical:framesValid && audioValid && !residualErrors.length && boundariesValid && !falseRemovals && !missedCorrections && pauseValid ? 'PASS' : 'FAIL',
     framesValid, audioValid, boundariesValid, cut, expectedFrames, decodedFrames:timestamps.length, decodedSamples:decoded.length,
-    words, falseRemovals, missedCorrections, remainingPauseFrames, mix, listening:'UNREVIEWED' };
+    words, residualErrors, falseRemovals, missedCorrections, remainingPauseFrames, mix, listening:'UNREVIEWED' };
 }
 
 export function compareScores(baseline, candidate) {

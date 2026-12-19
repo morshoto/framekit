@@ -153,3 +153,30 @@ test('each scripted control has its expected result with lossless marker playbac
     }
   }
 });
+
+test('retained audio needs level as well as correlation and a removed marker must not leak back', async () => {
+  const { cases, limits } = await loadPairedCases();
+  const times = n => Array.from({length:n},(_,i) => i/30);
+  const quiet = cases.find(c => c.id === 'quiet-speech');
+  const speech = markerSamples(quiet);
+  const muted = speech.slice();
+  for (let i=27*1600; i<48*1600; i++) muted[i] *= 0.00001;
+  const attenuated = scoreRender(quiet,null,speech,muted,times(quiet.frames),limits);
+  assert.equal(attenuated.technical,'FAIL');
+  assert.ok(attenuated.words[1].correlation > 0.99);
+  assert.equal(attenuated.words[1].retained,false);
+  assert.equal(attenuated.falseRemovals,1);
+
+  const filler = cases.find(c => c.id === 'filler');
+  const source = markerSamples(filler);
+  const [a,b] = filler.expectedRemoval;
+  const leaked = new Float32Array(source.length-(b-a)*1600);
+  leaked.set(source.subarray(0,a*1600));
+  leaked.set(source.subarray(b*1600),a*1600);
+  leaked.set(source.subarray(5*1600,13*1600));
+  const result = scoreRender(filler,[a,b],source,leaked,times(leaked.length/1600),limits);
+  assert.equal(result.technical,'FAIL');
+  assert.equal(result.missedCorrections,1);
+  assert.equal(result.falseRemovals,0);
+  assert.equal(result.residualErrors.length,8);
+});

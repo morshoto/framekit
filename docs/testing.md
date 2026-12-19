@@ -977,7 +977,11 @@ The first command uses isolated headless MCP projects and approves only
 the fixture edits after preview. Pass `-` for ASSETS to run synthetic timing
 markers alone. The case manifest pins the expected edits and tolerances.
 `report.json` distinguishes deliberately different edits from the same edit
-run on both packages. Markers test timing and signal retention. Neither those
+run on both packages. A failed candidate signal check sets a nonzero exit code
+after writing the evidence and review page. Inspect per-frame residuals on
+both packages, including uncut controls, since lossy encoding can change an
+onset even when frame order and duration match. Markers test timing and
+signal retention. Neither those
 labels nor the scripted cuts measure speech recognition or planning accuracy.
 
 Reviewers open `NEW_RUN/review/index.html`, compare the original and randomized

@@ -2,7 +2,7 @@
   "version": 1,
   "fps": 30,
   "sampleRate": 48000,
-  "limits": { "boundaryFrames": 0, "pauseFrames": 1, "quietRms": 0.002, "minimumCorrelation": 0.85, "ptsSeconds": 0.0001, "audioPaddingSamples": 1024 },
+  "limits": { "boundaryFrames": 0, "pauseFrames": 1, "quietRms": 0.002, "minimumCorrelation": 0.85, "maximumLevelChangeDb": 3, "maximumResidualFraction": 0.35, "residualNoiseFloorRms": 0.004, "ptsSeconds": 0.0001, "audioPaddingSamples": 1024 },
   "designation": "Half-open source frames. Diagnostic edits are prescribed for each package. Their differences test the benchmark and do not measure agent or planner improvement. Synthetic labels identify generated nonverbal markers, not perceived words.",
   "cases": [
     {
