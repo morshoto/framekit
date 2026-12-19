@@ -3391,6 +3391,10 @@
       "\"selected Browser verification rejects synthetic identity, sibling aliasing and truncated reads\"",
       "\"native directory import rechecks later files against approved bytes during a batch\""
     ],
+    "tests/integration/rough-cut-headed-evidence.test.ts": [
+      "\"rough-cut import requires the exact original and one matching Browser identity\"",
+      "\"each rough-cut mutation needs fresh action approval and unchanged live target\""
+    ],
     "tests/integration/canonical-native-provider.test.ts": [
       "\"missing native methods reject single edits before checkpoint or dispatch\"",
       "\"canonical single-edit readiness never advertises recoverable batches through MCP\"",

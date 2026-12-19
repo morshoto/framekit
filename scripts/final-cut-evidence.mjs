@@ -1,10 +1,10 @@
 import { execFile as execFileCallback } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open, readFile } from "node:fs/promises";
 import os from "node:os";
-import { isAbsolute, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { isAbsolute, join, normalize } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
 const execFile = promisify(execFileCallback);
@@ -517,6 +517,65 @@ export function sanitizePictureInPictureEvidence(run, environment) {
   };
 }
 
+/** The interactive response is single-use and specific to the displayed action and revision. */
+export async function approveRoughCutAction(request, ask, inspect, hashSource) {
+  const { action, target, revision, details } = structuredClone(request);
+  if (!["trim", "undo", "import", "select", "append", "insert", "title"].includes(action)
+    || ![target?.libraryId, target?.eventId, target?.projectId, target?.sequenceId, revision].every(isNonEmptyString)
+    || !/^[a-zA-Z0-9_.:-]+$/.test(revision) || !details || Object.keys(details).length === 0) {
+    throw new Error("FINAL_CUT_E2E_ACTION_UNAPPROVED: incomplete operation scope");
+  }
+  const sourceBound = ["import", "select", "append", "insert"].includes(action);
+  if (sourceBound && (typeof details.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(details.sha256))) {
+    throw new Error("FINAL_CUT_E2E_ACTION_UNAPPROVED: exact source digest required");
+  }
+  const scope = JSON.stringify({ action, target, revision, details });
+  const nonce = createHash("sha256").update(randomUUID()).update(scope).digest("hex").slice(0, 12);
+  const challenge = `approve ${action} ${revision} ${nonce}`;
+  const answer = await ask(`Review this one operation: ${scope}\nType "${challenge}" to proceed: `, challenge);
+  if (answer !== challenge) throw new Error("FINAL_CUT_E2E_ACTION_UNAPPROVED: exact confirmation required");
+  const current = await inspect();
+  if (current?.project?.id !== target.projectId || current?.sequence?.id !== target.sequenceId
+    || current?.revision?.id !== revision) {
+    throw new Error("FINAL_CUT_E2E_TARGET_CHANGED: live state changed during approval");
+  }
+  if (sourceBound && await hashSource?.() !== details.sha256) {
+    throw new Error("FINAL_CUT_E2E_SOURCE_CHANGED: original changed during approval");
+  }
+  if (JSON.stringify({ action: request.action, target: request.target, revision: request.revision, details: request.details }) !== scope) {
+    throw new Error("FINAL_CUT_E2E_TARGET_CHANGED: approved scope changed");
+  }
+  return revision;
+}
+
+export function approvedRoughCutImportTarget(target, restored, answer) {
+  const { libraryId, eventId, projectId, sequenceId } = target;
+  const revision = restored?.revision?.id;
+  if (![libraryId, eventId, projectId, sequenceId, revision].every(isNonEmptyString)
+    || projectId !== restored?.project?.id || sequenceId !== restored?.sequence?.id || answer !== revision) {
+    throw new Error("FINAL_CUT_E2E_IMPORT_UNAPPROVED: exact target and restored revision required");
+  }
+  return { libraryId, eventId, projectId, sequenceId, revision };
+}
+
+export function assertRoughCutImportedSource(path, digest, imported) {
+  if (typeof digest !== "string" || !/^[a-f0-9]{64}$/.test(digest)
+    || imported?.sourcePath !== path || imported?.sourceDigest !== digest) {
+    throw new Error("FINAL_CUT_E2E_MEDIA_IMPORT_FAILED: original path or digest does not match the approved import");
+  }
+}
+
+export function assertRoughCutImportBinding(path, imported, results) {
+  const match = Array.isArray(results) && results.length === 1 ? results[0] : undefined;
+  if (typeof path !== "string" || !isAbsolute(path) || normalize(path) !== path || imported?.sourcePath !== path
+    || typeof imported.mediaHandle !== "string" || !imported.mediaHandle.trim()
+    || typeof imported.sourceIdentity !== "string" || !imported.sourceIdentity.trim()
+    || match?.handle !== imported.mediaHandle || match.sourceIdentity !== imported.sourceIdentity
+    || (match.source !== path && match.source !== pathToFileURL(path).href)) {
+    throw new Error("FINAL_CUT_E2E_MEDIA_DISCOVERY_FAILED: exact original and unique Browser identity required");
+  }
+}
+
 export function sanitizeRoughCutEvidence(run, environment) {
   assert(run?.passed === true, "rough-cut headed run did not pass");
   assert(run.editor, "editor identity is missing");
@@ -533,20 +592,24 @@ export function sanitizeRoughCutEvidence(run, environment) {
   assert(run.verification?.import === true, "media import verification is missing");
   assert(run.verification?.placement === true, "media placement verification is missing");
   assert(run.verification?.animation === true, "animation verification is missing");
-  assert(run.verification?.undo === true, "Undo verification is missing");
-  assert(run.rollback?.restored === true, "rollback restoration is missing");
+  assert(run.project.before.id === run.project.after.id, "rough-cut project changed");
+  assert(run.sequence.before.id === run.sequence.after.id, "rough-cut sequence changed");
+  assert(run.preflight?.operation === "trim-to-duration" && run.preflight.undoVerified === true, "preflight Undo verification is missing");
 
   const nativeCapabilities = sanitizeBooleanCapabilities(run.nativeCapabilities, roughCutNativeCapabilityKeys);
   const beforeRevision = requireSafeIdentity(run.revisions?.before, "rough-cut before revision");
   const afterRevision = requireSafeIdentity(run.revisions?.after, "rough-cut after revision");
-  const restoredRevision = requireSafeIdentity(run.revisions?.restored, "rough-cut restored revision");
+  const initialRevision = requireSafeIdentity(run.preflight.beforeRevision, "preflight before revision");
+  const trimmedRevision = requireSafeIdentity(run.preflight.trimmedRevision, "preflight trim revision");
+  const restoredRevision = requireSafeIdentity(run.preflight.restoredRevision, "preflight restored revision");
   assert(beforeRevision !== afterRevision, "rough-cut mutation revision did not advance");
-  assert(afterRevision !== restoredRevision, "rough-cut restoration revision did not advance");
+  assert(new Set([initialRevision, trimmedRevision, restoredRevision, afterRevision]).size === 4
+    && beforeRevision === restoredRevision, "preflight and assembly revisions are inconsistent");
   const steps = sanitizeToolResultList(run.stepResults ?? run.toolResults);
   assert(steps.every((step) => step.status === "passed"), "successful rough-cut evidence contains a non-passed step");
 
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     evidenceType: "headed-native-rough-cut-acceptance",
     passed: true,
     recordedAt: requireString(run.recordedAt, "recordedAt"),
@@ -607,18 +670,16 @@ export function sanitizeRoughCutEvidence(run, environment) {
     revisions: {
       before: beforeRevision,
       after: afterRevision,
-      restored: restoredRevision,
     },
-    verification: {
-      import: true,
-      placement: true,
-      animation: true,
-      undo: true,
+    verification: { import: true, placement: true, animation: true },
+    preflight: {
+      operation: "trim-to-duration",
+      beforeRevision: initialRevision,
+      trimmedRevision,
+      restoredRevision,
+      undoVerified: true,
     },
-    rollback: {
-      status: requireSafeIdentity(run.rollback.status, "rough-cut rollback status"),
-      restored: true,
-    },
+    assemblyUndo: "unrun",
     steps,
     toolResults: sanitizeToolResultList(run.toolResults),
     sanitization: {
