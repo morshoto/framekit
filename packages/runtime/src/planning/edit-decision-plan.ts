@@ -420,8 +420,8 @@ export async function createEditDecisionPlan(request: EditDecisionPlanRequest, a
     }
     const captionPolicy = request.brief.captionPolicy;
     const policyValue = captionPolicy.kind === "specified" ? captionPolicy.value.trim().toLowerCase() : undefined;
-    if ((request.caption.wordCorrections?.length || request.caption.omitWordIndices?.length) && (policyValue !== "basic" || !request.speechRef || !speechContext)) {
-      return { status: "unavailable", reason: "Caption corrections and omissions require a basic caption plan and pinned speech evidence." };
+    if ((request.caption.insertions?.length || request.caption.wordCorrections?.length || request.caption.omitWordIndices?.length) && (policyValue !== "basic" || !request.speechRef || !speechContext)) {
+      return { status: "unavailable", reason: request.caption.insertions?.length ? "Caption insertions require a basic caption plan and pinned speech evidence." : "Caption corrections and omissions require a basic caption plan and pinned speech evidence." };
     }
     const captionDecisions: EditDecision[] = [];
     const captionWarnings: string[] = [];
@@ -435,13 +435,13 @@ export async function createEditDecisionPlan(request: EditDecisionPlanRequest, a
       const captions = await planCaptionGroups({ ...request.caption, snapshot, projectId: request.projectId, timelineId: request.timelineId,
         revision: request.revision, occurrenceId: request.occurrenceId }, request.speechRef, speechContext, artifacts, verifySource);
       if (captions.status !== "available") {
-        if (captions.code !== "UNREPRESENTABLE_WORDS") return { status: "unavailable", reason: `Caption evidence: ${captions.reason}` };
+        if (request.caption.insertions?.length || captions.code !== "UNREPRESENTABLE_WORDS") return { status: "unavailable", reason: `Caption evidence: ${captions.reason}` };
         captionDecisions.push({ kind: "caption-unavailable", support: "unavailable", rationale: captions.reason });
         captionDecisions.push(...(captions.omittedWords ?? []).map((word): EditDecision => ({ kind: "caption-word-omission", support: "unavailable", rationale: "Review the caller-supplied omission; pinned speech evidence is unchanged.", word: structuredClone(word), analysisRef: structuredClone(request.speechRef!) })));
         if (captions.omittedWords?.length) captionWarnings.push("User-supplied caption omissions require review and do not alter the pinned transcript or speech evidence.");
       } else {
         captionDecisions.push(...(captions.plan.omittedWords ?? []).map((word): EditDecision => ({ kind: "caption-word-omission", support: "unavailable", rationale: "Review the caller-supplied omission; pinned speech evidence is unchanged.", word: structuredClone(word), analysisRef: structuredClone(captions.plan.analysisRef) })));
-        captionDecisions.push(...captions.plan.groups.map((group): EditDecision => ({ kind: "caption", support: "unavailable", rationale: "Review mapped transcript text, timing and any emphasis before title placement.", range: structuredClone(group.sequenceRange), group, analysisRef: structuredClone(captions.plan.analysisRef) })));
+        captionDecisions.push(...captions.plan.groups.map((group): EditDecision => ({ kind: "caption", support: "unavailable", rationale: group.insertion ? "Review the supplied missing speech and timing uncertainty separately from the transcript." : "Review mapped transcript text, timing and any emphasis before title placement.", range: structuredClone(group.sequenceRange), group, analysisRef: structuredClone(captions.plan.analysisRef) })));
         captionWarnings.push(...captions.plan.warnings);
       }
 
@@ -470,9 +470,17 @@ export async function createEditDecisionPlan(request: EditDecisionPlanRequest, a
     const music = request.music.measuredGain
       ? await planMeasuredMusic({ ...musicInput, speechMapping: pinnedMusicSpeech }, request.music.measuredGain.targetDifferenceDb ?? 16, readMusicLevels)
       : planMusic(musicInput);
+    const protectedSpans = captionDecisions.flatMap((item) => item.kind === "caption" && item.group.insertion ? [item.group.insertion] : []);
+    const protectSpeech = (item: EditDecision): EditDecision => {
+      if ((item.kind === "cut" || item.kind === "agent-cut") && protectedSpans.some(({ sequenceRange, uncertaintySeconds }) =>
+        item.range.start < sequenceRange.end + uncertaintySeconds && item.range.end > sequenceRange.start - uncertaintySeconds)) {
+        return { kind: "cut-unavailable", support: "unavailable", rationale: "A reviewer-supplied caption or its timing uncertainty conflicts with this cut." };
+      }
+      return item;
+    };
     const decisions: EditDecision[] = [
-      ...cutDecisions,
-      ...agentDecisions,
+      ...cutDecisions.map(protectSpeech),
+      ...agentDecisions.map(protectSpeech),
       ...fillerDecisions,
       ...captionDecisions,
       music.decision === "omit-music"
