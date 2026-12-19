@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { approveRoughCutAction, approvedRoughCutImportTarget, assertRoughCutImportBinding, sanitizeRoughCutEvidence } from "../../../scripts/final-cut-evidence.mjs";
+import { assertRoughCutImportedSource, approveRoughCutAction, approvedRoughCutImportTarget, assertRoughCutImportBinding, sanitizeRoughCutEvidence } from "../../../scripts/final-cut-evidence.mjs";
 
 const environment = {
   framekitVersion: "0.1.7",
@@ -182,8 +182,14 @@ test("rough-cut headed evidence rejects an unverified animation", () => {
 
 test("rough-cut import requires the exact original and one matching Browser identity", () => {
   const path = "/media/source.mov";
-  const imported = { mediaHandle: "handle", sourceIdentity: "source", sourcePath: path };
+  const digest = "a".repeat(64);
+  const imported = { sourceDigest: digest, mediaHandle: "handle", sourceIdentity: "source", sourcePath: path };
   const match = { handle: "handle", sourceIdentity: "source", source: path };
+  assertRoughCutImportedSource(path, digest, imported);
+  for (const sourceDigest of [undefined, "", "b".repeat(64), [digest]]) {
+    assert.throws(() => assertRoughCutImportedSource(path, digest, { ...imported, sourceDigest }), /MEDIA_IMPORT_FAILED/);
+  }
+  assert.throws(() => assertRoughCutImportedSource("/different/source.mov", digest, imported), /MEDIA_IMPORT_FAILED/);
   assertRoughCutImportBinding(path, imported, [match]);
   assertRoughCutImportBinding(path, imported, [{ ...match, source: "file:///media/source.mov" }]);
   const target = { libraryId: "library", eventId: "event", projectId: "project", sequenceId: "sequence" };
@@ -211,7 +217,9 @@ test("each rough-cut mutation needs fresh action approval and unchanged live tar
   const live = { project: { id: "project" }, sequence: { id: "sequence" }, revision: { id: "before" } };
   let previous = "";
   for (const action of ["trim", "undo", "import", "select", "append", "insert", "title"]) {
-    const request = { action, revision: "before", target, details: { operation: "bound" } };
+    const digest = "b".repeat(64);
+    const source = ["import", "select", "append", "insert"].includes(action);
+    const request = { action, revision: "before", target, details: { operation: "bound", ...(source ? { sha256: digest } : {}) } };
     let reads = 0;
     const read = async () => { reads++; return live; };
     for (const answer of ["", "yes", "before", previous]) {
@@ -226,7 +234,25 @@ test("each rough-cut mutation needs fresh action approval and unchanged live tar
     for (const changed of [{ project: { id: "other" } }, { sequence: { id: "other" } }, { revision: { id: "other" } }]) {
       await assert.rejects(approveRoughCutAction(request, approve, async () => ({ ...live, ...changed })), /TARGET_CHANGED/);
     }
-    await approveRoughCutAction(request, approve, read);
+    if (source) {
+      const order: string[] = [];
+      await assert.rejects(approveRoughCutAction(request, approve, async () => {
+        order.push("inspect");
+        return live;
+      }, async () => {
+        order.push("rehash");
+        return "c".repeat(64);
+      }), /SOURCE_CHANGED/);
+      assert.deepEqual(order, ["inspect", "rehash"]);
+      await assert.rejects(approveRoughCutAction(request, approve, async () => live), /SOURCE_CHANGED/);
+      await assert.rejects(approveRoughCutAction({ ...request, details: { operation: "bound" } }, approve, read), /UNAPPROVED/);
+    }
+    const changed = structuredClone(request);
+    await assert.rejects(approveRoughCutAction(changed, approve, async () => {
+      changed.target.eventId = "different";
+      return live;
+    }, async () => digest), /TARGET_CHANGED/);
+    await approveRoughCutAction(request, approve, read, async () => digest);
     assert.equal(reads, 1);
     await assert.rejects(approveRoughCutAction(request, async () => previous, read), /UNAPPROVED/);
     assert.equal(reads, 1);

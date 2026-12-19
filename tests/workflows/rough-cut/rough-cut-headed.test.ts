@@ -33,7 +33,9 @@ test("rough-cut headed acceptance is wired as an opt-in MCP runner", async () =>
   assert.match(runner, /FRAMEKIT_FINAL_CUT_E2E_MEDIA_DIRECTORY/);
   assert.match(runner, /result\.sourceIdentity/);
   assert.match(runner, /assertRoughCutImportBinding\(resolution.path, imported, results\)/);
-  assert.match(runner, /expectedImportTarget/);
+  assert.match(runner, /expectedImportTarget, expectedSourceDigest: digest/);
+  const receipt = runner.indexOf("assertRoughCutImportedSource(resolution.path, digest, result)");
+  assert.ok(receipt > runner.indexOf('callJson("editor.native.media.import"') && receipt < runner.indexOf('callJson("editor.native.media.search"'));
   assert.doesNotMatch(runner, /FRAMEKIT_FINAL_CUT_NATIVE_WRITES: "1"/);
   for (const [approval, dispatch] of [
     ['confirmAction("trim"', 'callJson("editor.native.trim-to-duration.execute"'],

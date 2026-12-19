@@ -3,7 +3,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { createInterface } from "node:readline/promises";
 import { basename, dirname, isAbsolute, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
-import { approveRoughCutAction, approvedRoughCutImportTarget, hashCanonicalSourceMedia, assertRoughCutImportBinding, evidenceEnvironment, sanitizeRoughCutEvidence } from "./final-cut-evidence.mjs";
+import { assertRoughCutImportedSource, approveRoughCutAction, approvedRoughCutImportTarget, hashCanonicalSourceMedia, assertRoughCutImportBinding, evidenceEnvironment, sanitizeRoughCutEvidence } from "./final-cut-evidence.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const expectedProject = process.env.FRAMEKIT_FINAL_CUT_E2E_PROJECT;
@@ -168,8 +168,9 @@ async function run() {
     const preflight = await disposableUndoPreflight(liveBefore);
     const imported = await runStep("media.import", async () => {
       const expectedImportTarget = await approveImport(preflight.restored, digest);
-      const result = await callJson("editor.native.media.import", { path: resolution.path, expectedImportTarget });
+      const result = await callJson("editor.native.media.import", { path: resolution.path, expectedImportTarget, expectedSourceDigest: digest });
       recordTool("editor.native.media.import");
+      assertRoughCutImportedSource(resolution.path, digest, result);
       if (
         result.kind !== "video"
         || !result.mediaHandle
@@ -177,7 +178,6 @@ async function run() {
         || !result.sourceIdentity
         || result.verification?.verified !== true
         || result.verification.stage !== "post-import-browser-discovery"
-        || result.sourcePath !== resolution.path
       ) {
         throw new Error("FINAL_CUT_E2E_MEDIA_IMPORT_FAILED: import did not return stable provenance and verification");
       }
@@ -339,12 +339,11 @@ async function confirmAction(action, revision, details) {
     const prompt = createInterface({ input: process.stdin, output: process.stderr });
     try { return await prompt.question(message); } finally { prompt.close(); }
   }, async () => {
-    if (details.sha256 && await sourceDigest() !== details.sha256) throw new Error("FINAL_CUT_E2E_SOURCE_CHANGED: original changed during approval");
     const current = await callJson("editor.live.inspect");
     recordTool("editor.live.inspect");
     requireLiveTarget(current, expectedProject);
     return current;
-  });
+  }, sourceDigest);
 }
 
 async function sourceDigest() {

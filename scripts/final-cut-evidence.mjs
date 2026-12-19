@@ -477,12 +477,16 @@ export function sanitizePictureInPictureEvidence(run, environment) {
 }
 
 /** The interactive response is single-use and specific to the displayed action and revision. */
-export async function approveRoughCutAction(request, ask, inspect) {
+export async function approveRoughCutAction(request, ask, inspect, hashSource) {
   const { action, target, revision, details } = structuredClone(request);
   if (!["trim", "undo", "import", "select", "append", "insert", "title"].includes(action)
     || ![target?.libraryId, target?.eventId, target?.projectId, target?.sequenceId, revision].every(isNonEmptyString)
     || !/^[a-zA-Z0-9_.:-]+$/.test(revision) || !details || Object.keys(details).length === 0) {
     throw new Error("FINAL_CUT_E2E_ACTION_UNAPPROVED: incomplete operation scope");
+  }
+  const sourceBound = ["import", "select", "append", "insert"].includes(action);
+  if (sourceBound && (typeof details.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(details.sha256))) {
+    throw new Error("FINAL_CUT_E2E_ACTION_UNAPPROVED: exact source digest required");
   }
   const scope = JSON.stringify({ action, target, revision, details });
   const nonce = createHash("sha256").update(randomUUID()).update(scope).digest("hex").slice(0, 12);
@@ -491,8 +495,14 @@ export async function approveRoughCutAction(request, ask, inspect) {
   if (answer !== challenge) throw new Error("FINAL_CUT_E2E_ACTION_UNAPPROVED: exact confirmation required");
   const current = await inspect();
   if (current?.project?.id !== target.projectId || current?.sequence?.id !== target.sequenceId
-    || current?.revision?.id !== revision || JSON.stringify(request.details) !== JSON.stringify(details)) {
-    throw new Error("FINAL_CUT_E2E_TARGET_CHANGED: live state or operation details changed during approval");
+    || current?.revision?.id !== revision) {
+    throw new Error("FINAL_CUT_E2E_TARGET_CHANGED: live state changed during approval");
+  }
+  if (sourceBound && await hashSource?.() !== details.sha256) {
+    throw new Error("FINAL_CUT_E2E_SOURCE_CHANGED: original changed during approval");
+  }
+  if (JSON.stringify({ action: request.action, target: request.target, revision: request.revision, details: request.details }) !== scope) {
+    throw new Error("FINAL_CUT_E2E_TARGET_CHANGED: approved scope changed");
   }
   return revision;
 }
@@ -505,6 +515,13 @@ export function approvedRoughCutImportTarget(target, restored, answer) {
     throw new Error("FINAL_CUT_E2E_IMPORT_UNAPPROVED: exact target and restored revision required");
   }
   return { libraryId, eventId, projectId, sequenceId, revision };
+}
+
+export function assertRoughCutImportedSource(path, digest, imported) {
+  if (typeof digest !== "string" || !/^[a-f0-9]{64}$/.test(digest)
+    || imported?.sourcePath !== path || imported?.sourceDigest !== digest) {
+    throw new Error("FINAL_CUT_E2E_MEDIA_IMPORT_FAILED: original path or digest does not match the approved import");
+  }
 }
 
 export function assertRoughCutImportBinding(path, imported, results) {
