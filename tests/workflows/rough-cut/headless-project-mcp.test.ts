@@ -4521,6 +4521,24 @@ test("approved reviewed headless cut executes once and independently reads back"
     assert.equal(unsafePlan.status, "unavailable");
     assert.match(unsafePlan.reason, /AGENT_CUT_PARTIAL_WORD/);
     assert.deepEqual(payload(await client.callTool({ name: "headless.project.inspect", arguments: { projectId } })).timeline, beforeFillerPlan.timeline);
+    const pauseInput = { ...input, pausePolicy: { minimumGapSeconds: 2, targetPauseSeconds: 0.6 } };
+    const pauses = payload(await client.callTool({ name:"headless.decision.plan", arguments:pauseInput }));
+    assert.equal(pauses.status,"available",pauses.reason);
+    const pauseIndex = pauses.plan.decisions.findIndex((item: {kind:string}) => item.kind === "cut");
+    const pause = pauses.plan.decisions[pauseIndex];
+    assert.equal(pause.pause.kind,"sentence-break");
+    assert.deepEqual([pause.range.start,pause.range.end],[1.3,2.7]);
+    assert.ok(Math.abs(pause.pause.remainingSeconds - 0.6)<1e-9);
+    const pauseArgs = {...pauseInput,planDigest:pauses.plan.planDigest,candidateIndex:pauseIndex};
+    const changedPause = await client.callTool({name:"headless.decision.approved-preview-cut",
+      arguments:{...pauseArgs,pausePolicy:{...pauseInput.pausePolicy,targetPauseSeconds:0.4}}});
+    assert.equal(changedPause.isError,true);
+    assert.match(JSON.stringify(changedPause.content),/STALE_DECISION_PLAN/);
+    const protectedPause = payload(await client.callTool({name:"headless.decision.plan",
+      arguments:{...pauseInput,pausePolicy:{...pauseInput.pausePolicy,protectedRanges:[{start:1,end:1.1}]}}}));
+    assert.ok(!protectedPause.plan.decisions.some((item:{kind:string}) => item.kind === "cut"));
+    assert.equal((await client.callTool({name:"headless.decision.plan",
+      arguments:{...pauseInput,pausePolicy:{...pauseInput.pausePolicy,minimumGapSeconds:-1}}})).isError,true);
     const refineInput = { ...input, cutRefinement: { guardFrames: 3, maxAdjustmentFrames: 6 }, agentCutProposals: [{
       startTime: { value: "28", timescale: "30" }, durationTime: { value: "64", timescale: "30" },
       rationale: "Shorten the pause without clipping the next word.", intent: "silence" }] };

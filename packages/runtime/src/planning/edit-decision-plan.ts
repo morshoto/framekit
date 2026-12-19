@@ -6,6 +6,7 @@ import type { ContextRevision, RationalTime, TimeRange } from "../domain/primiti
 import type { ProjectSnapshot } from "../domain/project.js";
 import { bindSpeechAnalysis } from "../speech/analysis.js";
 import { FillerDetector } from "../speech/filler-detector.js";
+import { planPauses, validatePausePolicy, type PausePolicy, type PauseReview } from "./pause-policy.js";
 import { checkQuietCut, refineSpeechCut, validateSpeechCutPolicy, type SpeechCutPolicy, type SpeechCutRefinement } from "./speech-cut-refinement.js";
 import { assessAgentCutBoundaries } from "./agent-cut-boundaries.js";
 import type { AgentCutBoundaryAssessment } from "./agent-cut-boundaries.js";
@@ -41,6 +42,7 @@ export interface EditDecisionPlanRequest {
   vadContext?: AnalysisEvidenceContext;
   audioContext?: AnalysisEvidenceContext;
   pauseMarginSeconds?: number;
+  pausePolicy?: PausePolicy;
   includeFillerObservations?: boolean;
   cutRefinement?: SpeechCutPolicy;
   agentCutProposals?: { startTime: RationalTime; durationTime: RationalTime; rationale: string; intent: "silence" | "filler" | "semantic" }[];
@@ -51,9 +53,9 @@ export type EditDecision =
   | { kind: "agent-cut"; support: "unavailable"; rationale: string; reviewRequired: true; range: TimeRange; candidate: NarrativeCutCandidate; analysisRef: AnalysisRef; boundaryAssessment: AgentCutBoundaryAssessment; refinement?: SpeechCutRefinement }
   | { kind: "filler-observation"; support: "unavailable"; rationale: string; reviewRequired: true; reasonCodes: FillerReasonCode[]; confidenceStatus: "meets-threshold" | "below-threshold"; protection: "overlaps-protected" | "not-evaluated"; range: TimeRange; sourceRange: TimeRange; word: { text: string; start: number; end: number; confidence: number }; analysisRef: AnalysisRef }
   | { kind: "filler-unavailable"; support: "unavailable"; rationale: string }
-  | { kind: "cut"; support: "unavailable"; rationale: string; range: TimeRange; candidate: NarrativeCutCandidate; analysisRef: AnalysisRef; refinement?: SpeechCutRefinement }
+  | { kind: "cut"; support: "unavailable"; rationale: string; range: TimeRange; candidate: NarrativeCutCandidate; analysisRef: AnalysisRef; refinement?: SpeechCutRefinement; pause?: PauseReview }
   | { kind: "caption"; support: "unavailable"; rationale: string; range: TimeRange; group: CaptionGroup; analysisRef: AnalysisRef }
-  | { kind: "cut-unavailable"; support: "unavailable"; rationale: string; refinement?: SpeechCutRefinement }
+  | { kind: "cut-unavailable"; support: "unavailable"; rationale: string; refinement?: SpeechCutRefinement; pause?: PauseReview }
   | { kind: "caption-unavailable"; support: "unavailable"; rationale: string }
   | { kind: "caption-word-omission"; support: "unavailable"; rationale: string; word: CaptionWord; analysisRef: AnalysisRef }
   | { kind: "caption-omission"; support: "no-op"; rationale: string }
@@ -291,7 +293,13 @@ export async function createEditDecisionPlan(request: EditDecisionPlanRequest, a
     const agentWarnings: string[] = [];
     let cutMapping: SpeechOccurrenceMapping | undefined;
     if (request.cutRefinement !== undefined) validateSpeechCutPolicy(request.cutRefinement);
-    if (request.agentCutProposals !== undefined || request.cutRefinement) {
+    if (request.pausePolicy !== undefined) {
+      validatePausePolicy(request.pausePolicy);
+      if (request.pauseMarginSeconds !== undefined || request.agentCutProposals?.length) {
+        throw new Error("PAUSE_POLICY_INVALID: use a separate plan for manual removals or legacy pause margins.");
+      }
+    }
+    if (request.agentCutProposals !== undefined || request.cutRefinement || request.pausePolicy) {
       const proposals = request.agentCutProposals === undefined ? [] : request.agentCutProposals;
       if (!Array.isArray(proposals) || proposals.length > 10 || clip.enabled === false
         || !request.speechRef || !speechContext || !request.vadRef || !vadContext) {
@@ -378,6 +386,33 @@ export async function createEditDecisionPlan(request: EditDecisionPlanRequest, a
     const cutWarnings: string[] = [];
     if (!request.vadRef || !vadContext) {
       cutDecisions.push({ kind: "cut-unavailable", support: "unavailable", rationale: "Source-bound VAD evidence is unavailable; no cuts were proposed." });
+    } else if (request.pausePolicy && cutMapping && request.speechRef) {
+      const { output, limited } = await planPauses(cutMapping, request.pausePolicy, source, snapshot.timeline.clips,
+        readMusicLevels, request.cutRefinement);
+      if (limited) cutWarnings.push("This pass covers at most 100 pauses and ten acoustic checks. Review the rest separately.");
+      cutWarnings.push("Only within-occurrence transcript gaps are checked. Listen for soft words, breaths and intended pacing.");
+      for (const { pause, rationale, refinement } of output) {
+        if (!refinement?.adjusted) {
+          cutDecisions.push({ kind:"cut-unavailable", support:"unavailable", rationale, pause, ...(refinement ? { refinement } : {}) });
+          continue;
+        }
+        const range = refinement.adjusted;
+        const sourceTime = addRationalTimes(cutMapping.sourceRange.startTime!, subtractRationalTimes(range.startTime, clip.startTime));
+        const toSeconds = (time: RationalTime) => Number(time.value)/Number(time.timescale);
+        const candidate: NarrativeCutCandidate = {
+          occurrenceId: clip.id, inputDigest: digest({ pause, refinement, policy: request.pausePolicy, revision: request.revision }),
+          analysisRefDigest: request.vadRef.artifactDigest, sequenceRange: range,
+          sourceRange: { start: toSeconds(sourceTime), end: toSeconds(addRationalTimes(sourceTime,range.durationTime)),
+            startTime: sourceTime, durationTime: range.durationTime },
+          rationale, confidence: 0, reviewRequired: true, evidence: [pause.kind, refinement.reason, "Confidence is unscored. Listen before approval."],
+        };
+        if (!preservesRequiredCoverage(candidate, request, source)) {
+          cutDecisions.push({ kind:"cut-unavailable", support:"unavailable", rationale:"Required source coverage must be retained.",
+            pause:{...pause,kind:"protected",removedSeconds:0,remainingSeconds:pause.originalSeconds} });
+          continue;
+        }
+        cutDecisions.push({ kind:"cut", support:"unavailable", range, candidate, pause, rationale, refinement, analysisRef:structuredClone(request.vadRef) });
+      }
     } else {
       const sourceStart = clip.sourceStart ?? 0;
       const sourceStartTime = clip.sourceStartTime ?? { value: "0", timescale: "1" };
