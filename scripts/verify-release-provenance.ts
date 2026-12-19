@@ -21,6 +21,8 @@ import {
 import { latestReleaseJob, type ReleaseWorkflowJob } from "./release/workflow-evidence.js";
 import { FRAMEKIT_VERSION } from "../apps/mcp-server/src/version.js";
 
+import { assertArtifactRelease, releaseScope } from "../.github/release/scope.mjs";
+
 const exec = promisify(execFile);
 const repositoryRoot = process.env.FRAMEKIT_RELEASE_SOURCE
   ?? resolve(fileURLToPath(new URL("..", import.meta.url)));
@@ -48,21 +50,26 @@ const tagSha = await command("git", ["rev-list", "--verify", "-n", "1", `refs/ta
 const checkoutMatchesTag = headSha.toLowerCase() === tagSha.toLowerCase();
 const checkoutIsClean = (await command("git", ["status", "--porcelain", "--untracked-files=all"])).length === 0;
 const version = packageManifest.version ?? "";
-const jobs = await readReleaseJobs();
-const nativeJob = latestReleaseJob(jobs, "Package signed native assets");
-const nativePackagingResult = nativeJob?.status === "completed"
-  ? nativeJob.conclusion ?? "unavailable"
-  : nativeJob?.status ?? "unavailable";
-const deploymentJob = evidenceRunId ? latestReleaseJob(jobs, "Deploy checked release assets") : undefined;
+const scope = releaseScope(releaseTag, tagSha, version);
+const artifactOnly = scope === "artifact-only";
 const temporaryDirectory = await mkdtemp(join(os.tmpdir(), "framekit-release-provenance-"));
 
 try {
   const githubRelease = await readGithubRelease();
   const npmIdentity = await readNpmIdentity(packageManifest.name ?? "@morshoto/framekit", version);
   const workflowEvidence = await readReleaseWorkflowEvidence(temporaryDirectory);
+  const jobs = await readReleaseJobs(evidenceRunId ?? workflowEvidence.run?.databaseId);
+  const nativeJob = latestReleaseJob(jobs, "Package signed native assets");
+  const nativePackagingResult = nativeJob?.status === "completed"
+    ? nativeJob.conclusion ?? "unavailable"
+    : nativeJob?.status ?? "unavailable";
+  const deploymentJob = evidenceRunId ? latestReleaseJob(jobs, "Deploy checked release assets") : undefined;
   const cleanEvidence = sanitizeEvidence(workflowEvidence.evidence);
   const pluginSourceDigest = await digestCodexPluginDirectory(join(repositoryRoot, "plugins", "framekit"));
-  const nativeEvidence = await downloadNativeAssets(temporaryDirectory, version);
+  if (artifactOnly) assertArtifactRelease(githubRelease, true);
+  const nativeEvidence: Awaited<ReturnType<typeof downloadNativeAssets>> = artifactOnly
+    ? { assets: githubRelease?.assets }
+    : await downloadNativeAssets(temporaryDirectory, version);
   const nativeInfo = await readExtensionIdentity(nativeEvidence.archivePath, temporaryDirectory);
 
   const codex = cleanEvidence?.clients.find((client) => client.name === "Codex");
@@ -109,7 +116,7 @@ try {
     && mcpFingerprint?.version === version
     && mcpFingerprint.commit.toLowerCase() === tagSha.toLowerCase(),
   );
-  const checksumCheck = nativeEvidence.assets
+  const checksumCheck = !artifactOnly && nativeEvidence.assets
     ? assessReleaseProvenance({ packageManifest, pluginManifest, nativeAssets: nativeEvidence.assets })
         .checks.find((check) => check.name === "native-assets")
     : undefined;
@@ -135,7 +142,7 @@ try {
             ? { reason: nativeIdentityIssue ?? "Workflow Extension build identity is unavailable" }
             : {}),
   };
-  const candidate = assessReleaseCandidate({
+  const fullCandidate = assessReleaseCandidate({
     target: { version, commit: tagSha, sourceClean: checkoutMatchesTag && checkoutIsClean },
     artifacts: {
       npmPackage: {
@@ -171,7 +178,17 @@ try {
     },
   });
 
+  // Keep the full-install assessment strict for native consumers. Only the
+  // distribution verdict for this tag covers the three shipped components.
+  const { npmPackage, codexPlugin, mcpServer } = fullCandidate.artifacts;
+  const shipped = { npmPackage, codexPlugin, mcpServer };
+  const candidate = artifactOnly ? {
+    target: fullCandidate.target,
+    artifacts: shipped,
+    status: Object.values(shipped).every(({ status }) => status === "GO") ? "GO" : "NO_GO",
+  } : fullCandidate;
   const provenanceInput: ReleaseProvenanceInput = {
+    nativePackagingResult,
     packageManifest,
     pluginManifest,
     serverVersion: evidenceRunId ? mcpFingerprint?.version : FRAMEKIT_VERSION,
@@ -203,7 +220,9 @@ try {
     name: "release-candidate-artifacts",
     status: candidate.status === "GO" ? "verified" as const : "failed" as const,
     detail: candidate.status === "GO"
-      ? "npm package, Codex plugin, MCP server, and signed Workflow Extension match the release tag"
+      ? artifactOnly
+        ? "npm package, Codex plugin and MCP server match the release tag"
+        : "npm package, Codex plugin, MCP server, and signed Workflow Extension match the release tag"
       : `release candidate is NO_GO: ${Object.entries(candidate.artifacts)
         .filter(([, artifact]) => artifact.status === "NO_GO")
         .map(([name]) => name)
@@ -232,6 +251,7 @@ try {
     schemaVersion: 2,
     evidenceType: "framekit-release-provenance",
     gate: "installable-release-artifacts",
+    scope,
     releaseTag,
     target: { version, commit: tagSha },
     goNoGo: releaseReady ? "GO" : "NO_GO",
@@ -253,7 +273,7 @@ try {
   await rm(temporaryDirectory, { recursive: true, force: true });
 }
 
-async function readGithubRelease(): Promise<{ tag_name?: string; draft?: boolean } | undefined> {
+async function readGithubRelease(): Promise<{ tag_name?: string; draft?: boolean; assets?: Array<{ name: string }> } | undefined> {
   try {
     return JSON.parse(await command("gh", ["api", `repos/${githubRepository}/releases/tags/${releaseTag}`])) as {
       tag_name?: string;
@@ -264,8 +284,8 @@ async function readGithubRelease(): Promise<{ tag_name?: string; draft?: boolean
   }
 }
 
-async function readReleaseJobs(): Promise<ReleaseWorkflowJob[]> {
-  const runId = process.env.GITHUB_RUN_ID;
+async function readReleaseJobs(id?: string | number): Promise<ReleaseWorkflowJob[]> {
+  const runId = String(id ?? "");
   if (!runId || !/^\d+$/.test(runId)) return [];
   try {
     // A failed-job rerun can keep signing or deployment from an earlier
