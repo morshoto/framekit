@@ -9,6 +9,8 @@ export interface MusicLevelRequest {
   duration: number;
   /** Speech windows relative to the decoded segment. Peak covers the full segment. */
   windows: TimeRange[];
+  /** Pause checks must not hide speech through stereo cancellation. */
+  preserveChannels?: boolean;
 }
 export interface MusicLevelReader {
   (input: MusicLevelRequest): Promise<{ rms: number; peak: number; channels: 1 | 2 } | undefined>;

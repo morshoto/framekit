@@ -387,11 +387,29 @@ To protect speech edges after ranking, pass `cutRefinement` with integer
 the pinned speech and VAD references. This can only shrink a removal within
 one occurrence. Inspect `refinement` for original and adjusted times, affected
 words, margins and rationale. The first ten ranked gaps and up to ten explicit
-proposals are checked. Silence cuts also require a decoded mono peak at or
-below −45 dBFS. Missing audio, conflicting timing or an unsafe boundary can
+proposals are checked. Silence cuts also require a decoded peak at or below
+−45 dBFS in every source channel (mono or stereo). Missing audio, conflicting timing or an unsafe boundary can
 produce a review-required `cut-unavailable` decision. Listen to both sides.
 Preview and separately approve the revised cut. A new approval preview for an
 overlapping refinement supersedes the earlier token on that occurrence.
+
+To request a specific pause, use `pausePolicy` instead of `pauseMarginSeconds`
+or manual proposals. For example, `{"minimumGapSeconds":1,"targetPauseSeconds":0.6}`
+asks for sentence breaks of at least one second to retain 0.6 seconds.
+The target must be positive and smaller than the minimum, which can be up
+to 60 seconds. `protectedRanges` accepts up to 100 sequence intervals such as
+`[{"start":3.2,"end":4.1}]`. Any overlap protects the whole pause. Include
+`includeHesitations:true` only to review mid-sentence gaps for shortening.
+
+Inspect each decision’s `pause` for its classification and original, proposed
+removal and remaining durations. The planner checks gaps between adjacent
+words in a single occurrence. Breaths, overlapping music, possible speech
+and conflicting evidence stay for review. It checks at most 100 eligible
+gaps and measures up to ten proposed cuts per plan. Each edge keeps at least
+one frame unless `cutRefinement` requests a larger guard. Targets are rounded
+to retain up to one extra frame. Listen before approving a single cut. After
+an edit, inspect the surviving occurrences, accept the brief again, pin
+current evidence and replan. Gaps across a cut are never shortened again.
 
 If frame sampling cannot form safe caption groups around short words, the
 plan identifies the affected transcript words in a `caption-unavailable`
@@ -448,6 +466,43 @@ previewing. The title must match the original start, duration, lane and text
 apart from line breaks. The preview shows the new duration. Regrouped cues,
 changed text with changed timing, or other timing changes require a separate
 edit. Titles that only touch at a boundary are allowed.
+
+If a reviewer hears speech missing from the pinned transcript, add an
+`insertions` array to the basic `caption` request. The following example assumes
+a 30 fps occurrence starting at zero in both the source and the sequence.
+Each time uses seconds expressed as `value / timescale`.
+
+```json
+{
+  "insertions": [
+    {
+      "text": "abstract",
+      "sourceStartTime": { "value": "15", "timescale": "30" },
+      "sequenceStartTime": { "value": "15", "timescale": "30" },
+      "durationTime": { "value": "18", "timescale": "30" },
+      "uncertaintySeconds": 0.034,
+      "reviewed": true
+    }
+  ]
+}
+```
+
+Review the word and both boundaries against the original recording before
+setting `reviewed`. This field records the caller's assertion. Framekit cannot
+authenticate the reviewer or verify the supplied text. Report the estimated
+boundary uncertainty in seconds. Use up to 100 spans with explicit line breaks
+inside the requested layout limits. Sequence timing must be frame-aligned,
+map exactly into the selected occurrence and avoid all transcript words
+(including omitted ones) and other insertions.
+
+Inspect `group.insertion` in the decision plan and `insertions` in the preview.
+Each manual cue keeps its exact reviewed duration even when readability limits
+are unmet. Cuts in this plan that overlap a manual cue or its uncertainty are
+withheld. The pinned transcript stays unchanged. Existing titles still require
+an explicit matching replacement. If text, timing, evidence or the project
+changes, replan and review a fresh preview before separate approval.
+A new approval preview that changes or removes insertions invalidates earlier
+caption approvals for that occurrence at the same revision.
 
 To omit a recognized word from the displayed captions, provide its pinned
 transcript index in `caption.omitWordIndices`. The decision plan retains the
@@ -866,6 +921,47 @@ pixels, more than 32 overlays, frames above 4096 × 2160 pixels in area or a
 `headless.render.frames`. For FCPXML use matching primary dimensions as the
 output canvas. Export rejects mixed primary dimensions and combinations
 with titles or transitions. XML verification does not establish native import.
+
+### Set project brand defaults
+
+Read `timeline.project.brandKit` through `headless.project.inspect`. When
+absent, existing title defaults apply. To set it, send this operation in
+`headless.edit.approved-preview` at the inspected revision. Omit `logo` if
+you only need typography. Otherwise, register the image first.
+
+```json
+{
+  "type": "set-brand-kit",
+  "kit": {
+    "titleStyle": {
+      "color": "#fffaf0", "backgroundColor": "#102030",
+      "fontSize": 36, "alignment": "center"
+    },
+    "logo": {
+      "mediaId": "registered-logo",
+      "transform": { "scaleX": 0.5, "scaleY": 0.5, "positionX": 120, "positionY": 60 }
+    }
+  }
+}
+```
+
+Use six-digit hex colors, a positive font size up to 1024 pixels and optional
+`left`, `center` or `right` alignment. The background is an optional box behind
+the text. Preview resolves the server's configured title font and the logo
+digest. To require a specific face, supply the inspected `font` object with
+its family, style, PostScript name and digest. The renderer currently uses
+one configured face. A mismatch, missing glyph or missing asset blocks the
+operation. Review the resolved values before approving and executing.
+
+New `add-title` operations inherit defaults field by field. Explicit supported
+styles take precedence. To place a logo, use `add-brand-logo` with a new
+`id`, primary `attachedTo`, positive `track`, `startTime` and `durationTime`.
+An explicit `transform` replaces the logo transform. The same overlay limits
+apply. Review the resolved title and logo in the proposed timeline.
+Use `set-brand-kit` with `kit: null` to clear defaults. Changing or clearing
+the kit creates a new project revision and leaves existing placements and
+titles intact. Styled titles are headless-render only. FCPXML export and
+storyboard generation reject unsupported styling.
 
 ### Optional analysis providers
 

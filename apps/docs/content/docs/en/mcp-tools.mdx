@@ -554,7 +554,7 @@ Check capability without executing an edit. For headless timeline.edit supply ed
 | `operation` | `"project.list" \| "project.select" \| "project.inspect" \| "timeline.inspect" \| "editor.live.inspect" \| "timeline.edit" \| "artifact.edit" \| "timeline.mask.add" \| "editor.native.edit" \| "editor.native.picture-in-picture" \| "timeline.publish.new-project" \| "timeline.export"` | yes | — |
 | `fallback` | `"none" \| "external-renderer"` | no | — |
 | `path` | `"headless" \| "headed"` | no | — |
-| `editType` | `"insert-occurrence" \| "rename-occurrence" \| "trim-occurrence" \| "move-occurrence" \| "split-occurrence" \| "set-gain" \| "set-transform" \| "remove-occurrence" \| "add-marker" \| "add-title" \| "remove-title" \| "add-transition" \| "remove-transition" \| "rename-clip" \| "trim-clip" \| "reduce-noise" \| "set-color-correction" \| "ripple-delete"` | no | Required for headless timeline.edit. Use the concrete Timeline IR operation type. |
+| `editType` | `"insert-occurrence" \| "rename-occurrence" \| "trim-occurrence" \| "move-occurrence" \| "split-occurrence" \| "set-gain" \| "set-transform" \| "set-brand-kit" \| "add-brand-logo" \| "remove-occurrence" \| "add-marker" \| "add-title" \| "remove-title" \| "add-transition" \| "remove-transition" \| "rename-clip" \| "trim-clip" \| "reduce-noise" \| "set-color-correction" \| "ripple-delete"` | no | Required for headless timeline.edit. Use the concrete Timeline IR operation type. |
 
 ```json
 {
@@ -1928,6 +1928,7 @@ Prepare a single-use headless caption preview bound to the reviewed decision pla
 | `vadRef` | `object` | no | — |
 | `audioRef` | `object` | no | — |
 | `pauseMarginSeconds` | `number` | no | — |
+| `pausePolicy` | `object` | no | Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds. |
 | `includeFillerObservations` | `boolean` | no | — |
 | `cutRefinement` | `object` | no | Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval. |
 | `agentCutProposals` | `object[]` | no | — |
@@ -1990,6 +1991,7 @@ Prepare a single-use headless cut preview bound to the reviewed decision plan.
 | `vadRef` | `object` | no | — |
 | `audioRef` | `object` | no | — |
 | `pauseMarginSeconds` | `number` | no | — |
+| `pausePolicy` | `object` | no | Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds. |
 | `includeFillerObservations` | `boolean` | no | — |
 | `cutRefinement` | `object` | no | Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval. |
 | `agentCutProposals` | `object[]` | no | — |
@@ -2053,6 +2055,7 @@ Prepare a single-use headless music preview bound to the reviewed decision plan;
 | `vadRef` | `object` | no | — |
 | `audioRef` | `object` | no | — |
 | `pauseMarginSeconds` | `number` | no | — |
+| `pausePolicy` | `object` | no | Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds. |
 | `includeFillerObservations` | `boolean` | no | — |
 | `cutRefinement` | `object` | no | Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval. |
 | `agentCutProposals` | `object[]` | no | — |
@@ -2114,6 +2117,7 @@ Create a read-only review plan for an existing placed timeline occurrence using 
 | `vadRef` | `object` | no | — |
 | `audioRef` | `object` | no | — |
 | `pauseMarginSeconds` | `number` | no | — |
+| `pausePolicy` | `object` | no | Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds. |
 | `includeFillerObservations` | `boolean` | no | — |
 | `cutRefinement` | `object` | no | Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval. |
 | `agentCutProposals` | `object[]` | no | — |
@@ -2173,6 +2177,7 @@ Preview reviewed basic captions in a Framekit-owned headless timeline without ex
 | `vadRef` | `object` | no | — |
 | `audioRef` | `object` | no | — |
 | `pauseMarginSeconds` | `number` | no | — |
+| `pausePolicy` | `object` | no | Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds. |
 | `includeFillerObservations` | `boolean` | no | — |
 | `cutRefinement` | `object` | no | Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval. |
 | `agentCutProposals` | `object[]` | no | — |
@@ -2235,6 +2240,7 @@ Preview one reviewed cut in a contiguous headless primary storyline without exec
 | `vadRef` | `object` | no | — |
 | `audioRef` | `object` | no | — |
 | `pauseMarginSeconds` | `number` | no | — |
+| `pausePolicy` | `object` | no | Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds. |
 | `includeFillerObservations` | `boolean` | no | — |
 | `cutRefinement` | `object` | no | Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval. |
 | `agentCutProposals` | `object[]` | no | — |
@@ -2298,6 +2304,7 @@ Preview the exact reviewed music proposal in the Framekit-owned headless timelin
 | `vadRef` | `object` | no | — |
 | `audioRef` | `object` | no | — |
 | `pauseMarginSeconds` | `number` | no | — |
+| `pausePolicy` | `object` | no | Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds. |
 | `includeFillerObservations` | `boolean` | no | — |
 | `cutRefinement` | `object` | no | Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval. |
 | `agentCutProposals` | `object[]` | no | — |
@@ -2804,7 +2811,7 @@ Create and persist a new headless project from Timeline IR. For an existing proj
 
 ### `headless.project.inspect`
 
-Inspect the current persisted Framekit Timeline IR and exact revision.
+Inspect the current persisted Framekit Timeline IR, exact revision and optional timeline.project.brandKit. Use approved-preview with set-brand-kit to review project defaults.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |

@@ -92,21 +92,22 @@ export function reviewCaptionTiming(groups: CaptionGroup[], clip: Clip, frame: R
     const next = groups[i + 1];
     const limit = next ? index(next.sequenceRange.startTime!) : clipEnd;
     if (start < clipStart || duration <= 0 || start + duration > limit || limit > clipEnd) throw new Error("CAPTION_FRAME_INVALID: cue is outside its occurrence or overlaps another cue");
-    const characters = count(group.words.map((word) => word.text).join(separator));
+    const characters = count(group.insertion?.text.replaceAll("\n", "") ?? group.words.map((word) => word.text).join(separator));
     const dwell = frames(policy.minDurationSeconds), reading = frames(characters / policy.maxCharactersPerSecond);
     const requiredFrames = Math.max(dwell, reading);
     const available = limit - start - (next ? gap : 0);
-    const actual = Math.max(duration, Math.min(requiredFrames, available));
+    const actual = group.insertion ? duration : Math.max(duration, Math.min(requiredFrames, available));
     const unmet: CaptionReadabilityReview["unmet"] = [];
     const reasons: string[] = [];
+    if (group.insertion) reasons.push("Keep the exact reviewed insertion text, line breaks and duration.");
     if (group.words.slice(0, -1).some(({ text }) => /[.!?。！？]$/u.test(text))) reasons.push("Short phrases share a cue to avoid rapid changes.");
-    if (group.lines.length > 1) reasons.push(policy.language === "ja" ? "Japanese line break respecting punctuation." : "Wrapped between English words.");
+    if (!group.insertion && group.lines.length > 1) reasons.push(policy.language === "ja" ? "Japanese line break respecting punctuation." : "Wrapped between English words.");
     if (duration < dwell) reasons.push("Minimum dwell requires more display time.");
     if (duration < reading) reasons.push("Reading speed requires more display time.");
     if (actual < dwell) unmet.push("minDurationSeconds");
     if (actual < reading) unmet.push("maxCharactersPerSecond");
     if (next && limit - start - actual < gap) unmet.push("minGapSeconds");
-    if (unmet.length) reasons.push(next ? "Next cue limits display time or gap." : "Occurrence end limits display time.");
+    if (unmet.length && !group.insertion) reasons.push(next ? "Next cue limits display time or gap." : "Occurrence end limits display time.");
     if (actual > duration) {
       const durationTime = { value: String(BigInt(actual) * step.value), timescale: String(step.timescale) };
       const endTime = addRationalTimes(originalRange.startTime!, durationTime);
