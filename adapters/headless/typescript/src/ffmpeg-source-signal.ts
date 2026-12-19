@@ -49,13 +49,17 @@ export async function inspectSourceSignal(request: SourceSignalRequest, options:
   } catch { return "unavailable"; }
 }
 
-async function probeAudio(source: MediaSourceIdentity, options: { ffprobePath?: string }) {
-  await verifyLocalMediaSource(source);
+async function probeStreams(source: MediaSourceIdentity, options: { ffprobePath?: string; signal?: AbortSignal }) {
+  await verifyLocalMediaSource(source, options.signal);
   const probe = await execFileAsync(options.ffprobePath || process.env.FFPROBE_BIN || "ffprobe", ["-v", "error", "-show_entries",
     "stream=codec_type,sample_rate,channels,start_time:format=start_time,format_name", "-of", "json", source.source],
-  { timeout: 10_000, maxBuffer: 1024 * 1024 });
-  const metadata = JSON.parse(probe.stdout) as { streams?: { codec_type?: string; sample_rate?: string; channels?: number; start_time?: string }[];
+  { timeout: 10_000, maxBuffer: 1024 * 1024, signal: options.signal });
+  return JSON.parse(probe.stdout) as { streams?: { codec_type?: string; sample_rate?: string; channels?: number; start_time?: string }[];
     format?: { start_time?: string; format_name?: string } };
+}
+
+async function probeAudio(source: MediaSourceIdentity, options: { ffprobePath?: string }) {
+  const metadata = await probeStreams(source, options);
   const audio = metadata.streams?.filter((stream) => stream.codec_type === "audio") ?? [];
   if (audio.length !== 1) return;
   const offset = audio[0]!.start_time ?? metadata.format?.start_time;
@@ -92,4 +96,12 @@ export const readMusicLevels: MusicLevelReader = async ({ source, start, duratio
     if (windows.length && !count) return;
     return { rms: count ? Math.sqrt(sum / count) : 0, peak, channels: stream.channels };
   } catch { return; }
+};
+
+readMusicLevels.verifyVisualOnly = async (source, signal) => {
+  try {
+    const { streams } = await probeStreams(source, { signal });
+    await verifyLocalMediaSource(source, signal);
+    return streams?.length === 1 && streams[0]?.codec_type === "video";
+  } catch { return false; }
 };
