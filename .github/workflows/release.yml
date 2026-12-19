@@ -334,6 +334,8 @@ jobs:
                   RELEASE_SHA: ${{ needs.resolve.outputs.sha }}
               run: node ../.github/release/artifacts.mjs verify-tag "$RELEASE_TAG" "$RELEASE_SHA"
             - name: Validate candidate scope and draft before npm publication
+              env:
+                  NPM_PUBLISHED: ${{ steps.npm-status.outputs.published }}
               run: node ../.github/release/scope.mjs package "$RUNNER_TEMP/npm/candidate.tgz"
             - name: Attach checked native assets to draft
               if: needs.resolve.outputs.scope == 'full'

@@ -46,7 +46,7 @@ const pluginManifest = JSON.parse(
   await readFile(join(repositoryRoot, "plugins/framekit/.codex-plugin/plugin.json"), "utf8"),
 ) as { name?: string; version?: string };
 const headSha = await command("git", ["rev-parse", "HEAD"]);
-const tagSha = await command("git", ["rev-list", "--verify", "-n", "1", `refs/tags/${releaseTag}^{commit}`]);
+const tagSha = await command("git", ["rev-parse", "--verify", `refs/tags/${releaseTag}^{commit}`]);
 const checkoutMatchesTag = headSha.toLowerCase() === tagSha.toLowerCase();
 const checkoutIsClean = (await command("git", ["status", "--porcelain", "--untracked-files=all"])).length === 0;
 const version = packageManifest.version ?? "";

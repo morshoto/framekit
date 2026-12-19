@@ -19,6 +19,13 @@ export function assertPackageFiles(files) {
       || files.some((file) => !allowed.test(file))) throw new Error('Unexpected artifact-only package contents');
 }
 
+// Once GitHub is public, a registry miss is a conflict, never a reason to publish again.
+export function checkPublicationState(release, published) {
+  if (published !== 'true' && !(published === 'false' && release.draft === true)) {
+    throw new Error('Cannot confirm existing npm publication for this release');
+  }
+}
+
 export function assertArtifactRelease(release, requirePublic) {
   const body = release?.body?.replaceAll('\r\n', '\n') ?? '';
   const header = '<!-- Framekit formatted release notes -->\n\n## Summary\n\n' + artifactNotes + '\n\n## Changelog\n';
@@ -42,6 +49,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       assertPackageFiles(files.trimEnd().split('\n'));
     }
     const release = JSON.parse(execFileSync('gh', ['api', `repos/${repo}/releases/${id}`], { encoding: 'utf8' }));
+    if (process.argv[2] === 'package') checkPublicationState(release, process.env.NPM_PUBLISHED);
     assertArtifactRelease(release, process.argv[2] === 'public');
   }
 }

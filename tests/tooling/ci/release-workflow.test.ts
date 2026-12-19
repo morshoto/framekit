@@ -519,6 +519,12 @@ test('artifact-only publication and retries require accurate notes and zero atta
 		assertArtifactRelease({ ...draft, body: body.replace('generated -->', 'generated using configuration in .github/release.yml at ' + ref + ' -->') }, false);
 	}
 	assertArtifactRelease({ ...draft, draft: false }, true);
+	const { checkPublicationState } = await import('../../../.github/release/scope.mjs' as string);
+	checkPublicationState(draft, 'false');
+	checkPublicationState(draft, 'true');
+	checkPublicationState({ ...draft, draft: false }, 'true');
+	assert.throws(() => checkPublicationState({ ...draft, draft: false }, 'false'));
+	assert.throws(() => checkPublicationState(draft, undefined));
 	assert.throws(() => assertArtifactRelease(draft, true));
 	for (const change of [{ tag_name: 'v0.3.3' }, { body: '' }, { prerelease: true }, { assets: undefined },
 		{ assets: [{ name: 'FramekitFinalCutWorkflow-0.3.2.zip' }] }, { assets: [{ name: 'old.zip.sha256' }] }]) {
@@ -545,6 +551,9 @@ test('artifact notes replace stale generated scope exactly once and preserve the
 
 test('artifact deploy still requires Swift policy, checked package and explicit native exclusion', async () => {
 	const workflow = await readFile(resolve(repository, '.github/workflows/release.yml'), 'utf8');
+	const verifier = await readFile(resolve(repository, 'scripts/verify-release-provenance.ts'), 'utf8');
+	assert.ok(verifier.includes('["rev-parse", "--verify", `refs/tags/${releaseTag}^{commit}`]'));
+	assert.match(workflow, /NPM_PUBLISHED: \$\{\{ steps\.npm-status\.outputs\.published \}\}/);
 	assert.match(workflow, /build-native:\s+name: Package signed native assets\s+if: needs.resolve.outputs.scope == 'full'/);
 	const deploy = workflow.slice(workflow.indexOf('    deploy:'), workflow.indexOf('    verify-provenance:'));
 	for (const job of ['resolve', 'check-package', 'swift-release-gate']) assert.ok(deploy.includes("needs." + job + ".result == 'success'"));

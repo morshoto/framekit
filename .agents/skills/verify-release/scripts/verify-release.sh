@@ -107,6 +107,28 @@ successful_run_count=$(printf '%s\n' "$workflow_json" | node -e '
     process.stdout.write(String(matches.length));
   });
 ' "$tag_commit_sha" "$tag")
+# Recovery may run trusted workflow code from a newer main commit. Verify
+# its actual candidate through the run-bound provenance report.
+if [[ "$successful_run_count" == 0 && "$tag" == v0.3.2 && -n "$tag_commit_sha" ]]; then
+  recovery_dir=$(mktemp -d)
+  trap 'rm -rf "$recovery_dir"' EXIT
+  run_id=$(gh run list --repo "$repo" --workflow release.yml --event workflow_dispatch \
+    --branch main --status success --limit 30 --json databaseId,displayTitle \
+    --jq '[.[] | select(.displayTitle == "Release v0.3.2")][0].databaseId // empty')
+  if [[ "$run_id" =~ ^[0-9]+$ ]] &&
+    gh run download "$run_id" --repo "$repo" --name "release-provenance-$run_id" --dir "$recovery_dir" &&
+    node -e '
+      const [file, id, tag, commit] = process.argv.slice(1);
+      const report = JSON.parse(require("node:fs").readFileSync(file, "utf8"));
+      if (report.evidenceType !== "framekit-release-provenance" || report.scope !== "artifact-only" ||
+          report.releaseTag !== tag || report.target?.commit !== commit ||
+          String(report.workflowRun?.databaseId) !== id || report.workflowRun?.checkedOutTagSha !== commit ||
+          report.nativePackagingResult !== "skipped" || report.releaseReady !== true || report.goNoGo !== "GO") process.exit(1);
+    ' "$recovery_dir/provenance.json" "$run_id" "$tag" "$tag_commit_sha"; then
+    printf 'PASS recovery_run=%s checked_tag_commit=%s\n' "$run_id" "$tag_commit_sha"
+    successful_run_count=1
+  fi
+fi
 if [[ "$successful_run_count" == 0 ]]; then
   printf 'MISSING successful_release_workflow=%s commit=%s\n' "$tag" "${tag_commit_sha:-unknown}" >&2
   failures=$((failures + 1))
