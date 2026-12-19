@@ -115,7 +115,12 @@ and gain remain unavailable until that binding can be proven. Source-bound
 operations require an explicit source-observation capability and nonselecting
 discovery. They also require an independent selected Inspector observation
 bound to the selected identity, with source path and source range matching the
-canonical snapshot. The bundled adapter does not yet supply that observation.
+canonical snapshot. For every occurrence of that source, a provider must
+independently observe the online original, its exact source range, native
+identity, canonical occurrence ID, project, sequence and live revision. The
+selected Inspector must confirm the same binding. Neither the canonical digest
+nor a matching position substitutes for the live revision. The bundled adapter
+does not yet supply these observations.
 The observed Browser source must also match the canonical snapshot's
 absolute local path or file URL; a matching basename alone is insufficient.
 Equal-named Browser items are distinguishable only when every candidate has an
