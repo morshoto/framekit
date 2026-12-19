@@ -18,7 +18,7 @@ const projectId = "observability-qa-project";
 const sequenceId = "observability-qa-sequence";
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
-async function exerciseHeadless(client, env, directory, canary, observe, scenarios) {
+export async function exerciseHeadless(client, env, directory, canary, observe, scenarios) {
   async function call(name, args, errorCode) {
     const result = await client.callTool({ name, arguments: args }, undefined, { timeout: 30_000 });
     assert.equal(Boolean(result.isError), Boolean(errorCode), `Unexpected result from ${name}`);
