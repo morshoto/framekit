@@ -3074,6 +3074,11 @@
   },
   "recordedAtCommit": "37a92fa1",
   "addedTestNames": {
+    "tests/evaluation/mcp-evaluation.test.ts": [
+      "\"the headless route advertises approval and separates saved revisions from undo\"",
+      "\"discovery comparison rejects incomparable runs and counts wrong choices, retries and unsafe calls\"",
+      "\"headless discovery exposes actionable prerequisites and preserves approval inputs\""
+    ],
     "tests/integration/cli-development.test.ts": [
       "\"headless MCP startup only passes through an explicit bridge opt-in\""
     ],
