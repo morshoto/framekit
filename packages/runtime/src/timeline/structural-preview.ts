@@ -1,3 +1,5 @@
+import { isAbsolute, normalize } from "node:path";
+import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import type { MediaContext } from "../domain/media.js";
 import type { RationalTime } from "../domain/primitives.js";
@@ -37,9 +39,33 @@ function delta(a: RationalTime, b: RationalTime): bigint {
   return parseRational(subtractRationalTimes(a, b, invalid), invalid).value;
 }
 
+/** Compare the supplied locators lexically without accessing the filesystem. */
+function assertConsistentSourceDigests(snapshot: ProjectSnapshot): void {
+  const bySource = new Map<string, string>();
+  for (const { source, sourceDigest } of snapshot.media) {
+    if (sourceDigest === undefined) continue;
+    if (typeof sourceDigest !== "string" || !/^[a-f0-9]{64}$/.test(sourceDigest)
+      || typeof source !== "string" || !source.trim() || source.includes("\0")) {
+      throw new Error(invalid + ": malformed original source evidence");
+    }
+    let locator = source;
+    if (/^file:/i.test(source)) {
+      const url = new URL(source);
+      if (!/^file:\/\//i.test(source) || /[?#]/.test(source)) throw new Error(invalid + ": unsupported original URL");
+      locator = fileURLToPath(url);
+      if (locator.includes("\0")) throw new Error(invalid + ": unsupported original URL");
+    }
+    if (isAbsolute(locator)) locator = normalize(locator);
+    const prior = bySource.get(locator);
+    if (prior && prior !== sourceDigest) throw new Error(invalid + ": conflicting digests for one original");
+    bySource.set(locator, sourceDigest);
+  }
+}
+
 /** Restrict comparisons to fully covered, single-lane video with explicit source and grid observations. */
 function supportedClips(snapshot: ProjectSnapshot): Clip[] {
   const clips = validatePrimaryStoryline(snapshot);
+  assertConsistentSourceDigests(snapshot);
   const { frameGridOrigin, frameDuration, durationTime, duration } = snapshot.timeline;
   if (!frameGridOrigin || !frameDuration || !durationTime || duration !== seconds(durationTime)) {
     throw new Error("CAPABILITY_UNAVAILABLE: exact sequence grid and duration required");
@@ -60,7 +86,7 @@ function supportedClips(snapshot: ProjectSnapshot): Clip[] {
     if (!media.mediaId.trim() || !media.source.trim() || media.mediaKind !== "video" || !media.sourceRange
       || parseRational(media.sourceRange.start, invalid).value < 0n
       || (media.duration !== undefined && media.duration !== seconds(media.sourceRange.duration))
-      || typeof media.sourceDigest !== "string" || !/^[a-f0-9]{64}$/.test(media.sourceDigest)) {
+      || !media.sourceDigest) {
       throw new Error("CAPABILITY_UNAVAILABLE: exact video source identity and bounds required");
     }
     const offset = parseRational(subtractRationalTimes(clip.sourceStartTime!, media.sourceRange.start, invalid), invalid);

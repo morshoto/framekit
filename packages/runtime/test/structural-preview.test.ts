@@ -214,3 +214,22 @@ test("assembly preserves repeated trimmed originals across placement, split, mov
   }
   assert.deepEqual({ ...current, revision: baseline().revision }, baseline());
 });
+
+test("one original cannot carry contradictory digests across file URLs and media aliases", () => {
+  for (const edit of [placement, split, reorder]) {
+    for (const source of ["file:///media/%00clip.mov", "file:///media/clip.mov?", "file:///media/clip.mov#"]) {
+      const before = baseline();
+      before.media[1]!.source = source;
+      assert.throws(() => previewPrimaryStorylineEdit(before, edit), /unsupported original URL/);
+    }
+    for (const source of ["/media/one.mov", "file:///media/one.mov", "file:///media/%6Fne.mov"]) {
+      const before = baseline();
+      before.media[1]!.source = source;
+      assert.throws(() => previewPrimaryStorylineEdit(before, edit), /conflicting digests/);
+      before.media[1]!.sourceDigest = before.media[0]!.sourceDigest!;
+      assert.equal(previewPrimaryStorylineEdit(before, edit).authorization, "not-authorized");
+      before.media.push({ ...before.media[0]!, mediaId: "unused", sourceDigest: "c".repeat(64) });
+      assert.throws(() => previewPrimaryStorylineEdit(before, edit), /conflicting digests/);
+    }
+  }
+});
