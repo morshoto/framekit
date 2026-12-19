@@ -633,6 +633,7 @@ test("canonical evidence rejects collateral edits and accepts equivalent rationa
     (run: typeof rawRun) => { run.diff.modified[0]!.after!.name = "different rename"; },
     (run: typeof rawRun) => { run.diff.modified.push({ type: "ITEM_MODIFIED", itemId: "" }); },
     (run: typeof rawRun) => { run.diff.affectedRanges[0]!.end++; },
+    (run: typeof rawRun) => { run.diff.affectedRanges.push(structuredClone(run.diff.affectedRanges[0]!)); },
     (run: typeof rawRun) => { run.diff.changes.length = 0; },
     (run: typeof rawRun) => { Reflect.deleteProperty(run.diff, "removed"); },
     (run: typeof rawRun) => { run.diff.playheadChange = { after: { value: "1", timescale: "1" } }; },
@@ -645,6 +646,9 @@ test("canonical evidence rejects collateral edits and accepts equivalent rationa
   }
   const equivalent = structuredClone(rawRun);
   equivalent.after.timeline.clips[0]!.durationTime = { value: "60", timescale: "2" };
+  assert.doesNotThrow(() => sanitizeCanonicalEvidence(equivalent, environment));
+  Object.assign(equivalent.diff, diffSnapshots(equivalent.before, equivalent.after));
+  assert.equal(equivalent.diff.affectedRanges.length, 2);
   assert.doesNotThrow(() => sanitizeCanonicalEvidence(equivalent, environment));
   const trimmed = structuredClone(rawRun);
   trimmed.after.timeline.clips[0]!.duration = 29;

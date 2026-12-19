@@ -249,7 +249,11 @@ function verifyRenameDiff(diff, project, before, after, original, renamed) {
     && Array.isArray(diff.changes) && diff.changes.length === 1 && diff.changes[0]?.scope === "clip"
     && matches(diff.changes[0]), "rename diff does not match the observed occurrence");
   // The runtime records both sides when equivalent rational times have distinct encodings.
-  assert(Array.isArray(diff.affectedRanges) && [1, 2].includes(diff.affectedRanges.length)
+  const encoding = clip => [clip?.startTime?.value, clip?.startTime?.timescale, clip?.durationTime?.value, clip?.durationTime?.timescale];
+  const { before: previous, after: next } = diff.modified[0];
+  const expected = [encoding(previous)];
+  if (!same(expected[0], encoding(next))) expected.push(encoding(next));
+  assert(Array.isArray(diff.affectedRanges) && same(diff.affectedRanges.map(encoding), expected)
     && diff.affectedRanges.every(range => range?.start === original.start && range.end === original.start + original.duration
       && same(normalizeEvidenceTime(range.startTime), normalizeEvidenceTime(original.startTime))
       && same(normalizeEvidenceTime(range.durationTime), normalizeEvidenceTime(original.durationTime))),
