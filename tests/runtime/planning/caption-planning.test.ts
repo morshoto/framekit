@@ -475,3 +475,96 @@ test("a trimmed, reordered cue retains source identity and cannot extend beyond 
     assert.match(impossible.reason, /Hello/);
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
+
+const inserted = { text: "missing words", sourceStartTime: { value: "22", timescale: "10" },
+  sequenceStartTime: { value: "222", timescale: "10" }, durationTime: { value: "5", timescale: "10" },
+  uncertaintySeconds: 0.1, reviewed: true as const };
+
+test("reviewer-supplied caption gaps preserve model evidence and exact occurrence mapping", async () => {
+  const f = await fixture([{ text: "Hello", start: 1, end: 2, confidence: 0.9 }, { text: "again", start: 3, end: 4, confidence: 0.7 }]);
+  try {
+    const evidence = await f.artifacts.get(f.ref.artifactDigest);
+    const request = { ...f.request, insertions: [inserted] };
+    const result = await planCaptionGroups(request, f.ref, f.current, f.artifacts, verifyLocalMediaSource);
+    assert.equal(result.status, "available");
+    if (result.status !== "available") return;
+    assert.deepEqual(result.plan.groups.map((group) => group.lines), [["Hello"], ["missing words"], ["again"]]);
+    const cue = result.plan.groups[1]!;
+    assert.equal(cue.insertion?.origin, "reviewer");
+    assert.equal(cue.insertion?.occurrenceId, request.occurrenceId);
+    assert.equal(cue.insertion?.sourceDigest, f.source.sourceDigest);
+    assert.equal(cue.insertion?.artifactDigest, f.ref.artifactDigest);
+    assert.equal(cue.insertion?.uncertaintySeconds, 0.1);
+    assert.deepEqual(cue.insertion?.sourceRange.startTime, inserted.sourceStartTime);
+    assert.deepEqual(cue.sequenceRange.startTime, inserted.sequenceStartTime);
+    assert.deepEqual(cue.sequenceRange.durationTime, inserted.durationTime);
+    assert.deepEqual(cue.words, []);
+    assert.ok(!("confidence" in cue.insertion!));
+    assert.deepEqual(result.plan.groups.flatMap((group) => group.words.map((word) => word.wordIndex)), [0, 1]);
+    for (const change of [{ text: "replacement" }, { durationTime: { value: "4", timescale: "10" } }, { uncertaintySeconds: 0.2 }]) {
+      const revised = await planCaptionGroups({ ...request, insertions: [{ ...inserted, ...change }] }, f.ref, f.current, f.artifacts, verifyLocalMediaSource);
+      assert.equal(revised.status, "available");
+      if (revised.status === "available") assert.notEqual(revised.plan.inputDigest, result.plan.inputDigest);
+    }
+    assert.deepEqual(await f.artifacts.get(f.ref.artifactDigest), evidence);
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
+
+test("unreviewed, ambiguous, stale, conflicting and cross-boundary manual captions fail closed", async () => {
+  const f = await fixture();
+  try {
+    const span = (n: number) => ({ sourceStartTime: { value: String(n), timescale: "10" }, sequenceStartTime: { value: String(n + 200), timescale: "10" } });
+    for (const change of [
+      { text: "   " }, { text: "line\n\nthree" }, { text: "x".repeat(21) }, { reviewed: false }, { uncertaintySeconds: -1 },
+      { sequenceStartTime: { value: "223", timescale: "10" } }, { durationTime: { value: "1", timescale: "20" } },
+      { durationTime: { value: "0", timescale: "1" } }, span(10), span(98),
+    ]) {
+      const request = { ...f.request, insertions: [{ ...inserted, ...change } as typeof inserted] };
+      const result = await planCaptionGroups(request, f.ref, f.current, f.artifacts, verifyLocalMediaSource);
+      assert.notEqual(result.status, "available", JSON.stringify(change));
+    }
+    const duplicate = await planCaptionGroups({ ...f.request, insertions: [inserted, inserted] }, f.ref, f.current, f.artifacts, verifyLocalMediaSource);
+    assert.equal(duplicate.status, "unavailable");
+    const omitted = await planCaptionGroups({ ...f.request, omitWordIndices: [1], insertions: [{ ...inserted, ...span(15) }] }, f.ref, f.current, f.artifacts, verifyLocalMediaSource);
+    assert.equal(omitted.status, "unavailable");
+    await writeFile(f.path, "changed source");
+    const stale = await planCaptionGroups({ ...f.request, insertions: [inserted] }, f.ref, f.current, f.artifacts, verifyLocalMediaSource);
+    assert.equal(stale.status, "unavailable");
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
+
+test("reviewed insertion in a repeated trimmed occurrence preserves its own source offset even with no recognized words", async () => {
+  const f = await fixture([]);
+  try {
+    const clip = { ...f.snapshot.timeline.clips[0]!, id: "repeat", start: 10, startTime: { value: "10", timescale: "1" },
+      sourceStart: 2, sourceStartTime: { value: "2", timescale: "1" }, duration: 1, durationTime: { value: "1", timescale: "1" } };
+    const snapshot = { ...f.snapshot, timeline: { ...f.snapshot.timeline, clips: [...f.snapshot.timeline.clips, clip] } };
+    const request = { ...f.request, snapshot, occurrenceId: "repeat", emphasisWordIndices: [],
+      insertions: [{ ...inserted, sequenceStartTime: { value: "102", timescale: "10" } }] };
+    const result = await planCaptionGroups(request, f.ref, f.current, f.artifacts, verifyLocalMediaSource);
+    assert.equal(result.status, "available");
+    if (result.status !== "available") return;
+    assert.equal(result.plan.groups.length, 1);
+    assert.equal(result.plan.groups[0]!.insertion?.occurrenceId, "repeat");
+    assert.equal(result.plan.groups[0]!.insertion?.sourceRange.start, 2.2);
+    assert.equal(result.plan.groups[0]!.sequenceRange.start, 10.2);
+    const wrong = await planCaptionGroups({ ...request, occurrenceId: "clip" }, f.ref, f.current, f.artifacts, verifyLocalMediaSource);
+    assert.equal(wrong.status, "unavailable");
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
+
+test("readability protects reviewed insertion timing and reports unmet manual dwell", async () => {
+  const f = await fixture();
+  try {
+    const request = { ...f.request, insertions: [inserted], readability: { ...readability, minDurationSeconds: 2, retimeExisting: true } };
+    const result = await planCaptionGroups(request, f.ref, f.current, f.artifacts, verifyLocalMediaSource);
+    assert.equal(result.status, "available");
+    if (result.status !== "available") return;
+    const [first, manual] = result.plan.groups;
+    assert.ok(first!.sequenceRange.end <= 22.2);
+    assert.deepEqual(manual!.sequenceRange, manual!.insertion!.sequenceRange);
+    assert.equal(manual!.readability?.characters, 13);
+    assert.ok(manual!.readability?.unmet.includes("minDurationSeconds"));
+    assert.ok(manual!.readability?.reasons.some((reason) => /reviewed/i.test(reason)));
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});

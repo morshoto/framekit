@@ -387,11 +387,29 @@ To protect speech edges after ranking, pass `cutRefinement` with integer
 the pinned speech and VAD references. This can only shrink a removal within
 one occurrence. Inspect `refinement` for original and adjusted times, affected
 words, margins and rationale. The first ten ranked gaps and up to ten explicit
-proposals are checked. Silence cuts also require a decoded mono peak at or
-below −45 dBFS. Missing audio, conflicting timing or an unsafe boundary can
+proposals are checked. Silence cuts also require a decoded peak at or below
+−45 dBFS in every source channel (mono or stereo). Missing audio, conflicting timing or an unsafe boundary can
 produce a review-required `cut-unavailable` decision. Listen to both sides.
 Preview and separately approve the revised cut. A new approval preview for an
 overlapping refinement supersedes the earlier token on that occurrence.
+
+To request a specific pause, use `pausePolicy` instead of `pauseMarginSeconds`
+or manual proposals. For example, `{"minimumGapSeconds":1,"targetPauseSeconds":0.6}`
+asks for sentence breaks of at least one second to retain 0.6 seconds.
+The target must be positive and smaller than the minimum, which can be up
+to 60 seconds. `protectedRanges` accepts up to 100 sequence intervals such as
+`[{"start":3.2,"end":4.1}]`. Any overlap protects the whole pause. Include
+`includeHesitations:true` only to review mid-sentence gaps for shortening.
+
+Inspect each decision’s `pause` for its classification and original, proposed
+removal and remaining durations. The planner checks gaps between adjacent
+words in a single occurrence. Breaths, overlapping music, possible speech
+and conflicting evidence stay for review. It checks at most 100 eligible
+gaps and measures up to ten proposed cuts per plan. Each edge keeps at least
+one frame unless `cutRefinement` requests a larger guard. Targets are rounded
+to retain up to one extra frame. Listen before approving a single cut. After
+an edit, inspect the surviving occurrences, accept the brief again, pin
+current evidence and replan. Gaps across a cut are never shortened again.
 
 If frame sampling cannot form safe caption groups around short words, the
 plan identifies the affected transcript words in a `caption-unavailable`
@@ -449,6 +467,43 @@ apart from line breaks. The preview shows the new duration. Regrouped cues,
 changed text with changed timing, or other timing changes require a separate
 edit. Titles that only touch at a boundary are allowed.
 
+If a reviewer hears speech missing from the pinned transcript, add an
+`insertions` array to the basic `caption` request. The following example assumes
+a 30 fps occurrence starting at zero in both the source and the sequence.
+Each time uses seconds expressed as `value / timescale`.
+
+```json
+{
+  "insertions": [
+    {
+      "text": "abstract",
+      "sourceStartTime": { "value": "15", "timescale": "30" },
+      "sequenceStartTime": { "value": "15", "timescale": "30" },
+      "durationTime": { "value": "18", "timescale": "30" },
+      "uncertaintySeconds": 0.034,
+      "reviewed": true
+    }
+  ]
+}
+```
+
+Review the word and both boundaries against the original recording before
+setting `reviewed`. This field records the caller's assertion. Framekit cannot
+authenticate the reviewer or verify the supplied text. Report the estimated
+boundary uncertainty in seconds. Use up to 100 spans with explicit line breaks
+inside the requested layout limits. Sequence timing must be frame-aligned,
+map exactly into the selected occurrence and avoid all transcript words
+(including omitted ones) and other insertions.
+
+Inspect `group.insertion` in the decision plan and `insertions` in the preview.
+Each manual cue keeps its exact reviewed duration even when readability limits
+are unmet. Cuts in this plan that overlap a manual cue or its uncertainty are
+withheld. The pinned transcript stays unchanged. Existing titles still require
+an explicit matching replacement. If text, timing, evidence or the project
+changes, replan and review a fresh preview before separate approval.
+A new approval preview that changes or removes insertions invalidates earlier
+caption approvals for that occurrence at the same revision.
+
 To omit a recognized word from the displayed captions, provide its pinned
 transcript index in `caption.omitWordIndices`. The decision plan retains the
 original word, confidence, source and sequence timing, and analysis reference
@@ -504,6 +559,11 @@ Review `musicPlan.gainRecommendation` for speech-window RMS levels, confidence,
 the proposed gain and estimated peak headroom. It requires at least 0.5 s of
 speech under one placement of up to 60 s within one VAD-covered occurrence.
 The local decoder supports one zero-offset mono or stereo stream per source.
+A still or picture-in-picture overlay attached to that occurrence can remain
+in place when a fresh probe verifies one video stream and no audio track.
+All overlay probes and their source digest checks share a one-second limit.
+If verification times out, the planner withholds the recommendation.
+An audio track containing silence still counts as an audio track.
 The estimate includes occurrence gains and budgets conservatively for up to
 eight other static beds, including repeated music. Missing evidence, silence or
 an exhausted level budget can withhold a recommendation. The planner never
