@@ -118,6 +118,24 @@ test("headless discovery exposes actionable prerequisites and preserves approval
   assert.match(tool("headless.render").description, /passed/);
   assert.match(tool("speech.analyze").description, /headless\.analysis\.pin/);
   assert.match(tool("headless.decision.plan").description, /wordCorrections/);
+  // Real paired trials lost the required music object on caption-only requests
+  // and fabricated optional evidence while replaying the same reviewed input.
+  assert.match(tool("headless.decision.plan").description, /both caption and music/i);
+  for (const operation of ["plan", ...["cut", "captions", "music"].flatMap(kind => [`preview-${kind}`, `approved-preview-${kind}`])]) {
+    const entry = tool(`headless.decision.${operation}`);
+    const fields = entry.inputSchema.properties as Record<string, { description?: string }>;
+    const required = entry.inputSchema.required as string[];
+    assert.ok(required.includes("caption") && required.includes("music"));
+    assert.ok(!required.includes("audioRef"));
+    assert.match(fields.caption?.description ?? "", /required/i);
+    assert.match(fields.music?.description ?? "", /required/i);
+    assert.match(fields.audioRef?.description ?? "", /omit/i);
+    if (operation !== "plan") {
+      assert.match(entry.description, /headless\.decision\.plan/);
+      assert.match(entry.description, /planDigest/);
+      assert.match(fields.planDigest?.description ?? "", /unchanged/i);
+    }
+  }
   const { addRecoveryGuidance } = await import("../../../apps/mcp-server/src/tools/recovery-guidance.js");
   const error = (code: string) => ({ isError: true, content: [{ type: "text" as const, text: JSON.stringify({ code }) }] });
   const missing = error("MEDIA_NOT_REGISTERED");
