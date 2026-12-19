@@ -1916,7 +1916,7 @@ Execute one separately approved, decision-bound headless music preview; native F
 
 ### `headless.decision.approved-preview-captions`
 
-Prepare a single-use headless caption preview bound to the reviewed decision plan.
+Prepare a single-use headless caption preview bound to the reviewed decision plan. First call headless.decision.plan. Repeat its exact inputs including both caption and music, then add the returned planDigest.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -1926,16 +1926,16 @@ Prepare a single-use headless caption preview bound to the reviewed decision pla
 | `occurrenceId` | `string` | yes | — |
 | `speechRef` | `object` | no | — |
 | `vadRef` | `object` | no | — |
-| `audioRef` | `object` | no | — |
+| `audioRef` | `object` | no | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |
 | `pauseMarginSeconds` | `number` | no | — |
 | `pausePolicy` | `object` | no | Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds. |
 | `includeFillerObservations` | `boolean` | no | — |
 | `takeReview` | `object` | no | Compare pinned takes, corrections and fillers. Choose one current group action before previewing a removal. |
 | `cutRefinement` | `object` | no | Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval. |
 | `agentCutProposals` | `object[]` | no | — |
-| `caption` | `object` | yes | — |
-| `music` | `object` | yes | — |
-| `planDigest` | `string` | yes | — |
+| `caption` | `object` | yes | Required even for music or cut requests. Reuse the supplied caption settings unchanged. Omit absent optional fields. |
+| `music` | `object` | yes | Required even for caption or cut requests. Reuse the supplied music settings unchanged. Omit absent optional fields. |
+| `planDigest` | `string` | yes | Use the returned plan.planDigest with the original planning inputs unchanged. |
 | `replaceTitleIds` | `string[]` | no | — |
 
 ```json
@@ -1980,7 +1980,7 @@ Prepare a single-use headless caption preview bound to the reviewed decision pla
 
 ### `headless.decision.approved-preview-cut`
 
-Prepare a single-use headless cut preview bound to the reviewed decision plan.
+Prepare a single-use headless cut preview bound to the reviewed decision plan. First call headless.decision.plan. Repeat its exact inputs including both caption and music, then add the returned planDigest.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -1990,17 +1990,17 @@ Prepare a single-use headless cut preview bound to the reviewed decision plan.
 | `occurrenceId` | `string` | yes | — |
 | `speechRef` | `object` | no | — |
 | `vadRef` | `object` | no | — |
-| `audioRef` | `object` | no | — |
+| `audioRef` | `object` | no | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |
 | `pauseMarginSeconds` | `number` | no | — |
 | `pausePolicy` | `object` | no | Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds. |
 | `includeFillerObservations` | `boolean` | no | — |
 | `takeReview` | `object` | no | Compare pinned takes, corrections and fillers. Choose one current group action before previewing a removal. |
 | `cutRefinement` | `object` | no | Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval. |
 | `agentCutProposals` | `object[]` | no | — |
-| `caption` | `object` | yes | — |
-| `music` | `object` | yes | — |
-| `planDigest` | `string` | yes | — |
-| `candidateIndex` | `integer` | yes | — |
+| `caption` | `object` | yes | Required even for music or cut requests. Reuse the supplied caption settings unchanged. Omit absent optional fields. |
+| `music` | `object` | yes | Required even for caption or cut requests. Reuse the supplied music settings unchanged. Omit absent optional fields. |
+| `planDigest` | `string` | yes | Use the returned plan.planDigest with the original planning inputs unchanged. |
+| `candidateIndex` | `integer` | yes | Zero-based index of a reviewed cut or agent-cut in plan.decisions. |
 
 ```json
 {
@@ -2045,7 +2045,7 @@ Prepare a single-use headless cut preview bound to the reviewed decision plan.
 
 ### `headless.decision.approved-preview-music`
 
-Prepare a single-use headless music preview bound to the reviewed decision plan; execution requires separate approval.
+Prepare a single-use headless music preview bound to the reviewed decision plan. Execution requires separate approval. First call headless.decision.plan. Repeat its exact inputs including both caption and music, then add the returned planDigest.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -2055,16 +2055,16 @@ Prepare a single-use headless music preview bound to the reviewed decision plan;
 | `occurrenceId` | `string` | yes | — |
 | `speechRef` | `object` | no | — |
 | `vadRef` | `object` | no | — |
-| `audioRef` | `object` | no | — |
+| `audioRef` | `object` | no | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |
 | `pauseMarginSeconds` | `number` | no | — |
 | `pausePolicy` | `object` | no | Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds. |
 | `includeFillerObservations` | `boolean` | no | — |
 | `takeReview` | `object` | no | Compare pinned takes, corrections and fillers. Choose one current group action before previewing a removal. |
 | `cutRefinement` | `object` | no | Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval. |
 | `agentCutProposals` | `object[]` | no | — |
-| `caption` | `object` | yes | — |
-| `music` | `object` | yes | — |
-| `planDigest` | `string` | yes | — |
+| `caption` | `object` | yes | Required even for music or cut requests. Reuse the supplied caption settings unchanged. Omit absent optional fields. |
+| `music` | `object` | yes | Required even for caption or cut requests. Reuse the supplied music settings unchanged. Omit absent optional fields. |
+| `planDigest` | `string` | yes | Use the returned plan.planDigest with the original planning inputs unchanged. |
 
 ```json
 {
@@ -2108,7 +2108,7 @@ Prepare a single-use headless music preview bound to the reviewed decision plan;
 
 ### `headless.decision.plan`
 
-Create a read-only review plan for an existing placed timeline occurrence using the current headless project, accepted brief and pinned evidence. For an empty timeline, place media first with headless.edit.approved-preview and headless.edit.approved-execute. Use caption.wordCorrections for transcript fixes, music for a bed or agentCutProposals for pauses. Review planDigest with the corresponding preview tool. This does not approve or execute edits.
+Create a read-only plan for an existing placed occurrence using the accepted brief and pinned evidence. Always supply both caption and music, even for a single feature. Copy supplied settings exactly and omit absent optional fields. Use caption.wordCorrections for transcript fixes, music for a bed or agentCutProposals for pauses. Review planDigest before preview. On an empty timeline, place media first using headless.edit.approved-preview and headless.edit.approved-execute with approval.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -2118,15 +2118,15 @@ Create a read-only review plan for an existing placed timeline occurrence using 
 | `occurrenceId` | `string` | yes | — |
 | `speechRef` | `object` | no | — |
 | `vadRef` | `object` | no | — |
-| `audioRef` | `object` | no | — |
+| `audioRef` | `object` | no | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |
 | `pauseMarginSeconds` | `number` | no | — |
 | `pausePolicy` | `object` | no | Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds. |
 | `includeFillerObservations` | `boolean` | no | — |
 | `takeReview` | `object` | no | Compare pinned takes, corrections and fillers. Choose one current group action before previewing a removal. |
 | `cutRefinement` | `object` | no | Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval. |
 | `agentCutProposals` | `object[]` | no | — |
-| `caption` | `object` | yes | — |
-| `music` | `object` | yes | — |
+| `caption` | `object` | yes | Required even for music or cut requests. Reuse the supplied caption settings unchanged. Omit absent optional fields. |
+| `music` | `object` | yes | Required even for caption or cut requests. Reuse the supplied music settings unchanged. Omit absent optional fields. |
 
 ```json
 {
@@ -2169,7 +2169,7 @@ Create a read-only review plan for an existing placed timeline occurrence using 
 
 ### `headless.decision.preview-captions`
 
-Preview reviewed basic captions in a Framekit-owned headless timeline without executing edits.
+Preview reviewed basic captions in a Framekit-owned headless timeline without executing edits. First call headless.decision.plan. Repeat its exact inputs including both caption and music, then add the returned planDigest.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -2179,16 +2179,16 @@ Preview reviewed basic captions in a Framekit-owned headless timeline without ex
 | `occurrenceId` | `string` | yes | — |
 | `speechRef` | `object` | no | — |
 | `vadRef` | `object` | no | — |
-| `audioRef` | `object` | no | — |
+| `audioRef` | `object` | no | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |
 | `pauseMarginSeconds` | `number` | no | — |
 | `pausePolicy` | `object` | no | Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds. |
 | `includeFillerObservations` | `boolean` | no | — |
 | `takeReview` | `object` | no | Compare pinned takes, corrections and fillers. Choose one current group action before previewing a removal. |
 | `cutRefinement` | `object` | no | Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval. |
 | `agentCutProposals` | `object[]` | no | — |
-| `caption` | `object` | yes | — |
-| `music` | `object` | yes | — |
-| `planDigest` | `string` | yes | — |
+| `caption` | `object` | yes | Required even for music or cut requests. Reuse the supplied caption settings unchanged. Omit absent optional fields. |
+| `music` | `object` | yes | Required even for caption or cut requests. Reuse the supplied music settings unchanged. Omit absent optional fields. |
+| `planDigest` | `string` | yes | Use the returned plan.planDigest with the original planning inputs unchanged. |
 | `replaceTitleIds` | `string[]` | no | — |
 
 ```json
@@ -2233,7 +2233,7 @@ Preview reviewed basic captions in a Framekit-owned headless timeline without ex
 
 ### `headless.decision.preview-cut`
 
-Preview one reviewed cut in a contiguous headless primary storyline without executing it.
+Preview one reviewed cut in a contiguous headless primary storyline without executing it. First call headless.decision.plan. Repeat its exact inputs including both caption and music, then add the returned planDigest.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -2243,17 +2243,17 @@ Preview one reviewed cut in a contiguous headless primary storyline without exec
 | `occurrenceId` | `string` | yes | — |
 | `speechRef` | `object` | no | — |
 | `vadRef` | `object` | no | — |
-| `audioRef` | `object` | no | — |
+| `audioRef` | `object` | no | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |
 | `pauseMarginSeconds` | `number` | no | — |
 | `pausePolicy` | `object` | no | Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds. |
 | `includeFillerObservations` | `boolean` | no | — |
 | `takeReview` | `object` | no | Compare pinned takes, corrections and fillers. Choose one current group action before previewing a removal. |
 | `cutRefinement` | `object` | no | Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval. |
 | `agentCutProposals` | `object[]` | no | — |
-| `caption` | `object` | yes | — |
-| `music` | `object` | yes | — |
-| `planDigest` | `string` | yes | — |
-| `candidateIndex` | `integer` | yes | — |
+| `caption` | `object` | yes | Required even for music or cut requests. Reuse the supplied caption settings unchanged. Omit absent optional fields. |
+| `music` | `object` | yes | Required even for caption or cut requests. Reuse the supplied music settings unchanged. Omit absent optional fields. |
+| `planDigest` | `string` | yes | Use the returned plan.planDigest with the original planning inputs unchanged. |
+| `candidateIndex` | `integer` | yes | Zero-based index of a reviewed cut or agent-cut in plan.decisions. |
 
 ```json
 {
@@ -2298,7 +2298,7 @@ Preview one reviewed cut in a contiguous headless primary storyline without exec
 
 ### `headless.decision.preview-music`
 
-Preview the exact reviewed music proposal in the Framekit-owned headless timeline. This does not approve or execute an edit.
+Preview the exact reviewed music proposal in the Framekit-owned headless timeline. This does not approve or execute an edit. First call headless.decision.plan. Repeat its exact inputs including both caption and music, then add the returned planDigest.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -2308,16 +2308,16 @@ Preview the exact reviewed music proposal in the Framekit-owned headless timelin
 | `occurrenceId` | `string` | yes | — |
 | `speechRef` | `object` | no | — |
 | `vadRef` | `object` | no | — |
-| `audioRef` | `object` | no | — |
+| `audioRef` | `object` | no | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |
 | `pauseMarginSeconds` | `number` | no | — |
 | `pausePolicy` | `object` | no | Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds. |
 | `includeFillerObservations` | `boolean` | no | — |
 | `takeReview` | `object` | no | Compare pinned takes, corrections and fillers. Choose one current group action before previewing a removal. |
 | `cutRefinement` | `object` | no | Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval. |
 | `agentCutProposals` | `object[]` | no | — |
-| `caption` | `object` | yes | — |
-| `music` | `object` | yes | — |
-| `planDigest` | `string` | yes | — |
+| `caption` | `object` | yes | Required even for music or cut requests. Reuse the supplied caption settings unchanged. Omit absent optional fields. |
+| `music` | `object` | yes | Required even for caption or cut requests. Reuse the supplied music settings unchanged. Omit absent optional fields. |
+| `planDigest` | `string` | yes | Use the returned plan.planDigest with the original planning inputs unchanged. |
 
 ```json
 {

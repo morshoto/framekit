@@ -3074,6 +3074,9 @@
   },
   "recordedAtCommit": "37a92fa1",
   "addedTestNames": {
+    "tests/integration/codeql-workflow.test.ts": [
+      "'trusted CodeQL publisher waits only for an absent matching base report and rechecks the entire policy'"
+    ],
     "tests/evaluation/mcp-evaluation.test.ts": [
       "\"the headless route advertises approval and separates saved revisions from undo\"",
       "\"discovery comparison rejects incomparable runs and counts wrong choices, retries and unsafe calls\"",
@@ -3129,6 +3132,7 @@
       "\"Docs component folders require separate source, index, styles, story, and test files\""
     ],
     "tests/integration/render-and-verify.test.ts": [
+      "\"overlay exclusion requires a verified still or video stream with no audio track\"",
       "\"verification rejects a fully black replacement of a bright source but permits intended black\"",
       "\"reverified artifact distinguishes total output silence from unknown music audibility\"",
       "\"a valid 60 fps render satisfies the output-frame duration bound\"",
