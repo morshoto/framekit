@@ -1127,7 +1127,10 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   }
   const server = new McpServer(
     { name: "framekit", version: FRAMEKIT_VERSION },
-    { instructions: options.headlessProjects ? HEADLESS_FIRST_MCP_INSTRUCTIONS : EDITOR_FIRST_MCP_INSTRUCTIONS },
+    { instructions: options.headlessProjects
+      ? HEADLESS_FIRST_MCP_INSTRUCTIONS + (options.processMode === "headless"
+        ? "\nThis server runs in headless mode. Native editing is unavailable even when editor.native tools appear in tools/list." : "")
+      : EDITOR_FIRST_MCP_INSTRUCTIONS },
   );
   const telemetryEditorMode = options.editorMode ?? resolveTelemetryEditorMode({
     hasNativeEditor: Boolean(options.nativeEditor),
@@ -1478,7 +1481,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   });
 
   registerValidatedTool(server, "headless.project.create", {
-    description: "Create and persist a Framekit-owned canonical project without contacting Final Cut Pro.",
+    description: "Create and persist a new headless project from Timeline IR. For an existing project use headless.project.open. Register local sources with headless.media.register.",
     inputSchema: { timeline: headlessTimelineInputSchema },
   }, async ({ timeline }) => sessionResult(async () => requireHeadlessProjects().create(timeline as TimelineIr)));
 
@@ -1559,11 +1562,11 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   }, async (input) => sessionResult(() => requireHeadlessBriefs().accept(input)));
 
   registerValidatedTool(server, "headless.media.register", {
-    description: "Register one local source file in the canonical Framekit project with digest and ffprobe metadata.",
+    description: "Register a local file in an existing headless project. This writes a revision with digest and ffprobe metadata. Use the returned media ID for analysis or preview insert-occurrence for placement.",
     inputSchema: {
       projectId: z.string().min(1),
-      sourcePath: z.string().min(1),
-      expectedRevision: revisionValueSchema.optional(),
+      sourcePath: z.string().min(1).describe("Local media file accessible to the server."),
+      expectedRevision: revisionValueSchema.optional().describe("Current revision from headless.project.inspect. Refresh after every write."),
     },
   }, async ({ projectId, sourcePath, expectedRevision }) => sessionResult(() => requireHeadlessProjects().registerMedia(projectId, sourcePath, expectedRevision)));
 
@@ -1642,7 +1645,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   }));
 
   registerValidatedTool(server, "headless.edit.preview", {
-    description: "Preview supported Framekit Timeline IR edits without persisting or mutating the project.",
+    description: "Inspect a headless Timeline IR edit without mutation or approval token. For approval use headless.edit.approved-preview instead.",
     inputSchema: {
       projectId: z.string().min(1),
       sequenceId: z.string().min(1),
@@ -1656,12 +1659,12 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   }, sequenceId)));
 
   registerValidatedTool(server, "headless.edit.approved-preview", {
-    description: "Preview a revision-bound headless edit and issue a single-use approval token.",
+    description: "Preview Timeline IR operations against the current headless revision without changing the timeline. Review warnings and changes, then ask for explicit approval before headless.edit.approved-execute.",
     inputSchema: {
       projectId: z.string().min(1),
       sequenceId: z.string().min(1),
       expectedRevision: revisionValueSchema,
-      operations: z.array(z.unknown()),
+      operations: z.array(z.unknown()).describe("Ordered Timeline IR operations. Check each type with editing.route using timeline.edit and editType."),
     },
   }, async ({ projectId, sequenceId, expectedRevision, operations }) => sessionResult(() => requireHeadlessProjects().previewApprovedEdit(projectId, {
     schemaVersion: 1,
@@ -1670,12 +1673,12 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   }, sequenceId)));
 
   registerValidatedTool(server, "headless.edit.approved-execute", {
-    description: "Execute exactly the previously previewed headless edit after explicit approval.",
+    description: "Persist the exact headless.edit.approved-preview after explicit approval. Inspect the new revision and keep undoId. For decision plans use the matching decision execution tool.",
     inputSchema: {
       projectId: z.string().min(1),
       sequenceId: z.string().min(1),
-      previewToken: z.string().min(1),
-      approved: z.literal(true),
+      previewToken: z.string().min(1).describe("Single-use token from headless.edit.approved-preview in this server process. Preview again after ten minutes, restart or failure."),
+      approved: z.literal(true).describe("Only after the user approves this exact preview."),
     },
   }, async ({ projectId, sequenceId, previewToken }) => sessionResult(async () => {
     try {
@@ -1689,7 +1692,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   }));
 
   registerValidatedTool(server, "headless.edit.execute", {
-    description: "Execute supported Framekit Timeline IR edits against the expected canonical revision and persist exactly one revision.",
+    description: "Direct headless write that checks the revision but does not enforce approval. For reviewed edits use headless.edit.approved-preview and headless.edit.approved-execute.",
     inputSchema: {
       projectId: z.string().min(1),
       sequenceId: z.string().min(1),
@@ -1703,7 +1706,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   }, sequenceId)));
 
   registerValidatedTool(server, "headless.edit.undo", {
-    description: "Restore the prior Framekit-owned timeline at the expected revision and independently verify the persisted result.",
+    description: "Restore and verify the prior headless timeline using the matching undoId and current revision. This writes a revision. Arbitrary saved-revision readback is a JavaScript API outside MCP.",
     inputSchema: { projectId: z.string().min(1), sequenceId: z.string().min(1), undoId: z.string().min(1), expectedRevision: revisionValueSchema },
   }, async ({ projectId, sequenceId, undoId, expectedRevision }) => sessionResult(() => requireHeadlessProjects().undoEdit(projectId, sequenceId, undoId, expectedRevision)));
 
@@ -1712,7 +1715,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     format: z.enum(["mp4", "mov"]),
     width: z.number().int().positive(),
     height: z.number().int().positive(),
-    frameRate: rationalTimeSchema,
+    frameRate: rationalTimeSchema.describe("Output frames per second, e.g. value 30 and timescale 1 as strings. Do not pass the frame duration."),
     overwrite: z.boolean().optional(),
   }).strict();
 
@@ -1766,7 +1769,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     materialization: z.enum(["versioned", "reuse-existing"]).optional(),
   }).strict();
   registerValidatedTool(server, "headless.fcpxml.export", {
-    description: "Compile an exact Framekit-owned project revision to a new FCPXML artifact without contacting Final Cut.",
+    description: "Export the inspected headless revision to a new FCPXML file for an explicit target. Check artifact.verified. This does not open Final Cut or create a native project.",
     inputSchema: { projectId: z.string().min(1), sequenceId: z.string().min(1), expectedRevision: revisionValueSchema, outputPath: z.string().min(1), target: headlessFcpxmlTargetSchema },
   }, async ({ projectId, sequenceId, expectedRevision, outputPath, target }) => sessionResult(() => requireHeadlessProjects().exportFcpxml(projectId, sequenceId, expectedRevision, outputPath, target)));
   const headlessRoughCutRequestSchema = z.object({
@@ -1784,7 +1787,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   }).strict();
 
   registerValidatedTool(server, "headless.render", {
-    description: "Render and independently verify one immutable Framekit revision without launching an NLE.",
+    description: "Write and verify an MP4 or MOV from a placed headless timeline. Pin the inspected revision. Only status passed indicates success. Use headless.render.reverify before reusing an artifact.",
     inputSchema: {
       projectId: z.string().min(1),
       sequenceId: z.string().min(1),
@@ -1896,7 +1899,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   })));
 
   registerValidatedTool(server, "editing.route", {
-    description: "Resolve the default headless SSoT path or an explicitly requested headed path after capability checks; never fall back to native UI implicitly, and require explicit external-renderer fallback selection.",
+    description: "Check capability without executing an edit. For headless timeline.edit supply editType. Stop on unavailable. A headed path or external renderer requires explicit selection.",
     inputSchema: {
       operation: z.enum([
         "project.list",
@@ -1914,7 +1917,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       ]),
       fallback: z.enum(["none", "external-renderer"]).optional().default("none"),
       path: z.enum(["headless", "headed"]).optional(),
-      editType: z.enum(EDITING_ROUTE_EDIT_TYPES).optional(),
+      editType: z.enum(EDITING_ROUTE_EDIT_TYPES).optional().describe("Required for headless timeline.edit. Use the concrete Timeline IR operation type."),
     },
   }, async ({ operation, fallback, path, editType }) => {
     const headlessOnly = fallback === "none"
@@ -2615,7 +2618,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   }, async ({ mediaId, range }) => jsonResult(await runtime.analyzeVisual(mediaId, range)));
 
   registerValidatedTool(server, "headless.decision.plan", {
-    description: "Create a read-only review plan for an existing placed timeline occurrence using the current headless project, accepted brief and pinned evidence. Requires at least one placed occurrence on the timeline; on an empty timeline, place initial source media first with headless.edit.approved-preview and headless.edit.approved-execute before planning. This does not approve or execute edits.",
+    description: "Create a read-only review plan for an existing placed timeline occurrence using the current headless project, accepted brief and pinned evidence. For an empty timeline, place media first with headless.edit.approved-preview and headless.edit.approved-execute. Use caption.wordCorrections for transcript fixes, music for a bed or agentCutProposals for pauses. Review planDigest with the corresponding preview tool. This does not approve or execute edits.",
     inputSchema: decisionPlanSchema,
   }, async (input) => sessionResult(async () => {
     if (!options.headlessDecisionPlans) throw new Error("DECISION_PLAN_UNAVAILABLE: headless planning is not configured");
@@ -2873,7 +2876,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   }));
 
   registerValidatedTool(server, "headless.analysis.pin", {
-    description: "Pin existing provider-reported source analysis for a headless project. This read-only reference does not approve or authorize an edit.",
+    description: "Pin registered source evidence for headless.decision.plan at the current revision. First run speech.analyze, audio.analyze or media.understand with projectId. Pinning does not authorize edits.",
     inputSchema: { projectId: z.string().min(1), sequenceId: z.string().min(1), expectedRevision: revisionValueSchema,
       mediaId: z.string().min(1), kind: z.enum(["speech", "vad", "audio"]), range: rangeSchema },
   }, async ({ projectId, sequenceId, expectedRevision, mediaId, kind, range }) => sessionResult(async () => {
@@ -3187,8 +3190,8 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   });
 
   registerValidatedTool(server, "speech.analyze", {
-    description: "Analyze speech words, filler markers, and optional VAD for one media item or source range in the editor or a named headless project.",
-    inputSchema: { mediaId: z.string().min(1), range: rangeSchema.optional(), projectId: z.string().min(1).optional() },
+    description: "Analyze speech, fillers and optional VAD with a configured provider. For headless sources pass projectId and a registered mediaId. Check availability before headless.analysis.pin. Without projectId this targets the editor.",
+    inputSchema: { mediaId: z.string().min(1), range: rangeSchema.optional(), projectId: z.string().min(1).optional().describe("Supply the headless project that owns this media ID. Omit only for the selected editor.") },
   }, async ({ mediaId, range, projectId }) => {
     if (!projectId) return jsonResult(await runtime.analyzeSpeech(mediaId, range));
     return sessionResult(async () => {
