@@ -701,6 +701,24 @@ ${chooseExportDirectory}      end if
 end tell`;
 }
 
+function assertOriginalBounds(
+  clip: ProjectSnapshot["timeline"]["clips"][number],
+  bounds: ProjectSnapshot["media"][number]["sourceRange"],
+): void {
+  try {
+    if (clip.sourceStartTime) rationalParts(clip.sourceStartTime);
+    if (bounds === undefined) return;
+    if (!clip.sourceStartTime || !clip.durationTime
+      || compareRational(bounds.duration, zeroRational()) <= 0
+      || compareRational(clip.sourceStartTime, bounds.start) < 0
+      || compareRational(addRational(clip.sourceStartTime, clip.durationTime), addRational(bounds.start, bounds.duration)) > 0) {
+      throw new Error("out of bounds");
+    }
+  } catch {
+    throw new Error("TARGET_MISMATCH: invalid original source range or occurrence outside its bounds");
+  }
+}
+
 function matchesOriginalObservation(
   observed: NativeFinalCutOccurrenceSourceObservation | undefined,
   identity: string,
@@ -710,8 +728,7 @@ function matchesOriginalObservation(
   liveRevision: Pick<ContextRevision, "id" | "sequence">,
 ): boolean {
   const sameTime = (actual: RationalTime, expected: RationalTime | undefined) =>
-    Boolean(expected && /^-?\d+$/.test(actual?.value) && /^\d+$/.test(actual?.timescale)
-      && /^-?\d+$/.test(expected.value) && /^\d+$/.test(expected.timescale) && sameRational(actual, expected));
+    Boolean(expected && sameRational(actual, expected));
   return Boolean(observed && observed.identity === identity && observed.occurrenceId === clip.id
     && observed.projectId === snapshot.projectId && observed.sequenceId === snapshot.timeline.id
     && observed.revision?.id === liveRevision.id && observed.revision.sequence === liveRevision.sequence
@@ -755,6 +772,7 @@ export function createFinalCutNativeTargetResolver(
         && (!bound.sourceStartTime || !clip.sourceStartTime || !sameRational(bound.sourceStartTime, clip.sourceStartTime)))) {
       throw new Error("TARGET_MISMATCH: requested occurrence does not match the canonical snapshot");
     }
+    assertOriginalBounds(clip, media.sourceRange);
     const relatedClips = [clip];
     for (const other of snapshot.timeline.clips) {
       if (other.id === clip.id) continue;
@@ -764,6 +782,7 @@ export function createFinalCutNativeTargetResolver(
       // Unknown source identity cannot prove that another occurrence is unrelated.
       if (other.mediaId !== clip.mediaId && otherSource && otherSource !== expectedSource) continue;
       if (!otherSource) throw new Error("AMBIGUOUS_PROJECT_TARGET: timeline occurrence source is incomplete");
+      assertOriginalBounds(other, otherMedia?.sourceRange);
       relatedClips.push(other);
       if (!other.startTime || !other.durationTime) {
         throw new Error("AMBIGUOUS_PROJECT_TARGET: timeline occurrence coordinates are incomplete");
@@ -2134,6 +2153,10 @@ function sameRational(left: RationalTime, right: RationalTime): boolean {
 }
 
 function rationalParts(value: RationalTime): [bigint, bigint] {
+  if (typeof value?.value !== "string" || typeof value.timescale !== "string"
+    || !/^-?\d+$/.test(value.value) || !/^\d+$/.test(value.timescale)) {
+    throw new Error("INVALID_OPERATION: rational coordinates must be decimal integer strings");
+  }
   const numerator = BigInt(value.value);
   const denominator = BigInt(value.timescale);
   if (denominator <= 0n) throw new Error("INVALID_OPERATION: rational timescale must be positive");

@@ -3422,6 +3422,7 @@ test("canonical discovery and Inspector require independent online original evid
       { source: "/other/clip.mov" }, { source: "file:tmp/clip.mov" }, { source: "/tmp/../tmp/clip.mov" },
       { representation: "proxy-media" }, { online: false }, { online: undefined },
       { identity: "other" }, { occurrenceId: "different" }, { occurrenceId: undefined },
+      { sourceStartTime: { value: ["0"], timescale: ["1"] } }, { durationTime: { value: 4, timescale: 1 } },
       { sourceStartTime: { value: "", timescale: "1" } }, { durationTime: { value: "8", timescale: "1" } },
     ]) {
       const calls: string[] = [];
@@ -3512,5 +3513,31 @@ test("canonical discovery rejects aliased Browser and snapshot identities before
     });
     await assert.rejects(resolver(clip, project), /TARGET_MISMATCH|AMBIGUOUS_PROJECT_TARGET/, kind);
     assert.deepEqual(calls, kind.endsWith("alias") ? ["search"] : []);
+  }
+});
+
+test("canonical discovery rejects malformed rationals and occurrences outside supplied original bounds", async () => {
+  for (const kind of ["early", "late", "alias", "malformed-bound", "malformed-start", "malformed-duration", "zero-scale"]) {
+    const project = sourceSnapshot();
+    const clip = project.timeline.clips[0]!;
+    const media = project.media[0]!;
+    media.sourceRange = { start: { value: "0", timescale: "1" }, duration: { value: "10", timescale: "1" } };
+    if (kind === "early" || kind === "late") clip.sourceStartTime = { value: kind === "early" ? "-1" : "9", timescale: "1" };
+    if (kind === "malformed-start") clip.sourceStartTime = { value: ["0"], timescale: ["1"] } as never;
+    if (kind === "malformed-duration") clip.durationTime = { value: 4, timescale: 1 } as never;
+    if (kind === "malformed-bound") media.sourceRange.duration.value = ["10"] as never;
+    if (kind === "zero-scale") media.sourceRange.start.timescale = "00";
+    if (kind === "alias") {
+      project.media.push({ ...media, mediaId: "alias" });
+      project.timeline.clips.push({ ...clip, id: "second", mediaId: "alias",
+        startTime: { value: "4", timescale: "1" }, sourceStartTime: { value: "9", timescale: "1" } });
+    }
+    const calls: string[] = [];
+    const resolver = fixtureResolver({
+      searchMedia: async () => { calls.push("search"); return []; },
+      locateOccurrence: async () => { throw new Error("unexpected discovery"); },
+    });
+    await assert.rejects(resolver(clip, project), /TARGET_MISMATCH|AMBIGUOUS_PROJECT_TARGET/, kind);
+    assert.deepEqual(calls, [], kind);
   }
 });

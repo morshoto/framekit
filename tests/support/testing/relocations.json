@@ -3378,7 +3378,8 @@
       "\"canonical discovery and Inspector require independent online original evidence for the live revision\"",
       "\"canonical discovery rejects contradictory repeated-source observations before selection\"",
       "\"canonical resolver refuses unavailable or selecting discovery before Browser access\"",
-      "\"canonical discovery rejects aliased Browser and snapshot identities before selection\""
+      "\"canonical discovery rejects aliased Browser and snapshot identities before selection\"",
+      "\"canonical discovery rejects malformed rationals and occurrences outside supplied original bounds\""
     ],
     "tests/integration/final-cut-publish-readback.test.ts": [
       "\"FCPXML comparison requires explicit exports and fails on changed source content\"",
