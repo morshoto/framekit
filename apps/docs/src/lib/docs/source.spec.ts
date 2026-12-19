@@ -1,9 +1,10 @@
+import { locales } from '../i18n/locales';
 import { describe, expect, it } from 'vitest';
 import { documents, getDocument, getNavigation, localeTarget, sections } from './source';
 
 describe('document manifest', () => {
   it('provides ordered, unique documents for both locales', () => {
-    for (const locale of ['en', 'ja'] as const) {
+    for (const locale of locales) {
       const docs = documents.filter(doc => doc.locale === locale);
       expect(docs).toHaveLength(locale === 'en' ? 20 : 17);
       expect(new Set(docs.map(doc => doc.slug)).size).toBe(docs.length);

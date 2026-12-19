@@ -1,3 +1,4 @@
+import { locales } from '../src/lib/i18n/config.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
@@ -7,7 +8,7 @@ const base = process.env.DOCS_BASE_PATH || '';
 const origin = process.env.DOCS_SITE_ORIGIN || 'https://morshoto.github.io';
 const cards = [
   ...documents.map(doc => ({ route: `${doc.locale}/docs/${doc.slug}`, image: `social/${doc.locale}/docs/${doc.slug}.png`, title: doc.title })),
-  ...['en', 'ja'].map(locale => ({ route: locale, image: `social/${locale}/overview.png`, title: locale === 'ja' ? 'ドキュメント' : 'Documentation' })),
+  ...locales.map(locale => ({ route: locale, image: `social/${locale}/overview.png`, title: locale === 'ja' ? 'ドキュメント' : 'Documentation' })),
 ];
 test('every registered page exports social metadata and a PNG card', async () => {
   for (const card of cards) {

@@ -1,3 +1,4 @@
+import { locales } from '../src/lib/i18n/config.mjs';
 import { readFile, readdir, stat } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -11,7 +12,7 @@ import GithubSlugger from 'github-slugger';
 function walk(node, visit) { visit(node); for (const child of node.children || []) walk(child, visit); }
 export async function checkContentLinks(contentRoot, publicRoot, registeredSlugs, editorialRoot, registeredArticles) {
   const pages = new Map(); const errors = [];
-  for (const [root, kind, registry] of [[contentRoot, 'docs', registeredSlugs], ...(editorialRoot ? [[editorialRoot, 'blog', registeredArticles]] : [])]) for (const locale of ['en', 'ja']) {
+  for (const [root, kind, registry] of [[contentRoot, 'docs', registeredSlugs], ...(editorialRoot ? [[editorialRoot, 'blog', registeredArticles]] : [])]) for (const locale of locales) {
     const dir = join(root, locale);
     const names = await readdir(dir).catch(error => { if (error.code === 'ENOENT' && kind === 'blog') return []; throw error; });
     for (const name of names.filter(name => name.endsWith('.mdx'))) {
@@ -62,7 +63,7 @@ export async function checkContentLinks(contentRoot, publicRoot, registeredSlugs
       try { if (!file.startsWith(root + sep) || !(await stat(file)).isFile()) throw new Error(); } catch { errors.push(`${route}: missing asset ${url}`); }
       continue;
     }
-    if (pathname === '/' || pathname === '/en/' || pathname === '/ja/') { if (fragment) errors.push(`${route}: unknown anchor ${url}`); continue; }
+    if (pathname === '/' || locales.some(locale => pathname === `/${locale}/`)) { if (fragment) errors.push(`${route}: unknown anchor ${url}`); continue; }
     const normalized = pathname.endsWith('/') ? pathname : `${pathname}/`; const destination = pages.get(normalized);
     if (!destination) errors.push(`${route}: missing page ${url}`);
     else if (fragment && !destination.anchors.has(fragment)) errors.push(`${route}: missing anchor ${url}`);
@@ -73,6 +74,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const root = fileURLToPath(new URL('../', import.meta.url));
   const { documents } = await import('../src/lib/docs/source.ts');
   const { articles } = await import('../src/lib/editorial.ts');
+  const { validateTranslations } = await import('./translation-revisions.mjs');
+  await validateTranslations(join(root, 'content/docs'), documents);
   const errors = await checkContentLinks(join(root, 'content/docs'), join(root, 'public'), documents, join(root, 'content/editorial'), articles);
   if (errors.length) { console.error(errors.join('\n')); process.exitCode = 1; } else console.log('Mock content links and anchors resolve.');
 }

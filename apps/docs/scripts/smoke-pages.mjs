@@ -1,3 +1,4 @@
+import { locales } from '../src/lib/i18n/config.mjs';
 import { execFileSync } from 'node:child_process';
 import { chromium } from 'playwright';
 import { blocked, validateDeployment } from './validate-pages-deployment.mjs';
@@ -21,7 +22,7 @@ try {
   const page = await browser.newPage(); const failures = [];
   page.on('pageerror', error => failures.push(error.message));
   page.on('response', response => { if (response.url().startsWith(site.href) && response.status() >= 400) failures.push(`${response.status()} ${response.url()}`); });
-  for (const locale of ['en', 'ja']) {
+  for (const locale of locales) {
     const response = await page.goto(new URL(`${locale}/docs/introduction/`, site).href, { waitUntil: 'networkidle' });
     if (!response?.ok() || await page.locator('html').getAttribute('lang') !== locale) blocked(`${locale} article did not load correctly`);
     await page.reload({ waitUntil: 'networkidle' });
