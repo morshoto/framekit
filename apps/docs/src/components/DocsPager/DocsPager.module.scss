@@ -1,1 +1,40 @@
-.pager { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 16px; border-top: 1px solid var(--border); padding-top: 24px; a { overflow-wrap: anywhere; } }
+.pager {
+  display: flex;
+  justify-content: space-between;
+  align-items: stretch;
+  gap: 24px;
+  max-width: 760px;
+  margin: 32px 0 8px;
+  padding-block: 8px;
+  border-block-start: 1px solid var(--border);
+
+  a {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    min-height: 44px;
+    min-width: 0;
+    color: var(--text-muted);
+    font-size: .9375rem;
+    line-height: 1.45;
+    text-decoration: none;
+    overflow-wrap: anywhere;
+  }
+
+  a:hover .title, a:focus-visible .title {
+    text-decoration: underline;
+    text-underline-offset: .22em;
+  }
+
+  .next {
+    margin-inline-start: auto;
+    color: var(--accent);
+    font-weight: 600;
+    text-align: end;
+  }
+}
+
+.arrow {
+  flex: none;
+  font-size: 1.125em;
+}

@@ -24,3 +24,18 @@ it('traps keyboard focus and closes only on backdrop or close control', async ()
   await user.click(screen.getByRole('dialog')); expect(close).not.toHaveBeenCalled();
   await user.click(container.firstElementChild as HTMLElement); expect(close).toHaveBeenCalledOnce();
 });
+
+it('wraps backward to the summary of the last collapsed group', async () => {
+  const user = userEvent.setup();
+  render(
+    <MobileNavDrawer open onClose={() => {}}>
+      <details><summary>Reference</summary><a href="#cli">CLI</a></details>
+    </MobileNavDrawer>,
+  );
+  const close = screen.getByRole('button', { name: 'Close navigation' });
+  close.focus();
+  await user.tab({ shift: true });
+  expect(screen.getByText('Reference')).toHaveFocus();
+  await user.tab();
+  expect(close).toHaveFocus();
+});

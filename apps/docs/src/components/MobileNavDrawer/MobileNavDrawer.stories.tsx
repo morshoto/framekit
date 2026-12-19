@@ -1,6 +1,8 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite';
 import { useArgs } from 'storybook/preview-api';
 import { expect, fn, userEvent, waitFor } from 'storybook/test';
+import { getNavigationGroups } from '../../lib/docs/source';
+import { DocsSidebar } from '../DocsSidebar';
 import { Button } from '../Button';
 import { MobileNavDrawer } from './index';
 
@@ -10,11 +12,11 @@ const meta = {
   args: {
     open: true,
     onClose: fn(),
-    children: <nav aria-label="Docs"><a href="#intro">Introduction</a></nav>,
+    children: <DocsSidebar groups={getNavigationGroups('en')} activeHref="/en/docs/installation/" />,
   },
   parameters: {
     docs: {
-      story: { inline: false, height: '320px' },
+      story: { inline: false, height: '480px' },
       description: { component: 'Use on narrow viewports to reveal the documentation sidebar. From the trigger, open the drawer, tab through its links, and use Escape to return focus to the trigger.' },
     },
   },

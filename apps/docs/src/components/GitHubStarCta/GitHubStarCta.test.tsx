@@ -15,7 +15,7 @@ it('renders the default English article CTA linking to the official repository',
   const region = screen.getByRole('region', { name: 'Support Framekit on GitHub' });
   expect(region).toHaveAttribute('data-pagefind-ignore');
   expect(region).toHaveTextContent(
-    'Was this guide helpful? Support Framekit by giving it a star on GitHub.',
+    'Star on GitHub',
   );
 
   const link = screen.getByRole('link', {
@@ -32,7 +32,7 @@ it('renders voluntary Japanese copy for article, header, and footer placements',
 
   const region = screen.getByRole('region', { name: 'GitHub で Framekit を応援する' });
   expect(region).toHaveTextContent(
-    'このガイドは役に立ちましたか？GitHub でスターを付けて Framekit を応援できます。',
+    'GitHub でスターを付ける',
   );
   const articleLink = screen.getByRole('link', {
     name: 'GitHub でスターを付ける（新しいタブで開きます）',
