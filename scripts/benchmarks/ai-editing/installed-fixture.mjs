@@ -76,7 +76,7 @@ process.stdout.write(JSON.stringify({
         outputPath, format: 'mp4', width: 640, height: 360, frameRate: time(30) } });
       assert.equal(result.status, 'passed', JSON.stringify(result));
     };
-    return await run({ call, input, render, projectId, sequenceId });
+    return await run({ call, input, render, projectId, sequenceId, briefDigest: draft.record.digest });
   } finally {
     await client.close();
     await transport.close();
