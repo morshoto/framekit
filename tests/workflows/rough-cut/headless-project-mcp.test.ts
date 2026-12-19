@@ -3438,6 +3438,7 @@ async function generateSegmentedSource(
   path: string,
   segments: Array<{ color: string; duration: number }>,
   frequency: number,
+  quietWindow?: [number, number],
 ): Promise<void> {
   const args = ["-hide_banner", "-loglevel", "error", "-y"];
   for (const segment of segments) {
@@ -3449,6 +3450,7 @@ async function generateSegmentedSource(
   args.push(
     "-filter_complex", `${segments.map((_, index) => `[${index}:v]`).join("")}concat=n=${segments.length}:v=1:a=0[outv]`,
     "-map", "[outv]", "-map", `${audioIndex}:a`, "-t", String(duration),
+    ...(quietWindow ? ["-af", `volume=0:enable='between(t,${quietWindow[0]},${quietWindow[1]})'`] : []),
     "-c:v", "libx264", "-preset", "ultrafast", "-threads", "1", "-pix_fmt", "yuv420p",
     "-c:a", "aac", "-b:a", "128k", path,
   );
@@ -4437,7 +4439,7 @@ test("approved reviewed headless cut executes once and independently reads back"
     FRAMEKIT_SPEECH_MODEL_ASSET_PATH: modelAssetPath, FRAMEKIT_SPEECH_MODEL_ASSET_SHA256: createHash("sha256").update(modelAssetBytes).digest("hex"), FRAMEKIT_AUDIO_ANALYZER: "" };
   let connection: { client: Client; transport: StdioClientTransport } | undefined;
   try {
-    await generateSegmentedSource(sourcePath, [{ color: "blue", duration: 1 }, { color: "red", duration: 2 }, { color: "green", duration: 2 }], 440);
+    await generateSegmentedSource(sourcePath, [{ color: "blue", duration: 1 }, { color: "red", duration: 2 }, { color: "green", duration: 2 }], 440, [1,3]);
     const musicPath = join(directory, "music.wav");
     await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=1760:duration=2", "-y", musicPath]);
     connection = await connectProductionClient(here, environment);
@@ -4486,6 +4488,37 @@ test("approved reviewed headless cut executes once and independently reads back"
     const unsafePlan = payload(await client.callTool({ name: "headless.decision.plan", arguments: unsafeAgentInput }));
     assert.equal(unsafePlan.status, "unavailable");
     assert.match(unsafePlan.reason, /AGENT_CUT_PARTIAL_WORD/);
+    assert.deepEqual(payload(await client.callTool({ name: "headless.project.inspect", arguments: { projectId } })).timeline, beforeFillerPlan.timeline);
+    const refineInput = { ...input, cutRefinement: { guardFrames: 3, maxAdjustmentFrames: 6 }, agentCutProposals: [{
+      startTime: { value: "28", timescale: "30" }, durationTime: { value: "64", timescale: "30" },
+      rationale: "Shorten the pause without clipping the next word.", intent: "silence" }] };
+    const refined = payload(await client.callTool({ name: "headless.decision.plan", arguments: refineInput }));
+    const refinedIndex = refined.plan.decisions.findIndex((item: { kind: string }) => item.kind === "agent-cut");
+    const refinedCut = refined.plan.decisions[refinedIndex];
+    assert.equal(refinedCut.refinement.status, "adjusted");
+    assert.equal(refinedCut.range.start, 1.1);
+    assert.equal(refinedCut.range.end, 2.9);
+    const refinedArgs = { ...refineInput, planDigest: refined.plan.planDigest, candidateIndex: refinedIndex };
+    const refinedPreview = payload(await client.callTool({ name: "headless.decision.approved-preview-cut", arguments: refinedArgs }));
+    assert.ok(refinedPreview.previewToken);
+    const changedGuard = await client.callTool({ name: "headless.decision.approved-preview-cut",
+      arguments: { ...refinedArgs, cutRefinement: { guardFrames: 4, maxAdjustmentFrames: 6 } } });
+    assert.equal(changedGuard.isError, true);
+    assert.match(JSON.stringify(changedGuard.content), /STALE_DECISION_PLAN/);
+    const adjustedAgain = { ...refineInput, cutRefinement: { guardFrames: 4, maxAdjustmentFrames: 6 } };
+    const revisedPlan = payload(await client.callTool({ name: "headless.decision.plan", arguments: adjustedAgain }));
+    const revisedIndex = revisedPlan.plan.decisions.findIndex((item: {kind:string}) => item.kind === "agent-cut");
+    const revisedPreview = payload(await client.callTool({ name: "headless.decision.approved-preview-cut",
+      arguments: { ...adjustedAgain, planDigest: revisedPlan.plan.planDigest, candidateIndex: revisedIndex } }));
+    assert.notEqual(revisedPreview.previewToken, refinedPreview.previewToken);
+    const superseded = await client.callTool({ name: "headless.decision.approved-execute-cut",
+      arguments: { projectId, sequenceId, previewToken: refinedPreview.previewToken, approved: true } });
+    assert.equal(superseded.isError, true);
+    assert.match(JSON.stringify(superseded.content), /DECISION_PREVIEW_INVALID/);
+    for (const guardFrames of [0,1.5,31]) {
+      assert.equal((await client.callTool({ name: "headless.decision.plan",
+        arguments: { ...refineInput, cutRefinement: { guardFrames, maxAdjustmentFrames: 6 } } })).isError, true);
+    }
     assert.deepEqual(payload(await client.callTool({ name: "headless.project.inspect", arguments: { projectId } })).timeline, beforeFillerPlan.timeline);
     const agentInput = { ...input, agentCutProposals: [{ startTime: { value: "15", timescale: "30" }, durationTime: { value: "15", timescale: "30" }, rationale: "Review this spoken false start.", intent: "semantic" }] };
     const agentPlan = payload(await client.callTool({ name: "headless.decision.plan", arguments: agentInput }));

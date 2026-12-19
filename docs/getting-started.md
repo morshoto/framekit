@@ -372,7 +372,7 @@ sequence `startTime`, `durationTime`, a rationale and an `intent` of `silence`,
 `filler` or `semantic`, plus complete pinned
 `speechRef` and `vadRef`. The plan reports overlapping recognized words and
 VAD speech, withholds protected or required source coverage, and keeps these
-proposals distinct from native cuts. Candidate boundaries inside recognized words
+proposals distinct from native cuts. By default, candidate boundaries inside recognized words
 are rejected without shifting the proposed range; silence or filler intents that
 conflict with recognized speech are rejected. Remaining candidates identify
 filler, semantic speech, VAD-only speech, or apparent silence as unverified;
@@ -381,6 +381,17 @@ A frame-aligned proposal may touch either occurrence edge but cannot remove the
 entire occurrence.
 Use the headless decision preview and separate approval only after
 reviewing the speech and intended edit; this does not authorize native edits.
+
+To protect speech edges after ranking, pass `cutRefinement` with integer
+`guardFrames` (1–30) and `maxAdjustmentFrames` (0–300 per edge) alongside
+the pinned speech and VAD references. This can only shrink a removal within
+one occurrence. Inspect `refinement` for original and adjusted times, affected
+words, margins and rationale. The first ten ranked gaps and up to ten explicit
+proposals are checked. Silence cuts also require a decoded mono peak at or
+below −45 dBFS. Missing audio, conflicting timing or an unsafe boundary can
+produce a review-required `cut-unavailable` decision. Listen to both sides.
+Preview and separately approve the revised cut. A new approval preview for an
+overlapping refinement supersedes the earlier token on that occurrence.
 
 If frame sampling cannot form safe caption groups around short words, the
 plan identifies the affected transcript words in a `caption-unavailable`
