@@ -166,8 +166,12 @@ export function sanitizeCanonicalEvidence(run, environment) {
   assert(canonicalEvidenceDigest(normalizeEvidenceTimes(expectedAfter)) === canonicalEvidenceDigest(normalizeEvidenceTimes(run.after)),
     "canonical mutation included collateral timeline or media changes");
 
-  const modifiedItemIds = (run.diff.modified ?? []).map((change) => change?.itemId).filter(isNonEmptyString);
-  assert(modifiedItemIds.includes(run.target.occurrenceId), "canonical diff does not identify the target occurrence");
+  const capabilities = sanitizeCapabilities(run.capabilities);
+  assert(["projectRead", "timelineSnapshotRead", "timelineWrite", "readAfterWrite", "rollback"]
+    .every(key => run.capabilities.editor[key] === true), "canonical read, write, verification and rollback capabilities are required");
+  assert(restoredRevision.id !== beforeRevision.id, "restoration reused the original revision identity");
+  verifyRenameDiff(run.diff, run.project, beforeRevision, afterRevision, beforeTarget, afterTarget);
+  const modifiedItemIds = [run.target.occurrenceId];
   const sourceMediaIntegrity = verifyCanonicalSourceIntegrity(run.before, run.sourceIntegrity);
 
   return {
@@ -177,7 +181,7 @@ export function sanitizeCanonicalEvidence(run, environment) {
     recordedAt: requireString(run.recordedAt, "recordedAt"),
     environment: sanitizeEnvironment(environment),
     editor: sanitizeIdentity(run.editor),
-    capabilities: sanitizeCapabilities(run.capabilities),
+    capabilities,
     project: {
       id: requireString(run.project.id, "project id"),
       name: requireString(run.project.name, "project name"),
@@ -217,6 +221,38 @@ export function sanitizeCanonicalEvidence(run, environment) {
       omitted: ["media sources", "raw snapshots", "transaction identifiers", "diagnostics"],
     },
   };
+}
+
+// Verify the raw transaction before discarding private clip data from the summary.
+function verifyRenameDiff(diff, project, before, after, original, renamed) {
+  const same = (left, right) => stableCanonicalJson(left) === stableCanonicalJson(right);
+  const provenance = diff.provenance;
+  assert(same(diff.from, before) && same(diff.to, after) && provenance?.source === "project-snapshot"
+    && provenance.projectId === project.id && provenance.sequenceId === project.sequenceId
+    && same(provenance.fromRevision, before) && same(provenance.toRevision, after), "rename diff target or revision mismatch");
+  assert(requireFiniteNumber(diff.durationDelta, "duration delta") === 0
+    && normalizeEvidenceTime(diff.durationDeltaTime).value === "0" && diff.playheadChange === undefined
+    && ["added", "removed", "markerChanges", "captionChanges", "storyElementChanges", "mediaChanges"]
+      .every(key => Array.isArray(diff[key]) && diff[key].length === 0), "rename diff includes collateral or missing changes");
+  const normalizeClip = clip => {
+    assert(clip && typeof clip === "object", "rename diff clip missing");
+    const value = { ...clip };
+    for (const key of ["startTime", "durationTime", "sourceStartTime"]) {
+      if (value[key] !== undefined) value[key] = normalizeEvidenceTime(value[key]);
+    }
+    return value;
+  };
+  const matches = change => change?.type === "ITEM_MODIFIED" && change.itemId === original.id
+    && same(normalizeClip(change.before), normalizeClip(original)) && same(normalizeClip(change.after), normalizeClip(renamed));
+  assert(Array.isArray(diff.modified) && diff.modified.length === 1 && matches(diff.modified[0])
+    && Array.isArray(diff.changes) && diff.changes.length === 1 && diff.changes[0]?.scope === "clip"
+    && matches(diff.changes[0]), "rename diff does not match the observed occurrence");
+  // The runtime records both sides when equivalent rational times have distinct encodings.
+  assert(Array.isArray(diff.affectedRanges) && [1, 2].includes(diff.affectedRanges.length)
+    && diff.affectedRanges.every(range => range?.start === original.start && range.end === original.start + original.duration
+      && same(normalizeEvidenceTime(range.startTime), normalizeEvidenceTime(original.startTime))
+      && same(normalizeEvidenceTime(range.durationTime), normalizeEvidenceTime(original.durationTime))),
+  "rename diff affected range mismatch");
 }
 
 function verifyCanonicalSourceIntegrity(snapshot, integrity) {
