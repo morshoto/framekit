@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -443,7 +443,13 @@ async function verifyInstalledSafeFailure(directory: string, archive: string, so
   await writeFile(pending, bytes, { flag: "wx" });
   const env = { PATH: process.env.PATH!, HOME: directory, FRAMEKIT_STATE_DIR: state, FRAMEKIT_FINAL_CUT_SOCKET: socketPath,
     FRAMEKIT_AUTO_CONNECT: "0", FRAMEKIT_FINAL_CUT_NATIVE_WRITES: "0", FRAMEKIT_FINAL_CUT_HEADLESS: "1" };
-  for (const phase of ["initial", "restart", "partial"]) {
+  const marker = pending + ".dispatch-" + hash(bytes);
+  for (const phase of ["initial", "restart", "partial", "orphan"]) {
+    if (phase === "orphan") {
+      // Model incomplete synthetic state without touching the user's reservation.
+      await writeFile(marker, "{", { flag: "wx" });
+      await rm(pending);
+    }
     if (phase === "partial") await writeFile(pending, "{");
     const client = new Client({ name: "safe-failure-test", version: "1" });
     const transport = new StdioClientTransport({ command: join(directory, "node_modules", ".bin", "framekit"),
@@ -456,7 +462,7 @@ async function verifyInstalledSafeFailure(directory: string, archive: string, so
       assert.ok(!evidence.isError, JSON.stringify(evidence.content));
       assert.equal(payload(evidence).nativeQuiescence, "unproven");
       assert.equal(payload(evidence).recoveryEligibility, "unavailable");
-      if (phase === "partial") {
+      if (phase === "partial" || phase === "orphan") {
         assert.equal(payload(evidence).status, "unknown");
         assert.equal(inspect.isError, true);
         assert.equal(payload(inspect).code, "FINAL_CUT_CANONICAL_RECOVERY_REQUIRED");
@@ -477,6 +483,11 @@ async function verifyInstalledSafeFailure(directory: string, archive: string, so
         }
       }
     } finally { await client.close(); }
+    if (phase === "orphan") {
+      assert.equal(await readFile(marker, "utf8"), "{");
+      assert.deepEqual(await readdir(dirname(pending)), [basename(marker)]);
+      continue;
+    }
     assert.equal(await readFile(pending, "utf8"), phase === "partial" ? "{" : bytes);
     assert.deepEqual(await readdir(dirname(pending)), ["pending.json"]);
   }

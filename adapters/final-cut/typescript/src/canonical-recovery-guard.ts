@@ -3,7 +3,7 @@ import { constants } from "node:fs";
 import { lstat, mkdir, open, readFile, unlink } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { CanonicalRecoveryCheckpoint, CanonicalRecoveryGuard } from "./canonical.js";
-import { inspectNativeRecoveryReadOnly, validRecoveryContext, type NativeMaterializationRecoveryContext, type NativePublishRecoveryContext } from "./native-recovery-inspection.js";
+import { hasNativeSenderRecords, inspectNativeRecoveryReadOnly, validRecoveryContext, type NativeMaterializationRecoveryContext, type NativePublishRecoveryContext } from "./native-recovery-inspection.js";
 
 /** A durable, exclusive checkpoint; unresolved checkpoints are never cleared automatically. */
 export class FileCanonicalRecoveryGuard implements CanonicalRecoveryGuard {
@@ -11,19 +11,12 @@ export class FileCanonicalRecoveryGuard implements CanonicalRecoveryGuard {
 
   public constructor(private readonly path: string) {}
 
-  private async requireAbsent(path: string): Promise<void> {
-    try {
-      await lstat(path);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
-      throw new Error("FINAL_CUT_CANONICAL_RECOVERY_REQUIRED: cannot inspect sender evidence", { cause: error });
-    }
-    throw new Error("FINAL_CUT_CANONICAL_RECOVERY_REQUIRED: conflicting sender evidence exists");
-  }
-
   private async checkSender(): Promise<void> {
-    await this.requireAbsent(this.path + ".active");
-    await this.requireAbsent(this.path + ".lock");
+    try {
+      if (await hasNativeSenderRecords(this.path)) throw new Error("sender records exist");
+    } catch (error) {
+      throw new Error("FINAL_CUT_CANONICAL_RECOVERY_REQUIRED: cannot exclude conflicting sender evidence", { cause: error });
+    }
   }
 
   public async assertClear(): Promise<void> {
@@ -97,6 +90,7 @@ export class FileCanonicalRecoveryGuard implements CanonicalRecoveryGuard {
     let reservationId = createHash("sha256").update(contents).digest("hex");
     let bindingStarted = false;
     const requireOriginalIntent = async () => {
+      await this.checkSender();
       const evidence = await this.inspectNativeRecoveryEvidence();
       if (evidence.reservation?.reservationId !== reservationId || evidence.sender.status !== "untracked") {
         throw new Error("FINAL_CUT_CANONICAL_RECOVERY_REQUIRED: reservation or sender evidence changed");
@@ -188,7 +182,6 @@ export class FileCanonicalRecoveryGuard implements CanonicalRecoveryGuard {
       // A failed release remains closed instead of reopening the dispatch boundary.
       released = true;
       await requireOriginalIntent();
-      await this.requireAbsent(`${this.path}.dispatch-${reservationId}`);
       await this.completeOwned(owner, version, contents);
     } };
   }

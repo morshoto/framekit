@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, open } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
+import { lstat, open, opendir } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join } from "node:path";
 
 /** Requested evidence only: none of these fields establishes dispatch or quiescence. */
 export interface NativeMaterializationRecoveryContext {
@@ -129,6 +129,24 @@ async function exists(path: string): Promise<boolean> {
   catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return false; throw error; }
 }
 
+/** A missing pending file cannot disprove dispatch if sender records survived. */
+export async function hasNativeSenderRecords(path: string): Promise<boolean> {
+  const name = basename(path);
+  let directory;
+  try {
+    directory = await opendir(dirname(path));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+  // Inspect names only. Even an unreadable or truncated marker blocks entry.
+  for await (const entry of directory) {
+    if (entry.name.startsWith(name + ".dispatch-") || entry.name === name + ".sender-settled"
+      || entry.name === name + ".lock" || entry.name === name + ".active") return true;
+  }
+  return false;
+}
+
 async function readSettlement(path: string, id: string): Promise<string | undefined> {
   const directory = `${path}.sender-settled`;
   try {
@@ -158,7 +176,7 @@ export async function inspectNativeRecoveryReadOnly(path: string): Promise<Nativ
     const contents = await readStable(path);
     const active = await readStable(`${path}.active`);
     if (contents === undefined) {
-      if (active !== undefined || await exists(`${path}.lock`) || await readStable(path) !== undefined || await readStable(`${path}.active`) !== undefined) return unknown();
+      if (active !== undefined || await hasNativeSenderRecords(path) || await exists(`${path}.lock`) || await readStable(path) !== undefined || await readStable(`${path}.active`) !== undefined) return unknown();
       return { status: "clear", nativeQuiescence: "unproven", recoveryEligibility: "unavailable", sender: { status: "unknown" } };
     }
     const record = JSON.parse(contents) as Record<string, unknown>;

@@ -3079,7 +3079,8 @@
       "`orphan ${suffix} blocks entry and acquisition even without pending bytes`",
       "\"a conflicting durable dispatch marker prevents preflight cleanup\"",
       "\"changed ownership before dispatch stops provider entry and prevents release\"",
-      "`unexpected sender settlement prevents ${action}`"
+      "`unexpected sender settlement prevents ${action}`",
+      "`orphaned ${residue} evidence survives restart and prevents conflicting acquisition`"
     ],
     "tests/integration/cli-headless-projects.test.ts": [
       "\"standalone export creates and verifies a versioned file and refuses to overwrite it\""
