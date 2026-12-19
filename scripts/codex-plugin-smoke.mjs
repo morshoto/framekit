@@ -37,7 +37,7 @@ try {
     type: "stdio",
     command: "npx",
     args: ["-y", "@morshoto/framekit", "mcp", "--editor", "final-cut-live", "--headless"],
-    env: null,
+    env: { FRAMEKIT_AUTO_CONNECT: "0" },
     env_vars: [],
     cwd: null,
   });
