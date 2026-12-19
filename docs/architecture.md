@@ -319,8 +319,13 @@ If standalone Browser search automation exceeds its deadline, it reports
 If Browser traversal reports an inaccessible descendant or unscanned children
 at its depth limit, search returns `FINAL_CUT_NATIVE_SEARCH_UNAVAILABLE` rather
 than an empty or partial result. Empty results require an explicit completed-scan
-response; missing or malformed responses are unavailable. These checks do not
-prove that every native Browser layout is fully observable.
+response from a recognized results root with the requested filter still
+applied. Missing, malformed, unsupported and partial responses are unavailable.
+The adapter records traversal paths within each scan. Only direct text or image
+children of a matching item with the same name and identifier can be grouped
+with it. Other repeated identifiers are ambiguous and invalidate cached handles.
+Paths never serve as persistent media identities. These structural checks do
+not establish live Browser layout coverage or original-source provenance.
 
 The bundled native adapter cannot independently observe the original source of a
 Browser asset. It reports native media import unavailable and rejects file and

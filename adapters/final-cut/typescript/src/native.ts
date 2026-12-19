@@ -1619,10 +1619,10 @@ export class FinalCutNativeAutomationAdapter implements NativeFinalCutEditor {
   private async searchMediaNative(query: string, deadline?: number, timeoutCode = "FINAL_CUT_NATIVE_SEARCH_TIMEOUT"): Promise<NativeFinalCutMediaMatch[]> {
     this.assertEnabled();
     if (!query.trim()) throw new Error("INVALID_OPERATION: media search query cannot be empty");
-    const context = await this.ensureBrowserReady(deadline, timeoutCode);
-    if (!context.frontmost) throw new Error("FINAL_CUT_NATIVE_NOT_FRONTMOST: Final Cut's Browser must be frontmost");
+    if (/[\0\r\n\x1e\x1f]/.test(query)) throw new Error("INVALID_OPERATION: unsupported Browser query control character");
     try {
       const searchDeadline = deadline ?? this.now() + this.mediaImportDiscoveryTimeoutMs;
+      await this.ensureBrowserReady(searchDeadline, timeoutCode);
       const response = await this.executeNativeScript(searchMediaScript(query), searchDeadline, timeoutCode);
       if (!response.trim()) throw new Error("FINAL_CUT_NATIVE_SEARCH_UNAVAILABLE: missing Browser media scan output");
       const output = response.trim() === "__FRAMEKIT_BROWSER_SCAN_EMPTY__" ? "" : response;
@@ -1633,34 +1633,17 @@ export class FinalCutNativeAutomationAdapter implements NativeFinalCutEditor {
       if (explicitFailure.startsWith("FINAL_CUT_NATIVE_SEARCH_UNAVAILABLE")) {
         throw new Error(explicitFailure);
       }
-      if (explicitFailure && (!explicitFailure.endsWith(String.fromCharCode(30))
-        || explicitFailure.slice(0, -1).split(String.fromCharCode(30)).some((record) => {
-          const fields = record.split(String.fromCharCode(31));
-          return fields.length !== 4 || !fields[0]?.trim() || !fields[1]?.trim();
-        }))) {
-        throw new Error("FINAL_CUT_NATIVE_SEARCH_UNAVAILABLE: malformed Browser media scan output");
-      }
-      const rawMatches = parseMediaMatches(output);
-      const normalizedQuery = query.toLocaleLowerCase();
-      if (rawMatches.some((match) => !browserMediaIdentity(match) && match.name.toLocaleLowerCase().includes(normalizedQuery))) {
+      const rawMatches = parseBrowserSearchRows(output, query);
+      if (rawMatches.some(match => !browserMediaIdentity(match))) {
         const diagnostics = await this.readBrowserMediaDiagnostics(query);
         throw new Error(`FINAL_CUT_NATIVE_MEDIA_ID_UNAVAILABLE: matching Browser media has no AXIdentifier${diagnostics ? `; diagnostics=${diagnostics}` : ""}`);
       }
-      const seenSourceIdentities = new Set<string>();
-      const matches = rawMatches
-        .filter((match) => {
-          const identity = browserMediaIdentity(match);
-          if (!identity || seenSourceIdentities.has(identity)) return false;
-          seenSourceIdentities.add(identity);
-          return true;
-        })
-        .map((match) => {
-        const identity = browserMediaIdentity(match);
-        if (!identity) return match;
+      const matches = rawMatches.map(match => {
+        const identity = browserMediaIdentity(match)!;
         const stableHandle = this.stableMediaHandles.get(identity) ?? this.stableMediaHandle(identity);
         this.stableMediaHandles.set(identity, stableHandle);
         return { ...match, handle: stableHandle };
-        });
+      });
       const stableHandles = new Set(this.stableMediaHandles.values());
       for (const handle of this.mediaHandles.keys()) {
         if (!stableHandles.has(handle)) this.mediaHandles.delete(handle);
@@ -1669,6 +1652,10 @@ export class FinalCutNativeAutomationAdapter implements NativeFinalCutEditor {
       for (const match of matches) this.mediaHandles.set(match.handle, match);
       return matches;
     } catch (error) {
+      // A failed scan cannot establish that a previous handle is still unique.
+      this.mediaHandles.clear();
+      this.occurrenceHandles.clear();
+      this.selectedMediaHandle = undefined;
       if (nativeErrorCode(error) === "FINAL_CUT_NATIVE_SEARCH_UNAVAILABLE") throw error;
       if (deadline !== undefined && nativeErrorCode(error) === timeoutCode) throw error;
       throw new Error(`${nativeErrorCode(error)}: ${String(error)}`);
@@ -1703,11 +1690,11 @@ export class FinalCutNativeAutomationAdapter implements NativeFinalCutEditor {
     const context = await this.ensureBrowserReady();
     if (!context.frontmost) throw new Error("FINAL_CUT_NATIVE_NOT_FRONTMOST: Final Cut's Browser must be frontmost");
     try {
-      const matches = parseMediaMatches(await this.executeNativeScript(selectedBrowserMediaScript()));
+      const matches = parseBrowserSearchRows(await this.executeNativeScript(selectedBrowserMediaScript()), "");
       if (matches.length === 0) throw new Error("FINAL_CUT_NATIVE_MEDIA_SELECTION_UNAVAILABLE: no selected Browser media was exposed by Accessibility");
       if (matches.length > 1) throw new Error("FINAL_CUT_NATIVE_AMBIGUOUS_TARGET: multiple selected Browser media items were exposed");
       const media = matches[0]!;
-      if (!media.sourceIdentity) {
+      if (!browserMediaIdentity(media)) {
         const diagnostics = await this.readBrowserMediaDiagnostics(media.name);
         throw new Error(`FINAL_CUT_NATIVE_MEDIA_ID_UNAVAILABLE: selected Browser media has no AXIdentifier${diagnostics ? `; diagnostics=${diagnostics}` : ""}`);
       }
@@ -5092,9 +5079,16 @@ function searchMediaScript(query: string): string {
     -- dispatching Final Cut's Browser filter. Commit the value through the
     -- focused field so the result collection observes the requested query.
     set value of searchField to searchQuery
+    if (focused of searchField) is not true then error "FINAL_CUT_NATIVE_SEARCH_UNAVAILABLE: Browser filter lost focus"
     key code 36
     delay 0.5
-    set output to my collectBrowserMedia(browserRoot, 0, searchQuery, origin, browserRootContext, {}, "root")
+    if (value of searchField as text) is not searchQuery then error "FINAL_CUT_NATIVE_SEARCH_UNAVAILABLE: Browser query was not applied"
+    set resultsRoot to my findBrowserMediaRoot(browserRoot, 0)
+    if resultsRoot is missing value then error "FINAL_CUT_NATIVE_SEARCH_UNAVAILABLE: unsupported Browser results layout"
+    set browserRoot to resultsRoot
+    set browserRootContext to true
+    set output to my collectBrowserMedia(browserRoot, 0, searchQuery, origin, browserRootContext, "root")
+    if (value of searchField as text) is not searchQuery then error "FINAL_CUT_NATIVE_SEARCH_UNAVAILABLE: Browser query changed during traversal"
     if output is "" then return "__FRAMEKIT_BROWSER_SCAN_EMPTY__"
     return output
   end tell
@@ -5116,13 +5110,12 @@ function selectedBrowserMediaScript(): string {
     set selectedIdentityCount to 0
     set missingSourceIdentity to false
     set seenSourceIdentities to {}
-    set browserRoot to mainWindow
     try
       set browserSearchResult to my findBrowserSearchControl(mainWindow, 0, false, missing value)
-      if browserSearchResult is not missing value then set browserRoot to item 2 of browserSearchResult
-    end try
-    try
-      set output to my collectSelectedBrowserMedia(browserRoot, 0, origin, false, {}, "root")
+      if browserSearchResult is missing value then error "unsupported Browser selection layout"
+      set browserRoot to my findBrowserMediaRoot(item 2 of browserSearchResult, 0)
+      if browserRoot is missing value then error "unsupported Browser results layout"
+      set output to my collectSelectedBrowserMedia(browserRoot, 0, origin, true, "root")
       if output is not "" then
         repeat with recordItem in my splitText(output, ASCII character 30)
           if recordItem is not "" then
@@ -5333,7 +5326,10 @@ function browserSearchControlFinderScript(): string {
     end browserSearchRootForToggle
 
     on findBrowserMediaRoot(containerItem, depth)
-      if depth > 8 then return missing value
+      if depth > 8 then
+        if (count of UI elements of containerItem) > 0 then error "FINAL_CUT_NATIVE_SEARCH_UNAVAILABLE: incomplete Browser layout"
+        return missing value
+      end if
       set candidateRole to ""
       set candidateText to ""
       try
@@ -5351,16 +5347,18 @@ function browserSearchControlFinderScript(): string {
         end try
       end if
       if candidateRole is "AXScrollArea" or candidateRole is "AXOutline" then
-        if candidateText contains "Organizer" or candidateText contains "organizer" or candidateText contains "film" or candidateText contains "Film" then return containerItem
+        if candidateText is "Organizer" or candidateText is "Organizer filmlist scroll view" or candidateText is "Browser media list" then return containerItem
       end if
+      set matchedRoot to missing value
       repeat with candidateRef in UI elements of containerItem
-        try
-          set candidate to contents of candidateRef
-          set nestedRoot to my findBrowserMediaRoot(candidate, depth + 1)
-          if nestedRoot is not missing value then return nestedRoot
-        end try
+        set candidate to contents of candidateRef
+        set nestedRoot to my findBrowserMediaRoot(candidate, depth + 1)
+        if nestedRoot is not missing value then
+          if matchedRoot is not missing value then error "FINAL_CUT_NATIVE_SEARCH_UNAVAILABLE: multiple Browser results roots"
+          set matchedRoot to nestedRoot
+        end if
       end repeat
-      return missing value
+      return matchedRoot
     end findBrowserMediaRoot
 
     on findBrowserSearchToggle(containerItem, depth, inheritedBrowserContext, inheritedBrowserRoot)
@@ -5533,6 +5531,12 @@ function browserMediaTraversalScript(): string {
       return "fcp-ax://browser/" & browserPath & "|" & candidateRole & "|" & candidateName
     end accessibilityMediaIdentity
 
+    on browserItemRole(candidateRole)
+      if candidateRole is in {"AXBrowserMedia", "AXRow", "AXCell", "AXButton", "AXGroup", "AXStaticText", "AXImage", "AXTextField"} then return true
+      if candidateRole is in {"AXScrollArea", "AXScrollBar", "AXSplitter", "AXSplitGroup", "AXOutline", "AXList", "AXTable", "AXColumn", "AXCollection", "AXLayoutArea", "AXToolbar"} then return false
+      error "unsupported Browser descendant"
+    end browserItemRole
+
     on browserMediaRole(candidateRole, mediaContext, candidateSelected, candidateSourceIdentity)
       if candidateRole is "AXBrowserMedia" or candidateRole is "AXRow" or candidateRole is "AXCell" then return true
       if candidateRole is "AXTextField" then return mediaContext
@@ -5550,7 +5554,7 @@ function browserMediaTraversalScript(): string {
       return candidateX >= originX and candidateX < (originX + 900) and candidateY >= (originY + 60) and candidateY < (originY + 650)
     end browserRegion
 
-    on collectBrowserMedia(containerItem, depth, searchQuery, origin, inheritedContext, seenIdentities, browserPath)
+    on collectBrowserMedia(containerItem, depth, searchQuery, origin, inheritedContext, browserPath)
       set maxDepth to 12
       if inheritedContext then set maxDepth to 6
       if depth > maxDepth then
@@ -5574,7 +5578,7 @@ function browserMediaTraversalScript(): string {
               set candidateRole to role of candidate as text
               set candidateMediaContext to my mediaContainer(candidate, mediaContext)
               set candidateName to ""
-              set candidateMayBeMedia to candidateRole is "AXBrowserMedia" or candidateRole is "AXRow" or candidateRole is "AXCell" or candidateRole is "AXButton" or candidateRole is "AXGroup" or candidateRole is "AXStaticText" or candidateRole is "AXImage" or candidateRole is "AXTextField"
+              set candidateMayBeMedia to my browserItemRole(candidateRole)
               set candidateSourceIdentity to ""
               set candidateSelected to false
               set isBrowserMedia to false
@@ -5595,6 +5599,7 @@ function browserMediaTraversalScript(): string {
                   end try
                 end if
                 if candidateName is "missing value" then set candidateName to ""
+                if candidateName is "" then error "unreadable Browser item"
                 if candidateName contains searchQuery then
                   try
                     set candidateSourceIdentity to value of attribute "AXIdentifier" of candidate as text
@@ -5605,21 +5610,20 @@ function browserMediaTraversalScript(): string {
                     end try
                   end if
                   set isBrowserMedia to my browserMediaRole(candidateRole, candidateMediaContext, candidateSelected, candidateSourceIdentity)
+                  if not isBrowserMedia then error "unverified Browser item"
                   set inBrowserRegion to candidateMediaContext
                   if not inBrowserRegion then
                     set candidatePosition to position of candidate
                     set inBrowserRegion to my browserRegion(candidatePosition, origin, candidateMediaContext)
                   end if
                   if candidateSourceIdentity is "" and isBrowserMedia then set candidateSourceIdentity to my accessibilityMediaIdentity(candidate, candidateName, candidateRole, candidateMediaContext, candidatePath)
-                  if candidateSourceIdentity is not "" and isBrowserMedia and inBrowserRegion then
-                    if seenIdentities does not contain candidateSourceIdentity then
-                      set end of seenIdentities to candidateSourceIdentity
-                      set output to output & candidateName & (ASCII character 31) & candidateRole & (ASCII character 31) & candidateSourceIdentity & (ASCII character 31) & candidateSourceIdentity & (ASCII character 30)
-                    end if
+                  if isBrowserMedia and inBrowserRegion then
+                    if candidateName contains (ASCII character 30) or candidateName contains (ASCII character 31) or candidateSourceIdentity contains (ASCII character 30) or candidateSourceIdentity contains (ASCII character 31) then error "invalid Browser record"
+                    set output to output & candidateName & (ASCII character 31) & candidateRole & (ASCII character 31) & candidateSourceIdentity & (ASCII character 31) & candidateSourceIdentity & (ASCII character 31) & candidatePath & (ASCII character 30)
                   end if
                 end if
               end if
-              set output to output & my collectBrowserMedia(candidate, depth + 1, searchQuery, origin, candidateMediaContext, seenIdentities, candidatePath)
+              set output to output & my collectBrowserMedia(candidate, depth + 1, searchQuery, origin, candidateMediaContext, candidatePath)
             on error
               -- Preserve incomplete-scan evidence rather than reporting an empty result.
               set output to output & "__FRAMEKIT_BROWSER_SCAN_INCOMPLETE__" & (ASCII character 30)
@@ -5632,8 +5636,12 @@ function browserMediaTraversalScript(): string {
       return output
     end collectBrowserMedia
 
-    on collectSelectedBrowserMedia(containerItem, depth, origin, inheritedContext, seenIdentities, browserPath)
-      if depth > 12 then return ""
+    on collectSelectedBrowserMedia(containerItem, depth, origin, inheritedContext, browserPath)
+      if depth > 12 then
+        tell application "System Events" to set remainingItems to UI elements of containerItem
+        if (count of remainingItems) > 0 then error "incomplete Browser selection"
+        return ""
+      end if
       set output to ""
       set mediaContext to my mediaContainer(containerItem, inheritedContext)
       tell application "System Events"
@@ -5643,10 +5651,12 @@ function browserMediaTraversalScript(): string {
             try
               set candidate to contents of item candidateIndex of candidateItems
               set candidatePath to browserPath & "/" & (candidateIndex as text)
+              set candidateRole to role of candidate as text
               set candidateSelected to false
-              try
-                set candidateSelected to (selected of candidate) is true
-              end try
+              if my browserItemRole(candidateRole) then
+                set candidateSelected to selected of candidate
+                if candidateSelected is not true and candidateSelected is not false then error "unreadable Browser selection"
+              end if
               set candidateName to ""
               try
                 set candidateName to value of candidate as text
@@ -5664,7 +5674,6 @@ function browserMediaTraversalScript(): string {
                 end try
               end if
               if candidateName is "missing value" then set candidateName to ""
-              set candidateRole to role of candidate as text
               set candidatePosition to position of candidate
               set candidateSourceIdentity to ""
               try
@@ -5674,15 +5683,15 @@ function browserMediaTraversalScript(): string {
               set isBrowserMedia to my browserMediaRole(candidateRole, candidateMediaContext, candidateSelected, candidateSourceIdentity)
               set inBrowserRegion to my browserRegion(candidatePosition, origin, candidateMediaContext)
               if candidateSourceIdentity is "" and isBrowserMedia then set candidateSourceIdentity to my accessibilityMediaIdentity(candidate, candidateName, candidateRole, candidateMediaContext, candidatePath)
-              if candidateSelected and candidateName is not "" and isBrowserMedia and inBrowserRegion then
-                if candidateSourceIdentity is "" or seenIdentities does not contain candidateSourceIdentity then
-                  if candidateSourceIdentity is not "" then set end of seenIdentities to candidateSourceIdentity
-                  set output to output & candidateName & (ASCII character 31) & candidateRole & (ASCII character 31) & candidateSourceIdentity & (ASCII character 31) & candidateSourceIdentity & (ASCII character 30)
-                end if
+              if candidateSelected and not isBrowserMedia then error "unverified Browser selection"
+              if candidateSelected and isBrowserMedia and inBrowserRegion then
+                if candidateName is "" then error "unreadable selected Browser item"
+                if candidateName contains (ASCII character 30) or candidateName contains (ASCII character 31) or candidateSourceIdentity contains (ASCII character 30) or candidateSourceIdentity contains (ASCII character 31) then error "invalid Browser record"
+                set output to output & candidateName & (ASCII character 31) & candidateRole & (ASCII character 31) & candidateSourceIdentity & (ASCII character 31) & candidateSourceIdentity & (ASCII character 31) & candidatePath & (ASCII character 30)
               end if
-              set output to output & my collectSelectedBrowserMedia(candidate, depth + 1, origin, candidateMediaContext, seenIdentities, candidatePath)
+              set output to output & my collectSelectedBrowserMedia(candidate, depth + 1, origin, candidateMediaContext, candidatePath)
             on error
-              -- Ignore inaccessible descendants and continue looking for the selection.
+              error "incomplete Browser selection"
             end try
           end repeat
         on error
@@ -7260,22 +7269,46 @@ function sameNativeImportTarget(expected: NativeFinalCutImportTarget, actual: Na
     && expected.projectId === actual.projectId && expected.sequenceId === actual.sequenceId && expected.revision === actual.revision);
 }
 
-function parseMediaMatches(output: string): NativeFinalCutMediaMatch[] {
-  return output
-    .split(String.fromCharCode(30))
-    .map((record) => record.trim())
-    .filter(Boolean)
-    .map((record, index) => {
-      const [name = "", role = "", identity = "", sourceIdentity = ""] = record.split(String.fromCharCode(31));
-      return {
-        handle: opaqueHandle("media", index),
-        name,
-        ...(role ? { role } : {}),
-        ...(identity ? { identity } : {}),
-        ...(sourceIdentity ? { sourceIdentity } : {}),
-        uiIndex: index,
-      };
-    });
+const browserRoles = new Set(["AXBrowserMedia", "AXRow", "AXCell", "AXGroup", "AXButton", "AXTextField", "AXStaticText", "AXImage"]);
+
+/** Paths are local to one traversal, never persistent media identities. */
+function parseBrowserSearchRows(output: string, query: string): NativeFinalCutMediaMatch[] {
+  if (output === "") return [];
+  const separator = String.fromCharCode(30);
+  const records = output.trimEnd().split(separator);
+  const malformed = () => new Error("FINAL_CUT_NATIVE_SEARCH_UNAVAILABLE: malformed Browser media scan output");
+  if (records.pop() !== "" || !records.length) throw malformed();
+  const paths = new Set<string>();
+  const byIdentity = new Map<string, { match: NativeFinalCutMediaMatch; path?: string }>();
+  const results: NativeFinalCutMediaMatch[] = [];
+  for (const [uiIndex, record] of records.entries()) {
+    const fields = record.split(String.fromCharCode(31));
+    const [name, role, identity, sourceIdentity, path] = fields;
+    if ((fields.length !== 4 && fields.length !== 5) || !name?.trim() || !role?.trim()) throw malformed();
+    if (!browserRoles.has(role)) throw new Error("FINAL_CUT_NATIVE_SEARCH_UNAVAILABLE: unsupported Browser result role");
+    if (!name.toLocaleLowerCase().includes(query.toLocaleLowerCase())) throw malformed();
+    if (path !== undefined) {
+      if (!/^root(?:\/[1-9]\d*){1,13}$/.test(path) || paths.has(path)) throw malformed();
+      paths.add(path);
+    }
+    if (sourceIdentity?.trim() !== sourceIdentity || sourceIdentity === "missing value") throw malformed();
+    const match = { name, role, identity, sourceIdentity, uiIndex, handle: opaqueHandle("media", uiIndex) };
+    const id = browserMediaIdentity(match);
+    const previous = id && byIdentity.get(id);
+    if (previous) {
+      // The scan is pre-order. Only an immediate label or image of the same
+      // named item can be folded. A sibling, nested item, or pathless repeat
+      // cannot be disambiguated by an AXIdentifier, name or geometry.
+      if (path && previous.path && path.slice(0, path.lastIndexOf("/")) === previous.path
+        && (role === "AXStaticText" || role === "AXImage")
+        && ["AXBrowserMedia", "AXRow", "AXCell", "AXGroup"].includes(previous.match.role!)
+        && name === previous.match.name) continue;
+      throw new Error("FINAL_CUT_NATIVE_AMBIGUOUS_TARGET: Browser items share an AXIdentifier without a unique item boundary");
+    }
+    if (id) byIdentity.set(id, { match, path });
+    results.push(match);
+  }
+  return results;
 }
 
 function browserMediaIdentity(match: NativeFinalCutMediaMatch): string | undefined {
