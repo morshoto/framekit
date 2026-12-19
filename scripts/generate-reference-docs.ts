@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -271,6 +272,7 @@ export function renderMcpToolsMdx(tools: readonly McpToolDocDefinition[], locale
   const lines: string[] = [];
 
   lines.push(isJa ? GENERATED_NOTICE_JA : GENERATED_NOTICE_EN);
+  if (isJa) lines.push(`{/* English SHA-256: ${createHash("sha256").update(renderMcpToolsMdx(tools, "en")).digest("hex")} */}`);
   lines.push("");
 
   if (isJa) {
@@ -355,6 +357,7 @@ export function renderCliReferenceMdx(commands: readonly CliCommandDefinition[],
   const lines: string[] = [];
 
   lines.push(isJa ? GENERATED_NOTICE_JA : GENERATED_NOTICE_EN);
+  if (isJa) lines.push(`{/* English SHA-256: ${createHash("sha256").update(renderCliReferenceMdx(commands, "en")).digest("hex")} */}`);
   lines.push("");
 
   if (isJa) {

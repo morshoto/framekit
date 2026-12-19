@@ -1,3 +1,4 @@
+import { locales } from '../i18n/locales';
 import { describe, expect, it } from 'vitest';
 import { documents } from './source';
 import { documentMetadata, overviewMetadata } from './metadata';
@@ -13,7 +14,7 @@ describe('social metadata', () => {
     }
   });
   it('uses localized overview cards with absolute project URLs', () => {
-    for (const locale of ['en', 'ja'] as const) {
+    for (const locale of locales) {
       const metadata = overviewMetadata(locale, 'https://example.com', '/framekit');
       expect(metadata.openGraph).toMatchObject({ type: 'website', url: `https://example.com/framekit/${locale}/`, images: [{ url: `https://example.com/framekit/social/${locale}/overview.png` }] });
       expect(metadata.twitter).toMatchObject({ card: 'summary_large_image' });
