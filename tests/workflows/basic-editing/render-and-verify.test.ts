@@ -972,8 +972,10 @@ test("overlay exclusion requires a verified still or video stream with no audio 
         ...(audio ? ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono:d=1"] : []),
         ...(filename.endsWith(".png") ? ["-frames:v", "1"] : ["-c:v", "libx264"]), "-threads", "1", path]);
       const source = { mediaId: "overlay", source: path, sourceDigest: createHash("sha256").update(await readFile(path)).digest("hex") };
-      assert.equal(await readMusicLevels.verifyVisualOnly?.(source), !audio, filename);
-      assert.equal(await readMusicLevels.verifyVisualOnly?.({ ...source, sourceDigest: "0".repeat(64) }), false);
+      const { signal } = new AbortController();
+      assert.equal(await readMusicLevels.verifyVisualOnly?.(source, signal), !audio, filename);
+      assert.equal(await readMusicLevels.verifyVisualOnly?.(source, AbortSignal.abort()), false);
+      assert.equal(await readMusicLevels.verifyVisualOnly?.({ ...source, sourceDigest: "0".repeat(64) }, signal), false);
     }
   } finally { await rm(directory, { recursive: true, force: true }); }
 });

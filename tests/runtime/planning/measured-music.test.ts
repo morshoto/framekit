@@ -94,3 +94,30 @@ test("music measurement excludes only verified video-only overlays on the dialog
   assert.equal((await recommendMusicGain(input, Object.assign(reader(0.2), { verifyVisualOnly: async () => false }))).status, "unavailable");
   assert.equal((await recommendMusicGain({ ...input, media: [...input.media, source] }, verified)).status, "unavailable");
 });
+
+test("overlay probes share one deadline and cancel stalled verification before decoding", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const overlays = ["a", "b", "c"].map((mediaId) => ({ ...video, mediaId, source: mediaId + ".png" }));
+  const input = { ...request, media: [...request.media, ...overlays], clips: [...request.clips,
+    ...["a", "a", "b", "c"].map((mediaId, i) => ({ ...clip("layer" + i, "video"), mediaId, track: i + 1, attachedTo: "talk" }))] };
+  const calls: string[] = [];
+  let cancelled = false;
+  const guard = Object.assign(async () => assert.fail("must not decode unverified audio"), {
+    verifyVisualOnly: async ({ mediaId }: { mediaId: string }, signal?: AbortSignal) => {
+      calls.push(mediaId);
+      if (mediaId === "a") {
+        t.mock.timers.tick(750);
+        return true;
+      }
+      signal?.addEventListener("abort", () => { cancelled = true; });
+      return new Promise<boolean>(() => {});
+    },
+  });
+  const pending = recommendMusicGain(input, guard);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.deepEqual(calls, ["a", "b"]);
+  t.mock.timers.tick(250);
+  assert.equal(cancelled, true);
+  assert.equal((await pending).status, "unavailable");
+  assert.deepEqual(calls, ["a", "b"]);
+});

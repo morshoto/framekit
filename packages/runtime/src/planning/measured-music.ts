@@ -13,7 +13,7 @@ export interface MusicLevelRequest {
 export interface MusicLevelReader {
   (input: MusicLevelRequest): Promise<{ rms: number; peak: number; channels: 1 | 2 } | undefined>;
   /** Probe digest-bound source streams. An audio track with silent PCM still counts as audio. */
-  verifyVisualOnly?(source: MediaSourceIdentity): Promise<boolean>;
+  verifyVisualOnly?(source: MediaSourceIdentity, signal: AbortSignal): Promise<boolean>;
 }
 
 interface GainRequest {
@@ -31,6 +31,32 @@ const seconds = (ranges: TimeRange[]) => ranges.reduce((sum, range) => sum + ran
 const unavailable = (reason: string) => ({ status: "unavailable" as const, reason, confidence: "none" as const, recommendedGainDb: undefined });
 const ceiling = amplitude(-3);
 export type MusicGainRecommendation = Awaited<ReturnType<typeof recommendMusicGain>>;
+
+// Approved execution repeats this check under the project writer lock. Share
+// one budget across all sources, including both file digests around each probe.
+async function verifyOverlays(sources: Iterable<MediaSourceIdentity>, read: MusicLevelReader): Promise<boolean> {
+  if (!read.verifyVisualOnly) return false;
+  const controller = new AbortController();
+  const deadline = performance.now() + 1_000;
+  let timer: ReturnType<typeof setTimeout>;
+  const expired = new Promise<false>((resolve) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      resolve(false);
+    }, 1_000);
+  });
+  try {
+    for (const source of sources) {
+      const verified = await Promise.race([read.verifyVisualOnly(source, controller.signal), expired]);
+      if (verified !== true || controller.signal.aborted || performance.now() >= deadline) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer!);
+  }
+}
 
 /** Conservative linear sum for correlated beds (including repeated sources).
  * VAD estimates speech activity, not isolation of the dialogue stem. */
@@ -58,18 +84,20 @@ export async function recommendMusicGain(input: GainRequest, read?: MusicLevelRe
     || overlapping.some((clip) => clip.fadeIn || clip.fadeOut || clip.noiseReductionDb || !Number.isFinite(clip.gainDb ?? 0))) {
     return unavailable("Measure one enabled dialogue occurrence and up to eight static music beds.");
   }
-  const verified = new Set<string>();
+  const overlays = new Map<string, MediaSourceIdentity>();
   for (const clip of overlapping) {
     if (clip === dialogue || clip.role === "music") continue;
     const sources = input.media.filter((item) => item.mediaId === clip.mediaId);
     const source = sources[0];
     if (dialogue.track !== 0 || clip.role !== "video" || !Number.isInteger(clip.track) || clip.track <= 0 || clip.attachedTo !== dialogue.id
       || clip.gainDb !== undefined || clip.nativeAudioRole !== undefined || clip.fadeIn !== undefined || clip.fadeOut !== undefined
-      || sources.length !== 1 || !source?.sourceDigest || source.mediaKind === "audio"
-      || (!verified.has(source.mediaId) && await read.verifyVisualOnly?.(source) !== true)) {
+      || sources.length !== 1 || !source?.sourceDigest || source.mediaKind === "audio") {
       return unavailable("Another overlapping source may contain audio. Verify that every overlay has only a video stream.");
     }
-    verified.add(source.mediaId);
+    overlays.set(source.mediaId, source);
+  }
+  if (overlays.size && !await verifyOverlays(overlays.values(), read)) {
+    return unavailable("Could not verify all overlays as video-only within one second.");
   }
   const measure = async (role: MusicLevelRequest["role"], source: MediaSourceIdentity | undefined, clip?: Clip) => {
     if (!source?.sourceDigest || input.media.filter((item) => item.mediaId === source.mediaId).length !== 1) return;
