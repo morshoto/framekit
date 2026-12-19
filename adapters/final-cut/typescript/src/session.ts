@@ -30,7 +30,7 @@ import type {
 interface FinalCutSessionOptions {
   snapshot?: EditorPort;
   mutation?: EditorPort;
-  live?: LiveEditorStatePort & Partial<Pick<EditorPort, "sourceAnalysisUnavailableReason" | "readProject" | "apply" | "restore" | "previewTransaction" | "applyTransaction" | "withCanonicalReadScope">> & {
+  live?: LiveEditorStatePort & Partial<Pick<EditorPort, "sourceAnalysisUnavailableReason" | "readProject" | "apply" | "restore" | "previewTransaction" | "applyTransaction" | "takeTransactionRevision" | "withCanonicalReadScope">> & {
     getIdentity(): Promise<EditorIdentity>;
     getCapabilities(options?: CapabilityInspectionOptions): Promise<RuntimeCapabilities>;
     listProjects?(): Promise<ProjectCatalog>;
@@ -264,12 +264,13 @@ export class FinalCutSessionAdapter implements EditorPort, LiveEditorStatePort {
   public async applyTransaction(
     operations: WorkflowOperation[],
     expectedRevision: ContextRevision,
-  ): Promise<void> {
+  ): Promise<ContextRevision | void> {
     const provider = await this.routedTransactionProvider();
     if (!provider?.applyTransaction) {
       throw new Error("CAPABILITY_UNAVAILABLE: editor composite transaction execution");
     }
-    await provider.applyTransaction(operations, expectedRevision);
+    const committed = await provider.applyTransaction(operations, expectedRevision);
+    return committed ?? provider.takeTransactionRevision?.(expectedRevision);
   }
 
   public async read(): Promise<ProjectSnapshot> {
@@ -477,7 +478,7 @@ export class FinalCutSessionAdapter implements EditorPort, LiveEditorStatePort {
     return this.options.live;
   }
 
-  private async routedTransactionProvider(): Promise<Partial<Pick<EditorPort, "previewTransaction" | "applyTransaction">> | undefined> {
+  private async routedTransactionProvider(): Promise<Partial<Pick<EditorPort, "previewTransaction" | "applyTransaction" | "takeTransactionRevision">> | undefined> {
     if (this.options.snapshot && this.options.mutation) return this.options.mutation;
     const liveCapabilities = await optionalCapabilities(this.options.live);
     const liveMutation = Boolean(

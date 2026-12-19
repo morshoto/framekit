@@ -2680,6 +2680,25 @@
       "network": "none"
     },
     {
+      "path": "tests/runtime/editing/transaction-recovery.test.ts",
+      "owner": "packages/runtime",
+      "tags": [
+        "fast-integration",
+        "integration"
+      ],
+      "requires": [],
+      "reviewed": true,
+      "evidence": "fixture",
+      "dependsOn": [
+        "packages/runtime",
+        "packages/testkit"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/runtime/editing/unattended-editing.test.ts",
       "owner": "adapters/final-cut/typescript",
       "tags": [
