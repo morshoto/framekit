@@ -78,6 +78,23 @@
       "network": "none"
     },
     {
+      "path": "packages/runtime/test/structural-preview.test.ts",
+      "owner": "packages/runtime",
+      "tags": [
+        "unit"
+      ],
+      "requires": [],
+      "reviewed": true,
+      "evidence": "fixture",
+      "dependsOn": [
+        "packages/runtime"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/adapters/final-cut/canonical-evidence.test.ts",
       "owner": "apps/mcp-server",
       "tags": [
