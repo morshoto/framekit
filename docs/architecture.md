@@ -533,6 +533,14 @@ does not establish native source binding or acceptance.
 
 ### Local analyzer source verification
 
+Editor speech, loudness and combined media analysis require a unique media
+resource with a resolved source. Before returning or caching evidence, Framekit
+checks the editor target, canonical content, revision and source identity again.
+Drift returns `STALE_CONTEXT`. The native canonical adapter cannot independently
+identify original media, so it reports transcription, VAD and loudness unavailable
+and rejects these requests before snapshot export. Named headless projects
+continue to use their registered media without an editor read.
+
 Command analyzers stream a SHA-256 check before provider execution and compare
 any supplied source digest (hex or `sha256:`-prefixed hex) with the actual
 source bytes. A mismatch returns `ANALYZER_SOURCE_CHANGED` before starting the

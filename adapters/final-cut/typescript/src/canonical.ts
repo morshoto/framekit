@@ -877,6 +877,8 @@ interface PendingNativeOperation {
  * to one exported occurrence before Accessibility is allowed to edit it.
  */
 export class FinalCutCanonicalNativeProvider implements EditorPort, LiveEditorStatePort {
+  public readonly sourceAnalysisUnavailableReason = "native analysis requires independently observed original source identity";
+
   private readonly live: FinalCutCanonicalNativeProviderOptions["live"];
   private readonly native: CanonicalNativeMutationPort;
   private readonly readSnapshotSource: () => Promise<ProjectSnapshot>;
