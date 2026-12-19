@@ -1023,8 +1023,11 @@ original local media and a frame grid. Run the offline controls with
    Final Cut identity, playback or Undo.
 
 For [stage C of #1045](https://github.com/morshoto/framekit/issues/1045),
-first verify the supported baseline and obtain separate approval for each
-operation. Capture the actual external edit and export, review the mapping,
+complete stages A and B first. Before live round-trip work, check the
+supported baseline XML and rendered movie against the independently
+reviewed reference, including frame and audio samples. Obtain separate
+approval for each operation. Capture the external edit and export in
+Final Cut, review the explicit mapping and any conflicts, publish to a fresh path,
 then import the approved result into a new project. Verify editability,
 playback, XML readback, movie samples and unrelated-project integrity.
 Record Framekit revision restoration separately from native Undo.

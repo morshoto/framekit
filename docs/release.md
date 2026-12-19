@@ -89,9 +89,10 @@ manual handoff or any native Final Cut operation; record those separately.
 For Final Cut distribution, review the three candidate verdicts in
 [#1045](https://github.com/morshoto/framekit/issues/1045). The
 [offline contributor checks](./testing.md#offline-contributor-checks)
-cover fixtures and artifacts. If preservation, editable delivery or
-round-trip acceptance is blocked or inconclusive, keep Final Cut distribution
-at **NO-GO**. An artifact-only release requires a separate maintainer
+cover fixtures and artifacts. Editable delivery requires preservation (A)
+and one-way delivery (B). Round-trip distribution also requires stage C.
+Evaluate each claim on its own candidate. A blocked or inconclusive required
+stage keeps that claim at **NO-GO**. An artifact-only release requires a separate maintainer
 decision under [#899](https://github.com/morshoto/framekit/issues/899).
 
 For v0.2.2, artifact-first editing is the required delivery scope. The
