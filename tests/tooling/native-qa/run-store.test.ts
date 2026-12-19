@@ -2167,6 +2167,8 @@ test("status-only reader prioritizes a pending modern record over verified legac
     await writeFile(modernPath, JSON.stringify(current));
     await writeFile(join(store, `${createHash("sha256").update(jobId).digest("hex")}.json`), JSON.stringify(legacy));
     assert.deepEqual(await readPersistedFinalCutPublishJobStatus(store, jobId), { jobId, artifactDigest, state: "verification-pending" });
+    await writeFile(modernPath, JSON.stringify({ ...current, job: { ...current.job, artifactDigest: [artifactDigest] } }));
+    await assert.rejects(readPersistedFinalCutPublishJobStatus(store, jobId), /PUBLISH_JOB_STORE_INVALID/);
     await writeFile(modernPath, "{corrupt");
     await assert.rejects(readPersistedFinalCutPublishJobStatus(store, jobId));
     await rm(modernPath);
@@ -2217,15 +2219,42 @@ test("detached publisher observation survives its client and never redispatches"
     const bound = { ...manifest, artifactDigest: job.artifactDigest };
     await createOrInspectRun(root, bound); await claimDispatchIntent(root, bound, job.jobId);
     const jobPath = join(store, `${job.jobId}.json`);
-    await writeFile(jobPath, `${await readFile(jobPath, "utf8")}${" ".repeat(8 * 1024 * 1024)}`);
+    // Hold the real detached worker at startup until this test has observed CLI exit.
+    // Large files cannot establish ordering when the parent is descheduled.
+    const release = join(root, "client-exited");
+    const barrier = join(root, "observation-barrier.mjs");
+    const preload = join(root, "delay-observation.mjs");
+    await writeFile(barrier, `
+      import { existsSync } from "node:fs";
+      import { setTimeout } from "node:timers/promises";
+      const deadline = Date.now() + 10000;
+      while (!existsSync(${JSON.stringify(release)})) {
+        if (Date.now() > deadline) throw new Error("missing client exit");
+        await setTimeout(10);
+      }
+    `);
+    await writeFile(preload, `
+      import child from "node:child_process";
+      import { syncBuiltinESMExports } from "node:module";
+      const spawn = child.spawn;
+      child.spawn = (command, args, options) => {
+        if (args?.some(arg => arg.endsWith("/publisher-observation-worker.ts"))) {
+          args = ["--import", ${JSON.stringify(pathToFileURL(barrier).href)}, ...args];
+        }
+        return spawn(command, args, options);
+      };
+      syncBuiltinESMExports();
+    `);
     const before = await readFile(jobPath, "utf8");
     const specPath = join(root, "observation-input.json");
     await writeFile(specPath, JSON.stringify({ observationId: "status-1", directory: store }));
-    const client = spawnSync(process.execPath, ["--import", "tsx", "scripts/native-qa/cli.ts", "start-publisher-observation", root, bound.qaRunId, specPath], { encoding: "utf8", timeout: 10000 });
+    const client = spawnSync(process.execPath, ["--import", pathToFileURL(preload).href, "--import", "tsx", "scripts/native-qa/cli.ts", "start-publisher-observation", root, bound.qaRunId, specPath], { encoding: "utf8", timeout: 10000 });
     const clientExitedAt = Date.now();
     assert.equal(client.status, 0, client.stderr);
     assert.equal(JSON.parse(client.stdout).scheduled, true);
     let observed = await readQaPublisherObservation(root, bound.qaRunId, "status-1");
+    assert.equal(String(observed.status), "pending-or-interrupted");
+    await writeFile(release, "exited");
     const deadline = Date.now() + 10000;
     while (observed.status !== "recorded" && Date.now() < deadline) { await new Promise((resolve) => setTimeout(resolve, 20)); observed = await readQaPublisherObservation(root, bound.qaRunId, "status-1"); }
     assert.equal(observed.status, "recorded", "detached observation did not finish");
