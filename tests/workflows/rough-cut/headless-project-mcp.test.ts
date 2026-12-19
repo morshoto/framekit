@@ -4358,7 +4358,7 @@ test("rough cut binds appended titles to an existing selected font", async () =>
 });
 
 test("reviewed headless cuts preserve exact source ranges and reject other timeline content", async () => {
-  const { reviewedCutOperations, verifyReviewedCutReadback } = await import("../../../apps/mcp-server/src/headless-decision-cut.js");
+  const { reviewedCutOperations, verifyReviewedCutReadback } = await import("@framekit/headless-application");
   const timeline = emptyTimeline();
   timeline.sequence.occurrences = [{ id: "interview", name: "Interview", mediaId: "media", role: "video", track: 0,
     startTime: { value: "0", timescale: "1" }, durationTime: { value: "10", timescale: "1" }, sourceStartTime: { value: "5", timescale: "1" } }];
@@ -4879,7 +4879,7 @@ test("production MCP keeps an independent cut reviewable when short captions can
 });
 
 test("reviewed agent cuts can trim either occurrence edge with verified ripple", async () => {
-  const { reviewedCutOperations, verifyReviewedCutReadback } = await import("../../../apps/mcp-server/src/headless-decision-cut.js");
+  const { reviewedCutOperations, verifyReviewedCutReadback } = await import("@framekit/headless-application");
   const { EditingSession } = await import("../../../packages/runtime/src/index.js");
   const before = emptyTimeline(); before.resources.push({id:"m",name:"Source",mediaKind:"video"});
   const clip = { id: "a", name: "A", mediaId: "m", role: "video" as const, track: 0, startTime: {value:"0",timescale:"1"}, durationTime:{value:"10",timescale:"1"},sourceStartTime:{value:"5",timescale:"1"} };
