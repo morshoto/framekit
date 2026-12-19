@@ -426,8 +426,9 @@ third-party loading is out of scope.
 
 The normal Framekit-owned editing path is headless. It does not require Final
 Cut Pro to be installed, open, or frontmost. It works when Final Cut Pro is
-closed or when Final Cut Pro is not installed. The bundled Workflow Extension provides metadata
-only unless a configured provider advertises more. A failed headless operation
+closed or when Final Cut Pro is not installed. Framekit v0.3.2 ships no
+Workflow Extension. In separate native builds, the extension provides
+metadata only unless a configured provider advertises more. A failed headless operation
 has no implicit headed-native fallback or foreground activation.
 
 The artifact-first workflow uses separate capability and evidence boundaries:

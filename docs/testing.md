@@ -998,6 +998,10 @@ The runner alternates the order of at least three baseline and candidate pairs a
 
 ### Reviewed FCPXML occurrence mapping
 
+In v0.3.2, reconciliation and saved-revision access are JavaScript APIs
+outside MCP. A file from `headless.fcpxml.export` can exceed the supported
+subset. Check both documents before planning a revision.
+
 The document-only entrypoint `@morshoto/framekit/fcpxml` exposes
 `reviewFcpxmlReconciliation` and `publishFcpxmlReconciliation`. Use the
 FCPXML 1.11 subset with a single project, declared project and event UIDs,
@@ -1028,6 +1032,42 @@ original local media and a frame grid. Run the offline controls with
    verified receipt is uncertain. Preserve it and review a fresh destination.
    This document workflow does not authorize native operations or establish
    Final Cut identity, playback or Undo.
+
+#### Restore saved XML bytes
+
+Reconciliation writes its own files and receipt. It does not register them
+in a revision store. To retain a revision across restarts, explicitly call
+`store.publish(request)` on a `FileInterchangeRevisionStore` instance.
+Include a fresh revision ID, kind, creation time, declared XML version,
+exact XML bytes, project, manifest, approval and lineage.
+The same package entry point exports `buildInterchangeSubsetManifest`,
+`buildInterchangeSelectionReference` and `InterchangeRevisionError`.
+Keep the returned envelope digest separately in trusted storage. Use a
+local POSIX filesystem with cooperating writers. The interruption checks
+cover process crashes and do not guarantee recovery from power loss.
+
+After restart, open the same private store directory and read the selected
+ID. Compare its digest to the trusted value before consuming any bytes.
+
+```js
+import { FileInterchangeRevisionStore } from "@morshoto/framekit/fcpxml";
+
+async function restoreXml(directory, revisionId, trustedEnvelopeDigest) {
+  const store = new FileInterchangeRevisionStore(directory);
+  const saved = await store.read(revisionId);
+  if (saved.envelope.envelopeDigest !== trustedEnvelopeDigest) {
+    throw new Error("Unexpected interchange revision");
+  }
+  return saved.bytes;
+}
+```
+
+Use `read(revisionId, { verifyPublishedOutput: true })` to check an
+associated output file too. Reading a revision leaves the current project,
+original files and Final Cut unchanged. Never replay an interrupted
+publication to recover its result.
+
+#### Native round-trip gate
 
 For [stage C of #1045](https://github.com/morshoto/framekit/issues/1045),
 complete stages A and B first. Before live round-trip work, check the
