@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { lstat } from "node:fs/promises";
 import { promisify } from "node:util";
 import {
   isVisualOverlay, overlayRectangle, type FramekitRenderPlan, type FramekitRenderVerificationCheck,
@@ -11,6 +12,7 @@ const seconds = (time: RationalTime) => Number(time.value) / Number(time.timesca
 /** Decode sources separately and compare composited pixels without using the renderer's filter graph. */
 export async function verifyOverlayFrames(
   plan: FramekitRenderPlan, output: string, ffmpeg: string, env: NodeJS.ProcessEnv,
+  digestFile: (path: string, deadline: number) => Promise<string>,
 ): Promise<FramekitRenderVerificationCheck[]> {
   const { sequence, resources } = plan.timeline;
   const layers = sequence.occurrences.filter(isVisualOverlay).sort((a, b) => a.track - b.track);
@@ -22,6 +24,17 @@ export async function verifyOverlayFrames(
   const frame = (time: RationalTime) => Math.round(seconds(time) * fps);
   const media = (item: TimelineIrOccurrence) => resources.find(r => r.id === item.mediaId)!;
   if (layers.length > 32 || width * height > 4096 * 2160) throw new Error("overlay verification bounds exceeded");
+  const ids = new Set(layers.flatMap(layer => [layer.id, layer.attachedTo]));
+  const inputs = new Set(sequence.occurrences.filter(clip => ids.has(clip.id)).map(media));
+  async function checkInputs() {
+    for (const input of inputs) {
+      if (!input?.source || input.sourceKind !== "local-file" || !(await lstat(input.source)).isFile()
+          || await digestFile(input.source, deadline) !== input.sourceDigest) {
+        throw new Error("overlay source changed");
+      }
+    }
+  }
+  await checkInputs();
   async function decode(path: string, time: number, w: number, h: number) {
     const timeout = deadline - Date.now();
     if (timeout <= 0 || w * h > 4096 * 2160) throw new Error("overlay decode budget exceeded");
@@ -81,5 +94,6 @@ export async function verifyOverlayFrames(
       expected: { occurrenceId: item.id, maximumMeanAbsoluteError: 30 }, observed: observations,
       passed: observations.every(sample => sample.meanAbsoluteError <= 30) });
   }
+  await checkInputs();
   return checks;
 }

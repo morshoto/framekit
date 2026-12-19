@@ -126,7 +126,7 @@ export class FfmpegRenderVerifier implements FramekitRenderArtifactVerifier {
     checks.push({ name: "duration", passed: durationPassed, detail: `output duration is within ${tolerance} seconds of the canonical sequence`, expected: expectedDuration, observed: probe.format.duration });
     if (checks.every((check) => check.passed)) {
       try {
-        checks.push(...await verifyOverlayFrames(plan, outputPath, this.ffmpegPath, this.environment));
+        checks.push(...await verifyOverlayFrames(plan, outputPath, this.ffmpegPath, this.environment, digestFile));
       } catch {
         return unavailable("could not independently sample visible overlay frames", "RENDER_VISUAL_CHECK_UNAVAILABLE");
       }

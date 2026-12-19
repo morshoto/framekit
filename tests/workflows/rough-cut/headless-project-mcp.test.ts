@@ -5386,6 +5386,9 @@ test("approved JPEG overlay rechecks source bytes, persists, exports and restore
   assert.ok(exported.coverage.exact.includes("image-overlays"));
   assert.match(await readFile(xml, "utf8"), /name="badge".*lane="1"/);
   assert.deepEqual(await readFile(jpeg), original);
+  await writeFile(jpeg, Buffer.concat([original, Buffer.from("modified")]));
+  assert.notEqual((await reopened.reverifyRender(render.renderId)).status, "verified");
+  await writeFile(jpeg, original);
   const undo = await reopened.undoEdit(project, sequence, edit.undoId, revision);
   assert.deepEqual(undo.project.timeline.sequence.occurrences, []);
 });
