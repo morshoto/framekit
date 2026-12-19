@@ -367,6 +367,26 @@ segment is marked, while other protection is not evaluated. Partial or missing
 speech evidence does not produce observations. Transcription may omit fillers,
 so an empty list does not establish that no fillers were spoken. Review the
 actual speech, protection and context separately before considering any edit.
+
+To compare repeated speech, send `takeReview: {}` with current `speechRef`
+and `vadRef`. Inspect each `take-review` group’s transcripts, time ranges,
+minimum recognition confidence, overlap, uncertainty and allowed actions.
+The comparison recognizes English and Japanese filler cues, repeated prefixes,
+correction markers and explicit retakes. Quoted speech, key facts, protected
+content and ambiguous repetitions can be held for review. Punctuation and
+confidence cannot verify intent. A phrase split across clips or a missing word
+can prevent detection.
+
+For one group at a time, send the same request with
+`takeReview: { selection: { groupId, action } }`. Use the returned ID and
+choose `keep-all`, `reject`, or an available `retain-first`, `retain-second`
+or `remove-filler` action. Keeping and rejecting preserve the timeline.
+An explicit change of choice cancels the prior pending preview for this group.
+A selected removal produces at most one `agent-cut` for a fresh preview and
+separate approval. Review the surviving words and both edges before editing.
+Use a separate plan for pause or manual proposals. More than 100 comparisons
+require a smaller occurrence.
+
 To review an agent-suggested range, provide `agentCutProposals` with exact
 sequence `startTime`, `durationTime`, a rationale and an `intent` of `silence`,
 `filler` or `semantic`, plus complete pinned

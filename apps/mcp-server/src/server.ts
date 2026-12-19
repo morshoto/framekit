@@ -230,6 +230,9 @@ const decisionPlanSchema = {
     protectedRanges: z.array(z.object({ start: z.number().nonnegative(), end: z.number().positive() }).strict()).max(100).optional(),
   }).strict().optional().describe("Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds."),
   includeFillerObservations: z.boolean().optional(),
+  takeReview: z.object({ selection: z.object({groupId:z.string().regex(/^sha256:[a-f0-9]{64}$/),
+    action:z.enum(["keep-all","reject","retain-first","retain-second","remove-filler"])}).strict().optional() })
+    .strict().optional().describe("Compare pinned takes, corrections and fillers. Choose one current group action before previewing a removal."),
   cutRefinement: z.object({ guardFrames: z.number().int().min(1).max(30), maxAdjustmentFrames: z.number().int().min(0).max(300) })
     .strict().optional().describe("Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval."),
   agentCutProposals: z.array(z.object({ startTime: rationalTimeSchema, durationTime: rationalTimeSchema, rationale: z.string().trim().min(1).max(400), intent: z.enum(["silence", "filler", "semantic"]) }).strict().refine((value) => [value.startTime.value, value.startTime.timescale, value.durationTime.value, value.durationTime.timescale].every((part) => part.length <= 30))).max(10).optional(),
@@ -2668,7 +2671,25 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     inputSchema: decisionPlanSchema,
   }, async (input) => sessionResult(async () => {
     if (!options.headlessDecisionPlans) throw new Error("DECISION_PLAN_UNAVAILABLE: headless planning is not configured");
-    return options.headlessDecisionPlans.plan(input);
+    const result = await options.headlessDecisionPlans.plan(input);
+    const selection = input.takeReview?.selection;
+    // A new explicit choice on this comparison retires the prior approval,
+    // including a decision to keep all speech or reject the suggested change.
+    if (selection && result.status === "available") {
+      // Group IDs include the chosen policy. Compare the underlying sequence
+      // span so changing guards cannot leave an older removal executable.
+      const chosen = result.plan.decisions.find(item => item.kind === "take-review" && item.group.id === selection.groupId);
+      if (!chosen || chosen.kind !== "take-review") throw new Error("TAKE_SELECTION_STALE: take comparison unavailable");
+      for (const [token, previous] of decisionCutApprovals) {
+        if (previous.planDigest !== result.plan.planDigest
+          && chosen.group.range.start < previous.originalRange.end && previous.originalRange.start < chosen.group.range.end
+          && previous.input.projectId === input.projectId && previous.input.timelineId === input.timelineId
+          && previous.input.occurrenceId === input.occurrenceId && isDeepStrictEqual(previous.input.revision,input.revision)) {
+          decisionCutApprovals.delete(token);
+        }
+      }
+    }
+    return result;
   }));
 
   const decisionCutApprovals = new Map<string, { input: HeadlessDecisionRequest; planDigest: string; candidateIndex: number;
@@ -2710,9 +2731,10 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     await previewDecisionCut(input, planDigest, candidateIndex);
     const now = Date.now();
     // A freshly reviewed overlapping edit replaces the old approval scope.
-    // Read-only planning and unrelated occurrences leave existing previews alone.
+    // Unrelated occurrences leave existing previews alone.
     for (const [token, entry] of decisionCutApprovals) {
-      const superseded = (input.cutRefinement || entry.input.cutRefinement || input.pausePolicy || entry.input.pausePolicy)
+      const superseded = (input.cutRefinement || entry.input.cutRefinement || input.pausePolicy || entry.input.pausePolicy
+        || input.takeReview || entry.input.takeReview)
         && input.projectId === entry.input.projectId && input.timelineId === entry.input.timelineId
         && input.occurrenceId === entry.input.occurrenceId && isDeepStrictEqual(input.revision, entry.input.revision)
         && originalRange.start < entry.originalRange.end && entry.originalRange.start < originalRange.end

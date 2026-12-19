@@ -7,6 +7,7 @@ import type { ProjectSnapshot } from "../domain/project.js";
 import { bindSpeechAnalysis } from "../speech/analysis.js";
 import { FillerDetector } from "../speech/filler-detector.js";
 import { planPauses, validatePausePolicy, type PausePolicy, type PauseReview } from "./pause-policy.js";
+import { compareTakes, type TakeReviewGroup, type TakeReviewRequest } from "./take-review.js";
 import { checkQuietCut, refineSpeechCut, validateSpeechCutPolicy, type SpeechCutPolicy, type SpeechCutRefinement } from "./speech-cut-refinement.js";
 import { assessAgentCutBoundaries } from "./agent-cut-boundaries.js";
 import type { AgentCutBoundaryAssessment } from "./agent-cut-boundaries.js";
@@ -44,13 +45,15 @@ export interface EditDecisionPlanRequest {
   pauseMarginSeconds?: number;
   pausePolicy?: PausePolicy;
   includeFillerObservations?: boolean;
+  takeReview?: TakeReviewRequest;
   cutRefinement?: SpeechCutPolicy;
   agentCutProposals?: { startTime: RationalTime; durationTime: RationalTime; rationale: string; intent: "silence" | "filler" | "semantic" }[];
   caption: Omit<CaptionPlanRequest, "snapshot" | "projectId" | "timelineId" | "revision" | "occurrenceId">;
   music: Omit<MusicPlanRequest, "snapshot" | "projectId" | "timelineId" | "revision" | "brief" | "accepted"> & { measuredGain?: { targetDifferenceDb?: number } };
 }
 export type EditDecision =
-  | { kind: "agent-cut"; support: "unavailable"; rationale: string; reviewRequired: true; range: TimeRange; candidate: NarrativeCutCandidate; analysisRef: AnalysisRef; boundaryAssessment: AgentCutBoundaryAssessment; refinement?: SpeechCutRefinement }
+  | { kind: "agent-cut"; support: "unavailable"; rationale: string; reviewRequired: true; range: TimeRange; candidate: NarrativeCutCandidate; analysisRef: AnalysisRef; boundaryAssessment: AgentCutBoundaryAssessment; refinement?: SpeechCutRefinement; takeGroupId?: string }
+  | { kind: "take-review"; support: "unavailable"; rationale: string; group: TakeReviewGroup; reviewRequired: true; analysisRef: AnalysisRef }
   | { kind: "filler-observation"; support: "unavailable"; rationale: string; reviewRequired: true; reasonCodes: FillerReasonCode[]; confidenceStatus: "meets-threshold" | "below-threshold"; protection: "overlaps-protected" | "not-evaluated"; range: TimeRange; sourceRange: TimeRange; word: { text: string; start: number; end: number; confidence: number }; analysisRef: AnalysisRef }
   | { kind: "filler-unavailable"; support: "unavailable"; rationale: string }
   | { kind: "cut"; support: "unavailable"; rationale: string; range: TimeRange; candidate: NarrativeCutCandidate; analysisRef: AnalysisRef; refinement?: SpeechCutRefinement; pause?: PauseReview }
@@ -299,7 +302,11 @@ export async function createEditDecisionPlan(request: EditDecisionPlanRequest, a
         throw new Error("PAUSE_POLICY_INVALID: use a separate plan for manual removals or legacy pause margins.");
       }
     }
-    if (request.agentCutProposals !== undefined || request.cutRefinement || request.pausePolicy) {
+    if (request.takeReview !== undefined && (!request.takeReview || typeof request.takeReview !== "object"
+      || Array.isArray(request.takeReview) || request.agentCutProposals?.length || request.pauseMarginSeconds !== undefined || request.pausePolicy)) {
+      throw new Error("TAKE_SELECTION_INVALID: use a separate plan for manual cuts and pauses.");
+    }
+    if (request.agentCutProposals !== undefined || request.cutRefinement || request.takeReview || request.pausePolicy) {
       const proposals = request.agentCutProposals === undefined ? [] : request.agentCutProposals;
       if (!Array.isArray(proposals) || proposals.length > 10 || clip.enabled === false
         || !request.speechRef || !speechContext || !request.vadRef || !vadContext) {
@@ -333,7 +340,17 @@ export async function createEditDecisionPlan(request: EditDecisionPlanRequest, a
       const clipStart = parseRational(clip.startTime, "AGENT_CUT_INVALID");
       const clipEnd = coverageAdd(clipStart, parseRational(clip.durationTime, "AGENT_CUT_INVALID"));
       cutMapping = mapping;
-      for (const proposal of proposals) {
+      const edgePolicy = request.cutRefinement ?? (request.takeReview ? { guardFrames:1,maxAdjustmentFrames:0 } : undefined);
+      let selected = proposals;
+      if (request.takeReview && edgePolicy) {
+        const { groups, proposal } = compareTakes(mapping,source.sourceDigest,request.speechRef.artifactDigest,request.takeReview,
+          request.brief.sourceCoverage.filter(item=>item.sourceId === source.mediaId),edgePolicy);
+        for (const group of groups) agentDecisions.push({kind:"take-review",group,support:"unavailable",reviewRequired:true,
+          analysisRef:structuredClone(request.speechRef),rationale:group.reasons.join(" ") || "Compare both versions and explicitly choose the retained speech."});
+        selected = proposal ? [proposal] : [];
+        agentWarnings.push("These are transcript clues. Confidence is the minimum recognized word confidence. It cannot establish intent or detect missing speech.");
+      }
+      for (const proposal of selected) {
         if (!proposal || !["silence", "filler", "semantic"].includes(proposal.intent) || typeof proposal.rationale !== "string" || !proposal.rationale.trim() || proposal.rationale.length > 400
           || ![proposal.startTime?.value, proposal.startTime?.timescale, proposal.durationTime?.value, proposal.durationTime?.timescale].every((part) => typeof part === "string" && part.length <= 30)) throw new Error("AGENT_CUT_INVALID: rationale and bounded exact times are required");
         const start = parseRational(proposal.startTime, "AGENT_CUT_INVALID");
@@ -344,7 +361,7 @@ export async function createEditDecisionPlan(request: EditDecisionPlanRequest, a
           || (duration.value * frame.timescale) % (duration.timescale * frame.value) !== 0n) throw new Error("AGENT_CUT_INVALID: range must lie within the occurrence and be frame aligned");
         const original = { start: seconds(proposal.startTime), end: seconds(addRationalTimes(proposal.startTime, proposal.durationTime)),
           startTime: structuredClone(proposal.startTime), durationTime: structuredClone(proposal.durationTime) };
-        let refinement = request.cutRefinement ? refineSpeechCut(mapping, original, proposal.intent, request.cutRefinement) : undefined;
+        let refinement = edgePolicy ? refineSpeechCut(mapping, original, proposal.intent, edgePolicy) : undefined;
         if (refinement && proposal.intent === "silence") refinement = await checkQuietCut(refinement, mapping, source, readMusicLevels);
         if (refinement && !refinement.adjusted) {
           agentDecisions.push({ kind: "cut-unavailable", support: "unavailable", rationale: refinement.reason, refinement });
@@ -377,14 +394,17 @@ export async function createEditDecisionPlan(request: EditDecisionPlanRequest, a
           || (proposal.intent === "filler" && boundaryAssessment.kind !== "complete-filler-candidate")) {
           throw new Error("AGENT_CUT_INTENT_CONFLICT: recognized words or VAD speech conflict with the stated removal intent");
         }
-        agentDecisions.push({ kind: "agent-cut", support: "unavailable", rationale: candidate.rationale, reviewRequired: true, range: sequenceRange, candidate, analysisRef: structuredClone(request.speechRef), boundaryAssessment, ...(refinement ? { refinement } : {}) });
+        agentDecisions.push({ kind: "agent-cut", support: "unavailable", rationale: candidate.rationale, reviewRequired: true, range: sequenceRange, candidate, analysisRef: structuredClone(request.speechRef), boundaryAssessment, ...(refinement ? { refinement } : {}),
+          ...(request.takeReview?.selection ? {takeGroupId:request.takeReview.selection.groupId} : {}) });
       }
-      if (agentDecisions.length) agentWarnings.push("Agent-proposed ranges require independent listening and separate approval; evidence does not establish editorial or speech safety. Word confidence does not verify text or timing. Boundary classifications use estimated word/VAD times, not acoustic proof. "
+      if (selected.length) agentWarnings.push("Agent-proposed ranges require independent listening and separate approval; evidence does not establish editorial or speech safety. Word confidence does not verify text or timing. Boundary classifications use estimated word/VAD times, not acoustic proof. "
         + (request.cutRefinement ? "Decoded peaks cannot verify the join. Unreported protections are not evaluated." : "Audio silence measurements and unreported protections are not evaluated."));
     }
     const cutDecisions: EditDecision[] = [];
     const cutWarnings: string[] = [];
-    if (!request.vadRef || !vadContext) {
+    if (request.takeReview) {
+      cutWarnings.push("Review one take at a time. Pause recommendations require a separate plan.");
+    } else if (!request.vadRef || !vadContext) {
       cutDecisions.push({ kind: "cut-unavailable", support: "unavailable", rationale: "Source-bound VAD evidence is unavailable; no cuts were proposed." });
     } else if (request.pausePolicy && cutMapping && request.speechRef) {
       const { output, limited } = await planPauses(cutMapping, request.pausePolicy, source, snapshot.timeline.clips,
