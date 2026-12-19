@@ -3370,6 +3370,7 @@
       "\"native Blade rechecks the playhead after occurrence validation\""
     ],
     "tests/integration/canonical-native-provider.test.ts": [
+      "\"missing native methods reject single edits before checkpoint or dispatch\"",
       "\"canonical single-edit readiness never advertises recoverable batches through MCP\"",
       "\"canonical resolver rejects nonpositive target duration before discovery\"",
       "\"canonical resolver rejects overlapping same-source occurrences before discovery\"",

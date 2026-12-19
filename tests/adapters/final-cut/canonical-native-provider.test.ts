@@ -2819,6 +2819,36 @@ test("source capability limits only source-bound operations when canonical readi
   assert.equal(unavailable.editor.semanticOperations?.["add-marker"], true);
 });
 
+test("missing native methods reject single edits before checkpoint or dispatch", async () => {
+  const calls: string[] = [];
+  const original = snapshot("Original");
+  const provider = new FinalCutCanonicalNativeProvider({
+    live: liveWithoutBackgroundCatalog(),
+    native: { undo: async () => { calls.push("undo"); return { undone: true }; } } as unknown as CanonicalNativeMutationPort,
+    readSnapshot: async () => structuredClone(original),
+    resolveTarget: Object.assign(async () => { calls.push("resolve"); }, { sourceBindingAvailable: true }),
+    recoveryGuard: {
+      assertClear: async () => {},
+      begin: async () => { calls.push("checkpoint"); },
+      complete: async () => { calls.push("release"); },
+    },
+  });
+  const before = await provider.readProject();
+  const clipId = before.timeline.clips[0]!.id;
+  const timelineId = before.timeline.id;
+  for (const operation of [
+    { type: "add-marker" as const, timelineId, marker: { id: "m", start: 1, duration: 0, name: "Review", startTime: { value: "24", timescale: "24" }, durationTime: { value: "0", timescale: "24" } } },
+    { type: "rename-clip" as const, clipId, name: "Changed" },
+    { type: "trim-clip" as const, clipId, duration: 3, durationTime: { value: "72", timescale: "24" } },
+    { type: "ripple-delete" as const, timelineId, range: { start: 2, end: 4, startTime: { value: "48", timescale: "24" }, durationTime: { value: "48", timescale: "24" } } },
+    { type: "set-gain" as const, clipId, gainDb: 3 },
+  ]) {
+    await assert.rejects(provider.previewTransaction([operation], before.revision), /CAPABILITY_UNAVAILABLE/, operation.type);
+    await assert.rejects(provider.applyTransaction([operation], before.revision), /CAPABILITY_UNAVAILABLE/, operation.type);
+    assert.deepEqual(calls, []);
+  }
+});
+
 test("canonical single-edit readiness never advertises recoverable batches through MCP", async () => {
   const calls: string[] = [];
   const original = snapshot("Original");
