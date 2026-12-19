@@ -455,7 +455,7 @@ const rawRun = {
     name: "Framekit Canonical E2E",
     sequenceId: "final-cut:sequence:disposable",
   },
-  target: { occurrenceId: "final-cut:occurrence:one", mediaId: "final-cut:media:one" },
+  target: { occurrenceId: "final-cut:occurrence:one", mediaId: "final-cut:media:one", approvedName: "Interview [Framekit E2E]" },
   toolResults: [
     { name: "editor.inspect", status: "passed" },
     { name: "project.list", status: "passed" },
@@ -626,6 +626,8 @@ test("canonical evidence rejects collateral edits and accepts equivalent rationa
     nodeVersion: "v22.15.0", platform: "darwin", architecture: "arm64", osVersion: "Darwin",
   };
   for (const corrupt of [
+    (run: typeof rawRun) => { run.target.approvedName = "A different approved edit"; },
+    (run: typeof rawRun) => { Reflect.deleteProperty(run.target, "approvedName"); },
     (run: typeof rawRun) => { run.diff.from.sequence--; },
     (run: typeof rawRun) => { run.diff.provenance.sequenceId = "other"; },
     (run: typeof rawRun) => { run.diff.modified[0]!.after!.name = "different rename"; },

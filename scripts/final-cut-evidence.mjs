@@ -159,6 +159,7 @@ export function sanitizeCanonicalEvidence(run, environment) {
   const restoredTarget = findTarget(run.restored, run.target.occurrenceId);
   assert(beforeTarget && afterTarget && restoredTarget, "target occurrence is missing from a canonical snapshot");
   assert(isNonEmptyString(beforeTarget.name) && isNonEmptyString(afterTarget.name), "target names are unavailable");
+  assert(run.target.approvedName === afterTarget.name, "observed rename differs from the approved name");
   assert(beforeTarget.name !== afterTarget.name, "canonical mutation did not change the target occurrence");
   assert(beforeTarget.name === restoredTarget.name, "restored target occurrence does not match the pre-edit state");
   const expectedAfter = structuredClone(run.before);
