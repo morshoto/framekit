@@ -1622,3 +1622,158 @@ test("a reviewed insertion requires evidence and protects missing speech from sa
     assert.notEqual((await assertEditDecisionPlanCurrent(revised, result.plan, f.artifacts, verifyLocalMediaSource, f.briefStore)).status, "current");
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
+
+const quietCutReader = async () => ({ peak:0, rms:0, channels:1 as const });
+
+test("opt-in boundary refinement preserves partial words, binds the policy and never enlarges a deletion", async () => {
+  const f = await fixture();
+  try {
+    const proposal = { startTime: { value: "19", timescale: "10" }, durationTime: { value: "22", timescale: "10" },
+      intent: "silence" as const, rationale: "Shorten this pause." };
+    const input = { ...f.request, agentCutProposals: [proposal], cutRefinement: { guardFrames: 1, maxAdjustmentFrames: 2 } };
+    const before = structuredClone(input);
+    const result = await createEditDecisionPlan(input, f.artifacts, verifyLocalMediaSource, f.briefStore, quietCutReader);
+    assert.equal(result.status, "available", JSON.stringify(result));
+    if (result.status !== "available") return;
+    const decision = result.plan.decisions.find(d => d.kind === "agent-cut");
+    assert.ok(decision && decision.kind === "agent-cut");
+    assert.equal(decision.refinement?.status, "adjusted");
+    assert.equal(decision.refinement?.original.start, 1.9);
+    assert.equal(decision.refinement?.original.end, 4.1);
+    assert.deepEqual(decision.refinement?.affectedWords.map(w => w.text), ["Hello.", "Again"]);
+    assert.equal(decision.refinement?.guardFrames, 1);
+    assert.equal(decision.refinement?.maxAdjustmentFrames, 2);
+    assert.equal(decision.candidate.sequenceRange.start, 2.1);
+    assert.equal(decision.candidate.sequenceRange.end, 3.9);
+    assert.equal(decision.candidate.sourceRange.start, 2.1);
+    assert.equal(decision.candidate.sourceRange.end, 3.9);
+    assert.equal(decision.reviewRequired, true);
+    assert.deepEqual(input, before);
+    const revised = { ...input, cutRefinement: { guardFrames: 2, maxAdjustmentFrames: 3 } };
+    assert.equal((await assertEditDecisionPlanCurrent(revised,result.plan,f.artifacts,verifyLocalMediaSource,f.briefStore,quietCutReader)).status, "stale");
+    const exceeded = await createEditDecisionPlan({ ...input, cutRefinement:{ guardFrames: 1, maxAdjustmentFrames: 1 } },
+      f.artifacts, verifyLocalMediaSource, f.briefStore, quietCutReader);
+    assert.equal(exceeded.status, "available");
+    if (exceeded.status !== "available") return;
+    assert.equal(exceeded.plan.decisions.some(d => d.kind === "agent-cut"), false);
+    const unsafe = exceeded.plan.decisions.find(d => d.kind === "cut-unavailable" && d.refinement);
+    assert.ok(unsafe && unsafe.kind === "cut-unavailable");
+    assert.equal(unsafe.refinement?.status, "review-required");
+    assert.match(unsafe.rationale, /window/i);
+    await writeFile(f.path, "source changed");
+    assert.equal((await createEditDecisionPlan(input,f.artifacts,verifyLocalMediaSource,f.briefStore,quietCutReader)).status, "unavailable");
+  } finally { await rm(f.dir, {recursive:true, force:true}); }
+});
+
+test("refinement abstains on the original clipped open, uncorroborated words, interior speech and blocked edges", async () => {
+  const { refineSpeechCut } = await import("../../../packages/runtime/src/planning/speech-cut-refinement.js");
+  const { mapSpeechAnalysisToOccurrence } = await import("../../../packages/runtime/src/speech/mapping.js");
+  const f = await fixture();
+  try {
+    const at = (n: number) => ({ value:String(n),timescale:"30" });
+    const range = (a: number,b: number) => ({ start:a/30, end:b/30,startTime:at(a),durationTime:at(b-a) });
+    const map = (words: typeof f.record.speech.words, vadSegments: Array<{kind:"speech"|"silence"|"breath"; start:number; end:number}>) =>
+      mapSpeechAnalysisToOccurrence({ ...f.record.speech, words, vadSegments,
+        requestedRange:{start:0,end:30}, observedRange:{start:0,end:30} }, {
+        occurrenceId:"clip", mediaId:"m", revision:f.request.revision, sourceRange:range(0,900), sequenceRange:range(0,900),
+      },{ sequenceFrameDuration:at(1) });
+    const policy = {guardFrames:1,maxAdjustmentFrames:6};
+    const failure = map([{text:"either",start:20.16,end:20.4,confidence:0.99},{text:"open",start:20.4,end:20.9,confidence:0.99},
+      {text:"open",start:20.9,end:22,confidence:0.99}], [{kind:"speech",start:19.106,end:21.118}]);
+    const clipped = refineSpeechCut(failure,range(610,616),"semantic",policy);
+    assert.equal(clipped.status,"review-required");
+    assert.equal(clipped.adjusted,undefined);
+    assert.deepEqual(clipped.affectedWords.map(w => w.text),["either","open"]);
+    for (const extra of [
+      [{kind:"silence" as const,start:1,end:2}],
+      [{kind:"speech" as const,start:2.8,end:3.1}],
+      [{kind:"breath" as const,start:2.7,end:3.2}],
+    ]) {
+      const evidence = map(f.record.speech.words,[...f.record.speech.vadSegments,...extra].sort((a,b)=>a.start-b.start));
+      const review = refineSpeechCut(evidence,range(61,119),"silence",policy);
+      assert.equal(review.status,"review-required");
+      assert.equal(review.adjusted,undefined);
+    }
+    const uncorroborated = map(f.record.speech.words,[f.record.speech.vadSegments[1]!]);
+    assert.equal(refineSpeechCut(uncorroborated,range(60,120),"silence",policy).status,"review-required");
+    const partialVad = map(f.record.speech.words,[{kind:"speech",start:1,end:1.01},f.record.speech.vadSegments[1]!]);
+    assert.equal(refineSpeechCut(partialVad,range(60,120),"silence",policy).status,"review-required");
+    const mid = {text:"um",start:2.6,end:3,confidence:0.99};
+    const withFiller = (start: number,end: number) => map([f.record.speech.words[0]!,mid,f.record.speech.words[1]!],
+      [f.record.speech.vadSegments[0]!,{kind:"speech",start,end},f.record.speech.vadSegments[1]!]);
+    const whole = refineSpeechCut(withFiller(2.5,3.1),range(59,121),"filler",policy);
+    assert.equal(whole.status,"adjusted");
+    assert.deepEqual(whole.affectedWords.filter(w => w.disposition === "requested-removal").map(w => w.text),["um"]);
+    assert.equal(refineSpeechCut(withFiller(2.01,3.99),range(59,121),"semantic",policy).status,"review-required");
+    const breath = map(f.record.speech.words,[f.record.speech.vadSegments[0]!,{kind:"breath",start:2,end:2.1},f.record.speech.vadSegments[1]!]);
+    const preserved = refineSpeechCut(breath,range(60,120),"silence",policy);
+    assert.equal(preserved.adjusted?.start,64/30);
+    assert.equal(preserved.adjusted?.end,119/30);
+  } finally { await rm(f.dir,{recursive:true,force:true}); }
+});
+
+test("refinement uses fractional frames on a trimmed second occurrence and excludes protected or adjacent content", async () => {
+  const f = await fixture();
+  const at = (frames: number) => ({value:String(1001*frames),timescale:"30000"});
+  try {
+    const snapshot = structuredClone(f.request.snapshot);
+    snapshot.timeline.frameDuration = at(1);
+    const clip = snapshot.timeline.clips[0]!;
+    snapshot.timeline.clips = [
+      { ...clip,id:"first",duration:1.001,durationTime:at(30) },
+      { ...clip,start:1.001,startTime:at(30),sourceStart:0.5005,sourceStartTime:at(15),duration:6.006,durationTime:at(180) },
+    ];
+    const proposal = {startTime:at(73),durationTime:at(64),intent:"silence" as const,rationale:"Preserve both edges."};
+    const input = {...f.request,snapshot,agentCutProposals:[proposal],cutRefinement:{guardFrames:2,maxAdjustmentFrames:6}};
+    const plan = await createEditDecisionPlan(input,f.artifacts,verifyLocalMediaSource,f.briefStore,quietCutReader);
+    assert.equal(plan.status,"available",JSON.stringify(plan));
+    if (plan.status !== "available") return;
+    const cut = plan.plan.decisions.find(d => d.kind === "agent-cut");
+    assert.ok(cut && cut.kind === "agent-cut");
+    assert.equal(cut.refinement?.occurrenceId,clip.id);
+    assert.deepEqual(cut.range.startTime,at(77));
+    assert.deepEqual(cut.range.durationTime,at(55));
+    assert.ok(Math.abs(cut.candidate.sourceRange.start - 62*1001/30000) < 1e-9);
+    const outside = await createEditDecisionPlan({...input,agentCutProposals:[{...proposal,startTime:at(29)}]},
+      f.artifacts,verifyLocalMediaSource,f.briefStore,quietCutReader);
+    assert.equal(outside.status,"unavailable");
+    await f.index.save({...f.record,speech:{...f.record.speech,protectedSegments:[{kind:"silence",start:2.4,end:2.7}]}});
+    const speechRef = await pinAnalysisEvidence(f.index,f.artifacts,f.request.speechContext,verifyLocalMediaSource);
+    const vadRef = await pinAnalysisEvidence(f.index,f.artifacts,f.request.vadContext,verifyLocalMediaSource);
+    const protectedPlan = await createEditDecisionPlan({...input,speechRef,vadRef},f.artifacts,verifyLocalMediaSource,f.briefStore,quietCutReader);
+    assert.equal(protectedPlan.status,"available");
+    if (protectedPlan.status !== "available") return;
+    assert.ok(protectedPlan.plan.decisions.some(d => d.kind === "cut-unavailable" && /protected/i.test(d.rationale)));
+    assert.equal(protectedPlan.plan.decisions.some(d => d.kind === "agent-cut"),false);
+  } finally { await rm(f.dir,{recursive:true,force:true}); }
+});
+
+test("ranked cuts independently check the decoded peak and abstain on quiet speech or a missing decoder", async () => {
+  const f = await fixture();
+  try {
+    const input = { ...f.request, cutRefinement: { guardFrames:4,maxAdjustmentFrames:4 } };
+    const result = await createEditDecisionPlan(input,f.artifacts,verifyLocalMediaSource,f.briefStore,async request => {
+      assert.equal(request.role,"dialogue");
+      assert.equal(request.source.sourceDigest,f.request.speechRef.source.sourceDigest);
+      assert.equal(request.start,2.4);
+      assert.ok(Math.abs(request.duration-1.2)<1e-9);
+      return {peak:0.001,rms:0.0002,channels:1};
+    });
+    assert.equal(result.status,"available",JSON.stringify(result));
+    if (result.status !== "available") return;
+    const cut = result.plan.decisions.find(d => d.kind === "cut");
+    assert.ok(cut && cut.kind === "cut");
+    assert.equal(cut.refinement?.status,"adjusted");
+    assert.equal(cut.refinement?.acoustic?.peak,0.001);
+    assert.equal(cut.candidate.sequenceRange.start,2.4);
+    assert.equal(cut.candidate.sequenceRange.end,3.6);
+    for (const read of [undefined, async () => ({peak:0.009, rms:0.003,channels:1 as const})]) {
+      const held = await createEditDecisionPlan(input,f.artifacts,verifyLocalMediaSource,f.briefStore,read);
+      assert.equal(held.status,"available");
+      if (held.status !== "available") return;
+      assert.equal(held.plan.decisions.some(d => d.kind === "cut"),false);
+      assert.ok(held.plan.decisions.some(d => d.kind === "cut-unavailable" && d.refinement?.status === "review-required"));
+      assert.equal((await assertEditDecisionPlanCurrent(input,result.plan,f.artifacts,verifyLocalMediaSource,f.briefStore,read)).status,"stale");
+    }
+  } finally { await rm(f.dir,{recursive:true,force:true}); }
+});

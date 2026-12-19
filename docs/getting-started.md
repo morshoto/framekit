@@ -372,7 +372,7 @@ sequence `startTime`, `durationTime`, a rationale and an `intent` of `silence`,
 `filler` or `semantic`, plus complete pinned
 `speechRef` and `vadRef`. The plan reports overlapping recognized words and
 VAD speech, withholds protected or required source coverage, and keeps these
-proposals distinct from native cuts. Candidate boundaries inside recognized words
+proposals distinct from native cuts. By default, candidate boundaries inside recognized words
 are rejected without shifting the proposed range; silence or filler intents that
 conflict with recognized speech are rejected. Remaining candidates identify
 filler, semantic speech, VAD-only speech, or apparent silence as unverified;
@@ -381,6 +381,17 @@ A frame-aligned proposal may touch either occurrence edge but cannot remove the
 entire occurrence.
 Use the headless decision preview and separate approval only after
 reviewing the speech and intended edit; this does not authorize native edits.
+
+To protect speech edges after ranking, pass `cutRefinement` with integer
+`guardFrames` (1–30) and `maxAdjustmentFrames` (0–300 per edge) alongside
+the pinned speech and VAD references. This can only shrink a removal within
+one occurrence. Inspect `refinement` for original and adjusted times, affected
+words, margins and rationale. The first ten ranked gaps and up to ten explicit
+proposals are checked. Silence cuts also require a decoded mono peak at or
+below −45 dBFS. Missing audio, conflicting timing or an unsafe boundary can
+produce a review-required `cut-unavailable` decision. Listen to both sides.
+Preview and separately approve the revised cut. A new approval preview for an
+overlapping refinement supersedes the earlier token on that occurrence.
 
 If frame sampling cannot form safe caption groups around short words, the
 plan identifies the affected transcript words in a `caption-unavailable`
@@ -798,6 +809,52 @@ titles may need a bound-font edit before a separate render or export. The export
 on the Final Cut target remains unverified. The resulting file is a candidate
 for manual import: artifact verification does not prove Final Cut import,
 playback, editability, or video export.
+
+### Review a rendered correction
+
+Use `headless.feedback.preview` when feedback refers to a specific render of
+the current headless project. Reopen the project and call
+`headless.render.reverify` first. Supply `projectId`, `sequenceId`,
+`expectedRevision`, `renderId`, and the returned `observation.fileDigest` as
+`artifactDigest`. Identify the occurrence by `occurrenceId`, `mediaId`, and the
+registered `sourceDigest`. Select a nonempty interval from `startFrame`
+through the frame before `endFrame` in a zero-origin sequence rendered at
+the sequence frame rate. Both digests are lowercase SHA-256 hex.
+
+Include a short `reason` and a `decision`. Use `keep` to leave the selection
+alone or `reject` to withdraw a pending change on the same render, occurrence
+and exact interval. Neither issues a token. An `adjust` request without a
+specific `change` returns `review-required`. Choose the target with the
+reviewer before submitting a change. The server never infers edit boundaries
+from the reason and excludes feedback submissions from telemetry.
+
+| Feedback | Selected range | Example `change` |
+| --- | --- | --- |
+| Shorten a pause | Confirmed silent interval inside one clip | `{"type":"shorten-pause","retainFrames":12}` |
+| Recover a clipped word | Beginning of the affected clip | `{"type":"restore-onset","frames":4}` |
+| Keep the second take | Entire unwanted take | `{"type":"keep-take","retainedOccurrenceId":"take-2"}` |
+| Lower music | Entire music occurrence | `{"type":"music-gain","gainDb":-22}` |
+| Extend a caption | Exact editable title interval in its primary clip | `{"type":"caption-duration","titleId":"cue-2","durationFrames":45}` |
+
+A pause edit removes the center of the selection. Onset recovery needs unused
+source frames. These edits and take removal shift later clips and require a
+contiguous primary video storyline without connected layers, fades, markers,
+titles or transitions. Music changes set a lower absolute gain between −60 and
+0 dB. A title extension must fit in its clip without overlapping another title.
+
+Review `before`, `after`, `diff`, `durationDeltaFrames`, `downstream` and
+`warnings`. Only a `preview` result can be approved. Pass its token, project,
+sequence and `approved: true` to `headless.edit.approved-execute` after fresh
+approval. Execution rechecks the reviewed file and current project. Render
+and verify the revised edit before another round. Older previews become
+stale when the revision changes.
+
+To keep the original edit restorable across rounds, supply the previous
+feedback edit's `undoId` as `priorFeedbackUndoId` on round two. Continue with
+the returned `seriesUndoId` for each further round. Use `headless.edit.undo`
+with the current revision and either the latest `undoId` for one change or
+`seriesUndoId` for the entire series, even after a restart. An intervening
+edit breaks the series. Undo restores content under a new revision.
 
 ### Place a still or picture-in-picture overlay
 

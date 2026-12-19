@@ -65,11 +65,11 @@ export function verifyReviewedCutReadback(before: TimelineIr, after: TimelineIr,
   } catch { throw new Error("HEADLESS_DECISION_READBACK_MISMATCH: reviewed cut source ranges or placement differ from readback"); }
 }
 
-/** Build an exact headless cut with a fully modeled contiguous primary storyline. */
-export function reviewedCutOperations(timeline: TimelineIr, candidate: Range, planDigest: string): TimelineIrEditOperation[] {
+/** Require a fully modeled contiguous primary storyline before any ripple. */
+export function reviewedPrimaryStoryline(timeline: TimelineIr, occurrenceId: string) {
   const sequence = timeline.sequence;
   const clips = [...sequence.occurrences].sort((left, right) => compare(fraction(left.startTime), fraction(right.startTime)));
-  const matching = clips.filter((item) => item.id === candidate.occurrenceId);
+  const matching = clips.filter((item) => item.id === occurrenceId);
   const clip = matching[0];
   if (matching.length !== 1 || !clip || clips.some((item) => item.track !== 0 || item.role !== "video" || !item.mediaId
     || item.attachedTo || item.fadeIn !== undefined || item.fadeOut !== undefined)
@@ -83,6 +83,12 @@ export function reviewedCutOperations(timeline: TimelineIr, candidate: Range, pl
     cursor = add(cursor, itemDuration);
   }
   if (compare(cursor, fraction(sequence.durationTime)) !== 0) throw new Error("CUT_PREVIEW_UNAVAILABLE: sequence duration must match primary clips");
+  return { clips, clip };
+}
+
+export function reviewedCutOperations(timeline: TimelineIr, candidate: Range, planDigest: string): TimelineIrEditOperation[] {
+  const { sequence } = timeline;
+  const { clips, clip } = reviewedPrimaryStoryline(timeline, candidate.occurrenceId);
   if (!/^sha256:[a-f0-9]{64}$/.test(planDigest)) throw new Error("CUT_PREVIEW_UNAVAILABLE: invalid plan identity");
   const start = fraction(candidate.sequenceRange.startTime); const duration = fraction(candidate.sequenceRange.durationTime);
   const clipStart = fraction(clip.startTime); const clipDuration = fraction(clip.durationTime);
