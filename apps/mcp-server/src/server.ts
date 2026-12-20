@@ -97,6 +97,7 @@ import {
   type HeadlessRoughCutRequest,
 } from "@framekit/headless-application";
 import { projectSnapshotFromTimelineIr } from "./headless-project-snapshot.js";
+import { DecisionPlanReferences } from "./decision-plan-references.js";
 import type { HeadlessDecisionPlanService, HeadlessDecisionRequest } from "./headless-decision-plan.js";
 import { chooseTimelineReadback } from "./readback-policy.js";
 import { registerSkillTools, skillPreviewResult } from "./tools/skills/register.js";
@@ -219,9 +220,12 @@ const evidenceProviderSchema = z.object({ id: z.string().min(1), provider: z.str
 const analysisRefSchema = z.object({ schemaVersion: z.literal(1), kind: z.enum(["speech", "vad", "audio"]), source: evidenceSourceSchema,
   provider: evidenceProviderSchema, revision: revisionValueSchema, range: evidenceRangeSchema, artifactDigest: z.string().regex(/^sha256:[a-f0-9]{64}$/),
   analysisRevision: revisionValueSchema }).strict();
+const boundInputs = "Copy each supplied top-level value verbatim. If the client substitutes named bindings, retain each quoted binding as the entire value, even for objects and arrays. The client must expand them before MCP validation.";
 const decisionPlanSchema = {
-  projectId: z.string().min(1), timelineId: z.string().min(1), revision: revisionValueSchema, occurrenceId: z.string().min(1),
-  speechRef: analysisRefSchema.optional(), vadRef: analysisRefSchema.optional(),
+  projectId: z.string().min(1), timelineId: z.string().min(1), occurrenceId: z.string().min(1),
+  revision: revisionValueSchema.describe("Use the entire inspected revision, never just its id. A client binding for revision already includes id, sequence and timestamp."),
+  speechRef: analysisRefSchema.optional().describe("Include the complete pinned speech reference when supplied."),
+  vadRef: analysisRefSchema.optional().describe("Include the complete pinned VAD reference when supplied."),
   audioRef: analysisRefSchema.optional().describe("Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference."),
   pauseMarginSeconds: z.number().min(0.1).max(0.2).optional(),
   pausePolicy: z.object({
@@ -257,9 +261,24 @@ const decisionPlanSchema = {
     .describe("Required even for caption or cut requests. Reuse the supplied music settings unchanged. Omit absent optional fields."),
 };
 const decisionPlanDigestSchema = z.string().regex(/^sha256:[a-f0-9]{64}$/)
-  .describe("Use the returned plan.planDigest with the original planning inputs unchanged.");
+  .describe("Copy plan.planDigest unchanged. Pair it with planRef or replay all original inputs.");
 const decisionCutIndexSchema = z.number().int().nonnegative().describe("Zero-based index of a reviewed cut or agent-cut in plan.decisions.");
-const decisionPreviewHint = "First call headless.decision.plan. Repeat its exact inputs including both caption and music, then add the returned planDigest.";
+const decisionPreviewHint = "From headless.decision.plan use projectId, planRef and planDigest plus the preview selection. Without planRef replay every original input unchanged.";
+const compactHint = 'If planRef is supplied, send exactly these fields and stop: {"projectId":"<projectId>","planRef":"<planRef>","planDigest":"<planDigest>"}. Copy the actual values. Omit every field from the original planning request except projectId.';
+const decisionReference = {
+  projectId: decisionPlanSchema.projectId,
+  planRef: z.string().min(1).describe("Single-use reference to the exact planning inputs in this session. Valid for up to ten minutes. Grants no approval."),
+  planDigest: decisionPlanDigestSchema,
+};
+const decisionReplay = { ...decisionPlanSchema, planDigest: decisionPlanDigestSchema };
+const cutSelection = { candidateIndex: decisionCutIndexSchema };
+const titleSelection = { replaceTitleIds: z.array(z.string().min(1)).max(500).optional() };
+const cutPreviewSchema = z.union([z.strictObject({ ...decisionReference, ...cutSelection }), z.strictObject({ ...decisionReplay, ...cutSelection })])
+  .meta({ required: ["projectId", "planDigest", "candidateIndex"], description: "With planRef, supply only projectId, planRef, planDigest and the reviewed candidateIndex." });
+const musicPreviewSchema = z.union([z.strictObject(decisionReference), z.strictObject(decisionReplay)])
+  .meta({ required: ["projectId", "planDigest"], description: compactHint });
+const captionPreviewSchema = z.union([z.strictObject({ ...decisionReference, ...titleSelection }), z.strictObject({ ...decisionReplay, ...titleSelection })])
+  .meta({ required: ["projectId", "planDigest"], description: compactHint + " For replacements also send replaceTitleIds." });
 const mediaIndexQuerySchema = z.object({
   query: z.string().optional(),
   subject: z.string().optional(),
@@ -1722,7 +1741,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   }, sequenceId)));
 
   registerValidatedTool(server, "headless.edit.approved-execute", {
-    description: "Persist the exact headless.edit.approved-preview after explicit approval. Inspect the new revision and keep undoId. For decision plans use the matching decision execution tool.",
+    description: "Persist the exact headless.edit.approved-preview after explicit approval. After success call headless.project.inspect to verify the new revision and keep undoId. For decision plans use the matching decision execution tool.",
     inputSchema: {
       projectId: z.string().min(1),
       sequenceId: z.string().min(1),
@@ -1819,7 +1838,8 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   }).strict();
   registerValidatedTool(server, "headless.fcpxml.export", {
     description: "Export the inspected headless revision to a new FCPXML file for an explicit target. Check artifact.verified. This does not open Final Cut or create a native project.",
-    inputSchema: { projectId: z.string().min(1), sequenceId: z.string().min(1), expectedRevision: revisionValueSchema, outputPath: z.string().min(1), target: headlessFcpxmlTargetSchema },
+    inputSchema: z.object({ projectId: z.string().min(1), sequenceId: z.string().min(1), expectedRevision: revisionValueSchema, outputPath: z.string().min(1), target: headlessFcpxmlTargetSchema })
+      .describe(boundInputs + ' Copy expectedRevision and target as whole values.'),
   }, async ({ projectId, sequenceId, expectedRevision, outputPath, target }) => sessionResult(() => requireHeadlessProjects().exportFcpxml(projectId, sequenceId, expectedRevision, outputPath, target)));
   const headlessRoughCutRequestSchema = z.object({
     projectId: z.string().min(1),
@@ -1837,12 +1857,12 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
 
   registerValidatedTool(server, "headless.render", {
     description: "Write and verify an MP4 or MOV from a placed headless timeline. Pin the inspected revision. Only status passed indicates success. Use headless.render.reverify before reusing an artifact.",
-    inputSchema: {
+    inputSchema: z.object({
       projectId: z.string().min(1),
       sequenceId: z.string().min(1),
       expectedRevision: revisionValueSchema.optional(),
       parameters: headlessRenderParametersSchema,
-    },
+    }).describe(boundInputs + ' When a client binds the parameters object, copy "parameters":"@parameters" unchanged. It already contains the output path and frame rate.'),
   }, async ({ projectId, sequenceId, expectedRevision, parameters }) => {
     try {
       const record = await requireHeadlessProjects().render(projectId, sequenceId, parameters, expectedRevision);
@@ -2666,9 +2686,13 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     },
   }, async ({ mediaId, range }) => jsonResult(await runtime.analyzeVisual(mediaId, range)));
 
+  const planReferences = new DecisionPlanReferences();
   registerValidatedTool(server, "headless.decision.plan", {
-    description: "Create a read-only plan for an existing placed occurrence using the accepted brief and pinned evidence. Always supply both caption and music, even for a single feature. Copy supplied settings exactly and omit absent optional fields. Use caption.wordCorrections for transcript fixes, music for a bed or agentCutProposals for pauses. Review planDigest before preview. On an empty timeline, place media first using headless.edit.approved-preview and headless.edit.approved-execute with approval.",
-    inputSchema: decisionPlanSchema,
+    description: "Create a read-only plan for an existing placed occurrence using the accepted brief and pinned evidence. Always supply both caption and music, even for a single feature. Copy supplied settings exactly and omit absent optional fields. Use caption.wordCorrections for transcript fixes, music for a bed or agentCutProposals for pauses. Review planDigest before preview. Use the returned planRef for one preview when available. On an empty timeline, place media first using headless.edit.approved-preview and headless.edit.approved-execute with approval.",
+    reuseDefinitions: true,
+    inputSchema: z.object(decisionPlanSchema).describe(
+      boundInputs + ' With substitution, for example, preserve "caption":"@caption" and "music":"@music" as entire values. Their options are already included. Include every supplied evidence reference (speechRef, vadRef or audioRef) and agentCutProposals intact. Omit absent fields.',
+    ),
   }, async (input) => sessionResult(async () => {
     if (!options.headlessDecisionPlans) throw new Error("DECISION_PLAN_UNAVAILABLE: headless planning is not configured");
     const result = await options.headlessDecisionPlans.plan(input);
@@ -2689,7 +2713,9 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
         }
       }
     }
-    return result;
+    if (result.status !== "available") return result;
+    const planRef = planReferences.issue(input, result.plan.planDigest);
+    return planRef ? { ...result, planRef } : result;
   }));
 
   const decisionCutApprovals = new Map<string, { input: HeadlessDecisionRequest; planDigest: string; candidateIndex: number;
@@ -2716,12 +2742,15 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   };
   registerValidatedTool(server, "headless.decision.preview-cut", {
     description: `Preview one reviewed cut in a contiguous headless primary storyline without executing it. ${decisionPreviewHint}`,
-    inputSchema: { ...decisionPlanSchema, planDigest: decisionPlanDigestSchema, candidateIndex: decisionCutIndexSchema },
-  }, async ({ planDigest, candidateIndex, ...input }) => sessionResult(async () => (await previewDecisionCut(input, planDigest, candidateIndex)).result));
+    reuseDefinitions: true,
+    inputSchema: cutPreviewSchema,
+  }, async ({ planDigest, candidateIndex, ...input }) => sessionResult(async () => (await previewDecisionCut(planReferences.resolve(input, planDigest), planDigest, candidateIndex)).result));
   registerValidatedTool(server, "headless.decision.approved-preview-cut", {
     description: `Prepare a single-use headless cut preview bound to the reviewed decision plan. ${decisionPreviewHint}`,
-    inputSchema: { ...decisionPlanSchema, planDigest: decisionPlanDigestSchema, candidateIndex: decisionCutIndexSchema },
-  }, async ({ planDigest, candidateIndex, ...input }) => sessionResult(async () => {
+    reuseDefinitions: true,
+    inputSchema: cutPreviewSchema,
+  }, async ({ planDigest, candidateIndex, ...request }) => sessionResult(async () => {
+    const input = planReferences.resolve(request, planDigest);
     const { result: reviewed, originalRange } = await previewDecisionCut(input, planDigest, candidateIndex);
     const approved = await requireHeadlessProjects().previewApprovedEdit(input.projectId, {
       schemaVersion: 1, expectedRevision: input.revision, operations: reviewed.preview.command.operations,
@@ -2813,13 +2842,16 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   };
   registerValidatedTool(server, "headless.decision.preview-music", {
     description: `Preview the exact reviewed music proposal in the Framekit-owned headless timeline. This does not approve or execute an edit. ${decisionPreviewHint}`,
-    inputSchema: { ...decisionPlanSchema, planDigest: decisionPlanDigestSchema },
-  }, async ({ planDigest, ...input }) => sessionResult(() => previewDecisionMusic(input, planDigest)));
+    reuseDefinitions: true,
+    inputSchema: musicPreviewSchema,
+  }, async ({ planDigest, ...input }) => sessionResult(() => previewDecisionMusic(planReferences.resolve(input, planDigest), planDigest)));
 
   registerValidatedTool(server, "headless.decision.approved-preview-music", {
     description: `Prepare a single-use headless music preview bound to the reviewed decision plan. Execution requires separate approval. ${decisionPreviewHint}`,
-    inputSchema: { ...decisionPlanSchema, planDigest: decisionPlanDigestSchema },
-  }, async ({ planDigest, ...input }) => sessionResult(async () => {
+    reuseDefinitions: true,
+    inputSchema: musicPreviewSchema,
+  }, async ({ planDigest, ...request }) => sessionResult(async () => {
+    const input = planReferences.resolve(request, planDigest);
     const reviewed = await previewDecisionMusic(input, planDigest);
     const approved = await requireHeadlessProjects().previewApprovedEdit(input.projectId, {
       schemaVersion: 1, expectedRevision: input.revision, operations: reviewed.preview.command.operations,
@@ -2909,12 +2941,15 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   };
   registerValidatedTool(server, "headless.decision.preview-captions", {
     description: `Preview reviewed basic captions in a Framekit-owned headless timeline without executing edits. ${decisionPreviewHint}`,
-    inputSchema: { ...decisionPlanSchema, planDigest: decisionPlanDigestSchema, replaceTitleIds: z.array(z.string().min(1)).max(500).optional() },
-  }, async ({ planDigest, replaceTitleIds, ...input }) => sessionResult(() => previewDecisionCaptions(input, planDigest, replaceTitleIds)));
+    reuseDefinitions: true,
+    inputSchema: captionPreviewSchema,
+  }, async ({ planDigest, replaceTitleIds, ...input }) => sessionResult(() => previewDecisionCaptions(planReferences.resolve(input, planDigest), planDigest, replaceTitleIds)));
   registerValidatedTool(server, "headless.decision.approved-preview-captions", {
     description: `Prepare a single-use headless caption preview bound to the reviewed decision plan. ${decisionPreviewHint}`,
-    inputSchema: { ...decisionPlanSchema, planDigest: decisionPlanDigestSchema, replaceTitleIds: z.array(z.string().min(1)).max(500).optional() },
-  }, async ({ planDigest, replaceTitleIds, ...input }) => sessionResult(async () => {
+    reuseDefinitions: true,
+    inputSchema: captionPreviewSchema,
+  }, async ({ planDigest, replaceTitleIds, ...request }) => sessionResult(async () => {
+    const input = planReferences.resolve(request, planDigest);
     const reviewed = await previewDecisionCaptions(input, planDigest, replaceTitleIds);
     const approved = await requireHeadlessProjects().previewApprovedEdit(input.projectId, {
       schemaVersion: 1, expectedRevision: input.revision, operations: reviewed.preview.command.operations,

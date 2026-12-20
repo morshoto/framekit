@@ -36,14 +36,21 @@ function preserveObjectConstraints(value: unknown, isToolRoot = false): void {
 export function registerValidatedTool<Schema extends ToolSchema>(
   server: McpServer,
   name: string,
-  config: { inputSchema: Schema; description?: string },
+  config: { inputSchema: Schema; description?: string; reuseDefinitions?: boolean },
   callback: (input: ToolInput<Schema>, context: ServerContext) => Promise<CallToolResult>,
 ): void {
   const schema = config.inputSchema instanceof z.ZodType ? config.inputSchema : z.object(config.inputSchema);
-  const generated = z.toJSONSchema(schema, { io: "input" });
+  const generated = z.toJSONSchema(schema, { io: "input", reused: config.reuseDefinitions ? "ref" : "inline" });
   preserveObjectConstraints(generated, true);
   const { oneOf, ...rest } = generated;
   const branches = oneOf ?? generated.anyOf;
+  const definitions = generated.$defs;
+  // With referenced alternatives, advertise the concise form at the root,
+  // leaving it open to legacy inputs. The two strict branches below enforce
+  // exactly one input form. Combining the fields here encourages mixed calls.
+  const compact = config.reuseDefinitions && definitions && branches?.[0];
+  const preferred = compact && typeof compact === "object" && compact.$ref?.startsWith("#/$defs/")
+    ? definitions[compact.$ref.slice(8)] : undefined;
   const variants = new Map<string, Map<string, unknown>>();
   for (const branch of branches ?? []) {
     if (typeof branch !== "object" || !branch || !("properties" in branch)) continue;
@@ -58,12 +65,13 @@ export function registerValidatedTool<Schema extends ToolSchema>(
     const alternatives = [...schemas.values()];
     return [key, alternatives.length === 1 ? alternatives[0] : { anyOf: alternatives }];
   }));
-  const jsonSchema = branches ? { ...rest, type: "object" as const, properties, anyOf: branches } : generated;
+  const advertisedFields = preferred && typeof preferred === "object" ? preferred.properties : properties;
+  const jsonSchema = branches ? { ...rest, type: "object" as const, properties: advertisedFields, anyOf: branches } : generated;
   const passthrough: jsonSchemaValidator = {
     getValidator: (() => (data: unknown) => ({ valid: true, data, errorMessage: undefined })) as jsonSchemaValidator["getValidator"],
   };
   const advertised = fromJsonSchema<unknown>(jsonSchema as Parameters<typeof fromJsonSchema>[0], passthrough);
-  server.registerTool(name, { ...config, inputSchema: advertised }, async (input, context) => {
+  server.registerTool(name, { description: config.description, inputSchema: advertised }, async (input, context) => {
     const result = await schema.safeParseAsync(input);
     context.mcpReq.signal.throwIfAborted();
     if (!result.success) {

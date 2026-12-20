@@ -89,7 +89,8 @@ function guidance(tool: string, code: unknown, data?: Record<string, unknown>, i
         && typeof input.projectId === "string";
       return {
         outcome: "stale-context", retry: "after-reinspection",
-        nextReadOnlyTool: analyzeHeadless ? "headless.project.inspect" : inspection(tool),
+        nextReadOnlyTool: code === "STALE_DECISION_PLAN" && /^headless\.decision\.(approved-)?preview-/.test(tool)
+          ? "headless.decision.plan" : analyzeHeadless ? "headless.project.inspect" : inspection(tool),
         requiresFreshApproval: !headlessAnalysisTools.has(tool),
       };
     }

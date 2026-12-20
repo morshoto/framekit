@@ -3080,6 +3080,8 @@
     "tests/evaluation/mcp-evaluation.test.ts": [
       "\"the headless route advertises approval and separates saved revisions from undo\"",
       "\"discovery comparison rejects incomparable runs and counts wrong choices, retries and unsafe calls\"",
+      "\"decision references are immutable, bounded, one-use and fail on restart or another session\"",
+      "\"saved discovery sessions rescore without a model, retain failed attempts and reject inconsistent evidence\"",
       "\"headless discovery exposes actionable prerequisites and preserves approval inputs\""
     ],
     "tests/integration/cli-development.test.ts": [

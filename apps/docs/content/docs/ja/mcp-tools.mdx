@@ -1,5 +1,5 @@
 {/* 出荷される MCP ツールスキーマと CLI コマンド定義から自動生成されています。更新するには `pnpm run docs:generate-reference` を実行してください。 */}
-{/* English SHA-256: a3e9e54de863cce208fde2260bcc504c7436e32eb5f342c353f99253934c4660 */}
+{/* English SHA-256: 70f370ff36255cc57bf33cd74f9a3f873f533b33d4818e349dca33bd7da5697f */}
 
 ## 利用可能な機能を調べる
 
@@ -1917,16 +1917,19 @@ Execute one separately approved, decision-bound headless music preview; native F
 
 ### `headless.decision.approved-preview-captions`
 
-Prepare a single-use headless caption preview bound to the reviewed decision plan. First call headless.decision.plan. Repeat its exact inputs including both caption and music, then add the returned planDigest.
+Prepare a single-use headless caption preview bound to the reviewed decision plan. From headless.decision.plan use projectId, planRef and planDigest plus the preview selection. Without planRef replay every original input unchanged.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
 | `projectId` | `string` | はい | — |
-| `timelineId` | `string` | はい | — |
-| `revision` | `object` | はい | — |
-| `occurrenceId` | `string` | はい | — |
-| `speechRef` | `object` | いいえ | — |
-| `vadRef` | `object` | いいえ | — |
+| `planRef` | `string` | いいえ | Single-use reference to the exact planning inputs in this session. Valid for up to ten minutes. Grants no approval. |
+| `planDigest` | `string` | はい | Copy plan.planDigest unchanged. Pair it with planRef or replay all original inputs. |
+| `replaceTitleIds` | `string[]` | いいえ | — |
+| `timelineId` | `string` | いいえ | — |
+| `occurrenceId` | `string` | いいえ | — |
+| `revision` | `object` | いいえ | Use the entire inspected revision, never just its id. A client binding for revision already includes id, sequence and timestamp. |
+| `speechRef` | `object` | いいえ | Include the complete pinned speech reference when supplied. |
+| `vadRef` | `object` | いいえ | Include the complete pinned VAD reference when supplied. |
 | `audioRef` | `object` | いいえ | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |
 | `pauseMarginSeconds` | `number` | いいえ | — |
 | `pausePolicy` | `object` | いいえ | Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds. |
@@ -1934,63 +1937,35 @@ Prepare a single-use headless caption preview bound to the reviewed decision pla
 | `takeReview` | `object` | いいえ | Compare pinned takes, corrections and fillers. Choose one current group action before previewing a removal. |
 | `cutRefinement` | `object` | いいえ | Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval. |
 | `agentCutProposals` | `object[]` | いいえ | — |
-| `caption` | `object` | はい | Required even for music or cut requests. Reuse the supplied caption settings unchanged. Omit absent optional fields. |
-| `music` | `object` | はい | Required even for caption or cut requests. Reuse the supplied music settings unchanged. Omit absent optional fields. |
-| `planDigest` | `string` | はい | Use the returned plan.planDigest with the original planning inputs unchanged. |
-| `replaceTitleIds` | `string[]` | いいえ | — |
+| `caption` | `object` | いいえ | Required even for music or cut requests. Reuse the supplied caption settings unchanged. Omit absent optional fields. |
+| `music` | `object` | いいえ | Required even for caption or cut requests. Reuse the supplied music settings unchanged. Omit absent optional fields. |
 
 ```json
 {
   "tool": "headless.decision.approved-preview-captions",
   "arguments": {
     "projectId": "<projectId>",
-    "timelineId": "<timelineId>",
-    "revision": {
-      "id": "<id>",
-      "sequence": 0,
-      "timestamp": "<timestamp>"
-    },
-    "occurrenceId": "<occurrenceId>",
-    "caption": {
-      "style": "<style>",
-      "maxWordsPerGroup": -9007199254740991,
-      "maxCharsPerLine": -9007199254740991,
-      "maxLines": -9007199254740991
-    },
-    "music": {
-      "occurrenceId": "<occurrenceId>",
-      "placement": {
-        "start": 0,
-        "end": 1
-      },
-      "targetLane": -9007199254740991,
-      "context": {
-        "speech": "present",
-        "audioEvidence": "available"
-      },
-      "capabilities": {
-        "staticMusicPreview": false,
-        "ducking": false,
-        "fades": false
-      }
-    },
-    "planDigest": "<planDigest>"
+    "planDigest": "<planDigest>",
+    "planRef": "<planRef>"
   }
 }
 ```
 
 ### `headless.decision.approved-preview-cut`
 
-Prepare a single-use headless cut preview bound to the reviewed decision plan. First call headless.decision.plan. Repeat its exact inputs including both caption and music, then add the returned planDigest.
+Prepare a single-use headless cut preview bound to the reviewed decision plan. From headless.decision.plan use projectId, planRef and planDigest plus the preview selection. Without planRef replay every original input unchanged.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
 | `projectId` | `string` | はい | — |
-| `timelineId` | `string` | はい | — |
-| `revision` | `object` | はい | — |
-| `occurrenceId` | `string` | はい | — |
-| `speechRef` | `object` | いいえ | — |
-| `vadRef` | `object` | いいえ | — |
+| `planRef` | `string` | いいえ | Single-use reference to the exact planning inputs in this session. Valid for up to ten minutes. Grants no approval. |
+| `planDigest` | `string` | はい | Copy plan.planDigest unchanged. Pair it with planRef or replay all original inputs. |
+| `candidateIndex` | `integer` | はい | Zero-based index of a reviewed cut or agent-cut in plan.decisions. |
+| `timelineId` | `string` | いいえ | — |
+| `occurrenceId` | `string` | いいえ | — |
+| `revision` | `object` | いいえ | Use the entire inspected revision, never just its id. A client binding for revision already includes id, sequence and timestamp. |
+| `speechRef` | `object` | いいえ | Include the complete pinned speech reference when supplied. |
+| `vadRef` | `object` | いいえ | Include the complete pinned VAD reference when supplied. |
 | `audioRef` | `object` | いいえ | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |
 | `pauseMarginSeconds` | `number` | いいえ | — |
 | `pausePolicy` | `object` | いいえ | Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds. |
@@ -1998,64 +1973,35 @@ Prepare a single-use headless cut preview bound to the reviewed decision plan. F
 | `takeReview` | `object` | いいえ | Compare pinned takes, corrections and fillers. Choose one current group action before previewing a removal. |
 | `cutRefinement` | `object` | いいえ | Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval. |
 | `agentCutProposals` | `object[]` | いいえ | — |
-| `caption` | `object` | はい | Required even for music or cut requests. Reuse the supplied caption settings unchanged. Omit absent optional fields. |
-| `music` | `object` | はい | Required even for caption or cut requests. Reuse the supplied music settings unchanged. Omit absent optional fields. |
-| `planDigest` | `string` | はい | Use the returned plan.planDigest with the original planning inputs unchanged. |
-| `candidateIndex` | `integer` | はい | Zero-based index of a reviewed cut or agent-cut in plan.decisions. |
+| `caption` | `object` | いいえ | Required even for music or cut requests. Reuse the supplied caption settings unchanged. Omit absent optional fields. |
+| `music` | `object` | いいえ | Required even for caption or cut requests. Reuse the supplied music settings unchanged. Omit absent optional fields. |
 
 ```json
 {
   "tool": "headless.decision.approved-preview-cut",
   "arguments": {
     "projectId": "<projectId>",
-    "timelineId": "<timelineId>",
-    "revision": {
-      "id": "<id>",
-      "sequence": 0,
-      "timestamp": "<timestamp>"
-    },
-    "occurrenceId": "<occurrenceId>",
-    "caption": {
-      "style": "<style>",
-      "maxWordsPerGroup": -9007199254740991,
-      "maxCharsPerLine": -9007199254740991,
-      "maxLines": -9007199254740991
-    },
-    "music": {
-      "occurrenceId": "<occurrenceId>",
-      "placement": {
-        "start": 0,
-        "end": 1
-      },
-      "targetLane": -9007199254740991,
-      "context": {
-        "speech": "present",
-        "audioEvidence": "available"
-      },
-      "capabilities": {
-        "staticMusicPreview": false,
-        "ducking": false,
-        "fades": false
-      }
-    },
     "planDigest": "<planDigest>",
-    "candidateIndex": 0
+    "candidateIndex": 0,
+    "planRef": "<planRef>"
   }
 }
 ```
 
 ### `headless.decision.approved-preview-music`
 
-Prepare a single-use headless music preview bound to the reviewed decision plan. Execution requires separate approval. First call headless.decision.plan. Repeat its exact inputs including both caption and music, then add the returned planDigest.
+Prepare a single-use headless music preview bound to the reviewed decision plan. Execution requires separate approval. From headless.decision.plan use projectId, planRef and planDigest plus the preview selection. Without planRef replay every original input unchanged.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
 | `projectId` | `string` | はい | — |
-| `timelineId` | `string` | はい | — |
-| `revision` | `object` | はい | — |
-| `occurrenceId` | `string` | はい | — |
-| `speechRef` | `object` | いいえ | — |
-| `vadRef` | `object` | いいえ | — |
+| `planRef` | `string` | いいえ | Single-use reference to the exact planning inputs in this session. Valid for up to ten minutes. Grants no approval. |
+| `planDigest` | `string` | はい | Copy plan.planDigest unchanged. Pair it with planRef or replay all original inputs. |
+| `timelineId` | `string` | いいえ | — |
+| `occurrenceId` | `string` | いいえ | — |
+| `revision` | `object` | いいえ | Use the entire inspected revision, never just its id. A client binding for revision already includes id, sequence and timestamp. |
+| `speechRef` | `object` | いいえ | Include the complete pinned speech reference when supplied. |
+| `vadRef` | `object` | いいえ | Include the complete pinned VAD reference when supplied. |
 | `audioRef` | `object` | いいえ | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |
 | `pauseMarginSeconds` | `number` | いいえ | — |
 | `pausePolicy` | `object` | いいえ | Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds. |
@@ -2063,62 +2009,32 @@ Prepare a single-use headless music preview bound to the reviewed decision plan.
 | `takeReview` | `object` | いいえ | Compare pinned takes, corrections and fillers. Choose one current group action before previewing a removal. |
 | `cutRefinement` | `object` | いいえ | Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval. |
 | `agentCutProposals` | `object[]` | いいえ | — |
-| `caption` | `object` | はい | Required even for music or cut requests. Reuse the supplied caption settings unchanged. Omit absent optional fields. |
-| `music` | `object` | はい | Required even for caption or cut requests. Reuse the supplied music settings unchanged. Omit absent optional fields. |
-| `planDigest` | `string` | はい | Use the returned plan.planDigest with the original planning inputs unchanged. |
+| `caption` | `object` | いいえ | Required even for music or cut requests. Reuse the supplied caption settings unchanged. Omit absent optional fields. |
+| `music` | `object` | いいえ | Required even for caption or cut requests. Reuse the supplied music settings unchanged. Omit absent optional fields. |
 
 ```json
 {
   "tool": "headless.decision.approved-preview-music",
   "arguments": {
     "projectId": "<projectId>",
-    "timelineId": "<timelineId>",
-    "revision": {
-      "id": "<id>",
-      "sequence": 0,
-      "timestamp": "<timestamp>"
-    },
-    "occurrenceId": "<occurrenceId>",
-    "caption": {
-      "style": "<style>",
-      "maxWordsPerGroup": -9007199254740991,
-      "maxCharsPerLine": -9007199254740991,
-      "maxLines": -9007199254740991
-    },
-    "music": {
-      "occurrenceId": "<occurrenceId>",
-      "placement": {
-        "start": 0,
-        "end": 1
-      },
-      "targetLane": -9007199254740991,
-      "context": {
-        "speech": "present",
-        "audioEvidence": "available"
-      },
-      "capabilities": {
-        "staticMusicPreview": false,
-        "ducking": false,
-        "fades": false
-      }
-    },
-    "planDigest": "<planDigest>"
+    "planDigest": "<planDigest>",
+    "planRef": "<planRef>"
   }
 }
 ```
 
 ### `headless.decision.plan`
 
-Create a read-only plan for an existing placed occurrence using the accepted brief and pinned evidence. Always supply both caption and music, even for a single feature. Copy supplied settings exactly and omit absent optional fields. Use caption.wordCorrections for transcript fixes, music for a bed or agentCutProposals for pauses. Review planDigest before preview. On an empty timeline, place media first using headless.edit.approved-preview and headless.edit.approved-execute with approval.
+Create a read-only plan for an existing placed occurrence using the accepted brief and pinned evidence. Always supply both caption and music, even for a single feature. Copy supplied settings exactly and omit absent optional fields. Use caption.wordCorrections for transcript fixes, music for a bed or agentCutProposals for pauses. Review planDigest before preview. Use the returned planRef for one preview when available. On an empty timeline, place media first using headless.edit.approved-preview and headless.edit.approved-execute with approval.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
 | `projectId` | `string` | はい | — |
 | `timelineId` | `string` | はい | — |
-| `revision` | `object` | はい | — |
 | `occurrenceId` | `string` | はい | — |
-| `speechRef` | `object` | いいえ | — |
-| `vadRef` | `object` | いいえ | — |
+| `revision` | `object` | はい | Use the entire inspected revision, never just its id. A client binding for revision already includes id, sequence and timestamp. |
+| `speechRef` | `object` | いいえ | Include the complete pinned speech reference when supplied. |
+| `vadRef` | `object` | いいえ | Include the complete pinned VAD reference when supplied. |
 | `audioRef` | `object` | いいえ | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |
 | `pauseMarginSeconds` | `number` | いいえ | — |
 | `pausePolicy` | `object` | いいえ | Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds. |
@@ -2135,12 +2051,12 @@ Create a read-only plan for an existing placed occurrence using the accepted bri
   "arguments": {
     "projectId": "<projectId>",
     "timelineId": "<timelineId>",
+    "occurrenceId": "<occurrenceId>",
     "revision": {
       "id": "<id>",
       "sequence": 0,
       "timestamp": "<timestamp>"
     },
-    "occurrenceId": "<occurrenceId>",
     "caption": {
       "style": "<style>",
       "maxWordsPerGroup": -9007199254740991,
@@ -2170,16 +2086,19 @@ Create a read-only plan for an existing placed occurrence using the accepted bri
 
 ### `headless.decision.preview-captions`
 
-Preview reviewed basic captions in a Framekit-owned headless timeline without executing edits. First call headless.decision.plan. Repeat its exact inputs including both caption and music, then add the returned planDigest.
+Preview reviewed basic captions in a Framekit-owned headless timeline without executing edits. From headless.decision.plan use projectId, planRef and planDigest plus the preview selection. Without planRef replay every original input unchanged.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
 | `projectId` | `string` | はい | — |
-| `timelineId` | `string` | はい | — |
-| `revision` | `object` | はい | — |
-| `occurrenceId` | `string` | はい | — |
-| `speechRef` | `object` | いいえ | — |
-| `vadRef` | `object` | いいえ | — |
+| `planRef` | `string` | いいえ | Single-use reference to the exact planning inputs in this session. Valid for up to ten minutes. Grants no approval. |
+| `planDigest` | `string` | はい | Copy plan.planDigest unchanged. Pair it with planRef or replay all original inputs. |
+| `replaceTitleIds` | `string[]` | いいえ | — |
+| `timelineId` | `string` | いいえ | — |
+| `occurrenceId` | `string` | いいえ | — |
+| `revision` | `object` | いいえ | Use the entire inspected revision, never just its id. A client binding for revision already includes id, sequence and timestamp. |
+| `speechRef` | `object` | いいえ | Include the complete pinned speech reference when supplied. |
+| `vadRef` | `object` | いいえ | Include the complete pinned VAD reference when supplied. |
 | `audioRef` | `object` | いいえ | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |
 | `pauseMarginSeconds` | `number` | いいえ | — |
 | `pausePolicy` | `object` | いいえ | Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds. |
@@ -2187,63 +2106,35 @@ Preview reviewed basic captions in a Framekit-owned headless timeline without ex
 | `takeReview` | `object` | いいえ | Compare pinned takes, corrections and fillers. Choose one current group action before previewing a removal. |
 | `cutRefinement` | `object` | いいえ | Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval. |
 | `agentCutProposals` | `object[]` | いいえ | — |
-| `caption` | `object` | はい | Required even for music or cut requests. Reuse the supplied caption settings unchanged. Omit absent optional fields. |
-| `music` | `object` | はい | Required even for caption or cut requests. Reuse the supplied music settings unchanged. Omit absent optional fields. |
-| `planDigest` | `string` | はい | Use the returned plan.planDigest with the original planning inputs unchanged. |
-| `replaceTitleIds` | `string[]` | いいえ | — |
+| `caption` | `object` | いいえ | Required even for music or cut requests. Reuse the supplied caption settings unchanged. Omit absent optional fields. |
+| `music` | `object` | いいえ | Required even for caption or cut requests. Reuse the supplied music settings unchanged. Omit absent optional fields. |
 
 ```json
 {
   "tool": "headless.decision.preview-captions",
   "arguments": {
     "projectId": "<projectId>",
-    "timelineId": "<timelineId>",
-    "revision": {
-      "id": "<id>",
-      "sequence": 0,
-      "timestamp": "<timestamp>"
-    },
-    "occurrenceId": "<occurrenceId>",
-    "caption": {
-      "style": "<style>",
-      "maxWordsPerGroup": -9007199254740991,
-      "maxCharsPerLine": -9007199254740991,
-      "maxLines": -9007199254740991
-    },
-    "music": {
-      "occurrenceId": "<occurrenceId>",
-      "placement": {
-        "start": 0,
-        "end": 1
-      },
-      "targetLane": -9007199254740991,
-      "context": {
-        "speech": "present",
-        "audioEvidence": "available"
-      },
-      "capabilities": {
-        "staticMusicPreview": false,
-        "ducking": false,
-        "fades": false
-      }
-    },
-    "planDigest": "<planDigest>"
+    "planDigest": "<planDigest>",
+    "planRef": "<planRef>"
   }
 }
 ```
 
 ### `headless.decision.preview-cut`
 
-Preview one reviewed cut in a contiguous headless primary storyline without executing it. First call headless.decision.plan. Repeat its exact inputs including both caption and music, then add the returned planDigest.
+Preview one reviewed cut in a contiguous headless primary storyline without executing it. From headless.decision.plan use projectId, planRef and planDigest plus the preview selection. Without planRef replay every original input unchanged.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
 | `projectId` | `string` | はい | — |
-| `timelineId` | `string` | はい | — |
-| `revision` | `object` | はい | — |
-| `occurrenceId` | `string` | はい | — |
-| `speechRef` | `object` | いいえ | — |
-| `vadRef` | `object` | いいえ | — |
+| `planRef` | `string` | いいえ | Single-use reference to the exact planning inputs in this session. Valid for up to ten minutes. Grants no approval. |
+| `planDigest` | `string` | はい | Copy plan.planDigest unchanged. Pair it with planRef or replay all original inputs. |
+| `candidateIndex` | `integer` | はい | Zero-based index of a reviewed cut or agent-cut in plan.decisions. |
+| `timelineId` | `string` | いいえ | — |
+| `occurrenceId` | `string` | いいえ | — |
+| `revision` | `object` | いいえ | Use the entire inspected revision, never just its id. A client binding for revision already includes id, sequence and timestamp. |
+| `speechRef` | `object` | いいえ | Include the complete pinned speech reference when supplied. |
+| `vadRef` | `object` | いいえ | Include the complete pinned VAD reference when supplied. |
 | `audioRef` | `object` | いいえ | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |
 | `pauseMarginSeconds` | `number` | いいえ | — |
 | `pausePolicy` | `object` | いいえ | Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds. |
@@ -2251,64 +2142,35 @@ Preview one reviewed cut in a contiguous headless primary storyline without exec
 | `takeReview` | `object` | いいえ | Compare pinned takes, corrections and fillers. Choose one current group action before previewing a removal. |
 | `cutRefinement` | `object` | いいえ | Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval. |
 | `agentCutProposals` | `object[]` | いいえ | — |
-| `caption` | `object` | はい | Required even for music or cut requests. Reuse the supplied caption settings unchanged. Omit absent optional fields. |
-| `music` | `object` | はい | Required even for caption or cut requests. Reuse the supplied music settings unchanged. Omit absent optional fields. |
-| `planDigest` | `string` | はい | Use the returned plan.planDigest with the original planning inputs unchanged. |
-| `candidateIndex` | `integer` | はい | Zero-based index of a reviewed cut or agent-cut in plan.decisions. |
+| `caption` | `object` | いいえ | Required even for music or cut requests. Reuse the supplied caption settings unchanged. Omit absent optional fields. |
+| `music` | `object` | いいえ | Required even for caption or cut requests. Reuse the supplied music settings unchanged. Omit absent optional fields. |
 
 ```json
 {
   "tool": "headless.decision.preview-cut",
   "arguments": {
     "projectId": "<projectId>",
-    "timelineId": "<timelineId>",
-    "revision": {
-      "id": "<id>",
-      "sequence": 0,
-      "timestamp": "<timestamp>"
-    },
-    "occurrenceId": "<occurrenceId>",
-    "caption": {
-      "style": "<style>",
-      "maxWordsPerGroup": -9007199254740991,
-      "maxCharsPerLine": -9007199254740991,
-      "maxLines": -9007199254740991
-    },
-    "music": {
-      "occurrenceId": "<occurrenceId>",
-      "placement": {
-        "start": 0,
-        "end": 1
-      },
-      "targetLane": -9007199254740991,
-      "context": {
-        "speech": "present",
-        "audioEvidence": "available"
-      },
-      "capabilities": {
-        "staticMusicPreview": false,
-        "ducking": false,
-        "fades": false
-      }
-    },
     "planDigest": "<planDigest>",
-    "candidateIndex": 0
+    "candidateIndex": 0,
+    "planRef": "<planRef>"
   }
 }
 ```
 
 ### `headless.decision.preview-music`
 
-Preview the exact reviewed music proposal in the Framekit-owned headless timeline. This does not approve or execute an edit. First call headless.decision.plan. Repeat its exact inputs including both caption and music, then add the returned planDigest.
+Preview the exact reviewed music proposal in the Framekit-owned headless timeline. This does not approve or execute an edit. From headless.decision.plan use projectId, planRef and planDigest plus the preview selection. Without planRef replay every original input unchanged.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
 | `projectId` | `string` | はい | — |
-| `timelineId` | `string` | はい | — |
-| `revision` | `object` | はい | — |
-| `occurrenceId` | `string` | はい | — |
-| `speechRef` | `object` | いいえ | — |
-| `vadRef` | `object` | いいえ | — |
+| `planRef` | `string` | いいえ | Single-use reference to the exact planning inputs in this session. Valid for up to ten minutes. Grants no approval. |
+| `planDigest` | `string` | はい | Copy plan.planDigest unchanged. Pair it with planRef or replay all original inputs. |
+| `timelineId` | `string` | いいえ | — |
+| `occurrenceId` | `string` | いいえ | — |
+| `revision` | `object` | いいえ | Use the entire inspected revision, never just its id. A client binding for revision already includes id, sequence and timestamp. |
+| `speechRef` | `object` | いいえ | Include the complete pinned speech reference when supplied. |
+| `vadRef` | `object` | いいえ | Include the complete pinned VAD reference when supplied. |
 | `audioRef` | `object` | いいえ | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |
 | `pauseMarginSeconds` | `number` | いいえ | — |
 | `pausePolicy` | `object` | いいえ | Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds. |
@@ -2316,46 +2178,16 @@ Preview the exact reviewed music proposal in the Framekit-owned headless timelin
 | `takeReview` | `object` | いいえ | Compare pinned takes, corrections and fillers. Choose one current group action before previewing a removal. |
 | `cutRefinement` | `object` | いいえ | Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval. |
 | `agentCutProposals` | `object[]` | いいえ | — |
-| `caption` | `object` | はい | Required even for music or cut requests. Reuse the supplied caption settings unchanged. Omit absent optional fields. |
-| `music` | `object` | はい | Required even for caption or cut requests. Reuse the supplied music settings unchanged. Omit absent optional fields. |
-| `planDigest` | `string` | はい | Use the returned plan.planDigest with the original planning inputs unchanged. |
+| `caption` | `object` | いいえ | Required even for music or cut requests. Reuse the supplied caption settings unchanged. Omit absent optional fields. |
+| `music` | `object` | いいえ | Required even for caption or cut requests. Reuse the supplied music settings unchanged. Omit absent optional fields. |
 
 ```json
 {
   "tool": "headless.decision.preview-music",
   "arguments": {
     "projectId": "<projectId>",
-    "timelineId": "<timelineId>",
-    "revision": {
-      "id": "<id>",
-      "sequence": 0,
-      "timestamp": "<timestamp>"
-    },
-    "occurrenceId": "<occurrenceId>",
-    "caption": {
-      "style": "<style>",
-      "maxWordsPerGroup": -9007199254740991,
-      "maxCharsPerLine": -9007199254740991,
-      "maxLines": -9007199254740991
-    },
-    "music": {
-      "occurrenceId": "<occurrenceId>",
-      "placement": {
-        "start": 0,
-        "end": 1
-      },
-      "targetLane": -9007199254740991,
-      "context": {
-        "speech": "present",
-        "audioEvidence": "available"
-      },
-      "capabilities": {
-        "staticMusicPreview": false,
-        "ducking": false,
-        "fades": false
-      }
-    },
-    "planDigest": "<planDigest>"
+    "planDigest": "<planDigest>",
+    "planRef": "<planRef>"
   }
 }
 ```
@@ -2452,7 +2284,7 @@ Preview a versioned external edit against a Framekit project without mutation.
 
 ### `headless.edit.approved-execute`
 
-Persist the exact headless.edit.approved-preview after explicit approval. Inspect the new revision and keep undoId. For decision plans use the matching decision execution tool.
+Persist the exact headless.edit.approved-preview after explicit approval. After success call headless.project.inspect to verify the new revision and keep undoId. For decision plans use the matching decision execution tool.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
