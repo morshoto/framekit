@@ -80,6 +80,81 @@ test('summarizes actual Docs totals and failure status', async () => {
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
+test('FFmpeg setup verifies cached pairs and retries cold installs without trusting missing probes', async () => {
+  const { load } = await import('js-yaml');
+  const action = load(await readFile('.github/action/setup-ffmpeg/action.yml', 'utf8'));
+  const script = action.runs.steps[0].run;
+  const exercise = (installed, haveProbe) => spawnSync('bash', ['-eu', '-c', `
+    refreshed=false
+    ready=${installed}
+    ffmpeg() { [[ $ready == 1 ]]; }
+    ffprobe() { [[ $ready == 1 && ${haveProbe} == 1 ]]; }
+    sudo() {
+      echo "$*"
+      if [[ $2 == update ]]; then refreshed=true; return 0; fi
+      [[ $refreshed == true ]] || return 1
+      ready=1
+    }
+    ${script}
+  `], { encoding: 'utf8' });
+  const warm = exercise(1, 1), cold = exercise(0, 1);
+  assert.equal(warm.status, 0, warm.stderr);
+  assert.doesNotMatch(warm.stdout, /apt-get/);
+  assert.equal(cold.status, 0, cold.stderr);
+  assert.match(cold.stdout, /apt-get update/);
+  assert.equal(cold.stdout.match(/apt-get install/g)?.length, 2);
+  assert.notEqual(exercise(1, 0).status, 0);
+});
+
+test('shard coverage retains process maps and rejects incomplete, stale or damaged inputs', async t => {
+  const { mkdir } = await import('node:fs/promises');
+  const { pathToFileURL } = await import('node:url');
+  const { pack, merge, compare } = await import('../../../scripts/ci/shard-coverage.mjs');
+  const dir = await mkdtemp(join(tmpdir(), 'coverage-shards-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const input = join(dir, 'test-results'), v8 = join(input, 'v8');
+  const context = { root: process.cwd(), sha: 'a'.repeat(40), run: '123', attempt: '1', artifacts: dir };
+  const testFile = 'packages/runtime/test/project-store.test.ts';
+  const code = pathToFileURL(join(process.cwd(), 'packages/runtime/src/index.ts')).href;
+  const urls = [code, pathToFileURL(join(process.cwd(), testFile)).href, 'node:fs'];
+  const raw = { result: urls.map(url => ({ url, functions: [{ functionName: '', ranges: [{ startOffset: 0, endOffset: 10, count: 1 }], isBlockCoverage: true }] })),
+    'source-map-cache': { [code]: { data: { version: 3 } } } };
+  await mkdir(v8, { recursive: true });
+  const metadata = { selectedFiles: [testFile], testedSha: context.sha, nodeVersion: process.versions.node, repositoryRoot: context.root };
+  await writeFile(join(input, 'all-metadata.json'), JSON.stringify(metadata));
+  await assert.rejects(pack(1, 1, context), /COVERAGE/);
+  const file = join(v8, 'coverage-1-123-0.json');
+  await writeFile(file, JSON.stringify({ ...raw, result: raw.result.slice(0, 1) }));
+  await assert.rejects(pack(1, 1, context), /COVERAGE/);
+  await writeFile(file, JSON.stringify(raw));
+  await pack(1, 1, context);
+  const shard = join(dir, 'shards/deterministic-shard-123-1-1');
+  await mkdir(shard, { recursive: true });
+  const payload = join(shard, 'raw-coverage.json.gz');
+  for (const name of ['coverage-manifest.json', 'all-metadata.json', 'raw-coverage.json.gz'])
+    await writeFile(join(shard, name), await readFile(join(input, name)));
+  await rm(v8, { recursive: true });
+  await assert.rejects(merge(2, context), /COVERAGE/);
+  await assert.rejects(merge(1, { ...context, sha: 'b'.repeat(40) }), /COVERAGE/);
+  const bytes = await readFile(payload);
+  await writeFile(payload, bytes.subarray(0, 8));
+  await assert.rejects(merge(1, context), /COVERAGE/);
+  await writeFile(payload, bytes);
+  await merge(1, context);
+  const report = JSON.parse(await readFile(join(v8, 'shard-1-0.json'), 'utf8'));
+  assert.deepEqual(report.result, raw.result.slice(0, 1));
+  assert.deepEqual(report['source-map-cache'], raw['source-map-cache']);
+  const { coverageOwners } = await import('../../../scripts/ci/coverage-report.mjs');
+  const summary = { testedSha: context.sha, packages: coverageOwners.map(owner => ({ owner, covered: 3, total: 5 })) };
+  for (const folder of [dir, shard]) {
+    await writeFile(join(folder, 'package-branches.json'), JSON.stringify(summary));
+    await writeFile(join(folder, 'coverage-final.json'), JSON.stringify({ [code]: { s: { 0: 2 }, f: {}, b: {} } }));
+  }
+  await compare(dir, shard, context);
+  await writeFile(join(shard, 'coverage-final.json'), JSON.stringify({ [code]: { s: { 0: 0 }, f: {}, b: {} } }));
+  await assert.rejects(compare(dir, shard, context), /COVERAGE/);
+});
+
 test('reports slow tests, seed replay diagnostics and reviewed versus unexpected skips', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'ci-detailed-reports-'));
   try {
