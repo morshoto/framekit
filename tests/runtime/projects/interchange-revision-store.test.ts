@@ -1535,3 +1535,20 @@ test("hardens trust boundaries, stale #404/#860 checks, XML validation, selectio
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("content-addressed reuse checks identical bytes and rejects a corrupt existing blob", async t => {
+  const root = await createTempDir();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const sources = await writeSampleSources(root);
+  const project = makeProjectDocument(sources);
+  const dir = join(root, "reuse-store");
+  const store = new FileInterchangeRevisionStore(dir);
+  const request = (revisionId: string) => makeBaseRequest(project, sources, { revisionId });
+  const first = await store.publish(request("first"));
+  const second = await store.publish(request("second"));
+  assert.equal(second.envelope.artifact.digest, first.envelope.artifact.digest);
+  const blob = join(dir, "artifacts", sha256Hex(first.bytes) + ".fcpxml");
+  await writeFile(blob, "corrupt");
+  await assert.rejects(store.publish(request("third")), { code: "INTERCHANGE_EVIDENCE_TAMPERED" });
+  assert.equal(await readFile(blob, "utf8"), "corrupt");
+});

@@ -127,6 +127,14 @@ export async function compare(reference, actual, ctx) {
     const coverage = await json(join(folder, 'coverage-final.json'));
     check(Object.keys(coverage).length, 'missing file coverage');
     for (const record of Object.values(coverage)) {
+      // V8 may attribute the same class span to either synthesized initializer
+      // depending on process order. Preserve both full locations, the entry ID,
+      // covered status and all user function names in the comparison.
+      for (const fn of Object.values(record.fnMap ?? {})) {
+        if (fn.name === '<instance_members_initializer>' && fn.loc?.start && fn.loc?.end) {
+          fn.name = '<static_initializer>';
+        }
+      }
       for (const kind of ['s', 'f', 'b']) for (const [key, value] of Object.entries(record[kind])) {
         const covered = n => { check(Number.isSafeInteger(n) && n >= 0, 'invalid counter'); return n > 0; };
         record[kind][key] = Array.isArray(value) ? value.map(covered) : covered(value);
