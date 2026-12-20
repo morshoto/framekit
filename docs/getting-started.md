@@ -1105,6 +1105,9 @@ per sample and 1–600 frames. The default budget covers about 30 seconds at
 Truncation, sparse sampling, transitions, intentional stillness or blur and
 smooth camera motion can obscure or mimic problems. No cue authorizes deletion.
 
+The packaged decoder requires matching video and container start times.
+Observed coverage stops at the video end even when other streams continue.
+
 For action descriptions, framing and sparse subject boxes on Apple Silicon,
 add `mlx-vlm==0.8.5` to that environment. Set `FRAMEKIT_VISUAL_MODEL_PATH` to
 an absolute, already installed, trusted local MLX vision model directory,
