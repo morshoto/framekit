@@ -19,6 +19,9 @@ export function validateVisualAnalysis(visual: VisualAnalysis, source: MediaSour
     || !sourceTimebase || !/^[1-9]\d{0,15}$/.test(sourceTimebase.value) || !/^[1-9]\d{0,15}$/.test(sourceTimebase.timescale)
     || !sampling || !requestedRange || !sampling.observedRange || !Number.isFinite(sampling.intervalSeconds) || sampling.intervalSeconds <= 0
     || !Number.isSafeInteger(sampling.maxFrames) || !Number.isSafeInteger(sampling.framesSampled) || sampling.framesSampled < 1
+    || (sampling.semanticIntervalSeconds !== undefined && (!Number.isFinite(sampling.semanticIntervalSeconds) || sampling.semanticIntervalSeconds <= 0))
+    || (sampling.semanticFramesSampled !== undefined && (!Number.isSafeInteger(sampling.semanticFramesSampled)
+      || sampling.semanticFramesSampled < 0 || sampling.semanticFramesSampled > sampling.framesSampled))
     || sampling.framesSampled > sampling.maxFrames || typeof sampling.sceneChanges !== "boolean"
     || !Array.isArray(visual.keyframes) || visual.keyframes.length !== sampling.framesSampled
     || !Array.isArray(visual.scenes) || !Array.isArray(visual.subjects)

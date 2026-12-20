@@ -421,6 +421,9 @@ export interface VisualQualityObservation extends TimeRange {
 }
 
 export interface VisualSampling {
+  /** Optional semantic cadence. Only labeled keyframes were described by a model. */
+  semanticIntervalSeconds?: number;
+  semanticFramesSampled?: number;
   intervalSeconds: number;
   maxFrames: number;
   framesSampled: number;
