@@ -88,7 +88,11 @@ test('test shards isolate test dependencies from Docs cache and measure setup ph
   assert.equal(setupMeta.inputs.scope?.default, 'all');
   const setup = setupMeta.runs.steps;
   assert.ok(setup.some(step => step.uses?.startsWith('actions/cache@') && step.if?.includes("inputs.scope == 'test'")));
-  assert.ok(setup.some(step => step.run?.includes("--filter '!@framekit/docs'")));
+  const testCache = setup.find(step => step.id === 'test-cache');
+  assert.ok(testCache.with.path.includes('apps/cli/node_modules'), 'test cache should include apps/cli/node_modules');
+  const testInstall = setup.find(step => step.run?.includes("--filter '!@framekit/docs'"));
+  assert.ok(testInstall, 'setup should run filtered frozen install');
+  assert.equal(testInstall.if, "${{ inputs.scope == 'test' }}", 'filtered frozen install must run even on cache hit');
   for (const label of ['pnpm', 'node', 'deps']) {
     assert.ok(setup.some(step => step.run?.includes(label)), `setup should measure ${label}`);
   }

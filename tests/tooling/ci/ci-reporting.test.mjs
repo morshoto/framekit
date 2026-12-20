@@ -117,6 +117,37 @@ test('FFmpeg setup verifies cached pairs and retries cold installs without trust
   assert.match(cold.stdout, /apt-get update/);
   assert.equal(cold.stdout.match(/apt-get install/g)?.length, 2);
   assert.notEqual(exercise(1, 0).status, 0);
+
+  // Real executable stubs (no shell functions) verify that broken cached wrappers
+  // are discarded before PATH/GITHUB_PATH lookup and do not shadow apt-installed tools.
+  const brokenCacheResult = spawnSync('bash', ['-eu', '-c', `
+    RUNNER_TEMP=$(mktemp -d)
+    HOME="$RUNNER_TEMP/home"
+    SYS_BIN="$RUNNER_TEMP/sys-bin"
+    GITHUB_PATH="$RUNNER_TEMP/path"
+    GITHUB_STEP_SUMMARY="$RUNNER_TEMP/summary"
+    mkdir -p "$HOME/.cache/framekit/ffmpeg/bin" "$SYS_BIN"
+    touch "$GITHUB_PATH" "$GITHUB_STEP_SUMMARY"
+    printf '#!/usr/bin/env bash\nexit 1\n' > "$HOME/.cache/framekit/ffmpeg/bin/ffmpeg"
+    printf '#!/usr/bin/env bash\nexit 1\n' > "$HOME/.cache/framekit/ffmpeg/bin/ffprobe"
+    chmod +x "$HOME/.cache/framekit/ffmpeg/bin/ffmpeg" "$HOME/.cache/framekit/ffmpeg/bin/ffprobe"
+    sudo() {
+      echo "$*"
+      if [[ $2 == install ]]; then
+        printf '#!/usr/bin/env bash\necho system-ffmpeg\n' > "$SYS_BIN/ffmpeg"
+        printf '#!/usr/bin/env bash\necho system-ffprobe\n' > "$SYS_BIN/ffprobe"
+        chmod +x "$SYS_BIN/ffmpeg" "$SYS_BIN/ffprobe"
+      fi
+    }
+    uname() { echo Darwin; }
+    PATH="$SYS_BIN:$PATH"
+    ${script}
+    test ! -e "$HOME/.cache/framekit/ffmpeg"
+    ! grep -q "framekit/ffmpeg" "$GITHUB_PATH"
+    rm -rf "$RUNNER_TEMP"
+  `], { encoding: 'utf8' });
+  assert.equal(brokenCacheResult.status, 0, brokenCacheResult.stderr);
+  assert.match(brokenCacheResult.stdout, /apt-get install/);
 });
 
 test('shard coverage retains process maps and rejects incomplete, stale or damaged inputs', async t => {
