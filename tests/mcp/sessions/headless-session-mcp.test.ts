@@ -1111,7 +1111,7 @@ test("headless event search pins visual intervals and refuses stale media or pro
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "event-search-test", version: "1" });
   const args = { projectId: initial.project.id, sequenceId: initial.sequence.id, expectedRevision: revision,
-    mediaIds: [source.mediaId], queries: ["water pouring"], k: 3 };
+    selectRanges: true, mediaIds: [source.mediaId], queries: ["water pouring"], k: 3 };
   const search = async () => payload(await client.callTool({ name: "headless.media.events", arguments: args }));
   try {
     await server.connect(serverTransport); await client.connect(clientTransport);
@@ -1127,6 +1127,7 @@ test("headless event search pins visual intervals and refuses stale media or pro
     const hit = (await search()).events[0].results[0];
     assert.equal(hit.ref.source.sourceDigest, sourceDigest);
     assert.equal(hit.ref.kind, "visual");
+    assert.equal(hit.selection.status, "review"); // no registered duration
     assert.deepEqual([hit.start, hit.end], [0, 2]);
     drift = true;
     assert.equal((await client.callTool({ name: "headless.media.events", arguments: args })).isError, true);

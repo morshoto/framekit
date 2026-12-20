@@ -2818,6 +2818,23 @@
       "network": "none"
     },
     {
+      "path": "tests/runtime/planning/action-range.test.ts",
+      "owner": "packages/runtime",
+      "reviewed": true,
+      "tags": [
+        "unit"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "packages/runtime"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/runtime/planning/analysis-evidence.test.ts",
       "owner": "packages/runtime",
       "tags": [

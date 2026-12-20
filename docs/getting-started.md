@@ -1084,6 +1084,16 @@ and sampling limits before selecting a range. `no-match` applies only to the
 sampled descriptions. `insufficient-evidence` calls for checking unavailable
 sources or improving coverage. Neither result proves an action never occurred.
 
+Set `selectRanges: true` on `headless.media.events` to review source in/out
+points without giving timestamps. Each hit's `selection` either requests
+review or shows a frame-aligned range, handles, excluded spans and protected
+action and speech intervals. Contiguous descriptions of the same action can
+extend a selection up to a shot boundary. Quality flags are observations for
+review and never subtract footage inside that action. The frame grid uses the
+project's frame duration and requires a zero origin. Missing speech coverage
+requires listening. Re-run the query after any source, provider or revision
+change, then preview a separate edit before approving it.
+
 To pin existing provider-reported analysis, call `headless.analysis.pin` with
 `projectId`, `sequenceId`, the current `expectedRevision`, registered `mediaId`,
 `kind` (`speech`, `vad`, or `audio`), and a source-relative `range`. The tool

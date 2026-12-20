@@ -1635,6 +1635,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     description: "Find source intervals for event phrases in a brief using visual observations. Run media.understand for each registered video first. Read-only, no inference or edit approval.",
     inputSchema: { projectId: z.string().min(1), sequenceId: z.string().min(1), expectedRevision: revisionValueSchema,
       mediaIds: z.array(z.string().min(1)).min(1).max(32), queries: z.array(z.string().trim().min(1).max(160)).min(1).max(12),
+      selectRanges: z.boolean().optional().describe("Propose complete frame-aligned action ranges and context without supplying timestamps."),
       k: z.number().int().min(1).max(10).default(3) },
   }, async (input, context) => sessionResult(() => queryHeadlessEvents(requireHeadlessProjects(), options.analysisEvidence, input, context.mcpReq.signal)));
 
