@@ -95,10 +95,8 @@ qa_dir=$(mktemp -d)
 pnpm run qa:observability --output "$qa_dir/report" --published 0.3.0
 ```
 
-The `Local observability` workflow runs this check on the PR head in Linux and
-attaches `report.json` and `report.md`. A macOS job runs the sandbox probe with
-the production MCP process and verifies both the denied connection and
-successful OTLP delivery through the allowed relay without needing Docker. The command pins the checkout commit, hashes the
+Run this regression locally. The command writes `report.json` and `report.md`,
+pins the checkout commit, hashes the
 packed npm candidate, and tests both through MCP stdio. Each channel uses new
 loopback ports, a disposable Compose project and isolated Framekit state.
 The OS restricts egress for the workload and its descendants, including
@@ -622,21 +620,24 @@ short-lived token from the workload metadata server. Do not supply a key.
 
 ## Project status automation
 
-The `Assign` workflow keeps issue `Status:` labels and Project #3's Status
+The `Project status sync` workflow keeps issue `Status:` labels and Project #3's Status
 field aligned. Issue templates apply `Status: Backlog`. Opening or reopening an issue selects
 Backlog; closing selects Done. To signal local work before opening a PR, add
 `Status: In progress`. Adding a status label selects that status and removes the previous status
 label. Removing the last status label resets it to Backlog. Manual dispatch
 backfills existing issue cards, using a single status label first or seeding a
 missing label from the board. Multiple labels are reported as conflicts.
-Repository label definitions are reconciled on
+The `Assign` workflow reconciles repository label definitions on
 changes to `.github/labels/labels.json`, by `gh workflow run
-repository-labels.yml --ref main`, and on a six-hour schedule. GitHub may delay
+assign.yml --ref main -f task=labels`, and on a six-hour schedule. GitHub may delay
 or skip scheduled runs, so the schedule is not a hard recovery deadline.
+Use `gh workflow run assign.yml --ref main -f task=blockers` for the separate
+hourly blocker check. Use `gh workflow run pj-status.yml --ref main -f source=issue`
+to backfill issue status.
 
-**PR synchronization is paused.** The `PR project status` workflow currently
-accepts only manual dispatch. Check its enabled state before running it.
-The separate issue-event job in `Assign` uses the same credential. A failed
+**PR synchronization is paused.** The manual PR job in `Project status sync`
+is disabled unless the repository variable `ENABLE_PR_PROJECT_SYNC` is set to
+`true`. Issue events use the same credential independently. A failed
 authentication check can leave the board and labels out of sync.
 
 For recovery, the administrator should verify the owner and authorization
@@ -646,14 +647,14 @@ and write access to the owner's Project 3. Replace an invalid token through
 the secret settings. Never print the token or retry an authentication failure.
 HTTP 401 alone does not identify why authentication failed.
 
-Once access is restored, enable the manual workflow and run
-`gh workflow run project-pr-status.yml --ref main` for a full reconciliation.
+Once access is restored, set `ENABLE_PR_PROJECT_SYNC=true` and run
+`gh workflow run pj-status.yml --ref main -f source=pull-request` for a full reconciliation.
 Compare linked issues' labels and Project Status with current PR state.
 If a write was uncertain, read back before any further action. Restore the
 automatic triggers in a reviewed change only after the full run succeeds.
 Verify a PR event and a scheduled full run, including linked issue readback.
 
-The `PR project status` workflow updates existing open issue cards referenced
+The PR job updates existing open issue cards referenced
 in a PR body (`Refs #123`, closing keywords, same-repository qualified references
 or issue URLs), as well as GitHub's linked closing issues:
 
@@ -691,7 +692,7 @@ instead of replaying the triggering event. The workflow checks out only the
 default branch with read-only `contents` and `actions` token permissions and
 runs without installing PR dependencies.
 
-A missing secret fails the PR workflow. The issue sync job in `Assign`
+A missing secret fails the enabled PR job. The issue sync job
 warns and skips synchronization when the secret is absent. Moving a card
 on the board does not itself update its label. Automatic PR reconciliation can
 replace a manually chosen status while a related PR remains open.
@@ -948,7 +949,7 @@ any recovery. This mutex is separate from native reservations.
 
 ### CodeQL baselines for stacked pull requests
 
-The JavaScript CodeQL policy requires an analysis of the exact base branch commit. Security scans pushes to branches for this baseline; full validation and Swift scanning remain limited to main on push. Existing branches must first contain this workflow change and receive a push, or run the Security workflow manually on that branch. If the child PR scan finishes before its base scan, rerun the child's CodeQL workflow after the base scan completes. Missing or stale baseline evidence fails the policy closed. The trusted policy is loaded from the default branch, so changes to it take effect only after merging.
+The JavaScript CodeQL policy requires an analysis of the exact base branch commit. Security scans pushes to branches for this baseline; full validation and Swift scanning remain limited to main on push. Existing branches must first contain this workflow change and receive a push, or run **Security and integration checks** manually on that branch. If the child PR scan finishes before its base scan, rerun the child's CodeQL workflow after the base scan completes. Missing or stale baseline evidence fails the policy closed. The trusted policy is loaded from the default branch, so changes to it take effect only after merging.
 
 ### Pinned editorial speech subset
 
@@ -1080,7 +1081,7 @@ local audio and transcripts and should not be committed.
 
 ## Packaged runtime performance
 
-Use the **Packaged runtime benchmark** workflow for a report on one hosted runner, or run the same comparison locally with Node.js, npm, FFmpeg, ffprobe and `ps`. Use separate directories for the baseline and candidate tarballs.
+Run **Runtime benchmark** manually with `gh workflow run benchmark.yml --ref main -f baseline=0.3.0` for a report on one hosted runner, or run the same comparison locally with Node.js, npm, FFmpeg, ffprobe and `ps`. Use separate directories for the baseline and candidate tarballs.
 
 ```sh
 benchmark=$(mktemp -d)

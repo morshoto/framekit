@@ -35,16 +35,18 @@ test('Docs checks run once and cover production and beta exports', () => {
   assert.ok(command(foundation.steps, 'pnpm --filter @framekit/docs typecheck'));
   assert.equal(foundation.steps.filter(step => step.run?.startsWith('pnpm --filter @framekit/docs test ')).length, 1);
   assert.equal(exports.steps.some(step => /@framekit\/docs (typecheck|test )/.test(step.run ?? '')), false);
-  assert.deepEqual(exports.strategy.matrix.include, [
-    { profile: 'root', base_path: '' },
-    { profile: 'project', base_path: '/framekit' },
-    { profile: 'beta', base_path: '', origin: 'https://docs-beta.example.com', noindex: '1' },
-  ]);
-  assert.deepEqual(exports.env, {
-    DOCS_BASE_PATH: '${{ matrix.base_path }}',
-    DOCS_SITE_ORIGIN: '${{ matrix.origin }}',
-    DOCS_NOINDEX: '${{ matrix.noindex }}',
-  });
+  assert.deepEqual(exports.strategy.matrix.profile, ['root', 'project', 'beta']);
+  const build = exports.steps.find(step => step.uses === './.github/action/docs-build');
+  assert.equal(build.with.profile, '${{ matrix.profile }}');
+  assert.equal(build.with['browser-test'], "${{ matrix.profile != 'beta' }}");
+  const pages = config('.github/workflows/gh-pages.yml').jobs.build;
+  const publish = pages.steps.find(step => step.uses === './.github/action/docs-build');
+  assert.equal(publish.with.profile, 'project');
+  assert.equal(publish.with['browser-test'], 'false');
+  const profile = action('docs-build').find(step => step.run?.includes('DOCS_BASE_PATH'));
+  assert.match(profile.run, /project.*DOCS_BASE_PATH=\/framekit/);
+  assert.match(profile.run, /DOCS_SITE_ORIGIN=https:\/\/docs-beta.example.com/);
+  assert.match(profile.run, /DOCS_NOINDEX=1/);
   for (const job of [foundation, exports]) {
     assert.equal(job.needs, 'docs-changes');
     assert.ok(job.if.includes("needs.docs-changes.result != 'success'"));
@@ -80,7 +82,7 @@ test('Docs and package smoke retain failure diagnostics', () => {
   assert.ok(docsTests.run.includes('--reporter=junit'));
   assert.ok(foundation.some(step => step.if?.includes('always()') && step.uses?.startsWith('actions/upload-artifact@')));
   assert.ok(exports.some(step => step.if?.includes('failure()') && step.uses?.startsWith('actions/upload-artifact@')));
-  for (const file of ['docs-build.log', 'docs-export.log']) assert.ok(exports.some(step => step.shell === 'bash' && step.run?.includes('tee') && step.run.includes(file)));
+  for (const file of ['docs-build.log', 'docs-export.log']) assert.ok(action('docs-build').some(step => step.shell === 'bash' && step.run?.includes('tee') && step.run.includes(file)));
   const consumer = action('consumer-runtime');
   assert.ok(consumer.some(step => step.run?.includes('@modelcontextprotocol/sdk@1.32.2')), 'consumer smoke installs its own independent MCP client');
   assert.ok(consumer.some(step => step.run?.includes('tee') && step.run.includes('consumer-runtime.log')));
@@ -171,4 +173,23 @@ test('assign workflow schedules and serializes milestone warnings', () => {
   assert.ok(assign.on.issues.types.includes('demilestoned'));
   assert.equal(assign.jobs['warn-future-blockers'].permissions.issues, 'write');
   assert.equal(assign.jobs['warn-future-blockers'].concurrency['cancel-in-progress'], false);
+});
+
+test('runtime comparisons are manual and report semantics stay in PR checks', () => {
+  const benchmark = config('.github/workflows/benchmark.yml');
+  assert.deepEqual(Object.keys(benchmark.on), ['workflow_dispatch']);
+  assert.equal(benchmark.on.workflow_dispatch.inputs.baseline.default, '0.3.0');
+  assert.ok(command(jobs.test.steps, 'node --test scripts/benchmarks/packaged-runtime/report.test.mjs'));
+});
+
+test('release dependency setup targets the selected checkout and only deploy configures npm', () => {
+  const release = config('.github/workflows/release.yml');
+  for (const id of ['build-package', 'check-package', 'deploy', 'verify-provenance']) {
+    const steps = release.jobs[id].steps;
+    const setup = steps.find(step => step.uses === './.github/action/setup');
+    assert.equal(steps[0].with.path, undefined);
+    assert.equal(steps[0].with['persist-credentials'], false);
+    assert.equal(setup.with['working-directory'] ?? '.', id === 'verify-provenance' ? '.' : 'candidate');
+    assert.equal(setup.with['registry-url'], id === 'deploy' ? 'https://registry.npmjs.org' : undefined);
+  }
 });

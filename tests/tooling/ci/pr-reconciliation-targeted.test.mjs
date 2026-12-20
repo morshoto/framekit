@@ -258,7 +258,7 @@ test('createWorkflowRunGuard queries workflow history with shared request policy
 		reason: 'predecessor-succeeded',
 		predecessorRunNumber: 79,
 	});
-	assert.match(urls[0], /\/repos\/morshoto\/framekit\/actions\/workflows\/project-pr-status\.yml\/runs\?per_page=20$/);
+	assert.match(urls[0], /\/repos\/morshoto\/framekit\/actions\/workflows\/pj-status\.yml\/runs\?per_page=20$/);
 
 	// Permanent API error falls back cleanly to full reconciliation without throwing or leaking secrets.
 	const logs = [];
@@ -704,63 +704,44 @@ test('reconcilePullRequestStatuses escalates to full reconciliation when predece
 	assert.equal(fullCalls, 2);
 });
 
-test('PR project status workflow grants read-only actions access and passes GITHUB_ACTIONS_TOKEN on default branch', () => {
-	const workflow = load(readFileSync('.github/workflows/project-pr-status.yml', 'utf8'));
-	assert.deepEqual(workflow.permissions, { contents: 'read', actions: 'read' });
-	assert.equal(workflow.concurrency.group, 'project-pr-status');
-	assert.equal(workflow.concurrency['cancel-in-progress'], false);
-	const syncStep = workflow.jobs.sync.steps.find((step) => step.run?.includes('scripts/sync-pr-project-status.mjs'));
-	assert.equal(syncStep.env.GITHUB_ACTIONS_TOKEN, '${{ secrets.GITHUB_TOKEN }}');
-	assert.equal(syncStep.env.FRAMEKIT_PROJECT_TOKEN, '${{ secrets.GH_TOKEN_FRAMEKIT_PJ }}');
-	const checkoutStep = workflow.jobs.sync.steps.find((step) => step.uses?.startsWith('actions/checkout@'));
-	assert.equal(checkoutStep.with.ref, '${{ github.event.repository.default_branch }}');
-	assert.equal(checkoutStep.with['persist-credentials'], false);
+test('project jobs only run the shared action from a trusted checkout', () => {
+	const workflow = load(readFileSync('.github/workflows/pj-status.yml', 'utf8'));
+	assert.deepEqual(Object.keys(workflow.on), ['issues', 'workflow_dispatch']);
+	assert.deepEqual(workflow.on.workflow_dispatch.inputs.source.options, ['issue', 'pull-request']);
+	assert.equal(workflow.on.workflow_dispatch.inputs.source.default, 'issue');
+	assert.deepEqual(workflow.permissions, { contents: 'read' });
+	assert.deepEqual(Object.keys(workflow.jobs), ['sync-project-status', 'sync']);
+	for (const [id, job] of Object.entries(workflow.jobs)) {
+		const pr = id === 'sync';
+		assert.deepEqual(job.permissions, pr ? { contents: 'read', actions: 'read' } : { contents: 'read' });
+		assert.equal(job.concurrency['cancel-in-progress'], false);
+		if (pr) assert.equal(job.concurrency.group, 'project-pr-status');
+		assert.equal(job.steps.length, 2);
+		const [checkout, sync] = job.steps;
+		assert.match(checkout.uses, /^actions\/checkout@[a-f0-9]{40}$/);
+		assert.deepEqual(checkout.with, {
+			repository: '${{ github.repository }}',
+			ref: '${{ github.event.repository.default_branch }}',
+			'persist-credentials': false,
+		});
+		assert.equal(sync.uses, './.github/action/sync-project-status');
+		assert.equal(sync.with.source, pr ? 'pull-request' : 'issue');
+		assert.equal(sync.with['project-token'], '${{ secrets.GH_TOKEN_FRAMEKIT_PJ }}');
+		assert.equal(sync.with['actions-token'], pr ? '${{ secrets.GITHUB_TOKEN }}' : undefined);
+	}
 });
 
-test('privileged PR status job uses pinned actions and only trusted inputs', () => {
-	const workflow = load(readFileSync('.github/workflows/project-pr-status.yml', 'utf8'));
-	assert.deepEqual(workflow.on, { workflow_dispatch: null });
-
-	const job = workflow.jobs.sync;
-	assert.deepEqual(Object.keys(workflow.jobs), ['sync']);
-	assert.equal(job.permissions, undefined);
-	assert.equal(job.env, undefined);
-	assert.equal(workflow.env, undefined);
-	const [token, checkout, setupNode, sync] = job.steps;
-	assert.equal(job.steps.length, 4, 'only the token check, pinned setup, and trusted script may run');
-	assert.equal(token.id, 'token');
-	assert.deepEqual(token.env, { GH_TOKEN_FRAMEKIT_PJ: '${{ secrets.GH_TOKEN_FRAMEKIT_PJ }}' });
-	assert.match(checkout.uses, /^actions\/checkout@[a-f0-9]{40}$/);
-	assert.deepEqual(checkout.with, {
-		repository: '${{ github.repository }}',
-		ref: '${{ github.event.repository.default_branch }}',
-		'persist-credentials': false,
-	});
-	assert.match(setupNode.uses, /^actions\/setup-node@[a-f0-9]{40}$/);
-	assert.equal(setupNode.with.cache, undefined);
-	assert.equal(setupNode.with['package-manager-cache'], false);
-	assert.equal(sync.run, 'node scripts/sync-pr-project-status.mjs');
-});
-
-test('issue sync and manual backfill use the same trusted code boundary as PR status', () => {
-	const workflow = load(readFileSync('.github/workflows/assign.yml', 'utf8'));
-	const job = workflow.jobs['sync-project-status'];
-	assert.deepEqual(job.permissions, { contents: 'read' });
-	assert.doesNotMatch(job.if, /pull_request/);
-	assert.match(job.if, /github\.event_name == 'workflow_dispatch'/);
-	assert.match(job.if, /github\.event_name == 'issues'/);
-	assert.equal(job.concurrency['cancel-in-progress'], false);
-	const [guard, checkout, setup, sync] = job.steps;
-	assert.equal(job.steps.length, 4);
+test('project action guards pinned setup and runs only the selected sync script', () => {
+	const action = load(readFileSync('.github/action/sync-project-status/action.yml', 'utf8'));
+	assert.equal(action.runs.steps.length, 3);
+	const [guard, setup, sync] = action.runs.steps;
 	assert.equal(guard.id, 'token');
-	assert.match(checkout.uses, /^actions\/checkout@[a-f0-9]{40}$/);
-	assert.deepEqual(checkout.with, {
-		repository: '${{ github.repository }}',
-		ref: '${{ github.event.repository.default_branch }}',
-		'persist-credentials': false,
-	});
+	assert.equal(guard.env.GH_TOKEN_FRAMEKIT_PJ, '${{ inputs.project-token }}');
 	assert.match(setup.uses, /^actions\/setup-node@[a-f0-9]{40}$/);
 	assert.equal(setup.with['package-manager-cache'], false);
-	assert.equal(sync.run, 'node scripts/sync-project-status.mjs');
-	assert.equal(sync.env.FRAMEKIT_PROJECT_TOKEN, '${{ secrets.GH_TOKEN_FRAMEKIT_PJ }}');
+	for (const step of [setup, sync]) assert.equal(step.if, "steps.token.outputs.ready == 'true'");
+	assert.equal(sync.env.FRAMEKIT_PROJECT_TOKEN, '${{ inputs.project-token }}');
+	assert.equal(sync.env.GITHUB_ACTIONS_TOKEN, '${{ inputs.actions-token }}');
+	assert.match(sync.run, /issue\) node scripts\/sync-project-status\.mjs/);
+	assert.match(sync.run, /pull-request\) node scripts\/sync-pr-project-status\.mjs/);
 });

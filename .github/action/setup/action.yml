@@ -4,25 +4,37 @@ inputs:
   node-version:
     description: Contributor Node.js version.
     required: true
+  working-directory:
+    description: Checkout containing package.json and pnpm-lock.yaml
+    default: '.'
+  registry-url:
+    description: npm registry for publishing
+    default: ''
 runs:
   using: composite
   steps:
     - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      with:
+        package_json_file: ${{ inputs.working-directory }}/package.json
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
       with:
         node-version: ${{ inputs.node-version }}
         cache: pnpm
+        cache-dependency-path: ${{ inputs.working-directory }}/pnpm-lock.yaml
+        registry-url: ${{ inputs.registry-url }}
     - name: Install dependencies
       shell: bash
+      working-directory: ${{ inputs.working-directory }}
       run: pnpm install --frozen-lockfile
     - name: Record toolchain and tested commit
       shell: bash
+      working-directory: ${{ inputs.working-directory }}
       env:
-        CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        PR_HEAD: ${{ github.event.pull_request.head.sha }}
       run: |
         {
           echo '## Contributor environment'
           echo "Tested commit: $(git rev-parse HEAD)"
-          echo "Candidate commit: $CANDIDATE_SHA"
+          if [ -n "$PR_HEAD" ]; then echo "Candidate commit: $PR_HEAD"; fi
           echo "Node: $(node --version); pnpm: $(pnpm --version)"
         } >> "$GITHUB_STEP_SUMMARY"

@@ -170,7 +170,7 @@ test('release preflight rejects a dirty source checkout', () => {
 
 test('release deployment starts only by dispatch from main', async () => {
 	const workflow = await readFile(resolve(repository, '.github/workflows/release.yml'), 'utf8');
-	const prepare = await readFile(resolve(repository, '.github/workflows/prepare-release.yml'), 'utf8');
+	const prepare = await readFile(resolve(repository, '.github/workflows/release-check.yml'), 'utf8');
 	const triggers = workflow.slice(0, workflow.indexOf('permissions:'));
 	assert.match(triggers, /workflow_dispatch:/);
 	assert.doesNotMatch(triggers, /^    (push|pull_request|release|repository_dispatch):/m);
@@ -631,7 +631,7 @@ test('preparation binds only a unique empty tagpr draft to an existing reachable
 	assert.equal(patches.length, 1);
 	assert.equal(run({ prepare: () => 'formatted' }).body, 'formatted');
 	assert.deepEqual(patches[1], [42, { tag_name: tag, body: 'formatted' }]);
-	const workflow = await readFile(resolve(repository, '.github/workflows/prepare-release.yml'), 'utf8');
+	const workflow = await readFile(resolve(repository, '.github/workflows/release-check.yml'), 'utf8');
 	assert.match(workflow, /node \.github\/release\/bind-draft\.mjs[\s\S]+Dispatch release deployment/);
 });
 
@@ -673,7 +673,7 @@ console.log(JSON.stringify(responses[path]));
 });
 
 test('preparation checks the actual tagpr plan before tag creation', async () => {
-	const workflow = await readFile(resolve(repository, '.github/workflows/prepare-release.yml'), 'utf8');
+	const workflow = await readFile(resolve(repository, '.github/workflows/release-check.yml'), 'utf8');
 	assert.match(workflow, /mode: plan[\s\S]*TAGPR_PLAN: \$\{\{ steps.plan-tagpr.outputs.plan \}\}[\s\S]*scope\.mjs plan[\s\S]*mode: apply\s+plan: \$\{\{ steps.plan-tagpr.outputs.plan \}\}/);
 	assert.equal(workflow.match(/uses: Songmu\/tagpr@/g)?.length, 2);
 	assert.equal(workflow.match(/if: steps.plan-tagpr.outputs.plan != ''/g)?.length, 2);

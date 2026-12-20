@@ -78,6 +78,10 @@ jobs:
         env:
             RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
         steps:
+            - name: Check out release workflow source
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+              with:
+                  persist-credentials: false
             - name: Check out candidate SHA
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
               with:
@@ -85,16 +89,10 @@ jobs:
                   path: candidate
                   fetch-depth: 0
                   persist-credentials: false
-            - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+            - uses: ./.github/action/setup
               with:
-                  package_json_file: candidate/package.json
-            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-              with:
-                  node-version: 24.23.0
-                  cache: pnpm
-                  cache-dependency-path: candidate/pnpm-lock.yaml
-            - name: Install dependencies
-              run: pnpm install --frozen-lockfile
+                  node-version: '24.23.0'
+                  working-directory: candidate
             - name: Build release package
               run: pnpm run build:package
             - name: Pack candidate and record its source SHA in npm metadata
@@ -125,6 +123,10 @@ jobs:
         env:
             RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
         steps:
+            - name: Check out release workflow source
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+              with:
+                  persist-credentials: false
             - name: Check out candidate SHA
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
               with:
@@ -132,22 +134,15 @@ jobs:
                   path: candidate
                   fetch-depth: 0
                   persist-credentials: false
-            - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+            - uses: ./.github/action/setup
               with:
-                  package_json_file: candidate/package.json
-            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-              with:
-                  node-version: 24.23.0
-                  cache: pnpm
-                  cache-dependency-path: candidate/pnpm-lock.yaml
-            - name: Install dependencies
-              run: pnpm install --frozen-lockfile
+                  node-version: '24.23.0'
+                  working-directory: candidate
             - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
               with:
                   name: candidate-npm-${{ needs.resolve.outputs.sha }}
                   path: ${{ runner.temp }}/npm
-            - name: Install FFmpeg fixture toolchain
-              run: sudo apt-get update && sudo apt-get install --no-install-recommends -y ffmpeg
+            - uses: ./.github/action/setup-ffmpeg
             - name: Verify packaged npm installation
               run: |
                   set -euo pipefail
@@ -292,17 +287,11 @@ jobs:
                   path: candidate
                   fetch-depth: 0
                   persist-credentials: false
-            - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+            - uses: ./.github/action/setup
               with:
-                  package_json_file: candidate/package.json
-            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-              with:
-                  node-version: 24.23.0
-                  cache: pnpm
-                  cache-dependency-path: candidate/pnpm-lock.yaml
+                  node-version: '24.23.0'
+                  working-directory: candidate
                   registry-url: https://registry.npmjs.org
-            - name: Install dependencies
-              run: pnpm install --frozen-lockfile
             - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
               with:
                   name: candidate-npm-${{ needs.resolve.outputs.sha }}
@@ -458,13 +447,9 @@ jobs:
                   path: candidate
                   fetch-depth: 0
                   persist-credentials: false
-            - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
-            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+            - uses: ./.github/action/setup
               with:
-                  node-version: 24.23.0
-                  cache: pnpm
-            - name: Install dependencies
-              run: pnpm install --frozen-lockfile
+                  node-version: '24.23.0'
             - name: Verify complete release provenance
               env:
                   GH_TOKEN: ${{ github.token }}

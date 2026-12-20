@@ -141,7 +141,7 @@ export function createWorkflowRunGuard({
 	runId,
 	runNumber,
 	runAttempt = 1,
-	workflowFile = 'project-pr-status.yml',
+	workflowFile = 'pj-status.yml',
 	apiUrl = 'https://api.github.com',
 	fetchImpl = fetch,
 	log = console.log,

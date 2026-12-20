@@ -149,7 +149,7 @@ test('classifies release categories from existing labels and excludes tagpr', as
 });
 
 test('release preparation formats tagpr previews and draft release notes', async () => {
-	const workflow = await readFile(resolve(repository, '.github/workflows/prepare-release.yml'), 'utf8');
+	const workflow = await readFile(resolve(repository, '.github/workflows/release-check.yml'), 'utf8');
 	assert.match(workflow, /pull_request:\s*\n\s+types: \[opened, synchronize, reopened\]/);
 	assert.match(workflow, /startsWith\(github\.head_ref, 'tagpr-from-'\)/);
 	assert.match(workflow, /pull-requests: write/);

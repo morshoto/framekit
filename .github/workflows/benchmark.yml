@@ -1,11 +1,6 @@
-name: Packaged runtime benchmark
+name: Runtime benchmark
 
 on:
-  pull_request:
-    paths:
-      - ".github/workflows/packaged-runtime-benchmark.yml"
-      - "scripts/benchmarks/packaged-runtime/**"
-      - "observability/local/qa-workload.mjs"
   workflow_dispatch:
     inputs:
       baseline:
@@ -17,7 +12,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: packaged-runtime-benchmark-${{ github.event.pull_request.number || github.run_id }}
+  group: packaged-runtime-benchmark-${{ github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -31,13 +26,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: ./.github/action/setup
         with:
           node-version: "22.23.5"
-      - name: Install FFmpeg
-        run: sudo apt-get update && sudo apt-get install --no-install-recommends -y ffmpeg
+      - uses: ./.github/action/setup-ffmpeg
       - name: Verify report semantics
         run: node --test scripts/benchmarks/packaged-runtime/report.test.mjs
       - name: Compare baseline and candidate on the same runner
@@ -58,7 +52,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: packaged-runtime-${{ github.event.pull_request.head.sha || github.sha }}
+          name: packaged-runtime-${{ github.sha }}
           path: ${{ runner.temp }}/packaged-runtime-report/
           if-no-files-found: warn
           retention-days: 14
