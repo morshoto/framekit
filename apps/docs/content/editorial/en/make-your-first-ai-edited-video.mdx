@@ -1,23 +1,15 @@
-AI-assisted editing can start with a small, reviewable task. Framekit's headless workflow lets you inspect a proposed timeline and approve the edit before it runs. The result is a video rendered from a Framekit-owned project; it does not open or edit Final Cut Pro.
+A wide shot introduces a clockwork solar system. A close-up follows one planet, then an overhead view reveals the orbits. In this three-shot edit, the music continues through both changes of camera.
 
-## Preview the rendered output
+## Make the cut
 
-[Download the two-second sample MP4](https://raw.githubusercontent.com/morshoto/framekit/695ae4a304e028d68cb560ec6d76dbc8cbedaf29/apps/docs/public/images/first-video-cc0-output.mp4) rendered with the published Framekit v0.2.6 package. The clip is the output of the scripted workflow in the guide. It uses [Sample Flash Animation by H0iadfpwijdf](https://commons.wikimedia.org/wiki/File:Sample_Flash_Animation.webm), dedicated to the public domain under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).
+Follow [Three shots in nine seconds](/en/docs/your-first-video/#three-shots-in-nine-seconds) to generate the original Blender footage and music, install Framekit 0.3.2 and run the headless MCP client. The script specifies the order and trims. You can inspect every proposed range before committing the edit. No AI prompt or Final Cut session is needed.
 
-## Start with a verified example
+## Read the preview
 
-Follow [Your First Video](/en/docs/your-first-video/) for the maintained setup, sample media, commands, checksums, and expected results. The two-second example was checked with the published Framekit 0.2.6 package and a CC0 sample. That page also documents a separate interview walkthrough tested with Framekit 0.3.0 and real speech.
+Each source lasts four seconds. At 24 frames per second, removing 12 frames from each end leaves 72 frames per shot. Look for cuts at frames 72 and 144. If the order, ranges or output look wrong, decline the preview.
 
-## Review before editing
+## Check the result
 
-In the example, Framekit registers the sample, previews the proposed two-second timeline, and asks for confirmation. Inspect the source, timing, and output path before approving. If an operation fails or its outcome is uncertain, inspect the retained state before retrying.
+Watch the full nine seconds and listen across the two cuts. The guide includes an independent check of all 216 frames and the soundtrack against the source clips. A successful MP4 export establishes headless rendering. Final Cut import and editability require separate verification.
 
-## Verify the result
-
-Play the resulting MP4 and use the tutorial's independent `ffprobe` check. The sample's initial audio is silent; this example does not verify audible audio handling. A rendered video or generated FCPXML is not evidence that Final Cut imported the project or that its timeline is editable.
-
-## Related content
-
-- [Your First Video](/en/docs/your-first-video/) — complete instructions and evidence.
-- [Headless Editing](/en/docs/headless-editing/) — how Framekit-owned projects work.
-- [Editing Capabilities](/en/docs/editing-capabilities/) — compare supported paths and their limits.
+For a shorter setup without Blender, try the separate [two-second sample](/en/docs/your-first-video/) or explore [headless editing](/en/docs/headless-editing/).

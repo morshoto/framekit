@@ -24,7 +24,7 @@ export function getPublishedArticles(entries: Article[], locale: Locale): Articl
 }
 
 export const articles: Article[] = [
-  { locale: 'en', slug: 'make-your-first-ai-edited-video', title: 'How to make your first AI-edited video with Framekit', description: 'Review an AI-assisted editing plan and verify a headless video using Framekit.', kind: 'article', category: 'Getting started', date: '2026-12-12', version: '0.3.0', status: 'ready' },
+  { locale: 'en', slug: 'make-your-first-ai-edited-video', title: 'Three shots in nine seconds with Framekit', description: 'Preview a scripted three-shot edit and check every frame and both audio cuts with Framekit.', kind: 'article', category: 'Getting started', date: '2026-12-12', version: '0.3.2', status: 'ready' },
 ];
 export function editorialNavigation(locale: Locale) {
   return [

@@ -34,7 +34,7 @@ npx -y @morshoto/framekit@0.3.2 mcp --headless
 
 [Your First Video（英語）](./apps/docs/content/docs/en/your-first-video.mdx)では、プレビューと承認から MP4 の確認まで、ヘッドレスの例を再現できます。下の画像は同じパブリックドメイン素材と編集を使った以前の v0.2.6 ヘッドレス出力から抽出したフレームで、Final Cut の画面ではありません。素材、検証方法、バージョンはチュートリアルに記載しています。
 
-[作業の流れを確認し、サンプル MP4 をダウンロードできます（英語）](https://morshoto.github.io/framekit/en/blog/make-your-first-ai-edited-video/)。
+[Blenderの3カットで9秒の映像を作る（英語）](https://morshoto.github.io/framekit/en/blog/make-your-first-ai-edited-video/)。
 
 ![パブリックドメインのアニメーションをヘッドレス出力したフレーム](./apps/docs/public/images/first-video-cc0-output.png)
 

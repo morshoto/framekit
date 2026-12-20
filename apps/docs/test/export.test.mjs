@@ -54,15 +54,23 @@ test('exported articles and landing page render the localized GitHub star CTA', 
   assert.match(landing, /<footer[^>]*>[\s\S]*https:\/\/github\.com\/morshoto\/framekit[\s\S]*Star on GitHub[\s\S]*<\/footer>/);
 });
 
-test('both READMEs lead to the first-video article and its verified sample download', async () => {
+test('the three-shot tutorial matches the approved preview and both README links', async () => {
   const route = '/en/blog/make-your-first-ai-edited-video/';
   const prefix = process.env.DOCS_BASE_PATH || '';
-  const html = await readFile(new URL(`../out${route}index.html`, import.meta.url), 'utf8');
-  assert.match(html, /href="https:\/\/raw\.githubusercontent\.com\/morshoto\/framekit\/[a-f0-9]{40}\/apps\/docs\/public\/images\/first-video-cc0-output\.mp4"[^>]*>Download the two-second sample MP4/);
-  assert.match(html, /published Framekit v0\.2\.6 package/);
-  assert.ok(html.includes(`href="${prefix}/en/docs/your-first-video/"`));
+  const page = path => readFile(new URL('../out' + path, import.meta.url), 'utf8');
+  const article = await page(route + 'index.html');
+  const guide = await page('/en/docs/your-first-video/index.html');
+  assert.match(article, /three-shot edit/i);
+  assert.ok(article.includes('href="' + prefix + '/en/docs/your-first-video/#three-shots-in-nine-seconds"'));
+  for (const text of ['@morshoto/framekit@0.3.2', '@modelcontextprotocol/sdk@1.32.2', '216 frames', 'node edit.mjs']) {
+    assert.ok(guide.includes(text), text);
+  }
+  for (const file of ['orrery.py', 'score.py', 'build-sources.sh', 'edit.mjs', 'verify.py', 'deny-connect.cjs']) {
+    assert.ok(guide.includes('/examples/orrery/' + file), file);
+    assert.ok((await page('/examples/orrery/' + file)).length > 0);
+  }
   for (const file of ['README.md', 'README.ja.md']) {
-    const readme = await readFile(new URL(`../../../${file}`, import.meta.url), 'utf8');
-    assert.ok(readme.includes(`https://morshoto.github.io/framekit${route}`), `${file} links to the watch page`);
+    const readme = await readFile(new URL('../../../' + file, import.meta.url), 'utf8');
+    assert.ok(readme.includes('https://morshoto.github.io/framekit' + route));
   }
 });
