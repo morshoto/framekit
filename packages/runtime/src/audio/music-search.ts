@@ -68,6 +68,6 @@ export function rankMusic(query: string, features: MusicFeatures) {
   const music = features.embedding[features.classes.indexOf("Music")] ?? 0;
   const score = contributions.reduce((sum, item) => sum + item.activation * item.weight, 0) / Math.max(1, contributions.length);
   const status = !contributions.length ? "UNSUPPORTED_QUERY" : features.speechPeak >= 0.4 ? "POSSIBLE_DIALOGUE"
-    : score < 0.025 || music < 0.25 ? "LOW_CONFIDENCE" : "CANDIDATE";
+    : unmatched.length > 0 || score < 0.025 || music < 0.25 ? "LOW_CONFIDENCE" : "CANDIDATE";
   return { score, status, music, speechPeak: features.speechPeak, contributions, unmatched };
 }

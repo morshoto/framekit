@@ -18,6 +18,17 @@ test("semantic scores come from measured label-space features and expose unsuppo
   assert.equal(rankMusic("electronic", observed).status, "LOW_CONFIDENCE");
 });
 
+test("partially supported music queries cannot promote a match or hide possible dialogue", () => {
+  const supported = rankMusic("quiet", observed);
+  const partial = rankMusic("quiet moonlit", observed);
+  assert.equal(supported.status, "CANDIDATE");
+  assert.equal(partial.status, "LOW_CONFIDENCE");
+  assert.deepEqual(partial.unmatched, ["moonlit"]);
+  assert.equal(partial.score, supported.score);
+  assert.equal(rankMusic("quiet moonlit", { ...observed, speechPeak: 0.4 }).status, "POSSIBLE_DIALOGUE");
+  assert.equal(rankMusic("moonlit", observed).status, "UNSUPPORTED_QUERY");
+});
+
 test("mixed speech and weak musical evidence are not promoted to clean music", () => {
   assert.equal(rankMusic("piano", { ...observed, speechPeak: 0.95 }).status, "POSSIBLE_DIALOGUE");
   assert.equal(rankMusic("piano", { ...observed, embedding: [0, 0, 0.5, 0, 0, 0, 0] }).status, "LOW_CONFIDENCE");

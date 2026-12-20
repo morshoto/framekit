@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -6,7 +7,7 @@ import { join, resolve } from "node:path";
 import test from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { planReviewFeedback, type ReviewFeedback } from "@framekit/headless-application";
+import { HeadlessRenderReview, planReviewFeedback, type ReviewFeedback } from "@framekit/headless-application";
 import { timelineIrDigest, type TimelineIr } from "@framekit/runtime";
 
 const time = (frames: number) => ({ value: String(frames), timescale: "30" });
@@ -355,4 +356,45 @@ test("decoded review binds approvals, finds defects, rechecks and restores an ex
   assert.equal(measured.binding.planDigest,planDigest);
   assert.equal(measured.binding.timelineDigest,accepted.record.projectBinding.timelineDigest);
   assert.equal(measured.mappings[0].sourceStartFrame,90);
+});
+
+test("decoded review refuses nonzero resource clocks before reading output or source frames", async () => {
+  const revision = { id: "r1", sequence: 1, timestamp: "2026-10-05T00:00:00.000Z" };
+  const input = { ...target, expectedRevision: revision, renderId: "fixture" };
+  const mediaId = "source";
+  for (const origin of [30, -30, 0]) {
+    const timeline: TimelineIr = {
+      schemaVersion: 1, project: { id: projectId, name: "Review" }, revision,
+      sequence: { id: sequenceId, name: "Primary", durationTime: time(30), frameDuration: time(1),
+        occurrences: [{ id: "shot", name: "Shot", mediaId, track: 0, role: "video",
+          startTime: time(0), durationTime: time(30), sourceStartTime: time(60) }],
+        storyElements: [], markers: [], captions: [], titles: [] },
+      resources: [{ id: mediaId, name: "Source", source: "clip.mp4", sourceKind: "local-file", mediaKind: "video",
+        sourceDigest: "3".repeat(64), sourceRange: { start: time(origin), duration: time(150) } }],
+    };
+    const reads: number[] = [];
+    const review = new HeadlessRenderReview(async (_path, _fps, first, count) => {
+      reads.push(first);
+      return { pixels: new Uint8Array(32 * 18 * 3 * count), version: "fixture" };
+    });
+    const binding = { timelineDigest: createHash("sha256").update(JSON.stringify(timeline)).digest("hex"), briefDigest: "accepted" };
+    const record = { renderId: input.renderId, status: "passed", outcome: {
+      plan: { timeline, parameters: { frameRate: { value: "30", timescale: "1" } } }, render: { output: { path: "out.mp4" } },
+    } };
+    review.recordApproval({ committed: true, after: { timeline } } as Parameters<typeof review.recordApproval>[0], "approved");
+    review.recordRender(record as Parameters<typeof review.recordRender>[0]);
+    const projects = { inspectRender: async () => record, open: async () => ({ timeline }) };
+    const briefs = { inspectRender: async () => ({ binding }), inspect: async () => ({ record: {
+      state: "accepted", digest: binding.briefDigest, brief: { speechPolicy: { kind: "no-preference" }, sourceCoverage: [] },
+    } }) };
+    const result = review.analyze(projects as unknown as Parameters<typeof review.analyze>[0],
+      briefs as unknown as Parameters<typeof review.analyze>[1], input, new AbortController().signal);
+    if (origin !== 0) {
+      await assert.rejects(result, /RENDER_REVIEW_UNAVAILABLE: .*nonzero source origins/);
+      assert.deepEqual(reads, []);
+    } else {
+      assert.equal((await result).mappings[0]!.sourceStartFrame, 60);
+      assert.deepEqual(reads, [0, 45]); // output, then source including the half-second handle
+    }
+  }
 });

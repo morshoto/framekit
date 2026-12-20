@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { isValidElement, type ComponentProps, type ReactNode } from 'react';
 import type { MDXComponents } from 'mdx/types';
+import { EditWalkthrough } from './components/EditWalkthrough';
 import { CodeBlock } from './components/CodeBlock';
 import { Heading as TypographyHeading } from './components/Typography';
 import { withBasePath } from './lib/docs/paths';
@@ -51,6 +52,7 @@ function Code({ children }: ComponentProps<'pre'>) {
 }
 export function useMDXComponents(components: MDXComponents): MDXComponents {
 	return {
+		EditWalkthrough,
 		h2: (props) => (
 			<Heading
 				level={2}

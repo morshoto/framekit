@@ -732,8 +732,9 @@ Low sound levels alone cannot establish a safe deletion.
 
 The supported input is a zero-origin primary storyline of up to 16 straight
 cuts and 60 seconds, at matching integer rates of 12–60 fps, without titles,
-transforms, audio effects or connected layers. FFmpeg runs locally. Review is
-partial. Caption timing, mix balance and subjective judgments remain outside
+transforms, audio effects or connected layers. All resources must use a
+zero source origin, including unplaced sources checked for required actions.
+FFmpeg runs locally. Review is partial. Caption timing, mix balance and subjective judgments remain outside
 these checks. Review any proposed `feedback` before sending it to
 `headless.feedback.preview`. Only explicitly approve a new preview after
 checking affected and downstream clips. Re-render to a new path, accept the
@@ -1409,9 +1410,11 @@ returns `UNAVAILABLE`.
 The index stores a vector of mean class activations, keyed by source,
 requested range, model, labels, decoder, preprocessing and library versions.
 Query terms select the strongest matching class each (weight 1 for a direct
-word, 0.6 for a related concept). The score averages these contributions.
-Inspect unsupported terms, possible speech (peak ≥0.4) and weak matches
-(score <0.025 or music activation <0.25). Mood associations are approximate.
+word, 0.6 for a related concept). The score averages matched contributions.
+Partially supported queries and weak matches (score <0.025 or music
+activation <0.25) return `LOW_CONFIDENCE`. Possible speech (peak ≥0.4)
+takes precedence as `POSSIBLE_DIALOGUE` for any matched query. Inspect
+the unmatched terms before relying on approximate mood associations.
 Listen before using a candidate in a music plan.
 
 #### Preview a beat-aligned cut

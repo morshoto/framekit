@@ -117,6 +117,9 @@ export class HeadlessRenderReview {
       sequence.captions?.length
     )
       unavailable("Use a straight-cut, zero-origin sequence up to 60 seconds without overlays.");
+    // Match the renderer, including unplaced resources used for required-action checks.
+    if (timeline.resources.some((resource) => BigInt(resource.sourceRange?.start.value ?? "0") !== 0n))
+      unavailable("Cannot review nonzero source origins against file-local frames.");
     const clips = sequence.occurrences.filter((c) => c.enabled !== false).sort((a, b) => frame(a.startTime) - frame(b.startTime));
     if (
       !clips.length ||
