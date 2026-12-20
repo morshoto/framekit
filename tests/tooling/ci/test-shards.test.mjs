@@ -173,3 +173,34 @@ test('pack lock serializes processes with different TMPDIR values against the sa
     await rm(dirB, { recursive: true, force: true });
   }
 });
+
+test('pack lock never evicts an aged live owner and recovers dead owners safely', async () => {
+  const { createHash } = await import('node:crypto');
+  const { mkdir, mkdtemp, readFile, rm, writeFile } = await import('node:fs/promises');
+  const { join } = await import('node:path');
+  const { withPackLock } = await import('../../../tests/distribution/package-artifact-helper.ts');
+  const repo = await mkdtemp(join('/tmp', 'pack-lock-ownership-'));
+  const lockDir = join('/tmp', `framekit-npm-pack-${createHash('sha256').update(repo).digest('hex').slice(0, 12)}.lock`);
+  try {
+    // 1. Aged live owner must never be evicted.
+    await mkdir(lockDir);
+    const liveOwner = { pid: process.pid, token: 'live-aged-token', startedAt: Date.now() - 200_000 };
+    await writeFile(join(lockDir, 'owner.json'), JSON.stringify(liveOwner));
+    await assert.rejects(
+      withPackLock(async () => {}, repo, { timeoutMs: 250 }),
+      /EEXIST|timed out/i,
+    );
+    assert.deepEqual(JSON.parse(await readFile(join(lockDir, 'owner.json'), 'utf8')), liveOwner);
+    await rm(lockDir, { recursive: true, force: true });
+
+    // 2. Dead owner is safely evicted.
+    await mkdir(lockDir);
+    await writeFile(join(lockDir, 'owner.json'), JSON.stringify({ pid: 999_999_999, token: 'dead-token', startedAt: Date.now() }));
+    let entered = false;
+    await withPackLock(async () => { entered = true; }, repo, { timeoutMs: 2000 });
+    assert.equal(entered, true);
+  } finally {
+    await rm(lockDir, { recursive: true, force: true });
+    await rm(repo, { recursive: true, force: true });
+  }
+});
