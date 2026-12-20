@@ -77,9 +77,9 @@ const pages: Page[] = [
     ja: { title: 'フィクスチャのセットアップ', description: '開発環境でフィクスチャサーバーを起動し、応答を確認します。', status: 'ready', translatedFrom: '944db29708dae18d2ae0b174c11dc9ea1a18943ec87cb8aeb0207181b2f2213e' },
   } },
   { slug: 'examples', section: 'guides', order: 3, translations: {
-    en: { title: 'Examples', description: 'Explore safe, practical Framekit workflows.', status: 'ready' },
+    en: { title: 'Examples', description: 'Play a 15-second coffee film and compare its shots and a spoken phrase with their sources.', status: 'ready' },
     // The added English-only tutorial link has no Japanese destination.
-    ja: { title: 'サンプル', description: '接続の診断、フィクスチャの起動、手元のメディアの編集を試します。', status: 'ready', translatedFrom: '66ff8945e7533e2c96e2ec78270e086a918abef00763e49f6165cfb446c9ffd2', acknowledgedSource: 'fec48ffdd99c306d12898dc2962edadccf03067dab3782a2cea29e58898aae7a' },
+    ja: { title: 'サンプル', description: 'コーヒーの15秒映像と朗読を再生して、編集前後の違いを確認します。', status: 'ready', translatedFrom: '06abded9e2122796189c6a42660181d039a3cb687aee5fe6f7c7f4cad40c86ce' },
   } },
   { slug: 'troubleshooting', section: 'guides', order: 4, translations: {
     en: { title: 'Troubleshooting', description: 'Diagnose symptoms and recover safely.', status: 'ready' },

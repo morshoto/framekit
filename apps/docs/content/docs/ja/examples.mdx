@@ -1,3 +1,22 @@
+## コーヒーを淹れる15秒の映像
+
+> コーヒーを淹れる様子を、美しい15秒の映像にしてください。高級コーヒーの広告に使えるように、映像に一貫性を持たせてください。Framekit のロゴや文字は入れないでください。
+
+エージェントが豆を挽いてからカップに注ぐまでの流れを提案し、Framekit が4つの区間を選びました。最初の編集では注ぎ始めが欠けたため、ポットを傾けるところから残しました。自分のプロジェクトで使うときは、選んだ素材と制作方針を確認し、編集内容をプレビューで承認してから適用します。
+
+本編を再生し、カットを選んで元の映像と見比べてください。再生すると Wikimedia から公開素材を読み込みます。
+
+<EditWalkthrough locale="ja" />
+
+色の付いた部分の最初と最後の単語に耳を傾けてください。どちらのボタンでも同じ録音を使い、フレーズの前後にある短い無音部分で切っています。子音が欠けていないか、次のフレーズの声が混ざっていないかを確認してください。
+
+このデモは、音楽を加える前の編集をブラウザーで再現します。後の編集では、無音から急に音が出るのを和らげるため、注ぐ音を残しながら音楽を通して流しました。表示時刻は毎秒24フレームの編集に基づきます。480p版の頭出しで一瞬止まったり、1フレームほどずれたりすることがあります。
+
+### 素材と利用条件
+
+- Shokuiku Cuisine の [Brewing Coffee with Moka Alessi and Peugeot Bresil Mill](https://commons.wikimedia.org/wiki/File:Brewing_Coffee_with_Moka_Alessi_and_Peugeot_Bresil_Mill_-_ASMR_Coffee_Making.webm) と Snicel 69 の [Forest walking and outdoor cooking Slovenia](https://commons.wikimedia.org/wiki/File:Forest_walking_and_outdoor_cooking_slovenia.webm) は [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) で公開されています。映像を一部抜粋し、速度変更や消音を行いました。
+- エイブラハム・リンカーンの[ゲティスバーグ演説](https://commons.wikimedia.org/wiki/File:LibriVox_-_Everrett_Copy_of_the_Gettysburg_Address_-_Michael_Scherer.ogg)は Michael Scherer が LibriVox で朗読した[パブリックドメイン](https://creativecommons.org/publicdomain/mark/1.0/)の音源です。元の録音の時刻を使って切り出しています。
+
 ## 接続状態を調べる
 
 MCP クライアントから `connection.status`、`editor.inspect` の順に呼び出して、バックエンドと使える機能を確認します。実行したい操作を `editing.route` に指定し、返された経路と選択理由を確認してください。

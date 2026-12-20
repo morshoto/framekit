@@ -718,13 +718,51 @@ test("FCPXML publisher allows only one process to recover a stale library reserv
   }));
 
   const workerSource = `
-    import { access, mkdir, writeFile } from "node:fs/promises";
+    import assert from "node:assert/strict";
+    import { constants } from "node:fs";
+    import { access, mkdir, open, readFile, writeFile } from "node:fs/promises";
     import { join } from "node:path";
     import { FcpxmlDocumentAdapter, FinalCutProjectPublisher } from "@framekit/final-cut";
     const { sourcePath, targetLibraryPath, rendezvous, workerId } = process.env;
     const marker = (name) => join(rendezvous, name);
     const exists = async (path) => { try { await access(path); return true; } catch { return false; } };
     const pause = () => new Promise((resolve) => setTimeout(resolve, 10));
+    // A race loser can encounter any of three guards. Exercise each independently
+    // before releasing all six contenders against the same abandoned reservation.
+    const { liveTarget, liveLock } = process.env;
+    const readCanonicalSnapshot = async () => new FcpxmlDocumentAdapter(sourcePath, undefined, {
+      allowMissingImmutableIdsForReadback: true,
+    }).readProject();
+    const protectedPublisher = new FinalCutProjectPublisher({
+      readCanonicalSnapshot,
+      enabled: true,
+      sourcePath,
+      executor: async () => assert.fail("live owner must never be displaced"),
+      targetBinding: async () => ({ projectId: "protected", sequenceId: "protected" }),
+      liveState: async () => ({ revision: { id: "before", sequence: 1, timestamp: new Date(0).toISOString() } }),
+    });
+    for (const scenario of ["reserved", "dispatch-attempted", "recovery-in-progress"]) {
+      const phase = scenario === "dispatch-attempted" ? scenario : "reserved";
+      const pid = scenario === "reserved" ? process.ppid : 2_000_000_000;
+      const before = JSON.stringify({ reservationId: "live-" + workerId, phase, targetLibraryPath: liveTarget, pid });
+      await writeFile(liveLock, before);
+      // Match the adapter's exclusive Darwin descriptor lock (O_EXLOCK) or Linux sentinel.
+      const lock = scenario === "recovery-in-progress"
+        ? await open(liveLock + ".recovery", process.platform === "darwin" ? constants.O_CREAT | constants.O_RDWR | 0x20 : "wx", 0o600)
+        : undefined;
+      try {
+        await assert.rejects(protectedPublisher.publishNewProject({
+          sourceTransactionId: "txn-live-" + scenario + workerId,
+          artifactPath: sourcePath,
+          artifactDigest: ${JSON.stringify(digest(source))},
+          targetLibraryPath: liveTarget,
+          confirm: true, confirmVerification: true,
+        }), /PUBLISH_TARGET_LIBRARY_RESERVED/);
+        assert.equal(await readFile(liveLock, "utf8"), before);
+      } finally {
+        await lock?.close();
+      }
+    }
     await writeFile(marker("ready-" + workerId), "ready");
     while (!(await exists(marker("start")))) await pause();
     let stateCalls = 0;
@@ -740,9 +778,7 @@ test("FCPXML publisher allows only one process to recover a stale library reserv
         return "imported";
       },
       targetBinding: async () => ({ projectId: "project-" + workerId, sequenceId: "sequence-" + workerId, libraryPath: targetLibraryPath }),
-      readCanonicalSnapshot: async () => new FcpxmlDocumentAdapter(sourcePath, undefined, {
-        allowMissingImmutableIdsForReadback: true,
-      }).readProject(),
+      readCanonicalSnapshot,
       liveState: async () => stateCalls++ === 0
         ? { revision: { id: "before-" + workerId, sequence: 1, timestamp: new Date(0).toISOString() } }
         : {
@@ -765,12 +801,17 @@ test("FCPXML publisher allows only one process to recover a stale library reserv
     }
   `;
   const workerCount = 6;
+  const liveOwners = await Promise.all(Array.from({ length: workerCount }, async (_, index) => {
+    const liveTarget = join(await realpath(directory), `Active Library ${index}.fcpbundle`);
+    const liveLock = await reservationPathFor(liveTarget);
+    return { liveTarget, liveLock };
+  }));
   let closedWorkers = 0;
   const workers = Array.from({ length: workerCount }, (_, index) => {
     const workerId = String(index);
     const child = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "--eval", workerSource], {
       cwd: process.cwd(),
-      env: { ...process.env, sourcePath, targetLibraryPath, rendezvous, workerId },
+      env: { ...process.env, sourcePath, targetLibraryPath, rendezvous, workerId, ...liveOwners[index] },
       stdio: ["ignore", "pipe", "pipe"],
     });
     let output = "";
