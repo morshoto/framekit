@@ -1147,6 +1147,13 @@ existing transforms or intervals with no supported frame yield gaps,
 without interpolation. The proposal cannot execute animated transforms
 and leaves the project unchanged. Re-pin after a trim or reorder.
 
+When the subject nearly fills the crop width, `contextAlternative` can
+suggest room for an interacting subject from the next sample within one
+second. It requires overlapping boxes in the same sampled shot and keeps
+both centers inside the inset. Check the referenced sample time and
+clipped edges. This option does not establish simultaneous visibility or
+fill tracking gaps. Geometry assumes square pixels.
+
 #### Speech and audio provider identity
 
 Pin speech and audio provider/model revisions with
