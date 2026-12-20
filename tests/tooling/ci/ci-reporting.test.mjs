@@ -151,6 +151,20 @@ test('shard coverage retains process maps and rejects incomplete, stale or damag
     await writeFile(join(folder, 'coverage-final.json'), JSON.stringify({ [code]: { s: { 0: 2 }, f: {}, b: {} } }));
   }
   await compare(dir, shard, context);
+  const classCoverage = (folder, name, line, hits) => writeFile(join(folder, 'coverage-final.json'), JSON.stringify({
+    [code]: { s: { 0: 2 }, f: { 0: hits }, b: {}, fnMap: { 0: { name, line, loc: {
+      start: { line, column: 0 }, end: { line: line + 5, column: 1 },
+    } } } },
+  }));
+  await classCoverage(dir, '<static_initializer>', 10, 3);
+  await classCoverage(shard, '<instance_members_initializer>', 10, 1);
+  await compare(dir, shard, context);
+  for (const [name, line, hits] of [['userMethod', 10, 1], ['<instance_members_initializer>', 11, 1],
+    ['<instance_members_initializer>', 10, 0]]) {
+    await classCoverage(shard, name, line, hits);
+    await assert.rejects(compare(dir, shard, context), /COVERAGE/);
+  }
+  await writeFile(join(dir, 'coverage-final.json'), JSON.stringify({ [code]: { s: { 0: 2 }, f: {}, b: {} } }));
   await writeFile(join(shard, 'coverage-final.json'), JSON.stringify({ [code]: { s: { 0: 0 }, f: {}, b: {} } }));
   await assert.rejects(compare(dir, shard, context), /COVERAGE/);
 });

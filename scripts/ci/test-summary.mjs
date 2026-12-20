@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 // Node emits per-file summaries as well as the cumulative result. Emit one
 // final JSON document, including after a watch session, so it stays parseable.
 export default async function* summary(events) {
+  const completions = [];
   let matchedTests = 0;
   let final;
   const timings = new Map();
@@ -23,7 +24,10 @@ export default async function* summary(events) {
       }
       timings.set(path, row);
     }
-    if (type === 'test:summary' && data.file !== undefined) matchedTests += data.counts.tests;
+    if (type === 'test:summary' && data.file !== undefined) {
+      matchedTests += data.counts.tests;
+      completions.push({ file: data.file, success: data.success, counts: data.counts });
+    }
     if (type === 'test:summary' && data.file === undefined) final = data;
     if ((type === 'test:pass' || type === 'test:fail') && data.details?.type === 'test' && !/\.test\.(ts|mjs)$/.test(data.name)) {
       const record = { name: data.name, file: data.file, duration_ms: data.details.duration_ms ?? 0 };
@@ -36,5 +40,5 @@ export default async function* summary(events) {
     }
     if (type === 'test:diagnostic' && /^(?:Replay:|\{"seed":)/.test(data.message)) reproductions.push(data.message);
   }
-  if (final) yield JSON.stringify({ ...final, timings: [...timings.values()], matchedTests, slowest, skips, reproductions }, null, 2) + '\n';
+  if (final) yield JSON.stringify({ ...final, timings: [...timings.values()], matchedTests, completions, slowest, skips, reproductions }, null, 2) + '\n';
 }

@@ -4405,6 +4405,25 @@ test("native Final Cut bounds a blocking timeline preflight AppleEvent", async (
   assert.equal(aborted, true);
   assert.equal(inspected.available, false);
   assert.equal(inspected.error?.code, "FINAL_CUT_NATIVE_APPLE_EVENT_TIMEOUT");
+
+  // A response arriving exactly at the preflight deadline must not trigger
+  // another poll. Exercise this path without relying on runner scheduling.
+  let clock = 0;
+  let calls = 0;
+  const expiring = new FinalCutNativeAutomationAdapter({
+    enabled: true,
+    now: () => clock,
+    sleep: async () => { assert.fail("deadline already reached"); },
+    nativePreflightTimeoutMs: 100,
+    executor: async () => {
+      calls++;
+      clock = 100;
+      throw new Error("FINAL_CUT_NATIVE_APPLE_EVENT_TIMEOUT: deadline reached");
+    },
+  });
+  const focused = await expiring.focusTimeline();
+  assert.equal(focused.error?.code, "FINAL_CUT_NATIVE_APPLE_EVENT_TIMEOUT");
+  assert.equal(calls, 1);
 });
 
 test("native UI transactions pause and resume live connection supervision", async () => {

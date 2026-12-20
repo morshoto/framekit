@@ -1028,7 +1028,16 @@
       "platforms": [
         "any"
       ],
-      "network": "none"
+      "network": "none",
+      "expectedSkips": [
+        {
+          "name": "positioned title export conforms to the installed FCPXML DTD",
+          "reason": "requires installed Final Cut Pro FCPXML 1.11 DTD",
+          "platforms": [
+            "any"
+          ]
+        }
+      ]
     },
     {
       "path": "tests/adapters/final-cut/project-catalog-reconciliation.test.ts",
@@ -4258,6 +4267,24 @@
       "dependsOn": [
         "scripts"
       ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/tooling/ci/test-shards.test.mjs",
+      "owner": "scripts/ci",
+      "reviewed": true,
+      "tags": [
+        "unit",
+        "documentation"
+      ],
+      "evidence": "unit",
+      "dependsOn": [
+        "scripts"
+      ],
+      "requires": [],
       "platforms": [
         "any"
       ],

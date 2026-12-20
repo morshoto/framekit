@@ -640,3 +640,37 @@ test("local HTTP exporter pins localhost to a loopback address and drops redirec
   assert.deepEqual(result, { ok: false, dropped: true, statusCode: 307 });
   assert.equal(requests, 1);
 });
+
+test("shutdown honors exhaustion before drain and between exporter invocation and waiting", async t => {
+  for (const expireBeforeDrain of [true, false]) {
+    let now = 0;
+    const budgets: number[] = [];
+    const telemetry = createTelemetry({
+      mode: "local",
+      exportIntervalMs: 0,
+      shutdownTimeoutMs: 80,
+      collectProcessMetrics: false,
+      exporter: {
+        async export() { return { ok: true }; },
+        async shutdown(remainingMs) {
+          budgets.push(remainingMs!);
+          now = 80;
+          throw new Error("late exporter error");
+        },
+      },
+    });
+    const clock = t.mock.method(performance, "now", () => {
+      const current = now;
+      if (expireBeforeDrain) now = 80;
+      return current;
+    });
+    try {
+      await telemetry.shutdown();
+      await telemetry.shutdown();
+      assert.deepEqual(budgets, [expireBeforeDrain ? 0 : 80]);
+      assert.equal(telemetry.getDiagnostics().active, false);
+    } finally {
+      clock.mock.restore();
+    }
+  }
+});

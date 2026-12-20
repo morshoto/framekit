@@ -212,3 +212,18 @@ test("unknown, unpermitted, expired and future statuses allow local eligibility"
     assert.ok(await store.recordCompletion({ ...completion(week), githubStatus }));
   }
 });
+
+test("a contended open that exhausts the lock budget returns before sleeping", async t => {
+  const { store, statePath, lockPath } = await fixture(t);
+  await writeFile(lockPath, "owner", { mode: 0o600 });
+  let reads = 0;
+  const clock = t.mock.method(performance, "now", () => reads++ === 0 ? 0 : STAR_PROMPT_POLICY.storage.maxLockWaitMs);
+  try {
+    assert.equal(await store.recordCompletion(completion()), undefined);
+    assert.equal(reads, 2);
+  } finally {
+    clock.mock.restore();
+  }
+  assert.equal(await readFile(lockPath, "utf8"), "owner");
+  await assert.rejects(readFile(statePath), { code: "ENOENT" });
+});

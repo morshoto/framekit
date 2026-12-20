@@ -186,7 +186,9 @@ test("CI exercises the Linux Nix fixture bootstrap and stdio smoke", async () =>
   assert.match(workflow, /nix develop \.\/nix/);
   assert.match(workflow, /doctor dev --profile fixture/);
   assert.doesNotMatch(workflow, /pnpm run test:fixtures/);
-  assert.match(workflow, /validation-level: deterministic/);
+  assert.ok(workflow.includes("uses: ./.github/action/test-shard"));
+  assert.ok(workflow.includes("uses: ./.github/action/test-aggregate"));
+  assert.match(workflow, /needs: test-shards/);
   assert.match(workflow, /pnpm run smoke:fixture-mcp/);
   assert.equal(packageJson.scripts?.["smoke:fixture-mcp"], "node scripts/fixture-mcp-smoke.mjs");
   assert.match(nixReadme, /pnpm install --frozen-lockfile/);

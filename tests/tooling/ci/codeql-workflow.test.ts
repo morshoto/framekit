@@ -741,7 +741,7 @@ test('pull request CI is consolidated in local composite actions', async () => {
 	const workflow = await readRepositoryFile('.github/workflows/ci.yml');
 	const expectedJobs = [
 		['lint', 'Lint / static checks', './.github/action/lint-static'],
-		['test', 'Unit / integration tests', './.github/action/test'],
+		['test', 'Unit / integration tests', './.github/action/test-aggregate'],
 		['consumer-runtime', 'Published package consumer minimum', './.github/action/consumer-runtime'],
 		['swift', 'Swift type-check', './.github/action/swift'],
 	] as const;
