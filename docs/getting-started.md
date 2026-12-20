@@ -1069,13 +1069,64 @@ native Final Cut occurrence identity or continuous filesystem fencing.
 
 To pin existing provider-reported analysis, call `headless.analysis.pin` with
 `projectId`, `sequenceId`, the current `expectedRevision`, registered `mediaId`,
-`kind` (`speech`, `vad`, or `audio`), and a source-relative `range`. The tool
+`kind` (`speech`, `vad`, `visual`, or `audio`), and a source-relative `range`. The tool
 returns a content-addressed `ref` containing source, provider, revision, range,
 and artifact identities. It checks the registered source, current project, and configured analyzer descriptor;
 missing, incomplete, inferred, or conflicting analysis is rejected. Re-analyze when the source, provider, or coverage changes; pin again for the
 current project revision.
 Pinning is not an edit approval, native occurrence proof, or proof of an edited
 mix; editing workflows must verify the reference again at their own boundary.
+
+#### Local visual observations
+
+For a registered headless video, use `media.understand` with `projectId` and
+`mediaId`. In the server environment, point `FRAMEKIT_VISUAL_ANALYZER` to
+the packaged executable `dist-package/apps/mcp-server/runtime/local-visual-backend.py`.
+Use an isolated Python 3.12 environment on the server's `PATH`. For example,
+from the installed package directory:
+
+```sh
+python3.12 -m venv .visual
+. .visual/bin/activate
+python -m pip install av==19.1.0 numpy==2.5.5
+export FRAMEKIT_VISUAL_ANALYZER="$PWD/dist-package/apps/mcp-server/runtime/local-visual-backend.py"
+export FRAMEKIT_VISUAL_ANALYZER_VERSION="visual-1+pyav-19.1.0+numpy-2.5.5"
+export FRAMEKIT_VISUAL_ANALYZER_MODEL_ID=signal-v1
+export FRAMEKIT_VISUAL_INTERVAL_SECONDS=0.125 FRAMEKIT_VISUAL_MAX_FRAMES=240
+export FRAMEKIT_VISUAL_SCENE_CHANGES=1
+```
+
+This opt-in local provider samples the first video stream of a single-stream,
+unrotated video with known origin. It reports source-clock keyframes, possible
+shot changes, movement and review cues for low detail, focus changes, reversing
+camera shake, unstable setup, and still tails. Rate limits are 0.05–30 seconds
+per sample and 1–600 frames. The default budget covers about 30 seconds at
+8 Hz. Actual presentation times and `sampling.observedRange` are authoritative.
+Truncation, sparse sampling, transitions, intentional stillness or blur and
+smooth camera motion can obscure or mimic problems. No cue authorizes deletion.
+
+For action descriptions, framing and sparse subject boxes on Apple Silicon,
+add `mlx-vlm==0.8.5` to that environment. Set `FRAMEKIT_VISUAL_MODEL_PATH` to
+an absolute, already installed, trusted local MLX vision model directory,
+`FRAMEKIT_VISUAL_ANALYZER_MODEL_ID` to its name and exact revision and append
+the inference library version to `FRAMEKIT_VISUAL_ANALYZER_VERSION`.
+Update these declarations when changing the command, model or dependencies.
+The tested Apache-2.0 model was `mlx-community/Qwen3.8-27B-4bit` at
+`10c35caafbb80f7dc6a7a432cdd11af10a6d4818`. It needs about 20 GB of
+memory. No weights ship or download at runtime. Allow a longer server and
+client deadline for inference, for example `FRAMEKIT_ANALYZER_TIMEOUT_MS=420000`.
+The model samples at `FRAMEKIT_VISUAL_SEMANTIC_SECONDS` (default 1, range
+0.05–60) and at detected shot changes. Missing dependencies or failed
+descriptions leave measured evidence available with explicit limitations.
+Only labeled keyframes were semantically described. Treat labels, normalized
+top-left boxes, inferred spans and model confidence as hypotheses.
+
+Use `headless.analysis.pin` with `kind: "visual"` inside the observed range.
+The artifact references sampled observations, not verified frame coverage.
+Cancellation stops the configured visual process. Standard project edits still
+require their own preview and approval.
+
+#### Speech and audio provider identity
 
 Pin speech and audio provider/model revisions with
 `FRAMEKIT_SPEECH_ANALYZER_VERSION` and `FRAMEKIT_AUDIO_ANALYZER_VERSION`.

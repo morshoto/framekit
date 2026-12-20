@@ -1108,7 +1108,7 @@ export interface McpServerOptions {
   headlessBriefs?: HeadlessCreativeBriefService;
   headlessDecisionPlans?: HeadlessDecisionPlanService;
   analysisEvidence?: { index: SemanticMediaIndexStore; artifacts: AnalysisArtifactStore;
-    currentProvider(kind: "speech" | "vad" | "audio"): AnalyzerDescriptor | undefined | Promise<AnalyzerDescriptor | undefined> };
+    currentProvider(kind: "speech" | "vad" | "audio" | "visual"): AnalyzerDescriptor | undefined | Promise<AnalyzerDescriptor | undefined> };
   telemetry?: FramekitTelemetry;
   editorMode?: TelemetryEditorMode;
 }
@@ -2696,7 +2696,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       mediaId: z.string().min(1),
       range: rangeSchema.optional(),
     },
-  }, async ({ mediaId, range }) => jsonResult(await runtime.analyzeVisual(mediaId, range)));
+  }, async ({ mediaId, range }, context) => jsonResult(await runtime.analyzeVisual(mediaId, range, context.mcpReq.signal)));
 
   const planReferences = new DecisionPlanReferences();
   registerValidatedTool(server, "headless.decision.plan", {
@@ -3032,7 +3032,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   registerValidatedTool(server, "headless.analysis.pin", {
     description: "Pin registered source evidence for headless.decision.plan at the current revision. First run speech.analyze, audio.analyze or media.understand with projectId. Pinning does not authorize edits.",
     inputSchema: { projectId: z.string().min(1), sequenceId: z.string().min(1), expectedRevision: revisionValueSchema,
-      mediaId: z.string().min(1), kind: z.enum(["speech", "vad", "audio"]), range: rangeSchema },
+      mediaId: z.string().min(1), kind: z.enum(["speech", "vad", "audio", "visual"]), range: rangeSchema },
   }, async ({ projectId, sequenceId, expectedRevision, mediaId, kind, range }) => sessionResult(async () => {
     if (!options.analysisEvidence) throw new Error("ANALYSIS_UNAVAILABLE: evidence storage is not configured");
     const projects = requireHeadlessProjects();
@@ -3081,8 +3081,8 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   registerValidatedTool(server, "media.understand", {
     description: "Return combined speech, audio, and visual understanding for one media item in the selected editor project or a named headless project.",
     inputSchema: { mediaId: z.string().min(1), projectId: z.string().min(1).optional() },
-  }, async ({ mediaId, projectId }) => {
-    if (!projectId) return jsonResult(await runtime.understandMedia(mediaId));
+  }, async ({ mediaId, projectId }, context) => {
+    if (!projectId) return jsonResult(await runtime.understandMedia(mediaId, context.mcpReq.signal));
     return sessionResult(async () => {
       const projects = requireHeadlessProjects();
       const project = await projects.open(projectId);
@@ -3092,7 +3092,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       return runtime.understandMediaInProject(mediaId, projectSnapshotFromTimelineIr(project.timeline), async () => {
         const current = await projects.open(projectId);
         if (JSON.stringify(current.timeline.revision) !== JSON.stringify(project.timeline.revision)) throw new Error("STALE_CONTEXT: project changed during media analysis");
-      });
+      }, context.mcpReq.signal);
     });
   });
 
