@@ -27,6 +27,8 @@ export function planBeatCut(timeline: TimelineIr, rhythm: MusicRhythm, input: Be
     || seq.occurrences.some(o => o.enabled === false || o.attachedTo || (o.track > 0 && o.role !== "music"))
     || seq.storyElements.length || seq.captions.length || seq.transitions?.length || seq.titles?.length
     || BigInt(seq.frameGridOrigin?.value ?? "0") !== 0n) return skipped("UNSUPPORTED_LAYOUT");
+  const bed = timeline.resources.find(r => r.id === music.mediaId);
+  if (!bed || BigInt(bed.sourceRange?.start.value ?? "0") !== 0n) return skipped("UNSUPPORTED_RESOURCE_ORIGIN");
   if (rhythm.confidence < 0.8 || !rhythm.beats.length) return skipped("UNRELIABLE_PULSE");
   if (!Number.isSafeInteger(input.maxShiftFrames) || input.maxShiftFrames < 1 || input.maxShiftFrames > 120
     || input.protectedRanges.some(r => !Number.isSafeInteger(r.startFrame) || !Number.isSafeInteger(r.endFrame)

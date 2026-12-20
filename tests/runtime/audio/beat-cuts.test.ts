@@ -36,6 +36,9 @@ test("a measured source beat proposes an exact contiguous roll without changing 
 });
 
 test("beat candidates abstain on insufficient handles, protected actions, speech or weak evidence", () => {
+  const shifted = structuredClone(timeline);
+  shifted.resources[2]!.sourceRange = { start: t(3), duration: t(120) };
+  assert.deepEqual(planBeatCut(shifted, rhythm, request), { status: "skipped", reason: "UNSUPPORTED_RESOURCE_ORIGIN" });
   assert.equal(planBeatCut(timeline, { ...rhythm, confidence: 0.2 }, request).status, "skipped");
   for (const kind of ["speech", "action"] as const) {
     assert.equal(planBeatCut(timeline, rhythm, { ...request, protectedRanges: [{ kind, startFrame: 31, endFrame: 35 }] }).status, "skipped");
