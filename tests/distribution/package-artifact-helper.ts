@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { chmod, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { after } from "node:test";
@@ -11,7 +11,7 @@ import { promisify } from "node:util";
 export const exec = promisify(execFile);
 export const repository = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
-const LOCK_STALE_MS = 180_000;
+const ORPHAN_DIR_GRACE_MS = 30_000;
 
 function sharedLockRoot(): string {
   // run-tests-with-isolated-home.mjs overrides TMPDIR per run, so use /tmp on POSIX
@@ -29,28 +29,52 @@ function isProcessAlive(pid: number): boolean {
   }
 }
 
-async function clearIfStale(lockDir: string): Promise<void> {
+async function readOwner(lockDir: string): Promise<{ pid?: number; token?: string; startedAt?: number } | undefined> {
   try {
-    const owner = JSON.parse(await readFile(join(lockDir, "owner.json"), "utf8")) as { pid?: number; startedAt?: number };
-    const ageMs = Date.now() - (owner.startedAt ?? 0);
-    if ((owner.pid !== undefined && !isProcessAlive(owner.pid)) || ageMs > LOCK_STALE_MS) {
-      await rm(lockDir, { recursive: true, force: true });
-    }
+    return JSON.parse(await readFile(join(lockDir, "owner.json"), "utf8")) as { pid?: number; token?: string; startedAt?: number };
   } catch {
-    const info = await stat(lockDir).catch(() => undefined);
-    if (info && Date.now() - info.mtimeMs > LOCK_STALE_MS) {
-      await rm(lockDir, { recursive: true, force: true });
-    }
+    return undefined;
   }
 }
 
-export async function withPackLock<T>(fn: () => Promise<T>, targetRepo = repository): Promise<T> {
+async function clearIfStale(lockDir: string): Promise<void> {
+  const owner = await readOwner(lockDir);
+  if (owner?.pid !== undefined) {
+    // Never evict a verified live owner regardless of age.
+    if (isProcessAlive(owner.pid)) return;
+  } else {
+    const info = await stat(lockDir).catch(() => undefined);
+    if (!info || Date.now() - info.mtimeMs <= ORPHAN_DIR_GRACE_MS) return;
+  }
+  const staleDir = `${lockDir}.stale-${randomUUID()}`;
+  try {
+    await rename(lockDir, staleDir);
+  } catch {
+    return;
+  }
+  // Re-verify after atomic rename in case a live owner replaced the directory concurrently.
+  const movedOwner = await readOwner(staleDir);
+  if (movedOwner?.pid !== undefined && isProcessAlive(movedOwner.pid)) {
+    await rename(staleDir, lockDir).catch(() => undefined);
+    return;
+  }
+  await rm(staleDir, { recursive: true, force: true });
+}
+
+export async function withPackLock<T>(
+  fn: () => Promise<T>,
+  targetRepo = repository,
+  options: { timeoutMs?: number } = {},
+): Promise<T> {
   const lockDir = join(sharedLockRoot(), `framekit-npm-pack-${createHash("sha256").update(targetRepo).digest("hex").slice(0, 12)}.lock`);
-  const deadline = Date.now() + 120_000;
+  const token = randomUUID();
+  const deadline = Date.now() + (options.timeoutMs ?? 120_000);
   while (true) {
     try {
       await mkdir(lockDir);
-      await writeFile(join(lockDir, "owner.json"), JSON.stringify({ pid: process.pid, startedAt: Date.now() }));
+      const tmpOwner = join(lockDir, `owner.${token}.tmp`);
+      await writeFile(tmpOwner, JSON.stringify({ pid: process.pid, token, startedAt: Date.now() }));
+      await rename(tmpOwner, join(lockDir, "owner.json"));
       break;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST" || Date.now() >= deadline) throw error;
@@ -61,7 +85,10 @@ export async function withPackLock<T>(fn: () => Promise<T>, targetRepo = reposit
   try {
     return await fn();
   } finally {
-    await rm(lockDir, { recursive: true, force: true });
+    const current = await readOwner(lockDir);
+    if (current?.token === token) {
+      await rm(lockDir, { recursive: true, force: true });
+    }
   }
 }
 
