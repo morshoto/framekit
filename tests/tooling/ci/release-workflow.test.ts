@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
@@ -487,22 +487,32 @@ esac
 	}
 });
 
-test('only the exact 0.3.2 candidate permits artifact-only distribution', async () => {
-	const { releaseScope } = await import('../../../.github/release/scope.mjs' as string);
+test('only approved versions can resolve a distribution scope', async () => {
+	const { releaseScope, checkPolicy } = await import('../../../.github/release/scope.mjs' as string);
 	const sha = 'a'.repeat(40);
-	assert.equal(releaseScope('v0.3.2', sha, '0.3.2'), 'artifact-only');
-	for (const version of ['0.3.1', '0.3.3', '1.0.0']) {
-		assert.equal(releaseScope('v' + version, sha, version), 'full');
-		assert.throws(() => releaseScope('v' + version, sha, version, 'artifact-only'));
+	for (const version of ['0.3.2', '0.3.3']) {
+		const tag = 'v' + version;
+		assert.equal(releaseScope(tag, sha, version), 'artifact-only');
+		for (const scope of ['', 'full', 'unknown']) assert.throws(() => releaseScope(tag, sha, version, scope));
+		for (const invalid of ['', '0'.repeat(40), sha.slice(1), 'z'.repeat(40), [sha]]) {
+			assert.throws(() => releaseScope(tag, invalid, version));
+		}
 	}
-	for (const scope of ['', 'full', 'unknown']) assert.throws(() => releaseScope('v0.3.2', sha, '0.3.2', scope));
-	for (const args of [['v0.3.2', '', '0.3.2'], ['v0.3.2', sha, '0.3.1'], ['v0.3.2-rc', sha, '0.3.2-rc']]) {
-		assert.throws(() => releaseScope(...args));
+	for (const version of ['0.3.1', '0.3.4', '1.0.0', '0.3.3-rc']) {
+		assert.throws(() => releaseScope('v' + version, sha, version));
 	}
+	assert.throws(() => releaseScope('v0.3.3', sha, '0.3.2'));
+	// Exercise full without granting any historical version a fresh deployment.
+	const historical = { tag: 'v0.3.1', scope: 'full' };
+	assert.equal(checkPolicy(historical, 'v0.3.1'), 'full');
+	assert.throws(() => checkPolicy(historical, 'v0.3.3'));
+	assert.throws(() => checkPolicy({ ...historical, scope: 'unknown' }, 'v0.3.1'));
 });
 
 test('artifact-only publication and retries require accurate notes and zero attachments', async () => {
-	const { assertArtifactRelease, artifactNotes } = await import('../../../.github/release/scope.mjs' as string);
+	const { assertArtifactRelease: validate, artifactNotesFor } = await import('../../../.github/release/scope.mjs' as string);
+	const artifactNotes = artifactNotesFor('v0.3.2');
+	const assertArtifactRelease = (release: unknown, requirePublic: boolean) => validate(release, requirePublic, 'v0.3.2');
 	const body = '<!-- Release notes generated -->\n\n<!-- Framekit formatted release notes -->\n\n## Summary\n\n' + artifactNotes + '\n\n## Changelog\n';
 	const draft = { tag_name: 'v0.3.2', draft: true, prerelease: false, assets: [], body };
 	for (const bad of ['<!--\n' + artifactNotes + '\n-->', body + '## Summary\nNative included', body.replace(artifactNotes, 'Native included') + artifactNotes]) {
@@ -533,20 +543,27 @@ test('artifact-only publication and retries require accurate notes and zero atta
 });
 
 test('artifact notes replace stale generated scope exactly once and preserve the changelog', async () => {
-	const { artifactNotes } = await import('../../../.github/release/scope.mjs' as string);
+	const { artifactNotesFor, assertArtifactRelease } = await import('../../../.github/release/scope.mjs' as string);
+	const artifactNotes = artifactNotesFor('v0.3.3');
 	const format = (input: string) => {
 		const result = spawnSync(process.execPath, ['scripts/format-release-notes.mjs'], {
-			cwd: repository, env: { RELEASE_VERSION: 'v0.3.2' }, input, encoding: 'utf8',
+			cwd: repository, env: { RELEASE_VERSION: 'v0.3.3' }, input, encoding: 'utf8',
 		});
 		assert.equal(result.status, 0, result.stderr);
 		return result.stdout;
 	};
-	const source = "<!-- Release notes generated -->\n## What's Changed\n* fix: example by @user in https://github.com/example/repo/pull/1\n\n**Full Changelog**: https://github.com/example/repo/compare/v0.3.1...v0.3.2\n";
+	const source = "<!-- Release notes generated -->\n## What's Changed\n* fix: example by @user in https://github.com/example/repo/pull/1\n\n**Full Changelog**: https://github.com/example/repo/compare/v0.3.2...v0.3.3\n";
 	const result = format(source);
 	assert.equal(result.split(artifactNotes).length, 2);
 	assert.match(result, /## Changelog[\s\S]*\[#1\]/);
 	assert.equal(format(result.replace(artifactNotes, 'Stale summary')), result);
 	assert.equal(format(result), result);
+	const release = { tag_name: 'v0.3.3', draft: false, prerelease: false, assets: [], body: result };
+	assertArtifactRelease(release, true, 'v0.3.3');
+	assert.throws(() => assertArtifactRelease(release, true, 'v0.3.2'));
+	for (const name of ['FramekitFinalCutWorkflow-0.3.3.zip', 'FramekitFinalCutWorkflow-0.3.3.zip.sha256']) {
+		assert.throws(() => assertArtifactRelease({ ...release, assets: [{ name }] }, true, 'v0.3.3'));
+	}
 });
 
 test('artifact deploy still requires Swift policy, checked package and explicit native exclusion', async () => {
@@ -621,19 +638,19 @@ test('preparation binds only a unique empty tagpr draft to an existing reachable
 test('draft binding CLI checks remote tag identity and ancestry before its only PATCH', async (t) => {
 	const directory = await mkdtemp(join(tmpdir(), 'framekit-draft-'));
 	t.after(() => rm(directory, { recursive: true, force: true }));
-	await writeFile(join(directory, 'package.json'), '{"version":"1.2.3"}');
+	await writeFile(join(directory, 'package.json'), '{"version":"0.3.3"}');
 	await writeFile(join(directory, 'gh'), `#!/usr/bin/env node
 const fs = require('node:fs');
 const args = process.argv.slice(2);
 const path = args.find(arg => arg.startsWith('repos/mock/project/'))?.slice(19);
 const sha = process.env.GITHUB_SHA;
-const draft = { id: 1, name: 'v1.2.3', draft: true, prerelease: false, assets: [],
-  tag_name: fs.existsSync('writes') ? 'v1.2.3' : 'untagged-9cf8399e5b27b2efd8a4', target_commitish: sha };
+const draft = { id: 1, name: 'v0.3.3', draft: true, prerelease: false, assets: [],
+  tag_name: fs.existsSync('writes') ? 'v0.3.3' : 'untagged-9cf8399e5b27b2efd8a4', target_commitish: sha };
 if (args.includes('PATCH')) fs.appendFileSync('writes', JSON.stringify([args, JSON.parse(fs.readFileSync(0, 'utf8'))]));
 const responses = {
   'releases?per_page=100': [[draft]],
   'releases/1': draft,
-  'git/ref/tags/v1.2.3': { object: { type: 'tag', sha: 'b'.repeat(40) } },
+  'git/ref/tags/v0.3.3': { object: { type: 'tag', sha: 'b'.repeat(40) } },
   ['git/tags/' + 'b'.repeat(40)]: { object: { type: 'commit', sha: process.env.BAD_TAG || sha } },
   ['compare/' + sha + '...main?per_page=1']: { merge_base_commit: { sha: process.env.BAD_BASE || sha } }
 };
@@ -642,7 +659,7 @@ console.log(JSON.stringify(responses[path]));
 `, { mode: 0o755 });
 	const run = (changes = {}) => spawnSync(process.execPath, [join(repository, '.github/release/bind-draft.mjs')], {
 		cwd: directory, encoding: 'utf8', env: { PATH: directory + ':' + process.env.PATH,
-			GITHUB_REPOSITORY: 'mock/project', GITHUB_SHA: 'a'.repeat(40), RELEASE_TAG: 'v1.2.3', ...changes },
+			GITHUB_REPOSITORY: 'mock/project', GITHUB_SHA: 'a'.repeat(40), RELEASE_TAG: 'v0.3.3', ...changes },
 	});
 	for (const change of [{ BAD_TAG: 'c'.repeat(40) }, { BAD_BASE: 'd'.repeat(40) }]) {
 		assert.match(run(change).stderr, /does not resolve to the expected commit/);
@@ -650,7 +667,134 @@ console.log(JSON.stringify(responses[path]));
 	}
 	const result = run();
 	assert.equal(result.status, 0, result.stderr);
-	assert.match(result.stdout, /Verified draft 1 for v1\.2\.3/);
+	assert.match(result.stdout, /Verified draft 1 for v0\.3\.3/);
 	assert.deepEqual(JSON.parse(await readFile(join(directory, 'writes'), 'utf8')),
-		[['api', 'repos/mock/project/releases/1', '--method', 'PATCH', '--input', '-', '--silent'], { tag_name: 'v1.2.3' }]);
+		[['api', 'repos/mock/project/releases/1', '--method', 'PATCH', '--input', '-', '--silent'], { tag_name: 'v0.3.3' }]);
+});
+
+test('preparation checks the actual tagpr plan before tag creation', async () => {
+	const workflow = await readFile(resolve(repository, '.github/workflows/prepare-release.yml'), 'utf8');
+	assert.match(workflow, /mode: plan[\s\S]*TAGPR_PLAN: \$\{\{ steps.plan-tagpr.outputs.plan \}\}[\s\S]*scope\.mjs plan[\s\S]*mode: apply\s+plan: \$\{\{ steps.plan-tagpr.outputs.plan \}\}/);
+	assert.equal(workflow.match(/uses: Songmu\/tagpr@/g)?.length, 2);
+	assert.equal(workflow.match(/if: steps.plan-tagpr.outputs.plan != ''/g)?.length, 2);
+});
+
+test('offline release checks bind the plan, target, package and public readback to the same candidate', async (t) => {
+	const directory = await mkdtemp(join(tmpdir(), 'framekit-scope-'));
+	t.after(() => rm(directory, { recursive: true, force: true }));
+	const sha = 'c'.repeat(40);
+	const tag = 'v0.3.3';
+	const manifest = { name: '@morshoto/framekit', version: '0.3.3', gitHead: sha };
+	const { artifactNotesFor } = await import('../../../.github/release/scope.mjs' as string);
+	const release = { id: 7, tag_name: tag, target_commitish: sha, draft: true, prerelease: false, assets: [],
+		body: '<!-- Framekit formatted release notes -->\n\n## Summary\n\n' + artifactNotesFor(tag) + '\n\n## Changelog\n' };
+	await writeFile(join(directory, 'package.json'), JSON.stringify(manifest));
+	await writeFile(join(directory, 'git'), `#!/bin/sh
+case "$*" in
+  rev-parse*) echo "$GITHUB_SHA" ;;
+  merge-base*) exit 0 ;;
+  show*package.json) cat package.json ;;
+  show*plugin.json) echo '{"name":"framekit","version":"0.3.3"}' ;;
+  *) touch unexpected; exit 9 ;;
+esac
+`, { mode: 0o755 });
+	await writeFile(join(directory, 'gh'), `#!/bin/sh
+case "$*" in
+  "api --paginate --slurp repos/mock/project/releases?per_page=100") printf "%s" "[[$RELEASE]]" ;;
+  "api repos/mock/project/releases/7") printf "%s" "$RELEASE" ;;
+  *) touch unexpected; exit 9 ;;
+esac
+`, { mode: 0o755 });
+	const run = (script: string, args: string[], env = {}) => spawnSync(process.execPath,
+		[join(repository, '.github/release', script + '.mjs'), ...args], {
+			cwd: directory, encoding: 'utf8',
+			env: { PATH: directory + ':' + process.env.PATH, GITHUB_SHA: sha, GITHUB_REPOSITORY: 'mock/project',
+				GITHUB_OUTPUT: 'output', GITHUB_STEP_SUMMARY: 'summary', RELEASE: JSON.stringify(release),
+				RELEASE_ID: '7', RELEASE_TAG: tag, RELEASE_SHA: sha, RELEASE_SCOPE: 'artifact-only',
+				TAGPR_PLAN: JSON.stringify({ tag, commit_sha: sha }), ...env },
+		});
+	const plan = run('scope', ['plan']);
+	assert.equal(plan.status, 0, plan.stderr);
+	assert.match(plan.stdout, /v0\.3\.3 [c]{40} artifact-only/);
+	for (const change of [{ tag: 'v0.3.4' }, { tag: 'v0.3.2' }, { commit_sha: 'b'.repeat(40) }]) {
+		assert.notEqual(run('scope', ['plan'], { TAGPR_PLAN: JSON.stringify({ tag, commit_sha: sha, ...change }) }).status, 0);
+	}
+	assert.equal(run('scope', ['inspect', tag, sha]).status, 0);
+	assert.match(run('scope', ['--help']).stdout, /inspect/);
+	for (const change of [{ target_commitish: 'b'.repeat(40) }, { assets: [{ name: 'old.zip' }] }, { body: '' }]) {
+		assert.notEqual(run('target', [], { RELEASE: JSON.stringify({ ...release, ...change }) }).status, 0);
+	}
+	await assert.rejects(readFile(join(directory, 'output')), { code: 'ENOENT' });
+	const target = run('target', []);
+	assert.equal(target.status, 0, target.stderr);
+	assert.equal(await readFile(join(directory, 'output'), 'utf8'), 'scope=artifact-only\nid=7\ntag=' + tag + '\nsha=' + sha + '\n');
+
+	const files = ['package/package.json', 'package/bin/framekit.mjs',
+		'package/dist-package/apps/mcp-server/src/main.js', 'package/dist-package/apps/mcp-server/src/build-identity.json'];
+	for (const file of files) {
+		await mkdir(dirname(join(directory, file)), { recursive: true });
+		await writeFile(join(directory, file), '');
+	}
+	const pack = async (gitHead: string) => {
+		await writeFile(join(directory, files[0]), JSON.stringify({ ...manifest, gitHead }));
+		await writeFile(join(directory, files[3]), JSON.stringify({ schemaVersion: 1, version: '0.3.3', commit: sha }));
+		assert.equal(spawnSync('tar', ['-czf', 'candidate.tgz', ...files], { cwd: directory }).status, 0);
+	};
+	const check = (env = {}) => run('scope', ['package', 'candidate.tgz'], { NPM_PUBLISHED: 'false', ...env });
+	await pack('d'.repeat(40));
+	assert.notEqual(check().status, 0);
+	await pack(sha);
+	assert.equal(check().status, 0);
+	assert.equal(check({ NPM_PUBLISHED: 'true' }).status, 0);
+	const published = JSON.stringify({ ...release, draft: false });
+	assert.notEqual(check({ RELEASE: published }).status, 0);
+	assert.equal(check({ RELEASE: published, NPM_PUBLISHED: 'true' }).status, 0);
+	assert.notEqual(run('scope', ['public']).status, 0);
+	assert.equal(run('scope', ['public'], { RELEASE: published }).status, 0);
+	for (const env of [{ RELEASE_SCOPE: 'full' }, { RELEASE_SCOPE: 'unknown' }, { NPM_PUBLISHED: '' },
+		{ RELEASE_SHA: 'e'.repeat(40) }, { RELEASE: JSON.stringify({ ...release, id: 9 }) },
+		{ RELEASE: JSON.stringify({ ...release, assets: [{ name: 'old.zip.sha256' }] }) }]) {
+		assert.notEqual(check(env).status, 0);
+	}
+	for (const action of ['prepare', 'attach', 'public']) {
+		assert.match(run('artifacts', [action, '.', '.'], { RELEASE_SCOPE: 'full' }).stderr, /Conflicting release scope/);
+	}
+	await assert.rejects(readFile(join(directory, 'unexpected')), { code: 'ENOENT' });
+});
+
+test('release helper requires verified run evidence on anonymous recovery', async (t) => {
+	const directory = await mkdtemp(join(tmpdir(), 'framekit-verify-'));
+	t.after(() => rm(directory, { recursive: true, force: true }));
+	const helper = join(repository, '.agents/skills/verify-release/scripts/verify-release.sh');
+	const sha = 'e'.repeat(40);
+	await writeFile(join(directory, 'npm'), '#!/bin/sh\n[ "$1" = view ] || exit 1\necho "0.3.3"\n', { mode: 0o755 });
+	await writeFile(join(directory, 'gh'), `#!/bin/sh
+case "$*" in
+  api*commits*) echo "$SHA" ;;
+  api*ref/tags*) echo '{}' ;;
+  "release view"*) printf '%s' "$RELEASE" ;;
+  "run list"*"--commit"*) echo '[]' ;;
+  # The matching recovery is on the next page after unrelated dispatches.
+  "run list"*"--limit 30"*) echo 56 ;;
+  "api --paginate repos/mock/project/actions/workflows/release.yml/runs?per_page=100"*"Resume pending release"*) echo 56; echo 42 ;;
+  "run download"*)
+    for dir in "$@"; do :; done
+    mkdir -p "$dir"
+    printf '%s' "$REPORT" > "$dir/provenance.json" ;;
+  *) exit 12 ;;
+esac
+`, { mode: 0o755 });
+	const report = { evidenceType: 'framekit-release-provenance', scope: 'artifact-only', releaseTag: 'v0.3.3',
+		target: { commit: sha }, workflowRun: { databaseId: 42, checkedOutTagSha: sha }, nativePackagingResult: 'skipped',
+		releaseReady: true, goNoGo: 'GO' };
+	const run = (change = {}, assets: unknown[] = []) => spawnSync('bash', [helper, 'mock/project', '0.3.3', '@morshoto/framekit'], {
+		cwd: directory, encoding: 'utf8', env: { PATH: directory + ':' + process.env.PATH, SHA: sha,
+			RELEASE: JSON.stringify({ tagName: 'v0.3.3', targetCommitish: sha, isDraft: false, isPrerelease: false, assets }),
+			REPORT: JSON.stringify({ ...report, ...change }) },
+	});
+	const result = run();
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /PASS recovery_run=42/);
+	assert.notEqual(run({ nativePackagingResult: 'success' }).status, 0);
+	assert.notEqual(run({}, [{ name: 'old.zip' }]).status, 0);
 });

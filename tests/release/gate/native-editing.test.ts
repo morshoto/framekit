@@ -216,25 +216,28 @@ test("every headed workflow requires a stable occurrence identity", () => {
 });
 
 test("release provenance verifies aligned versions, tag, workflow, npm, and checksums", () => {
-  const report = assessReleaseProvenance({
-    packageManifest: { name: "@morshoto/framekit", version: "0.1.6", private: false },
-    pluginManifest: { name: "framekit", version: "0.1.6" },
-    serverVersion: "0.1.6",
-    releaseTag: "v0.1.6",
-    githubRelease: { tagName: "v0.1.6", draft: false },
+  const verify = (version: string) => assessReleaseProvenance({
+    packageManifest: { name: "@morshoto/framekit", version, private: false },
+    pluginManifest: { name: "framekit", version },
+    serverVersion: version,
+    releaseTag: `v${version}`,
+    githubRelease: { tagName: `v${version}`, draft: false },
     workflow: { status: "completed", conclusion: "success", headSha: "c".repeat(40), tagSha: "c".repeat(40) },
-    npmVersion: "0.1.6",
+    npmVersion: version,
     nativeAssets: [
-      { name: "FramekitFinalCutWorkflow-0.1.6.zip", sha256: "d".repeat(64) },
+      { name: `FramekitFinalCutWorkflow-${version}.zip`, sha256: "d".repeat(64) },
       {
-        name: "FramekitFinalCutWorkflow-0.1.6.zip.sha256",
+        name: `FramekitFinalCutWorkflow-${version}.zip.sha256`,
         sha256: "e".repeat(64),
-        content: `${"d".repeat(64)}  FramekitFinalCutWorkflow-0.1.6.zip\n`,
+        content: `${"d".repeat(64)}  FramekitFinalCutWorkflow-${version}.zip\n`,
       },
     ],
   });
 
+  const report = verify("0.1.6");
   assert.equal(report.releaseReady, true);
+  assert.equal(verify("0.3.4").releaseReady, false);
+  assert.equal(verify("0.3.3").releaseReady, false);
   assert.ok(report.checks.every((check) => check.status === "verified"));
 });
 
@@ -564,7 +567,7 @@ test("release job evidence survives failed-job reruns and selects the newest exe
   ], 'Deploy')?.conclusion, 'failure');
 });
 
-test("artifact provenance requires a skipped signing job and an empty public inventory only for v0.3.2", () => {
+test("artifact provenance requires a skipped signing job and an empty public inventory for each approved artifact version", () => {
   const verify = (version: string, signing: string, assets: Array<{ name: string }>) => assessReleaseProvenance({
     packageManifest: { name: "@morshoto/framekit", version },
     pluginManifest: { name: "framekit", version },
@@ -579,5 +582,9 @@ test("artifact provenance requires a skipped signing job and an empty public inv
   assert.equal(verify("0.3.2", "skipped", []), true);
   assert.equal(verify("0.3.2", "success", []), false);
   assert.equal(verify("0.3.2", "skipped", [{ name: "old.zip" }]), false);
-  assert.equal(verify("0.3.3", "skipped", []), false);
+  assert.equal(verify("0.3.3", "skipped", []), true);
+  assert.equal(verify("0.3.3", "success", []), false);
+  assert.equal(verify("0.3.3", "unavailable", []), false);
+  assert.equal(verify("0.3.3", "skipped", [{ name: "old.zip.sha256" }]), false);
+  assert.equal(verify("0.3.4", "skipped", []), false);
 });

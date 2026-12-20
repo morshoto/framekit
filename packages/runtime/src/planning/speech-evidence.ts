@@ -103,7 +103,7 @@ export function reviewedSpeechBounds(words: SpeechWord[], segments: SpeechSegmen
     while (first < words.length && words[first]!.end <= segment.start) first++;
     for (let i = first; i < words.length && words[i]!.start < segment.end; i++) {
       const {start,end} = words[i]!;
-      if (segment.start - start > 0.35 || end - segment.end > 0.35
+      if (segment.start - start > 0.35 + 1e-9 || end - segment.end > 0.35 + 1e-9
         || start < (segments[index-1]?.end ?? 0) || end > (segments[index+1]?.start ?? Infinity)
         || protectedRanges.some(range => range.start < end && start < range.end)) continue;
       const expanded = result[index]!;

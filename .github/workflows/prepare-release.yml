@@ -28,9 +28,29 @@ jobs:
                   token: ${{ secrets.TAGPR_TOKEN }}
                   persist-credentials: false
 
-            - id: run-tagpr
-              name: Run tagpr
+            # Plan mode still updates the next PR on ordinary pushes. On a
+            # merged release PR it returns the proposed tag without tagging.
+            - id: plan-tagpr
+              name: Prepare PR or plan release
               uses: Songmu/tagpr@047aec4b6c0ce166f52958b5a97f5a3d927fd65b # v1
+              with:
+                  mode: plan
+              env:
+                  GITHUB_TOKEN: ${{ secrets.TAGPR_TOKEN }}
+
+            - name: Check proposed release against trusted policy
+              if: steps.plan-tagpr.outputs.plan != ''
+              env:
+                  TAGPR_PLAN: ${{ steps.plan-tagpr.outputs.plan }}
+              run: node .github/release/scope.mjs plan
+
+            - id: run-tagpr
+              if: steps.plan-tagpr.outputs.plan != ''
+              name: Apply checked release plan
+              uses: Songmu/tagpr@047aec4b6c0ce166f52958b5a97f5a3d927fd65b # v1
+              with:
+                  mode: apply
+                  plan: ${{ steps.plan-tagpr.outputs.plan }}
               env:
                   GITHUB_TOKEN: ${{ secrets.TAGPR_TOKEN }}
 

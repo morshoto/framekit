@@ -64,7 +64,7 @@ export async function paceSelectedTake(
     const range = sound.sequenceRange;
     const margin = touches(range,left.sequenceRange) ? {start:left.sequenceRange.end,end:range.end}
       : touches(range,right.sequenceRange) ? {start:range.start,end:right.sequenceRange.start} : undefined;
-    if (!reviewedWords || !margin || margin.end-margin.start > 0.15 || (sound.segment.confidence ?? 1) < 0.8) {
+    if (!reviewedWords || !margin || margin.end-margin.start > 0.15 + 1e-9 || (sound.segment.confidence ?? 1) < 0.8) {
       return keep("possible-speech","Speech may extend past the transcript.");
     }
     const check = await checkQuietRange(margin,mapping,source,read);

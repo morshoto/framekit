@@ -2389,13 +2389,14 @@ test("reviewed quiet VAD padding can inform pacing while every detected speech f
   try {
     const words=["First.","um","next."].map((text,index)=>({text,start:1+index*2,end:1.5+index*2,confidence:0.99}));
     const speech=words.map(({start,end})=>({kind:"speech" as const,start,end}));
-    speech[0]!.end += 0.1;
-    speech[2]!.start -= 0.1;
+    speech[0]!.end = 1.65;
+    // 5 - 4.85 is fractionally greater than 0.15 in binary floating point.
+    speech[2]!.start = 4.85;
     await f.index.save({...f.record,speech:{...f.record.speech,words,vadSegments:speech}});
     const speechRef=await pinAnalysisEvidence(f.index,f.artifacts,f.request.speechContext,verifyLocalMediaSource);
     const vadRef=await pinAnalysisEvidence(f.index,f.artifacts,f.request.vadContext,verifyLocalMediaSource);
-    const run=async (reviewed:boolean,peak:number,protectedPause=false) => {
-      const reviewedSpeech=reviewed ? {words,originalArtifactDigest:speechRef.artifactDigest,
+    const run=async (reviewed:boolean,peak:number,protectedPause=false,reviewedWords=words) => {
+      const reviewedSpeech=reviewed ? {words:reviewedWords,originalArtifactDigest:speechRef.artifactDigest,
         digest:"sha256:"+"1".repeat(64),reviewedPlanDigest:"sha256:"+"2".repeat(64)} : undefined;
       const input={...f.request,speechRef,vadRef,reviewedSpeech,takeReview:{}};
       const review=await createEditDecisionPlan(input,f.artifacts,verifyLocalMediaSource,f.briefStore);
@@ -2417,8 +2418,24 @@ test("reviewed quiet VAD padding can inform pacing while every detected speech f
     assert.ok(quiet.candidate.evidence.some(item=>item.includes("sha256:"+"1".repeat(64))));
     assert.ok(quiet.range.start > speech[0]!.end && quiet.range.end < speech[2]!.start);
     assert.equal(quiet.pacing?.reviewedMargins?.length,2);
-    for(const cut of [await run(false,0),await run(true,0.01),await run(true,0,true)]) {
+    const shorter=structuredClone(words);
+    shorter[2]!.start=5.001;
+    for(const cut of [await run(false,0),await run(true,0.01),await run(true,0,true),await run(true,0,false,shorter)]) {
       assert.equal(cut.pacing?.removedSeconds,0);
     }
   } finally {await rm(f.dir,{recursive:true,force:true});}
+});
+
+
+test("reviewed speech extension respects the exact cap and cannot span breaths, silence or another phrase", async () => {
+  const { reviewedSpeechBounds } = await import("../../../packages/runtime/src/planning/speech-evidence.js");
+  const vad = [{kind:"speech" as const,start:1.85,end:2.25,confidence:0.7}];
+  const words = [{start:1.5,end:2.6,text:"Here.",confidence:0.99}];
+  assert.deepEqual(reviewedSpeechBounds(words,vad,[]),[{...vad[0],start:1.5,end:2.6}]);
+  assert.deepEqual(reviewedSpeechBounds([{...words[0]!,start:1.499}],vad,[]),vad);
+  assert.deepEqual(reviewedSpeechBounds(words,vad,[{start:1.6,end:1.7}]),vad);
+  for (const kind of ["breath","silence","speech"] as const) {
+    const segments = [{kind,start:1.4,end:1.7},...vad];
+    assert.deepEqual(reviewedSpeechBounds(words,segments,[]),segments);
+  }
 });
