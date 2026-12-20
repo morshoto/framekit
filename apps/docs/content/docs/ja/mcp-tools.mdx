@@ -1,5 +1,5 @@
 {/* 出荷される MCP ツールスキーマと CLI コマンド定義から自動生成されています。更新するには `pnpm run docs:generate-reference` を実行してください。 */}
-{/* English SHA-256: 9959777ce9d0ce9c12c1a85c6fc3a83cb05612b585a151ff8d2760211803fad3 */}
+{/* English SHA-256: 9037727b0bd35c22ff753b6921dab16e2a635b7dbd2972cc16664d85d17108e0 */}
 
 ## 利用可能な機能を調べる
 
@@ -3047,12 +3047,13 @@ Search normalized media references by id or source path.
 
 ### `media.understand`
 
-Return combined speech, audio, and visual understanding for one media item in the selected editor project or a named headless project.
+Return speech, audio, and visual understanding for one media item. With a headless projectId, activityOnly independently measures repeated frames with quiet audio, without invoking semantic models or changing the index.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
 | `mediaId` | `string` | はい | — |
 | `projectId` | `string` | いいえ | — |
+| `activityOnly` | `boolean` | いいえ | — |
 
 ```json
 {

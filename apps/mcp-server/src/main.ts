@@ -37,7 +37,7 @@ import { HeadlessDecisionPlanService } from "./headless-decision-plan.js";
 import { projectSnapshotFromTimelineIr } from "./headless-project-snapshot.js";
 import { createCanonicalSessionChangeSource } from "./headless-sessions.js";
 import { createCanonicalNativeSnapshotReader } from "./canonical-native-snapshot.js";
-import { SayNarration, FfmpegRhythmAnalyzer, FfmpegMediaMetadataProbe, FfmpegRenderVerifier, FfmpegTimelineRenderer, FfmpegStoryboardRenderer, FfmpegRenderFrameExtractor, inspectSourceSignal, readMusicLevels } from "@framekit/headless-renderer";
+import { FfmpegActivityAnalyzer, SayNarration, FfmpegRhythmAnalyzer, FfmpegMediaMetadataProbe, FfmpegRenderVerifier, FfmpegTimelineRenderer, FfmpegStoryboardRenderer, FfmpegRenderFrameExtractor, inspectSourceSignal, readMusicLevels } from "@framekit/headless-renderer";
 import { shouldConfigureFinalCutProjectPublisher } from "./final-cut-runtime-config.js";
 import { resolveTelemetryEditorMode, resolveTelemetryInstallChannel } from "./telemetry.js";
 import { FRAMEKIT_VERSION } from "./version.js";
@@ -386,6 +386,7 @@ const server = createMcpServer(runtime, {
   }),
   musicRhythm: new MusicRhythmIndex(new JsonSemanticMediaIndexStore(join(framekitStateDirectory, "music-rhythm.json")),
     analysisArtifacts, new FfmpegRhythmAnalyzer()),
+  activityAnalyzer: new FfmpegActivityAnalyzer(),
   analysisEvidence: { index: semanticMediaIndexStore, artifacts: analysisArtifacts,
     currentProvider: currentAnalysisProvider },
   headlessDecisionPlans: new HeadlessDecisionPlanService({
