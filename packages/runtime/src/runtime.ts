@@ -297,16 +297,16 @@ export class AgentVideoRuntime {
     return this.media.analyzeNoise(mediaId, range);
   }
 
-  public async analyzeVisual(mediaId: string, range?: TimeRange): Promise<VisualAnalysis> {
-    return this.media.analyzeVisual(mediaId, range);
+  public async analyzeVisual(mediaId: string, range?: TimeRange, signal?: AbortSignal): Promise<VisualAnalysis> {
+    return this.media.analyzeVisual(mediaId, range, signal);
   }
 
-  public async understandMedia(mediaId: string): Promise<MediaUnderstanding> {
-    return this.media.understandMedia(mediaId);
+  public async understandMedia(mediaId: string, signal?: AbortSignal): Promise<MediaUnderstanding> {
+    return this.media.understandMedia(mediaId, signal);
   }
 
-  public async understandMediaInProject(mediaId: string, project: ProjectSnapshot, validateBeforePublish?: () => Promise<void>): Promise<MediaUnderstanding> {
-    return this.media.understandMediaInProject(mediaId, project, false, validateBeforePublish);
+  public async understandMediaInProject(mediaId: string, project: ProjectSnapshot, validateBeforePublish?: () => Promise<void>, signal?: AbortSignal): Promise<MediaUnderstanding> {
+    return this.media.understandMediaInProject(mediaId, project, false, validateBeforePublish, signal);
   }
 
   public planDuration(request: DurationPolicyRequest): DurationPolicyPlan {

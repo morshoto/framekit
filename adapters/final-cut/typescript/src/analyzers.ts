@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { isAbsolute } from "node:path";
-import { bindSpeechAnalysis, sameMediaSourceIdentity, validateAudioAnalysisPayload } from "@framekit/runtime";
+import { bindSpeechAnalysis, sameMediaSourceIdentity, validateAudioAnalysisPayload, validateVisualAnalysis } from "@framekit/runtime";
 import type {
   AnalysisInput,
   AudioAnalysis,
@@ -61,6 +61,8 @@ export function createCommandAnalyzers(options: {
   audioCommand?: string;
   audioProviderVersion?: string;
   visualCommand?: string;
+  visualProviderVersion?: string;
+  visualModelIdentity?: string;
   metadataCommand?: string;
   timeoutMs?: number;
 }): {
@@ -91,7 +93,7 @@ export function createCommandAnalyzers(options: {
       }),
     } : {}),
     ...(options.audioCommand ? { audioAnalyzer: new CommandAudioAnalyzer({ command: options.audioCommand, timeoutMs: options.timeoutMs, providerVersion: options.audioProviderVersion }) } : {}),
-    ...(options.visualCommand ? { visualAnalyzer: new CommandVisualAnalyzer({ command: options.visualCommand, timeoutMs: options.timeoutMs }) } : {}),
+    ...(options.visualCommand ? { visualAnalyzer: new CommandVisualAnalyzer({ command: options.visualCommand, timeoutMs: options.timeoutMs, providerVersion: options.visualProviderVersion, modelIdentity: options.visualModelIdentity }) } : {}),
     ...(options.metadataCommand ? { metadataAnalyzer: new CommandMetadataAnalyzer({ command: options.metadataCommand, timeoutMs: options.timeoutMs }) } : {}),
   };
 }
@@ -169,12 +171,29 @@ export class CommandAudioAnalyzer implements AudioAnalyzer {
 }
 
 export class CommandVisualAnalyzer implements VisualAnalyzer {
-  public readonly descriptor = { id: "command.visual", provider: "command" };
+  public readonly descriptor: AnalyzerDescriptor;
 
-  public constructor(private readonly options: CommandAnalyzerOptions) {}
+  public constructor(private readonly options: CommandAnalyzerOptions) {
+    this.options = captureCommandOptions(options);
+    this.descriptor = commandDescriptor(this.options, "visual");
+  }
 
-  public async analyze(input: AnalysisInput, range?: TimeRange): Promise<VisualAnalysis> {
-    return runCommand<VisualAnalysis>(this.options, { ...input, range }, "visual");
+  public async validateSource(input: AnalysisInput): Promise<void> {
+    await verifyAnalyzerSource(input.media, "visual", this.options.timeoutMs ?? 120_000);
+  }
+
+  public async analyze(input: AnalysisInput, range?: TimeRange, signal?: AbortSignal): Promise<VisualAnalysis> {
+    const result = await runCommand<VisualAnalysis>(this.options, { ...input, range }, "visual", signal);
+    if (!result.sampling && !result.coverageProvenance && !this.descriptor.version) return result;
+    const sourceIdentity = sourceIdentityOf(input.media);
+    const revision = input.project.revision;
+    const requested = range ?? { start: 0, end: sourceIdentity.duration };
+    if (!result.requestedRange || result.requestedRange.start !== requested.start || result.requestedRange.end !== requested.end) {
+      throw new Error("ANALYSIS_INVALID: visual response does not cover the request");
+    }
+    const bound = { sourceIdentity, revision, provider: this.descriptor, ...result };
+    validateVisualAnalysis(bound, sourceIdentity, this.descriptor, revision);
+    return bound;
   }
 }
 
@@ -218,13 +237,16 @@ function withCommandProvenance<T>(value: T, descriptor: AnalyzerDescriptor): T {
   return value;
 }
 
-async function runCommand<T>(options: CommandAnalyzerOptions, request: AnalyzerRequest, kind: string): Promise<T> {
+async function runCommand<T>(options: CommandAnalyzerOptions, request: AnalyzerRequest, kind: string, abort?: AbortSignal): Promise<T> {
+  abort?.throwIfAborted();
   const source = request.media.source;
   const timeoutMs = options.timeoutMs ?? 120_000;
   const initialDigest = await verifyAnalyzerSource(request.media, kind, timeoutMs);
 
+  abort?.throwIfAborted();
   const child = spawn(options.command, [], { stdio: ["pipe", "pipe", "pipe"], env: options.environment });
   const stdout: Buffer[] = [];
+  let responseBytes = 0;
   const stderr: Buffer[] = [];
   let settled = false;
 
@@ -232,12 +254,34 @@ async function runCommand<T>(options: CommandAnalyzerOptions, request: AnalyzerR
     const timer = setTimeout(() => {
       if (settled) return;
       settled = true;
-      child.kill("SIGTERM");
+      child.kill(kind === "visual" ? "SIGKILL" : "SIGTERM");
       reject(new Error(`ANALYZER_TIMEOUT: ${kind} analyzer exceeded ${timeoutMs}ms`));
     }, timeoutMs);
 
-    child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
-    child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
+    const cancel = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      child.kill("SIGKILL");
+      reject(new Error("ANALYZER_CANCELLED: analysis cancelled"));
+    };
+    abort?.addEventListener("abort", cancel, { once: true });
+    child.once("close", () => abort?.removeEventListener("abort", cancel));
+    child.stdin.on("error", () => { /* The child exit/error reports interrupted input. */ });
+    const collect = (target: Buffer[], chunk: Buffer) => {
+      if (settled) return;
+      responseBytes += chunk.byteLength;
+      if (kind === "visual" && responseBytes > 8 * 1024 * 1024) {
+        settled = true;
+        clearTimeout(timer);
+        child.kill("SIGKILL");
+        reject(new Error("ANALYZER_INVALID_OUTPUT: visual provider exceeded response budget"));
+        return;
+      }
+      target.push(chunk);
+    };
+    child.stdout.on("data", (chunk: Buffer) => collect(stdout, chunk));
+    child.stderr.on("data", (chunk: Buffer) => collect(stderr, chunk));
     child.once("error", (error) => {
       if (settled) return;
       settled = true;
@@ -262,7 +306,7 @@ async function runCommand<T>(options: CommandAnalyzerOptions, request: AnalyzerR
       }
     });
 
-    child.stdin.end(JSON.stringify(commandRequest(request, kind)));
+    child.stdin.end(JSON.stringify(commandRequest(request, kind, options.providerVersion)));
   });
   if (await digestAnalyzerSource(source, kind, timeoutMs) !== initialDigest) {
     throw new Error(`ANALYZER_SOURCE_CHANGED: ${kind} source bytes changed while analysis was running`);
@@ -307,8 +351,8 @@ async function digestAnalyzerSource(source: string, kind: string, timeoutMs: num
   }
 }
 
-function commandRequest(request: AnalyzerRequest, kind: string): unknown {
-  if (kind !== "speech") return request;
+function commandRequest(request: AnalyzerRequest, kind: string, version?: string): unknown {
+  if (kind !== "speech" && !(kind === "visual" && version)) return request;
   return {
     schemaVersion: 1,
     media: sourceIdentityOf(request.media),
