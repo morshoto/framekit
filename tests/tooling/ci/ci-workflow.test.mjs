@@ -100,10 +100,16 @@ test('test shards isolate test dependencies from Docs cache and measure setup ph
   assert.equal(shardSetup.with.scope, 'test');
 });
 
-test('coverage aggregate uses a lightweight c8-only setup', () => {
+test('coverage aggregate uses a lightweight locked c8 setup', () => {
   const setup = action('setup');
-  assert.ok(setup.some(step => step.uses?.startsWith('actions/cache@') && step.if?.includes("inputs.scope == 'aggregate'")));
-  assert.ok(setup.some(step => step.run?.includes('c8@') && step.if?.includes("inputs.scope == 'aggregate'")));
+  const aggCache = setup.find(step => step.id === 'c8-cache');
+  assert.ok(aggCache && aggCache.uses?.startsWith('actions/cache@') && aggCache.if?.includes("inputs.scope == 'aggregate'"));
+  assert.ok(aggCache.with.key.includes('pnpm-lock.yaml'), 'aggregate cache key must include pnpm-lock.yaml');
+  assert.ok(aggCache.with.key.includes('inputs.node-version'), 'aggregate cache key must include node-version');
+  const aggInstall = setup.find(step => step.run?.includes('pnpm install --frozen-lockfile --filter .'));
+  assert.ok(aggInstall && aggInstall.if?.includes("inputs.scope == 'aggregate'"), 'aggregate must install locked subset via pnpm');
+  assert.ok(aggInstall.run.includes('c8 --version'), 'aggregate setup must verify c8 before proceeding');
+  assert.equal(setup.some(step => step.run?.includes('npm install')), false, 'must not resolve unpinned npm transitive deps');
   const aggregateSetup = action('test-aggregate').find(step => step.uses === './.github/action/setup');
   assert.equal(aggregateSetup.with.scope, 'aggregate');
 });
