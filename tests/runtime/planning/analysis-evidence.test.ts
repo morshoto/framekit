@@ -272,3 +272,43 @@ test("sampled visual evidence is pinnable only within declared coverage with con
     await assert.rejects(pinAnalysisEvidence(index, artifacts, current, fixtureVerifier), /ANALYSIS_INVALID/);
   }
 });
+
+test("visual command binds source, model and sampling configuration and handles abort, timeout and replacement", async t => {
+  const { mkdtemp, rm, writeFile } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { createHash } = await import("node:crypto");
+  const { CommandVisualAnalyzer } = await import("../../../adapters/final-cut/typescript/src/analyzers.js");
+  const { InMemoryEditorAdapter } = await import("../../../packages/testkit/src/index.js");
+  const dir = await mkdtemp(join(tmpdir(), "framekit-visual-provider-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const media = { ...source, source: join(dir, "clip.mp4"), sourceDigest: createHash("sha256").update("content").digest("hex") };
+  await writeFile(media.source, "content");
+  const project = await new InMemoryEditorAdapter({ projectId: "p", projectName: "p", timelineId: "t", timelineName: "t", clips: [], media: [media] }).readProject();
+  const command = join(dir, "analyzer.mjs");
+  const valid = { coverageProvenance: "provider", requestedRange: range, sourceTimebase: { value: "1", timescale: "24" },
+    sampling: { intervalSeconds: 3, maxFrames: 1, framesSampled: 1, observedRange: range, truncated: false, sceneChanges: false },
+    scenes: [{ id: "sample", ...range, label: "walking", confidence: .7 }], subjects: [], keyframes: [{ time: 1, source: "sample:0" }] };
+  await writeFile(command, `#!/usr/bin/env node
+let input = ""; for await (const chunk of process.stdin) input += chunk;
+if (JSON.parse(input).project) process.exit(1);
+if (process.env.WAIT) setTimeout(() => {}, 60000);
+else process.stdout.write(JSON.stringify(${JSON.stringify(valid)}));
+`, { mode: 0o755 });
+  const options = { command, providerVersion: "1", modelIdentity: "fixture", environment: { PATH: process.env.PATH } };
+  const analyzer = new CommandVisualAnalyzer(options);
+  const result = await analyzer.analyze({ project, media }, range);
+  assert.deepEqual(result.sourceIdentity, media);
+  assert.deepEqual(result.provider, analyzer.descriptor);
+  assert.deepEqual(result.revision, project.revision);
+  const wait = { ...options, environment: { ...options.environment, WAIT: "1" } };
+  const hanging = new CommandVisualAnalyzer(wait);
+  assert.notEqual(analyzer.descriptor.configurationDigest, hanging.descriptor.configurationDigest);
+  const abort = new AbortController();
+  const pending = hanging.analyze({ project, media }, range, abort.signal);
+  setTimeout(() => abort.abort(), 100);
+  await assert.rejects(pending, /ANALYZER_CANCELLED|abort/i);
+  await assert.rejects(new CommandVisualAnalyzer({ ...wait, timeoutMs: 100 }).analyze({ project, media }, range), /ANALYZER_TIMEOUT/);
+  await writeFile(media.source, "replacement");
+  await assert.rejects(analyzer.validateSource({ project, media }), /ANALYZER_SOURCE_CHANGED/);
+});

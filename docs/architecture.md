@@ -556,12 +556,23 @@ changing project storage.
 Analyzer provenance can include a model identity and a configuration digest.
 Speech binding rejects conflicting configured provider, version, model or
 configuration identities; source cache compatibility checks compare all those
-fields. Command speech/audio providers capture their execution environment,
+fields. Command speech/audio/visual providers capture their execution environment,
 use that same environment for subprocesses, and fingerprint the command path,
 environment, declared version and VAD requirement. Only the digest is returned,
 not raw environment values. Executable/model data at unchanged paths must have
 a newly pinned provider version when their contents change. Provider identity
 does not establish native source binding or acceptance.
+
+Versioned visual commands receive only the selected source identity, revision
+and optional range. The adapter verifies source bytes and adds the configured
+descriptor. Sampled observations retain exact clock provenance, support
+intervals, normalized optional subject boxes or mask digests, confidence,
+limitations and resource measurements in the existing semantic index.
+Unversioned commands retain their legacy request format. Legacy visual
+records without declared coverage cannot be pinned for planning. Visual
+provider cancellation, timeout and the 8 MiB response budget bound analysis.
+Model descriptions and possible quality issues require review and never
+become canonical timeline facts.
 
 ### Local analyzer source verification
 
@@ -591,7 +602,7 @@ occurrence measurement, and a source-only post-write response causes verified
 rollback rather than an output-loudness claim. Reusable source analysis and
 occurrence/output measurements remain distinct.
 
-Persisted source evidence is revalidated through the configured speech/audio
+Persisted source evidence is revalidated through the configured speech/audio/visual
 providers' optional `validateSource` port before understanding, timeline
 semantic context, semantic indexing or rough-cut planning reuses it. Command
 providers compare current local bytes with the registered digest. Replaced or

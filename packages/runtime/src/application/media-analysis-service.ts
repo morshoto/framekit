@@ -372,7 +372,7 @@ export class MediaAnalysisService {
       return unavailableTimelineOccurrence(clip.id, "source-bound semantic index entry is unavailable", clip.mediaId, sourceRange, sourceIdentity);
     }
     const audioEvidence = persisted ? understanding : { ...understanding, analysisRevision: media.analysisRevision };
-    if (!analyzedProvidersMatch(understanding, this.options) || !sourceAudioIsReusable(audioEvidence)) {
+    if (!analyzedProvidersMatch(understanding, this.options) || !sourceAudioIsReusable(audioEvidence) || !sourceVisualIsReusable(understanding)) {
       return unavailableTimelineOccurrence(clip.id, "cached analyzer provenance is incompatible with current source analysis",
         clip.mediaId, sourceRange, sourceIdentity);
     }
@@ -1106,6 +1106,7 @@ function timelineEvidenceCovers(understanding: MediaUnderstanding, range: TimeRa
   const covers = (candidate: TimeRange | undefined) => Boolean(candidate
     && Number.isFinite(candidate.start) && Number.isFinite(candidate.end)
     && candidate.start <= range.start && candidate.end >= range.end);
+  if (understanding.visual?.sampling && !covers(understanding.visual.sampling.observedRange)) return false;
   for (const [capability, evidence, requested, observed] of [
     ["speech", understanding.speech, understanding.speech?.requestedRange, understanding.speech?.observedRange],
     ["audio", understanding.audio, understanding.audio?.requestedRange, understanding.audio?.measuredRange],
@@ -1142,7 +1143,7 @@ function coversWholeSource(range: TimeRange | undefined, duration: number | unde
 function sourceVisualIsReusable(record: MediaUnderstanding): boolean {
   const visual = record.visual;
   const status = record.analysis.find(item => item.capability === "visual" && item.status === "analyzed");
-  if (!visual?.sampling && !visual?.coverageProvenance) return !status?.provenance?.ranges.length;
+  if (!visual?.sampling && !visual?.coverageProvenance) return !visual?.provider && !visual?.requestedRange;
   const provenance = status?.provenance;
   if (!provenance || !sameMediaSourceIdentity(provenance.source, record.sourceIdentity)) return false;
   try {
