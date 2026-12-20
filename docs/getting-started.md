@@ -1077,6 +1077,24 @@ current project revision.
 Pinning is not an edit approval, native occurrence proof, or proof of an edited
 mix; editing workflows must verify the reference again at their own boundary.
 
+#### Measuring repeated frames and quiet audio
+
+For a registered local MP4 or MOV, call `media.understand` with `projectId`,
+`mediaId` and `activityOnly: true`. Framekit verifies the source digest
+before and after using FFmpeg and ffprobe to locate repeated pictures
+with quiet audio. This mode bypasses the semantic index and model. It requires
+one zero-origin constant-rate video stream (1–60 fps), one aligned mono or
+stereo track (8–48 kHz), and at most 60 seconds of media.
+
+The `activity.frozenQuiet` intervals cover at least 0.4 seconds of similar
+160×90 grayscale frames and per-channel RMS at or below −50 dBFS.
+Separate `activity.quiet` observations apply only the audio and minimum
+duration checks, so they may include important moving pictures. Results
+include the source, configuration and evidence digest, coverage and exact
+frame duration. Missing audio, ambiguous clocks or incomplete coverage
+cannot establish an interval. Review intentional pauses, captions and holds
+before proposing any trim. These measurements do not authorize edits.
+
 #### Local visual observations
 
 For a registered headless video, use `media.understand` with `projectId` and

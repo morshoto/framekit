@@ -519,6 +519,8 @@ test("Phase 0 exposes read/write/diff through MCP stdio", async () => {
     assert.equal(frameMetadata.analysis.subjects[0].label, "person");
     const understanding = await client.callTool({ name: "media.understand", arguments: { mediaId: "media-1" } });
     assert.equal(JSON.parse(textFrom(understanding)).visual.subjects[0].label, "person");
+    const activityOnly = await client.callTool({ name: "media.understand", arguments: { mediaId: "media-1", activityOnly: true } });
+    assert.deepEqual(JSON.parse(textFrom(activityOnly)), { status: "unavailable", reason: "HEADLESS_PROJECT_REQUIRED" });
 
     const diff = await client.callTool({
       name: "edit.diff",
