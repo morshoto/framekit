@@ -259,23 +259,28 @@ test("background renderer waits for shutdown before cleaning staged output", asy
   assert.deepEqual(await readdir(directory), ["timeline.fcpxml"]);
 });
 
-test("background renderer timeout fails closed before verification or commit", async () => {
+test("background renderer timeout fails closed before verification or commit", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const directory = await mkdtemp(join(os.tmpdir(), "framekit-background-timeout-"));
   const outputPath = join(directory, "final.mp4");
   const artifactPath = join(directory, "timeline.fcpxml");
   await writeFile(artifactPath, "source artifact");
   let probeCalled = false;
+  let renders = 0;
   const provider = new BackgroundRenderExportProvider({
     enabled: true,
     renderer: async ({ signal }) => {
-      await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+      renders++;
+      const aborted = new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
+      queueMicrotask(() => t.mock.timers.tick(1));
+      await aborted;
     },
     probe: async () => {
       probeCalled = true;
       return { durationSeconds: 1, width: 1920, height: 1080, frameRate: 30, hasAudio: false };
     },
   });
-  const job = provider.start({
+  const request: BackgroundRenderRequest = {
     source: {
       kind: "fcpxml-artifact",
       artifactPath,
@@ -289,12 +294,22 @@ test("background renderer timeout fails closed before verification or commit", a
     outputPath,
     preset: "master",
     timeoutMs: 1,
-  });
+  };
 
-  await assert.rejects(job.result(), /BACKGROUND_RENDER_TIMEOUT/);
-  assert.equal(probeCalled, false);
-  assert.equal(job.status().state, "failed");
-  await assert.rejects(readFile(outputPath), /ENOENT/);
+  for (const phase of ["snapshot", "render"]) {
+    const job = provider.start(request);
+    if (phase === "snapshot") {
+      // Let the queued job arm its deadline, then expire it before async file
+      // setup resumes. Snapshot cleanup must preserve the original timeout.
+      await Promise.resolve();
+      t.mock.timers.tick(1);
+    }
+    await assert.rejects(job.result(), /BACKGROUND_RENDER_TIMEOUT/);
+    assert.equal(renders, phase === "snapshot" ? 0 : 1);
+    assert.equal(probeCalled, false);
+    assert.equal(job.status().state, "failed");
+    assert.deepEqual(await readdir(directory), ["timeline.fcpxml"]);
+  }
 });
 
 test("background renderer cancellation during probing never commits output", async () => {

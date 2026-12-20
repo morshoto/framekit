@@ -3074,6 +3074,9 @@
   },
   "recordedAtCommit": "37a92fa1",
   "addedTestNames": {
+    "tests/integration/publisher.test.ts": [
+      "\"FCPXML publisher preserves a competing reservation installed during stale lock replacement\""
+    ],
     "tests/integration/codeql-workflow.test.ts": [
       "'trusted CodeQL publisher waits only for an absent matching base report and rechecks the entire policy'"
     ],

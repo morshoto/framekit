@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import fs from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -698,6 +700,44 @@ test("FCPXML publisher recovers a dead reservation only when its target is absen
 
   assert.equal(result.verified, true);
   await assert.rejects(readFile(reservationPath), { code: "ENOENT" });
+});
+
+test("FCPXML publisher preserves a competing reservation installed during stale lock replacement", async t => {
+  const directory = await realpath(await mkdtemp(join(os.tmpdir(), "framekit-publisher-replacement-")));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const sourcePath = join(directory, "project.fcpxml");
+  const targetLibraryPath = join(directory, "Replacement.fcpbundle");
+  const source = '<fcpxml version="1.11"><library><event><project name="Replacement"><sequence name="Main" /></project></event></library></fcpxml>';
+  await writeFile(sourcePath, source);
+  const lock = await reservationPathFor(targetLibraryPath);
+  const stale = { phase: "reserved", reservationId: "stale", pid: 2_000_000_000, targetLibraryPath };
+  const competitor = JSON.stringify({ ...stale, reservationId: "winner", pid: process.pid });
+  await writeFile(lock, JSON.stringify(stale));
+  const publisher = createPublisherForTest({
+    enabled: true, sourcePath,
+    executor: async () => assert.fail("must not displace another publisher"),
+    targetBinding: async () => ({ projectId: "other", sequenceId: "other" }),
+    liveState: async () => ({ revision: { id: "before", sequence: 1, timestamp: new Date(0).toISOString() } }),
+  });
+
+  // Another process can create the reservation after stale removal and before
+  // the recovering owner's exclusive write. Reproduce that window exactly.
+  const remove = fs.rm;
+  const hook = t.mock.method(fs, "rm", async (...args: Parameters<typeof remove>) => {
+    await remove(...args);
+    if (args[0] === lock) await writeFile(lock, competitor, { flag: "wx" });
+  });
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(publisher.publishNewProject({
+      sourceTransactionId: "txn-replacement", artifactPath: sourcePath, artifactDigest: digest(source),
+      targetLibraryPath, confirm: true, confirmVerification: true,
+    }), /PUBLISH_TARGET_LIBRARY_RESERVED/);
+    assert.equal(await readFile(lock, "utf8"), competitor);
+  } finally {
+    hook.mock.restore();
+    syncBuiltinESMExports();
+  }
 });
 
 test("FCPXML publisher allows only one process to recover a stale library reservation", async () => {
