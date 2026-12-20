@@ -1540,7 +1540,7 @@ Pin registered source evidence for headless.decision.plan at the current revisio
 | `sequenceId` | `string` | yes | — |
 | `expectedRevision` | `object` | yes | — |
 | `mediaId` | `string` | yes | — |
-| `kind` | `"speech" \| "vad" \| "audio"` | yes | — |
+| `kind` | `"speech" \| "vad" \| "audio" \| "visual"` | yes | — |
 | `range` | `object` | yes | — |
 
 ```json
@@ -3046,12 +3046,13 @@ Search normalized media references by id or source path.
 
 ### `media.understand`
 
-Return combined speech, audio, and visual understanding for one media item in the selected editor project or a named headless project.
+Return speech, audio, and visual understanding for one media item. With a headless projectId, activityOnly independently measures repeated frames with quiet audio, without invoking semantic models or changing the index.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `mediaId` | `string` | yes | — |
 | `projectId` | `string` | no | — |
+| `activityOnly` | `boolean` | no | — |
 
 ```json
 {

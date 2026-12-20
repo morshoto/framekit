@@ -12,6 +12,7 @@ export * from "./render/render-contract.js";
 export * from "./render/render-and-verify.js";
 export * from "./timeline/drift-reconciliation.js";
 export * from "./timeline/fast-observation.js";
+export * from "./visual/activity.js";
 export * from "./application/project-store.js";
 export * from "./application/transaction-store.js";
 export * from "./application/local-media.js";
@@ -62,3 +63,5 @@ export * from "./audio/music-rhythm.js";
 export * from "./audio/music-index.js";
 export * from "./audio/generate-asset.js";
 export * from "./audio/ducking.js";
+
+export * from "./visual/analysis.js";
