@@ -1067,6 +1067,63 @@ reopened before and after analysis, so an observed missing or changed source or
 project revision fails the request before a new understanding is saved. This is a source-file check, not proof of
 native Final Cut occurrence identity or continuous filesystem fencing.
 
+To find events across registered videos, run `media.understand` for each source
+with a configured visual provider. Call `headless.media.events` with `projectId`,
+`sequenceId`, current `expectedRevision`, up to 32 `mediaIds` and 1–12 short
+event phrases in `queries` (for example `["lifting the lid", "pouring water"]`).
+Choose `k` from 1–10 per phrase (default 3). Search checks local bytes and pins
+existing observations without running a model or editing. Cancel the request
+to interrupt source verification.
+
+Search compares normalized English terms within one model scene description
+and, when needed, one overlapping subject label.
+Use the vocabulary of the observations. Synonyms can be missed. Scores weight
+model confidence at 85% and term specificity at 15%. Equal source bytes and
+intervals count once. Inspect each result's observation, timebase, reference
+and sampling limits before selecting a range. `no-match` applies only to the
+sampled descriptions. `insufficient-evidence` calls for checking unavailable
+sources or improving coverage. Neither result proves an action never occurred.
+
+Set `selectRanges: true` on `headless.media.events` to review source in/out
+points without giving timestamps. Each hit's `selection` either requests
+review or shows a frame-aligned range, handles, excluded spans and protected
+action and speech intervals. Contiguous descriptions of the same action can
+extend a selection up to a shot boundary. Quality flags are observations for
+review and never subtract footage inside that action. The frame grid uses the
+project's frame duration and requires a zero origin. Missing speech coverage
+requires listening. Re-run the query after any source, provider or revision
+change, then preview a separate edit before approving it.
+
+For an empty sequence, store the creative brief with `headless.brief.create`.
+Use `headless.media.assemble` with the inspected project target, `mediaIds`
+and an agent's ordered interpretation of the brief in `events`. Each event has
+a `name` and one or more search `phrases` from visual descriptions. Use the
+exact required-content names from the brief. Mark discretionary events
+`optional: true`. Supply up to 12 distinct phrases total. No input timestamps
+are needed. Framekit searches joint alternatives using distinct source
+digests, the duration budget and protected intervals. It can shorten handles
+while keeping the observed action. A bounded search can miss valid edits.
+
+Choose an event `mode` only when the brief supports that interpretation.
+For a one-off action, `complete` protects an extra semantic sample before
+the observed onset, up to half a second and bounded by the preceding cut.
+For a repeatable action, `highlight` allows an excerpt of at least 1.5 seconds
+and declines candidates containing known speech. For one continuous take
+from one source, `between-holds` requires measured quiet holds corroborated by
+frozen pictures. Check that both holds really are disposable. Missing or
+ambiguous evidence can leave the request without a proposal.
+
+Check `needs-input` for missing coverage. Review proposed coverage, listen for
+speech and inspect alternatives. If needed, revise the draft with the proposed
+source coverage and replan. Accept the current brief explicitly, then pass the
+returned plan unchanged to `headless.rough-cut.preview`. No extra operations
+are supported on this path. Only after approval use the same request and its
+preview digest with `headless.rough-cut.execute`. Both calls recheck the brief
+and indexed candidates. Excluded terms are checked against observed scene
+and subject labels across the proposed range, including its handles. Inspect
+the actual render. To restore the prior timeline, pass the returned `undoId`
+and committed revision to `headless.edit.undo`. Render files remain on disk.
+
 To pin existing provider-reported analysis, call `headless.analysis.pin` with
 `projectId`, `sequenceId`, the current `expectedRevision`, registered `mediaId`,
 `kind` (`speech`, `vad`, `visual`, or `audio`), and a source-relative `range`. The tool

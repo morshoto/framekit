@@ -2598,7 +2598,7 @@
       "'release verification allows npm validation time to complete'",
       "'release verification treats authenticated npm validation as pending'",
       "'release lifecycle status requests have a bounded timeout'",
-      "'release lifecycle status parsing falls back on malformed responses'",
+      "'release lifecycle rejects malformed responses and permits explicit registry fallback'",
       "'release retries tolerate a duplicate npm publish after a visibility race'",
       "'release workflow validates the built MCP server version before publishing'",
       "'release documentation provides the exact npm trust command'",
@@ -3142,6 +3142,7 @@
       "\"duration tolerance follows the output frame rate and cannot be widened\""
     ],
     "tests/integration/headless-session-mcp.test.ts": [
+      "\"headless event search pins visual intervals and refuses stale media or provider\"",
       "\"stale analysis points to the named headless project\"",
       "\"analysis pin rejects a configured provider changed while publishing evidence\"",
       "\"analysis pin rejects index changes while publishing evidence\"",

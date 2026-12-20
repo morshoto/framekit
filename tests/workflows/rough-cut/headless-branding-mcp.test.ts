@@ -127,6 +127,12 @@ test("rough cut binds appended titles to an existing selected font", async () =>
     assert.deepEqual(preview.after.timeline.sequence.titles?.find((title) => title.id === "second-title")?.font, font);
     const result = await service.executeRoughCut({ ...request, approved: true, planDigest: preview.planDigest });
     assert.deepEqual(result.after.timeline.sequence.titles?.find((title) => title.id === "second-title")?.font, font);
+    assert.match(result.undoId, /^undo-/);
+    const undo = () => service.undoEdit(request.projectId, request.sequenceId, result.undoId, result.after.timeline.revision);
+    const restored = await undo();
+    assert.equal(restored.verification.verified, true);
+    assert.deepEqual(restored.project.timeline.sequence, edit.after.timeline.sequence);
+    await assert.rejects(undo(), /HEADLESS_UNDO_STALE/);
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
