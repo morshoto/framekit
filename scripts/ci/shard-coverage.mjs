@@ -102,10 +102,10 @@ export async function pack(index, count, ctx) {
   console.log('Coverage inputs:', meta.files, 'processes,', scripts, 'included scripts');
 }
 
-async function unpackShard({ file, out, meta }) {
+export async function unpackShard({ file, out, meta, write = writeFile }) {
   let processes = 0, scripts = 0;
   const rawHash = createHash('sha256');
-  const pending = new Set();
+  const batch = [];
   const limit = 16;
   await pipeline(createReadStream(file), createBrotliDecompress({ chunkSize }), async input => {
     input.on('data', chunk => rawHash.update(chunk));
@@ -117,11 +117,13 @@ async function unpackShard({ file, out, meta }) {
         validateScripts(report.result);
         scripts += report.result.length;
         const target = join(out, 'shard-' + meta.id.index + '-' + processes++ + '.json');
-        const task = writeFile(target, line, { flag: 'wx' }).finally(() => pending.delete(task));
-        pending.add(task);
-        if (pending.size >= limit) await Promise.race(pending);
+        batch.push(write(target, line, { flag: 'wx' }));
+        if (batch.length >= limit) {
+          await Promise.all(batch);
+          batch.length = 0;
+        }
       }
-      await Promise.all(pending);
+      if (batch.length) await Promise.all(batch);
     } finally {
       lines.close();
     }

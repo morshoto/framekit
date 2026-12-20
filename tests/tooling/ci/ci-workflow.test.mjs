@@ -109,7 +109,7 @@ test('coverage aggregate uses a lightweight locked c8 setup', () => {
   const aggInstall = setup.find(step => step.run?.includes('pnpm install --frozen-lockfile --filter .'));
   assert.ok(aggInstall && aggInstall.if?.includes("inputs.scope == 'aggregate'"), 'aggregate must install locked subset via pnpm');
   assert.ok(aggInstall.run.includes('c8 --version'), 'aggregate setup must verify c8 before proceeding');
-  assert.equal(setup.some(step => step.run?.includes('npm install')), false, 'must not resolve unpinned npm transitive deps');
+  assert.equal(setup.some(step => /\bnpm install\b/.test(step.run ?? '')), false, 'must not resolve unpinned npm transitive deps');
   const aggregateSetup = action('test-aggregate').find(step => step.uses === './.github/action/setup');
   assert.equal(aggregateSetup.with.scope, 'aggregate');
 });

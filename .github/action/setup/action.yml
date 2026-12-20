@@ -68,8 +68,8 @@ runs:
       if: ${{ inputs.scope == 'aggregate' }}
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ~/.cache/framekit/c8
-        key: aggregate-c8-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(format('{0}/package.json', inputs.working-directory)) }}
+        path: ${{ inputs.working-directory }}/node_modules
+        key: aggregate-c8-${{ runner.os }}-${{ runner.arch }}-${{ inputs.node-version }}-${{ hashFiles(format('{0}/pnpm-lock.yaml', inputs.working-directory)) }}
     - name: Install dependencies
       if: ${{ inputs.scope == 'all' }}
       shell: bash
@@ -84,17 +84,13 @@ runs:
       if: ${{ inputs.scope == 'aggregate' }}
       shell: bash
       working-directory: ${{ inputs.working-directory }}
-      env:
-        C8_CACHE_HIT: ${{ steps.c8-cache.outputs.cache-hit }}
       run: |
         set -euo pipefail
-        c8_dir="${HOME}/.cache/framekit/c8"
-        if [[ "$C8_CACHE_HIT" != "true" || ! -x "$c8_dir/node_modules/.bin/c8" ]]; then
-          c8_version=$(node -p "JSON.parse(require('fs').readFileSync('package.json','utf8')).devDependencies.c8")
-          mkdir -p "$c8_dir"
-          npm install --prefix "$c8_dir" --no-save --no-audit --no-fund "c8@${c8_version}"
+        if ! (pnpm install --frozen-lockfile --filter . && pnpm exec c8 --version >/dev/null 2>&1); then
+          rm -rf node_modules
+          pnpm install --frozen-lockfile --filter .
+          pnpm exec c8 --version >/dev/null
         fi
-        echo "$c8_dir/node_modules/.bin" >> "$GITHUB_PATH"
     - name: Record toolchain and tested commit
       shell: bash
       working-directory: ${{ inputs.working-directory }}
