@@ -1,3 +1,4 @@
+import { reviewVisualAlternatives } from "./visual-ranking.js";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { sameAnalyzerDescriptor, sameMediaSourceIdentity } from "../domain/media.js";
@@ -38,6 +39,8 @@ export interface EditDecisionPlanRequest {
   occurrenceId: string;
   brief: CreativeBrief;
   accepted: AcceptedCreativeBrief;
+  visualRef?: AnalysisRef;
+  visualContext?: AnalysisEvidenceContext;
   speechRef?: AnalysisRef;
   vadRef?: AnalysisRef;
   audioRef?: AnalysisRef;
@@ -80,6 +83,7 @@ export interface EditDecisionPlan {
   inputDigest: string;
   planDigest: string;
   reviewRequired: true;
+  visualRanking?: ReturnType<typeof reviewVisualAlternatives>;
   decisions: EditDecision[];
   warnings: string[];
 }
@@ -188,6 +192,7 @@ export async function createEditDecisionPlan(request: EditDecisionPlanRequest, a
     const snapshot = request.snapshot;
     if (!snapshot || snapshot.projectId !== request.projectId || snapshot.timeline.id !== request.timelineId
       || !sameRevision(snapshot.revision, request.revision)
+      || Boolean(request.visualRef) !== Boolean(request.visualContext)
       || Boolean(request.speechRef) !== Boolean(request.speechContext) || Boolean(request.vadRef) !== Boolean(request.vadContext)
       || Boolean(request.audioRef) !== Boolean(request.audioContext)) {
       return { status: "unavailable", reason: "Target, revision or analysis reference pair is invalid." };
@@ -201,6 +206,7 @@ export async function createEditDecisionPlan(request: EditDecisionPlanRequest, a
       return { status: "unavailable", reason: "Nonzero sequence frame-grid origins are not supported by the current planners." };
     }
     if (snapshot.timeline.clips.length === 0) {
+      if (request.visualRef) return { status: "unavailable", reason: "Visual ranking requires a current occurrence." };
       const speechContext = request.speechContext;
       const vadContext = request.vadContext;
       const audioContext = request.audioContext;
@@ -253,6 +259,19 @@ export async function createEditDecisionPlan(request: EditDecisionPlanRequest, a
       || (speechContext && vadContext && (!sameAnalyzerDescriptor(speechContext.provider, vadContext.provider)
         || request.speechRef!.artifactDigest !== request.vadRef!.artifactDigest))) {
       return { status: "unavailable", reason: "Current source, revision or speech/VAD identity conflicts." };
+    }
+    const rejectedVisual: { candidate: NarrativeCutCandidate; excluded: string }[] = [];
+    let visual: MediaUnderstanding["visual"];
+    if (request.visualRef && request.visualContext) {
+      const context = request.visualContext;
+      if (context.kind !== "visual" || !sameRevision(context.revision, request.revision) || !sameMediaSourceIdentity(source, context.source))
+        return { status: "unavailable", reason: "Visual evidence source or revision conflicts." };
+      const verified = await verifyAnalysisEvidence(artifacts, request.visualRef, context, verifySource);
+      if (verified.status !== "verified") return { status: "unavailable", reason: "Visual evidence: " + verified.reason };
+      const bytes = await artifacts.get(request.visualRef.artifactDigest);
+      if (!bytes || "sha256:" + createHash("sha256").update(bytes).digest("hex") !== request.visualRef.artifactDigest)
+        return { status: "unavailable", reason: "Visual artifact changed." };
+      visual = (JSON.parse(Buffer.from(bytes).toString("utf8")) as MediaUnderstanding).visual;
     }
     if (request.audioRef && request.audioContext) {
       const audio = request.audioContext;
@@ -490,7 +509,11 @@ export async function createEditDecisionPlan(request: EditDecisionPlanRequest, a
         sequenceRange: { start: clip.start, end: clip.start + clip.duration, startTime: clip.startTime, durationTime: clip.durationTime },
         sequenceFrameDuration: snapshot.timeline.frameDuration, ...(request.pauseMarginSeconds !== undefined ? { pauseMarginSeconds: request.pauseMarginSeconds } : {}) }, request.vadRef, vadContext, artifacts, verifySource);
       if (cuts.status !== "available") return { status: "unavailable", reason: `Cut evidence: ${cuts.reason}` };
-      const safe = cuts.plan.candidates.filter((candidate) => preservesRequiredCoverage(candidate, request, source));
+      const safe = cuts.plan.candidates.filter((candidate) => {
+        if (preservesRequiredCoverage(candidate, request, source)) return true;
+        rejectedVisual.push({ candidate, excluded: "Required brief coverage would be lost or cannot be verified." });
+        return false;
+      });
       if (safe.length !== cuts.plan.candidates.length) cutWarnings.push("Some cut candidates were withheld because required source coverage would be lost or could not be verified.");
       if (!safe.length && cuts.plan.candidates.length) cutDecisions.push({ kind: "cut-unavailable", support: "unavailable", rationale: "No candidate preserves verified required source coverage." });
       for (const original of safe) {
@@ -519,7 +542,7 @@ export async function createEditDecisionPlan(request: EditDecisionPlanRequest, a
           range:structuredClone(candidate.sequenceRange), candidate, analysisRef:structuredClone(cuts.analysisRef),
           ...(refinement ? { refinement } : {}) });
       }
-      cutWarnings.push(...cuts.plan.warnings);
+      cutWarnings.push(...cuts.plan.warnings.filter(warning => !visual || !warning.startsWith("Visual context is unavailable")));
     }
     const captionPolicy = request.brief.captionPolicy;
     const policyValue = captionPolicy.kind === "specified" ? captionPolicy.value.trim().toLowerCase() : undefined;
@@ -592,11 +615,15 @@ export async function createEditDecisionPlan(request: EditDecisionPlanRequest, a
     ];
     decisions.sort((a, b) => ("range" in a ? a.range?.start ?? Number.POSITIVE_INFINITY : Number.POSITIVE_INFINITY)
       - ("range" in b ? b.range?.start ?? Number.POSITIVE_INFINITY : Number.POSITIVE_INFINITY));
+    const visualRanking = visual && request.visualRef ? reviewVisualAlternatives(visual, request.visualRef, [
+      ...decisions.flatMap(item => item.kind === "cut" || item.kind === "agent-cut" ? [{ candidate: item.candidate }] : []),
+      ...rejectedVisual,
+    ]) : undefined;
     const sourceIdentity: MediaSourceIdentity = { mediaId: source.mediaId, source: source.source, sourceDigest: source.sourceDigest,
       ...(source.mediaKind !== undefined ? { mediaKind: source.mediaKind } : {}), ...(source.duration !== undefined ? { duration: source.duration } : {}) };
     const content = { projectId: request.projectId, timelineId: request.timelineId, occurrenceId: request.occurrenceId, source: sourceIdentity,
       revision: structuredClone(request.revision), acceptedBrief: structuredClone(request.accepted), inputDigest: digest(request),
-      reviewRequired: true as const, decisions, warnings: [...cutWarnings, ...agentWarnings, ...fillerWarnings, ...captionWarnings, ...music.warnings,
+      reviewRequired: true as const, decisions, ...(visualRanking ? { visualRanking } : {}), warnings: [...cutWarnings, ...agentWarnings, ...fillerWarnings, ...captionWarnings, ...music.warnings,
         ...(pinnedMusicSpeech ? ["Music speech overlap is derived from pinned VAD; audibility remains unverified."] : []),
         ...(request.music.context.audioEvidence === "available" && !request.audioRef ? ["Supplied audio context is unverified because no pinned audio reference was provided."] : []),
         ...(request.audioRef ? ["Source audio evidence does not verify the edited mix or dialogue audibility; supplied speech context is not derived from this evidence."] : []),
@@ -608,6 +635,7 @@ export async function createEditDecisionPlan(request: EditDecisionPlanRequest, a
     }
     await assertCurrentAcceptedBrief(briefStore, request.projectId, request.accepted);
     for (const [label, ref, context] of [
+      ["Visual", request.visualRef, request.visualContext],
       ["Speech", request.speechRef, request.speechContext],
       ["VAD", request.vadRef, request.vadContext],
       ["Audio", request.audioRef, request.audioContext],
