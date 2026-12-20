@@ -274,6 +274,36 @@ test('shard coverage retains process maps and rejects incomplete, stale or damag
     }),
     /simulated delayed write failure/,
   );
+
+  // Early-failure regression: an immediate first-write rejection followed by a multi-chunk (~3 MB)
+  // second record must not trigger unhandledRejection before batch handlers attach.
+  const hugeMapping = 'a'.repeat(3 * 1024 * 1024);
+  const earlyFailScript = structuredClone(raw.result[0]);
+  const earlyRecords = [
+    JSON.stringify({ result: [earlyFailScript] }),
+    JSON.stringify({ result: [earlyFailScript], padding: hugeMapping }),
+  ].join('\n') + '\n';
+  const earlyBr = join(dir, 'early-fail.json.br');
+  await writeFile(earlyBr, brotliCompressSync(earlyRecords));
+  let unhandled = 0;
+  const onUnhandled = () => { unhandled++; };
+  process.on('unhandledRejection', onUnhandled);
+  try {
+    let n = 0;
+    await assert.rejects(
+      unpackShard({
+        file: earlyBr,
+        out: manyOut,
+        meta: { id: { index: 1 }, processes: 2, scripts: 2, rawSha256: createHash('sha256').update(earlyRecords).digest('hex') },
+        write: () => (++n === 1 ? Promise.reject(new Error('immediate write failure')) : Promise.resolve()),
+      }),
+      /immediate write failure/,
+    );
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(unhandled, 0, 'must not emit unhandledRejection');
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+  }
   await rm(shard2, { recursive: true, force: true });
   await writeFile(manifest, JSON.stringify(original));
   const { coverageOwners } = await import('../../../scripts/ci/coverage-report.mjs');
