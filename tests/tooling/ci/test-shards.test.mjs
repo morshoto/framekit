@@ -101,3 +101,150 @@ test('every worker and reconciliation gate is mandatory before CI passed', async
     }
   }
 });
+
+test('split slow test files are reviewed in the manifest with positive measured weights', async () => {
+  const { loadTestSuiteManifest, selectTestFiles } = await import('../../../scripts/test-suites.mjs');
+  const { readFile } = await import('node:fs/promises');
+  const manifest = await loadTestSuiteManifest();
+  const all = new Set(selectTestFiles(manifest, 'all'));
+  const expectedSplits = [
+    'tests/workflows/rough-cut/review-feedback-decoded.test.ts',
+    'tests/distribution/package-distribution-media.test.ts',
+    'tests/distribution/package-distribution-install.test.ts',
+    'tests/tooling/native-qa/run-store-publisher.test.ts',
+    'tests/tooling/native-qa/run-store-inspection.test.ts',
+    'tests/adapters/headless/headless-renderer-audio-layers.test.ts',
+  ];
+  for (const file of expectedSplits) {
+    assert.ok(all.has(file), `${file} should be in reviewed 'all' suite`);
+    const entry = manifest.tests.find(item => item.path === file);
+    assert.equal(entry?.reviewed, true, `${file} should be reviewed`);
+  }
+  const { runId, testedSha, weights } = JSON.parse(await readFile('scripts/ci/test-weights.json', 'utf8'));
+  assert.match(String(runId), /^\d+$/);
+  assert.match(String(testedSha), /^[a-f0-9]{40}$/);
+  for (const file of [
+    'tests/workflows/rough-cut/review-feedback.test.ts',
+    'tests/distribution/package-distribution.test.ts',
+    'tests/tooling/native-qa/run-store.test.ts',
+    'tests/adapters/headless/headless-renderer.test.ts',
+    ...expectedSplits,
+  ]) {
+    assert.ok(Number.isFinite(weights[file]) && weights[file] > 0, `${file} weight (${weights[file]}) should be positive`);
+  }
+});
+
+test('pack lock serializes processes with different TMPDIR values against the same checkout', async () => {
+  const { spawn } = await import('node:child_process');
+  const { mkdtemp, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dirA = await mkdtemp(join(tmpdir(), 'pack-lock-a-'));
+  const dirB = await mkdtemp(join(tmpdir(), 'pack-lock-b-'));
+  const targetRepo = join(dirA, 'checkout');
+  try {
+    const script = `
+      import { withPackLock } from './tests/distribution/package-artifact-helper.ts';
+      await withPackLock(async () => {
+        console.log('enter:' + process.env.WORKER_ID + ':' + Date.now());
+        await new Promise(r => setTimeout(r, 250));
+        console.log('exit:' + process.env.WORKER_ID + ':' + Date.now());
+      }, process.env.TARGET_REPO);
+    `;
+    const runChild = (id, tmp) => new Promise((resolve, reject) => {
+      let out = '';
+      const child = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script], {
+        env: { ...process.env, TMPDIR: tmp, WORKER_ID: id, TARGET_REPO: targetRepo },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      child.stdout.on('data', d => { out += d.toString(); });
+      child.stderr.on('data', d => { out += d.toString(); });
+      child.once('exit', code => code === 0 ? resolve(out) : reject(new Error(out)));
+    });
+    const [outA, outB] = await Promise.all([runChild('A', dirA), runChild('B', dirB)]);
+    const parse = out => ({
+      enter: Number(out.match(/enter:\w+:(\d+)/)[1]),
+      exit: Number(out.match(/exit:\w+:(\d+)/)[1]),
+    });
+    const a = parse(outA), b = parse(outB);
+    assert.ok(a.exit <= b.enter || b.exit <= a.enter, `intervals overlapped: A=${JSON.stringify(a)} B=${JSON.stringify(b)}`);
+  } finally {
+    await rm(dirA, { recursive: true, force: true });
+    await rm(dirB, { recursive: true, force: true });
+  }
+});
+
+test('pack lock never evicts an aged live owner and recovers dead owners safely', async () => {
+  const { createHash } = await import('node:crypto');
+  const { mkdir, mkdtemp, readFile, rm, writeFile } = await import('node:fs/promises');
+  const { join } = await import('node:path');
+  const { withPackLock } = await import('../../../tests/distribution/package-artifact-helper.ts');
+  const repo = await mkdtemp(join('/tmp', 'pack-lock-ownership-'));
+  const lockDir = join('/tmp', `framekit-npm-pack-${createHash('sha256').update(repo).digest('hex').slice(0, 12)}.lock`);
+  try {
+    // 1. Aged live owner must never be evicted.
+    await mkdir(lockDir);
+    const liveOwner = { pid: process.pid, token: 'live-aged-token', startedAt: Date.now() - 200_000 };
+    await writeFile(join(lockDir, 'owner.json'), JSON.stringify(liveOwner));
+    await assert.rejects(
+      withPackLock(async () => {}, repo, { timeoutMs: 250 }),
+      /EEXIST|timed out/i,
+    );
+    assert.deepEqual(JSON.parse(await readFile(join(lockDir, 'owner.json'), 'utf8')), liveOwner);
+    await rm(lockDir, { recursive: true, force: true });
+
+    // 2. Dead owner is safely evicted.
+    await mkdir(lockDir);
+    await writeFile(join(lockDir, 'owner.json'), JSON.stringify({ pid: 999_999_999, token: 'dead-token', startedAt: Date.now() }));
+    let entered = false;
+    await withPackLock(async () => { entered = true; }, repo, { timeoutMs: 2000 });
+    assert.equal(entered, true);
+
+    // 3. Three-contender barrier schedule: A pauses after reading dead owner, B reclaims and enters,
+    //    then A resumes while C also contends. Neither A nor C may enter until B exits.
+    await mkdir(lockDir);
+    await writeFile(join(lockDir, 'owner.json'), JSON.stringify({ pid: 999_999_999, token: 'dead-3way', startedAt: Date.now() }));
+    const events = [];
+    let markAReadDead, markBEntered, releaseA, releaseB;
+    const aReadDead = new Promise(r => { markAReadDead = r; });
+    const bEntered = new Promise(r => { markBEntered = r; });
+    const allowAResume = new Promise(r => { releaseA = r; });
+    const allowBExit = new Promise(r => { releaseB = r; });
+    let active = 0, maxActive = 0;
+    const runContender = (name, opts, onEnter, waitGate) => withPackLock(async () => {
+      active++;
+      maxActive = Math.max(maxActive, active);
+      events.push(`enter:${name}`);
+      if (onEnter) onEnter();
+      if (waitGate) await waitGate;
+      await new Promise(r => setTimeout(r, 20));
+      events.push(`exit:${name}`);
+      active--;
+    }, repo, opts);
+
+    let pausedOnce = false;
+    const pA = runContender('A', {
+      timeoutMs: 5000,
+      onBeforeRecover: async () => {
+        if (!pausedOnce) {
+          pausedOnce = true;
+          markAReadDead();
+          await allowAResume;
+        }
+      },
+    });
+    await aReadDead;
+    const pB = runContender('B', { timeoutMs: 5000 }, markBEntered, allowBExit);
+    await bEntered;
+    releaseA();
+    const pC = runContender('C', { timeoutMs: 5000 });
+    await new Promise(r => setTimeout(r, 150));
+    assert.equal(active, 1, `expected only B active, saw events=${JSON.stringify(events)}`);
+    releaseB();
+    await Promise.all([pA, pB, pC]);
+    assert.equal(maxActive, 1, `concurrent entry detected: ${JSON.stringify(events)}`);
+  } finally {
+    await rm(lockDir, { recursive: true, force: true });
+    await rm(repo, { recursive: true, force: true });
+  }
+});

@@ -20,6 +20,7 @@ runs:
     - uses: ./.github/action/setup
       with:
         node-version: ${{ inputs.node-version }}
+        scope: aggregate
     - name: Record phase boundary (download)
       if: always()
       shell: bash

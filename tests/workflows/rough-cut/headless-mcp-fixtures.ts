@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { chmod, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { chmod, copyFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -84,27 +87,50 @@ export async function makeFixedAnalyzer(directory: string, name: string, output:
   return analyzerPath;
 }
 
+let mediaCacheDirectory: string | undefined;
+const segmentedSourceCache = new Map<string, Promise<string>>();
+
+function getMediaCacheDirectory(): string {
+  if (!mediaCacheDirectory) {
+    mediaCacheDirectory = mkdtempSync(join(tmpdir(), "framekit-media-cache-"));
+    process.once("exit", () => rmSync(mediaCacheDirectory!, { recursive: true, force: true }));
+  }
+  return mediaCacheDirectory;
+}
+
 export async function generateSegmentedSource(
   path: string,
   segments: Array<{ color: string; duration: number }>,
   frequency: number,
   quietWindow?: [number, number],
 ): Promise<void> {
-  const args = ["-hide_banner", "-loglevel", "error", "-y"];
-  for (const segment of segments) {
-    args.push("-f", "lavfi", "-i", `color=c=${segment.color}:s=320x180:r=30:d=${segment.duration}`);
+  const key = createHash("sha256")
+    .update(JSON.stringify({ segments, frequency, quietWindow: quietWindow ?? null }))
+    .digest("hex");
+  let cached = segmentedSourceCache.get(key);
+  if (!cached) {
+    cached = (async () => {
+      const target = join(getMediaCacheDirectory(), `${key}.mp4`);
+      const args = ["-hide_banner", "-loglevel", "error", "-y"];
+      for (const segment of segments) {
+        args.push("-f", "lavfi", "-i", `color=c=${segment.color}:s=320x180:r=30:d=${segment.duration}`);
+      }
+      const audioIndex = segments.length;
+      const duration = segments.reduce((total, segment) => total + segment.duration, 0);
+      args.push("-f", "lavfi", "-i", `sine=frequency=${frequency}:sample_rate=48000:duration=${duration}`);
+      args.push(
+        "-filter_complex", `${segments.map((_, index) => `[${index}:v]`).join("")}concat=n=${segments.length}:v=1:a=0[outv]`,
+        "-map", "[outv]", "-map", `${audioIndex}:a`, "-t", String(duration),
+        ...(quietWindow ? ["-af", `volume=0:enable='between(t,${quietWindow[0]},${quietWindow[1]})'`] : []),
+        "-c:v", "libx264", "-preset", "ultrafast", "-threads", "1", "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-b:a", "128k", target,
+      );
+      await execFileAsync("ffmpeg", args);
+      return target;
+    })();
+    segmentedSourceCache.set(key, cached);
   }
-  const audioIndex = segments.length;
-  const duration = segments.reduce((total, segment) => total + segment.duration, 0);
-  args.push("-f", "lavfi", "-i", `sine=frequency=${frequency}:sample_rate=48000:duration=${duration}`);
-  args.push(
-    "-filter_complex", `${segments.map((_, index) => `[${index}:v]`).join("")}concat=n=${segments.length}:v=1:a=0[outv]`,
-    "-map", "[outv]", "-map", `${audioIndex}:a`, "-t", String(duration),
-    ...(quietWindow ? ["-af", `volume=0:enable='between(t,${quietWindow[0]},${quietWindow[1]})'`] : []),
-    "-c:v", "libx264", "-preset", "ultrafast", "-threads", "1", "-pix_fmt", "yuv420p",
-    "-c:a", "aac", "-b:a", "128k", path,
-  );
-  await execFileAsync("ffmpeg", args);
+  await copyFile(await cached, path);
 }
 
 export async function generateVideoAtFrameRate(path: string, frameRate: number, duration: number): Promise<void> {
