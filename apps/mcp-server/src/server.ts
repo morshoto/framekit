@@ -1109,6 +1109,7 @@ export interface McpServerOptions {
   audioGeneration?: { directory: string; provider?: NarrationProvider };
   headlessBriefs?: HeadlessCreativeBriefService;
   headlessDecisionPlans?: HeadlessDecisionPlanService;
+  musicRhythm?: import("@framekit/runtime").MusicRhythmIndex;
   analysisEvidence?: { index: SemanticMediaIndexStore; artifacts: AnalysisArtifactStore;
     currentProvider(kind: "speech" | "vad" | "audio"): AnalyzerDescriptor | undefined | Promise<AnalyzerDescriptor | undefined> };
   telemetry?: FramekitTelemetry;
@@ -3395,9 +3396,30 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   }));
 
   registerValidatedTool(server, "audio.analyze", {
-    description: "Analyze loudness, true peak, and silence for one media item or source range in the editor or a named headless project.",
-    inputSchema: { mediaId: z.string().min(1), range: rangeSchema.optional(), projectId: z.string().min(1).optional() },
-  }, async ({ mediaId, range, projectId }) => {
+    description: "Analyze loudness, true peak, and silence. For headless registered WAV/MP3 use mode rhythm with projectId and no range to inspect measured beats, onsets and frame mappings.",
+    inputSchema: { mediaId: z.string().min(1), range: rangeSchema.optional(), projectId: z.string().min(1).optional(),
+      mode: z.enum(["levels", "rhythm"]).optional() },
+  }, async ({ mediaId, range, projectId, mode }, { mcpReq }) => {
+    if (mode === "rhythm") return sessionResult(async () => {
+      if (!projectId || range) throw new Error("INPUT_INVALID: rhythm requires projectId and no range");
+      if (!options.musicRhythm) return { status: "UNAVAILABLE", reason: "RHYTHM_PROVIDER_MISSING" };
+      const projects = requireHeadlessProjects();
+      const project = await projects.open(projectId);
+      const snapshot = projectSnapshotFromTimelineIr(project.timeline);
+      const sources = snapshot.media.filter(item => item.mediaId === mediaId && item.sourceDigest);
+      if (sources.length !== 1 || !project.timeline.resources.some(r => r.id === mediaId && r.sourceKind === "local-file")) {
+        throw new Error("MEDIA_NOT_REGISTERED: rhythm requires unique registered local media");
+      }
+      const resource = project.timeline.resources.find(r => r.id === mediaId)!;
+      if (BigInt(resource.sourceRange?.start.value ?? "0") !== 0n) {
+        return { status: "UNAVAILABLE", reason: "UNSUPPORTED_RESOURCE_ORIGIN" };
+      }
+      return options.musicRhythm.analyze(snapshot, sources[0]!, async () => {
+        if (timelineIrDigest((await projects.open(projectId)).timeline) !== timelineIrDigest(project.timeline)) {
+          throw new Error("STALE_CONTEXT: project changed during rhythm analysis");
+        }
+      }, mcpReq.signal);
+    });
     if (!projectId) return jsonResult(await runtime.analyzeAudio(mediaId, range));
     return sessionResult(async () => {
       const projects = requireHeadlessProjects();

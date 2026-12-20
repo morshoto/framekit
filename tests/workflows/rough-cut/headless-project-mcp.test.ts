@@ -5755,3 +5755,45 @@ test("project brand kit binds logo and typography to approval and supplies rende
   await commit([{ type: "set-brand-kit", kit: null }]);
   assert.equal((await inspect()).project.brandKit, undefined);
 });
+
+test("headless rhythm uses the registered signal, reuses immutable observations and fails closed", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-rhythm-mcp-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const environment = { PATH: process.env.PATH!, HOME: directory, FRAMEKIT_STATE_DIR: join(directory, "state"),
+    FRAMEKIT_AUTO_CONNECT: "0", FRAMEKIT_FINAL_CUT_HEADLESS: "1", FRAMEKIT_FINAL_CUT_NATIVE_WRITES: "0" };
+  const { client } = await connectProductionClient(dirname(fileURLToPath(import.meta.url)), environment);
+  t.after(() => client.close());
+  const timeline = emptyTimeline();
+  const projectId = timeline.project.id;
+  await client.callTool({ name: "headless.project.create", arguments: { timeline } }).then(payload);
+  let expectedRevision = timeline.revision;
+  for (const [name, signal] of [["clicks.wav", "aevalsrc=if(lt(mod(t\\,0.5)\\,0.01)\\,0.8\\,0):s=16000:d=4"], ["silence.wav", "anullsrc=r=16000:cl=mono:d=4"]]) {
+    const sourcePath = join(directory, name!);
+    await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-loglevel", "error", "-f", "lavfi", "-i", signal!, sourcePath]);
+    const registered = payload(await client.callTool({ name: "headless.media.register", arguments: { projectId, expectedRevision, sourcePath } }));
+    expectedRevision = registered.project.timeline.revision;
+    const request = { name: "audio.analyze", arguments: { projectId, mediaId: registered.resource.id, mode: "rhythm" } };
+    const first = payload(await client.callTool(request));
+    assert.equal(first.status, name === "clicks.wav" ? "AVAILABLE" : "UNAVAILABLE");
+    assert.equal(first.rhythm.beats.length, name === "clicks.wav" ? 8 : 0);
+    assert.equal(first.analysisRef.source.sourceDigest, registered.resource.sourceDigest);
+    const second = payload(await client.callTool(request));
+    assert.equal(second.cacheHit, true);
+    assert.deepEqual(second.analysisRef, first.analysisRef);
+    assert.deepEqual(payload(await client.callTool({ name: "headless.project.inspect", arguments: { projectId } })).timeline, registered.project.timeline);
+    if (name === "clicks.wav") {
+      const shifted = emptyTimeline();
+      shifted.project.id = "shifted-origin";
+      shifted.resources = [{ ...registered.resource, sourceRange: {
+        start: { value: "1", timescale: "10" }, duration: { value: "4", timescale: "1" },
+      } }];
+      payload(await client.callTool({ name: "headless.project.create", arguments: { timeline: shifted } }));
+      const result = payload(await client.callTool({ ...request, arguments: { ...request.arguments, projectId: shifted.project.id } }));
+      assert.deepEqual(result, { status: "UNAVAILABLE", reason: "UNSUPPORTED_RESOURCE_ORIGIN" });
+    }
+    if (name === "silence.wav") {
+      await writeFile(sourcePath, "changed");
+      assert.equal((await client.callTool(request)).isError, true);
+    }
+  }
+});

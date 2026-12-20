@@ -1,5 +1,5 @@
 {/* 出荷される MCP ツールスキーマと CLI コマンド定義から自動生成されています。更新するには `pnpm run docs:generate-reference` を実行してください。 */}
-{/* English SHA-256: 419e9dd4b8d02955b5d3e666bfa1337f211ad40e4453e06f01a987c0ba20025a */}
+{/* English SHA-256: c3441489fd04c789d6d409a7f28132bc47067856aab60dbdaece4af3925cd950 */}
 
 ## 利用可能な機能を調べる
 
@@ -265,13 +265,14 @@ Read the current state of a prepared artifact publish job without opening Final 
 
 ### `audio.analyze`
 
-Analyze loudness, true peak, and silence for one media item or source range in the editor or a named headless project.
+Analyze loudness, true peak, and silence. For headless registered WAV/MP3 use mode rhythm with projectId and no range to inspect measured beats, onsets and frame mappings.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
 | `mediaId` | `string` | はい | — |
 | `range` | `object` | いいえ | — |
 | `projectId` | `string` | いいえ | — |
+| `mode` | `"levels" \| "rhythm"` | いいえ | — |
 
 ```json
 {
