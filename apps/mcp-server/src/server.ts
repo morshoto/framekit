@@ -95,6 +95,7 @@ import {
   externalEditOperations,
   externalEditPlanDigest,
   verifyExternalEditExportable,
+  type HeadlessRenderReview,
   type HeadlessProjectWorkflow,
   type HeadlessCreativeBriefService,
   type HeadlessRoughCutExecutionRequest,
@@ -1111,7 +1112,9 @@ export interface McpServerOptions {
   headlessProjects?: HeadlessProjectWorkflow;
   audioGeneration?: { directory: string; provider?: NarrationProvider };
   headlessBriefs?: HeadlessCreativeBriefService;
+  renderReview?: HeadlessRenderReview;
   headlessDecisionPlans?: HeadlessDecisionPlanService;
+  musicLibrary?: import("@framekit/runtime").MusicLibrary;
   musicRhythm?: import("@framekit/runtime").MusicRhythmIndex;
   activityAnalyzer?: ActivityAnalyzer;
   analysisEvidence?: { index: SemanticMediaIndexStore; artifacts: AnalysisArtifactStore;
@@ -1232,6 +1235,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   const trackApprovedEdit = async (projectId: string, sequenceId: string,
     edit: Awaited<ReturnType<HeadlessProjectWorkflow["executeApprovedEdit"]>>,
     kind: "approved-edit" | "approved-decision", planDigest?: string) => {
+    options.renderReview?.recordApproval(edit, planDigest);
     if (!sessionEvidence.hasTarget(projectId, sequenceId)) return;
     try {
       const observed = await requireHeadlessProjects().open(projectId);
@@ -1909,6 +1913,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     try {
       const record = await requireHeadlessProjects().render(projectId, sequenceId, parameters, expectedRevision);
       sessionEvidence.recordRender(projectId, sequenceId, record);
+      options.renderReview?.recordRender(record);
       return { ...jsonResult(record), ...(record.status !== "passed" ? { isError: true } : {}) };
     } catch (error) {
       return sessionResult(async () => { throw error; });
@@ -1946,6 +1951,8 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       await checkAssembly(request as unknown as HeadlessRoughCutRequest, extra.mcpReq.signal);
       const executed = await requireHeadlessProjects().executeRoughCut(request as unknown as HeadlessRoughCutExecutionRequest);
       sessionEvidence.invalidate(request.projectId, request.sequenceId);
+      options.renderReview?.recordApproval(executed.transaction, executed.planDigest);
+      options.renderReview?.recordRender(executed.render);
       return {
         ...executed,
         sessionEvidence: {
@@ -1972,6 +1979,14 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     description: "Recheck current artifact bytes against a historical headless render record. This does not authenticate the record, approved edits, brief conformance, or native execution.",
     inputSchema: { renderId: z.string().min(1) },
   }, async ({ renderId }) => sessionResult(() => requireHeadlessProjects().reverifyRender(renderId)));
+
+  registerValidatedTool(server, "headless.render.analyze", {
+    description: "Check decoded straight cuts and unmixed audio against same-session approved edits, a current accepted brief and registered sources. Review proposed corrections before a fresh headless.feedback.preview. No edits or approvals.",
+    inputSchema: z.object({ ...briefTargetSchema, renderId: z.string().min(1) }).strict(),
+  }, async (input, extra) => sessionResult(async () => {
+    if (!options.renderReview) throw new Error("RENDER_REVIEW_UNAVAILABLE: local decoder not configured");
+    return options.renderReview.analyze(requireHeadlessProjects(), requireHeadlessBriefs(), input, extra.mcpReq.signal);
+  }));
 
   registerValidatedTool(server, "headless.render.frames", {
     description: "Return actual frames from a reverified headless render for visual review; this does not edit or render a video.",
@@ -3263,6 +3278,30 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     const projects = requireHeadlessProjects();
     if (!projects.previewBeatCut || !options.musicRhythm) return { status: "skipped", reason: "RHYTHM_PROVIDER_MISSING" };
     return projects.previewBeatCut(input, options.musicRhythm);
+  }));
+
+  registerValidatedTool(server, "music.search", {
+    description: "Rank up to 12 registered WAV/MP3 sources using local music observations and a text query. Review scores, dialogue risks and unsupported terms before planning. No automatic placement.",
+    inputSchema: { projectId: z.string().min(1), query: z.string().trim().min(1).max(300),
+      tracks: z.array(z.strictObject({ mediaId: z.string().min(1),
+        range: z.strictObject({ start: z.number().nonnegative(), end: z.number().positive() }).optional() })).min(1).max(12) },
+  }, async ({ projectId, query, tracks }, { mcpReq }) => sessionResult(async () => {
+    if (!options.musicLibrary) return { status: "UNAVAILABLE", reason: "MUSIC_PROVIDER_MISSING", candidates: [] };
+    const projects = requireHeadlessProjects();
+    const project = await projects.open(projectId);
+    const snapshot = projectSnapshotFromTimelineIr(project.timeline);
+    const requests = tracks.map(({ mediaId, range }) => {
+      const sources = snapshot.media.filter(item => item.mediaId === mediaId && item.sourceDigest);
+      if (sources.length !== 1 || !project.timeline.resources.some(r => r.id === mediaId && r.sourceKind === "local-file")) {
+        throw new Error("MEDIA_NOT_REGISTERED: music search requires registered local audio");
+      }
+      return { source: sources[0]!, range };
+    });
+    return options.musicLibrary.search(query, requests, snapshot.revision, async () => {
+      if (timelineIrDigest((await projects.open(projectId)).timeline) !== timelineIrDigest(project.timeline)) {
+        throw new Error("STALE_CONTEXT: project changed during music search");
+      }
+    }, mcpReq.signal);
   }));
 
   registerValidatedTool(server, "music.add", {
