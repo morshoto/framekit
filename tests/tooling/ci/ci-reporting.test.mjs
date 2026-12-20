@@ -83,12 +83,24 @@ test('summarizes actual Docs totals and failure status', async () => {
 test('FFmpeg setup verifies cached pairs and retries cold installs without trusting missing probes', async () => {
   const { load } = await import('js-yaml');
   const action = load(await readFile('.github/action/setup-ffmpeg/action.yml', 'utf8'));
-  const script = action.runs.steps[0].run;
+  const cacheStep = action.runs.steps.find(step => step.uses?.startsWith('actions/cache@'));
+  assert.ok(cacheStep, 'setup-ffmpeg should cache provisioned FFmpeg binaries');
+  assert.ok(cacheStep.with?.path?.includes('ffmpeg'));
+  const provision = action.runs.steps.find(step => step.id === 'provision');
+  assert.ok(provision?.run, 'setup-ffmpeg should define a provision step');
+  const script = provision.run;
   const exercise = (installed, haveProbe) => spawnSync('bash', ['-eu', '-c', `
     refreshed=false
     ready=${installed}
+    RUNNER_TEMP=$(mktemp -d)
+    HOME="$RUNNER_TEMP/home"
+    mkdir -p "$HOME"
+    GITHUB_PATH="$RUNNER_TEMP/path"
+    GITHUB_STEP_SUMMARY="$RUNNER_TEMP/summary"
+    touch "$GITHUB_PATH" "$GITHUB_STEP_SUMMARY"
     ffmpeg() { [[ $ready == 1 ]]; }
     ffprobe() { [[ $ready == 1 && ${haveProbe} == 1 ]]; }
+    uname() { echo Darwin; }
     sudo() {
       echo "$*"
       if [[ $2 == update ]]; then refreshed=true; return 0; fi
@@ -96,6 +108,7 @@ test('FFmpeg setup verifies cached pairs and retries cold installs without trust
       ready=1
     }
     ${script}
+    rm -rf "$RUNNER_TEMP"
   `], { encoding: 'utf8' });
   const warm = exercise(1, 1), cold = exercise(0, 1);
   assert.equal(warm.status, 0, warm.stderr);
@@ -104,6 +117,42 @@ test('FFmpeg setup verifies cached pairs and retries cold installs without trust
   assert.match(cold.stdout, /apt-get update/);
   assert.equal(cold.stdout.match(/apt-get install/g)?.length, 2);
   assert.notEqual(exercise(1, 0).status, 0);
+
+  // Real executable stubs (no shell functions) verify that broken cached wrappers
+  // are discarded before PATH/GITHUB_PATH lookup and do not shadow apt-installed tools.
+  const brokenCacheResult = spawnSync('bash', ['-eu', '-c', `
+    RUNNER_TEMP=$(mktemp -d)
+    HOME="$RUNNER_TEMP/home"
+    SYS_BIN="$RUNNER_TEMP/sys-bin"
+    CLEAN_BIN="$RUNNER_TEMP/clean-bin"
+    GITHUB_PATH="$RUNNER_TEMP/path"
+    GITHUB_STEP_SUMMARY="$RUNNER_TEMP/summary"
+    mkdir -p "$HOME/.cache/framekit/ffmpeg/bin" "$SYS_BIN" "$CLEAN_BIN"
+    touch "$GITHUB_PATH" "$GITHUB_STEP_SUMMARY"
+    for cmd in bash env date rm mkdir chmod uname cat dirname basename awk sort grep test; do
+      target=$(command -v "$cmd" || true)
+      if [[ -n "$target" ]]; then ln -s "$target" "$CLEAN_BIN/$cmd"; fi
+    done
+    printf '#!/usr/bin/env bash\nexit 1\n' > "$HOME/.cache/framekit/ffmpeg/bin/ffmpeg"
+    printf '#!/usr/bin/env bash\nexit 1\n' > "$HOME/.cache/framekit/ffmpeg/bin/ffprobe"
+    chmod +x "$HOME/.cache/framekit/ffmpeg/bin/ffmpeg" "$HOME/.cache/framekit/ffmpeg/bin/ffprobe"
+    sudo() {
+      echo "$*"
+      if [[ $2 == install ]]; then
+        printf '#!/usr/bin/env bash\necho system-ffmpeg\n' > "$SYS_BIN/ffmpeg"
+        printf '#!/usr/bin/env bash\necho system-ffprobe\n' > "$SYS_BIN/ffprobe"
+        chmod +x "$SYS_BIN/ffmpeg" "$SYS_BIN/ffprobe"
+      fi
+    }
+    uname() { echo Darwin; }
+    PATH="$SYS_BIN:$CLEAN_BIN"
+    ${script}
+    test ! -e "$HOME/.cache/framekit/ffmpeg"
+    ! grep -q "framekit/ffmpeg" "$GITHUB_PATH"
+    rm -rf "$RUNNER_TEMP"
+  `], { encoding: 'utf8' });
+  assert.equal(brokenCacheResult.status, 0, brokenCacheResult.stderr);
+  assert.match(brokenCacheResult.stdout, /apt-get install/);
 });
 
 test('shard coverage retains process maps and rejects incomplete, stale or damaged inputs', async t => {

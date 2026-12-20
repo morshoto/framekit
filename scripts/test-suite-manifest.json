@@ -4180,12 +4180,12 @@
       "network": "none"
     },
     {
-      "path": "tests/tooling/ci/release-gate-ci.test.ts",
+      "path": "tests/tooling/ci/release-draft.test.ts",
       "owner": "scripts",
       "tags": [
+        "fast-integration",
         "fixture-e2e",
-        "integration",
-        "release-gate"
+        "integration"
       ],
       "requires": [],
       "reviewed": true,
@@ -4199,12 +4199,12 @@
       "network": "none"
     },
     {
-      "path": "tests/tooling/ci/release-draft.test.ts",
+      "path": "tests/tooling/ci/release-gate-ci.test.ts",
       "owner": "scripts",
       "tags": [
-        "fast-integration",
         "fixture-e2e",
-        "integration"
+        "integration",
+        "release-gate"
       ],
       "requires": [],
       "reviewed": true,
