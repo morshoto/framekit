@@ -15,9 +15,7 @@ runs:
       with:
         node-version: ${{ inputs.node-version }}
 
-    - name: Install FFmpeg fixture toolchain
-      shell: bash
-      run: sudo apt-get update && sudo apt-get install --no-install-recommends -y ffmpeg
+    - uses: ./.github/action/setup-ffmpeg
 
     - name: Validate test mode
       shell: bash

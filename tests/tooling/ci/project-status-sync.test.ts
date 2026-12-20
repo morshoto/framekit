@@ -216,24 +216,30 @@ test('reconciliation uses current PR state, keeps closed issues Done, and combin
 });
 
 test('PR workflow fails visibly when the project token is missing', async () => {
-	const workflow = await readRepositoryFile('.github/workflows/project-pr-status.yml');
-	const guard = workflow.match(/- name: Check project token\n[\s\S]*?run: \|\n([\s\S]*?)\n              env:/)?.[1];
+	const workflow = await readRepositoryFile('.github/action/sync-project-status/action.yml');
+	const guard = workflow.match(/- name: Check project token\n[\s\S]*?run: \|\n([\s\S]*?)\n      env:/)?.[1];
 	assert.ok(guard, 'project token guard must exist');
 	const result = spawnSync('bash', ['-e', '-c', guard], {
-		env: { ...process.env, GH_TOKEN_FRAMEKIT_PJ: '', GITHUB_OUTPUT: '/dev/null' },
+		env: { ...process.env, GH_TOKEN_FRAMEKIT_PJ: '', SOURCE: 'pull-request', GITHUB_OUTPUT: '/dev/null' },
 		encoding: 'utf8',
 	});
+	const issue = spawnSync('bash', ['-e', '-c', guard], {
+		env: { GH_TOKEN_FRAMEKIT_PJ: '', SOURCE: 'issue', GITHUB_OUTPUT: '/dev/null' },
+		encoding: 'utf8',
+	});
+	assert.equal(issue.status, 0);
+	assert.match(issue.stdout, /::warning::/);
 	assert.notEqual(result.status, 0, 'missing token must fail the workflow');
 	assert.match(result.stdout + result.stderr, /GH_TOKEN_FRAMEKIT_PJ/);
 });
 
 test('PR workflow supports manual sync without executing PR code', async () => {
-	const workflow = await readRepositoryFile('.github/workflows/project-pr-status.yml');
+	const workflow = await readRepositoryFile('.github/workflows/pj-status.yml');
 	assert.match(workflow, /^    workflow_dispatch:$/m);
 	assert.match(workflow, /ref: \$\{\{ github\.event\.repository\.default_branch \}\}/);
 	assert.match(workflow, /persist-credentials: false/);
-	assert.match(workflow, /node scripts\/sync-pr-project-status\.mjs/);
-	assert.match(workflow, /FRAMEKIT_PROJECT_TOKEN: \$\{\{ secrets\.GH_TOKEN_FRAMEKIT_PJ \}\}/);
+	assert.match(workflow, /vars\.ENABLE_PR_PROJECT_SYNC == 'true'/);
+	assert.match(workflow, /project-token: \$\{\{ secrets\.GH_TOKEN_FRAMEKIT_PJ \}\}/);
 	assert.doesNotMatch(workflow, /pull_request\.head|pnpm install|npm install/);
 });
 
@@ -623,7 +629,7 @@ test('backfill seeds matching project issues without importing PRs or other repo
 });
 
 test('workflow uses the dedicated project token and supports event sync plus backfill', async () => {
-	const workflow = await readRepositoryFile('.github/workflows/assign.yml');
+	const workflow = await readRepositoryFile('.github/workflows/pj-status.yml');
 	assert.match(workflow, /^\s*issues:\s*$/m);
 	assert.match(workflow, /^\s*workflow_dispatch:\s*$/m);
 	assert.match(
@@ -635,8 +641,7 @@ test('workflow uses the dedicated project token and supports event sync plus bac
 		workflow,
 		/github\.event_name == 'workflow_dispatch' [\s\S]*?github\.event_name == 'issues'/,
 	);
-	assert.match(workflow, /github\.event\.action == 'opened'/);
-	assert.match(workflow, /node scripts\/sync-project-status\.mjs[\s\S]*?FRAMEKIT_PROJECT_TOKEN:\s*\$\{\{\s*secrets\.GH_TOKEN_FRAMEKIT_PJ\s*\}\}/);
-	assert.match(workflow, /if \[ -z \"\$GH_TOKEN_FRAMEKIT_PJ\" \]/);
+	assert.match(workflow, /inputs\.source == 'issue'/);
+	assert.match(workflow, /project-token:\s*\$\{\{\s*secrets\.GH_TOKEN_FRAMEKIT_PJ\s*\}\}/);
 	assert.match(workflow, /cancel-in-progress:\s+false/);
 });

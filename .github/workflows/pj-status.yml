@@ -1,0 +1,68 @@
+name: Project status sync
+
+on:
+    issues:
+        types: [opened, reopened, closed, labeled, unlabeled, milestoned, demilestoned]
+    workflow_dispatch:
+        inputs:
+            source:
+                description: Sync issue labels or reconcile linked PRs (requires ENABLE_PR_PROJECT_SYNC)
+                type: choice
+                options: [issue, pull-request]
+                default: issue
+                required: true
+
+permissions:
+    contents: read
+
+jobs:
+    sync-project-status:
+        if: >-
+            (github.event_name == 'workflow_dispatch' && inputs.source == 'issue') ||
+            (github.event_name == 'issues' && (
+              contains(fromJSON('["opened","reopened","closed","milestoned","demilestoned"]'), github.event.action) ||
+              (contains(fromJSON('["labeled","unlabeled"]'), github.event.action) &&
+               contains(fromJSON('["Status: Backlog","Status: In progress","Status: In review","Status: Pending","Status: Done"]'), github.event.label.name))
+            ))
+        permissions:
+            contents: read
+        concurrency:
+            group: project-status-${{ github.event.issue.number || github.run_id }}
+            cancel-in-progress: false
+        runs-on: ubuntu-latest
+        timeout-minutes: 10
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+              with:
+                  repository: ${{ github.repository }}
+                  ref: ${{ github.event.repository.default_branch }}
+                  persist-credentials: false
+            - uses: ./.github/action/sync-project-status
+              with:
+                  source: issue
+                  project-token: ${{ secrets.GH_TOKEN_FRAMEKIT_PJ }}
+
+    sync:
+        name: Sync issues linked to PRs
+        if: >-
+            github.event_name == 'workflow_dispatch' && inputs.source == 'pull-request' &&
+            vars.ENABLE_PR_PROJECT_SYNC == 'true'
+        permissions:
+            contents: read
+            actions: read
+        concurrency:
+            group: project-pr-status
+            cancel-in-progress: false
+        runs-on: ubuntu-latest
+        timeout-minutes: 10
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+              with:
+                  repository: ${{ github.repository }}
+                  ref: ${{ github.event.repository.default_branch }}
+                  persist-credentials: false
+            - uses: ./.github/action/sync-project-status
+              with:
+                  source: pull-request
+                  project-token: ${{ secrets.GH_TOKEN_FRAMEKIT_PJ }}
+                  actions-token: ${{ secrets.GITHUB_TOKEN }}
