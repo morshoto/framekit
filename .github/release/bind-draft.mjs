@@ -61,7 +61,9 @@ export function bindDraft(tag, sha, version, io) {
     if (state.draft === 'mismatch') return state.notes === 'mismatch' ? 'DRAFT_TAG_AND_NOTES' : 'DRAFT_TAG';
     if (state.notes === 'mismatch') return 'DRAFT_NOTES';
   }
-  if (!compare(before)) return before;
+  const mismatchBefore = compare(before);
+  if (!mismatchBefore) return before;
+  if (io.inspectOnly) throw failure(mismatchBefore);
   const patch = {};
   if (state.draft === 'mismatch') patch.tag_name = tag;
   if (state.notes === 'mismatch') patch.body = body;
@@ -104,7 +106,7 @@ export function bindDraft(tag, sha, version, io) {
 }
 
 function run(state) {
-  const { GITHUB_REPOSITORY: repo, RELEASE_TAG: tag } = process.env;
+  const { RELEASE_TAG: tag } = process.env;
   const repair = process.argv[2] === '--repair-draft';
   if (process.argv.length !== (repair ? 3 : 2)) throw failure('DRAFT_TARGET');
   const sha = repair ? process.env.EXPECTED_SHA : process.env.GITHUB_SHA;
@@ -115,9 +117,32 @@ function run(state) {
       version = tag.slice(1);
     } else version = JSON.parse(readFileSync('package.json', 'utf8')).version;
   } catch { throw failure('DRAFT_TARGET'); }
+  const io = operations(tag, sha, version, state);
+  for (const delay of [0, 2, 5, 10, 20]) {
+    if (delay) io.sleep(delay * 1000);
+    try {
+      const draft = bindDraft(tag, sha, version, io);
+      console.log(`Verified draft ${draft.id} for ${tag}`);
+      return;
+    } catch (error) {
+      if (error.code !== 'DRAFT_MISSING' || delay === 20 || repair) throw error;
+    }
+  }
+}
+
+export function inspectDraft(tag, sha, state) {
+  inspectCandidate(tag, sha);
+  const version = tag.slice(1);
+  const io = operations(tag, sha, version, state);
+  delete io.patch;
+  return bindDraft(tag, sha, version, { ...io, inspectOnly: true });
+}
+
+function operations(tag, sha, version, state) {
+  const repo = process.env.GITHUB_REPOSITORY;
   const options = { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'] };
   const api = (path) => JSON.parse(execFileSync('gh', ['api', 'repos/' + repo + '/' + path], options));
-  const io = {
+  return {
     state, list: listReleases,
     sleep: (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms),
     read: (id) => api('releases/' + id),
@@ -145,16 +170,6 @@ function run(state) {
         { ...options, input: JSON.stringify(patch) });
     },
   };
-  for (const delay of [0, 2, 5, 10, 20]) {
-    if (delay) io.sleep(delay * 1000);
-    try {
-      const draft = bindDraft(tag, sha, version, io);
-      console.log(`Verified draft ${draft.id} for ${tag}`);
-      return;
-    } catch (error) {
-      if (error.code !== 'DRAFT_MISSING' || delay === 20 || repair) throw error;
-    }
-  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
