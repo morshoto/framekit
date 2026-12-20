@@ -20,6 +20,16 @@ jobs:
             actions: write
             contents: write
             issues: read
+        outputs:
+            tag: ${{ steps.run-tagpr.outputs.tag }}
+            draft: ${{ steps.prepare-draft.outputs.draft }}
+            notes: ${{ steps.prepare-draft.outputs.notes }}
+            attempts: ${{ steps.prepare-draft.outputs.attempts }}
+            failure_code: ${{ steps.prepare-draft.outputs.failure_code }}
+            scope: ${{ steps.check-scope.outputs.scope }}
+            linked_run_id: ${{ steps.start-deployment.outputs.linked_run_id }}
+            bind: ${{ steps.prepare-draft.outcome }}
+            dispatch: ${{ steps.start-deployment.outcome }}
         steps:
             - name: Check out repository
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -38,7 +48,8 @@ jobs:
               env:
                   GITHUB_TOKEN: ${{ secrets.TAGPR_TOKEN }}
 
-            - name: Check proposed release against trusted policy
+            - id: check-scope
+              name: Check proposed release against trusted policy
               if: steps.plan-tagpr.outputs.plan != ''
               env:
                   TAGPR_PLAN: ${{ steps.plan-tagpr.outputs.plan }}
@@ -54,7 +65,8 @@ jobs:
               env:
                   GITHUB_TOKEN: ${{ secrets.TAGPR_TOKEN }}
 
-            - name: Format draft release notes
+            - id: prepare-draft
+              name: Format draft release notes
               if: steps.run-tagpr.outputs.tag != ''
               env:
                   GH_TOKEN: ${{ github.token }}
@@ -66,7 +78,8 @@ jobs:
                   set -euo pipefail
                   node .github/release/bind-draft.mjs
 
-            - name: Dispatch release deployment
+            - id: start-deployment
+              name: Dispatch release deployment
               if: steps.run-tagpr.outputs.tag != ''
               env:
                   GH_TOKEN: ${{ github.token }}
@@ -79,7 +92,10 @@ jobs:
                     echo "Release $RELEASE_TAG has already been dispatched. Retry it from its Release run."
                     exit 0
                   fi
-                  gh workflow run release.yml --ref main -f release_tag="$RELEASE_TAG" -f confirm_publish=true -f reason=tagpr -f expected_sha="$GITHUB_SHA"
+                  receipt="$(gh workflow run release.yml --ref main -f release_tag="$RELEASE_TAG" -f confirm_publish=true -f reason=tagpr -f expected_sha="$GITHUB_SHA")"
+                  if [[ "$receipt" =~ /actions/runs/([0-9]+)($|[/?]) ]]; then
+                    echo "linked_run_id=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+                  fi
 
     tagpr-pull-request:
         if: >-
@@ -125,3 +141,36 @@ jobs:
                     "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" \
                     --input "${payload}" \
                     --silent
+
+    recovery-report:
+      name: Report release recovery evidence
+      if: always() && github.event_name == 'push' && (needs.tagpr.result != 'success' || needs.tagpr.outputs.tag != '')
+      needs: [tagpr]
+      runs-on: ubuntu-latest
+      timeout-minutes: 5
+      permissions:
+        contents: read
+      steps:
+        - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+          with:
+            ref: ${{ github.ref == 'refs/heads/main' && github.sha || 'refs/heads/main' }}
+            persist-credentials: false
+        - name: Write sanitized release diagnostics
+          env:
+              RELEASE_TAG: ${{ needs.tagpr.outputs.tag }}
+              RELEASE_SHA: ${{ github.sha }}
+              RELEASE_SCOPE: ${{ needs.tagpr.outputs.scope }}
+              LINKED_RUN_ID: ${{ needs.tagpr.outputs.linked_run_id }}
+              MODE: ${{ 'automatic' }}
+              STAGE: ${{ needs.tagpr.outputs.dispatch != 'skipped' && needs.tagpr.outputs.dispatch != '' && 'dispatch' || needs.tagpr.outputs.bind == 'failure' && 'bind' || 'prepare' }}
+              OUTCOME: ${{ needs.tagpr.result }}
+              FAILURE_CODE: ${{ needs.tagpr.outputs.failure_code || needs.tagpr.outputs.dispatch == 'failure' && 'DISPATCH_FAILED' || needs.tagpr.result == 'failure' && 'PREPARATION_FAILED' || '' }}
+              DRAFT: ${{ needs.tagpr.outputs.draft }}
+              NOTES: ${{ needs.tagpr.outputs.notes }}
+              ATTEMPTS: ${{ needs.tagpr.outputs.attempts }}
+          run: node .github/release/recovery-report.mjs
+        - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+          with:
+            name: release-recovery-${{ github.run_id }}-${{ github.run_attempt }}
+            path: release-recovery.json
+            if-no-files-found: error
