@@ -37,34 +37,45 @@ async function readOwner(lockDir: string): Promise<{ pid?: number; token?: strin
   }
 }
 
-async function clearIfStale(lockDir: string): Promise<void> {
+async function isStaleLock(lockDir: string): Promise<boolean> {
   const owner = await readOwner(lockDir);
   if (owner?.pid !== undefined) {
     // Never evict a verified live owner regardless of age.
-    if (isProcessAlive(owner.pid)) return;
-  } else {
-    const info = await stat(lockDir).catch(() => undefined);
-    if (!info || Date.now() - info.mtimeMs <= ORPHAN_DIR_GRACE_MS) return;
+    return !isProcessAlive(owner.pid);
   }
-  const staleDir = `${lockDir}.stale-${randomUUID()}`;
+  const info = await stat(lockDir).catch(() => undefined);
+  return Boolean(info && Date.now() - info.mtimeMs > ORPHAN_DIR_GRACE_MS);
+}
+
+async function clearIfStale(lockDir: string, onBeforeRecover?: () => Promise<void>): Promise<void> {
+  if (!(await isStaleLock(lockDir))) return;
+  if (onBeforeRecover) await onBeforeRecover();
+  const recoverDir = `${lockDir}.recover`;
   try {
-    await rename(lockDir, staleDir);
-  } catch {
+    await mkdir(recoverDir);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+      const info = await stat(recoverDir).catch(() => undefined);
+      if (info && Date.now() - info.mtimeMs > ORPHAN_DIR_GRACE_MS) {
+        await rm(recoverDir, { recursive: true, force: true });
+      }
+    }
     return;
   }
-  // Re-verify after atomic rename in case a live owner replaced the directory concurrently.
-  const movedOwner = await readOwner(staleDir);
-  if (movedOwner?.pid !== undefined && isProcessAlive(movedOwner.pid)) {
-    await rename(staleDir, lockDir).catch(() => undefined);
-    return;
+  try {
+    // Re-verify inside the recovery mutex so a live replacement owner can never be displaced.
+    if (await isStaleLock(lockDir)) {
+      await rm(lockDir, { recursive: true, force: true });
+    }
+  } finally {
+    await rm(recoverDir, { recursive: true, force: true });
   }
-  await rm(staleDir, { recursive: true, force: true });
 }
 
 export async function withPackLock<T>(
   fn: () => Promise<T>,
   targetRepo = repository,
-  options: { timeoutMs?: number } = {},
+  options: { timeoutMs?: number; onBeforeRecover?: () => Promise<void> } = {},
 ): Promise<T> {
   const lockDir = join(sharedLockRoot(), `framekit-npm-pack-${createHash("sha256").update(targetRepo).digest("hex").slice(0, 12)}.lock`);
   const token = randomUUID();
@@ -78,7 +89,7 @@ export async function withPackLock<T>(
       break;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST" || Date.now() >= deadline) throw error;
-      await clearIfStale(lockDir);
+      await clearIfStale(lockDir, options.onBeforeRecover);
       await new Promise(resolve => setTimeout(resolve, 100));
     }
   }
