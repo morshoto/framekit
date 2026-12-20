@@ -2439,3 +2439,73 @@ test("reviewed speech extension respects the exact cap and cannot span breaths, 
     assert.deepEqual(reviewedSpeechBounds(words,segments,[]),segments);
   }
 });
+
+test("visual ranking binds safe removals to the current repeated occurrence and rejects stale refs", async () => {
+  const f = await fixture();
+  try {
+    const { source, revision } = f.request.speechContext;
+    const provider = { ...f.request.speechContext.provider, id: "visual" };
+    const range = { start: 0, end: 10 };
+    const visualContext = { kind: "visual" as const, source, revision, provider, range };
+    await f.index.save({ ...f.record, analysis: [...f.record.analysis,
+      { capability: "visual", status: "analyzed", provenance: { source, analyzer: provider, ranges: [range] } }],
+      visual: { provider, revision, sourceIdentity: source, sourceTimebase: { value: "1", timescale: "30" },
+        requestedRange: range, coverageProvenance: "provider",
+        sampling: { intervalSeconds: 1, framesSampled: 10, maxFrames: 10, observedRange: range, truncated: false, sceneChanges: true },
+        keyframes: Array.from({ length: 10 }, (_, time) => ({ time, source: "frame" + time })),
+        subjects: [{ id: "a", label: "speaker", start: 2, end: 4, confidence: 0.92 }],
+        scenes: [{ id: "one", start: 0, end: 3, label: "talking", confidence: 0.9 },
+          { id: "two", start: 3, end: 10, label: "turning", confidence: 0.9, cut: true, motion: { score: 0.92, label: "high" } }] } });
+    const visualRef = await pinAnalysisEvidence(f.index, f.artifacts, visualContext, verifyLocalMediaSource);
+    const request = { ...f.request, visualRef, visualContext };
+    const run = () => createEditDecisionPlan(request, f.artifacts, verifyLocalMediaSource, f.briefStore);
+    const first = await run();
+    assert.equal(first.status, "available");
+    if (first.status !== "available") return;
+    const review = first.plan.visualRanking![0]!;
+    assert.equal(review.occurrenceId, "clip");
+    assert.ok(review.reasons.some(reason => reason.code === "SCENE_CHANGE"));
+    assert.equal(review.ref.artifactDigest, visualRef.artifactDigest);
+    assert.ok(review.sourceRange.start > 2 && review.sourceRange.end < 4);
+    const timeline = request.snapshot.timeline;
+    timeline.clips.unshift({ ...timeline.clips[0]!, id: "later", start: 10, startTime: { value: "10", timescale: "1" } });
+    timeline.duration = 20;
+    request.occurrenceId = "later";
+    const second = await run();
+    assert.equal(second.status, "available");
+    if (second.status !== "available") return;
+    assert.equal(second.plan.visualRanking![0]!.occurrenceId, "later");
+    assert.equal(second.plan.visualRanking![0]!.sequenceRange.start, review.sequenceRange.start + 10);
+    request.visualRef = { ...visualRef, revision: { ...revision, sequence: 99 } };
+    assert.equal((await run()).status, "unavailable");
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});
+
+test("visual tie breaks retain exclusions, partial coverage and deliberate blur", async () => {
+  const { reviewVisualAlternatives } = await import("../../../packages/runtime/src/planning/visual-ranking.js");
+  const f = await fixture();
+  try {
+    const candidate = (start: number) => ({ inputDigest: "in", occurrenceId: "c", sourceRange: { start, end: start + 1 },
+      sequenceRange: { start: start + 5, end: start + 6 }, confidence: 0.9, rationale: "speech pause",
+      evidence: ["speech margins"], reviewRequired: true as const });
+    const ref = { ...f.request.speechRef, kind: "visual" as const };
+    const ranked = reviewVisualAlternatives({
+      sampling: { intervalSeconds: 0.5, maxFrames: 8, framesSampled: 8, observedRange: { start: 0, end: 4 }, truncated: true, sceneChanges: true },
+      scenes: [{ id: "moving", start: 0, end: 1, motion: { score: 0.9, label: "high" }, confidence: 0.9 },
+        { id: "soft", start: 1, end: 4, confidence: 0.8 }],
+      subjects: [], keyframes: [], quality: [{ start: 1, end: 2, kind: "blur", reason: "deliberate", confidence: 0.98 }],
+    }, ref, [{ candidate: candidate(0) }, { candidate: candidate(1) }, { candidate: candidate(4) },
+      { candidate: candidate(2), excluded: "Protect brief" }]);
+    assert.deepEqual(ranked.map(row => row.sourceRange.start), [1, 4, 0, 2]);
+    assert.equal(ranked[0]!.score, 0.9);
+    assert.equal(ranked[1]!.reasons[0]!.code, "VISUAL_GAP");
+    assert.equal(ranked[3]!.score, null);
+    const separated = reviewVisualAlternatives({ sampling: ranked[0]!.sampling, keyframes: [],
+      scenes: [{ id: "wide", start: 0, end: 0.5, confidence: 1, framing: "wide" },
+        { id: "detail", start: 0.5, end: 1, confidence: 1, framing: "close-up" }],
+      subjects: [{ id: "person", label: "person", confidence: 1, start: 0, end: 0.5 }],
+    }, ref, [{ candidate: candidate(0) }]);
+    assert.equal(separated[0]!.score, 0.9);
+    assert.equal(ranked[3]!.reasons[0]!.code, "PROTECTED");
+  } finally { await rm(f.dir, { recursive: true, force: true }); }
+});

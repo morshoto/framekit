@@ -3129,6 +3129,23 @@
       "network": "none"
     },
     {
+      "path": "tests/runtime/planning/subject-crop.test.ts",
+      "owner": "packages/runtime",
+      "reviewed": true,
+      "tags": [
+        "unit"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "packages/runtime"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/runtime/projects/capabilities.test.ts",
       "owner": "adapters/final-cut/typescript",
       "tags": [

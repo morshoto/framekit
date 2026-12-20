@@ -1159,6 +1159,17 @@ current project revision.
 Pinning is not an edit approval, native occurrence proof, or proof of an edited
 mix; editing workflows must verify the reference again at their own boundary.
 
+When a placed video has indexed visual observations, pass its pinned
+`visualRef` to `headless.decision.plan` alongside speech and VAD evidence.
+Read `visualRanking` for the ranked removal alternatives. Decisions stay in
+timeline order. Scores start with speech confidence. Motion, a transition or
+close-up detail can lower the preference for a removal. A strong shake or
+refocusing observation can slightly raise it. Review the individual weights,
+source and sequence intervals and sampled observations. A gap or weak scene
+leaves the speech score unchanged. A protected alternative has no score.
+Visual observations cannot create a speech cut. Omit the reference for
+speech-only planning, or reanalyze and pin again if evidence is stale.
+
 #### Measuring repeated frames and quiet audio
 
 For a registered local MP4 or MOV, call `media.understand` with `projectId`,
@@ -1228,6 +1239,31 @@ Use `headless.analysis.pin` with `kind: "visual"` inside the observed range.
 The artifact references sampled observations, not verified frame coverage.
 Cancellation stops the configured visual process. Standard project edits still
 require their own preview and approval.
+
+#### Preview portrait framing
+
+After visual analysis, call `headless.analysis.pin` with `kind: "visual"`
+and `cropPreview: "9:16"` (also `"4:5"` or `"1:1"`). Use the same
+project, sequence, revision, media ID and observed source range. Inspect
+`cropPreview.segments` in timeline order. Each supported interval includes
+a normalized source rectangle (`x`, `y`, `width`, `height`, top-left origin),
+the observed subject, confidence and source times. For every enabled
+placement, inspect the occurrence ID, mapped timeline interval and first
+frame inside it. Frame error is relative to the mapped start. Unplaced
+sources use their video frame rate and report `SOURCE_ONLY`.
+
+Review shot changes and the 5% safe inset before using a crop. Scores
+below 0.65, overlapping subjects, missing observations, possible occlusion,
+existing transforms or intervals with no supported frame yield gaps,
+without interpolation. The proposal cannot execute animated transforms
+and leaves the project unchanged. Re-pin after a trim or reorder.
+
+When the subject nearly fills the crop width, `contextAlternative` can
+suggest room for an interacting subject from the next sample within one
+second. It requires overlapping boxes in the same sampled shot and keeps
+both centers inside the inset. Check the referenced sample time and
+clipped edges. This option does not establish simultaneous visibility or
+fill tracking gaps. Geometry assumes square pixels.
 
 #### Speech and audio provider identity
 
