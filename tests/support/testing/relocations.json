@@ -4085,5 +4085,22 @@
         ]
       }
     }
-  ]
+  ],
+  "splits": {
+    "tests/integration/headless-project-mcp.test.ts": [
+      "tests/workflows/rough-cut/headless-project-mcp.test.ts",
+      "tests/workflows/rough-cut/headless-music-mcp.test.ts",
+      "tests/workflows/rough-cut/headless-brief-mcp.test.ts",
+      "tests/workflows/rough-cut/headless-dissolve-mcp.test.ts",
+      "tests/workflows/rough-cut/headless-export-mcp.test.ts",
+      "tests/workflows/rough-cut/headless-planning-mcp.test.ts",
+      "tests/workflows/rough-cut/headless-mix-mcp.test.ts",
+      "tests/workflows/rough-cut/headless-render-integrity-mcp.test.ts",
+      "tests/workflows/rough-cut/headless-render-restart-mcp.test.ts",
+      "tests/workflows/rough-cut/headless-json-mcp.test.ts",
+      "tests/workflows/rough-cut/headless-review-mcp.test.ts",
+      "tests/workflows/rough-cut/headless-speech-mcp.test.ts",
+      "tests/workflows/rough-cut/headless-branding-mcp.test.ts"
+    ]
+  }
 }
