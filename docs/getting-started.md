@@ -1229,6 +1229,38 @@ The source digest, decoder configuration and immutable evidence are checked
 on reuse. The returned `analysisRef` binds this observation to the revision.
 Analysis never places music or authorizes an edit.
 
+#### Search registered music offline
+
+For an optional English text search, use [Google YAMNet](https://www.kaggle.com/models/google/yamnet)
+(Apache 2.0, AudioSet classes). In an isolated Python 3.12 environment install
+`ai-edge-litert==2.5.0` and `numpy==2.5.5`. Set these server variables to
+absolute local paths after reviewing the provider and asset licenses.
+
+- `FRAMEKIT_YAMNET_PYTHON` points to that Python executable.
+- `FRAMEKIT_YAMNET_MODEL` points to
+  [yamnet.tflite](https://storage.googleapis.com/audioset/yamnet.tflite)
+  (SHA-256 `e193da5676a2fdb7a3702c10fba62aa27d76f64e4534467443811c1a2ff1667d`).
+- `FRAMEKIT_YAMNET_CLASSES` points to its
+  [class map](https://raw.githubusercontent.com/tensorflow/models/master/research/audioset/yamnet/yamnet_class_map.csv)
+  (SHA-256 `cdf24d193e196d9e95912a2667051ae203e92a2ba09449218ccb40ef787c6df2`).
+
+Call `music.search` with `{"projectId":"demo","query":"relaxing piano","tracks":[{"mediaId":"<registered ID>","range":{"start":0,"end":8}}]}`.
+Use 1–12 registered WAV or MP3 tracks. Omit the range for a whole-track request.
+Each request analyzes up to the first 30 seconds per range, rounded inward
+to 16 kHz samples. Partial coverage and intervals under 0.975 seconds are
+reported. The provider runs sequentially with one inference thread,
+10 seconds per FFmpeg decode and 15 seconds per inference process.
+No automatic downloads, uploads or placement. Missing configuration
+returns `UNAVAILABLE`.
+
+The index stores a vector of mean class activations, keyed by source,
+requested range, model, labels, decoder, preprocessing and library versions.
+Query terms select the strongest matching class each (weight 1 for a direct
+word, 0.6 for a related concept). The score averages these contributions.
+Inspect unsupported terms, possible speech (peak ≥0.4) and weak matches
+(score <0.025 or music activation <0.25). Mood associations are approximate.
+Listen before using a candidate in a music plan.
+
 ## Connect Codex
 
 The Codex plugin starts the published Framekit package; it does not install the

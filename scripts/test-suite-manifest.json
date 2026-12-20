@@ -2303,6 +2303,25 @@
       "network": "none"
     },
     {
+      "path": "tests/runtime/audio/music-search.test.ts",
+      "owner": "packages/runtime",
+      "reviewed": true,
+      "tags": [
+        "unit",
+        "contract"
+      ],
+      "evidence": "unit",
+      "dependsOn": [
+        "packages/runtime",
+        "adapters/headless"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/runtime/editing/background-catalog.test.ts",
       "owner": "adapters/final-cut/typescript",
       "tags": [
