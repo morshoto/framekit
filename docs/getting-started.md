@@ -1094,6 +1094,27 @@ project's frame duration and requires a zero origin. Missing speech coverage
 requires listening. Re-run the query after any source, provider or revision
 change, then preview a separate edit before approving it.
 
+For an empty sequence, store the creative brief with `headless.brief.create`.
+Use `headless.media.assemble` with the inspected project target, `mediaIds`
+and an agent's ordered interpretation of the brief in `events`. Each event has
+a `name` and one or more search `phrases` from visual descriptions. Use the
+exact required-content names from the brief. Mark discretionary events
+`optional: true`. Supply up to 12 distinct phrases total. No input timestamps
+are needed. Framekit searches joint alternatives using distinct source
+digests, the duration budget and protected intervals. It can shorten handles
+while keeping the observed action. A bounded search can miss valid edits.
+
+Check `needs-input` for missing coverage. Review proposed coverage, listen for
+speech and inspect alternatives. If needed, revise the draft with the proposed
+source coverage and replan. Accept the current brief explicitly, then pass the
+returned plan unchanged to `headless.rough-cut.preview`. No extra operations
+are supported on this path. Only after approval use the same request and its
+preview digest with `headless.rough-cut.execute`. Both calls recheck the brief
+and indexed candidates. Excluded terms are checked against observed scene
+and subject labels across the proposed range, including its handles. Inspect
+the actual render. To restore the prior timeline, pass the returned `undoId`
+and committed revision to `headless.edit.undo`. Render files remain on disk.
+
 To pin existing provider-reported analysis, call `headless.analysis.pin` with
 `projectId`, `sequenceId`, the current `expectedRevision`, registered `mediaId`,
 `kind` (`speech`, `vad`, `visual`, or `audio`), and a source-relative `range`. The tool

@@ -1,3 +1,4 @@
+import { assemblyOptions, planSequence, verifySequence } from "./headless-assembly.js";
 import { queryHeadlessEvents } from "./headless-events.js";
 import { prepareCaptionOperations } from "./caption-conflict.js";
 import { HeadlessSessionEvidenceLedger } from "./headless-session-evidence.js";
@@ -1639,6 +1640,20 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       k: z.number().int().min(1).max(10).default(3) },
   }, async (input, context) => sessionResult(() => queryHeadlessEvents(requireHeadlessProjects(), options.analysisEvidence, input, context.mcpReq.signal)));
 
+  const assemblyServices = () => ({ projects: requireHeadlessProjects(), briefs: requireHeadlessBriefs(), storage: options.analysisEvidence });
+  registerValidatedTool(server, "headless.media.assemble", {
+    description: "Jointly select distinct takes and complete actions for a stored brief. Supply an agent interpretation in narrative order, using phrases from observed scenes. Returns a proposal for headless.rough-cut.preview, never approval.",
+    inputSchema: { ...briefTargetSchema, ...assemblyOptions.shape },
+  }, async ({ mediaIds, events, ...target }, context) => sessionResult(() =>
+    planSequence(assemblyServices(), target, { mediaIds, events }, context.mcpReq.signal)));
+
+  const checkAssembly = async (request: HeadlessRoughCutRequest, signal: AbortSignal) => {
+    if (request.plan.planner.id !== "framekit.visual-sequence" && !("assembly" in request.plan.query)) return;
+    if (request.operations?.length) throw new Error("STALE_ASSEMBLY: review a separate edit for additional operations");
+    await verifySequence(assemblyServices(), { projectId: request.projectId, sequenceId: request.sequenceId,
+      expectedRevision: request.plan.revision }, request.plan, signal);
+  };
+
   const externalEditSchema = z.object({
     schemaVersion: z.literal(1),
     clips: z.array(z.object({
@@ -1899,6 +1914,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     inputSchema: headlessRoughCutRequestSchema.shape,
   }, async (request, extra) => {
     try {
+      await checkAssembly(request as unknown as HeadlessRoughCutRequest, extra.mcpReq.signal);
       const preview = await requireHeadlessProjects().previewRoughCut(request as unknown as HeadlessRoughCutRequest, extra.mcpReq.signal, true);
       if (!preview.storyboard && preview.storyboardUnavailable) return jsonResult(preview);
       if (!preview.storyboard) throw new Error("HEADLESS_STORYBOARD_UNAVAILABLE: storyboard renderer returned no image");
@@ -1919,8 +1935,9 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       approved: z.boolean(),
       planDigest: z.string().regex(/^[a-f0-9]{64}$/),
     },
-  }, async (request) => sessionResult(async () => {
+  }, async (request, extra) => sessionResult(async () => {
     try {
+      await checkAssembly(request as unknown as HeadlessRoughCutRequest, extra.mcpReq.signal);
       const executed = await requireHeadlessProjects().executeRoughCut(request as unknown as HeadlessRoughCutExecutionRequest);
       sessionEvidence.invalidate(request.projectId, request.sequenceId);
       return {

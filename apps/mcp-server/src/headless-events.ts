@@ -14,6 +14,7 @@ interface EventQuery {
   queries: string[];
   k: number;
   selectRanges?: boolean;
+  excludedContent?: readonly string[];
 }
 
 /** Query only indexed evidence. The agent chooses when to pay for inference. */
@@ -114,6 +115,14 @@ export async function queryHeadlessEvents(projects: HeadlessProjectWorkflow, sto
       : proposeActionRange({ action: hit.observation, scenes: visual.scenes, duration: ref.source.duration,
           frame: timeline.sequence.frameDuration, margin: Math.min(0.5, Math.max(0.125, visual.sampling.intervalSeconds)),
           quality: visual.quality ?? [], speech: voice?.spans });
+    if ("range" in selection && selection.range) {
+      const { start, end } = selection.range;
+      const excluded = request.excludedContent?.map(term => term.trim().toLowerCase()).filter(Boolean);
+      if (excluded?.length && [...visual.scenes, ...visual.subjects].some(item => (item.start ?? 0) < end && (item.end ?? Infinity) > start
+        && excluded.some(term => item.label?.toLowerCase().includes(term)))) {
+        return { ...hit, selection: { status: "review", reviewRequired: true, reason: "Excluded content overlaps the proposed range." } };
+      }
+    }
     return { ...hit, selection, ...(voice ? { speechRef: voice.ref } : {}) };
   }) }));
   return { projectId, sequenceId, revision: expectedRevision, events: reviewed, unavailable };
