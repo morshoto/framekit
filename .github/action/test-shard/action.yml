@@ -20,6 +20,7 @@ runs:
     - uses: ./.github/action/setup
       with:
         node-version: ${{ inputs.node-version }}
+        scope: test
     - uses: ./.github/action/setup-ffmpeg
     - name: Record phase boundary (simulation)
       if: always()

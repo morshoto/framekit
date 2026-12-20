@@ -3213,7 +3213,8 @@
       "'milestone warning API paginates dependencies and fails on GraphQL errors'",
       "'assign workflow schedules and serializes milestone warnings'",
       "'runtime comparisons are manual and report semantics stay in PR checks'",
-      "'release dependency setup targets the selected checkout and only deploy configures npm'"
+      "'release dependency setup targets the selected checkout and only deploy configures npm'",
+      "'test shards isolate test dependencies from Docs cache and measure setup phases'"
     ],
     "tests/integration/final-cut-library-inspection.test.ts": [
       "\"read-only library inspection preserves frontmost application\""

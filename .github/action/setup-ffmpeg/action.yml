@@ -1,16 +1,37 @@
 name: Install FFmpeg
-description: Verify FFmpeg and ffprobe, using Ubuntu's signed package indexes on a cache miss.
+description: Verify FFmpeg and ffprobe, caching provisioned binaries and falling back to Ubuntu signed packages.
 runs:
   using: composite
   steps:
+    - name: Cache FFmpeg binaries
+      id: ffmpeg-cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/framekit/ffmpeg
+        key: ffmpeg-${{ runner.os }}-${{ runner.arch }}-v1
     - name: Verify media prerequisites and provision missing tools
+      id: provision
       shell: bash
       run: |
         set -euo pipefail
+        now_ms() {
+          local t
+          t=$(date +%s%3N 2>/dev/null || true)
+          if [[ "$t" =~ ^[0-9]+$ ]]; then echo "$t"; else echo "$(($(date +%s) * 1000))"; fi
+        }
+        start_ms=$(now_ms)
+        cache_dir="${HOME}/.cache/framekit/ffmpeg"
+        source_kind="runner-preinstalled"
+        if [[ -x "$cache_dir/bin/ffmpeg" && -x "$cache_dir/bin/ffprobe" ]]; then
+          export PATH="$cache_dir/bin:$PATH"
+          echo "$cache_dir/bin" >> "$GITHUB_PATH"
+          source_kind="cache-hit"
+        fi
         media_ready() { ffmpeg -version >/dev/null && ffprobe -version >/dev/null; }
         if media_ready; then
-          echo "Media prerequisites ready on runner"
+          echo "Media prerequisites ready on runner ($source_kind)"
         else
+          source_kind="apt-cold"
           echo "Media prerequisite miss, checking runner package index"
           if ! sudo apt-get install --no-install-recommends -y ffmpeg; then
             echo "Refreshing missing or stale package index"
@@ -19,4 +40,33 @@ runs:
           fi
           hash -r
           media_ready || { echo "::error::FFmpeg and ffprobe must both run" >&2; exit 1; }
+          if [[ "$(uname -s)" == "Linux" ]]; then
+            rm -rf "$cache_dir"
+            mkdir -p "$cache_dir/bin" "$cache_dir/libexec" "$cache_dir/lib"
+            ffmpeg_bin="$(command -v ffmpeg)"
+            ffprobe_bin="$(command -v ffprobe)"
+            cp -L "$ffmpeg_bin" "$cache_dir/libexec/ffmpeg"
+            cp -L "$ffprobe_bin" "$cache_dir/libexec/ffprobe"
+            ldd "$ffmpeg_bin" "$ffprobe_bin" 2>/dev/null | awk '/=> \// { print $3 }' | sort -u | while read -r lib; do
+              case "$(basename "$lib")" in
+                libc.so*|libm.so*|libdl.so*|libpthread.so*|librt.so*|libresolv.so*|ld-linux*) continue ;;
+              esac
+              cp -L "$lib" "$cache_dir/lib/" 2>/dev/null || true
+            done
+            for tool in ffmpeg ffprobe; do
+              cat > "$cache_dir/bin/$tool" <<'WRAPPER'
+        #!/usr/bin/env bash
+        dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+        exec env LD_LIBRARY_PATH="$dir/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$dir/libexec/$(basename "$0")" "$@"
+        WRAPPER
+              chmod +x "$cache_dir/bin/$tool"
+            done
+            if ! ("$cache_dir/bin/ffmpeg" -version >/dev/null && "$cache_dir/bin/ffprobe" -version >/dev/null); then
+              rm -rf "$cache_dir"
+            fi
+          fi
+        fi
+        end_ms=$(now_ms)
+        if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+          echo "FFmpeg setup (${source_kind}): $((end_ms - start_ms))ms" >> "$GITHUB_STEP_SUMMARY"
         fi

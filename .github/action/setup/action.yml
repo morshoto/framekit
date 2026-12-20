@@ -10,31 +10,87 @@ inputs:
   registry-url:
     description: npm registry for publishing
     default: ''
+  scope:
+    description: Dependency scope ('all' or 'test' without @framekit/docs)
+    default: 'all'
 runs:
   using: composite
   steps:
+    - name: Mark pnpm setup start
+      shell: bash
+      run: |
+        t=$(date +%s%3N 2>/dev/null || true)
+        if [[ ! "$t" =~ ^[0-9]+$ ]]; then t=$(($(date +%s) * 1000)); fi
+        echo "pnpm_start=$t" > "$RUNNER_TEMP/framekit-setup-times"
     - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
       with:
         package_json_file: ${{ inputs.working-directory }}/package.json
+    - name: Mark node setup start
+      shell: bash
+      run: |
+        t=$(date +%s%3N 2>/dev/null || true)
+        if [[ ! "$t" =~ ^[0-9]+$ ]]; then t=$(($(date +%s) * 1000)); fi
+        echo "node_start=$t" >> "$RUNNER_TEMP/framekit-setup-times"
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+      if: ${{ inputs.scope != 'test' }}
       with:
         node-version: ${{ inputs.node-version }}
         cache: pnpm
         cache-dependency-path: ${{ inputs.working-directory }}/pnpm-lock.yaml
         registry-url: ${{ inputs.registry-url }}
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+      if: ${{ inputs.scope == 'test' }}
+      with:
+        node-version: ${{ inputs.node-version }}
+        registry-url: ${{ inputs.registry-url }}
+    - name: Mark deps setup start
+      shell: bash
+      run: |
+        t=$(date +%s%3N 2>/dev/null || true)
+        if [[ ! "$t" =~ ^[0-9]+$ ]]; then t=$(($(date +%s) * 1000)); fi
+        echo "deps_start=$t" >> "$RUNNER_TEMP/framekit-setup-times"
+    - name: Restore test workspace dependencies
+      id: test-cache
+      if: ${{ inputs.scope == 'test' }}
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ${{ inputs.working-directory }}/node_modules
+          ${{ inputs.working-directory }}/packages/*/node_modules
+          ${{ inputs.working-directory }}/apps/mcp-server/node_modules
+          ${{ inputs.working-directory }}/adapters/*/typescript/node_modules
+        key: test-node-modules-${{ runner.os }}-${{ runner.arch }}-${{ inputs.node-version }}-${{ hashFiles(format('{0}/pnpm-lock.yaml', inputs.working-directory)) }}
+        restore-keys: |
+          test-node-modules-${{ runner.os }}-${{ runner.arch }}-${{ inputs.node-version }}-
     - name: Install dependencies
+      if: ${{ inputs.scope != 'test' }}
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       run: pnpm install --frozen-lockfile
+    - name: Install test dependencies
+      if: ${{ inputs.scope == 'test' && steps.test-cache.outputs.cache-hit != 'true' }}
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: pnpm install --frozen-lockfile --filter '!@framekit/docs'
     - name: Record toolchain and tested commit
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
         PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        SETUP_SCOPE: ${{ inputs.scope }}
+        TEST_CACHE_HIT: ${{ steps.test-cache.outputs.cache-hit }}
       run: |
+        end_ms=$(date +%s%3N 2>/dev/null || true)
+        if [[ ! "$end_ms" =~ ^[0-9]+$ ]]; then end_ms=$(($(date +%s) * 1000)); fi
+        # shellcheck disable=SC1091
+        source "$RUNNER_TEMP/framekit-setup-times"
+        pnpm_ms=$((node_start - pnpm_start))
+        node_ms=$((deps_start - node_start))
+        deps_ms=$((end_ms - deps_start))
         {
           echo '## Contributor environment'
           echo "Tested commit: $(git rev-parse HEAD)"
           if [ -n "$PR_HEAD" ]; then echo "Candidate commit: $PR_HEAD"; fi
           echo "Node: $(node --version); pnpm: $(pnpm --version)"
+          echo "Setup (${SETUP_SCOPE}, cache-hit=${TEST_CACHE_HIT:-n/a}): pnpm=${pnpm_ms}ms, node=${node_ms}ms, deps=${deps_ms}ms"
         } >> "$GITHUB_STEP_SUMMARY"
