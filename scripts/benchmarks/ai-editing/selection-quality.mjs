@@ -115,7 +115,7 @@ export function compareDecodedShot({first,frames,frameBytes},source,rendered,ori
   if (![first,frames,frameBytes].every(Number.isSafeInteger) || first < 0 || frames < 1 || frameBytes < 1
     || source.length % frameBytes || source.length < (first+frames)*frameBytes || rendered.length !== frames*frameBytes
     || original.length < (first+frames)*2000 || output.length !== frames*2000) throw new Error('Incomplete decoded shot');
-  let worstMae = 0, ambiguousFrames = 0;
+  let worstMae = 0, ambiguousFrames = 0, offsetEvidence = 0, early = 0, late = 0;
   for (let i=0; i<frames; i++) {
     const error = frame => {
       if (frame < 0 || frame >= source.length/frameBytes) return Infinity;
@@ -125,7 +125,11 @@ export function compareDecodedShot({first,frames,frameBytes},source,rendered,ori
     };
     const actual = error(first+i);
     worstMae = Math.max(worstMae,actual);
-    if (Math.min(error(first+i-1),error(first+i+1)) <= actual+0.1) ambiguousFrames++;
+    const previous = error(first+i-1), next = error(first+i+1);
+    if (Math.min(previous,next) <= actual+0.1) ambiguousFrames++;
+    early = previous+0.1 < actual ? early+1 : 0;
+    late = next+0.1 < actual ? late+1 : 0;
+    offsetEvidence = Math.max(offsetEvidence,early,late);
   }
   let xx = 0, yy = 0, xy = 0;
   for (let i=0; i<output.length; i++) {
@@ -136,6 +140,6 @@ export function compareDecodedShot({first,frames,frameBytes},source,rendered,ori
   }
   const correlation = ratio(xy,Math.sqrt(xx*yy));
   const rmsRatio = xx ? Math.sqrt(yy/xx) : null;
-  const matched = worstMae <= 8 && (xx ? correlation >= 0.90 && rmsRatio >= 0.5 && rmsRatio <= 2 : yy/(output.length-960) <= 1e-8);
-  return {worstMae,ambiguousFrames,correlation,rmsRatio,matched};
+  const matched = offsetEvidence < Math.min(3,frames) && worstMae <= 8 && (xx ? correlation >= 0.90 && rmsRatio >= 0.5 && rmsRatio <= 2 : yy/(output.length-960) <= 1e-8);
+  return {worstMae,ambiguousFrames,offsetEvidence,correlation,rmsRatio,matched};
 }

@@ -15,11 +15,19 @@ const frameBytes = 64*36*3;
 function decode(path) {
   const sha256 = digest(path);
   const run = (binary,args) => execFileSync(binary,['-v','error',...args],{timeout:30000,maxBuffer:32*1024*1024});
-  const {frames,streams} = JSON.parse(run('ffprobe',['-show_entries','stream=codec_type,start_time:frame=media_type,best_effort_timestamp_time','-of','json',path]));
+  const {frames,streams} = JSON.parse(run('ffprobe',['-show_entries','stream=codec_type,start_time,sample_rate:frame=media_type,best_effort_timestamp_time,nb_samples','-of','json',path]));
   if (streams.length !== 2 || !streams.some(s => s.codec_type === 'audio') || !streams.some(s => s.codec_type === 'video')
     || !streams.every(s => Math.abs(Number(s.start_time)) <= .001)) throw new Error('Expected one zero-origin A/V pair');
   const pts = frames.filter(f=>f.media_type==='video').map(f=>Number(f.best_effort_timestamp_time));
   if (!pts.length || pts.length > 24*60 || !pts.every((t,i)=>Math.abs(t-i/24)<=.001)) throw new Error('Expected up to 60 seconds at 24 fps');
+  const rate = Number(streams.find(s=>s.codec_type==='audio').sample_rate);
+  let audioSamples = 0;
+  for (const frame of frames.filter(f=>f.media_type==='audio')) {
+    if (!Number.isSafeInteger(frame.nb_samples) || frame.nb_samples <= 0
+      || !(Math.abs(Number(frame.best_effort_timestamp_time)-audioSamples/rate)<=.001)) throw new Error('Discontinuous audio PTS');
+    audioSamples += frame.nb_samples;
+  }
+  if (!audioSamples || !(Math.abs(audioSamples/rate-pts.length/24)<=1/24)) throw new Error('Incomplete audio timestamps');
   const samples = args => run('ffmpeg',['-nostdin','-i',path,...args,'pipe:1']);
   const rgb = samples(['-map','0:v:0','-vf','scale=64:36:flags=area','-fps_mode','passthrough','-pix_fmt','rgb24','-f','rawvideo']);
   const pcm = samples(['-map','0:a:0','-ac','1','-ar','48000','-f','f32le']);

@@ -361,7 +361,7 @@ test('checks decoded frame correspondence, ambiguous holds, silent leakage, gain
   const intervals = {first:1,frames:3,frameBytes:2};
   const measure = (video,audio,original=pcm) => compareDecodedShot(intervals,source,video,original,audio);
   const samples = pcm.slice(2000);
-  assert.deepEqual(measure(rendered,samples), {worstMae:0,ambiguousFrames:2,correlation:1,rmsRatio:1,matched:true});
+  assert.deepEqual(measure(rendered,samples), {worstMae:0,ambiguousFrames:2,offsetEvidence:0,correlation:1,rmsRatio:1,matched:true});
   const silence = new Float32Array(8000);
   assert.equal(measure(rendered,silence.slice(2000),silence).matched,true);
   assert.equal(measure(rendered,samples,silence).matched,false);
@@ -370,4 +370,12 @@ test('checks decoded frame correspondence, ambiguous holds, silent leakage, gain
   assert.equal(measure(rendered.slice().reverse(),samples).matched,false);
   assert.throws(() => measure(rendered.subarray(0,5),samples), /decoded/);
   assert.throws(() => measure(rendered,samples.fill(NaN)), /decoded/);
+});
+
+test('a sustained one-frame displacement cannot pass as an ambiguous hold', () => {
+  const original = Uint8Array.of(0,5,10,15,20,25,30);
+  const score = compareDecodedShot({first:0,frames:5,frameBytes:1},original,original.slice(1,6),
+    new Float32Array(14000),new Float32Array(10000));
+  assert.equal(score.matched,false);
+  assert.equal(score.offsetEvidence,5);
 });
