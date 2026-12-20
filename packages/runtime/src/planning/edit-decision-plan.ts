@@ -408,12 +408,14 @@ export async function createEditDecisionPlan(request: EditDecisionPlanRequest, a
           ...(pacing ? {pacing} : {}), ...(request.takeReview?.selection ? {takeGroupId:request.takeReview.selection.groupId} : {}) });
       }
       if (selected.length) agentWarnings.push("Agent-proposed ranges require independent listening and separate approval; evidence does not establish editorial or speech safety. Word confidence does not verify text or timing. Boundary classifications use estimated word/VAD times, not acoustic proof. "
-        + (request.cutRefinement ? "Decoded peaks cannot verify the join. Unreported protections are not evaluated." : "Audio silence measurements and unreported protections are not evaluated."));
+        + (request.cutRefinement || request.takeReview?.pacing ? "Decoded peaks cannot verify the join. Unreported protections are not evaluated." : "Audio silence measurements and unreported protections are not evaluated."));
     }
     const cutDecisions: EditDecision[] = [];
     const cutWarnings: string[] = [];
     if (request.takeReview) {
-      cutWarnings.push("Review one take at a time. Pause recommendations require a separate plan.");
+      cutWarnings.push(request.takeReview.pacing
+        ? "Pacing checks only the selected join. Review other pauses separately."
+        : "Review one take at a time. Pause recommendations require a separate plan.");
     } else if (!request.vadRef || !vadContext) {
       cutDecisions.push({ kind: "cut-unavailable", support: "unavailable", rationale: "Source-bound VAD evidence is unavailable; no cuts were proposed." });
     } else if (request.pausePolicy && cutMapping && request.speechRef) {

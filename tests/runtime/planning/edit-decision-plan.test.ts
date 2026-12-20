@@ -2167,6 +2167,8 @@ test("post-edit pacing uses the new adjacency and authorizes one whole, guarded 
       assert.ok(cut.pacing);
       assert.equal(cut.pacing.kind,"sentence-break");
       assert.equal(reads.length,2);
+      assert.match(plan.plan.warnings.join(" "),/Decoded peaks/);
+      assert.doesNotMatch(plan.plan.warnings.join(" "),/Pause recommendations require a separate plan|Audio silence measurements/);
       const before = cut.pacing.takeOnlyRange;
       assert.deepEqual([Math.round((before.start-cut.range.start)*10),Math.round((cut.range.end-before.end)*10)],[2,1]);
       assert.deepEqual([cut.pacing.originalSeconds,cut.pacing.removedSeconds,cut.pacing.remainingSeconds].map(x=>Math.round(10*x)),[6,3,3]);
@@ -2216,14 +2218,26 @@ test("post-edit pacing protects both sides of the new join, even when an extra f
     const words=["First.","um","next."].map((text,index)=>({text,start:1+index*2,end:1.5+index*2,confidence:0.99}));
     const speech=words.map(({start,end})=>({kind:"speech" as const,start,end}));
     for (const [sound,expected] of [
-      ["breath","breath"],["speech","possible-speech"],["music","music"],["silence","uncertain"],["noisy","uncertain"],
+      ["breath","breath"],["speech","possible-speech"],["music","music"],["silence","uncertain"],["noisy","uncertain"],["unreliable","uncertain"],
     ] as const) {
-      const extra=sound==="music" || sound==="noisy" ? [] : [{kind:sound,start:3.9,end:4.1}];
-      await f.index.save({...f.record,speech:{...f.record.speech,words,vadSegments:[...speech,...extra].sort((a,b)=>a.start-b.start)}});
+      const extra=sound==="music" || sound==="noisy" || sound==="unreliable" ? [] : [{kind:sound,start:3.9,end:4.1}];
+      const silenceSegments=sound==="unreliable" ? [{kind:"silence" as const,start:1.5,end:3,confidence:0.1},
+        {kind:"silence" as const,start:3.5,end:5,confidence:0.1}] : [];
+      await f.index.save({...f.record,speech:{...f.record.speech,words,silenceSegments,vadSegments:[...speech,...extra].sort((a,b)=>a.start-b.start)}});
       const speechRef = await pinAnalysisEvidence(f.index,f.artifacts,f.request.speechContext,verifyLocalMediaSource);
       const vadRef = await pinAnalysisEvidence(f.index,f.artifacts,f.request.vadContext,verifyLocalMediaSource);
       const snapshot=structuredClone(f.request.snapshot);
       if(sound==="music") Object.assign(snapshot.timeline.clips[0]!,{role:"music"});
+      if(sound==="unreliable") {
+        const uncertain=await createEditDecisionPlan({...f.request,snapshot,speechRef,vadRef,
+          pausePolicy:{minimumGapSeconds:1,targetPauseSeconds:0.6,includeHesitations:true}},
+          f.artifacts,verifyLocalMediaSource,f.briefStore,quietCutReader);
+        assert.equal(uncertain.status,"available");
+        if(uncertain.status==="available") {
+          assert.equal(uncertain.plan.decisions.filter(d=>d.kind==="cut-unavailable" && d.pause?.kind==="uncertain").length,2);
+          assert.equal(uncertain.plan.decisions.some(d=>d.kind==="cut"),false);
+        }
+      }
       const input={...f.request,snapshot,speechRef,vadRef,takeReview:{}};
       const review=await createEditDecisionPlan(input,f.artifacts,verifyLocalMediaSource,f.briefStore);
       assert.equal(review.status,"available");
@@ -2233,7 +2247,7 @@ test("post-edit pacing protects both sides of the new join, even when an extra f
       const selection={groupId:group.id,action:"remove-filler" as const};
       const pacing={minimumGapSeconds:1,targetPauseSeconds:0.6};
       const result=await createEditDecisionPlan({...input,takeReview:{selection,pacing}},f.artifacts,verifyLocalMediaSource,
-        f.briefStore,async({start})=>({peak:start>=3.5?0.01:0,rms:0,channels:2}));
+        f.briefStore,async({start})=>({peak:sound==="noisy" && start>=3.5?0.01:0,rms:0,channels:2}));
       assert.equal(result.status,"available");
       if(result.status!=="available") continue;
       const cut=result.plan.decisions.find(d=>d.kind==="agent-cut");
@@ -2245,4 +2259,25 @@ test("post-edit pacing protects both sides of the new join, even when an extra f
         f.artifacts,verifyLocalMediaSource,f.briefStore,quietCutReader)).status,"unavailable");
     }
   } finally {await rm(f.dir,{recursive:true,force:true});}
+});
+
+test("post-edit pacing preserves a repeated word despite punctuation and case changes",async()=>{
+  for(const tokens of [["Go.","um","Go"],["Very","um","very."],["本当に","えっと","本当に。"]]) {
+    const f=await takeFixture(tokens);
+    try {
+      const review=await f.run();
+      assert.equal(review.status,"available");
+      if(review.status!=="available") continue;
+      const group=review.plan.decisions.find(d=>d.kind==="take-review")?.group;
+      assert.ok(group);
+      const takeReview={selection:{groupId:group.id,action:"remove-filler" as const},
+        pacing:{minimumGapSeconds:0.6,targetPauseSeconds:0.3,includeHesitations:true}};
+      const result=await createEditDecisionPlan({...f.request,takeReview},f.artifacts,verifyLocalMediaSource,f.briefStore,quietCutReader);
+      assert.equal(result.status,"available");
+      if(result.status!=="available") continue;
+      const cut=result.plan.decisions.find(d=>d.kind==="agent-cut");
+      assert.equal(cut?.pacing?.kind,"protected");
+      assert.equal(cut?.pacing?.removedSeconds,0);
+    } finally {await rm(f.dir,{recursive:true,force:true});}
+  }
 });

@@ -34,7 +34,7 @@ export interface TakeReviewGroup {
   overlapping: { kind: Kind; first: Span; second?: Span }[];
 }
 
-const normalized = (text: string) => text.normalize("NFKC").toLowerCase().replace(/^[\p{P}\s]+|[\p{P}\s]+$/gu, "");
+export const normalizeTakeWord = (text: string) => text.normalize("NFKC").toLowerCase().replace(/^[\p{P}\s]+|[\p{P}\s]+$/gu, "");
 const terminal = (text: string) => /[.!?。！？]["'”’」』)]*$/u.test(text);
 const interrupted = (text: string) => /(?:\.{2,}|…|[-—])["'”’」』)]*$/u.test(text);
 const fillerJa = /^(?:えっと|ええと|えーと|あのー|えー)$/u;
@@ -44,9 +44,9 @@ const fact = /[\p{N}年月日時円万億昨日明日]|\b(?:zero|one|two|three|f
 
 function findMatches(mapping: SpeechOccurrenceMapping, words: MappedSpeechWord[], evidence: string) {
   const raw = words.map(entry => entry.word.text.trim());
-  const keys = raw.map(normalized);
+  const keys = raw.map(normalizeTakeWord);
   const matches: Match[] = [];
-  const detector = new FillerDetector({vocabulary: [...DEFAULT_FILLER_VOCABULARY, ...raw.filter(text => fillerJa.test(normalized(text)))]});
+  const detector = new FillerDetector({vocabulary: [...DEFAULT_FILLER_VOCABULARY, ...raw.filter(text => fillerJa.test(normalizeTakeWord(text)))]});
   const fillers = detector.detect({previewId:evidence,revisionId:mapping.revision.id,analysis:{words:words.map(w=>w.word)},
     targetRange:mapping.sequenceRange,occurrence:mapping});
   const starts = new Set(fillers.map(f=>f.word.start));
@@ -169,8 +169,8 @@ export function compareTakes(mapping: SpeechOccurrenceMapping, sourceDigest: str
     if (match.kind === "retake" && (!second || first.transcript.normalize("NFKC").trim() !== second.transcript.normalize("NFKC").trim())) {
       reasons.push("The takes differ in wording or punctuation. Compare their meaning first.");
     }
-    if (match.kind === "filler" && !fillerJa.test(normalized(first.transcript))
-      && !DEFAULT_FILLER_VOCABULARY.some(token=>token === normalized(first.transcript))) {
+    if (match.kind === "filler" && !fillerJa.test(normalizeTakeWord(first.transcript))
+      && !DEFAULT_FILLER_VOCABULARY.some(token=>token === normalizeTakeWord(first.transcript))) {
       reasons.push("The analyzer label alone cannot establish a filler.");
     }
     if ([...protectedSource,...(mapping.protectedSegments ?? []).map(s=>s.sourceRange)]

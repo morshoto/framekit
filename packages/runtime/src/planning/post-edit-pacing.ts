@@ -1,6 +1,7 @@
 import type { MediaSourceIdentity, SpeechOccurrenceMapping } from "../domain/media.js";
 import type { TimeRange } from "../domain/primitives.js";
 import type { Clip } from "../domain/project.js";
+import { normalizeTakeWord } from "./take-review.js";
 import { parseRational } from "../timeline/rational-time.js";
 import type { MusicLevelReader } from "./measured-music.js";
 import type { PausePolicy, PauseReview } from "./pause-policy.js";
@@ -48,13 +49,13 @@ export async function paceSelectedTake(
   const keep = (kind: PostEditPacing["kind"],reason: string) => ({refinement:take,pacing:{...pacing,kind,reason}});
   if (policy.protectedRanges?.some(overlaps) || mapping.protectedSegments?.some(s=>overlaps(s.sequenceRange))
     || /[!！…—-]$|[.。]\s*[.。]$/u.test(ending)
-    || left.word.text.normalize("NFKC").toLowerCase() === right.word.text.normalize("NFKC").toLowerCase()) {
+    || normalizeTakeWord(left.word.text) === normalizeTakeWord(right.word.text)) {
     return keep("protected","Preserve the marked interval, emphasis or intentional break.");
   }
   if (clips.some(c=>c.enabled!==false && c.role==="music" && overlaps({start:c.start,end:c.start+c.duration}))) {
     return keep("music","Review music timing before shortening the join.");
   }
-  const sounds = mapping.vadSegments!.filter(s=>overlaps(s.sequenceRange));
+  const sounds = [...mapping.vadSegments!,...(mapping.silenceSegments??[])].filter(s=>overlaps(s.sequenceRange));
   if (sounds.some(s=>s.segment.kind==="breath")) return keep("breath","Keep the breath at the join.");
   if (sounds.some(s=>s.segment.kind==="speech")) return keep("possible-speech","Speech may extend past the transcript.");
   if (sounds.some(s=>s.segment.kind!=="silence" || (s.segment.confidence??1)<0.8)) {
