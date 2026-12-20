@@ -612,6 +612,80 @@ entry. A provider without a physical-source validator still relies on its
 current canonical source-identity contract; this does not supply missing
 native occurrence/source observation.
 
+### Extending source evidence for editorial decisions
+
+The extension point for [#858](https://github.com/morshoto/framekit/issues/858)
+is [MediaUnderstanding and the analyzer ports](../packages/runtime/src/domain/media.ts).
+Keep dimensions independently queryable through the existing analysis service
+and [semantic index](../packages/runtime/src/application/semantic-media-index-store.ts).
+A provider can use a separate index file per dimension to avoid replacing
+unrelated results. Serialize writes per index. Schema 1 gains optional fields
+only. Old projects need no rewrite. Absent dimensions remain unavailable until
+an explicit analysis request. Keep derived observations out of Timeline IR.
+Use [immutable analysis evidence](../packages/runtime/src/planning/analysis-evidence.ts)
+for decisions, without adding a second transcript store or approval channel.
+
+The following contract applies as each modality is enabled. A consumer must
+validate its own payload before accepting a new reference kind.
+
+| Record | Required evidence |
+| --- | --- |
+| Source | Registered media ID, resolved source, byte digest, declared clock and half-open source interval with rational origin and duration |
+| Provider | Dimension, analyzer ID, provider and version, model or algorithm revision, configuration digest including sampling settings |
+| Artifact | Schema version, analysis revision, requested and observed intervals including gaps, sampling policy and counts, time-ranged observations, confidence and limitations, measured resource usage or explicit unknowns |
+| Decision | AnalysisRef with artifact SHA-256, source, provider, range, analysis and current revisions, plus project, sequence, occurrence and mapped interval where applicable |
+
+Keep measured facts, model predictions, inferred meaning, brief requirements,
+agent preferences and human corrections distinguishable in the decision record.
+A digest identifies stored bytes. A fresh inference can differ. Revalidate bytes,
+coverage and provider configuration on reuse. Source replacement invalidates all
+dimensions for that source. Changing a model, configuration or sampling policy
+invalidates the affected dimension. Never combine results across a detected
+source change. Recompute missing coverage explicitly.
+
+- **AVAILABLE** means analyzed with validated coverage for this request.
+  **PARTIAL** exposes supported intervals and omissions. A gap cannot establish
+  absence of an action, speech or beat.
+- **UNAVAILABLE** identifies missing providers, clocks, unsupported capabilities
+  or insufficient evidence. **STALE** rejects changed identity or mapping.
+- **CANCELLED** and **FAILED** distinguish interruption from provider or
+  validation errors. Stop workers, close streams and remove temporary outputs.
+  Never publish incomplete work as a successful artifact. Existing wire statuses
+  can carry these distinctions through reasons without renaming legacy values.
+
+Intersect each observation with each occurrence's visible source interval.
+For unit speed, map each endpoint as timeline start + (source time − visible
+source start) using rational arithmetic. Recompute after trims, splits, reuse
+and reorder. Retain occurrence IDs even for identical media. Reject ambiguous
+clocks and unsupported retiming. Divide by exact frame duration, report the
+chosen frame, signed error and tolerance, and round protected spans outward.
+Abstain if handles or protection preclude a legal boundary.
+
+Analysis and proposals never edit. Bind the references, mappings and revision
+into the preview digest. At execution recheck source bytes, artifact digest,
+provider, coverage, mapping and revision before consuming current single-use
+approval. A change requires fresh preview and approval. Independently verify
+the result and retain restoration. An output diagnosis binds the rendered bytes
+and approved plan and cannot authorize its own correction.
+
+#### Delivery and evidence boundaries
+
+| Owner | Dependencies and local resource limits | Acceptance evidence |
+| --- | --- | --- |
+| Speech and audio (#859, #860) | Bound decoded duration and provider time. Keep transcript, VAD and loudness coverage independent. | Preserve speech protection and the #1072 listening controls. |
+| Visual (#421 → #865) | Bound sampled frames, resolution and time. Unsupported tracks leave crop previews unavailable. | Known footage, shifted actions, negative controls, Apple Silicon cost and human framing review. Animated transforms remain separate. |
+| Editorial (#1101, #960 → #1102 → #1104) | Bound sources and candidates. Combine #421 with #406 protection and #404/#405 planning. | Hidden retrieval and trim scores, approved #505 execution and decoded sequence checks. |
+| Music (#861 → #863, #862 → #407) and audio production (#587) | Bound PCM duration, inference memory and synthesis time. Separate beat confidence, semantic matching and gain execution. | Annotated music, offline retrieval, frame checks and measured narration, ducking and effects. |
+| Independent QA (#1100, #1103) | Bound output decoding and stop on inconclusive evidence. Reuse #1079 revision review. | Blind trials, seeded defects, restoration and separate human review of finished edits. |
+
+Default to local processing without uploads or telemetry. Configure optional
+providers explicitly using their setup instructions. Check licenses and resource
+requirements locally before installing dependencies or weights outside the
+lightweight package. Do not fetch models in standard CI. Fixtures establish
+contract behavior only. Each provider needs measured real headless evidence.
+Native source binding, execution and distribution require separate authorized
+verification (#618, #619, #621, #1045).
+
 Speech occurrence mapping requires observed source coverage for the complete
 occurrence and rejects conflicting numeric/rational source coordinates. It
 represents speech boundaries on the provider's declared analysis clock before

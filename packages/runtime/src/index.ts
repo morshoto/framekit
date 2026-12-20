@@ -58,5 +58,9 @@ export * from "./star-prompt/contract.js";
 export * from "./star-prompt/store.js";
 export * from "./application/speech-review-store.js";
 export type { ReviewedSpeech } from "./planning/speech-evidence.js";
+export * from "./audio/music-rhythm.js";
+export * from "./audio/music-index.js";
+export * from "./audio/generate-asset.js";
+export * from "./audio/ducking.js";
 
 export * from "./visual/analysis.js";
