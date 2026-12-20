@@ -11,7 +11,7 @@ npx -y @morshoto/framekit@0.3.2 mcp --headless
 The headless server skips the automatic bridge connection by default.
 Keep `FRAMEKIT_AUTO_CONNECT=0` to explicitly disable it. Only
 `FRAMEKIT_AUTO_CONNECT=1` opts in to automatic connection in headless mode.
-The v0.3.2 package does not provide a Workflow Extension. Live Final Cut
+Neither the v0.3.2 package nor the planned v0.3.3 distribution includes a Workflow Extension. Live Final Cut
 instructions below apply to separate development or compatible native builds.
 
 Use `headless.edit.approved-preview` and `headless.edit.approved-execute`
@@ -1190,7 +1190,7 @@ marketplace with `codex plugin add framekit@framekit`.
 
 ### Diagnostics for separate native builds
 
-Skip this section for v0.3.2. For a version that distributes a signed
+Skip this section for v0.3.2 and v0.3.3. For a version that distributes a signed
 extension, use only the assets listed for that exact [GitHub release](https://github.com/morshoto/framekit/releases).
 Check that the npm package selected by `npx` matches the extension before
 running the connection diagnostic:

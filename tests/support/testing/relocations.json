@@ -3302,7 +3302,10 @@
       "'recovery selects exactly one reachable stable draft'",
       "'release deployment starts only by dispatch from main'",
       "'release documentation describes all three operator actions'",
-      "'only the exact 0.3.2 candidate permits artifact-only distribution'",
+      "'only approved versions can resolve a distribution scope'",
+      "'preparation checks the actual tagpr plan before tag creation'",
+      "'offline release checks bind the plan, target, package and public readback to the same candidate'",
+      "'release helper requires verified run evidence on anonymous recovery'",
       "'artifact-only publication and retries require accurate notes and zero attachments'",
       "'artifact notes replace stale generated scope exactly once and preserve the changelog'",
       "'artifact deploy still requires Swift policy, checked package and explicit native exclusion'"
@@ -3519,7 +3522,7 @@
     "tests/release-gate/native-editing.test.ts": [
       "\"in-progress release provenance requires successful deployment evidence for the tag SHA\"",
       "\"release job evidence survives failed-job reruns and selects the newest execution\"",
-      "\"artifact provenance requires a skipped signing job and an empty public inventory only for v0.3.2\""
+      "\"artifact provenance requires a skipped signing job and an empty public inventory for each approved artifact version\""
     ],
     "tests/integration/skill-conformance.test.ts": [
       "\"expired, reused, unknown, and stale preview tokens are rejected for the fixture Skill\"",
