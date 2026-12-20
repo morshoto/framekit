@@ -306,3 +306,68 @@ test('natural pacing pins all retained words and protects deliberate breaks in b
   assert.ok(cases.some(c=>c.bed && c.hold==='uncertain'));
   assert.ok(cases.some(c=>c.protectedRanges && c.hold==='protected'));
 });
+
+import { scoreRetrieval, scoreQuality, measureSelection } from '../../../scripts/benchmarks/ai-editing/selection-quality.mjs';
+
+test('scores hidden events by source and temporal IoU with duplicate-aware top k and absent-event controls', () => {
+  const refs = [
+    { file:'x', sha256:'one', frames:240, events:[{query:'turn', core:[2,4]}] },
+    { file:'y', sha256:'one', frames:240, events:[{query:'turn', core:[2,4]}] },
+    { file:'z', sha256:'two', frames:240, events:[{query:'mix', core:[3,6]}] },
+  ];
+  const result = scoreRetrieval(refs, ['turn','mix','serve'], [
+    {query:'TURN', results:[{file:'z',start:2,end:4},{file:'x',start:2,end:4},{file:'y',start:2,end:4}]},
+    {query:'serve', results:[{file:'y',start:2,end:4}]},
+  ]);
+  assert.deepEqual(result.recall, {1:0,3:0.5});
+  assert.equal(result.events[0].duplicates,1);
+  assert.equal(result.events[0].falseMatches,1);
+  assert.equal(result.events[0].bestIoU,1);
+  assert.equal(result.events[1].status,'miss');
+  assert.equal(result.events[2].status,'false-positive');
+  assert.throws(() => scoreRetrieval(refs,['turn'],[{query:'turn',results:[{file:'x',start:9,end:11}]}]), /range/);
+  assert.throws(() => scoreRetrieval(refs,['turn'],[{query:'turn',results:[]},{query:'turn',results:[]}]), /query/);
+});
+
+test('scores quality in seconds without double counting overlapping kinds or treating missing evidence as clear', () => {
+  const refs = [{file:'x',frames:240,action:[3,6],quality:{setup:[[0,2]],shake:[[1,2]]}},
+    {file:'y',frames:240,quality:{}}];
+  const score = scoreQuality(refs,[{source:'x',quality:[{kind:'shake',start:1,end:4},{kind:'setup',start:0,end:2}]}]);
+  assert.equal(score.pooled.precision,0.5);
+  assert.equal(score.pooled.recall,1);
+  assert.equal(score.kinds.shake.precision,1/3);
+  assert.equal(score.files[0].protectedOverlap,1);
+  assert.deepEqual(score.unavailable,['y']);
+  assert.equal(scoreQuality(refs,[]).pooled.recall,null);
+});
+
+test('measures clipped action, centre bias and holds independent from successful rendering', () => {
+  const ref = {frames:720,action:[3,10],allow:[2,11]};
+  const result = measureSelection(ref,{start:4,end:13});
+  assert.equal(result.lost,1);
+  assert.equal(result.unwanted,2);
+  assert.equal(result.iou,0.6);
+  assert.deepEqual(result.boundaryError,[1,3]);
+  assert.throws(() => measureSelection(ref,{start:0.001,end:10}), /grid/);
+  assert.throws(() => measureSelection(ref,{start:4,end:Infinity}), /range/);
+});
+
+import { compareDecodedShot } from '../../../scripts/benchmarks/ai-editing/selection-quality.mjs';
+
+test('checks decoded frame correspondence, ambiguous holds, silent leakage, gain and audio order', () => {
+  const source = Uint8Array.of(0,0,10,10,10,10,120,120);
+  const rendered = Uint8Array.of(10,10,10,10,120,120);
+  const pcm = Float32Array.from({length:8000},(_,i) => Math.sin(i/50)/4);
+  const intervals = {first:1,frames:3,frameBytes:2};
+  const measure = (video,audio,original=pcm) => compareDecodedShot(intervals,source,video,original,audio);
+  const samples = pcm.slice(2000);
+  assert.deepEqual(measure(rendered,samples), {worstMae:0,ambiguousFrames:2,correlation:1,rmsRatio:1,matched:true});
+  const silence = new Float32Array(8000);
+  assert.equal(measure(rendered,silence.slice(2000),silence).matched,true);
+  assert.equal(measure(rendered,samples,silence).matched,false);
+  assert.equal(measure(rendered,samples.map(x=>x/100)).matched,false);
+  assert.equal(measure(rendered,samples.slice().reverse()).matched,false);
+  assert.equal(measure(rendered.slice().reverse(),samples).matched,false);
+  assert.throws(() => measure(rendered.subarray(0,5),samples), /decoded/);
+  assert.throws(() => measure(rendered,samples.fill(NaN)), /decoded/);
+});
