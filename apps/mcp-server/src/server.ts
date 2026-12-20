@@ -1,3 +1,4 @@
+import { queryHeadlessEvents } from "./headless-events.js";
 import { prepareCaptionOperations } from "./caption-conflict.js";
 import { HeadlessSessionEvidenceLedger } from "./headless-session-evidence.js";
 import { recordPossibleNativeDispatch, recordRetainedNativeReservation, withNativeReservationGuidance } from "./tools/recovery-guidance.js";
@@ -1108,7 +1109,7 @@ export interface McpServerOptions {
   headlessBriefs?: HeadlessCreativeBriefService;
   headlessDecisionPlans?: HeadlessDecisionPlanService;
   analysisEvidence?: { index: SemanticMediaIndexStore; artifacts: AnalysisArtifactStore;
-    currentProvider(kind: "speech" | "vad" | "audio"): AnalyzerDescriptor | undefined | Promise<AnalyzerDescriptor | undefined> };
+    currentProvider(kind: "speech" | "vad" | "audio" | "visual"): AnalyzerDescriptor | undefined | Promise<AnalyzerDescriptor | undefined> };
   telemetry?: FramekitTelemetry;
   editorMode?: TelemetryEditorMode;
 }
@@ -1629,6 +1630,13 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     description: "Search one Framekit-owned project's registered media by ID, name, or source path without contacting Final Cut.",
     inputSchema: { projectId: z.string().min(1), query: z.string() },
   }, async ({ projectId, query }) => sessionResult(() => requireHeadlessProjects().searchMedia(projectId, query)));
+
+  registerValidatedTool(server, "headless.media.events", {
+    description: "Find source intervals for event phrases in a brief using visual observations. Run media.understand for each registered video first. Read-only, no inference or edit approval.",
+    inputSchema: { projectId: z.string().min(1), sequenceId: z.string().min(1), expectedRevision: revisionValueSchema,
+      mediaIds: z.array(z.string().min(1)).min(1).max(32), queries: z.array(z.string().trim().min(1).max(160)).min(1).max(12),
+      k: z.number().int().min(1).max(10).default(3) },
+  }, async (input, context) => sessionResult(() => queryHeadlessEvents(requireHeadlessProjects(), options.analysisEvidence, input, context.mcpReq.signal)));
 
   const externalEditSchema = z.object({
     schemaVersion: z.literal(1),

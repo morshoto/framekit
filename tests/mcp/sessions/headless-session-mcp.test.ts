@@ -1087,3 +1087,51 @@ test("stale analysis points to the named headless project", async () => {
     await server.close();
   }
 });
+
+test("headless event search pins visual intervals and refuses stale media or provider", async () => {
+  const { writeFile } = await import("node:fs/promises");
+  const { createHash } = await import("node:crypto");
+  const { InMemorySemanticMediaIndexStore, InMemoryAnalysisArtifactStore } = await import("@framekit/runtime");
+  const directory = await mkdtemp(join(os.tmpdir(), "framekit-event-"));
+  const path = join(directory, "opaque.mov");
+  await writeFile(path, "source bytes");
+  const sourceDigest = createHash("sha256").update("source bytes").digest("hex");
+  const source = { mediaId: "media-1", source: path, sourceDigest, mediaKind: "video" as const };
+  const provider = { id: "vision", provider: "fixture", version: "1", model: "model", configurationDigest: "config" };
+  const initial = timeline();
+  initial.resources = [{ id: source.mediaId, name: "opaque", mediaKind: "video", source: path, sourceKind: "local-file", sourceDigest }];
+  const revision = initial.revision;
+  const index = new InMemorySemanticMediaIndexStore();
+  const range = { start: 0, end: 2 };
+  let configured = provider;
+  const server = createMcpServer(runtime(), { sessionDirectory: directory,
+    headlessProjects: { open: async () => ({ timeline: initial }) } as never,
+    analysisEvidence: { index, artifacts: new InMemoryAnalysisArtifactStore(), currentProvider: () => configured } });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "event-search-test", version: "1" });
+  const args = { projectId: initial.project.id, sequenceId: initial.sequence.id, expectedRevision: revision,
+    mediaIds: [source.mediaId], queries: ["water pouring"], k: 3 };
+  const search = async () => payload(await client.callTool({ name: "headless.media.events", arguments: args }));
+  try {
+    await server.connect(serverTransport); await client.connect(clientTransport);
+    assert.equal((await search()).events[0].status, "insufficient-evidence");
+    await index.save({ mediaId: source.mediaId, source: path, sourceIdentity: source, analysisRevision: revision,
+      semantic: { subjects: [], scenes: [], environments: [], timeOfDay: [], moods: [], usableRanges: [] },
+      analysis: [{ capability: "visual", status: "analyzed", provenance: { source, analyzer: provider, ranges: [range] } }],
+      visual: { coverageProvenance: "provider", sourceIdentity: source, provider, revision, requestedRange: range,
+        sampling: { intervalSeconds: 1, framesSampled: 2, maxFrames: 2, observedRange: range, truncated: false, sceneChanges: true },
+        sourceTimebase: { value: "1", timescale: "24" }, subjects: [],
+        scenes: [{ id: "s", label: "pouring water", start: 0, end: 2, confidence: 0.8 }],
+        keyframes: [{ time: 0, source: "frame-a" }, { time: 1, source: "frame-b" }] } });
+    const hit = (await search()).events[0].results[0];
+    assert.equal(hit.ref.source.sourceDigest, sourceDigest);
+    assert.equal(hit.ref.kind, "visual");
+    assert.deepEqual([hit.start, hit.end], [0, 2]);
+    configured = { ...provider, model: "new" };
+    assert.equal((await search()).events[0].status, "insufficient-evidence");
+    configured = provider;
+    await writeFile(path, "changed bytes");
+    assert.equal((await search()).events[0].status, "insufficient-evidence");
+    assert.equal((await client.callTool({ name: "headless.media.events", arguments: { ...args, sequenceId: "stale" } })).isError, true);
+  } finally { await client.close(); await server.close(); await rm(directory, { recursive: true, force: true }); }
+});

@@ -1067,6 +1067,23 @@ reopened before and after analysis, so an observed missing or changed source or
 project revision fails the request before a new understanding is saved. This is a source-file check, not proof of
 native Final Cut occurrence identity or continuous filesystem fencing.
 
+To find events across registered videos, run `media.understand` for each source
+with a configured visual provider. Call `headless.media.events` with `projectId`,
+`sequenceId`, current `expectedRevision`, up to 32 `mediaIds` and 1–12 short
+event phrases in `queries` (for example `["lifting the lid", "pouring water"]`).
+Choose `k` from 1–10 per phrase (default 3). Search checks local bytes and pins
+existing observations without running a model or editing. Cancel the request
+to interrupt source verification.
+
+Search compares normalized English terms within one model scene description
+and, when needed, one overlapping subject label.
+Use the vocabulary of the observations. Synonyms can be missed. Scores weight
+model confidence at 85% and term specificity at 15%. Equal source bytes and
+intervals count once. Inspect each result's observation, timebase, reference
+and sampling limits before selecting a range. `no-match` applies only to the
+sampled descriptions. `insufficient-evidence` calls for checking unavailable
+sources or improving coverage. Neither result proves an action never occurred.
+
 To pin existing provider-reported analysis, call `headless.analysis.pin` with
 `projectId`, `sequenceId`, the current `expectedRevision`, registered `mediaId`,
 `kind` (`speech`, `vad`, or `audio`), and a source-relative `range`. The tool

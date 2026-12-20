@@ -2927,6 +2927,23 @@
       "network": "none"
     },
     {
+      "path": "tests/runtime/planning/event-search.test.ts",
+      "owner": "packages/runtime",
+      "reviewed": true,
+      "tags": [
+        "unit"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "packages/runtime"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/runtime/planning/measured-music.test.ts",
       "owner": "packages/runtime",
       "tags": [
