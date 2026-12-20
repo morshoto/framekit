@@ -108,6 +108,7 @@ test("published package contains the runnable Framekit CLI and MCP sources", asy
     "dist-package/apps/mcp-server/runtime/speech-analyzer-wrapper.mjs",
     "dist-package/apps/mcp-server/runtime/whisper-speech-backend.py",
     "dist-package/apps/mcp-server/runtime/ffmpeg-audio-backend.py",
+    "dist-package/apps/mcp-server/runtime/yamnet-music.py",
     "dist-package/packages/runtime/src/index.js",
     "dist-package/adapters/final-cut/typescript/src/index.js",
     "dist-package/adapters/final-cut/typescript/src/documents.js",

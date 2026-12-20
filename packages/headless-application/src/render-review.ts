@@ -294,6 +294,28 @@ async function inspectSignals(
       break;
     }
     if (!audio) continue;
+    const previous = maps[index - 1];
+    if (previous && previous.endFrame === a && a - previous.startFrame >= fps && n >= fps) {
+      // Describe sustained shot contrast, not the cause, an instantaneous click or an editing error.
+      const summarize = (frames: number[]) => {
+        const rms = Math.sqrt(frames.reduce((sum, x) => sum + x * x, 0) / frames.length);
+        const active = frames.filter(x => x >= 0.01).length >= fps / 4;
+        return { db: 20 * Math.log10(Math.max(1e-8, rms)), active };
+      };
+      const before = summarize(audio.slice(previous.startFrame, a));
+      const after = summarize(audio.slice(a, b));
+      if ((before.db <= -55 && after.db >= -35 && after.active) || (after.db <= -55 && before.db >= -35 && before.active)) {
+        propose(
+          map,
+          a,
+          b,
+          "shot-level-change",
+          `Decoded mono RMS from ${previous.occurrenceId} to this shot changes from ${before.db.toFixed(1)} to ${after.db.toFixed(1)} dBFS (whole shots, floor -160).`,
+          "Listen across the cut. If unintended, preview a gain change on the louder shot or a continuous sound bed.",
+          "Keep the picture timing. Recheck adjacent levels and whether the bed masks important sound.",
+        );
+      }
+    }
     const ref = levels(original, fps);
     if (!ref) {
       unsupported.add("source-audio");

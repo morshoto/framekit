@@ -58,13 +58,15 @@ test("all tools with required root inputs reject empty arguments", async () => {
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: ["--import", "tsx", join(here, "../../../apps/mcp-server/src/main.ts")],
-    env: { ...process.env, FRAMEKIT_STATE_DIR: stateDirectory, FRAMEKIT_EDITOR: "fixture", FRAMEKIT_AUTO_CONNECT: "0", FRAMEKIT_FINAL_CUT_NATIVE_WRITES: "0" },
+    env: { ...process.env, FRAMEKIT_STATE_DIR: stateDirectory, FRAMEKIT_EDITOR: "fixture", FRAMEKIT_AUTO_CONNECT: "0", FRAMEKIT_FINAL_CUT_NATIVE_WRITES: "0", FRAMEKIT_YAMNET_MODEL: "" },
     stderr: "pipe",
   });
   const client = new Client({ name: "required-input-test", version: "1" });
   try {
     await client.connect(transport);
     const tools = (await client.listTools()).tools.filter((tool) => (tool.inputSchema.required?.length ?? 0) > 0);
+    const missing = await client.callTool({ name: "music.search", arguments: { projectId: "p", query: "piano", tracks: [{ mediaId: "a" }] } });
+    assert.equal(JSON.parse(textFrom(missing)).reason, "MUSIC_PROVIDER_MISSING");
     assert.ok(tools.length > 50, `expected broad catalog coverage, got ${tools.length}`);
     for (const tool of tools) {
       const result = await client.callTool({ name: tool.name, arguments: {} });
@@ -245,6 +247,7 @@ test("Phase 0 exposes read/write/diff through MCP stdio", async () => {
         "music.add",
         "music.add.execute",
         "music.add.preview",
+        "music.search",
         "project.inspect",
         "project.list",
         "project.select",

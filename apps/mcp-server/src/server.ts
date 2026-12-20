@@ -1111,6 +1111,7 @@ export interface McpServerOptions {
   headlessBriefs?: HeadlessCreativeBriefService;
   renderReview?: HeadlessRenderReview;
   headlessDecisionPlans?: HeadlessDecisionPlanService;
+  musicLibrary?: import("@framekit/runtime").MusicLibrary;
   musicRhythm?: import("@framekit/runtime").MusicRhythmIndex;
   analysisEvidence?: { index: SemanticMediaIndexStore; artifacts: AnalysisArtifactStore;
     currentProvider(kind: "speech" | "vad" | "audio"): AnalyzerDescriptor | undefined | Promise<AnalyzerDescriptor | undefined> };
@@ -3220,6 +3221,30 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       verification ?? {},
     ));
   });
+
+  registerValidatedTool(server, "music.search", {
+    description: "Rank up to 12 registered WAV/MP3 sources using local music observations and a text query. Review scores, dialogue risks and unsupported terms before planning. No automatic placement.",
+    inputSchema: { projectId: z.string().min(1), query: z.string().trim().min(1).max(300),
+      tracks: z.array(z.strictObject({ mediaId: z.string().min(1),
+        range: z.strictObject({ start: z.number().nonnegative(), end: z.number().positive() }).optional() })).min(1).max(12) },
+  }, async ({ projectId, query, tracks }, { mcpReq }) => sessionResult(async () => {
+    if (!options.musicLibrary) return { status: "UNAVAILABLE", reason: "MUSIC_PROVIDER_MISSING", candidates: [] };
+    const projects = requireHeadlessProjects();
+    const project = await projects.open(projectId);
+    const snapshot = projectSnapshotFromTimelineIr(project.timeline);
+    const requests = tracks.map(({ mediaId, range }) => {
+      const sources = snapshot.media.filter(item => item.mediaId === mediaId && item.sourceDigest);
+      if (sources.length !== 1 || !project.timeline.resources.some(r => r.id === mediaId && r.sourceKind === "local-file")) {
+        throw new Error("MEDIA_NOT_REGISTERED: music search requires registered local audio");
+      }
+      return { source: sources[0]!, range };
+    });
+    return options.musicLibrary.search(query, requests, snapshot.revision, async () => {
+      if (timelineIrDigest((await projects.open(projectId)).timeline) !== timelineIrDigest(project.timeline)) {
+        throw new Error("STALE_CONTEXT: project changed during music search");
+      }
+    }, mcpReq.signal);
+  }));
 
   registerValidatedTool(server, "music.add", {
     description: "Preview adding a searched or imported music bed with placement, gain, and fades; execute the returned token with music.add.execute.",

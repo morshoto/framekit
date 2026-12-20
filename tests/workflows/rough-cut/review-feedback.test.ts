@@ -323,6 +323,21 @@ test("decoded review binds approvals, finds defects, rechecks and restores an ex
   assert.ok(clean.report.unsupported.includes("caption-timing"));
   await call("headless.render.analyze",{...clean.args,approved:true},/INPUT_INVALID/);
 
+  // Quiet source followed by active sound is a level contrast, not missing audio.
+  const contrastPreview = await call("headless.edit.approved-preview",{...target,expectedRevision:(await inspect()).revision,operations:[
+    {type:"remove-occurrence",occurrenceId:"clean"},clip("quiet",0,39,42),clip("active",42,90,90),
+  ]});
+  await execute(contrastPreview.previewToken);
+  const contrast = await analyze("contrast");
+  const cues = contrast.report.findings.filter((finding:any)=>finding.kind==="shot-level-change");
+  assert.equal(cues.length,1);
+  assert.equal(cues[0].occurrenceId,"active");
+  assert.equal(cues[0].startFrame,42);
+  assert.equal(cues[0].endFrame,132);
+  assert.match(cues[0].observation,/quiet.*dBFS/);
+  assert.equal(cues[0].feedback,undefined);
+  assert.ok(!kinds(contrast.report).includes("audio-dropout"));
+
   // Rough-cut renders a preview before the committed project store reorders JSON keys.
   const roughTarget = { projectId: "rough-review", sequenceId };
   const created = await call("headless.project.create",{ timeline: { ...timeline, project:{...timeline.project,id:roughTarget.projectId} } });
