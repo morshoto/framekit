@@ -245,6 +245,7 @@ test("Phase 0 exposes read/write/diff through MCP stdio", async () => {
         "music.add",
         "music.add.execute",
         "music.add.preview",
+        "music.beat.preview",
         "project.inspect",
         "project.list",
         "project.select",

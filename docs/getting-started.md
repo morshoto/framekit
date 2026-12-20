@@ -1301,6 +1301,27 @@ The source digest, decoder configuration and immutable evidence are checked
 on reuse. The returned `analysisRef` binds this observation to the revision.
 Analysis never places music or authorizes an edit.
 
+#### Preview a beat-aligned cut
+
+After placing a music bed and two adjacent video-only shots, use
+`audio.analyze` in rhythm mode. Supply its `analysisRef.artifactDigest`
+to `music.beat.preview` along with `projectId`, `sequenceId`, the complete
+`expectedRevision`, `musicOccurrenceId`, adjacent occurrence IDs `leftId`
+and `rightId`, and `maxShiftFrames` (1–120). Pass all required speech and
+action spans as `protectedRanges`, for example
+`[{"kind":"action","startFrame":12,"endFrame":22}]`. These are half-open
+sequence-frame ranges. Supply an empty list only after checking that no
+necessary event is at risk. The tool does not infer missing constraints.
+
+Review the original cut, the nearest eligible measured beat, confidence,
+signed conversion error, alternatives, and proposed trim/move operations.
+Both outer shot boundaries and the soundtrack stay fixed. This limited roll
+skips uncertain beats, inadequate handles, nonzero sequence grid origins,
+video with audio streams, other audio layers and complex layouts.
+Only after explicit approval pass its single-use token to
+`headless.edit.approved-execute`. Stale media, analysis or revision requires
+a new preview. Reinspect, render and retain the returned undo ID.
+
 ### Narration, music ducking and a timed chime
 
 For a local review on macOS, install an appropriate voice, set
