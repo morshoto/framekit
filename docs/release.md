@@ -182,27 +182,12 @@ legacy release gate reports deterministic and native tiers separately; an
 unrun native tier provides no native acceptance and does not by itself block
 the artifact-first verdict. Review and release approval are still required.
 
-For a routine failure, use **Re-run failed jobs** on the original Release
-run. It retains the resolved target and reuses artifacts from successful jobs.
-
-A workflow rollback leaves existing tags and drafts intact. Keep the
-version-specific distribution checks in place across rollbacks. Before any
-retry, confirm that the workflow revision still resolves the intended tag and
-commit to the approved scope. If it does not, stop and restore the policy
-before resuming. Older workflows can select Native packaging for v0.3.3.
-
-After workflow fixes land on `main`, use **Resume pending release** from the
-Release workflow's **Run workflow** menu. Select `main` and leave the tag
-field blank. Recovery requires exactly one draft with an existing stable tag
-reachable from `main`. With zero or multiple eligible drafts, the resolve job
-stops and prints the reason. Use the original run to retry verification after
-the draft has been published. If the original verifier itself is broken,
-a failed-job retry still runs the old code. For an already public v0.3.2 or v0.3.3,
-confirm that the tag, public release, original checked tarball and npm
-integrity match before dispatching the repaired workflow from `main` with
-the exact tag (`release_tag=v0.3.2` or `release_tag=v0.3.3`). It rechecks the package and security gates, skips npm
-publication on matching integrity and leaves the public release unchanged.
-Missing or conflicting npm evidence stops this path.
+Inspect the original run and use the recovery procedure below. **Re-run failed jobs**
+retains the workflow revision and may reuse prior artifacts.
+Check the version-specific policy before resuming. Older workflows may select
+Native packaging for artifact-only versions. **Resume pending release** with a blank tag requires
+one eligible draft, a confirmed publication request and a reason. Use the
+manual entry point for an explicit target and SHA.
 
 Deployment retries compare the existing npm version's registry integrity with
 the checked tarball. Reuse an identical published version and stop on an
@@ -222,6 +207,72 @@ on the relevant workflow run. Retain signed native archives only for full
 releases. Preserve the tested tag, source commit, artifact digest, verification status,
 and any remaining blocker with the evidence. Never present fixture success,
 artifact dispatch, or metadata observation as a completed native import.
+
+## Maintainer recovery / メンテナー向け復旧手順
+
+Open **Actions → Manual npm recovery → Run workflow** and select `main`.
+Enter the existing `release_tag` and the full verified commit in `expected_sha`.
+Leave `mode` at **preflight** and `confirm_publish` unchecked for the first run.
+Check the job summary and the versioned `release-recovery.json` artifact.
+`NOT_CHECKED` means there was no observation. It cannot establish absence.
+Read the downstream run before drawing a conclusion about publication.
+
+GitHub の **Actions → Manual npm recovery → Run workflow** で `main` を選びます。
+既存のタグを `release_tag` に、確認済みの40桁のコミットを `expected_sha` に
+入力します。初回は **preflight** のまま、`confirm_publish` をオフにします。
+ジョブのサマリーと `release-recovery.json` を確認します。`NOT_CHECKED` は未確認です。
+起動に成功しても公開済みとは限りません。リンク先の実行結果も確認してください。
+
+| Mode | GitHub UI and effect | 操作と確認 |
+|---|---|---|
+| `preflight` | Inspect identity and eligibility. No writes. | 対象と実行条件を読み取り専用で確認します。 |
+| `verify-only` | Read existing evidence. No writes. | 既存の公開状態を確認します。書き込みはありません。 |
+| `repair-draft` | Give a reason. Repair only a uniquely verified empty draft. Leave publication unchecked. | 理由を記入し、一意に確認できた空の下書きだけを修復します。公開確認はオフのままです。 |
+| `publish-npm` | Enter a reason and check publication confirmation. npm only. Leave the GitHub release and assets untouched. | 理由と公開確認が必要です。npmのみが対象で、GitHub Releaseと添付ファイルは変更しません。 |
+| `resume-release` | Enter a reason and check publication confirmation. Continue eligible deployment and GitHub steps. | 理由と公開確認が必要です。条件を満たす公開処理をGitHub側も含めて再開します。 |
+
+For the CLI, set `tag` to the existing stable tag, `sha` to the verified full
+commit and `reason` to a short, non-sensitive incident reference. Choose **one**
+command. Only a maintainer may select a write after reviewing the evidence.
+CLI では既存の安定版タグ、確認済みのコミット、機密情報を含まない理由を
+それぞれ設定し、該当するコマンドを**1つだけ**実行します。書き込みは管理者が判断します。
+
+```sh
+gh workflow run deploy-npm-manual.yml --ref main -f release_tag="$tag" -f expected_sha="$sha" -f mode=preflight -F confirm_publish=false
+gh workflow run deploy-npm-manual.yml --ref main -f release_tag="$tag" -f expected_sha="$sha" -f mode=verify-only -F confirm_publish=false
+gh workflow run deploy-npm-manual.yml --ref main -f release_tag="$tag" -f expected_sha="$sha" -f mode=repair-draft -f reason="$reason" -F confirm_publish=false
+gh workflow run deploy-npm-manual.yml --ref main -f release_tag="$tag" -f expected_sha="$sha" -f mode=publish-npm -f reason="$reason" -F confirm_publish=true
+gh workflow run deploy-npm-manual.yml --ref main -f release_tag="$tag" -f expected_sha="$sha" -f mode=resume-release -f reason="$reason" -F confirm_publish=true
+```
+
+### Interrupted runs / 中断時の判断
+
+- **v0.3.2**. For a partial publication, inspect the original run, stable tag,
+  draft association and npm version. If npm already exists, verify the checked
+  bytes, provenance and clean installation. With those checks green, choose
+  `resume-release` for outstanding GitHub steps. For an already public release
+  missing only npm, choose `publish-npm` only on confirmed absence without an
+  earlier ambiguous write. Older versions must not move `latest` backwards.
+  一部だけ公開された場合、元の実行、タグ、下書きとnpmを確認します。npmが存在すれば
+  整合性、来歴、クリーンインストールを検証し、GitHub側だけが未完了なら
+  `resume-release` を選びます。npmだけが確実に未公開で過去の書き込みに疑いが
+  なければ `publish-npm` を使います。旧版の復旧で `latest` を巻き戻しません。
+- **v0.3.3**. [Preparation failed](https://github.com/morshoto/framekit/actions/runs/50599500137)
+  before npm deployment. The historical error did not distinguish a tag mismatch
+  from changed notes. Compare both fields and the target independently. Only
+  `repair-draft` can reconcile an eligible draft. Stop if it is already public,
+  attached to an unexpected target or has attachments. Never recreate the tag.
+  準備段階で止まり、当時のエラーだけではタグと本文のどちらが違ったかは不明です。
+  タグ、本文、対象コミットを別々に確認します。条件を満たす下書きだけを修復します。
+  公開済み、対象違い、添付ありの場合は中止し、タグを作り直しません。
+- **Ambiguous or conflicting evidence**. Stop writes on timeouts, pending
+  validation, a prior `framekit/npm/vX.Y.Z` reservation, an integrity conflict
+  or missing provenance. Use `verify-only`, preserve run links and escalate
+  to the maintainer. A single registry miss cannot justify another publish.
+  If dispatch failed, check downstream runs before any new request.
+  タイムアウト、検証待ち、書き込み予約、ハッシュ不一致、来歴不足では再公開を
+  中止します。`verify-only` を使い、実行リンクを保全して管理者へ引き継ぎます。
+  起動失敗時も後続処理の有無を先に確認します。
 
 ## Emergency release rollback
 

@@ -462,3 +462,40 @@ jobs:
                   GH_TOKEN: ${{ github.token }}
                   RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
               run: gh workflow run release-report.yml --ref main --repo "$GITHUB_REPOSITORY" -f release_tag="$RELEASE_TAG"
+
+    recovery-report:
+      name: Report release recovery evidence
+      if: always()
+      needs: [resolve, swift-release-gate, build-package, check-package, build-native, deploy, verify-provenance]
+      runs-on: ubuntu-latest
+      timeout-minutes: 5
+      permissions:
+        contents: read
+      steps:
+        - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+          with:
+            ref: ${{ github.ref == 'refs/heads/main' && github.sha || 'refs/heads/main' }}
+            persist-credentials: false
+        - name: Write sanitized release diagnostics
+          env:
+              RELEASE_TAG: ${{ needs.resolve.outputs.tag || inputs.release_tag }}
+              RELEASE_SHA: ${{ needs.resolve.outputs.sha }}
+              RELEASE_SCOPE: ${{ needs.resolve.outputs.scope }}
+              MODE: ${{ inputs.mode || 'automatic' }}
+              STAGE: ${{ needs.resolve.result != 'success' && 'resolve' || needs.deploy.result == 'skipped' && 'checks' || needs.deploy.result != 'success' && 'deploy' || needs.verify-provenance.result == 'failure' && 'verify' || 'complete' }}
+              OUTCOME: ${{ contains(needs.*.result, 'cancelled') && 'cancelled' || needs.resolve.result != 'success' && 'blocked' || needs.deploy.result != 'success' && 'failure' || needs.verify-provenance.result != 'success' && inputs.mode != 'publish-npm' && 'failure' || 'success' }}
+              FAILURE_CODE: ${{ needs.deploy.outputs.failure_code || needs.resolve.result != 'success' && 'TARGET_FAILED' || needs.deploy.result == 'skipped' && 'CHECKS_FAILED' || needs.deploy.result == 'failure' && 'DEPLOY_FAILED' || needs.verify-provenance.result == 'failure' && 'VERIFICATION_FAILED' || '' }}
+              LINKED_RUN_ID: ${{ inputs.caller_run_id }}
+              DRAFT: ${{ needs.resolve.outputs.draft }}
+              NOTES: ${{ needs.resolve.outputs.notes }}
+              NPM: ${{ needs.deploy.outputs.npm }}
+              INTEGRITY: ${{ needs.deploy.outputs.integrity }}
+              PROVENANCE: ${{ needs.deploy.outputs.provenance }}
+              ASSETS: ${{ needs.deploy.outputs.assets }}
+              ATTEMPTS: ${{ needs.deploy.outputs.attempts }}
+          run: node .github/release/recovery-report.mjs
+        - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+          with:
+            name: release-recovery-${{ github.run_id }}-${{ github.run_attempt }}
+            path: release-recovery.json
+            if-no-files-found: error
