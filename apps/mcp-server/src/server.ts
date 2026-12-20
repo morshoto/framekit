@@ -13,6 +13,7 @@ import {
   AgentVideoRuntime,
   canonicalSnapshotDigest,
   pinAnalysisEvidence,
+  previewSubjectCrops,
   sameAnalyzerDescriptor,
   type AnalyzerDescriptor,
   verifyLocalMediaSource,
@@ -3030,10 +3031,12 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   }));
 
   registerValidatedTool(server, "headless.analysis.pin", {
-    description: "Pin registered source evidence for headless.decision.plan at the current revision. First run speech.analyze, audio.analyze or media.understand with projectId. Pinning does not authorize edits.",
+    description: "Pin source evidence at the current revision after speech.analyze, audio.analyze or media.understand with projectId. For visual observations, request cropPreview for sampled, normalized subject framing. Preview only. Pinning never authorizes edits.",
     inputSchema: { projectId: z.string().min(1), sequenceId: z.string().min(1), expectedRevision: revisionValueSchema,
-      mediaId: z.string().min(1), kind: z.enum(["speech", "vad", "audio", "visual"]), range: rangeSchema },
-  }, async ({ projectId, sequenceId, expectedRevision, mediaId, kind, range }) => sessionResult(async () => {
+      mediaId: z.string().min(1), kind: z.enum(["speech", "vad", "audio", "visual"]), range: rangeSchema,
+      cropPreview: z.enum(["9:16", "4:5", "1:1"]).optional() },
+  }, async ({ projectId, sequenceId, expectedRevision, mediaId, kind, range, cropPreview }) => sessionResult(async () => {
+    if (cropPreview && kind !== "visual") throw new Error("INPUT_INVALID: cropPreview requires visual evidence");
     if (!options.analysisEvidence) throw new Error("ANALYSIS_UNAVAILABLE: evidence storage is not configured");
     const projects = requireHeadlessProjects();
     const before = await projects.open(projectId);
@@ -3075,7 +3078,10 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     }
     const finalCheckedProject = await projects.open(projectId);
     if (!unchanged(finalCheckedProject)) throw new Error("STALE_CONTEXT: project changed during evidence pinning");
-    return { ref, notice: "Pinned source evidence is not edit approval or native occurrence proof." };
+    const framing = cropPreview && currentRecord.visual
+      ? previewSubjectCrops(finalCheckedProject.timeline, ref, currentRecord.visual, cropPreview)
+      : undefined;
+    return { ref, ...(framing ? { cropPreview: framing } : {}), notice: "Pinned source evidence is not edit approval or native occurrence proof." };
   }));
 
   registerValidatedTool(server, "media.understand", {

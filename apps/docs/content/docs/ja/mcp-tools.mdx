@@ -1,5 +1,5 @@
 {/* 出荷される MCP ツールスキーマと CLI コマンド定義から自動生成されています。更新するには `pnpm run docs:generate-reference` を実行してください。 */}
-{/* English SHA-256: 3515a86225b839d7d4ed340861cd9c6dd930fd55d6e0b51fdbadac03ff025ec6 */}
+{/* English SHA-256: dc7fae16ef15a1955a4ea8493ca660068936afad5e647a4ad2d3c78d64ac3aba */}
 
 ## 利用可能な機能を調べる
 
@@ -1513,7 +1513,7 @@ Validate and preview an ordered live timeline edit against the identified active
 
 ### `headless.analysis.pin`
 
-Pin registered source evidence for headless.decision.plan at the current revision. First run speech.analyze, audio.analyze or media.understand with projectId. Pinning does not authorize edits.
+Pin source evidence at the current revision after speech.analyze, audio.analyze or media.understand with projectId. For visual observations, request cropPreview for sampled, normalized subject framing. Preview only. Pinning never authorizes edits.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
@@ -1523,6 +1523,7 @@ Pin registered source evidence for headless.decision.plan at the current revisio
 | `mediaId` | `string` | はい | — |
 | `kind` | `"speech" \| "vad" \| "audio" \| "visual"` | はい | — |
 | `range` | `object` | はい | — |
+| `cropPreview` | `"9:16" \| "4:5" \| "1:1"` | いいえ | — |
 
 ```json
 {

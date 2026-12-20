@@ -1126,6 +1126,24 @@ The artifact references sampled observations, not verified frame coverage.
 Cancellation stops the configured visual process. Standard project edits still
 require their own preview and approval.
 
+#### Preview portrait framing
+
+After visual analysis, call `headless.analysis.pin` with `kind: "visual"`
+and `cropPreview: "9:16"` (also `"4:5"` or `"1:1"`). Use the same
+project, sequence, revision, media ID and observed source range. Inspect
+`cropPreview.segments` in timeline order. Each supported interval includes
+a normalized source rectangle (`x`, `y`, `width`, `height`, top-left origin),
+the observed subject, confidence and source times. For every enabled
+placement, inspect the occurrence ID, mapped timeline interval and first
+frame inside it. Frame error is relative to the mapped start. Unplaced
+sources use their video frame rate and report `SOURCE_ONLY`.
+
+Review shot changes and the 5% safe inset before using a crop. Scores
+below 0.65, overlapping subjects, missing observations, possible occlusion,
+existing transforms or intervals with no supported frame yield gaps,
+without interpolation. The proposal cannot execute animated transforms
+and leaves the project unchanged. Re-pin after a trim or reorder.
+
 #### Speech and audio provider identity
 
 Pin speech and audio provider/model revisions with

@@ -1512,7 +1512,7 @@ Validate and preview an ordered live timeline edit against the identified active
 
 ### `headless.analysis.pin`
 
-Pin registered source evidence for headless.decision.plan at the current revision. First run speech.analyze, audio.analyze or media.understand with projectId. Pinning does not authorize edits.
+Pin source evidence at the current revision after speech.analyze, audio.analyze or media.understand with projectId. For visual observations, request cropPreview for sampled, normalized subject framing. Preview only. Pinning never authorizes edits.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -1522,6 +1522,7 @@ Pin registered source evidence for headless.decision.plan at the current revisio
 | `mediaId` | `string` | yes | — |
 | `kind` | `"speech" \| "vad" \| "audio" \| "visual"` | yes | — |
 | `range` | `object` | yes | — |
+| `cropPreview` | `"9:16" \| "4:5" \| "1:1"` | no | — |
 
 ```json
 {
