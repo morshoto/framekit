@@ -9,6 +9,7 @@ import { basicTitleOutlineWidth, hasBasicTitleOutline, inspectTitleFont as inspe
 import { HEADLESS_AUDIO_BITRATE, HEADLESS_AUDIO_CHANNELS, HEADLESS_AUDIO_CODEC, HEADLESS_AUDIO_SAMPLE_RATE } from "./audio-output.js";
 import {
   createFramekitRenderResult,
+  resolveDucking,
   isVisualOverlay,
   overlayRectangle,
   type FramekitRenderCapabilityReport,
@@ -485,8 +486,16 @@ function buildFfmpegArguments(
     const duration = rationalSeconds(occurrence.durationTime, `${occurrence.id}.durationTime`);
     const gain = occurrence.gainDb ?? 0;
     const delaySamples = Math.round(start * HEADLESS_AUDIO_SAMPLE_RATE);
+    let envelope = "";
+    if (occurrence.ducking) {
+      const cue = resolveDucking(model.timeline, occurrence);
+      // Evaluate each sample against the local bed clock before placement.
+      const attack = `(t-${formatNumber(Math.max(0, cue.start))})/${formatNumber(cue.down - cue.start)}`;
+      const release = `(${formatNumber(cue.end)}-t)/${formatNumber(cue.end - cue.up)}`;
+      envelope = `,aeval=exprs='val(0)*pow(10,-${formatNumber(cue.reductionDb / 20)}*clip(min(${attack},${release}),0,1))':c=mono`;
+    }
     const audioLabel = `bed-audio${index}`;
-    filters.push(`[${index}:a]atrim=start=${formatNumber(sourceStart)}:duration=${formatNumber(duration)},asetpts=PTS-STARTPTS,aresample=${HEADLESS_AUDIO_SAMPLE_RATE},aformat=channel_layouts=mono,volume=${formatNumber(Math.pow(10, gain / 20))},adelay=${delaySamples}S:all=1,apad=whole_dur=${formatNumber(model.duration)},asetpts=PTS-STARTPTS[${audioLabel}]`);
+    filters.push(`[${index}:a]atrim=start=${formatNumber(sourceStart)}:duration=${formatNumber(duration)},asetpts=PTS-STARTPTS,aresample=${HEADLESS_AUDIO_SAMPLE_RATE},aformat=channel_layouts=mono,volume=${formatNumber(Math.pow(10, gain / 20))}${envelope},adelay=${delaySamples}S:all=1,apad=whole_dur=${formatNumber(model.duration)},asetpts=PTS-STARTPTS[${audioLabel}]`);
     musicLabels.push(`[${audioLabel}]`);
   }
 
@@ -505,6 +514,10 @@ function buildFfmpegArguments(
   if (audioOutput && audioStreams.length > 0 && audioStreams.every((stream) => stream.channels === 1)) {
     filters.push(`[${audioOutput}]volume=0.7071067811865476[audio-mono-final-cut]`);
     audioOutput = "audio-mono-final-cut";
+  }
+  if (audioOutput && model.audioOccurrences.some(o => o.ducking)) {
+    filters.push(`[${audioOutput}]alimiter=limit=0.89:level=false:latency=true[protected-mix]`);
+    audioOutput = "protected-mix";
   }
   const args = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", ...inputArguments, "-filter_complex", filters.join(";")];
   args.push("-map", `[${videoOutput}]`, "-c:v", "libx264", "-preset", "ultrafast", "-threads", "1", "-pix_fmt", "yuv420p", "-r", fps);

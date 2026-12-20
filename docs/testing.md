@@ -1020,6 +1020,28 @@ To combine multiple local runs before voting, run
 `node "$bench/paired-review.mjs" NEW_REVIEW RUN1/review-cases.json RUN2/review-cases.json`
 with unique case IDs. That creates a new randomization and requires new ballots.
 
+### Blind source selection
+
+Freeze source hashes, required events, acceptable alternatives, exclusions,
+timing tolerances and transfer criteria outside the editing agent's inputs.
+Give each trial only its brief and shuffled opaque local sources. Preserve
+the initial proposal, approved revision and any manual rescue separately.
+Use `scripts/benchmarks/ai-editing/selection-quality.mjs` offline to compare
+event queries at ranks 1 and 3 (matching source and temporal IoU ≥ 0.30),
+quality intervals by union duration, and half-open selections against protected
+and allowed ranges. Record unsupported checks and missing answers explicitly.
+
+For untransformed straight cuts, provide a local JSON object with an
+`output` path and ordered approved `shots`. Each shot has a source basename
+`file`, its independently pinned `sha256`, and `start` and `end` in seconds.
+Run `node scripts/benchmarks/ai-editing/inspect-selection.mjs SOURCE_DIR APPROVED_SHOTS.json`
+with FFmpeg and FFprobe on trusted local files. Each file must contain one
+zero-origin audio/video pair at 24 fps for up to 60 seconds. The comparison
+checks timestamps, decoded frame differences and unmixed sound. Adjacent
+frames may be indistinguishable. The result cannot establish a unique source
+for duplicates or assess creative quality. Review naturalness, action coverage,
+coherence and brief fit separately. Keep footage and responses local.
+
 ### Natural speech and paced joins
 
 Use `scripts/benchmarks/ai-editing/natural-pacing.json` for complete English and
