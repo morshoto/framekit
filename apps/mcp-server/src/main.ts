@@ -30,14 +30,14 @@ import {
   isFinalCutVideoProbeAvailable,
 } from "@framekit/final-cut";
 import { FixtureAudioAnalyzer, FixtureMetadataAnalyzer, FixtureSpeechAnalyzer, FixtureVisualAnalyzer } from "@framekit/testkit";
-import { AgentVideoRuntime, createTelemetryFromEnv, FileAnalysisArtifactStore, JsonSpeechReviewStore, JsonCreativeBriefStore, JsonSemanticMediaIndexStore, verifyLocalMediaSource } from "@framekit/runtime";
+import { MusicRhythmIndex, AgentVideoRuntime, createTelemetryFromEnv, FileAnalysisArtifactStore, JsonSpeechReviewStore, JsonCreativeBriefStore, JsonSemanticMediaIndexStore, verifyLocalMediaSource } from "@framekit/runtime";
 import { assertCreativeBriefProjectBinding, HeadlessCreativeBriefService, HeadlessProjectService } from "@framekit/headless-application";
 import { createMcpServer } from "./server.js";
 import { HeadlessDecisionPlanService } from "./headless-decision-plan.js";
 import { projectSnapshotFromTimelineIr } from "./headless-project-snapshot.js";
 import { createCanonicalSessionChangeSource } from "./headless-sessions.js";
 import { createCanonicalNativeSnapshotReader } from "./canonical-native-snapshot.js";
-import { FfmpegMediaMetadataProbe, FfmpegRenderVerifier, FfmpegTimelineRenderer, FfmpegStoryboardRenderer, FfmpegRenderFrameExtractor, inspectSourceSignal, readMusicLevels } from "@framekit/headless-renderer";
+import { SayNarration, FfmpegRhythmAnalyzer, FfmpegMediaMetadataProbe, FfmpegRenderVerifier, FfmpegTimelineRenderer, FfmpegStoryboardRenderer, FfmpegRenderFrameExtractor, inspectSourceSignal, readMusicLevels } from "@framekit/headless-renderer";
 import { shouldConfigureFinalCutProjectPublisher } from "./final-cut-runtime-config.js";
 import { resolveTelemetryEditorMode, resolveTelemetryInstallChannel } from "./telemetry.js";
 import { FRAMEKIT_VERSION } from "./version.js";
@@ -374,6 +374,9 @@ const server = createMcpServer(runtime, {
   sessionChangeSource: createCanonicalSessionChangeSource(() => runtime.inspectProject()),
   materializationDirectory: join(framekitStateDirectory, "materializations"),
   headlessProjects,
+  audioGeneration: { directory: join(framekitStateDirectory, "generated-audio"),
+    provider: process.platform === "darwin" && process.env.FRAMEKIT_TTS_PROVIDER === "say" && process.env.FRAMEKIT_TTS_VOICE
+      ? new SayNarration(process.env.FRAMEKIT_TTS_VOICE) : undefined },
   headlessBriefs: new HeadlessCreativeBriefService({
     openProject: (projectId) => headlessProjects.open(projectId),
     withProjectLock: (projectId, operation) => headlessProjects.withProjectLock(projectId, operation),
@@ -381,6 +384,8 @@ const server = createMcpServer(runtime, {
     inspectSourceSignal,
     render: { inspect: (renderId) => headlessProjects.inspectRender(renderId), reverify: (renderId) => headlessProjects.reverifyRender(renderId) },
   }),
+  musicRhythm: new MusicRhythmIndex(new JsonSemanticMediaIndexStore(join(framekitStateDirectory, "music-rhythm.json")),
+    analysisArtifacts, new FfmpegRhythmAnalyzer()),
   analysisEvidence: { index: semanticMediaIndexStore, artifacts: analysisArtifacts,
     currentProvider: currentAnalysisProvider },
   headlessDecisionPlans: new HeadlessDecisionPlanService({

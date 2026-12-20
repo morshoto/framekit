@@ -1123,7 +1123,7 @@ function timelineEvidenceCovers(understanding: MediaUnderstanding, range: TimeRa
 }
 
 function analyzedProvidersMatch(understanding: Pick<MediaUnderstanding, "analysis">, options: RuntimeOptions): boolean {
-  const configured = {
+  const configured: Partial<Record<MediaAnalysisCapability, { descriptor?: AnalyzerDescriptor } | undefined>> = {
     speech: options.speechAnalyzer, audio: options.audioAnalyzer, noise: options.noiseAnalyzer,
     visual: options.visualAnalyzer, metadata: options.metadataAnalyzer,
   };

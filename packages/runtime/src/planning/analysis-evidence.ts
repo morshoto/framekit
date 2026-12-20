@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { link, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { SemanticMediaIndexStore } from "../application/semantic-media-index-store.js";
+import { validateRhythm } from "../audio/music-rhythm.js";
 import { validateAudioAnalysisPayload, validateAudioAnalysisRange } from "../audio/analysis.js";
 import { sameAnalyzerDescriptor, sameMediaSourceIdentity } from "../domain/media.js";
 import type { AnalyzerDescriptor, MediaSourceIdentity, MediaUnderstanding } from "../domain/media.js";
@@ -10,8 +11,10 @@ import type { ProjectSnapshot } from "../domain/project.js";
 import { validateVisualAnalysis } from "../visual/analysis.js";
 import { bindSpeechAnalysis } from "../speech/analysis.js";
 
-export interface AnalysisEvidenceContext {
-  kind: "speech" | "vad" | "audio" | "visual";
+type DecisionKind = "speech" | "vad" | "audio" | "visual";
+type Kind = DecisionKind | "rhythm";
+export interface AnalysisEvidenceContext<K extends Kind = DecisionKind> {
+  kind: K;
   source: MediaSourceIdentity;
   provider: AnalyzerDescriptor;
   revision: ContextRevision;
@@ -21,7 +24,7 @@ export interface AnalysisEvidenceContext {
 /** Checks current source bytes. Native occurrence binding is a separate caller responsibility. */
 export type AnalysisSourceVerifier = (source: MediaSourceIdentity) => Promise<void>;
 
-export interface AnalysisRef extends AnalysisEvidenceContext {
+export interface AnalysisRef<K extends Kind = DecisionKind> extends AnalysisEvidenceContext<K> {
   schemaVersion: 1;
   artifactDigest: string;
   analysisRevision: ContextRevision;
@@ -104,8 +107,8 @@ function sameRange(a: TimeRange, b: TimeRange): boolean {
 function nonempty(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
-function validateContext(context: AnalysisEvidenceContext): void {
-  if (!context || !["speech", "vad", "audio", "visual"].includes(context.kind)
+function validateContext(context: AnalysisEvidenceContext<Kind>): void {
+  if (!context || !["speech", "vad", "audio", "visual", "rhythm"].includes(context.kind)
     || !context.source || !nonempty(context.source.mediaId) || !nonempty(context.source.source) || !nonempty(context.source.sourceDigest)
     || !context.provider || !nonempty(context.provider.id) || !nonempty(context.provider.provider)
     || !nonempty(context.provider.version) || (context.kind !== "audio" && !nonempty(context.provider.model)) || !nonempty(context.provider.configurationDigest)
@@ -117,7 +120,7 @@ function validateContext(context: AnalysisEvidenceContext): void {
   if (context.source.duration !== undefined && (!Number.isFinite(context.source.duration) || context.range.end > context.source.duration)) throw new Error("ANALYSIS_INVALID: evidence range exceeds source");
 }
 
-function validateRecord(record: MediaUnderstanding, context: AnalysisEvidenceContext): void {
+function validateRecord(record: MediaUnderstanding, context: AnalysisEvidenceContext<Kind>): void {
   validateContext(context);
   if (!record || !sameMediaSourceIdentity(record.sourceIdentity, context.source)
     || record.mediaId !== context.source.mediaId || record.source !== context.source.source
@@ -133,6 +136,8 @@ function validateRecord(record: MediaUnderstanding, context: AnalysisEvidenceCon
   if (capability === "visual") {
     if (!record.visual || !covers(record.visual.sampling?.observedRange, context.range)) throw new Error("ANALYSIS_INVALID: sampled visual range unavailable");
     validateVisualAnalysis(record.visual, context.source, context.provider, record.analysisRevision);
+  } else if (capability === "rhythm") {
+    validateRhythm(record.rhythm, context.range);
   } else if (capability === "speech") {
     const speech = record.speech;
     if (!speech || speech.coverageProvenance !== "provider" || !speech.provider || !speech.sourceIdentity || !speech.revision || !speech.sourceTimebase
@@ -153,7 +158,7 @@ function validateRecord(record: MediaUnderstanding, context: AnalysisEvidenceCon
 }
 
 /** Pin the exact serialized index record as derived data; this does not approve a plan. */
-export async function pinAnalysisEvidence(index: SemanticMediaIndexStore, artifacts: AnalysisArtifactStore, context: AnalysisEvidenceContext, verifySource: AnalysisSourceVerifier): Promise<AnalysisRef> {
+export async function pinAnalysisEvidence<K extends Kind>(index: SemanticMediaIndexStore, artifacts: AnalysisArtifactStore, context: AnalysisEvidenceContext<K>, verifySource: AnalysisSourceVerifier): Promise<AnalysisRef<K>> {
   const bound = structuredClone(context);
   validateContext(bound);
   if (typeof verifySource !== "function") throw new Error("ANALYSIS_UNAVAILABLE: current source verification is required");
@@ -170,7 +175,7 @@ export async function pinAnalysisEvidence(index: SemanticMediaIndexStore, artifa
 }
 
 /** Verify a pinned artifact against independently supplied current source, provider and revision. */
-export async function verifyAnalysisEvidence(artifacts: AnalysisArtifactStore, ref: AnalysisRef, current: AnalysisEvidenceContext, verifySource: AnalysisSourceVerifier): Promise<AnalysisEvidenceVerification> {
+export async function verifyAnalysisEvidence(artifacts: AnalysisArtifactStore, ref: AnalysisRef<Kind>, current: AnalysisEvidenceContext<Kind>, verifySource: AnalysisSourceVerifier): Promise<AnalysisEvidenceVerification> {
   try {
     const bound = structuredClone(current);
     const reference = structuredClone(ref);

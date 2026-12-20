@@ -1,10 +1,28 @@
+import { resolve } from 'node:path';
+
 // Node emits per-file summaries as well as the cumulative result. Emit one
 // final JSON document, including after a watch session, so it stays parseable.
 export default async function* summary(events) {
   let matchedTests = 0;
   let final;
+  const timings = new Map();
   const slowest = [], skips = [], reproductions = [];
   for await (const { type, data } of events) {
+    if (!data) continue; // Watch-mode restart notifications carry no payload.
+    if (data.file && data.details?.type === 'test') {
+      const path = resolve(data.file);
+      const row = timings.get(path) ?? { file: path, elapsedMs: null, summedCaseMs: 0, skipped: 0 };
+      // The process wrapper includes startup and teardown. Nested tests can overlap.
+      const wrapper = data.nesting === 0 && typeof data.name === 'string'
+        && resolve(data.name) === path;
+      if (wrapper && type === 'test:complete' && Number.isFinite(data.details.duration_ms)) {
+        row.elapsedMs = data.details.duration_ms;
+      } else if (!wrapper && (type === 'test:pass' || type === 'test:fail')) {
+        if (data.skip) row.skipped++;
+        else row.summedCaseMs += data.details.duration_ms ?? 0;
+      }
+      timings.set(path, row);
+    }
     if (type === 'test:summary' && data.file !== undefined) matchedTests += data.counts.tests;
     if (type === 'test:summary' && data.file === undefined) final = data;
     if ((type === 'test:pass' || type === 'test:fail') && data.details?.type === 'test' && !/\.test\.(ts|mjs)$/.test(data.name)) {
@@ -18,5 +36,5 @@ export default async function* summary(events) {
     }
     if (type === 'test:diagnostic' && /^(?:Replay:|\{"seed":)/.test(data.message)) reproductions.push(data.message);
   }
-  if (final) yield JSON.stringify({ ...final, matchedTests, slowest, skips, reproductions }, null, 2) + '\n';
+  if (final) yield JSON.stringify({ ...final, timings: [...timings.values()], matchedTests, slowest, skips, reproductions }, null, 2) + '\n';
 }

@@ -2,7 +2,7 @@
 
 ## Discover capabilities
 
-The shipped Framekit MCP server exposes **162 tools** across 18 groups. Start with `connection.status` for diagnostics, `editor.inspect` for backend capabilities, and `editing.route` for an operation-specific route. A `CAPABILITY_UNAVAILABLE` result means the selected operation is unavailable; it is not permission to infer an alternative capability.
+The shipped Framekit MCP server exposes **163 tools** across 18 groups. Start with `connection.status` for diagnostics, `editor.inspect` for backend capabilities, and `editing.route` for an operation-specific route. A `CAPABILITY_UNAVAILABLE` result means the selected operation is unavailable; it is not permission to infer an alternative capability.
 
 See [Headless Editing](/en/docs/headless-editing/), [Final Cut Pro](/en/docs/final-cut-pro/), and [Editing Capabilities](/en/docs/editing-capabilities/) before choosing an operation.
 
@@ -11,7 +11,7 @@ See [Headless Editing](/en/docs/headless-editing/), [Final Cut Pro](/en/docs/fin
 | Group | Count | Tools |
 | --- | --- | --- |
 | Artifacts | 11 | [`artifact.edit`](#artifactedit), [`artifact.edit.diff`](#artifacteditdiff), [`artifact.edit.execute`](#artifacteditexecute), [`artifact.edit.preview`](#artifacteditpreview), [`artifact.edit.undo`](#artifacteditundo), [`artifact.edit.verify`](#artifacteditverify), [`artifact.inspect`](#artifactinspect), [`artifact.publish`](#artifactpublish), [`artifact.publish.execute`](#artifactpublishexecute), [`artifact.publish.preview`](#artifactpublishpreview), [`artifact.publish.status`](#artifactpublishstatus) |
-| Audio | 4 | [`audio.analyze`](#audioanalyze), [`audio.noise.analyze`](#audionoiseanalyze), [`audio.noise.reduce.execute`](#audionoisereduceexecute), [`audio.noise.reduce.preview`](#audionoisereducepreview) |
+| Audio | 5 | [`audio.analyze`](#audioanalyze), [`audio.generate`](#audiogenerate), [`audio.noise.analyze`](#audionoiseanalyze), [`audio.noise.reduce.execute`](#audionoisereduceexecute), [`audio.noise.reduce.preview`](#audionoisereducepreview) |
 | Color | 2 | [`color.correction.execute`](#colorcorrectionexecute), [`color.correction.preview`](#colorcorrectionpreview) |
 | Connection | 1 | [`connection.status`](#connectionstatus) |
 | Context | 2 | [`context.changes`](#contextchanges), [`context.inspect`](#contextinspect) |
@@ -264,19 +264,39 @@ Read the current state of a prepared artifact publish job without opening Final 
 
 ### `audio.analyze`
 
-Analyze loudness, true peak, and silence for one media item or source range in the editor or a named headless project.
+Analyze loudness, true peak, and silence. For headless registered WAV/MP3 use mode rhythm with projectId and no range to inspect measured beats, onsets and frame mappings.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `mediaId` | `string` | yes | — |
 | `range` | `object` | no | — |
 | `projectId` | `string` | no | — |
+| `mode` | `"levels" \| "rhythm"` | no | — |
 
 ```json
 {
   "tool": "audio.analyze",
   "arguments": {
     "mediaId": "<mediaId>"
+  }
+}
+```
+
+### `audio.generate`
+
+Prepare a local narration WAV with a configured provider, or generate a starter chime. Inspect its digest and provenance, then register sourcePath using headless.media.register. Generation does not change the project.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `kind` | `"chime" \| "narration"` | yes | — |
+| `text` | `string` | no | Required for narration only. Up to 600 plain text characters. |
+| `wordsPerMinute` | `integer` | no | Required for narration only. Integer from 100 to 250. |
+
+```json
+{
+  "tool": "audio.generate",
+  "arguments": {
+    "kind": "chime"
   }
 }
 ```
@@ -1512,7 +1532,7 @@ Validate and preview an ordered live timeline edit against the identified active
 
 ### `headless.analysis.pin`
 
-Pin registered source evidence for headless.decision.plan at the current revision. First run speech.analyze, audio.analyze or media.understand with projectId. Pinning does not authorize edits.
+Pin source evidence at the current revision after speech.analyze, audio.analyze or media.understand with projectId. For visual observations, request cropPreview for sampled, normalized subject framing. Preview only. Pinning never authorizes edits.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -1522,6 +1542,7 @@ Pin registered source evidence for headless.decision.plan at the current revisio
 | `mediaId` | `string` | yes | — |
 | `kind` | `"speech" \| "vad" \| "audio" \| "visual"` | yes | — |
 | `range` | `object` | yes | — |
+| `cropPreview` | `"9:16" \| "4:5" \| "1:1"` | no | — |
 
 ```json
 {
@@ -2367,7 +2388,7 @@ Preview Timeline IR operations against the current headless revision without cha
 | `projectId` | `string` | yes | — |
 | `sequenceId` | `string` | yes | — |
 | `expectedRevision` | `object` | yes | — |
-| `operations` | `unknown[]` | yes | Ordered Timeline IR operations. Check each type with editing.route using timeline.edit and editType. |
+| `operations` | `unknown[]` | yes | Ordered Timeline IR operations. Check each type with editing.route using timeline.edit and editType. To duck music, insert an audio narration and a music occurrence with ducking \{narrationId, attackMs, holdMs, releaseMs, reductionDb\}. Insert timed audio effects on separate lanes. |
 
 ```json
 {
@@ -2616,6 +2637,7 @@ Register a local file in an existing headless project. This writes a revision wi
 | --- | --- | --- | --- |
 | `projectId` | `string` | yes | — |
 | `sourcePath` | `string` | yes | Local media file accessible to the server. |
+| `expectedDigest` | `string` | no | Reject changed files before registration. Pass outputDigest from audio.generate. |
 | `expectedRevision` | `object` | no | Copy the current revision from headless.project.inspect with its id, sequence and timestamp unchanged. Refresh after every write. |
 
 ```json
