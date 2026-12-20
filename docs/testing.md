@@ -629,14 +629,29 @@ Backlog; closing selects Done. To signal local work before opening a PR, add
 label. Removing the last status label resets it to Backlog. Manual dispatch
 backfills existing issue cards, using a single status label first or seeding a
 missing label from the board. Multiple labels are reported as conflicts.
-To retry milestone synchronization for an open, same-repository PR without
-running the issue backfill, dispatch `gh workflow run assign.yml --ref main -f
-pr_number=123`. The repair reads the current PR body and skips closed, missing,
-or fork PRs. It is an operator-triggered retry; it does not guarantee automatic
-recovery of a missed event. Repository label definitions are reconciled on
+Repository label definitions are reconciled on
 changes to `.github/labels/labels.json`, by `gh workflow run
 repository-labels.yml --ref main`, and on a six-hour schedule. GitHub may delay
 or skip scheduled runs, so the schedule is not a hard recovery deadline.
+
+**PR synchronization is paused.** The `PR project status` workflow currently
+accepts only manual dispatch. Check its enabled state before running it.
+The separate issue-event job in `Assign` uses the same credential. A failed
+authentication check can leave the board and labels out of sync.
+
+For recovery, the administrator should verify the owner and authorization
+of `GH_TOKEN_FRAMEKIT_PRJ` in Actions secrets. It needs read access to PRs,
+checks and commit statuses, issue label updates in this repository, and read
+and write access to the owner's Project 3. Replace an invalid token through
+the secret settings. Never print the token or retry an authentication failure.
+HTTP 401 alone does not identify why authentication failed.
+
+Once access is restored, enable the manual workflow and run
+`gh workflow run project-pr-status.yml --ref main` for a full reconciliation.
+Compare linked issues' labels and Project Status with current PR state.
+If a write was uncertain, read back before any further action. Restore the
+automatic triggers in a reviewed change only after the full run succeeds.
+Verify a PR event and a scheduled full run, including linked issue readback.
 
 The `PR project status` workflow updates existing open issue cards referenced
 in a PR body (`Refs #123`, closing keywords, same-repository qualified references
@@ -656,8 +671,8 @@ PR cards and other repositories are excluded. With no open related PR, the
 existing issue status remains unchanged; merging a PR does not close an issue
 unless GitHub's normal closing-link behavior does so.
 
-PR, review, CI-completion, commit-status, and `main` push events trigger a
-refresh. Attributable PR, review, CI-completion, and commit-status events run
+The following describes automatic mode after trigger restoration. PR, review,
+CI-completion, commit-status and `main` push events trigger a refresh. Attributable PR, review, CI-completion, and commit-status events run
 targeted reconciliation only after verifying that the immediately preceding
 workflow run completed successfully; they load a lightweight open-PR link index
 to resolve all competing PRs for the affected issues (including previously
@@ -676,9 +691,8 @@ instead of replaying the triggering event. The workflow checks out only the
 default branch with read-only `contents` and `actions` token permissions and
 runs without installing PR dependencies.
 
-Both workflows require the `GH_TOKEN_FRAMEKIT_PRJ` repository secret with access
-to read PRs, checks, and projects and to update issue labels and Project #3.
-A missing secret produces a warning and skips synchronization. Moving a card
+A missing secret fails the PR workflow. The issue sync job in `Assign`
+warns and skips synchronization when the secret is absent. Moving a card
 on the board does not itself update its label. Automatic PR reconciliation can
 replace a manually chosen status while a related PR remains open.
 
