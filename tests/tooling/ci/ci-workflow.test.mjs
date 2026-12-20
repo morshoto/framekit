@@ -83,6 +83,19 @@ test('dependency setup is shared and workflow syntax is checked', () => {
   assert.ok(command(action('lint-static'), 'pnpm run check:workflows'));
 });
 
+test('test shards isolate test dependencies from Docs cache and measure setup phases', () => {
+  const setupMeta = config('.github/action/setup/action.yml');
+  assert.equal(setupMeta.inputs.scope?.default, 'all');
+  const setup = setupMeta.runs.steps;
+  assert.ok(setup.some(step => step.uses?.startsWith('actions/cache@') && step.if?.includes("inputs.scope == 'test'")));
+  assert.ok(setup.some(step => step.run?.includes("--filter '!@framekit/docs'")));
+  for (const label of ['pnpm', 'node', 'deps']) {
+    assert.ok(setup.some(step => step.run?.includes(label)), `setup should measure ${label}`);
+  }
+  const shardSetup = action('test-shard').find(step => step.uses === './.github/action/setup');
+  assert.equal(shardSetup.with.scope, 'test');
+});
+
 test('Docs and package smoke retain failure diagnostics', () => {
   const foundation = jobs['docs-foundation'].steps, exports = jobs['docs-export'].steps;
   const docsTests = foundation.find(step => step.run?.startsWith('pnpm --filter @framekit/docs test '));

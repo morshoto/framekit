@@ -83,10 +83,19 @@ test('summarizes actual Docs totals and failure status', async () => {
 test('FFmpeg setup verifies cached pairs and retries cold installs without trusting missing probes', async () => {
   const { load } = await import('js-yaml');
   const action = load(await readFile('.github/action/setup-ffmpeg/action.yml', 'utf8'));
-  const script = action.runs.steps[0].run;
+  const cacheStep = action.runs.steps.find(step => step.uses?.startsWith('actions/cache@'));
+  assert.ok(cacheStep, 'setup-ffmpeg should cache provisioned FFmpeg binaries');
+  assert.ok(cacheStep.with?.path?.includes('ffmpeg'));
+  const provision = action.runs.steps.find(step => step.id === 'provision');
+  assert.ok(provision?.run, 'setup-ffmpeg should define a provision step');
+  const script = provision.run;
   const exercise = (installed, haveProbe) => spawnSync('bash', ['-eu', '-c', `
     refreshed=false
     ready=${installed}
+    RUNNER_TEMP=$(mktemp -d)
+    GITHUB_PATH="$RUNNER_TEMP/path"
+    GITHUB_STEP_SUMMARY="$RUNNER_TEMP/summary"
+    touch "$GITHUB_PATH" "$GITHUB_STEP_SUMMARY"
     ffmpeg() { [[ $ready == 1 ]]; }
     ffprobe() { [[ $ready == 1 && ${haveProbe} == 1 ]]; }
     sudo() {
@@ -96,6 +105,7 @@ test('FFmpeg setup verifies cached pairs and retries cold installs without trust
       ready=1
     }
     ${script}
+    rm -rf "$RUNNER_TEMP"
   `], { encoding: 'utf8' });
   const warm = exercise(1, 1), cold = exercise(0, 1);
   assert.equal(warm.status, 0, warm.stderr);
