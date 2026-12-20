@@ -100,6 +100,14 @@ test('test shards isolate test dependencies from Docs cache and measure setup ph
   assert.equal(shardSetup.with.scope, 'test');
 });
 
+test('coverage aggregate uses a lightweight c8-only setup', () => {
+  const setup = action('setup');
+  assert.ok(setup.some(step => step.uses?.startsWith('actions/cache@') && step.if?.includes("inputs.scope == 'aggregate'")));
+  assert.ok(setup.some(step => step.run?.includes('c8@') && step.if?.includes("inputs.scope == 'aggregate'")));
+  const aggregateSetup = action('test-aggregate').find(step => step.uses === './.github/action/setup');
+  assert.equal(aggregateSetup.with.scope, 'aggregate');
+});
+
 test('Docs and package smoke retain failure diagnostics', () => {
   const foundation = jobs['docs-foundation'].steps, exports = jobs['docs-export'].steps;
   const docsTests = foundation.find(step => step.run?.startsWith('pnpm --filter @framekit/docs test '));
