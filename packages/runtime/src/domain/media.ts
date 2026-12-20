@@ -30,7 +30,7 @@ export interface SpeechAnalyzerCapabilities {
   vad: boolean;
 }
 
-export type MediaAnalysisCapability = "metadata" | "speech" | "audio" | "noise" | "visual" | "rhythm";
+export type MediaAnalysisCapability = "metadata" | "speech" | "audio" | "noise" | "visual" | "rhythm" | "musicSemantics";
 
 export interface SemanticTag {
   value: string;
@@ -496,6 +496,7 @@ export interface MediaContext {
 }
 
 export interface MediaUnderstanding {
+  musicSemantics?: import("../audio/music-search.js").MusicSemantics;
   rhythm?: import("../audio/music-rhythm.js").MusicRhythm;
   mediaId: string;
   source: string;

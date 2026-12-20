@@ -16,6 +16,7 @@ import {
   AgentVideoRuntime,
   canonicalSnapshotDigest,
   pinAnalysisEvidence,
+  previewSubjectCrops,
   sameAnalyzerDescriptor,
   type ActivityAnalyzer,
   type AnalyzerDescriptor,
@@ -95,6 +96,7 @@ import {
   externalEditOperations,
   externalEditPlanDigest,
   verifyExternalEditExportable,
+  type HeadlessRenderReview,
   type HeadlessProjectWorkflow,
   type HeadlessCreativeBriefService,
   type HeadlessRoughCutExecutionRequest,
@@ -221,7 +223,7 @@ const evidenceSourceSchema = z.object({ mediaId: z.string().min(1), source: z.st
   mediaKind: z.enum(["video", "audio"]).optional(), duration: z.number().finite().positive().optional() }).strict();
 const evidenceProviderSchema = z.object({ id: z.string().min(1), provider: z.string().min(1), version: z.string().optional(),
   model: z.string().optional(), configurationDigest: z.string().optional() }).strict();
-const analysisRefSchema = z.object({ schemaVersion: z.literal(1), kind: z.enum(["speech", "vad", "audio"]), source: evidenceSourceSchema,
+const analysisRefSchema = z.object({ schemaVersion: z.literal(1), kind: z.enum(["speech", "vad", "audio", "visual"]), source: evidenceSourceSchema,
   provider: evidenceProviderSchema, revision: revisionValueSchema, range: evidenceRangeSchema, artifactDigest: z.string().regex(/^sha256:[a-f0-9]{64}$/),
   analysisRevision: revisionValueSchema }).strict();
 const boundInputs = "Copy each supplied top-level value verbatim. If the client substitutes named bindings, retain each quoted binding as the entire value, even for objects and arrays. The client must expand them before MCP validation.";
@@ -233,6 +235,7 @@ const pausePolicySchema = z.object({
 const decisionPlanSchema = {
   projectId: z.string().min(1), timelineId: z.string().min(1), occurrenceId: z.string().min(1),
   revision: revisionValueSchema.describe("Use the entire inspected revision, never just its id. A client binding for revision already includes id, sequence and timestamp."),
+  visualRef: analysisRefSchema.optional().describe("Pinned visual evidence for ranking speech-safe alternatives. Omit for speech-only planning."),
   speechRef: analysisRefSchema.optional().describe("Include the complete pinned speech reference when supplied."),
   vadRef: analysisRefSchema.optional().describe("Include the complete pinned VAD reference when supplied."),
   audioRef: analysisRefSchema.optional().describe("Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference."),
@@ -1111,7 +1114,9 @@ export interface McpServerOptions {
   headlessProjects?: HeadlessProjectWorkflow;
   audioGeneration?: { directory: string; provider?: NarrationProvider };
   headlessBriefs?: HeadlessCreativeBriefService;
+  renderReview?: HeadlessRenderReview;
   headlessDecisionPlans?: HeadlessDecisionPlanService;
+  musicLibrary?: import("@framekit/runtime").MusicLibrary;
   musicRhythm?: import("@framekit/runtime").MusicRhythmIndex;
   activityAnalyzer?: ActivityAnalyzer;
   analysisEvidence?: { index: SemanticMediaIndexStore; artifacts: AnalysisArtifactStore;
@@ -1232,6 +1237,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   const trackApprovedEdit = async (projectId: string, sequenceId: string,
     edit: Awaited<ReturnType<HeadlessProjectWorkflow["executeApprovedEdit"]>>,
     kind: "approved-edit" | "approved-decision", planDigest?: string) => {
+    options.renderReview?.recordApproval(edit, planDigest);
     if (!sessionEvidence.hasTarget(projectId, sequenceId)) return;
     try {
       const observed = await requireHeadlessProjects().open(projectId);
@@ -1909,6 +1915,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     try {
       const record = await requireHeadlessProjects().render(projectId, sequenceId, parameters, expectedRevision);
       sessionEvidence.recordRender(projectId, sequenceId, record);
+      options.renderReview?.recordRender(record);
       return { ...jsonResult(record), ...(record.status !== "passed" ? { isError: true } : {}) };
     } catch (error) {
       return sessionResult(async () => { throw error; });
@@ -1946,6 +1953,8 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       await checkAssembly(request as unknown as HeadlessRoughCutRequest, extra.mcpReq.signal);
       const executed = await requireHeadlessProjects().executeRoughCut(request as unknown as HeadlessRoughCutExecutionRequest);
       sessionEvidence.invalidate(request.projectId, request.sequenceId);
+      options.renderReview?.recordApproval(executed.transaction, executed.planDigest);
+      options.renderReview?.recordRender(executed.render);
       return {
         ...executed,
         sessionEvidence: {
@@ -1972,6 +1981,14 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     description: "Recheck current artifact bytes against a historical headless render record. This does not authenticate the record, approved edits, brief conformance, or native execution.",
     inputSchema: { renderId: z.string().min(1) },
   }, async ({ renderId }) => sessionResult(() => requireHeadlessProjects().reverifyRender(renderId)));
+
+  registerValidatedTool(server, "headless.render.analyze", {
+    description: "Check decoded straight cuts and unmixed audio against same-session approved edits, a current accepted brief and registered sources. Review proposed corrections before a fresh headless.feedback.preview. No edits or approvals.",
+    inputSchema: z.object({ ...briefTargetSchema, renderId: z.string().min(1) }).strict(),
+  }, async (input, extra) => sessionResult(async () => {
+    if (!options.renderReview) throw new Error("RENDER_REVIEW_UNAVAILABLE: local decoder not configured");
+    return options.renderReview.analyze(requireHeadlessProjects(), requireHeadlessBriefs(), input, extra.mcpReq.signal);
+  }));
 
   registerValidatedTool(server, "headless.render.frames", {
     description: "Return actual frames from a reverified headless render for visual review; this does not edit or render a video.",
@@ -2735,7 +2752,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     description: "Create a read-only plan for an existing placed occurrence using the accepted brief and pinned evidence. Always supply both caption and music, even for a single feature. Copy supplied settings exactly and omit absent optional fields. Use caption.wordCorrections for transcript fixes, music for a bed or agentCutProposals for pauses. Review planDigest before preview. Use the returned planRef for one preview when available. On an empty timeline, place media first using headless.edit.approved-preview and headless.edit.approved-execute with approval.",
     reuseDefinitions: true,
     inputSchema: z.object(decisionPlanSchema).describe(
-      boundInputs + ' With substitution, for example, preserve "caption":"@caption" and "music":"@music" as entire values. Their options are already included. Include every supplied evidence reference (speechRef, vadRef or audioRef) and agentCutProposals intact. Omit absent fields.',
+      boundInputs + ' With substitution, for example, preserve "caption":"@caption" and "music":"@music" as entire values. Their options are already included. Include every supplied evidence reference (speechRef, vadRef, visualRef or audioRef) and agentCutProposals intact. Omit absent fields.',
     ),
   }, async (input) => sessionResult(async () => {
     if (!options.headlessDecisionPlans) throw new Error("DECISION_PLAN_UNAVAILABLE: headless planning is not configured");
@@ -3062,10 +3079,12 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   }));
 
   registerValidatedTool(server, "headless.analysis.pin", {
-    description: "Pin registered source evidence for headless.decision.plan at the current revision. First run speech.analyze, audio.analyze or media.understand with projectId. Pinning does not authorize edits.",
+    description: "Pin source evidence at the current revision after speech.analyze, audio.analyze or media.understand with projectId. For visual observations, request cropPreview for sampled, normalized subject framing. Preview only. Pinning never authorizes edits.",
     inputSchema: { projectId: z.string().min(1), sequenceId: z.string().min(1), expectedRevision: revisionValueSchema,
-      mediaId: z.string().min(1), kind: z.enum(["speech", "vad", "audio", "visual"]), range: rangeSchema },
-  }, async ({ projectId, sequenceId, expectedRevision, mediaId, kind, range }) => sessionResult(async () => {
+      mediaId: z.string().min(1), kind: z.enum(["speech", "vad", "audio", "visual"]), range: rangeSchema,
+      cropPreview: z.enum(["9:16", "4:5", "1:1"]).optional() },
+  }, async ({ projectId, sequenceId, expectedRevision, mediaId, kind, range, cropPreview }) => sessionResult(async () => {
+    if (cropPreview && kind !== "visual") throw new Error("INPUT_INVALID: cropPreview requires visual evidence");
     if (!options.analysisEvidence) throw new Error("ANALYSIS_UNAVAILABLE: evidence storage is not configured");
     const projects = requireHeadlessProjects();
     const before = await projects.open(projectId);
@@ -3107,7 +3126,10 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     }
     const finalCheckedProject = await projects.open(projectId);
     if (!unchanged(finalCheckedProject)) throw new Error("STALE_CONTEXT: project changed during evidence pinning");
-    return { ref, notice: "Pinned source evidence is not edit approval or native occurrence proof." };
+    const framing = cropPreview && currentRecord.visual
+      ? previewSubjectCrops(finalCheckedProject.timeline, ref, currentRecord.visual, cropPreview)
+      : undefined;
+    return { ref, ...(framing ? { cropPreview: framing } : {}), notice: "Pinned source evidence is not edit approval or native occurrence proof." };
   }));
 
   registerValidatedTool(server, "media.understand", {
@@ -3263,6 +3285,30 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     const projects = requireHeadlessProjects();
     if (!projects.previewBeatCut || !options.musicRhythm) return { status: "skipped", reason: "RHYTHM_PROVIDER_MISSING" };
     return projects.previewBeatCut(input, options.musicRhythm);
+  }));
+
+  registerValidatedTool(server, "music.search", {
+    description: "Rank up to 12 registered WAV/MP3 sources using local music observations and a text query. Review scores, dialogue risks and unsupported terms before planning. No automatic placement.",
+    inputSchema: { projectId: z.string().min(1), query: z.string().trim().min(1).max(300),
+      tracks: z.array(z.strictObject({ mediaId: z.string().min(1),
+        range: z.strictObject({ start: z.number().nonnegative(), end: z.number().positive() }).optional() })).min(1).max(12) },
+  }, async ({ projectId, query, tracks }, { mcpReq }) => sessionResult(async () => {
+    if (!options.musicLibrary) return { status: "UNAVAILABLE", reason: "MUSIC_PROVIDER_MISSING", candidates: [] };
+    const projects = requireHeadlessProjects();
+    const project = await projects.open(projectId);
+    const snapshot = projectSnapshotFromTimelineIr(project.timeline);
+    const requests = tracks.map(({ mediaId, range }) => {
+      const sources = snapshot.media.filter(item => item.mediaId === mediaId && item.sourceDigest);
+      if (sources.length !== 1 || !project.timeline.resources.some(r => r.id === mediaId && r.sourceKind === "local-file")) {
+        throw new Error("MEDIA_NOT_REGISTERED: music search requires registered local audio");
+      }
+      return { source: sources[0]!, range };
+    });
+    return options.musicLibrary.search(query, requests, snapshot.revision, async () => {
+      if (timelineIrDigest((await projects.open(projectId)).timeline) !== timelineIrDigest(project.timeline)) {
+        throw new Error("STALE_CONTEXT: project changed during music search");
+      }
+    }, mcpReq.signal);
   }));
 
   registerValidatedTool(server, "music.add", {

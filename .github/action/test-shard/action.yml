@@ -13,10 +13,24 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Record phase boundary (setup)
+      if: always()
+      shell: bash
+      run: bash .github/action/test/phase.sh setup
     - uses: ./.github/action/setup
       with:
         node-version: ${{ inputs.node-version }}
     - uses: ./.github/action/setup-ffmpeg
+    - name: Record phase boundary (simulation)
+      if: always()
+      shell: bash
+      run: bash .github/action/test/phase.sh simulation
+    - uses: ./.github/action/test-simulation
+      if: ${{ inputs.index == '1' }}
+    - name: Record phase boundary (test)
+      if: always()
+      shell: bash
+      run: bash .github/action/test/phase.sh test
     - name: Run reviewed partition
       id: partition
       shell: bash
@@ -29,6 +43,10 @@ runs:
         FRAMEKIT_HEADLESS_RELEASE_GATE_CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       run: node scripts/ci/run-test-shards.mjs run "$SHARD_COUNT" "$SHARD_INDEX"
 
+    - name: Record phase boundary (coverage)
+      if: always()
+      shell: bash
+      run: bash .github/action/test/phase.sh coverage
     - name: Pack V8 coverage
       if: always()
       shell: bash
@@ -37,6 +55,10 @@ runs:
         SHARD_COUNT: ${{ inputs.count }}
       run: node scripts/ci/shard-coverage.mjs pack "$SHARD_INDEX" "$SHARD_COUNT"
 
+    - name: Record phase boundary (upload)
+      if: always()
+      shell: bash
+      run: bash .github/action/test/phase.sh upload
     - name: Upload partition evidence
       if: always()
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -53,6 +75,16 @@ runs:
       if: ${{ always() && steps.partition.outputs.release == 'true' }}
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
       with:
-        name: trial-headless-release-gate-${{ github.run_id }}
+        name: headless-release-gate-${{ github.run_id }}
         path: artifacts/headless-release-gate/${{ github.run_id }}
         if-no-files-found: error
+
+    - name: Validate skill tool metadata against tools/list
+      if: ${{ inputs.index == '1' }}
+      shell: bash
+      run: pnpm run check:skill-tools
+
+    - name: Record phase boundary (end)
+      if: always()
+      shell: bash
+      run: bash .github/action/test/phase.sh end

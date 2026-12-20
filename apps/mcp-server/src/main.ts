@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { homedir } from "node:os";
@@ -30,14 +31,14 @@ import {
   isFinalCutVideoProbeAvailable,
 } from "@framekit/final-cut";
 import { FixtureAudioAnalyzer, FixtureMetadataAnalyzer, FixtureSpeechAnalyzer, FixtureVisualAnalyzer } from "@framekit/testkit";
-import { MusicRhythmIndex, AgentVideoRuntime, createTelemetryFromEnv, FileAnalysisArtifactStore, JsonSpeechReviewStore, JsonCreativeBriefStore, JsonSemanticMediaIndexStore, verifyLocalMediaSource } from "@framekit/runtime";
-import { assertCreativeBriefProjectBinding, HeadlessCreativeBriefService, HeadlessProjectService } from "@framekit/headless-application";
+import { HeadlessRenderReview, assertCreativeBriefProjectBinding, HeadlessCreativeBriefService, HeadlessProjectService } from "@framekit/headless-application";
+import { MusicLibrary, MusicRhythmIndex, AgentVideoRuntime, createTelemetryFromEnv, FileAnalysisArtifactStore, JsonSpeechReviewStore, JsonCreativeBriefStore, JsonSemanticMediaIndexStore, verifyLocalMediaSource } from "@framekit/runtime";
 import { createMcpServer } from "./server.js";
 import { HeadlessDecisionPlanService } from "./headless-decision-plan.js";
 import { projectSnapshotFromTimelineIr } from "./headless-project-snapshot.js";
 import { createCanonicalSessionChangeSource } from "./headless-sessions.js";
 import { createCanonicalNativeSnapshotReader } from "./canonical-native-snapshot.js";
-import { FfmpegActivityAnalyzer, SayNarration, FfmpegRhythmAnalyzer, FfmpegMediaMetadataProbe, FfmpegRenderVerifier, FfmpegTimelineRenderer, FfmpegStoryboardRenderer, FfmpegRenderFrameExtractor, inspectSourceSignal, readMusicLevels } from "@framekit/headless-renderer";
+import { FfmpegActivityAnalyzer, decodeReviewMedia, SayNarration, YamnetMusicAnalyzer, FfmpegRhythmAnalyzer, FfmpegMediaMetadataProbe, FfmpegRenderVerifier, FfmpegTimelineRenderer, FfmpegStoryboardRenderer, FfmpegRenderFrameExtractor, inspectSourceSignal, readMusicLevels } from "@framekit/headless-renderer";
 import { shouldConfigureFinalCutProjectPublisher } from "./final-cut-runtime-config.js";
 import { resolveTelemetryEditorMode, resolveTelemetryInstallChannel } from "./telemetry.js";
 import { FRAMEKIT_VERSION } from "./version.js";
@@ -374,6 +375,7 @@ const server = createMcpServer(runtime, {
   sessionChangeSource: createCanonicalSessionChangeSource(() => runtime.inspectProject()),
   materializationDirectory: join(framekitStateDirectory, "materializations"),
   headlessProjects,
+  renderReview: new HeadlessRenderReview(decodeReviewMedia),
   audioGeneration: { directory: join(framekitStateDirectory, "generated-audio"),
     provider: process.platform === "darwin" && process.env.FRAMEKIT_TTS_PROVIDER === "say" && process.env.FRAMEKIT_TTS_VOICE
       ? new SayNarration(process.env.FRAMEKIT_TTS_VOICE) : undefined },
@@ -384,6 +386,11 @@ const server = createMcpServer(runtime, {
     inspectSourceSignal,
     render: { inspect: (renderId) => headlessProjects.inspectRender(renderId), reverify: (renderId) => headlessProjects.reverifyRender(renderId) },
   }),
+  musicLibrary: process.env.FRAMEKIT_YAMNET_PYTHON && process.env.FRAMEKIT_YAMNET_MODEL && process.env.FRAMEKIT_YAMNET_CLASSES
+    ? new MusicLibrary(new JsonSemanticMediaIndexStore(join(framekitStateDirectory, "music-semantics.json")), analysisArtifacts,
+      new YamnetMusicAnalyzer(process.env.FRAMEKIT_YAMNET_PYTHON, fileURLToPath(new URL("../runtime/yamnet-music.py", import.meta.url)),
+        process.env.FRAMEKIT_YAMNET_MODEL, process.env.FRAMEKIT_YAMNET_CLASSES))
+    : undefined,
   musicRhythm: new MusicRhythmIndex(new JsonSemanticMediaIndexStore(join(framekitStateDirectory, "music-rhythm.json")),
     analysisArtifacts, new FfmpegRhythmAnalyzer()),
   activityAnalyzer: new FfmpegActivityAnalyzer(),

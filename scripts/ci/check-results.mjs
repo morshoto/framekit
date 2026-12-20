@@ -2,7 +2,7 @@ import { appendFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const requiredJobs = ['lint', 'test', 'test-shards', 'test-aggregate', 'test-compare', 'nix-fixture', 'consumer-runtime', 'swift', 'docs-changes'];
+export const requiredJobs = ['lint', 'test', 'test-shards', 'nix-fixture', 'consumer-runtime', 'swift', 'docs-changes'];
 export const docsJobs = ['docs-foundation', 'docs-export'];
 
 export function evaluateResults(jobs) {

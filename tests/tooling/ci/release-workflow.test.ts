@@ -726,7 +726,8 @@ esac
 				RELEASE_ID: '7', RELEASE_TAG: tag, RELEASE_SHA: sha, RELEASE_SCOPE: 'artifact-only',
 				TAGPR_PLAN: JSON.stringify({ tag, commit_sha: sha }), ...env },
 		});
-	const plan = run('scope', ['plan']);
+	const plan = run('scope', ['plan'], { GITHUB_OUTPUT: 'scope-output' });
+	assert.equal(await readFile(join(directory, 'scope-output'), 'utf8'), 'scope=artifact-only\n');
 	assert.equal(plan.status, 0, plan.stderr);
 	assert.match(plan.stdout, /v0\.3\.3 [c]{40} artifact-only/);
 	for (const change of [{ tag: 'v0.3.4' }, { tag: 'v0.3.2' }, { commit_sha: 'b'.repeat(40) }]) {

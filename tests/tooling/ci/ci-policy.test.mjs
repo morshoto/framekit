@@ -3,7 +3,7 @@ import test from 'node:test';
 import { evaluateResults } from '../../../scripts/ci/check-results.mjs';
 
 function results(changed = 'true') {
-  return Object.fromEntries(['lint', 'test', 'test-shards', 'test-aggregate', 'test-compare', 'nix-fixture', 'consumer-runtime', 'swift', 'docs-changes', 'docs-foundation', 'docs-export'].map(id => [id, {
+  return Object.fromEntries(['lint', 'test', 'test-shards', 'nix-fixture', 'consumer-runtime', 'swift', 'docs-changes', 'docs-foundation', 'docs-export'].map(id => [id, {
     result: 'success', ...(id === 'docs-changes' ? { outputs: { changed } } : {}),
   }]));
 }

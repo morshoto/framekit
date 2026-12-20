@@ -2371,6 +2371,25 @@
       "network": "none"
     },
     {
+      "path": "tests/runtime/audio/music-search.test.ts",
+      "owner": "packages/runtime",
+      "reviewed": true,
+      "tags": [
+        "unit",
+        "contract"
+      ],
+      "evidence": "unit",
+      "dependsOn": [
+        "packages/runtime",
+        "adapters/headless"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/runtime/editing/background-catalog.test.ts",
       "owner": "adapters/final-cut/typescript",
       "tags": [
@@ -3113,6 +3132,23 @@
       "dependsOn": [
         "packages/runtime"
       ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/runtime/planning/subject-crop.test.ts",
+      "owner": "packages/runtime",
+      "reviewed": true,
+      "tags": [
+        "unit"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "packages/runtime"
+      ],
+      "requires": [],
       "platforms": [
         "any"
       ],
@@ -4119,6 +4155,25 @@
       "dependsOn": [
         "scripts"
       ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/tooling/ci/recovery-report.test.mjs",
+      "owner": "scripts",
+      "reviewed": true,
+      "tags": [
+        "fast-integration",
+        "fixture-e2e",
+        "integration"
+      ],
+      "evidence": "static",
+      "dependsOn": [
+        "scripts"
+      ],
+      "requires": [],
       "platforms": [
         "any"
       ],

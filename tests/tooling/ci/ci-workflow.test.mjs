@@ -18,13 +18,21 @@ test('aggregate always checks every job without serializing lint and tests', () 
   for (const id of [...requiredJobs, ...docsJobs]) assert.ok(gate.needs.includes(id));
   const check = command(gate.steps, 'node scripts/ci/check-results.mjs');
   assert.ok(check.env.CI_JOB_RESULTS.includes('toJSON(needs)'));
-  for (const id of ['lint', 'test']) assert.equal(jobs[id].needs, undefined);
+  for (const id of ['lint', 'test-shards']) assert.equal(jobs[id].needs, undefined);
 });
 
 test('the existing required test context runs the full deterministic inventory before merge', () => {
   assert.equal(jobs.test.name, 'Unit / integration tests');
-  const invocation = jobs.test.steps.find(step => step.uses === './.github/action/test');
-  assert.equal(invocation.with['validation-level'], 'deterministic');
+  assert.ok(uses(jobs.test.steps, './.github/action/test-aggregate'));
+  const shard = action('test-shard');
+  assert.ok(shard.find(step => step.id === 'partition').env.NODE_V8_COVERAGE.endsWith('/artifacts/test-results/v8'));
+  assert.equal(shard.find(step => step.uses === './.github/action/test-simulation').if, "${{ inputs.index == '1' }}");
+  assert.ok(command(action('test-simulation'), 'pnpm run test:simulated-native'));
+  assert.ok(command(shard, 'pnpm run check:skill-tools'));
+  assert.ok(shard.some(step => step.with?.name?.startsWith('headless-release-gate-') && step.with['if-no-files-found'] === 'error'));
+  const report = command(action('test-aggregate'), 'pnpm run coverage:report');
+  assert.ok(report.if.includes('always()'));
+  assert.ok(report.env.FRAMEKIT_COVERAGE_TEST_OUTCOME.includes('steps.verify.outcome'));
   assert.equal(command(action('test'), 'pnpm run test').if, "${{ inputs.validation-level != 'fast' }}");
   assert.equal(command(action('test'), 'pnpm run evaluate').if, "${{ inputs.validation-level == 'full' }}");
 });
@@ -94,7 +102,7 @@ test('Nix smoke validates the environment while required deterministic tests own
   for (const run of ['pnpm install --frozen-lockfile', 'pnpm run build', 'doctor dev --profile fixture', 'pnpm run smoke:fixture-mcp']) assert.ok(runs.includes(run), run);
   assert.equal(runs.includes('pnpm run test'), false);
   assert.equal(jobs.test.name, 'Unit / integration tests');
-  assert.equal(jobs.test.steps.find(step => step.uses === './.github/action/test').with['validation-level'], 'deterministic');
+  assert.ok(uses(jobs['test-shards'].steps, './.github/action/test-shard'));
 });
 
 test('aggregate dependencies account for every validation job in this workflow', () => {

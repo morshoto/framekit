@@ -86,7 +86,7 @@ test('every worker and reconciliation gate is mandatory before CI passed', async
   const worker = shards.steps.find(step => step.uses === './.github/action/test-shard');
   assert.equal(worker.with.index, '${{ matrix.index }}');
   assert.equal(worker.with.count, '${{ strategy.job-total }}');
-  const aggregate = jobs['test-aggregate'];
+  const aggregate = jobs.test;
   const gate = aggregate.steps.find(step => step.uses === './.github/action/test-aggregate');
   const n = Number(gate.with.count);
   assert(n > 1);
@@ -94,7 +94,7 @@ test('every worker and reconciliation gate is mandatory before CI passed', async
   assert.equal(aggregate.needs, 'test-shards');
   assert.equal(aggregate.if, 'always()');
   assert.equal(gate.with.result, '${{ needs.test-shards.result }}');
-  for (const key of ['test-shards', 'test-aggregate', 'test-compare']) {
+  for (const key of ['test-shards', 'test']) {
     assert(requiredJobs.includes(key) && jobs['ci-passed'].needs.includes(key));
     for (const result of ['cancelled','failure','skipped',undefined]) {
       assert(evaluateResults({[key]:{result}}).some(error => error.startsWith(key + ':')));

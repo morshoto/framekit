@@ -62,10 +62,13 @@ export type { ReviewedSpeech } from "./planning/speech-evidence.js";
 export * from "./audio/music-rhythm.js";
 export * from "./audio/music-index.js";
 export * from "./audio/beat-cuts.js";
+export * from "./audio/music-search.js";
+export * from "./audio/music-library.js";
 export * from "./audio/generate-asset.js";
 export * from "./audio/ducking.js";
 
 export * from "./visual/analysis.js";
+export * from "./visual/subject-crop.js";
 export * from "./planning/event-search.js";
 export * from "./planning/action-range.js";
 export * from "./planning/brief-sequence.js";
