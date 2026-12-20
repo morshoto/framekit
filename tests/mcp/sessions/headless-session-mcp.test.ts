@@ -1096,22 +1096,28 @@ test("headless event search pins visual intervals and refuses stale media or pro
   const path = join(directory, "opaque.mov");
   await writeFile(path, "source bytes");
   const sourceDigest = createHash("sha256").update("source bytes").digest("hex");
-  const source = { mediaId: "media-1", source: path, sourceDigest, mediaKind: "video" as const };
+  const source = { duration: 2, mediaId: "media-1", source: path, sourceDigest, mediaKind: "video" as const };
   const provider = { id: "vision", provider: "fixture", version: "1", model: "model", configurationDigest: "config" };
   const initial = timeline();
-  initial.resources = [{ id: source.mediaId, name: "opaque", mediaKind: "video", source: path, sourceKind: "local-file", sourceDigest }];
+  initial.sequence.occurrences = [];
+  initial.sequence.frameDuration = { value: "1", timescale: "24" };
+  initial.sequence.durationTime = { value: "0", timescale: "1" };
+  initial.resources = [{ metadata: { durationTime: { value: "2", timescale: "1" }, streams: [] }, id: source.mediaId, name: "opaque", mediaKind: "video", source: path, sourceKind: "local-file", sourceDigest }];
   const revision = initial.revision;
   const index = new InMemorySemanticMediaIndexStore();
   const range = { start: 0, end: 2 };
   let configured = provider;
   let drift = false; let reads = 0;
+  const brief = { theme: "product", durationSeconds: { min: 2, max: 2 }, requiredContent: ["demonstration"], excludedContent: [] as string[], sourceCoverage: [] };
+  const record = { brief, digest: "brief", state: "draft" };
   const server = createMcpServer(runtime(), { sessionDirectory: directory,
+    headlessBriefs: { inspect: async () => ({ record }) } as never,
     headlessProjects: { open: async () => ({ timeline: drift && ++reads === 2 ? { ...initial, revision: { ...revision, sequence: 88 } } : initial }) } as never,
     analysisEvidence: { index, artifacts: new InMemoryAnalysisArtifactStore(), currentProvider: () => configured } });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "event-search-test", version: "1" });
   const args = { projectId: initial.project.id, sequenceId: initial.sequence.id, expectedRevision: revision,
-    mediaIds: [source.mediaId], queries: ["water pouring"], k: 3 };
+    selectRanges: true, mediaIds: [source.mediaId], queries: ["water pouring"], k: 3 };
   const search = async () => payload(await client.callTool({ name: "headless.media.events", arguments: args }));
   try {
     await server.connect(serverTransport); await client.connect(clientTransport);
@@ -1127,7 +1133,32 @@ test("headless event search pins visual intervals and refuses stale media or pro
     const hit = (await search()).events[0].results[0];
     assert.equal(hit.ref.source.sourceDigest, sourceDigest);
     assert.equal(hit.ref.kind, "visual");
+    assert.equal(hit.selection.status, "proposed");
+    const target = { projectId: initial.project.id, sequenceId: initial.sequence.id, expectedRevision: revision };
+    const assemble = async (phrase: string) => payload(await client.callTool({ name: "headless.media.assemble",
+      arguments: { ...target, mediaIds: [source.mediaId], events: [{ name: "demonstration", phrases: [phrase] }] } }));
+    assert.deepEqual((await assemble("dancing")).missing, ["demonstration"]);
+    const proposed = await assemble("pouring water");
+    assert.equal(proposed.status, "proposed");
+    assert.equal(proposed.durationSeconds, 2);
+    assert.equal(proposed.plan.shots[0].sourceIdentity.sourceDigest, sourceDigest);
+    assert.equal(proposed.plan.query.assembly.evidence[0].visual.artifactDigest, hit.ref.artifactDigest);
+    const preview = async () => client.callTool({ name: "headless.rough-cut.preview", arguments: {
+      projectId: target.projectId, sequenceId: target.sequenceId, plan: proposed.plan,
+      render: { format: "mp4", width: 320, height: 180, frameRate: { value: "24", timescale: "1" }, outputPath: join(directory, "film.mp4") },
+    } });
+    assert.match(JSON.stringify(await preview()), /BRIEF_NOT_ACCEPTED/);
+    proposed.plan.shots[0].range.start = 0.5;
+    assert.match(JSON.stringify(await preview()), /STALE_ASSEMBLY/);
     assert.deepEqual([hit.start, hit.end], [0, 2]);
+    const indexed = (await index.load(source))!;
+    await index.save({ ...indexed, visual: { ...indexed.visual!, scenes: [
+      { id: "intro", label: "sponsor logo", start: 0, end: 0.25, confidence: 0.9 },
+      { id: "s", label: "pouring water", start: 0.25, end: 2, confidence: 0.9 },
+    ] } });
+    assert.equal((await assemble("pouring water")).status, "proposed");
+    brief.excludedContent.push("Logo");
+    assert.equal((await assemble("pouring water")).status, "needs-input");
     drift = true;
     assert.equal((await client.callTool({ name: "headless.media.events", arguments: args })).isError, true);
     drift = false;
