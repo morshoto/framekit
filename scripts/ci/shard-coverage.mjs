@@ -117,13 +117,14 @@ export async function unpackShard({ file, out, meta, write = writeFile }) {
         validateScripts(report.result);
         scripts += report.result.length;
         const target = join(out, 'shard-' + meta.id.index + '-' + processes++ + '.json');
-        batch.push(write(target, line, { flag: 'wx' }));
+        batch.push([target, line]);
         if (batch.length >= limit) {
-          await Promise.all(batch);
-          batch.length = 0;
+          await Promise.all(batch.splice(0).map(([fileTarget, data]) => write(fileTarget, data, { flag: 'wx' })));
         }
       }
-      if (batch.length) await Promise.all(batch);
+      if (batch.length) {
+        await Promise.all(batch.splice(0).map(([fileTarget, data]) => write(fileTarget, data, { flag: 'wx' })));
+      }
     } finally {
       lines.close();
     }
