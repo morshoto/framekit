@@ -1006,6 +1006,54 @@ To combine multiple local runs before voting, run
 `node "$bench/paired-review.mjs" NEW_REVIEW RUN1/review-cases.json RUN2/review-cases.json`
 with unique case IDs. That creates a new randomization and requires new ballots.
 
+### Natural speech and paced joins
+
+Use `scripts/benchmarks/ai-editing/natural-pacing.json` for complete English and
+Japanese read sentences, interrupted phrases, quiet speech, a filler, an AMI
+sigh and alternate takes. It supplements `paired-cases.json` and the synthetic
+take controls. The sources, timing windows, retained phrases and tolerances
+are fixed before running. Speech and VAD observations are scripted. These
+tests assess decisions and rendered sound with supplied timings. Recognition,
+spontaneous intent and human preference require separate evidence.
+
+Obtain the two pinned Prosodic ABX Parquet files and the AMI meeting WAV using
+the URLs and CC BY 4.0 attribution in the manifest. The preparation command
+needs Python 3.11+ with PyArrow. It verifies file digests and extracts only
+selected recordings. In `readers-en` and `readers-ja`, the original alone
+uses a synthesized macOS cue between two natural readings. Both edited
+alternatives exclude the cue. The decoded cue hashes are pinned.
+Keep the generated audio, assigned key and votes local.
+
+```sh
+bench=scripts/benchmarks/ai-editing
+python3 "$bench/prepare-natural-pacing.py" ENGLISH.parquet JAPANESE.parquet EN2002a.wav NEW_WAV_DIR
+say -v Samantha -r 190 -o NEW_WAV_DIR/cue-en.aiff 'Retake.'
+say -v Kyoko -r 190 -o NEW_WAV_DIR/cue-ja.aiff 'やり直し。'
+node "$bench/run-natural-pacing.mjs" INSTALLED_032 INSTALLED_CANDIDATE NEW_WAV_DIR NEW_RUN
+node "$bench/paired-review.mjs" NEW_REVIEW NEW_RUN/review-cases.json
+node "$bench/paired-review.mjs" --score NEW_REVIEW BALLOT.json
+```
+
+Use installed CLI entry points, FFmpeg and FFprobe. `protocol.json` identifies
+the builds and provider. `measurements.json` keeps the untreated v0.3.2 output
+and both candidate edits. Each selected join is checked against decoded
+samples, frame timestamps, expected word order and protected intervals.
+The breath, deliberately repeated sentence and embedded music controls keep
+their take-only timing. A long pause within an asserted
+word cannot be assumed safe to cut. The review copies decode to the same PCM
+as the corresponding renders.
+
+Open `NEW_REVIEW/index.html` offline. Keep the assignment key separate by
+copying only the HTML and numbered media to the listener's directory.
+The page stores partial drafts in browser storage when available. Export
+a JSON file before changing devices or clearing storage. Use Resume to import
+the same package's file. A conflicting import leaves existing answers intact.
+A case may be skipped entirely. Finish all started ratings and add a reason
+before export. The scorer reports intelligibility, rhythm and preference
+separately. Alternate takes are identified by the selected action. An
+unanswered, uncertain or disputed dimension keeps review open. A recorded
+preference alone does not confer acceptance.
+
 ### Exploratory transcription screening
 
 For the exploratory, non-held-out AMI windows in

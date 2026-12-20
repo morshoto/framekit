@@ -145,6 +145,19 @@ test('paired review copies blinded media, escapes case text and rejects changed 
     const scored = await scoreReviews(join(root,'review'),[ballot]);
     assert.equal(scored[0].preference,records[0].A);
     await assert.rejects(scoreReviews(join(root,'review'),[ballot,ballot]), /duplicate/);
+    await assert.rejects(scoreReviews(join(root,'review'),[{...ballot,rhythm:'bogus'}]), /review/);
+    const keyPath=join(root,'review','review-key.json');
+    const original=await readFile(keyPath,'utf8');
+    for (const change of [
+      record=>{record.A=record.B;}, record=>{delete record.files.source;},
+      record=>{record.files[record.A].file=record.files[record.B].file;},
+    ]) {
+      const key=JSON.parse(original);
+      change(key.records[0]);
+      await writeFile(keyPath,JSON.stringify(key));
+      await assert.rejects(scoreReviews(join(root,'review'),[ballot]),/assignment/);
+    }
+    await writeFile(keyPath,original);
     await writeFile(join(root,'review',records[0].files.candidate.file),'changed');
     await assert.rejects(scoreReviews(join(root,'review'),[ballot]), /digest mismatch/i);
     await writeFile(path,'changed');
@@ -201,4 +214,95 @@ test('retained audio needs level as well as correlation and a removed marker mus
   assert.equal(result.missedCorrections,1);
   assert.equal(result.falseRemovals,0);
   assert.equal(result.residualErrors.length,8);
+});
+
+test('review drafts preserve partial edits and validate every answered case atomically', async () => {
+  const { reviewSession } = await import('../../../scripts/benchmarks/ai-editing/paired-review.mjs');
+  const cases = Array.from({length:23},(_,i)=>({id:i===6?'bgm-repeated':'clip-'+i,ratings:['intelligibility','rhythm']}));
+  const session=reviewSession('test',cases);
+  const votes=cases.map(({id},i)=>({id,packageId:'test',reviewer:'QA',context:'local',
+    choice:'tie',rationale:'reason-'+i,intelligibility:'A',rhythm:'uncertain'}));
+  const old=votes.filter(v=>v.id!=='bgm-repeated');
+  const restored=session.restore(old);
+  assert.deepEqual(session.exportVotes(restored),old);
+  assert.equal(session.progress(restored),22);
+  const partial=structuredClone(restored);
+  partial[6].choice='B';
+  assert.equal(session.progress(partial),22);
+  assert.throws(()=>session.exportVotes(partial),/incomplete/);
+  assert.deepEqual(session.restore(JSON.parse(JSON.stringify(partial)),true),partial);
+  assert.deepEqual(session.exportVotes(session.restore(votes.toReversed())),votes);
+  assert.deepEqual(session.merge(restored,votes),votes);
+  assert.throws(()=>session.merge(partial,votes),/conflict/);
+  for(const row of [{packageId:'old'},{choice:'A?'},{id:'other'},{context:'different'},{rhythm:''},{rationale:'  '}]) {
+    assert.throws(()=>session.restore([{...votes[0],...row},votes[1]]));
+  }
+  assert.throws(()=>session.restore([votes[0],votes[0]]));
+  assert.deepEqual(session.exportVotes(restored),old);
+});
+
+test('natural pacing derives the pause from decoded sound and rejects leaked or missing speech',async()=>{
+  const {quietFrames}=await import('../../../scripts/benchmarks/ai-editing/natural-pacing.mjs');
+  const samples=new Float32Array(8*1600);
+  samples.fill(0.2,0,2*1600);
+  samples.fill(0.2,6*1600);
+  assert.equal(quietFrames(samples,4,0.005),4);
+  samples[4*1600]=0.01;
+  assert.equal(quietFrames(samples,4,0.005),0);
+  assert.equal(quietFrames(new Float32Array(1600),0,0.005),null);
+});
+
+test('independent ratings preserve same-build comparisons and never turn uncertainty into acceptance',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'speech-ratings-'));
+  try {
+    const path=join(root,'clip.wav');
+    await writeFile(path,'sample');
+    const asset={path,sha256:createHash('sha256').update('sample').digest('hex'),version:'same'};
+    const comparison={baseline:'retain-second',candidate:'retain-first'};
+    const dir=join(root,'review');
+    await buildReview([{id:'takes',source:asset,baseline:asset,candidate:asset,brief:'Review both.',questions:['Complete?'],
+      timestamps:[1],measurements:{comparison},ratings:['intelligibility','rhythm']}],dir);
+    const {packageId,records}=JSON.parse(await readFile(join(dir,'review-key.json'),'utf8'));
+    const row={packageId,id:'takes',reviewer:'test',context:'local',choice:'A',rationale:'sound',intelligibility:'B',rhythm:'uncertain'};
+    const [result]=await scoreReviews(dir,[row]);
+    assert.equal(result.preference,comparison[records[0].A]);
+    assert.equal(result.ratings.intelligibility.preference,comparison[records[0].B]);
+    assert.equal(result.ratings.rhythm.status,'REVIEW_REQUIRED');
+    assert.equal(result.review,'REVIEW_REQUIRED');
+    assert.equal((await scoreReviews(dir,[]))[0].listening.status,'UNREVIEWED');
+    await assert.rejects(scoreReviews(dir,[{...row,rhythm:undefined}]),/review/);
+    assert.doesNotMatch(await readFile(join(dir,'index.html'),'utf8'),/retain-second|retain-first/);
+  } finally {await rm(root,{recursive:true,force:true});}
+});
+
+test('natural pacing pins all retained words and protects deliberate breaks in both languages',async()=>{
+  const manifest=JSON.parse(await readFile(new URL('../../../scripts/benchmarks/ai-editing/natural-pacing.json',import.meta.url),'utf8'));
+  const prior=await loadPairedCases();
+  for(const id of [manifest.controls.acceptableControl,manifest.controls.historicalOnset]) assert.ok(prior.cases.some(c=>c.id===id));
+  const sources=manifest.sources;
+  const digests={...sources.wavSha256,...sources.cuePcmSha256,EN2002a:sources.ami.sha256};
+  const cases=manifest.cases;
+  assert.equal(new Set(cases.map(c=>c.id)).size,cases.length);
+  for(const lang of ['en','ja']) {
+    assert.ok(cases.some(c=>c.id.endsWith('-'+lang) && c.alternatives?.length===2));
+    assert.ok(cases.some(c=>c.id.endsWith('-'+lang) && !c.technicalOnly && c.action==='retain-second'));
+    assert.match(sources[lang].sha256,/^[a-f0-9]{64}$/);
+  }
+  for(const spec of cases) {
+    for(const clip of spec.clips) assert.match(digests[clip.source],/^[a-f0-9]{64}$/);
+    for(const choice of spec.alternatives??[spec]){
+      for(const [a,b] of [choice.takeOnly,choice.combined]){
+        assert.ok(a>0 && a<b && b<spec.duration*manifest.fps);
+        assert.ok(choice.protectedIntervals.every(([start,end])=>end<=a || start>=b));
+        const retained=spec.words.filter(([,start,end])=>end<=a || start>=b);
+        assert.deepEqual(retained.map(w=>w[0]),choice.expectedRetained);
+        for(const [,start,end] of retained) assert.ok(choice.protectedIntervals.some(([s,e])=>s<=start && e>=end));
+      }
+      if(spec.hold) assert.deepEqual(choice.combined,choice.takeOnly);
+      else assert.ok(choice.combined[0]<choice.takeOnly[0] && choice.combined[1]>choice.takeOnly[1]);
+    }
+  }
+  assert.ok(cases.some(c=>c.breath && c.hold==='breath'));
+  assert.ok(cases.some(c=>c.bed && c.hold==='uncertain'));
+  assert.ok(cases.some(c=>c.protectedRanges && c.hold==='protected'));
 });
