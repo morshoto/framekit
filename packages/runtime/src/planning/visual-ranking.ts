@@ -13,7 +13,8 @@ export function reviewVisualAlternatives(visual: VisualAnalysis, ref: AnalysisRe
   const sampling = visual.sampling!;
   return alternatives.map(({ candidate, excluded }) => {
     const { sourceRange, sequenceRange, occurrenceId } = candidate;
-    const within = (range: TimeRange) => overlaps(range, sourceRange) && overlaps(range, ref.range);
+    const support = { start: Math.max(sourceRange.start, ref.range.start), end: Math.min(sourceRange.end, ref.range.end) };
+    const within = (range: TimeRange) => support.start < support.end && overlaps(range, support);
     const scenes = visual.scenes.filter(within).sort((a,b) => a.start - b.start);
     const subjects = visual.subjects.filter(item => item.start !== undefined && item.end !== undefined
       && within({ start: item.start, end: item.end }));
@@ -35,7 +36,8 @@ export function reviewVisualAlternatives(visual: VisualAnalysis, ref: AnalysisRe
         add("SCENE_CHANGE", "Removal crosses a detected transition. Check continuity.", -0.04);
       if (scenes.some(scene => scene.motion?.label === "high"))
         add("MOTION", "High motion may indicate an action in progress.", -0.04);
-      if (subjects.some(subject => subject.confidence >= 0.7) && scenes.some(scene => scene.framing === "close-up"))
+      if (scenes.some(scene => scene.framing === "close-up" && subjects.some(subject =>
+        subject.confidence >= 0.7 && Math.max(subject.start!, scene.start, support.start) < Math.min(subject.end!, scene.end, support.end))))
         add("SUBJECT_DETAIL", "A close-up includes a tracked subject. Review the detail before removal.", -0.02);
       if (quality.some(item => item.confidence >= 0.8 && (item.kind === "shake" || item.kind === "focus-hunting")))
         add("QUALITY_REVIEW", "Possible shake or refocusing overlaps the pause. Check for intentional movement.", 0.01);

@@ -2500,6 +2500,12 @@ test("visual tie breaks retain exclusions, partial coverage and deliberate blur"
     assert.equal(ranked[0]!.score, 0.9);
     assert.equal(ranked[1]!.reasons[0]!.code, "VISUAL_GAP");
     assert.equal(ranked[3]!.score, null);
+    const separated = reviewVisualAlternatives({ sampling: ranked[0]!.sampling, keyframes: [],
+      scenes: [{ id: "wide", start: 0, end: 0.5, confidence: 1, framing: "wide" },
+        { id: "detail", start: 0.5, end: 1, confidence: 1, framing: "close-up" }],
+      subjects: [{ id: "person", label: "person", confidence: 1, start: 0, end: 0.5 }],
+    }, ref, [{ candidate: candidate(0) }]);
+    assert.equal(separated[0]!.score, 0.9);
     assert.equal(ranked[3]!.reasons[0]!.code, "PROTECTED");
   } finally { await rm(f.dir, { recursive: true, force: true }); }
 });
