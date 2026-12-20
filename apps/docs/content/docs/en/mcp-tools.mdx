@@ -2,7 +2,7 @@
 
 ## Discover capabilities
 
-The shipped Framekit MCP server exposes **161 tools** across 18 groups. Start with `connection.status` for diagnostics, `editor.inspect` for backend capabilities, and `editing.route` for an operation-specific route. A `CAPABILITY_UNAVAILABLE` result means the selected operation is unavailable; it is not permission to infer an alternative capability.
+The shipped Framekit MCP server exposes **162 tools** across 18 groups. Start with `connection.status` for diagnostics, `editor.inspect` for backend capabilities, and `editing.route` for an operation-specific route. A `CAPABILITY_UNAVAILABLE` result means the selected operation is unavailable; it is not permission to infer an alternative capability.
 
 See [Headless Editing](/en/docs/headless-editing/), [Final Cut Pro](/en/docs/final-cut-pro/), and [Editing Capabilities](/en/docs/editing-capabilities/) before choosing an operation.
 
@@ -18,7 +18,7 @@ See [Headless Editing](/en/docs/headless-editing/), [Final Cut Pro](/en/docs/fin
 | Edit | 3 | [`edit.diff`](#editdiff), [`edit.undo`](#editundo), [`edit.verify`](#editverify) |
 | Editing & Routing | 3 | [`editing.duration.plan`](#editingdurationplan), [`editing.intent.resolve`](#editingintentresolve), [`editing.route`](#editingroute) |
 | Editor & Native | 50 | [`editor.assets`](#editorassets), [`editor.inspect`](#editorinspect), [`editor.live.changes`](#editorlivechanges), [`editor.live.inspect`](#editorliveinspect), [`editor.native.blade.execute`](#editornativebladeexecute), [`editor.native.blade.preview`](#editornativebladepreview), [`editor.native.delete-range.execute`](#editornativedelete-rangeexecute), [`editor.native.delete-range.preview`](#editornativedelete-rangepreview), [`editor.native.disposable.execute`](#editornativedisposableexecute), [`editor.native.disposable.preview`](#editornativedisposablepreview), [`editor.native.disposable.undo`](#editornativedisposableundo), [`editor.native.edit`](#editornativeedit), [`editor.native.focus`](#editornativefocus), [`editor.native.handoff.readiness`](#editornativehandoffreadiness), [`editor.native.inspect`](#editornativeinspect), [`editor.native.mask.execute`](#editornativemaskexecute), [`editor.native.mask.preview`](#editornativemaskpreview), [`editor.native.media.append.execute`](#editornativemediaappendexecute), [`editor.native.media.append.preview`](#editornativemediaappendpreview), [`editor.native.media.append.selected.execute`](#editornativemediaappendselectedexecute), [`editor.native.media.append.selected.preview`](#editornativemediaappendselectedpreview), [`editor.native.media.directory.execute`](#editornativemediadirectoryexecute), [`editor.native.media.directory.preview`](#editornativemediadirectorypreview), [`editor.native.media.import`](#editornativemediaimport), [`editor.native.media.insert.execute`](#editornativemediainsertexecute), [`editor.native.media.insert.preview`](#editornativemediainsertpreview), [`editor.native.media.search`](#editornativemediasearch), [`editor.native.media.select`](#editornativemediaselect), [`editor.native.media.target`](#editornativemediatarget), [`editor.native.operation.cancel`](#editornativeoperationcancel), [`editor.native.operation.retry`](#editornativeoperationretry), [`editor.native.operation.status`](#editornativeoperationstatus), [`editor.native.operation.submit`](#editornativeoperationsubmit), [`editor.native.picture-in-picture.execute`](#editornativepicture-in-pictureexecute), [`editor.native.picture-in-picture.preview`](#editornativepicture-in-picturepreview), [`editor.native.recovery.evidence.inspect`](#editornativerecoveryevidenceinspect), [`editor.native.recovery.inspect`](#editornativerecoveryinspect), [`editor.native.recovery.preview`](#editornativerecoverypreview), [`editor.native.timeline.locate`](#editornativetimelinelocate), [`editor.native.title.add.execute`](#editornativetitleaddexecute), [`editor.native.title.add.preview`](#editornativetitleaddpreview), [`editor.native.transition.add.execute`](#editornativetransitionaddexecute), [`editor.native.transition.add.preview`](#editornativetransitionaddpreview), [`editor.native.transition.search`](#editornativetransitionsearch), [`editor.native.trim-to-duration.execute`](#editornativetrim-to-durationexecute), [`editor.native.trim-to-duration.preview`](#editornativetrim-to-durationpreview), [`editor.native.undo`](#editornativeundo), [`editor.timeline.edit`](#editortimelineedit), [`editor.timeline.edit.execute`](#editortimelineeditexecute), [`editor.timeline.edit.preview`](#editortimelineeditpreview) |
-| Headless Projects | 41 | [`headless.analysis.pin`](#headlessanalysispin), [`headless.brief.accept`](#headlessbriefaccept), [`headless.brief.create`](#headlessbriefcreate), [`headless.brief.inspect`](#headlessbriefinspect), [`headless.brief.inspect-render`](#headlessbriefinspect-render), [`headless.brief.inspect-timeline-coverage`](#headlessbriefinspect-timeline-coverage), [`headless.brief.preview-render-correction`](#headlessbriefpreview-render-correction), [`headless.brief.revise`](#headlessbriefrevise), [`headless.decision.approved-execute-captions`](#headlessdecisionapproved-execute-captions), [`headless.decision.approved-execute-cut`](#headlessdecisionapproved-execute-cut), [`headless.decision.approved-execute-music`](#headlessdecisionapproved-execute-music), [`headless.decision.approved-preview-captions`](#headlessdecisionapproved-preview-captions), [`headless.decision.approved-preview-cut`](#headlessdecisionapproved-preview-cut), [`headless.decision.approved-preview-music`](#headlessdecisionapproved-preview-music), [`headless.decision.plan`](#headlessdecisionplan), [`headless.decision.preview-captions`](#headlessdecisionpreview-captions), [`headless.decision.preview-cut`](#headlessdecisionpreview-cut), [`headless.decision.preview-music`](#headlessdecisionpreview-music), [`headless.edit-json.execute`](#headlessedit-jsonexecute), [`headless.edit-json.preview`](#headlessedit-jsonpreview), [`headless.edit.approved-execute`](#headlesseditapproved-execute), [`headless.edit.approved-preview`](#headlesseditapproved-preview), [`headless.edit.execute`](#headlesseditexecute), [`headless.edit.preview`](#headlesseditpreview), [`headless.edit.undo`](#headlesseditundo), [`headless.evidence.begin`](#headlessevidencebegin), [`headless.evidence.inspect`](#headlessevidenceinspect), [`headless.fcpxml.export`](#headlessfcpxmlexport), [`headless.feedback.preview`](#headlessfeedbackpreview), [`headless.media.register`](#headlessmediaregister), [`headless.media.search`](#headlessmediasearch), [`headless.project.create`](#headlessprojectcreate), [`headless.project.inspect`](#headlessprojectinspect), [`headless.project.list`](#headlessprojectlist), [`headless.project.open`](#headlessprojectopen), [`headless.render`](#headlessrender), [`headless.render.frames`](#headlessrenderframes), [`headless.render.inspect`](#headlessrenderinspect), [`headless.render.reverify`](#headlessrenderreverify), [`headless.rough-cut.execute`](#headlessrough-cutexecute), [`headless.rough-cut.preview`](#headlessrough-cutpreview) |
+| Headless Projects | 42 | [`headless.analysis.pin`](#headlessanalysispin), [`headless.analysis.review-speech`](#headlessanalysisreview-speech), [`headless.brief.accept`](#headlessbriefaccept), [`headless.brief.create`](#headlessbriefcreate), [`headless.brief.inspect`](#headlessbriefinspect), [`headless.brief.inspect-render`](#headlessbriefinspect-render), [`headless.brief.inspect-timeline-coverage`](#headlessbriefinspect-timeline-coverage), [`headless.brief.preview-render-correction`](#headlessbriefpreview-render-correction), [`headless.brief.revise`](#headlessbriefrevise), [`headless.decision.approved-execute-captions`](#headlessdecisionapproved-execute-captions), [`headless.decision.approved-execute-cut`](#headlessdecisionapproved-execute-cut), [`headless.decision.approved-execute-music`](#headlessdecisionapproved-execute-music), [`headless.decision.approved-preview-captions`](#headlessdecisionapproved-preview-captions), [`headless.decision.approved-preview-cut`](#headlessdecisionapproved-preview-cut), [`headless.decision.approved-preview-music`](#headlessdecisionapproved-preview-music), [`headless.decision.plan`](#headlessdecisionplan), [`headless.decision.preview-captions`](#headlessdecisionpreview-captions), [`headless.decision.preview-cut`](#headlessdecisionpreview-cut), [`headless.decision.preview-music`](#headlessdecisionpreview-music), [`headless.edit-json.execute`](#headlessedit-jsonexecute), [`headless.edit-json.preview`](#headlessedit-jsonpreview), [`headless.edit.approved-execute`](#headlesseditapproved-execute), [`headless.edit.approved-preview`](#headlesseditapproved-preview), [`headless.edit.execute`](#headlesseditexecute), [`headless.edit.preview`](#headlesseditpreview), [`headless.edit.undo`](#headlesseditundo), [`headless.evidence.begin`](#headlessevidencebegin), [`headless.evidence.inspect`](#headlessevidenceinspect), [`headless.fcpxml.export`](#headlessfcpxmlexport), [`headless.feedback.preview`](#headlessfeedbackpreview), [`headless.media.register`](#headlessmediaregister), [`headless.media.search`](#headlessmediasearch), [`headless.project.create`](#headlessprojectcreate), [`headless.project.inspect`](#headlessprojectinspect), [`headless.project.list`](#headlessprojectlist), [`headless.project.open`](#headlessprojectopen), [`headless.render`](#headlessrender), [`headless.render.frames`](#headlessrenderframes), [`headless.render.inspect`](#headlessrenderinspect), [`headless.render.reverify`](#headlessrenderreverify), [`headless.rough-cut.execute`](#headlessrough-cutexecute), [`headless.rough-cut.preview`](#headlessrough-cutpreview) |
 | Media | 4 | [`media.index`](#mediaindex), [`media.inspect`](#mediainspect), [`media.search`](#mediasearch), [`media.understand`](#mediaunderstand) |
 | Music | 3 | [`music.add`](#musicadd), [`music.add.execute`](#musicaddexecute), [`music.add.preview`](#musicaddpreview) |
 | Project | 3 | [`project.inspect`](#projectinspect), [`project.list`](#projectlist), [`project.select`](#projectselect) |
@@ -1544,6 +1544,52 @@ Pin registered source evidence for headless.decision.plan at the current revisio
 }
 ```
 
+### `headless.analysis.review-speech`
+
+Save explicitly reviewed words for take comparison only. Use a current takeReview plan without selection. Reviewed words may extend overlapping speech edges by up to 350 ms. Original analysis stays unchanged. Replan and approve any edit separately.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | `string` | yes | — |
+| `planRef` | `string` | no | Single-use reference to the exact planning inputs in this session. Valid for up to ten minutes. Grants no approval. |
+| `planDigest` | `string` | yes | Copy plan.planDigest unchanged. Pair it with planRef or replay all original inputs. |
+| `reviewed` | `true` | yes | Confirm review of the source audio, transcript and timing. This does not approve an edit. |
+| `words` | `object[] \| null` | yes | All reviewed words for this occurrence in source seconds, with reviewer confidence. Use null to return to provider words. |
+| `timelineId` | `string` | no | — |
+| `occurrenceId` | `string` | no | — |
+| `revision` | `object` | no | Use the entire inspected revision, never just its id. A client binding for revision already includes id, sequence and timestamp. |
+| `speechRef` | `object` | no | Include the complete pinned speech reference when supplied. |
+| `vadRef` | `object` | no | Include the complete pinned VAD reference when supplied. |
+| `audioRef` | `object` | no | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |
+| `pauseMarginSeconds` | `number` | no | — |
+| `pausePolicy` | `object` | no | Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds. |
+| `includeFillerObservations` | `boolean` | no | — |
+| `takeReview` | `object` | no | Inspect speech-evidence conflicts and compare pinned takes. Resolve missing words with headless.analysis.review-speech before selecting a removal. |
+| `cutRefinement` | `object` | no | Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval. |
+| `agentCutProposals` | `object[]` | no | — |
+| `caption` | `object` | no | Required even for music or cut requests. Reuse the supplied caption settings unchanged. Omit absent optional fields. |
+| `music` | `object` | no | Required even for caption or cut requests. Reuse the supplied music settings unchanged. Omit absent optional fields. |
+
+```json
+{
+  "tool": "headless.analysis.review-speech",
+  "arguments": {
+    "projectId": "<projectId>",
+    "planDigest": "<planDigest>",
+    "reviewed": true,
+    "words": [
+      {
+        "text": "<text>",
+        "start": 0,
+        "end": 1,
+        "confidence": 0
+      }
+    ],
+    "planRef": "<planRef>"
+  }
+}
+```
+
 ### `headless.brief.accept`
 
 Record explicit user acceptance of the exact reviewed brief and source coverage. Only call after the user confirms; this does not authorize an editor operation.
@@ -1933,7 +1979,7 @@ Prepare a single-use headless caption preview bound to the reviewed decision pla
 | `pauseMarginSeconds` | `number` | no | — |
 | `pausePolicy` | `object` | no | Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds. |
 | `includeFillerObservations` | `boolean` | no | — |
-| `takeReview` | `object` | no | Compare pinned takes, corrections and fillers. Choose one current group action before previewing a removal. |
+| `takeReview` | `object` | no | Inspect speech-evidence conflicts and compare pinned takes. Resolve missing words with headless.analysis.review-speech before selecting a removal. |
 | `cutRefinement` | `object` | no | Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval. |
 | `agentCutProposals` | `object[]` | no | — |
 | `caption` | `object` | no | Required even for music or cut requests. Reuse the supplied caption settings unchanged. Omit absent optional fields. |
@@ -1969,7 +2015,7 @@ Prepare a single-use headless cut preview bound to the reviewed decision plan. F
 | `pauseMarginSeconds` | `number` | no | — |
 | `pausePolicy` | `object` | no | Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds. |
 | `includeFillerObservations` | `boolean` | no | — |
-| `takeReview` | `object` | no | Compare pinned takes, corrections and fillers. Choose one current group action before previewing a removal. |
+| `takeReview` | `object` | no | Inspect speech-evidence conflicts and compare pinned takes. Resolve missing words with headless.analysis.review-speech before selecting a removal. |
 | `cutRefinement` | `object` | no | Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval. |
 | `agentCutProposals` | `object[]` | no | — |
 | `caption` | `object` | no | Required even for music or cut requests. Reuse the supplied caption settings unchanged. Omit absent optional fields. |
@@ -2005,7 +2051,7 @@ Prepare a single-use headless music preview bound to the reviewed decision plan.
 | `pauseMarginSeconds` | `number` | no | — |
 | `pausePolicy` | `object` | no | Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds. |
 | `includeFillerObservations` | `boolean` | no | — |
-| `takeReview` | `object` | no | Compare pinned takes, corrections and fillers. Choose one current group action before previewing a removal. |
+| `takeReview` | `object` | no | Inspect speech-evidence conflicts and compare pinned takes. Resolve missing words with headless.analysis.review-speech before selecting a removal. |
 | `cutRefinement` | `object` | no | Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval. |
 | `agentCutProposals` | `object[]` | no | — |
 | `caption` | `object` | no | Required even for music or cut requests. Reuse the supplied caption settings unchanged. Omit absent optional fields. |
@@ -2038,7 +2084,7 @@ Create a read-only plan for an existing placed occurrence using the accepted bri
 | `pauseMarginSeconds` | `number` | no | — |
 | `pausePolicy` | `object` | no | Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds. |
 | `includeFillerObservations` | `boolean` | no | — |
-| `takeReview` | `object` | no | Compare pinned takes, corrections and fillers. Choose one current group action before previewing a removal. |
+| `takeReview` | `object` | no | Inspect speech-evidence conflicts and compare pinned takes. Resolve missing words with headless.analysis.review-speech before selecting a removal. |
 | `cutRefinement` | `object` | no | Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval. |
 | `agentCutProposals` | `object[]` | no | — |
 | `caption` | `object` | yes | Required even for music or cut requests. Reuse the supplied caption settings unchanged. Omit absent optional fields. |
@@ -2102,7 +2148,7 @@ Preview reviewed basic captions in a Framekit-owned headless timeline without ex
 | `pauseMarginSeconds` | `number` | no | — |
 | `pausePolicy` | `object` | no | Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds. |
 | `includeFillerObservations` | `boolean` | no | — |
-| `takeReview` | `object` | no | Compare pinned takes, corrections and fillers. Choose one current group action before previewing a removal. |
+| `takeReview` | `object` | no | Inspect speech-evidence conflicts and compare pinned takes. Resolve missing words with headless.analysis.review-speech before selecting a removal. |
 | `cutRefinement` | `object` | no | Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval. |
 | `agentCutProposals` | `object[]` | no | — |
 | `caption` | `object` | no | Required even for music or cut requests. Reuse the supplied caption settings unchanged. Omit absent optional fields. |
@@ -2138,7 +2184,7 @@ Preview one reviewed cut in a contiguous headless primary storyline without exec
 | `pauseMarginSeconds` | `number` | no | — |
 | `pausePolicy` | `object` | no | Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds. |
 | `includeFillerObservations` | `boolean` | no | — |
-| `takeReview` | `object` | no | Compare pinned takes, corrections and fillers. Choose one current group action before previewing a removal. |
+| `takeReview` | `object` | no | Inspect speech-evidence conflicts and compare pinned takes. Resolve missing words with headless.analysis.review-speech before selecting a removal. |
 | `cutRefinement` | `object` | no | Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval. |
 | `agentCutProposals` | `object[]` | no | — |
 | `caption` | `object` | no | Required even for music or cut requests. Reuse the supplied caption settings unchanged. Omit absent optional fields. |
@@ -2174,7 +2220,7 @@ Preview the exact reviewed music proposal in the Framekit-owned headless timelin
 | `pauseMarginSeconds` | `number` | no | — |
 | `pausePolicy` | `object` | no | Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds. |
 | `includeFillerObservations` | `boolean` | no | — |
-| `takeReview` | `object` | no | Compare pinned takes, corrections and fillers. Choose one current group action before previewing a removal. |
+| `takeReview` | `object` | no | Inspect speech-evidence conflicts and compare pinned takes. Resolve missing words with headless.analysis.review-speech before selecting a removal. |
 | `cutRefinement` | `object` | no | Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval. |
 | `agentCutProposals` | `object[]` | no | — |
 | `caption` | `object` | no | Required even for music or cut requests. Reuse the supplied caption settings unchanged. Omit absent optional fields. |

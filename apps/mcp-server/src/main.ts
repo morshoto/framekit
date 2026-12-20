@@ -30,7 +30,7 @@ import {
   isFinalCutVideoProbeAvailable,
 } from "@framekit/final-cut";
 import { FixtureAudioAnalyzer, FixtureMetadataAnalyzer, FixtureSpeechAnalyzer, FixtureVisualAnalyzer } from "@framekit/testkit";
-import { AgentVideoRuntime, createTelemetryFromEnv, FileAnalysisArtifactStore, JsonCreativeBriefStore, JsonSemanticMediaIndexStore, verifyLocalMediaSource } from "@framekit/runtime";
+import { AgentVideoRuntime, createTelemetryFromEnv, FileAnalysisArtifactStore, JsonSpeechReviewStore, JsonCreativeBriefStore, JsonSemanticMediaIndexStore, verifyLocalMediaSource } from "@framekit/runtime";
 import { assertCreativeBriefProjectBinding, HeadlessCreativeBriefService, HeadlessProjectService } from "@framekit/headless-application";
 import { createMcpServer } from "./server.js";
 import { HeadlessDecisionPlanService } from "./headless-decision-plan.js";
@@ -382,6 +382,7 @@ const server = createMcpServer(runtime, {
   analysisEvidence: { index: semanticMediaIndexStore, artifacts: analysisArtifacts,
     currentProvider: currentAnalysisProvider },
   headlessDecisionPlans: new HeadlessDecisionPlanService({
+    reviews: new JsonSpeechReviewStore(join(framekitStateDirectory, "speech-reviews"), analysisArtifacts),
     readMusicLevels,
     readProject: async (projectId) => projectSnapshotFromTimelineIr((await headlessProjects.open(projectId)).timeline),
     storeForProject: briefStoreForProject, artifacts: analysisArtifacts, index: semanticMediaIndexStore, verifySource: verifyLocalMediaSource,

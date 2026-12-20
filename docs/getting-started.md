@@ -377,6 +377,36 @@ content and ambiguous repetitions can be held for review. Punctuation and
 confidence cannot verify intent. A phrase split across clips or a missing word
 can prevent detection.
 
+Inspect the `speech-evidence` decision even when there are no groups. It
+includes the original provider words and VAD intervals, source reference,
+occurrence, and exact source-second conflicts. A word outside speech, a word
+crossing at least 0.5 seconds between speech regions, or at least 0.35 seconds
+of uncovered speech within a region holds take removals for review. Lower
+`takeReview.minimumCrossingSeconds` or `takeReview.minimumUncoveredSeconds`
+to as little as 0.05 for stricter review. Ordinary gaps between words and
+separate breath intervals alone do not trigger a conflict. VAD can miss quiet
+speech and transcription can miss restarts. Check `unresolvedInterruptions`
+for punctuation suggesting a break without a matching false start. These
+clues alone cannot establish a take. Listen before deciding.
+
+To correct take evidence, start from a comparison without a selection.
+Call `headless.analysis.review-speech` with `projectId`, its one-use
+`planRef`, `planDigest`, `reviewed: true`, and `words` (or replay the
+plan inputs in place of the reference). Supply all 1–500 words in this
+occurrence, ordered without overlap, as `{ text, start, end, confidence }`.
+Times use the provider's source clock in seconds. Confidence is the
+reviewer's estimate from 0 to 1. The reviewed bounds may extend overlapping
+speech edges outwards up to 350 ms without spanning another detection or
+overriding protected sound. Inspect `reviewedVadSegments`, `correction` and
+`conflicts` against the original `words`, `vadSegments` and `providerConflicts`.
+Recordings, captions, provider observations and the timeline remain unchanged.
+
+The correction persists locally for this project, occurrence, revision and
+speech evidence. Replan with the pinned references and `takeReview: {}`.
+Use `words: null` with a fresh comparison to restore the original transcript
+for take review. Each change invalidates dependent plans, previews and
+approvals, including after restoration. A correction never approves a cut.
+
 For one group at a time, send the same request with
 `takeReview: { selection: { groupId, action } }`. Use the returned ID and
 choose `keep-all`, `reject`, or an available `retain-first`, `retain-second`
@@ -398,7 +428,11 @@ the plan is unavailable. Read the returned `pacing` on the cut and preview.
 It shows the neighboring words, take-only removal, gap before and after
 shortening, extra silence removed and total downstream shift in seconds.
 A negative shift moves later material earlier. Review and approve the single
-combined range once. Do not apply the take-only range separately. Other
+combined range once. For reviewed words only, an overlapping speech detection
+can extend up to 150 ms beyond a retained word and still count toward pause
+time when the decoded margin passes the −45 dBFS peak check. Inspect
+`pacing.reviewedMargins`. The cut still protects the full detected interval
+and its guard. Do not apply the take-only range separately. Other
 pauses or manual proposals still require a separate plan.
 
 To review an agent-suggested range, provide `agentCutProposals` with exact

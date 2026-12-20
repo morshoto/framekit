@@ -1,3 +1,4 @@
+import type { SpeechEvidencePolicy } from "./speech-evidence.js";
 import type { PausePolicy } from "./pause-policy.js";
 import { createHash } from "node:crypto";
 import type { MappedSpeechWord, SpeechOccurrenceMapping } from "../domain/media.js";
@@ -13,7 +14,7 @@ type Interval = [number, number]; // Half-open word indices, local to the mapped
 type Match = { kind: Kind; first: Interval; second?: Interval; marker?: number };
 type Removal = { startTime: RationalTime; durationTime: RationalTime; rationale: string; intent: "semantic" };
 
-export interface TakeReviewRequest { pacing?: PausePolicy; selection?: { groupId: string; action: Action } }
+export interface TakeReviewRequest extends SpeechEvidencePolicy { pacing?: PausePolicy; selection?: { groupId: string; action: Action } }
 export interface TakeReviewGroup {
   id: string;
   kind: Kind;
@@ -82,7 +83,7 @@ function findMatches(mapping: SpeechOccurrenceMapping, words: MappedSpeechWord[]
 /** Build comparisons only. A selected alternative can supply one candidate to
  * the existing boundary, coverage and approval checks. No word is edited here. */
 export function compareTakes(mapping: SpeechOccurrenceMapping, sourceDigest: string, evidence: string, request: TakeReviewRequest,
-  protectedSource: TimeRange[], edges: SpeechCutPolicy) {
+  protectedSource: TimeRange[], edges: SpeechCutPolicy, hasConflict = false) {
   const words = [...mapping.words].sort((a,b) => a.sourceRange.start-b.sourceRange.start);
   // Keep nested speech protected until its own matching delimiter closes.
   // A mismatched inner close cannot release a surrounding quotation.
@@ -146,6 +147,11 @@ export function compareTakes(mapping: SpeechOccurrenceMapping, sourceDigest: str
     const all = span([start,end]);
     const confidence = words.slice(start,end).reduce((min,w)=>Math.min(min,w.word.confidence),1);
     const reasons: string[] = [];
+    if (words.slice(start,end).some(({word},offset) => interrupted(word.text.trim())
+      && !(match.kind === "false-start" && start + offset === match.first[1] - 1))) {
+      reasons.push("An interruption in the comparison has no matching restart. Keep both takes for review.");
+    }
+    if (hasConflict) reasons.push("Review the conflicting transcript and speech timing before removing a take.");
     const identity = {sourceDigest,occurrenceId:mapping.occurrenceId,range:all.sequenceRange,revision:structuredClone(mapping.revision),kind:match.kind,first,
       ...(second ? {second} : {}), ...(match.marker !== undefined ? {marker:span([match.marker,match.marker+1])} : {}),overlapping};
     const id = "sha256:" + createHash("sha256").update(JSON.stringify({identity,evidence,edges})).digest("hex");
@@ -210,5 +216,8 @@ export function compareTakes(mapping: SpeechOccurrenceMapping, sourceDigest: str
         : actions.includes("retain-first") ? "first" : "all"});
   }
   if (request.selection !== undefined && !groups.some(g=>g.selected)) throw new Error("TAKE_SELECTION_STALE: review the current group and its alternatives.");
-  return {groups,proposal};
+  const compared = new Set(groups.filter(g=>g.kind==="false-start").map(g=>g.first.sourceRange.end));
+  const unresolvedInterruptions = words.flatMap(({word:{text,start,end}},wordIndex) =>
+    interrupted(text.trim()) && !compared.has(end) ? [{wordIndex,sourceRange:{start,end}}] : []);
+  return {groups,proposal,unresolvedInterruptions};
 }

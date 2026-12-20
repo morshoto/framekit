@@ -236,10 +236,12 @@ const decisionPlanSchema = {
   pausePolicy: pausePolicySchema.optional().describe("Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds."),
   includeFillerObservations: z.boolean().optional(),
   takeReview: z.object({
+    minimumUncoveredSeconds: z.number().min(0.05).max(0.35).optional(),
+    minimumCrossingSeconds: z.number().min(0.05).max(0.5).optional(),
     pacing: pausePolicySchema.optional().describe("With a selected removal, review the new pause and any extra quiet frames as one cut."),
     selection: z.object({groupId:z.string().regex(/^sha256:[a-f0-9]{64}$/),
     action:z.enum(["keep-all","reject","retain-first","retain-second","remove-filler"])}).strict().optional() })
-    .strict().optional().describe("Compare pinned takes, corrections and fillers. Choose one current group action before previewing a removal."),
+    .strict().optional().describe("Inspect speech-evidence conflicts and compare pinned takes. Resolve missing words with headless.analysis.review-speech before selecting a removal."),
   cutRefinement: z.object({ guardFrames: z.number().int().min(1).max(30), maxAdjustmentFrames: z.number().int().min(0).max(300) })
     .strict().optional().describe("Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval."),
   agentCutProposals: z.array(z.object({ startTime: rationalTimeSchema, durationTime: rationalTimeSchema, rationale: z.string().trim().min(1).max(400), intent: z.enum(["silence", "filler", "semantic"]) }).strict().refine((value) => [value.startTime.value, value.startTime.timescale, value.durationTime.value, value.durationTime.timescale].every((part) => part.length <= 30))).max(10).optional(),
@@ -274,6 +276,12 @@ const decisionReference = {
   planDigest: decisionPlanDigestSchema,
 };
 const decisionReplay = { ...decisionPlanSchema, planDigest: decisionPlanDigestSchema };
+const speechReviewFields = {
+  reviewed: z.literal(true).describe("Confirm review of the source audio, transcript and timing. This does not approve an edit."),
+  words: z.array(z.strictObject({text:z.string().trim().min(1).max(400),start:z.number().nonnegative(),
+    end:z.number().positive(),confidence:z.number().min(0).max(1)})).min(1).max(500).nullable()
+    .describe("All reviewed words for this occurrence in source seconds, with reviewer confidence. Use null to return to provider words."),
+};
 const cutSelection = { candidateIndex: decisionCutIndexSchema };
 const titleSelection = { replaceTitleIds: z.array(z.string().min(1)).max(500).optional() };
 const cutPreviewSchema = z.union([z.strictObject({ ...decisionReference, ...cutSelection }), z.strictObject({ ...decisionReplay, ...cutSelection })])
@@ -2719,6 +2727,18 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     if (result.status !== "available") return result;
     const planRef = planReferences.issue(input, result.plan.planDigest);
     return planRef ? { ...result, planRef } : result;
+  }));
+
+  registerValidatedTool(server, "headless.analysis.review-speech", {
+    description: "Save explicitly reviewed words for take comparison only. Use a current takeReview plan without selection. Reviewed words may extend overlapping speech edges by up to 350 ms. Original analysis stays unchanged. Replan and approve any edit separately.",
+    reuseDefinitions:true,
+    inputSchema:z.union([z.strictObject({...decisionReference,...speechReviewFields}),z.strictObject({...decisionReplay,...speechReviewFields})])
+      .meta({required:["projectId","planDigest","reviewed","words"]}),
+  }, async ({planDigest,words,reviewed:_reviewed,...request}) => sessionResult(async () => {
+    if (!options.headlessDecisionPlans) throw new Error("DECISION_PLAN_UNAVAILABLE: headless planning is not configured");
+    const input = planReferences.resolve(request,planDigest);
+    const review = await options.headlessDecisionPlans.reviewSpeech(input,planDigest,words);
+    return {review,notice:"Saved for this occurrence and revision. Re-run headless.decision.plan with takeReview before selecting a take."};
   }));
 
   const decisionCutApprovals = new Map<string, { input: HeadlessDecisionRequest; planDigest: string; candidateIndex: number;
