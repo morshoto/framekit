@@ -140,7 +140,7 @@ test('FFmpeg setup verifies cached pairs and retries cold installs without trust
       fi
     }
     uname() { echo Darwin; }
-    PATH="$SYS_BIN:$PATH"
+    PATH="$SYS_BIN:/usr/bin:/bin"
     ${script}
     test ! -e "$HOME/.cache/framekit/ffmpeg"
     ! grep -q "framekit/ffmpeg" "$GITHUB_PATH"

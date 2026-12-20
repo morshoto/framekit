@@ -57,6 +57,7 @@ runs:
         path: |
           ${{ inputs.working-directory }}/node_modules
           ${{ inputs.working-directory }}/packages/*/node_modules
+          ${{ inputs.working-directory }}/apps/cli/node_modules
           ${{ inputs.working-directory }}/apps/mcp-server/node_modules
           ${{ inputs.working-directory }}/adapters/*/typescript/node_modules
         key: test-node-modules-${{ runner.os }}-${{ runner.arch }}-${{ inputs.node-version }}-${{ hashFiles(format('{0}/pnpm-lock.yaml', inputs.working-directory)) }}
@@ -68,7 +69,7 @@ runs:
       working-directory: ${{ inputs.working-directory }}
       run: pnpm install --frozen-lockfile
     - name: Install test dependencies
-      if: ${{ inputs.scope == 'test' && steps.test-cache.outputs.cache-hit != 'true' }}
+      if: ${{ inputs.scope == 'test' }}
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       run: pnpm install --frozen-lockfile --filter '!@framekit/docs'

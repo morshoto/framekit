@@ -8,7 +8,7 @@ runs:
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/.cache/framekit/ffmpeg
-        key: ffmpeg-${{ runner.os }}-${{ runner.arch }}-v1
+        key: ffmpeg-${{ runner.os }}-${{ runner.arch }}-${{ env.ImageOS || 'runner' }}-${{ env.ImageVersion || 'v1' }}
     - name: Verify media prerequisites and provision missing tools
       id: provision
       shell: bash
@@ -23,9 +23,16 @@ runs:
         cache_dir="${HOME}/.cache/framekit/ffmpeg"
         source_kind="runner-preinstalled"
         if [[ -x "$cache_dir/bin/ffmpeg" && -x "$cache_dir/bin/ffprobe" ]]; then
-          export PATH="$cache_dir/bin:$PATH"
-          echo "$cache_dir/bin" >> "$GITHUB_PATH"
-          source_kind="cache-hit"
+          if "$cache_dir/bin/ffmpeg" -version >/dev/null 2>&1 && "$cache_dir/bin/ffprobe" -version >/dev/null 2>&1; then
+            export PATH="$cache_dir/bin:$PATH"
+            echo "$cache_dir/bin" >> "$GITHUB_PATH"
+            source_kind="cache-hit"
+          else
+            echo "Discarding invalid cached FFmpeg wrappers"
+            rm -rf "$cache_dir"
+          fi
+        elif [[ -e "$cache_dir" ]]; then
+          rm -rf "$cache_dir"
         fi
         media_ready() { ffmpeg -version >/dev/null && ffprobe -version >/dev/null; }
         if media_ready; then
