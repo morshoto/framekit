@@ -258,10 +258,11 @@ test("decoded review binds approvals, finds defects, rechecks and restores an ex
     if (failure) { assert.match(body,failure); return; }
     return JSON.parse(body);
   }
+  // A mono decay can exceed the RMS threshold for one more frame than its stereo render.
   const source = join(home,"source.mp4");
   ffmpeg(["-f","lavfi","-i","testsrc2=s=320x180:r=30","-f","lavfi","-i",
-    "aevalsrc='0.25*sin(2*PI*440*t)*(between(t,0.2,1)+between(t,3,3.7)+between(t,4.25,5.5))':s=48000",
-    "-t","6","-c:v","libx264","-threads","1","-c:a","aac","-ac","2",source]);
+    "aevalsrc='0.25*sin(2*PI*440*t)*(between(t,0.2,1)+between(t,3,3.7)+between(t,4.25,5.5))+0.0055*sin(2*PI*440*t)*between(t,1,1.0333)':s=48000",
+    "-t","6","-c:v","libx264","-threads","1","-c:a","aac","-ac","1",source]);
   const {timeline} = await call("headless.project.create",{timeline:{schemaVersion:1,project:{id:projectId,name:"Analysis"},
     sequence:{id:sequenceId,name:"Primary",frameDuration:time(1),durationTime:time(0),occurrences:[],storyElements:[],markers:[],captions:[],titles:[],transitions:[]},
     resources:[],revision:{id:"initial",sequence:0,timestamp:"2026-11-11T00:00:00.000Z"}}});

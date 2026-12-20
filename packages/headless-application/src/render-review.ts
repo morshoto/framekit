@@ -330,12 +330,18 @@ async function inspectSignals(
         i++;
         continue;
       }
-      const from = i;
+      let from = i;
       while (i < b && audio[i]! < 0.003) i++;
-      if (i - from < 1.5 * fps || from === a || i === b || ref.slice(handle + from - a, handle + i - a).some((x) => x >= 0.003)) continue;
+      if (i - from < 1.5 * fps || from === a || i === b) continue;
+      // Downmixing or AAC may shift a threshold crossing. Keep only the shared
+      // quiet interval. Reject any activity inside it, including a short word.
+      let to = i;
+      while (from < to && ref[handle + from - a]! >= 0.003) from++;
+      while (to > from && ref[handle + to - a - 1]! >= 0.003) to--;
+      if (to - from < 1.5 * fps || ref.slice(handle + from - a, handle + to - a).some((x) => x >= 0.003)) continue;
       const retainFrames = Math.round(0.4 * fps);
       const protectedAction = required.some(
-        (r) => r.sourceId === map.mediaId && r.start * fps < offset + i - a && r.end * fps > offset + from - a,
+        (r) => r.sourceId === map.mediaId && r.start * fps < offset + to - a && r.end * fps > offset + from - a,
       );
       if (protectedAction) {
         unsupported.add("pause-inside-required-action");
@@ -344,11 +350,11 @@ async function inspectSignals(
       propose(
         map,
         from,
-        i,
+        to,
         "excessive-pause",
-        `Source and decoded output contain ${((i - from) / fps).toFixed(2)} s below RMS 0.003 between active passages.`,
+        `Source and decoded output contain ${((to - from) / fps).toFixed(2)} s below RMS 0.003 between active passages.`,
         "Listen in context. Preserve intentional pauses or preview shortening the gap.",
-        `Later clips would move earlier by ${i - from - retainFrames} frames.`,
+        `Later clips would move earlier by ${to - from - retainFrames} frames.`,
         { type: "shorten-pause", retainFrames },
       );
     }
