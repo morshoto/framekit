@@ -20,7 +20,23 @@ and push commit agree and that the commit is reachable from main. It binds
 a single empty, non-prerelease draft named for that version with a temporary
 `untagged-<20 hex digits>` tag to the existing Git tag. Preparation formats generated notes first,
 rechecks the draft, then writes any changed notes and association in one
-request and verifies both. It preserves manual notes.
+request and verifies both. It preserves manual notes byte for byte. Only
+GitHub-generated notes with a leading generation marker may be formatted.
+Their comparison converts CRLF to LF and ignores terminal LF characters.
+Spaces, internal blank lines and all other changes remain significant.
+Formatting must leave previously formatted notes intact.
+
+The v0.3.2 draft had a temporary association. The v0.3.3 preparation log
+reported a combined persistence failure. It did not identify the field.
+Offline fixtures simulate each difference independently. `DRAFT_TAG`,
+`DRAFT_NOTES` and `DRAFT_TAG_AND_NOTES` distinguish readback differences.
+`DRAFT_TARGET`, `DRAFT_PERMISSION`, `DRAFT_CONFLICT`, `DRAFT_MISSING` and
+`DRAFT_READ_ERROR` stop the job before dispatch. Preparation and manual
+repair use the same reconciler. Each invocation sends at most one PATCH,
+then reads the same draft ID immediately and after delays of 250 ms, 1 s
+and 2 s if needed. An unconfirmed request ends in
+`DRAFT_AMBIGUOUS_WRITE`. A fresh invocation checks the inventory, identity,
+remote tag and notes again and sends no PATCH if already converged.
 
 Preparation owns the draft exclusively while the job runs. Before changing
 it manually, stop preparation and wait for it to finish. The final read and
