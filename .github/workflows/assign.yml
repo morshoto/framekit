@@ -75,14 +75,14 @@ jobs:
             - name: Check project token
               id: token
               run: |
-                  if [ -z "$GH_TOKEN_FRAMEKIT_PRJ" ]; then
+                  if [ -z "$GH_TOKEN_FRAMEKIT_PJ" ]; then
                     echo "ready=false" >> "$GITHUB_OUTPUT"
-                    echo "::warning::Set the GH_TOKEN_FRAMEKIT_PRJ repository secret to enable project status sync."
+                    echo "::warning::Set the GH_TOKEN_FRAMEKIT_PJ repository secret to enable project status sync."
                   else
                     echo "ready=true" >> "$GITHUB_OUTPUT"
                   fi
               env:
-                  GH_TOKEN_FRAMEKIT_PRJ: ${{ secrets.GH_TOKEN_FRAMEKIT_PRJ }}
+                  GH_TOKEN_FRAMEKIT_PJ: ${{ secrets.GH_TOKEN_FRAMEKIT_PJ }}
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
               if: steps.token.outputs.ready == 'true'
               with:
@@ -100,7 +100,7 @@ jobs:
               env:
                   FRAMEKIT_PROJECT_OWNER: morshoto
                   FRAMEKIT_PROJECT_NUMBER: '3'
-                  FRAMEKIT_PROJECT_TOKEN: ${{ secrets.GH_TOKEN_FRAMEKIT_PRJ }}
+                  FRAMEKIT_PROJECT_TOKEN: ${{ secrets.GH_TOKEN_FRAMEKIT_PJ }}
                   GITHUB_API_URL: ${{ github.api_url }}
                   GITHUB_EVENT_PATH: ${{ github.event_path }}
                   GITHUB_REPOSITORY: ${{ github.repository }}

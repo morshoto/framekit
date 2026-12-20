@@ -220,11 +220,11 @@ test('PR workflow fails visibly when the project token is missing', async () => 
 	const guard = workflow.match(/- name: Check project token\n[\s\S]*?run: \|\n([\s\S]*?)\n              env:/)?.[1];
 	assert.ok(guard, 'project token guard must exist');
 	const result = spawnSync('bash', ['-e', '-c', guard], {
-		env: { ...process.env, GH_TOKEN_FRAMEKIT_PRJ: '', GITHUB_OUTPUT: '/dev/null' },
+		env: { ...process.env, GH_TOKEN_FRAMEKIT_PJ: '', GITHUB_OUTPUT: '/dev/null' },
 		encoding: 'utf8',
 	});
 	assert.notEqual(result.status, 0, 'missing token must fail the workflow');
-	assert.match(result.stdout + result.stderr, /GH_TOKEN_FRAMEKIT_PRJ/);
+	assert.match(result.stdout + result.stderr, /GH_TOKEN_FRAMEKIT_PJ/);
 });
 
 test('PR workflow supports manual sync without executing PR code', async () => {
@@ -233,7 +233,7 @@ test('PR workflow supports manual sync without executing PR code', async () => {
 	assert.match(workflow, /ref: \$\{\{ github\.event\.repository\.default_branch \}\}/);
 	assert.match(workflow, /persist-credentials: false/);
 	assert.match(workflow, /node scripts\/sync-pr-project-status\.mjs/);
-	assert.match(workflow, /FRAMEKIT_PROJECT_TOKEN: \$\{\{ secrets\.GH_TOKEN_FRAMEKIT_PRJ \}\}/);
+	assert.match(workflow, /FRAMEKIT_PROJECT_TOKEN: \$\{\{ secrets\.GH_TOKEN_FRAMEKIT_PJ \}\}/);
 	assert.doesNotMatch(workflow, /pull_request\.head|pnpm install|npm install/);
 });
 
@@ -636,7 +636,7 @@ test('workflow uses the dedicated project token and supports event sync plus bac
 		/github\.event_name == 'workflow_dispatch' [\s\S]*?github\.event_name == 'issues'/,
 	);
 	assert.match(workflow, /github\.event\.action == 'opened'/);
-	assert.match(workflow, /node scripts\/sync-project-status\.mjs[\s\S]*?FRAMEKIT_PROJECT_TOKEN:\s*\$\{\{\s*secrets\.GH_TOKEN_FRAMEKIT_PRJ\s*\}\}/);
-	assert.match(workflow, /if \[ -z \"\$GH_TOKEN_FRAMEKIT_PRJ\" \]/);
+	assert.match(workflow, /node scripts\/sync-project-status\.mjs[\s\S]*?FRAMEKIT_PROJECT_TOKEN:\s*\$\{\{\s*secrets\.GH_TOKEN_FRAMEKIT_PJ\s*\}\}/);
+	assert.match(workflow, /if \[ -z \"\$GH_TOKEN_FRAMEKIT_PJ\" \]/);
 	assert.match(workflow, /cancel-in-progress:\s+false/);
 });
