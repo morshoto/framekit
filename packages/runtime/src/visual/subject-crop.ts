@@ -17,6 +17,7 @@ interface CropSegment {
   warnings: string[];
   subject?: VisualSubject;
   crop?: Box;
+  contextAlternative?: { crop: Box; evidence: VisualSubject; reason: string };
   reason: string;
 }
 const zero = { value: "0", timescale: "1" };
@@ -135,6 +136,31 @@ export function previewSubjectCrops(timeline: TimelineIr, ref: AnalysisRef, visu
           || box.y < y + height*.05 || box.y + box.height > y + height*.95) warnings.push("SAFE_ZONE_EXCEEDED");
         segment.crop = { x, y, width, height };
         segment.reason = "Center the sampled subject within the source bounds. Check the 5% inset before use.";
+        // A tight box may omit the person handling an object. A different
+        // subject in the next sample can suggest space to inspect, never a
+        // track in the gap or an assertion of simultaneous visibility.
+        const next = tracks[cursor];
+        const other = next?.subject;
+        if (box.width > width*.9 && visual.sampling!.sceneChanges && next && other?.box
+          && other.confidence >= .65 && other.label.toLowerCase() !== subject.label.toLowerCase()
+          && compare(next.start, candidates[0]!.end) >= 0 && compare(next.end, right) <= 0
+          && compare(next.start, add(candidates[0]!.start, seconds(1))) <= 0
+          && (!cuts[cut] || compare(next.end, cuts[cut]!) <= 0)
+          && (!tracks[cursor+1] || compare(next.end, tracks[cursor+1]!.start) <= 0)
+          && other.box.y < box.y + box.height && box.y < other.box.y + other.box.height
+          && other.box.x < box.x + box.width && box.x < other.box.x + other.box.width) {
+          const primary = box.x + box.width/2, context = other.box.x + other.box.width/2;
+          const shifted = place((primary + context)/2, width);
+          const inside = (center: number, start: number, extent: number) =>
+            center >= start + extent*.05 && center <= start + extent*.95;
+          if (Math.abs(shifted - x) >= width*.05 && [box, other.box].every(sample =>
+            inside(sample.x + sample.width/2, shifted, width) && inside(sample.y + sample.height/2, y, height))) {
+            segment.contextAlternative = {
+              crop: { x: shifted, y, width, height }, evidence: other,
+              reason: "Compare both sampled centers. The next subject may not be visible yet. Check clipped edges.",
+            };
+          }
+        }
       }
     }
   }

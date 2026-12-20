@@ -103,3 +103,31 @@ test("a nonzero resource clock maps absolute trims back to decoded source second
   const preview = previewSubjectCrops(project, ref, visual, "9:16");
   assert.deepEqual(preview.segments, previewSubjectCrops(timeline, ref, visual, "9:16").segments);
 });
+
+test("a nearby same-shot subject may suggest more context without filling gaps or replacing the centered crop", () => {
+  const unplaced = structuredClone(timeline);
+  unplaced.sequence.occurrences = [];
+  const object = { id: "object", label: "tool", start: 0, end: .125, confidence: .9,
+    box: { x: .5, y: 0, width: .3, height: .5 } };
+  const operator = { id: "operator", label: "hand", start: 1, end: 1.125, confidence: .85,
+    box: { x: .62, y: .03, width: .38, height: .28 } };
+  const propose = (second = operator, data = visual, evidence = ref) =>
+    previewSubjectCrops(unplaced, evidence, { ...data, subjects: [object, second] }, "9:16").segments;
+  const [primary, gap] = propose();
+  assert.equal(primary!.crop!.x, .65-81/512);
+  const alternative = primary!.contextAlternative!;
+  assert.equal(alternative.evidence.id, operator.id);
+  assert.ok(Math.abs(alternative.crop.x - (.73-81/512)) < 1e-12);
+  assert.ok(alternative.crop.x + alternative.crop.width > .85);
+  assert.deepEqual(gap!.warnings, ["SOURCE_ONLY", "TRACK_GAP_OR_OCCLUSION"]);
+  assert.equal(gap!.contextAlternative, undefined);
+  for (const segments of [
+    propose({ ...operator, confidence: .35 }),
+    propose({ ...operator, box: { ...operator.box, y: 0, height: .06 } }),
+    propose({ ...operator, label: object.label }),
+    propose({ ...operator, start: 1.5, end: 1.625 }),
+    propose({ ...operator, box: { ...operator.box, x: .05, width: .1 } }),
+    propose(operator, { ...visual, scenes: [{ ...visual.scenes[0]!, start: 1 }] }),
+    propose(operator, visual, { ...ref, range: { start: 0, end: 1 } }),
+  ]) assert.equal(segments[0]!.contextAlternative, undefined);
+});
