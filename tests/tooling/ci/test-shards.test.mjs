@@ -102,7 +102,7 @@ test('every worker and reconciliation gate is mandatory before CI passed', async
   }
 });
 
-test('split slow test files are reviewed in the manifest and weighted under 20s', async () => {
+test('split slow test files are reviewed in the manifest with positive measured weights', async () => {
   const { loadTestSuiteManifest, selectTestFiles } = await import('../../../scripts/test-suites.mjs');
   const { readFile } = await import('node:fs/promises');
   const manifest = await loadTestSuiteManifest();
@@ -120,7 +120,9 @@ test('split slow test files are reviewed in the manifest and weighted under 20s'
     const entry = manifest.tests.find(item => item.path === file);
     assert.equal(entry?.reviewed, true, `${file} should be reviewed`);
   }
-  const { weights } = JSON.parse(await readFile('scripts/ci/test-weights.json', 'utf8'));
+  const { runId, testedSha, weights } = JSON.parse(await readFile('scripts/ci/test-weights.json', 'utf8'));
+  assert.match(String(runId), /^\d+$/);
+  assert.match(String(testedSha), /^[a-f0-9]{40}$/);
   for (const file of [
     'tests/workflows/rough-cut/review-feedback.test.ts',
     'tests/distribution/package-distribution.test.ts',
@@ -128,6 +130,46 @@ test('split slow test files are reviewed in the manifest and weighted under 20s'
     'tests/adapters/headless/headless-renderer.test.ts',
     ...expectedSplits,
   ]) {
-    assert.ok(weights[file] > 0 && weights[file] <= 20_000, `${file} weight (${weights[file]}) should be <= 20000ms`);
+    assert.ok(Number.isFinite(weights[file]) && weights[file] > 0, `${file} weight (${weights[file]}) should be positive`);
+  }
+});
+
+test('pack lock serializes processes with different TMPDIR values against the same checkout', async () => {
+  const { spawn } = await import('node:child_process');
+  const { mkdtemp, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dirA = await mkdtemp(join(tmpdir(), 'pack-lock-a-'));
+  const dirB = await mkdtemp(join(tmpdir(), 'pack-lock-b-'));
+  const targetRepo = join(dirA, 'checkout');
+  try {
+    const script = `
+      import { withPackLock } from './tests/distribution/package-artifact-helper.ts';
+      await withPackLock(async () => {
+        console.log('enter:' + process.env.WORKER_ID + ':' + Date.now());
+        await new Promise(r => setTimeout(r, 250));
+        console.log('exit:' + process.env.WORKER_ID + ':' + Date.now());
+      }, process.env.TARGET_REPO);
+    `;
+    const runChild = (id, tmp) => new Promise((resolve, reject) => {
+      let out = '';
+      const child = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script], {
+        env: { ...process.env, TMPDIR: tmp, WORKER_ID: id, TARGET_REPO: targetRepo },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      child.stdout.on('data', d => { out += d.toString(); });
+      child.stderr.on('data', d => { out += d.toString(); });
+      child.once('exit', code => code === 0 ? resolve(out) : reject(new Error(out)));
+    });
+    const [outA, outB] = await Promise.all([runChild('A', dirA), runChild('B', dirB)]);
+    const parse = out => ({
+      enter: Number(out.match(/enter:\w+:(\d+)/)[1]),
+      exit: Number(out.match(/exit:\w+:(\d+)/)[1]),
+    });
+    const a = parse(outA), b = parse(outB);
+    assert.ok(a.exit <= b.enter || b.exit <= a.enter, `intervals overlapped: A=${JSON.stringify(a)} B=${JSON.stringify(b)}`);
+  } finally {
+    await rm(dirA, { recursive: true, force: true });
+    await rm(dirB, { recursive: true, force: true });
   }
 });

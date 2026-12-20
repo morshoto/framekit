@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmod, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { after } from "node:test";
@@ -11,15 +11,50 @@ import { promisify } from "node:util";
 export const exec = promisify(execFile);
 export const repository = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
-async function withPackLock<T>(fn: () => Promise<T>): Promise<T> {
-  const lockDir = join(os.tmpdir(), `framekit-npm-pack-${createHash("sha256").update(repository).digest("hex").slice(0, 12)}.lock`);
+const LOCK_STALE_MS = 180_000;
+
+function sharedLockRoot(): string {
+  // run-tests-with-isolated-home.mjs overrides TMPDIR per run, so use /tmp on POSIX
+  // to serialize concurrent npm pack builds targeting the same repository dist-package/.
+  return process.platform === "win32" ? os.tmpdir() : "/tmp";
+}
+
+function isProcessAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+async function clearIfStale(lockDir: string): Promise<void> {
+  try {
+    const owner = JSON.parse(await readFile(join(lockDir, "owner.json"), "utf8")) as { pid?: number; startedAt?: number };
+    const ageMs = Date.now() - (owner.startedAt ?? 0);
+    if ((owner.pid !== undefined && !isProcessAlive(owner.pid)) || ageMs > LOCK_STALE_MS) {
+      await rm(lockDir, { recursive: true, force: true });
+    }
+  } catch {
+    const info = await stat(lockDir).catch(() => undefined);
+    if (info && Date.now() - info.mtimeMs > LOCK_STALE_MS) {
+      await rm(lockDir, { recursive: true, force: true });
+    }
+  }
+}
+
+export async function withPackLock<T>(fn: () => Promise<T>, targetRepo = repository): Promise<T> {
+  const lockDir = join(sharedLockRoot(), `framekit-npm-pack-${createHash("sha256").update(targetRepo).digest("hex").slice(0, 12)}.lock`);
   const deadline = Date.now() + 120_000;
   while (true) {
     try {
       await mkdir(lockDir);
+      await writeFile(join(lockDir, "owner.json"), JSON.stringify({ pid: process.pid, startedAt: Date.now() }));
       break;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST" || Date.now() >= deadline) throw error;
+      await clearIfStale(lockDir);
       await new Promise(resolve => setTimeout(resolve, 100));
     }
   }
