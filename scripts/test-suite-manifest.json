@@ -4026,6 +4026,24 @@
       "network": "none"
     },
     {
+      "path": "tests/tooling/ci/npm-recovery.test.mjs",
+      "owner": "scripts",
+      "reviewed": true,
+      "tags": [
+        "unit",
+        "documentation"
+      ],
+      "evidence": "unit",
+      "dependsOn": [
+        "scripts"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/tooling/ci/pr-reconciliation-batch.test.mjs",
       "owner": "scripts",
       "tags": [
