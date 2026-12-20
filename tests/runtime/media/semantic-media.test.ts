@@ -1251,3 +1251,42 @@ test("MCP rejects unbound native sources before inspection while named snapshots
     await server.close();
   }
 });
+
+test("sampled visual observations retain coverage, reject corrupt cache, respect cancellation and changed configuration", async () => {
+  const { adapter } = semanticFixture();
+  const store = new InMemorySemanticMediaIndexStore();
+  let count = 0;
+  const create = (intervalSeconds: number) => {
+    const descriptor = { id: "local", provider: "fixture", version: "1", model: "mock", configurationDigest: String(intervalSeconds) };
+    return new AgentVideoRuntime(adapter, { semanticMediaIndexStore: store, visualAnalyzer: {
+      descriptor,
+      async analyze({ media, project }, _, signal) {
+        signal?.throwIfAborted();
+        count++;
+        return {
+          provider: descriptor, sourceIdentity: media, revision: project.revision, sourceTimebase: { value: "1", timescale: "1000" },
+          requestedRange: { start: 0, end: 12 }, coverageProvenance: "provider",
+          scenes: [{ id: "s", start: 0, end: intervalSeconds, label: "pouring", confidence: .8 }], subjects: [],
+          keyframes: [{ time: 0, source: "frame:0" }],
+          sampling: { intervalSeconds, maxFrames: 1, framesSampled: 1, observedRange: { start: 0, end: intervalSeconds }, truncated: true, sceneChanges: false },
+        };
+      },
+    } });
+  };
+  const project = await adapter.readProject();
+  const compute = (interval: number, signal?: AbortSignal) => create(interval).understandMediaInProject("media-semantic-1", project, undefined, signal);
+  const first = await compute(1);
+  assert.deepEqual(first.analysis.find(status => status.capability === "visual")?.provenance?.ranges, [{ start: 0, end: 1 }]);
+  await compute(1);
+  assert.equal(count, 1);
+  await compute(2);
+  assert.equal(count, 2);
+  const [record] = await store.list();
+  record!.visual!.scenes[0]!.end = 300;
+  await store.save(record!);
+  await compute(2);
+  assert.equal(count, 3);
+  await assert.rejects(compute(3, AbortSignal.abort()), /abort/i);
+  assert.equal(count, 3);
+  assert.equal((await store.list())[0]?.visual?.sampling?.intervalSeconds, 2);
+});

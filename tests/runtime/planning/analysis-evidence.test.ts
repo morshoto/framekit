@@ -244,3 +244,31 @@ test("runtime-inferred coverage cannot authorize pinned analysis", async () => {
   const legacy = await fixture({ ...understanding, speech: { ...understanding.speech!, coverageProvenance: undefined } });
   await assert.rejects(() => pinAnalysisEvidence(legacy.index, legacy.artifacts, context, fixtureVerifier), /coverage/i);
 });
+
+test("sampled visual evidence is pinnable only within declared coverage with consistent observations", async () => {
+  const visual = {
+    coverageProvenance: "provider" as const, provider, revision, sourceIdentity: source,
+    sourceTimebase: { value: "1", timescale: "1000" }, requestedRange: { start: 0, end: 10 },
+    sampling: { intervalSeconds: 2, maxFrames: 2, framesSampled: 2, sceneChanges: true, truncated: true, observedRange: { start: 0, end: 4 } },
+    scenes: [{ id: "s", start: 0, end: 4, confidence: .7, label: "walking" }],
+    subjects: [{ id: "a", label: "person", start: 0, end: 2, confidence: .9, box: { x: .1, y: .1, width: .4, height: .7 } }],
+    keyframes: [{ time: 0, source: "frame:0" }, { time: 2, source: "frame:1" }],
+  };
+  const record: MediaUnderstanding = { ...understanding, visual, analysis: [{ capability: "visual", status: "analyzed",
+    provenance: { source, analyzer: provider, ranges: [visual.sampling.observedRange] } }] };
+  const { index, artifacts } = await fixture(record);
+  const current = { ...context, kind: "visual" as const };
+  const ref = await pinAnalysisEvidence(index, artifacts, current, fixtureVerifier);
+  assert.equal((await verifyAnalysisEvidence(artifacts, ref, current, fixtureVerifier)).status, "verified");
+  await assert.rejects(pinAnalysisEvidence(index, artifacts, { ...current, range: { start: 0, end: 5 } }, fixtureVerifier), /ANALYSIS_INVALID/);
+  for (const patch of [
+    { provider: { ...provider, model: "other" } }, { sourceIdentity: { ...source, sourceDigest: "other" } },
+    { sampling: { ...visual.sampling, framesSampled: 3 } }, { sampling: { ...visual.sampling, truncated: false } },
+    { scenes: [{ ...visual.scenes[0]!, confidence: 1.01 }] }, { sourceTimebase: { value: "1", timescale: "0" } },
+    { subjects: [{ ...visual.subjects[0]!, box: { x: .8, y: 0, width: .4, height: .7 } }] },
+    { quality: [{ start: 3, end: 5, kind: "shake" as const, confidence: .5, reason: "movement" }] },
+  ]) {
+    await index.save({ ...record, visual: { ...visual, ...patch } });
+    await assert.rejects(pinAnalysisEvidence(index, artifacts, current, fixtureVerifier), /ANALYSIS_INVALID/);
+  }
+});

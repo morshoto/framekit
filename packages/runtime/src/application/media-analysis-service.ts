@@ -37,6 +37,7 @@ import { planRoughCut } from "../planning/rough-cut.js";
 import { bindSpeechAnalysis } from "../speech/analysis.js";
 import { mapSpeechAnalysisToOccurrence } from "../speech/mapping.js";
 import { validateAudioAnalysisPayload, validateAudioAnalysisRange } from "../audio/analysis.js";
+import { validateVisualAnalysis } from "../visual/analysis.js";
 import { canonicalSnapshotDigest } from "../timeline/snapshot-digest.js";
 import { addRationalTimes, parseRational } from "../timeline/rational-time.js";
 
@@ -193,16 +194,16 @@ export class MediaAnalysisService {
     };
   }
 
-  public async analyzeVisual(mediaId: string, range?: TimeRange): Promise<VisualAnalysis> {
+  public async analyzeVisual(mediaId: string, range?: TimeRange, signal?: AbortSignal): Promise<VisualAnalysis> {
     if (!this.options.visualAnalyzer) throw new Error("CAPABILITY_UNAVAILABLE: visual analysis");
     const project = await this.project.inspectProject();
     const media = findMedia(project, mediaId);
-    return this.options.visualAnalyzer.analyze({ project, media }, range);
+    return this.options.visualAnalyzer.analyze({ project, media }, range, signal);
   }
 
-  public async understandMedia(mediaId: string): Promise<MediaUnderstanding> {
+  public async understandMedia(mediaId: string, signal?: AbortSignal): Promise<MediaUnderstanding> {
     const { project, validate } = await this.editorSource(mediaId);
-    return this.understandMediaInProject(mediaId, project, true, validate);
+    return this.understandMediaInProject(mediaId, project, true, validate, signal);
   }
 
   public async understandMediaInProject(
@@ -210,11 +211,14 @@ export class MediaAnalysisService {
     project: ProjectSnapshot,
     attachToLiveContext = false,
     validateBeforePublish?: () => Promise<void>,
+    signal?: AbortSignal,
   ): Promise<MediaUnderstanding> {
+    signal?.throwIfAborted();
     const media = findAnalysisMedia(project, mediaId);
     const cached = await this.loadCachedUnderstanding(project, media);
     if (cached) {
       await validateBeforePublish?.();
+      signal?.throwIfAborted();
       if (attachToLiveContext) this.context.attachMediaUnderstanding(cached);
       return structuredClone(cached);
     }
@@ -230,9 +234,19 @@ export class MediaAnalysisService {
         return result;
       }),
       settle(() => this.options.noiseAnalyzer?.analyze(input)),
-      settle(() => this.options.visualAnalyzer?.analyze(input)),
+      settle(async () => {
+        const analyzer = this.options.visualAnalyzer;
+        if (!analyzer) return undefined;
+        const result = await analyzer.analyze(input, undefined, signal);
+        if (result.sampling || result.coverageProvenance) {
+          if (!analyzer.descriptor) throw new Error("ANALYSIS_INVALID: sampled visual observations require provider identity");
+          validateVisualAnalysis(result, sourceIdentityOf(media), analyzer.descriptor, project.revision);
+        }
+        return result;
+      }),
       settle(() => this.options.metadataAnalyzer?.analyze(input)),
     ]);
+    signal?.throwIfAborted();
     const speech = fulfilledValue(speechResult);
     const audio = fulfilledValue(audioResult);
     const noise = fulfilledValue(noiseResult);
@@ -253,12 +267,13 @@ export class MediaAnalysisService {
         analysisStatus("speech", this.options.speechAnalyzer, sourceIdentity, Boolean(speech), speech?.observedRange ? [speech.observedRange] : [], failureReason(speechResult)),
         analysisStatus("audio", this.options.audioAnalyzer, sourceIdentity, Boolean(audio), audio?.measuredRange ? [audio.measuredRange] : [], failureReason(audioResult)),
         analysisStatus("noise", this.options.noiseAnalyzer, sourceIdentity, Boolean(noise), noise?.affectedRanges, failureReason(noiseResult)),
-        analysisStatus("visual", this.options.visualAnalyzer, sourceIdentity, Boolean(visual), [], failureReason(visualResult)),
+        analysisStatus("visual", this.options.visualAnalyzer, sourceIdentity, Boolean(visual), visual?.sampling ? [visual.sampling.observedRange] : [], failureReason(visualResult)),
         analysisStatus("metadata", this.options.metadataAnalyzer, sourceIdentity, Boolean(metadata), metadata?.usableRanges, failureReason(metadataResult)),
       ],
       analysisRevision: project.revision,
     };
     await validateBeforePublish?.();
+    signal?.throwIfAborted();
     if (attachToLiveContext) this.context.attachMediaUnderstanding(understanding);
     await this.options.semanticMediaIndexStore?.save(understanding);
     return structuredClone(understanding);
@@ -396,7 +411,7 @@ export class MediaAnalysisService {
   }
 
   private async validateCurrentSource(project: ProjectSnapshot, media: MediaContext): Promise<void> {
-    await Promise.all([this.options.speechAnalyzer, this.options.audioAnalyzer]
+    await Promise.all([this.options.speechAnalyzer, this.options.audioAnalyzer, this.options.visualAnalyzer]
       .map((analyzer) => analyzer?.validateSource?.({ project, media })));
   }
 
@@ -409,7 +424,7 @@ export class MediaAnalysisService {
     // A path, media label, or timeline revision alone cannot prove unchanged bytes.
     if (!media.sourceDigest?.trim()) return undefined;
     const cached = await store.load(sourceIdentityOf(media));
-    if (!cached || !cacheMatchesAnalyzers(cached, this.options)) return undefined;
+    if (!cached || !cacheMatchesAnalyzers(cached, this.options) || !sourceVisualIsReusable(cached)) return undefined;
     if (cached.speech && (!coversWholeSource(cached.speech.requestedRange, media.duration)
       || !coversWholeSource(cached.speech.observedRange, media.duration))) return undefined;
     if (!sourceSpeechIsReusable(cached, cached.analysisRevision, project)) return undefined;
@@ -428,6 +443,7 @@ export class MediaAnalysisService {
     rebound.mediaId = media.mediaId;
     rebound.source = media.source;
     rebound.analysisRevision = structuredClone(project.revision);
+    if (rebound.visual?.sampling) rebound.visual.revision = structuredClone(project.revision);
     if (rebound.speech) {
       rebound.speech.mediaId = media.mediaId;
       rebound.speech.sourceIdentity = sourceIdentity;
@@ -444,7 +460,7 @@ export class MediaAnalysisService {
   private async persistedIndexEntries(query: MediaIndexQuery, project: ProjectSnapshot): Promise<MediaIndexEntry[]> {
     const entries = await this.options.semanticMediaIndexStore?.list() ?? [];
     return this.validIndexEntries(entries
-      .filter((entry) => entry.sourceIdentity.sourceDigest?.trim() && sourceAudioIsReusable(entry)
+      .filter((entry) => entry.sourceIdentity.sourceDigest?.trim() && sourceVisualIsReusable(entry) && sourceAudioIsReusable(entry)
         && sourceSpeechIsReusable(entry, entry.analysisRevision, project))
       .map(understandingToIndexEntry)
       .filter((entry) => matchesMediaIndexQuery(entry, query)), project);
@@ -1121,6 +1137,21 @@ function analyzedProvidersMatch(understanding: Pick<MediaUnderstanding, "analysi
 function coversWholeSource(range: TimeRange | undefined, duration: number | undefined): boolean {
   return duration !== undefined && Number.isFinite(duration) && duration > 0
     && range !== undefined && range.start === 0 && range.end === duration;
+}
+
+function sourceVisualIsReusable(record: MediaUnderstanding): boolean {
+  const visual = record.visual;
+  const status = record.analysis.find(item => item.capability === "visual" && item.status === "analyzed");
+  if (!visual?.sampling && !visual?.coverageProvenance) return !status?.provenance?.ranges.length;
+  const provenance = status?.provenance;
+  if (!provenance || !sameMediaSourceIdentity(provenance.source, record.sourceIdentity)) return false;
+  try {
+    validateVisualAnalysis(visual, record.sourceIdentity, provenance.analyzer, record.analysisRevision);
+    const observed = visual.sampling!.observedRange;
+    return provenance.ranges.length === 1 && provenance.ranges[0]?.start === observed.start && provenance.ranges[0].end === observed.end;
+  } catch {
+    return false;
+  }
 }
 
 function cacheMatchesAnalyzers(understanding: MediaUnderstanding, options: RuntimeOptions): boolean {

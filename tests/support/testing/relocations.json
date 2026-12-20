@@ -3339,7 +3339,8 @@
       "\"cached audio payloads cannot bypass analysis validation\"",
       "\"audio requests reject contradictory rational ranges before provider dispatch\"",
       "\"cached and indexed speech reject contradictory original provenance\"",
-      "\"cached speech payloads cannot bypass analysis validation\""
+      "\"cached speech payloads cannot bypass analysis validation\"",
+      "\"sampled visual observations retain coverage, reject corrupt cache, respect cancellation and changed configuration\""
     ],
     "tests/speech/command-analyzer.test.ts": [
       "`${kind} rejects replaced source bytes before starting the provider`",

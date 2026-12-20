@@ -7,10 +7,11 @@ import { sameAnalyzerDescriptor, sameMediaSourceIdentity } from "../domain/media
 import type { AnalyzerDescriptor, MediaSourceIdentity, MediaUnderstanding } from "../domain/media.js";
 import type { ContextRevision, TimeRange } from "../domain/primitives.js";
 import type { ProjectSnapshot } from "../domain/project.js";
+import { validateVisualAnalysis } from "../visual/analysis.js";
 import { bindSpeechAnalysis } from "../speech/analysis.js";
 
 export interface AnalysisEvidenceContext {
-  kind: "speech" | "vad" | "audio";
+  kind: "speech" | "vad" | "audio" | "visual";
   source: MediaSourceIdentity;
   provider: AnalyzerDescriptor;
   revision: ContextRevision;
@@ -104,7 +105,7 @@ function nonempty(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
 function validateContext(context: AnalysisEvidenceContext): void {
-  if (!context || !["speech", "vad", "audio"].includes(context.kind)
+  if (!context || !["speech", "vad", "audio", "visual"].includes(context.kind)
     || !context.source || !nonempty(context.source.mediaId) || !nonempty(context.source.source) || !nonempty(context.source.sourceDigest)
     || !context.provider || !nonempty(context.provider.id) || !nonempty(context.provider.provider)
     || !nonempty(context.provider.version) || (context.kind !== "audio" && !nonempty(context.provider.model)) || !nonempty(context.provider.configurationDigest)
@@ -129,7 +130,10 @@ function validateRecord(record: MediaUnderstanding, context: AnalysisEvidenceCon
     || !Array.isArray(provenance.ranges) || !provenance.ranges.some((candidate) => covers(candidate, context.range))) {
     throw new Error("ANALYSIS_INVALID: missing or conflicting analysis provenance or coverage");
   }
-  if (capability === "speech") {
+  if (capability === "visual") {
+    if (!record.visual || !covers(record.visual.sampling?.observedRange, context.range)) throw new Error("ANALYSIS_INVALID: sampled visual range unavailable");
+    validateVisualAnalysis(record.visual, context.source, context.provider, record.analysisRevision);
+  } else if (capability === "speech") {
     const speech = record.speech;
     if (!speech || speech.coverageProvenance !== "provider" || !speech.provider || !speech.sourceIdentity || !speech.revision || !speech.sourceTimebase
       || !covers(speech.requestedRange, context.range) || !covers(speech.observedRange, context.range)) throw new Error("ANALYSIS_INVALID: speech coverage is incomplete or not provider-reported");
