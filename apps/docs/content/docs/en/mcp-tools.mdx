@@ -1558,6 +1558,7 @@ Save explicitly reviewed words for take comparison only. Use a current takeRevie
 | `timelineId` | `string` | no | — |
 | `occurrenceId` | `string` | no | — |
 | `revision` | `object` | no | Use the entire inspected revision, never just its id. A client binding for revision already includes id, sequence and timestamp. |
+| `visualRef` | `object` | no | Pinned visual evidence for ranking speech-safe alternatives. Omit for speech-only planning. |
 | `speechRef` | `object` | no | Include the complete pinned speech reference when supplied. |
 | `vadRef` | `object` | no | Include the complete pinned VAD reference when supplied. |
 | `audioRef` | `object` | no | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |
@@ -1973,6 +1974,7 @@ Prepare a single-use headless caption preview bound to the reviewed decision pla
 | `timelineId` | `string` | no | — |
 | `occurrenceId` | `string` | no | — |
 | `revision` | `object` | no | Use the entire inspected revision, never just its id. A client binding for revision already includes id, sequence and timestamp. |
+| `visualRef` | `object` | no | Pinned visual evidence for ranking speech-safe alternatives. Omit for speech-only planning. |
 | `speechRef` | `object` | no | Include the complete pinned speech reference when supplied. |
 | `vadRef` | `object` | no | Include the complete pinned VAD reference when supplied. |
 | `audioRef` | `object` | no | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |
@@ -2009,6 +2011,7 @@ Prepare a single-use headless cut preview bound to the reviewed decision plan. F
 | `timelineId` | `string` | no | — |
 | `occurrenceId` | `string` | no | — |
 | `revision` | `object` | no | Use the entire inspected revision, never just its id. A client binding for revision already includes id, sequence and timestamp. |
+| `visualRef` | `object` | no | Pinned visual evidence for ranking speech-safe alternatives. Omit for speech-only planning. |
 | `speechRef` | `object` | no | Include the complete pinned speech reference when supplied. |
 | `vadRef` | `object` | no | Include the complete pinned VAD reference when supplied. |
 | `audioRef` | `object` | no | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |
@@ -2045,6 +2048,7 @@ Prepare a single-use headless music preview bound to the reviewed decision plan.
 | `timelineId` | `string` | no | — |
 | `occurrenceId` | `string` | no | — |
 | `revision` | `object` | no | Use the entire inspected revision, never just its id. A client binding for revision already includes id, sequence and timestamp. |
+| `visualRef` | `object` | no | Pinned visual evidence for ranking speech-safe alternatives. Omit for speech-only planning. |
 | `speechRef` | `object` | no | Include the complete pinned speech reference when supplied. |
 | `vadRef` | `object` | no | Include the complete pinned VAD reference when supplied. |
 | `audioRef` | `object` | no | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |
@@ -2078,6 +2082,7 @@ Create a read-only plan for an existing placed occurrence using the accepted bri
 | `timelineId` | `string` | yes | — |
 | `occurrenceId` | `string` | yes | — |
 | `revision` | `object` | yes | Use the entire inspected revision, never just its id. A client binding for revision already includes id, sequence and timestamp. |
+| `visualRef` | `object` | no | Pinned visual evidence for ranking speech-safe alternatives. Omit for speech-only planning. |
 | `speechRef` | `object` | no | Include the complete pinned speech reference when supplied. |
 | `vadRef` | `object` | no | Include the complete pinned VAD reference when supplied. |
 | `audioRef` | `object` | no | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |
@@ -2142,6 +2147,7 @@ Preview reviewed basic captions in a Framekit-owned headless timeline without ex
 | `timelineId` | `string` | no | — |
 | `occurrenceId` | `string` | no | — |
 | `revision` | `object` | no | Use the entire inspected revision, never just its id. A client binding for revision already includes id, sequence and timestamp. |
+| `visualRef` | `object` | no | Pinned visual evidence for ranking speech-safe alternatives. Omit for speech-only planning. |
 | `speechRef` | `object` | no | Include the complete pinned speech reference when supplied. |
 | `vadRef` | `object` | no | Include the complete pinned VAD reference when supplied. |
 | `audioRef` | `object` | no | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |
@@ -2178,6 +2184,7 @@ Preview one reviewed cut in a contiguous headless primary storyline without exec
 | `timelineId` | `string` | no | — |
 | `occurrenceId` | `string` | no | — |
 | `revision` | `object` | no | Use the entire inspected revision, never just its id. A client binding for revision already includes id, sequence and timestamp. |
+| `visualRef` | `object` | no | Pinned visual evidence for ranking speech-safe alternatives. Omit for speech-only planning. |
 | `speechRef` | `object` | no | Include the complete pinned speech reference when supplied. |
 | `vadRef` | `object` | no | Include the complete pinned VAD reference when supplied. |
 | `audioRef` | `object` | no | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |
@@ -2214,6 +2221,7 @@ Preview the exact reviewed music proposal in the Framekit-owned headless timelin
 | `timelineId` | `string` | no | — |
 | `occurrenceId` | `string` | no | — |
 | `revision` | `object` | no | Use the entire inspected revision, never just its id. A client binding for revision already includes id, sequence and timestamp. |
+| `visualRef` | `object` | no | Pinned visual evidence for ranking speech-safe alternatives. Omit for speech-only planning. |
 | `speechRef` | `object` | no | Include the complete pinned speech reference when supplied. |
 | `vadRef` | `object` | no | Include the complete pinned VAD reference when supplied. |
 | `audioRef` | `object` | no | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |

@@ -1,5 +1,5 @@
 {/* 出荷される MCP ツールスキーマと CLI コマンド定義から自動生成されています。更新するには `pnpm run docs:generate-reference` を実行してください。 */}
-{/* English SHA-256: f0d3ce5a49739c6700187cfff84af8a0dda35ff01111bd0c9ee1b41ea881bbc6 */}
+{/* English SHA-256: cab3d3cffcd65a7628379bca2936942819e26ac011c9e1284eeeaa8672a45501 */}
 
 ## 利用可能な機能を調べる
 
@@ -1559,6 +1559,7 @@ Save explicitly reviewed words for take comparison only. Use a current takeRevie
 | `timelineId` | `string` | いいえ | — |
 | `occurrenceId` | `string` | いいえ | — |
 | `revision` | `object` | いいえ | Use the entire inspected revision, never just its id. A client binding for revision already includes id, sequence and timestamp. |
+| `visualRef` | `object` | いいえ | Pinned visual evidence for ranking speech-safe alternatives. Omit for speech-only planning. |
 | `speechRef` | `object` | いいえ | Include the complete pinned speech reference when supplied. |
 | `vadRef` | `object` | いいえ | Include the complete pinned VAD reference when supplied. |
 | `audioRef` | `object` | いいえ | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |
@@ -1974,6 +1975,7 @@ Prepare a single-use headless caption preview bound to the reviewed decision pla
 | `timelineId` | `string` | いいえ | — |
 | `occurrenceId` | `string` | いいえ | — |
 | `revision` | `object` | いいえ | Use the entire inspected revision, never just its id. A client binding for revision already includes id, sequence and timestamp. |
+| `visualRef` | `object` | いいえ | Pinned visual evidence for ranking speech-safe alternatives. Omit for speech-only planning. |
 | `speechRef` | `object` | いいえ | Include the complete pinned speech reference when supplied. |
 | `vadRef` | `object` | いいえ | Include the complete pinned VAD reference when supplied. |
 | `audioRef` | `object` | いいえ | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |
@@ -2010,6 +2012,7 @@ Prepare a single-use headless cut preview bound to the reviewed decision plan. F
 | `timelineId` | `string` | いいえ | — |
 | `occurrenceId` | `string` | いいえ | — |
 | `revision` | `object` | いいえ | Use the entire inspected revision, never just its id. A client binding for revision already includes id, sequence and timestamp. |
+| `visualRef` | `object` | いいえ | Pinned visual evidence for ranking speech-safe alternatives. Omit for speech-only planning. |
 | `speechRef` | `object` | いいえ | Include the complete pinned speech reference when supplied. |
 | `vadRef` | `object` | いいえ | Include the complete pinned VAD reference when supplied. |
 | `audioRef` | `object` | いいえ | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |
@@ -2046,6 +2049,7 @@ Prepare a single-use headless music preview bound to the reviewed decision plan.
 | `timelineId` | `string` | いいえ | — |
 | `occurrenceId` | `string` | いいえ | — |
 | `revision` | `object` | いいえ | Use the entire inspected revision, never just its id. A client binding for revision already includes id, sequence and timestamp. |
+| `visualRef` | `object` | いいえ | Pinned visual evidence for ranking speech-safe alternatives. Omit for speech-only planning. |
 | `speechRef` | `object` | いいえ | Include the complete pinned speech reference when supplied. |
 | `vadRef` | `object` | いいえ | Include the complete pinned VAD reference when supplied. |
 | `audioRef` | `object` | いいえ | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |
@@ -2079,6 +2083,7 @@ Create a read-only plan for an existing placed occurrence using the accepted bri
 | `timelineId` | `string` | はい | — |
 | `occurrenceId` | `string` | はい | — |
 | `revision` | `object` | はい | Use the entire inspected revision, never just its id. A client binding for revision already includes id, sequence and timestamp. |
+| `visualRef` | `object` | いいえ | Pinned visual evidence for ranking speech-safe alternatives. Omit for speech-only planning. |
 | `speechRef` | `object` | いいえ | Include the complete pinned speech reference when supplied. |
 | `vadRef` | `object` | いいえ | Include the complete pinned VAD reference when supplied. |
 | `audioRef` | `object` | いいえ | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |
@@ -2143,6 +2148,7 @@ Preview reviewed basic captions in a Framekit-owned headless timeline without ex
 | `timelineId` | `string` | いいえ | — |
 | `occurrenceId` | `string` | いいえ | — |
 | `revision` | `object` | いいえ | Use the entire inspected revision, never just its id. A client binding for revision already includes id, sequence and timestamp. |
+| `visualRef` | `object` | いいえ | Pinned visual evidence for ranking speech-safe alternatives. Omit for speech-only planning. |
 | `speechRef` | `object` | いいえ | Include the complete pinned speech reference when supplied. |
 | `vadRef` | `object` | いいえ | Include the complete pinned VAD reference when supplied. |
 | `audioRef` | `object` | いいえ | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |
@@ -2179,6 +2185,7 @@ Preview one reviewed cut in a contiguous headless primary storyline without exec
 | `timelineId` | `string` | いいえ | — |
 | `occurrenceId` | `string` | いいえ | — |
 | `revision` | `object` | いいえ | Use the entire inspected revision, never just its id. A client binding for revision already includes id, sequence and timestamp. |
+| `visualRef` | `object` | いいえ | Pinned visual evidence for ranking speech-safe alternatives. Omit for speech-only planning. |
 | `speechRef` | `object` | いいえ | Include the complete pinned speech reference when supplied. |
 | `vadRef` | `object` | いいえ | Include the complete pinned VAD reference when supplied. |
 | `audioRef` | `object` | いいえ | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |
@@ -2215,6 +2222,7 @@ Preview the exact reviewed music proposal in the Framekit-owned headless timelin
 | `timelineId` | `string` | いいえ | — |
 | `occurrenceId` | `string` | いいえ | — |
 | `revision` | `object` | いいえ | Use the entire inspected revision, never just its id. A client binding for revision already includes id, sequence and timestamp. |
+| `visualRef` | `object` | いいえ | Pinned visual evidence for ranking speech-safe alternatives. Omit for speech-only planning. |
 | `speechRef` | `object` | いいえ | Include the complete pinned speech reference when supplied. |
 | `vadRef` | `object` | いいえ | Include the complete pinned VAD reference when supplied. |
 | `audioRef` | `object` | いいえ | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |

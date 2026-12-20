@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import { speechReviewKey, type JsonSpeechReviewStore, type ReviewedSpeech, assertBriefSourceCoverage, assertCurrentAcceptedBrief, createEditDecisionPlan, sameAnalyzerDescriptor } from "@framekit/runtime";
 import type { MusicLevelReader, AnalysisArtifactStore, AnalysisEvidenceContext, AnalysisRef, AnalysisSourceVerifier, CreativeBriefStore, EditDecisionPlan, EditDecisionPlanRequest, EditDecisionPlanResult, ProjectSnapshot, ProjectStore, SemanticMediaIndexStore, MediaUnderstanding, AnalyzerDescriptor } from "@framekit/runtime";
 
-export type HeadlessDecisionRequest = Omit<EditDecisionPlanRequest, "reviewedSpeech" | "snapshot" | "brief" | "accepted" | "speechContext" | "vadContext" | "audioContext">;
+export type HeadlessDecisionRequest = Omit<EditDecisionPlanRequest, "reviewedSpeech" | "snapshot" | "brief" | "accepted" | "visualContext" | "speechContext" | "vadContext" | "audioContext">;
 
 /** Read-only proposal; it neither approves nor executes any editor operation. */
 export class HeadlessDecisionPlanService {
@@ -61,7 +61,7 @@ export class HeadlessDecisionPlanService {
       const current = key && this.options.reviews ? await this.options.reviews.read(key) : undefined;
       const reviewedSpeech = candidate ?? current;
       const result = await createEditDecisionPlan({ ...input, reviewedSpeech, snapshot: before, brief: brief.brief, accepted: brief.accepted,
-        speechContext: context(input.speechRef), vadContext: context(input.vadRef), audioContext: context(input.audioRef),
+        visualContext: context(input.visualRef), speechContext: context(input.speechRef), vadContext: context(input.vadRef), audioContext: context(input.audioRef),
       }, this.options.artifacts, this.options.verifySource, store, this.options.readMusicLevels);
       if (result.status !== "available" && result.code !== "EMPTY_TIMELINE") return result;
       const drift = await this.verifyPlanStability(input, before, store, brief.accepted);
@@ -154,7 +154,7 @@ export class HeadlessDecisionPlanService {
     assertBriefSourceCoverage(plan.acceptedBrief, brief.brief, snapshot.media);
     await this.assertCurrentEvidence(input);
     const sources = [plan.source, ...brief.brief.sourceCoverage.map((item) => snapshot.media.find((source) => source.mediaId === item.sourceId)!),
-      ...[input.speechRef, input.vadRef, input.audioRef].flatMap((ref) => ref ? [ref.source] : []), ...(input.music.music ? [input.music.music] : [])];
+      ...[input.speechRef, input.vadRef, input.audioRef, input.visualRef].flatMap((ref) => ref ? [ref.source] : []), ...(input.music.music ? [input.music.music] : [])];
     for (const source of sources) await this.options.verifySource(source);
     await this.assertCurrentEvidence(input);
     await assertCurrentAcceptedBrief(store, input.projectId, plan.acceptedBrief);
@@ -162,7 +162,7 @@ export class HeadlessDecisionPlanService {
   }
 
   private async assertCurrentProviders(input: HeadlessDecisionRequest): Promise<void> {
-    for (const ref of [input.speechRef, input.vadRef, input.audioRef]) {
+    for (const ref of [input.speechRef, input.vadRef, input.audioRef, input.visualRef]) {
       if (!ref) continue;
       const configured = await this.options.currentProvider(ref.kind);
       if (!configured || !sameAnalyzerDescriptor(configured, ref.provider)) {
@@ -173,7 +173,7 @@ export class HeadlessDecisionPlanService {
 
   private async assertCurrentEvidence(input: HeadlessDecisionRequest) {
     let key: string | undefined;
-    for (const ref of [input.speechRef, input.vadRef, input.audioRef]) {
+    for (const ref of [input.speechRef, input.vadRef, input.audioRef, input.visualRef]) {
       if (!ref) continue;
       const configured = await this.options.currentProvider(ref.kind);
       if (!configured || !sameAnalyzerDescriptor(configured, ref.provider)) {
@@ -186,11 +186,11 @@ export class HeadlessDecisionPlanService {
         throw new Error("ANALYSIS_STALE: pinned artifact digest mismatch");
       }
       const pinned = JSON.parse(Buffer.from(bytes).toString("utf8")) as MediaUnderstanding;
-      const capability = ref.kind === "audio" ? "audio" : "speech";
+      const capability = ref.kind === "visual" ? "visual" : ref.kind === "audio" ? "audio" : "speech";
       if (capability === "speech" && this.options.reviews && !key) key = speechReviewKey(input,pinned);
       const relevant = (record: MediaUnderstanding) => ({ mediaId: record.mediaId, source: record.source, sourceIdentity: record.sourceIdentity, analysisRevision: record.analysisRevision,
         analysis: record.analysis.filter((item) => item.capability === capability),
-        payload: capability === "audio" ? record.audio : record.speech });
+        payload: capability === "visual" ? record.visual : capability === "audio" ? record.audio : record.speech });
       const latest = await this.options.index.load(ref.source);
       if (!latest || !isDeepStrictEqual(relevant(current), relevant(pinned)) || !isDeepStrictEqual(relevant(latest), relevant(pinned))) {
         throw new Error("ANALYSIS_STALE: relevant source analysis changed after pinning");

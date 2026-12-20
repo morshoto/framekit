@@ -1077,6 +1077,17 @@ current project revision.
 Pinning is not an edit approval, native occurrence proof, or proof of an edited
 mix; editing workflows must verify the reference again at their own boundary.
 
+When a placed video has indexed visual observations, pass its pinned
+`visualRef` to `headless.decision.plan` alongside speech and VAD evidence.
+Read `visualRanking` for the ranked removal alternatives. Decisions stay in
+timeline order. Scores start with speech confidence. Motion, a transition or
+close-up detail can lower the preference for a removal. A strong shake or
+refocusing observation can slightly raise it. Review the individual weights,
+source and sequence intervals and sampled observations. A gap or weak scene
+leaves the speech score unchanged. A protected alternative has no score.
+Visual observations cannot create a speech cut. Omit the reference for
+speech-only planning, or reanalyze and pin again if evidence is stale.
+
 Pin speech and audio provider/model revisions with
 `FRAMEKIT_SPEECH_ANALYZER_VERSION` and `FRAMEKIT_AUDIO_ANALYZER_VERSION`.
 To include model identity in speech provenance, set
