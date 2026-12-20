@@ -1210,6 +1210,29 @@
       "network": "none"
     },
     {
+      "path": "tests/adapters/headless/headless-renderer-audio-layers.test.ts",
+      "owner": "packages/runtime",
+      "tags": [
+        "fixture-e2e",
+        "headless",
+        "integration"
+      ],
+      "requires": [
+        "ffmpeg",
+        "ffprobe"
+      ],
+      "reviewed": true,
+      "evidence": "process",
+      "dependsOn": [
+        "packages/runtime",
+        "scripts"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/adapters/headless/headless-renderer.test.ts",
       "owner": "packages/runtime",
       "tags": [
@@ -1517,6 +1540,64 @@
         "any"
       ],
       "network": "none"
+    },
+    {
+      "path": "tests/distribution/package-distribution-install.test.ts",
+      "owner": "apps/mcp-server",
+      "tags": [
+        "fixture-e2e",
+        "integration",
+        "package"
+      ],
+      "requires": [
+        "ffmpeg",
+        "ffprobe",
+        "npm",
+        "pnpm",
+        "python3"
+      ],
+      "reviewed": true,
+      "evidence": "process",
+      "dependsOn": [
+        "apps/cli",
+        "apps/mcp-server",
+        "adapters/final-cut/typescript",
+        "observability/local"
+      ],
+      "platforms": [
+        "darwin",
+        "linux"
+      ],
+      "network": "registry"
+    },
+    {
+      "path": "tests/distribution/package-distribution-media.test.ts",
+      "owner": "apps/mcp-server",
+      "tags": [
+        "fixture-e2e",
+        "integration",
+        "package"
+      ],
+      "requires": [
+        "ffmpeg",
+        "ffprobe",
+        "npm",
+        "pnpm",
+        "python3"
+      ],
+      "reviewed": true,
+      "evidence": "process",
+      "dependsOn": [
+        "apps/cli",
+        "apps/mcp-server",
+        "adapters/final-cut/typescript",
+        "observability/local"
+      ],
+      "platforms": [
+        "darwin",
+        "linux"
+      ],
+      "network": "registry"
     },
     {
       "path": "tests/distribution/package-distribution.test.ts",
@@ -4510,6 +4591,56 @@
       "network": "none"
     },
     {
+      "path": "tests/tooling/native-qa/run-store-inspection.test.ts",
+      "owner": "scripts",
+      "reviewed": true,
+      "tags": [
+        "unit",
+        "integration"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "scripts",
+        "apps/mcp-server",
+        "adapters/final-cut/typescript",
+        "packages/runtime",
+        "packages/testkit"
+      ],
+      "requires": [
+        "mkfifo"
+      ],
+      "platforms": [
+        "darwin",
+        "linux"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/tooling/native-qa/run-store-publisher.test.ts",
+      "owner": "scripts",
+      "reviewed": true,
+      "tags": [
+        "unit",
+        "integration"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "scripts",
+        "apps/mcp-server",
+        "adapters/final-cut/typescript",
+        "packages/runtime",
+        "packages/testkit"
+      ],
+      "requires": [
+        "mkfifo"
+      ],
+      "platforms": [
+        "darwin",
+        "linux"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/tooling/native-qa/run-store.test.ts",
       "owner": "scripts",
       "reviewed": true,
@@ -5531,6 +5662,31 @@
       "platforms": [
         "linux",
         "darwin"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/workflows/rough-cut/review-feedback-decoded.test.ts",
+      "owner": "packages/headless-application",
+      "reviewed": true,
+      "tags": [
+        "fixture-e2e",
+        "headless",
+        "integration"
+      ],
+      "evidence": "process",
+      "dependsOn": [
+        "adapters/headless/typescript",
+        "apps/mcp-server",
+        "packages/headless-application",
+        "packages/runtime"
+      ],
+      "requires": [
+        "ffmpeg",
+        "ffprobe"
+      ],
+      "platforms": [
+        "any"
       ],
       "network": "none"
     },
