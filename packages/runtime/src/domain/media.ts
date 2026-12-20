@@ -380,6 +380,10 @@ export interface AudioMeasurement {
 }
 
 export interface VisualScene {
+  motion?: VisualMotion;
+  framing?: "wide" | "medium" | "close-up";
+  /** A detected discontinuity, not an editorial cut instruction. */
+  cut?: boolean;
   id: string;
   start: number;
   end: number;
@@ -388,6 +392,10 @@ export interface VisualScene {
 }
 
 export interface VisualSubject {
+  /** Normalized display coordinates, origin at top left. */
+  box?: { x: number; y: number; width: number; height: number };
+  /** Optional digest-addressed derived mask, never inline media. */
+  maskDigest?: string;
   id: string;
   label: string;
   confidence: number;
@@ -406,7 +414,36 @@ export interface VisualMotion {
   label?: "static" | "low" | "medium" | "high";
 }
 
+export interface VisualQualityObservation extends TimeRange {
+  kind: "setup" | "focus-hunting" | "shake" | "idle-tail" | "blur";
+  confidence: number;
+  reason: string;
+}
+
+export interface VisualSampling {
+  /** Optional semantic cadence. Only labeled keyframes were described by a model. */
+  semanticIntervalSeconds?: number;
+  semanticFramesSampled?: number;
+  intervalSeconds: number;
+  maxFrames: number;
+  framesSampled: number;
+  observedRange: TimeRange;
+  truncated: boolean;
+  sceneChanges: boolean;
+}
+
 export interface VisualAnalysis {
+  /** Sampled observations are not dense frame coverage. Legacy records remain readable. */
+  coverageProvenance?: "provider";
+  requestedRange?: TimeRange;
+  sourceIdentity?: MediaSourceIdentity;
+  sourceTimebase?: RationalTime;
+  provider?: AnalyzerDescriptor;
+  revision?: ContextRevision;
+  sampling?: VisualSampling;
+  quality?: VisualQualityObservation[];
+  unavailable?: string[];
+  usage?: { wallSeconds: number; peakMemoryBytes: number };
   scenes: VisualScene[];
   subjects: VisualSubject[];
   motion?: VisualMotion;
@@ -504,7 +541,9 @@ export interface NoiseAnalyzer {
 }
 
 export interface VisualAnalyzer {
-  analyze(input: AnalysisInput, range?: TimeRange): Promise<VisualAnalysis>;
+  analyze(input: AnalysisInput, range?: TimeRange, signal?: AbortSignal): Promise<VisualAnalysis>;
+  validateSource?(input: AnalysisInput): Promise<void>;
+  verifyProviderIdentity?(): Promise<void>;
   readonly descriptor?: AnalyzerDescriptor;
 }
 

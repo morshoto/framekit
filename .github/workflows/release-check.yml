@@ -79,7 +79,7 @@ jobs:
                     echo "Release $RELEASE_TAG has already been dispatched. Retry it from its Release run."
                     exit 0
                   fi
-                  gh workflow run release.yml --ref main -f release_tag="$RELEASE_TAG"
+                  gh workflow run release.yml --ref main -f release_tag="$RELEASE_TAG" -f confirm_publish=true -f reason=tagpr -f expected_sha="$GITHUB_SHA"
 
     tagpr-pull-request:
         if: >-

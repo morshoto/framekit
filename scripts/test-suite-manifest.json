@@ -1241,6 +1241,28 @@
       "network": "none"
     },
     {
+      "path": "tests/adapters/headless/source-activity.test.ts",
+      "owner": "adapters/headless/typescript",
+      "reviewed": true,
+      "tags": [
+        "integration",
+        "headless"
+      ],
+      "evidence": "process",
+      "dependsOn": [
+        "packages/runtime",
+        "adapters/headless/typescript"
+      ],
+      "requires": [
+        "ffmpeg",
+        "ffprobe"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/cli/cli-dev-doctor.test.ts",
       "owner": "apps/cli",
       "tags": [
@@ -2245,6 +2267,25 @@
       "network": "none"
     },
     {
+      "path": "tests/runtime/audio/beat-cuts.test.ts",
+      "owner": "packages/runtime",
+      "reviewed": true,
+      "tags": [
+        "unit",
+        "contract"
+      ],
+      "evidence": "unit",
+      "dependsOn": [
+        "packages/runtime",
+        "packages/headless-application"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/runtime/audio/dialogue-normalization.test.ts",
       "owner": "scripts/release",
       "tags": [
@@ -2874,6 +2915,23 @@
       "network": "none"
     },
     {
+      "path": "tests/runtime/planning/action-range.test.ts",
+      "owner": "packages/runtime",
+      "reviewed": true,
+      "tags": [
+        "unit"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "packages/runtime"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/runtime/planning/analysis-evidence.test.ts",
       "owner": "packages/runtime",
       "tags": [
@@ -2888,6 +2946,23 @@
         "adapters/final-cut/typescript",
         "packages/testkit"
       ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/runtime/planning/brief-sequence.test.ts",
+      "owner": "packages/runtime",
+      "reviewed": true,
+      "tags": [
+        "unit"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "packages/runtime"
+      ],
+      "requires": [],
       "platforms": [
         "any"
       ],
@@ -2977,6 +3052,23 @@
         "packages/runtime",
         "packages/testkit"
       ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/runtime/planning/event-search.test.ts",
+      "owner": "packages/runtime",
+      "reviewed": true,
+      "tags": [
+        "unit"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "packages/runtime"
+      ],
+      "requires": [],
       "platforms": [
         "any"
       ],
@@ -4044,6 +4136,25 @@
       "network": "none"
     },
     {
+      "path": "tests/tooling/ci/release-draft.test.ts",
+      "owner": "scripts",
+      "tags": [
+        "fast-integration",
+        "fixture-e2e",
+        "integration"
+      ],
+      "requires": [],
+      "reviewed": true,
+      "evidence": "static",
+      "dependsOn": [
+        "scripts"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/tooling/ci/release-notes-format.test.ts",
       "owner": "scripts",
       "tags": [
@@ -4891,6 +5002,135 @@
       "network": "none"
     },
     {
+      "path": "tests/workflows/rough-cut/beat-alignment.test.ts",
+      "owner": "packages/headless-application",
+      "reviewed": true,
+      "tags": [
+        "integration",
+        "headless"
+      ],
+      "evidence": "process",
+      "dependsOn": [
+        "packages/runtime",
+        "packages/headless-application",
+        "apps/mcp-server",
+        "adapters/headless"
+      ],
+      "requires": [
+        "ffmpeg",
+        "ffprobe"
+      ],
+      "platforms": [
+        "linux",
+        "darwin"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/workflows/rough-cut/headless-branding-mcp.test.ts",
+      "owner": "adapters/final-cut/typescript",
+      "tags": [
+        "fixture-e2e",
+        "headless",
+        "integration"
+      ],
+      "requires": [
+        "ffmpeg",
+        "ffprobe"
+      ],
+      "reviewed": true,
+      "evidence": "process",
+      "dependsOn": [
+        "adapters/final-cut/typescript",
+        "apps/mcp-server",
+        "packages/headless-application",
+        "packages/runtime",
+        "scripts"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/workflows/rough-cut/headless-brief-mcp.test.ts",
+      "owner": "adapters/final-cut/typescript",
+      "tags": [
+        "fixture-e2e",
+        "headless",
+        "integration"
+      ],
+      "requires": [
+        "ffmpeg",
+        "ffprobe"
+      ],
+      "reviewed": true,
+      "evidence": "process",
+      "dependsOn": [
+        "adapters/final-cut/typescript",
+        "apps/mcp-server",
+        "packages/headless-application",
+        "packages/runtime",
+        "scripts"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/workflows/rough-cut/headless-dissolve-mcp.test.ts",
+      "owner": "adapters/final-cut/typescript",
+      "tags": [
+        "fixture-e2e",
+        "headless",
+        "integration"
+      ],
+      "requires": [
+        "ffmpeg",
+        "ffprobe"
+      ],
+      "reviewed": true,
+      "evidence": "process",
+      "dependsOn": [
+        "adapters/final-cut/typescript",
+        "apps/mcp-server",
+        "packages/headless-application",
+        "packages/runtime",
+        "scripts"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/workflows/rough-cut/headless-export-mcp.test.ts",
+      "owner": "adapters/final-cut/typescript",
+      "tags": [
+        "fixture-e2e",
+        "headless",
+        "integration"
+      ],
+      "requires": [
+        "ffmpeg",
+        "ffprobe"
+      ],
+      "reviewed": true,
+      "evidence": "process",
+      "dependsOn": [
+        "adapters/final-cut/typescript",
+        "apps/mcp-server",
+        "packages/headless-application",
+        "packages/runtime",
+        "scripts"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/workflows/rough-cut/headless-interchange-revision.test.ts",
       "owner": "packages/headless-application",
       "reviewed": true,
@@ -4911,7 +5151,215 @@
       "network": "none"
     },
     {
+      "path": "tests/workflows/rough-cut/headless-json-mcp.test.ts",
+      "owner": "adapters/final-cut/typescript",
+      "tags": [
+        "fixture-e2e",
+        "headless",
+        "integration"
+      ],
+      "requires": [
+        "ffmpeg",
+        "ffprobe"
+      ],
+      "reviewed": true,
+      "evidence": "process",
+      "dependsOn": [
+        "adapters/final-cut/typescript",
+        "apps/mcp-server",
+        "packages/headless-application",
+        "packages/runtime",
+        "scripts"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/workflows/rough-cut/headless-mix-mcp.test.ts",
+      "owner": "adapters/final-cut/typescript",
+      "tags": [
+        "fixture-e2e",
+        "headless",
+        "integration"
+      ],
+      "requires": [
+        "ffmpeg",
+        "ffprobe"
+      ],
+      "reviewed": true,
+      "evidence": "process",
+      "dependsOn": [
+        "adapters/final-cut/typescript",
+        "apps/mcp-server",
+        "packages/headless-application",
+        "packages/runtime",
+        "scripts"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/workflows/rough-cut/headless-music-mcp.test.ts",
+      "owner": "adapters/final-cut/typescript",
+      "tags": [
+        "fixture-e2e",
+        "headless",
+        "integration"
+      ],
+      "requires": [
+        "ffmpeg",
+        "ffprobe"
+      ],
+      "reviewed": true,
+      "evidence": "process",
+      "dependsOn": [
+        "adapters/final-cut/typescript",
+        "apps/mcp-server",
+        "packages/headless-application",
+        "packages/runtime",
+        "scripts"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/workflows/rough-cut/headless-planning-mcp.test.ts",
+      "owner": "adapters/final-cut/typescript",
+      "tags": [
+        "fixture-e2e",
+        "headless",
+        "integration"
+      ],
+      "requires": [
+        "ffmpeg",
+        "ffprobe"
+      ],
+      "reviewed": true,
+      "evidence": "process",
+      "dependsOn": [
+        "adapters/final-cut/typescript",
+        "apps/mcp-server",
+        "packages/headless-application",
+        "packages/runtime",
+        "scripts"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/workflows/rough-cut/headless-project-mcp.test.ts",
+      "owner": "adapters/final-cut/typescript",
+      "tags": [
+        "fixture-e2e",
+        "headless",
+        "integration"
+      ],
+      "requires": [
+        "ffmpeg",
+        "ffprobe"
+      ],
+      "reviewed": true,
+      "evidence": "process",
+      "dependsOn": [
+        "adapters/final-cut/typescript",
+        "apps/mcp-server",
+        "packages/headless-application",
+        "packages/runtime",
+        "scripts"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/workflows/rough-cut/headless-render-integrity-mcp.test.ts",
+      "owner": "adapters/final-cut/typescript",
+      "tags": [
+        "fixture-e2e",
+        "headless",
+        "integration"
+      ],
+      "requires": [
+        "ffmpeg",
+        "ffprobe"
+      ],
+      "reviewed": true,
+      "evidence": "process",
+      "dependsOn": [
+        "adapters/final-cut/typescript",
+        "apps/mcp-server",
+        "packages/headless-application",
+        "packages/runtime",
+        "scripts"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/workflows/rough-cut/headless-render-restart-mcp.test.ts",
+      "owner": "adapters/final-cut/typescript",
+      "tags": [
+        "fixture-e2e",
+        "headless",
+        "integration"
+      ],
+      "requires": [
+        "ffmpeg",
+        "ffprobe"
+      ],
+      "reviewed": true,
+      "evidence": "process",
+      "dependsOn": [
+        "adapters/final-cut/typescript",
+        "apps/mcp-server",
+        "packages/headless-application",
+        "packages/runtime",
+        "scripts"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/workflows/rough-cut/headless-review-mcp.test.ts",
+      "owner": "adapters/final-cut/typescript",
+      "tags": [
+        "fixture-e2e",
+        "headless",
+        "integration"
+      ],
+      "requires": [
+        "ffmpeg",
+        "ffprobe"
+      ],
+      "reviewed": true,
+      "evidence": "process",
+      "dependsOn": [
+        "adapters/final-cut/typescript",
+        "apps/mcp-server",
+        "packages/headless-application",
+        "packages/runtime",
+        "scripts"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/workflows/rough-cut/headless-speech-mcp.test.ts",
       "owner": "adapters/final-cut/typescript",
       "tags": [
         "fixture-e2e",

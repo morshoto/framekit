@@ -9,9 +9,10 @@ import { sameAnalyzerDescriptor, sameMediaSourceIdentity } from "../domain/media
 import type { AnalyzerDescriptor, MediaSourceIdentity, MediaUnderstanding } from "../domain/media.js";
 import type { ContextRevision, TimeRange } from "../domain/primitives.js";
 import type { ProjectSnapshot } from "../domain/project.js";
+import { validateVisualAnalysis } from "../visual/analysis.js";
 import { bindSpeechAnalysis } from "../speech/analysis.js";
 
-type DecisionKind = "speech" | "vad" | "audio";
+type DecisionKind = "speech" | "vad" | "audio" | "visual";
 type Kind = DecisionKind | "rhythm" | "musicSemantics";
 export interface AnalysisEvidenceContext<K extends Kind = DecisionKind> {
   kind: K;
@@ -108,7 +109,7 @@ function nonempty(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
 function validateContext(context: AnalysisEvidenceContext<Kind>): void {
-  if (!context || !["speech", "vad", "audio", "rhythm", "musicSemantics"].includes(context.kind)
+  if (!context || !["speech", "vad", "audio", "visual", "rhythm", "musicSemantics"].includes(context.kind)
     || !context.source || !nonempty(context.source.mediaId) || !nonempty(context.source.source) || !nonempty(context.source.sourceDigest)
     || !context.provider || !nonempty(context.provider.id) || !nonempty(context.provider.provider)
     || !nonempty(context.provider.version) || (context.kind !== "audio" && !nonempty(context.provider.model)) || !nonempty(context.provider.configurationDigest)
@@ -133,7 +134,10 @@ function validateRecord(record: MediaUnderstanding, context: AnalysisEvidenceCon
     || !Array.isArray(provenance.ranges) || !provenance.ranges.some((candidate) => covers(candidate, context.range))) {
     throw new Error("ANALYSIS_INVALID: missing or conflicting analysis provenance or coverage");
   }
-  if (capability === "musicSemantics") {
+  if (capability === "visual") {
+    if (!record.visual || !covers(record.visual.sampling?.observedRange, context.range)) throw new Error("ANALYSIS_INVALID: sampled visual range unavailable");
+    validateVisualAnalysis(record.visual, context.source, context.provider, record.analysisRevision);
+  } else if (capability === "musicSemantics") {
     validateMusicFeatures(record.musicSemantics, context.range);
   } else if (capability === "rhythm") {
     validateRhythm(record.rhythm, context.range);

@@ -171,6 +171,14 @@ test('release preflight rejects a dirty source checkout', () => {
 test('release deployment starts only by dispatch from main', async () => {
 	const workflow = await readFile(resolve(repository, '.github/workflows/release.yml'), 'utf8');
 	const prepare = await readFile(resolve(repository, '.github/workflows/release-check.yml'), 'utf8');
+	const { authorizeDispatch } = await import('../../../.github/release/target.mjs' as string);
+	const trusted = 'refs/heads/main';
+	const input = { mode: 'publish-npm', release_tag: 'v0.3.2', expected_sha: 'c'.repeat(40), caller_run_id: '12', confirm_publish: true, reason: 'Resume npm' };
+	for (const mode of ['publish-npm', 'resume-release']) assert.equal(authorizeDispatch({ ...input, mode }, trusted), true);
+	for (const invalid of [{ mode: 'preflight' }, { release_tag: '' }, { caller_run_id: '' }, { expected_sha: '' }, { reason: '' }, { confirm_publish: false }])
+		assert.throws(() => authorizeDispatch({ ...input, ...invalid }, trusted), /RECOVERY_INVALID/);
+	assert.throws(() => authorizeDispatch(input, 'refs/tags/v0.3.2'), /RECOVERY_INVALID/);
+	assert.equal(authorizeDispatch({ ...input, mode: '', caller_run_id: '', release_tag: '', expected_sha: '' }, trusted), false);
 	const triggers = workflow.slice(0, workflow.indexOf('permissions:'));
 	assert.match(triggers, /workflow_dispatch:/);
 	assert.doesNotMatch(triggers, /^    (push|pull_request|release|repository_dispatch):/m);
@@ -208,110 +216,108 @@ test('native release checksum names the portable archive basename', async () => 
 	assert.doesNotMatch(packaging, /shasum -a 256 "\$output_dir\/\$archive_name"/);
 });
 
-test('release verification retries transient npm registry visibility', async () => {
-	const workflow = await readFile(
-		resolve(repository, '.github/workflows/release.yml'),
-		'utf8',
-	);
-	const verification = workflow.slice(
-		workflow.indexOf('name: Verify npm publication'),
-		workflow.indexOf('name: Publish GitHub release'),
-	);
+const publication = () => import('../../../.github/release/publication.mjs' as string);
+const sha = 'a'.repeat(40);
+const identity = { name: '@morshoto/framekit', version: '0.3.3', gitHead: sha, integrity: 'sha512-checked' };
+const absent = { name: identity.name, 'dist-tags': { latest: '0.3.2' }, versions: { '0.3.2': { name: identity.name, version: '0.3.2' } } };
+const record = { ...identity, dist: { integrity: identity.integrity, attestations: { provenance: { predicateType: 'https://slsa.dev/provenance/v1' } } } };
+const present = { ...absent, versions: { ...absent.versions, '0.3.3': record } };
+function operations(reads: unknown[]) {
+	const effects: string[] = [];
+	return {
+		effects, registry: async () => reads.shift(),
+		lifecycle: async () => 'unconfigured', reserved: async () => false,
+		reserve: async () => { effects.push('reserve'); },
+		sleep: async () => { effects.push('wait'); },
+		audit: async () => { effects.push('audit'); },
+	};
+}
 
-	assert.match(verification, /max_attempts=17/);
-	assert.match(verification, /retry_delay_seconds=60/);
-	assert.match(
-		verification,
-		/for attempt in \$\(seq 1 "\$\{max_attempts\}"\)/,
-	);
-	assert.match(
-		verification,
-		/npm view --prefer-online "\$\{package_name\}@\$\{expected_version\}" dist\.integrity/,
-	);
-	assert.match(verification, /No match found for version/);
-	assert.match(verification, /sleep "\$\{retry_delay_seconds\}"/);
+test('release verification retries transient npm registry visibility', async () => {
+	const { decide, verify } = await publication();
+	const io = operations([absent, absent, absent, present]);
+	assert.equal(await decide(identity, io, true), 'latest');
+	assert.deepEqual(io.effects, ['wait', 'reserve']);
+	await verify(identity, io);
+	assert.deepEqual(io.effects, ['wait', 'reserve', 'wait', 'audit']);
+	const concurrent = operations([absent, present, present]);
+	assert.equal(await decide(identity, concurrent, true), '');
+	await verify(identity, concurrent);
+	assert.deepEqual(concurrent.effects, ['wait', 'audit']);
+	const interrupted = { ...operations([absent]), reserved: async () => true };
+	await assert.rejects(decide(identity, interrupted, true), /NPM_PENDING/);
+	assert.deepEqual(interrupted.effects, []);
+	const older = { ...identity, version: '0.3.2' };
+	const newer = { ...present, 'dist-tags': { latest: '0.3.3' }, versions: { '0.3.3': record } };
+	assert.equal(await decide(older, operations([newer, newer]), true), 'recovery-0.3.2');
+	const denied = operations([absent, absent]);
+	await assert.rejects(decide(identity, denied, false), /NPM_AUTHORIZATION/);
+	await assert.rejects(decide(identity, denied, true, false), /NPM_AUTHORIZATION/);
+	assert.deepEqual(denied.effects, []);
+	const recovery = operations([absent, absent]);
+	assert.equal(await decide(identity, recovery, true, true), 'latest');
+	assert.deepEqual(recovery.effects, ['wait', 'reserve']);
+	assert.equal(await decide(identity, operations([present]), true, false), '');
+	const ambiguous = { ...operations([absent, absent]), reserve: async () => { throw new Error('timeout'); } };
+	await assert.rejects(decide(identity, ambiguous, true), /timeout/);
+	assert.deepEqual(ambiguous.effects, ['wait']);
 });
 
 test('release verification allows npm validation time to complete', async () => {
-	const workflow = await readFile(
-		resolve(repository, '.github/workflows/release.yml'),
-		'utf8',
-	);
-	const verification = workflow.slice(
-		workflow.indexOf('name: Verify npm publication'),
-		workflow.indexOf('name: Publish GitHub release'),
-	);
-	const maxAttempts = Number(
-		verification.match(/max_attempts=(\d+)/)?.[1] ?? 0,
-	);
-	const retryDelaySeconds = Number(
-		verification.match(/retry_delay_seconds=(\d+)/)?.[1] ?? 0,
-	);
-
-	assert.ok(maxAttempts > 1, 'verification should retry after publication');
-	assert.ok(
-		(maxAttempts - 1) * retryDelaySeconds >= 16 * 60,
-		'verification should allow npm validation and a safety buffer',
-	);
+	const { verify, attempts, delay } = await publication();
+	assert.equal(attempts, 17);
+	assert.equal(delay, 60_000);
+	const io = operations(Array(attempts).fill(absent));
+	await assert.rejects(verify(identity, io), /NPM_PENDING/);
+	assert.deepEqual(io.effects, Array(16).fill('wait'));
 });
 
 test('release verification treats authenticated npm validation as pending', async () => {
-	const workflow = await readFile(
-		resolve(repository, '.github/workflows/release.yml'),
-		'utf8',
-	);
-	const verification = workflow.slice(
-		workflow.indexOf('name: Verify npm publication'),
-		workflow.indexOf('name: Publish GitHub release'),
-	);
-
-	assert.match(
-		verification,
-		/NPM_LIFECYCLE_TOKEN: \$\{\{ secrets\.NPM_LIFECYCLE_TOKEN \}\}/,
-	);
-	assert.match(
-		verification,
-		/version\/\$\{expected_version\}\/status/,
-	);
-	assert.match(
-		verification,
-		/--oauth2-bearer "\$\{NPM_LIFECYCLE_TOKEN\}"/,
-	);
-	assert.match(
-		verification,
-		/\[ "\$\{lifecycle_status\}" = "validating" \]/,
-	);
-	assert.match(verification, /continue/);
+	const { decide, verify } = await publication();
+	const io = { ...operations([absent]), lifecycle: async () => 'validating' };
+	await assert.rejects(decide(identity, io, true), /NPM_PENDING/);
+	assert.deepEqual(io.effects, []);
+	for (const changed of [{ name: 'wrong' }, { gitHead: 'b'.repeat(40) }, { version: '0.3.4' }, { dist: { ...record.dist, integrity: 'conflict' } }, { dist: { integrity: identity.integrity } }]) {
+		const conflict = operations([{ ...present, versions: { ...present.versions, '0.3.3': { ...record, ...changed } } }]);
+		await assert.rejects(decide(identity, conflict, true), /NPM_(IDENTITY|INTEGRITY|PROVENANCE)/);
+		assert.deepEqual(conflict.effects, []);
+	}
+	const existing = operations([present, present]);
+	assert.equal(await decide(identity, existing, true), '');
+	await verify(identity, existing);
+	assert.deepEqual(existing.effects, ['audit']);
+	await assert.rejects(verify(identity, { ...operations([present]), audit: async () => { throw Error('invalid signature'); } }), /NPM_PROVENANCE/);
 });
 
 test('release lifecycle status requests have a bounded timeout', async () => {
-	const workflow = await readFile(
-		resolve(repository, '.github/workflows/release.yml'),
-		'utf8',
-	);
-	const verification = workflow.slice(
-		workflow.indexOf('name: Verify npm publication'),
-		workflow.indexOf('name: Publish GitHub release'),
-	);
-
-	assert.match(verification, /--max-time 15/);
+	const { jsonRequest } = await publication();
+	for (const status of [401, 403, 404, 429, 500, 503]) {
+		await assert.rejects(jsonRequest('https://example.invalid', '', async (_: string, options: RequestInit) => {
+			assert.ok(options.signal);
+			assert.equal(options.redirect, 'error');
+			return new Response('{}', { status });
+		}), /NPM_REGISTRY/);
+	}
+	await assert.rejects(jsonRequest('https://example.invalid', '', async () => { throw new Error('private'); }), /^Error: NPM_REGISTRY$/);
 });
 
-test('release lifecycle status parsing falls back on malformed responses', async () => {
-	const workflow = await readFile(
-		resolve(repository, '.github/workflows/release.yml'),
-		'utf8',
-	);
-	const verification = workflow.slice(
-		workflow.indexOf('name: Verify npm publication'),
-		workflow.indexOf('name: Publish GitHub release'),
-	);
-
-	assert.match(verification, /if lifecycle_status="\$\(node -e/);
-	assert.match(verification, /try \{/);
-	assert.match(verification, /JSON\.parse\(process\.argv\[1\]\)/);
-	assert.match(verification, /catch \{/);
-	assert.match(verification, /lifecycle_status=""/);
+test('release lifecycle rejects malformed responses and permits explicit registry fallback', async () => {
+	const { decide, verify } = await publication();
+	const io = { ...operations([absent]), lifecycle: async () => undefined };
+	await assert.rejects(decide(identity, io, true), /NPM_LIFECYCLE/);
+	assert.deepEqual(io.effects, []);
+	for (const status of [undefined, 'rejected', 'pending', 'validating', 'absent', 'unknown']) {
+		const io = { ...operations(Array(17).fill(present)), lifecycle: async () => status };
+		await assert.rejects(decide(identity, io, true), /NPM_(LIFECYCLE|PENDING)/);
+		await assert.rejects(verify(identity, io), /NPM_(LIFECYCLE|PENDING)/);
+		assert.ok(io.effects.every(effect => effect === 'wait'));
+	}
+	await verify(identity, { ...operations([present]), lifecycle: async () => 'published' });
+	for (const broken of [undefined, {}, { ...absent, versions: {} }, { ...absent, 'dist-tags': {} }, { ...absent, versions: { ...absent.versions, '0.3.3': null } }]) {
+		const invalid = operations([broken]);
+		await assert.rejects(decide(identity, invalid, true), /NPM_/);
+		assert.deepEqual(invalid.effects, []);
+	}
 });
 
 test('release workflow validates the built MCP server version before publishing', async () => {
@@ -570,14 +576,20 @@ test('artifact deploy still requires Swift policy, checked package and explicit 
 	const workflow = await readFile(resolve(repository, '.github/workflows/release.yml'), 'utf8');
 	const verifier = await readFile(resolve(repository, 'scripts/verify-release-provenance.ts'), 'utf8');
 	assert.ok(verifier.includes('["rev-parse", "--verify", `refs/tags/${releaseTag}^{commit}`]'));
-	assert.match(workflow, /NPM_PUBLISHED: \$\{\{ steps\.npm-status\.outputs\.published \}\}/);
+	assert.match(workflow, /ALLOW_ABSENCE: \$\{\{ steps\.asset-check\.outputs\.allow_absence \}\}/);
+	assert.match(workflow, /group: framekit-npm-deployments\s+queue: max/);
+	assert.match(workflow, /if: steps.plan.outputs.dist_tag != ''/);
+	assert.equal(workflow.match(/npm publish --access public/g)?.length, 1);
+	assert.match(workflow, /--provenance --fetch-retries=0 --tag "\$DIST_TAG"/);
+	assert.match(workflow, /name: Publish GitHub release\s+if: inputs.mode != 'publish-npm'/);
+	assert.match(workflow, /name: Attach checked native assets to draft\s+if: .*inputs.mode != 'publish-npm'/);
 	assert.match(workflow, /build-native:\s+name: Package signed native assets\s+if: needs.resolve.outputs.scope == 'full'/);
 	const deploy = workflow.slice(workflow.indexOf('    deploy:'), workflow.indexOf('    verify-provenance:'));
 	for (const job of ['resolve', 'check-package', 'swift-release-gate']) assert.ok(deploy.includes("needs." + job + ".result == 'success'"));
 	assert.ok(deploy.includes("needs.resolve.outputs.scope == 'artifact-only' && needs.build-native.result == 'skipped'"));
 	assert.ok(deploy.includes("needs.resolve.outputs.scope == 'full' && needs.build-native.result == 'success'"));
 	assert.equal(deploy.match(/if: needs.resolve.outputs.scope == 'full'/g)?.length, 3);
-	const preflight = deploy.indexOf('run: node ../.github/release/scope.mjs package');
+	const preflight = deploy.indexOf('run: node ../.github/release/scope.mjs candidate');
 	assert.ok(preflight > 0 && preflight < deploy.indexOf('npm publish --access public'));
 	assert.match(deploy, /scope.mjs public/);
 });
@@ -709,6 +721,7 @@ esac
 		[join(repository, '.github/release', script + '.mjs'), ...args], {
 			cwd: directory, encoding: 'utf8',
 			env: { PATH: directory + ':' + process.env.PATH, GITHUB_SHA: sha, GITHUB_REPOSITORY: 'mock/project',
+				GITHUB_REF: 'refs/heads/main', DISPATCH_INPUTS: JSON.stringify({ mode: '', release_tag: '', caller_run_id: '', expected_sha: '', confirm_publish: true, reason: 'resume' }),
 				GITHUB_OUTPUT: 'output', GITHUB_STEP_SUMMARY: 'summary', RELEASE: JSON.stringify(release),
 				RELEASE_ID: '7', RELEASE_TAG: tag, RELEASE_SHA: sha, RELEASE_SCOPE: 'artifact-only',
 				TAGPR_PLAN: JSON.stringify({ tag, commit_sha: sha }), ...env },
@@ -727,7 +740,7 @@ esac
 	await assert.rejects(readFile(join(directory, 'output')), { code: 'ENOENT' });
 	const target = run('target', []);
 	assert.equal(target.status, 0, target.stderr);
-	assert.equal(await readFile(join(directory, 'output'), 'utf8'), 'scope=artifact-only\nid=7\ntag=' + tag + '\nsha=' + sha + '\n');
+	assert.equal(await readFile(join(directory, 'output'), 'utf8'), 'draft=VERIFIED\nnotes=VERIFIED\nrecovery=false\nscope=artifact-only\nid=7\ntag=' + tag + '\nsha=' + sha + '\n');
 
 	const files = ['package/package.json', 'package/bin/framekit.mjs',
 		'package/dist-package/apps/mcp-server/src/main.js', 'package/dist-package/apps/mcp-server/src/build-identity.json'];
@@ -749,6 +762,12 @@ esac
 	const published = JSON.stringify({ ...release, draft: false });
 	assert.notEqual(check({ RELEASE: published }).status, 0);
 	assert.equal(check({ RELEASE: published, NPM_PUBLISHED: 'true' }).status, 0);
+	for (const [draft, recovery, expected] of [[false, false, false], [false, true, true], [true, false, true]]) {
+		const env = { RELEASE: draft ? JSON.stringify(release) : published, AUTHORIZED_RECOVERY: String(recovery), GITHUB_OUTPUT: 'scope-result' };
+		await writeFile(join(directory, 'scope-result'), '');
+		assert.equal(run('scope', ['candidate', 'candidate.tgz'], env).status, 0);
+		assert.equal(await readFile(join(directory, 'scope-result'), 'utf8'), 'assets=NOT_REQUIRED\nallow_absence=' + expected + '\n');
+	}
 	assert.notEqual(run('scope', ['public']).status, 0);
 	assert.equal(run('scope', ['public'], { RELEASE: published }).status, 0);
 	for (const env of [{ RELEASE_SCOPE: 'full' }, { RELEASE_SCOPE: 'unknown' }, { NPM_PUBLISHED: '' },
@@ -760,6 +779,53 @@ esac
 		assert.match(run('artifacts', [action, '.', '.'], { RELEASE_SCOPE: 'full' }).stderr, /Conflicting release scope/);
 	}
 	await assert.rejects(readFile(join(directory, 'unexpected')), { code: 'ENOENT' });
+	// Run the workflow's one write command with a private fake executable and no
+	// registry access. Model a lost response, then a brand new run on the same SHA.
+	const digest = 'sha512-' + (await import('node:crypto')).createHash('sha512').update(await readFile(join(directory, 'candidate.tgz'))).digest('base64');
+	await writeFile(join(directory, 'registry.mjs'), `
+		globalThis.fetch = async url => {
+			if (url !== 'https://registry.npmjs.org/@morshoto%2Fframekit') throw Error('Unexpected endpoint');
+			const doc = ${JSON.stringify(absent)};
+			if (process.env.VISIBLE) doc.versions['0.3.3'] = ${JSON.stringify({ ...record, gitHead: sha, dist: { ...record.dist, integrity: digest } })};
+			return new Response(JSON.stringify(doc));
+		};
+	`);
+	await writeFile(join(directory, 'gh'), `#!/bin/sh
+case "$*" in
+  "api --paginate --slurp repos/mock/project/commits/${sha}/statuses?per_page=100")
+    if [ -f reserved ]; then echo '[[{"context":"framekit/npm/v0.3.3"}]]'; else echo '[[]]'; fi ;;
+  "api --method POST repos/mock/project/statuses/${sha} "*)
+    echo reserved >> reserved; echo '{"id":1,"context":"framekit/npm/v0.3.3"}' ;;
+  *) exit 9 ;;
+esac
+`, { mode: 0o755 });
+	await writeFile(join(directory, 'npm'), `#!/bin/sh
+case "$*" in
+  "publish --access public --provenance --fetch-retries=0 --tag latest $RUNNER_TEMP/npm/candidate.tgz") echo called >> writes; exit 1 ;;
+  "install --ignore-scripts --no-audit --no-fund --prefer-online") echo '${JSON.stringify({ packages: { 'node_modules/@morshoto/framekit': { integrity: digest } } })}' >package-lock.json ;;
+  "audit signatures") exit 0 ;;
+  *) exit 8 ;;
+esac
+`, { mode: 0o755 });
+	const publicationRun = (mode: string, extra = {}) => run('publication', [mode, 'candidate.tgz'], {
+		NODE_OPTIONS: '--import=' + new URL('registry.mjs', 'file://' + directory + '/').href,
+		CONFIRM_PUBLISH: 'true', ALLOW_ABSENCE: 'true', GITHUB_OUTPUT: 'journal', ...extra,
+	});
+	const dispatch = publicationRun('plan');
+	assert.equal(dispatch.status, 0, dispatch.stderr);
+	assert.match(await readFile(join(directory, 'journal'), 'utf8'), /dist_tag=latest/);
+	const workflow = await readFile(join(repository, '.github/workflows/release.yml'), 'utf8');
+	const command = workflow.match(/^ +npm publish --access public .*$/m)![0];
+	const write = spawnSync('/bin/bash', ['-c', command], { cwd: directory,
+		env: { PATH: directory, RUNNER_TEMP: directory, DIST_TAG: 'latest' } });
+	assert.equal(write.status, 0);
+	assert.equal(publicationRun('plan').status, 1);
+	assert.match(await readFile(join(directory, 'journal'), 'utf8'), /failure_code=NPM_PENDING/);
+	assert.equal(publicationRun('plan', { VISIBLE: 'true' }).status, 0);
+	assert.equal(publicationRun('verify', { VISIBLE: 'true' }).status, 0);
+	assert.match(await readFile(join(directory, 'journal'), 'utf8'), /provenance=VERIFIED/);
+	assert.equal(await readFile(join(directory, 'reserved'), 'utf8'), 'reserved\n');
+	assert.equal(await readFile(join(directory, 'writes'), 'utf8'), 'called\n');
 });
 
 test('release helper requires verified run evidence on anonymous recovery', async (t) => {

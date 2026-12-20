@@ -247,6 +247,7 @@ test("Phase 0 exposes read/write/diff through MCP stdio", async () => {
         "music.add",
         "music.add.execute",
         "music.add.preview",
+        "music.beat.preview",
         "music.search",
         "project.inspect",
         "project.list",
@@ -301,6 +302,8 @@ test("Phase 0 exposes read/write/diff through MCP stdio", async () => {
         "headless.project.inspect",
         "headless.media.register",
         "headless.media.search",
+        "headless.media.events",
+        "headless.media.assemble",
         "headless.brief.create",
         "headless.brief.inspect",
         "headless.brief.inspect-timeline-coverage",
@@ -522,6 +525,8 @@ test("Phase 0 exposes read/write/diff through MCP stdio", async () => {
     assert.equal(frameMetadata.analysis.subjects[0].label, "person");
     const understanding = await client.callTool({ name: "media.understand", arguments: { mediaId: "media-1" } });
     assert.equal(JSON.parse(textFrom(understanding)).visual.subjects[0].label, "person");
+    const activityOnly = await client.callTool({ name: "media.understand", arguments: { mediaId: "media-1", activityOnly: true } });
+    assert.deepEqual(JSON.parse(textFrom(activityOnly)), { status: "unavailable", reason: "HEADLESS_PROJECT_REQUIRED" });
 
     const diff = await client.callTool({
       name: "edit.diff",

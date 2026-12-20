@@ -10,3 +10,4 @@ export * from "./ffmpeg-render-review.js";
 export * from "./ffmpeg-rhythm.js";
 export * from "./yamnet-music.js";
 export * from "./say-narration.js";
+export * from "./ffmpeg-activity.js";
