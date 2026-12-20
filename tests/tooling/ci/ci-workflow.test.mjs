@@ -39,7 +39,7 @@ test('Docs checks run once and cover production and beta exports', () => {
   const build = exports.steps.find(step => step.uses === './.github/action/docs-build');
   assert.equal(build.with.profile, '${{ matrix.profile }}');
   assert.equal(build.with['browser-test'], "${{ matrix.profile != 'beta' }}");
-  const pages = config('.github/workflows/gh-pages.yml').jobs.build;
+  const pages = config('.github/workflows/release-gh-pages.yml').jobs.build;
   const publish = pages.steps.find(step => step.uses === './.github/action/docs-build');
   assert.equal(publish.with.profile, 'project');
   assert.equal(publish.with['browser-test'], 'false');

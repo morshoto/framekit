@@ -1,8 +1,17 @@
-name: Project status sync
+name: Project status
 
 on:
     issues:
-        types: [opened, reopened, closed, labeled, unlabeled, milestoned, demilestoned]
+        types:
+            [
+                opened,
+                reopened,
+                closed,
+                labeled,
+                unlabeled,
+                milestoned,
+                demilestoned,
+            ]
     workflow_dispatch:
         inputs:
             source:

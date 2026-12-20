@@ -23,24 +23,65 @@ import {
 
 test('draft PRs select progress and ready PRs select review', () => {
 	const pr = {
-		mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN',
-		isDraft: true, checks: [],
+		mergeable: 'MERGEABLE',
+		mergeStateStatus: 'CLEAN',
+		isDraft: true,
+		checks: [],
 	};
 	assert.equal(choosePullRequestStatus(pr), 'In progress');
-	assert.equal(choosePullRequestStatus({ ...pr, isDraft: false }), 'In review');
+	assert.equal(
+		choosePullRequestStatus({ ...pr, isDraft: false }),
+		'In review',
+	);
 });
 
 test('only failed required CI, conflicts, or behind branches select Pending', () => {
-	const pr = { mergeable: 'MERGEABLE', mergeStateStatus: 'BLOCKED', isDraft: false, checks: [] };
+	const pr = {
+		mergeable: 'MERGEABLE',
+		mergeStateStatus: 'BLOCKED',
+		isDraft: false,
+		checks: [],
+	};
 	for (const mergeStateStatus of ['DIRTY', 'BEHIND']) {
-		assert.equal(choosePullRequestStatus({ ...pr, mergeStateStatus }), 'Pending');
+		assert.equal(
+			choosePullRequestStatus({ ...pr, mergeStateStatus }),
+			'Pending',
+		);
 	}
-	assert.equal(choosePullRequestStatus({ ...pr, mergeable: 'CONFLICTING' }), 'Pending');
-	for (const conclusion of ['FAILURE', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE', 'STALE']) {
-		assert.equal(choosePullRequestStatus({ ...pr, checks: [{ required: true, status: 'COMPLETED', conclusion }] }), 'Pending');
+	assert.equal(
+		choosePullRequestStatus({ ...pr, mergeable: 'CONFLICTING' }),
+		'Pending',
+	);
+	for (const conclusion of [
+		'FAILURE',
+		'CANCELLED',
+		'TIMED_OUT',
+		'ACTION_REQUIRED',
+		'STARTUP_FAILURE',
+		'STALE',
+	]) {
+		assert.equal(
+			choosePullRequestStatus({
+				...pr,
+				checks: [{ required: true, status: 'COMPLETED', conclusion }],
+			}),
+			'Pending',
+		);
 	}
-	assert.equal(choosePullRequestStatus({ ...pr, checks: [{ required: true, state: 'ERROR' }] }), 'Pending');
-	assert.equal(choosePullRequestStatus({ ...pr, checks: [{ required: true, state: 'FAILURE' }] }), 'Pending');
+	assert.equal(
+		choosePullRequestStatus({
+			...pr,
+			checks: [{ required: true, state: 'ERROR' }],
+		}),
+		'Pending',
+	);
+	assert.equal(
+		choosePullRequestStatus({
+			...pr,
+			checks: [{ required: true, state: 'FAILURE' }],
+		}),
+		'Pending',
+	);
 	for (const check of [
 		{ required: true, status: 'IN_PROGRESS' },
 		{ required: true, state: 'PENDING' },
@@ -49,7 +90,10 @@ test('only failed required CI, conflicts, or behind branches select Pending', ()
 		{ required: true, status: 'COMPLETED', conclusion: 'SKIPPED' },
 		{ required: true, status: 'COMPLETED', conclusion: 'NEUTRAL' },
 	]) {
-		assert.equal(choosePullRequestStatus({ ...pr, checks: [check] }), 'In review');
+		assert.equal(
+			choosePullRequestStatus({ ...pr, checks: [check] }),
+			'In review',
+		);
 	}
 });
 
@@ -60,12 +104,16 @@ test('issue references include Refs and closing links but exclude other reposito
 		'other/repo#99 https://github.com/other/repo/issues/98 #723',
 		'#99999999999999999999999',
 	].join('\n');
-	assert.deepEqual(extractLinkedIssueNumbers(body, 'morshoto/framekit'), [723, 724, 725, 726]);
+	assert.deepEqual(
+		extractLinkedIssueNumbers(body, 'morshoto/framekit'),
+		[723, 724, 725, 726],
+	);
 });
 
 test('missing reference targets are skipped without hiding real API failures', async () => {
 	const client = createProjectStatusClient({
-		repository: 'morshoto/framekit', token: 'fixture',
+		repository: 'morshoto/framekit',
+		token: 'fixture',
 		fetchImpl: async () => new Response('', { status: 404 }),
 	});
 	assert.equal(await client.readIssue(999, { allowNotFound: true }), null);
@@ -75,22 +123,40 @@ test('missing reference targets are skipped without hiding real API failures', a
 test('project reads retry transient gateway failures but do not retry writes or permanent errors', async () => {
 	let calls = 0;
 	const client = createProjectStatusClient({
-		repository: 'morshoto/framekit', token: 'fixture', sleep: async () => {},
-		fetchImpl: async () => ++calls === 1 ? new Response('', { status: 502 }) : Response.json({ number: 1 }),
+		repository: 'morshoto/framekit',
+		token: 'fixture',
+		sleep: async () => {},
+		fetchImpl: async () =>
+			++calls === 1
+				? new Response('', { status: 502 })
+				: Response.json({ number: 1 }),
 	});
 	assert.equal((await client.readIssue(1)).number, 1);
 	assert.equal(calls, 2);
 	for (const status of [403, 503]) {
 		const methods: string[] = [];
 		const failing = createProjectStatusClient({
-			repository: 'morshoto/framekit', token: 'fixture', sleep: async () => {},
-			fetchImpl: async (_, init) => { methods.push(init?.method ?? 'GET'); return new Response('', { status }); },
+			repository: 'morshoto/framekit',
+			token: 'fixture',
+			sleep: async () => {},
+			fetchImpl: async (_, init) => {
+				methods.push(init?.method ?? 'GET');
+				return new Response('', { status });
+			},
 		});
-		await assert.rejects(failing.readIssue(1), status === 503 ? /server .*exhausted-or-deferred/ : /authorization-or-unknown/);
+		await assert.rejects(
+			failing.readIssue(1),
+			status === 503
+				? /server .*exhausted-or-deferred/
+				: /authorization-or-unknown/,
+		);
 		const reads = Array(status === 503 ? 4 : 1).fill('GET');
 		assert.deepEqual(methods, reads);
 		methods.length = 0;
-		await assert.rejects(failing.setIssueStatusLabel({ number: 1, labels: [] }, 'Pending'), /PARTIAL_STATUS_SYNC/);
+		await assert.rejects(
+			failing.setIssueStatusLabel({ number: 1, labels: [] }, 'Pending'),
+			/PARTIAL_STATUS_SYNC/,
+		);
 		assert.deepEqual(methods, ['POST', ...reads]);
 	}
 });
@@ -98,9 +164,13 @@ test('project reads retry transient gateway failures but do not retry writes or 
 test('project GraphQL queries retry gateway failures without retrying mutations', async () => {
 	const operations: string[] = [];
 	const client = createProjectStatusClient({
-		repository: 'morshoto/framekit', token: 'fixture', sleep: async () => {},
+		repository: 'morshoto/framekit',
+		token: 'fixture',
+		sleep: async () => {},
 		fetchImpl: async (_, init) => {
-			operations.push(JSON.parse(String(init?.body)).query.trim().split(/[\s(]/)[0]);
+			operations.push(
+				JSON.parse(String(init?.body)).query.trim().split(/[\s(]/)[0],
+			);
 			return new Response('', { status: 504 });
 		},
 	});
@@ -108,74 +178,183 @@ test('project GraphQL queries retry gateway failures without retrying mutations'
 	const reads = Array(4).fill('query');
 	assert.deepEqual(operations, reads);
 	operations.length = 0;
-	await assert.rejects(client.setProjectStatus({ id: 'p', statusField: { id: 's', name: 'Status' }, options: new Map([['Pending', 'o']]), items: [] }, 'i', 'Pending', 'Backlog'), /PARTIAL_STATUS_SYNC/);
+	await assert.rejects(
+		client.setProjectStatus(
+			{
+				id: 'p',
+				statusField: { id: 's', name: 'Status' },
+				options: new Map([['Pending', 'o']]),
+				items: [],
+			},
+			'i',
+			'Pending',
+			'Backlog',
+		),
+		/PARTIAL_STATUS_SYNC/,
+	);
 	assert.deepEqual(operations, ['mutation', ...reads]);
 });
 
 test('PR source paginates links/checks, uses current heads and test-merge results, and skips closed PRs', async () => {
-	const pageInfo = (endCursor: string | null = null) => ({ hasNextPage: endCursor !== null, endCursor });
+	const pageInfo = (endCursor: string | null = null) => ({
+		hasNextPage: endCursor !== null,
+		endCursor,
+	});
 	const calls: Array<Record<string, unknown>> = [];
-	const check = (databaseId: number, conclusion: string, required = true) => ({
-		__typename: 'CheckRun', name: 'Tests', databaseId,
-		status: 'COMPLETED', conclusion, required,
+	const check = (
+		databaseId: number,
+		conclusion: string,
+		required = true,
+	) => ({
+		__typename: 'CheckRun',
+		name: 'Tests',
+		databaseId,
+		status: 'COMPLETED',
+		conclusion,
+		required,
 	});
 	const fetchImpl: typeof fetch = async (_input, init) => {
 		const { query, variables } = JSON.parse(String(init?.body));
 		calls.push(variables);
 		let data;
 		if (query.includes('pullRequests(first:')) {
-			data = { repository: { pullRequests: {
-				nodes: [{ number: variables.after ? 21 : 20 }],
-				pageInfo: pageInfo(variables.after ? null : 'pr-page-2'),
-			} } };
+			data = {
+				repository: {
+					pullRequests: {
+						nodes: [{ number: variables.after ? 21 : 20 }],
+						pageInfo: pageInfo(
+							variables.after ? null : 'pr-page-2',
+						),
+					},
+				},
+			};
 		} else if (query.includes('... on StatusCheckRollup')) {
-			data = { node: { contexts: { nodes: [check(3, 'SUCCESS')], pageInfo: pageInfo() } } };
+			data = {
+				node: {
+					contexts: {
+						nodes: [check(3, 'SUCCESS')],
+						pageInfo: pageInfo(),
+					},
+				},
+			};
 		} else if (variables.after === 'link-page-2') {
-			data = { repository: { pullRequest: { closingIssuesReferences: {
-				nodes: [{ number: 12, repository: { nameWithOwner: 'morshoto/framekit' } }],
-				pageInfo: pageInfo(),
-			} } } };
+			data = {
+				repository: {
+					pullRequest: {
+						closingIssuesReferences: {
+							nodes: [
+								{
+									number: 12,
+									repository: {
+										nameWithOwner: 'morshoto/framekit',
+									},
+								},
+							],
+							pageInfo: pageInfo(),
+						},
+					},
+				},
+			};
 		} else if (variables.number === 21) {
 			data = { repository: { pullRequest: { state: 'CLOSED' } } };
 		} else {
 			assert.match(query, /\bisDraft\b/);
-			data = { repository: { pullRequest: {
-				number: 20, state: 'OPEN', isDraft: false, body: 'Refs #8', mergeable: 'MERGEABLE', mergeStateStatus: 'BLOCKED',
-				closingIssuesReferences: { nodes: [
-					{ number: 10, repository: { nameWithOwner: 'morshoto/framekit' } },
-					{ number: 99, repository: { nameWithOwner: 'other/repo' } },
-				], pageInfo: pageInfo('link-page-2') },
-				commits: { nodes: [{ commit: { statusCheckRollup: {
-					id: 'head-rollup', contexts: {
-						nodes: [check(1, 'FAILURE'), check(2, 'FAILURE', false)],
-						pageInfo: pageInfo(),
+			data = {
+				repository: {
+					pullRequest: {
+						number: 20,
+						state: 'OPEN',
+						isDraft: false,
+						body: 'Refs #8',
+						mergeable: 'MERGEABLE',
+						mergeStateStatus: 'BLOCKED',
+						closingIssuesReferences: {
+							nodes: [
+								{
+									number: 10,
+									repository: {
+										nameWithOwner: 'morshoto/framekit',
+									},
+								},
+								{
+									number: 99,
+									repository: { nameWithOwner: 'other/repo' },
+								},
+							],
+							pageInfo: pageInfo('link-page-2'),
+						},
+						commits: {
+							nodes: [
+								{
+									commit: {
+										statusCheckRollup: {
+											id: 'head-rollup',
+											contexts: {
+												nodes: [
+													check(1, 'FAILURE'),
+													check(2, 'FAILURE', false),
+												],
+												pageInfo: pageInfo(),
+											},
+										},
+									},
+								},
+							],
+						},
+						potentialMergeCommit: {
+							statusCheckRollup: {
+								id: 'merge-rollup',
+								contexts: {
+									nodes: [check(2, 'FAILURE')],
+									pageInfo: pageInfo('check-page-2'),
+								},
+							},
+						},
 					},
-				} } }] },
-				potentialMergeCommit: { statusCheckRollup: {
-					id: 'merge-rollup', contexts: {
-						nodes: [check(2, 'FAILURE')], pageInfo: pageInfo('check-page-2'),
-					},
-				} },
-			} } };
+				},
+			};
 		}
 		return Response.json({ data });
 	};
-	const source = createPullRequestStatusSource({ repository: 'morshoto/framekit', token: 'fixture', fetchImpl });
+	const source = createPullRequestStatusSource({
+		repository: 'morshoto/framekit',
+		token: 'fixture',
+		fetchImpl,
+	});
 	const snapshots = await source.readOpenPullRequests();
 	assert.equal(snapshots.length, 1);
 	assert.deepEqual(snapshots[0].issueNumbers, [8, 10, 12]);
 	assert.equal(snapshots[0].isDraft, false);
-	assert.equal(choosePullRequestStatus({ ...snapshots[0], isDraft: true }), 'In progress');
+	assert.equal(
+		choosePullRequestStatus({ ...snapshots[0], isDraft: true }),
+		'In progress',
+	);
 	assert.equal(choosePullRequestStatus(snapshots[0]), 'In review');
 	assert.ok(calls.some((variables) => variables.after === 'pr-page-2'));
 	assert.ok(calls.some((variables) => variables.after === 'link-page-2'));
-	assert.ok(calls.some((variables) => variables.id === 'merge-rollup' && variables.after === 'check-page-2'));
+	assert.ok(
+		calls.some(
+			(variables) =>
+				variables.id === 'merge-rollup' &&
+				variables.after === 'check-page-2',
+		),
+	);
 });
 
 test('PR source fails before status writes if GitHub cannot return complete state', async () => {
-	for (const response of [Response.json({ errors: [{ message: 'insufficient scopes' }] }), new Response('', { status: 503 })]) {
-		const source = createPullRequestStatusSource({ repository: 'morshoto/framekit', token: 'fixture', fetchImpl: async () => response });
-		await assert.rejects(source.readOpenPullRequests(), /GITHUB_GRAPHQL_REQUEST_FAILED/);
+	for (const response of [
+		Response.json({ errors: [{ message: 'insufficient scopes' }] }),
+		new Response('', { status: 503 }),
+	]) {
+		const source = createPullRequestStatusSource({
+			repository: 'morshoto/framekit',
+			token: 'fixture',
+			fetchImpl: async () => response,
+		});
+		await assert.rejects(
+			source.readOpenPullRequests(),
+			/GITHUB_GRAPHQL_REQUEST_FAILED/,
+		);
 	}
 });
 
@@ -184,27 +363,54 @@ test('reconciliation uses current PR state, keeps closed issues Done, and combin
 	const project = { id: 'project', statusField: { id: 'status' }, items: [] };
 	const client = {
 		getProject: async () => project,
-		readIssue: async (number: number) => number === 10 ? null : ({
-			number, node_id: `issue-${number}`, state: number === 9 ? 'closed' : 'open',
-			pull_request: number === 12 ? {} : undefined,
-			labels: [{ name: 'Status: Pending' }],
-		}),
-		projectItemForIssue: (_project: unknown, nodeId: string) => nodeId === 'issue-11' ? undefined : ({
-			id: nodeId, fieldValues: { nodes: [{ field: { id: 'status' }, name: 'Pending' }] },
-		}),
-		setIssueStatusLabel: async (issue: { number: number }, status: string) => {
+		readIssue: async (number: number) =>
+			number === 10
+				? null
+				: {
+						number,
+						node_id: `issue-${number}`,
+						state: number === 9 ? 'closed' : 'open',
+						pull_request: number === 12 ? {} : undefined,
+						labels: [{ name: 'Status: Pending' }],
+					},
+		projectItemForIssue: (_project: unknown, nodeId: string) =>
+			nodeId === 'issue-11'
+				? undefined
+				: {
+						id: nodeId,
+						fieldValues: {
+							nodes: [
+								{ field: { id: 'status' }, name: 'Pending' },
+							],
+						},
+					},
+		setIssueStatusLabel: async (
+			issue: { number: number },
+			status: string,
+		) => {
 			updates.push(`label:${issue.number}:${status}`);
 		},
-		setProjectStatus: async (_project: unknown, item: string, status: string) => {
+		setProjectStatus: async (
+			_project: unknown,
+			item: string,
+			status: string,
+		) => {
 			updates.push(`board:${item}:${status}`);
 			return true;
 		},
 	} as unknown as Parameters<typeof syncPullRequestStatuses>[0]['client'];
 	const pr = {
-		number: 20, issueNumbers: [8, 9, 10, 11, 12], mergeable: 'MERGEABLE',
-		mergeStateStatus: 'CLEAN', isDraft: false, checks: [],
+		number: 20,
+		issueNumbers: [8, 9, 10, 11, 12],
+		mergeable: 'MERGEABLE',
+		mergeStateStatus: 'CLEAN',
+		isDraft: false,
+		checks: [],
 	};
-	let pullRequests = [pr, { ...pr, number: 21, issueNumbers: [8], mergeStateStatus: 'BEHIND' }];
+	let pullRequests = [
+		pr,
+		{ ...pr, number: 21, issueNumbers: [8], mergeStateStatus: 'BEHIND' },
+	];
 	const source = { readOpenPullRequests: async () => pullRequests };
 	await syncPullRequestStatuses({ client, source });
 	assert.deepEqual(updates, ['label:8:Pending', 'board:issue-8:Pending']);
@@ -216,15 +422,28 @@ test('reconciliation uses current PR state, keeps closed issues Done, and combin
 });
 
 test('PR workflow fails visibly when the project token is missing', async () => {
-	const workflow = await readRepositoryFile('.github/action/sync-project-status/action.yml');
-	const guard = workflow.match(/- name: Check project token\n[\s\S]*?run: \|\n([\s\S]*?)\n      env:/)?.[1];
+	const workflow = await readRepositoryFile(
+		'.github/action/sync-project-status/action.yml',
+	);
+	const guard = workflow.match(
+		/- name: Check project token\n[\s\S]*?run: \|\n([\s\S]*?)\n      env:/,
+	)?.[1];
 	assert.ok(guard, 'project token guard must exist');
 	const result = spawnSync('bash', ['-e', '-c', guard], {
-		env: { ...process.env, GH_TOKEN_FRAMEKIT_PJ: '', SOURCE: 'pull-request', GITHUB_OUTPUT: '/dev/null' },
+		env: {
+			...process.env,
+			GH_TOKEN_FRAMEKIT_PJ: '',
+			SOURCE: 'pull-request',
+			GITHUB_OUTPUT: '/dev/null',
+		},
 		encoding: 'utf8',
 	});
 	const issue = spawnSync('bash', ['-e', '-c', guard], {
-		env: { GH_TOKEN_FRAMEKIT_PJ: '', SOURCE: 'issue', GITHUB_OUTPUT: '/dev/null' },
+		env: {
+			GH_TOKEN_FRAMEKIT_PJ: '',
+			SOURCE: 'issue',
+			GITHUB_OUTPUT: '/dev/null',
+		},
 		encoding: 'utf8',
 	});
 	assert.equal(issue.status, 0);
@@ -234,13 +453,24 @@ test('PR workflow fails visibly when the project token is missing', async () => 
 });
 
 test('PR workflow supports manual sync without executing PR code', async () => {
-	const workflow = await readRepositoryFile('.github/workflows/pj-status.yml');
+	const workflow = await readRepositoryFile(
+		'.github/workflows/pj-status.yml',
+	);
 	assert.match(workflow, /^    workflow_dispatch:$/m);
-	assert.match(workflow, /ref: \$\{\{ github\.event\.repository\.default_branch \}\}/);
+	assert.match(
+		workflow,
+		/ref: \$\{\{ github\.event\.repository\.default_branch \}\}/,
+	);
 	assert.match(workflow, /persist-credentials: false/);
 	assert.match(workflow, /vars\.ENABLE_PR_PROJECT_SYNC == 'true'/);
-	assert.match(workflow, /project-token: \$\{\{ secrets\.GH_TOKEN_FRAMEKIT_PJ \}\}/);
-	assert.doesNotMatch(workflow, /pull_request\.head|pnpm install|npm install/);
+	assert.match(
+		workflow,
+		/project-token: \$\{\{ secrets\.GH_TOKEN_FRAMEKIT_PJ \}\}/,
+	);
+	assert.doesNotMatch(
+		workflow,
+		/pull_request\.head|pnpm install|npm install/,
+	);
 });
 
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -282,13 +512,35 @@ test('issue lifecycle assigns the documented default status', () => {
 test('delayed PR label events cannot move an already closed issue out of Done', async () => {
 	const statuses: string[] = [];
 	const client = {
-		getProject: async () => ({ id: 'project', statusField: { id: 'status' } }),
+		getProject: async () => ({
+			id: 'project',
+			statusField: { id: 'status' },
+		}),
 		projectItemForIssue: () => ({ id: 'item', fieldValues: { nodes: [] } }),
-		readIssue: async () => ({ number: 8, node_id: 'issue-8', state: 'closed', labels: [{ name: 'Status: In progress' }] }),
-		setIssueStatusLabel: async (_issue: unknown, status: string) => { statuses.push(status); },
-		setProjectStatus: async (_project: unknown, _item: unknown, status: string) => { statuses.push(status); return true; },
+		readIssue: async () => ({
+			number: 8,
+			node_id: 'issue-8',
+			state: 'closed',
+			labels: [{ name: 'Status: In progress' }],
+		}),
+		setIssueStatusLabel: async (_issue: unknown, status: string) => {
+			statuses.push(status);
+		},
+		setProjectStatus: async (
+			_project: unknown,
+			_item: unknown,
+			status: string,
+		) => {
+			statuses.push(status);
+			return true;
+		},
 	} as unknown as Parameters<typeof syncIssueEvent>[0]['client'];
-	await syncIssueEvent({ client, issue: { number: 8, node_id: 'issue-8', state: 'open' }, action: 'labeled', eventLabel: 'Status: In progress' });
+	await syncIssueEvent({
+		client,
+		issue: { number: 8, node_id: 'issue-8', state: 'open' },
+		action: 'labeled',
+		eventLabel: 'Status: In progress',
+	});
 	assert.deepEqual(statuses, ['Done', 'Done']);
 });
 
@@ -629,12 +881,14 @@ test('backfill seeds matching project issues without importing PRs or other repo
 });
 
 test('workflow uses the dedicated project token and supports event sync plus backfill', async () => {
-	const workflow = await readRepositoryFile('.github/workflows/pj-status.yml');
+	const workflow = await readRepositoryFile(
+		'.github/workflows/pj-status.yml',
+	);
 	assert.match(workflow, /^\s*issues:\s*$/m);
 	assert.match(workflow, /^\s*workflow_dispatch:\s*$/m);
 	assert.match(
 		workflow,
-		/types:\s*\[opened, reopened, closed, labeled, unlabeled, milestoned, demilestoned\]/,
+		/types:\s*\[\s*opened,\s*reopened,\s*closed,\s*labeled,\s*unlabeled,\s*milestoned,\s*demilestoned,?\s*\]/,
 	);
 	assert.match(workflow, /sync-project-status:/);
 	assert.match(
@@ -642,6 +896,9 @@ test('workflow uses the dedicated project token and supports event sync plus bac
 		/github\.event_name == 'workflow_dispatch' [\s\S]*?github\.event_name == 'issues'/,
 	);
 	assert.match(workflow, /inputs\.source == 'issue'/);
-	assert.match(workflow, /project-token:\s*\$\{\{\s*secrets\.GH_TOKEN_FRAMEKIT_PJ\s*\}\}/);
+	assert.match(
+		workflow,
+		/project-token:\s*\$\{\{\s*secrets\.GH_TOKEN_FRAMEKIT_PJ\s*\}\}/,
+	);
 	assert.match(workflow, /cancel-in-progress:\s+false/);
 });
