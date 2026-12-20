@@ -3225,6 +3225,20 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     ));
   });
 
+  registerValidatedTool(server, "music.beat.preview", {
+    description: "Preview rolling an existing cut between adjacent video-only shots onto a measured beat. Supply the artifactDigest from audio.analyze mode rhythm and all required sequence-frame ranges. Review, then use headless.edit.approved-execute only with fresh approval.",
+    inputSchema: z.strictObject({
+      ...briefTargetSchema, artifactDigest: z.string().regex(/^sha256:[a-f0-9]{64}$/), musicOccurrenceId: z.string().min(1),
+      leftId: z.string().min(1), rightId: z.string().min(1), maxShiftFrames: z.number().int().min(1).max(120),
+      protectedRanges: z.array(z.strictObject({ startFrame: z.number().int().nonnegative(), endFrame: z.number().int().positive(),
+        kind: z.enum(["speech", "action"]) })).max(256).describe("Half-open timeline spans. Use [] only if no speech or mandatory action is at risk."),
+    }),
+  }, async input => sessionResult(async () => {
+    const projects = requireHeadlessProjects();
+    if (!projects.previewBeatCut || !options.musicRhythm) return { status: "skipped", reason: "RHYTHM_PROVIDER_MISSING" };
+    return projects.previewBeatCut(input, options.musicRhythm);
+  }));
+
   registerValidatedTool(server, "music.add", {
     description: "Preview adding a searched or imported music bed with placement, gain, and fades; execute the returned token with music.add.execute.",
     inputSchema: musicAddInputSchema,
