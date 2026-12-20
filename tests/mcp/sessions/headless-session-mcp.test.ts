@@ -1104,8 +1104,9 @@ test("headless event search pins visual intervals and refuses stale media or pro
   const index = new InMemorySemanticMediaIndexStore();
   const range = { start: 0, end: 2 };
   let configured = provider;
+  let drift = false; let reads = 0;
   const server = createMcpServer(runtime(), { sessionDirectory: directory,
-    headlessProjects: { open: async () => ({ timeline: initial }) } as never,
+    headlessProjects: { open: async () => ({ timeline: drift && ++reads === 2 ? { ...initial, revision: { ...revision, sequence: 88 } } : initial }) } as never,
     analysisEvidence: { index, artifacts: new InMemoryAnalysisArtifactStore(), currentProvider: () => configured } });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "event-search-test", version: "1" });
@@ -1127,6 +1128,9 @@ test("headless event search pins visual intervals and refuses stale media or pro
     assert.equal(hit.ref.source.sourceDigest, sourceDigest);
     assert.equal(hit.ref.kind, "visual");
     assert.deepEqual([hit.start, hit.end], [0, 2]);
+    drift = true;
+    assert.equal((await client.callTool({ name: "headless.media.events", arguments: args })).isError, true);
+    drift = false;
     configured = { ...provider, model: "new" };
     assert.equal((await search()).events[0].status, "insufficient-evidence");
     configured = provider;

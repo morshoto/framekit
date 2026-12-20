@@ -76,7 +76,8 @@ export async function queryHeadlessEvents(projects: HeadlessProjectWorkflow, sto
   const currentProvider = await storage?.currentProvider("visual");
   if (inputs.length && (!provider || !currentProvider || !sameAnalyzerDescriptor(provider, currentProvider)))
     throw new Error("ANALYSIS_STALE_PROVIDER: refresh visual analysis");
-  if (timelineIrDigest((await projects.open(projectId)).timeline) !== before)
+  const final = (await projects.open(projectId)).timeline;
+  if (!isDeepStrictEqual(final.revision, expectedRevision) || timelineIrDigest(final) !== before)
     throw new Error("STALE_CONTEXT: project changed during event search");
   signal.throwIfAborted();
   return { projectId, sequenceId, revision: expectedRevision, events, unavailable };

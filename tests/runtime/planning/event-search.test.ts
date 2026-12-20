@@ -56,5 +56,8 @@ test("retrieval distinguishes semantic ambiguity and co-occurring subjects from 
   ] };
   const [match, absent] = searchVisualEvents([{ ...item, visual }], ["lifting pot lid", "lifting glass lid"], 3);
   assert.equal(match!.results.length, 1);
+  assert.deepEqual([match!.results[0]!.start, match!.results[0]!.end], [1, 2]);
   assert.equal(absent!.results.length, 0);
+  visual.subjects[0]!.label = "no metal pot";
+  assert.equal(searchVisualEvents([{ ...item, visual }], ["lifting pot lid"], 1)[0]!.results.length, 0);
 });

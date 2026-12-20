@@ -11,6 +11,7 @@ export interface EventEvidence {
   };
 }
 
+const unsupported = /\b(no|not|without|never|unclear|unknown|absent|none)\b/i;
 const stop = new Set("a an the of for from in on by with to into as is are and at show me find footage video shot clips".split(" "));
 function terms(text: string) {
   const words = text.normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
@@ -27,6 +28,9 @@ export function searchVisualEvents(inputs: readonly EventEvidence[], queries: re
   signal?.throwIfAborted();
   if (inputs.length > 32 || !queries.length || queries.length > 12 || !Number.isInteger(k) || k < 1 || k > 10)
     throw new Error("EVENT_QUERY_INVALID: expected up to 32 sources, 1–12 events and k=1–10");
+  const work = inputs.reduce((sum, { visual }) => sum + visual.scenes.length * (1 + visual.subjects.length), 0);
+  if (work * queries.length > 2_000_000)
+    throw new Error("EVENT_QUERY_BUDGET: reduce source collection or event count");
   return queries.map(query => {
     const required = terms(query);
     if (!required.size || query.length > 160) throw new Error("EVENT_QUERY_INVALID: use a concise event phrase");
@@ -41,13 +45,13 @@ export function searchVisualEvents(inputs: readonly EventEvidence[], queries: re
         incomplete = true;
         continue;
       }
-      const subjects = visual.subjects.filter(subject => subject.confidence >= 0.7 && subject.start !== undefined && subject.end !== undefined)
+      const subjects = visual.subjects.filter(subject => subject.confidence >= 0.7 && !unsupported.test(subject.label) && subject.start !== undefined && subject.end !== undefined)
         .map(subject => ({ subject, words: terms(subject.label) }));
       let through = coverage.start;
       for (const scene of [...visual.scenes].sort((a, b) => a.start - b.start)) {
         const { start, end, label, confidence } = scene;
         if (start > through) incomplete = true;
-        if (!label?.trim() || confidence === undefined || confidence < 0.5 || /\b(no|not|without|never|unclear|unknown)\b/i.test(label)) {
+        if (!label?.trim() || confidence === undefined || confidence < 0.5 || unsupported.test(label)) {
           incomplete = true;
           continue;
         }
@@ -63,7 +67,8 @@ export function searchVisualEvents(inputs: readonly EventEvidence[], queries: re
         const matchConfidence = Math.min(confidence, support?.confidence ?? 1);
         const score = 0.85 * matchConfidence + 0.15 * specificity;
         candidates.push({
-          mediaId, sourceDigest, start, end, sourceTimebase, ref, sampling, score, confidence: matchConfidence,
+          mediaId, sourceDigest, start: Math.max(start, support?.start ?? start), end: Math.min(end, support?.end ?? end),
+          sourceTimebase, ref, sampling, score, confidence: matchConfidence,
           observation: scene, ...(support ? { subject: support } : {}), matchedTerms: [...required], uncertainty: [
             "Sampled model description. Verify action boundaries before trimming.",
             ...(sampling.truncated ? ["Incomplete sampling"] : []),
