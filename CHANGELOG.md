@@ -1,5 +1,39 @@
 # Changelog
 
+## [v0.3.3](https://github.com/morshoto/framekit/compare/v0.3.2...v0.3.3) - 2026-12-20
+
+### New Features
+- feat: guide headless MCP tool selection and compare agent traces by @morshoto in https://github.com/morshoto/framekit/pull/1081
+- feat: recommend measured static BGM levels by @morshoto in https://github.com/morshoto/framekit/pull/1082
+- feat: render and verify still overlays and picture-in-picture by @morshoto in https://github.com/morshoto/framekit/pull/1084
+- feat: improve caption readability and timing by @morshoto in https://github.com/morshoto/framekit/pull/1086
+- feat: refine speech cut boundaries by @morshoto in https://github.com/morshoto/framekit/pull/1087
+- feat: preview feedback on verified headless renders by @morshoto in https://github.com/morshoto/framekit/pull/1085
+- feat: apply project brand defaults and logo placement by @morshoto in https://github.com/morshoto/framekit/pull/1088
+- feat: review missing speech in captions by @morshoto in https://github.com/morshoto/framekit/pull/1092
+- feat: shorten reviewed speech pauses by @morshoto in https://github.com/morshoto/framekit/pull/1094
+- fix: clarify required inputs for decision previews by @morshoto in https://github.com/morshoto/framekit/pull/1095
+- feat: compare and select recorded takes by @morshoto in https://github.com/morshoto/framekit/pull/1099
+- Pace the join after a reviewed speech removal by @morshoto in https://github.com/morshoto/framekit/pull/1107
+- fix: preserve reviewed decision inputs across previews by @morshoto in https://github.com/morshoto/framekit/pull/1109
+- feat: flag conflicting speech evidence and review corrections before selecting takes by @morshoto in https://github.com/morshoto/framekit/pull/1112
+### Bug Fixes
+- fix: verify release tags and guard published retries by @morshoto in https://github.com/morshoto/framekit/pull/1070
+- fix: verify tagpr draft association before dispatch by @morshoto in https://github.com/morshoto/framekit/pull/1080
+- fix: preserve speech onset in headless AAC renders by @morshoto in https://github.com/morshoto/framekit/pull/1093
+- fix: measure music with silent overlays by @morshoto in https://github.com/morshoto/framekit/pull/1090
+- fix: recheck delayed main CodeQL evidence by @morshoto in https://github.com/morshoto/framekit/pull/1098
+- fix: isolate playback in paired listening reviews by @morshoto in https://github.com/morshoto/framekit/pull/1097
+- fix: require explicit distribution policy for v0.3.3 and retries by @morshoto in https://github.com/morshoto/framekit/pull/1111
+- fix: use the designated Project 3 secret for status sync by @morshoto in https://github.com/morshoto/framekit/pull/1113
+### Documentation
+- test: benchmark paired editorial quality by @morshoto in https://github.com/morshoto/framekit/pull/1083
+- fix: pin project backfill to trusted default-branch code by @morshoto in https://github.com/morshoto/framekit/pull/1106
+- Benchmark full natural speech and preserve offline reviews by @morshoto in https://github.com/morshoto/framekit/pull/1110
+- refactor: consolidate GitHub Actions before release by @morshoto in https://github.com/morshoto/framekit/pull/1114
+### Other changes
+- refactor: centralize documentation locales and detect stale translations by @morshoto in https://github.com/morshoto/framekit/pull/1089
+
 ## [v0.3.2](https://github.com/morshoto/framekit/compare/v0.3.1...v0.3.2) - 2026-12-19
 
 ### New Features
