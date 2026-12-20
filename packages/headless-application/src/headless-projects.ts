@@ -5,6 +5,7 @@ import { readdir, readFile, rename, writeFile, mkdir, link, unlink, realpath, st
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
   FramekitProjectStore,
+  planBeatCut, type BeatCutRequest, type MusicRhythmIndex,
   ProjectPersistenceError,
   ProjectTransactionError,
   LocalMediaRegistrar,
@@ -164,6 +165,7 @@ export interface HeadlessProjectWorkflow {
     approvedDigests?: { baseDigest: string; resultDigest: string },
   ): Promise<ProjectEditResult & { undoId: string; warnings: string[] }>;
   previewFeedback?: HeadlessProjectService["previewFeedback"];
+  previewBeatCut?: HeadlessProjectService["previewBeatCut"];
   previewApprovedEdit(projectId: string, command: HeadlessProjectEditCommand, sequenceId: string): Promise<Awaited<ReturnType<ProjectTransactionService["preview"]>> & { previewToken: string; warnings: string[] }>;
   executeApprovedEdit(projectId: string, sequenceId: string, previewToken: string, lockedProject?: ProjectStore): Promise<ProjectEditResult & { undoId: string; seriesUndoId?: string; warnings: string[] }>;
   undoEdit(projectId: string, sequenceId: string, undoId: string, expectedRevision: ContextRevision): Promise<HeadlessUndoResult>;
@@ -397,7 +399,7 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
   private readonly storyboard?: StoryboardRenderer;
   private readonly frameExtractor?: RenderedFrameExtractor;
   private readonly clock: () => string;
-  private readonly approvedEdits = new Map<string, { projectId: string; sequenceId: string; command: HeadlessProjectEditCommand; baseDigest: string; resultDigest: string; expiresAt: number; feedback?: ReviewFeedback }>();
+  private readonly approvedEdits = new Map<string, { projectId: string; sequenceId: string; command: HeadlessProjectEditCommand; baseDigest: string; resultDigest: string; expiresAt: number; feedback?: ReviewFeedback; verifyEvidence?: () => Promise<void> }>();
 
   public constructor(options: HeadlessProjectServiceOptions) {
     this.directory = options.directory;
@@ -554,6 +556,42 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
     return { ...preview, previewToken: this.retainPreview(preview) };
   }
 
+  public async previewBeatCut(request: BeatCutRequest & {
+    projectId: string; sequenceId: string; expectedRevision: ContextRevision; artifactDigest: string;
+  }, index: MusicRhythmIndex) {
+    const input = structuredClone(request);
+    const { projectId, sequenceId, expectedRevision, artifactDigest } = input;
+    const { timeline } = await this.open(projectId);
+    if (timeline.sequence.id !== sequenceId || !sameRevision(timeline.revision, expectedRevision)) {
+      throw new Error("STALE_CONTEXT: beat preview requires current sequence and revision");
+    }
+    const bed = timeline.sequence.occurrences.find(o => o.id === input.musicOccurrenceId);
+    const resource = timeline.resources.find(r => r.id === bed?.mediaId);
+    const time = resource?.metadata?.durationTime;
+    if (!resource?.source || resource.sourceKind !== "local-file" || resource.mediaKind !== "audio" || !resource.sourceDigest || !time || !this.mediaProbe) {
+      return { status: "skipped", reason: "REGISTERED_MUSIC_REQUIRED" };
+    }
+    const source = { mediaId: resource.id, source: resource.source, mediaKind: resource.mediaKind, sourceDigest: resource.sourceDigest,
+      duration: Number(time.value) / Number(time.timescale) };
+    const { rhythm, ref } = await index.readPinned(source, expectedRevision, artifactDigest);
+    const plan = planBeatCut(timeline, rhythm, input);
+    if (plan.status !== "preview") return { ...plan, analysisRef: ref };
+    const ids = new Set(timeline.sequence.occurrences.filter(item =>
+      [input.leftId, input.rightId, input.musicOccurrenceId].includes(item.id)).map(item => item.mediaId));
+    const resources = timeline.resources.filter(r => ids.has(r.id));
+    const verifyEvidence = async () => {
+      await new LocalMediaRegistrar(this.store(projectId), this.mediaProbe!).verifyMetadata(resources);
+      const current = await index.readPinned(source, expectedRevision, artifactDigest);
+      if (!isDeepStrictEqual(current.ref, ref)) throw new Error("ANALYSIS_STALE: rhythm changed");
+    };
+    const preview = await this.previewEdit(projectId, { schemaVersion: 1, expectedRevision, operations: plan.operations }, sequenceId);
+    if (!isDeepStrictEqual(preview.before.timeline, timeline)) throw new Error("STALE_CONTEXT: beat preview base changed");
+    await verifyEvidence();
+    const planDigest = "sha256:" + hash(stableJson({ input, ref, plan, base: timelineIrDigest(timeline), result: timelineIrDigest(preview.after.timeline) }));
+    return { ...plan, planDigest, analysisRef: ref, constraints: input, preview,
+      previewToken: this.retainPreview(preview, undefined, verifyEvidence) };
+  }
+
   private async verifyFeedbackArtifact(input: ReviewFeedback, timeline: TimelineIr) {
     const { renderId, expectedRevision, projectId, sequenceId } = input;
     const stale = () => new Error("HEADLESS_FEEDBACK_STALE: re-open the project and review a verified render of the current revision");
@@ -603,13 +641,13 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
       previewToken: this.retainPreview(preview, input) };
   }
 
-  private retainPreview(preview: ProjectEditPreview, feedback?: ReviewFeedback) {
+  private retainPreview(preview: ProjectEditPreview, feedback?: ReviewFeedback, verifyEvidence?: () => Promise<void>) {
     const { projectId, sequenceId } = preview.command.target;
     const now = Date.now();
     for (const [token, entry] of this.approvedEdits) if (entry.expiresAt <= now) this.approvedEdits.delete(token);
     while (this.approvedEdits.size >= 256) this.approvedEdits.delete(this.approvedEdits.keys().next().value!);
     const previewToken = `headless-edit-${randomUUID()}`;
-    this.approvedEdits.set(previewToken, { projectId, sequenceId, feedback: structuredClone(feedback), command: structuredClone(preview.command), baseDigest: timelineIrDigest(preview.before.timeline), resultDigest: timelineIrDigest(preview.after.timeline), expiresAt: now + 10 * 60 * 1000 });
+    this.approvedEdits.set(previewToken, { projectId, sequenceId, verifyEvidence, feedback: structuredClone(feedback), command: structuredClone(preview.command), baseDigest: timelineIrDigest(preview.before.timeline), resultDigest: timelineIrDigest(preview.after.timeline), expiresAt: now + 10 * 60 * 1000 });
     return previewToken;
   }
 
@@ -621,7 +659,7 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
     }
     // Consume synchronously before the first await so concurrent requests cannot reuse the token.
     this.approvedEdits.delete(previewToken);
-    return this.commitEdit(projectId, entry.command, sequenceId, entry, lockedProject, entry.feedback);
+    return this.commitEdit(projectId, entry.command, sequenceId, entry, lockedProject, entry.feedback, entry.verifyEvidence);
   }
 
   public async executeEdit(projectId: string, command: HeadlessProjectEditCommand, sequenceId: string, approvedDigests?: { baseDigest: string; resultDigest: string }, lockedProject?: ProjectStore) {
@@ -629,7 +667,7 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
   }
 
   private async commitEdit(projectId: string, command: HeadlessProjectEditCommand, sequenceId: string,
-    approvedDigests?: { baseDigest: string; resultDigest: string }, lockedProject?: ProjectStore, feedback?: ReviewFeedback) {
+    approvedDigests?: { baseDigest: string; resultDigest: string }, lockedProject?: ProjectStore, feedback?: ReviewFeedback, verifyEvidence?: () => Promise<void>) {
     if (lockedProject && !this.store(projectId).ownsProjectLock(lockedProject)) throw new Error("PROJECT_LOCK_INVALID: project lock is expired or belongs to another project");
     const project = await this.open(projectId);
     const timestamp = this.clock();
@@ -663,6 +701,7 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
       || timelineIrDigest(preview.after.timeline) !== approvedDigests.resultDigest)) {
       throw new Error("HEADLESS_EDIT_PREVIEW_MISMATCH: project or proposed edit differs from the approved preview");
     }
+    await verifyEvidence?.();
     if (feedback) await this.verifyFeedbackArtifact(feedback, preview.before.timeline);
     const prior = feedback?.priorFeedbackUndoId ? await this.feedbackAncestor(feedback, project) : undefined;
     const afterDigest = timelineIrDigest(preview.after.timeline);
