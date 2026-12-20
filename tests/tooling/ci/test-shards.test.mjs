@@ -89,7 +89,7 @@ test('every worker and reconciliation gate is mandatory before CI passed', async
   const aggregate = jobs.test;
   const gate = aggregate.steps.find(step => step.uses === './.github/action/test-aggregate');
   const n = Number(gate.with.count);
-  assert(n > 1);
+  assert.equal(n, 6);
   assert.deepEqual(shards.strategy.matrix.index, Array.from({length:n}, (_, i) => i + 1));
   assert.equal(aggregate.needs, 'test-shards');
   assert.equal(aggregate.if, 'always()');

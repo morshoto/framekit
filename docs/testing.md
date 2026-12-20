@@ -50,7 +50,7 @@ threshold. Compact JSON/JUnit/coverage artifacts retain provenance and failing
 seed diagnostics. Workers upload only the compressed coverage records
 for configured production paths.
 
-PR validation runs four required workers on the same commit. The reviewed
+PR validation runs six required workers on the same commit. The reviewed
 inventory defines membership. Workers assign longer measured files first
 to the least-loaded partition, breaking ties by path and worker number.
 New or unmeasured files use the median duration. To refresh the weights,
