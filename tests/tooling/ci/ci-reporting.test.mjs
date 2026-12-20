@@ -231,6 +231,81 @@ test('shard coverage retains process maps and rejects incomplete, stale or damag
   await merge(1, context);
   for (const [index, report] of expected.entries())
     assert.deepEqual(JSON.parse(await readFile(join(v8, 'shard-1-' + index + '.json'), 'utf8')), report);
+  await rm(v8, { recursive: true, force: true });
+  const shard2 = join(dir, 'shards/deterministic-shard-123-1-2');
+  await mkdir(shard2, { recursive: true });
+  await writeFile(join(shard2, 'all-metadata.json'), JSON.stringify(metadata));
+  await writeFile(join(shard2, 'raw-coverage.json.br'), bytes);
+  await writeFile(join(shard2, 'coverage-manifest.json'), JSON.stringify({
+    ...original,
+    id: { ...original.id, index: 2, count: 2 },
+  }));
+  await writeFile(manifest, JSON.stringify({ ...original, id: { ...original.id, index: 1, count: 2 } }));
+  await merge(2, context);
+  for (const [index, report] of expected.entries()) {
+    assert.deepEqual(JSON.parse(await readFile(join(v8, 'shard-1-' + index + '.json'), 'utf8')), report);
+    assert.deepEqual(JSON.parse(await readFile(join(v8, 'shard-2-' + index + '.json'), 'utf8')), report);
+  }
+  // Regression: a delayed non-winning write rejection across >16 records must reject, not silently drop a file.
+  const { unpackShard } = await import('../../../scripts/ci/shard-coverage.mjs');
+  const manyRecords = Array.from({ length: 20 }, (_, idx) => {
+    const script = structuredClone(raw.result[0]);
+    script.scriptId = String(idx);
+    return JSON.stringify({ result: [script] });
+  }).join('\n') + '\n';
+  const manyBr = join(dir, 'many.json.br');
+  await writeFile(manyBr, brotliCompressSync(manyRecords));
+  const manyOut = join(dir, 'many-out');
+  await mkdir(manyOut, { recursive: true });
+  let writeCount = 0;
+  await assert.rejects(
+    unpackShard({
+      file: manyBr,
+      out: manyOut,
+      meta: { id: { index: 1 }, processes: 20, scripts: 20, rawSha256: createHash('sha256').update(manyRecords).digest('hex') },
+      write: async (target, data, opts) => {
+        const current = ++writeCount;
+        if (current === 2) {
+          await new Promise(resolve => setTimeout(resolve, 25));
+          throw new Error('simulated delayed write failure');
+        }
+        return writeFile(target, data, opts);
+      },
+    }),
+    /simulated delayed write failure/,
+  );
+
+  // Early-failure regression: an immediate first-write rejection followed by a multi-chunk (~3 MB)
+  // second record must not trigger unhandledRejection before batch handlers attach.
+  const hugeMapping = 'a'.repeat(3 * 1024 * 1024);
+  const earlyFailScript = structuredClone(raw.result[0]);
+  const earlyRecords = [
+    JSON.stringify({ result: [earlyFailScript] }),
+    JSON.stringify({ result: [earlyFailScript], padding: hugeMapping }),
+  ].join('\n') + '\n';
+  const earlyBr = join(dir, 'early-fail.json.br');
+  await writeFile(earlyBr, brotliCompressSync(earlyRecords));
+  let unhandled = 0;
+  const onUnhandled = () => { unhandled++; };
+  process.on('unhandledRejection', onUnhandled);
+  try {
+    let n = 0;
+    await assert.rejects(
+      unpackShard({
+        file: earlyBr,
+        out: manyOut,
+        meta: { id: { index: 1 }, processes: 2, scripts: 2, rawSha256: createHash('sha256').update(earlyRecords).digest('hex') },
+        write: () => (++n === 1 ? Promise.reject(new Error('immediate write failure')) : Promise.resolve()),
+      }),
+      /immediate write failure/,
+    );
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(unhandled, 0, 'must not emit unhandledRejection');
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+  }
+  await rm(shard2, { recursive: true, force: true });
+  await writeFile(manifest, JSON.stringify(original));
   const { coverageOwners } = await import('../../../scripts/ci/coverage-report.mjs');
   const summary = { testedSha: context.sha, packages: coverageOwners.map(owner => ({ owner, covered: 3, total: 5 })) };
   for (const folder of [dir, shard]) {

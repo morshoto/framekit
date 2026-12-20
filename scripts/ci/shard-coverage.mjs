@@ -8,6 +8,7 @@ import { pipeline } from 'node:stream/promises';
 import { createInterface } from 'node:readline';
 import { join, relative, resolve, matchesGlob } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { coverageOwners } from './coverage-report.mjs';
 
 const json = async file => JSON.parse(await readFile(file, 'utf8'));
@@ -101,13 +102,49 @@ export async function pack(index, count, ctx) {
   console.log('Coverage inputs:', meta.files, 'processes,', scripts, 'included scripts');
 }
 
+export async function unpackShard({ file, out, meta, write = writeFile }) {
+  let processes = 0, scripts = 0;
+  const rawHash = createHash('sha256');
+  const batch = [];
+  const limit = 16;
+  await pipeline(createReadStream(file), createBrotliDecompress({ chunkSize }), async input => {
+    input.on('data', chunk => rawHash.update(chunk));
+    const lines = createInterface({ input, crlfDelay: Infinity });
+    try {
+      for await (const line of lines) {
+        const report = JSON.parse(line);
+        check(Array.isArray(report?.result) && report.result.length, 'empty process');
+        validateScripts(report.result);
+        scripts += report.result.length;
+        const target = join(out, 'shard-' + meta.id.index + '-' + processes++ + '.json');
+        batch.push([target, line]);
+        if (batch.length >= limit) {
+          await Promise.all(batch.splice(0).map(([fileTarget, data]) => write(fileTarget, data, { flag: 'wx' })));
+        }
+      }
+      if (batch.length) {
+        await Promise.all(batch.splice(0).map(([fileTarget, data]) => write(fileTarget, data, { flag: 'wx' })));
+      }
+    } finally {
+      lines.close();
+    }
+  });
+  check(processes === meta.processes && scripts === meta.scripts && rawHash.digest('hex') === meta.rawSha256, 'incomplete shard ' + meta.id.index);
+  return scripts;
+}
+
+if (!isMainThread && workerData?.kind === 'unpack-shard') {
+  const scripts = await unpackShard(workerData);
+  parentPort.postMessage({ scripts });
+}
+
 export async function merge(count, ctx) {
   check(whole(count), 'shard count');
   const dir = join(ctx.artifacts, 'shards'), out = join(ctx.artifacts, 'test-results/v8');
   const names = (await readdir(dir)).filter(name => name.startsWith('deterministic-shard-'));
   check(names.length === count, 'unexpected shard count');
-  const verified = [];
-  for (let i = 1; i <= count; i++) {
+  const verified = await Promise.all(Array.from({ length: count }, async (_, offset) => {
+    const i = offset + 1;
     const name = 'deterministic-shard-' + ctx.run + '-' + ctx.attempt + '-' + i;
     check(names.includes(name), 'missing shard ' + i);
     const folder = join(dir, name), file = join(folder, payload);
@@ -115,32 +152,19 @@ export async function merge(count, ctx) {
     check(isDeepStrictEqual(meta.id, await identity(folder, i, count, ctx)) &&
       [meta.files, meta.processes, meta.scripts].every(n => Number.isSafeInteger(n) && n > 0) &&
       meta.files >= meta.processes && /^[a-f0-9]{64}$/.test(meta.rawSha256) && (await digest(file)) === meta.sha256, 'stale or corrupt shard ' + i);
-    verified.push({ file, meta });
-  }
+    return { file, meta };
+  }));
   await mkdir(join(ctx.artifacts, 'test-results'), { recursive: true });
   await mkdir(out); // refuse stale coverage from a previous run
-  let total = 0;
-  for (const { file, meta } of verified) {
-    let processes = 0, scripts = 0;
-    const rawHash = createHash('sha256');
-    await pipeline(createReadStream(file), createBrotliDecompress({ chunkSize }), async input => {
-      input.on('data', chunk => rawHash.update(chunk));
-      const lines = createInterface({ input, crlfDelay: Infinity });
-      try {
-        for await (const line of lines) {
-          const report = JSON.parse(line);
-          check(Array.isArray(report?.result) && report.result.length, 'empty process');
-          validateScripts(report.result);
-          scripts += report.result.length;
-          await writeFile(join(out, 'shard-' + meta.id.index + '-' + processes++ + '.json'), line, { flag: 'wx' });
-        }
-      } finally {
-        lines.close();
-      }
-    });
-    check(processes === meta.processes && scripts === meta.scripts && rawHash.digest('hex') === meta.rawSha256, 'incomplete shard ' + meta.id.index);
-    total += scripts;
-  }
+  const counts = verified.length === 1
+    ? [await unpackShard({ ...verified[0], out })]
+    : await Promise.all(verified.map(item => new Promise((resolveWorker, rejectWorker) => {
+      const worker = new Worker(fileURLToPath(import.meta.url), { workerData: { kind: 'unpack-shard', ...item, out } });
+      worker.once('message', msg => resolveWorker(msg.scripts));
+      worker.once('error', rejectWorker);
+      worker.once('exit', code => { if (code !== 0) rejectWorker(Error('COVERAGE_INVALID: worker exited with code ' + code)); });
+    })));
+  const total = counts.reduce((sum, n) => sum + n, 0);
   check(total > 0, 'no measured production scripts');
   console.log('Coverage merged:', count, 'shards,', total, 'included scripts');
 }
@@ -176,7 +200,7 @@ export async function compare(reference, actual, ctx) {
   console.log('Coverage matches:', keys.size, 'files and', a.packages.length, 'packages at', ctx.sha);
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+if (isMainThread && process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
   const ctx = { root: process.cwd(), artifacts: resolve('artifacts'), run: process.env.GITHUB_RUN_ID,
     attempt: process.env.GITHUB_RUN_ATTEMPT, sha: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() };
   const [, , action, arg, n] = process.argv;

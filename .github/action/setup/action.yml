@@ -11,7 +11,7 @@ inputs:
     description: npm registry for publishing
     default: ''
   scope:
-    description: Dependency scope ('all' or 'test' without @framekit/docs)
+    description: Dependency scope ('all', 'test' without @framekit/docs, or 'aggregate' c8-only)
     default: 'all'
 runs:
   using: composite
@@ -32,14 +32,14 @@ runs:
         if [[ ! "$t" =~ ^[0-9]+$ ]]; then t=$(($(date +%s) * 1000)); fi
         echo "node_start=$t" >> "$RUNNER_TEMP/framekit-setup-times"
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-      if: ${{ inputs.scope != 'test' }}
+      if: ${{ inputs.scope == 'all' }}
       with:
         node-version: ${{ inputs.node-version }}
         cache: pnpm
         cache-dependency-path: ${{ inputs.working-directory }}/pnpm-lock.yaml
         registry-url: ${{ inputs.registry-url }}
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-      if: ${{ inputs.scope == 'test' }}
+      if: ${{ inputs.scope != 'all' }}
       with:
         node-version: ${{ inputs.node-version }}
         registry-url: ${{ inputs.registry-url }}
@@ -63,8 +63,15 @@ runs:
         key: test-node-modules-${{ runner.os }}-${{ runner.arch }}-${{ inputs.node-version }}-${{ hashFiles(format('{0}/pnpm-lock.yaml', inputs.working-directory)) }}
         restore-keys: |
           test-node-modules-${{ runner.os }}-${{ runner.arch }}-${{ inputs.node-version }}-
+    - name: Restore aggregate c8 tool
+      id: c8-cache
+      if: ${{ inputs.scope == 'aggregate' }}
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ inputs.working-directory }}/node_modules
+        key: aggregate-c8-${{ runner.os }}-${{ runner.arch }}-${{ inputs.node-version }}-${{ hashFiles(format('{0}/pnpm-lock.yaml', inputs.working-directory)) }}
     - name: Install dependencies
-      if: ${{ inputs.scope != 'test' }}
+      if: ${{ inputs.scope == 'all' }}
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       run: pnpm install --frozen-lockfile
@@ -73,13 +80,24 @@ runs:
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       run: pnpm install --frozen-lockfile --filter '!@framekit/docs'
+    - name: Install aggregate c8 tool
+      if: ${{ inputs.scope == 'aggregate' }}
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: |
+        set -euo pipefail
+        if ! (pnpm install --frozen-lockfile --filter . && pnpm exec c8 --version >/dev/null 2>&1); then
+          rm -rf node_modules
+          pnpm install --frozen-lockfile --filter .
+          pnpm exec c8 --version >/dev/null
+        fi
     - name: Record toolchain and tested commit
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
         PR_HEAD: ${{ github.event.pull_request.head.sha }}
         SETUP_SCOPE: ${{ inputs.scope }}
-        TEST_CACHE_HIT: ${{ steps.test-cache.outputs.cache-hit }}
+        TEST_CACHE_HIT: ${{ steps.test-cache.outputs.cache-hit || steps.c8-cache.outputs.cache-hit }}
       run: |
         end_ms=$(date +%s%3N 2>/dev/null || true)
         if [[ ! "$end_ms" =~ ^[0-9]+$ ]]; then end_ms=$(($(date +%s) * 1000)); fi
