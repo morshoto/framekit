@@ -4,6 +4,8 @@ import { parseRational } from "../timeline/rational-time.js";
 
 interface ActionInput {
   action: VisualScene;
+  onset?: number;
+  activity?: import("../visual/activity.js").ActivityEvidence;
   scenes: VisualScene[];
   quality: VisualQualityObservation[];
   duration: number;
@@ -20,7 +22,7 @@ function equivalent(a: VisualScene, b: VisualScene) {
 const review = (reason: string) => ({ status: "review" as const, reason, reviewRequired: true });
 
 /** Preserve the whole observed action. Never subtract a low-quality interval from its interior. */
-export function proposeActionRange({ action, scenes, duration, frame, speech, quality, margin }: ActionInput) {
+export function proposeActionRange({ action, activity, onset, scenes, duration, frame, speech, quality, margin }: ActionInput) {
   const valid = (r: TimeRange) => r.start >= 0 && r.end > r.start && r.end <= duration;
   if (!Number.isFinite(duration) || !valid(action) || !action.label || !(action.confidence! >= 0.7)
     || !Number.isFinite(margin) || margin < 0 || margin > 2 || speech?.some(r => !valid(r)))
@@ -33,8 +35,11 @@ export function proposeActionRange({ action, scenes, duration, frame, speech, qu
     && equivalent(ordered[first - 1]!, action)) first--;
   while (last + 1 < ordered.length && ordered[last + 1]!.start <= ordered[last]!.end && !ordered[last + 1]!.cut
     && equivalent(ordered[last + 1]!, action)) last++;
-  const protectedAction = { start: ordered[first]!.start, end: Math.max(...ordered.slice(first, last + 1).map(scene => scene.end)) };
-  if (!valid(protectedAction)) return review("Incomplete action coverage.");
+  const observed = { start: ordered[first]!.start, end: Math.max(...ordered.slice(first, last + 1).map(scene => scene.end)) };
+  if (onset !== undefined) observed.start = Math.min(onset, observed.start);
+  const protectedAction = activity ? observedWindow(observed, activity.quiet, duration, activity.frozenQuiet) : observed;
+  if (activity) margin = 0;
+  if (!protectedAction || !valid(protectedAction)) return review("Incomplete action coverage.");
   let clock;
   try { clock = parseRational(frame, "ACTION_CLOCK"); } catch { return review("Invalid frame duration."); }
   const step = Number(clock.value) / Number(clock.timescale);
@@ -69,4 +74,29 @@ export function proposeActionRange({ action, scenes, duration, frame, speech, qu
     protected: { action: protectedAction, speech: [...spans] }, quality, excluded,
     uncertainty: [...(speech ? [] : ["Speech coverage unavailable. Listen before accepting boundaries."]),
       "Sampled descriptions can miss action edges. Check adjoining frames and intentional holds."] };
+}
+
+/** Only propose a continuous active take bracketed by two measured quiet holds.
+ * A caption can linger on a freeze. A lone silent passage is not a boundary. */
+export function observedWindow(action: TimeRange, quiet: TimeRange[], duration: number, frozen: TimeRange[]) {
+  if (![action, ...quiet, ...frozen].every(span => span.start >= 0 && span.start < span.end && span.end <= duration)) return;
+  const holds = quiet.filter(span => frozen.some(still => Math.min(still.end, span.end) - Math.max(still.start, span.start) >= 0.5));
+  const matches = holds.slice(1).flatMap((next, index) => {
+    const start = holds[index]!.end, end = next.start;
+    if (start >= end || start >= action.end || end <= action.start) return [];
+    return [{ start, end }];
+  });
+  const range = matches[0];
+  if (matches.length !== 1 || !range) return;
+  // A quiet section may still contain movement. Never contract a model action
+  // unless the entire removed portion is corroborated by repeated pictures.
+  const frozenThrough = (start: number, end: number) => start >= end
+    || frozen.some(still => still.start <= start && still.end >= end);
+  if (frozenThrough(action.start, range.start) && frozenThrough(range.end, action.end)) return range;
+}
+
+/** The action may have started between the previous semantic sample and this one. */
+export function protectOnset(start: number, interval: number, scenes: readonly { start: number; cut?: boolean }[]) {
+  const lastCut = scenes.reduce((last, scene) => scene.cut && scene.start <= start ? Math.max(last, scene.start) : last, 0);
+  return Math.max(lastCut, start - Math.min(0.5, interval));
 }

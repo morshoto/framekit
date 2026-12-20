@@ -172,6 +172,7 @@ test("Phase 0 exposes read/write/diff through MCP stdio", async () => {
       tools.tools.map((tool) => tool.name).sort(),
       [
         "audio.analyze",
+        "audio.generate",
         "audio.noise.analyze",
         "audio.noise.reduce.execute",
         "audio.noise.reduce.preview",
@@ -244,6 +245,7 @@ test("Phase 0 exposes read/write/diff through MCP stdio", async () => {
         "music.add",
         "music.add.execute",
         "music.add.preview",
+        "music.beat.preview",
         "project.inspect",
         "project.list",
         "project.select",
@@ -519,6 +521,8 @@ test("Phase 0 exposes read/write/diff through MCP stdio", async () => {
     assert.equal(frameMetadata.analysis.subjects[0].label, "person");
     const understanding = await client.callTool({ name: "media.understand", arguments: { mediaId: "media-1" } });
     assert.equal(JSON.parse(textFrom(understanding)).visual.subjects[0].label, "person");
+    const activityOnly = await client.callTool({ name: "media.understand", arguments: { mediaId: "media-1", activityOnly: true } });
+    assert.deepEqual(JSON.parse(textFrom(activityOnly)), { status: "unavailable", reason: "HEADLESS_PROJECT_REQUIRED" });
 
     const diff = await client.callTool({
       name: "edit.diff",

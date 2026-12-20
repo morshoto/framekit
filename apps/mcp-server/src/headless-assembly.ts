@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod/v4";
-import { chooseBriefSequence, type ContextRevision, type RoughCutPlan } from "@framekit/runtime";
+import { chooseBriefSequence, type ActivityAnalyzer, type ContextRevision, type RoughCutPlan } from "@framekit/runtime";
 import { assertCreativeBriefProjectBinding, type HeadlessProjectWorkflow, type HeadlessCreativeBriefService } from "@framekit/headless-application";
 import { queryHeadlessEvents } from "./headless-events.js";
 import type { McpServerOptions } from "./server.js";
@@ -8,13 +8,13 @@ import type { McpServerOptions } from "./server.js";
 const phrase = z.string().trim().min(1).max(160);
 export const assemblyOptions = z.object({
   mediaIds: z.array(z.string().min(1)).min(1).max(32),
-  events: z.array(z.object({ name: phrase, phrases: z.array(phrase).min(1).max(4), optional: z.boolean().optional() }).strict()).min(1).max(12),
+  events: z.array(z.object({ name: phrase, phrases: z.array(phrase).min(1).max(4), optional: z.boolean().optional(), mode: z.enum(["complete", "highlight", "between-holds"]).optional() }).strict()).min(1).max(12),
 }).strict();
 const planner = "framekit.visual-sequence";
 type Target = { projectId: string; sequenceId: string; expectedRevision: ContextRevision };
-type Services = { projects: HeadlessProjectWorkflow; briefs: HeadlessCreativeBriefService; storage: McpServerOptions["analysisEvidence"] };
+type Services = { activity?: ActivityAnalyzer; projects: HeadlessProjectWorkflow; briefs: HeadlessCreativeBriefService; storage: McpServerOptions["analysisEvidence"] };
 
-export async function planSequence({ projects, briefs, storage }: Services, target: Target,
+export async function planSequence({ projects, briefs, storage, activity }: Services, target: Target,
   options: z.infer<typeof assemblyOptions>, signal: AbortSignal) {
   const { record } = await briefs.inspect(target);
   const project = await projects.open(target.projectId);
@@ -25,7 +25,10 @@ export async function planSequence({ projects, briefs, storage }: Services, targ
   if (missing.length) return { status: "needs-input" as const, missing, reason: "Specify search phrases for every required event." };
   const queries = [...new Set(options.events.flatMap(event => event.phrases))];
   if (queries.length > 12) throw new Error("EVENT_QUERY_BUDGET: use up to 12 distinct phrases");
-  const search = await queryHeadlessEvents(projects, storage, { ...target, mediaIds: options.mediaIds, queries, k: 10, selectRanges: true, excludedContent: brief.excludedContent }, signal);
+  const boundedTake = options.events.some(event => event.mode === "between-holds");
+  if (boundedTake && (options.events.length !== 1 || options.mediaIds.length !== 1 || !activity))
+    return { status: "needs-input" as const, reason: "Select a single continuous take with activity analysis available." };
+  const search = await queryHeadlessEvents(projects, storage, { ...target, mediaIds: options.mediaIds, queries, k: 10, selectRanges: true, excludedContent: brief.excludedContent, completePhrases: new Set(options.events.filter(e => e.mode === "complete").flatMap(e => e.phrases)), ...(boundedTake ? { activity } : {}) }, signal);
   const frame = project.timeline.sequence.frameDuration;
   const step = Number(frame.value) / Number(frame.timescale);
   const seconds = (n: number) => Number(BigInt(n) * BigInt(frame.value)) / Number(frame.timescale);
@@ -34,13 +37,21 @@ export async function planSequence({ projects, briefs, storage }: Services, targ
     const candidates = search.events.filter(group => event.phrases.includes(group.query)).flatMap(group => group.results.flatMap(hit => {
       if (!("selection" in hit) || hit.selection.status !== "proposed" || !("range" in hit.selection)) return [];
       const { firstFrame, endFrameExclusive, protected: spans, range } = hit.selection;
-      const protectedStart = Math.min(...[spans.action, ...spans.speech].map(span => Math.floor(span.start / step + 1e-8)));
-      const protectedEnd = Math.max(...[spans.action, ...spans.speech].map(span => Math.ceil(span.end / step - 1e-8)));
+      let protectedStart = Math.min(...[spans.action, ...spans.speech].map(span => Math.floor(span.start / step + 1e-8)));
+      let protectedEnd = Math.max(...[spans.action, ...spans.speech].map(span => Math.ceil(span.end / step - 1e-8)));
+      const highlight = event.mode === "highlight";
+      if (highlight) {
+        // Only an explicitly repeatable action may be excerpted. No known speech can be shortened.
+        const minimum = Math.ceil(1.5 / step - 1e-8);
+        if (spans.speech.length || protectedEnd - protectedStart < minimum) return [];
+        protectedStart += Math.floor((protectedEnd - protectedStart - minimum) / 2);
+        protectedEnd = protectedStart + minimum;
+      }
       const risks = hit.selection.quality.filter(flag => flag.start < range.end && flag.end > range.start
         && flag.confidence >= 0.8 && flag.kind !== "blur");
       const score = hit.score - Math.min(0.15, risks.length * 0.05);
       return [{ id: JSON.stringify([hit.mediaId, firstFrame, endFrameExclusive]), digest: hit.sourceDigest.replace(/^sha256:/, ""),
-        start: firstFrame, end: endFrameExclusive, protectedStart, protectedEnd, score, hit, query: group.query, risks }];
+        start: firstFrame, end: endFrameExclusive, protectedStart, protectedEnd, score, hit, query: group.query, risks, highlight }];
     }));
     const unique = new Map<string, typeof candidates[number]>();
     for (const candidate of candidates.sort((a,b) => b.score - a.score)) if (!unique.has(candidate.id)) unique.set(candidate.id, candidate);
@@ -55,7 +66,10 @@ export async function planSequence({ projects, briefs, storage }: Services, targ
     order: index + 1, sourceIdentity: take.hit.ref.source,
     range: { start: seconds(start), end: seconds(end), startTime: time(start), durationTime: time(end - start) },
     confidence: take.hit.confidence, matchedProperties: [event, take.query],
-    rationale: event + " — " + take.hit.observation.label + ". Full observed action retained within the frame budget.",
+    rationale: event + " — " + take.hit.observation.label + (take.highlight
+      ? ". Representative excerpt of an agent-designated sustained action. Check both edges."
+      : "activity" in take.hit ? ". Retain continuous activity between measured silent holds. Verify intent."
+      : ". Full observed action retained within the frame budget."),
   }));
   const coverage = shots.map(shot => ({ requirement: shot.matchedProperties[0]!, sourceId: shot.sourceIdentity.mediaId,
     sourceDigest: shot.sourceIdentity.sourceDigest, start: shot.range.start, end: shot.range.end }));
@@ -63,7 +77,7 @@ export async function planSequence({ projects, briefs, storage }: Services, targ
     && row.requirement === required.requirement && row.start <= required.start && row.end >= required.end
     && row.sourceDigest?.replace(/^sha256:/, "") === required.sourceDigest?.replace(/^sha256:/, "")));
   if (!satisfied) return { status: "needs-input" as const, reason: "Proposed shots do not preserve registered brief coverage.", coverage };
-  const evidence = result.shots.map(({ take }) => ({ visual: take.hit.ref, ...("speechRef" in take.hit && take.hit.speechRef ? { speech: take.hit.speechRef } : {}) }));
+  const evidence = result.shots.map(({ take }) => ({ visual: take.hit.ref, ...("activity" in take.hit && take.hit.activity ? { activity: take.hit.activity } : {}), ...("speechRef" in take.hit && take.hit.speechRef ? { speech: take.hit.speechRef } : {}) }));
   const plan = { planner: { id: planner, version: 1 }, revision: target.expectedRevision,
     query: { query: brief.theme, assembly: { options, briefDigest: record.digest, evidence } }, shots,
     warnings: ["Review continuity, speech and sampled action boundaries before approval.",

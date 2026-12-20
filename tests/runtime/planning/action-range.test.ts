@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { proposeActionRange } from "../../../packages/runtime/src/planning/action-range.js";
+import { observedWindow, proposeActionRange } from "../../../packages/runtime/src/planning/action-range.js";
 
 const frame = { value: "1", timescale: "24" };
 function example(start: number) {
@@ -50,4 +50,25 @@ test("nested descriptions never shorten the outer action", () => {
   const proposal = proposeActionRange({ ...input, action: outer, scenes: [outer, { ...outer, id: "inner", start: 2, end: 3 }] });
   assert.equal(proposal.status, "proposed");
   if (proposal.status === "proposed") assert.deepEqual(proposal.protected.action, { start: 1, end: 5 });
+});
+
+test("measured activity follows frozen silent borders and rejects ambiguity", () => {
+  const action = { start: 9, end: 16 };
+  assert.equal(observedWindow({ start: 4, end: 16 }, [{ start: 0, end: 8 }, { start: 10, end: 20 }], 20,
+    [{ start: 0, end: 1 }, { start: 19, end: 20 }]), undefined);
+  const holds = [{ start: 0, end: 7 }, { start: 14, end: 20 }];
+  assert.deepEqual(observedWindow(action, holds, 20, holds), { start: 7, end: 14 });
+  assert.deepEqual(observedWindow({ start: 11, end: 18 }, holds.map(x => ({ start: x.start + 2, end: x.end + 2 })), 22, holds.map(x => ({ start: x.start + 2, end: x.end + 2 }))), { start: 9, end: 16 });
+  assert.equal(observedWindow(action, [holds[0]!], 20, holds), undefined);
+  assert.equal(observedWindow(action, [holds[0]!, { start: 10, end: 11 }, holds[1]!], 20, [...holds, { start: 10, end: 11 }]), undefined);
+  assert.equal(observedWindow({ start: 15, end: 18 }, holds, 20, holds), undefined);
+  assert.equal(observedWindow(action, holds, 19, holds), undefined);
+});
+
+test("sampled one-off actions keep a full observation interval of lead-in bounded by cuts", async () => {
+  const { protectOnset } = await import("@framekit/runtime");
+  assert.equal(protectOnset(1, 0.5, []), 0.5);
+  assert.equal(protectOnset(1, 0.5, [{ start: 0.75, cut: true }]), 0.75);
+  assert.equal(protectOnset(0.1, 0.5, []), 0);
+  assert.equal(protectOnset(1, 0.5, [{ start: 1, cut: true }]), 1);
 });

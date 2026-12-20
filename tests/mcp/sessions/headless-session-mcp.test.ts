@@ -1066,6 +1066,7 @@ test("stale analysis points to the named headless project", async () => {
   active.analyzeAudioInProject = async () => ({}) as never;
   let reads = 0;
   const server = createMcpServer(active, {
+    activityAnalyzer: { analyze: async () => ({}) as never },
     headlessProjects: { open: async () => ({ timeline: ++reads % 2 === 1 ? before : {
       ...before, revision: { ...before.revision, sequence: before.revision.sequence + 1 },
     } }) } as never,
@@ -1075,6 +1076,10 @@ test("stale analysis points to the named headless project", async () => {
   await server.connect(serverTransport);
   await client.connect(clientTransport);
   try {
+    const activity = await client.callTool({ name: "media.understand", arguments: {
+      projectId: before.project.id, mediaId: before.resources[0]!.id, activityOnly: true,
+    } });
+    assert.match(JSON.stringify(activity), /STALE_CONTEXT/);
     for (const name of ["speech.analyze", "audio.analyze"]) {
       const response = await client.callTool({ name, arguments: { projectId: before.project.id, mediaId: before.resources[0]!.id } });
       assert.equal(payload(response).code, "STALE_CONTEXT");
@@ -1110,7 +1115,15 @@ test("headless event search pins visual intervals and refuses stale media or pro
   let drift = false; let reads = 0;
   const brief = { theme: "product", durationSeconds: { min: 2, max: 2 }, requiredContent: ["demonstration"], excludedContent: [] as string[], sourceCoverage: [] };
   const record = { brief, digest: "brief", state: "draft" };
+  const { activityDigest } = await import("@framekit/runtime");
+  let changed = false;
   const server = createMcpServer(runtime(), { sessionDirectory: directory,
+    activityAnalyzer: { async analyze(identity) {
+      const quiet = [{ start: 0, end: 0.5 }, { start: 1.5, end: 2 }];
+      const evidence = { source: identity, provider, coverage: range, frameDuration: { value: "1", timescale: "24" },
+        quiet, frozenQuiet: quiet, limitations: changed ? ["updated"] : [] };
+      return { ...evidence, digest: activityDigest(evidence) };
+    } },
     headlessBriefs: { inspect: async () => ({ record }) } as never,
     headlessProjects: { open: async () => ({ timeline: drift && ++reads === 2 ? { ...initial, revision: { ...revision, sequence: 88 } } : initial }) } as never,
     analysisEvidence: { index, artifacts: new InMemoryAnalysisArtifactStore(), currentProvider: () => configured } });
@@ -1135,8 +1148,8 @@ test("headless event search pins visual intervals and refuses stale media or pro
     assert.equal(hit.ref.kind, "visual");
     assert.equal(hit.selection.status, "proposed");
     const target = { projectId: initial.project.id, sequenceId: initial.sequence.id, expectedRevision: revision };
-    const assemble = async (phrase: string) => payload(await client.callTool({ name: "headless.media.assemble",
-      arguments: { ...target, mediaIds: [source.mediaId], events: [{ name: "demonstration", phrases: [phrase] }] } }));
+    const assemble = async (phrase: string, mode?: string) => payload(await client.callTool({ name: "headless.media.assemble",
+      arguments: { ...target, mediaIds: [source.mediaId], events: [{ name: "demonstration", phrases: [phrase], mode }] } }));
     assert.deepEqual((await assemble("dancing")).missing, ["demonstration"]);
     const proposed = await assemble("pouring water");
     assert.equal(proposed.status, "proposed");
@@ -1151,6 +1164,21 @@ test("headless event search pins visual intervals and refuses stale media or pro
     proposed.plan.shots[0].range.start = 0.5;
     assert.match(JSON.stringify(await preview()), /STALE_ASSEMBLY/);
     assert.deepEqual([hit.start, hit.end], [0, 2]);
+    brief.durationSeconds = { min: 1, max: 1 };
+    assert.equal((await assemble("pouring water", "complete")).status, "needs-input");
+    assert.equal((await assemble("pouring water", "highlight")).status, "needs-input");
+    const bounded = await assemble("pouring water", "between-holds");
+    assert.equal(bounded.status, "proposed");
+    assert.equal(bounded.plan.shots[0].range.start, 0.5);
+    assert.equal(bounded.durationSeconds, 1);
+    proposed.plan = bounded.plan;
+    assert.match(JSON.stringify(await preview()), /BRIEF_NOT_ACCEPTED/);
+    changed = true;
+    assert.match(JSON.stringify(await preview()), /STALE_ASSEMBLY/);
+    brief.durationSeconds = { min: 2, max: 2 };
+    initial.resources[0]!.sourceRange = { start: { value: "1", timescale: "24" }, duration: { value: "2", timescale: "1" } };
+    assert.equal((await search()).unavailable[0].reason, "nonzero-resource-origin");
+    delete initial.resources[0]!.sourceRange;
     const indexed = (await index.load(source))!;
     await index.save({ ...indexed, visual: { ...indexed.visual!, scenes: [
       { id: "intro", label: "sponsor logo", start: 0, end: 0.25, confidence: 0.9 },

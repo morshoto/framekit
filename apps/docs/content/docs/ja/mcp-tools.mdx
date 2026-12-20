@@ -1,9 +1,9 @@
 {/* 出荷される MCP ツールスキーマと CLI コマンド定義から自動生成されています。更新するには `pnpm run docs:generate-reference` を実行してください。 */}
-{/* English SHA-256: 725c22b1f5efc6163650f2909a1ddde10cd0bbd212ead967773f30de21fd3e6d */}
+{/* English SHA-256: 9774d1e9ed14b55c2d3122a25a235a7ff1813b8448b42a8d6a2ffad5b10b7c6a */}
 
 ## 利用可能な機能を調べる
 
-現在の Framekit MCP サーバーは **164 tools**（18 グループ）を公開しています。まず `connection.status` で接続を診断し、`editor.inspect` でバックエンドの機能を調べ、`editing.route` で目的の操作に使える経路を確認してください。`CAPABILITY_UNAVAILABLE` は選択した操作が利用できないことを示します。
+現在の Framekit MCP サーバーは **166 tools**（18 グループ）を公開しています。まず `connection.status` で接続を診断し、`editor.inspect` でバックエンドの機能を調べ、`editing.route` で目的の操作に使える経路を確認してください。`CAPABILITY_UNAVAILABLE` は選択した操作が利用できないことを示します。
 
 操作を選ぶ前に[ヘッドレス編集](/ja/docs/headless-editing/)と [Final Cut Pro](/ja/docs/final-cut-pro/) を参照してください。
 
@@ -12,7 +12,7 @@
 | グループ | 件数 | ツール |
 | --- | --- | --- |
 | アーティファクト (artifact) | 11 | [`artifact.edit`](#artifactedit), [`artifact.edit.diff`](#artifacteditdiff), [`artifact.edit.execute`](#artifacteditexecute), [`artifact.edit.preview`](#artifacteditpreview), [`artifact.edit.undo`](#artifacteditundo), [`artifact.edit.verify`](#artifacteditverify), [`artifact.inspect`](#artifactinspect), [`artifact.publish`](#artifactpublish), [`artifact.publish.execute`](#artifactpublishexecute), [`artifact.publish.preview`](#artifactpublishpreview), [`artifact.publish.status`](#artifactpublishstatus) |
-| オーディオ (audio) | 4 | [`audio.analyze`](#audioanalyze), [`audio.noise.analyze`](#audionoiseanalyze), [`audio.noise.reduce.execute`](#audionoisereduceexecute), [`audio.noise.reduce.preview`](#audionoisereducepreview) |
+| オーディオ (audio) | 5 | [`audio.analyze`](#audioanalyze), [`audio.generate`](#audiogenerate), [`audio.noise.analyze`](#audionoiseanalyze), [`audio.noise.reduce.execute`](#audionoisereduceexecute), [`audio.noise.reduce.preview`](#audionoisereducepreview) |
 | カラー (color) | 2 | [`color.correction.execute`](#colorcorrectionexecute), [`color.correction.preview`](#colorcorrectionpreview) |
 | 接続 (connection) | 1 | [`connection.status`](#connectionstatus) |
 | コンテキスト (context) | 2 | [`context.changes`](#contextchanges), [`context.inspect`](#contextinspect) |
@@ -21,7 +21,7 @@
 | エディタ・ネイティブ (editor) | 50 | [`editor.assets`](#editorassets), [`editor.inspect`](#editorinspect), [`editor.live.changes`](#editorlivechanges), [`editor.live.inspect`](#editorliveinspect), [`editor.native.blade.execute`](#editornativebladeexecute), [`editor.native.blade.preview`](#editornativebladepreview), [`editor.native.delete-range.execute`](#editornativedelete-rangeexecute), [`editor.native.delete-range.preview`](#editornativedelete-rangepreview), [`editor.native.disposable.execute`](#editornativedisposableexecute), [`editor.native.disposable.preview`](#editornativedisposablepreview), [`editor.native.disposable.undo`](#editornativedisposableundo), [`editor.native.edit`](#editornativeedit), [`editor.native.focus`](#editornativefocus), [`editor.native.handoff.readiness`](#editornativehandoffreadiness), [`editor.native.inspect`](#editornativeinspect), [`editor.native.mask.execute`](#editornativemaskexecute), [`editor.native.mask.preview`](#editornativemaskpreview), [`editor.native.media.append.execute`](#editornativemediaappendexecute), [`editor.native.media.append.preview`](#editornativemediaappendpreview), [`editor.native.media.append.selected.execute`](#editornativemediaappendselectedexecute), [`editor.native.media.append.selected.preview`](#editornativemediaappendselectedpreview), [`editor.native.media.directory.execute`](#editornativemediadirectoryexecute), [`editor.native.media.directory.preview`](#editornativemediadirectorypreview), [`editor.native.media.import`](#editornativemediaimport), [`editor.native.media.insert.execute`](#editornativemediainsertexecute), [`editor.native.media.insert.preview`](#editornativemediainsertpreview), [`editor.native.media.search`](#editornativemediasearch), [`editor.native.media.select`](#editornativemediaselect), [`editor.native.media.target`](#editornativemediatarget), [`editor.native.operation.cancel`](#editornativeoperationcancel), [`editor.native.operation.retry`](#editornativeoperationretry), [`editor.native.operation.status`](#editornativeoperationstatus), [`editor.native.operation.submit`](#editornativeoperationsubmit), [`editor.native.picture-in-picture.execute`](#editornativepicture-in-pictureexecute), [`editor.native.picture-in-picture.preview`](#editornativepicture-in-picturepreview), [`editor.native.recovery.evidence.inspect`](#editornativerecoveryevidenceinspect), [`editor.native.recovery.inspect`](#editornativerecoveryinspect), [`editor.native.recovery.preview`](#editornativerecoverypreview), [`editor.native.timeline.locate`](#editornativetimelinelocate), [`editor.native.title.add.execute`](#editornativetitleaddexecute), [`editor.native.title.add.preview`](#editornativetitleaddpreview), [`editor.native.transition.add.execute`](#editornativetransitionaddexecute), [`editor.native.transition.add.preview`](#editornativetransitionaddpreview), [`editor.native.transition.search`](#editornativetransitionsearch), [`editor.native.trim-to-duration.execute`](#editornativetrim-to-durationexecute), [`editor.native.trim-to-duration.preview`](#editornativetrim-to-durationpreview), [`editor.native.undo`](#editornativeundo), [`editor.timeline.edit`](#editortimelineedit), [`editor.timeline.edit.execute`](#editortimelineeditexecute), [`editor.timeline.edit.preview`](#editortimelineeditpreview) |
 | ヘッドレスプロジェクト (headless) | 44 | [`headless.analysis.pin`](#headlessanalysispin), [`headless.analysis.review-speech`](#headlessanalysisreview-speech), [`headless.brief.accept`](#headlessbriefaccept), [`headless.brief.create`](#headlessbriefcreate), [`headless.brief.inspect`](#headlessbriefinspect), [`headless.brief.inspect-render`](#headlessbriefinspect-render), [`headless.brief.inspect-timeline-coverage`](#headlessbriefinspect-timeline-coverage), [`headless.brief.preview-render-correction`](#headlessbriefpreview-render-correction), [`headless.brief.revise`](#headlessbriefrevise), [`headless.decision.approved-execute-captions`](#headlessdecisionapproved-execute-captions), [`headless.decision.approved-execute-cut`](#headlessdecisionapproved-execute-cut), [`headless.decision.approved-execute-music`](#headlessdecisionapproved-execute-music), [`headless.decision.approved-preview-captions`](#headlessdecisionapproved-preview-captions), [`headless.decision.approved-preview-cut`](#headlessdecisionapproved-preview-cut), [`headless.decision.approved-preview-music`](#headlessdecisionapproved-preview-music), [`headless.decision.plan`](#headlessdecisionplan), [`headless.decision.preview-captions`](#headlessdecisionpreview-captions), [`headless.decision.preview-cut`](#headlessdecisionpreview-cut), [`headless.decision.preview-music`](#headlessdecisionpreview-music), [`headless.edit-json.execute`](#headlessedit-jsonexecute), [`headless.edit-json.preview`](#headlessedit-jsonpreview), [`headless.edit.approved-execute`](#headlesseditapproved-execute), [`headless.edit.approved-preview`](#headlesseditapproved-preview), [`headless.edit.execute`](#headlesseditexecute), [`headless.edit.preview`](#headlesseditpreview), [`headless.edit.undo`](#headlesseditundo), [`headless.evidence.begin`](#headlessevidencebegin), [`headless.evidence.inspect`](#headlessevidenceinspect), [`headless.fcpxml.export`](#headlessfcpxmlexport), [`headless.feedback.preview`](#headlessfeedbackpreview), [`headless.media.assemble`](#headlessmediaassemble), [`headless.media.events`](#headlessmediaevents), [`headless.media.register`](#headlessmediaregister), [`headless.media.search`](#headlessmediasearch), [`headless.project.create`](#headlessprojectcreate), [`headless.project.inspect`](#headlessprojectinspect), [`headless.project.list`](#headlessprojectlist), [`headless.project.open`](#headlessprojectopen), [`headless.render`](#headlessrender), [`headless.render.frames`](#headlessrenderframes), [`headless.render.inspect`](#headlessrenderinspect), [`headless.render.reverify`](#headlessrenderreverify), [`headless.rough-cut.execute`](#headlessrough-cutexecute), [`headless.rough-cut.preview`](#headlessrough-cutpreview) |
 | メディア (media) | 4 | [`media.index`](#mediaindex), [`media.inspect`](#mediainspect), [`media.search`](#mediasearch), [`media.understand`](#mediaunderstand) |
-| 音楽 (music) | 3 | [`music.add`](#musicadd), [`music.add.execute`](#musicaddexecute), [`music.add.preview`](#musicaddpreview) |
+| 音楽 (music) | 4 | [`music.add`](#musicadd), [`music.add.execute`](#musicaddexecute), [`music.add.preview`](#musicaddpreview), [`music.beat.preview`](#musicbeatpreview) |
 | プロジェクト (project) | 3 | [`project.inspect`](#projectinspect), [`project.list`](#projectlist), [`project.select`](#projectselect) |
 | ラフカット (rough-cut) | 3 | [`rough-cut.construction.plan`](#rough-cutconstructionplan), [`rough-cut.construction.preview`](#rough-cutconstructionpreview), [`rough-cut.plan`](#rough-cutplan) |
 | 編集セッション (session) | 12 | [`session.create`](#sessioncreate), [`session.edit.execute`](#sessioneditexecute), [`session.edit.preview`](#sessioneditpreview), [`session.inspect`](#sessioninspect), [`session.materialize.execute`](#sessionmaterializeexecute), [`session.materialize.preview`](#sessionmaterializepreview), [`session.materialize.resync`](#sessionmaterializeresync), [`session.materialize.retry`](#sessionmaterializeretry), [`session.materialize.status`](#sessionmaterializestatus), [`session.observe`](#sessionobserve), [`session.reconcile`](#sessionreconcile), [`session.status`](#sessionstatus) |
@@ -265,19 +265,39 @@ Read the current state of a prepared artifact publish job without opening Final 
 
 ### `audio.analyze`
 
-Analyze loudness, true peak, and silence for one media item or source range in the editor or a named headless project.
+Analyze loudness, true peak, and silence. For headless registered WAV/MP3 use mode rhythm with projectId and no range to inspect measured beats, onsets and frame mappings.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
 | `mediaId` | `string` | はい | — |
 | `range` | `object` | いいえ | — |
 | `projectId` | `string` | いいえ | — |
+| `mode` | `"levels" \| "rhythm"` | いいえ | — |
 
 ```json
 {
   "tool": "audio.analyze",
   "arguments": {
     "mediaId": "<mediaId>"
+  }
+}
+```
+
+### `audio.generate`
+
+Prepare a local narration WAV with a configured provider, or generate a starter chime. Inspect its digest and provenance, then register sourcePath using headless.media.register. Generation does not change the project.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `kind` | `"chime" \| "narration"` | はい | — |
+| `text` | `string` | いいえ | Required for narration only. Up to 600 plain text characters. |
+| `wordsPerMinute` | `integer` | いいえ | Required for narration only. Integer from 100 to 250. |
+
+```json
+{
+  "tool": "audio.generate",
+  "arguments": {
+    "kind": "chime"
   }
 }
 ```
@@ -2360,7 +2380,7 @@ Preview Timeline IR operations against the current headless revision without cha
 | `projectId` | `string` | はい | — |
 | `sequenceId` | `string` | はい | — |
 | `expectedRevision` | `object` | はい | — |
-| `operations` | `unknown[]` | はい | Ordered Timeline IR operations. Check each type with editing.route using timeline.edit and editType. |
+| `operations` | `unknown[]` | はい | Ordered Timeline IR operations. Check each type with editing.route using timeline.edit and editType. To duck music, insert an audio narration and a music occurrence with ducking \{narrationId, attackMs, holdMs, releaseMs, reductionDb\}. Insert timed audio effects on separate lanes. |
 
 ```json
 {
@@ -2682,6 +2702,7 @@ Register a local file in an existing headless project. This writes a revision wi
 | --- | --- | --- | --- |
 | `projectId` | `string` | はい | — |
 | `sourcePath` | `string` | はい | Local media file accessible to the server. |
+| `expectedDigest` | `string` | いいえ | Reject changed files before registration. Pass outputDigest from audio.generate. |
 | `expectedRevision` | `object` | いいえ | Copy the current revision from headless.project.inspect with its id, sequence and timestamp unchanged. Refresh after every write. |
 
 ```json
@@ -3099,12 +3120,13 @@ Search normalized media references by id or source path.
 
 ### `media.understand`
 
-Return combined speech, audio, and visual understanding for one media item in the selected editor project or a named headless project.
+Return speech, audio, and visual understanding for one media item. With a headless projectId, activityOnly independently measures repeated frames with quiet audio, without invoking semantic models or changing the index.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
 | `mediaId` | `string` | はい | — |
 | `projectId` | `string` | いいえ | — |
+| `activityOnly` | `boolean` | いいえ | — |
 
 ```json
 {
@@ -3185,6 +3207,49 @@ Preview adding a searched or imported music bed without mutating the timeline.
 {
   "tool": "music.add.preview",
   "arguments": {}
+}
+```
+
+### `music.beat.preview`
+
+Preview rolling an existing cut between adjacent video-only shots onto a measured beat. Supply the artifactDigest from audio.analyze mode rhythm and all required sequence-frame ranges. Review, then use headless.edit.approved-execute only with fresh approval.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `projectId` | `string` | はい | — |
+| `sequenceId` | `string` | はい | — |
+| `expectedRevision` | `object` | はい | — |
+| `artifactDigest` | `string` | はい | — |
+| `musicOccurrenceId` | `string` | はい | — |
+| `leftId` | `string` | はい | — |
+| `rightId` | `string` | はい | — |
+| `maxShiftFrames` | `integer` | はい | — |
+| `protectedRanges` | `object[]` | はい | Half-open timeline spans. Use [] only if no speech or mandatory action is at risk. |
+
+```json
+{
+  "tool": "music.beat.preview",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "artifactDigest": "<artifactDigest>",
+    "musicOccurrenceId": "<musicOccurrenceId>",
+    "leftId": "<leftId>",
+    "rightId": "<rightId>",
+    "maxShiftFrames": 1,
+    "protectedRanges": [
+      {
+        "startFrame": 0,
+        "endFrame": 1,
+        "kind": "speech"
+      }
+    ]
+  }
 }
 ```
 

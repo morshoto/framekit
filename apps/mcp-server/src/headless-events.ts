@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { proposeActionRange, type TimeRange, type AnalysisRef, pinAnalysisEvidence, sameAnalyzerDescriptor, searchVisualEvents, timelineIrDigest,
+import { protectOnset, proposeActionRange, activityDigest, type ActivityAnalyzer, type ActivityEvidence, type TimeRange, type AnalysisRef, pinAnalysisEvidence, sameAnalyzerDescriptor, searchVisualEvents, timelineIrDigest,
   verifyLocalMediaSource, type ContextRevision, type EventEvidence } from "@framekit/runtime";
 import type { HeadlessProjectWorkflow } from "@framekit/headless-application";
 import { projectSnapshotFromTimelineIr } from "./headless-project-snapshot.js";
@@ -14,6 +14,8 @@ interface EventQuery {
   queries: string[];
   k: number;
   selectRanges?: boolean;
+  activity?: ActivityAnalyzer;
+  completePhrases?: Set<string>;
   excludedContent?: readonly string[];
 }
 
@@ -38,6 +40,10 @@ export async function queryHeadlessEvents(projects: HeadlessProjectWorkflow, sto
     if (resources.length !== 1 || resources[0]?.sourceKind !== "local-file" || matches.length !== 1
       || !source?.sourceDigest || source.mediaKind !== "video") {
       unavailable.push({ mediaId, reason: "unregistered-or-unsupported" });
+      continue;
+    }
+    if (request.selectRanges && BigInt(resources[0].sourceRange?.start.value ?? "0") !== 0n) {
+      unavailable.push({ mediaId, reason: "nonzero-resource-origin" });
       continue;
     }
     if (!storage || !provider) {
@@ -81,6 +87,14 @@ export async function queryHeadlessEvents(projects: HeadlessProjectWorkflow, sto
       unavailable.push({ mediaId, reason: "invalid-or-stale-evidence" });
     }
   }
+  let activity: ActivityEvidence | undefined;
+  if (request.activity && inputs.length === 1) {
+    const source = inputs[0]!.ref.source;
+    activity = await request.activity.analyze(source, signal);
+    if (!isDeepStrictEqual(activity.source, source) || activityDigest(activity) !== activity.digest
+      || activity.coverage.start !== 0 || !source.duration || Math.abs(activity.coverage.end - source.duration) > 0.00000051)
+      throw new Error("STALE_ACTIVITY: incomplete or mismatched source");
+  }
   const events = searchVisualEvents(inputs, request.queries, request.k, signal);
   if (unavailable.length) for (const event of events) {
     event.coverage = "partial";
@@ -109,10 +123,11 @@ export async function queryHeadlessEvents(projects: HeadlessProjectWorkflow, sto
     const { visual, ref } = inputs.find(item => item.ref.source.mediaId === hit.mediaId)!;
     const voice = protection.get(hit.mediaId);
     const origin = timeline.sequence.frameGridOrigin;
+    const complete = request.completePhrases?.has(event.query);
     const selection = (origin && BigInt(origin.value) !== 0n) || !ref.source.duration || visual.sampling.truncated
       || ref.range.start !== 0 || ref.range.end < ref.source.duration
       ? { status: "review", reviewRequired: true, reason: "Full source coverage and a zero-origin frame grid are required." }
-      : proposeActionRange({ action: hit.observation, scenes: visual.scenes, duration: ref.source.duration,
+      : proposeActionRange({ action: hit.observation, activity, ...(complete ? { onset: protectOnset(hit.start, visual.sampling.semanticIntervalSeconds ?? visual.sampling.intervalSeconds, visual.scenes) } : {}), scenes: visual.scenes, duration: ref.source.duration,
           frame: timeline.sequence.frameDuration, margin: Math.min(0.5, Math.max(0.125, visual.sampling.intervalSeconds)),
           quality: visual.quality ?? [], speech: voice?.spans });
     if ("range" in selection && selection.range) {
@@ -123,7 +138,7 @@ export async function queryHeadlessEvents(projects: HeadlessProjectWorkflow, sto
         return { ...hit, selection: { status: "review", reviewRequired: true, reason: "Excluded content overlaps the proposed range." } };
       }
     }
-    return { ...hit, selection, ...(voice ? { speechRef: voice.ref } : {}) };
+    return { ...hit, selection, ...(activity ? { activity } : {}), ...(voice ? { speechRef: voice.ref } : {}) };
   }) }));
   return { projectId, sequenceId, revision: expectedRevision, events: reviewed, unavailable };
 }

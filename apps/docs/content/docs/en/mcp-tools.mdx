@@ -2,7 +2,7 @@
 
 ## Discover capabilities
 
-The shipped Framekit MCP server exposes **164 tools** across 18 groups. Start with `connection.status` for diagnostics, `editor.inspect` for backend capabilities, and `editing.route` for an operation-specific route. A `CAPABILITY_UNAVAILABLE` result means the selected operation is unavailable; it is not permission to infer an alternative capability.
+The shipped Framekit MCP server exposes **166 tools** across 18 groups. Start with `connection.status` for diagnostics, `editor.inspect` for backend capabilities, and `editing.route` for an operation-specific route. A `CAPABILITY_UNAVAILABLE` result means the selected operation is unavailable; it is not permission to infer an alternative capability.
 
 See [Headless Editing](/en/docs/headless-editing/), [Final Cut Pro](/en/docs/final-cut-pro/), and [Editing Capabilities](/en/docs/editing-capabilities/) before choosing an operation.
 
@@ -11,7 +11,7 @@ See [Headless Editing](/en/docs/headless-editing/), [Final Cut Pro](/en/docs/fin
 | Group | Count | Tools |
 | --- | --- | --- |
 | Artifacts | 11 | [`artifact.edit`](#artifactedit), [`artifact.edit.diff`](#artifacteditdiff), [`artifact.edit.execute`](#artifacteditexecute), [`artifact.edit.preview`](#artifacteditpreview), [`artifact.edit.undo`](#artifacteditundo), [`artifact.edit.verify`](#artifacteditverify), [`artifact.inspect`](#artifactinspect), [`artifact.publish`](#artifactpublish), [`artifact.publish.execute`](#artifactpublishexecute), [`artifact.publish.preview`](#artifactpublishpreview), [`artifact.publish.status`](#artifactpublishstatus) |
-| Audio | 4 | [`audio.analyze`](#audioanalyze), [`audio.noise.analyze`](#audionoiseanalyze), [`audio.noise.reduce.execute`](#audionoisereduceexecute), [`audio.noise.reduce.preview`](#audionoisereducepreview) |
+| Audio | 5 | [`audio.analyze`](#audioanalyze), [`audio.generate`](#audiogenerate), [`audio.noise.analyze`](#audionoiseanalyze), [`audio.noise.reduce.execute`](#audionoisereduceexecute), [`audio.noise.reduce.preview`](#audionoisereducepreview) |
 | Color | 2 | [`color.correction.execute`](#colorcorrectionexecute), [`color.correction.preview`](#colorcorrectionpreview) |
 | Connection | 1 | [`connection.status`](#connectionstatus) |
 | Context | 2 | [`context.changes`](#contextchanges), [`context.inspect`](#contextinspect) |
@@ -20,7 +20,7 @@ See [Headless Editing](/en/docs/headless-editing/), [Final Cut Pro](/en/docs/fin
 | Editor & Native | 50 | [`editor.assets`](#editorassets), [`editor.inspect`](#editorinspect), [`editor.live.changes`](#editorlivechanges), [`editor.live.inspect`](#editorliveinspect), [`editor.native.blade.execute`](#editornativebladeexecute), [`editor.native.blade.preview`](#editornativebladepreview), [`editor.native.delete-range.execute`](#editornativedelete-rangeexecute), [`editor.native.delete-range.preview`](#editornativedelete-rangepreview), [`editor.native.disposable.execute`](#editornativedisposableexecute), [`editor.native.disposable.preview`](#editornativedisposablepreview), [`editor.native.disposable.undo`](#editornativedisposableundo), [`editor.native.edit`](#editornativeedit), [`editor.native.focus`](#editornativefocus), [`editor.native.handoff.readiness`](#editornativehandoffreadiness), [`editor.native.inspect`](#editornativeinspect), [`editor.native.mask.execute`](#editornativemaskexecute), [`editor.native.mask.preview`](#editornativemaskpreview), [`editor.native.media.append.execute`](#editornativemediaappendexecute), [`editor.native.media.append.preview`](#editornativemediaappendpreview), [`editor.native.media.append.selected.execute`](#editornativemediaappendselectedexecute), [`editor.native.media.append.selected.preview`](#editornativemediaappendselectedpreview), [`editor.native.media.directory.execute`](#editornativemediadirectoryexecute), [`editor.native.media.directory.preview`](#editornativemediadirectorypreview), [`editor.native.media.import`](#editornativemediaimport), [`editor.native.media.insert.execute`](#editornativemediainsertexecute), [`editor.native.media.insert.preview`](#editornativemediainsertpreview), [`editor.native.media.search`](#editornativemediasearch), [`editor.native.media.select`](#editornativemediaselect), [`editor.native.media.target`](#editornativemediatarget), [`editor.native.operation.cancel`](#editornativeoperationcancel), [`editor.native.operation.retry`](#editornativeoperationretry), [`editor.native.operation.status`](#editornativeoperationstatus), [`editor.native.operation.submit`](#editornativeoperationsubmit), [`editor.native.picture-in-picture.execute`](#editornativepicture-in-pictureexecute), [`editor.native.picture-in-picture.preview`](#editornativepicture-in-picturepreview), [`editor.native.recovery.evidence.inspect`](#editornativerecoveryevidenceinspect), [`editor.native.recovery.inspect`](#editornativerecoveryinspect), [`editor.native.recovery.preview`](#editornativerecoverypreview), [`editor.native.timeline.locate`](#editornativetimelinelocate), [`editor.native.title.add.execute`](#editornativetitleaddexecute), [`editor.native.title.add.preview`](#editornativetitleaddpreview), [`editor.native.transition.add.execute`](#editornativetransitionaddexecute), [`editor.native.transition.add.preview`](#editornativetransitionaddpreview), [`editor.native.transition.search`](#editornativetransitionsearch), [`editor.native.trim-to-duration.execute`](#editornativetrim-to-durationexecute), [`editor.native.trim-to-duration.preview`](#editornativetrim-to-durationpreview), [`editor.native.undo`](#editornativeundo), [`editor.timeline.edit`](#editortimelineedit), [`editor.timeline.edit.execute`](#editortimelineeditexecute), [`editor.timeline.edit.preview`](#editortimelineeditpreview) |
 | Headless Projects | 44 | [`headless.analysis.pin`](#headlessanalysispin), [`headless.analysis.review-speech`](#headlessanalysisreview-speech), [`headless.brief.accept`](#headlessbriefaccept), [`headless.brief.create`](#headlessbriefcreate), [`headless.brief.inspect`](#headlessbriefinspect), [`headless.brief.inspect-render`](#headlessbriefinspect-render), [`headless.brief.inspect-timeline-coverage`](#headlessbriefinspect-timeline-coverage), [`headless.brief.preview-render-correction`](#headlessbriefpreview-render-correction), [`headless.brief.revise`](#headlessbriefrevise), [`headless.decision.approved-execute-captions`](#headlessdecisionapproved-execute-captions), [`headless.decision.approved-execute-cut`](#headlessdecisionapproved-execute-cut), [`headless.decision.approved-execute-music`](#headlessdecisionapproved-execute-music), [`headless.decision.approved-preview-captions`](#headlessdecisionapproved-preview-captions), [`headless.decision.approved-preview-cut`](#headlessdecisionapproved-preview-cut), [`headless.decision.approved-preview-music`](#headlessdecisionapproved-preview-music), [`headless.decision.plan`](#headlessdecisionplan), [`headless.decision.preview-captions`](#headlessdecisionpreview-captions), [`headless.decision.preview-cut`](#headlessdecisionpreview-cut), [`headless.decision.preview-music`](#headlessdecisionpreview-music), [`headless.edit-json.execute`](#headlessedit-jsonexecute), [`headless.edit-json.preview`](#headlessedit-jsonpreview), [`headless.edit.approved-execute`](#headlesseditapproved-execute), [`headless.edit.approved-preview`](#headlesseditapproved-preview), [`headless.edit.execute`](#headlesseditexecute), [`headless.edit.preview`](#headlesseditpreview), [`headless.edit.undo`](#headlesseditundo), [`headless.evidence.begin`](#headlessevidencebegin), [`headless.evidence.inspect`](#headlessevidenceinspect), [`headless.fcpxml.export`](#headlessfcpxmlexport), [`headless.feedback.preview`](#headlessfeedbackpreview), [`headless.media.assemble`](#headlessmediaassemble), [`headless.media.events`](#headlessmediaevents), [`headless.media.register`](#headlessmediaregister), [`headless.media.search`](#headlessmediasearch), [`headless.project.create`](#headlessprojectcreate), [`headless.project.inspect`](#headlessprojectinspect), [`headless.project.list`](#headlessprojectlist), [`headless.project.open`](#headlessprojectopen), [`headless.render`](#headlessrender), [`headless.render.frames`](#headlessrenderframes), [`headless.render.inspect`](#headlessrenderinspect), [`headless.render.reverify`](#headlessrenderreverify), [`headless.rough-cut.execute`](#headlessrough-cutexecute), [`headless.rough-cut.preview`](#headlessrough-cutpreview) |
 | Media | 4 | [`media.index`](#mediaindex), [`media.inspect`](#mediainspect), [`media.search`](#mediasearch), [`media.understand`](#mediaunderstand) |
-| Music | 3 | [`music.add`](#musicadd), [`music.add.execute`](#musicaddexecute), [`music.add.preview`](#musicaddpreview) |
+| Music | 4 | [`music.add`](#musicadd), [`music.add.execute`](#musicaddexecute), [`music.add.preview`](#musicaddpreview), [`music.beat.preview`](#musicbeatpreview) |
 | Project | 3 | [`project.inspect`](#projectinspect), [`project.list`](#projectlist), [`project.select`](#projectselect) |
 | Rough Cut | 3 | [`rough-cut.construction.plan`](#rough-cutconstructionplan), [`rough-cut.construction.preview`](#rough-cutconstructionpreview), [`rough-cut.plan`](#rough-cutplan) |
 | Editing Sessions | 12 | [`session.create`](#sessioncreate), [`session.edit.execute`](#sessioneditexecute), [`session.edit.preview`](#sessioneditpreview), [`session.inspect`](#sessioninspect), [`session.materialize.execute`](#sessionmaterializeexecute), [`session.materialize.preview`](#sessionmaterializepreview), [`session.materialize.resync`](#sessionmaterializeresync), [`session.materialize.retry`](#sessionmaterializeretry), [`session.materialize.status`](#sessionmaterializestatus), [`session.observe`](#sessionobserve), [`session.reconcile`](#sessionreconcile), [`session.status`](#sessionstatus) |
@@ -264,19 +264,39 @@ Read the current state of a prepared artifact publish job without opening Final 
 
 ### `audio.analyze`
 
-Analyze loudness, true peak, and silence for one media item or source range in the editor or a named headless project.
+Analyze loudness, true peak, and silence. For headless registered WAV/MP3 use mode rhythm with projectId and no range to inspect measured beats, onsets and frame mappings.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `mediaId` | `string` | yes | — |
 | `range` | `object` | no | — |
 | `projectId` | `string` | no | — |
+| `mode` | `"levels" \| "rhythm"` | no | — |
 
 ```json
 {
   "tool": "audio.analyze",
   "arguments": {
     "mediaId": "<mediaId>"
+  }
+}
+```
+
+### `audio.generate`
+
+Prepare a local narration WAV with a configured provider, or generate a starter chime. Inspect its digest and provenance, then register sourcePath using headless.media.register. Generation does not change the project.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `kind` | `"chime" \| "narration"` | yes | — |
+| `text` | `string` | no | Required for narration only. Up to 600 plain text characters. |
+| `wordsPerMinute` | `integer` | no | Required for narration only. Integer from 100 to 250. |
+
+```json
+{
+  "tool": "audio.generate",
+  "arguments": {
+    "kind": "chime"
   }
 }
 ```
@@ -2359,7 +2379,7 @@ Preview Timeline IR operations against the current headless revision without cha
 | `projectId` | `string` | yes | — |
 | `sequenceId` | `string` | yes | — |
 | `expectedRevision` | `object` | yes | — |
-| `operations` | `unknown[]` | yes | Ordered Timeline IR operations. Check each type with editing.route using timeline.edit and editType. |
+| `operations` | `unknown[]` | yes | Ordered Timeline IR operations. Check each type with editing.route using timeline.edit and editType. To duck music, insert an audio narration and a music occurrence with ducking \{narrationId, attackMs, holdMs, releaseMs, reductionDb\}. Insert timed audio effects on separate lanes. |
 
 ```json
 {
@@ -2681,6 +2701,7 @@ Register a local file in an existing headless project. This writes a revision wi
 | --- | --- | --- | --- |
 | `projectId` | `string` | yes | — |
 | `sourcePath` | `string` | yes | Local media file accessible to the server. |
+| `expectedDigest` | `string` | no | Reject changed files before registration. Pass outputDigest from audio.generate. |
 | `expectedRevision` | `object` | no | Copy the current revision from headless.project.inspect with its id, sequence and timestamp unchanged. Refresh after every write. |
 
 ```json
@@ -3098,12 +3119,13 @@ Search normalized media references by id or source path.
 
 ### `media.understand`
 
-Return combined speech, audio, and visual understanding for one media item in the selected editor project or a named headless project.
+Return speech, audio, and visual understanding for one media item. With a headless projectId, activityOnly independently measures repeated frames with quiet audio, without invoking semantic models or changing the index.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `mediaId` | `string` | yes | — |
 | `projectId` | `string` | no | — |
+| `activityOnly` | `boolean` | no | — |
 
 ```json
 {
@@ -3184,6 +3206,49 @@ Preview adding a searched or imported music bed without mutating the timeline.
 {
   "tool": "music.add.preview",
   "arguments": {}
+}
+```
+
+### `music.beat.preview`
+
+Preview rolling an existing cut between adjacent video-only shots onto a measured beat. Supply the artifactDigest from audio.analyze mode rhythm and all required sequence-frame ranges. Review, then use headless.edit.approved-execute only with fresh approval.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | `string` | yes | — |
+| `sequenceId` | `string` | yes | — |
+| `expectedRevision` | `object` | yes | — |
+| `artifactDigest` | `string` | yes | — |
+| `musicOccurrenceId` | `string` | yes | — |
+| `leftId` | `string` | yes | — |
+| `rightId` | `string` | yes | — |
+| `maxShiftFrames` | `integer` | yes | — |
+| `protectedRanges` | `object[]` | yes | Half-open timeline spans. Use [] only if no speech or mandatory action is at risk. |
+
+```json
+{
+  "tool": "music.beat.preview",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "artifactDigest": "<artifactDigest>",
+    "musicOccurrenceId": "<musicOccurrenceId>",
+    "leftId": "<leftId>",
+    "rightId": "<rightId>",
+    "maxShiftFrames": 1,
+    "protectedRanges": [
+      {
+        "startFrame": 0,
+        "endFrame": 1,
+        "kind": "speech"
+      }
+    ]
+  }
 }
 ```
 

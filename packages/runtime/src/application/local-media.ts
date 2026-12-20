@@ -58,9 +58,12 @@ export class LocalMediaRegistrar {
     this.clock = options.clock ?? (() => new Date().toISOString());
   }
 
-  public async register(sourcePath: string, expectedRevision?: ContextRevision): Promise<LocalMediaRegistrationResult> {
+  public async register(sourcePath: string, expectedRevision?: ContextRevision, expectedDigest?: string): Promise<LocalMediaRegistrationResult> {
     const source = await inspectLocalFile(sourcePath);
     const digest = await digestFile(source.path);
+    if (expectedDigest !== undefined && digest !== expectedDigest) {
+      throw new LocalMediaError("MEDIA_CHANGED", "source differs from reviewed digest", { expectedDigest, actualDigest: digest });
+    }
     await assertStableSource(source, digest);
     const project = await this.store.load();
     if (expectedRevision && !sameRevision(project.timeline.revision, expectedRevision)) {

@@ -1,3 +1,4 @@
+import { resolveDucking, type MusicDucking } from "../audio/ducking.js";
 import { createHash } from "node:crypto";
 import type { ContextRevision, RationalTime } from "../domain/primitives.js";
 import type { MediaContext } from "../domain/media.js";
@@ -79,6 +80,7 @@ export interface TimelineIrOccurrence {
   nativeAudioRole?: string;
   mediaId?: string;
   gainDb?: number;
+  ducking?: MusicDucking;
   fadeIn?: number;
   fadeOut?: number;
   enabled?: boolean;
@@ -642,6 +644,7 @@ export function validateTimelineIr(timeline: TimelineIr): void {
     )) {
       throw new Error(`TIMELINE_IR_INVALID: occurrence ${occurrence.id}.nativeAudioRole is unsupported or inconsistent`);
     }
+    if (occurrence.ducking !== undefined) resolveDucking(timeline, occurrence);
     if (occurrence.gainDb !== undefined && !Number.isFinite(occurrence.gainDb)) throw new Error(`TIMELINE_IR_INVALID: occurrence ${occurrence.id}.gainDb must be finite`);
     if (occurrence.transform) validateTransform(occurrence.transform, `occurrence ${occurrence.id}.transform`);
     validateBinding(occurrence.binding, `occurrence ${occurrence.id}.binding`);
@@ -896,6 +899,9 @@ function applyOperation(timeline: TimelineIr, operation: TimelineIrEditOperation
       canonicalizeOccurrences(timeline);
       return;
     case "split-occurrence": {
+      if (occurrence!.ducking || timeline.sequence.occurrences.some(item => item.ducking?.narrationId === occurrenceId)) {
+        throw new Error("TIMELINE_IR_OPERATION_INVALID: splitting linked ducking envelopes is unsupported");
+      }
       if (occurrence!.fadeIn !== undefined || occurrence!.fadeOut !== undefined) {
         throw new Error("TIMELINE_IR_OPERATION_INVALID: splitting an occurrence with fades is unsupported");
       }
