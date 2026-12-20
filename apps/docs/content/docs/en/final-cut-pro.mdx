@@ -1,9 +1,13 @@
-## Connect the extension
+## FCPXML handoff in v0.3.2
 
-The Codex plugin and the Final Cut Workflow Extension are separate. Install the signed extension from a matching [GitHub release](https://github.com/morshoto/framekit/releases) when live integration is needed. Diagnose the connection with:
+Framekit v0.3.2 does not ship a Workflow Extension. Use [headless editing](/en/docs/headless-editing/) to render a video and export versioned FCPXML. Import, playback, editability, live round trips and native Undo remain unverified. Do not pair this version with an older extension.
+
+## Diagnostics for versions with a native release
+
+Only use an extension if the [exact release](https://github.com/morshoto/framekit/releases) lists a signed archive and matching checksum. With that version of the CLI installed, check the connection:
 
 ```sh
-npx -y @morshoto/framekit doctor finalcut
+framekit doctor finalcut
 ```
 
 Use `connection.status` and `editor.inspect` for more detail. A ready metadata-only bridge can report editor information without providing a canonical timeline or a write capability. An FCPXML file is an interchange artifact; editing it does not prove a change to the open Final Cut project.

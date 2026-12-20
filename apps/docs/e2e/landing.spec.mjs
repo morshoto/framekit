@@ -62,7 +62,7 @@ test("all English entry points offer working product and contributor routes", as
   await expect(page).toHaveURL(`${site}/en/docs/introduction/`);
   for (const [name, slug, heading] of [
     [/Work with a Framekit project/, "headless-editing", "Headless Editing"],
-    [/Set up the integration/, "final-cut-pro", "Final Cut Pro"],
+    [/Check handoff limits/, "final-cut-pro", "Final Cut Pro"],
     [/Become a contributor/, "development", "Development"],
   ]) {
     await page.goto(`${site}/`);

@@ -72,6 +72,16 @@ function guidance(tool: string, code: unknown, data?: Record<string, unknown>, i
     case "MATERIALIZATION_PROVIDER_UNAVAILABLE":
     case "FINAL_CUT_PUBLISH_PROVIDER_UNAVAILABLE":
       return { outcome: "unavailable", retry: "never", nextReadOnlyTool: "connection.status", requiresFreshApproval: false };
+    case "MEDIA_NOT_REGISTERED":
+      if (headlessAnalysisTools.has(tool) && input && typeof input === "object" && "projectId" in input
+        && typeof input.projectId === "string") {
+        return { outcome: "unavailable", retry: "after-reinspection", nextReadOnlyTool: "headless.media.search", requiresFreshApproval: false };
+      }
+      return;
+    case "HEADLESS_EDIT_PREVIEW_INVALID":
+      if (tool !== "headless.edit.approved-execute") return;
+      return { outcome: "stale-context", retry: "after-reinspection", nextReadOnlyTool: "headless.project.inspect", requiresFreshApproval: true };
+    case "HEADLESS_FEEDBACK_STALE":
     case "STALE_CONTEXT":
     case "STALE_DECISION_PLAN":
     case "HEADLESS_FCPXML_STALE": {

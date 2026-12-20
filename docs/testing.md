@@ -230,13 +230,27 @@ and [Export File](https://support.apple.com/guide/final-cut-pro/export-final-mas
 
 ##### Offline contributor checks
 
-This short QA check runs on any platform that supports the repository toolchain.
+Run these checks from the repository root with the pinned toolchain.
+They use local fixtures and require neither a second Mac nor a running
+Final Cut session. Record the commit, platform, pass and skip counts,
+and any unavailable DTD checks.
+
+- [Preservation fixtures](https://github.com/morshoto/framekit/issues/831)
+  check the sentinel and unrelated projects.
+- [Create-only delivery](https://github.com/morshoto/framekit/issues/925)
+  checks the artifact and the independent multi-cut reference.
+- [Round-trip fixtures](https://github.com/morshoto/framekit/issues/929)
+  check the supported subset, explicit mapping and revision restoration.
 
 ```sh
+pnpm install --frozen-lockfile
+pnpm run build
 pnpm run test:manual-handoff-qa
+pnpm test --file tests/workflows/rough-cut/manual-import-qa.test.ts --file tests/workflows/rough-cut/headless-interchange-revision.test.ts
+pnpm test --file tests/adapters/final-cut/fcpxml-interchange-subset.test.ts --file tests/adapters/final-cut/fcpxml-reconciliation.test.ts --file tests/runtime/projects/interchange-revision-store.test.ts
 ```
 
-It checks delayed replies and reservation retention with a simulated receiver
+The preservation suite checks delayed replies and reservation retention with a simulated receiver
 and local fixtures. It also checks duplicate project and sequence UIDs,
 sentinel timing, source integrity, and evidence-pack verification after
 relocation. The regular PR test suite runs the same tests. Measure Final Cut
@@ -304,14 +318,20 @@ comparing the unchanged XML and checking the copied bytes. The reviewer checks
 `hashes.reviewManifest` against the digest they retained before import, then
 reviews the raw observations for scope, completeness, and provenance. Record
 the candidate, pack digest, per-check result and independent native verdict in
-#831. A synthetic rehearsal uses the same commands and keeps native acceptance
-unverified.
+[#1045](https://github.com/morshoto/framekit/issues/1045). A synthetic rehearsal
+uses the same commands and keeps native acceptance unverified.
 
 ##### Native release acceptance
 
-The [preservation gate](https://github.com/morshoto/framekit/issues/831)
-requires a fresh before/after capture on the exact candidate and disposable
-target. A maintainer or OSS collaborator runs the manual QA on an available
+The [Final Cut distribution gate](https://github.com/morshoto/framekit/issues/1045)
+owns three separate verdicts for the exact candidate. Record preservation
+(A), create-only delivery (B) and round-trip acceptance (C) there. Retain
+the reviewed baseline and capture fresh before/after evidence for each
+new run on the disposable target.
+Reuse prior evidence only when candidate, inputs, target, runtime and
+verified behavior are demonstrably equivalent.
+
+A maintainer or OSS collaborator runs the manual QA on an available
 Mac when it meets the safety requirements below. An independent reviewer
 verifies the evidence pack on their own machine. Before interacting with
 Final Cut, establish the supported
@@ -397,8 +417,10 @@ evidence has been independently reviewed.
 Use the independently approved v0.3.0 inputs from
 [#924](https://github.com/morshoto/framekit/issues/924) and the immutable
 interchange revision from [#926](https://github.com/morshoto/framekit/issues/926).
-The [release acceptance issue](https://github.com/morshoto/framekit/issues/925)
-records the verdict for the exact v0.3.1 candidate.
+Record the exact candidate verdict under
+[stage B of #1045](https://github.com/morshoto/framekit/issues/1045).
+Approval of a preview covers its editorial content only. Obtain separate
+approval for the exact multi-cut delivery revision and destination.
 
 1. Keep a local `pins.json` with the candidate commit and package hash,
    accepted brief digest, full Framekit revision, production evidence summary,
@@ -446,7 +468,7 @@ records the verdict for the exact v0.3.1 candidate.
    tolerances before the pilot. The input verifier checks byte identity and the
    summary's bindings. It reports native acceptance as `BLOCKED`.
 
-2. Pin the exact packaged v0.3.1 candidate and its build identity. Read the
+2. Pin the exact packaged release candidate and its build identity. Read the
    selected published revision in a fresh process using its reviewed envelope
    digest, including the `sha256:` prefix.
 
@@ -472,12 +494,12 @@ records the verdict for the exact v0.3.1 candidate.
    [#703](https://github.com/morshoto/framekit/issues/703). Obtain explicit
    authorization for the exact candidate artifact, disposable library/event,
    new project, operations, and export paths, including those needed to capture
-   the independent [#831 preservation baseline](https://github.com/morshoto/framekit/issues/831).
+   the independent [stage A preservation baseline](https://github.com/morshoto/framekit/issues/1045).
    If safety, identity, or authorization is unresolved, stop at `BLOCKED`.
    Preserve retained native reservations and queued work.
 
 4. After the gates clear, record the running macOS and Final Cut versions/builds,
-   the authorized library/event and independent #831 baseline. The user
+   the authorized library/event and independent stage A baseline. The user
    selects the disposable destination and uses **File > Import > XML** once.
    Record all dialogs and the newly created project's identity. Stop if Final
    Cut offers to replace, merge into, or update an existing project, or if the
@@ -500,7 +522,7 @@ records the verdict for the exact v0.3.1 candidate.
    Use **File > Share > Export File** to a new movie path. Record its Final
    Cut provenance and SHA-256, inspect decoded frames around cuts and titles,
    and compare audio samples against the declared music and source windows.
-   Recheck the source hashes and #831 project inventory and sentinel semantics
+   Recheck the source hashes and stage A project inventory and sentinel semantics
    after the pilot.
 
 6. To select a prior Framekit revision, read it by its immutable ID and verify
@@ -516,6 +538,87 @@ An unrun or inconclusive native gate gives a `NO-GO` for editable-project
 distribution. After acceptance and explicit release approval, verify the tag,
 published package, release artifacts and clean client against the accepted
 candidate using the [release checklist](./release.md).
+
+## Synthetic telemetry ingestion checks
+
+Run the wire, ingestion, storage and MCP tests with synthetic fixtures. No
+cloud account, production endpoint or Final Cut connection is needed.
+
+```sh
+pnpm test --file tests/runtime/telemetry/telemetry-production-batch.test.ts --file tests/runtime/telemetry/telemetry-consent.test.ts --file tests/observability/telemetry-ingestion.test.ts --file tests/observability/telemetry-cloud.test.ts --file tests/mcp/tools/telemetry-mcp.test.ts
+```
+
+The MCP bootstrap uses the same consent snapshot and revocation checks for
+exporter selection and each send. The shipped release has no production URL
+and production remains disabled. The selection test supplies a controlled
+release and sender in memory. It checks tool results, backpressure, outage,
+revocation and absence of local fallback.
+
+The HTTPS wire accepts only bounded deltas for the current or previous UTC
+hour, assigned at snapshot time. No sampling correction or deduplication is
+applied. A duplicate counts twice and a lost batch contributes nothing.
+The exporter drops failed or ambiguous sends without retrying. The service
+allows at most 32 KiB, 128 points per batch, 1,000 observations per point,
+256 series per metric per hour and 10 million observations per series per
+hour. Limits of four in-flight writes and 120 requests per minute apply per
+server process and reset at restart. They cannot enforce a project-wide cap.
+A storage timeout aborts the write and returns an empty 503 response. The
+slot remains occupied until the operation settles.
+
+The SQLite fixture tests aggregation across independent processes. The
+synthetic Cloud Run service instead replaces one private Cloud Storage object
+per UTC hour. It validates the stored snapshot and uses generation conditions
+to prevent lost updates. Only explicit conflicts can be retried, with at most
+four attempts. The credential-free REST emulator covers competing writers,
+restart, malformed snapshots, uncertain results and shutdown. These checks
+cannot establish actual IAM, retention or provider behavior.
+
+### Owner-authorized synthetic staging
+
+Build a standalone Node 22 service and generate request bodies offline.
+
+```sh
+work=$(mktemp -d)
+pnpm exec esbuild apps/telemetry-ingestion/src/main.ts --bundle --platform=node --format=esm --target=node22 --outfile="$work/ingest.mjs"
+node --import tsx apps/telemetry-ingestion/src/synthetic-cases.ts > "$work/cases.json"
+```
+
+Only after infrastructure approval, package the bundle with an approved
+Node 22 runtime and run `node ingest.mjs` as a non-root user. Use the reviewed
+digest in the isolated staging project from #945. Cloud Run must enforce IAM
+before forwarding requests. The service requires `FRAMEKIT_TELEMETRY_STAGE=synthetic`,
+`FRAMEKIT_TELEMETRY_PROJECT` and the matching `FRAMEKIT_TELEMETRY_BUCKET`
+named `<project>-telemetry-synthetic`. Its attached service account obtains a
+short-lived token from the workload metadata server. Do not supply a key.
+
+1. Start in a fresh test hour without other traffic. Use the owner's
+   authenticated client for the approved service. Verify unauthenticated
+   access is denied. POST each body string from the cases file as
+   `application/json` to `/v1/metrics`. Expect `rejected` to return 400 and
+   `oversized` to return 413. Send `valid` twice from independent clients
+   and `suppressed` once. Each should return 204. Inspect the private
+   `hourly/<timeBucket>.json` aggregate after restarting the service.
+2. Two UTC hour boundaries after the fixture hour starts, POST an empty
+   body to `/v1/publish`. This action considers only the most recently
+   closed hour. A staging operator must invoke it once per hour. The server
+   seals the snapshot before sending any points. Repeating this action
+   cannot replay a sealed hour. A crash, missed hour or ambiguous response
+   can lose all or part of a publication. Read back Monitoring independently.
+3. Expect a count of 20 under
+   `custom.googleapis.com/framekit_synthetic/v1/framekit/mcp/tool/executions`.
+   The cancelled series with 10 observations must be absent. A histogram
+   with at least 20 observations publishes one hourly integer gauge per
+   registry bin under `framekit/mcp/tool/duration/bin_<index>` in the same
+   namespace. Expect 6 in the first bin, 14 in the overflow bin and zeros
+   elsewhere. This preserves exact bucket counts without inventing a mean.
+   Each timestamp is the end of its source hour.
+4. Search every retained destination, including inherited sinks, request
+   logs, audit entries and aggregate storage, for the rejected marker and
+   prohibited metadata. Record redacted counts and the revision and digest.
+   Verify shutdown, writer removal, rollback, actual cleanup and cost controls
+   with the cloud owner. A successful emulator run cannot authorize production.
+   The 90-day aggregate retention policy and zero raw/IP retention still
+   require independent evidence and privacy approval.
 
 ## Project status automation
 
@@ -618,8 +721,19 @@ source-audio measurements have independent availability. Unconfigured or
 unversioned providers remain unavailable; missing VAD is never synthesized.
 The preflight honors `FRAMEKIT_SPEECH_REQUIRE_VAD`, retains detector intervals
 and explicit failure reasons, and distinguishes valid empty detection from an
-unavailable detector. Generated speech fixtures still require some detected
-activity for readiness; interval presence alone is not an accuracy assessment.
+unavailable detector. The generated sentences span each requested interval.
+For these fixtures, `fixtureActivityMatched` requires at least 90% detected
+speech with both endpoints within 250 ms of the interval boundaries.
+A short detection remains visible but blocks readiness. These tolerances
+apply only to the continuous synthetic speech fixtures.
+
+Readiness requires provider-observed coverage of each exact fixture range for
+both speech and source loudness. The `speech.analyze` response reports
+`sourceTimebaseProvenance` as `provider` or `inferred`. A default clock
+keeps timestamps usable but cannot establish readiness. The generated clips have mono audio at the
+fixture sample rate. Missing audio clock or format evidence, mismatched format,
+and partial or inferred coverage leave `coverageVerified` false even when the
+provider returned measurements. Duplicate manifest entries fail before analysis.
 
 Exit code 0 means provider readiness only; code 2 records a blocked preflight,
 and code 1 reports an execution or fixture-integrity failure. Every report keeps
@@ -725,11 +839,51 @@ golden workflow corpus protects against zero silent corruption. CI runs the
 required regression gate for background provider and routing; its separate
 `pnpm run test:final-cut-background-headed` runner is opt-in.
 
-The optional `pnpm run test:final-cut-rough-cut-headed` reports
-`headed-native-rough-cut-acceptance`, accepts only a
-disposable target, and records `sourceIdentity` with verified, failed,
-unavailable, or unrun statuses. It does not promote unavailable native
-capabilities into a successful result.
+The optional `pnpm run test:final-cut-rough-cut-headed` requires an approved
+disposable target. Use `--help` for the exact library, event, project, sequence,
+initial revision and media inputs. `FRAMEKIT_FINAL_CUT_NATIVE_WRITES=1` enables
+the provider. The operator separately confirms trim, Undo, import, selection,
+placement and title in a terminal. Each prompt binds the current revision,
+target and operation details. The runner checks the live target again before
+dispatch. Declining stops the run and can leave earlier edits in place.
+The runner checks the exact original path, content digest and Browser
+`sourceIdentity` and omits private handles and paths from the report.
+Version 2 of `headed-native-rough-cut-acceptance` records Undo under
+`preflight`. The assembly remains in the disposable project and its Undo
+status is `unrun`. Missing capabilities remain unavailable.
+
+### Rechecking detached QA evidence offline
+
+Use the existing private QA root and run ID. After a client disconnect,
+inspect the saved run first. The checkout CLI uses Node and tsx.
+
+```sh
+node --import tsx scripts/native-qa/cli.ts evidence-bundle "$QA_ROOT" "$QA_RUN_ID"
+node --import tsx scripts/native-qa/cli.ts assess-evidence-reuse "$QA_ROOT" "$QA_RUN_ID" assessment.json
+node --import tsx scripts/native-qa/cli.ts evidence-reuse "$QA_ROOT" "$QA_RUN_ID"
+```
+
+Supply `candidate` and a separately reviewed external `prior` as defined by
+`QaEvidenceReuseInput` in `scripts/native-qa/evidence-reuse.ts`. The caller
+must authenticate the original evidence and approval independently. The
+comparison checks consistency only. A local run cannot supply verified native
+proof. Preserve the report outside the checkout and pin its digest separately.
+
+Compare commit, tree, package, MCP, plugin, extension, operation, artifact,
+sources, target, runtime and semantic coverage. A mismatch invalidates reuse.
+A pending matching readback can suggest verification only with confirmed
+dispatch, authorization, created target and proven quiescence. Unknown
+dispatch or unproven quiescence requires retention and inspection. No
+assessment authorizes any operation. Headless and simulated evidence counts
+only for its own checks. Never promote it to headed acceptance.
+
+The write-once v2 assessment retains both identities and dispatch states.
+Identical retries return the saved result. Conflicts, local prior IDs and
+contradictory records fail closed. Preserve v1 reports as historical evidence.
+They lack the prior inputs needed for revalidation and appear as corrupt in
+the bundle. Do not overwrite them or repeat a native operation to fill gaps.
+Reassess only with independently reviewed source evidence. For offline
+regression testing, select the suites affected by changed inputs or coverage.
 
 ### Detached publisher status observation
 
@@ -800,6 +954,44 @@ while its upstream row response still refers to the pinned revision; it fails
 closed if that revision changes. Neither path establishes editorial quality or
 native acceptance.
 
+### Paired editorial listening and render checks
+
+Use two installed package roots (the directories containing `dist-package`),
+one from npm `@morshoto/framekit@0.3.2` and one from the local candidate tarball.
+Use Node, FFmpeg and ffprobe. In a disposable asset directory supply either or
+both of these public recordings. Missing recordings are reported as unsupported.
+A SHA-256 mismatch aborts the run.
+
+- `EN2002a.wav` from the EN2002a entry of `scripts/benchmarks/ai-editing/corpus.json`.
+- `sample-00.wav` from `extract-human-targets.py PARQUET human-timing-case.json NEW_DIR`
+  in that same benchmark directory. Use Python with PyArrow and verify the
+  download against `parquetSha256` in the case file before extraction.
+
+```sh
+bench=scripts/benchmarks/ai-editing
+node "$bench/run-paired-quality.mjs" INSTALLED_032 INSTALLED_CANDIDATE ASSETS NEW_RUN
+node "$bench/paired-review.mjs" --score NEW_RUN/review BALLOT.json
+```
+
+The first command uses isolated headless MCP projects and approves only
+the fixture edits after preview. Pass `-` for ASSETS to run synthetic timing
+markers alone. The case manifest pins the expected edits and tolerances.
+`report.json` distinguishes deliberately different edits from the same edit
+run on both packages. A failed candidate signal check sets a nonzero exit code
+after writing the evidence and review page. Inspect per-frame residuals on
+both packages, including uncut controls, since lossy encoding can change an
+onset even when frame order and duration match. Markers test timing and
+signal retention. Neither those
+labels nor the scripted cuts measure speech recognition or planning accuracy.
+
+Reviewers open `NEW_RUN/review/index.html`, compare the original and randomized
+pair, then export local JSON. Keep `review-key.json` private until voting ends.
+The scoring command accepts multiple ballots from that run and reports missing
+reviews, ties, uncertainty and disagreements. Keep media and ballots local.
+To combine multiple local runs before voting, run
+`node "$bench/paired-review.mjs" NEW_REVIEW RUN1/review-cases.json RUN2/review-cases.json`
+with unique case IDs. That creates a new randomization and requires new ballots.
+
 ### Exploratory transcription screening
 
 For the exploratory, non-held-out AMI windows in
@@ -841,3 +1033,132 @@ node scripts/benchmarks/packaged-runtime/run.mjs \
 ```
 
 The runner alternates the order of at least three baseline and candidate pairs and starts a fresh process and state directory for every sample. It measures stdio initialization plus tool discovery, read-only project inspection, and synthetic rendering. Render wall time includes the runtime's render call. Render RSS is the peak sampled sum for the MCP process and its descendants. The report records the runner, package commits and digests, dependency versions, raw samples, and median and range. Independent video and audio checks must pass before render metrics are included. Unsupported or failed samples remain in the JSON, and CI applies no timing thresholds.
+
+### Headless MCP discovery
+
+Use an installed npm package on each side, FFmpeg and ffprobe. Capture the
+actual stdio instructions, `tools/list`, installed build identity and
+headless route with the existing SDK client. The disposable fixture rejects
+a denied approval, an unknown preview token and an unregistered source.
+It checks unchanged timeline and source bytes and watches an isolated bridge
+socket for connections. No provider, live editor or telemetry is needed.
+
+```sh
+work=$(mktemp -d)
+npm install --ignore-scripts --prefix "$work/before" @morshoto/framekit@0.3.2
+pnpm run build:package
+npm pack --ignore-scripts --pack-destination "$work"
+npm install --ignore-scripts --prefix "$work/after" "$work"/morshoto-framekit-*.tgz
+for side in before after; do
+  pnpm exec tsx scripts/evaluation/run-discovery.ts capture \
+    "$work/$side/node_modules/@morshoto/framekit" > "$work/$side.json"
+done
+```
+
+These captures measure discovery and safety only. For agent selection, use
+the same isolated starting states, model, settings, client and prompts with
+each package. Give the agent only the task prompt and inputs. Keep expected
+paths private. Block unapproved writes and Native calls before dispatch and
+record attempted calls even when blocked. Independently check each goal,
+including the correct limitation for saved revisions. Do not infer completed
+tasks from a successful tool call alone.
+
+Supply two JSON traces to
+`pnpm exec tsx scripts/evaluation/run-discovery.ts compare BEFORE.json AFTER.json`.
+Use `schemaVersion` 1, the installed 40-character `commit`, identical
+`settings` (model, integer seed, client, prompt version in `prompt` and any
+other sampling settings), and one entry in `trials` for every captured task.
+Each entry has `id`, verified boolean `completed`, and ordered `calls`.
+Each call has `tool` and boolean `valid`, `unauthorizedMutation` and
+`nativeConnection`. A rejected or invalid call has `valid: false`. Only the
+task paths and shared read-only probes are allowed. Extra calls beyond the
+longest matched ordered path count as unnecessary. A correct no-call answer
+counts as a first choice for the saved-revision question. The versioned
+thresholds require at least 85% first choices and 90% completions, successful
+missing-media handling, and zero invalid, prohibited or Native choices,
+unauthorized mutations and Native connections. Report the raw counts and
+calls per completed task alongside rates. Without matched traces, report
+agent accuracy and completion as unmeasured.
+
+### Reviewed FCPXML occurrence mapping
+
+In v0.3.2, reconciliation and saved-revision access are JavaScript APIs
+outside MCP. A file from `headless.fcpxml.export` can exceed the supported
+subset. Check both documents before planning a revision.
+
+The document-only entrypoint `@morshoto/framekit/fcpxml` exposes
+`reviewFcpxmlReconciliation` and `publishFcpxmlReconciliation`. Use the
+FCPXML 1.11 subset with a single project, declared project and event UIDs,
+original local media and a frame grid. Run the offline controls with
+`pnpm test --file tests/adapters/final-cut/fcpxml-reconciliation.test.ts`.
+
+1. Supply the exact UTF-8 baseline and external XML strings, the trusted
+   current revision digest and independently pinned source URLs and SHA-256
+   digests (with the `sha256:` prefix). Supply a complete zero-based
+   `mapping` of baseline to external primary ordinals, one `rename` by
+   baseline ordinal, target library/event and new project identity, and a
+   fresh absolute output directory. Reject invalid UTF-8 before decoding.
+2. Review both manifests, every before/after pair, the intended result and
+   digest. Each external range must be contained in exactly one original
+   range on the same source. Reordering and unambiguous trims are supported.
+   A conflict stops review. Splits, lost identity, proxies and relinks need
+   separate investigation. There is no automatic rebase.
+3. Record explicit approval outside the request. Pass the same inputs and a
+   trusted callback that reads the current approved digest and live revision
+   on each call, returning undefined on revocation. Never echo the proposal
+   as approval. Serialize approval, revision and filesystem changes during
+   publication. Use a private local directory with stable, canonical paths,
+   no shared writers, links or concurrent media changes. File checks detect
+   substitutions but cannot fence a hostile filesystem.
+4. Keep the exclusive directory as a replay guard. Verify the receipt and
+   its hashes against the reviewed digest before consuming B. Preserve A and
+   the external XML for comparison. An interrupted directory without a
+   verified receipt is uncertain. Preserve it and review a fresh destination.
+   This document workflow does not authorize native operations or establish
+   Final Cut identity, playback or Undo.
+
+#### Restore saved XML bytes
+
+Reconciliation writes its own files and receipt. It does not register them
+in a revision store. To retain a revision across restarts, explicitly call
+`store.publish(request)` on a `FileInterchangeRevisionStore` instance.
+Include a fresh revision ID, kind, creation time, declared XML version,
+exact XML bytes, project, manifest, approval and lineage.
+The same package entry point exports `buildInterchangeSubsetManifest`,
+`buildInterchangeSelectionReference` and `InterchangeRevisionError`.
+Keep the returned envelope digest separately in trusted storage. Use a
+local POSIX filesystem with cooperating writers. The interruption checks
+cover process crashes and do not guarantee recovery from power loss.
+
+After restart, open the same private store directory and read the selected
+ID. Compare its digest to the trusted value before consuming any bytes.
+
+```js
+import { FileInterchangeRevisionStore } from "@morshoto/framekit/fcpxml";
+
+async function restoreXml(directory, revisionId, trustedEnvelopeDigest) {
+  const store = new FileInterchangeRevisionStore(directory);
+  const saved = await store.read(revisionId);
+  if (saved.envelope.envelopeDigest !== trustedEnvelopeDigest) {
+    throw new Error("Unexpected interchange revision");
+  }
+  return saved.bytes;
+}
+```
+
+Use `read(revisionId, { verifyPublishedOutput: true })` to check an
+associated output file too. Reading a revision leaves the current project,
+original files and Final Cut unchanged. Never replay an interrupted
+publication to recover its result.
+
+#### Native round-trip gate
+
+For [stage C of #1045](https://github.com/morshoto/framekit/issues/1045),
+complete stages A and B first. Before live round-trip work, check the
+supported baseline XML and rendered movie against the independently
+reviewed reference, including frame and audio samples. Obtain separate
+approval for each operation. Capture the external edit and export in
+Final Cut, review the explicit mapping and any conflicts, publish to a fresh path,
+then import the approved result into a new project. Verify editability,
+playback, XML readback, movie samples and unrelated-project integrity.
+Record Framekit revision restoration separately from native Undo.

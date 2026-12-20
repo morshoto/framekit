@@ -3,12 +3,48 @@
 Release notes place the description of the milestone titled `Release for
 vX.Y.Z` before the changelog. If no unique milestone with a nonempty
 description exists, automation warns and retains the changelog without a
-description.
+description. For v0.3.2 the approved artifact-only summary takes precedence
+over generated milestone text.
 
 Release preparation manages the tagpr pull request and formats release notes.
 When tagpr produces a tag, preparation dispatches one `release.yml` run from
-`main`. A successful run verifies both the installable npm package and the
+`main`. The default release verifies the installable npm package and the
 signed, notarized Final Cut Workflow Extension.
+
+### Temporary tagpr draft names
+
+Before dispatch, preparation checks that the package version, stable Git tag
+and push commit agree and that the commit is reachable from main. It binds
+a single empty, non-prerelease draft named for that version with a temporary
+`untagged-<20 hex digits>` tag to the existing Git tag. Preparation formats generated notes first,
+rechecks the draft, then writes any changed notes and association in one
+request and verifies both. It preserves manual notes.
+
+Preparation owns the draft exclusively while the job runs. Before changing
+it manually, stop preparation and wait for it to finish. The final read and
+write are separate requests, so concurrent manual edits can still race.
+
+If preparation stops, inspect the release inventory, draft target SHA,
+attachments and remote tag before retrying. Resolve conflicts with a
+maintainer. Never create or move a tag to repair a draft. After an uncertain
+write, read back the draft first. Use deployment recovery only after the
+stable association and intended release notes are both verified.
+
+## v0.3.2 only
+
+The [maintainer decision](https://github.com/morshoto/framekit/issues/899#issuecomment-7866811396)
+authorizes artifact-only distribution for exactly `v0.3.2`. Publish the
+headless npm package and GitHub release without a Workflow Extension archive
+or checksum. The attachment list must be empty, including on retries.
+Other versions retain the full release policy. A failed native build cannot select this exception.
+
+Verify the installed MCP version, preview and approval flow, rendered
+output, versioned FCPXML, supported reconciliation and revision restoration.
+Check that production telemetry stays off and uncertain native operations
+remain blocked. Keep live import, playback, editability, native Undo,
+round trips and assisted recovery outside the release claims. The
+[separate native gate](https://github.com/morshoto/framekit/issues/1045)
+remains open.
 
 ## npm trusted publishing
 
@@ -40,19 +76,22 @@ npm trust github @morshoto/framekit \
    pins candidate checkouts to that commit.
 2. **Build and check.** Linux builds the npm tarball and tests a clean
    installation, package, plugin, MCP version, headless workflows, and the
-   release gate. Swift CodeQL and the trusted release policy must pass before
-   native signing. A signing runner that cannot complete its job blocks
-   deployment.
-3. **Deploy.** The run attaches the checked native archive and checksum to the
-   draft, publishes the checked npm tarball through OIDC, and verifies the
-   public registry integrity and a clean Codex MCP installation. It then
-   publishes the GitHub release, downloads both native assets from their public
-   URLs, and runs `pnpm run verify-release-provenance` against the tag and commit.
+   release gate. Swift CodeQL and the trusted release policy must pass
+   for every version. Native signing is required for full releases only.
+   A failed signing job blocks a full release.
+3. **Deploy.** For a full release, attach the checked native archive and
+   checksum to the draft. For v0.3.2, stop if any assets are attached.
+   Publish the checked npm tarball through OIDC, verify public registry
+   integrity and a clean Codex MCP installation, then publish the GitHub
+   release. The workflow then runs `pnpm run verify-release-provenance`
+   automatically with `RELEASE_TAG` and `GITHUB_REPOSITORY` set. It verifies
+   the tag, commit, npm package and public asset list.
+   Full releases also require downloading and checking both native assets.
 
 ## Native release assets
 
-Native packaging requires the dedicated runner labelled `self-hosted`,
-`macOS`, and `framekit-release` with Xcode command-line tools and Final Cut
+For full releases, native packaging requires the dedicated runner labelled
+`self-hosted`, `macOS`, and `framekit-release` with Xcode command-line tools and Final Cut
 Pro. Configure the `FRAMEKIT_CODESIGN_IDENTITY` secret and
 `FRAMEKIT_NOTARY_PROFILE` variable. The runner checks the archive checksum,
 Developer ID signature, stapled notarization ticket, extension version, and
@@ -86,6 +125,15 @@ headless suite includes artifact-first editing, verified
 Undo, FCPXML readback, and rendered-output test. Its result does not verify a
 manual handoff or any native Final Cut operation; record those separately.
 
+For Final Cut distribution, review the three candidate verdicts in
+[#1045](https://github.com/morshoto/framekit/issues/1045). The
+[offline contributor checks](./testing.md#offline-contributor-checks)
+cover fixtures and artifacts. Editable delivery requires preservation (A)
+and one-way delivery (B). Round-trip distribution also requires stage C.
+Evaluate each claim on its own candidate. A blocked or inconclusive required
+stage keeps that claim at **NO-GO**. The [v0.3.2 decision](#v032-only)
+leaves those requirements in place for native distribution.
+
 For v0.2.2, artifact-first editing is the required delivery scope. The
 headless workflow and artifact generation gates must pass on the exact merged
 candidate, with independent restoration and output checks. Manual handoff,
@@ -102,13 +150,20 @@ Release workflow's **Run workflow** menu. Select `main` and leave the tag
 field blank. Recovery requires exactly one draft with an existing stable tag
 reachable from `main`. With zero or multiple eligible drafts, the resolve job
 stops and prints the reason. Use the original run to retry verification after
-the draft has been published.
+the draft has been published. If the original verifier itself is broken,
+a failed-job retry still runs the old code. For an already public v0.3.2,
+confirm that the tag, public release, original checked tarball and npm
+integrity match before dispatching the repaired workflow from `main` with
+`release_tag=v0.3.2`. It rechecks the package and security gates, skips npm
+publication on matching integrity and leaves the public release unchanged.
+Missing or conflicting npm evidence stops this path.
 
 Deployment retries compare the existing npm version's registry integrity with
-the checked tarball. They also revalidate attached native assets and upload
-any missing checksum for a verified archive. A conflicting artifact stops
-deployment and names the conflict. Keep the original run and its artifacts
-available while a release is pending.
+the checked tarball. Reuse an identical published version and stop on an
+integrity conflict. Recheck the draft or public release for unexpected
+attachments on every v0.3.2 retry. Full releases also revalidate attached
+native assets and upload any missing checksum for a verified archive.
+Keep the original run and its artifacts available while a release is pending.
 
 After successful provenance verification, minor and major releases trigger the
 independent **Release milestone report** workflow. To recover a report failure
@@ -116,9 +171,9 @@ or a failed report dispatch, open that workflow, select **Run workflow** on
 `main`, and enter the published tag. Report failures leave deployment
 successful.
 
-Keep sanitized report manifests, package checksums, signed native archives,
-and their verification output on the relevant GitHub release or workflow run.
-Preserve the tested tag, source commit, artifact digest, verification status,
+Keep sanitized report manifests, package checksums and verification output
+on the relevant workflow run. Retain signed native archives only for full
+releases. Preserve the tested tag, source commit, artifact digest, verification status,
 and any remaining blocker with the evidence. Never present fixture success,
 artifact dispatch, or metadata observation as a completed native import.
 

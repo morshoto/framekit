@@ -160,14 +160,13 @@ export function EnglishOverview() {
 								↳
 							</span>
 							<div>
-								<h3>Connect to Final Cut Pro</h3>
+								<h3>Export FCPXML</h3>
 								<p>
-									Use the matching Workflow Extension on macOS
-									to inspect a live connection and its
-									available capabilities.
+									Save a versioned file for review. Framekit
+									v0.3.2 ships no Final Cut extension.
 								</p>
 								<Link href="/en/docs/final-cut-pro/">
-									Set up the integration →
+									Check handoff limits →
 								</Link>
 							</div>
 						</article>

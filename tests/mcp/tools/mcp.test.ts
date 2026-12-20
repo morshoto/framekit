@@ -321,6 +321,7 @@ test("Phase 0 exposes read/write/diff through MCP stdio", async () => {
         "headless.edit-json.execute",
         "headless.edit.preview",
         "headless.edit.execute",
+        "headless.feedback.preview",
         "headless.edit.approved-preview",
         "headless.edit.approved-execute",
         "headless.edit.undo",
@@ -744,5 +745,40 @@ test("headless.project.create requires a structured timeline and rejects missing
     await client.close();
     await transport.close();
     await rm(stateDirectory, { recursive: true, force: true });
+  }
+});
+
+test("headless MCP startup leaves the bridge disconnected without explicit opt-in", async () => {
+  const state = await mkdtemp(join(os.tmpdir(), "framekit-startup-"));
+  const entrypoint = fileURLToPath(new URL("../../../apps/mcp-server/src/main.ts", import.meta.url));
+  const { createServer } = await import("node:net");
+  const socketPath = join(state, "probe.sock");
+  let connections = 0;
+  const bridge = createServer((socket) => { connections++; socket.destroy(); });
+  await new Promise<void>((resolve, reject) => bridge.once("error", reject).listen(socketPath, resolve));
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: ["--import", "tsx", entrypoint],
+    env: {
+      FRAMEKIT_STATE_DIR: state, FRAMEKIT_EDITOR: "final-cut-live", FRAMEKIT_FINAL_CUT_HEADLESS: "1",
+      FRAMEKIT_FINAL_CUT_NATIVE_WRITES: "0", FRAMEKIT_FINAL_CUT_SOCKET: socketPath,
+    },
+    stderr: "pipe",
+  });
+  const client = new Client({ name: "headless-startup", version: "1" });
+  try {
+    await client.connect(transport);
+    const projects = await client.callTool({ name: "headless.project.list", arguments: {} });
+    assert.notEqual(projects.isError, true);
+    const status = await client.callTool({ name: "connection.status", arguments: {} });
+    assert.equal(JSON.parse(textFrom(status)).state, "disconnected");
+    const editor = await client.callTool({ name: "editor.inspect", arguments: {} });
+    assert.equal(JSON.parse(textFrom(editor)).capabilities.editor.liveStateRead, false);
+    assert.equal(connections, 0);
+  } finally {
+    await client.close();
+    await transport.close();
+    await new Promise<void>((resolve) => bridge.close(() => resolve()));
+    await rm(state, { recursive: true, force: true });
   }
 });

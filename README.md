@@ -19,9 +19,11 @@ Framekit helps MCP-compatible AI agents work with video: organize local media, r
 
 - Register local media, analyze it with configured providers, and review a rough-cut plan before applying edits.
 - Render an MP4 and export a versioned FCPXML interchange artifact from a Framekit-owned project without opening Final Cut Pro.
-- Connect supported MCP clients, including Codex and Claude Code. Live Final Cut capabilities depend on the separately installed Workflow Extension and the capabilities it exposes.
+- Connect supported MCP clients, including Codex and Claude Code.
 
-Framekit does not guarantee that a generated FCPXML file imports, plays, or is editable in Final Cut Pro. Native publishing is experimental, and unsupported operations are reported as unavailable. See [architecture and capability boundaries](./docs/architecture.md).
+**Framekit v0.3.2** supports headless editing and file exchange. Use the `@morshoto/framekit/fcpxml` JavaScript API to review explicit clip mappings for [supported FCPXML revisions](./docs/testing.md#reviewed-fcpxml-occurrence-mapping) and publish to a new destination. Keep the earlier revision for restoration.
+
+This version ships no Workflow Extension. Final Cut import, playback, editability, live round trips and native Undo remain unverified. See [capability boundaries](./docs/architecture.md#headless-and-native-editing).
 
 ## Quick start
 
@@ -31,7 +33,13 @@ Install the Codex plugin marketplace (Node.js 20 or newer is required):
 codex plugin marketplace add morshoto/framekit
 ```
 
-In Codex, open `/plugins`, install **Framekit**, and start a new Codex session. The plugin uses the published package; no repository checkout is needed. The Workflow Extension is a separate installation for live Final Cut capabilities; see [installation and other MCP clients](./docs/getting-started.md).
+In Codex, open `/plugins`, install **Framekit**, and start a new Codex session. The plugin uses the published package without a repository checkout. For a stdio MCP client pinned to v0.3.2, use this server command after publication:
+
+```sh
+npx -y @morshoto/framekit@0.3.2 mcp --headless
+```
+
+Install FFmpeg and ffprobe for local media and rendering. See [installation and other MCP clients](./docs/getting-started.md).
 
 ## Try a verified example
 

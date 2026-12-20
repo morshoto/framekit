@@ -44,36 +44,7 @@ jobs:
               shell: bash
               run: |
                   set -euo pipefail
-                  original="${RUNNER_TEMP}/draft-release-body.md"
-                  formatted="${RUNNER_TEMP}/draft-release-body-formatted.md"
-                  payload="${RUNNER_TEMP}/draft-release-body.json"
-                  release_json="${RUNNER_TEMP}/draft-release.json"
-
-                  release_id="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
-                    | jq -sr --arg tag "${RELEASE_TAG}" \
-                      '[.[][] | select(.draft == true and (.name == $tag or .tag_name == $tag)) | .id][0] // empty')"
-                  if [ -z "${release_id}" ]; then
-                    echo "No draft release for ${RELEASE_TAG}; nothing to format."
-                    exit 0
-                  fi
-
-                  gh api "repos/${GITHUB_REPOSITORY}/releases/${release_id}" > "${release_json}"
-                  jq -r '.body // ""' "${release_json}" > "${original}"
-                  if ! grep -Fq '<!-- Release notes generated' "${original}"; then
-                    echo "Draft body is not GitHub-generated; preserving it without edits."
-                    exit 0
-                  fi
-
-                  node scripts/format-release-notes.mjs < "${original}" > "${formatted}"
-                  if cmp -s "${original}" "${formatted}"; then
-                    exit 0
-                  fi
-
-                  jq -Rs '{body: .}' < "${formatted}" > "${payload}"
-                  gh api --method PATCH \
-                    "repos/${GITHUB_REPOSITORY}/releases/${release_id}" \
-                    --input "${payload}" \
-                    --silent
+                  node .github/release/bind-draft.mjs
 
             - name: Dispatch release deployment
               if: steps.run-tagpr.outputs.tag != ''

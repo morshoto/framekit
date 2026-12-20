@@ -276,6 +276,9 @@ test("MCP instrumentation emits registry-conformant metrics for completed, rejec
     const invalidRes = await client.callTool({ name: "speech.analyze", arguments: {} });
     assert.equal(invalidRes.isError, true);
 
+    const invalidFeedback = await client.callTool({ name: "headless.feedback.preview", arguments: { reason: "private reviewer note" } });
+    assert.equal(invalidFeedback.isError, true);
+
     // 5. FCPXML export verified.
     const fcpxmlRes = await client.callTool({
       name: "headless.fcpxml.export",
@@ -338,6 +341,9 @@ test("MCP instrumentation emits registry-conformant metrics for completed, rejec
     assert.deepEqual(validateOtlpExportPayload(exporter.payloads[0]!, { mode: "local" }), { valid: true });
 
     const execPoints = collectCounterPoints(exporter.payloads, "framekit.mcp.tool.executions");
+    // Only the denied approval was counted. Feedback bypasses instrumentation, including input rejection.
+    assert.equal(sumMatching(execPoints, { tool_family: "headless", outcome: "invalid_input" }), 1);
+    assert.doesNotMatch(JSON.stringify(exporter.payloads), /private reviewer note/);
     assert.equal(sumMatching(execPoints, { tool_family: "connection", outcome: "ok", editor_mode: "fixture" }), 1);
     assert.equal(sumMatching(execPoints, { tool_family: "connection", outcome: "unavailable", editor_mode: "fixture" }), 1);
     assert.equal(sumMatching(execPoints, { tool_family: "skill", outcome: "ok", editor_mode: "fixture" }), 1);
@@ -892,4 +898,115 @@ test("native telemetry never infers completion for non-terminal session jobs, bl
     await close();
     await telemetry.shutdown();
   }
+});
+
+test("MCP release selection requires consent, drops stalled production batches and never uses local fallback", async t => {
+  const { createTelemetryFromEnv, setTelemetryPreference, decodeProductionTelemetryBatch } = await import("@framekit/runtime");
+  const state = await mkdtemp(join(os.tmpdir(), "framekit-test-release-"));
+  t.after(() => rm(state, { recursive: true, force: true }));
+  const env = {
+    FRAMEKIT_STATE_DIR: state,
+    FRAMEKIT_TELEMETRY_MODE: "production",
+    FRAMEKIT_TELEMETRY_OTLP_ENDPOINT: "http://127.0.0.1:4318",
+    FRAMEKIT_TELEMETRY_PRODUCTION_ENDPOINT: "https://unapproved.example/v1/metrics",
+  };
+  const local = new InMemoryTelemetryExporter();
+  const options = { exportIntervalMs: 0, maxPendingBatches: 1, exporter: local };
+  const sends: { input: string; body: string; signal: AbortSignal }[] = [];
+  const release = {
+    activated: true,
+    endpoint: "https://synthetic.example/v1/metrics",
+    send: (async (input, init) => {
+      const signal = init!.signal!;
+      sends.push({ input: String(input), body: String(init!.body), signal });
+      if (sends.length === 1) return new Response(null, { status: 503 });
+      return new Promise<Response>((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+    }) as typeof fetch,
+  };
+  const exercise = async (telemetry: ReturnType<typeof createTelemetryFromEnv>) => {
+    const session = await connectMcp(createFixtureRuntime(), { telemetry, editorMode: "fixture" });
+    try {
+      return [
+        await session.client.callTool({ name: "connection.status", arguments: {} }),
+        await session.client.callTool({ name: "speech.analyze", arguments: { mediaId: "CANARY_MEDIA_946" } }),
+      ];
+    } finally {
+      await session.close();
+    }
+  };
+
+  assert.equal(createTelemetryFromEnv(env, options, release).mode, "off");
+  await setTelemetryPreference(env, "production", "1");
+  const shipped = createTelemetryFromEnv(env, options);
+  assert.equal(shipped.mode, "off");
+  const baseline = await exercise(shipped);
+  await shipped.flush();
+  assert.equal(sends.length, 0);
+  const telemetry = createTelemetryFromEnv(env, options, release);
+  t.after(() => telemetry.shutdown());
+  assert.equal(telemetry.mode, "production");
+  assert.deepEqual(await exercise(telemetry), baseline);
+  await telemetry.flush();
+  assert.equal(telemetry.getDiagnostics().exportFailures, 1);
+  assert.deepEqual(await exercise(telemetry), baseline);
+  const stalled = telemetry.flush();
+  assert.deepEqual(await exercise(telemetry), baseline);
+  await telemetry.flush();
+  assert.equal(telemetry.getDiagnostics().droppedBatches, 1);
+  await setTelemetryPreference(env, "off");
+  await telemetry.flush();
+  await stalled;
+  assert.equal(sends[1]?.signal.aborted, true);
+  await setTelemetryPreference(env, "production", "1");
+  assert.deepEqual(await exercise(telemetry), baseline);
+  await telemetry.flush();
+  assert.equal(sends.length, 2);
+  for (const { input, body } of sends) {
+    assert.equal(input, release.endpoint);
+    assert.ok(decodeProductionTelemetryBatch(body, Date.now()));
+    assert.doesNotMatch(body, /CANARY_MEDIA|framekit.process|framekit.qa|service.name|TimeUnixNano/);
+  }
+  assert.equal(local.payloads.length, 0);
+});
+
+test("shipped MCP stdio cannot activate production or fall back to a local socket after opt-in", async t => {
+  const { setTelemetryPreference } = await import("@framekit/runtime");
+  const { readdir, writeFile } = await import("node:fs/promises");
+  const state = await mkdtemp(join(os.tmpdir(), "framekit-shipped-release-"));
+  t.after(() => rm(state, { recursive: true, force: true }));
+  const env = {
+    FRAMEKIT_STATE_DIR: state, FRAMEKIT_TELEMETRY_MODE: "production",
+    FRAMEKIT_TELEMETRY_OTLP_ENDPOINT: "http://127.0.0.1:4318/v1/metrics",
+    FRAMEKIT_TELEMETRY_PRODUCTION_ENDPOINT: "https://unapproved.example/v1/metrics",
+    FRAMEKIT_EDITOR: "fixture", FRAMEKIT_AUTO_CONNECT: "0", FRAMEKIT_FINAL_CUT_NATIVE_WRITES: "0",
+  };
+  await setTelemetryPreference(env, "production", "1");
+  const guard = join(state, "network-denial.mjs");
+  await writeFile(guard, `
+    import { writeFileSync } from "node:fs";
+    import { join } from "node:path";
+    import { Socket } from "node:net";
+    const deny = () => {
+      writeFileSync(join(process.env.FRAMEKIT_STATE_DIR, "unexpected-send"), "1");
+      throw new Error("Outbound requests are disabled.");
+    };
+    globalThis.fetch = deny;
+    Socket.prototype.connect = deny;
+  `);
+  const transport = new StdioClientTransport({
+    // Install the guard after tsx opens its own IPC channel and before MCP startup.
+    command: process.execPath, args: ["--import", "tsx", "--import", guard, mcpMainPath],
+    env: { ...process.env, ...env }, stderr: "pipe",
+  });
+  const client = new Client({ name: "production-denial", version: "1" });
+  try {
+    await client.connect(transport);
+    const result = await client.callTool({ name: "connection.status", arguments: {} });
+    assert.equal(result.isError, undefined);
+    assert.equal(JSON.parse((result.content as Array<{ text: string }>)[0]!.text).state, "ready");
+  } finally {
+    await client.close();
+    await transport.close();
+  }
+  assert.ok(!(await readdir(state)).includes("unexpected-send"));
 });

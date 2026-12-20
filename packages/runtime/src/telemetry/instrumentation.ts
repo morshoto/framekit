@@ -1,5 +1,8 @@
+import { createConsentGatedProductionExporter } from "./production-exporter.js";
+import { resolveTelemetryConsent } from "./consent.js";
 import {
   TELEMETRY_METRIC_REGISTRY,
+  TELEMETRY_POLICY,
   TELEMETRY_SCHEMA_VERSION,
   telemetryToolFamily,
   type TelemetryMetricDefinition,
@@ -55,7 +58,7 @@ export type TelemetryQaRunOutcome = "pass" | "fail" | "error" | "skipped";
 export type TelemetryQaAssertionOutcome = "pass" | "fail" | "skipped";
 
 export interface TelemetryDiagnostics {
-  readonly mode: "off" | "local";
+  readonly mode: "off" | "local" | "production";
   readonly active: boolean;
   readonly droppedMetrics: number;
   readonly droppedBatches: number;
@@ -65,7 +68,7 @@ export interface TelemetryDiagnostics {
 }
 
 export interface FramekitTelemetry {
-  readonly mode: "off" | "local";
+  readonly mode: "off" | "local" | "production";
   recordServerStart(input: {
     readonly transport: TelemetryTransport;
     readonly editorMode: TelemetryEditorMode;
@@ -190,8 +193,7 @@ class NoopTelemetry implements FramekitTelemetry {
   }
 }
 
-class LocalOtlpTelemetry implements FramekitTelemetry {
-  public readonly mode = "local" as const;
+class BufferedTelemetry implements FramekitTelemetry {
 
   private readonly config: TelemetryConfig;
   private readonly exporter: TelemetryExporter;
@@ -208,6 +210,8 @@ class LocalOtlpTelemetry implements FramekitTelemetry {
   private drainPromise: Promise<void> | undefined;
   private intervalHandle: ReturnType<typeof setInterval> | undefined;
   private closed = false;
+  private revoked = false;
+  private consentMonitor?: ReturnType<typeof setInterval>;
 
   private droppedMetrics = 0;
   private droppedBatches = 0;
@@ -215,7 +219,12 @@ class LocalOtlpTelemetry implements FramekitTelemetry {
   private exportSuccesses = 0;
   private exportFailures = 0;
 
-  public constructor(config: TelemetryConfig, exporter: TelemetryExporter) {
+  public constructor(
+    config: TelemetryConfig,
+    exporter: TelemetryExporter,
+    private readonly stillAllowed?: () => boolean,
+    public readonly mode: "local" | "production" = "local",
+  ) {
     this.config = config;
     this.exporter = exporter;
     this.resourceAttributes = Object.freeze([
@@ -225,6 +234,10 @@ class LocalOtlpTelemetry implements FramekitTelemetry {
       { key: "framekit.telemetry.schema_version", value: { intValue: String(config.resource["framekit.telemetry.schema_version"]) } },
     ]);
 
+    if (stillAllowed) {
+      this.consentMonitor = setInterval(() => this.checkConsent(), 250);
+      this.consentMonitor.unref();
+    }
     if (config.exportIntervalMs > 0) {
       this.intervalHandle = setInterval(() => {
         void this.flush();
@@ -346,7 +359,7 @@ class LocalOtlpTelemetry implements FramekitTelemetry {
   }
 
   public async flush(): Promise<void> {
-    if (this.closed) return;
+    if (this.closed || !this.checkConsent()) return;
     try {
       const payload = this.snapshotBatch();
       if (!payload) return;
@@ -357,7 +370,7 @@ class LocalOtlpTelemetry implements FramekitTelemetry {
   }
 
   public async shutdown(): Promise<void> {
-    if (this.closed) return;
+    if (this.revoked || this.closed || !this.checkConsent()) return;
     if (this.intervalHandle) {
       clearInterval(this.intervalHandle);
       this.intervalHandle = undefined;
@@ -377,6 +390,7 @@ class LocalOtlpTelemetry implements FramekitTelemetry {
     };
 
     await raceWithDeadline(flushAndDrain(), deadline);
+    clearInterval(this.consentMonitor);
 
     while (this.pendingQueue.length > 0) {
       const dropped = this.pendingQueue.shift();
@@ -400,7 +414,7 @@ class LocalOtlpTelemetry implements FramekitTelemetry {
 
   public getDiagnostics(): TelemetryDiagnostics {
     return Object.freeze({
-      mode: "local",
+      mode: this.mode,
       active: !this.closed,
       droppedMetrics: this.droppedMetrics,
       droppedBatches: this.droppedBatches,
@@ -408,6 +422,25 @@ class LocalOtlpTelemetry implements FramekitTelemetry {
       exportSuccesses: this.exportSuccesses,
       exportFailures: this.exportFailures,
     });
+  }
+
+  private checkConsent(): boolean {
+    if (this.revoked) return false;
+    if (!this.stillAllowed || this.stillAllowed()) return true;
+
+    this.revoked = true;
+    this.closed = true;
+    clearInterval(this.intervalHandle);
+    clearInterval(this.consentMonitor);
+    this.counters.clear();
+    this.histograms.clear();
+    this.gauges.clear();
+    this.droppedBatches += this.pendingQueue.length;
+    for (const pending of this.pendingQueue.splice(0)) pending.resolve();
+    if (this.exporter.shutdown) {
+      void Promise.resolve().then(() => this.exporter.shutdown!(0)).catch(() => undefined);
+    }
+    return false;
   }
 
   private recordCounter(name: string, value: number, attributes: Record<string, string>): void {
@@ -697,7 +730,7 @@ class LocalOtlpTelemetry implements FramekitTelemetry {
 
   private async drainQueue(): Promise<void> {
     try {
-      while (this.pendingQueue.length > 0) {
+      while (this.pendingQueue.length > 0 && this.checkConsent()) {
         const next = this.pendingQueue.shift()!;
         this.exportedBatches += 1;
         try {
@@ -738,15 +771,51 @@ export function createTelemetry(options: CreateTelemetryOptions = {}): FramekitT
 
   const exporter = options.exporter
     ?? (config.endpoint ? new LocalOtlpHttpExporter(config.endpoint) : new NoopTelemetryExporter());
-  return new LocalOtlpTelemetry(config, exporter);
+  return new BufferedTelemetry(config, exporter);
 }
+
+// The release target is fixed by the build. No CLI, OTEL or environment
+// variable can activate it or supply a network destination.
+interface TelemetryRelease {
+  readonly activated: boolean;
+  readonly endpoint: string | undefined;
+  readonly send: typeof fetch;
+}
+const SHIPPED_RELEASE = Object.freeze<TelemetryRelease>({
+  activated: TELEMETRY_POLICY.productionActivated,
+  endpoint: undefined,
+  send: (input, init) => fetch(input, init),
+});
 
 export function createTelemetryFromEnv(
   env: Readonly<Record<string, string | undefined>> = process.env,
   overrides: CreateTelemetryOptions = {},
+  release: TelemetryRelease = SHIPPED_RELEASE,
 ): FramekitTelemetry {
+  const consent = resolveTelemetryConsent(env, overrides);
+  if (consent.status.requestedMode === "production") {
+    if (!release.activated || !release.endpoint || !release.send || consent.status.reason !== "release-disabled") {
+      return new NoopTelemetry();
+    }
+    try {
+      const exporter = createConsentGatedProductionExporter(release.endpoint, {
+        env: { ...env, FRAMEKIT_TELEMETRY_MODE: "production" },
+        releaseActivated: release.activated,
+        send: release.send,
+      });
+      // Reuse the bounded OTLP snapshot in memory. Never instantiate a
+      // loopback transport or send process data on the production route.
+      const config = parseTelemetryConfig({}, {
+        ...overrides, mode: "local", hasCustomExporter: true, collectProcessMetrics: false,
+      });
+      return new BufferedTelemetry(config, exporter, consent.stillAllowed, "production");
+    } catch {
+      return new NoopTelemetry();
+    }
+  }
   const config = parseTelemetryConfig(env, {
     ...overrides,
+    mode: consent.status.effectiveMode,
     hasCustomExporter: Boolean(overrides.exporter),
   });
   if (config.mode === "off") {
@@ -755,7 +824,7 @@ export function createTelemetryFromEnv(
 
   const exporter = overrides.exporter
     ?? (config.endpoint ? new LocalOtlpHttpExporter(config.endpoint) : new NoopTelemetryExporter());
-  return new LocalOtlpTelemetry(config, exporter);
+  return new BufferedTelemetry(config, exporter, consent.stillAllowed);
 }
 
 function validateAttributes(

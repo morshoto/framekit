@@ -26,7 +26,7 @@ export const FRAMEKIT_BOUNDARY_POLICY = {
     "final-cut": ["runtime"],
     "headless-renderer": ["runtime"],
     "mcp-server": ["runtime", "final-cut", "headless-application", "headless-renderer"],
-    cli: ["final-cut", "headless-application"],
+    cli: ["final-cut", "headless-application", "headless-renderer"],
   },
   allowedExternalDependencies: {
     runtime: [],
@@ -47,6 +47,8 @@ export const FRAMEKIT_BOUNDARY_POLICY = {
     allowedModules: [
       "adapters/final-cut/typescript/src/documents.ts",
       "adapters/final-cut/typescript/src/fcpxml.ts",
+      "adapters/final-cut/typescript/src/fcpxml-interchange-subset.ts",
+      "adapters/final-cut/typescript/src/fcpxml-reconciliation.ts",
       "adapters/final-cut/typescript/src/fcpxml-transition-plan.ts",
       "adapters/final-cut/typescript/src/timeline-ir-fcpxml.ts",
     ],

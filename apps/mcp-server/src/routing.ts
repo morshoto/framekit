@@ -31,6 +31,8 @@ export const HEADLESS_TIMELINE_EDIT_TYPES = [
   "split-occurrence",
   "set-gain",
   "set-transform",
+  "set-brand-kit",
+  "add-brand-logo",
   "remove-occurrence",
   "add-marker",
   "add-title",
@@ -152,8 +154,8 @@ export const HEADLESS_FIRST_WORKFLOW = [
   "connection.status",
   "editing.route",
   "headless.project.open",
-  "headless.edit.preview",
-  "headless.edit.execute",
+  "headless.edit.approved-preview",
+  "headless.edit.approved-execute",
   "headless.project.inspect",
 ];
 
@@ -195,10 +197,12 @@ export const EDITOR_FIRST_MCP_INSTRUCTIONS = [
 export const HEADLESS_FIRST_MCP_INSTRUCTIONS = [
   "Framekit uses the headless Framekit-owned project as the default editing path.",
   "1. Call connection.status only for diagnostics; Final Cut availability is not required for headless editing.",
-  "2. Call editing.route for the intended operation and follow the selected path and reason.",
-  "3. For a headless route, use headless.project.open or headless.project.inspect, then preview before execute.",
+  "2. For Timeline IR edits call editing.route with operation timeline.edit, path headless and a concrete editType. Stop if unavailable.",
+  "3. Use headless.project.open or headless.project.inspect. Review headless.edit.approved-preview, get explicit approval, then pass its single-use token to headless.edit.approved-execute.",
   "4. Reopen and inspect the exact project revision before rendering; independently verify the render result.",
   "5. Headed/native execution requires an explicit path: headed selection and the native operation tools; it is never an implicit fallback.",
+  "For registered media use projectId with speech.analyze or media.understand, then headless.analysis.pin. Use headless.decision.plan after placing an occurrence and accepting a brief.",
+  "Use headless.edit.undo only for the matching prior edit. Saved-revision readback by digest is a JavaScript API outside MCP.",
   "An unavailable headless capability returns structured evidence and does not launch or activate Final Cut.",
   "An external renderer is never an implicit substitute. Select fallback: external-renderer explicitly and report the structured reason.",
 ].join("\n");
@@ -581,7 +585,9 @@ function headlessUnavailableRoute(
     workflow: [...workflow],
     reason: {
       code: "HEADLESS_UNAVAILABLE",
-      message: "The requested Framekit headless SSoT capability is unavailable; no headed or native fallback was selected.",
+      message: context.headless?.available && request.operation === "timeline.edit" && !request.editType
+        ? "Headless timeline.edit needs an editType. Check the specific Timeline IR operation with editing.route before preview."
+        : "The requested Framekit headless SSoT capability is unavailable; no headed or native fallback was selected.",
       connectionState: context.connection.state,
       unavailable: {
         category: "background-api",

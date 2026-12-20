@@ -14,8 +14,14 @@ codex plugin marketplace add morshoto/framekit
 
 Codex で `/plugins` を開き、**Framekit** をインストールして、新しいセッションを開始してください。リポジトリをクローンする必要はありません。
 
-## Final Cut Pro に接続する場合
+## ヘッドレス MCP サーバーのバージョンを指定する
 
-Final Cut Workflow Extension は個別に配布されています。ライブ接続が必要な場合は、対応する [GitHub リリース](https://github.com/morshoto/framekit/releases)から入手してください。接続手順と利用できる機能は [Final Cut Pro](/ja/docs/final-cut-pro/) に記載しています。
+npm での公開後に v0.3.2 を指定する場合は、stdio 対応クライアントに次の起動コマンドを設定します。メディアの読み込みと動画の書き出しには FFmpeg と ffprobe を用意してください。
+
+```sh
+npx -y @morshoto/framekit@0.3.2 mcp --headless
+```
+
+Framekit v0.3.2 では Workflow Extension を配布していません。Final Cut Pro がなくても動画と FCPXML を書き出せます。[ファイル交換の制約](/ja/docs/final-cut-pro/)を確認してください。
 
 [クイックスタート](/ja/docs/quick-start/)で接続を確認しましょう。

@@ -1,8 +1,24 @@
 # Getting started
 
-Framekit can run as a local MCP server for deterministic headless editing or
-connect to an explicitly configured Final Cut provider. Start with the
-headless fixture; it does not launch or activate Final Cut Pro.
+Framekit v0.3.2 runs locally without Final Cut Pro. For a stdio MCP client,
+use Node.js 20 or newer and configure this server command once the version
+is available on npm. Install FFmpeg and ffprobe for video work.
+
+```sh
+npx -y @morshoto/framekit@0.3.2 mcp --headless
+```
+
+The headless server skips the automatic bridge connection by default.
+Keep `FRAMEKIT_AUTO_CONNECT=0` to explicitly disable it. Only
+`FRAMEKIT_AUTO_CONNECT=1` opts in to automatic connection in headless mode.
+The v0.3.2 package does not provide a Workflow Extension. Live Final Cut
+instructions below apply to separate development or compatible native builds.
+
+Use `headless.edit.approved-preview` and `headless.edit.approved-execute`
+when a timeline change requires explicit approval. The direct
+`headless.edit.execute` tool checks the revision without enforcing approval.
+Use the [JavaScript document API](./testing.md#reviewed-fcpxml-occurrence-mapping)
+for supported FCPXML reconciliation and saved-revision readback outside MCP.
 
 ## Development setup
 
@@ -77,6 +93,25 @@ ready metadata-only bridge does not imply canonical timeline read or write.
 
 ### Optional local OpenTelemetry metrics
 
+Use `framekit telemetry status` to see the requested behavior for the current
+shell and state directory. `framekit telemetry enable --local` saves the local
+preference. `framekit telemetry enable --production` shows the disclosure and
+the command for explicitly accepting the current policy. The current release
+keeps production off even when you save consent.
+
+Production telemetry is limited to aggregate workflow and reliability counts
+and timings. It excludes prompts, paths, media, and persistent identifiers.
+`framekit telemetry disable` saves an off preference, drops queued telemetry
+and cancels active requests where possible. In-flight data may already have
+reached the collector. Aggregates already received cannot be recalled
+individually. Restart a running MCP process to apply a new enabled preference.
+
+The preference is stored in `telemetry-consent.json` under
+`FRAMEKIT_STATE_DIR` or `~/.framekit`. A saved disable or an explicit
+`FRAMEKIT_TELEMETRY_MODE=off` takes priority. Missing state starts off unless
+you explicitly select local with `FRAMEKIT_TELEMETRY_MODE=local`. Malformed or
+outdated state disables exports until you save a fresh preference.
+
 MCP telemetry is disabled by default (`FRAMEKIT_TELEMETRY_MODE=off`), sends
 zero network requests, and adds no background timers. For local contributor
 debugging or QA, start the pinned local stack from the repository root. Use
@@ -110,8 +145,9 @@ FRAMEKIT_TELEMETRY_OTLP_ENDPOINT=http://127.0.0.1:4318/v1/metrics \
 pnpm run mcp
 ```
 
-Only credential-free `http:` loopback endpoints (`127.0.0.1`, `localhost`,
-`[::1]`) are accepted in `local` mode; non-loopback endpoints, unsupported
+Only credential-free `http:` loopback endpoints are accepted in local mode.
+`localhost` connects directly to `127.0.0.1` and IPv6 collectors use `[::1]`.
+Redirect responses are discarded. Non-loopback endpoints, unsupported
 modes, and `production` mode fail closed to `off`. Export failures and
 unreachable collectors drop batches silently without altering MCP tool results
 or stdio output. Telemetry records only bounded registry metrics from
@@ -177,6 +213,28 @@ Invalid MCP tool arguments return an error result with a JSON text payload
 containing `code: "INPUT_INVALID"` and an actionable `message`. Correct the
 named arguments using the tool's published input schema before retrying. Execute
 operations requiring approval still require a preview and `approved: true`.
+
+### Export a Framekit project to FCPXML
+
+Export the current saved revision of a Framekit-owned project to a new file.
+Use the project ID returned by `headless.project.list` and the same
+`FRAMEKIT_STATE_DIR` as the MCP session that created it.
+
+```sh
+framekit export fcpxml --project PROJECT_ID --output ./delivery.fcpxml
+```
+
+The command verifies the written artifact and uses a versioned project
+identity. It requires FFmpeg and FFprobe for local source verification when
+the project contains registered media. It leaves importing and playback to
+Final Cut Pro. Use `--json` to receive the artifact, revision provenance and
+coverage as JSON.
+
+After repeated successful interactive exports, Framekit may ask whether
+you would like to star the repository. The preference is stored locally
+and the command makes no GitHub status request. Choose **Don't ask again**
+or set `FRAMEKIT_STAR_PROMPT=off` to disable the prompt. MCP, JSON output,
+redirected terminals, CI, and QA omit it.
 
 ### Create an edit from JSON
 
@@ -309,12 +367,32 @@ segment is marked, while other protection is not evaluated. Partial or missing
 speech evidence does not produce observations. Transcription may omit fillers,
 so an empty list does not establish that no fillers were spoken. Review the
 actual speech, protection and context separately before considering any edit.
+
+To compare repeated speech, send `takeReview: {}` with current `speechRef`
+and `vadRef`. Inspect each `take-review` group’s transcripts, time ranges,
+minimum recognition confidence, overlap, uncertainty and allowed actions.
+The comparison recognizes English and Japanese filler cues, repeated prefixes,
+correction markers and explicit retakes. Quoted speech, key facts, protected
+content and ambiguous repetitions can be held for review. Punctuation and
+confidence cannot verify intent. A phrase split across clips or a missing word
+can prevent detection.
+
+For one group at a time, send the same request with
+`takeReview: { selection: { groupId, action } }`. Use the returned ID and
+choose `keep-all`, `reject`, or an available `retain-first`, `retain-second`
+or `remove-filler` action. Keeping and rejecting preserve the timeline.
+An explicit change of choice cancels the prior pending preview for this group.
+A selected removal produces at most one `agent-cut` for a fresh preview and
+separate approval. Review the surviving words and both edges before editing.
+Use a separate plan for pause or manual proposals. More than 100 comparisons
+require a smaller occurrence.
+
 To review an agent-suggested range, provide `agentCutProposals` with exact
 sequence `startTime`, `durationTime`, a rationale and an `intent` of `silence`,
 `filler` or `semantic`, plus complete pinned
 `speechRef` and `vadRef`. The plan reports overlapping recognized words and
 VAD speech, withholds protected or required source coverage, and keeps these
-proposals distinct from native cuts. Candidate boundaries inside recognized words
+proposals distinct from native cuts. By default, candidate boundaries inside recognized words
 are rejected without shifting the proposed range; silence or filler intents that
 conflict with recognized speech are rejected. Remaining candidates identify
 filler, semantic speech, VAD-only speech, or apparent silence as unverified;
@@ -324,11 +402,72 @@ entire occurrence.
 Use the headless decision preview and separate approval only after
 reviewing the speech and intended edit; this does not authorize native edits.
 
+To protect speech edges after ranking, pass `cutRefinement` with integer
+`guardFrames` (1–30) and `maxAdjustmentFrames` (0–300 per edge) alongside
+the pinned speech and VAD references. This can only shrink a removal within
+one occurrence. Inspect `refinement` for original and adjusted times, affected
+words, margins and rationale. The first ten ranked gaps and up to ten explicit
+proposals are checked. Silence cuts also require a decoded peak at or below
+−45 dBFS in every source channel (mono or stereo). Missing audio, conflicting timing or an unsafe boundary can
+produce a review-required `cut-unavailable` decision. Listen to both sides.
+Preview and separately approve the revised cut. A new approval preview for an
+overlapping refinement supersedes the earlier token on that occurrence.
+
+To request a specific pause, use `pausePolicy` instead of `pauseMarginSeconds`
+or manual proposals. For example, `{"minimumGapSeconds":1,"targetPauseSeconds":0.6}`
+asks for sentence breaks of at least one second to retain 0.6 seconds.
+The target must be positive and smaller than the minimum, which can be up
+to 60 seconds. `protectedRanges` accepts up to 100 sequence intervals such as
+`[{"start":3.2,"end":4.1}]`. Any overlap protects the whole pause. Include
+`includeHesitations:true` only to review mid-sentence gaps for shortening.
+
+Inspect each decision’s `pause` for its classification and original, proposed
+removal and remaining durations. The planner checks gaps between adjacent
+words in a single occurrence. Breaths, overlapping music, possible speech
+and conflicting evidence stay for review. It checks at most 100 eligible
+gaps and measures up to ten proposed cuts per plan. Each edge keeps at least
+one frame unless `cutRefinement` requests a larger guard. Targets are rounded
+to retain up to one extra frame. Listen before approving a single cut. After
+an edit, inspect the surviving occurrences, accept the brief again, pin
+current evidence and replan. Gaps across a cut are never shortened again.
+
 If frame sampling cannot form safe caption groups around short words, the
 plan identifies the affected transcript words in a `caption-unavailable`
 decision and retains other independently reviewable decisions. No captions are
 proposed in that case. Adjust the grouping or review the speech and timing;
 stale or mismatched evidence is still rejected.
+
+To review a readability pass on existing cues, include these fields in the
+`caption` object of the decision plan and subsequent caption preview.
+
+```json
+{
+  "style": "basic",
+  "maxWordsPerGroup": 6,
+  "maxCharsPerLine": 22,
+  "maxLines": 2,
+  "readability": {
+    "language": "en",
+    "maxCharactersPerSecond": 14,
+    "minDurationSeconds": 1.2,
+    "minGapSeconds": 0.2
+  }
+}
+```
+
+English wraps between transcript words. Japanese (`"ja"`) defaults to no
+separator and prefers word boundaries while keeping closing punctuation with
+the preceding line. Basic captions support up to two lines. Character counts
+use grapheme clusters including separators. They cannot guarantee that a given
+font fits the output width. Review the rendered layout separately.
+
+The policy accepts 1–100 characters per second, a positive display duration up
+to 10 seconds and a 0–2 second gap. It can group rapid short phrases and extend
+a cue into unused frames within the occurrence. It never cuts speech timing to
+create a gap. Check each `group.readability` for the original cue range,
+reading speed, reasons and unmet constraints. A word that cannot fit the line
+limits makes the caption proposal unavailable. Adjust the limits and replan.
+After moving or trimming clips, re-pin speech and review a new plan.
 
 To correct a recognized word in the caption proposal, supply
 `caption.wordCorrections` entries with the transcript `wordIndex` and replacement
@@ -341,8 +480,49 @@ to the caption preview. Each selected title must match exactly one proposed
 caption's lane, start and duration; its identity, timing and style are retained.
 Other overlapping titles remain protected. The plan digest binds the correction,
 while the separately reviewed preview and single-use execution token bind the
-selected replacements and exact operations. Timing changes require a separate
+selected replacements and exact operations. To extend an explicitly selected
+title, set `caption.readability.retimeExisting` to `true` when planning and
+previewing. The title must match the original start, duration, lane and text
+apart from line breaks. The preview shows the new duration. Regrouped cues,
+changed text with changed timing, or other timing changes require a separate
 edit. Titles that only touch at a boundary are allowed.
+
+If a reviewer hears speech missing from the pinned transcript, add an
+`insertions` array to the basic `caption` request. The following example assumes
+a 30 fps occurrence starting at zero in both the source and the sequence.
+Each time uses seconds expressed as `value / timescale`.
+
+```json
+{
+  "insertions": [
+    {
+      "text": "abstract",
+      "sourceStartTime": { "value": "15", "timescale": "30" },
+      "sequenceStartTime": { "value": "15", "timescale": "30" },
+      "durationTime": { "value": "18", "timescale": "30" },
+      "uncertaintySeconds": 0.034,
+      "reviewed": true
+    }
+  ]
+}
+```
+
+Review the word and both boundaries against the original recording before
+setting `reviewed`. This field records the caller's assertion. Framekit cannot
+authenticate the reviewer or verify the supplied text. Report the estimated
+boundary uncertainty in seconds. Use up to 100 spans with explicit line breaks
+inside the requested layout limits. Sequence timing must be frame-aligned,
+map exactly into the selected occurrence and avoid all transcript words
+(including omitted ones) and other insertions.
+
+Inspect `group.insertion` in the decision plan and `insertions` in the preview.
+Each manual cue keeps its exact reviewed duration even when readability limits
+are unmet. Cuts in this plan that overlap a manual cue or its uncertainty are
+withheld. The pinned transcript stays unchanged. Existing titles still require
+an explicit matching replacement. If text, timing, evidence or the project
+changes, replan and review a fresh preview before separate approval.
+A new approval preview that changes or removes insertions invalidates earlier
+caption approvals for that occurrence at the same revision.
 
 To omit a recognized word from the displayed captions, provide its pinned
 transcript index in `caption.omitWordIndices`. The decision plan retains the
@@ -390,6 +570,27 @@ frame after a word begins. Original word timing remains available for review;
 words with no representable frame remain unavailable.
 These operations affect only the Framekit-owned headless timeline and do not
 prove editable native Final Cut titles or continuous media-file fencing.
+
+For a measured static background level, pass a pinned `vadRef` and
+`music.measuredGain: { "targetDifferenceDb": 16 }` to the decision planner.
+Omit `music.gainDb` to use the recommendation. An explicit gain wins and is
+identified as manual. The target is 6–30 dB below dialogue (default 16).
+Review `musicPlan.gainRecommendation` for speech-window RMS levels, confidence,
+the proposed gain and estimated peak headroom. It requires at least 0.5 s of
+speech under one placement of up to 60 s within one VAD-covered occurrence.
+The local decoder supports one zero-offset mono or stereo stream per source.
+A still or picture-in-picture overlay attached to that occurrence can remain
+in place when a fresh probe verifies one video stream and no audio track.
+All overlay probes and their source digest checks share a one-second limit.
+If verification times out, the planner withholds the recommendation.
+An audio track containing silence still counts as an audio track.
+The estimate includes occurrence gains and budgets conservatively for up to
+eight other static beds, including repeated music. Missing evidence, silence or
+an exhausted level budget can withhold a recommendation. The planner never
+boosts a bed or recommends less than −60 dB. Listen to the rendered mix to
+check speech clarity and clipping. Source sound can include noise or other
+music, and the 3 dB sample-peak margin cannot guarantee encoded peaks.
+This option does not apply ducking.
 
 For a proposed background-music placement, call
 `headless.decision.preview-music` with the same planning inputs and returned
@@ -652,6 +853,136 @@ on the Final Cut target remains unverified. The resulting file is a candidate
 for manual import: artifact verification does not prove Final Cut import,
 playback, editability, or video export.
 
+### Review a rendered correction
+
+Use `headless.feedback.preview` when feedback refers to a specific render of
+the current headless project. Reopen the project and call
+`headless.render.reverify` first. Supply `projectId`, `sequenceId`,
+`expectedRevision`, `renderId`, and the returned `observation.fileDigest` as
+`artifactDigest`. Identify the occurrence by `occurrenceId`, `mediaId`, and the
+registered `sourceDigest`. Select a nonempty interval from `startFrame`
+through the frame before `endFrame` in a zero-origin sequence rendered at
+the sequence frame rate. Both digests are lowercase SHA-256 hex.
+
+Include a short `reason` and a `decision`. Use `keep` to leave the selection
+alone or `reject` to withdraw a pending change on the same render, occurrence
+and exact interval. Neither issues a token. An `adjust` request without a
+specific `change` returns `review-required`. Choose the target with the
+reviewer before submitting a change. The server never infers edit boundaries
+from the reason and excludes feedback submissions from telemetry.
+
+| Feedback | Selected range | Example `change` |
+| --- | --- | --- |
+| Shorten a pause | Confirmed silent interval inside one clip | `{"type":"shorten-pause","retainFrames":12}` |
+| Recover a clipped word | Beginning of the affected clip | `{"type":"restore-onset","frames":4}` |
+| Keep the second take | Entire unwanted take | `{"type":"keep-take","retainedOccurrenceId":"take-2"}` |
+| Lower music | Entire music occurrence | `{"type":"music-gain","gainDb":-22}` |
+| Extend a caption | Exact editable title interval in its primary clip | `{"type":"caption-duration","titleId":"cue-2","durationFrames":45}` |
+
+A pause edit removes the center of the selection. Onset recovery needs unused
+source frames. These edits and take removal shift later clips and require a
+contiguous primary video storyline without connected layers, fades, markers,
+titles or transitions. Music changes set a lower absolute gain between −60 and
+0 dB. A title extension must fit in its clip without overlapping another title.
+
+Review `before`, `after`, `diff`, `durationDeltaFrames`, `downstream` and
+`warnings`. Only a `preview` result can be approved. Pass its token, project,
+sequence and `approved: true` to `headless.edit.approved-execute` after fresh
+approval. Execution rechecks the reviewed file and current project. Render
+and verify the revised edit before another round. Older previews become
+stale when the revision changes.
+
+To keep the original edit restorable across rounds, supply the previous
+feedback edit's `undoId` as `priorFeedbackUndoId` on round two. Continue with
+the returned `seriesUndoId` for each further round. Use `headless.edit.undo`
+with the current revision and either the latest `undoId` for one change or
+`seriesUndoId` for the entire series, even after a restart. An intervening
+edit breaks the series. Undo restores content under a new revision.
+
+### Place a still or picture-in-picture overlay
+
+Register a single-frame PNG (including alpha), JPEG or silent video with
+`headless.media.register`. After placing the primary clip, pass an operation
+like this to `headless.edit.approved-preview` with the latest revision.
+Substitute the registered media ID and the primary occurrence ID.
+
+```json
+{
+  "type": "insert-occurrence",
+  "occurrence": {
+    "id": "logo-1", "name": "Logo", "role": "video", "track": 2,
+    "mediaId": "registered-logo", "attachedTo": "primary-1",
+    "startTime": { "value": "1", "timescale": "1" },
+    "durationTime": { "value": "2", "timescale": "1" },
+    "transform": { "scaleX": 0.5, "scaleY": 0.5, "positionX": 400, "positionY": 200 }
+  }
+}
+```
+
+The interval starts in sequence time and excludes its end. Keep both ends
+on the sequence frame grid and inside one primary clip. Stills use the
+occurrence duration with zero source offset. Picture-in-picture needs a
+single silent video stream at the sequence frame rate and a frame-aligned
+source offset. Use the same frame rate for output. Rotation, animated images
+and transitions with overlays are unsupported.
+
+Scale multiplies source dimensions. Use equal factors to preserve aspect
+ratio. Offsets move the center in output pixels, right and up positive.
+Higher positive tracks draw on top. Avoid overlapping items on the same
+track. Edges outside the canvas are cropped. Review the proposed placement
+before passing the single-use token and explicit approval to
+`headless.edit.approved-execute`.
+
+Render with `headless.render`. Verification compares decoded RGB samples
+against independently decoded layers on the first and last active frames.
+It can return unavailable for fully obscured layers, insufficient visible
+pixels, more than 32 overlays, frames above 4096 × 2160 pixels in area or a
+30-second decode budget overrun. Review the actual result with
+`headless.render.frames`. For FCPXML use matching primary dimensions as the
+output canvas. Export rejects mixed primary dimensions and combinations
+with titles or transitions. XML verification does not establish native import.
+
+### Set project brand defaults
+
+Read `timeline.project.brandKit` through `headless.project.inspect`. When
+absent, existing title defaults apply. To set it, send this operation in
+`headless.edit.approved-preview` at the inspected revision. Omit `logo` if
+you only need typography. Otherwise, register the image first.
+
+```json
+{
+  "type": "set-brand-kit",
+  "kit": {
+    "titleStyle": {
+      "color": "#fffaf0", "backgroundColor": "#102030",
+      "fontSize": 36, "alignment": "center"
+    },
+    "logo": {
+      "mediaId": "registered-logo",
+      "transform": { "scaleX": 0.5, "scaleY": 0.5, "positionX": 120, "positionY": 60 }
+    }
+  }
+}
+```
+
+Use six-digit hex colors, a positive font size up to 1024 pixels and optional
+`left`, `center` or `right` alignment. The background is an optional box behind
+the text. Preview resolves the server's configured title font and the logo
+digest. To require a specific face, supply the inspected `font` object with
+its family, style, PostScript name and digest. The renderer currently uses
+one configured face. A mismatch, missing glyph or missing asset blocks the
+operation. Review the resolved values before approving and executing.
+
+New `add-title` operations inherit defaults field by field. Explicit supported
+styles take precedence. To place a logo, use `add-brand-logo` with a new
+`id`, primary `attachedTo`, positive `track`, `startTime` and `durationTime`.
+An explicit `transform` replaces the logo transform. The same overlay limits
+apply. Review the resolved title and logo in the proposed timeline.
+Use `set-brand-kit` with `kit: null` to clear defaults. Changing or clearing
+the kit creates a new project revision and leaves existing placements and
+titles intact. Styled titles are headless-render only. FCPXML export and
+storyboard generation reject unsupported styling.
+
 ### Optional analysis providers
 
 Optional local analysis commands are selected with
@@ -822,12 +1153,14 @@ codex plugin marketplace add morshoto/framekit
 Then open `/plugins`, install **Framekit**, and start a new Codex session. The
 published MCP server runs through `npx` and needs no repository checkout or
 manual `codex mcp add` command. The plugin can also be installed from its
-marketplace with `codex plugin add framekit@framekit`. The signed Workflow
-Extension is a separate release asset; install it from the matching
-[GitHub release](https://github.com/morshoto/framekit/releases) when a live
-Final Cut connection is required.
+marketplace with `codex plugin add framekit@framekit`.
 
-Check connection readiness without starting MCP with:
+### Diagnostics for separate native builds
+
+Skip this section for v0.3.2. For a version that distributes a signed
+extension, use only the assets listed for that exact [GitHub release](https://github.com/morshoto/framekit/releases).
+Check that the npm package selected by `npx` matches the extension before
+running the connection diagnostic:
 
 ```sh
 npx -y @morshoto/framekit doctor finalcut
@@ -902,3 +1235,23 @@ native-write setup.
 
 For safe validation commands and the distinction between fixture, artifact,
 metadata, canonical-live, and headed-native proof, see [Testing](./testing.md).
+
+## When a native operation is interrupted
+
+If Framekit reports `FINAL_CUT_CANONICAL_RECOVERY_REQUIRED`, stop native
+work. The action may still execute. Keep the existing state and use
+`editor.native.recovery.inspect` and `editor.native.recovery.evidence.inspect`
+with `{}` in that same configured MCP session or after restart. Both read
+local evidence. To prevent background bridge probes when starting the
+installed CLI, use `FRAMEKIT_AUTO_CONNECT=0 framekit mcp --headless` with the
+same state directory. This does not authorize other live tools.
+Save the reservation ID, operation and redacted status.
+Treat `unknown`, inspection errors and `recovery-required` as blocked.
+A `clear` observation only covers that path at that time.
+
+Do not retry, clear files, change state directories, switch libraries or
+attempt native Undo. Report the evidence to the maintainer for review.
+A new approval alone cannot make a pending operation safe. There is no
+supported release procedure for an uncertain reservation. You can continue
+independent headless edits, renders and artifact checks on separate outputs.
+Restoring a Framekit revision does not undo changes in Final Cut.

@@ -1,0 +1,516 @@
+import { createHash } from "node:crypto";
+import { readFile, writeFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { AgentVideoRuntime } from "@framekit/runtime";
+import { InMemoryEditorAdapter } from "@framekit/testkit";
+import { createMcpServer } from "../apps/mcp-server/src/server.js";
+import { CLI_CODEX_REGISTRATION, CLI_COMMANDS, type CliCommandDefinition } from "../apps/cli/src/main.js";
+
+export type DocsLocale = "en" | "ja";
+
+export interface McpToolDocDefinition {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
+
+export interface McpToolGroup {
+  key: string;
+  title: string;
+  jaTitle: string;
+  tools: McpToolDocDefinition[];
+}
+
+export interface InputParameterDoc {
+  name: string;
+  type: string;
+  required: boolean;
+  description: string;
+}
+
+export interface ReferenceDocsCheckResult {
+  ok: boolean;
+  errors: string[];
+  toolCount: number;
+  commandCount: number;
+}
+
+const GROUP_TITLES: Record<string, { en: string; ja: string }> = {
+  artifact: { en: "Artifacts", ja: "アーティファクト (artifact)" },
+  audio: { en: "Audio", ja: "オーディオ (audio)" },
+  color: { en: "Color", ja: "カラー (color)" },
+  connection: { en: "Connection", ja: "接続 (connection)" },
+  context: { en: "Context", ja: "コンテキスト (context)" },
+  edit: { en: "Edit", ja: "編集 (edit)" },
+  editing: { en: "Editing & Routing", ja: "編集ルート (editing)" },
+  editor: { en: "Editor & Native", ja: "エディタ・ネイティブ (editor)" },
+  headless: { en: "Headless Projects", ja: "ヘッドレスプロジェクト (headless)" },
+  media: { en: "Media", ja: "メディア (media)" },
+  music: { en: "Music", ja: "音楽 (music)" },
+  project: { en: "Project", ja: "プロジェクト (project)" },
+  "rough-cut": { en: "Rough Cut", ja: "ラフカット (rough-cut)" },
+  session: { en: "Editing Sessions", ja: "編集セッション (session)" },
+  skill: { en: "Skills", ja: "スキル (skill)" },
+  speech: { en: "Speech", ja: "音声・書き起こし (speech)" },
+  timeline: { en: "Timeline", ja: "タイムライン (timeline)" },
+  visual: { en: "Visual Analysis", ja: "映像解析 (visual)" },
+};
+
+const GENERATED_NOTICE_EN =
+  "{/* Auto-generated from shipped MCP tool schemas and CLI command definitions. Run `pnpm run docs:generate-reference` to update. */}";
+const GENERATED_NOTICE_JA =
+  "{/* 出荷される MCP ツールスキーマと CLI コマンド定義から自動生成されています。更新するには `pnpm run docs:generate-reference` を実行してください。 */}";
+
+export function toolAnchor(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/[^a-z0-9 _-]/g, "")
+    .trim()
+    .replace(/\s+/g, "-");
+}
+
+function escapeMdxProse(text: string): string {
+  return text
+    .replace(/\r?\n+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/\\/g, "\\\\")
+    .replace(/\{/g, "\\{")
+    .replace(/\}/g, "\\}")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/\|/g, "\\|");
+}
+
+function escapeTableCell(text: string): string {
+  return escapeMdxProse(text);
+}
+
+function formatSchemaType(schema: Record<string, unknown> | undefined): string {
+  if (!schema || typeof schema !== "object") return "unknown";
+
+  if ("const" in schema && schema.const !== undefined) {
+    return JSON.stringify(schema.const);
+  }
+  if (Array.isArray(schema.enum) && schema.enum.length > 0) {
+    return schema.enum.map((value) => JSON.stringify(value)).join(" | ");
+  }
+  if (Array.isArray(schema.anyOf) && schema.anyOf.length > 0) {
+    return schema.anyOf
+      .map((branch) => formatSchemaType(branch as Record<string, unknown>))
+      .filter((value, index, all) => all.indexOf(value) === index)
+      .join(" | ");
+  }
+  if (Array.isArray(schema.oneOf) && schema.oneOf.length > 0) {
+    return schema.oneOf
+      .map((branch) => formatSchemaType(branch as Record<string, unknown>))
+      .filter((value, index, all) => all.indexOf(value) === index)
+      .join(" | ");
+  }
+  if (Array.isArray(schema.type)) {
+    return schema.type.join(" | ");
+  }
+  if (schema.type === "array") {
+    const items = schema.items as Record<string, unknown> | undefined;
+    const itemType = formatSchemaType(items);
+    return itemType.includes(" | ") ? `(${itemType})[]` : `${itemType}[]`;
+  }
+  if (typeof schema.type === "string") {
+    return schema.type;
+  }
+  if (schema.properties && typeof schema.properties === "object") {
+    return "object";
+  }
+  return "unknown";
+}
+
+function sampleValueForSchema(name: string, schema: Record<string, unknown> | undefined, depth = 0): unknown {
+  if (!schema || typeof schema !== "object" || depth > 3) {
+    return `<${name}>`;
+  }
+  if ("default" in schema && schema.default !== undefined) {
+    return schema.default;
+  }
+  if ("const" in schema && schema.const !== undefined) {
+    return schema.const;
+  }
+  if (Array.isArray(schema.enum) && schema.enum.length > 0) {
+    return schema.enum[0];
+  }
+  if (Array.isArray(schema.anyOf) && schema.anyOf.length > 0) {
+    const nonNull = schema.anyOf.find((branch) => (branch as Record<string, unknown>)?.type !== "null");
+    return sampleValueForSchema(name, (nonNull ?? schema.anyOf[0]) as Record<string, unknown>, depth + 1);
+  }
+  if (Array.isArray(schema.oneOf) && schema.oneOf.length > 0) {
+    return sampleValueForSchema(name, schema.oneOf[0] as Record<string, unknown>, depth + 1);
+  }
+
+  const primaryType = Array.isArray(schema.type)
+    ? schema.type.find((entry) => entry !== "null") ?? schema.type[0]
+    : schema.type;
+
+  switch (primaryType) {
+    case "string":
+      return `<${name}>`;
+    case "integer":
+    case "number": {
+      if (typeof schema.minimum === "number") return schema.minimum;
+      if (typeof schema.exclusiveMinimum === "number") return schema.exclusiveMinimum + 1;
+      return 0;
+    }
+    case "boolean":
+      return false;
+    case "array": {
+      const items = schema.items as Record<string, unknown> | undefined;
+      return items ? [sampleValueForSchema(`${name}Item`, items, depth + 1)] : [];
+    }
+    case "object": {
+      const properties = (schema.properties ?? {}) as Record<string, Record<string, unknown>>;
+      const required = Array.isArray(schema.required) ? schema.required.filter((entry): entry is string => typeof entry === "string") : [];
+      const result: Record<string, unknown> = {};
+      for (const key of required) {
+        result[key] = sampleValueForSchema(key, properties[key], depth + 1);
+      }
+      return result;
+    }
+    case "null":
+      return null;
+    default:
+      return `<${name}>`;
+  }
+}
+
+export function extractInputParameters(inputSchema: Record<string, unknown>): InputParameterDoc[] {
+  const properties = (inputSchema?.properties ?? {}) as Record<string, Record<string, unknown>>;
+  const requiredSet = new Set(
+    Array.isArray(inputSchema?.required)
+      ? inputSchema.required.filter((entry): entry is string => typeof entry === "string")
+      : [],
+  );
+
+  return Object.entries(properties).map(([name, propSchema]) => ({
+    name,
+    type: formatSchemaType(propSchema),
+    required: requiredSet.has(name),
+    description: typeof propSchema?.description === "string" && propSchema.description.trim()
+      ? propSchema.description.trim()
+      : "—",
+  }));
+}
+
+export function buildExampleCall(tool: McpToolDocDefinition): { tool: string; arguments: Record<string, unknown> } {
+  const properties = (tool.inputSchema?.properties ?? {}) as Record<string, Record<string, unknown>>;
+  const required = Array.isArray(tool.inputSchema?.required)
+    ? tool.inputSchema.required.filter((entry): entry is string => typeof entry === "string")
+    : [];
+
+  const args: Record<string, unknown> = {};
+  for (const key of required) {
+    args[key] = sampleValueForSchema(key, properties[key], 0);
+  }
+  return {
+    tool: tool.name,
+    arguments: args,
+  };
+}
+
+export function groupMcpTools(tools: readonly McpToolDocDefinition[]): McpToolGroup[] {
+  const grouped = new Map<string, McpToolDocDefinition[]>();
+  const sorted = [...tools].sort((a, b) => a.name.localeCompare(b.name));
+  for (const tool of sorted) {
+    const key = tool.name.split(".")[0] || "other";
+    const list = grouped.get(key) ?? [];
+    list.push(tool);
+    grouped.set(key, list);
+  }
+
+  return [...grouped.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([key, groupTools]) => ({
+      key,
+      title: GROUP_TITLES[key]?.en ?? key,
+      jaTitle: GROUP_TITLES[key]?.ja ?? key,
+      tools: groupTools,
+    }));
+}
+
+export async function extractMcpToolDefinitions(): Promise<McpToolDocDefinition[]> {
+  const runtime = new AgentVideoRuntime(new InMemoryEditorAdapter({
+    projectId: "reference-docs-project",
+    projectName: "Reference Docs",
+    timelineId: "reference-docs-timeline",
+    timelineName: "Main",
+    clips: [],
+  }));
+  const server = createMcpServer(runtime);
+  const client = new Client({ name: "framekit-reference-docs", version: "1.0.0" });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+
+  try {
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    const { tools } = await client.listTools();
+    return tools
+      .map((tool) => ({
+        name: tool.name,
+        description: tool.description ?? "",
+        inputSchema: (tool.inputSchema ?? { type: "object", properties: {} }) as Record<string, unknown>,
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  } finally {
+    await client.close();
+    await server.close();
+  }
+}
+
+export function renderMcpToolsMdx(tools: readonly McpToolDocDefinition[], locale: DocsLocale): string {
+  const groups = groupMcpTools(tools);
+  const isJa = locale === "ja";
+  const lines: string[] = [];
+
+  lines.push(isJa ? GENERATED_NOTICE_JA : GENERATED_NOTICE_EN);
+  if (isJa) lines.push(`{/* English SHA-256: ${createHash("sha256").update(renderMcpToolsMdx(tools, "en")).digest("hex")} */}`);
+  lines.push("");
+
+  if (isJa) {
+    lines.push("## 利用可能な機能を調べる");
+    lines.push("");
+    lines.push(
+      `現在の Framekit MCP サーバーは **${tools.length} tools**（${groups.length} グループ）を公開しています。まず \`connection.status\` で接続を診断し、\`editor.inspect\` でバックエンドの機能を調べ、\`editing.route\` で目的の操作に使える経路を確認してください。\`CAPABILITY_UNAVAILABLE\` は選択した操作が利用できないことを示します。`,
+    );
+    lines.push("");
+    lines.push(
+      "操作を選ぶ前に[ヘッドレス編集](/ja/docs/headless-editing/)と [Final Cut Pro](/ja/docs/final-cut-pro/) を参照してください。",
+    );
+    lines.push("");
+    lines.push("## ツールグループ一覧");
+    lines.push("");
+    lines.push("| グループ | 件数 | ツール |");
+    lines.push("| --- | --- | --- |");
+  } else {
+    lines.push("## Discover capabilities");
+    lines.push("");
+    lines.push(
+      `The shipped Framekit MCP server exposes **${tools.length} tools** across ${groups.length} groups. Start with \`connection.status\` for diagnostics, \`editor.inspect\` for backend capabilities, and \`editing.route\` for an operation-specific route. A \`CAPABILITY_UNAVAILABLE\` result means the selected operation is unavailable; it is not permission to infer an alternative capability.`,
+    );
+    lines.push("");
+    lines.push(
+      "See [Headless Editing](/en/docs/headless-editing/), [Final Cut Pro](/en/docs/final-cut-pro/), and [Editing Capabilities](/en/docs/editing-capabilities/) before choosing an operation.",
+    );
+    lines.push("");
+    lines.push("## Tool Groups");
+    lines.push("");
+    lines.push("| Group | Count | Tools |");
+    lines.push("| --- | --- | --- |");
+  }
+
+  for (const group of groups) {
+    const groupTitle = isJa ? group.jaTitle : group.title;
+    const links = group.tools.map((tool) => `[\`${tool.name}\`](#${toolAnchor(tool.name)})`).join(", ");
+    lines.push(`| ${escapeTableCell(groupTitle)} | ${group.tools.length} | ${links} |`);
+  }
+
+  for (const group of groups) {
+    const groupTitle = isJa ? group.jaTitle : group.title;
+    lines.push("");
+    lines.push(`## ${groupTitle}`);
+
+    for (const tool of group.tools) {
+      const params = extractInputParameters(tool.inputSchema);
+      const example = buildExampleCall(tool);
+
+      lines.push("");
+      lines.push(`### \`${tool.name}\``);
+      lines.push("");
+      lines.push(tool.description ? escapeMdxProse(tool.description) : (isJa ? "説明なし。" : "No description provided."));
+      lines.push("");
+
+      if (params.length === 0) {
+        lines.push(isJa ? "入力パラメータはありません。" : "No input parameters.");
+      } else {
+        lines.push(isJa ? "| パラメータ | 型 | 必須 | 説明 |" : "| Parameter | Type | Required | Description |");
+        lines.push("| --- | --- | --- | --- |");
+        for (const param of params) {
+          const reqLabel = isJa ? (param.required ? "はい" : "いいえ") : (param.required ? "yes" : "no");
+          lines.push(
+            `| \`${param.name}\` | \`${escapeTableCell(param.type)}\` | ${reqLabel} | ${escapeTableCell(param.description)} |`,
+          );
+        }
+      }
+
+      lines.push("");
+      lines.push("```json");
+      lines.push(JSON.stringify(example, null, 2));
+      lines.push("```");
+    }
+  }
+
+  lines.push("");
+  return lines.join("\n");
+}
+
+export function renderCliReferenceMdx(commands: readonly CliCommandDefinition[], locale: DocsLocale): string {
+  const isJa = locale === "ja";
+  const lines: string[] = [];
+
+  lines.push(isJa ? GENERATED_NOTICE_JA : GENERATED_NOTICE_EN);
+  if (isJa) lines.push(`{/* English SHA-256: ${createHash("sha256").update(renderCliReferenceMdx(commands, "en")).digest("hex")} */}`);
+  lines.push("");
+
+  if (isJa) {
+    lines.push("## コマンドの実行方法");
+    lines.push("");
+    lines.push(
+      "Framekit の CLI は `framekit` です。公開パッケージでは `npx -y @morshoto/framekit`、リポジトリでは `pnpm run framekit --` に続けて次のコマンドを指定します。",
+    );
+    lines.push("");
+    lines.push("| コマンド | 用途 |");
+    lines.push("| --- | --- |");
+  } else {
+    lines.push("## Entry point");
+    lines.push("");
+    lines.push(
+      "`framekit` is the supported CLI. With the published package, invoke it through `npx -y @morshoto/framekit`; from a checkout use `pnpm run framekit --` before the arguments below.",
+    );
+    lines.push("");
+    lines.push("| Command | Purpose |");
+    lines.push("| --- | --- |");
+  }
+
+  for (const command of commands) {
+    const summary = isJa ? command.jaSummary : command.summary;
+    lines.push(`| [\`${command.usage}\`](#${toolAnchor(command.usage)}) | ${escapeTableCell(summary)} |`);
+  }
+
+  lines.push("");
+  lines.push(isJa ? "## コマンド詳細" : "## Commands");
+
+  for (const command of commands) {
+    const summary = isJa ? command.jaSummary : command.summary;
+    lines.push("");
+    lines.push(`### \`${command.usage}\``);
+    lines.push("");
+    lines.push(escapeMdxProse(summary));
+    lines.push("");
+
+    if (command.options.length > 0) {
+      lines.push(isJa ? "| オプション | 説明 |" : "| Option | Description |");
+      lines.push("| --- | --- |");
+      for (const option of command.options) {
+        const optionDesc = isJa ? option.jaDescription : option.description;
+        lines.push(`| \`${option.flag}\` | ${escapeTableCell(optionDesc)} |`);
+      }
+      lines.push("");
+    }
+
+    lines.push("```sh");
+    lines.push(command.example);
+    lines.push("```");
+  }
+
+  lines.push("");
+  lines.push(isJa ? "## Codex 登録" : "## Codex registration");
+  lines.push("");
+  lines.push("```sh");
+  lines.push(CLI_CODEX_REGISTRATION);
+  lines.push("```");
+  lines.push("");
+  lines.push(
+    isJa
+      ? "最新の使い方は `framekit help` で確認してください。コンパイル済みファイルのパスは内部実装の一部で、公開 API としての互換性は保証されません。"
+      : "Use `framekit help` for current usage. Compiled application files are private implementation paths, not stable package APIs.",
+  );
+  lines.push("");
+  return lines.join("\n");
+}
+
+const TARGET_FILES: ReadonlyArray<{ relativePath: string; kind: "mcp" | "cli"; locale: DocsLocale }> = [
+  { relativePath: "apps/docs/content/docs/en/mcp-tools.mdx", kind: "mcp", locale: "en" },
+  { relativePath: "apps/docs/content/docs/ja/mcp-tools.mdx", kind: "mcp", locale: "ja" },
+  { relativePath: "apps/docs/content/docs/en/cli.mdx", kind: "cli", locale: "en" },
+  { relativePath: "apps/docs/content/docs/ja/cli.mdx", kind: "cli", locale: "ja" },
+];
+
+export async function writeReferenceDocs(
+  rootDir: string,
+  overrides?: { tools?: readonly McpToolDocDefinition[]; commands?: readonly CliCommandDefinition[] },
+): Promise<{ toolCount: number; commandCount: number; written: string[] }> {
+  const tools = overrides?.tools ?? (await extractMcpToolDefinitions());
+  const commands = overrides?.commands ?? CLI_COMMANDS;
+  const written: string[] = [];
+
+  for (const target of TARGET_FILES) {
+    const content = target.kind === "mcp"
+      ? renderMcpToolsMdx(tools, target.locale)
+      : renderCliReferenceMdx(commands, target.locale);
+    await writeFile(join(rootDir, target.relativePath), content, "utf8");
+    written.push(target.relativePath);
+  }
+
+  return { toolCount: tools.length, commandCount: commands.length, written };
+}
+
+export async function checkReferenceDocs(
+  rootDir: string,
+  overrides?: { tools?: readonly McpToolDocDefinition[]; commands?: readonly CliCommandDefinition[] },
+): Promise<ReferenceDocsCheckResult> {
+  const tools = overrides?.tools ?? (await extractMcpToolDefinitions());
+  const commands = overrides?.commands ?? CLI_COMMANDS;
+  const errors: string[] = [];
+
+  for (const target of TARGET_FILES) {
+    const expected = target.kind === "mcp"
+      ? renderMcpToolsMdx(tools, target.locale)
+      : renderCliReferenceMdx(commands, target.locale);
+    let actual: string;
+    try {
+      actual = await readFile(join(rootDir, target.relativePath), "utf8");
+    } catch {
+      errors.push(`Missing generated reference file: ${target.relativePath}. Run \`pnpm run docs:generate-reference\`.`);
+      continue;
+    }
+
+    if (actual !== expected) {
+      errors.push(`Stale generated reference file: ${target.relativePath}. Run \`pnpm run docs:generate-reference\`.`);
+    }
+  }
+
+  return {
+    ok: errors.length === 0,
+    errors,
+    toolCount: tools.length,
+    commandCount: commands.length,
+  };
+}
+
+async function main(): Promise<void> {
+  const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+  const checkMode = process.argv.includes("--check");
+
+  if (checkMode) {
+    const result = await checkReferenceDocs(rootDir);
+    if (!result.ok) {
+      for (const error of result.errors) {
+        process.stderr.write(`${error}\n`);
+      }
+      process.exitCode = 1;
+      return;
+    }
+    process.stdout.write(
+      `Reference docs match shipped schemas (${result.toolCount} MCP tools, ${result.commandCount} CLI commands).\n`,
+    );
+    return;
+  }
+
+  const result = await writeReferenceDocs(rootDir);
+  process.stdout.write(
+    `Generated reference docs (${result.toolCount} MCP tools, ${result.commandCount} CLI commands): ${result.written.join(", ")}\n`,
+  );
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  await main();
+}

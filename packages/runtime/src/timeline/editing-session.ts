@@ -10,7 +10,7 @@ import { reconcileTimelineIr, type TimelineReconciliationResult } from "./drift-
 export const TIMELINE_IR_SCHEMA_VERSION = 1 as const;
 
 export type TimelineIrRole = "video" | "audio" | "music" | "title";
-export type TimelineIrResourceKind = "video" | "audio" | "unknown";
+export type TimelineIrResourceKind = "video" | "audio" | "image" | "unknown";
 export type TimelineIrBindingKind = "project" | "sequence" | "resource" | "occurrence" | "story-element";
 
 /** Provider identity is kept at the edge of the IR, not in core timeline fields. */
@@ -39,6 +39,8 @@ export interface TimelineIrResource {
 }
 
 export interface TimelineIrMediaMetadata {
+  /** Static PNG or JPEG. The occurrence supplies the display duration. */
+  stillImage?: true;
   durationTime: RationalTime;
   streams: TimelineIrMediaStream[];
 }
@@ -108,6 +110,7 @@ export interface TimelineIrTitleStyle {
   fontFamily?: string;
   fontSize?: number;
   color?: string;
+  backgroundColor?: string;
   alignment?: "left" | "center" | "right";
 }
 
@@ -117,6 +120,12 @@ export interface TimelineIrTitleFont {
   style: string;
   postscriptName: string;
   digest: string;
+}
+
+export interface BrandKit {
+  titleStyle: { fontSize: number; color: string; backgroundColor?: string; alignment?: TimelineIrTitleStyle["alignment"] };
+  font: TimelineIrTitleFont;
+  logo?: { mediaId: string; sourceDigest: string; transform: TimelineIrTransform };
 }
 
 export interface TimelineIrTitle {
@@ -150,6 +159,7 @@ export interface TimelineIrCaption {
 export interface TimelineIr {
   schemaVersion: typeof TIMELINE_IR_SCHEMA_VERSION;
   project: {
+    brandKit?: BrandKit;
     id: string;
     name: string;
     binding?: TimelineIrBinding;
@@ -176,6 +186,8 @@ export interface TimelineIr {
 }
 
 export type TimelineIrEditOperation =
+  | { type: "set-brand-kit"; kit: BrandKit | null }
+  | { type: "add-brand-logo"; id: string; attachedTo: string; track: number; startTime: RationalTime; durationTime: RationalTime; transform?: TimelineIrTransform }
   | { type: "insert-occurrence"; occurrence: TimelineIrOccurrence; placement?: "append" | "insert" }
   | { type: "rename-occurrence"; occurrenceId: string; name: string }
   | { type: "trim-occurrence"; occurrenceId: string; sourceStartTime?: RationalTime; durationTime: RationalTime }
@@ -229,6 +241,7 @@ export interface TimelineIrPreview {
   before: TimelineIr;
   after: TimelineIr;
   operations: TimelineIrEditOperation[];
+  brandKitChanged?: true;
   changedOccurrenceIds: string[];
   changedMarkerIds: string[];
   changedTitleIds: string[];
@@ -403,7 +416,7 @@ export class EditingSession {
 
   private nextTimeline(before: TimelineIr, operations: TimelineIrEditOperation[]): TimelineIr {
     const after = structuredClone(before);
-    for (const operation of operations) applyOperation(after, operation);
+    for (const operation of operations) applyOperation(after, operation, before);
     validateTimelineIr(after);
     return after;
   }
@@ -559,7 +572,7 @@ export function validateTimelineIr(timeline: TimelineIr): void {
   const resourceIds = uniqueIds(timeline.resources.map((resource) => resource.id), "resource");
   for (const resource of timeline.resources) {
     requireText(resource.name, `resource ${resource.id}.name`);
-    if (!["video", "audio", "unknown"].includes(resource.mediaKind)) {
+    if (!["video", "audio", "image", "unknown"].includes(resource.mediaKind)) {
       throw new Error(`TIMELINE_IR_INVALID: resource ${resource.id} has unsupported mediaKind`);
     }
     if (resource.sourceKind !== undefined && resource.sourceKind !== "local-file") {
@@ -572,6 +585,10 @@ export function validateTimelineIr(timeline: TimelineIr): void {
       }
     }
     if (resource.metadata) validateMediaMetadata(resource.metadata, `resource ${resource.id}.metadata`);
+    if ((resource.mediaKind === "image") !== (resource.metadata?.stillImage === true)
+        || resource.mediaKind === "image" && (resource.sourceKind !== "local-file" || resource.sourceRange)) {
+      throw new Error("TIMELINE_IR_INVALID: image requires registered still metadata without a source range");
+    }
     if (resource.sourceRange !== undefined) {
       if (!resource.sourceRange || typeof resource.sourceRange !== "object") throw new Error(`TIMELINE_IR_INVALID: resource ${resource.id} source range is malformed`);
       parseRational(resource.sourceRange.start, "TIMELINE_IR_INVALID");
@@ -582,6 +599,7 @@ export function validateTimelineIr(timeline: TimelineIr): void {
     }
     validateBinding(resource.binding, `resource ${resource.id}.binding`);
   }
+  if (timeline.project.brandKit !== undefined) validateBrandKit(timeline, timeline.project.brandKit);
   requireObjectEntries(timeline.sequence.occurrences, "occurrence");
   const occurrenceIds = uniqueIds(timeline.sequence.occurrences.map((occurrence) => occurrence.id), "occurrence");
   for (const occurrence of timeline.sequence.occurrences) {
@@ -599,7 +617,14 @@ export function validateTimelineIr(timeline: TimelineIr): void {
     }
     if (occurrence.sourceStartTime) validateRational(occurrence.sourceStartTime, `occurrence ${occurrence.id}.sourceStartTime`, false);
     const resource = occurrence.mediaId ? timeline.resources.find(({ id }) => id === occurrence.mediaId) : undefined;
-    if (resource?.sourceRange || resource?.metadata) {
+    if (resource?.mediaKind === "image" || isVisualOverlay(occurrence) && resource?.sourceKind === "local-file") {
+      validateOverlay(timeline, occurrence, resource);
+    }
+    if (resource?.mediaKind === "image") {
+      if (occurrence.sourceStartTime && BigInt(occurrence.sourceStartTime.value) !== 0n) {
+        throw new Error("TIMELINE_IR_INVALID: still images have no source offset");
+      }
+    } else if (resource?.sourceRange || resource?.metadata) {
       const sourceStartTime = occurrence.sourceStartTime ?? { value: "0", timescale: "1" };
       const sourceEndTime = addRationalTimes(sourceStartTime, occurrence.durationTime, "TIMELINE_IR_INVALID");
       const lower = resource.sourceRange?.start ?? { value: "0", timescale: "1" };
@@ -683,11 +708,77 @@ function validateEditingSessionObservation(observation: EditingSessionObservatio
   }
 }
 
+export function isVisualOverlay(item: TimelineIrOccurrence): boolean {
+  return item.track > 0 && item.role === "video" && !!item.attachedTo;
+}
+
+/** Source-relative scale and center offsets on an integer-pixel output canvas. */
+export function overlayRectangle(item: TimelineIrOccurrence, resource: TimelineIrResource, canvas: { width: number; height: number }) {
+  const stream = resource.metadata?.streams.find(stream => stream.kind === "video");
+  if (!stream?.width || !stream.height) throw new Error("OVERLAY_UNSUPPORTED: missing source dimensions");
+  const width = Math.round(stream.width * (item.transform?.scaleX ?? 1));
+  const height = Math.round(stream.height * (item.transform?.scaleY ?? 1));
+  const x = Math.round((canvas.width - width) / 2 + (item.transform?.positionX ?? 0));
+  const y = Math.round((canvas.height - height) / 2 - (item.transform?.positionY ?? 0));
+  if (width < 1 || height < 1 || width > 8192 || height > 8192 || x >= canvas.width || y >= canvas.height
+      || x + width <= 0 || y + height <= 0) {
+    throw new Error("OVERLAY_UNSUPPORTED: dimensions or position outside supported canvas");
+  }
+  return { x, y, width, height };
+}
+
+function validateOverlay(timeline: TimelineIr, item: TimelineIrOccurrence, resource: TimelineIrResource): void {
+  const anchor = timeline.sequence.occurrences.find(({ id }) => id === item.attachedTo);
+  if (!isVisualOverlay(item) || !anchor || anchor.track !== 0
+      || (anchor.role !== undefined && anchor.role !== "video") || item.gainDb !== undefined
+      || item.nativeAudioRole !== undefined || item.fadeIn !== undefined || item.fadeOut !== undefined
+      || item.transform?.rotationDegrees !== undefined || item.enabled === false) {
+    throw new Error("TIMELINE_IR_INVALID: overlays require a positive video lane and a primary anchor without audio or rotation");
+  }
+  if (resource.mediaKind !== "image" && (resource.mediaKind !== "video" || resource.metadata?.streams.length !== 1
+      || resource.metadata.streams[0]?.kind !== "video")) {
+    throw new Error("TIMELINE_IR_INVALID: picture-in-picture requires a silent video stream");
+  }
+  const frame = timeline.sequence.frameDuration;
+  if (resource.mediaKind === "video") {
+    const rate = resource.metadata?.streams[0]?.frameRate;
+    if (!rate || BigInt(rate.value) * BigInt(frame.value) !== BigInt(rate.timescale) * BigInt(frame.timescale)) {
+      throw new Error("TIMELINE_IR_INVALID: picture-in-picture requires a matching sequence frame rate");
+    }
+  }
+  const times = [item.startTime, item.durationTime];
+  if (item.sourceStartTime) times.push(item.sourceStartTime);
+  for (const time of times) {
+    if ((BigInt(time.value) * BigInt(frame.timescale)) % (BigInt(time.timescale) * BigInt(frame.value)) !== 0n) {
+      throw new Error("TIMELINE_IR_INVALID: overlay must be frame aligned");
+    }
+  }
+  const end = addRationalTimes(item.startTime, item.durationTime);
+  if (compareRational(item.startTime, anchor.startTime) < 0
+      || compareRational(end, addRationalTimes(anchor.startTime, anchor.durationTime)) > 0
+      || compareRational(end, timeline.sequence.durationTime) > 0) {
+    throw new Error("TIMELINE_IR_INVALID: overlay outside its primary anchor");
+  }
+  if (timeline.sequence.occurrences.some(other => other.id !== item.id && other.track === item.track
+      && compareRational(other.startTime, end) < 0
+      && compareRational(item.startTime, addRationalTimes(other.startTime, other.durationTime)) < 0)) {
+    throw new Error("TIMELINE_IR_INVALID: overlapping occurrences on the same overlay lane");
+  }
+}
+
 function validateMediaMetadata(metadata: TimelineIrMediaMetadata, field: string): void {
   if (!metadata || typeof metadata !== "object") throw new Error(`TIMELINE_IR_INVALID: ${field} must be an object`);
-  validateRational(metadata.durationTime, `${field}.durationTime`, true);
+  validateRational(metadata.durationTime, `${field}.durationTime`, !metadata.stillImage);
   if (!Array.isArray(metadata.streams) || metadata.streams.length === 0) {
     throw new Error(`TIMELINE_IR_INVALID: ${field}.streams must be non-empty`);
+  }
+  if (metadata.stillImage !== undefined) {
+    const [image] = metadata.streams;
+    if (metadata.stillImage !== true || metadata.streams.length !== 1 || image?.kind !== "video"
+        || !["png", "mjpeg"].includes(image.codec ?? "") || !image.width || !image.height
+        || image.frameRate || image.sourceRange || BigInt(metadata.durationTime.value) !== 0n) {
+      throw new Error("TIMELINE_IR_INVALID: invalid still metadata");
+    }
   }
   for (const [index, stream] of metadata.streams.entries()) {
     const streamField = `${field}.streams[${index}]`;
@@ -715,6 +806,7 @@ function validateMediaMetadata(metadata: TimelineIrMediaMetadata, field: string)
         requirePositiveInteger(stream.width, `${streamField}.width`);
         requirePositiveInteger(stream.height, `${streamField}.height`);
       }
+      if (metadata.stillImage) continue;
       if (!stream.frameRate) throw new Error(`TIMELINE_IR_INVALID: ${streamField}.frameRate is required`);
       validateRational(stream.frameRate, `${streamField}.frameRate`, true);
     } else {
@@ -730,11 +822,13 @@ export function timelineIrDigest(timeline: TimelineIr): string {
   return createHash("sha256").update(stableJson(content)).digest("hex");
 }
 
-function applyOperation(timeline: TimelineIr, operation: TimelineIrEditOperation): void {
+function applyOperation(timeline: TimelineIr, operation: TimelineIrEditOperation, before?: TimelineIr): void {
   const occurrenceId = "occurrenceId" in operation ? operation.occurrenceId : undefined;
   const occurrence = occurrenceId ? timeline.sequence.occurrences.find(({ id }) => id === occurrenceId) : undefined;
   if (![
     "add-marker",
+    "set-brand-kit",
+    "add-brand-logo",
     "insert-occurrence",
     "add-title",
     "remove-title",
@@ -744,6 +838,26 @@ function applyOperation(timeline: TimelineIr, operation: TimelineIrEditOperation
     throw new Error(`TIMELINE_IR_OPERATION_INVALID: occurrence not found: ${occurrenceId}`);
   }
   switch (operation.type) {
+    case "set-brand-kit": {
+      if (operation.kit === null) delete timeline.project.brandKit;
+      else {
+        validateBrandKit(timeline, operation.kit);
+        timeline.project.brandKit = structuredClone(operation.kit);
+      }
+      return;
+    }
+    case "add-brand-logo": {
+      const logo = timeline.project.brandKit?.logo;
+      if (!logo) throw new Error("BRAND_LOGO_UNAVAILABLE: set a registered logo before placement");
+      if (Object.keys(operation).some(key => !["type", "id", "track", "attachedTo", "startTime", "durationTime", "transform"].includes(key))) {
+        throw new Error("BRAND_LOGO_INVALID: unsupported placement field");
+      }
+      const { id, track, attachedTo, startTime, durationTime, transform } = operation;
+      return applyOperation(timeline, { type: "insert-occurrence", occurrence: {
+        id, name: id, track, attachedTo, startTime, durationTime, role: "video",
+        mediaId: logo.mediaId, transform: transform ?? logo.transform,
+      } });
+    }
     case "insert-occurrence": {
       if (timeline.sequence.occurrences.some(({ id }) => id === operation.occurrence.id)) {
         throw new Error(`TIMELINE_IR_OPERATION_INVALID: occurrence already exists: ${operation.occurrence.id}`);
@@ -842,7 +956,16 @@ function applyOperation(timeline: TimelineIr, operation: TimelineIrEditOperation
       const titles = timeline.sequence.titles ??= [];
       if (titles.some(({ id }) => id === operation.title.id)) throw new Error(`TIMELINE_IR_OPERATION_INVALID: title already exists: ${operation.title.id}`);
       validateTitle(operation.title);
-      titles.push(structuredClone(operation.title));
+      const title = structuredClone(operation.title);
+      const kit = timeline.project.brandKit;
+      // A timing correction can remove and reinsert an existing title within one edit.
+      if (kit && !before?.sequence.titles?.some(existing => existing.id === title.id)) {
+        title.font ??= structuredClone(kit.font);
+        title.style = { ...kit.titleStyle, ...title.style };
+        validateBrandStyle(title.style);
+        validateTitle(title);
+      }
+      titles.push(title);
       recomputeSequenceDuration(timeline);
       return;
     }
@@ -898,21 +1021,52 @@ function validateMarker(marker: TimelineIrMarker): void {
   validateRational(marker.durationTime, `marker ${marker.id}.durationTime`, false);
 }
 
+function validateBrandStyle(style: TimelineIrTitleStyle): void {
+  if (!style || typeof style !== "object" || Array.isArray(style)
+      || Object.keys(style).some(key => !["fontSize", "color", "backgroundColor", "alignment"].includes(key))
+      || typeof style.color !== "string" || !/^#[0-9a-fA-F]{6}$/.test(style.color)
+      || style.backgroundColor !== undefined && (typeof style.backgroundColor !== "string" || !/^#[0-9a-fA-F]{6}$/.test(style.backgroundColor))
+      || !Number.isFinite(style.fontSize) || style.fontSize! <= 0 || style.fontSize! > 1024
+      || style.alignment !== undefined && !["left", "center", "right"].includes(style.alignment)) {
+    throw new Error("BRAND_STYLE_UNSUPPORTED: use #RRGGBB, a positive fontSize up to 1024 and optional alignment");
+  }
+}
+
+function validateBrandKit(timeline: TimelineIr, kit: BrandKit): void {
+  if (!kit || typeof kit !== "object" || Array.isArray(kit)
+      || Object.keys(kit).some(key => !["titleStyle", "font", "logo"].includes(key)) || !kit.font) {
+    throw new Error("BRAND_KIT_INVALID: expected titleStyle, resolved font and optional logo");
+  }
+  validateBrandStyle(kit.titleStyle);
+  validateFont(kit.font, "BRAND_FONT_INVALID");
+  if (kit.logo !== undefined) {
+    const logo = kit.logo;
+    const resource = timeline.resources.find(item => item.id === logo?.mediaId);
+    if (!logo || Object.keys(logo).some(key => !["mediaId", "sourceDigest", "transform"].includes(key))
+        || resource?.mediaKind !== "image" || !resource.sourceDigest || resource.sourceDigest !== logo.sourceDigest
+        || logo.transform?.rotationDegrees !== undefined) {
+      throw new Error("BRAND_LOGO_UNAVAILABLE: expected a digest-bound registered still and supported transform");
+    }
+    validateTransform(logo.transform, "BRAND_LOGO_INVALID");
+  }
+}
+
+function validateFont(font: TimelineIrTitleFont, field: string): void {
+  if (!font || typeof font !== "object" || Array.isArray(font)
+      || Object.keys(font).some((key) => !["family", "style", "postscriptName", "digest"].includes(key))
+      || ![font.family, font.style, font.postscriptName].every((value) => typeof value === "string" && value.trim())
+      || typeof font.digest !== "string" || !/^[a-f0-9]{64}$/.test(font.digest)) {
+    throw new Error(`${field} requires an identifiable face and SHA-256`);
+  }
+}
+
 function validateTitle(title: TimelineIrTitle): void {
   requireText(title.id, "title.id");
   requireText(title.text, `title ${title.id}.text`);
   validateRational(title.startTime, `title ${title.id}.startTime`, false);
   validateRational(title.durationTime, `title ${title.id}.durationTime`, true);
   if (!Number.isInteger(title.lane) || title.lane < 1) throw new Error(`TIMELINE_IR_INVALID: title ${title.id}.lane must be a positive integer`);
-  if (title.font !== undefined) {
-    const font = title.font;
-    if (!font || typeof font !== "object" || Array.isArray(font)
-      || Object.keys(font).some((key) => !["family", "style", "postscriptName", "digest"].includes(key))
-      || ![font.family, font.style, font.postscriptName].every((value) => typeof value === "string" && value.trim())
-      || typeof font.digest !== "string" || !/^[a-f0-9]{64}$/.test(font.digest)) {
-      throw new Error(`TIMELINE_IR_INVALID: title ${title.id}.font requires an identifiable face and SHA-256`);
-    }
-  }
+  if (title.font !== undefined) validateFont(title.font, `TIMELINE_IR_INVALID: title ${title.id}.font`);
   if (title.position && (![title.position.x, title.position.y].every(Number.isFinite)
     || ![title.position.x, title.position.y].every((value) => value >= -1 && value <= 1))) {
     throw new Error(`TIMELINE_IR_INVALID: title ${title.id}.position must use normalized coordinates in [-1, 1]`);
@@ -921,6 +1075,10 @@ function validateTitle(title: TimelineIrTitle): void {
     if (title.style.fontFamily !== undefined) requireText(title.style.fontFamily, `title ${title.id}.style.fontFamily`);
     if (title.style.fontSize !== undefined && (!Number.isFinite(title.style.fontSize) || title.style.fontSize <= 0)) {
       throw new Error(`TIMELINE_IR_INVALID: title ${title.id}.style.fontSize must be positive`);
+    }
+    if (title.style.backgroundColor !== undefined && (typeof title.style.backgroundColor !== "string"
+        || !/^#[0-9a-fA-F]{6}$/.test(title.style.backgroundColor))) {
+      throw new Error("TIMELINE_IR_INVALID: title background requires #RRGGBB");
     }
     if (title.style.color !== undefined) requireText(title.style.color, `title ${title.id}.style.color`);
     if (title.style.alignment !== undefined && !["left", "center", "right"].includes(title.style.alignment)) {
@@ -1082,7 +1240,7 @@ function sameRevision(left: ContextRevision, right: ContextRevision): boolean {
   return left.id === right.id && left.sequence === right.sequence;
 }
 
-function changedIds(before: TimelineIr, after: TimelineIr): Pick<TimelineIrPreview, "changedOccurrenceIds" | "changedMarkerIds" | "changedTitleIds" | "changedTransitionIds"> {
+function changedIds(before: TimelineIr, after: TimelineIr): Pick<TimelineIrPreview, "brandKitChanged" | "changedOccurrenceIds" | "changedMarkerIds" | "changedTitleIds" | "changedTransitionIds"> {
   const occurrenceIds = new Set([...before.sequence.occurrences, ...after.sequence.occurrences].map(({ id }) => id));
   const markerIds = new Set([...before.sequence.markers, ...after.sequence.markers].map(({ id }) => id));
   const titleIds = new Set([
@@ -1094,6 +1252,7 @@ function changedIds(before: TimelineIr, after: TimelineIr): Pick<TimelineIrPrevi
     ...(after.sequence.transitions ?? []).map(({ id }) => id),
   ]);
   return {
+    ...(stableJson(before.project.brandKit) !== stableJson(after.project.brandKit) ? { brandKitChanged: true as const } : {}),
     changedOccurrenceIds: [...occurrenceIds].filter((id) => JSON.stringify(before.sequence.occurrences.find((item) => item.id === id)) !== JSON.stringify(after.sequence.occurrences.find((item) => item.id === id))),
     changedMarkerIds: [...markerIds].filter((id) => JSON.stringify(before.sequence.markers.find((item) => item.id === id)) !== JSON.stringify(after.sequence.markers.find((item) => item.id === id))),
     changedTitleIds: [...titleIds].filter((id) => JSON.stringify(before.sequence.titles?.find((item) => item.id === id)) !== JSON.stringify(after.sequence.titles?.find((item) => item.id === id))),
@@ -1101,8 +1260,9 @@ function changedIds(before: TimelineIr, after: TimelineIr): Pick<TimelineIrPrevi
   };
 }
 
-function changedTimelineElements(changed: Pick<TimelineIrPreview, "changedOccurrenceIds" | "changedMarkerIds" | "changedTitleIds" | "changedTransitionIds">): boolean {
-  return changed.changedOccurrenceIds.length > 0
+function changedTimelineElements(changed: Pick<TimelineIrPreview, "brandKitChanged" | "changedOccurrenceIds" | "changedMarkerIds" | "changedTitleIds" | "changedTransitionIds">): boolean {
+  return changed.brandKitChanged === true
+    || changed.changedOccurrenceIds.length > 0
     || changed.changedMarkerIds.length > 0
     || changed.changedTitleIds.length > 0
     || changed.changedTransitionIds.length > 0;

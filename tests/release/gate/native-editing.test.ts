@@ -502,7 +502,7 @@ function canonicalRenameEvidence() {
     environment: { framekitVersion: "0.1.6", finalCutVersion: "10.7.1", gitCommit: "d".repeat(40) },
     project: { id: "project-1", name: "Disposable Canonical", sequenceId: "sequence-1" },
     target: { occurrenceId: "occurrence-1", mediaId: "media-1" },
-    capabilities: { editor: { canonicalTimelineMode: "canonical-write", semanticOperations: { "rename-clip": true } } },
+    capabilities: { editor: { canonicalTimelineMode: "canonical-write", projectRead: true, timelineSnapshotRead: true, timelineWrite: true, readAfterWrite: true, rollback: true, semanticOperations: { "rename-clip": true } } },
     sourceMediaIntegrity: { sourceCount: 1, digests: ["c".repeat(64)] },
     toolResults: [
       ["editor.inspect", "passed"], ["project.list", "passed"], ["project.inspect", "passed"], ["project.select", "passed"],
@@ -515,7 +515,7 @@ function canonicalRenameEvidence() {
     mutation: {
       operation: "rename-clip", status: "VERIFIED", timelineChanged: true,
       beforeRevision: { id: "rev-1", sequence: 1 }, afterRevision: { id: "rev-2", sequence: 2 },
-      diff: { addedCount: 0, removedCount: 0, modifiedCount: 1, modifiedItemIds: ["occurrence-1"], durationDelta: 0 },
+      diff: { addedCount: 0, removedCount: 0, modifiedCount: 1, modifiedItemIds: ["occurrence-1"], durationDelta: 0, affectedRangeCount: 1 },
     },
     restoration: { operation: "edit.undo", status: "VERIFIED", restored: true, beforeDigest: "a".repeat(64), restoredDigest: "a".repeat(64), restoredRevision: { id: "rev-3", sequence: 3 } },
   };
@@ -530,6 +530,10 @@ test("canonical release evidence requires the rename-specific safety record", ()
   assert.throws(() => summarizeHeadedEvidence(generic, workflow), /canonical/i);
   for (const change of [
     (x: typeof valid) => { x.capabilities.editor.semanticOperations["rename-clip"] = false; },
+    (x: typeof valid) => { x.capabilities.editor.rollback = false; },
+    (x: typeof valid) => { x.mutation.diff.affectedRangeCount = 0; },
+    (x: typeof valid) => { x.restoration.restoredRevision.id = x.mutation.beforeRevision.id; },
+    (x: typeof valid) => { x.mutation.beforeRevision.sequence = -1; },
     (x: typeof valid) => { x.sourceMediaIntegrity.digests = []; },
     (x: typeof valid) => { x.restoration.restoredDigest = "b".repeat(64); },
     (x: typeof valid) => { x.restoration.restoredRevision.sequence = 2; },
@@ -558,4 +562,22 @@ test("release job evidence survives failed-job reruns and selects the newest exe
     { ...jobs[2], id: 118, run_attempt: 4, status: 'completed', conclusion: 'failure' },
     ...jobs,
   ], 'Deploy')?.conclusion, 'failure');
+});
+
+test("artifact provenance requires a skipped signing job and an empty public inventory only for v0.3.2", () => {
+  const verify = (version: string, signing: string, assets: Array<{ name: string }>) => assessReleaseProvenance({
+    packageManifest: { name: "@morshoto/framekit", version },
+    pluginManifest: { name: "framekit", version },
+    serverVersion: version,
+    releaseTag: "v" + version,
+    githubRelease: { tagName: "v" + version, draft: false },
+    workflow: { status: "completed", conclusion: "success", headSha: "c".repeat(40), tagSha: "c".repeat(40) },
+    npmVersion: version,
+    nativePackagingResult: signing,
+    nativeAssets: assets,
+  }).releaseReady;
+  assert.equal(verify("0.3.2", "skipped", []), true);
+  assert.equal(verify("0.3.2", "success", []), false);
+  assert.equal(verify("0.3.2", "skipped", [{ name: "old.zip" }]), false);
+  assert.equal(verify("0.3.3", "skipped", []), false);
 });

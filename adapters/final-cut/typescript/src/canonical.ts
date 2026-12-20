@@ -2,7 +2,7 @@ import { execFile as execFileCallback } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdtemp, rm, stat } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, join, normalize } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
@@ -42,10 +42,11 @@ import {
 } from "@framekit/runtime";
 import type {
   NativeFinalCutEditor,
+  NativeFinalCutOccurrenceSourceObservation,
 } from "./native.js";
 import { recoverCanonicalNativeMutation } from "./canonical-recovery.js";
 import { verifyCanonicalReadback } from "./canonical-verification.js";
-import { FcpxmlDocumentAdapter, type FcpxmlTargetBinding } from "./fcpxml.js";
+import { exactLocalSourcePath, FcpxmlDocumentAdapter, type FcpxmlTargetBinding } from "./fcpxml.js";
 
 const execFile = promisify(execFileCallback);
 const CANONICAL_APPLE_EVENT_TIMEOUT_MS = 30_000;
@@ -62,6 +63,7 @@ export interface CanonicalNativeMutationPort {
 export type CanonicalNativeTargetResolver = ((
   clip: ProjectSnapshot["timeline"]["clips"][number],
   snapshot: ProjectSnapshot,
+  liveRevision?: Pick<ContextRevision, "id" | "sequence">,
 ) => Promise<void>) & {
   trackNativeDispatch?<T>(operation: () => Promise<T>, onDispatch: () => void): Promise<T>;
   sourceBindingAvailable?: boolean;
@@ -699,11 +701,57 @@ ${chooseExportDirectory}      end if
 end tell`;
 }
 
+function assertOriginalBounds(
+  clip: ProjectSnapshot["timeline"]["clips"][number],
+  bounds: ProjectSnapshot["media"][number]["sourceRange"],
+): void {
+  try {
+    if (clip.sourceStartTime) rationalParts(clip.sourceStartTime);
+    if (bounds === undefined) return;
+    if (!clip.sourceStartTime || !clip.durationTime
+      || compareRational(bounds.duration, zeroRational()) <= 0
+      || compareRational(clip.sourceStartTime, bounds.start) < 0
+      || compareRational(addRational(clip.sourceStartTime, clip.durationTime), addRational(bounds.start, bounds.duration)) > 0) {
+      throw new Error("out of bounds");
+    }
+  } catch {
+    throw new Error("TARGET_MISMATCH: invalid original source range or occurrence outside its bounds");
+  }
+}
+
+function uniqueOriginalDigest(values: (string | undefined)[]): string | undefined {
+  const supplied = new Set(values.filter(value => value !== undefined));
+  const [digest] = supplied;
+  if (supplied.size > 1 || (digest !== undefined && (typeof digest !== "string" || !/^[a-f0-9]{64}$/.test(digest)))) {
+    throw new Error("AMBIGUOUS_PROJECT_TARGET: original source digests conflict or are invalid");
+  }
+  return digest;
+}
+
+function matchesOriginalObservation(
+  observed: NativeFinalCutOccurrenceSourceObservation | undefined,
+  identity: string,
+  expectedSource: string,
+  clip: ProjectSnapshot["timeline"]["clips"][number],
+  snapshot: ProjectSnapshot,
+  liveRevision: Pick<ContextRevision, "id" | "sequence">,
+  expectedDigest: string | undefined,
+): boolean {
+  const sameTime = (actual: RationalTime, expected: RationalTime | undefined) =>
+    Boolean(expected && sameRational(actual, expected));
+  return Boolean(observed && observed.identity === identity && observed.occurrenceId === clip.id
+    && observed.projectId === snapshot.projectId && observed.sequenceId === snapshot.timeline.id
+    && observed.revision?.id === liveRevision.id && observed.revision.sequence === liveRevision.sequence
+    && observed.online === true && observed.representation === "original-media"
+    && exactLocalSourcePath(observed.source) === expectedSource && observed.sourceDigest === expectedDigest
+    && sameTime(observed.sourceStartTime, clip.sourceStartTime) && sameTime(observed.durationTime, clip.durationTime));
+}
+
 export function createFinalCutNativeTargetResolver(
   native: Pick<NativeFinalCutEditor, "searchMedia" | "locateOccurrence">
     & Partial<Pick<NativeFinalCutEditor, "capabilities" | "selectOccurrence" | "locateOccurrenceForCanonicalTarget" | "searchMediaForCanonicalTarget" | "trackNativeDispatch" | "inspectSelectedOccurrenceSource">>,
 ): CanonicalNativeTargetResolver {
-  const resolve: CanonicalNativeTargetResolver = async (clip, snapshot) => {
+  const resolve: CanonicalNativeTargetResolver = async (clip, snapshot, liveRevision) => {
     if (!clip.startTime || !clip.durationTime) {
       throw new Error(`TARGET_MISMATCH: exact timeline coordinates are unavailable for ${clip.id}`);
     }
@@ -722,6 +770,28 @@ export function createFinalCutNativeTargetResolver(
       throw new Error(`TARGET_MISMATCH: independently observed Browser source does not match the canonical source for ${clip.id}`);
     }
 
+    if (new Set(snapshot.media.map(item => item.mediaId)).size !== snapshot.media.length
+      || new Set(snapshot.timeline.clips.map(item => item.id)).size !== snapshot.timeline.clips.length) {
+      throw new Error("AMBIGUOUS_PROJECT_TARGET: duplicate canonical media or occurrence identity");
+    }
+    const bound = snapshot.timeline.clips.find(item => item.id === clip.id);
+    if (!clip.id?.trim() || !bound || bound.mediaId !== clip.mediaId || bound.track !== clip.track
+      || !bound.startTime || !sameRational(bound.startTime, clip.startTime)
+      || !bound.durationTime || !sameRational(bound.durationTime, clip.durationTime)
+      || ((bound.sourceStartTime || clip.sourceStartTime)
+        && (!bound.sourceStartTime || !clip.sourceStartTime || !sameRational(bound.sourceStartTime, clip.sourceStartTime)))) {
+      throw new Error("TARGET_MISMATCH: requested occurrence does not match the canonical snapshot");
+    }
+    // Lexical aliases can contradict one another, but normalization never
+    // proves two observations refer to the same physical file.
+    const locator = normalize(expectedSource);
+    const snapshotDigest = uniqueOriginalDigest(snapshot.media
+      .filter(item => {
+        const original = exactLocalSourcePath(item.source);
+        return original !== undefined && normalize(original) === locator;
+      })
+      .map(item => item.sourceDigest));
+    assertOriginalBounds(clip, media.sourceRange);
     const relatedClips = [clip];
     for (const other of snapshot.timeline.clips) {
       if (other.id === clip.id) continue;
@@ -729,8 +799,12 @@ export function createFinalCutNativeTargetResolver(
       const otherSource = otherMedia?.source ? exactLocalSourcePath(otherMedia.source) : undefined;
       // Discovery is source-scoped. Different resources can still alias one source.
       // Unknown source identity cannot prove that another occurrence is unrelated.
-      if (other.mediaId !== clip.mediaId && otherSource && otherSource !== expectedSource) continue;
+      if (other.mediaId !== clip.mediaId && otherSource && otherSource !== expectedSource) {
+        if (normalize(otherSource) === locator) throw new Error("AMBIGUOUS_PROJECT_TARGET: inconsistent original locators");
+        continue;
+      }
       if (!otherSource) throw new Error("AMBIGUOUS_PROJECT_TARGET: timeline occurrence source is incomplete");
+      assertOriginalBounds(other, otherMedia?.sourceRange);
       relatedClips.push(other);
       if (!other.startTime || !other.durationTime) {
         throw new Error("AMBIGUOUS_PROJECT_TARGET: timeline occurrence coordinates are incomplete");
@@ -749,9 +823,17 @@ export function createFinalCutNativeTargetResolver(
       }
     }
 
+    if (!hasCanonicalSourceBinding(resolve) || !native.locateOccurrenceForCanonicalTarget
+      || !native.inspectSelectedOccurrenceSource || !native.selectOccurrence) {
+      throw new Error("CAPABILITY_UNAVAILABLE: independent nonselecting source discovery and selection are required");
+    }
+    if (!liveRevision?.id?.trim() || !Number.isSafeInteger(liveRevision.sequence) || liveRevision.sequence < 0
+      || !snapshot.projectId?.trim() || !snapshot.timeline.id?.trim()) {
+      throw new Error("TARGET_MISMATCH: live source observation requires a project, sequence and revision");
+    }
     const searchMedia = native.searchMediaForCanonicalTarget ?? native.searchMedia;
-    const matches = (await searchMedia.call(native, query))
-      .filter((match) => match.name.toLocaleLowerCase() === query.toLocaleLowerCase());
+    const browserItems = await searchMedia.call(native, query);
+    const matches = browserItems.filter((match) => match.name.toLocaleLowerCase() === query.toLocaleLowerCase());
     if (matches.length === 0) throw new Error(`TARGET_MISMATCH: Final Cut Browser has no exact media match for ${query}`);
     const observedSources = matches.map((candidate) => candidate.source ? exactLocalSourcePath(candidate.source) : undefined);
     if (observedSources.some((source) => !source)) {
@@ -763,8 +845,12 @@ export function createFinalCutNativeTargetResolver(
     const match = sourceMatches[0]!;
     if (!match.sourceIdentity) throw new Error("TARGET_MISMATCH: exact Browser media has no stable source identity");
 
-    const locate = native.locateOccurrenceForCanonicalTarget ?? native.locateOccurrence;
-    const located = await locate.call(native, match.handle);
+    if (!match.handle?.trim() || !match.sourceIdentity.trim()
+      || browserItems.some(other => other !== match && (other.handle === match.handle || other.sourceIdentity === match.sourceIdentity))) {
+      throw new Error("AMBIGUOUS_PROJECT_TARGET: Browser handle or source identity is not unique");
+    }
+    if (!hasCanonicalSourceBinding(resolve)) throw new Error("CAPABILITY_UNAVAILABLE: native source observation lost during search");
+    const located = await native.locateOccurrenceForCanonicalTarget(match.handle);
     if (located.status === "none" || located.occurrences.length === 0) {
       throw new Error(`TARGET_MISMATCH: Final Cut timeline has no occurrence for ${query}`);
     }
@@ -801,47 +887,49 @@ export function createFinalCutNativeTargetResolver(
         sameRationalText(candidate.start!, related.startTime!) && sameRationalText(candidate.duration!, related.durationTime!)).length !== 1)) {
       throw new Error("AMBIGUOUS_PROJECT_TARGET: native occurrence discovery is incomplete or inconsistent with the snapshot");
     }
-    const occurrenceIdentity = occurrence.identity ?? occurrence.nativeIdentity;
-    if (!occurrenceIdentity) {
-      throw new Error(`TARGET_MISMATCH: native occurrence has no stable identity for ${clip.id}`);
+    if (located.status !== (located.occurrences.length === 1 ? "unique" : "ambiguous")) {
+      throw new Error("AMBIGUOUS_PROJECT_TARGET: discovery status contradicts the occurrence count");
     }
-    if (!occurrence.sequenceId) {
-      throw new Error(`TARGET_MISMATCH: native occurrence has no stable sequence identity for ${clip.id}`);
+    const expectedDigest = uniqueOriginalDigest([snapshotDigest, ...located.occurrences.map(item => item.observedSource?.sourceDigest)]);
+    const remaining = new Map(relatedClips.map(item => [item.id, item]));
+    const handles = new Set<string>();
+    const identities = new Set<string>();
+    for (const candidate of located.occurrences) {
+      const identity = candidate.nativeIdentity ?? candidate.identity;
+      if (!identity?.trim() || !candidate.handle?.trim()) {
+        throw new Error("TARGET_MISMATCH: native occurrence has no stable identity or handle");
+      }
+      const aliases = new Set([identity, candidate.identity ?? identity]);
+      if (handles.has(candidate.handle) || [...aliases].some(alias => !alias.trim() || identities.has(alias))) {
+        throw new Error("AMBIGUOUS_PROJECT_TARGET: duplicate native occurrence identity or handle");
+      }
+      handles.add(candidate.handle);
+      for (const alias of aliases) identities.add(alias);
+      if (candidate.mediaHandle !== match.handle || candidate.sourceIdentity !== match.sourceIdentity
+        || candidate.sequenceId !== snapshot.timeline.id
+        || (candidate.revision !== undefined && candidate.revision !== liveRevision.id)) {
+        throw new Error("TARGET_MISMATCH: native occurrence source identity, sequence or revision changed");
+      }
+      const related = remaining.get(candidate.observedSource?.occurrenceId ?? "");
+      if (!related || !sameRationalText(candidate.start!, related.startTime!)
+        || !sameRationalText(candidate.duration!, related.durationTime!)) {
+        throw new Error("TARGET_MISMATCH: no unique canonical occurrence matches the observed source and position");
+      }
+      remaining.delete(related.id);
+      if (!related.sourceStartTime) throw new Error("TARGET_MISMATCH: selected Inspector verification requires a canonical source range");
+      if (!matchesOriginalObservation(candidate.observedSource, identity, expectedSource, related, snapshot, liveRevision, expectedDigest)) {
+        throw new Error("TARGET_MISMATCH: native discovery did not independently bind the original source and range");
+      }
     }
-    if (occurrence.sequenceId !== snapshot.timeline.id) {
-      throw new Error(`TARGET_MISMATCH: native occurrence sequence changed for ${clip.id}`);
-    }
-    if (!occurrence.sourceIdentity || occurrence.sourceIdentity !== match.sourceIdentity) {
-      throw new Error(`TARGET_MISMATCH: native occurrence source identity is unavailable or changed for ${clip.id}`);
-    }
-    if (!occurrence.start || !occurrence.duration || !clip.startTime || !clip.durationTime) {
-      throw new Error(`TARGET_MISMATCH: exact timeline coordinates are unavailable for ${clip.id}`);
-    }
-    if (!sameRationalText(occurrence.start, clip.startTime) || !sameRationalText(occurrence.duration, clip.durationTime)) {
-      throw new Error(`TARGET_MISMATCH: native occurrence coordinates changed for ${clip.id}`);
-    }
-    const expectedSelectedIdentity = occurrence.nativeIdentity ?? occurrence.identity;
-    let needsInspector: boolean;
-    try {
-      needsInspector = native.capabilities?.().timelineOccurrenceSourceBinding === true || Boolean(native.inspectSelectedOccurrenceSource);
-    } catch {
-      throw new Error(`TARGET_MISMATCH: selected Inspector capability is unknown for ${clip.id}`);
-    }
-    if (needsInspector && (!native.inspectSelectedOccurrenceSource || !clip.sourceStartTime)) {
-      throw new Error(`TARGET_MISMATCH: selected Inspector verification is unavailable for ${clip.id}`);
-    }
-    if (!native.selectOccurrence) throw new Error(`TARGET_MISMATCH: native occurrence selection is unavailable for ${clip.id}`);
+    const expectedSelectedIdentity = (occurrence.nativeIdentity ?? occurrence.identity)!;
+    if (!hasCanonicalSourceBinding(resolve)) throw new Error("CAPABILITY_UNAVAILABLE: native source observation lost before selection");
     const selected = await native.selectOccurrence(occurrence.handle);
-    if (selected?.target?.identity !== expectedSelectedIdentity) {
+    if (selected?.target?.kind !== "selected-clip" || selected.target.identity !== expectedSelectedIdentity) {
       throw new Error(`TARGET_MISMATCH: selected native occurrence identity changed for ${clip.id}`);
     }
-    if (needsInspector) {
-      const observed = await native.inspectSelectedOccurrenceSource!();
-      if (!observed || observed.identity !== expectedSelectedIdentity || exactLocalSourcePath(observed.source) !== expectedSource
-        || !clip.sourceStartTime || !sameRational(observed.sourceStartTime, clip.sourceStartTime)
-        || !sameRational(observed.durationTime, clip.durationTime)) {
-        throw new Error(`TARGET_MISMATCH: selected Inspector source or range changed for ${clip.id}`);
-      }
+    const observed = await native.inspectSelectedOccurrenceSource();
+    if (!matchesOriginalObservation(observed, expectedSelectedIdentity, expectedSource, clip, snapshot, liveRevision, expectedDigest)) {
+      throw new Error(`TARGET_MISMATCH: selected Inspector source or range changed for ${clip.id}`);
     }
   };
   // Only an explicit source-observation capability with nonselecting discovery can enable source-bound edits.
@@ -877,6 +965,8 @@ interface PendingNativeOperation {
  * to one exported occurrence before Accessibility is allowed to edit it.
  */
 export class FinalCutCanonicalNativeProvider implements EditorPort, LiveEditorStatePort {
+  public readonly sourceAnalysisUnavailableReason = "native analysis requires independently observed original source identity";
+
   private readonly live: FinalCutCanonicalNativeProviderOptions["live"];
   private readonly native: CanonicalNativeMutationPort;
   private readonly readSnapshotSource: () => Promise<ProjectSnapshot>;
@@ -927,6 +1017,15 @@ export class FinalCutCanonicalNativeProvider implements EditorPort, LiveEditorSt
       ? { available: true, backend: "final-cut-native-canonical", guarantee: "canonical-read" as const, evidenceTier: "headed-native" as const }
       : unavailableCanonicalSnapshot(snapshotProbe.reason);
     const sourceBindingAvailable = hasCanonicalSourceBinding(this.resolveTarget);
+    const canEdit = (type: CanonicalOperation["type"]) => snapshotProbe.available
+      && (type === "add-marker" || sourceBindingAvailable) && canonicalMethodAvailable(this.native, type);
+    const semanticOperations = {
+      "rename-clip": canEdit("rename-clip"),
+      "trim-clip": canEdit("trim-clip"),
+      "add-marker": canEdit("add-marker"),
+      "ripple-delete": canEdit("ripple-delete"),
+      "set-gain": canEdit("set-gain"),
+    };
     const capabilities = withCapabilityFamilies({
       editor: {
         projectRead: snapshotProbe.available,
@@ -945,15 +1044,12 @@ export class FinalCutCanonicalNativeProvider implements EditorPort, LiveEditorSt
         projectSelection: selection.available,
         projectSelectionMode: selection.mode,
         backgroundLibraryInspection: Boolean(backgroundCatalog),
-        compositeTransactions: snapshotProbe.available,
-        ...(snapshotProbe.available && this.native.addMarkerAtTime ? { markerIdentityMode: "editor-assigned" as const } : {}),
-        semanticOperations: {
-          "rename-clip": snapshotProbe.available && sourceBindingAvailable,
-          "trim-clip": snapshotProbe.available && sourceBindingAvailable && Boolean(this.native.trimSelectedClipToRange),
-          "add-marker": snapshotProbe.available && Boolean(this.native.addMarkerAtTime),
-          "ripple-delete": snapshotProbe.available && sourceBindingAvailable && Boolean(this.native.rippleDeleteRange),
-          "set-gain": snapshotProbe.available && sourceBindingAvailable && Boolean(this.native.setSelectedClipGain),
-        },
+        // The native Undo port retains only the latest edit. A readable snapshot
+        // and verified single-operation restoration cannot guarantee a batch.
+        compositeTransactions: false,
+        singleOperationTransactions: Object.values(semanticOperations).some(Boolean),
+        ...(semanticOperations["add-marker"] ? { markerIdentityMode: "editor-assigned" as const } : {}),
+        semanticOperations,
       },
       analyzers: {
         speechTranscribe: false,
@@ -997,6 +1093,7 @@ export class FinalCutCanonicalNativeProvider implements EditorPort, LiveEditorSt
           readAfterWrite: false,
           rollback: false,
           compositeTransactions: false,
+          singleOperationTransactions: false,
           markerIdentityMode: undefined,
           semanticOperations: {},
         },
@@ -1021,6 +1118,7 @@ export class FinalCutCanonicalNativeProvider implements EditorPort, LiveEditorSt
         readAfterWrite: false,
         rollback: false,
         compositeTransactions: false,
+        singleOperationTransactions: false,
       },
     });
   }
@@ -1114,8 +1212,8 @@ export class FinalCutCanonicalNativeProvider implements EditorPort, LiveEditorSt
     assertSameRevision(expectedRevision, before.revision);
     const operation = supportedCanonicalOperation(operations);
     assertCanonicalSourceBindingAvailable(this.resolveTarget, operation);
-    assertCanonicalOperationAvailable(this.native, operation);
     const preview = projectCanonicalOperation(before, operation);
+    assertCanonicalOperationAvailable(this.native, operation);
     preview.revision = previewRevision(preview, before.revision);
     return preview;
   }
@@ -1123,9 +1221,9 @@ export class FinalCutCanonicalNativeProvider implements EditorPort, LiveEditorSt
   public async applyTransaction(
     operations: WorkflowOperation[],
     expectedRevision: ContextRevision,
-  ): Promise<void> {
+  ): Promise<ContextRevision> {
     const operation = supportedCanonicalOperation(operations);
-    await this.apply(operation, expectedRevision);
+    return this.apply(operation, expectedRevision);
   }
 
   public async apply(operation: EditOperation, expectedRevision: ContextRevision): Promise<ContextRevision> {
@@ -1159,7 +1257,7 @@ export class FinalCutCanonicalNativeProvider implements EditorPort, LiveEditorSt
     resolveTimelineTarget(before, timelineTarget);
     assertCanonicalOperationAvailable(this.native, supported);
     if (targetClip && !this.recoveryGuard) {
-      await this.resolveTarget(targetClip, before);
+      await this.resolveTarget(targetClip, before, baselineLive.revision);
       assertCanonicalSourceBindingAvailable(this.resolveTarget, supported);
     }
     const currentLive = await this.live.readLiveState();
@@ -1191,7 +1289,7 @@ export class FinalCutCanonicalNativeProvider implements EditorPort, LiveEditorSt
       if (targetClip) {
         let dispatched = typeof this.resolveTarget.trackNativeDispatch !== "function";
         try {
-          const resolve = () => this.resolveTarget(targetClip, before);
+          const resolve = () => this.resolveTarget(targetClip, before, currentLive.revision);
           if (this.resolveTarget.trackNativeDispatch) {
             await this.resolveTarget.trackNativeDispatch(resolve, () => { dispatched = true; });
           } else {
@@ -2013,12 +2111,23 @@ function assertMarkerReadback(
   }
 }
 
+function canonicalMethodAvailable(native: CanonicalNativeMutationPort, type: CanonicalOperation["type"]): boolean {
+  if (typeof native.undo !== "function") return false;
+  switch (type) {
+    case "rename-clip": return typeof native.renameSelectedClip === "function";
+    case "trim-clip": return typeof native.trimSelectedClipToRange === "function";
+    case "add-marker": return typeof native.addMarkerAtTime === "function";
+    case "ripple-delete": return typeof native.rippleDeleteRange === "function";
+    case "set-gain": return typeof native.setSelectedClipGain === "function";
+  }
+}
+
 function assertCanonicalOperationAvailable(
   native: CanonicalNativeMutationPort,
   operation: CanonicalOperation,
 ): void {
-  if (operation.type === "trim-clip" && !native.trimSelectedClipToRange) {
-    throw new Error("CAPABILITY_UNAVAILABLE: final-cut native canonical trim");
+  if (!canonicalMethodAvailable(native, operation.type)) {
+    throw new Error(`CAPABILITY_UNAVAILABLE: final-cut native canonical ${operation.type} or Undo`);
   }
 }
 
@@ -2088,6 +2197,10 @@ function sameRational(left: RationalTime, right: RationalTime): boolean {
 }
 
 function rationalParts(value: RationalTime): [bigint, bigint] {
+  if (typeof value?.value !== "string" || typeof value.timescale !== "string"
+    || !/^-?\d+$/.test(value.value) || !/^\d+$/.test(value.timescale)) {
+    throw new Error("INVALID_OPERATION: rational coordinates must be decimal integer strings");
+  }
   const numerator = BigInt(value.value);
   const denominator = BigInt(value.timescale);
   if (denominator <= 0n) throw new Error("INVALID_OPERATION: rational timescale must be positive");
@@ -2262,22 +2375,6 @@ function sourceBasename(source: string): string {
     return basename(url.protocol === "file:" ? fileURLToPath(url) : decodeURIComponent(url.pathname));
   } catch {
     return basename(source);
-  }
-}
-
-function exactLocalSourcePath(source: string): string | undefined {
-  try {
-    const decoded = source.startsWith("file:") ? decodeURIComponent(source) : source;
-    if (/(?:^|\/)\.{1,2}(?:\/|$)/.test(decoded) || decoded.includes("\0")) return undefined;
-    if (source.startsWith("file:")) {
-      const url = new URL(source);
-      if (url.protocol !== "file:" || url.search || url.hash) return undefined;
-      const path = fileURLToPath(url);
-      return isAbsolute(path) ? path : undefined;
-    }
-    return isAbsolute(source) ? source : undefined;
-  } catch {
-    return undefined;
   }
 }
 

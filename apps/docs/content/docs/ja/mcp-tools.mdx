@@ -1,11 +1,4030 @@
+{/* 出荷される MCP ツールスキーマと CLI コマンド定義から自動生成されています。更新するには `pnpm run docs:generate-reference` を実行してください。 */}
+{/* English SHA-256: a3e9e54de863cce208fde2260bcc504c7436e32eb5f342c353f99253934c4660 */}
+
 ## 利用可能な機能を調べる
 
-MCP クライアントに表示されるツール一覧と各ツールの入力スキーマで、現在のインターフェースを確認できます。まず `connection.status` で接続を診断し、`editor.inspect` でバックエンドの機能を調べ、`editing.route` で目的の操作に使える経路を確認してください。`CAPABILITY_UNAVAILABLE` は選択した操作が利用できないことを示します。ほかの機能が使えるかどうかは個別に確認してください。
+現在の Framekit MCP サーバーは **161 tools**（18 グループ）を公開しています。まず `connection.status` で接続を診断し、`editor.inspect` でバックエンドの機能を調べ、`editing.route` で目的の操作に使える経路を確認してください。`CAPABILITY_UNAVAILABLE` は選択した操作が利用できないことを示します。
 
-## 主な使い方
+操作を選ぶ前に[ヘッドレス編集](/ja/docs/headless-editing/)と [Final Cut Pro](/ja/docs/final-cut-pro/) を参照してください。
 
-- ヘッドレス用のツールで、Framekit が管理するプロジェクトを作成し、開いて内容を確認・編集できます。変更前にリビジョンを確認し、プレビューしてから実行します。
-- スキルは `skill.list`、`skill.inspect`、`skill.preview`、`skill.execute` で扱います。選んだ候補を、プレビューした対象とリビジョンに対して実行してください。
-- ネイティブ操作の復旧状態を照会すると、記録済みの情報が返ります。チェックポイントは解除されず、実行中の操作がすべて終了したかどうかも、この照会だけでは判断できません。
+## ツールグループ一覧
 
-ツールの提供状況と必要な入力は、実行中のサーバーで確認できます。操作を選ぶ前に[ヘッドレス編集](/ja/docs/headless-editing/)と [Final Cut Pro](/ja/docs/final-cut-pro/) を参照してください。
+| グループ | 件数 | ツール |
+| --- | --- | --- |
+| アーティファクト (artifact) | 11 | [`artifact.edit`](#artifactedit), [`artifact.edit.diff`](#artifacteditdiff), [`artifact.edit.execute`](#artifacteditexecute), [`artifact.edit.preview`](#artifacteditpreview), [`artifact.edit.undo`](#artifacteditundo), [`artifact.edit.verify`](#artifacteditverify), [`artifact.inspect`](#artifactinspect), [`artifact.publish`](#artifactpublish), [`artifact.publish.execute`](#artifactpublishexecute), [`artifact.publish.preview`](#artifactpublishpreview), [`artifact.publish.status`](#artifactpublishstatus) |
+| オーディオ (audio) | 4 | [`audio.analyze`](#audioanalyze), [`audio.noise.analyze`](#audionoiseanalyze), [`audio.noise.reduce.execute`](#audionoisereduceexecute), [`audio.noise.reduce.preview`](#audionoisereducepreview) |
+| カラー (color) | 2 | [`color.correction.execute`](#colorcorrectionexecute), [`color.correction.preview`](#colorcorrectionpreview) |
+| 接続 (connection) | 1 | [`connection.status`](#connectionstatus) |
+| コンテキスト (context) | 2 | [`context.changes`](#contextchanges), [`context.inspect`](#contextinspect) |
+| 編集 (edit) | 3 | [`edit.diff`](#editdiff), [`edit.undo`](#editundo), [`edit.verify`](#editverify) |
+| 編集ルート (editing) | 3 | [`editing.duration.plan`](#editingdurationplan), [`editing.intent.resolve`](#editingintentresolve), [`editing.route`](#editingroute) |
+| エディタ・ネイティブ (editor) | 50 | [`editor.assets`](#editorassets), [`editor.inspect`](#editorinspect), [`editor.live.changes`](#editorlivechanges), [`editor.live.inspect`](#editorliveinspect), [`editor.native.blade.execute`](#editornativebladeexecute), [`editor.native.blade.preview`](#editornativebladepreview), [`editor.native.delete-range.execute`](#editornativedelete-rangeexecute), [`editor.native.delete-range.preview`](#editornativedelete-rangepreview), [`editor.native.disposable.execute`](#editornativedisposableexecute), [`editor.native.disposable.preview`](#editornativedisposablepreview), [`editor.native.disposable.undo`](#editornativedisposableundo), [`editor.native.edit`](#editornativeedit), [`editor.native.focus`](#editornativefocus), [`editor.native.handoff.readiness`](#editornativehandoffreadiness), [`editor.native.inspect`](#editornativeinspect), [`editor.native.mask.execute`](#editornativemaskexecute), [`editor.native.mask.preview`](#editornativemaskpreview), [`editor.native.media.append.execute`](#editornativemediaappendexecute), [`editor.native.media.append.preview`](#editornativemediaappendpreview), [`editor.native.media.append.selected.execute`](#editornativemediaappendselectedexecute), [`editor.native.media.append.selected.preview`](#editornativemediaappendselectedpreview), [`editor.native.media.directory.execute`](#editornativemediadirectoryexecute), [`editor.native.media.directory.preview`](#editornativemediadirectorypreview), [`editor.native.media.import`](#editornativemediaimport), [`editor.native.media.insert.execute`](#editornativemediainsertexecute), [`editor.native.media.insert.preview`](#editornativemediainsertpreview), [`editor.native.media.search`](#editornativemediasearch), [`editor.native.media.select`](#editornativemediaselect), [`editor.native.media.target`](#editornativemediatarget), [`editor.native.operation.cancel`](#editornativeoperationcancel), [`editor.native.operation.retry`](#editornativeoperationretry), [`editor.native.operation.status`](#editornativeoperationstatus), [`editor.native.operation.submit`](#editornativeoperationsubmit), [`editor.native.picture-in-picture.execute`](#editornativepicture-in-pictureexecute), [`editor.native.picture-in-picture.preview`](#editornativepicture-in-picturepreview), [`editor.native.recovery.evidence.inspect`](#editornativerecoveryevidenceinspect), [`editor.native.recovery.inspect`](#editornativerecoveryinspect), [`editor.native.recovery.preview`](#editornativerecoverypreview), [`editor.native.timeline.locate`](#editornativetimelinelocate), [`editor.native.title.add.execute`](#editornativetitleaddexecute), [`editor.native.title.add.preview`](#editornativetitleaddpreview), [`editor.native.transition.add.execute`](#editornativetransitionaddexecute), [`editor.native.transition.add.preview`](#editornativetransitionaddpreview), [`editor.native.transition.search`](#editornativetransitionsearch), [`editor.native.trim-to-duration.execute`](#editornativetrim-to-durationexecute), [`editor.native.trim-to-duration.preview`](#editornativetrim-to-durationpreview), [`editor.native.undo`](#editornativeundo), [`editor.timeline.edit`](#editortimelineedit), [`editor.timeline.edit.execute`](#editortimelineeditexecute), [`editor.timeline.edit.preview`](#editortimelineeditpreview) |
+| ヘッドレスプロジェクト (headless) | 41 | [`headless.analysis.pin`](#headlessanalysispin), [`headless.brief.accept`](#headlessbriefaccept), [`headless.brief.create`](#headlessbriefcreate), [`headless.brief.inspect`](#headlessbriefinspect), [`headless.brief.inspect-render`](#headlessbriefinspect-render), [`headless.brief.inspect-timeline-coverage`](#headlessbriefinspect-timeline-coverage), [`headless.brief.preview-render-correction`](#headlessbriefpreview-render-correction), [`headless.brief.revise`](#headlessbriefrevise), [`headless.decision.approved-execute-captions`](#headlessdecisionapproved-execute-captions), [`headless.decision.approved-execute-cut`](#headlessdecisionapproved-execute-cut), [`headless.decision.approved-execute-music`](#headlessdecisionapproved-execute-music), [`headless.decision.approved-preview-captions`](#headlessdecisionapproved-preview-captions), [`headless.decision.approved-preview-cut`](#headlessdecisionapproved-preview-cut), [`headless.decision.approved-preview-music`](#headlessdecisionapproved-preview-music), [`headless.decision.plan`](#headlessdecisionplan), [`headless.decision.preview-captions`](#headlessdecisionpreview-captions), [`headless.decision.preview-cut`](#headlessdecisionpreview-cut), [`headless.decision.preview-music`](#headlessdecisionpreview-music), [`headless.edit-json.execute`](#headlessedit-jsonexecute), [`headless.edit-json.preview`](#headlessedit-jsonpreview), [`headless.edit.approved-execute`](#headlesseditapproved-execute), [`headless.edit.approved-preview`](#headlesseditapproved-preview), [`headless.edit.execute`](#headlesseditexecute), [`headless.edit.preview`](#headlesseditpreview), [`headless.edit.undo`](#headlesseditundo), [`headless.evidence.begin`](#headlessevidencebegin), [`headless.evidence.inspect`](#headlessevidenceinspect), [`headless.fcpxml.export`](#headlessfcpxmlexport), [`headless.feedback.preview`](#headlessfeedbackpreview), [`headless.media.register`](#headlessmediaregister), [`headless.media.search`](#headlessmediasearch), [`headless.project.create`](#headlessprojectcreate), [`headless.project.inspect`](#headlessprojectinspect), [`headless.project.list`](#headlessprojectlist), [`headless.project.open`](#headlessprojectopen), [`headless.render`](#headlessrender), [`headless.render.frames`](#headlessrenderframes), [`headless.render.inspect`](#headlessrenderinspect), [`headless.render.reverify`](#headlessrenderreverify), [`headless.rough-cut.execute`](#headlessrough-cutexecute), [`headless.rough-cut.preview`](#headlessrough-cutpreview) |
+| メディア (media) | 4 | [`media.index`](#mediaindex), [`media.inspect`](#mediainspect), [`media.search`](#mediasearch), [`media.understand`](#mediaunderstand) |
+| 音楽 (music) | 3 | [`music.add`](#musicadd), [`music.add.execute`](#musicaddexecute), [`music.add.preview`](#musicaddpreview) |
+| プロジェクト (project) | 3 | [`project.inspect`](#projectinspect), [`project.list`](#projectlist), [`project.select`](#projectselect) |
+| ラフカット (rough-cut) | 3 | [`rough-cut.construction.plan`](#rough-cutconstructionplan), [`rough-cut.construction.preview`](#rough-cutconstructionpreview), [`rough-cut.plan`](#rough-cutplan) |
+| 編集セッション (session) | 12 | [`session.create`](#sessioncreate), [`session.edit.execute`](#sessioneditexecute), [`session.edit.preview`](#sessioneditpreview), [`session.inspect`](#sessioninspect), [`session.materialize.execute`](#sessionmaterializeexecute), [`session.materialize.preview`](#sessionmaterializepreview), [`session.materialize.resync`](#sessionmaterializeresync), [`session.materialize.retry`](#sessionmaterializeretry), [`session.materialize.status`](#sessionmaterializestatus), [`session.observe`](#sessionobserve), [`session.reconcile`](#sessionreconcile), [`session.status`](#sessionstatus) |
+| スキル (skill) | 4 | [`skill.execute`](#skillexecute), [`skill.inspect`](#skillinspect), [`skill.list`](#skilllist), [`skill.preview`](#skillpreview) |
+| 音声・書き起こし (speech) | 3 | [`speech.analyze`](#speechanalyze), [`speech.filler.remove.execute`](#speechfillerremoveexecute), [`speech.filler.remove.preview`](#speechfillerremovepreview) |
+| タイムライン (timeline) | 11 | [`timeline.changes`](#timelinechanges), [`timeline.edit`](#timelineedit), [`timeline.edit.execute`](#timelineeditexecute), [`timeline.edit.preview`](#timelineeditpreview), [`timeline.export`](#timelineexport), [`timeline.frame.capture`](#timelineframecapture), [`timeline.inspect`](#timelineinspect), [`timeline.mask.add.execute`](#timelinemaskaddexecute), [`timeline.mask.add.preview`](#timelinemaskaddpreview), [`timeline.publish.new-project`](#timelinepublishnew-project), [`timeline.semantic.inspect`](#timelinesemanticinspect) |
+| 映像解析 (visual) | 1 | [`visual.analyze`](#visualanalyze) |
+
+## アーティファクト (artifact)
+
+### `artifact.edit`
+
+Edit the identified managed FCPXML artifact in the background and return its artifact target, new revision, read-after-write, and diff.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `clipId` | `string` | いいえ | — |
+| `name` | `string` | いいえ | — |
+| `baseRevision` | `object` | いいえ | — |
+| `artifactPath` | `string` | いいえ | — |
+| `verification` | `object` | いいえ | — |
+| `duration` | `number` | いいえ | — |
+| `durationTime` | `object` | いいえ | — |
+| `gainDb` | `number` | いいえ | — |
+| `range` | `object` | いいえ | — |
+| `reductionDb` | `number` | いいえ | — |
+| `correction` | `object` | いいえ | — |
+| `timelineId` | `string` | いいえ | — |
+| `reason` | `string` | いいえ | — |
+| `marker` | `object` | いいえ | — |
+
+```json
+{
+  "tool": "artifact.edit",
+  "arguments": {}
+}
+```
+
+### `artifact.edit.diff`
+
+Read the deterministic diff for a background FCPXML artifact transaction.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `artifactPath` | `string` | はい | — |
+| `transactionId` | `string` | はい | — |
+
+```json
+{
+  "tool": "artifact.edit.diff",
+  "arguments": {
+    "artifactPath": "<artifactPath>",
+    "transactionId": "<transactionId>"
+  }
+}
+```
+
+### `artifact.edit.execute`
+
+Execute one short-lived background artifact edit preview token exactly once and verify the FCPXML artifact transaction.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `previewToken` | `string` | はい | — |
+
+```json
+{
+  "tool": "artifact.edit.execute",
+  "arguments": {
+    "previewToken": "<previewToken>"
+  }
+}
+```
+
+### `artifact.edit.preview`
+
+Validate and preview an ordered background FCPXML artifact edit without mutating it or the open Final Cut timeline.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `artifactPath` | `string` | はい | — |
+| `baseRevision` | `object` | はい | — |
+| `operations` | `object[]` | はい | — |
+| `verification` | `object` | いいえ | — |
+
+```json
+{
+  "tool": "artifact.edit.preview",
+  "arguments": {
+    "artifactPath": "<artifactPath>",
+    "baseRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "operations": [
+      {
+        "type": "rename-clip",
+        "clipId": "<clipId>",
+        "name": "<name>"
+      }
+    ]
+  }
+}
+```
+
+### `artifact.edit.undo`
+
+Restore a background FCPXML artifact transaction without changing the open Final Cut timeline.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `artifactPath` | `string` | はい | — |
+| `transactionId` | `string` | はい | — |
+
+```json
+{
+  "tool": "artifact.edit.undo",
+  "arguments": {
+    "artifactPath": "<artifactPath>",
+    "transactionId": "<transactionId>"
+  }
+}
+```
+
+### `artifact.edit.verify`
+
+Read verification checks for a background FCPXML artifact transaction.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `artifactPath` | `string` | はい | — |
+| `transactionId` | `string` | はい | — |
+
+```json
+{
+  "tool": "artifact.edit.verify",
+  "arguments": {
+    "artifactPath": "<artifactPath>",
+    "transactionId": "<transactionId>"
+  }
+}
+```
+
+### `artifact.inspect`
+
+Identify the managed FCPXML artifact used by the background artifact.edit and artifact.publish workflows.
+
+入力パラメータはありません。
+
+```json
+{
+  "tool": "artifact.inspect",
+  "arguments": {}
+}
+```
+
+### `artifact.publish`
+
+Experimental direct import; explicitly confirm both creation and headed readback for this artifact. Dispatch alone does not prove project creation.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `artifactPath` | `string` | はい | — |
+| `targetLibraryPath` | `string` | はい | — |
+| `transactionId` | `string` | はい | — |
+| `confirm` | `boolean` | はい | — |
+| `confirmVerification` | `boolean` | いいえ | — |
+
+```json
+{
+  "tool": "artifact.publish",
+  "arguments": {
+    "artifactPath": "<artifactPath>",
+    "targetLibraryPath": "<targetLibraryPath>",
+    "transactionId": "<transactionId>",
+    "confirm": false
+  }
+}
+```
+
+### `artifact.publish.execute`
+
+Dispatch a prepared native handoff with confirm=true; for a pending job separately authorize headed readback with confirmVerification=true. Dispatch does not prove project creation.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `jobId` | `string` | はい | — |
+| `confirm` | `true` | はい | — |
+| `confirmVerification` | `boolean` | いいえ | — |
+
+```json
+{
+  "tool": "artifact.publish.execute",
+  "arguments": {
+    "jobId": "<jobId>",
+    "confirm": true
+  }
+}
+```
+
+### `artifact.publish.preview`
+
+Prepare an experimental, opt-in native handoff from a verified artifact without opening Final Cut.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `artifactPath` | `string` | はい | — |
+| `targetLibraryPath` | `string` | はい | — |
+| `transactionId` | `string` | いいえ | — |
+| `headlessExecutionId` | `string` | いいえ | — |
+
+```json
+{
+  "tool": "artifact.publish.preview",
+  "arguments": {
+    "artifactPath": "<artifactPath>",
+    "targetLibraryPath": "<targetLibraryPath>"
+  }
+}
+```
+
+### `artifact.publish.status`
+
+Read the current state of a prepared artifact publish job without opening Final Cut or retrying it.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `jobId` | `string` | はい | — |
+
+```json
+{
+  "tool": "artifact.publish.status",
+  "arguments": {
+    "jobId": "<jobId>"
+  }
+}
+```
+
+## オーディオ (audio)
+
+### `audio.analyze`
+
+Analyze loudness, true peak, and silence for one media item or source range in the editor or a named headless project.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `mediaId` | `string` | はい | — |
+| `range` | `object` | いいえ | — |
+| `projectId` | `string` | いいえ | — |
+
+```json
+{
+  "tool": "audio.analyze",
+  "arguments": {
+    "mediaId": "<mediaId>"
+  }
+}
+```
+
+### `audio.noise.analyze`
+
+Analyze unwanted background noise for one media item when a noise analyzer is configured.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `mediaId` | `string` | はい | — |
+| `range` | `object` | いいえ | — |
+
+```json
+{
+  "tool": "audio.noise.analyze",
+  "arguments": {
+    "mediaId": "<mediaId>"
+  }
+}
+```
+
+### `audio.noise.reduce.execute`
+
+Execute one previewed noise-reduction adjustment and return post-write measurement verification and rollback state.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `previewToken` | `string` | はい | — |
+
+```json
+{
+  "tool": "audio.noise.reduce.execute",
+  "arguments": {
+    "previewToken": "<previewToken>"
+  }
+}
+```
+
+### `audio.noise.reduce.preview`
+
+Preview a bounded noise-reduction adjustment and its affected ranges without mutating the editor.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `mediaId` | `string` | はい | — |
+| `occurrenceId` | `string` | はい | — |
+| `baseRevision` | `object` | はい | — |
+| `noiseThresholdDb` | `number` | はい | — |
+| `maxReductionDb` | `number` | はい | — |
+| `minConfidence` | `number` | はい | — |
+
+```json
+{
+  "tool": "audio.noise.reduce.preview",
+  "arguments": {
+    "mediaId": "<mediaId>",
+    "occurrenceId": "<occurrenceId>",
+    "baseRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "noiseThresholdDb": 0,
+    "maxReductionDb": 1,
+    "minConfidence": 0
+  }
+}
+```
+
+## カラー (color)
+
+### `color.correction.execute`
+
+Execute one previewed basic color correction and return the target verification, diff, and rollback state.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `previewToken` | `string` | はい | — |
+
+```json
+{
+  "tool": "color.correction.execute",
+  "arguments": {
+    "previewToken": "<previewToken>"
+  }
+}
+```
+
+### `color.correction.preview`
+
+Preview a clip-scoped basic color correction with before/after values without mutating the editor.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `clipId` | `string` | はい | — |
+| `baseRevision` | `object` | はい | — |
+| `preset` | `"neutral" \| "warm" \| "cool" \| "high-contrast"` | いいえ | — |
+| `exposure` | `number` | いいえ | — |
+| `contrast` | `number` | いいえ | — |
+| `saturation` | `number` | いいえ | — |
+| `temperature` | `number` | いいえ | — |
+| `tint` | `number` | いいえ | — |
+
+```json
+{
+  "tool": "color.correction.preview",
+  "arguments": {
+    "clipId": "<clipId>",
+    "baseRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    }
+  }
+}
+```
+
+## 接続 (connection)
+
+### `connection.status`
+
+Read Framekit's Final Cut connection state before editor-first capability discovery.
+
+入力パラメータはありません。
+
+```json
+{
+  "tool": "connection.status",
+  "arguments": {}
+}
+```
+
+## コンテキスト (context)
+
+### `context.changes`
+
+Read incremental timeline, live-state, and native-asset changes after a context revision.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `cursor` | `object` | いいえ | — |
+| `revision` | `object` | いいえ | — |
+| `sequence` | `integer` | いいえ | — |
+| `waitMs` | `integer` | いいえ | — |
+
+```json
+{
+  "tool": "context.changes",
+  "arguments": {}
+}
+```
+
+### `context.inspect`
+
+Read editing context passively, or explicitly confirm a headed read for the expected project and sequence.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `confirmHeadedRead` | `boolean` | いいえ | — |
+| `expectedTarget` | `object` | いいえ | — |
+
+```json
+{
+  "tool": "context.inspect",
+  "arguments": {}
+}
+```
+
+## 編集 (edit)
+
+### `edit.diff`
+
+Read the deterministic diff for a completed edit transaction.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `transactionId` | `string` | はい | — |
+
+```json
+{
+  "tool": "edit.diff",
+  "arguments": {
+    "transactionId": "<transactionId>"
+  }
+}
+```
+
+### `edit.undo`
+
+Restore the pre-edit snapshot for a completed transaction.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `transactionId` | `string` | はい | — |
+
+```json
+{
+  "tool": "edit.undo",
+  "arguments": {
+    "transactionId": "<transactionId>"
+  }
+}
+```
+
+### `edit.verify`
+
+Read verification checks for a completed transaction.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `transactionId` | `string` | はい | — |
+
+```json
+{
+  "tool": "edit.verify",
+  "arguments": {
+    "transactionId": "<transactionId>"
+  }
+}
+```
+
+## 編集ルート (editing)
+
+### `editing.duration.plan`
+
+Plan requested duration against unique footage and return explicit quality-preserving alternatives without editing.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `requestedDurationSeconds` | `number` | はい | — |
+| `footage` | `object[]` | はい | — |
+| `constraint` | `"hard" \| "soft"` | いいえ | — |
+| `permissions` | `object` | いいえ | — |
+| `actualDurationSeconds` | `number` | いいえ | — |
+
+```json
+{
+  "tool": "editing.duration.plan",
+  "arguments": {
+    "requestedDurationSeconds": 1,
+    "footage": [
+      {
+        "id": "<id>",
+        "durationSeconds": 1
+      }
+    ]
+  }
+}
+```
+
+### `editing.intent.resolve`
+
+Map a supported natural-language editing request to one explicit operation without executing it.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `request` | `string` | はい | — |
+
+```json
+{
+  "tool": "editing.intent.resolve",
+  "arguments": {
+    "request": "<request>"
+  }
+}
+```
+
+### `editing.route`
+
+Check capability without executing an edit. For headless timeline.edit supply editType. Stop on unavailable. A headed path or external renderer requires explicit selection.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `operation` | `"project.list" \| "project.select" \| "project.inspect" \| "timeline.inspect" \| "editor.live.inspect" \| "timeline.edit" \| "artifact.edit" \| "timeline.mask.add" \| "editor.native.edit" \| "editor.native.picture-in-picture" \| "timeline.publish.new-project" \| "timeline.export"` | はい | — |
+| `fallback` | `"none" \| "external-renderer"` | いいえ | — |
+| `path` | `"headless" \| "headed"` | いいえ | — |
+| `editType` | `"insert-occurrence" \| "rename-occurrence" \| "trim-occurrence" \| "move-occurrence" \| "split-occurrence" \| "set-gain" \| "set-transform" \| "set-brand-kit" \| "add-brand-logo" \| "remove-occurrence" \| "add-marker" \| "add-title" \| "remove-title" \| "add-transition" \| "remove-transition" \| "rename-clip" \| "trim-clip" \| "reduce-noise" \| "set-color-correction" \| "ripple-delete"` | いいえ | Required for headless timeline.edit. Use the concrete Timeline IR operation type. |
+
+```json
+{
+  "tool": "editing.route",
+  "arguments": {
+    "operation": "project.list"
+  }
+}
+```
+
+## エディタ・ネイティブ (editor)
+
+### `editor.assets`
+
+Search installed transitions, effects, titles, generators, and templates; filesystem discovery is the default and native Browser discovery is explicit.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `query` | `string` | いいえ | — |
+| `kind` | `"transition" \| "effect" \| "title" \| "generator" \| "audio-effect" \| "template"` | いいえ | — |
+| `vendor` | `string` | いいえ | — |
+| `discovery` | `"background" \| "native" \| "all"` | いいえ | — |
+
+```json
+{
+  "tool": "editor.assets",
+  "arguments": {}
+}
+```
+
+### `editor.inspect`
+
+Read editor identity and machine-readable capabilities before selecting an editing path.
+
+入力パラメータはありません。
+
+```json
+{
+  "tool": "editor.inspect",
+  "arguments": {}
+}
+```
+
+### `editor.live.changes`
+
+Read live Final Cut timeline change events after a revision; optionally wait for new events.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `sequence` | `integer` | はい | — |
+| `waitMs` | `integer` | いいえ | — |
+
+```json
+{
+  "tool": "editor.live.changes",
+  "arguments": {
+    "sequence": 0
+  }
+}
+```
+
+### `editor.live.inspect`
+
+Read observed live Final Cut state without requiring canonical timeline snapshot capability.
+
+入力パラメータはありません。
+
+```json
+{
+  "tool": "editor.live.inspect",
+  "arguments": {}
+}
+```
+
+### `editor.native.blade.execute`
+
+Execute a previously previewed Blade-at-playhead operation in Final Cut Pro.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `previewToken` | `string` | はい | — |
+
+```json
+{
+  "tool": "editor.native.blade.execute",
+  "arguments": {
+    "previewToken": "<previewToken>"
+  }
+}
+```
+
+### `editor.native.blade.preview`
+
+Prepare a short-lived confirmation token for a Blade-at-playhead operation.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `occurrenceHandle` | `string` | はい | — |
+
+```json
+{
+  "tool": "editor.native.blade.preview",
+  "arguments": {
+    "occurrenceHandle": "<occurrenceHandle>"
+  }
+}
+```
+
+### `editor.native.delete-range.execute`
+
+Execute a previously previewed primary-storyline ripple-delete range operation in Final Cut Pro.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `previewToken` | `string` | はい | — |
+
+```json
+{
+  "tool": "editor.native.delete-range.execute",
+  "arguments": {
+    "previewToken": "<previewToken>"
+  }
+}
+```
+
+### `editor.native.delete-range.preview`
+
+Preview a destructive ripple-delete of an explicit rational time range from the Final Cut primary storyline.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `start` | `object` | はい | — |
+| `end` | `object` | はい | — |
+
+```json
+{
+  "tool": "editor.native.delete-range.preview",
+  "arguments": {
+    "start": {
+      "value": "<value>",
+      "timescale": "<timescale>"
+    },
+    "end": {
+      "value": "<value>",
+      "timescale": "<timescale>"
+    }
+  }
+}
+```
+
+### `editor.native.disposable.execute`
+
+Execute a disposable native Final Cut edit and return canonical diff, verification, and rollback state.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `previewToken` | `string` | はい | — |
+
+```json
+{
+  "tool": "editor.native.disposable.execute",
+  "arguments": {
+    "previewToken": "<previewToken>"
+  }
+}
+```
+
+### `editor.native.disposable.preview`
+
+Preview a disposable native Final Cut rename after canonical target, revision, and native preflight checks.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `clipId` | `string` | はい | — |
+| `name` | `string` | はい | — |
+| `baseRevision` | `object` | いいえ | — |
+
+```json
+{
+  "tool": "editor.native.disposable.preview",
+  "arguments": {
+    "clipId": "<clipId>",
+    "name": "<name>"
+  }
+}
+```
+
+### `editor.native.disposable.undo`
+
+Undo a verified disposable native Final Cut edit and verify canonical restoration.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `operationId` | `string` | はい | — |
+
+```json
+{
+  "tool": "editor.native.disposable.undo",
+  "arguments": {
+    "operationId": "<operationId>"
+  }
+}
+```
+
+### `editor.native.edit`
+
+Apply a guarded native Final Cut UI edit to the active selection or playhead.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `type` | `"rename-selected-clip" \| "trim-selected-clip-to-playhead" \| "set-selected-clip-gain" \| "add-marker-at-playhead"` | はい | — |
+| `name` | `string` | いいえ | — |
+| `edge` | `"start" \| "end"` | いいえ | — |
+| `gainDb` | `number` | いいえ | — |
+| `duration` | `number` | いいえ | — |
+
+```json
+{
+  "tool": "editor.native.edit",
+  "arguments": {
+    "type": "rename-selected-clip"
+  }
+}
+```
+
+### `editor.native.focus`
+
+Activate Final Cut Pro and focus its timeline without changing project or timeline content.
+
+入力パラメータはありません。
+
+```json
+{
+  "tool": "editor.native.focus",
+  "arguments": {}
+}
+```
+
+### `editor.native.handoff.readiness`
+
+Read native Final Cut handoff readiness without launching, activating, importing, or mutating Final Cut.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `publishJobId` | `string` | いいえ | — |
+
+```json
+{
+  "tool": "editor.native.handoff.readiness",
+  "arguments": {}
+}
+```
+
+### `editor.native.inspect`
+
+Inspect the active Final Cut selection/playhead before a native UI edit.
+
+入力パラメータはありません。
+
+```json
+{
+  "tool": "editor.native.inspect",
+  "arguments": {}
+}
+```
+
+### `editor.native.mask.execute`
+
+Execute a previously previewed native Draw Mask and return readback verification and native Undo state.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `previewToken` | `string` | はい | — |
+
+```json
+{
+  "tool": "editor.native.mask.execute",
+  "arguments": {
+    "previewToken": "<previewToken>"
+  }
+}
+```
+
+### `editor.native.mask.preview`
+
+Preview adding a bounded native Final Cut Draw Mask to one located occurrence without mutating the timeline.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `occurrenceHandle` | `string` | はい | — |
+| `mask` | `object` | はい | — |
+
+```json
+{
+  "tool": "editor.native.mask.preview",
+  "arguments": {
+    "occurrenceHandle": "<occurrenceHandle>",
+    "mask": {
+      "mode": "rectangle",
+      "bounds": {
+        "x": 0,
+        "y": 0,
+        "width": 1,
+        "height": 1
+      }
+    }
+  }
+}
+```
+
+### `editor.native.media.append.execute`
+
+Execute a previously previewed append of selected Final Cut Browser media.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `previewToken` | `string` | はい | — |
+
+```json
+{
+  "tool": "editor.native.media.append.execute",
+  "arguments": {
+    "previewToken": "<previewToken>"
+  }
+}
+```
+
+### `editor.native.media.append.preview`
+
+Preview appending the selected Final Cut Browser media to the end of the active timeline.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `mediaHandle` | `string` | はい | — |
+
+```json
+{
+  "tool": "editor.native.media.append.preview",
+  "arguments": {
+    "mediaHandle": "<mediaHandle>"
+  }
+}
+```
+
+### `editor.native.media.append.selected.execute`
+
+Execute a previously previewed append of the currently selected Final Cut Browser media.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `previewToken` | `string` | はい | — |
+
+```json
+{
+  "tool": "editor.native.media.append.selected.execute",
+  "arguments": {
+    "previewToken": "<previewToken>"
+  }
+}
+```
+
+### `editor.native.media.append.selected.preview`
+
+Preview appending the currently selected Final Cut Browser media to the end of the active timeline.
+
+入力パラメータはありません。
+
+```json
+{
+  "tool": "editor.native.media.append.selected.preview",
+  "arguments": {}
+}
+```
+
+### `editor.native.media.directory.execute`
+
+Import every file from a directory preview after explicit confirmation and return per-file stable media handles or failures.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `previewToken` | `string` | はい | — |
+| `confirm` | `true` | はい | — |
+
+```json
+{
+  "tool": "editor.native.media.directory.execute",
+  "arguments": {
+    "previewToken": "<previewToken>",
+    "confirm": true
+  }
+}
+```
+
+### `editor.native.media.directory.preview`
+
+Enumerate supported top-level video files in a local directory without mutating Final Cut and return an expiring import preview.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `path` | `string` | はい | — |
+| `expectedImportTarget` | `object` | いいえ | — |
+
+```json
+{
+  "tool": "editor.native.media.directory.preview",
+  "arguments": {
+    "path": "<path>"
+  }
+}
+```
+
+### `editor.native.media.import`
+
+Import one approved local file. Source-capable Final Cut automation requires expectedImportTarget and the lowercase SHA-256 expectedSourceDigest.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `path` | `string` | はい | — |
+| `expectedImportTarget` | `object` | いいえ | — |
+| `expectedSourceDigest` | `string` | いいえ | — |
+
+```json
+{
+  "tool": "editor.native.media.import",
+  "arguments": {
+    "path": "<path>"
+  }
+}
+```
+
+### `editor.native.media.insert.execute`
+
+Execute a previously previewed insertion of selected Final Cut Browser media at the playhead.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `previewToken` | `string` | はい | — |
+
+```json
+{
+  "tool": "editor.native.media.insert.execute",
+  "arguments": {
+    "previewToken": "<previewToken>"
+  }
+}
+```
+
+### `editor.native.media.insert.preview`
+
+Preview inserting the selected Final Cut Browser media at the current playhead.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `mediaHandle` | `string` | はい | — |
+
+```json
+{
+  "tool": "editor.native.media.insert.preview",
+  "arguments": {
+    "mediaHandle": "<mediaHandle>"
+  }
+}
+```
+
+### `editor.native.media.search`
+
+Search the active Final Cut Browser by literal text and return short-lived media handles; wildcard operators are unsupported.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `query` | `string` | はい | — |
+
+```json
+{
+  "tool": "editor.native.media.search",
+  "arguments": {
+    "query": "<query>"
+  }
+}
+```
+
+### `editor.native.media.select`
+
+Select one live Final Cut Browser media result using its short-lived handle.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `mediaHandle` | `string` | はい | — |
+
+```json
+{
+  "tool": "editor.native.media.select",
+  "arguments": {
+    "mediaHandle": "<mediaHandle>"
+  }
+}
+```
+
+### `editor.native.media.target`
+
+Search Final Cut's Browser and target exactly one timeline occurrence with a deterministic live playhead.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `query` | `string` | はい | — |
+
+```json
+{
+  "tool": "editor.native.media.target",
+  "arguments": {
+    "query": "<query>"
+  }
+}
+```
+
+### `editor.native.operation.cancel`
+
+Cancel a pending native Final Cut operation or report recovery when mutation has already started.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `jobId` | `string` | はい | — |
+
+```json
+{
+  "tool": "editor.native.operation.cancel",
+  "arguments": {
+    "jobId": "<jobId>"
+  }
+}
+```
+
+### `editor.native.operation.retry`
+
+Retry a waiting native Final Cut operation after the required headed session becomes ready.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `jobId` | `string` | はい | — |
+
+```json
+{
+  "tool": "editor.native.operation.retry",
+  "arguments": {
+    "jobId": "<jobId>"
+  }
+}
+```
+
+### `editor.native.operation.status`
+
+Poll a resumable native Final Cut operation for readiness, completion, verification, and restoration evidence.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `jobId` | `string` | はい | — |
+
+```json
+{
+  "tool": "editor.native.operation.status",
+  "arguments": {
+    "jobId": "<jobId>"
+  }
+}
+```
+
+### `editor.native.operation.submit`
+
+Accept a previewed native Final Cut operation as a resumable job without waiting for headed readiness.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `operation` | `"disposable.rename-clip"` | はい | — |
+| `previewToken` | `string` | はい | — |
+| `projectId` | `string` | はい | — |
+| `sequenceId` | `string` | はい | — |
+| `targetIdentity` | `string` | はい | — |
+| `baseRevision` | `object` | はい | — |
+| `idempotencyKey` | `string` | はい | — |
+
+```json
+{
+  "tool": "editor.native.operation.submit",
+  "arguments": {
+    "operation": "disposable.rename-clip",
+    "previewToken": "<previewToken>",
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "targetIdentity": "<targetIdentity>",
+    "baseRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "idempotencyKey": "<idempotencyKey>"
+  }
+}
+```
+
+### `editor.native.picture-in-picture.execute`
+
+Execute a native Final Cut picture-in-picture preview and return transform readback, revision, and Undo verification.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `previewToken` | `string` | はい | — |
+
+```json
+{
+  "tool": "editor.native.picture-in-picture.execute",
+  "arguments": {
+    "previewToken": "<previewToken>"
+  }
+}
+```
+
+### `editor.native.picture-in-picture.preview`
+
+Preview connecting selected Final Cut Browser video to a stable timeline occurrence with verified transform properties.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `mediaHandle` | `string` | はい | — |
+| `anchorOccurrenceHandle` | `string` | はい | — |
+| `start` | `object` | はい | — |
+| `duration` | `object` | はい | — |
+| `position` | `object` | はい | — |
+| `scale` | `number` | はい | — |
+| `crop` | `object` | いいえ | — |
+| `frame` | `object` | いいえ | — |
+
+```json
+{
+  "tool": "editor.native.picture-in-picture.preview",
+  "arguments": {
+    "mediaHandle": "<mediaHandle>",
+    "anchorOccurrenceHandle": "<anchorOccurrenceHandle>",
+    "start": {
+      "value": "<value>",
+      "timescale": "<timescale>"
+    },
+    "duration": {
+      "value": "<value>",
+      "timescale": "<timescale>"
+    },
+    "position": {
+      "x": 0,
+      "y": 0
+    },
+    "scale": 1
+  }
+}
+```
+
+### `editor.native.recovery.evidence.inspect`
+
+Read point-in-time native reservation and sender evidence without changing state or proving receiver quiescence. Recovery eligibility is unavailable.
+
+入力パラメータはありません。
+
+```json
+{
+  "tool": "editor.native.recovery.evidence.inspect",
+  "arguments": {}
+}
+```
+
+### `editor.native.recovery.inspect`
+
+Inspect recovery checkpoint evidence in the configured state directory without contacting Final Cut or clearing the checkpoint.
+
+入力パラメータはありません。
+
+```json
+{
+  "tool": "editor.native.recovery.inspect",
+  "arguments": {}
+}
+```
+
+### `editor.native.recovery.preview`
+
+Compare a separately authorized headed canonical read with one target-bound checkpoint. Confirmation alone does not establish authorization. Never clears the checkpoint or proves native operation quiescence.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `confirmHeadedRead` | `boolean` | いいえ | — |
+| `expectedTarget` | `object` | いいえ | — |
+| `expectedCheckpointId` | `string` | いいえ | — |
+
+```json
+{
+  "tool": "editor.native.recovery.preview",
+  "arguments": {}
+}
+```
+
+### `editor.native.timeline.locate`
+
+Locate matching occurrences of a live Browser media result in the active Final Cut timeline.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `mediaHandle` | `string` | はい | — |
+
+```json
+{
+  "tool": "editor.native.timeline.locate",
+  "arguments": {
+    "mediaHandle": "<mediaHandle>"
+  }
+}
+```
+
+### `editor.native.title.add.execute`
+
+Execute a previously previewed native Final Cut title placement and return its verification and Undo handle.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `previewToken` | `string` | はい | — |
+
+```json
+{
+  "tool": "editor.native.title.add.execute",
+  "arguments": {
+    "previewToken": "<previewToken>"
+  }
+}
+```
+
+### `editor.native.title.add.preview`
+
+Preview adding an installed Final Cut title at the live playhead or an explicit timeline range.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `assetId` | `string` | はい | — |
+| `text` | `string` | はい | — |
+| `start` | `object` | いいえ | — |
+| `duration` | `object` | はい | — |
+
+```json
+{
+  "tool": "editor.native.title.add.preview",
+  "arguments": {
+    "assetId": "<assetId>",
+    "text": "<text>",
+    "duration": {
+      "value": "<value>",
+      "timescale": "<timescale>"
+    }
+  }
+}
+```
+
+### `editor.native.transition.add.execute`
+
+Execute a previously previewed native transition placement and return verified revision and Undo state.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `previewToken` | `string` | はい | — |
+
+```json
+{
+  "tool": "editor.native.transition.add.execute",
+  "arguments": {
+    "previewToken": "<previewToken>"
+  }
+}
+```
+
+### `editor.native.transition.add.preview`
+
+Preview adding a discovered native transition between two adjacent occurrence handles at an exact duration.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `assetId` | `string` | はい | — |
+| `beforeOccurrenceHandle` | `string` | はい | — |
+| `afterOccurrenceHandle` | `string` | はい | — |
+| `duration` | `object` | はい | — |
+
+```json
+{
+  "tool": "editor.native.transition.add.preview",
+  "arguments": {
+    "assetId": "<assetId>",
+    "beforeOccurrenceHandle": "<beforeOccurrenceHandle>",
+    "afterOccurrenceHandle": "<afterOccurrenceHandle>",
+    "duration": {
+      "value": "<value>",
+      "timescale": "<timescale>"
+    }
+  }
+}
+```
+
+### `editor.native.transition.search`
+
+Search the visible Final Cut Transitions browser and return only transitions with stable native identities.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `query` | `string` | はい | — |
+
+```json
+{
+  "tool": "editor.native.transition.search",
+  "arguments": {
+    "query": "<query>"
+  }
+}
+```
+
+### `editor.native.trim-to-duration.execute`
+
+Execute a previously previewed trim-to-duration operation in Final Cut Pro.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `previewToken` | `string` | はい | — |
+
+```json
+{
+  "tool": "editor.native.trim-to-duration.execute",
+  "arguments": {
+    "previewToken": "<previewToken>"
+  }
+}
+```
+
+### `editor.native.trim-to-duration.preview`
+
+Preview a destructive operation that preserves the beginning of the Final Cut sequence and removes everything after the requested rational duration.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `duration` | `object` | はい | — |
+
+```json
+{
+  "tool": "editor.native.trim-to-duration.preview",
+  "arguments": {
+    "duration": {
+      "value": "<value>",
+      "timescale": "<timescale>"
+    }
+  }
+}
+```
+
+### `editor.native.undo`
+
+Undo a previously accepted native Final Cut UI edit using Final Cut's native Undo command.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `operationId` | `string` | はい | — |
+
+```json
+{
+  "tool": "editor.native.undo",
+  "arguments": {
+    "operationId": "<operationId>"
+  }
+}
+```
+
+### `editor.timeline.edit`
+
+Edit the active Final Cut project and sequence identified by IDs and base revision; return the live timeline target, read-after-write, and diff.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `clipId` | `string` | いいえ | — |
+| `name` | `string` | いいえ | — |
+| `baseRevision` | `object` | いいえ | — |
+| `projectId` | `string` | いいえ | — |
+| `sequenceId` | `string` | いいえ | — |
+| `path` | `"headless" \| "headed"` | いいえ | — |
+| `verification` | `object` | いいえ | — |
+| `duration` | `number` | いいえ | — |
+| `durationTime` | `object` | いいえ | — |
+| `gainDb` | `number` | いいえ | — |
+| `range` | `object` | いいえ | — |
+| `reductionDb` | `number` | いいえ | — |
+| `correction` | `object` | いいえ | — |
+| `timelineId` | `string` | いいえ | — |
+| `reason` | `string` | いいえ | — |
+| `marker` | `object` | いいえ | — |
+
+```json
+{
+  "tool": "editor.timeline.edit",
+  "arguments": {}
+}
+```
+
+### `editor.timeline.edit.execute`
+
+Execute one short-lived live timeline edit preview token exactly once and verify the timeline transaction.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `previewToken` | `string` | はい | — |
+| `path` | `"headless" \| "headed"` | いいえ | — |
+
+```json
+{
+  "tool": "editor.timeline.edit.execute",
+  "arguments": {
+    "previewToken": "<previewToken>"
+  }
+}
+```
+
+### `editor.timeline.edit.preview`
+
+Validate and preview an ordered live timeline edit against the identified active project and sequence without mutating it.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `projectId` | `string` | はい | — |
+| `sequenceId` | `string` | はい | — |
+| `baseRevision` | `object` | はい | — |
+| `operations` | `object[]` | はい | — |
+| `verification` | `object` | いいえ | — |
+| `path` | `"headless" \| "headed"` | いいえ | — |
+
+```json
+{
+  "tool": "editor.timeline.edit.preview",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "baseRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "operations": [
+      {
+        "type": "rename-clip",
+        "clipId": "<clipId>",
+        "name": "<name>"
+      }
+    ]
+  }
+}
+```
+
+## ヘッドレスプロジェクト (headless)
+
+### `headless.analysis.pin`
+
+Pin registered source evidence for headless.decision.plan at the current revision. First run speech.analyze, audio.analyze or media.understand with projectId. Pinning does not authorize edits.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `projectId` | `string` | はい | — |
+| `sequenceId` | `string` | はい | — |
+| `expectedRevision` | `object` | はい | — |
+| `mediaId` | `string` | はい | — |
+| `kind` | `"speech" \| "vad" \| "audio"` | はい | — |
+| `range` | `object` | はい | — |
+
+```json
+{
+  "tool": "headless.analysis.pin",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "mediaId": "<mediaId>",
+    "kind": "speech",
+    "range": {
+      "start": 0,
+      "end": 1
+    }
+  }
+}
+```
+
+### `headless.brief.accept`
+
+Record explicit user acceptance of the exact reviewed brief and source coverage. Only call after the user confirms; this does not authorize an editor operation.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `projectId` | `string` | はい | — |
+| `sequenceId` | `string` | はい | — |
+| `expectedRevision` | `object` | はい | — |
+| `expectedDigest` | `string` | はい | — |
+| `confirmed` | `boolean` | はい | — |
+
+```json
+{
+  "tool": "headless.brief.accept",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "expectedDigest": "<expectedDigest>",
+    "confirmed": false
+  }
+}
+```
+
+### `headless.brief.create`
+
+Create a reviewable creative-brief draft for an exact headless project revision. This does not edit the timeline.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `projectId` | `string` | はい | — |
+| `sequenceId` | `string` | はい | — |
+| `expectedRevision` | `object` | はい | — |
+| `brief` | `object` | はい | — |
+
+```json
+{
+  "tool": "headless.brief.create",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "brief": {
+      "schemaVersion": 1,
+      "id": "<id>",
+      "version": 1,
+      "purpose": {
+        "kind": "specified",
+        "value": "<value>"
+      },
+      "audience": {
+        "kind": "specified",
+        "value": "<value>"
+      },
+      "durationSeconds": {
+        "min": 0,
+        "max": 0
+      },
+      "aspectRatio": "<aspectRatio>",
+      "theme": "<theme>",
+      "visualDirection": "<visualDirection>",
+      "requiredContent": [
+        "<requiredContentItem>"
+      ],
+      "excludedContent": [
+        "<excludedContentItem>"
+      ],
+      "speechPolicy": {
+        "kind": "specified",
+        "value": "<value>"
+      },
+      "musicPolicy": {
+        "kind": "specified",
+        "value": "<value>"
+      },
+      "captionPolicy": {
+        "kind": "specified",
+        "value": "<value>"
+      },
+      "sourceCoverage": [
+        {
+          "requirement": "<requirement>",
+          "sourceId": "<sourceId>",
+          "start": 0,
+          "end": 0
+        }
+      ],
+      "inferences": [
+        {
+          "field": "<field>",
+          "value": "<value>",
+          "reason": "<reason>",
+          "accepted": false
+        }
+      ],
+      "reviewPrompts": [
+        "<reviewPromptsItem>"
+      ]
+    }
+  }
+}
+```
+
+### `headless.brief.inspect`
+
+Inspect the current brief, pending review items and registered source coverage for an exact headless project revision.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `projectId` | `string` | はい | — |
+| `sequenceId` | `string` | はい | — |
+| `expectedRevision` | `object` | はい | — |
+
+```json
+{
+  "tool": "headless.brief.inspect",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    }
+  }
+}
+```
+
+### `headless.brief.inspect-render`
+
+Compare a reverified headless artifact's duration and aspect ratio with an accepted brief at the same revision. This does not authenticate the edit chain or establish complete brief or native acceptance.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `projectId` | `string` | はい | — |
+| `sequenceId` | `string` | はい | — |
+| `expectedRevision` | `object` | はい | — |
+| `renderId` | `string` | はい | — |
+
+```json
+{
+  "tool": "headless.brief.inspect-render",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "renderId": "<renderId>"
+  }
+}
+```
+
+### `headless.brief.inspect-timeline-coverage`
+
+Inspect exact source-range placement in the accepted headless timeline. This does not verify rendered output, content meaning, visibility, audibility, or native edits.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `projectId` | `string` | はい | — |
+| `sequenceId` | `string` | はい | — |
+| `expectedRevision` | `object` | はい | — |
+
+```json
+{
+  "tool": "headless.brief.inspect-timeline-coverage",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    }
+  }
+}
+```
+
+### `headless.brief.preview-render-correction`
+
+Propose review-only dimensions for an aspect-ratio mismatch on a reverified render. This may stretch footage and does not authorize a render or edit.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `projectId` | `string` | はい | — |
+| `sequenceId` | `string` | はい | — |
+| `expectedRevision` | `object` | はい | — |
+| `renderId` | `string` | はい | — |
+
+```json
+{
+  "tool": "headless.brief.preview-render-correction",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "renderId": "<renderId>"
+  }
+}
+```
+
+### `headless.brief.revise`
+
+Revise a brief from its reviewed digest; this invalidates its previous acceptance and does not edit the timeline.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `projectId` | `string` | はい | — |
+| `sequenceId` | `string` | はい | — |
+| `expectedRevision` | `object` | はい | — |
+| `expectedDigest` | `string` | はい | — |
+| `brief` | `object` | はい | — |
+
+```json
+{
+  "tool": "headless.brief.revise",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "expectedDigest": "<expectedDigest>",
+    "brief": {
+      "schemaVersion": 1,
+      "id": "<id>",
+      "version": 1,
+      "purpose": {
+        "kind": "specified",
+        "value": "<value>"
+      },
+      "audience": {
+        "kind": "specified",
+        "value": "<value>"
+      },
+      "durationSeconds": {
+        "min": 0,
+        "max": 0
+      },
+      "aspectRatio": "<aspectRatio>",
+      "theme": "<theme>",
+      "visualDirection": "<visualDirection>",
+      "requiredContent": [
+        "<requiredContentItem>"
+      ],
+      "excludedContent": [
+        "<excludedContentItem>"
+      ],
+      "speechPolicy": {
+        "kind": "specified",
+        "value": "<value>"
+      },
+      "musicPolicy": {
+        "kind": "specified",
+        "value": "<value>"
+      },
+      "captionPolicy": {
+        "kind": "specified",
+        "value": "<value>"
+      },
+      "sourceCoverage": [
+        {
+          "requirement": "<requirement>",
+          "sourceId": "<sourceId>",
+          "start": 0,
+          "end": 0
+        }
+      ],
+      "inferences": [
+        {
+          "field": "<field>",
+          "value": "<value>",
+          "reason": "<reason>",
+          "accepted": false
+        }
+      ],
+      "reviewPrompts": [
+        "<reviewPromptsItem>"
+      ]
+    }
+  }
+}
+```
+
+### `headless.decision.approved-execute-captions`
+
+Execute one separately approved, decision-bound headless caption preview; native Final Cut is not used.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `projectId` | `string` | はい | — |
+| `sequenceId` | `string` | はい | — |
+| `previewToken` | `string` | はい | — |
+| `approved` | `true` | はい | — |
+
+```json
+{
+  "tool": "headless.decision.approved-execute-captions",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "previewToken": "<previewToken>",
+    "approved": true
+  }
+}
+```
+
+### `headless.decision.approved-execute-cut`
+
+Execute one separately approved, decision-bound headless cut; native Final Cut is not used.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `projectId` | `string` | はい | — |
+| `sequenceId` | `string` | はい | — |
+| `previewToken` | `string` | はい | — |
+| `approved` | `true` | はい | — |
+
+```json
+{
+  "tool": "headless.decision.approved-execute-cut",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "previewToken": "<previewToken>",
+    "approved": true
+  }
+}
+```
+
+### `headless.decision.approved-execute-music`
+
+Execute one separately approved, decision-bound headless music preview; native Final Cut is not used.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `projectId` | `string` | はい | — |
+| `sequenceId` | `string` | はい | — |
+| `previewToken` | `string` | はい | — |
+| `approved` | `true` | はい | — |
+
+```json
+{
+  "tool": "headless.decision.approved-execute-music",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "previewToken": "<previewToken>",
+    "approved": true
+  }
+}
+```
+
+### `headless.decision.approved-preview-captions`
+
+Prepare a single-use headless caption preview bound to the reviewed decision plan. First call headless.decision.plan. Repeat its exact inputs including both caption and music, then add the returned planDigest.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `projectId` | `string` | はい | — |
+| `timelineId` | `string` | はい | — |
+| `revision` | `object` | はい | — |
+| `occurrenceId` | `string` | はい | — |
+| `speechRef` | `object` | いいえ | — |
+| `vadRef` | `object` | いいえ | — |
+| `audioRef` | `object` | いいえ | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |
+| `pauseMarginSeconds` | `number` | いいえ | — |
+| `pausePolicy` | `object` | いいえ | Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds. |
+| `includeFillerObservations` | `boolean` | いいえ | — |
+| `takeReview` | `object` | いいえ | Compare pinned takes, corrections and fillers. Choose one current group action before previewing a removal. |
+| `cutRefinement` | `object` | いいえ | Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval. |
+| `agentCutProposals` | `object[]` | いいえ | — |
+| `caption` | `object` | はい | Required even for music or cut requests. Reuse the supplied caption settings unchanged. Omit absent optional fields. |
+| `music` | `object` | はい | Required even for caption or cut requests. Reuse the supplied music settings unchanged. Omit absent optional fields. |
+| `planDigest` | `string` | はい | Use the returned plan.planDigest with the original planning inputs unchanged. |
+| `replaceTitleIds` | `string[]` | いいえ | — |
+
+```json
+{
+  "tool": "headless.decision.approved-preview-captions",
+  "arguments": {
+    "projectId": "<projectId>",
+    "timelineId": "<timelineId>",
+    "revision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "occurrenceId": "<occurrenceId>",
+    "caption": {
+      "style": "<style>",
+      "maxWordsPerGroup": -9007199254740991,
+      "maxCharsPerLine": -9007199254740991,
+      "maxLines": -9007199254740991
+    },
+    "music": {
+      "occurrenceId": "<occurrenceId>",
+      "placement": {
+        "start": 0,
+        "end": 1
+      },
+      "targetLane": -9007199254740991,
+      "context": {
+        "speech": "present",
+        "audioEvidence": "available"
+      },
+      "capabilities": {
+        "staticMusicPreview": false,
+        "ducking": false,
+        "fades": false
+      }
+    },
+    "planDigest": "<planDigest>"
+  }
+}
+```
+
+### `headless.decision.approved-preview-cut`
+
+Prepare a single-use headless cut preview bound to the reviewed decision plan. First call headless.decision.plan. Repeat its exact inputs including both caption and music, then add the returned planDigest.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `projectId` | `string` | はい | — |
+| `timelineId` | `string` | はい | — |
+| `revision` | `object` | はい | — |
+| `occurrenceId` | `string` | はい | — |
+| `speechRef` | `object` | いいえ | — |
+| `vadRef` | `object` | いいえ | — |
+| `audioRef` | `object` | いいえ | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |
+| `pauseMarginSeconds` | `number` | いいえ | — |
+| `pausePolicy` | `object` | いいえ | Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds. |
+| `includeFillerObservations` | `boolean` | いいえ | — |
+| `takeReview` | `object` | いいえ | Compare pinned takes, corrections and fillers. Choose one current group action before previewing a removal. |
+| `cutRefinement` | `object` | いいえ | Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval. |
+| `agentCutProposals` | `object[]` | いいえ | — |
+| `caption` | `object` | はい | Required even for music or cut requests. Reuse the supplied caption settings unchanged. Omit absent optional fields. |
+| `music` | `object` | はい | Required even for caption or cut requests. Reuse the supplied music settings unchanged. Omit absent optional fields. |
+| `planDigest` | `string` | はい | Use the returned plan.planDigest with the original planning inputs unchanged. |
+| `candidateIndex` | `integer` | はい | Zero-based index of a reviewed cut or agent-cut in plan.decisions. |
+
+```json
+{
+  "tool": "headless.decision.approved-preview-cut",
+  "arguments": {
+    "projectId": "<projectId>",
+    "timelineId": "<timelineId>",
+    "revision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "occurrenceId": "<occurrenceId>",
+    "caption": {
+      "style": "<style>",
+      "maxWordsPerGroup": -9007199254740991,
+      "maxCharsPerLine": -9007199254740991,
+      "maxLines": -9007199254740991
+    },
+    "music": {
+      "occurrenceId": "<occurrenceId>",
+      "placement": {
+        "start": 0,
+        "end": 1
+      },
+      "targetLane": -9007199254740991,
+      "context": {
+        "speech": "present",
+        "audioEvidence": "available"
+      },
+      "capabilities": {
+        "staticMusicPreview": false,
+        "ducking": false,
+        "fades": false
+      }
+    },
+    "planDigest": "<planDigest>",
+    "candidateIndex": 0
+  }
+}
+```
+
+### `headless.decision.approved-preview-music`
+
+Prepare a single-use headless music preview bound to the reviewed decision plan. Execution requires separate approval. First call headless.decision.plan. Repeat its exact inputs including both caption and music, then add the returned planDigest.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `projectId` | `string` | はい | — |
+| `timelineId` | `string` | はい | — |
+| `revision` | `object` | はい | — |
+| `occurrenceId` | `string` | はい | — |
+| `speechRef` | `object` | いいえ | — |
+| `vadRef` | `object` | いいえ | — |
+| `audioRef` | `object` | いいえ | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |
+| `pauseMarginSeconds` | `number` | いいえ | — |
+| `pausePolicy` | `object` | いいえ | Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds. |
+| `includeFillerObservations` | `boolean` | いいえ | — |
+| `takeReview` | `object` | いいえ | Compare pinned takes, corrections and fillers. Choose one current group action before previewing a removal. |
+| `cutRefinement` | `object` | いいえ | Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval. |
+| `agentCutProposals` | `object[]` | いいえ | — |
+| `caption` | `object` | はい | Required even for music or cut requests. Reuse the supplied caption settings unchanged. Omit absent optional fields. |
+| `music` | `object` | はい | Required even for caption or cut requests. Reuse the supplied music settings unchanged. Omit absent optional fields. |
+| `planDigest` | `string` | はい | Use the returned plan.planDigest with the original planning inputs unchanged. |
+
+```json
+{
+  "tool": "headless.decision.approved-preview-music",
+  "arguments": {
+    "projectId": "<projectId>",
+    "timelineId": "<timelineId>",
+    "revision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "occurrenceId": "<occurrenceId>",
+    "caption": {
+      "style": "<style>",
+      "maxWordsPerGroup": -9007199254740991,
+      "maxCharsPerLine": -9007199254740991,
+      "maxLines": -9007199254740991
+    },
+    "music": {
+      "occurrenceId": "<occurrenceId>",
+      "placement": {
+        "start": 0,
+        "end": 1
+      },
+      "targetLane": -9007199254740991,
+      "context": {
+        "speech": "present",
+        "audioEvidence": "available"
+      },
+      "capabilities": {
+        "staticMusicPreview": false,
+        "ducking": false,
+        "fades": false
+      }
+    },
+    "planDigest": "<planDigest>"
+  }
+}
+```
+
+### `headless.decision.plan`
+
+Create a read-only plan for an existing placed occurrence using the accepted brief and pinned evidence. Always supply both caption and music, even for a single feature. Copy supplied settings exactly and omit absent optional fields. Use caption.wordCorrections for transcript fixes, music for a bed or agentCutProposals for pauses. Review planDigest before preview. On an empty timeline, place media first using headless.edit.approved-preview and headless.edit.approved-execute with approval.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `projectId` | `string` | はい | — |
+| `timelineId` | `string` | はい | — |
+| `revision` | `object` | はい | — |
+| `occurrenceId` | `string` | はい | — |
+| `speechRef` | `object` | いいえ | — |
+| `vadRef` | `object` | いいえ | — |
+| `audioRef` | `object` | いいえ | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |
+| `pauseMarginSeconds` | `number` | いいえ | — |
+| `pausePolicy` | `object` | いいえ | Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds. |
+| `includeFillerObservations` | `boolean` | いいえ | — |
+| `takeReview` | `object` | いいえ | Compare pinned takes, corrections and fillers. Choose one current group action before previewing a removal. |
+| `cutRefinement` | `object` | いいえ | Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval. |
+| `agentCutProposals` | `object[]` | いいえ | — |
+| `caption` | `object` | はい | Required even for music or cut requests. Reuse the supplied caption settings unchanged. Omit absent optional fields. |
+| `music` | `object` | はい | Required even for caption or cut requests. Reuse the supplied music settings unchanged. Omit absent optional fields. |
+
+```json
+{
+  "tool": "headless.decision.plan",
+  "arguments": {
+    "projectId": "<projectId>",
+    "timelineId": "<timelineId>",
+    "revision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "occurrenceId": "<occurrenceId>",
+    "caption": {
+      "style": "<style>",
+      "maxWordsPerGroup": -9007199254740991,
+      "maxCharsPerLine": -9007199254740991,
+      "maxLines": -9007199254740991
+    },
+    "music": {
+      "occurrenceId": "<occurrenceId>",
+      "placement": {
+        "start": 0,
+        "end": 1
+      },
+      "targetLane": -9007199254740991,
+      "context": {
+        "speech": "present",
+        "audioEvidence": "available"
+      },
+      "capabilities": {
+        "staticMusicPreview": false,
+        "ducking": false,
+        "fades": false
+      }
+    }
+  }
+}
+```
+
+### `headless.decision.preview-captions`
+
+Preview reviewed basic captions in a Framekit-owned headless timeline without executing edits. First call headless.decision.plan. Repeat its exact inputs including both caption and music, then add the returned planDigest.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `projectId` | `string` | はい | — |
+| `timelineId` | `string` | はい | — |
+| `revision` | `object` | はい | — |
+| `occurrenceId` | `string` | はい | — |
+| `speechRef` | `object` | いいえ | — |
+| `vadRef` | `object` | いいえ | — |
+| `audioRef` | `object` | いいえ | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |
+| `pauseMarginSeconds` | `number` | いいえ | — |
+| `pausePolicy` | `object` | いいえ | Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds. |
+| `includeFillerObservations` | `boolean` | いいえ | — |
+| `takeReview` | `object` | いいえ | Compare pinned takes, corrections and fillers. Choose one current group action before previewing a removal. |
+| `cutRefinement` | `object` | いいえ | Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval. |
+| `agentCutProposals` | `object[]` | いいえ | — |
+| `caption` | `object` | はい | Required even for music or cut requests. Reuse the supplied caption settings unchanged. Omit absent optional fields. |
+| `music` | `object` | はい | Required even for caption or cut requests. Reuse the supplied music settings unchanged. Omit absent optional fields. |
+| `planDigest` | `string` | はい | Use the returned plan.planDigest with the original planning inputs unchanged. |
+| `replaceTitleIds` | `string[]` | いいえ | — |
+
+```json
+{
+  "tool": "headless.decision.preview-captions",
+  "arguments": {
+    "projectId": "<projectId>",
+    "timelineId": "<timelineId>",
+    "revision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "occurrenceId": "<occurrenceId>",
+    "caption": {
+      "style": "<style>",
+      "maxWordsPerGroup": -9007199254740991,
+      "maxCharsPerLine": -9007199254740991,
+      "maxLines": -9007199254740991
+    },
+    "music": {
+      "occurrenceId": "<occurrenceId>",
+      "placement": {
+        "start": 0,
+        "end": 1
+      },
+      "targetLane": -9007199254740991,
+      "context": {
+        "speech": "present",
+        "audioEvidence": "available"
+      },
+      "capabilities": {
+        "staticMusicPreview": false,
+        "ducking": false,
+        "fades": false
+      }
+    },
+    "planDigest": "<planDigest>"
+  }
+}
+```
+
+### `headless.decision.preview-cut`
+
+Preview one reviewed cut in a contiguous headless primary storyline without executing it. First call headless.decision.plan. Repeat its exact inputs including both caption and music, then add the returned planDigest.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `projectId` | `string` | はい | — |
+| `timelineId` | `string` | はい | — |
+| `revision` | `object` | はい | — |
+| `occurrenceId` | `string` | はい | — |
+| `speechRef` | `object` | いいえ | — |
+| `vadRef` | `object` | いいえ | — |
+| `audioRef` | `object` | いいえ | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |
+| `pauseMarginSeconds` | `number` | いいえ | — |
+| `pausePolicy` | `object` | いいえ | Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds. |
+| `includeFillerObservations` | `boolean` | いいえ | — |
+| `takeReview` | `object` | いいえ | Compare pinned takes, corrections and fillers. Choose one current group action before previewing a removal. |
+| `cutRefinement` | `object` | いいえ | Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval. |
+| `agentCutProposals` | `object[]` | いいえ | — |
+| `caption` | `object` | はい | Required even for music or cut requests. Reuse the supplied caption settings unchanged. Omit absent optional fields. |
+| `music` | `object` | はい | Required even for caption or cut requests. Reuse the supplied music settings unchanged. Omit absent optional fields. |
+| `planDigest` | `string` | はい | Use the returned plan.planDigest with the original planning inputs unchanged. |
+| `candidateIndex` | `integer` | はい | Zero-based index of a reviewed cut or agent-cut in plan.decisions. |
+
+```json
+{
+  "tool": "headless.decision.preview-cut",
+  "arguments": {
+    "projectId": "<projectId>",
+    "timelineId": "<timelineId>",
+    "revision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "occurrenceId": "<occurrenceId>",
+    "caption": {
+      "style": "<style>",
+      "maxWordsPerGroup": -9007199254740991,
+      "maxCharsPerLine": -9007199254740991,
+      "maxLines": -9007199254740991
+    },
+    "music": {
+      "occurrenceId": "<occurrenceId>",
+      "placement": {
+        "start": 0,
+        "end": 1
+      },
+      "targetLane": -9007199254740991,
+      "context": {
+        "speech": "present",
+        "audioEvidence": "available"
+      },
+      "capabilities": {
+        "staticMusicPreview": false,
+        "ducking": false,
+        "fades": false
+      }
+    },
+    "planDigest": "<planDigest>",
+    "candidateIndex": 0
+  }
+}
+```
+
+### `headless.decision.preview-music`
+
+Preview the exact reviewed music proposal in the Framekit-owned headless timeline. This does not approve or execute an edit. First call headless.decision.plan. Repeat its exact inputs including both caption and music, then add the returned planDigest.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `projectId` | `string` | はい | — |
+| `timelineId` | `string` | はい | — |
+| `revision` | `object` | はい | — |
+| `occurrenceId` | `string` | はい | — |
+| `speechRef` | `object` | いいえ | — |
+| `vadRef` | `object` | いいえ | — |
+| `audioRef` | `object` | いいえ | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |
+| `pauseMarginSeconds` | `number` | いいえ | — |
+| `pausePolicy` | `object` | いいえ | Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds. |
+| `includeFillerObservations` | `boolean` | いいえ | — |
+| `takeReview` | `object` | いいえ | Compare pinned takes, corrections and fillers. Choose one current group action before previewing a removal. |
+| `cutRefinement` | `object` | いいえ | Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval. |
+| `agentCutProposals` | `object[]` | いいえ | — |
+| `caption` | `object` | はい | Required even for music or cut requests. Reuse the supplied caption settings unchanged. Omit absent optional fields. |
+| `music` | `object` | はい | Required even for caption or cut requests. Reuse the supplied music settings unchanged. Omit absent optional fields. |
+| `planDigest` | `string` | はい | Use the returned plan.planDigest with the original planning inputs unchanged. |
+
+```json
+{
+  "tool": "headless.decision.preview-music",
+  "arguments": {
+    "projectId": "<projectId>",
+    "timelineId": "<timelineId>",
+    "revision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "occurrenceId": "<occurrenceId>",
+    "caption": {
+      "style": "<style>",
+      "maxWordsPerGroup": -9007199254740991,
+      "maxCharsPerLine": -9007199254740991,
+      "maxLines": -9007199254740991
+    },
+    "music": {
+      "occurrenceId": "<occurrenceId>",
+      "placement": {
+        "start": 0,
+        "end": 1
+      },
+      "targetLane": -9007199254740991,
+      "context": {
+        "speech": "present",
+        "audioEvidence": "available"
+      },
+      "capabilities": {
+        "staticMusicPreview": false,
+        "ducking": false,
+        "fades": false
+      }
+    },
+    "planDigest": "<planDigest>"
+  }
+}
+```
+
+### `headless.edit-json.execute`
+
+Execute a versioned external edit against a Framekit project revision and record the approved transition in an active headless.evidence session.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `projectId` | `string` | はい | — |
+| `sequenceId` | `string` | はい | — |
+| `expectedRevision` | `object` | はい | — |
+| `edit` | `object` | はい | — |
+| `approved` | `true` | はい | — |
+| `planDigest` | `string` | はい | — |
+
+```json
+{
+  "tool": "headless.edit-json.execute",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "edit": {
+      "schemaVersion": 1,
+      "clips": [
+        {
+          "id": "<id>",
+          "mediaId": "<mediaId>",
+          "sourceStartTime": {
+            "value": "<value>",
+            "timescale": "<timescale>"
+          },
+          "durationTime": {
+            "value": "<value>",
+            "timescale": "<timescale>"
+          }
+        }
+      ]
+    },
+    "approved": true,
+    "planDigest": "<planDigest>"
+  }
+}
+```
+
+### `headless.edit-json.preview`
+
+Preview a versioned external edit against a Framekit project without mutation.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `projectId` | `string` | はい | — |
+| `sequenceId` | `string` | はい | — |
+| `expectedRevision` | `object` | はい | — |
+| `edit` | `object` | はい | — |
+
+```json
+{
+  "tool": "headless.edit-json.preview",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "edit": {
+      "schemaVersion": 1,
+      "clips": [
+        {
+          "id": "<id>",
+          "mediaId": "<mediaId>",
+          "sourceStartTime": {
+            "value": "<value>",
+            "timescale": "<timescale>"
+          },
+          "durationTime": {
+            "value": "<value>",
+            "timescale": "<timescale>"
+          }
+        }
+      ]
+    }
+  }
+}
+```
+
+### `headless.edit.approved-execute`
+
+Persist the exact headless.edit.approved-preview after explicit approval. Inspect the new revision and keep undoId. For decision plans use the matching decision execution tool.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `projectId` | `string` | はい | — |
+| `sequenceId` | `string` | はい | — |
+| `previewToken` | `string` | はい | Single-use token from headless.edit.approved-preview in this server process. Preview again after ten minutes, restart or failure. |
+| `approved` | `true` | はい | Only after the user approves this exact preview. |
+
+```json
+{
+  "tool": "headless.edit.approved-execute",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "previewToken": "<previewToken>",
+    "approved": true
+  }
+}
+```
+
+### `headless.edit.approved-preview`
+
+Preview Timeline IR operations against the current headless revision without changing the timeline. Review warnings and changes, then ask for explicit approval before headless.edit.approved-execute.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `projectId` | `string` | はい | — |
+| `sequenceId` | `string` | はい | — |
+| `expectedRevision` | `object` | はい | — |
+| `operations` | `unknown[]` | はい | Ordered Timeline IR operations. Check each type with editing.route using timeline.edit and editType. |
+
+```json
+{
+  "tool": "headless.edit.approved-preview",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "operations": [
+      "<operationsItem>"
+    ]
+  }
+}
+```
+
+### `headless.edit.execute`
+
+Direct headless write that checks the revision but does not enforce approval. For reviewed edits use headless.edit.approved-preview and headless.edit.approved-execute.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `projectId` | `string` | はい | — |
+| `sequenceId` | `string` | はい | — |
+| `expectedRevision` | `object` | はい | — |
+| `operations` | `unknown[]` | はい | — |
+
+```json
+{
+  "tool": "headless.edit.execute",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "operations": [
+      "<operationsItem>"
+    ]
+  }
+}
+```
+
+### `headless.edit.preview`
+
+Inspect a headless Timeline IR edit without mutation or approval token. For approval use headless.edit.approved-preview instead.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `projectId` | `string` | はい | — |
+| `sequenceId` | `string` | はい | — |
+| `expectedRevision` | `object` | はい | — |
+| `operations` | `unknown[]` | はい | — |
+
+```json
+{
+  "tool": "headless.edit.preview",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "operations": [
+      "<operationsItem>"
+    ]
+  }
+}
+```
+
+### `headless.edit.undo`
+
+Restore and verify the prior headless timeline using the matching undoId and current revision. This writes a revision. Arbitrary saved-revision readback is a JavaScript API outside MCP.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `projectId` | `string` | はい | — |
+| `sequenceId` | `string` | はい | — |
+| `undoId` | `string` | はい | — |
+| `expectedRevision` | `object` | はい | — |
+
+```json
+{
+  "tool": "headless.edit.undo",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "undoId": "<undoId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    }
+  }
+}
+```
+
+### `headless.evidence.begin`
+
+Start a same-process headless evidence segment from a caller-confirmed, accepted brief and exact project revision. This does not authorize any edit.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `projectId` | `string` | はい | — |
+| `sequenceId` | `string` | はい | — |
+| `expectedRevision` | `object` | はい | — |
+| `confirmed` | `true` | はい | — |
+
+```json
+{
+  "tool": "headless.evidence.begin",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "confirmed": true
+  }
+}
+```
+
+### `headless.evidence.inspect`
+
+Inspect a same-process chain of caller-approved headless edits and a captured, reverified render. This is not native acceptance or complete brief conformance.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `projectId` | `string` | はい | — |
+| `sequenceId` | `string` | はい | — |
+| `expectedRevision` | `object` | はい | — |
+| `sessionId` | `string` | はい | — |
+| `renderId` | `string` | はい | — |
+
+```json
+{
+  "tool": "headless.evidence.inspect",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "sessionId": "<sessionId>",
+    "renderId": "<renderId>"
+  }
+}
+```
+
+### `headless.fcpxml.export`
+
+Export the inspected headless revision to a new FCPXML file for an explicit target. Check artifact.verified. This does not open Final Cut or create a native project.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `projectId` | `string` | はい | — |
+| `sequenceId` | `string` | はい | — |
+| `expectedRevision` | `object` | はい | — |
+| `outputPath` | `string` | はい | — |
+| `target` | `object` | はい | — |
+
+```json
+{
+  "tool": "headless.fcpxml.export",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "outputPath": "<outputPath>",
+    "target": {
+      "provider": "final-cut",
+      "libraryUid": "<libraryUid>",
+      "eventUid": "<eventUid>",
+      "projectUid": "<projectUid>",
+      "sequenceUid": "<sequenceUid>"
+    }
+  }
+}
+```
+
+### `headless.feedback.preview`
+
+Review a correction against the current verified headless render. Bind one occurrence and a half-open sequence frame range. Keep or reject without editing, or adjust with an explicit change. Review the diff and downstream moves before headless.edit.approved-execute with fresh approval.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `projectId` | `string` | はい | — |
+| `sequenceId` | `string` | はい | — |
+| `expectedRevision` | `object` | はい | — |
+| `renderId` | `string` | はい | — |
+| `artifactDigest` | `string` | はい | observation.fileDigest from headless.render.reverify |
+| `occurrenceId` | `string` | はい | — |
+| `mediaId` | `string` | はい | — |
+| `sourceDigest` | `string` | はい | — |
+| `startFrame` | `integer` | はい | — |
+| `endFrame` | `integer` | はい | — |
+| `decision` | `"keep" \| "reject" \| "adjust"` | はい | — |
+| `reason` | `string` | はい | — |
+| `priorFeedbackUndoId` | `string` | いいえ | Immediate prior feedback undoId or seriesUndoId to extend a restorable series |
+| `change` | `object` | いいえ | — |
+
+```json
+{
+  "tool": "headless.feedback.preview",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "renderId": "<renderId>",
+    "artifactDigest": "<artifactDigest>",
+    "occurrenceId": "<occurrenceId>",
+    "mediaId": "<mediaId>",
+    "sourceDigest": "<sourceDigest>",
+    "startFrame": 0,
+    "endFrame": 1,
+    "decision": "keep",
+    "reason": "<reason>"
+  }
+}
+```
+
+### `headless.media.register`
+
+Register a local file in an existing headless project. This writes a revision with digest and ffprobe metadata. Use the returned media ID for analysis or preview insert-occurrence for placement.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `projectId` | `string` | はい | — |
+| `sourcePath` | `string` | はい | Local media file accessible to the server. |
+| `expectedRevision` | `object` | いいえ | Current revision from headless.project.inspect. Refresh after every write. |
+
+```json
+{
+  "tool": "headless.media.register",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sourcePath": "<sourcePath>"
+  }
+}
+```
+
+### `headless.media.search`
+
+Search one Framekit-owned project's registered media by ID, name, or source path without contacting Final Cut.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `projectId` | `string` | はい | — |
+| `query` | `string` | はい | — |
+
+```json
+{
+  "tool": "headless.media.search",
+  "arguments": {
+    "projectId": "<projectId>",
+    "query": "<query>"
+  }
+}
+```
+
+### `headless.project.create`
+
+Create and persist a new headless project from Timeline IR. For an existing project use headless.project.open. Register local sources with headless.media.register.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `timeline` | `object` | はい | — |
+
+```json
+{
+  "tool": "headless.project.create",
+  "arguments": {
+    "timeline": {
+      "schemaVersion": 1,
+      "project": {
+        "id": "<id>",
+        "name": "<name>"
+      },
+      "sequence": {
+        "id": "<id>",
+        "name": "<name>",
+        "durationTime": {
+          "value": "<value>",
+          "timescale": "<timescale>"
+        },
+        "frameDuration": {
+          "value": "<value>",
+          "timescale": "<timescale>"
+        },
+        "occurrences": [
+          "<occurrencesItem>"
+        ],
+        "storyElements": [
+          "<storyElementsItem>"
+        ],
+        "markers": [
+          "<markersItem>"
+        ],
+        "captions": [
+          "<captionsItem>"
+        ]
+      },
+      "resources": [
+        "<resourcesItem>"
+      ],
+      "revision": {
+        "id": "<id>",
+        "sequence": 0,
+        "timestamp": "<timestamp>"
+      }
+    }
+  }
+}
+```
+
+### `headless.project.inspect`
+
+Inspect the current persisted Framekit Timeline IR, exact revision and optional timeline.project.brandKit. Use approved-preview with set-brand-kit to review project defaults.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `projectId` | `string` | はい | — |
+
+```json
+{
+  "tool": "headless.project.inspect",
+  "arguments": {
+    "projectId": "<projectId>"
+  }
+}
+```
+
+### `headless.project.list`
+
+List persisted Framekit-owned projects and their stable canonical revisions.
+
+入力パラメータはありません。
+
+```json
+{
+  "tool": "headless.project.list",
+  "arguments": {}
+}
+```
+
+### `headless.project.open`
+
+Open a persisted Framekit-owned project and fail closed if registered media changed or is missing.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `projectId` | `string` | はい | — |
+
+```json
+{
+  "tool": "headless.project.open",
+  "arguments": {
+    "projectId": "<projectId>"
+  }
+}
+```
+
+### `headless.render`
+
+Write and verify an MP4 or MOV from a placed headless timeline. Pin the inspected revision. Only status passed indicates success. Use headless.render.reverify before reusing an artifact.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `projectId` | `string` | はい | — |
+| `sequenceId` | `string` | はい | — |
+| `expectedRevision` | `object` | いいえ | — |
+| `parameters` | `object` | はい | — |
+
+```json
+{
+  "tool": "headless.render",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "parameters": {
+      "outputPath": "<outputPath>",
+      "format": "mp4",
+      "width": 1,
+      "height": 1,
+      "frameRate": {
+        "value": "<value>",
+        "timescale": "<timescale>"
+      }
+    }
+  }
+}
+```
+
+### `headless.render.frames`
+
+Return actual frames from a reverified headless render for visual review; this does not edit or render a video.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `renderId` | `string` | はい | — |
+| `times` | `number[]` | いいえ | — |
+| `titleOffset` | `integer` | いいえ | — |
+| `titlePhase` | `"early" \| "middle" \| "late"` | いいえ | — |
+
+```json
+{
+  "tool": "headless.render.frames",
+  "arguments": {
+    "renderId": "<renderId>"
+  }
+}
+```
+
+### `headless.render.inspect`
+
+Inspect a persisted headless render record, provenance, and independent verification evidence.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `renderId` | `string` | はい | — |
+
+```json
+{
+  "tool": "headless.render.inspect",
+  "arguments": {
+    "renderId": "<renderId>"
+  }
+}
+```
+
+### `headless.render.reverify`
+
+Recheck current artifact bytes against a historical headless render record. This does not authenticate the record, approved edits, brief conformance, or native execution.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `renderId` | `string` | はい | — |
+
+```json
+{
+  "tool": "headless.render.reverify",
+  "arguments": {
+    "renderId": "<renderId>"
+  }
+}
+```
+
+### `headless.rough-cut.execute`
+
+Execute an explicitly approved semantic rough-cut plan and its digest-bound Timeline IR operations headlessly, verify MP4 output, and optionally write equivalent editable FCPXML. Recorded in persisted rough-cut execution history, not in the headless.evidence same-process ledger.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `projectId` | `string` | はい | — |
+| `sequenceId` | `string` | はい | — |
+| `plan` | `object` | はい | — |
+| `operations` | `unknown[]` | いいえ | Ordered Timeline IR edit operations included in the preview and bound into planDigest. |
+| `sourceAudioPolicy` | `"preserve-and-mix"` | いいえ | Retain source audio and mix registered audio/music occurrences using their configured gain. |
+| `render` | `object` | はい | — |
+| `fcpxml` | `object` | いいえ | — |
+| `approved` | `boolean` | はい | — |
+| `planDigest` | `string` | はい | — |
+
+```json
+{
+  "tool": "headless.rough-cut.execute",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "plan": {
+      "planner": {
+        "id": "<id>",
+        "version": 0
+      },
+      "revision": {
+        "id": "<id>",
+        "sequence": 0,
+        "timestamp": "<timestamp>"
+      },
+      "query": {},
+      "shots": [
+        {
+          "order": 1,
+          "sourceIdentity": {
+            "mediaId": "<mediaId>",
+            "source": "<source>"
+          },
+          "range": {
+            "start": "<start>",
+            "end": "<end>"
+          },
+          "confidence": 0,
+          "matchedProperties": [
+            "<matchedPropertiesItem>"
+          ],
+          "rationale": "<rationale>"
+        }
+      ],
+      "warnings": [
+        "<warningsItem>"
+      ]
+    },
+    "render": {
+      "outputPath": "<outputPath>",
+      "format": "mp4",
+      "width": 1,
+      "height": 1,
+      "frameRate": {
+        "value": "<value>",
+        "timescale": "<timescale>"
+      }
+    },
+    "approved": false,
+    "planDigest": "<planDigest>"
+  }
+}
+```
+
+### `headless.rough-cut.preview`
+
+Preview a semantic rough-cut plan and a bounded storyboard; the digest binds the plan and operations without mutating the timeline.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `projectId` | `string` | はい | — |
+| `sequenceId` | `string` | はい | — |
+| `plan` | `object` | はい | — |
+| `operations` | `unknown[]` | いいえ | Ordered Timeline IR edit operations included in the preview and bound into planDigest. |
+| `sourceAudioPolicy` | `"preserve-and-mix"` | いいえ | Retain source audio and mix registered audio/music occurrences using their configured gain. |
+| `render` | `object` | はい | — |
+| `fcpxml` | `object` | いいえ | — |
+
+```json
+{
+  "tool": "headless.rough-cut.preview",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "plan": {
+      "planner": {
+        "id": "<id>",
+        "version": 0
+      },
+      "revision": {
+        "id": "<id>",
+        "sequence": 0,
+        "timestamp": "<timestamp>"
+      },
+      "query": {},
+      "shots": [
+        {
+          "order": 1,
+          "sourceIdentity": {
+            "mediaId": "<mediaId>",
+            "source": "<source>"
+          },
+          "range": {
+            "start": "<start>",
+            "end": "<end>"
+          },
+          "confidence": 0,
+          "matchedProperties": [
+            "<matchedPropertiesItem>"
+          ],
+          "rationale": "<rationale>"
+        }
+      ],
+      "warnings": [
+        "<warningsItem>"
+      ]
+    },
+    "render": {
+      "outputPath": "<outputPath>",
+      "format": "mp4",
+      "width": 1,
+      "height": 1,
+      "frameRate": {
+        "value": "<value>",
+        "timescale": "<timescale>"
+      }
+    }
+  }
+}
+```
+
+## メディア (media)
+
+### `media.index`
+
+Query analyzed media by semantic properties, source identity, capabilities, and usable ranges.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `query` | `string` | いいえ | — |
+| `subject` | `string` | いいえ | — |
+| `scene` | `string` | いいえ | — |
+| `environment` | `string` | いいえ | — |
+| `timeOfDay` | `string` | いいえ | — |
+| `mood` | `string` | いいえ | — |
+| `motion` | `"static" \| "low" \| "medium" \| "high"` | いいえ | — |
+| `range` | `object` | いいえ | — |
+| `capabilities` | `("metadata" \| "speech" \| "audio" \| "noise" \| "visual")[]` | いいえ | — |
+
+```json
+{
+  "tool": "media.index",
+  "arguments": {}
+}
+```
+
+### `media.inspect`
+
+Read normalized context and available analysis for one media item.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `mediaId` | `string` | はい | — |
+
+```json
+{
+  "tool": "media.inspect",
+  "arguments": {
+    "mediaId": "<mediaId>"
+  }
+}
+```
+
+### `media.search`
+
+Search normalized media references by id or source path.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `query` | `string` | はい | — |
+
+```json
+{
+  "tool": "media.search",
+  "arguments": {
+    "query": "<query>"
+  }
+}
+```
+
+### `media.understand`
+
+Return combined speech, audio, and visual understanding for one media item in the selected editor project or a named headless project.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `mediaId` | `string` | はい | — |
+| `projectId` | `string` | いいえ | — |
+
+```json
+{
+  "tool": "media.understand",
+  "arguments": {
+    "mediaId": "<mediaId>"
+  }
+}
+```
+
+## 音楽 (music)
+
+### `music.add`
+
+Preview adding a searched or imported music bed with placement, gain, and fades; execute the returned token with music.add.execute.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `baseRevision` | `object` | いいえ | — |
+| `occurrenceId` | `string` | いいえ | — |
+| `duration` | `number` | いいえ | — |
+| `targetLane` | `integer` | いいえ | — |
+| `gainDb` | `number` | いいえ | — |
+| `fadeIn` | `number` | いいえ | — |
+| `fadeOut` | `number` | いいえ | — |
+| `ducking` | `object` | いいえ | — |
+| `verification` | `object` | いいえ | — |
+| `mediaId` | `string` | いいえ | — |
+| `placement` | `"append" \| "insert"` | いいえ | — |
+| `import` | `object` | いいえ | — |
+| `start` | `number` | いいえ | — |
+
+```json
+{
+  "tool": "music.add",
+  "arguments": {}
+}
+```
+
+### `music.add.execute`
+
+Execute a previously previewed music add and return verified placement and audio state.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `previewToken` | `string` | はい | — |
+
+```json
+{
+  "tool": "music.add.execute",
+  "arguments": {
+    "previewToken": "<previewToken>"
+  }
+}
+```
+
+### `music.add.preview`
+
+Preview adding a searched or imported music bed without mutating the timeline.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `baseRevision` | `object` | いいえ | — |
+| `occurrenceId` | `string` | いいえ | — |
+| `duration` | `number` | いいえ | — |
+| `targetLane` | `integer` | いいえ | — |
+| `gainDb` | `number` | いいえ | — |
+| `fadeIn` | `number` | いいえ | — |
+| `fadeOut` | `number` | いいえ | — |
+| `ducking` | `object` | いいえ | — |
+| `verification` | `object` | いいえ | — |
+| `mediaId` | `string` | いいえ | — |
+| `placement` | `"append" \| "insert"` | いいえ | — |
+| `import` | `object` | いいえ | — |
+| `start` | `number` | いいえ | — |
+
+```json
+{
+  "tool": "music.add.preview",
+  "arguments": {}
+}
+```
+
+## プロジェクト (project)
+
+### `project.inspect`
+
+Read a bound session baseline or perform an explicit canonical project resync before editing.route selects a capability-checked path.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `sessionId` | `string` | いいえ | — |
+| `requestedCanonical` | `boolean` | いいえ | — |
+| `finalVerification` | `boolean` | いいえ | — |
+| `confirmHeadedRead` | `boolean` | いいえ | — |
+| `expectedTarget` | `object` | いいえ | — |
+
+```json
+{
+  "tool": "project.inspect",
+  "arguments": {}
+}
+```
+
+### `project.list`
+
+List projects and their stable Final Cut sequence identities, including the active target.
+
+入力パラメータはありません。
+
+```json
+{
+  "tool": "project.list",
+  "arguments": {}
+}
+```
+
+### `project.select`
+
+Select one project and, when it has multiple sequences, one explicit sequence; ambiguous targets fail closed.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `projectId` | `string` | はい | — |
+| `sequenceId` | `string` | いいえ | — |
+
+```json
+{
+  "tool": "project.select",
+  "arguments": {
+    "projectId": "<projectId>"
+  }
+}
+```
+
+## ラフカット (rough-cut)
+
+### `rough-cut.construction.plan`
+
+Build a deterministic ordered rough-cut construction plan without changing the active project.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `baseRevision` | `object` | はい | — |
+| `imports` | `object[]` | いいえ | — |
+| `shots` | `object[]` | はい | — |
+
+```json
+{
+  "tool": "rough-cut.construction.plan",
+  "arguments": {
+    "baseRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "shots": [
+      {
+        "occurrenceId": "<occurrenceId>",
+        "mediaId": "<mediaId>"
+      }
+    ]
+  }
+}
+```
+
+### `rough-cut.construction.preview`
+
+Preview a deterministic rough cut with capability and revision checks before execution.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `baseRevision` | `object` | はい | — |
+| `imports` | `object[]` | いいえ | — |
+| `shots` | `object[]` | はい | — |
+
+```json
+{
+  "tool": "rough-cut.construction.preview",
+  "arguments": {
+    "baseRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "shots": [
+      {
+        "occurrenceId": "<occurrenceId>",
+        "mediaId": "<mediaId>"
+      }
+    ]
+  }
+}
+```
+
+### `rough-cut.plan`
+
+Create a deterministic, explainable, read-only shot plan from analyzed editor or named headless project media; does not mutate the timeline.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `query` | `string` | いいえ | — |
+| `subject` | `string` | いいえ | — |
+| `scene` | `string` | いいえ | — |
+| `environment` | `string` | いいえ | — |
+| `timeOfDay` | `string` | いいえ | — |
+| `mood` | `string` | いいえ | — |
+| `motion` | `"static" \| "low" \| "medium" \| "high"` | いいえ | — |
+| `range` | `object` | いいえ | — |
+| `capabilities` | `("metadata" \| "speech" \| "audio" \| "noise" \| "visual")[]` | いいえ | — |
+| `maxShots` | `integer` | いいえ | — |
+| `projectId` | `string` | いいえ | — |
+
+```json
+{
+  "tool": "rough-cut.plan",
+  "arguments": {}
+}
+```
+
+## 編集セッション (session)
+
+### `session.create`
+
+Create and atomically persist a provider-neutral editing session without mutating Final Cut.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `sessionId` | `string` | いいえ | — |
+| `provider` | `object` | いいえ | — |
+| `base` | `unknown` | いいえ | — |
+
+```json
+{
+  "tool": "session.create",
+  "arguments": {}
+}
+```
+
+### `session.edit.execute`
+
+Apply edits only to a persisted session's desired Timeline IR.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `sessionId` | `string` | はい | — |
+| `expectedRevision` | `object` | いいえ | — |
+| `operations` | `unknown[]` | はい | — |
+
+```json
+{
+  "tool": "session.edit.execute",
+  "arguments": {
+    "sessionId": "<sessionId>",
+    "operations": [
+      "<operationsItem>"
+    ]
+  }
+}
+```
+
+### `session.edit.preview`
+
+Preview provider-neutral session edits without persisting or mutating Final Cut.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `sessionId` | `string` | はい | — |
+| `expectedRevision` | `object` | いいえ | — |
+| `operations` | `unknown[]` | はい | — |
+
+```json
+{
+  "tool": "session.edit.preview",
+  "arguments": {
+    "sessionId": "<sessionId>",
+    "operations": [
+      "<operationsItem>"
+    ]
+  }
+}
+```
+
+### `session.inspect`
+
+Inspect a persisted editing session and its exact base and desired Timeline IR.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `sessionId` | `string` | はい | — |
+
+```json
+{
+  "tool": "session.inspect",
+  "arguments": {
+    "sessionId": "<sessionId>"
+  }
+}
+```
+
+### `session.materialize.execute`
+
+Confirm, stage, checkpoint, and request publication of a versioned FCPXML project.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `sessionId` | `string` | はい | — |
+| `target` | `object` | はい | — |
+| `confirm` | `boolean` | はい | — |
+
+```json
+{
+  "tool": "session.materialize.execute",
+  "arguments": {
+    "sessionId": "<sessionId>",
+    "target": {
+      "provider": "final-cut",
+      "libraryUid": "<libraryUid>",
+      "eventUid": "<eventUid>",
+      "projectUid": "<projectUid>",
+      "sequenceUid": "<sequenceUid>"
+    },
+    "confirm": false
+  }
+}
+```
+
+### `session.materialize.preview`
+
+Preview deterministic versioned FCPXML materialization without staging or publishing it.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `sessionId` | `string` | はい | — |
+| `target` | `object` | はい | — |
+
+```json
+{
+  "tool": "session.materialize.preview",
+  "arguments": {
+    "sessionId": "<sessionId>",
+    "target": {
+      "provider": "final-cut",
+      "libraryUid": "<libraryUid>",
+      "eventUid": "<eventUid>",
+      "projectUid": "<projectUid>",
+      "sequenceUid": "<sequenceUid>"
+    }
+  }
+}
+```
+
+### `session.materialize.resync`
+
+Read the completed versioned handoff target and create a fresh editing-session baseline for continuation.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `jobId` | `string` | はい | — |
+| `sessionId` | `string` | はい | — |
+
+```json
+{
+  "tool": "session.materialize.resync",
+  "arguments": {
+    "jobId": "<jobId>",
+    "sessionId": "<sessionId>"
+  }
+}
+```
+
+### `session.materialize.retry`
+
+Resume a retryable persisted materialization job with its verified immutable artifact.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `jobId` | `string` | はい | — |
+
+```json
+{
+  "tool": "session.materialize.retry",
+  "arguments": {
+    "jobId": "<jobId>"
+  }
+}
+```
+
+### `session.materialize.status`
+
+Inspect a persisted materialization job after completion, blockage, or server restart.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `jobId` | `string` | はい | — |
+
+```json
+{
+  "tool": "session.materialize.status",
+  "arguments": {
+    "jobId": "<jobId>"
+  }
+}
+```
+
+### `session.observe`
+
+Bind read-only non-canonical Final Cut SQLite evidence to session freshness.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `sessionId` | `string` | はい | — |
+| `sourcePath` | `string` | はい | — |
+
+```json
+{
+  "tool": "session.observe",
+  "arguments": {
+    "sessionId": "<sessionId>",
+    "sourcePath": "<sourcePath>"
+  }
+}
+```
+
+### `session.reconcile`
+
+Reconcile a fresh provider Timeline IR with the session base and desired state.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `sessionId` | `string` | はい | — |
+| `provider` | `object` | はい | — |
+| `providerState` | `unknown` | いいえ | — |
+
+```json
+{
+  "tool": "session.reconcile",
+  "arguments": {
+    "sessionId": "<sessionId>",
+    "provider": {
+      "id": "<id>"
+    }
+  }
+}
+```
+
+### `session.status`
+
+Read editing-session readiness, provider binding, and revisions.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `sessionId` | `string` | はい | — |
+
+```json
+{
+  "tool": "session.status",
+  "arguments": {
+    "sessionId": "<sessionId>"
+  }
+}
+```
+
+## スキル (skill)
+
+### `skill.execute`
+
+Execute only a runtime-issued Skill preview token and return verification/rollback evidence.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `previewToken` | `string` | はい | — |
+
+```json
+{
+  "tool": "skill.execute",
+  "arguments": {
+    "previewToken": "<previewToken>"
+  }
+}
+```
+
+### `skill.inspect`
+
+Inspect one registered Framekit Skill version and its current capability availability.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `skill` | `string` | はい | — |
+| `version` | `string` | いいえ | — |
+
+```json
+{
+  "tool": "skill.inspect",
+  "arguments": {
+    "skill": "<skill>"
+  }
+}
+```
+
+### `skill.list`
+
+List registered versioned Framekit Skills with current capability availability.
+
+入力パラメータはありません。
+
+```json
+{
+  "tool": "skill.list",
+  "arguments": {}
+}
+```
+
+### `skill.preview`
+
+Validate and preview a registered Skill without mutating the editor.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `skill` | `string` | はい | — |
+| `version` | `string` | いいえ | — |
+| `arguments` | `object` | はい | — |
+
+```json
+{
+  "tool": "skill.preview",
+  "arguments": {
+    "skill": "<skill>",
+    "arguments": {}
+  }
+}
+```
+
+## 音声・書き起こし (speech)
+
+### `speech.analyze`
+
+Analyze speech, fillers and optional VAD with a configured provider. For headless sources pass projectId and a registered mediaId. Check availability before headless.analysis.pin. Without projectId this targets the editor.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `mediaId` | `string` | はい | — |
+| `range` | `object` | いいえ | — |
+| `projectId` | `string` | いいえ | Supply the headless project that owns this media ID. Omit only for the selected editor. |
+
+```json
+{
+  "tool": "speech.analyze",
+  "arguments": {
+    "mediaId": "<mediaId>"
+  }
+}
+```
+
+### `speech.filler.remove.execute`
+
+Execute a previously previewed filler removal, re-analyze adjacent speech, and return the verified or rolled-back transaction.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `previewToken` | `string` | はい | — |
+
+```json
+{
+  "tool": "speech.filler.remove.execute",
+  "arguments": {
+    "previewToken": "<previewToken>"
+  }
+}
+```
+
+### `speech.filler.remove.preview`
+
+Analyze a selected canonical timeline range and preview removal of high-confidence filler words with safe rational delete ranges.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `baseRevision` | `object` | はい | — |
+| `range` | `object` | はい | — |
+| `confidenceThreshold` | `number` | いいえ | — |
+| `preservePauseMs` | `number` | いいえ | — |
+| `targetPauseMs` | `number` | いいえ | — |
+
+```json
+{
+  "tool": "speech.filler.remove.preview",
+  "arguments": {
+    "baseRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "range": {
+      "start": 0,
+      "end": 1
+    }
+  }
+}
+```
+
+## タイムライン (timeline)
+
+### `timeline.changes`
+
+Return ordered canonical timeline changes for one selected project and sequence.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `projectId` | `string` | いいえ | — |
+| `sequenceId` | `string` | いいえ | — |
+| `revision` | `object` | いいえ | — |
+| `sequence` | `integer` | いいえ | — |
+
+```json
+{
+  "tool": "timeline.changes",
+  "arguments": {}
+}
+```
+
+### `timeline.edit`
+
+Apply one supported edit after editing.route confirms the required capabilities; return read-after-write plus its diff.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `clipId` | `string` | いいえ | — |
+| `name` | `string` | いいえ | — |
+| `baseRevision` | `object` | いいえ | — |
+| `path` | `"headless" \| "headed"` | いいえ | — |
+| `verification` | `object` | いいえ | — |
+| `duration` | `number` | いいえ | — |
+| `durationTime` | `object` | いいえ | — |
+| `gainDb` | `number` | いいえ | — |
+| `range` | `object` | いいえ | — |
+| `reductionDb` | `number` | いいえ | — |
+| `correction` | `object` | いいえ | — |
+| `timelineId` | `string` | いいえ | — |
+| `reason` | `string` | いいえ | — |
+| `marker` | `object` | いいえ | — |
+
+```json
+{
+  "tool": "timeline.edit",
+  "arguments": {}
+}
+```
+
+### `timeline.edit.execute`
+
+Execute one short-lived composite edit preview token exactly once after editing.route capability checks, then verify the transaction.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `previewToken` | `string` | はい | — |
+| `path` | `"headless" \| "headed"` | いいえ | — |
+
+```json
+{
+  "tool": "timeline.edit.execute",
+  "arguments": {
+    "previewToken": "<previewToken>"
+  }
+}
+```
+
+### `timeline.edit.preview`
+
+Validate and preview one ordered, atomic Basic Editing MVP workflow after editing.route confirms capabilities; do not mutate the project.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `baseRevision` | `object` | はい | — |
+| `operations` | `object[]` | はい | — |
+| `verification` | `object` | いいえ | — |
+| `path` | `"headless" \| "headed"` | いいえ | — |
+
+```json
+{
+  "tool": "timeline.edit.preview",
+  "arguments": {
+    "baseRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "operations": [
+      {
+        "type": "rename-clip",
+        "clipId": "<clipId>",
+        "name": "<name>"
+      }
+    ]
+  }
+}
+```
+
+### `timeline.export`
+
+Export the active Final Cut timeline to a local video file, wait for completion, verify its media metadata, and optionally bind the result to a verified edit transaction.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `outputPath` | `string` | はい | — |
+| `preset` | `"master" \| "web"` | はい | — |
+| `overwrite` | `boolean` | いいえ | — |
+| `expected` | `object` | いいえ | — |
+| `transactionId` | `string` | いいえ | — |
+
+```json
+{
+  "tool": "timeline.export",
+  "arguments": {
+    "outputPath": "<outputPath>",
+    "preset": "master"
+  }
+}
+```
+
+### `timeline.frame.capture`
+
+Capture an image at an exact timeline position with project, sequence, clip, and optional visual-analysis metadata.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `position` | `object` | はい | — |
+| `analyze` | `boolean` | いいえ | — |
+
+```json
+{
+  "tool": "timeline.frame.capture",
+  "arguments": {
+    "position": {
+      "value": "<value>",
+      "timescale": "<timescale>"
+    }
+  }
+}
+```
+
+### `timeline.inspect`
+
+Read a bound session baseline or perform an explicit canonical timeline resync after canonical capability checks.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `sessionId` | `string` | いいえ | — |
+| `requestedCanonical` | `boolean` | いいえ | — |
+| `finalVerification` | `boolean` | いいえ | — |
+| `confirmHeadedRead` | `boolean` | いいえ | — |
+| `expectedTarget` | `object` | いいえ | — |
+
+```json
+{
+  "tool": "timeline.inspect",
+  "arguments": {}
+}
+```
+
+### `timeline.mask.add.execute`
+
+Execute one short-lived mask preview token after capability and revision checks, then verify the mask state.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `previewToken` | `string` | はい | — |
+
+```json
+{
+  "tool": "timeline.mask.add.execute",
+  "arguments": {
+    "previewToken": "<previewToken>"
+  }
+}
+```
+
+### `timeline.mask.add.preview`
+
+Preview a bounded or supplied-alpha mask against an explicit project, sequence, revision, and occurrence without mutation.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `projectId` | `string` | はい | — |
+| `sequenceId` | `string` | はい | — |
+| `baseRevision` | `object` | はい | — |
+| `occurrenceId` | `string` | はい | — |
+| `mask` | `object` | はい | — |
+| `verification` | `object` | いいえ | — |
+
+```json
+{
+  "tool": "timeline.mask.add.preview",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "baseRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "occurrenceId": "<occurrenceId>",
+    "mask": {
+      "mode": "rectangle",
+      "bounds": {
+        "x": 0,
+        "y": 0,
+        "width": 1,
+        "height": 1
+      }
+    }
+  }
+}
+```
+
+### `timeline.publish.new-project`
+
+Experimental direct import of a verified artifact; explicitly confirm creation and headed readback before verified delivery.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `transactionId` | `string` | はい | — |
+| `targetLibraryPath` | `string` | はい | — |
+| `confirm` | `true` | はい | — |
+| `confirmVerification` | `boolean` | いいえ | — |
+
+```json
+{
+  "tool": "timeline.publish.new-project",
+  "arguments": {
+    "transactionId": "<transactionId>",
+    "targetLibraryPath": "<targetLibraryPath>",
+    "confirm": true
+  }
+}
+```
+
+### `timeline.semantic.inspect`
+
+Enrich timeline occurrences with source-range-bound semantic speech, visual, and metadata context without mutating the timeline.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `includeSpeechMappings` | `boolean` | いいえ | — |
+| `query` | `string` | いいえ | — |
+| `occurrenceIds` | `string[]` | いいえ | — |
+| `confirmHeadedRead` | `boolean` | いいえ | — |
+| `expectedTarget` | `object` | いいえ | — |
+
+```json
+{
+  "tool": "timeline.semantic.inspect",
+  "arguments": {}
+}
+```
+
+## 映像解析 (visual)
+
+### `visual.analyze`
+
+Analyze scenes, subjects, motion, and keyframes for one media item.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `mediaId` | `string` | はい | — |
+| `range` | `object` | いいえ | — |
+
+```json
+{
+  "tool": "visual.analyze",
+  "arguments": {
+    "mediaId": "<mediaId>"
+  }
+}
+```

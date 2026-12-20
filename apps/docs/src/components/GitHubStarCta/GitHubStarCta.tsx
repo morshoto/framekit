@@ -1,4 +1,4 @@
-import type { Locale } from '../../lib/i18n/locales';
+import { defaultLocale, type Locale } from '../../lib/i18n/locales';
 import styles from './GitHubStarCta.module.scss';
 
 export const GITHUB_REPOSITORY_URL = 'https://github.com/morshoto/framekit';
@@ -58,7 +58,7 @@ function joinClasses(...names: Array<string | undefined>): string {
 }
 
 export function GitHubStarCta({
-  locale = 'en',
+  locale = defaultLocale,
   placement = 'article',
   className,
   onInteract,

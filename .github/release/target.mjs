@@ -2,6 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
+import { releaseScope } from './scope.mjs';
+
 const stableTag = /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
 
 export function selectRelease(releases, requestedTag, resolveTag) {
@@ -23,7 +25,7 @@ export function selectRelease(releases, requestedTag, resolveTag) {
   throw new Error(`Multiple eligible pending drafts: ${candidates.map(({ tag }) => tag).join(', ')}.`);
 }
 
-function listReleases() {
+export function listReleases() {
   const json = execFileSync('gh', [
     'api', '--paginate', '--slurp', `repos/${process.env.GITHUB_REPOSITORY}/releases?per_page=100`,
   ], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
@@ -44,7 +46,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     }
   };
   const { id, tag, sha } = selectRelease(listReleases(), process.env.REQUESTED_TAG, resolveTag);
-  appendFileSync(process.env.GITHUB_OUTPUT, `id=${id}\ntag=${tag}\nsha=${sha}\n`);
+  const manifest = JSON.parse(execFileSync('git', ['show', sha + ':package.json'], { encoding: 'utf8' }));
+  const scope = releaseScope(tag, sha, manifest.version);
+  appendFileSync(process.env.GITHUB_OUTPUT, `scope=${scope}\nid=${id}\ntag=${tag}\nsha=${sha}\n`);
   const summary = `Release target: ${tag} (${sha})\n\n`;
   console.log(summary);
   appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);

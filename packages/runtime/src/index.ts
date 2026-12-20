@@ -1,6 +1,7 @@
 export * from "./domain/index.js";
 export * from "./runtime.js";
 export * from "./timeline/snapshot-diff.js";
+export * from "./timeline/structural-preview.js";
 export * from "./verification/verification.js";
 export * from "./editing/intent.js";
 export * from "./editing/duration-policy.js";
@@ -38,14 +39,20 @@ export * from "./planning/narrative-cuts.js";
 export * from "./planning/analysis-evidence.js";
 export * from "./planning/creative-brief.js";
 export * from "./planning/music-planning.js";
+export * from "./planning/measured-music.js";
 export * from "./planning/caption-planning.js";
+export type { CaptionReadabilityPolicy, CaptionReadabilityReview } from "./planning/caption-readability.js";
+export type { CaptionInsertionRequest, CaptionInsertionEvidence } from "./planning/caption-insertions.js";
 
 export * from "./planning/edit-decision-plan.js";
 export * from "./application/creative-brief-store.js";
 export * from "./application/interchange-revision-store.js";
 export * from "./telemetry/contract.js";
 export * from "./telemetry/config.js";
+export { getTelemetryConsentStatus, setTelemetryPreference, TELEMETRY_CONSENT_POLICY_VERSION } from "./telemetry/consent.js";
 export * from "./telemetry/otlp.js";
+export * from "./telemetry/production-batch.js";
+export * from "./telemetry/production-exporter.js";
 export * from "./telemetry/instrumentation.js";
 export * from "./star-prompt/contract.js";
 export * from "./star-prompt/store.js";

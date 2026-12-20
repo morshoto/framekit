@@ -35,7 +35,7 @@ it("shows the labeled workflow illustration and links to product and contributor
     screen.getByRole("link", { name: /Work with a Framekit project/ }),
   ).toHaveAttribute("href", "/en/docs/headless-editing");
   expect(
-    screen.getByRole("link", { name: /Set up the integration/ }),
+    screen.getByRole("link", { name: /Check handoff limits/ }),
   ).toHaveAttribute("href", "/en/docs/final-cut-pro");
   expect(
     screen.getByRole("link", { name: /Become a contributor/ }),

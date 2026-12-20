@@ -1,4 +1,4 @@
-import type { Locale } from '../i18n/locales';
+import { locales, isLocale, type Locale } from '../i18n/locales';
 import { editorialNavigation } from '../editorial';
 
 export const sections = [
@@ -9,35 +9,93 @@ export const sections = [
   { key: 'contributing', titles: { en: 'Contributing', ja: 'コントリビューション' } },
 ] as const;
 type Section = typeof sections[number]['key'];
-export interface DocumentMeta { locale: Locale; slug: string; title: string; description: string; section: Section; order: number; status: 'draft' | 'ready' }
-type Page = { slug: string; section: Section; order: number; status: 'draft' | 'ready'; titles: Partial<Record<Locale, string>> };
+export interface DocumentMeta { locale: Locale; slug: string; title: string; description: string; section: Section; order: number; status: 'draft' | 'ready'; translatedFrom?: string; acknowledgedSource?: string }
+type Page = { slug: string; section: Section; order: number; translations: Partial<Record<Locale, Pick<DocumentMeta, 'title' | 'description' | 'status' | 'translatedFrom' | 'acknowledgedSource'>>> };
 const pages: Page[] = [
-  { slug: 'introduction', section: 'getting-started', order: 0, status: 'ready', titles: { en: 'Introduction', ja: 'Framekit の概要' } },
-  { slug: 'installation', section: 'getting-started', order: 1, status: 'ready', titles: { en: 'Installation', ja: 'インストール' } },
-  { slug: 'quick-start', section: 'getting-started', order: 2, status: 'ready', titles: { en: 'Quick Start', ja: 'クイックスタート' } },
-  { slug: 'codex-integration', section: 'guides', order: 0, status: 'ready', titles: { en: 'Codex Integration', ja: 'Codex 連携' } },
-  { slug: 'headless-editing', section: 'guides', order: 1, status: 'ready', titles: { en: 'Headless Editing', ja: 'ヘッドレス編集' } },
-  { slug: 'final-cut-pro', section: 'guides', order: 2, status: 'ready', titles: { en: 'Final Cut Pro', ja: 'Final Cut Pro' } },
-  { slug: 'projects-and-timeline', section: 'concepts', order: 0, status: 'ready', titles: { en: 'Projects & Timeline IR', ja: 'プロジェクトとタイムライン IR' } },
-  { slug: 'revisions-and-safety', section: 'concepts', order: 1, status: 'ready', titles: { en: 'Revisions & Safety', ja: 'リビジョンと安全性' } },
-  { slug: 'cli', section: 'reference', order: 0, status: 'ready', titles: { en: 'CLI Reference', ja: 'CLI リファレンス' } },
-  { slug: 'mcp-tools', section: 'reference', order: 1, status: 'ready', titles: { en: 'MCP Tools', ja: 'MCP ツール' } },
-  { slug: 'configuration', section: 'reference', order: 2, status: 'ready', titles: { en: 'Configuration', ja: '設定' } },
-  { slug: 'error-reference', section: 'reference', order: 3, status: 'ready', titles: { en: 'Error Reference', ja: 'エラーリファレンス' } },
-  { slug: 'development', section: 'contributing', order: 0, status: 'ready', titles: { en: 'Development', ja: '開発' } },
-  { slug: 'testing', section: 'contributing', order: 1, status: 'ready', titles: { en: 'Testing', ja: 'テスト' } },
-  { slug: 'architecture', section: 'contributing', order: 2, status: 'ready', titles: { en: 'Architecture', ja: 'アーキテクチャ' } },
-  { slug: 'getting-started', section: 'getting-started', order: 3, status: 'ready', titles: { en: 'Fixture setup', ja: 'フィクスチャのセットアップ' } },
-  { slug: 'examples', section: 'guides', order: 3, status: 'ready', titles: { en: 'Examples', ja: 'サンプル' } },
-  { slug: 'troubleshooting', section: 'guides', order: 4, status: 'ready', titles: { en: 'Troubleshooting' } },
-  { slug: 'editing-capabilities', section: 'guides', order: 5, status: 'ready', titles: { en: 'Editing Capabilities' } },
-  { slug: 'your-first-video', section: 'guides', order: 6, status: 'ready', titles: { en: 'Your First Video' } },
+  { slug: 'introduction', section: 'getting-started', order: 0, translations: {
+    en: { title: 'Introduction', description: 'Preview, approve, and verify a first edit with Framekit.', status: 'ready' },
+    ja: { title: 'Framekit の概要', description: 'Framekit で最初の編集をプレビューし、書き出した動画を確認します。', status: 'ready', translatedFrom: '018cbc8120f1d5eea96fe7de1554fba864a4286b50a0f164af599e1cb707d53e' },
+  } },
+  { slug: 'installation', section: 'getting-started', order: 1, translations: {
+    en: { title: 'Installation', description: 'Install Framekit and prepare your environment.', status: 'ready' },
+    ja: { title: 'インストール', description: '必要な環境を確認し、Framekit をインストールします。', status: 'ready', translatedFrom: '92b0cbe7a888cae6100d02afce74255c32fa92a760fa35f62c89aeaf5185f861' },
+  } },
+  { slug: 'quick-start', section: 'getting-started', order: 2, translations: {
+    en: { title: 'Quick Start', description: 'Connect an MCP client and inspect your editing capabilities.', status: 'ready' },
+    ja: { title: 'クイックスタート', description: 'Codex から接続状態と使える編集機能を確認します。', status: 'ready', translatedFrom: '5295aa5f4b2bc608fac454b0ab4c8c1c25304a8e9222e6b20998e8a8d2d6624b' },
+  } },
+  { slug: 'codex-integration', section: 'guides', order: 0, translations: {
+    en: { title: 'Codex Integration', description: 'Connect the Framekit plugin to Codex.', status: 'ready' },
+    ja: { title: 'Codex 連携', description: 'Codex に Framekit プラグインを追加して接続します。', status: 'ready', translatedFrom: '00aa3b9e610644cf7107c8ba730780b00acb435635ba4df9036323a2b4f43608' },
+  } },
+  { slug: 'headless-editing', section: 'guides', order: 1, translations: {
+    en: { title: 'Headless Editing', description: 'Work with Framekit-owned projects without Final Cut Pro.', status: 'ready' },
+    ja: { title: 'ヘッドレス編集', description: 'Final Cut Pro を起動せずにプロジェクトを編集し、書き出します。', status: 'ready', translatedFrom: '86621b4718b356143b234fe7299ddf502dbf8192b65b75e8daca86b1c4ab1705' },
+  } },
+  { slug: 'final-cut-pro', section: 'guides', order: 2, translations: {
+    en: { title: 'Final Cut Pro', description: 'Check FCPXML handoff and native capability limits.', status: 'ready' },
+    ja: { title: 'Final Cut Pro', description: 'FCPXML の受け渡しとネイティブ操作の制約を確認します。', status: 'ready', translatedFrom: '54355e90d7ea6323fca6cd6219a7ea74f426a84334756237eb87e9843265b50a' },
+  } },
+  { slug: 'projects-and-timeline', section: 'concepts', order: 0, translations: {
+    en: { title: 'Projects & Timeline IR', description: 'Understand projects, sequences, and Timeline IR.', status: 'ready' },
+    ja: { title: 'プロジェクトとタイムライン IR', description: 'シーケンス、オカレンス、リビジョンの関係を説明します。', status: 'ready', translatedFrom: 'c83d371b83b71a621c51723ebc7afed0c22dded23c6e2a4cbd646d90b66d8949' },
+  } },
+  { slug: 'revisions-and-safety', section: 'concepts', order: 1, translations: {
+    en: { title: 'Revisions & Safety', description: 'Use revisions, previews, verification, and recovery safely.', status: 'ready' },
+    ja: { title: 'リビジョンと安全性', description: '編集前の確認、プレビュー、結果の検証、復旧の手順を説明します。', status: 'ready', translatedFrom: 'e06b1b2fb73560984856521b077e9622fec99297e169bb884bdd7435b4e715d2' },
+  } },
+  { slug: 'cli', section: 'reference', order: 0, translations: {
+    en: { title: 'CLI Reference', description: 'Find the supported Framekit command-line entry points.', status: 'ready' },
+    ja: { title: 'CLI リファレンス', description: 'Framekit のコマンドと引数を確認できます。', status: 'ready', translatedFrom: 'generated' },
+  } },
+  { slug: 'mcp-tools', section: 'reference', order: 1, translations: {
+    en: { title: 'MCP Tools', description: 'Discover MCP tools, capabilities, and operation lifecycles.', status: 'ready' },
+    ja: { title: 'MCP ツール', description: 'MCP ツールを調べ、目的の操作に使える経路を確認します。', status: 'ready', translatedFrom: 'generated' },
+  } },
+  { slug: 'configuration', section: 'reference', order: 2, translations: {
+    en: { title: 'Configuration', description: 'Configure the editor, connection, and optional analyzers.', status: 'ready' },
+    ja: { title: '設定', description: 'バックエンド、接続先、解析コマンドの環境変数を確認できます。', status: 'ready', translatedFrom: '92caeffe971afbb9af900d1c8097c78ce9895c50b2e357d3e21f75734d874786' },
+  } },
+  { slug: 'error-reference', section: 'reference', order: 3, translations: {
+    en: { title: 'Error Reference', description: 'Find error meanings, project state, and recovery steps.', status: 'ready' },
+    ja: { title: 'エラーリファレンス', description: 'エラーコードから編集の状態と次に確認する項目を調べます。', status: 'ready', translatedFrom: '9fc7dbcf919be0978851f7c55c815132092e4cb3d75c803a08ce665d1c898b11' },
+  } },
+  { slug: 'development', section: 'contributing', order: 0, translations: {
+    en: { title: 'Development', description: 'Set up the repository and contribute changes.', status: 'ready' },
+    ja: { title: '開発', description: '開発ツールを準備し、変更を加える場所を確認します。', status: 'ready', translatedFrom: '9c04dab8d11ce84122f79dbedaca4bc70841c76bb73a5729522dc488bb051777' },
+  } },
+  { slug: 'testing', section: 'contributing', order: 1, translations: {
+    en: { title: 'Testing', description: 'Run checks and interpret evidence levels.', status: 'ready' },
+    ja: { title: 'テスト', description: '必須のチェックと、各テストで確認できる範囲を説明します。', status: 'ready', translatedFrom: '1aa3ae5052b031f7f0d746278dbdfac3bbb23733c99867a0e618da699df4b4d5' },
+  } },
+  { slug: 'architecture', section: 'contributing', order: 2, translations: {
+    en: { title: 'Architecture', description: 'Understand Framekit components and dependency boundaries.', status: 'ready' },
+    ja: { title: 'アーキテクチャ', description: 'Framekit の各コンポーネントの役割と依存関係を説明します。', status: 'ready', translatedFrom: '8ab99a6bf37fff237164da2603ce4e3c85e7aa0e87f2338aa55ebea8bdf2d64c' },
+  } },
+  { slug: 'getting-started', section: 'getting-started', order: 3, translations: {
+    en: { title: 'Fixture setup', description: 'Set up a development checkout and run the fixture server.', status: 'ready' },
+    ja: { title: 'フィクスチャのセットアップ', description: '開発環境でフィクスチャサーバーを起動し、応答を確認します。', status: 'ready', translatedFrom: '944db29708dae18d2ae0b174c11dc9ea1a18943ec87cb8aeb0207181b2f2213e' },
+  } },
+  { slug: 'examples', section: 'guides', order: 3, translations: {
+    en: { title: 'Examples', description: 'Explore safe, practical Framekit workflows.', status: 'ready' },
+    // The added English-only tutorial link has no Japanese destination.
+    ja: { title: 'サンプル', description: '接続の診断、フィクスチャの起動、手元のメディアの編集を試します。', status: 'ready', translatedFrom: '66ff8945e7533e2c96e2ec78270e086a918abef00763e49f6165cfb446c9ffd2', acknowledgedSource: 'fec48ffdd99c306d12898dc2962edadccf03067dab3782a2cea29e58898aae7a' },
+  } },
+  { slug: 'troubleshooting', section: 'guides', order: 4, translations: {
+    en: { title: 'Troubleshooting', description: 'Diagnose symptoms and recover safely.', status: 'ready' },
+  } },
+  { slug: 'editing-capabilities', section: 'guides', order: 5, translations: {
+    en: { title: 'Editing Capabilities', description: 'Compare editing workflows and their limits.', status: 'ready' },
+  } },
+  { slug: 'your-first-video', section: 'guides', order: 6, translations: {
+    en: { title: 'Your First Video', description: 'Run and verify a disposable headless video example.', status: 'ready' },
+  } },
 ];
 export function validateRegistry(docs: DocumentMeta[]) {
   const routes = new Set<string>(); const positions = new Set<string>(); const concepts = new Map<string, DocumentMeta>();
   for (const doc of docs) {
     if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(doc.slug)) throw new Error(`Invalid slug: ${doc.slug}`);
-    if (!['en', 'ja'].includes(doc.locale) || !sections.some(section => section.key === doc.section) || !['draft', 'ready'].includes(doc.status) || !doc.title?.trim() || !doc.description?.trim()) throw new Error(`Invalid metadata: ${doc.slug}`);
+    if (!isLocale(doc.locale) || !sections.some(section => section.key === doc.section) || !['draft', 'ready'].includes(doc.status) || !doc.title?.trim() || !doc.description?.trim()) throw new Error(`Invalid metadata: ${doc.slug}`);
     if (!Number.isSafeInteger(doc.order) || doc.order < 0) throw new Error(`Invalid order: ${doc.slug}`);
     const concept = concepts.get(doc.slug); if (concept && (concept.section !== doc.section || concept.order !== doc.order)) throw new Error(`Inconsistent page: ${doc.slug}`); concepts.set(doc.slug, doc);
     const route = `${doc.locale}/${doc.slug}`; if (routes.has(route)) throw new Error(`Duplicate route: ${route}`); routes.add(route);
@@ -49,59 +107,20 @@ export function validatePages(entries: Page[]) {
   for (const page of entries) {
     if (slugs.has(page.slug)) throw new Error(`Duplicate page: ${page.slug}`); slugs.add(page.slug);
     const position = `${page.section}/${page.order}`; if (positions.has(position)) throw new Error(`Duplicate order: ${position}`); positions.add(position);
-    const titles = Object.entries(page.titles); if (!titles.length) throw new Error(`Missing locale: ${page.slug}`);
-    for (const [locale, title] of titles) {
-      if (!['en', 'ja'].includes(locale)) throw new Error(`Invalid locale: ${locale}`);
-      if (typeof title !== 'string' || !title.trim()) throw new Error(`Invalid title: ${page.slug}`);
+    const entries = Object.entries(page.translations); if (!entries.length) throw new Error(`Missing locale: ${page.slug}`);
+    for (const [locale, translation] of entries) {
+      if (!isLocale(locale)) throw new Error(`Invalid locale: ${locale}`);
+      if (typeof translation?.title !== 'string' || !translation.title.trim()) throw new Error(`Invalid title: ${page.slug}`);
     }
   }
 }
-const englishDescriptions: Record<string, string> = {
-  introduction: 'Preview, approve, and verify a first edit with Framekit.',
-  installation: 'Install Framekit and prepare your environment.',
-  'quick-start': 'Connect an MCP client and inspect your editing capabilities.',
-  'getting-started': 'Set up a development checkout and run the fixture server.',
-  'codex-integration': 'Connect the Framekit plugin to Codex.',
-  'headless-editing': 'Work with Framekit-owned projects without Final Cut Pro.',
-  'final-cut-pro': 'Connect to Final Cut Pro and understand native capability limits.',
-  examples: 'Explore safe, practical Framekit workflows.',
-  'projects-and-timeline': 'Understand projects, sequences, and Timeline IR.',
-  'revisions-and-safety': 'Use revisions, previews, verification, and recovery safely.',
-  cli: 'Find the supported Framekit command-line entry points.',
-  'mcp-tools': 'Discover MCP tools, capabilities, and operation lifecycles.',
-  configuration: 'Configure the editor, connection, and optional analyzers.',
-  'your-first-video': 'Run and verify a disposable headless video example.',
-  'editing-capabilities': 'Compare editing workflows and their limits.',
-
-  troubleshooting: 'Diagnose symptoms and recover safely.',
-  'error-reference': 'Find error meanings, project state, and recovery steps.',
-  development: 'Set up the repository and contribute changes.',
-  testing: 'Run checks and interpret evidence levels.',
-  architecture: 'Understand Framekit components and dependency boundaries.',
-};
-const japaneseDescriptions: Record<string, string> = {
-  introduction: 'Framekit で最初の編集をプレビューし、書き出した動画を確認します。',
-  installation: '必要な環境を確認し、Framekit をインストールします。',
-  'quick-start': 'Codex から接続状態と使える編集機能を確認します。',
-  'getting-started': '開発環境でフィクスチャサーバーを起動し、応答を確認します。',
-  'codex-integration': 'Codex に Framekit プラグインを追加して接続します。',
-  'headless-editing': 'Final Cut Pro を起動せずにプロジェクトを編集し、書き出します。',
-  'final-cut-pro': 'Workflow Extension の接続手順と、ネイティブ操作の条件を確認します。',
-  examples: '接続の診断、フィクスチャの起動、手元のメディアの編集を試します。',
-  'projects-and-timeline': 'シーケンス、オカレンス、リビジョンの関係を説明します。',
-  'revisions-and-safety': '編集前の確認、プレビュー、結果の検証、復旧の手順を説明します。',
-  cli: 'Framekit のコマンドと引数を確認できます。',
-  'mcp-tools': 'MCP ツールを調べ、目的の操作に使える経路を確認します。',
-  configuration: 'バックエンド、接続先、解析コマンドの環境変数を確認できます。',
-  'error-reference': 'エラーコードから編集の状態と次に確認する項目を調べます。',
-  development: '開発ツールを準備し、変更を加える場所を確認します。',
-  testing: '必須のチェックと、各テストで確認できる範囲を説明します。',
-  architecture: 'Framekit の各コンポーネントの役割と依存関係を説明します。',
-};
 validatePages(pages);
-export const documents: DocumentMeta[] = pages.flatMap(page => (['en', 'ja'] as const).flatMap(locale => page.titles[locale] ? [{ locale, slug: page.slug, title: page.titles[locale]!, description: locale === 'en' ? englishDescriptions[page.slug] : japaneseDescriptions[page.slug], section: page.section, order: page.order, status: page.status }] : []));
+export const documents: DocumentMeta[] = pages.flatMap(page => locales.flatMap(locale => {
+  const translation = page.translations[locale];
+  return translation ? [{ locale, slug: page.slug, section: page.section, order: page.order, ...translation }] : [];
+}));
 validateRegistry(documents);
 export function getDocument(locale: string, slug: string) { return documents.find(doc => doc.locale === locale && doc.slug === slug); }
-export function getNavigationGroups(locale: Locale) { return [...sections.map(section => ({ title: section.titles[locale], items: documents.filter(doc => doc.locale === locale && doc.section === section.key).sort((a, b) => a.order - b.order).map(doc => ({ title: doc.title, href: `/${locale}/docs/${doc.slug}/` })) })).filter(group => group.items.length), { title: locale === 'ja' ? '学ぶ' : 'Explore', items: editorialNavigation(locale) }]; }
+export function getNavigationGroups(locale: Locale, entries = documents) { return [...sections.map(section => ({ title: section.titles[locale], items: entries.filter(doc => doc.locale === locale && doc.status === 'ready' && doc.section === section.key).sort((a, b) => a.order - b.order).map(doc => ({ title: doc.title, href: `/${locale}/docs/${doc.slug}/` })) })).filter(group => group.items.length), { title: locale === 'ja' ? '学ぶ' : 'Explore', items: editorialNavigation(locale) }]; }
 export function getNavigation(locale: Locale) { return getNavigationGroups(locale).flatMap(group => group.items).filter(item => item.href.startsWith(`/${locale}/docs/`)); }
-export function localeTarget(locale: Locale, slug?: string) { return slug && getDocument(locale, slug) ? { href: `/${locale}/docs/${slug}/`, fallback: false } : { href: `/${locale}/`, fallback: Boolean(slug) }; }
+export function localeTarget(locale: Locale, slug?: string, entries = documents) { return slug && entries.some(doc => doc.locale === locale && doc.slug === slug && doc.status === 'ready') ? { href: `/${locale}/docs/${slug}/`, fallback: false } : { href: `/${locale}/`, fallback: Boolean(slug) }; }

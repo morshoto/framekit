@@ -154,7 +154,7 @@ export function buildHeadlessInterchangeManifest(
       : undefined;
 
     const videoStream = resource.metadata?.streams.find((stream) => stream.kind === "video");
-    if (videoStream?.width && videoStream.height && videoStream.frameRate) {
+    if (videoStream?.width && videoStream.height && (videoStream.frameRate || resource.mediaKind === "image")) {
       documentLocalIds.push({
         elementKind: "format",
         localId: `format-${localAssetId}`,

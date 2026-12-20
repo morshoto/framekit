@@ -184,7 +184,7 @@ test('release deployment starts only by dispatch from main', async () => {
 test('checked Linux and native artifacts gate deployment in the same run', async () => {
 	const workflow = await readFile(resolve(repository, '.github/workflows/release.yml'), 'utf8');
 	assert.match(workflow, /build-native:[\s\S]*?needs: \[resolve, swift-release-gate\]/);
-	assert.match(workflow, /deploy:[\s\S]*?needs: \[resolve, check-package, build-native\]/);
+	assert.match(workflow, /deploy:[\s\S]*?needs: \[resolve, check-package, build-native, swift-release-gate\]/);
 	assert.match(workflow, /check-package:[\s\S]*?needs: \[resolve, build-package\]/);
 	assert.match(workflow, /scan_sha: \$\{\{ needs\.resolve\.outputs\.sha \}\}/);
 	assert.match(workflow, /ref: \$\{\{ needs\.resolve\.outputs\.sha \}\}/);
@@ -485,4 +485,172 @@ esac
 	} finally {
 		await rm(directory, { recursive: true, force: true });
 	}
+});
+
+test('only the exact 0.3.2 candidate permits artifact-only distribution', async () => {
+	const { releaseScope } = await import('../../../.github/release/scope.mjs' as string);
+	const sha = 'a'.repeat(40);
+	assert.equal(releaseScope('v0.3.2', sha, '0.3.2'), 'artifact-only');
+	for (const version of ['0.3.1', '0.3.3', '1.0.0']) {
+		assert.equal(releaseScope('v' + version, sha, version), 'full');
+		assert.throws(() => releaseScope('v' + version, sha, version, 'artifact-only'));
+	}
+	for (const scope of ['', 'full', 'unknown']) assert.throws(() => releaseScope('v0.3.2', sha, '0.3.2', scope));
+	for (const args of [['v0.3.2', '', '0.3.2'], ['v0.3.2', sha, '0.3.1'], ['v0.3.2-rc', sha, '0.3.2-rc']]) {
+		assert.throws(() => releaseScope(...args));
+	}
+});
+
+test('artifact-only publication and retries require accurate notes and zero attachments', async () => {
+	const { assertArtifactRelease, artifactNotes } = await import('../../../.github/release/scope.mjs' as string);
+	const body = '<!-- Release notes generated -->\n\n<!-- Framekit formatted release notes -->\n\n## Summary\n\n' + artifactNotes + '\n\n## Changelog\n';
+	const draft = { tag_name: 'v0.3.2', draft: true, prerelease: false, assets: [], body };
+	for (const bad of ['<!--\n' + artifactNotes + '\n-->', body + '## Summary\nNative included', body.replace(artifactNotes, 'Native included') + artifactNotes]) {
+		assert.throws(() => assertArtifactRelease({ ...draft, body: bad }, false));
+	}
+	const { assertPackageFiles } = await import('../../../.github/release/scope.mjs' as string);
+	const files = ['package/package.json', 'package/bin/framekit.mjs', 'package/dist-package/apps/mcp-server/src/main.js'];
+	assertPackageFiles(files);
+	for (const bad of ['old.zip', 'old.zip.sha256', 'Framekit.app/Contents/MacOS/Framekit', '../outside.js']) {
+		assert.throws(() => assertPackageFiles([...files, 'package/dist-package/' + bad]));
+	}
+	assertArtifactRelease(draft, false);
+	for (const ref of ['main', 'a'.repeat(40)]) {
+		assertArtifactRelease({ ...draft, body: body.replace('generated -->', 'generated using configuration in .github/release.yml at ' + ref + ' -->') }, false);
+	}
+	assertArtifactRelease({ ...draft, draft: false }, true);
+	const { checkPublicationState } = await import('../../../.github/release/scope.mjs' as string);
+	checkPublicationState(draft, 'false');
+	checkPublicationState(draft, 'true');
+	checkPublicationState({ ...draft, draft: false }, 'true');
+	assert.throws(() => checkPublicationState({ ...draft, draft: false }, 'false'));
+	assert.throws(() => checkPublicationState(draft, undefined));
+	assert.throws(() => assertArtifactRelease(draft, true));
+	for (const change of [{ tag_name: 'v0.3.3' }, { body: '' }, { prerelease: true }, { assets: undefined },
+		{ assets: [{ name: 'FramekitFinalCutWorkflow-0.3.2.zip' }] }, { assets: [{ name: 'old.zip.sha256' }] }]) {
+		assert.throws(() => assertArtifactRelease({ ...draft, ...change }, false));
+	}
+});
+
+test('artifact notes replace stale generated scope exactly once and preserve the changelog', async () => {
+	const { artifactNotes } = await import('../../../.github/release/scope.mjs' as string);
+	const format = (input: string) => {
+		const result = spawnSync(process.execPath, ['scripts/format-release-notes.mjs'], {
+			cwd: repository, env: { RELEASE_VERSION: 'v0.3.2' }, input, encoding: 'utf8',
+		});
+		assert.equal(result.status, 0, result.stderr);
+		return result.stdout;
+	};
+	const source = "<!-- Release notes generated -->\n## What's Changed\n* fix: example by @user in https://github.com/example/repo/pull/1\n\n**Full Changelog**: https://github.com/example/repo/compare/v0.3.1...v0.3.2\n";
+	const result = format(source);
+	assert.equal(result.split(artifactNotes).length, 2);
+	assert.match(result, /## Changelog[\s\S]*\[#1\]/);
+	assert.equal(format(result.replace(artifactNotes, 'Stale summary')), result);
+	assert.equal(format(result), result);
+});
+
+test('artifact deploy still requires Swift policy, checked package and explicit native exclusion', async () => {
+	const workflow = await readFile(resolve(repository, '.github/workflows/release.yml'), 'utf8');
+	const verifier = await readFile(resolve(repository, 'scripts/verify-release-provenance.ts'), 'utf8');
+	assert.ok(verifier.includes('["rev-parse", "--verify", `refs/tags/${releaseTag}^{commit}`]'));
+	assert.match(workflow, /NPM_PUBLISHED: \$\{\{ steps\.npm-status\.outputs\.published \}\}/);
+	assert.match(workflow, /build-native:\s+name: Package signed native assets\s+if: needs.resolve.outputs.scope == 'full'/);
+	const deploy = workflow.slice(workflow.indexOf('    deploy:'), workflow.indexOf('    verify-provenance:'));
+	for (const job of ['resolve', 'check-package', 'swift-release-gate']) assert.ok(deploy.includes("needs." + job + ".result == 'success'"));
+	assert.ok(deploy.includes("needs.resolve.outputs.scope == 'artifact-only' && needs.build-native.result == 'skipped'"));
+	assert.ok(deploy.includes("needs.resolve.outputs.scope == 'full' && needs.build-native.result == 'success'"));
+	assert.equal(deploy.match(/if: needs.resolve.outputs.scope == 'full'/g)?.length, 3);
+	const preflight = deploy.indexOf('run: node ../.github/release/scope.mjs package');
+	assert.ok(preflight > 0 && preflight < deploy.indexOf('npm publish --access public'));
+	assert.match(deploy, /scope.mjs public/);
+});
+
+test('preparation binds only a unique empty tagpr draft to an existing reachable release commit', async () => {
+	const { selectRelease } = await import('../../../.github/release/target.mjs' as string);
+	const { bindDraft } = await import('../../../.github/release/bind-draft.mjs' as string);
+	const sha = '96ea66102fa659ad06e966489084172dea3aa5b8';
+	const tag = 'v0.3.2';
+	const draft = { id: 42, tag_name: 'untagged-9cf8399e5b27b2efd8a4', name: tag,
+		target_commitish: sha, draft: true, prerelease: false, assets: [], body: 'manual' };
+	assert.throws(() => selectRelease([draft], tag, () => sha), /No release/);
+	const patches: unknown[] = [];
+	let current = draft;
+	const io = {
+		list: () => [current], read: () => current, reachableTag: () => sha,
+		patch: (id: number, patch: Partial<typeof draft>) => {
+			patches.push([id, patch]);
+			current = { ...current, ...patch };
+		},
+	};
+	const run = (overrides = {}) => bindDraft(tag, sha, '0.3.2', { ...io, ...overrides });
+	for (const change of [{ name: 'v0.3.1' }, { tag_name: 'v0.3.1' }, { draft: false },
+		{ prerelease: true }, { assets: [{}] }, { assets: undefined }, { target_commitish: 'main' },
+		{ target_commitish: '0'.repeat(40) }, { tag_name: 'untagged-not-a-hash' }]) {
+		assert.throws(() => run({ list: () => [{ ...draft, ...change }] }));
+	}
+	for (const conflict of [{ ...draft, id: 43 }, { ...draft, id: 43, name: 'other', tag_name: tag, draft: false }]) {
+		assert.throws(() => run({ list: () => [draft, conflict] }));
+	}
+	assert.throws(() => run({ reachableTag: () => undefined }));
+	assert.throws(() => run({ reachableTag: () => '0'.repeat(40) }));
+	assert.throws(() => run({ read: () => ({ ...draft, draft: false }) }));
+	assert.throws(() => bindDraft(tag, sha, '0.3.3', io));
+	assert.deepEqual(patches, []);
+	assert.throws(() => run({ patch: () => {} }));
+	assert.equal(run().id, 42);
+	assert.equal(run().id, 42);
+	assert.deepEqual(patches, [[42, { tag_name: tag }]]);
+	assert.deepEqual(selectRelease([current], tag, () => sha), { id: 42, tag, sha });
+	assert.equal(current.body, 'manual');
+	const snapshot = { ...draft };
+	current = draft;
+	assert.throws(() => run({ prepare: () => {
+		current = { ...draft, tag_name: 'untagged-1234567890abcdef1234' };
+		return 'formatted';
+	} }), /changed/);
+	assert.equal(patches.length, 1);
+	current = snapshot;
+	assert.throws(() => run({ prepare: () => { throw new Error('format failed'); } }), /format failed/);
+	assert.equal(patches.length, 1);
+	assert.equal(run({ prepare: () => 'formatted' }).body, 'formatted');
+	assert.deepEqual(patches[1], [42, { tag_name: tag, body: 'formatted' }]);
+	const workflow = await readFile(resolve(repository, '.github/workflows/prepare-release.yml'), 'utf8');
+	assert.match(workflow, /node \.github\/release\/bind-draft\.mjs[\s\S]+Dispatch release deployment/);
+});
+
+test('draft binding CLI checks remote tag identity and ancestry before its only PATCH', async (t) => {
+	const directory = await mkdtemp(join(tmpdir(), 'framekit-draft-'));
+	t.after(() => rm(directory, { recursive: true, force: true }));
+	await writeFile(join(directory, 'package.json'), '{"version":"1.2.3"}');
+	await writeFile(join(directory, 'gh'), `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+const path = args.find(arg => arg.startsWith('repos/mock/project/'))?.slice(19);
+const sha = process.env.GITHUB_SHA;
+const draft = { id: 1, name: 'v1.2.3', draft: true, prerelease: false, assets: [],
+  tag_name: fs.existsSync('writes') ? 'v1.2.3' : 'untagged-9cf8399e5b27b2efd8a4', target_commitish: sha };
+if (args.includes('PATCH')) fs.appendFileSync('writes', JSON.stringify([args, JSON.parse(fs.readFileSync(0, 'utf8'))]));
+const responses = {
+  'releases?per_page=100': [[draft]],
+  'releases/1': draft,
+  'git/ref/tags/v1.2.3': { object: { type: 'tag', sha: 'b'.repeat(40) } },
+  ['git/tags/' + 'b'.repeat(40)]: { object: { type: 'commit', sha: process.env.BAD_TAG || sha } },
+  ['compare/' + sha + '...main?per_page=1']: { merge_base_commit: { sha: process.env.BAD_BASE || sha } }
+};
+if (!responses[path]) throw Error(path);
+console.log(JSON.stringify(responses[path]));
+`, { mode: 0o755 });
+	const run = (changes = {}) => spawnSync(process.execPath, [join(repository, '.github/release/bind-draft.mjs')], {
+		cwd: directory, encoding: 'utf8', env: { PATH: directory + ':' + process.env.PATH,
+			GITHUB_REPOSITORY: 'mock/project', GITHUB_SHA: 'a'.repeat(40), RELEASE_TAG: 'v1.2.3', ...changes },
+	});
+	for (const change of [{ BAD_TAG: 'c'.repeat(40) }, { BAD_BASE: 'd'.repeat(40) }]) {
+		assert.match(run(change).stderr, /does not resolve to the expected commit/);
+		await assert.rejects(readFile(join(directory, 'writes')), { code: 'ENOENT' });
+	}
+	const result = run();
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /Verified draft 1 for v1\.2\.3/);
+	assert.deepEqual(JSON.parse(await readFile(join(directory, 'writes'), 'utf8')),
+		[['api', 'repos/mock/project/releases/1', '--method', 'PATCH', '--input', '-', '--silent'], { tag_name: 'v1.2.3' }]);
 });

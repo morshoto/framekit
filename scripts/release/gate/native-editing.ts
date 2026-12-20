@@ -77,6 +77,7 @@ export interface ReleaseProvenanceInput {
     deployment?: { status: string; conclusion: string };
   };
   npmVersion?: string;
+  nativePackagingResult?: string;
   nativeAssets?: Array<{ name: string; sha256?: string; content?: string }>;
 }
 
@@ -222,7 +223,13 @@ export function assessReleaseProvenance(input: ReleaseProvenanceInput): ReleaseP
     checks.push(unrun("npm-publication", "npm registry publication was not probed"));
   }
 
-  checks.push(assessNativeAssets(input.nativeAssets, packageVersion));
+  if (input.releaseTag === "v0.3.2" && packageVersion === "0.3.2") {
+    checks.push(input.nativePackagingResult === "skipped" && input.nativeAssets?.length === 0
+      ? verified("native-exclusion", "native packaging skipped and release inventory empty")
+      : failed("native-exclusion", "expected skipped native packaging and zero release assets"));
+  } else {
+    checks.push(assessNativeAssets(input.nativeAssets, packageVersion));
+  }
   const releaseReady = checks.every((check) => check.status === "verified");
   const blockers = checks.filter((check) => check.status !== "verified").map((check) => check.name);
   return {
@@ -265,7 +272,8 @@ function assertCanonicalRenameEvidence(raw: Record<string, any>): void {
   fail(raw.schemaVersion === 1 && safeTargetString(project?.id) && safeProjectString(project?.name)
     && safeTargetString(project?.sequenceId) && safeTargetString(target?.occurrenceId)
     && safeTargetString(target?.mediaId), "target identity is missing");
-  fail(editor?.canonicalTimelineMode === "canonical-write" && editor?.semanticOperations?.["rename-clip"] === true,
+  fail(editor?.canonicalTimelineMode === "canonical-write" && editor?.semanticOperations?.["rename-clip"] === true
+    && ["projectRead", "timelineSnapshotRead", "timelineWrite", "readAfterWrite", "rollback"].every(key => editor[key] === true),
     "rename capability is missing");
   const source = raw.sourceMediaIntegrity;
   fail(Number.isSafeInteger(source?.sourceCount) && source.sourceCount > 0 && Array.isArray(source.digests)
@@ -290,15 +298,15 @@ function assertCanonicalRenameEvidence(raw: Record<string, any>): void {
   fail(mutation?.operation === "rename-clip" && mutation.status === "VERIFIED" && mutation.timelineChanged === true
     && restoration?.operation === "edit.undo" && restoration.status === "VERIFIED" && restoration.restored === true,
     "rename or Undo is not verified");
-  fail([before, after, restored].every((revision) => safeTargetString(revision?.id) && Number.isSafeInteger(revision?.sequence))
+  fail([before, after, restored].every((revision) => safeTargetString(revision?.id) && Number.isSafeInteger(revision?.sequence) && revision.sequence >= 0)
     && before.sequence < after.sequence && after.sequence < restored.sequence
-    && before.id !== after.id && after.id !== restored.id, "revisions do not advance");
+    && before.id !== after.id && after.id !== restored.id && before.id !== restored.id, "revisions do not advance");
   fail(typeof restoration.beforeDigest === "string" && /^[a-f0-9]{64}$/i.test(restoration.beforeDigest)
     && restoration.beforeDigest === restoration.restoredDigest, "restoration digest does not match");
   const diff = mutation.diff;
   fail(diff?.addedCount === 0 && diff.removedCount === 0 && diff.modifiedCount === 1
     && Array.isArray(diff.modifiedItemIds) && diff.modifiedItemIds.length === 1
-    && diff.modifiedItemIds[0] === target.occurrenceId && diff.durationDelta === 0, "rename diff is not confined to the target");
+    && diff.modifiedItemIds[0] === target.occurrenceId && diff.durationDelta === 0 && [1, 2].includes(diff.affectedRangeCount), "rename diff is not confined to the target");
 }
 
 function extractTarget(raw: Record<string, any>): HeadedEvidenceSummary["target"] {

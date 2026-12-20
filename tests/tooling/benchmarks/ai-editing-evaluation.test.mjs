@@ -1,5 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { loadPairedCases, scoreRender, compareScores, markerSamples, inspectFrameOrder } from '../../../scripts/benchmarks/ai-editing/paired-quality.mjs';
+import { bindReviewControls, buildReview, summarizeListening, scoreReviews } from '../../../scripts/benchmarks/ai-editing/paired-review.mjs';
+import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { createHash } from 'node:crypto';
 import { assessCuts } from '../../../scripts/benchmarks/ai-editing/evaluate.mjs';
 
 test('scores verified protected speech overlap without counting boundary contact', () => {
@@ -36,7 +42,6 @@ test('passes only when every proposed cut is covered by reviewed audio', () => {
 });
 
 test('evaluation protocol records separate measurable and listening criteria', async () => {
-  const { readFile } = await import('node:fs/promises');
   const protocol = JSON.parse(await readFile(new URL('../../../scripts/benchmarks/ai-editing/protocol.json', import.meta.url)));
   assert.equal(protocol.cutSafety.maximumVerifiedWordOverlaps, 0);
   assert.ok(protocol.cutSafety.requiresHumanReviewedBoundaries);
@@ -44,4 +49,156 @@ test('evaluation protocol records separate measurable and listening criteria', a
   assert.ok(protocol.subjective.includes('dialogue intelligibility'));
   assert.ok(protocol.caption.maximumBoundaryErrorSeconds > 0);
   assert.ok(protocol.evidence.includes('provider disagreement'));
+});
+
+test('paired benchmark pins natural and synthetic references and detects clipped edges, lost samples and sparse frames', async () => {
+  const { cases, limits } = await loadPairedCases();
+  assert.ok(cases.some(item => item.natural?.sha256 && item.natural.credit));
+  assert.equal(new Set(cases.map(item => item.id)).size, cases.length);
+  const onset = cases.find(item => item.id === 'clipped-onset');
+  assert.deepEqual(onset.baseline, [610,616]);
+  const original = markerSamples(onset);
+  function render(cut, corrupt = false) {
+    const [start,end] = cut;
+    const audio = Float32Array.from([...original.slice(0,start*1600),...original.slice(end*1600)]);
+    const frames = Array.from({ length: onset.frames - (end-start) }, (_,i) => i / 30);
+    if (corrupt) { frames[2] = frames[1]; audio.fill(0); }
+    return scoreRender(onset, cut, original, audio, frames, limits);
+  }
+  const clipped = render(onset.baseline);
+  const control = render(onset.expectedRemoval);
+  assert.equal(clipped.technical, 'FAIL');
+  assert.equal(clipped.falseRemovals, 1);
+  assert.equal(control.technical, 'PASS');
+  assert.equal(compareScores(clipped, control), 'IMPROVED');
+  assert.equal(compareScores(control, clipped), 'REGRESSION');
+  assert.equal(compareScores(control, control), 'UNCHANGED');
+  const corrupted = render(onset.expectedRemoval, true);
+  assert.equal(corrupted.framesValid, false);
+  assert.equal(corrupted.technical, 'FAIL');
+  assert.ok(corrupted.words.every(word => !word.retained));
+});
+
+test('paired scoring measures actual silence and counts missed corrections separately from false removals', async () => {
+  const { cases, limits } = await loadPairedCases();
+  const pause = cases.find(item => item.id === 'excessive-silence');
+  const source = markerSamples(pause);
+  const result = scoreRender(pause, [36,84], source, Float32Array.from([...source.slice(0,36*1600), ...source.slice(84*1600)]),
+    Array.from({length:pause.frames-48}, (_,i) => i/30), limits);
+  assert.equal(result.remainingPauseFrames, 12);
+  assert.equal(result.technical, 'PASS');
+  const take = cases.find(item => item.id === 'corrected-take');
+  const samples = markerSamples(take);
+  const untreated = scoreRender(take, null, samples, samples, Array.from({length:take.frames}, (_,i) => i/30), limits);
+  assert.equal(untreated.missedCorrections, 1);
+  assert.equal(untreated.falseRemovals, 0);
+  assert.throws(() => scoreRender(take,[25,20],samples,samples,[],limits), /range/);
+});
+
+test('listening requires bound reviewer choices and keeps ties, disagreements and missing feedback separate', () => {
+  const result = (...votes) => summarizeListening('case', 'package-id', votes.map((choice,i) => ({
+    id:'case', packageId:'package-id', choice, reviewer:'person-'+i, rationale:'review notes', context:'headphones',
+  })));
+  assert.equal(result().status, 'UNREVIEWED');
+  assert.equal(result('tie').status, 'TIE');
+  assert.equal(result('A','B').status, 'DISAGREEMENT');
+  assert.equal(result('A','uncertain').status, 'REVIEW_REQUIRED');
+  assert.equal(result('A','A').status, 'A');
+  assert.throws(() => summarizeListening('case', 'package-id', [{ id:'case', packageId:'different' }]), /review/i);
+});
+
+test('review playback is exclusive across cases and blank reviewer details cannot be exported', () => {
+  const players = Array.from({length:6},()=>Object.assign(new EventTarget(),{
+    paused:true, pause(){ this.paused=true; }, play(){ this.paused=false; this.dispatchEvent(new Event('play')); },
+  }));
+  const jump = {dataset:{time:'2'},closest:()=>({querySelectorAll:()=>players.slice(0,3)})};
+  const status = {};
+  const form = {elements:{reviewer:{},context:{}},querySelectorAll:()=>[]};
+  const document = {querySelector:selector=>selector==='form'?form:status,querySelectorAll:selector=>selector==='[data-time]'?[jump]:players};
+  bindReviewControls(document,'test-package');
+  for (const i of [0,1,4]) players[i].play();
+  assert.deepEqual(players.map(p=>p.paused),[true,true,true,true,false,true]);
+  jump.onclick();
+  assert.ok(players.every(p=>p.paused));
+  assert.deepEqual(players.map(p=>p.currentTime),[.5,.5,.5,undefined,undefined,undefined]);
+  for (const [reviewer,context] of [['  ','headphones'],['listener','  ']]) {
+    form.elements.reviewer.value=reviewer;
+    form.elements.context.value=context;
+    form.onsubmit({target:form,preventDefault(){}});
+    assert.match(status.textContent,/reviewer.*listening conditions/i);
+  }
+});
+
+test('paired review copies blinded media, escapes case text and rejects changed bytes', async () => {
+  const root = await mkdtemp(join(tmpdir(),'paired-'));
+  try {
+    const path = join(root,'private-source.mp4');
+    await writeFile(path,'sample');
+    const asset = {path,sha256:createHash('sha256').update('sample').digest('hex'),version:'secret-version'};
+    const item = {id:'case',brief:'<img onerror=alert()>',source:asset,baseline:asset,candidate:asset,questions:['What changed?'],timestamps:[0],measurements:{test:'secret-measurement'}};
+    await buildReview([item], join(root,'review'));
+    const html = await readFile(join(root,'review','index.html'),'utf8');
+    assert.doesNotMatch(html,/secret-version|secret-measurement|private-source|<img onerror/);
+    assert.match(html,/What changed\?/);
+    const { packageId, records } = JSON.parse(await readFile(join(root,'review','review-key.json'),'utf8'));
+    const ballot = {packageId,id:'case',choice:'A',reviewer:'listener',context:'headphones',rationale:'natural spacing'};
+    const scored = await scoreReviews(join(root,'review'),[ballot]);
+    assert.equal(scored[0].preference,records[0].A);
+    await assert.rejects(scoreReviews(join(root,'review'),[ballot,ballot]), /duplicate/);
+    await writeFile(join(root,'review',records[0].files.candidate.file),'changed');
+    await assert.rejects(scoreReviews(join(root,'review'),[ballot]), /digest mismatch/i);
+    await writeFile(path,'changed');
+    await assert.rejects(buildReview([item],join(root,'stale')), /digest mismatch/i);
+  } finally { await rm(root,{recursive:true,force:true}); }
+});
+
+test('decodes observed deletion independently and rejects duplicate or out-of-order video frames', () => {
+  assert.deepEqual(inspectFrameOrder([0,1,4,5],6,[2,4]), {orderValid:true,observedRemovals:[[2,4]]});
+  assert.deepEqual(inspectFrameOrder([0,1,4,5],6,[1,3]), {orderValid:false,observedRemovals:[[2,4]]});
+  assert.equal(inspectFrameOrder([0,1,1,5],6,[2,4]).orderValid, false);
+  assert.equal(inspectFrameOrder([0,4,1,5],6,[2,4]).orderValid, false);
+  assert.equal(inspectFrameOrder([0,1,2],3,null).orderValid, true);
+});
+
+test('each scripted control has its expected result with lossless marker playback', async () => {
+  const { cases, limits } = await loadPairedCases();
+  for (const item of cases.filter(c => !c.natural)) {
+    const source = markerSamples(item);
+    for (const cut of [item.baseline,item.expectedRemoval]) {
+      const [a,b] = cut ?? [0,0];
+      const audio = new Float32Array(source.length-(b-a)*1600);
+      audio.set(source.subarray(0,a*1600));
+      audio.set(source.subarray(b*1600),a*1600);
+      const frames = Array.from({length:audio.length/1600}, (_,i) => i/30);
+      const measured = scoreRender(item,cut,source,audio,frames,limits);
+      assert.equal(measured.technical, cut === item.expectedRemoval ? 'PASS' : 'FAIL', item.id);
+    }
+  }
+});
+
+test('retained audio needs level as well as correlation and a removed marker must not leak back', async () => {
+  const { cases, limits } = await loadPairedCases();
+  const times = n => Array.from({length:n},(_,i) => i/30);
+  const quiet = cases.find(c => c.id === 'quiet-speech');
+  const speech = markerSamples(quiet);
+  const muted = speech.slice();
+  for (let i=27*1600; i<48*1600; i++) muted[i] *= 0.00001;
+  const attenuated = scoreRender(quiet,null,speech,muted,times(quiet.frames),limits);
+  assert.equal(attenuated.technical,'FAIL');
+  assert.ok(attenuated.words[1].correlation > 0.99);
+  assert.equal(attenuated.words[1].retained,false);
+  assert.equal(attenuated.falseRemovals,1);
+
+  const filler = cases.find(c => c.id === 'filler');
+  const source = markerSamples(filler);
+  const [a,b] = filler.expectedRemoval;
+  const leaked = new Float32Array(source.length-(b-a)*1600);
+  leaked.set(source.subarray(0,a*1600));
+  leaked.set(source.subarray(b*1600),a*1600);
+  leaked.set(source.subarray(5*1600,13*1600));
+  const result = scoreRender(filler,[a,b],source,leaked,times(leaked.length/1600),limits);
+  assert.equal(result.technical,'FAIL');
+  assert.equal(result.missedCorrections,1);
+  assert.equal(result.falseRemovals,0);
+  assert.equal(result.residualErrors.length,8);
 });

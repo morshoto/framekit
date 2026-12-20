@@ -1,6 +1,6 @@
 {
   "name": "@morshoto/framekit",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "packageManager": "pnpm@12.18.0",
   "private": false,
   "type": "module",
@@ -42,6 +42,8 @@
     "test:documentation": "node scripts/run-tests-with-isolated-home.mjs documentation",
     "check:workflows": "bash scripts/ci/check-workflows.sh",
     "check:docs": "node scripts/check-docs.mjs",
+    "docs:generate-reference": "tsx scripts/generate-reference-docs.ts",
+    "check:reference-docs": "tsx scripts/generate-reference-docs.ts --check",
     "test:coverage": "c8 --reporter=json-summary --reporter=text --reports-dir=\"${C8_REPORTS_DIR:-coverage}\" pnpm test",
     "test:filler-removal": "node scripts/run-tests-with-isolated-home.mjs filler-removal",
     "benchmark:filler-removal": "tsx scripts/run-filler-removal-benchmark.ts",
