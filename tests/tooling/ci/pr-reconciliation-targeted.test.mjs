@@ -741,3 +741,26 @@ test('privileged PR status job uses pinned actions and only trusted inputs', () 
 	assert.equal(setupNode.with['package-manager-cache'], false);
 	assert.equal(sync.run, 'node scripts/sync-pr-project-status.mjs');
 });
+
+test('issue sync and manual backfill use the same trusted code boundary as PR status', () => {
+	const workflow = load(readFileSync('.github/workflows/assign.yml', 'utf8'));
+	const job = workflow.jobs['sync-project-status'];
+	assert.deepEqual(job.permissions, { contents: 'read' });
+	assert.doesNotMatch(job.if, /pull_request/);
+	assert.match(job.if, /github\.event_name == 'workflow_dispatch'/);
+	assert.match(job.if, /github\.event_name == 'issues'/);
+	assert.equal(job.concurrency['cancel-in-progress'], false);
+	const [guard, checkout, setup, sync] = job.steps;
+	assert.equal(job.steps.length, 4);
+	assert.equal(guard.id, 'token');
+	assert.match(checkout.uses, /^actions\/checkout@[a-f0-9]{40}$/);
+	assert.deepEqual(checkout.with, {
+		repository: '${{ github.repository }}',
+		ref: '${{ github.event.repository.default_branch }}',
+		'persist-credentials': false,
+	});
+	assert.match(setup.uses, /^actions\/setup-node@[a-f0-9]{40}$/);
+	assert.equal(setup.with['package-manager-cache'], false);
+	assert.equal(sync.run, 'node scripts/sync-project-status.mjs');
+	assert.equal(sync.env.FRAMEKIT_PROJECT_TOKEN, '${{ secrets.GH_TOKEN_FRAMEKIT_PRJ }}');
+});
