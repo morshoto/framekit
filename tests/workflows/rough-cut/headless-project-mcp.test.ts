@@ -5781,6 +5781,16 @@ test("headless rhythm uses the registered signal, reuses immutable observations 
     assert.equal(second.cacheHit, true);
     assert.deepEqual(second.analysisRef, first.analysisRef);
     assert.deepEqual(payload(await client.callTool({ name: "headless.project.inspect", arguments: { projectId } })).timeline, registered.project.timeline);
+    if (name === "clicks.wav") {
+      const shifted = emptyTimeline();
+      shifted.project.id = "shifted-origin";
+      shifted.resources = [{ ...registered.resource, sourceRange: {
+        start: { value: "1", timescale: "10" }, duration: { value: "4", timescale: "1" },
+      } }];
+      payload(await client.callTool({ name: "headless.project.create", arguments: { timeline: shifted } }));
+      const result = payload(await client.callTool({ ...request, arguments: { ...request.arguments, projectId: shifted.project.id } }));
+      assert.deepEqual(result, { status: "UNAVAILABLE", reason: "UNSUPPORTED_RESOURCE_ORIGIN" });
+    }
     if (name === "silence.wav") {
       await writeFile(sourcePath, "changed");
       assert.equal((await client.callTool(request)).isError, true);
