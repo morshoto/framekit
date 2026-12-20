@@ -103,9 +103,11 @@ successful_run_count=$(printf '%s\n' "$workflow_json" | node -e '
 if [[ "$successful_run_count" == 0 && "$scope" == artifact-only && -n "$tag_commit_sha" ]]; then
   recovery_dir=$(mktemp -d)
   trap 'rm -rf "$recovery_dir"' EXIT
-  run_ids=$(gh run list --repo "$repo" --workflow release.yml --event workflow_dispatch \
-    --branch main --status success --limit 30 --json databaseId,displayTitle \
-    --jq ".[] | select(.displayTitle == \"Release $tag\" or .displayTitle == \"Resume pending release\") | .databaseId")
+  # Query unfiltered pages so unrelated newer dispatches cannot hide a recovery.
+  run_ids=$(gh api --paginate "repos/$repo/actions/workflows/release.yml/runs?per_page=100" \
+    --jq ".workflow_runs[] | select(.head_branch == \"main\" and .event == \"workflow_dispatch\" and
+      .status == \"completed\" and .conclusion == \"success\" and
+      (.display_title == \"Release $tag\" or .display_title == \"Resume pending release\")) | .id")
   while read -r run_id; do
     [[ "$run_id" =~ ^[0-9]+$ ]] || continue
     if gh run download "$run_id" --repo "$repo" --name "release-provenance-$run_id" --dir "$recovery_dir/$run_id" &&

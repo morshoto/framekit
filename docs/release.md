@@ -168,6 +168,12 @@ the artifact-first verdict. Review and release approval are still required.
 For a routine failure, use **Re-run failed jobs** on the original Release
 run. It retains the resolved target and reuses artifacts from successful jobs.
 
+A workflow rollback leaves existing tags and drafts intact. Keep the
+version-specific distribution checks in place across rollbacks. Before any
+retry, confirm that the workflow revision still resolves the intended tag and
+commit to the approved scope. If it does not, stop and restore the policy
+before resuming. Older workflows can select Native packaging for v0.3.3.
+
 After workflow fixes land on `main`, use **Resume pending release** from the
 Release workflow's **Run workflow** menu. Select `main` and leave the tag
 field blank. Recovery requires exactly one draft with an existing stable tag

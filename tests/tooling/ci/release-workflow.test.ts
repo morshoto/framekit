@@ -774,7 +774,9 @@ case "$*" in
   api*ref/tags*) echo '{}' ;;
   "release view"*) printf '%s' "$RELEASE" ;;
   "run list"*"--commit"*) echo '[]' ;;
-  "run list"*"Resume pending release"*) echo 56; echo 42 ;;
+  # The matching recovery is on the next page after unrelated dispatches.
+  "run list"*"--limit 30"*) echo 56 ;;
+  "api --paginate repos/mock/project/actions/workflows/release.yml/runs?per_page=100"*"Resume pending release"*) echo 56; echo 42 ;;
   "run download"*)
     for dir in "$@"; do :; done
     mkdir -p "$dir"
