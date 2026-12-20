@@ -124,10 +124,15 @@ test('FFmpeg setup verifies cached pairs and retries cold installs without trust
     RUNNER_TEMP=$(mktemp -d)
     HOME="$RUNNER_TEMP/home"
     SYS_BIN="$RUNNER_TEMP/sys-bin"
+    CLEAN_BIN="$RUNNER_TEMP/clean-bin"
     GITHUB_PATH="$RUNNER_TEMP/path"
     GITHUB_STEP_SUMMARY="$RUNNER_TEMP/summary"
-    mkdir -p "$HOME/.cache/framekit/ffmpeg/bin" "$SYS_BIN"
+    mkdir -p "$HOME/.cache/framekit/ffmpeg/bin" "$SYS_BIN" "$CLEAN_BIN"
     touch "$GITHUB_PATH" "$GITHUB_STEP_SUMMARY"
+    for cmd in bash env date rm mkdir chmod uname cat dirname basename awk sort grep test; do
+      target=$(command -v "$cmd" || true)
+      if [[ -n "$target" ]]; then ln -s "$target" "$CLEAN_BIN/$cmd"; fi
+    done
     printf '#!/usr/bin/env bash\nexit 1\n' > "$HOME/.cache/framekit/ffmpeg/bin/ffmpeg"
     printf '#!/usr/bin/env bash\nexit 1\n' > "$HOME/.cache/framekit/ffmpeg/bin/ffprobe"
     chmod +x "$HOME/.cache/framekit/ffmpeg/bin/ffmpeg" "$HOME/.cache/framekit/ffmpeg/bin/ffprobe"
@@ -140,7 +145,7 @@ test('FFmpeg setup verifies cached pairs and retries cold installs without trust
       fi
     }
     uname() { echo Darwin; }
-    PATH="$SYS_BIN:/usr/bin:/bin"
+    PATH="$SYS_BIN:$CLEAN_BIN"
     ${script}
     test ! -e "$HOME/.cache/framekit/ffmpeg"
     ! grep -q "framekit/ffmpeg" "$GITHUB_PATH"
