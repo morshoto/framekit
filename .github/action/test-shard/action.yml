@@ -1,0 +1,58 @@
+name: Deterministic test partition
+description: Run one verified partition of the full reviewed test inventory.
+inputs:
+  node-version:
+    description: Contributor Node.js version.
+    required: true
+  index:
+    description: One-based worker number.
+    required: true
+  count:
+    description: Number of required workers.
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/action/setup
+      with:
+        node-version: ${{ inputs.node-version }}
+    - uses: ./.github/action/setup-ffmpeg
+    - name: Run reviewed partition
+      id: partition
+      shell: bash
+      env:
+        SHARD_INDEX: ${{ inputs.index }}
+        SHARD_COUNT: ${{ inputs.count }}
+        NODE_V8_COVERAGE: ${{ github.workspace }}/artifacts/test-results/v8
+        FRAMEKIT_TEST_REPORT_DIR: artifacts/test-results
+        FRAMEKIT_HEADLESS_RELEASE_GATE_EVIDENCE_DIR: artifacts/headless-release-gate/${{ github.run_id }}
+        FRAMEKIT_HEADLESS_RELEASE_GATE_CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      run: node scripts/ci/run-test-shards.mjs run "$SHARD_COUNT" "$SHARD_INDEX"
+
+    - name: Pack V8 coverage
+      if: always()
+      shell: bash
+      env:
+        SHARD_INDEX: ${{ inputs.index }}
+        SHARD_COUNT: ${{ inputs.count }}
+      run: node scripts/ci/shard-coverage.mjs pack "$SHARD_INDEX" "$SHARD_COUNT"
+
+    - name: Upload partition evidence
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      with:
+        name: deterministic-shard-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.index }}
+        path: |
+          artifacts/test-results/*.json
+          artifacts/test-results/*.xml
+          artifacts/test-results/*.gz
+        if-no-files-found: error
+        retention-days: 14
+
+    - name: Upload headless release evidence from its owning worker
+      if: ${{ always() && steps.partition.outputs.release == 'true' }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      with:
+        name: trial-headless-release-gate-${{ github.run_id }}
+        path: artifacts/headless-release-gate/${{ github.run_id }}
+        if-no-files-found: error

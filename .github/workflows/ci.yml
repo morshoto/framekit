@@ -51,6 +51,67 @@ jobs:
       - name: Verify benchmark report semantics
         run: node --test scripts/benchmarks/packaged-runtime/report.test.mjs
 
+  test-shards:
+    name: Unit / integration tests (worker ${{ matrix.index }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        index: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/action/test-shard
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          index: ${{ matrix.index }}
+          count: ${{ strategy.job-total }}
+
+  test-aggregate:
+    name: Unit / integration tests (aggregate)
+    runs-on: ubuntu-latest
+    needs: test-shards
+    if: always()
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/action/test-aggregate
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          result: ${{ needs.test-shards.result }}
+          count: '4'
+
+  test-compare:
+    name: Reconcile parallel and single runs
+    runs-on: ubuntu-latest
+    needs: [test, test-aggregate]
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: deterministic-tests-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/reference
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: deterministic-aggregate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/test-results
+      - name: Compare counts, per-file completions, skip reasons and coverage
+        env:
+          FRAMEKIT_HEADLESS_RELEASE_GATE_CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          node scripts/ci/run-test-shards.mjs compare 4 artifacts/reference
+          node scripts/ci/shard-coverage.mjs compare artifacts/reference/coverage
+
   docs-changes:
     name: Detect docs changes
     runs-on: ubuntu-latest
@@ -192,7 +253,7 @@ jobs:
 
   ci-passed:
     name: CI passed
-    needs: [lint, test, nix-fixture, consumer-runtime, swift, docs-changes, docs-foundation, docs-export]
+    needs: [lint, test, test-shards, test-aggregate, test-compare, nix-fixture, consumer-runtime, swift, docs-changes, docs-foundation, docs-export]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

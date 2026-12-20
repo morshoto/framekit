@@ -48,7 +48,7 @@ test("positioned titles export height-normalized transforms with explicit native
 });
 
 
-test("positioned title export conforms to the installed FCPXML DTD", { skip: !existsSync("/Applications/Final Cut Pro.app/Contents/Frameworks/Interchange.framework/Versions/A/Resources/FCPXMLv1_11.dtd") }, async () => {
+test("positioned title export conforms to the installed FCPXML DTD", { skip: existsSync("/Applications/Final Cut Pro.app/Contents/Frameworks/Interchange.framework/Versions/A/Resources/FCPXMLv1_11.dtd") ? false : "requires installed Final Cut Pro FCPXML 1.11 DTD" }, async () => {
   const dir = await mkdtemp(join(tmpdir(), "framekit-positioned-title-"));
   try {
     const path = join(dir, "positioned.fcpxml");

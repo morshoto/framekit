@@ -49,6 +49,22 @@ skip reasons. Coverage includes unvisited source files and has no global
 threshold. Compact JSON/JUnit/coverage artifacts retain provenance and failing
 seed diagnostics; raw V8 temporary data is not uploaded.
 
+The parallel validation trial also runs four required workers on the same
+checkout. The repository's reviewed inventory defines membership. Workers
+assign longer measured files first to the least-loaded partition, breaking
+ties by path and worker number. New or unmeasured files use the median
+duration. For a weights refresh, pass all `all-timings.json` paths from one
+successful attempt to `node scripts/ci/test-weights.mjs`, then review the
+output before replacing `scripts/ci/test-weights.json`.
+
+Each worker retains JUnit, JSON, file timings and a compressed subset of V8
+records for the configured coverage paths. The aggregate checks the exact
+selection against Node file completions, revision, attempt, totals and
+reviewed skip reasons. A separate comparison verifies the same test counts,
+skip reasons, coverage locations and package reports against the single
+run. Rerun all jobs together after a failure. Artifacts from different
+attempts cannot be combined. Local `pnpm run test` remains a single run.
+
 Use `pnpm test --file <reviewed-test-path> --test-name-pattern <regex>` or
 `pnpm run test:watch --file <reviewed-test-path>` for isolated focused feedback.
 See the [suite commands, responsibility layout, and discovery boundaries](../tests/README.md)
