@@ -218,12 +218,24 @@ test("consumer doctor rejects dangling state links and accepts directory links",
   }
 });
 
-test("consumer doctor probes the configured render executables", posixProbeFixture, async () => {
+async function prepareVersionProbe(home: string, file: string) {
   const { writeFile } = await import("node:fs/promises");
+  const executable = join(home, file);
+  await writeFile(executable, "#!/bin/sh\n[ \"$1\" = -version ]\n", { mode: 0o755 });
+  // First execution of a new script can stall on macOS. Verify the negative
+  // control during setup so the doctor still has its normal 1.5 s deadline.
+  const control = spawnSync(executable, ["-fixture-check"], {
+    env: { HOME: home, PATH: home }, stdio: "ignore", timeout: 5_000,
+  });
+  assert.equal(control.error, undefined);
+  assert.equal(control.status, 1, "version probe must reject other arguments");
+}
+
+test("consumer doctor probes the configured render executables", posixProbeFixture, async () => {
   const home = await mkdtemp(join(tmpdir(), "framekit-private-bin-"));
   try {
     for (const file of ["configured-encoder", "configured-probe"]) {
-      await writeFile(join(home, file), "#!/bin/sh\n[ \"$1\" = -version ]\n", { mode: 0o755 });
+      await prepareVersionProbe(home, file);
     }
     const result = spawnSync(process.execPath, ["bin/framekit.mjs", "doctor", "runtime", "--json"], {
       cwd: repositoryRoot, env: {
@@ -273,7 +285,7 @@ test("consumer doctor times out a nonresponsive version probe and discards its o
       "#!/bin/sh", "trap '' TERM", "printf 'private-probe-output'",
       '(/bin/sleep 2; printf "survived" > "$HOME/mock-probe-survived") &', "wait", "",
     ].join("\n"), { mode: 0o755 });
-    await writeFile(join(home, "ffprobe"), "#!/bin/sh\n[ \"$1\" = -version ]\n", { mode: 0o755 });
+    await prepareVersionProbe(home, "ffprobe");
     const result = spawnSync(process.execPath, ["bin/framekit.mjs", "doctor", "runtime", "--json"], {
       cwd: repositoryRoot, env: { HOME: home, PATH: home }, encoding: "utf8", timeout: 6_000,
     });
