@@ -15,6 +15,16 @@ export class MusicRhythmIndex {
   private writing = Promise.resolve();
   constructor(readonly index: SemanticMediaIndexStore, readonly artifacts: AnalysisArtifactStore, readonly analyzer: RhythmAnalyzer) {}
 
+  async readPinned(source: MediaSourceIdentity, revision: ProjectSnapshot["revision"], artifactDigest: string) {
+    const record = await this.index.load(source);
+    if (!record?.rhythm || digest(record) !== artifactDigest) throw new Error("ANALYSIS_STALE: rhythm index changed");
+    const context = { kind: "rhythm" as const, source, provider: await this.analyzer.descriptor(), revision, range: record.rhythm.coverage };
+    const ref: AnalysisRef<"rhythm"> = { ...context, analysisRevision: record.analysisRevision, schemaVersion: 1, artifactDigest };
+    const verified = await verifyAnalysisEvidence(this.artifacts, ref, context, verifyLocalMediaSource);
+    if (verified.status !== "verified") throw new Error("ANALYSIS_STALE: " + verified.reason);
+    return { ref, rhythm: record.rhythm };
+  }
+
   async analyze(project: ProjectSnapshot, source: MediaSourceIdentity, validate: () => Promise<void>, signal?: AbortSignal) {
     const check = async () => {
       signal?.throwIfAborted();
