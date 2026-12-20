@@ -1229,6 +1229,39 @@ operation's selected path. Unsupported operations return a structured
 unavailable result. The headless path does not launch, activate, or focus
 Final Cut Pro.
 
+### Narration, music ducking and a timed chime
+
+For a local review on macOS, install an appropriate voice, set
+`FRAMEKIT_TTS_PROVIDER=say` and `FRAMEKIT_TTS_VOICE=Samantha` (or another installed
+voice) in the server environment and restart it. Narration is unavailable by
+default. Check the voice license before use or distribution. Framekit grants
+no rights to system voices. FFmpeg is required for decoding and rendering.
+
+1. Call `audio.generate` with `{"kind":"narration","text":"Welcome back.","wordsPerMinute":160}`
+   (1–600 plain text characters, 100–250 words/minute, up to 60 seconds).
+   For a half-second procedural effect, call it with `{"kind":"chime"}`.
+   Review each local WAV and its adjacent provenance file. These remain in
+   the server state directory. Narration provenance includes the voice,
+   synthesis rate and SHA-256 of the text. Treat the recording and digest
+   as sensitive. Generation alone does not register media.
+2. Pass each `sourcePath` and its `outputDigest` as `expectedDigest` to
+   `headless.media.register` with the project ID and latest revision.
+   Register the music bed the same way. Keep the source files available.
+3. In a single `headless.edit.approved-preview`, insert a registered
+   `role: "audio"` narration with ID `voice`, then a `role: "music"` bed on
+   another positive track. Set this field on the music occurrence:
+   `"ducking":{"narrationId":"voice","attackMs":400,"holdMs":200,"releaseMs":500,"reductionDb":12}`.
+   Insert the chime as a separate `audio` occurrence with its own start
+   time and track. Check timings and gain before approving, then render.
+
+The bed ramps down linearly in dB before the narration, stays reduced for
+its full placed duration plus the hold, and returns to its static gain.
+Allow room for both ramps. Attack and release are 1–5000 ms, hold is
+0–5000 ms and reduction is greater than 0 through 60 dB. Ducking follows
+one occurrence per bed, including any pauses. A peak limiter protects
+the mixed signal. Check the encoded result for peaks and intelligibility.
+This envelope is headless-only and cannot be exported to FCPXML.
+
 ## Connect Codex
 
 The Codex plugin starts the published Framekit package; it does not install the

@@ -322,4 +322,22 @@ test("decoded review binds approvals, finds defects, rechecks and restores an ex
   assert.ok(!clean.report.unsupported.includes("output-audio"));
   assert.ok(clean.report.unsupported.includes("caption-timing"));
   await call("headless.render.analyze",{...clean.args,approved:true},/INPUT_INVALID/);
+
+  // Rough-cut renders a preview before the committed project store reorders JSON keys.
+  const roughTarget = { projectId: "rough-review", sequenceId };
+  const created = await call("headless.project.create",{ timeline: { ...timeline, project:{...timeline.project,id:roughTarget.projectId} } });
+  const registered = await call("headless.media.register",{projectId:roughTarget.projectId,sourcePath:source,expectedRevision:created.timeline.revision});
+  const rough = {...roughTarget, plan:{planner:{id:"framekit.rough-cut",version:1},revision:registered.project.timeline.revision,
+    query:{query:"demo"},shots:[{order:1,sourceIdentity:{mediaId:registered.resource.id,source,sourceDigest:registered.resource.sourceDigest,
+      mediaKind:"video",duration:6},range:{start:3,end:5},confidence:1,matchedProperties:["selected"],rationale:"selected"}],warnings:[]},
+    render:{outputPath:join(home,"rough.mp4"),format:"mp4",width:320,height:180,frameRate:{value:"30",timescale:"1"}}};
+  const {planDigest} = await call("headless.rough-cut.preview",rough);
+  const committed = await call("headless.rough-cut.execute",{...rough,approved:true,planDigest});
+  const current = {...roughTarget,expectedRevision:committed.after.timeline.revision};
+  const roughBrief = await call("headless.brief.create",{...current,brief:{...brief,sourceCoverage:[],requiredContent:[]}});
+  const accepted = await call("headless.brief.accept",{...current,expectedDigest:roughBrief.record.digest,confirmed:true});
+  const measured = await call("headless.render.analyze",{...current,renderId:committed.render.renderId});
+  assert.equal(measured.binding.planDigest,planDigest);
+  assert.equal(measured.binding.timelineDigest,accepted.record.projectBinding.timelineDigest);
+  assert.equal(measured.mappings[0].sourceStartFrame,90);
 });

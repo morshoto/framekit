@@ -77,11 +77,16 @@ export class HeadlessRenderReview {
     const timeline = outcome.plan?.timeline,
       path = outcome.render?.output?.path;
     const approval = timeline && this.approvals.get(approvalKey(timeline));
+    // Rough-cut renders the preview before the store serializes its committed
+    // project. Compare values including revision, then hash the store's exact
+    // ordering used by the accepted brief. The render receipt remains byte-bound.
+    const current = await projects.open(input.projectId);
     if (
       !approval ||
       !timeline ||
       !path ||
-      digest(timeline) !== binding.timelineDigest ||
+      !isDeepStrictEqual(timeline, current.timeline) ||
+      digest(current.timeline) !== binding.timelineDigest ||
       this.renders.get(renderId) !== digest(record.outcome)
     )
       unavailable("Use a render and approved edit from this server session.");
