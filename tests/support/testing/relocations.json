@@ -2598,7 +2598,7 @@
       "'release verification allows npm validation time to complete'",
       "'release verification treats authenticated npm validation as pending'",
       "'release lifecycle status requests have a bounded timeout'",
-      "'release lifecycle status parsing falls back on malformed responses'",
+      "'release lifecycle rejects malformed responses and permits explicit registry fallback'",
       "'release retries tolerate a duplicate npm publish after a visibility race'",
       "'release workflow validates the built MCP server version before publishing'",
       "'release documentation provides the exact npm trust command'",
