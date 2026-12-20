@@ -221,6 +221,11 @@ const analysisRefSchema = z.object({ schemaVersion: z.literal(1), kind: z.enum([
   provider: evidenceProviderSchema, revision: revisionValueSchema, range: evidenceRangeSchema, artifactDigest: z.string().regex(/^sha256:[a-f0-9]{64}$/),
   analysisRevision: revisionValueSchema }).strict();
 const boundInputs = "Copy each supplied top-level value verbatim. If the client substitutes named bindings, retain each quoted binding as the entire value, even for objects and arrays. The client must expand them before MCP validation.";
+const pausePolicySchema = z.object({
+    minimumGapSeconds: z.number().positive().max(60), targetPauseSeconds: z.number().positive().max(60),
+    includeHesitations: z.boolean().optional(),
+    protectedRanges: z.array(z.object({ start: z.number().nonnegative(), end: z.number().positive() }).strict()).max(100).optional(),
+  }).strict();
 const decisionPlanSchema = {
   projectId: z.string().min(1), timelineId: z.string().min(1), occurrenceId: z.string().min(1),
   revision: revisionValueSchema.describe("Use the entire inspected revision, never just its id. A client binding for revision already includes id, sequence and timestamp."),
@@ -228,13 +233,11 @@ const decisionPlanSchema = {
   vadRef: analysisRefSchema.optional().describe("Include the complete pinned VAD reference when supplied."),
   audioRef: analysisRefSchema.optional().describe("Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference."),
   pauseMarginSeconds: z.number().min(0.1).max(0.2).optional(),
-  pausePolicy: z.object({
-    minimumGapSeconds: z.number().positive().max(60), targetPauseSeconds: z.number().positive().max(60),
-    includeHesitations: z.boolean().optional(),
-    protectedRanges: z.array(z.object({ start: z.number().nonnegative(), end: z.number().positive() }).strict()).max(100).optional(),
-  }).strict().optional().describe("Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds."),
+  pausePolicy: pausePolicySchema.optional().describe("Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds."),
   includeFillerObservations: z.boolean().optional(),
-  takeReview: z.object({ selection: z.object({groupId:z.string().regex(/^sha256:[a-f0-9]{64}$/),
+  takeReview: z.object({
+    pacing: pausePolicySchema.optional().describe("With a selected removal, review the new pause and any extra quiet frames as one cut."),
+    selection: z.object({groupId:z.string().regex(/^sha256:[a-f0-9]{64}$/),
     action:z.enum(["keep-all","reject","retain-first","retain-second","remove-filler"])}).strict().optional() })
     .strict().optional().describe("Compare pinned takes, corrections and fillers. Choose one current group action before previewing a removal."),
   cutRefinement: z.object({ guardFrames: z.number().int().min(1).max(30), maxAdjustmentFrames: z.number().int().min(0).max(300) })
@@ -2738,7 +2741,9 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     const after = await service.open(input.projectId);
     if (!samePreviewBase(after.timeline, preview.before.timeline)) throw new Error("STALE_DECISION_PLAN: project changed during preview");
     return { originalRange: decision.refinement?.original ?? decision.range,
-      result: { scope: "headless-preview", planDigest, candidateIndex, preview, notice: "Review only; this is not approval or native editing." } };
+      result: { scope: "headless-preview", planDigest, candidateIndex, preview,
+        ...(decision.kind === "agent-cut" && decision.pacing ? {pacing:decision.pacing} : {}),
+        notice: "Review only; this is not approval or native editing." } };
   };
   registerValidatedTool(server, "headless.decision.preview-cut", {
     description: `Preview one reviewed cut in a contiguous headless primary storyline without executing it. ${decisionPreviewHint}`,

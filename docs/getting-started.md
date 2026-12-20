@@ -384,8 +384,22 @@ or `remove-filler` action. Keeping and rejecting preserve the timeline.
 An explicit change of choice cancels the prior pending preview for this group.
 A selected removal produces at most one `agent-cut` for a fresh preview and
 separate approval. Review the surviving words and both edges before editing.
-Use a separate plan for pause or manual proposals. More than 100 comparisons
-require a smaller occurrence.
+More than 100 comparisons require a smaller occurrence.
+
+For a single take or filler removal, optionally add
+`takeReview.pacing: { minimumGapSeconds: 1, targetPauseSeconds: 0.5 }`
+beside `selection`. These example seconds apply only to the two gaps that
+join after removal. The default preserves within-sentence hesitations.
+Set `includeHesitations: true` for ordinary pauses within a thought and mark
+deliberate breaks with `protectedRanges` in original sequence seconds.
+Breaths, emphasis cues, music, uncertain speech or missing decoded evidence
+keep the take-only timing. If a protected range overlaps the take itself,
+the plan is unavailable. Read the returned `pacing` on the cut and preview.
+It shows the neighboring words, take-only removal, gap before and after
+shortening, extra silence removed and total downstream shift in seconds.
+A negative shift moves later material earlier. Review and approve the single
+combined range once. Do not apply the take-only range separately. Other
+pauses or manual proposals still require a separate plan.
 
 To review an agent-suggested range, provide `agentCutProposals` with exact
 sequence `startTime`, `durationTime`, a rationale and an `intent` of `silence`,

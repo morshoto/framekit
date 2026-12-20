@@ -4513,6 +4513,10 @@ test("approved reviewed headless cut executes once and independently reads back"
       takeReview:{selection:{groupId:"sha256:"+"a".repeat(64),action:"retain-first"}}}}));
     assert.equal(missing.status,"unavailable");
     assert.match(missing.reason,/TAKE_SELECTION_STALE/);
+    const noSelection = payload(await client.callTool({name:"headless.decision.plan",arguments:{...input,
+      takeReview:{pacing:{minimumGapSeconds:1,targetPauseSeconds:0.4}}}}));
+    assert.equal(noSelection.status,"unavailable");
+    assert.match(noSelection.reason,/TAKE_SELECTION_INVALID/);
     const invalidTake = await client.callTool({name:"headless.decision.plan",arguments:{...input,
       takeReview:{selection:{groupId:"sha256:"+"b".repeat(64),action:"remove-all"}}}});
     assert.equal(invalidTake.isError,true);
