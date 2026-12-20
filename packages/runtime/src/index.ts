@@ -62,3 +62,5 @@ export * from "./audio/music-rhythm.js";
 export * from "./audio/music-index.js";
 export * from "./audio/music-search.js";
 export * from "./audio/music-library.js";
+export * from "./audio/generate-asset.js";
+export * from "./audio/ducking.js";

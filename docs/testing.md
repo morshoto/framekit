@@ -30,6 +30,19 @@ is reported as incomplete. Reports distinguish the tested merge commit from
 the PR head. Workflow summaries and failure artifacts describe fixture or shim
 evidence without claiming headed Final Cut proof.
 
+The deterministic job summary measures setup, simulation, tests, coverage and
+report upload. Its `*-timings.json` artifact includes process wall time or a
+missing reason for every selected file. Summed cases may overlap and exclude
+startup. Keep the runner image, tested SHA and attempt with each observation.
+
+With authenticated GitHub CLI, run `node scripts/ci/pr-test-latency.mjs RUN_ID ...`
+from the repository. Preselect consecutive completed PR checks, retain every
+attempt and compare successful first attempts excluding tagpr releases. Report
+the sample size, median and nearest-rank P95. Gate time spans the first unit /
+integration job start through the last test result including aggregation. Queue
+time is creation to first test start. CI passed is measured from creation.
+Runner seconds sum active jobs including overlaps, excluding skipped jobs.
+
 PR summaries also expose per-package branch-coverage baselines, critical
 persistence/recovery files, slow-test timings, and reviewed platform/opt-in
 skip reasons. Coverage includes unvisited source files and has no global
@@ -1006,6 +1019,28 @@ reviews, ties, uncertainty and disagreements. Keep media and ballots local.
 To combine multiple local runs before voting, run
 `node "$bench/paired-review.mjs" NEW_REVIEW RUN1/review-cases.json RUN2/review-cases.json`
 with unique case IDs. That creates a new randomization and requires new ballots.
+
+### Blind source selection
+
+Freeze source hashes, required events, acceptable alternatives, exclusions,
+timing tolerances and transfer criteria outside the editing agent's inputs.
+Give each trial only its brief and shuffled opaque local sources. Preserve
+the initial proposal, approved revision and any manual rescue separately.
+Use `scripts/benchmarks/ai-editing/selection-quality.mjs` offline to compare
+event queries at ranks 1 and 3 (matching source and temporal IoU ≥ 0.30),
+quality intervals by union duration, and half-open selections against protected
+and allowed ranges. Record unsupported checks and missing answers explicitly.
+
+For untransformed straight cuts, provide a local JSON object with an
+`output` path and ordered approved `shots`. Each shot has a source basename
+`file`, its independently pinned `sha256`, and `start` and `end` in seconds.
+Run `node scripts/benchmarks/ai-editing/inspect-selection.mjs SOURCE_DIR APPROVED_SHOTS.json`
+with FFmpeg and FFprobe on trusted local files. Each file must contain one
+zero-origin audio/video pair at 24 fps for up to 60 seconds. The comparison
+checks timestamps, decoded frame differences and unmixed sound. Adjacent
+frames may be indistinguishable. The result cannot establish a unique source
+for duplicates or assess creative quality. Review naturalness, action coverage,
+coherence and brief fit separately. Keep footage and responses local.
 
 ### Natural speech and paced joins
 

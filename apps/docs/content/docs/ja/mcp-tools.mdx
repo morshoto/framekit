@@ -1,9 +1,9 @@
 {/* 出荷される MCP ツールスキーマと CLI コマンド定義から自動生成されています。更新するには `pnpm run docs:generate-reference` を実行してください。 */}
-{/* English SHA-256: f145036be2e94cc68c20674524ee93709db7fe28532e5be7bae81d363453922f */}
+{/* English SHA-256: 95b54c6dee67ed33c594a4198460f7662fbd11c603ed0a6b3ccd10e3575147bf */}
 
 ## 利用可能な機能を調べる
 
-現在の Framekit MCP サーバーは **163 tools**（18 グループ）を公開しています。まず `connection.status` で接続を診断し、`editor.inspect` でバックエンドの機能を調べ、`editing.route` で目的の操作に使える経路を確認してください。`CAPABILITY_UNAVAILABLE` は選択した操作が利用できないことを示します。
+現在の Framekit MCP サーバーは **164 tools**（18 グループ）を公開しています。まず `connection.status` で接続を診断し、`editor.inspect` でバックエンドの機能を調べ、`editing.route` で目的の操作に使える経路を確認してください。`CAPABILITY_UNAVAILABLE` は選択した操作が利用できないことを示します。
 
 操作を選ぶ前に[ヘッドレス編集](/ja/docs/headless-editing/)と [Final Cut Pro](/ja/docs/final-cut-pro/) を参照してください。
 
@@ -12,7 +12,7 @@
 | グループ | 件数 | ツール |
 | --- | --- | --- |
 | アーティファクト (artifact) | 11 | [`artifact.edit`](#artifactedit), [`artifact.edit.diff`](#artifacteditdiff), [`artifact.edit.execute`](#artifacteditexecute), [`artifact.edit.preview`](#artifacteditpreview), [`artifact.edit.undo`](#artifacteditundo), [`artifact.edit.verify`](#artifacteditverify), [`artifact.inspect`](#artifactinspect), [`artifact.publish`](#artifactpublish), [`artifact.publish.execute`](#artifactpublishexecute), [`artifact.publish.preview`](#artifactpublishpreview), [`artifact.publish.status`](#artifactpublishstatus) |
-| オーディオ (audio) | 4 | [`audio.analyze`](#audioanalyze), [`audio.noise.analyze`](#audionoiseanalyze), [`audio.noise.reduce.execute`](#audionoisereduceexecute), [`audio.noise.reduce.preview`](#audionoisereducepreview) |
+| オーディオ (audio) | 5 | [`audio.analyze`](#audioanalyze), [`audio.generate`](#audiogenerate), [`audio.noise.analyze`](#audionoiseanalyze), [`audio.noise.reduce.execute`](#audionoisereduceexecute), [`audio.noise.reduce.preview`](#audionoisereducepreview) |
 | カラー (color) | 2 | [`color.correction.execute`](#colorcorrectionexecute), [`color.correction.preview`](#colorcorrectionpreview) |
 | 接続 (connection) | 1 | [`connection.status`](#connectionstatus) |
 | コンテキスト (context) | 2 | [`context.changes`](#contextchanges), [`context.inspect`](#contextinspect) |
@@ -279,6 +279,25 @@ Analyze loudness, true peak, and silence. For headless registered WAV/MP3 use mo
   "tool": "audio.analyze",
   "arguments": {
     "mediaId": "<mediaId>"
+  }
+}
+```
+
+### `audio.generate`
+
+Prepare a local narration WAV with a configured provider, or generate a starter chime. Inspect its digest and provenance, then register sourcePath using headless.media.register. Generation does not change the project.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `kind` | `"chime" \| "narration"` | はい | — |
+| `text` | `string` | いいえ | Required for narration only. Up to 600 plain text characters. |
+| `wordsPerMinute` | `integer` | いいえ | Required for narration only. Integer from 100 to 250. |
+
+```json
+{
+  "tool": "audio.generate",
+  "arguments": {
+    "kind": "chime"
   }
 }
 ```
@@ -2361,7 +2380,7 @@ Preview Timeline IR operations against the current headless revision without cha
 | `projectId` | `string` | はい | — |
 | `sequenceId` | `string` | はい | — |
 | `expectedRevision` | `object` | はい | — |
-| `operations` | `unknown[]` | はい | Ordered Timeline IR operations. Check each type with editing.route using timeline.edit and editType. |
+| `operations` | `unknown[]` | はい | Ordered Timeline IR operations. Check each type with editing.route using timeline.edit and editType. To duck music, insert an audio narration and a music occurrence with ducking \{narrationId, attackMs, holdMs, releaseMs, reductionDb\}. Insert timed audio effects on separate lanes. |
 
 ```json
 {
@@ -2610,6 +2629,7 @@ Register a local file in an existing headless project. This writes a revision wi
 | --- | --- | --- | --- |
 | `projectId` | `string` | はい | — |
 | `sourcePath` | `string` | はい | Local media file accessible to the server. |
+| `expectedDigest` | `string` | いいえ | Reject changed files before registration. Pass outputDigest from audio.generate. |
 | `expectedRevision` | `object` | いいえ | Copy the current revision from headless.project.inspect with its id, sequence and timestamp unchanged. Refresh after every write. |
 
 ```json

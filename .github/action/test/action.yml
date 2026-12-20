@@ -11,11 +11,21 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Mark setup start
+      if: ${{ always() && inputs.validation-level == 'deterministic' }}
+      shell: bash
+      run: echo "setup $(date +%s)" >> "$RUNNER_TEMP/framekit-phase-times"
+
     - uses: ./.github/action/setup
       with:
         node-version: ${{ inputs.node-version }}
 
     - uses: ./.github/action/setup-ffmpeg
+
+    - name: Mark simulation start
+      if: ${{ always() && inputs.validation-level == 'deterministic' }}
+      shell: bash
+      run: echo "simulation $(date +%s)" >> "$RUNNER_TEMP/framekit-phase-times"
 
     - name: Validate test mode
       shell: bash
@@ -60,6 +70,11 @@ runs:
         if-no-files-found: error
         retention-days: 14
 
+    - name: Mark test start
+      if: ${{ always() && inputs.validation-level == 'deterministic' }}
+      shell: bash
+      run: echo "test $(date +%s)" >> "$RUNNER_TEMP/framekit-phase-times"
+
     - name: Run unit and integration tests
       id: deterministic-tests
       if: ${{ inputs.validation-level != 'fast' }}
@@ -71,6 +86,11 @@ runs:
         FRAMEKIT_HEADLESS_RELEASE_GATE_CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       run: pnpm run test
 
+    - name: Mark coverage start
+      if: ${{ always() && inputs.validation-level == 'deterministic' }}
+      shell: bash
+      run: echo "coverage $(date +%s)" >> "$RUNNER_TEMP/framekit-phase-times"
+
     - name: Report package branch coverage
       if: ${{ always() && inputs.validation-level != 'fast' }}
       shell: bash
@@ -78,6 +98,11 @@ runs:
         FRAMEKIT_COVERAGE_TEST_OUTCOME: ${{ steps.deterministic-tests.outcome }}
         FRAMEKIT_HEADLESS_RELEASE_GATE_CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       run: pnpm run coverage:report
+
+    - name: Mark upload start
+      if: ${{ always() && inputs.validation-level == 'deterministic' }}
+      shell: bash
+      run: echo "upload $(date +%s)" >> "$RUNNER_TEMP/framekit-phase-times"
 
     - name: Upload deterministic test results
       if: ${{ always() && inputs.validation-level != 'fast' }}
@@ -90,6 +115,19 @@ runs:
           artifacts/test-results/coverage/
         if-no-files-found: warn
         retention-days: 14
+
+    - name: Summarize deterministic phase timings
+      if: ${{ always() && inputs.validation-level == 'deterministic' }}
+      shell: bash
+      run: |
+        echo "end $(date +%s)" >> "$RUNNER_TEMP/framekit-phase-times"
+        {
+          echo "### Deterministic job wall time by phase"
+          echo "Intervals include step transitions. Skipped steps may take zero seconds."
+          echo "| Phase | Seconds |"
+          echo "| --- | --- |"
+          awk 'NR > 1 { print "| " phase " | " ($2 - start) " |" } { phase=$1; start=$2 }' "$RUNNER_TEMP/framekit-phase-times"
+        } >> "$GITHUB_STEP_SUMMARY"
 
     - name: Validate skill tool metadata against tools/list
       shell: bash

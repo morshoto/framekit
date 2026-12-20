@@ -1,0 +1,152 @@
+import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { createReadStream, createWriteStream } from 'node:fs';
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { isDeepStrictEqual } from 'node:util';
+import { createGzip, createGunzip } from 'node:zlib';
+import { pipeline } from 'node:stream/promises';
+import { createInterface } from 'node:readline';
+import { join, relative, resolve, matchesGlob } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { coverageOwners } from './coverage-report.mjs';
+
+const json = async file => JSON.parse(await readFile(file, 'utf8'));
+const check = (condition, message) => { if (!condition) throw Error('COVERAGE_INVALID: ' + message); };
+const whole = n => Number.isSafeInteger(n) && n > 0 && n <= 256;
+const payload = 'raw-coverage.json.gz';
+const manifest = 'coverage-manifest.json';
+const digest = async file => {
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(file)) hash.update(chunk);
+  return hash.digest('hex');
+};
+const identity = async (dir, index, count, ctx) => {
+  check(whole(index) && whole(count) && index <= count, 'shard coordinates');
+  const metaPath = join(dir, 'all-metadata.json');
+  const metadata = await json(metaPath);
+  check(metadata.testedSha === ctx.sha && metadata.repositoryRoot === ctx.root &&
+    metadata.nodeVersion === process.versions.node && Array.isArray(metadata.selectedFiles) &&
+    metadata.selectedFiles.length > 0, 'test metadata');
+  return { schema: 1, run: ctx.run, attempt: ctx.attempt, sha: ctx.sha, index, count,
+    metadataDigest: await digest(metaPath), configDigest: await digest(join(ctx.root, '.c8rc.json')) };
+};
+
+function localPath(url, root) {
+  if (!url.startsWith('file:') && !url.startsWith('/')) return '';
+  return relative(root, url.startsWith('file:') ? fileURLToPath(url) : url).replaceAll('\\', '/');
+}
+
+// Keep original per-process script ranges and source maps. Only remove records
+// outside c8's include globs before transfer. c8 still performs the sole merge,
+// remapping, exclusions and --all accounting on the aggregate runner.
+export async function pack(index, count, ctx) {
+  const dir = join(ctx.artifacts, 'test-results'), raw = join(dir, 'v8');
+  const id = await identity(dir, index, count, ctx);
+  check(ctx.run && ctx.attempt, 'missing run identity');
+  const { include, excludeAfterRemap } = await json(join(ctx.root, '.c8rc.json'));
+  check(include?.length && !excludeAfterRemap, 'unsupported c8 configuration');
+  const missing = new Set((await json(join(dir, 'all-metadata.json'))).selectedFiles);
+  const paths = new Map();
+  function included(url) {
+    if (!paths.has(url)) {
+      const file = localPath(url, ctx.root);
+      paths.set(url, !!file && include.some(glob => matchesGlob(file, glob)));
+    }
+    return paths.get(url);
+  }
+  const files = (await readdir(raw)).sort();
+  check(files.length > 0, 'empty V8 directory');
+  let processes = 0, scripts = 0;
+  async function* records() {
+    for (const file of files) {
+      const report = await json(join(raw, file));
+      check(Array.isArray(report.result), 'invalid V8 report ' + file);
+      report.result = report.result.filter(script => {
+        if (missing.size) missing.delete(localPath(script.url, ctx.root));
+        return included(script.url);
+      });
+      if (!report.result.length) continue;
+      if (report['source-map-cache']) {
+        report['source-map-cache'] = Object.fromEntries(Object.entries(report['source-map-cache'])
+          .filter(([url]) => included(url)));
+      }
+      processes++;
+      scripts += report.result.length;
+      yield JSON.stringify(report) + '\n';
+    }
+  }
+  const output = join(dir, payload);
+  await pipeline(records(), createGzip({ level: 1 }), createWriteStream(output));
+  check(!missing.size, 'missing V8 test reports: ' + [...missing].join(', '));
+  const meta = { id, files: files.length, processes, scripts, sha256: await digest(output) };
+  await writeFile(join(dir, manifest), JSON.stringify(meta) + '\n');
+  console.log('Coverage inputs:', meta.files, 'processes,', scripts, 'included scripts');
+}
+
+export async function merge(count, ctx) {
+  check(whole(count), 'shard count');
+  const dir = join(ctx.artifacts, 'shards'), out = join(ctx.artifacts, 'test-results/v8');
+  const names = (await readdir(dir)).filter(name => name.startsWith('deterministic-shard-'));
+  check(names.length === count, 'unexpected shard count');
+  const verified = [];
+  for (let i = 1; i <= count; i++) {
+    const name = 'deterministic-shard-' + ctx.run + '-' + ctx.attempt + '-' + i;
+    check(names.includes(name), 'missing shard ' + i);
+    const folder = join(dir, name), file = join(folder, payload);
+    const meta = await json(join(folder, manifest));
+    check(isDeepStrictEqual(meta.id, await identity(folder, i, count, ctx)) &&
+      meta.files > 0 && meta.files >= meta.processes && (await digest(file)) === meta.sha256, 'stale or corrupt shard ' + i);
+    verified.push({ file, meta });
+  }
+  await mkdir(join(ctx.artifacts, 'test-results'), { recursive: true });
+  await mkdir(out); // refuse stale coverage from a previous run
+  let total = 0;
+  for (const { file, meta } of verified) {
+    let processes = 0, scripts = 0;
+    await pipeline(createReadStream(file), createGunzip(), async input => {
+      for await (const line of createInterface({ input, crlfDelay: Infinity })) {
+        const report = JSON.parse(line);
+        check(Array.isArray(report.result) && report.result.length, 'empty process');
+        scripts += report.result.length;
+        await writeFile(join(out, 'shard-' + meta.id.index + '-' + processes++ + '.json'), line, { flag: 'wx' });
+      }
+    });
+    check(processes === meta.processes && scripts === meta.scripts, 'incomplete shard ' + meta.id.index);
+    total += scripts;
+  }
+  check(total > 0, 'no measured production scripts');
+  console.log('Coverage merged:', count, 'shards,', total, 'included scripts');
+}
+
+// Invocation counts can change with concurrency. Compare every location and
+// its covered/uncovered status as well as the seven package branch summaries.
+export async function compare(reference, actual, ctx) {
+  async function load(folder) {
+    const summary = await json(join(folder, 'package-branches.json'));
+    check(summary.testedSha === ctx.sha && isDeepStrictEqual(summary.packages?.map(p => p.owner), coverageOwners), 'reference SHA or package summary');
+    const coverage = await json(join(folder, 'coverage-final.json'));
+    check(Object.keys(coverage).length, 'missing file coverage');
+    for (const record of Object.values(coverage)) {
+      for (const kind of ['s', 'f', 'b']) for (const [key, value] of Object.entries(record[kind])) {
+        const covered = n => { check(Number.isSafeInteger(n) && n >= 0, 'invalid counter'); return n > 0; };
+        record[kind][key] = Array.isArray(value) ? value.map(covered) : covered(value);
+      }
+    }
+    return { packages: summary.packages, coverage };
+  }
+  const a = await load(reference), b = await load(actual);
+  const keys = new Set([...Object.keys(a.coverage), ...Object.keys(b.coverage)]);
+  const changed = [...keys].filter(file => !isDeepStrictEqual(a.coverage[file], b.coverage[file]));
+  check(!changed.length && isDeepStrictEqual(a.packages, b.packages), 'coverage differs: ' + changed.join(', '));
+  console.log('Coverage matches:', keys.size, 'files and', a.packages.length, 'packages at', ctx.sha);
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+  const ctx = { root: process.cwd(), artifacts: resolve('artifacts'), run: process.env.GITHUB_RUN_ID,
+    attempt: process.env.GITHUB_RUN_ATTEMPT, sha: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() };
+  const [, , action, arg, n] = process.argv;
+  if (action === 'pack') await pack(Number(arg), Number(n), ctx);
+  else if (action === 'merge') await merge(Number(arg), ctx);
+  else if (action === 'compare') await compare(arg, join(ctx.artifacts, 'test-results/coverage'), ctx);
+  else throw Error('Expected pack <index> <count>, merge <count>, or compare <reference-coverage-dir>');
+}

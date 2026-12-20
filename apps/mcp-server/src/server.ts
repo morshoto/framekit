@@ -1,3 +1,4 @@
+import { generateAudioAsset, type NarrationProvider } from "@framekit/runtime";
 import { prepareCaptionOperations } from "./caption-conflict.js";
 import { HeadlessSessionEvidenceLedger } from "./headless-session-evidence.js";
 import { recordPossibleNativeDispatch, recordRetainedNativeReservation, withNativeReservationGuidance } from "./tools/recovery-guidance.js";
@@ -1105,6 +1106,7 @@ export interface McpServerOptions {
   materializationDirectory?: string;
   sessionMaterializationPublisher?: SessionMaterializationPublisher;
   headlessProjects?: HeadlessProjectWorkflow;
+  audioGeneration?: { directory: string; provider?: NarrationProvider };
   headlessBriefs?: HeadlessCreativeBriefService;
   headlessDecisionPlans?: HeadlessDecisionPlanService;
   musicLibrary?: import("@framekit/runtime").MusicLibrary;
@@ -1623,9 +1625,10 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     inputSchema: {
       projectId: z.string().min(1),
       sourcePath: z.string().min(1).describe("Local media file accessible to the server."),
+      expectedDigest: z.string().regex(/^[a-f0-9]{64}$/).optional().describe("Reject changed files before registration. Pass outputDigest from audio.generate."),
       expectedRevision: revisionValueSchema.optional().describe("Copy the current revision from headless.project.inspect with its id, sequence and timestamp unchanged. Refresh after every write."),
     },
-  }, async ({ projectId, sourcePath, expectedRevision }) => sessionResult(() => requireHeadlessProjects().registerMedia(projectId, sourcePath, expectedRevision)));
+  }, async ({ projectId, sourcePath, expectedRevision, expectedDigest }) => sessionResult(() => requireHeadlessProjects().registerMedia(projectId, sourcePath, expectedRevision, expectedDigest)));
 
   registerValidatedTool(server, "headless.media.search", {
     description: "Search one Framekit-owned project's registered media by ID, name, or source path without contacting Final Cut.",
@@ -1745,7 +1748,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       projectId: z.string().min(1),
       sequenceId: z.string().min(1),
       expectedRevision: revisionValueSchema,
-      operations: z.array(z.unknown()).describe("Ordered Timeline IR operations. Check each type with editing.route using timeline.edit and editType."),
+      operations: z.array(z.unknown()).describe("Ordered Timeline IR operations. Check each type with editing.route using timeline.edit and editType. To duck music, insert an audio narration and a music occurrence with ducking {narrationId, attackMs, holdMs, releaseMs, reductionDb}. Insert timed audio effects on separate lanes."),
     },
   }, async ({ projectId, sequenceId, expectedRevision, operations }) => sessionResult(() => requireHeadlessProjects().previewApprovedEdit(projectId, {
     schemaVersion: 1,
@@ -3397,6 +3400,26 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     inputSchema: { previewToken: z.string().min(1) },
   }, async ({ previewToken }) => jsonResult(await runtime.executeFillerRemoval(previewToken)));
 
+  registerValidatedTool(server, "audio.generate", {
+    description: "Prepare a local narration WAV with a configured provider, or generate a starter chime. Inspect its digest and provenance, then register sourcePath using headless.media.register. Generation does not change the project.",
+    inputSchema: z.strictObject({
+      kind: z.enum(["chime", "narration"]),
+      text: z.string().trim().min(1).max(600).optional().describe("Required for narration only. Up to 600 plain text characters."),
+      wordsPerMinute: z.number().int().min(100).max(250).optional().describe("Required for narration only. Integer from 100 to 250."),
+    }),
+  }, async (input, { mcpReq }) => sessionResult(async () => {
+    const request = z.discriminatedUnion("kind", [
+      z.strictObject({ kind: z.literal("narration"), text: z.string(), wordsPerMinute: z.number() }),
+      z.strictObject({ kind: z.literal("chime") }),
+    ]).safeParse(input);
+    if (!request.success) throw new Error("INPUT_INVALID: only narration requires text and wordsPerMinute");
+    const generation = options.audioGeneration;
+    if (!generation || input.kind === "narration" && !generation.provider) {
+      return { status: "UNAVAILABLE", reason: "AUDIO_GENERATOR_NOT_CONFIGURED", registered: false };
+    }
+    return generateAudioAsset(generation.directory, request.data, generation.provider, mcpReq.signal);
+  }));
+
   registerValidatedTool(server, "audio.analyze", {
     description: "Analyze loudness, true peak, and silence. For headless registered WAV/MP3 use mode rhythm with projectId and no range to inspect measured beats, onsets and frame mappings.",
     inputSchema: { mediaId: z.string().min(1), range: rangeSchema.optional(), projectId: z.string().min(1).optional(),
@@ -3411,6 +3434,10 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       const sources = snapshot.media.filter(item => item.mediaId === mediaId && item.sourceDigest);
       if (sources.length !== 1 || !project.timeline.resources.some(r => r.id === mediaId && r.sourceKind === "local-file")) {
         throw new Error("MEDIA_NOT_REGISTERED: rhythm requires unique registered local media");
+      }
+      const resource = project.timeline.resources.find(r => r.id === mediaId)!;
+      if (BigInt(resource.sourceRange?.start.value ?? "0") !== 0n) {
+        return { status: "UNAVAILABLE", reason: "UNSUPPORTED_RESOURCE_ORIGIN" };
       }
       return options.musicRhythm.analyze(snapshot, sources[0]!, async () => {
         if (timelineIrDigest((await projects.open(projectId)).timeline) !== timelineIrDigest(project.timeline)) {

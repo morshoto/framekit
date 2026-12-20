@@ -1,7 +1,22 @@
 name: Install FFmpeg
-description: Install FFmpeg and ffprobe on Ubuntu runners.
+description: Verify FFmpeg and ffprobe, using Ubuntu's signed package indexes on a cache miss.
 runs:
   using: composite
   steps:
-    - shell: bash
-      run: sudo apt-get update && sudo apt-get install --no-install-recommends -y ffmpeg
+    - name: Verify media prerequisites and provision missing tools
+      shell: bash
+      run: |
+        set -euo pipefail
+        media_ready() { ffmpeg -version >/dev/null && ffprobe -version >/dev/null; }
+        if media_ready; then
+          echo "Media prerequisites ready on runner"
+        else
+          echo "Media prerequisite miss, checking runner package index"
+          if ! sudo apt-get install --no-install-recommends -y ffmpeg; then
+            echo "Refreshing missing or stale package index"
+            sudo apt-get update
+            sudo apt-get install --no-install-recommends -y ffmpeg
+          fi
+          hash -r
+          media_ready || { echo "::error::FFmpeg and ffprobe must both run" >&2; exit 1; }
+        fi

@@ -3194,8 +3194,12 @@
       "\"reviewed metadata rejects malformed evidence and execution requirements\""
     ],
     "tests/documentation/ci-reporting.test.mjs": [
+      "'FFmpeg setup verifies cached pairs and retries cold installs without trusting missing probes'",
+      "'shard coverage retains process maps and rejects incomplete, stale or damaged inputs'",
       "'reports slow tests, seed replay diagnostics and reviewed versus unexpected skips'",
-      "'package branch baselines retain unmeasured packages and reject invalid counters'"
+      "'package branch baselines retain unmeasured packages and reject invalid counters'",
+      "'selected file timing keeps wrapper elapsed separate from overlapping cases and reports missing evidence'",
+      "'latency separates parallel runner cost, final aggregation, queue, retries and incomplete attempts'"
     ],
     "tests/documentation/ci-workflow.test.mjs": [
       "'deterministic PR coverage reports package branches even when tests fail'",
