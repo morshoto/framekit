@@ -167,7 +167,13 @@ test("relocations preserve every reviewed suite member exactly once", async () =
     assert.equal(new Set(actual).size, actual.length, suite);
     for (const old of previous) {
       const current = discovered.has(baseline.paths[old]) ? baseline.paths[old] : old;
-      assert.ok(actual.includes(current), `${suite}: lost ${old} -> ${current}`);
+      for (const file of baseline.splits?.[old] ?? [current]) {
+        assert.ok(actual.includes(file), `${suite}: lost ${old} -> ${file}`);
+        if (baseline.splits?.[old]) {
+          const original = manifest.tests.find(entry => entry.path === current)!;
+          assert.deepEqual(manifest.tests.find(entry => entry.path === file), { ...original, path: file });
+        }
+      }
       if (current !== old) assert.equal(discovered.has(old), false, `duplicate execution of ${old}`);
     }
   }
@@ -187,18 +193,21 @@ test("relocations preserve declared test identities through the reviewed path ma
   const baseline = JSON.parse(await readFile(resolve(repository, 'tests/support/testing/relocations.json'), 'utf8'));
   for (const [old, expected] of Object.entries(baseline.testNames) as Array<[string, string[]]>) {
     const current = baseline.paths[old] ?? old;
-    const source = await readFile(resolve(repository, current), 'utf8');
+    const files: string[] = baseline.splits?.[old] ?? [current];
     const actual: string[] = [];
-    const visit = (node: any) => {
+    const visit = (node: any, source: string) => {
       if (!node || typeof node !== 'object') return;
       if (node.type === 'CallExpression' && (node.callee?.name === 'test' || node.callee?.object?.name === 'test')
         && ['StringLiteral', 'TemplateLiteral'].includes(node.arguments[0]?.type)) actual.push(source.slice(node.arguments[0].start, node.arguments[0].end));
       for (const [key, value] of Object.entries(node)) if (!['loc', 'comments', 'tokens'].includes(key)) {
-        if (Array.isArray(value)) value.forEach(visit);
-        else if (value && typeof value === 'object') visit(value);
+        if (Array.isArray(value)) value.forEach(child => visit(child, source));
+        else if (value && typeof value === 'object') visit(value, source);
       }
     };
-    visit(parse(source, { sourceType: 'module', plugins: ['typescript'] }));
+    for (const file of files) {
+      const source = await readFile(resolve(repository, file), 'utf8');
+      visit(parse(source, { sourceType: 'module', plugins: ['typescript'] }), source);
+    }
     assert.deepEqual(actual.sort(), [...expected.filter(name => !(baseline.removedTestNames?.[old] ?? []).includes(name)), ...(baseline.addedTestNames?.[old] ?? [])].sort(), current);
   }
 });
