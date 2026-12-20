@@ -101,3 +101,33 @@ test('every worker and reconciliation gate is mandatory before CI passed', async
     }
   }
 });
+
+test('split slow test files are reviewed in the manifest and weighted under 20s', async () => {
+  const { loadTestSuiteManifest, selectTestFiles } = await import('../../../scripts/test-suites.mjs');
+  const { readFile } = await import('node:fs/promises');
+  const manifest = await loadTestSuiteManifest();
+  const all = new Set(selectTestFiles(manifest, 'all'));
+  const expectedSplits = [
+    'tests/workflows/rough-cut/review-feedback-decoded.test.ts',
+    'tests/distribution/package-distribution-media.test.ts',
+    'tests/distribution/package-distribution-install.test.ts',
+    'tests/tooling/native-qa/run-store-publisher.test.ts',
+    'tests/tooling/native-qa/run-store-inspection.test.ts',
+    'tests/adapters/headless/headless-renderer-audio-layers.test.ts',
+  ];
+  for (const file of expectedSplits) {
+    assert.ok(all.has(file), `${file} should be in reviewed 'all' suite`);
+    const entry = manifest.tests.find(item => item.path === file);
+    assert.equal(entry?.reviewed, true, `${file} should be reviewed`);
+  }
+  const { weights } = JSON.parse(await readFile('scripts/ci/test-weights.json', 'utf8'));
+  for (const file of [
+    'tests/workflows/rough-cut/review-feedback.test.ts',
+    'tests/distribution/package-distribution.test.ts',
+    'tests/tooling/native-qa/run-store.test.ts',
+    'tests/adapters/headless/headless-renderer.test.ts',
+    ...expectedSplits,
+  ]) {
+    assert.ok(weights[file] > 0 && weights[file] <= 20_000, `${file} weight (${weights[file]}) should be <= 20000ms`);
+  }
+});
