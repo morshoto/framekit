@@ -15,6 +15,7 @@ import {
   canonicalSnapshotDigest,
   pinAnalysisEvidence,
   sameAnalyzerDescriptor,
+  type ActivityAnalyzer,
   type AnalyzerDescriptor,
   verifyLocalMediaSource,
   timelineIrDigest,
@@ -1110,6 +1111,7 @@ export interface McpServerOptions {
   headlessBriefs?: HeadlessCreativeBriefService;
   headlessDecisionPlans?: HeadlessDecisionPlanService;
   musicRhythm?: import("@framekit/runtime").MusicRhythmIndex;
+  activityAnalyzer?: ActivityAnalyzer;
   analysisEvidence?: { index: SemanticMediaIndexStore; artifacts: AnalysisArtifactStore;
     currentProvider(kind: "speech" | "vad" | "audio" | "visual"): AnalyzerDescriptor | undefined | Promise<AnalyzerDescriptor | undefined> };
   telemetry?: FramekitTelemetry;
@@ -3083,15 +3085,31 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   }));
 
   registerValidatedTool(server, "media.understand", {
-    description: "Return combined speech, audio, and visual understanding for one media item in the selected editor project or a named headless project.",
-    inputSchema: { mediaId: z.string().min(1), projectId: z.string().min(1).optional() },
-  }, async ({ mediaId, projectId }, context) => {
+    description: "Return speech, audio, and visual understanding for one media item. With a headless projectId, activityOnly independently measures repeated frames with quiet audio, without invoking semantic models or changing the index.",
+    inputSchema: { mediaId: z.string().min(1), projectId: z.string().min(1).optional(), activityOnly: z.boolean().optional() },
+  }, async ({ mediaId, projectId, activityOnly }, context) => {
+    if (activityOnly && !projectId) return jsonResult({ status: "unavailable", reason: "HEADLESS_PROJECT_REQUIRED" });
     if (!projectId) return jsonResult(await runtime.understandMedia(mediaId, context.mcpReq.signal));
     return sessionResult(async () => {
       const projects = requireHeadlessProjects();
       const project = await projects.open(projectId);
       if (!project.timeline.resources.some((resource) => resource.id === mediaId && resource.sourceKind === "local-file" && resource.sourceDigest)) {
         throw new Error("MEDIA_NOT_REGISTERED: analysis requires registered local media");
+      }
+      if (activityOnly) {
+        const sources = projectSnapshotFromTimelineIr(project.timeline).media.filter(source => source.mediaId === mediaId);
+        const resource = project.timeline.resources.find(item => item.id === mediaId)!;
+        if (!options.activityAnalyzer || sources.length !== 1 || BigInt(resource.sourceRange?.start.value ?? "0") !== 0n)
+          return { status: "unavailable", reason: "ACTIVITY_SOURCE_OR_PROVIDER_UNAVAILABLE" };
+        const activity = await options.activityAnalyzer.analyze(sources[0]!, context.mcpReq.signal).catch(error => {
+          context.mcpReq.signal.throwIfAborted();
+          if (error instanceof Error && error.message.startsWith("ACTIVITY_UNAVAILABLE:")) return { reason: error.message };
+          throw error;
+        });
+        if (!isDeepStrictEqual((await projects.open(projectId)).timeline, project.timeline))
+          throw new Error("STALE_CONTEXT: project changed during activity analysis");
+        if ("reason" in activity) return { status: "unavailable", reason: activity.reason };
+        return { status: "available", activity, revision: project.timeline.revision };
       }
       return runtime.understandMediaInProject(mediaId, projectSnapshotFromTimelineIr(project.timeline), async () => {
         const current = await projects.open(projectId);
