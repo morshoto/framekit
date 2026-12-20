@@ -71,6 +71,6 @@ export class MusicRhythmIndex {
       projectId: project.projectId, sequenceId: project.timeline.id, analysisRef: ref, cacheHit, rhythm,
       requestedRange: { start: 0, end: source.duration },
       mapping: frameDuration ? { frameDuration, sourceFrames: mapMusicBeats(rhythm, frameDuration),
-        occurrenceFrames: mapMusicBeats(rhythm, frameDuration, occurrences) } : { reason: "FRAME_CLOCK_UNAVAILABLE" } };
+        occurrenceFrames: mapMusicBeats(rhythm, frameDuration, occurrences, project.timeline.frameGridOrigin) } : { reason: "FRAME_CLOCK_UNAVAILABLE" } };
   }
 }

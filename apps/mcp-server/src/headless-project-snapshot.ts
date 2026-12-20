@@ -45,6 +45,7 @@ export function projectSnapshotFromTimelineIr(timeline: TimelineIr): ProjectSnap
       duration: seconds(timeline.sequence.durationTime),
       durationTime: structuredClone(timeline.sequence.durationTime),
       frameDuration: structuredClone(timeline.sequence.frameDuration),
+      ...(timeline.sequence.frameGridOrigin ? { frameGridOrigin: structuredClone(timeline.sequence.frameGridOrigin) } : {}),
       clips: occurrences.map((occurrence) => ({
         id: occurrence.id,
         ...(occurrence.mediaId ? { mediaId: occurrence.mediaId } : {}),

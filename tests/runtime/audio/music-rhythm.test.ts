@@ -81,3 +81,14 @@ test("cache requires source, provider configuration and intact artifacts; cancel
   await writeFile(source.source, "changed");
   await assert.rejects(run(), /MEDIA_CHANGED/);
 });
+
+test("occurrence frame mapping honors a nonzero sequence grid and requires rational source offsets", () => {
+  const pulse = clicks([0, 1, 2, 3, 4, 5, 6, 7]);
+  const clip = { id: "bed", startTime: t(0), durationTime: t(8) };
+  const mapped = mapMusicBeats(pulse, t(1, 24), [clip], t(1, 48));
+  const one = mapped.find(m => m.beatIndex === 1)!;
+  assert.deepEqual(one.frameTime, t(49, 48));
+  assert.deepEqual(one.error, t(1, 48));
+  assert.deepEqual(mapMusicBeats(pulse, t(1, 24))[1]!.frameTime, t(1));
+  assert.throws(() => mapMusicBeats(pulse, t(1, 24), [{ ...clip, sourceStart: 1 }]), /rational source start/);
+});

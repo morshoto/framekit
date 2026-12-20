@@ -51,21 +51,25 @@ export function validateRhythm(rhythm: MusicRhythm | undefined, coverage: TimeRa
 }
 
 /** A frame conversion is a separate observation. Never replace an onset with a rounded timestamp. */
-export function mapMusicBeats(rhythm: MusicRhythm, frameDuration: RationalTime, occurrences?: Clip[]) {
+export function mapMusicBeats(rhythm: MusicRhythm, frameDuration: RationalTime, occurrences?: Pick<Clip, "id" | "startTime" | "sourceStart" | "sourceStartTime" | "durationTime" | "enabled">[],
+  gridOrigin: RationalTime = { value: "0", timescale: "1" }) {
   const frame = parseRational(frameDuration, "ANALYSIS_INVALID");
   if (frame.value <= 0n) throw new Error("ANALYSIS_INVALID: nonpositive frame duration");
   const zero = { value: "0", timescale: "1" };
   return (occurrences ?? [undefined]).flatMap(clip => rhythm.beats.flatMap(({ time, confidence }, beatIndex) => {
     const start = clip?.sourceStartTime ?? zero;
+    if (clip?.sourceStart !== undefined && clip.sourceStart !== Number(start.value) / Number(start.timescale)) {
+      throw new Error("ANALYSIS_INVALID: contradictory or missing rational source start");
+    }
     if (clip && (clip.enabled === false || !isWithinClip(parseRational(time, "ANALYSIS_INVALID"), start, clip.durationTime))) return [];
     const timelineTime = addRationalTimes(clip?.startTime ?? zero, subtractRationalTimes(time, start));
-    const exact = parseRational(timelineTime, "ANALYSIS_INVALID");
+    const exact = parseRational(subtractRationalTimes(timelineTime, gridOrigin), "ANALYSIS_INVALID");
     const numerator = exact.value * frame.timescale;
     const denominator = frame.value * exact.timescale;
     if (numerator < 0n) return [];
     const nearest = (2n * numerator + denominator) / (2n * denominator);
     if (nearest > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error("ANALYSIS_INVALID: frame index out of range");
-    const frameTime = { value: String(nearest * frame.value), timescale: String(frame.timescale) };
+    const frameTime = addRationalTimes(gridOrigin, { value: String(nearest * frame.value), timescale: String(frame.timescale) });
     return [{ beatIndex, confidence, sourceTime: time, ...(clip ? { occurrenceId: clip.id, timelineTime } : {}),
       frameIndex: Number(nearest), frameTime, error: subtractRationalTimes(frameTime, timelineTime),
       tolerance: { value: String(frame.value), timescale: String(2n * frame.timescale) } }];
