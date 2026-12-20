@@ -79,6 +79,19 @@ test("a beat-bound headless roll rejects stale music, verifies actual frame 33, 
     "-f", "rawvideo", "pipe:1"], { encoding: "buffer" });
   assert.equal(stdout.length, 90 * 3);
   for (let i = 0; i < 90; i++) assert.ok(stdout[i * 3 + (i < 33 ? 0 : 2)]! > 200, "frame " + i);
+  // Video duration can mask a prematurely terminated AAC stream. Decode the
+  // presentation clock and independently detect every trimmed soundtrack hit.
+  const { stdout: audio } = await exec(ffmpeg, ["-loglevel", "error", "-i", outputPath, "-map", "0:a:0",
+    "-af", "aresample=48000:async=1:first_pts=0", "-ac", "1", "-f", "f32le", "pipe:1"], { encoding: "buffer" });
+  const pcm = new Float32Array(audio.buffer, audio.byteOffset, audio.byteLength / 4);
+  assert.ok(Math.abs(pcm.length - 144000) <= 1024, "Expected three seconds of audio, got samples: " + pcm.length);
+  const hits: number[] = [];
+  for (let i = 0; i < pcm.length; i++) {
+    if (Math.abs(pcm[i]!) > 0.2 && i - (hits.at(-1) ?? -48000) > 4800) hits.push(i);
+  }
+  assert.equal(hits.length, 6);
+  for (let i = 0; i < hits.length; i++) assert.ok(Math.abs(hits[i]! - (4800 + i * 24000)) < 240, "onset " + hits[i]);
+  assert.ok(Math.abs(hits[2]! - preview.selected.frameIndex * 1600) < 240);
   await call("headless.edit.undo", { ...target, expectedRevision: applied.after.timeline.revision, undoId: applied.undoId });
   assert.deepEqual((await call("headless.project.inspect", { projectId })).timeline.sequence, before.sequence);
 });

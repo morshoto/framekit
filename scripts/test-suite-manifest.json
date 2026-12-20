@@ -2227,6 +2227,24 @@
       "network": "none"
     },
     {
+      "path": "tests/runtime/audio/audio-generation.test.ts",
+      "owner": "packages/runtime",
+      "reviewed": true,
+      "tags": [
+        "unit",
+        "contract"
+      ],
+      "evidence": "unit",
+      "dependsOn": [
+        "packages/runtime"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/runtime/audio/beat-cuts.test.ts",
       "owner": "packages/runtime",
       "reviewed": true,
@@ -4984,6 +5002,31 @@
       ],
       "platforms": [
         "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/workflows/rough-cut/narration-mix.test.ts",
+      "owner": "packages/headless-application",
+      "reviewed": true,
+      "tags": [
+        "integration",
+        "headless"
+      ],
+      "evidence": "process",
+      "dependsOn": [
+        "packages/runtime",
+        "packages/headless-application",
+        "apps/mcp-server",
+        "adapters/headless"
+      ],
+      "requires": [
+        "ffmpeg",
+        "ffprobe"
+      ],
+      "platforms": [
+        "linux",
+        "darwin"
       ],
       "network": "none"
     },

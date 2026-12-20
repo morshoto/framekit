@@ -306,6 +306,7 @@ function unsupportedFeatures(timeline: TimelineIr): string[] {
   }
   for (const occurrence of timeline.sequence.occurrences) {
     if (occurrence.transform !== undefined && !(isVisualOverlay(occurrence) && timeline.resources.some(r => r.id === occurrence.mediaId && r.sourceKind === "local-file"))) unsupported.add("transforms");
+    if (occurrence.ducking !== undefined) unsupported.add("music-ducking");
     if (occurrence.fadeIn !== undefined || occurrence.fadeOut !== undefined) unsupported.add("audio-fades");
     if (occurrence.role === "title") unsupported.add("title-occurrences");
   }
@@ -661,6 +662,7 @@ function renderOccurrence(
   resourceIds: Map<string, string>,
   occurrenceIds: Set<string>,
 ): RenderableElement {
+  if (occurrence.ducking !== undefined) throw new Error("FCPXML_UNSUPPORTED_OCCURRENCE_FIELD: music ducking is headless-only");
   if (occurrence.role === "title") throw new Error("FCPXML_UNSUPPORTED_OCCURRENCE_ROLE: title");
   if (occurrence.fadeIn !== undefined || occurrence.fadeOut !== undefined) {
     throw new Error(`FCPXML_UNSUPPORTED_OCCURRENCE_FIELD: ${occurrence.id} fades require an FCPXML audio-fade contract`);

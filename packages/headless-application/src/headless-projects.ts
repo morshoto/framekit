@@ -150,6 +150,7 @@ export interface HeadlessProjectWorkflow {
     projectId: string,
     sourcePath: string,
     expectedRevision?: ContextRevision,
+    expectedDigest?: string,
   ): Promise<LocalMediaRegistrationResult>;
   searchMedia(projectId: string, query: string): Promise<{ revision: ContextRevision; media: TimelineIrResource[] }>;
   previewEdit(
@@ -485,9 +486,9 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
     return this.open(projectId);
   }
 
-  public async registerMedia(projectId: string, sourcePath: string, expectedRevision?: ContextRevision) {
+  public async registerMedia(projectId: string, sourcePath: string, expectedRevision?: ContextRevision, expectedDigest?: string) {
     if (!this.mediaProbe) throw new Error("HEADLESS_MEDIA_PROBE_UNAVAILABLE: no local media metadata probe is configured");
-    return new LocalMediaRegistrar(this.store(projectId), this.mediaProbe, { clock: this.clock }).register(sourcePath, expectedRevision);
+    return new LocalMediaRegistrar(this.store(projectId), this.mediaProbe, { clock: this.clock }).register(sourcePath, expectedRevision, expectedDigest);
   }
 
   public async searchMedia(projectId: string, query: string): Promise<{ revision: ContextRevision; media: TimelineIrResource[] }> {
@@ -684,6 +685,16 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
       target: command.target ?? { projectId, sequenceId },
     };
     const preview = await transaction.preview(editCommand);
+    if (!approvedDigests) {
+      const linkedAudio = (timeline: TimelineIr) => {
+        const clips = timeline.sequence.occurrences;
+        const narrations = new Set(clips.flatMap(clip => clip.ducking ? [clip.ducking.narrationId] : []));
+        return clips.filter(clip => clip.ducking || narrations.has(clip.id));
+      };
+      if (!isDeepStrictEqual(linkedAudio(preview.before.timeline), linkedAudio(preview.after.timeline))) {
+        throw new Error("DUCKING_APPROVAL_REQUIRED: preview the complete mix and obtain approval");
+      }
+    }
     this.verifyBrandedTitles(preview.after.timeline, command.operations);
     await this.verifyConnectedMediaMetadata(projectId, preview.after.timeline, preview.before.timeline);
     if (approvedDigests && (timelineIrDigest(preview.before.timeline) !== approvedDigests.baseDigest

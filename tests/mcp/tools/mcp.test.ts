@@ -172,6 +172,7 @@ test("Phase 0 exposes read/write/diff through MCP stdio", async () => {
       tools.tools.map((tool) => tool.name).sort(),
       [
         "audio.analyze",
+        "audio.generate",
         "audio.noise.analyze",
         "audio.noise.reduce.execute",
         "audio.noise.reduce.preview",
