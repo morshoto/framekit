@@ -1,3 +1,4 @@
+import type { PausePolicy } from "./pause-policy.js";
 import { createHash } from "node:crypto";
 import type { MappedSpeechWord, SpeechOccurrenceMapping } from "../domain/media.js";
 import type { ContextRevision, RationalTime, TimeRange } from "../domain/primitives.js";
@@ -12,7 +13,7 @@ type Interval = [number, number]; // Half-open word indices, local to the mapped
 type Match = { kind: Kind; first: Interval; second?: Interval; marker?: number };
 type Removal = { startTime: RationalTime; durationTime: RationalTime; rationale: string; intent: "semantic" };
 
-export interface TakeReviewRequest { selection?: { groupId: string; action: Action } }
+export interface TakeReviewRequest { pacing?: PausePolicy; selection?: { groupId: string; action: Action } }
 export interface TakeReviewGroup {
   id: string;
   kind: Kind;
