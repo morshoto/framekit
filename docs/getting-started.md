@@ -551,9 +551,28 @@ may make exact replacement unavailable.
 Music capability and speech-presence inputs are caller-supplied context, not
 independent capability discovery or verified speech detection.
 
-For a reviewed cut, call `headless.decision.preview-cut` with the same planning
-inputs, the `planDigest`, and the zero-based `candidateIndex` of the cut in
-`decisions`. The current implementation supports contiguous primary video clips with no
+After reviewing an available plan, use one of two input forms for any cut,
+caption or music preview, including an approved preview.
+
+- Send `projectId`, the top-level `planRef` and `plan.planDigest` as `planDigest`.
+  Do not add planning fields. The server keeps up to 64 immutable requests of
+  at most 64 KiB each. A matching reference is consumed before preview checks
+  and expires after ten minutes, eviction or server restart. Request a new plan
+  for another reference.
+- Alternatively, send the entire original planning input with `planDigest`.
+  Include every option you used, including `agentCutProposals`. Use this form
+  for large requests that return no `planRef`.
+
+Both forms recheck the project, revision, occurrence, source, accepted brief
+and evidence. On `STALE_DECISION_PLAN`, review a fresh plan. Neither the digest
+nor the reference authorizes execution. Client-side named bindings must be
+resolved into actual JSON values before calling MCP. For discovery, the preview
+schema shows the compact fields at the top level. Clients that inspect the
+`anyOf` branches can also discover the full replay form.
+
+For a reviewed cut, call `headless.decision.preview-cut` and add the zero-based
+`candidateIndex` of the cut in `decisions` to either input form.
+The current implementation supports contiguous primary video clips with no
 overlays, transitions, markers or other timeline content; other timelines return
 unavailable. Later clips move earlier by the selected cut duration.
 To execute it, review `headless.decision.approved-preview-cut` and pass its
@@ -566,8 +585,8 @@ Before a later approved edit, review and accept the brief against the new projec
 revision, repin any analysis references at that revision, and create a new plan
 and approval. A prior acceptance or preview token cannot authorize the next edit.
 
-For reviewed basic captions, call `headless.decision.preview-captions` with the
-same planning inputs and `planDigest`. To prepare execution, call
+For reviewed basic captions, call `headless.decision.preview-captions` with
+either input form. To prepare execution, call
 `headless.decision.approved-preview-captions`, review the exact text, timing,
 and bound font, then call `headless.decision.approved-execute-captions` with
 the project and sequence IDs, returned `previewToken`, and `approved: true`.
@@ -607,8 +626,8 @@ music, and the 3 dB sample-peak margin cannot guarantee encoded peaks.
 This option does not apply ducking.
 
 For a proposed background-music placement, call
-`headless.decision.preview-music` with the same planning inputs and returned
-`planDigest`. Supply frame-aligned rational `startTime` and `durationTime` in
+`headless.decision.preview-music` with either input form. Supply frame-aligned
+rational `startTime` and `durationTime` in
 the placement and a positive headless audio track. The server rechecks the
 accepted brief, evidence, project and music source and returns the headless
 timeline preview. This preview neither approves nor executes an edit. Native

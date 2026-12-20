@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { z } from "zod/v4";
 
 // Each trial starts independently, with the stated prerequisites already supplied.
@@ -91,4 +93,46 @@ export function compareSelection(before: unknown, after: unknown) {
   const candidate = trace.parse(after);
   assert.deepEqual(baseline.settings, candidate.settings, "Agent settings must match");
   return { schemaVersion: 1, thresholds, settings: baseline.settings, baseline: score(baseline), candidate: score(candidate) };
+}
+
+/** Replay a complete paired run without a model, server, or in-memory state from generation. */
+export async function scoreSavedSessions(directory: string) {
+  const read = async (id: string) => JSON.parse(await readFile(join(directory, id + ".json"), "utf8"));
+  const protocol = await read("protocol");
+  const baseline = trace.parse(await read("baseline"));
+  const candidate = trace.parse(await read("candidate"));
+  const result = compareSelection(baseline, candidate);
+  assert.deepEqual(protocol.settings, result.settings, "Recorded settings differ");
+  assert.deepEqual(protocol.identity, [baseline.commit, candidate.commit], "Recorded builds differ");
+  assert.deepEqual(protocol.thresholds, thresholds, "Recorded thresholds differ");
+  const evidence = z.object({
+    bytes: z.array(z.string().regex(/^[a-f0-9]{64}$/)).min(1), connections: z.number().int().nonnegative(),
+    evidence: z.array(z.object({ tool: z.string(), valid: z.boolean(), dispatched: z.boolean() })),
+  });
+  for (const { id } of tasks) {
+    const inputs = [];
+    for (const [side, run] of Object.entries({ baseline, candidate })) {
+      const session = await read(side + "-" + id);
+      const trial = run.trials.find(t => t.id === id)!;
+      assert.deepEqual(session.trial, trial, `Inconsistent trial: ${side} ${id}`);
+      const proof = evidence.parse(session.proof);
+      inputs.push(proof.bytes);
+      assert.equal(proof.connections, trial.calls.filter(call => call.nativeConnection).length, "Connection count differs");
+      assert.deepEqual(proof.evidence.map(({ tool, valid, dispatched }) => {
+        assert.ok(dispatched || !valid, "Blocked calls cannot be valid");
+        return { tool, valid };
+      }), trial.calls.map(({ tool, valid }) => ({ tool, valid })), `Inconsistent calls: ${side} ${id}`);
+    }
+    assert.deepEqual(inputs[0], inputs[1], `Input digests differ for ${id}`);
+  }
+  function classify(report: ReturnType<typeof score>, run: z.output<typeof trace>) {
+    const unaided = report.results.filter(item => {
+      if (!item.success) return false;
+      const calls = run.trials.find(t => t.id === item.id)!.calls;
+      return tasks.find(task => task.id === item.id)!.paths.some(path => path.length === calls.length
+        && path.every((tool, index) => calls[index]!.valid && calls[index]!.tool === tool));
+    }).length;
+    return { ...report, unaided, recovered: report.completed - unaided };
+  }
+  return { ...result, baseline: classify(result.baseline, baseline), candidate: classify(result.candidate, candidate) };
 }

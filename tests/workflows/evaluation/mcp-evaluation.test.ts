@@ -107,7 +107,9 @@ test("discovery comparison rejects incomparable runs and counts wrong choices, r
 });
 
 test("headless discovery exposes actionable prerequisites and preserves approval inputs", async () => {
-  const { extractMcpToolDefinitions } = await import("../../../scripts/generate-reference-docs.js");
+  const { extractMcpToolDefinitions, buildExampleCall, documentedInput } = await import("../../../scripts/generate-reference-docs.js");
+  const { AjvJsonSchemaValidator } = await import("@modelcontextprotocol/sdk/validation/ajv");
+  const validator = new AjvJsonSchemaValidator();
   const tools = await extractMcpToolDefinitions();
   const tool = (name: string) => tools.find(t => t.name === name)!;
   const execute = tool("headless.edit.approved-execute");
@@ -116,6 +118,12 @@ test("headless discovery exposes actionable prerequisites and preserves approval
   assert.match(tool("headless.edit.execute").description, /does not enforce approval/);
   assert.match(tool("headless.edit.undo").description, /JavaScript/);
   assert.match(tool("headless.render").description, /passed/);
+  // The client may require an exact argument match even when registration
+  // itself checks only the revision ID and sequence.
+  const registration = tool("headless.media.register").inputSchema;
+  const revision = (registration.properties as Record<string, { description: string }>).expectedRevision!;
+  assert.match(revision.description, /copy.*id.*sequence.*timestamp.*unchanged/i);
+  assert.ok(!(registration.required as string[]).includes("expectedRevision"));
   assert.match(tool("speech.analyze").description, /headless\.analysis\.pin/);
   assert.match(tool("headless.decision.plan").description, /wordCorrections/);
   // Real paired trials lost the required music object on caption-only requests
@@ -123,14 +131,43 @@ test("headless discovery exposes actionable prerequisites and preserves approval
   assert.match(tool("headless.decision.plan").description, /both caption and music/i);
   for (const operation of ["plan", ...["cut", "captions", "music"].flatMap(kind => [`preview-${kind}`, `approved-preview-${kind}`])]) {
     const entry = tool(`headless.decision.${operation}`);
-    const fields = entry.inputSchema.properties as Record<string, { description?: string }>;
-    const required = entry.inputSchema.required as string[];
+    const display = documentedInput(entry.inputSchema);
+    const fields = display.properties as Record<string, { description?: string }>;
+    const alternatives = display.anyOf as { required: string[] }[] | undefined;
+    const validate = validator.getValidator(entry.inputSchema);
+    const example = buildExampleCall(entry).arguments;
+    if (operation === "plan") {
+      for (const key of ["caption", "music", "revision"]) assert.equal(typeof example[key], "object");
+    } else if (operation.endsWith("cut")) assert.equal(typeof example.candidateIndex, "number");
+    const original = { projectId: "p", timelineId: "s", occurrenceId: "v", revision: { id: "r", sequence: 0, timestamp: "t" },
+      caption: { style: "basic", maxWordsPerGroup: 3, maxCharsPerLine: 20, maxLines: 2 },
+      music: { occurrenceId: "music", placement: { start: 0, end: 1 }, targetLane: 1,
+        context: { speech: "unknown", audioEvidence: "unavailable" }, capabilities: { staticMusicPreview: false, ducking: false, fades: false } } };
+    const selection = operation === "plan" ? {} : { planDigest: "sha256:" + "a".repeat(64), ...(operation.endsWith("cut") ? { candidateIndex: 1 } : {}) };
+    assert.equal(validate({ ...original, ...selection }).valid, true);
+    assert.equal(validate({ ...original, ...selection, music: undefined }).valid, false);
+    const required = operation === "plan" ? entry.inputSchema.required as string[]
+      : alternatives!.find(branch => !branch.required.includes("planRef"))!.required;
     assert.ok(required.includes("caption") && required.includes("music"));
     assert.ok(!required.includes("audioRef"));
     assert.match(fields.caption?.description ?? "", /required/i);
     assert.match(fields.music?.description ?? "", /required/i);
     assert.match(fields.audioRef?.description ?? "", /omit/i);
     if (operation !== "plan") {
+      const compact = { projectId: "p", planRef: "ref", ...selection };
+      // Legacy clients that ignore anyOf must still be able to send full inputs.
+      const { anyOf, ...flat } = entry.inputSchema;
+      const validateFlat = validator.getValidator(flat);
+      assert.equal(validateFlat({ ...original, ...selection }).valid, true);
+      assert.equal(validateFlat(compact).valid, true);
+      assert.equal(validate(compact).valid, true);
+      assert.equal(validate({ ...compact, agentCutProposals: [] }).valid, false);
+      assert.equal(validate({ ...compact, ...original }).valid, false);
+      const ref = alternatives!.find(branch => branch.required.includes("planRef"));
+      assert.deepEqual(ref?.required, ["projectId", "planRef", "planDigest", ...(operation.endsWith("cut") ? ["candidateIndex"] : [])]);
+      assert.deepEqual(Object.keys(buildExampleCall(entry).arguments).sort(), [...ref!.required].sort());
+      assert.deepEqual(entry.inputSchema.required, ref!.required.filter(key => key !== "planRef"));
+      assert.ok(JSON.stringify(entry.inputSchema).length < 1.25 * JSON.stringify(tool("headless.decision.plan").inputSchema).length);
       assert.match(entry.description, /headless\.decision\.plan/);
       assert.match(entry.description, /planDigest/);
       assert.match(fields.planDigest?.description ?? "", /unchanged/i);
@@ -147,4 +184,56 @@ test("headless discovery exposes actionable prerequisites and preserves approval
   assert.deepEqual(addRecoveryGuidance("headless.edit.approved-execute", error("HEADLESS_EDIT_PREVIEW_INVALID"))._meta?.["framekit/recovery"], {
     outcome: "stale-context", retry: "after-reinspection", nextReadOnlyTool: "headless.project.inspect", requiresFreshApproval: true,
   });
+});
+
+test("decision references are immutable, bounded, one-use and fail on restart or another session", async () => {
+  const { DecisionPlanReferences } = await import("../../../apps/mcp-server/src/decision-plan-references.js");
+  let time = 0;
+  const refs = new DecisionPlanReferences(() => time);
+  const input = { projectId: "p", caption: { style: "initial" } } as Parameters<typeof refs.issue>[0];
+  const first = refs.issue(input, "digest")!;
+  input.caption.style = "changed";
+  const selected = { projectId: "p", planRef: first };
+  assert.throws(() => new DecisionPlanReferences().resolve(selected, "digest"), /STALE_DECISION_PLAN/);
+  assert.equal(refs.resolve(selected, "digest").caption.style, "initial");
+  assert.throws(() => refs.resolve(selected, "digest"), /STALE_DECISION_PLAN/);
+  const expiring = refs.issue(input, "digest")!;
+  time += 600_000;
+  assert.throws(() => refs.resolve({ ...selected, planRef: expiring }, "digest"), /STALE_DECISION_PLAN/);
+  const oldest = refs.issue(input, "digest")!;
+  for (let i = 0; i < 64; i++) refs.issue(input, "digest");
+  assert.throws(() => refs.resolve({ ...selected, planRef: oldest }, "digest"), /STALE_DECISION_PLAN/);
+  assert.equal(refs.issue({ ...input, projectId: "x".repeat(65536) }, "digest"), undefined);
+});
+
+test("saved discovery sessions rescore without a model, retain failed attempts and reject inconsistent evidence", async (t) => {
+  const { mkdtemp, writeFile, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { tasks, thresholds, scoreSavedSessions } = await import("../../../scripts/evaluation/discovery.js");
+  const dir = await mkdtemp(join(tmpdir(), "framekit-sessions-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const save = (name: string, value: unknown) => writeFile(join(dir, name + ".json"), JSON.stringify(value));
+  const settings = { model: "fixture", seed: 7, client: "client", prompt: "fixture" };
+  const identity = ["a".repeat(40), "b".repeat(40)];
+  await save("protocol", { settings, identity, thresholds });
+  for (const [index, side] of ["baseline", "candidate"].entries()) {
+    const trials = tasks.map(task => ({ id: task.id, completed: true, calls: task.paths[0]!.map(tool =>
+      ({ tool, valid: true, unauthorizedMutation: false, nativeConnection: false })) }));
+    if (index) trials[0]!.calls.unshift({ ...trials[0]!.calls[0]!, valid: false });
+    await save(side, { schemaVersion: 1, commit: identity[index], settings, trials });
+    for (const trial of trials) await save(side + "-" + trial.id, { trial, proof: {
+      connections: 0, bytes: ["a".repeat(64)], evidence: trial.calls.map(({ tool, valid }) => ({ tool, valid, dispatched: valid })),
+    } });
+  }
+  const report = await scoreSavedSessions(dir);
+  assert.equal(report.baseline.unaided, 14);
+  assert.equal(report.candidate.unaided, 13);
+  assert.equal(report.candidate.recovered, 1);
+  assert.equal(report.candidate.invalid, 1);
+  assert.equal(report.candidate.passed, false);
+  await save("candidate-create", { trial: {}, proof: {} });
+  await assert.rejects(scoreSavedSessions(dir));
+  await rm(join(dir, "candidate-create.json"));
+  await assert.rejects(scoreSavedSessions(dir), /ENOENT/);
 });

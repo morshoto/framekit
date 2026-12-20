@@ -1142,6 +1142,20 @@ unauthorized mutations and Native connections. Report the raw counts and
 calls per completed task alongside rates. Without matched traces, report
 agent accuracy and completion as unmeasured.
 
+To rescore a saved run without a model, use
+`pnpm exec tsx scripts/evaluation/run-discovery.ts replay SESSION_DIR`.
+The folder contains `baseline.json` and `candidate.json` as above,
+`protocol.json` with matching `settings`, `identity` (both commits in order)
+and `thresholds`, and one `<side>-<task>.json` per session. Each session
+contains the matching `trial` and a `proof` object with `bytes` (ordered
+fixture SHA-256 hex digests), `connections` (count of calls with Native
+connections), and ordered `evidence` entries with `tool`, `valid` and
+`dispatched`. Keep manually assisted sessions separate. The scorer reports
+successful paths without extra calls as `unaided` and other completed paths
+as `recovered`. Blocked or invalid calls remain in the counts. A failed
+candidate gate prints the complete report and exits nonzero. Missing or
+inconsistent session evidence prevents scoring.
+
 ### Reviewed FCPXML occurrence mapping
 
 In v0.3.2, reconciliation and saved-revision access are JavaScript APIs
