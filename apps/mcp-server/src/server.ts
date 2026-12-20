@@ -1,3 +1,5 @@
+import { assemblyOptions, planSequence, verifySequence } from "./headless-assembly.js";
+import { queryHeadlessEvents } from "./headless-events.js";
 import { generateAudioAsset, type NarrationProvider } from "@framekit/runtime";
 import { prepareCaptionOperations } from "./caption-conflict.js";
 import { HeadlessSessionEvidenceLedger } from "./headless-session-evidence.js";
@@ -16,6 +18,7 @@ import {
   pinAnalysisEvidence,
   previewSubjectCrops,
   sameAnalyzerDescriptor,
+  type ActivityAnalyzer,
   type AnalyzerDescriptor,
   verifyLocalMediaSource,
   timelineIrDigest,
@@ -1112,6 +1115,7 @@ export interface McpServerOptions {
   headlessBriefs?: HeadlessCreativeBriefService;
   headlessDecisionPlans?: HeadlessDecisionPlanService;
   musicRhythm?: import("@framekit/runtime").MusicRhythmIndex;
+  activityAnalyzer?: ActivityAnalyzer;
   analysisEvidence?: { index: SemanticMediaIndexStore; artifacts: AnalysisArtifactStore;
     currentProvider(kind: "speech" | "vad" | "audio" | "visual"): AnalyzerDescriptor | undefined | Promise<AnalyzerDescriptor | undefined> };
   telemetry?: FramekitTelemetry;
@@ -1636,6 +1640,28 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     inputSchema: { projectId: z.string().min(1), query: z.string() },
   }, async ({ projectId, query }) => sessionResult(() => requireHeadlessProjects().searchMedia(projectId, query)));
 
+  registerValidatedTool(server, "headless.media.events", {
+    description: "Find source intervals for event phrases in a brief using visual observations. Run media.understand for each registered video first. Read-only, no inference or edit approval.",
+    inputSchema: { projectId: z.string().min(1), sequenceId: z.string().min(1), expectedRevision: revisionValueSchema,
+      mediaIds: z.array(z.string().min(1)).min(1).max(32), queries: z.array(z.string().trim().min(1).max(160)).min(1).max(12),
+      selectRanges: z.boolean().optional().describe("Propose complete frame-aligned action ranges and context without supplying timestamps."),
+      k: z.number().int().min(1).max(10).default(3) },
+  }, async (input, context) => sessionResult(() => queryHeadlessEvents(requireHeadlessProjects(), options.analysisEvidence, input, context.mcpReq.signal)));
+
+  const assemblyServices = () => ({ activity: options.activityAnalyzer, projects: requireHeadlessProjects(), briefs: requireHeadlessBriefs(), storage: options.analysisEvidence });
+  registerValidatedTool(server, "headless.media.assemble", {
+    description: "Jointly select distinct takes and complete actions for a stored brief. Supply an agent interpretation in narrative order, using phrases from observed scenes. Returns a proposal for headless.rough-cut.preview, never approval.",
+    inputSchema: { ...briefTargetSchema, ...assemblyOptions.shape },
+  }, async ({ mediaIds, events, ...target }, context) => sessionResult(() =>
+    planSequence(assemblyServices(), target, { mediaIds, events }, context.mcpReq.signal)));
+
+  const checkAssembly = async (request: HeadlessRoughCutRequest, signal: AbortSignal) => {
+    if (request.plan.planner.id !== "framekit.visual-sequence" && !("assembly" in request.plan.query)) return;
+    if (request.operations?.length) throw new Error("STALE_ASSEMBLY: review a separate edit for additional operations");
+    await verifySequence(assemblyServices(), { projectId: request.projectId, sequenceId: request.sequenceId,
+      expectedRevision: request.plan.revision }, request.plan, signal);
+  };
+
   const externalEditSchema = z.object({
     schemaVersion: z.literal(1),
     clips: z.array(z.object({
@@ -1896,6 +1922,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     inputSchema: headlessRoughCutRequestSchema.shape,
   }, async (request, extra) => {
     try {
+      await checkAssembly(request as unknown as HeadlessRoughCutRequest, extra.mcpReq.signal);
       const preview = await requireHeadlessProjects().previewRoughCut(request as unknown as HeadlessRoughCutRequest, extra.mcpReq.signal, true);
       if (!preview.storyboard && preview.storyboardUnavailable) return jsonResult(preview);
       if (!preview.storyboard) throw new Error("HEADLESS_STORYBOARD_UNAVAILABLE: storyboard renderer returned no image");
@@ -1916,8 +1943,9 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       approved: z.boolean(),
       planDigest: z.string().regex(/^[a-f0-9]{64}$/),
     },
-  }, async (request) => sessionResult(async () => {
+  }, async (request, extra) => sessionResult(async () => {
     try {
+      await checkAssembly(request as unknown as HeadlessRoughCutRequest, extra.mcpReq.signal);
       const executed = await requireHeadlessProjects().executeRoughCut(request as unknown as HeadlessRoughCutExecutionRequest);
       sessionEvidence.invalidate(request.projectId, request.sequenceId);
       return {
@@ -3090,15 +3118,31 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   }));
 
   registerValidatedTool(server, "media.understand", {
-    description: "Return combined speech, audio, and visual understanding for one media item in the selected editor project or a named headless project.",
-    inputSchema: { mediaId: z.string().min(1), projectId: z.string().min(1).optional() },
-  }, async ({ mediaId, projectId }, context) => {
+    description: "Return speech, audio, and visual understanding for one media item. With a headless projectId, activityOnly independently measures repeated frames with quiet audio, without invoking semantic models or changing the index.",
+    inputSchema: { mediaId: z.string().min(1), projectId: z.string().min(1).optional(), activityOnly: z.boolean().optional() },
+  }, async ({ mediaId, projectId, activityOnly }, context) => {
+    if (activityOnly && !projectId) return jsonResult({ status: "unavailable", reason: "HEADLESS_PROJECT_REQUIRED" });
     if (!projectId) return jsonResult(await runtime.understandMedia(mediaId, context.mcpReq.signal));
     return sessionResult(async () => {
       const projects = requireHeadlessProjects();
       const project = await projects.open(projectId);
       if (!project.timeline.resources.some((resource) => resource.id === mediaId && resource.sourceKind === "local-file" && resource.sourceDigest)) {
         throw new Error("MEDIA_NOT_REGISTERED: analysis requires registered local media");
+      }
+      if (activityOnly) {
+        const sources = projectSnapshotFromTimelineIr(project.timeline).media.filter(source => source.mediaId === mediaId);
+        const resource = project.timeline.resources.find(item => item.id === mediaId)!;
+        if (!options.activityAnalyzer || sources.length !== 1 || BigInt(resource.sourceRange?.start.value ?? "0") !== 0n)
+          return { status: "unavailable", reason: "ACTIVITY_SOURCE_OR_PROVIDER_UNAVAILABLE" };
+        const activity = await options.activityAnalyzer.analyze(sources[0]!, context.mcpReq.signal).catch(error => {
+          context.mcpReq.signal.throwIfAborted();
+          if (error instanceof Error && error.message.startsWith("ACTIVITY_UNAVAILABLE:")) return { reason: error.message };
+          throw error;
+        });
+        if (!isDeepStrictEqual((await projects.open(projectId)).timeline, project.timeline))
+          throw new Error("STALE_CONTEXT: project changed during activity analysis");
+        if ("reason" in activity) return { status: "unavailable", reason: activity.reason };
+        return { status: "available", activity, revision: project.timeline.revision };
       }
       return runtime.understandMediaInProject(mediaId, projectSnapshotFromTimelineIr(project.timeline), async () => {
         const current = await projects.open(projectId);
@@ -3213,6 +3257,20 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       verification ?? {},
     ));
   });
+
+  registerValidatedTool(server, "music.beat.preview", {
+    description: "Preview rolling an existing cut between adjacent video-only shots onto a measured beat. Supply the artifactDigest from audio.analyze mode rhythm and all required sequence-frame ranges. Review, then use headless.edit.approved-execute only with fresh approval.",
+    inputSchema: z.strictObject({
+      ...briefTargetSchema, artifactDigest: z.string().regex(/^sha256:[a-f0-9]{64}$/), musicOccurrenceId: z.string().min(1),
+      leftId: z.string().min(1), rightId: z.string().min(1), maxShiftFrames: z.number().int().min(1).max(120),
+      protectedRanges: z.array(z.strictObject({ startFrame: z.number().int().nonnegative(), endFrame: z.number().int().positive(),
+        kind: z.enum(["speech", "action"]) })).max(256).describe("Half-open timeline spans. Use [] only if no speech or mandatory action is at risk."),
+    }),
+  }, async input => sessionResult(async () => {
+    const projects = requireHeadlessProjects();
+    if (!projects.previewBeatCut || !options.musicRhythm) return { status: "skipped", reason: "RHYTHM_PROVIDER_MISSING" };
+    return projects.previewBeatCut(input, options.musicRhythm);
+  }));
 
   registerValidatedTool(server, "music.add", {
     description: "Preview adding a searched or imported music bed with placement, gain, and fades; execute the returned token with music.add.execute.",

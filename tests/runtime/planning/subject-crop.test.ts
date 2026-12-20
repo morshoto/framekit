@@ -59,6 +59,7 @@ test("subject crop abstains on weak, ambiguous, unsupported and subframe samples
   ] as const) {
     const result = previewSubjectCrops(timeline, ref, { ...visual, subjects: [...subjects] }, "1:1");
     assert.equal(result.status, "UNAVAILABLE");
+    assert.equal(result.reason, reason === "NO_SUPPORTED_FRAME" ? reason : "NO_SUPPORTED_SUBJECT");
     assert.ok(result.segments.some(segment => segment.warnings.includes(reason)));
     assert.ok(result.segments.every(segment => !segment.crop));
   }
@@ -83,7 +84,9 @@ test("fractional presentation ticks remain on their original grid, existing tran
   assert.equal(result.segments.find(s => s.crop)?.frame?.index, 1);
   assert.deepEqual(result.segments.find(s => s.crop)?.frame?.error, t(0));
   occurrence.transform = { scaleX: 1.2, scaleY: 1.2 };
-  assert.equal(previewSubjectCrops(project, ref, observations, "9:16").status, "UNAVAILABLE");
+  const transformed = previewSubjectCrops(project, ref, observations, "9:16");
+  assert.equal(transformed.status, "UNAVAILABLE");
+  assert.equal(transformed.reason, "EXISTING_TRANSFORM");
 });
 
 test("a sparse source box is not projected across a shot change or outside the pinned interval", () => {

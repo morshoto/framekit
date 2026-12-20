@@ -495,7 +495,9 @@ function buildFfmpegArguments(
       envelope = `,aeval=exprs='val(0)*pow(10,-${formatNumber(cue.reductionDb / 20)}*clip(min(${attack},${release}),0,1))':c=mono`;
     }
     const audioLabel = `bed-audio${index}`;
-    filters.push(`[${index}:a]atrim=start=${formatNumber(sourceStart)}:duration=${formatNumber(duration)},asetpts=PTS-STARTPTS,aresample=${HEADLESS_AUDIO_SAMPLE_RATE},aformat=channel_layouts=mono,volume=${formatNumber(Math.pow(10, gain / 20))}${envelope},adelay=${delaySamples}S:all=1,apad=whole_dur=${formatNumber(model.duration)},asetpts=PTS-STARTPTS[${audioLabel}]`);
+    // After adelay/apad the input PTS can restart after the leading silence.
+    // Timestamp by emitted samples so AAC cannot collapse a delayed music bed.
+    filters.push(`[${index}:a]atrim=start=${formatNumber(sourceStart)}:duration=${formatNumber(duration)},asetpts=PTS-STARTPTS,aresample=${HEADLESS_AUDIO_SAMPLE_RATE},aformat=channel_layouts=mono,volume=${formatNumber(Math.pow(10, gain / 20))}${envelope},adelay=${delaySamples}S:all=1,apad=whole_dur=${formatNumber(model.duration)},asetpts=N/SR/TB[${audioLabel}]`);
     musicLabels.push(`[${audioLabel}]`);
   }
 

@@ -91,6 +91,7 @@ export function previewSubjectCrops(timeline: TimelineIr, ref: AnalysisRef, visu
   const requestedStart = ref.range.startTime ?? seconds(ref.range.start, visual.sourceTimebase);
   const requestedEnd = ref.range.durationTime ? add(requestedStart, ref.range.durationTime) : seconds(ref.range.end, visual.sourceTimebase);
   const cutKeys = new Set(cuts.map(time => time.value + "/" + time.timescale));
+  let transformed = 0, unsupportedFrame = 0;
   for (const clip of occurrences.length ? occurrences : [undefined]) {
     // Timeline trims use the resource clock. The provider decodes from local zero.
     const start = clip ? sub(clip.sourceStartTime ?? zero, source.sourceRange?.start ?? zero) : zero;
@@ -127,7 +128,9 @@ export function previewSubjectCrops(timeline: TimelineIr, ref: AnalysisRef, visu
       else if (!subject?.box) warnings.push("TRACK_GAP_OR_OCCLUSION");
       else if (cut && compare(candidates[0]!.start, cuts[cut-1]!) < 0) warnings.push("TRACK_CROSSES_CUT");
       else if (subject.confidence < .65) warnings.push("LOW_CONFIDENCE");
-      else if (segment.frame && !clip?.transform) {
+      else if (clip?.transform) transformed++;
+      else if (!segment.frame) unsupportedFrame++;
+      else {
         segment.subject = subject;
         const box = subject.box;
         const place = (center: number, extent: number) => Math.max(0, Math.min(1-extent, center - extent/2));
@@ -164,6 +167,11 @@ export function previewSubjectCrops(timeline: TimelineIr, ref: AnalysisRef, visu
       }
     }
   }
-  if (!preview.segments.some(segment => segment.crop)) return unavailable("NO_SUPPORTED_SUBJECT");
+  if (!preview.segments.some(segment => segment.crop)) {
+    // Count only reliable subject samples. Gaps cannot explain why a valid sample was blocked.
+    if (transformed > 0 && transformed >= unsupportedFrame) return unavailable("EXISTING_TRANSFORM");
+    if (unsupportedFrame > 0) return unavailable("NO_SUPPORTED_FRAME");
+    return unavailable("NO_SUPPORTED_SUBJECT");
+  }
   return { ...preview, status: preview.segments.some(s => !s.crop || s.warnings.length) ? "PARTIAL" as const : "AVAILABLE" as const };
 }
