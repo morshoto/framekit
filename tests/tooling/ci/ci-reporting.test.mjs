@@ -108,6 +108,8 @@ test('FFmpeg setup verifies cached pairs and retries cold installs without trust
 
 test('shard coverage retains process maps and rejects incomplete, stale or damaged inputs', async t => {
   const { mkdir } = await import('node:fs/promises');
+  const { createHash } = await import('node:crypto');
+  const { brotliCompressSync, brotliDecompressSync, gzipSync } = await import('node:zlib');
   const { pathToFileURL } = await import('node:url');
   const { pack, merge, compare } = await import('../../../scripts/ci/shard-coverage.mjs');
   const dir = await mkdtemp(join(tmpdir(), 'coverage-shards-'));
@@ -126,24 +128,60 @@ test('shard coverage retains process maps and rejects incomplete, stale or damag
   const file = join(v8, 'coverage-1-123-0.json');
   await writeFile(file, JSON.stringify({ ...raw, result: raw.result.slice(0, 1) }));
   await assert.rejects(pack(1, 1, context), /COVERAGE/);
-  await writeFile(file, JSON.stringify(raw));
+  await writeFile(file, JSON.stringify({ ...raw, result: [...raw.result, { url: code, functions: null }] }));
+  await assert.rejects(pack(1, 1, context), /COVERAGE_INVALID: invalid V8 script/);
+  // Repeat a realistic source map beyond the 32 KiB DEFLATE window while
+  // keeping distinct script IDs, counters, metadata and duplicate URLs.
+  const mapping = Array.from({ length: 2048 }, (_, i) => createHash('sha256').update(String(i)).digest('base64')).join('');
+  raw['source-map-cache'][code].data.mappings = mapping;
+  const expected = [];
+  for (let i = 0; i < 4; i++) {
+    const script = structuredClone(raw.result[0]);
+    script.scriptId = String(i);
+    script.functions[0].ranges[0].count = i;
+    const record = { ...raw, timestamp: i / 3, result: [script, ...raw.result] };
+    await writeFile(join(v8, 'coverage-1-123-' + i + '.json'), JSON.stringify(record));
+    expected.push({ ...record, result: [script, raw.result[0]] });
+  }
   await pack(1, 1, context);
   const shard = join(dir, 'shards/deterministic-shard-123-1-1');
   await mkdir(shard, { recursive: true });
-  const payload = join(shard, 'raw-coverage.json.gz');
-  for (const name of ['coverage-manifest.json', 'all-metadata.json', 'raw-coverage.json.gz'])
+  const payload = join(shard, 'raw-coverage.json.br');
+  for (const name of ['coverage-manifest.json', 'all-metadata.json', 'raw-coverage.json.br'])
     await writeFile(join(shard, name), await readFile(join(input, name)));
   await rm(v8, { recursive: true });
   await assert.rejects(merge(2, context), /COVERAGE/);
   await assert.rejects(merge(1, { ...context, sha: 'b'.repeat(40) }), /COVERAGE/);
   const bytes = await readFile(payload);
+  const lines = expected.map(report => JSON.stringify(report) + '\n').join('');
+  assert.equal(brotliDecompressSync(bytes).toString(), lines);
+  assert.ok(bytes.length < gzipSync(lines, { level: 1 }).length / 2);
+  assert.ok((await readFile('.github/action/test-shard/action.yml', 'utf8')).includes('artifacts/test-results/*.br'));
   await writeFile(payload, bytes.subarray(0, 8));
   await assert.rejects(merge(1, context), /COVERAGE/);
+  const manifest = join(shard, 'coverage-manifest.json');
+  const original = JSON.parse(await readFile(manifest, 'utf8'));
+  // An incomplete payload or a changed count must fail even when the
+  // compressed checksum was regenerated for that transfer.
+  for (const altered of [lines.slice(0, lines.indexOf('\n') + 1), lines.replace('"count":0', '"count":9')]) {
+    const compressed = brotliCompressSync(altered);
+    await writeFile(payload, compressed);
+    await writeFile(manifest, JSON.stringify({ ...original, sha256: createHash('sha256').update(compressed).digest('hex') }));
+    await assert.rejects(merge(1, context), /COVERAGE/);
+    await rm(v8, { recursive: true, force: true });
+  }
+  const malformed = lines.replace('"functions":[', '"functions":null,"ignored":[');
+  const encoded = brotliCompressSync(malformed);
+  await writeFile(payload, encoded);
+  await writeFile(manifest, JSON.stringify({ ...original, sha256: createHash('sha256').update(encoded).digest('hex'),
+    rawSha256: createHash('sha256').update(malformed).digest('hex') }));
+  await assert.rejects(merge(1, context), /COVERAGE_INVALID: invalid V8 script/);
+  await rm(v8, { recursive: true, force: true });
   await writeFile(payload, bytes);
+  await writeFile(manifest, JSON.stringify(original));
   await merge(1, context);
-  const report = JSON.parse(await readFile(join(v8, 'shard-1-0.json'), 'utf8'));
-  assert.deepEqual(report.result, raw.result.slice(0, 1));
-  assert.deepEqual(report['source-map-cache'], raw['source-map-cache']);
+  for (const [index, report] of expected.entries())
+    assert.deepEqual(JSON.parse(await readFile(join(v8, 'shard-1-' + index + '.json'), 'utf8')), report);
   const { coverageOwners } = await import('../../../scripts/ci/coverage-report.mjs');
   const summary = { testedSha: context.sha, packages: coverageOwners.map(owner => ({ owner, covered: 3, total: 5 })) };
   for (const folder of [dir, shard]) {
