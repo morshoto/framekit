@@ -231,6 +231,23 @@ test('shard coverage retains process maps and rejects incomplete, stale or damag
   await merge(1, context);
   for (const [index, report] of expected.entries())
     assert.deepEqual(JSON.parse(await readFile(join(v8, 'shard-1-' + index + '.json'), 'utf8')), report);
+  await rm(v8, { recursive: true, force: true });
+  const shard2 = join(dir, 'shards/deterministic-shard-123-1-2');
+  await mkdir(shard2, { recursive: true });
+  await writeFile(join(shard2, 'all-metadata.json'), JSON.stringify(metadata));
+  await writeFile(join(shard2, 'raw-coverage.json.br'), bytes);
+  await writeFile(join(shard2, 'coverage-manifest.json'), JSON.stringify({
+    ...original,
+    id: { ...original.id, index: 2, count: 2 },
+  }));
+  await writeFile(manifest, JSON.stringify({ ...original, id: { ...original.id, index: 1, count: 2 } }));
+  await merge(2, context);
+  for (const [index, report] of expected.entries()) {
+    assert.deepEqual(JSON.parse(await readFile(join(v8, 'shard-1-' + index + '.json'), 'utf8')), report);
+    assert.deepEqual(JSON.parse(await readFile(join(v8, 'shard-2-' + index + '.json'), 'utf8')), report);
+  }
+  await rm(shard2, { recursive: true, force: true });
+  await writeFile(manifest, JSON.stringify(original));
   const { coverageOwners } = await import('../../../scripts/ci/coverage-report.mjs');
   const summary = { testedSha: context.sha, packages: coverageOwners.map(owner => ({ owner, covered: 3, total: 5 })) };
   for (const folder of [dir, shard]) {
