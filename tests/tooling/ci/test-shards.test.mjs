@@ -199,6 +199,50 @@ test('pack lock never evicts an aged live owner and recovers dead owners safely'
     let entered = false;
     await withPackLock(async () => { entered = true; }, repo, { timeoutMs: 2000 });
     assert.equal(entered, true);
+
+    // 3. Three-contender barrier schedule: A pauses after reading dead owner, B reclaims and enters,
+    //    then A resumes while C also contends. Neither A nor C may enter until B exits.
+    await mkdir(lockDir);
+    await writeFile(join(lockDir, 'owner.json'), JSON.stringify({ pid: 999_999_999, token: 'dead-3way', startedAt: Date.now() }));
+    const events = [];
+    let markAReadDead, markBEntered, releaseA, releaseB;
+    const aReadDead = new Promise(r => { markAReadDead = r; });
+    const bEntered = new Promise(r => { markBEntered = r; });
+    const allowAResume = new Promise(r => { releaseA = r; });
+    const allowBExit = new Promise(r => { releaseB = r; });
+    let active = 0, maxActive = 0;
+    const runContender = (name, opts, onEnter, waitGate) => withPackLock(async () => {
+      active++;
+      maxActive = Math.max(maxActive, active);
+      events.push(`enter:${name}`);
+      if (onEnter) onEnter();
+      if (waitGate) await waitGate;
+      await new Promise(r => setTimeout(r, 20));
+      events.push(`exit:${name}`);
+      active--;
+    }, repo, opts);
+
+    let pausedOnce = false;
+    const pA = runContender('A', {
+      timeoutMs: 5000,
+      onBeforeRecover: async () => {
+        if (!pausedOnce) {
+          pausedOnce = true;
+          markAReadDead();
+          await allowAResume;
+        }
+      },
+    });
+    await aReadDead;
+    const pB = runContender('B', { timeoutMs: 5000 }, markBEntered, allowBExit);
+    await bEntered;
+    releaseA();
+    const pC = runContender('C', { timeoutMs: 5000 });
+    await new Promise(r => setTimeout(r, 150));
+    assert.equal(active, 1, `expected only B active, saw events=${JSON.stringify(events)}`);
+    releaseB();
+    await Promise.all([pA, pB, pC]);
+    assert.equal(maxActive, 1, `concurrent entry detected: ${JSON.stringify(events)}`);
   } finally {
     await rm(lockDir, { recursive: true, force: true });
     await rm(repo, { recursive: true, force: true });
