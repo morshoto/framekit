@@ -3,13 +3,15 @@
 Release notes place the description of the milestone titled `Release for
 vX.Y.Z` before the changelog. If no unique milestone with a nonempty
 description exists, automation warns and retains the changelog without a
-description. For v0.3.2 the approved artifact-only summary takes precedence
+description. For artifact-only releases the approved version-specific summary takes precedence
 over generated milestone text.
 
 Release preparation manages the tagpr pull request and formats release notes.
+On ordinary pushes tagpr updates the release PR. When a release PR merges,
+tagpr plans the tag. Before applying the plan, preparation checks its tag,
+push commit, package and plugin versions against the policy on `main`.
 When tagpr produces a tag, preparation dispatches one `release.yml` run from
-`main`. The default release verifies the installable npm package and the
-signed, notarized Final Cut Workflow Extension.
+`main`. The deployment independently resolves the scope from trusted code.
 
 ### Temporary tagpr draft names
 
@@ -30,13 +32,34 @@ maintainer. Never create or move a tag to repair a draft. After an uncertain
 write, read back the draft first. Use deployment recovery only after the
 stable association and intended release notes are both verified.
 
-## v0.3.2 only
+## Artifact-only distribution
 
-The [maintainer decision](https://github.com/morshoto/framekit/issues/899#issuecomment-7866811396)
-authorizes artifact-only distribution for exactly `v0.3.2`. Publish the
-headless npm package and GitHub release without a Workflow Extension archive
-or checksum. The attachment list must be empty, including on retries.
-Other versions retain the full release policy. A failed native build cannot select this exception.
+The maintainer approved [v0.3.2](https://github.com/morshoto/framekit/issues/899#issuecomment-7866811396)
+and [v0.3.3](https://github.com/morshoto/framekit/issues/899#issuecomment-7880551996)
+individually. These versions ship the headless npm package and GitHub
+release with zero attachments. They skip Native signing, notarization,
+archive creation and upload. Swift CodeQL and release security checks still
+apply. A failed signing job cannot change the scope.
+
+Only version records in [the trusted policy](../.github/release/scope.mjs)
+authorize distribution. Unknown versions or modes, inconsistent evidence
+and conflicting targets stop the run. Neither PR labels nor workflow inputs
+can grant approval. Future Native distribution requires a separate maintainer
+decision, applicable [#1045 evidence](https://github.com/morshoto/framekit/issues/1045)
+and a reviewed `full` record for that exact version.
+
+Before merging [#1071](https://github.com/morshoto/framekit/pull/1071), run
+these checks from a trusted, up-to-date `main` checkout. The fetch reads the
+PR head without fetching release tags. Inspection reads the commit without
+running candidate code. It must print `v0.3.3`, the reviewed SHA and
+`artifact-only`. Repeat after any PR refresh.
+
+```sh
+git fetch --no-tags origin refs/pull/1071/head
+candidate=$(git rev-parse FETCH_HEAD)
+node .github/release/scope.mjs inspect v0.3.3 "$candidate"
+pnpm exec tsx --test tests/tooling/ci/release-workflow.test.ts tests/release/gate/native-editing.test.ts
+```
 
 Verify the installed MCP version, preview and approval flow, rendered
 output, versioned FCPXML, supported reconciliation and revision restoration.
@@ -80,7 +103,7 @@ npm trust github @morshoto/framekit \
    for every version. Native signing is required for full releases only.
    A failed signing job blocks a full release.
 3. **Deploy.** For a full release, attach the checked native archive and
-   checksum to the draft. For v0.3.2, stop if any assets are attached.
+   checksum to the draft. For artifact-only versions, stop if any assets are attached.
    Publish the checked npm tarball through OIDC, verify public registry
    integrity and a clean Codex MCP installation, then publish the GitHub
    release. The workflow then runs `pnpm run verify-release-provenance`
@@ -131,7 +154,7 @@ For Final Cut distribution, review the three candidate verdicts in
 cover fixtures and artifacts. Editable delivery requires preservation (A)
 and one-way delivery (B). Round-trip distribution also requires stage C.
 Evaluate each claim on its own candidate. A blocked or inconclusive required
-stage keeps that claim at **NO-GO**. The [v0.3.2 decision](#v032-only)
+stage keeps that claim at **NO-GO**. The [artifact-only policy](#artifact-only-distribution)
 leaves those requirements in place for native distribution.
 
 For v0.2.2, artifact-first editing is the required delivery scope. The
@@ -145,23 +168,29 @@ the artifact-first verdict. Review and release approval are still required.
 For a routine failure, use **Re-run failed jobs** on the original Release
 run. It retains the resolved target and reuses artifacts from successful jobs.
 
+A workflow rollback leaves existing tags and drafts intact. Keep the
+version-specific distribution checks in place across rollbacks. Before any
+retry, confirm that the workflow revision still resolves the intended tag and
+commit to the approved scope. If it does not, stop and restore the policy
+before resuming. Older workflows can select Native packaging for v0.3.3.
+
 After workflow fixes land on `main`, use **Resume pending release** from the
 Release workflow's **Run workflow** menu. Select `main` and leave the tag
 field blank. Recovery requires exactly one draft with an existing stable tag
 reachable from `main`. With zero or multiple eligible drafts, the resolve job
 stops and prints the reason. Use the original run to retry verification after
 the draft has been published. If the original verifier itself is broken,
-a failed-job retry still runs the old code. For an already public v0.3.2,
+a failed-job retry still runs the old code. For an already public v0.3.2 or v0.3.3,
 confirm that the tag, public release, original checked tarball and npm
 integrity match before dispatching the repaired workflow from `main` with
-`release_tag=v0.3.2`. It rechecks the package and security gates, skips npm
+the exact tag (`release_tag=v0.3.2` or `release_tag=v0.3.3`). It rechecks the package and security gates, skips npm
 publication on matching integrity and leaves the public release unchanged.
 Missing or conflicting npm evidence stops this path.
 
 Deployment retries compare the existing npm version's registry integrity with
 the checked tarball. Reuse an identical published version and stop on an
 integrity conflict. Recheck the draft or public release for unexpected
-attachments on every v0.3.2 retry. Full releases also revalidate attached
+attachments on every artifact-only retry. Full releases also revalidate attached
 native assets and upload any missing checksum for a verified archive.
 Keep the original run and its artifacts available while a release is pending.
 

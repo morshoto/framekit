@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-import { releaseScope } from './scope.mjs';
+import { assertArtifactRelease, inspectCandidate } from './scope.mjs';
 
 const stableTag = /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
 
@@ -45,9 +45,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       throw error;
     }
   };
-  const { id, tag, sha } = selectRelease(listReleases(), process.env.REQUESTED_TAG, resolveTag);
-  const manifest = JSON.parse(execFileSync('git', ['show', sha + ':package.json'], { encoding: 'utf8' }));
-  const scope = releaseScope(tag, sha, manifest.version);
+  const releases = listReleases();
+  const { id, tag, sha } = selectRelease(releases, process.env.REQUESTED_TAG, resolveTag);
+  const scope = inspectCandidate(tag, sha);
+  const release = releases.find((entry) => entry.id === id);
+  if (!Number.isSafeInteger(id) || id <= 0 || release.target_commitish !== sha || release.tag_name !== tag) {
+    throw new Error('Conflicting release target');
+  }
+  if (scope === 'artifact-only') assertArtifactRelease(release, false, tag);
   appendFileSync(process.env.GITHUB_OUTPUT, `scope=${scope}\nid=${id}\ntag=${tag}\nsha=${sha}\n`);
   const summary = `Release target: ${tag} (${sha})\n\n`;
   console.log(summary);
