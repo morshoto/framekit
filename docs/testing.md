@@ -30,6 +30,19 @@ is reported as incomplete. Reports distinguish the tested merge commit from
 the PR head. Workflow summaries and failure artifacts describe fixture or shim
 evidence without claiming headed Final Cut proof.
 
+The deterministic job summary measures setup, simulation, tests, coverage and
+report upload. Its `*-timings.json` artifact includes process wall time or a
+missing reason for every selected file. Summed cases may overlap and exclude
+startup. Keep the runner image, tested SHA and attempt with each observation.
+
+With authenticated GitHub CLI, run `node scripts/ci/pr-test-latency.mjs RUN_ID ...`
+from the repository. Preselect consecutive completed PR checks, retain every
+attempt and compare successful first attempts excluding tagpr releases. Report
+the sample size, median and nearest-rank P95. Gate time spans the first unit /
+integration job start through the last test result including aggregation. Queue
+time is creation to first test start. CI passed is measured from creation.
+Runner seconds sum active jobs including overlaps, excluding skipped jobs.
+
 PR summaries also expose per-package branch-coverage baselines, critical
 persistence/recovery files, slow-test timings, and reviewed platform/opt-in
 skip reasons. Coverage includes unvisited source files and has no global

@@ -104,6 +104,10 @@ test('reports slow tests, seed replay diagnostics and reviewed versus unexpected
     assert.ok(report.reproductions.some(message => message.includes('FRAMEKIT_TEST_SEED=733')));
     const summary = join(dir, 'summary.md'); await writeTestSummary(dir, summary);
     const markdown = await readFile(summary, 'utf8');
+    const timing = JSON.parse(await readFile(join(dir, 'fixture-timings.json'), 'utf8'));
+    assert.ok(timing.files[0].elapsedMs > 0);
+    assert.ok(timing.files[0].summedCaseMs >= 20);
+    assert.equal(timing.files[0].skipped, 2);
     assert.match(markdown, /expected platform.*SDK case/i);
     assert.match(markdown, /unexpected.*unexplained case.*unspecified/i);
     assert.match(markdown, /slow case/);
@@ -123,4 +127,45 @@ test('package branch baselines retain unmeasured packages and reject invalid cou
   assert.deepEqual(result.find(entry => entry.owner === 'packages/runtime'), { owner: 'packages/runtime', files: 2, total: 10, covered: 5, percent: 50 });
   assert.equal(result.find(entry => entry.owner === 'apps/cli').percent, null);
   assert.throws(() => summarizePackageCoverage({ '/fixture/packages/runtime/src/bad.ts': { branches: { total: 1, covered: 2 } } }, root), /COVERAGE_INVALID/);
+});
+
+test('selected file timing keeps wrapper elapsed separate from overlapping cases and reports missing evidence', async () => {
+  const {default: reporter} = await import('../../../scripts/ci/test-summary.mjs');
+  const {fileTimings} = await import('../../../scripts/ci/test-reports.mjs');
+  const events = [
+    {type:'test:watch:drained'},
+    ...[1,2].map(i=>({type:'test:pass',data:{name:'case '+i,file:'/repo/a.test.ts',details:{type:'test',duration_ms:80}}})),
+    {type:'test:pass',data:{name:'ignored',file:'/repo/a.test.ts',skip:'unavailable',details:{type:'test',duration_ms:5}}},
+    {type:'test:complete',data:{name:'/repo/a.test.ts',file:'/repo/a.test.ts',nesting:0,details:{type:'test',duration_ms:100}}},
+    {type:'test:summary',data:{success:true,duration_ms:123}},
+  ];
+  const summary=JSON.parse((await Array.fromAsync(reporter(events)))[0]);
+  const meta={repositoryRoot:'/repo',selectedFiles:['a.test.ts','b.test.ts']};
+  const rows=fileTimings(meta,summary);
+  assert.equal(rows[0].elapsedMs,100);
+  assert.equal(rows[0].summedCaseMs,160);
+  assert.equal(rows[0].skipped,1);
+  assert.equal(rows[1].elapsedMs,null);
+  assert.match(rows[1].reason,/missing/);
+  assert.ok(fileTimings(meta,undefined).every(row=>row.reason==='incomplete phase'));
+});
+
+test('latency separates parallel runner cost, final aggregation, queue, retries and incomplete attempts', async () => {
+  const {summarizeLatency} = await import('../../../scripts/ci/pr-test-latency.mjs');
+  const at = n=>new Date(n*1000).toISOString();
+  const job = (name,a,b)=>({name,started_at:at(a),completed_at:at(b),conclusion:'success',labels:['ubuntu-latest']});
+  const run={id:123,event:'pull_request',head_branch:'topic',run_attempt:1,created_at:at(0),conclusion:'success',
+    jobs:[job('Unit / integration tests (1)',5,34),job('Unit / integration tests (2)',10,32),
+      job('Unit / integration tests',35,39),job('CI passed',45,48),{name:'Docs',conclusion:'skipped'}]};
+  const report=summarizeLatency([run,{...run,run_attempt:2},{...run,id:456,conclusion:'failure'},
+    {...run,id:789,jobs:run.jobs.slice(0,2)},{...run,id:888,head_branch:'tagpr-from-v0.3.2'}]);
+  assert.equal(report.sampleSize,1);
+  assert.equal(report.medianSeconds,34);
+  assert.equal(report.p95Seconds,34);
+  assert.equal(report.runs[0].testRunnerSeconds,55);
+  assert.equal(report.runs[0].totalRunnerSeconds,58);
+  assert.equal(report.runs[0].queueSeconds,5);
+  assert.equal(report.runs[0].ciPassedSeconds,48);
+  assert.deepEqual(report.runs.slice(1).map(row=>row.excluded),['retry','failure','incomplete','release']);
+  assert.equal(summarizeLatency([]).p95Seconds,null);
 });
