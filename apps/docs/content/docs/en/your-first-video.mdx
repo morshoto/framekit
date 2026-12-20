@@ -303,7 +303,7 @@ shasum -a 256 -c sources.sha256
 node edit.mjs
 ```
 
-Registration checks each file’s digest and leaves the sequence empty. Each range includes its first frame and excludes its end.
+Registration checks each file’s digest and leaves the sequence empty. The preview excludes the end of each range. For example, `[12, 84)` keeps frames 12 through 83. The table lists the first and last frames kept.
 
 | File | Source frames | Timeline frames |
 | --- | --- | --- |

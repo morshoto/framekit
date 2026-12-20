@@ -1,6 +1,8 @@
 import json,hashlib,subprocess,sys,math
 from pathlib import Path
 import numpy as np
+if not __debug__:
+    raise RuntimeError("Run without Python optimization so all verification checks are enabled")
 folder=Path(sys.argv[1]).resolve()
 inputs=folder.parent
 ev=json.loads((folder/'evidence.json').read_text())
@@ -37,7 +39,8 @@ assert len(pts)==216 and maxerr<.000001
 changes=np.abs(out[1:].astype('float32')-out[:-1]).mean((1,2,3))
 assert np.count_nonzero(changes>.25)>=210
 correlations=[float(np.corrcoef(sound[i:i+144000],song[i:i+144000])[0,1]) for i in (0,144000,288000)]
-assert min(correlations)>.99,correlations
+if not all(math.isfinite(c) and c > .99 for c in correlations):
+    raise ValueError(f"Invalid per-shot audio correlation: {correlations}")
 report={'build':ev['build'],'outputSha256':hashfile(movie),'format':p,'matchedFrames':int(len(score)),'maxAbsPtsErrorSeconds':maxerr,'meanRGBError':float(score.mean()),'worstFrameMeanRGBError':float(score.max()),'boundaryFrameErrors':{str(i):float(score[i]) for i in (0,71,72,143,144,215)},'movingFramePairs':int(np.count_nonzero(changes>.25)),'shotAudioCorrelation':correlations,'unchangedInputs':3,'nodeConnectAttempts':ev['nodeConnectAttempts']}
 (folder/'verification.json').write_text(json.dumps(report,indent=2))
 print('ffprobe     1280 x 720   /   H.264 + AAC')
