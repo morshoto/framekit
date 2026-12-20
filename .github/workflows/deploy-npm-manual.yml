@@ -113,3 +113,38 @@ jobs:
           EXPECTED_SHA: ${{ needs.inspect.outputs.sha }}
           REQUEST: ${{ toJSON(inputs) }}
         run: node .github/release/manual-deploy.mjs dispatch
+
+  recovery-report:
+    name: Report release recovery evidence
+    if: always()
+    needs: [inspect, repair, deployment]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.ref == 'refs/heads/main' && github.sha || 'refs/heads/main' }}
+          persist-credentials: false
+      - name: Write sanitized release diagnostics
+        env:
+            RELEASE_TAG: ${{ needs.inspect.outputs.tag || inputs.release_tag }}
+            RELEASE_SHA: ${{ needs.inspect.outputs.sha }}
+            RELEASE_SCOPE: ${{ needs.inspect.outputs.scope }}
+            MODE: ${{ inputs.mode }}
+            STAGE: ${{ needs.inspect.result != 'success' && 'inspect' || inputs.mode == 'repair-draft' && 'repair' || needs.deployment.result != 'skipped' && 'dispatch' || 'inspect' }}
+            OUTCOME: ${{ contains(needs.*.result, 'cancelled') && 'cancelled' || needs.inspect.result != 'success' && 'blocked' || needs.repair.result == 'failure' && 'failure' || needs.deployment.outputs.outcome || needs.deployment.result == 'failure' && 'failure' || 'success' }}
+            FAILURE_CODE: ${{ needs.inspect.outputs.failure_code || needs.repair.outputs.failure_code || needs.deployment.outputs.failure_code || needs.inspect.result != 'success' && 'INPUT_BLOCKED' || needs.deployment.result == 'failure' && 'DISPATCH_FAILED' || '' }}
+            DRAFT: ${{ needs.repair.outputs.draft || needs.inspect.outputs.draft }}
+            NOTES: ${{ needs.repair.outputs.notes || needs.inspect.outputs.notes }}
+            ATTEMPTS: ${{ needs.repair.outputs.attempts }}
+            ASSETS: ${{ needs.inspect.outputs.assets }}
+            NPM: ${{ needs.inspect.outputs.npm }}
+            LINKED_RUN_ID: ${{ needs.deployment.outputs.linked_run_id }}
+        run: node .github/release/recovery-report.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-recovery-${{ github.run_id }}-${{ github.run_attempt }}
+          path: release-recovery.json
+          if-no-files-found: error
