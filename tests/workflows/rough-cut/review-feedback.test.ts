@@ -238,3 +238,87 @@ test("feedback requires explicit take, music and title targets and preserves unr
   timeline.sequence.frameGridOrigin = { value: "1", timescale: "60" };
   assert.throws(() => plan(longer, cue), /frame-aligned/);
 });
+
+test("decoded review binds approvals, finds defects, rechecks and restores an explicitly approved correction", async t => {
+  const home = await mkdtemp(join(tmpdir(), "render-review-"));
+  const client = new Client({ name: "render-review", version: "1" });
+  const entry = process.env.FRAMEKIT_TEST_MCP_ENTRYPOINT;
+  t.after(async () => { await client.close(); await rm(home, { recursive:true, force:true }); });
+  await client.connect(new StdioClientTransport({ command: process.execPath,
+    args: entry ? [entry] : ["--import", "tsx", resolve("apps/mcp-server/src/main.ts")],
+    env: { PATH: process.env.PATH ?? "", HOME:home, FRAMEKIT_STATE_DIR:join(home,"state"),
+      FRAMEKIT_EDITOR:"final-cut-live", FRAMEKIT_FINAL_CUT_HEADLESS:"1", FRAMEKIT_AUTO_CONNECT:"0",
+      FRAMEKIT_FINAL_CUT_NATIVE_WRITES:"0", FRAMEKIT_TELEMETRY_MODE:"off", FRAMEKIT_FINAL_CUT_SOCKET:join(home,"absent.sock") },
+    stderr:"pipe" }));
+  async function call(name: string, args: Record<string,unknown>, failure?: RegExp) {
+    const result = await client.callTool({ name, arguments:args });
+    assert.ok(Array.isArray(result.content));
+    const body = String(result.content[0].text);
+    assert.equal(Boolean(result.isError), Boolean(failure), body.slice(0,500));
+    if (failure) { assert.match(body,failure); return; }
+    return JSON.parse(body);
+  }
+  const source = join(home,"source.mp4");
+  ffmpeg(["-f","lavfi","-i","testsrc2=s=320x180:r=30","-f","lavfi","-i",
+    "aevalsrc='0.25*sin(2*PI*440*t)*(between(t,0.2,1)+between(t,3,3.7)+between(t,4.25,5.5))':s=48000",
+    "-t","6","-c:v","libx264","-threads","1","-c:a","aac","-ac","2",source]);
+  const {timeline} = await call("headless.project.create",{timeline:{schemaVersion:1,project:{id:projectId,name:"Analysis"},
+    sequence:{id:sequenceId,name:"Primary",frameDuration:time(1),durationTime:time(0),occurrences:[],storyElements:[],markers:[],captions:[],titles:[],transitions:[]},
+    resources:[],revision:{id:"initial",sequence:0,timestamp:"2026-11-11T00:00:00.000Z"}}});
+  const {resource,project} = await call("headless.media.register",{projectId,sourcePath:source,expectedRevision:timeline.revision});
+  const clip = (id:string,start:number,offset:number,frames:number) => ({type:"insert-occurrence",occurrence:{
+    id,name:id,mediaId:resource.id,track:0,role:"video",startTime:time(start),sourceStartTime:time(offset),durationTime:time(frames)}});
+  const request = {...target,expectedRevision:project.timeline.revision,operations:[
+    clip("main",0,0,120),clip("edge",120,138,36),clip("repeat",156,138,36)]};
+  const preview = await call("headless.edit.approved-preview",request);
+  const execute = (previewToken:string) => call("headless.edit.approved-execute",{...target,previewToken,approved:true});
+  const original = (await execute(preview.previewToken)).after.timeline;
+  const inspect = async () => (await call("headless.project.open",{projectId})).timeline;
+  const settings = {kind:"no-preference"};
+  const brief = {schemaVersion:1,id:"product",version:1,purpose:settings,audience:settings,durationSeconds:{min:1,max:10},
+    aspectRatio:"16:9",theme:"demonstration",visualDirection:"natural",requiredContent:["demo"],excludedContent:[],
+    sourceCoverage:[{requirement:"demo",sourceId:resource.id,sourceDigest:resource.sourceDigest,start:4,end:4.5}],
+    speechPolicy:{kind:"specified",value:"preserve"},musicPolicy:settings,captionPolicy:settings,inferences:[],reviewPrompts:[]};
+  const analyze = async (name:string) => {
+    const current = {...target,expectedRevision:(await inspect()).revision};
+    await call("headless.brief.accept",{...current,expectedDigest:draft.record.digest,confirmed:true});
+    const render = await call("headless.render",{...current,parameters:{outputPath:join(home,name+".mp4"),
+      format:"mp4",width:320,height:180,frameRate:{value:"30",timescale:"1"}}});
+    const args = {...current,renderId:render.renderId};
+    return {args,report:await call("headless.render.analyze",args)};
+  };
+  const draft = await call("headless.brief.create",{...target,expectedRevision:original.revision,brief});
+  const first = await analyze("before");
+  assert.deepEqual(await inspect(),original);
+  assert.equal(first.report.binding.briefDigest,draft.record.digest);
+  assert.match(first.report.binding.planDigest,/^[a-f0-9]{64}$/);
+  assert.equal(first.report.previewToken,undefined);
+  const kinds = (report:any) => [...new Set(report.findings.map((f:any)=>f.kind))].sort();
+  assert.deepEqual(kinds(first.report),["clipped-speech","duplicate-shot","excessive-pause","missing-action"],JSON.stringify(first.report));
+  const pause = first.report.findings.find((f:any)=>f.kind==="excessive-pause");
+  assert.equal(pause.occurrenceId,"main");
+  assert.ok(Math.abs(pause.startFrame-30)<=1 && Math.abs(pause.endFrame-90)<=1);
+  const fix = await call("headless.feedback.preview",pause.feedback);
+  assert.ok(fix.durationDeltaFrames < 0);
+  assert.deepEqual(await inspect(),original);
+  const applied = await execute(fix.previewToken);
+  await call("headless.render.analyze",first.args,/STALE/);
+  const revised = await analyze("after");
+  assert.deepEqual(kinds(revised.report),["clipped-speech","duplicate-shot","missing-action"]);
+  assert.notEqual(first.report.binding.artifactDigest,revised.report.binding.artifactDigest);
+  assert.ok(revised.report.mappings.every((row:any)=>row.worstFrameError<8));
+  await writeFile(join(home,"after.mp4"),"changed");
+  await call("headless.render.analyze",revised.args,/STALE|UNAVAILABLE/);
+  await call("headless.edit.undo",{...target,expectedRevision:applied.after.timeline.revision,undoId:applied.undoId});
+  const restored = await inspect();
+  assert.deepEqual(restored.sequence,original.sequence);
+  const cleanPreview = await call("headless.edit.approved-preview",{...target,expectedRevision:restored.revision,operations:[
+    ...["repeat","edge","main"].map(occurrenceId=>({type:"remove-occurrence",occurrenceId})),clip("clean",0,90,90)]});
+  await execute(cleanPreview.previewToken);
+  const clean = await analyze("clean");
+  assert.deepEqual(clean.report.findings,[]);
+  assert.ok(clean.report.mappings[0].peakRms>0.01);
+  assert.ok(!clean.report.unsupported.includes("output-audio"));
+  assert.ok(clean.report.unsupported.includes("caption-timing"));
+  await call("headless.render.analyze",{...clean.args,approved:true},/INPUT_INVALID/);
+});

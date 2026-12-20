@@ -91,6 +91,7 @@ import {
   externalEditOperations,
   externalEditPlanDigest,
   verifyExternalEditExportable,
+  type HeadlessRenderReview,
   type HeadlessProjectWorkflow,
   type HeadlessCreativeBriefService,
   type HeadlessRoughCutExecutionRequest,
@@ -1106,6 +1107,7 @@ export interface McpServerOptions {
   sessionMaterializationPublisher?: SessionMaterializationPublisher;
   headlessProjects?: HeadlessProjectWorkflow;
   headlessBriefs?: HeadlessCreativeBriefService;
+  renderReview?: HeadlessRenderReview;
   headlessDecisionPlans?: HeadlessDecisionPlanService;
   analysisEvidence?: { index: SemanticMediaIndexStore; artifacts: AnalysisArtifactStore;
     currentProvider(kind: "speech" | "vad" | "audio"): AnalyzerDescriptor | undefined | Promise<AnalyzerDescriptor | undefined> };
@@ -1225,6 +1227,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   const trackApprovedEdit = async (projectId: string, sequenceId: string,
     edit: Awaited<ReturnType<HeadlessProjectWorkflow["executeApprovedEdit"]>>,
     kind: "approved-edit" | "approved-decision", planDigest?: string) => {
+    options.renderReview?.recordApproval(edit, planDigest);
     if (!sessionEvidence.hasTarget(projectId, sequenceId)) return;
     try {
       const observed = await requireHeadlessProjects().open(projectId);
@@ -1879,6 +1882,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     try {
       const record = await requireHeadlessProjects().render(projectId, sequenceId, parameters, expectedRevision);
       sessionEvidence.recordRender(projectId, sequenceId, record);
+      options.renderReview?.recordRender(record);
       return { ...jsonResult(record), ...(record.status !== "passed" ? { isError: true } : {}) };
     } catch (error) {
       return sessionResult(async () => { throw error; });
@@ -1914,6 +1918,8 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     try {
       const executed = await requireHeadlessProjects().executeRoughCut(request as unknown as HeadlessRoughCutExecutionRequest);
       sessionEvidence.invalidate(request.projectId, request.sequenceId);
+      options.renderReview?.recordApproval(executed.transaction, executed.planDigest);
+      options.renderReview?.recordRender(executed.render);
       return {
         ...executed,
         sessionEvidence: {
@@ -1940,6 +1946,14 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     description: "Recheck current artifact bytes against a historical headless render record. This does not authenticate the record, approved edits, brief conformance, or native execution.",
     inputSchema: { renderId: z.string().min(1) },
   }, async ({ renderId }) => sessionResult(() => requireHeadlessProjects().reverifyRender(renderId)));
+
+  registerValidatedTool(server, "headless.render.analyze", {
+    description: "Check decoded straight cuts and unmixed audio against same-session approved edits, a current accepted brief and registered sources. Review proposed corrections before a fresh headless.feedback.preview. No edits or approvals.",
+    inputSchema: z.object({ ...briefTargetSchema, renderId: z.string().min(1) }).strict(),
+  }, async (input, extra) => sessionResult(async () => {
+    if (!options.renderReview) throw new Error("RENDER_REVIEW_UNAVAILABLE: local decoder not configured");
+    return options.renderReview.analyze(requireHeadlessProjects(), requireHeadlessBriefs(), input, extra.mcpReq.signal);
+  }));
 
   registerValidatedTool(server, "headless.render.frames", {
     description: "Return actual frames from a reverified headless render for visual review; this does not edit or render a video.",
