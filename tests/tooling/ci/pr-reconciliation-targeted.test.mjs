@@ -711,7 +711,7 @@ test('PR project status workflow grants read-only actions access and passes GITH
 	assert.equal(workflow.concurrency['cancel-in-progress'], false);
 	const syncStep = workflow.jobs.sync.steps.find((step) => step.run?.includes('scripts/sync-pr-project-status.mjs'));
 	assert.equal(syncStep.env.GITHUB_ACTIONS_TOKEN, '${{ secrets.GITHUB_TOKEN }}');
-	assert.equal(syncStep.env.FRAMEKIT_PROJECT_TOKEN, '${{ secrets.GH_TOKEN_FRAMEKIT_PRJ }}');
+	assert.equal(syncStep.env.FRAMEKIT_PROJECT_TOKEN, '${{ secrets.GH_TOKEN_FRAMEKIT_PJ }}');
 	const checkoutStep = workflow.jobs.sync.steps.find((step) => step.uses?.startsWith('actions/checkout@'));
 	assert.equal(checkoutStep.with.ref, '${{ github.event.repository.default_branch }}');
 	assert.equal(checkoutStep.with['persist-credentials'], false);
@@ -729,7 +729,7 @@ test('privileged PR status job uses pinned actions and only trusted inputs', () 
 	const [token, checkout, setupNode, sync] = job.steps;
 	assert.equal(job.steps.length, 4, 'only the token check, pinned setup, and trusted script may run');
 	assert.equal(token.id, 'token');
-	assert.deepEqual(token.env, { GH_TOKEN_FRAMEKIT_PRJ: '${{ secrets.GH_TOKEN_FRAMEKIT_PRJ }}' });
+	assert.deepEqual(token.env, { GH_TOKEN_FRAMEKIT_PJ: '${{ secrets.GH_TOKEN_FRAMEKIT_PJ }}' });
 	assert.match(checkout.uses, /^actions\/checkout@[a-f0-9]{40}$/);
 	assert.deepEqual(checkout.with, {
 		repository: '${{ github.repository }}',
@@ -762,5 +762,5 @@ test('issue sync and manual backfill use the same trusted code boundary as PR st
 	assert.match(setup.uses, /^actions\/setup-node@[a-f0-9]{40}$/);
 	assert.equal(setup.with['package-manager-cache'], false);
 	assert.equal(sync.run, 'node scripts/sync-project-status.mjs');
-	assert.equal(sync.env.FRAMEKIT_PROJECT_TOKEN, '${{ secrets.GH_TOKEN_FRAMEKIT_PRJ }}');
+	assert.equal(sync.env.FRAMEKIT_PROJECT_TOKEN, '${{ secrets.GH_TOKEN_FRAMEKIT_PJ }}');
 });

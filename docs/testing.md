@@ -640,7 +640,7 @@ The separate issue-event job in `Assign` uses the same credential. A failed
 authentication check can leave the board and labels out of sync.
 
 For recovery, the administrator should verify the owner and authorization
-of `GH_TOKEN_FRAMEKIT_PRJ` in Actions secrets. It needs read access to PRs,
+of `GH_TOKEN_FRAMEKIT_PJ` in Actions secrets. It needs read access to PRs,
 checks and commit statuses, issue label updates in this repository, and read
 and write access to the owner's Project 3. Replace an invalid token through
 the secret settings. Never print the token or retry an authentication failure.
