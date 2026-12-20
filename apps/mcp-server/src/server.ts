@@ -1786,7 +1786,8 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
 
   registerValidatedTool(server, "headless.edit.undo", {
     description: "Restore and verify the prior headless timeline using the matching undoId and current revision. This writes a revision. Arbitrary saved-revision readback is a JavaScript API outside MCP.",
-    inputSchema: { projectId: z.string().min(1), sequenceId: z.string().min(1), undoId: z.string().min(1), expectedRevision: revisionValueSchema },
+    inputSchema: { projectId: z.string().min(1), sequenceId: z.string().min(1), undoId: z.string().min(1),
+      expectedRevision: revisionValueSchema.describe('Copy the entire current revision with id, sequence and timestamp unchanged. If the client uses a named binding, keep "expectedRevision":"@expectedRevision" as one value. The client expands it before MCP validation.') },
   }, async ({ projectId, sequenceId, undoId, expectedRevision }) => sessionResult(() => requireHeadlessProjects().undoEdit(projectId, sequenceId, undoId, expectedRevision)));
 
   const headlessRenderParametersSchema = z.object({

@@ -2446,7 +2446,7 @@ Restore and verify the prior headless timeline using the matching undoId and cur
 | `projectId` | `string` | yes | — |
 | `sequenceId` | `string` | yes | — |
 | `undoId` | `string` | yes | — |
-| `expectedRevision` | `object` | yes | — |
+| `expectedRevision` | `object` | yes | Copy the entire current revision with id, sequence and timestamp unchanged. If the client uses a named binding, keep "expectedRevision":"@expectedRevision" as one value. The client expands it before MCP validation. |
 
 ```json
 {
