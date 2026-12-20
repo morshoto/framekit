@@ -3229,6 +3229,7 @@
       "\"production MCP preserves session evidence continuity across headless.edit-json.execute and decision edits\"",
       "\"production MCP rejects a black replacement of a non-black source\"",
       "\"production MCP previews and applies reviewed word omissions without altering speech evidence\"",
+      "\"headless rhythm uses the registered signal, reuses immutable observations and fails closed\"",
       "\"production MCP keeps an independent cut reviewable when short captions cannot be grouped\"",
       "\"production MCP rebinds source speech after split reorder and restart\"",
       "\"HeadlessProjectService.create rejects missing or malformed timeline without throwing TypeError\"",

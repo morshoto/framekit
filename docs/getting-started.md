@@ -1208,6 +1208,27 @@ operation's selected path. Unsupported operations return a structured
 unavailable result. The headless path does not launch, activate, or focus
 Final Cut Pro.
 
+#### Inspect music timing
+
+Register a local WAV or MP3 with `headless.media.register`, then call
+`audio.analyze` with `{ "projectId": "demo", "mediaId": "<registered ID>", "mode": "rhythm" }`.
+Omit `range`. The default `levels` mode is unchanged. Rhythm uses local FFmpeg
+(`FFMPEG_BIN` or PATH, no model or upload), decoding up to 120 seconds of mono
+16 kHz PCM in 20 seconds with a 3.84 MB PCM limit. Cancellation stops decoding.
+A missing binary is unavailable. Invalid or unsupported decodes fail explicitly.
+
+Read `rhythm.onsets` separately from `rhythm.beats`. At least six strong
+attacks must agree on a stable pulse within 25 ms, covering at least 80% of
+expected positions. Dense offbeat attacks require additional precise matches. The estimate can miss rubato,
+subdivisions and quiet music or mistake periodic noise for music.
+An unstable pulse returns `UNAVAILABLE` with onsets and no invented beats.
+`PARTIAL` marks a measured prefix. Treat the rest as unknown.
+`mapping.sourceFrames` and `occurrenceFrames` report nearest frames, signed
+error and half-frame tolerance separately from rational source times.
+The source digest, decoder configuration and immutable evidence are checked
+on reuse. The returned `analysisRef` binds this observation to the revision.
+Analysis never places music or authorizes an edit.
+
 ## Connect Codex
 
 The Codex plugin starts the published Framekit package; it does not install the
