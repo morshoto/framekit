@@ -1955,6 +1955,9 @@ test("take comparisons preserve quoted speech, emphasis, key facts, low confiden
     [["Start.","We","begin?","Retake.","We","begin.","Next."],"retake"],
     [["Start.","Wait!","Retake.","Wait?","Next."],"retake"],
     [["Start."," ‘Listen","I","went","to...","I","went","to","Tokyo.","Please.’"],"false-start"],
+    [["Yes.","um...","Next."],"filler"],
+    [["Yes.","えっと…","次です。"],"filler"],
+    [["Yes.","go","now…","go","now","home…","Then."],"false-start"],
     [["This","is","um","good."],"filler",0.5],
     [["This","is","um","good."],"filler",0.98,2],
   ] as const) {
@@ -2279,5 +2282,160 @@ test("post-edit pacing preserves a repeated word despite punctuation and case ch
       assert.equal(cut?.pacing?.kind,"protected");
       assert.equal(cut?.pacing?.removedSeconds,0);
     } finally {await rm(f.dir,{recursive:true,force:true});}
+  }
+});
+
+test("take review exposes conflicting source observations without manufacturing a restart", async () => {
+  const f = await fixture();
+  try {
+    const run = async (ranges: number[][], tokens: [string, number, number][], minimumUncoveredSeconds?: number) => {
+      const words = tokens.map(([text,start,end]) => ({text,start,end,confidence:0.91}));
+      const vadSegments = ranges.map(([start,end]) => ({start:start!,end:end!,kind:"speech" as const}));
+      await f.index.save({...f.record,speech:{...f.record.speech,words,vadSegments}});
+      const speechRef = await pinAnalysisEvidence(f.index,f.artifacts,f.request.speechContext,verifyLocalMediaSource);
+      const vadRef = await pinAnalysisEvidence(f.index,f.artifacts,f.request.vadContext,verifyLocalMediaSource);
+      const takeReview = { ...(minimumUncoveredSeconds !== undefined ? {minimumUncoveredSeconds} : {}) };
+      const result = await createEditDecisionPlan({...f.request,speechRef,vadRef,takeReview},f.artifacts,verifyLocalMediaSource,f.briefStore);
+      assert.equal(result.status,"available",JSON.stringify(result));
+      assert.ok(!result.plan.decisions.some(d=>d.kind==="agent-cut" || d.kind==="cut"));
+      const report = result.plan.decisions.find(d=>d.kind==="speech-evidence");
+      assert.ok(report);
+      assert.equal(report.analysisRef.artifactDigest,speechRef.artifactDigest);
+      assert.equal(report.occurrenceId,"clip");
+      assert.deepEqual(report.words,words);
+      assert.deepEqual(report.vadSegments,vadSegments);
+      if (tokens[0]?.[0]==="Maybe…") {
+        assert.deepEqual(report.unresolvedInterruptions,[{wordIndex:0,sourceRange:{start:1,end:1.3}}]);
+        assert.ok(!result.plan.decisions.some(d=>d.kind==="take-review"));
+      }
+      return report.conflicts.map(c=>[c.reason,c.sourceRange.start,c.sourceRange.end]);
+    };
+    assert.deepEqual(await run([[0.194,2.398],[3.49,4.126],[5.378,7.518]],
+      [["Room.",0,2.3],["They",3.08,4.02],["a",4.02,6.18],["short",6.18,7.32]]),
+      [["word-crosses-gap",4.126,5.378]]);
+    assert.deepEqual(await run([[0.322,1.726],[3.682,4.094],[5.634,7.07]],
+      [["橋が長いです",0,1.7],["木",4.54,5.22],["が",5.22,5.9],["多いですね",5.9,6.82]]),
+      [["untranscribed-speech",3.682,4.094],["word-outside-speech",4.54,5.22]]);
+    assert.deepEqual(await run([[1,2],[7,8]],[["Hello.",1,2],["Again.",7,8]]),[]);
+    assert.deepEqual(await run([[1,2],[5.5,6]],[["Before.",1,2],["Again.",2.5,6]]),[["word-crosses-gap",2.5,5.5]]);
+    assert.deepEqual(await run([[1,2],[5.5,6]],[["Before.",1,5],["Again.",5.5,6]]),[["word-crosses-gap",2,5]]);
+    assert.deepEqual(await run([[1,2]],[["Yes",1,1.4]]),[["partial-transcript",1.4,2]]);
+    assert.deepEqual(await run([[1,1.2]],[]),[]);
+    assert.deepEqual(await run([[1,1.2]],[],0.15),[["untranscribed-speech",1,1.2]]);
+    assert.deepEqual(await run([],[]),[]);
+    assert.deepEqual(await run([[1,1.3],[2,2.6]],[["Maybe…",1,1.3],["Later.",2,2.6]]),[]);
+    assert.deepEqual(await run([],[["quiet",1,1.3]]),[["word-outside-speech",1,1.3]]);
+  } finally { await rm(f.dir,{recursive:true,force:true}); }
+});
+
+test("reviewed words persist on one occurrence, preserve the provider and retire previous plans", async () => {
+  const f = await takeFixture(["Today.","I","went…","I","went","home."]);
+  try {
+    const { HeadlessDecisionPlanService } = await import("../../../apps/mcp-server/src/headless-decision-plan.js");
+    const { JsonSpeechReviewStore } = await import("../../../packages/runtime/src/application/speech-review-store.js");
+    const { snapshot, brief: _brief, accepted: _accepted, speechContext, vadContext: _vad, ...input } = f.request;
+    snapshot.timeline.clips.push({...snapshot.timeline.clips[0]!,id:"another",start:10,startTime:{value:"10",timescale:"1"}});
+    snapshot.timeline.duration=20;
+    const open = () => new HeadlessDecisionPlanService({
+      readProject:async()=>structuredClone(snapshot),storeForProject:()=>f.briefStore,
+      artifacts:f.artifacts,index:f.index,currentProvider:()=>speechContext.provider,
+      verifySource:verifyLocalMediaSource,reviews:new JsonSpeechReviewStore(f.dir,f.artifacts),
+    });
+    const request = {...input,takeReview:{}};
+    const planned = async (occurrenceId = "clip") => {
+      const result = await open().plan({...request,occurrenceId});
+      assert.equal(result.status,"available",JSON.stringify(result));
+      return result.plan;
+    };
+    const before = await planned();
+    const other = await planned("another");
+    const original = before.decisions.find(d=>d.kind==="speech-evidence")!;
+    const group = before.decisions.find(d=>d.kind==="take-review")!.group;
+    const selected = {...request,takeReview:{selection:{groupId:group.id,action:"retain-second" as const}}};
+    const proposed = await open().plan(selected);
+    assert.equal(proposed.status,"available");
+    const bytes = await f.artifacts.get(input.speechRef.artifactDigest);
+    const words = structuredClone(original.words);
+    words[0]!.text="Yesterday.";
+    await assert.rejects(open().reviewSpeech(request,before.planDigest,[...words,{...words[0]!,start:11,end:12}]), /INVALID/);
+    assert.deepEqual(await planned(),before);
+    const review = await open().reviewSpeech(request,before.planDigest,words);
+    const updated = await planned();
+    assert.notEqual(updated.planDigest,before.planDigest);
+    assert.deepEqual(await planned("another"),other);
+    const evidence = updated.decisions.find(d=>d.kind==="speech-evidence")!;
+    assert.deepEqual(evidence.words,original.words);
+    assert.deepEqual(evidence.correction,review);
+    assert.deepEqual(evidence.correction?.words,words);
+    assert.equal(evidence.correction?.originalArtifactDigest,input.speechRef.artifactDigest);
+    assert.deepEqual(await f.artifacts.get(input.speechRef.artifactDigest),bytes);
+    assert.equal((await open().plan(selected)).status,"unavailable");
+    await assert.rejects(open().reviewSpeech(request,before.planDigest,words),/STALE_DECISION_PLAN/);
+    await assert.rejects(open().executeAcceptedPlan(selected,proposed.plan.planDigest,
+      async()=>assert.fail("stale approval executed"),async()=>{}),/STALE_DECISION_PLAN/);
+    await open().reviewSpeech(request,updated.planDigest,null);
+    const reverted = await planned();
+    assert.notEqual(reverted.planDigest,before.planDigest);
+    assert.equal(reverted.decisions.find(d=>d.kind==="speech-evidence")!.correction?.previousReviewDigest,review.digest);
+    assert.equal((await open().plan(selected)).status,"unavailable");
+    await f.index.save(f.record);
+    assert.equal((await open().plan(request)).status,"unavailable");
+    await assert.rejects(open().reviewSpeech(request,reverted.planDigest,words),/STALE_DECISION_PLAN/);
+  } finally { await rm(f.dir,{recursive:true,force:true}); }
+});
+
+test("reviewed quiet VAD padding can inform pacing while every detected speech frame stays protected", async () => {
+  const f=await fixture();
+  try {
+    const words=["First.","um","next."].map((text,index)=>({text,start:1+index*2,end:1.5+index*2,confidence:0.99}));
+    const speech=words.map(({start,end})=>({kind:"speech" as const,start,end}));
+    speech[0]!.end = 1.65;
+    // 5 - 4.85 is fractionally greater than 0.15 in binary floating point.
+    speech[2]!.start = 4.85;
+    await f.index.save({...f.record,speech:{...f.record.speech,words,vadSegments:speech}});
+    const speechRef=await pinAnalysisEvidence(f.index,f.artifacts,f.request.speechContext,verifyLocalMediaSource);
+    const vadRef=await pinAnalysisEvidence(f.index,f.artifacts,f.request.vadContext,verifyLocalMediaSource);
+    const run=async (reviewed:boolean,peak:number,protectedPause=false,reviewedWords=words) => {
+      const reviewedSpeech=reviewed ? {words:reviewedWords,originalArtifactDigest:speechRef.artifactDigest,
+        digest:"sha256:"+"1".repeat(64),reviewedPlanDigest:"sha256:"+"2".repeat(64)} : undefined;
+      const input={...f.request,speechRef,vadRef,reviewedSpeech,takeReview:{}};
+      const review=await createEditDecisionPlan(input,f.artifacts,verifyLocalMediaSource,f.briefStore);
+      assert.equal(review.status,"available");
+      const groupId=review.plan.decisions.find(d=>d.kind==="take-review")!.group.id;
+      const selection={action:"remove-filler" as const,groupId};
+      const pacing={minimumGapSeconds:1,targetPauseSeconds:0.6,
+        ...(protectedPause ? {protectedRanges:[{start:1.55,end:1.58}]} : {})};
+      const result=await createEditDecisionPlan({...input,takeReview:{selection,pacing}},
+        f.artifacts,verifyLocalMediaSource,f.briefStore,async ({duration})=>({peak:duration<0.2?peak:0,rms:0,channels:1}));
+      assert.equal(result.status,"available",JSON.stringify(result));
+      return result.plan.decisions.find(d=>d.kind==="agent-cut")!;
+    };
+    const quiet=await run(true,0);
+    assert.equal(quiet.pacing?.kind,"sentence-break");
+    assert.match(quiet.candidate.evidence.join(" "),/Reviewer-supplied words/);
+    assert.match(quiet.candidate.evidence.join(" "),/Reviewed speech bounds/);
+    assert.doesNotMatch(quiet.candidate.evidence.join(" "),/recognized words|VAD reports speech/);
+    assert.ok(quiet.candidate.evidence.some(item=>item.includes("sha256:"+"1".repeat(64))));
+    assert.ok(quiet.range.start > speech[0]!.end && quiet.range.end < speech[2]!.start);
+    assert.equal(quiet.pacing?.reviewedMargins?.length,2);
+    const shorter=structuredClone(words);
+    shorter[2]!.start=5.001;
+    for(const cut of [await run(false,0),await run(true,0.01),await run(true,0,true),await run(true,0,false,shorter)]) {
+      assert.equal(cut.pacing?.removedSeconds,0);
+    }
+  } finally {await rm(f.dir,{recursive:true,force:true});}
+});
+
+
+test("reviewed speech extension respects the exact cap and cannot span breaths, silence or another phrase", async () => {
+  const { reviewedSpeechBounds } = await import("../../../packages/runtime/src/planning/speech-evidence.js");
+  const vad = [{kind:"speech" as const,start:1.85,end:2.25,confidence:0.7}];
+  const words = [{start:1.5,end:2.6,text:"Here.",confidence:0.99}];
+  assert.deepEqual(reviewedSpeechBounds(words,vad,[]),[{...vad[0],start:1.5,end:2.6}]);
+  assert.deepEqual(reviewedSpeechBounds([{...words[0]!,start:1.499}],vad,[]),vad);
+  assert.deepEqual(reviewedSpeechBounds(words,vad,[{start:1.6,end:1.7}]),vad);
+  for (const kind of ["breath","silence","speech"] as const) {
+    const segments = [{kind,start:1.4,end:1.7},...vad];
+    assert.deepEqual(reviewedSpeechBounds(words,segments,[]),segments);
   }
 });

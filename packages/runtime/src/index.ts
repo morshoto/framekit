@@ -56,3 +56,5 @@ export * from "./telemetry/production-exporter.js";
 export * from "./telemetry/instrumentation.js";
 export * from "./star-prompt/contract.js";
 export * from "./star-prompt/store.js";
+export * from "./application/speech-review-store.js";
+export type { ReviewedSpeech } from "./planning/speech-evidence.js";

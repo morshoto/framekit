@@ -117,6 +117,12 @@ test("headless discovery exposes actionable prerequisites and preserves approval
   assert.match((execute.inputSchema.properties as Record<string, { description: string }>).previewToken.description, /single-use/i);
   assert.match(tool("headless.edit.execute").description, /does not enforce approval/);
   assert.match(tool("headless.edit.undo").description, /JavaScript/);
+  // An object-valued binding was incorrectly nested inside revision.id on Undo.
+  const undo = tool("headless.edit.undo").inputSchema;
+  const undoRevision = (undo.properties as Record<string, { type: string; description: string }>).expectedRevision!;
+  assert.equal(undoRevision.type, "object");
+  assert.ok((undo.required as string[]).includes("expectedRevision"));
+  assert.match(undoRevision.description, /entire.*binding.*before MCP validation/i);
   assert.match(tool("headless.render").description, /passed/);
   // The client may require an exact argument match even when registration
   // itself checks only the revision ID and sequence.

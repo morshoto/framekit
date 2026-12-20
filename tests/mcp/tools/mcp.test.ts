@@ -307,6 +307,7 @@ test("Phase 0 exposes read/write/diff through MCP stdio", async () => {
         "headless.evidence.begin",
         "headless.evidence.inspect",
         "headless.analysis.pin",
+        "headless.analysis.review-speech",
         "headless.decision.plan",
         "headless.decision.preview-cut",
         "headless.decision.approved-preview-cut",

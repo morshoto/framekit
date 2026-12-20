@@ -17,6 +17,7 @@ export interface PostEditPacing {
   remainingSeconds: number;
   downstreamShiftSeconds: number;
   reason: string;
+  reviewedMargins?: { range: TimeRange; acoustic: NonNullable<SpeechCutRefinement["acoustic"]> }[];
   quietRanges: { range: TimeRange; acoustic: NonNullable<SpeechCutRefinement["acoustic"]> }[];
 }
 
@@ -24,7 +25,7 @@ export interface PostEditPacing {
  * them in original coordinates, so the approved operation deletes once. */
 export async function paceSelectedTake(
   mapping: SpeechOccurrenceMapping, take: SpeechCutRefinement, policy: PausePolicy, edges: SpeechCutPolicy,
-  source: MediaSourceIdentity, clips: readonly Clip[], read?: MusicLevelReader,
+  source: MediaSourceIdentity, clips: readonly Clip[], read?: MusicLevelReader, reviewedWords = false,
 ) {
   const base = take.adjusted!;
   const words = [...mapping.words].sort((a,b)=>a.sequenceRange.start-b.sequenceRange.start);
@@ -57,8 +58,20 @@ export async function paceSelectedTake(
   }
   const sounds = [...mapping.vadSegments!,...(mapping.silenceSegments??[])].filter(s=>overlaps(s.sequenceRange));
   if (sounds.some(s=>s.segment.kind==="breath")) return keep("breath","Keep the breath at the join.");
-  if (sounds.some(s=>s.segment.kind==="speech")) return keep("possible-speech","Speech may extend past the transcript.");
-  if (sounds.some(s=>s.segment.kind!=="silence" || (s.segment.confidence??1)<0.8)) {
+  // Count a small, reviewed detector overhang only as retained pause time.
+  // Never delete the margin: refinement below still guards the full VAD.
+  for (const sound of sounds.filter(s=>s.segment.kind==="speech")) {
+    const range = sound.sequenceRange;
+    const margin = touches(range,left.sequenceRange) ? {start:left.sequenceRange.end,end:range.end}
+      : touches(range,right.sequenceRange) ? {start:range.start,end:right.sequenceRange.start} : undefined;
+    if (!reviewedWords || !margin || margin.end-margin.start > 0.15 + 1e-9 || (sound.segment.confidence ?? 1) < 0.8) {
+      return keep("possible-speech","Speech may extend past the transcript.");
+    }
+    const check = await checkQuietRange(margin,mapping,source,read);
+    if (check.reason || !check.acoustic) return keep("possible-speech","Review the detected sound beyond the corrected word.");
+    (pacing.reviewedMargins ??= []).push({range:margin,acoustic:check.acoustic});
+  }
+  if (sounds.some(s=>!["silence","speech"].includes(s.segment.kind) || (s.segment.confidence??1)<0.8)) {
     return keep("uncertain","The gap contains an uncertain sound.");
   }
   if (kind==="hesitation") return keep(kind,"Review this within-sentence hesitation before changing it.");
