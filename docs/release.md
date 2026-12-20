@@ -92,10 +92,11 @@ GitHub Actions, repository `morshoto/framekit`, workflow `release.yml`, and
 direct `npm publish` permission. The workflow uses GitHub's OIDC identity and
 does not require an `NPM_TOKEN` repository secret. Keep the package's
 `repository.url` aligned with the GitHub repository. An optional
-`NPM_LIFECYCLE_TOKEN` enables npm lifecycle-status checks; registry
-verification remains the fallback when that endpoint or token is unavailable.
-An npm `validating` response stays pending while the workflow waits up to 16 minutes
-for public registry verification.
+`NPM_LIFECYCLE_TOKEN` enables npm lifecycle-status checks. With a configured
+token, verification requires `published` and matching public registry evidence.
+The workflow waits up to 16 minutes for a `validating` package. Endpoint failures,
+unknown states and malformed responses block publication. Without a token, the
+workflow checks the public registry and audits signatures and provenance.
 
 The equivalent one-time npm CLI configuration is:
 

@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
+import { validateRecoveryInputs } from './recovery-inputs.mjs';
 import { assertArtifactRelease, inspectCandidate } from './scope.mjs';
 
 const stableTag = /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
@@ -28,11 +29,11 @@ export function selectRelease(releases, requestedTag, resolveTag) {
 export function listReleases() {
   const json = execFileSync('gh', [
     'api', '--paginate', '--slurp', `repos/${process.env.GITHUB_REPOSITORY}/releases?per_page=100`,
-  ], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+  ], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 16 * 1024 * 1024 });
   return JSON.parse(json).flat();
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+export function resolveRelease(requestedTag, expectedSha = '') {
   const resolveTag = (tag) => {
     try {
       const sha = execFileSync('git', ['rev-parse', '--verify', `refs/tags/${tag}^{commit}`], {
@@ -46,13 +47,35 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     }
   };
   const releases = listReleases();
-  const { id, tag, sha } = selectRelease(releases, process.env.REQUESTED_TAG, resolveTag);
+  const { id, tag, sha } = selectRelease(releases, requestedTag, resolveTag);
+  if (expectedSha && sha !== expectedSha) throw new Error('RECOVERY_INVALID_SHA');
   const scope = inspectCandidate(tag, sha);
   const release = releases.find((entry) => entry.id === id);
   if (!Number.isSafeInteger(id) || id <= 0 || release.target_commitish !== sha || release.tag_name !== tag) {
     throw new Error('Conflicting release target');
   }
   if (scope === 'artifact-only') assertArtifactRelease(release, false, tag);
+  return { id, tag, sha, scope, release };
+}
+
+export function authorizeDispatch(input, ref) {
+  const manual = input.mode !== '';
+  if (manual && (!input.expected_sha || !input.caller_run_id || !input.release_tag)) throw new Error('RECOVERY_INVALID_LINK');
+  if (!manual && input.caller_run_id) throw new Error('RECOVERY_INVALID_LINK');
+  const request = validateRecoveryInputs({
+    ...input, mode: input.mode || 'resume-release', release_tag: input.release_tag || 'v0.0.0',
+  }, ref);
+  if (!request.confirm_publish) throw new Error('RECOVERY_INVALID_CONFIRMATION');
+  return manual;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const input = JSON.parse(process.env.DISPATCH_INPUTS);
+  const manual = authorizeDispatch(input, process.env.GITHUB_REF);
+  const { id, tag, sha, scope, release } = resolveRelease(input.release_tag, input.expected_sha);
+  appendFileSync(process.env.GITHUB_OUTPUT, 'draft=' + (release.draft ? 'VERIFIED' : 'PUBLIC') + '\n');
+  if (scope === 'artifact-only') appendFileSync(process.env.GITHUB_OUTPUT, 'notes=VERIFIED\n');
+  appendFileSync(process.env.GITHUB_OUTPUT, 'recovery=' + manual + '\n');
   appendFileSync(process.env.GITHUB_OUTPUT, `scope=${scope}\nid=${id}\ntag=${tag}\nsha=${sha}\n`);
   const summary = `Release target: ${tag} (${sha})\n\n`;
   console.log(summary);
