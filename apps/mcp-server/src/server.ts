@@ -15,6 +15,7 @@ import {
   canonicalSnapshotDigest,
   pinAnalysisEvidence,
   sameAnalyzerDescriptor,
+  type ActivityAnalyzer,
   type AnalyzerDescriptor,
   verifyLocalMediaSource,
   timelineIrDigest,
@@ -1109,8 +1110,10 @@ export interface McpServerOptions {
   audioGeneration?: { directory: string; provider?: NarrationProvider };
   headlessBriefs?: HeadlessCreativeBriefService;
   headlessDecisionPlans?: HeadlessDecisionPlanService;
+  musicRhythm?: import("@framekit/runtime").MusicRhythmIndex;
+  activityAnalyzer?: ActivityAnalyzer;
   analysisEvidence?: { index: SemanticMediaIndexStore; artifacts: AnalysisArtifactStore;
-    currentProvider(kind: "speech" | "vad" | "audio"): AnalyzerDescriptor | undefined | Promise<AnalyzerDescriptor | undefined> };
+    currentProvider(kind: "speech" | "vad" | "audio" | "visual"): AnalyzerDescriptor | undefined | Promise<AnalyzerDescriptor | undefined> };
   telemetry?: FramekitTelemetry;
   editorMode?: TelemetryEditorMode;
 }
@@ -2699,7 +2702,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       mediaId: z.string().min(1),
       range: rangeSchema.optional(),
     },
-  }, async ({ mediaId, range }) => jsonResult(await runtime.analyzeVisual(mediaId, range)));
+  }, async ({ mediaId, range }, context) => jsonResult(await runtime.analyzeVisual(mediaId, range, context.mcpReq.signal)));
 
   const planReferences = new DecisionPlanReferences();
   registerValidatedTool(server, "headless.decision.plan", {
@@ -3035,7 +3038,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   registerValidatedTool(server, "headless.analysis.pin", {
     description: "Pin registered source evidence for headless.decision.plan at the current revision. First run speech.analyze, audio.analyze or media.understand with projectId. Pinning does not authorize edits.",
     inputSchema: { projectId: z.string().min(1), sequenceId: z.string().min(1), expectedRevision: revisionValueSchema,
-      mediaId: z.string().min(1), kind: z.enum(["speech", "vad", "audio"]), range: rangeSchema },
+      mediaId: z.string().min(1), kind: z.enum(["speech", "vad", "audio", "visual"]), range: rangeSchema },
   }, async ({ projectId, sequenceId, expectedRevision, mediaId, kind, range }) => sessionResult(async () => {
     if (!options.analysisEvidence) throw new Error("ANALYSIS_UNAVAILABLE: evidence storage is not configured");
     const projects = requireHeadlessProjects();
@@ -3082,20 +3085,36 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   }));
 
   registerValidatedTool(server, "media.understand", {
-    description: "Return combined speech, audio, and visual understanding for one media item in the selected editor project or a named headless project.",
-    inputSchema: { mediaId: z.string().min(1), projectId: z.string().min(1).optional() },
-  }, async ({ mediaId, projectId }) => {
-    if (!projectId) return jsonResult(await runtime.understandMedia(mediaId));
+    description: "Return speech, audio, and visual understanding for one media item. With a headless projectId, activityOnly independently measures repeated frames with quiet audio, without invoking semantic models or changing the index.",
+    inputSchema: { mediaId: z.string().min(1), projectId: z.string().min(1).optional(), activityOnly: z.boolean().optional() },
+  }, async ({ mediaId, projectId, activityOnly }, context) => {
+    if (activityOnly && !projectId) return jsonResult({ status: "unavailable", reason: "HEADLESS_PROJECT_REQUIRED" });
+    if (!projectId) return jsonResult(await runtime.understandMedia(mediaId, context.mcpReq.signal));
     return sessionResult(async () => {
       const projects = requireHeadlessProjects();
       const project = await projects.open(projectId);
       if (!project.timeline.resources.some((resource) => resource.id === mediaId && resource.sourceKind === "local-file" && resource.sourceDigest)) {
         throw new Error("MEDIA_NOT_REGISTERED: analysis requires registered local media");
       }
+      if (activityOnly) {
+        const sources = projectSnapshotFromTimelineIr(project.timeline).media.filter(source => source.mediaId === mediaId);
+        const resource = project.timeline.resources.find(item => item.id === mediaId)!;
+        if (!options.activityAnalyzer || sources.length !== 1 || BigInt(resource.sourceRange?.start.value ?? "0") !== 0n)
+          return { status: "unavailable", reason: "ACTIVITY_SOURCE_OR_PROVIDER_UNAVAILABLE" };
+        const activity = await options.activityAnalyzer.analyze(sources[0]!, context.mcpReq.signal).catch(error => {
+          context.mcpReq.signal.throwIfAborted();
+          if (error instanceof Error && error.message.startsWith("ACTIVITY_UNAVAILABLE:")) return { reason: error.message };
+          throw error;
+        });
+        if (!isDeepStrictEqual((await projects.open(projectId)).timeline, project.timeline))
+          throw new Error("STALE_CONTEXT: project changed during activity analysis");
+        if ("reason" in activity) return { status: "unavailable", reason: activity.reason };
+        return { status: "available", activity, revision: project.timeline.revision };
+      }
       return runtime.understandMediaInProject(mediaId, projectSnapshotFromTimelineIr(project.timeline), async () => {
         const current = await projects.open(projectId);
         if (JSON.stringify(current.timeline.revision) !== JSON.stringify(project.timeline.revision)) throw new Error("STALE_CONTEXT: project changed during media analysis");
-      });
+      }, context.mcpReq.signal);
     });
   });
 
@@ -3395,9 +3414,30 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   }));
 
   registerValidatedTool(server, "audio.analyze", {
-    description: "Analyze loudness, true peak, and silence for one media item or source range in the editor or a named headless project.",
-    inputSchema: { mediaId: z.string().min(1), range: rangeSchema.optional(), projectId: z.string().min(1).optional() },
-  }, async ({ mediaId, range, projectId }) => {
+    description: "Analyze loudness, true peak, and silence. For headless registered WAV/MP3 use mode rhythm with projectId and no range to inspect measured beats, onsets and frame mappings.",
+    inputSchema: { mediaId: z.string().min(1), range: rangeSchema.optional(), projectId: z.string().min(1).optional(),
+      mode: z.enum(["levels", "rhythm"]).optional() },
+  }, async ({ mediaId, range, projectId, mode }, { mcpReq }) => {
+    if (mode === "rhythm") return sessionResult(async () => {
+      if (!projectId || range) throw new Error("INPUT_INVALID: rhythm requires projectId and no range");
+      if (!options.musicRhythm) return { status: "UNAVAILABLE", reason: "RHYTHM_PROVIDER_MISSING" };
+      const projects = requireHeadlessProjects();
+      const project = await projects.open(projectId);
+      const snapshot = projectSnapshotFromTimelineIr(project.timeline);
+      const sources = snapshot.media.filter(item => item.mediaId === mediaId && item.sourceDigest);
+      if (sources.length !== 1 || !project.timeline.resources.some(r => r.id === mediaId && r.sourceKind === "local-file")) {
+        throw new Error("MEDIA_NOT_REGISTERED: rhythm requires unique registered local media");
+      }
+      const resource = project.timeline.resources.find(r => r.id === mediaId)!;
+      if (BigInt(resource.sourceRange?.start.value ?? "0") !== 0n) {
+        return { status: "UNAVAILABLE", reason: "UNSUPPORTED_RESOURCE_ORIGIN" };
+      }
+      return options.musicRhythm.analyze(snapshot, sources[0]!, async () => {
+        if (timelineIrDigest((await projects.open(projectId)).timeline) !== timelineIrDigest(project.timeline)) {
+          throw new Error("STALE_CONTEXT: project changed during rhythm analysis");
+        }
+      }, mcpReq.signal);
+    });
     if (!projectId) return jsonResult(await runtime.analyzeAudio(mediaId, range));
     return sessionResult(async () => {
       const projects = requireHeadlessProjects();

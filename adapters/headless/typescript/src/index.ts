@@ -6,4 +6,6 @@ export * from "./ffmpeg-storyboard.js";
 
 export * from "./ffmpeg-render-frames.js";
 export * from "./ffmpeg-source-signal.js";
+export * from "./ffmpeg-rhythm.js";
 export * from "./say-narration.js";
+export * from "./ffmpeg-activity.js";

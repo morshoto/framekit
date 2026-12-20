@@ -1241,6 +1241,28 @@
       "network": "none"
     },
     {
+      "path": "tests/adapters/headless/source-activity.test.ts",
+      "owner": "adapters/headless/typescript",
+      "reviewed": true,
+      "tags": [
+        "integration",
+        "headless"
+      ],
+      "evidence": "process",
+      "dependsOn": [
+        "packages/runtime",
+        "adapters/headless/typescript"
+      ],
+      "requires": [
+        "ffmpeg",
+        "ffprobe"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/cli/cli-dev-doctor.test.ts",
       "owner": "apps/cli",
       "tags": [
@@ -2298,6 +2320,25 @@
       "platforms": [
         "darwin",
         "linux"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/runtime/audio/music-rhythm.test.ts",
+      "owner": "packages/runtime",
+      "reviewed": true,
+      "tags": [
+        "unit",
+        "contract"
+      ],
+      "evidence": "unit",
+      "dependsOn": [
+        "packages/runtime",
+        "adapters/headless"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
       ],
       "network": "none"
     },

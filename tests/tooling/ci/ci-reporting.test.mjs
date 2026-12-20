@@ -80,6 +80,81 @@ test('summarizes actual Docs totals and failure status', async () => {
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
+test('FFmpeg setup verifies cached pairs and retries cold installs without trusting missing probes', async () => {
+  const { load } = await import('js-yaml');
+  const action = load(await readFile('.github/action/setup-ffmpeg/action.yml', 'utf8'));
+  const script = action.runs.steps[0].run;
+  const exercise = (installed, haveProbe) => spawnSync('bash', ['-eu', '-c', `
+    refreshed=false
+    ready=${installed}
+    ffmpeg() { [[ $ready == 1 ]]; }
+    ffprobe() { [[ $ready == 1 && ${haveProbe} == 1 ]]; }
+    sudo() {
+      echo "$*"
+      if [[ $2 == update ]]; then refreshed=true; return 0; fi
+      [[ $refreshed == true ]] || return 1
+      ready=1
+    }
+    ${script}
+  `], { encoding: 'utf8' });
+  const warm = exercise(1, 1), cold = exercise(0, 1);
+  assert.equal(warm.status, 0, warm.stderr);
+  assert.doesNotMatch(warm.stdout, /apt-get/);
+  assert.equal(cold.status, 0, cold.stderr);
+  assert.match(cold.stdout, /apt-get update/);
+  assert.equal(cold.stdout.match(/apt-get install/g)?.length, 2);
+  assert.notEqual(exercise(1, 0).status, 0);
+});
+
+test('shard coverage retains process maps and rejects incomplete, stale or damaged inputs', async t => {
+  const { mkdir } = await import('node:fs/promises');
+  const { pathToFileURL } = await import('node:url');
+  const { pack, merge, compare } = await import('../../../scripts/ci/shard-coverage.mjs');
+  const dir = await mkdtemp(join(tmpdir(), 'coverage-shards-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const input = join(dir, 'test-results'), v8 = join(input, 'v8');
+  const context = { root: process.cwd(), sha: 'a'.repeat(40), run: '123', attempt: '1', artifacts: dir };
+  const testFile = 'packages/runtime/test/project-store.test.ts';
+  const code = pathToFileURL(join(process.cwd(), 'packages/runtime/src/index.ts')).href;
+  const urls = [code, pathToFileURL(join(process.cwd(), testFile)).href, 'node:fs'];
+  const raw = { result: urls.map(url => ({ url, functions: [{ functionName: '', ranges: [{ startOffset: 0, endOffset: 10, count: 1 }], isBlockCoverage: true }] })),
+    'source-map-cache': { [code]: { data: { version: 3 } } } };
+  await mkdir(v8, { recursive: true });
+  const metadata = { selectedFiles: [testFile], testedSha: context.sha, nodeVersion: process.versions.node, repositoryRoot: context.root };
+  await writeFile(join(input, 'all-metadata.json'), JSON.stringify(metadata));
+  await assert.rejects(pack(1, 1, context), /COVERAGE/);
+  const file = join(v8, 'coverage-1-123-0.json');
+  await writeFile(file, JSON.stringify({ ...raw, result: raw.result.slice(0, 1) }));
+  await assert.rejects(pack(1, 1, context), /COVERAGE/);
+  await writeFile(file, JSON.stringify(raw));
+  await pack(1, 1, context);
+  const shard = join(dir, 'shards/deterministic-shard-123-1-1');
+  await mkdir(shard, { recursive: true });
+  const payload = join(shard, 'raw-coverage.json.gz');
+  for (const name of ['coverage-manifest.json', 'all-metadata.json', 'raw-coverage.json.gz'])
+    await writeFile(join(shard, name), await readFile(join(input, name)));
+  await rm(v8, { recursive: true });
+  await assert.rejects(merge(2, context), /COVERAGE/);
+  await assert.rejects(merge(1, { ...context, sha: 'b'.repeat(40) }), /COVERAGE/);
+  const bytes = await readFile(payload);
+  await writeFile(payload, bytes.subarray(0, 8));
+  await assert.rejects(merge(1, context), /COVERAGE/);
+  await writeFile(payload, bytes);
+  await merge(1, context);
+  const report = JSON.parse(await readFile(join(v8, 'shard-1-0.json'), 'utf8'));
+  assert.deepEqual(report.result, raw.result.slice(0, 1));
+  assert.deepEqual(report['source-map-cache'], raw['source-map-cache']);
+  const { coverageOwners } = await import('../../../scripts/ci/coverage-report.mjs');
+  const summary = { testedSha: context.sha, packages: coverageOwners.map(owner => ({ owner, covered: 3, total: 5 })) };
+  for (const folder of [dir, shard]) {
+    await writeFile(join(folder, 'package-branches.json'), JSON.stringify(summary));
+    await writeFile(join(folder, 'coverage-final.json'), JSON.stringify({ [code]: { s: { 0: 2 }, f: {}, b: {} } }));
+  }
+  await compare(dir, shard, context);
+  await writeFile(join(shard, 'coverage-final.json'), JSON.stringify({ [code]: { s: { 0: 0 }, f: {}, b: {} } }));
+  await assert.rejects(compare(dir, shard, context), /COVERAGE/);
+});
+
 test('reports slow tests, seed replay diagnostics and reviewed versus unexpected skips', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'ci-detailed-reports-'));
   try {
@@ -104,6 +179,10 @@ test('reports slow tests, seed replay diagnostics and reviewed versus unexpected
     assert.ok(report.reproductions.some(message => message.includes('FRAMEKIT_TEST_SEED=733')));
     const summary = join(dir, 'summary.md'); await writeTestSummary(dir, summary);
     const markdown = await readFile(summary, 'utf8');
+    const timing = JSON.parse(await readFile(join(dir, 'fixture-timings.json'), 'utf8'));
+    assert.ok(timing.files[0].elapsedMs > 0);
+    assert.ok(timing.files[0].summedCaseMs >= 20);
+    assert.equal(timing.files[0].skipped, 2);
     assert.match(markdown, /expected platform.*SDK case/i);
     assert.match(markdown, /unexpected.*unexplained case.*unspecified/i);
     assert.match(markdown, /slow case/);
@@ -123,4 +202,45 @@ test('package branch baselines retain unmeasured packages and reject invalid cou
   assert.deepEqual(result.find(entry => entry.owner === 'packages/runtime'), { owner: 'packages/runtime', files: 2, total: 10, covered: 5, percent: 50 });
   assert.equal(result.find(entry => entry.owner === 'apps/cli').percent, null);
   assert.throws(() => summarizePackageCoverage({ '/fixture/packages/runtime/src/bad.ts': { branches: { total: 1, covered: 2 } } }, root), /COVERAGE_INVALID/);
+});
+
+test('selected file timing keeps wrapper elapsed separate from overlapping cases and reports missing evidence', async () => {
+  const {default: reporter} = await import('../../../scripts/ci/test-summary.mjs');
+  const {fileTimings} = await import('../../../scripts/ci/test-reports.mjs');
+  const events = [
+    {type:'test:watch:drained'},
+    ...[1,2].map(i=>({type:'test:pass',data:{name:'case '+i,file:'/repo/a.test.ts',details:{type:'test',duration_ms:80}}})),
+    {type:'test:pass',data:{name:'ignored',file:'/repo/a.test.ts',skip:'unavailable',details:{type:'test',duration_ms:5}}},
+    {type:'test:complete',data:{name:'/repo/a.test.ts',file:'/repo/a.test.ts',nesting:0,details:{type:'test',duration_ms:100}}},
+    {type:'test:summary',data:{success:true,duration_ms:123}},
+  ];
+  const summary=JSON.parse((await Array.fromAsync(reporter(events)))[0]);
+  const meta={repositoryRoot:'/repo',selectedFiles:['a.test.ts','b.test.ts']};
+  const rows=fileTimings(meta,summary);
+  assert.equal(rows[0].elapsedMs,100);
+  assert.equal(rows[0].summedCaseMs,160);
+  assert.equal(rows[0].skipped,1);
+  assert.equal(rows[1].elapsedMs,null);
+  assert.match(rows[1].reason,/missing/);
+  assert.ok(fileTimings(meta,undefined).every(row=>row.reason==='incomplete phase'));
+});
+
+test('latency separates parallel runner cost, final aggregation, queue, retries and incomplete attempts', async () => {
+  const {summarizeLatency} = await import('../../../scripts/ci/pr-test-latency.mjs');
+  const at = n=>new Date(n*1000).toISOString();
+  const job = (name,a,b)=>({name,started_at:at(a),completed_at:at(b),conclusion:'success',labels:['ubuntu-latest']});
+  const run={id:123,event:'pull_request',head_branch:'topic',run_attempt:1,created_at:at(0),conclusion:'success',
+    jobs:[job('Unit / integration tests (1)',5,34),job('Unit / integration tests (2)',10,32),
+      job('Unit / integration tests',35,39),job('CI passed',45,48),{name:'Docs',conclusion:'skipped'}]};
+  const report=summarizeLatency([run,{...run,run_attempt:2},{...run,id:456,conclusion:'failure'},
+    {...run,id:789,jobs:run.jobs.slice(0,2)},{...run,id:888,head_branch:'tagpr-from-v0.3.2'}]);
+  assert.equal(report.sampleSize,1);
+  assert.equal(report.medianSeconds,34);
+  assert.equal(report.p95Seconds,34);
+  assert.equal(report.runs[0].testRunnerSeconds,55);
+  assert.equal(report.runs[0].totalRunnerSeconds,58);
+  assert.equal(report.runs[0].queueSeconds,5);
+  assert.equal(report.runs[0].ciPassedSeconds,48);
+  assert.deepEqual(report.runs.slice(1).map(row=>row.excluded),['retry','failure','incomplete','release']);
+  assert.equal(summarizeLatency([]).p95Seconds,null);
 });

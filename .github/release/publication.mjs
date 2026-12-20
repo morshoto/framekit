@@ -100,7 +100,7 @@ function operations(expected, report) {
   const gh = (...args) => JSON.parse(execFileSync('gh', ['api', ...args], {
     encoding: 'utf8', stdio: 'pipe', timeout: 30_000, env: { PATH: process.env.PATH, HOME: process.env.HOME, GH_TOKEN: process.env.GH_TOKEN },
   }));
-  const encoded = expected.name.replace('/', '%2F');
+  const encoded = '@' + encodeURIComponent(expected.name.slice(1));
   const registry = 'https://registry.npmjs.org/';
   return {
     sleep, progress: n => { report.attempts = n; },

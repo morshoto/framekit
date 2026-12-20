@@ -1066,6 +1066,7 @@ test("stale analysis points to the named headless project", async () => {
   active.analyzeAudioInProject = async () => ({}) as never;
   let reads = 0;
   const server = createMcpServer(active, {
+    activityAnalyzer: { analyze: async () => ({}) as never },
     headlessProjects: { open: async () => ({ timeline: ++reads % 2 === 1 ? before : {
       ...before, revision: { ...before.revision, sequence: before.revision.sequence + 1 },
     } }) } as never,
@@ -1075,6 +1076,10 @@ test("stale analysis points to the named headless project", async () => {
   await server.connect(serverTransport);
   await client.connect(clientTransport);
   try {
+    const activity = await client.callTool({ name: "media.understand", arguments: {
+      projectId: before.project.id, mediaId: before.resources[0]!.id, activityOnly: true,
+    } });
+    assert.match(JSON.stringify(activity), /STALE_CONTEXT/);
     for (const name of ["speech.analyze", "audio.analyze"]) {
       const response = await client.callTool({ name, arguments: { projectId: before.project.id, mediaId: before.resources[0]!.id } });
       assert.equal(payload(response).code, "STALE_CONTEXT");
