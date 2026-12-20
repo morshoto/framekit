@@ -1613,7 +1613,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     inputSchema: {
       projectId: z.string().min(1),
       sourcePath: z.string().min(1).describe("Local media file accessible to the server."),
-      expectedRevision: revisionValueSchema.optional().describe("Current revision from headless.project.inspect. Refresh after every write."),
+      expectedRevision: revisionValueSchema.optional().describe("Copy the current revision from headless.project.inspect with its id, sequence and timestamp unchanged. Refresh after every write."),
     },
   }, async ({ projectId, sourcePath, expectedRevision }) => sessionResult(() => requireHeadlessProjects().registerMedia(projectId, sourcePath, expectedRevision)));
 

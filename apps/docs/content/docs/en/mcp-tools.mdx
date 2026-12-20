@@ -2562,7 +2562,7 @@ Register a local file in an existing headless project. This writes a revision wi
 | --- | --- | --- | --- |
 | `projectId` | `string` | yes | — |
 | `sourcePath` | `string` | yes | Local media file accessible to the server. |
-| `expectedRevision` | `object` | no | Current revision from headless.project.inspect. Refresh after every write. |
+| `expectedRevision` | `object` | no | Copy the current revision from headless.project.inspect with its id, sequence and timestamp unchanged. Refresh after every write. |
 
 ```json
 {

@@ -118,6 +118,12 @@ test("headless discovery exposes actionable prerequisites and preserves approval
   assert.match(tool("headless.edit.execute").description, /does not enforce approval/);
   assert.match(tool("headless.edit.undo").description, /JavaScript/);
   assert.match(tool("headless.render").description, /passed/);
+  // The client may require an exact argument match even when registration
+  // itself checks only the revision ID and sequence.
+  const registration = tool("headless.media.register").inputSchema;
+  const revision = (registration.properties as Record<string, { description: string }>).expectedRevision!;
+  assert.match(revision.description, /copy.*id.*sequence.*timestamp.*unchanged/i);
+  assert.ok(!(registration.required as string[]).includes("expectedRevision"));
   assert.match(tool("speech.analyze").description, /headless\.analysis\.pin/);
   assert.match(tool("headless.decision.plan").description, /wordCorrections/);
   // Real paired trials lost the required music object on caption-only requests
