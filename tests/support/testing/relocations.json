@@ -3142,6 +3142,7 @@
       "\"duration tolerance follows the output frame rate and cannot be widened\""
     ],
     "tests/integration/headless-session-mcp.test.ts": [
+      "\"headless event search pins visual intervals and refuses stale media or provider\"",
       "\"stale analysis points to the named headless project\"",
       "\"analysis pin rejects a configured provider changed while publishing evidence\"",
       "\"analysis pin rejects index changes while publishing evidence\"",
