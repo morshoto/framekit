@@ -130,7 +130,8 @@ test("headless connection probes an existing bridge without launching or activat
   assert.deepEqual(events, []);
 });
 
-test("background reconnect never relaunches Final Cut after an explicit quit", async () => {
+test("background reconnect never relaunches Final Cut after an explicit quit", async t => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
   const events: string[] = [];
   const manager = new FinalCutConnectionManager({
     headless: false,
@@ -142,9 +143,17 @@ test("background reconnect never relaunches Final Cut after an explicit quit", a
     sleep: async () => {},
   });
 
+  const attempts = t.mock.method(manager, "ensureConnected");
   manager.startAutoConnect();
   const status = await manager.ensureConnected({ allowEditorLaunch: false });
+  assert.equal(attempts.mock.callCount(), 2);
+  t.mock.timers.tick(1);
+  assert.equal(attempts.mock.callCount(), 3);
+  assert.deepEqual(attempts.mock.calls[2]!.arguments, [{ allowEditorLaunch: false }]);
+  await attempts.mock.calls[2]!.result;
   manager.stopAutoConnect();
+  t.mock.timers.tick(2);
+  assert.equal(attempts.mock.callCount(), 3);
 
   assert.deepEqual(events, []);
   assert.equal(status.lastError?.code, "FINAL_CUT_AUTO_LAUNCH_SUPPRESSED");

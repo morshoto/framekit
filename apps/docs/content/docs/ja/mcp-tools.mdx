@@ -1,5 +1,5 @@
 {/* 出荷される MCP ツールスキーマと CLI コマンド定義から自動生成されています。更新するには `pnpm run docs:generate-reference` を実行してください。 */}
-{/* English SHA-256: c3441489fd04c789d6d409a7f28132bc47067856aab60dbdaece4af3925cd950 */}
+{/* English SHA-256: 9037727b0bd35c22ff753b6921dab16e2a635b7dbd2972cc16664d85d17108e0 */}
 
 ## 利用可能な機能を調べる
 
@@ -1541,7 +1541,7 @@ Pin registered source evidence for headless.decision.plan at the current revisio
 | `sequenceId` | `string` | はい | — |
 | `expectedRevision` | `object` | はい | — |
 | `mediaId` | `string` | はい | — |
-| `kind` | `"speech" \| "vad" \| "audio"` | はい | — |
+| `kind` | `"speech" \| "vad" \| "audio" \| "visual"` | はい | — |
 | `range` | `object` | はい | — |
 
 ```json
@@ -3047,12 +3047,13 @@ Search normalized media references by id or source path.
 
 ### `media.understand`
 
-Return combined speech, audio, and visual understanding for one media item in the selected editor project or a named headless project.
+Return speech, audio, and visual understanding for one media item. With a headless projectId, activityOnly independently measures repeated frames with quiet audio, without invoking semantic models or changing the index.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
 | `mediaId` | `string` | はい | — |
 | `projectId` | `string` | いいえ | — |
+| `activityOnly` | `boolean` | いいえ | — |
 
 ```json
 {
