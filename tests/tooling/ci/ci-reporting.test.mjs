@@ -100,6 +100,7 @@ test('FFmpeg setup verifies cached pairs and retries cold installs without trust
     touch "$GITHUB_PATH" "$GITHUB_STEP_SUMMARY"
     ffmpeg() { [[ $ready == 1 ]]; }
     ffprobe() { [[ $ready == 1 && ${haveProbe} == 1 ]]; }
+    uname() { echo Darwin; }
     sudo() {
       echo "$*"
       if [[ $2 == update ]]; then refreshed=true; return 0; fi
