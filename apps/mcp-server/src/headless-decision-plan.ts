@@ -13,7 +13,7 @@ export class HeadlessDecisionPlanService {
     artifacts: AnalysisArtifactStore;
     reviews?: JsonSpeechReviewStore;
     index: SemanticMediaIndexStore;
-    currentProvider(kind: "speech" | "vad" | "audio"): AnalyzerDescriptor | undefined | Promise<AnalyzerDescriptor | undefined>;
+    currentProvider(kind: AnalysisEvidenceContext["kind"]): AnalyzerDescriptor | undefined | Promise<AnalyzerDescriptor | undefined>;
     verifySource: AnalysisSourceVerifier;
     readMusicLevels?: MusicLevelReader;
   }) {}

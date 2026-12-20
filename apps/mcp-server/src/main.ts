@@ -232,6 +232,8 @@ const analyzers = liveMode
       audioCommand: process.env.FRAMEKIT_AUDIO_ANALYZER,
       audioProviderVersion: process.env.FRAMEKIT_AUDIO_ANALYZER_VERSION,
       visualCommand: process.env.FRAMEKIT_VISUAL_ANALYZER,
+      visualProviderVersion: process.env.FRAMEKIT_VISUAL_ANALYZER_VERSION,
+      visualModelIdentity: process.env.FRAMEKIT_VISUAL_ANALYZER_MODEL_ID,
       metadataCommand: process.env.FRAMEKIT_METADATA_ANALYZER,
       timeoutMs: parseTimeout(process.env.FRAMEKIT_ANALYZER_TIMEOUT_MS),
     })
@@ -333,8 +335,8 @@ const briefStoreForProject = (projectId: string) => new JsonCreativeBriefStore(j
     return operation(lockedProject);
   }));
 const analysisArtifacts = new FileAnalysisArtifactStore(join(framekitStateDirectory, "analysis-artifacts"));
-const currentAnalysisProvider = async (kind: "speech" | "vad" | "audio") => {
-  const analyzer = kind === "audio" ? analyzers.audioAnalyzer : analyzers.speechAnalyzer;
+const currentAnalysisProvider = async (kind: "speech" | "vad" | "audio" | "visual") => {
+  const analyzer = kind === "visual" ? analyzers.visualAnalyzer : kind === "audio" ? analyzers.audioAnalyzer : analyzers.speechAnalyzer;
   if (analyzer && "verifyProviderIdentity" in analyzer && typeof analyzer.verifyProviderIdentity === "function") {
     await analyzer.verifyProviderIdentity();
   }
