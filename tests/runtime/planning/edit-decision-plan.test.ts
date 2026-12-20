@@ -2317,6 +2317,8 @@ test("take review exposes conflicting source observations without manufacturing 
       [["橋が長いです",0,1.7],["木",4.54,5.22],["が",5.22,5.9],["多いですね",5.9,6.82]]),
       [["untranscribed-speech",3.682,4.094],["word-outside-speech",4.54,5.22]]);
     assert.deepEqual(await run([[1,2],[7,8]],[["Hello.",1,2],["Again.",7,8]]),[]);
+    assert.deepEqual(await run([[1,2],[5.5,6]],[["Before.",1,2],["Again.",2.5,6]]),[["word-crosses-gap",2.5,5.5]]);
+    assert.deepEqual(await run([[1,2],[5.5,6]],[["Before.",1,5],["Again.",5.5,6]]),[["word-crosses-gap",2,5]]);
     assert.deepEqual(await run([[1,2]],[["Yes",1,1.4]]),[["partial-transcript",1.4,2]]);
     assert.deepEqual(await run([[1,1.2]],[]),[]);
     assert.deepEqual(await run([[1,1.2]],[],0.15),[["untranscribed-speech",1,1.2]]);
@@ -2409,6 +2411,10 @@ test("reviewed quiet VAD padding can inform pacing while every detected speech f
     };
     const quiet=await run(true,0);
     assert.equal(quiet.pacing?.kind,"sentence-break");
+    assert.match(quiet.candidate.evidence.join(" "),/Reviewer-supplied words/);
+    assert.match(quiet.candidate.evidence.join(" "),/Reviewed speech bounds/);
+    assert.doesNotMatch(quiet.candidate.evidence.join(" "),/recognized words|VAD reports speech/);
+    assert.ok(quiet.candidate.evidence.some(item=>item.includes("sha256:"+"1".repeat(64))));
     assert.ok(quiet.range.start > speech[0]!.end && quiet.range.end < speech[2]!.start);
     assert.equal(quiet.pacing?.reviewedMargins?.length,2);
     for(const cut of [await run(false,0),await run(true,0.01),await run(true,0,true)]) {

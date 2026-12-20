@@ -380,7 +380,7 @@ can prevent detection.
 Inspect the `speech-evidence` decision even when there are no groups. It
 includes the original provider words and VAD intervals, source reference,
 occurrence, and exact source-second conflicts. A word outside speech, a word
-crossing at least 0.5 seconds between speech regions, or at least 0.35 seconds
+covering at least 0.5 seconds beyond or between speech regions, or at least 0.35 seconds
 of uncovered speech within a region holds take removals for review. Lower
 `takeReview.minimumCrossingSeconds` or `takeReview.minimumUncoveredSeconds`
 to as little as 0.05 for stricter review. Ordinary gaps between words and

@@ -421,11 +421,14 @@ export async function createEditDecisionPlan(request: EditDecisionPlanRequest, a
         const words = mapping.words.filter((entry) => overlaps(entry.sourceRange));
         const speech = mapping.vadSegments.filter((entry) => entry.segment.kind === "speech" && overlaps(entry.sourceRange));
         const boundaryAssessment = assessAgentCutBoundaries(sequenceRange, mapping.words, mapping.vadSegments);
-        const candidate: NarrativeCutCandidate = { inputDigest: digest({ proposal, ...(pacing ? {pacing,policy:request.takeReview?.pacing} : {}), ...(refinement ? { refinement } : {}), ref: request.speechRef, revision: request.revision, occurrenceId: clip.id }), analysisRefDigest: request.speechRef.artifactDigest,
+        const wordLabel = correction?.words ? "Reviewer-supplied words and confidence" : "Overlapping recognized words";
+        const speechLabel = correction?.words ? "Reviewed speech bounds (may extend VAD)" : "VAD reports speech within this range";
+        const candidate: NarrativeCutCandidate = { inputDigest: digest({ proposal, ...(correction ? {reviewDigest:correction.digest} : {}), ...(pacing ? {pacing,policy:request.takeReview?.pacing} : {}), ...(refinement ? { refinement } : {}), ref: request.speechRef, revision: request.revision, occurrenceId: clip.id }), analysisRefDigest: request.speechRef.artifactDigest,
           occurrenceId: clip.id, sourceRange, sequenceRange, confidence: 0, rationale: proposal.rationale.trim() + (pacing ? " " + pacing.reason : ""), reviewRequired: true,
           evidence: [
-            words.length ? `Overlapping recognized words: ${words.map((entry) => `${entry.word.text} (${entry.sourceRange.start}–${entry.sourceRange.end} s, confidence ${entry.word.confidence})`).join(", ")}` : "No recognized word overlaps; transcription may omit speech.",
-            speech.length ? `VAD reports speech within this range: ${speech.map((entry) => `${entry.sourceRange.start}–${entry.sourceRange.end} s`).join(", ")}.` : "VAD reports no speech overlap; VAD can miss speech.",
+            words.length ? `${wordLabel}: ${words.map((entry) => `${entry.word.text} (${entry.sourceRange.start}–${entry.sourceRange.end} s, confidence ${entry.word.confidence})`).join(", ")}` : "No recognized word overlaps; transcription may omit speech.",
+            speech.length ? `${speechLabel}: ${speech.map((entry) => `${entry.sourceRange.start}–${entry.sourceRange.end} s`).join(", ")}.` : "VAD reports no speech overlap; VAD can miss speech.",
+            ...(correction?.words ? [`Speech correction: ${correction.digest}.`] : []),
             "Proposal confidence is unavailable; zero is a placeholder, not a probability.",
           ] };
         if (!preservesRequiredCoverage(candidate, request, source)) throw new Error("AGENT_CUT_PROTECTED: required source coverage would be lost or cannot be verified");

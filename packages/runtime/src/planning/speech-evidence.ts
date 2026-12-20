@@ -74,11 +74,19 @@ export function speechConflicts(words: SpeechWord[], segments: SpeechSegment[], 
       conflicts.push({reason:"word-outside-speech",sourceRange:{start,end},wordIndex});
       continue;
     }
-    for (let i = first + 1; i < speech.length && speech[i]!.start < end; i++) {
-      const gap = {start:speech[i-1]!.end,end:speech[i]!.start};
-      if (gap.end - gap.start + 1e-9 >= crossing) {
-        conflicts.push({reason:"word-crosses-gap",sourceRange:gap,wordIndex,vadIndex:speech[i]!.vadIndex});
+    // Include the leading and trailing parts of a word that overlaps just
+    // one region. A long quiet overhang can itself hide a missed restart.
+    let cursor = start;
+    let i = first;
+    while (i < speech.length && speech[i]!.start < end) {
+      const region = speech[i++]!;
+      if (region.start - cursor + 1e-9 >= crossing) {
+        conflicts.push({reason:"word-crosses-gap",sourceRange:{start:cursor,end:region.start},wordIndex,vadIndex:region.vadIndex});
       }
+      cursor = region.end;
+    }
+    if (end - cursor + 1e-9 >= crossing) {
+      conflicts.push({reason:"word-crosses-gap",sourceRange:{start:cursor,end},wordIndex,vadIndex:speech[i-1]!.vadIndex});
     }
   }
   return conflicts.sort((a,b)=>a.sourceRange.start-b.sourceRange.start);
