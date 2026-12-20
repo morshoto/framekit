@@ -303,6 +303,7 @@ export interface HeadlessRoughCutPreview extends ProjectEditPreview {
 }
 
 export interface HeadlessRoughCutExecution extends HeadlessRoughCutPreview {
+  undoId: string;
   executionId: string;
   committed: true;
   render: {
@@ -929,6 +930,11 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
     const fcpxmlArtifact = request.fcpxml && fcpxml ? await writeVerifiedFcpxml(
       request.fcpxml.path, fcpxml.xml, fcpxml.digest, request.fcpxml.overwrite === true,
     ) : undefined;
+    const undoId = await this.writeUndo({
+      version: 1, projectId: request.projectId, sequenceId: request.sequenceId,
+      before: preview.before, beforeDigest: timelineIrDigest(preview.before.timeline),
+      afterDigest: timelineIrDigest(preview.after.timeline), afterRevision: approval.canonicalRevision,
+    });
     const committed = await transaction.execute(prepared.command);
     const executionId = `rough-cut-${randomUUID()}`;
     try {
@@ -953,7 +959,7 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
         provenance: structuredClone(prepared.provenance),
       });
     } catch (error) {
-      const details = { projectId: request.projectId, sequenceId: request.sequenceId, executionId, committedRevision: committed.after.timeline.revision };
+      const details = { projectId: request.projectId, sequenceId: request.sequenceId, executionId, undoId, committedRevision: committed.after.timeline.revision };
       throw new Error(`HEADLESS_ROUGH_CUT_HISTORY_UNCONFIRMED: project already committed; no execution or publish proof was returned; reinspect project before retry: ${JSON.stringify(details)}`, { cause: error });
     }
     return {
@@ -970,6 +976,7 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
       render: { renderId, status: "passed", outcome },
       fcpxmlArtifact: fcpxmlArtifact ?? { status: "not-requested" },
       transaction: committed,
+      undoId,
     };
   }
 

@@ -2855,6 +2855,23 @@
       "network": "none"
     },
     {
+      "path": "tests/runtime/planning/brief-sequence.test.ts",
+      "owner": "packages/runtime",
+      "reviewed": true,
+      "tags": [
+        "unit"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "packages/runtime"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/runtime/planning/brief-timeline-coverage.test.ts",
       "owner": "packages/runtime",
       "tags": [
