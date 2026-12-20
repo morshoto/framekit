@@ -312,3 +312,21 @@ else process.stdout.write(JSON.stringify(${JSON.stringify(valid)}));
   await writeFile(media.source, "replacement");
   await assert.rejects(analyzer.validateSource({ project, media }), /ANALYZER_SOURCE_CHANGED/);
 });
+
+test("sample support stops at video EOF even with longer audio or a coarse sample interval", async () => {
+  const { execFileSync } = await import("node:child_process");
+  execFileSync("python3", ["-c", `
+import runpy
+limit = runpy.run_path("apps/mcp-server/runtime/local-visual-backend.py")["observed_end"]
+assert limit(5, 0, 5, 1, 1) == 1
+assert limit(5, 0, 5, 5, 1) == 1
+assert limit(5, 0, 5, None, 1) == 1
+assert limit(5, 0, .125, 5, None) == .125
+try:
+    limit(5, 0, 5, None, None)
+except ValueError:
+    pass
+else:
+    raise AssertionError("unknown frame support must abstain")
+`]);
+});

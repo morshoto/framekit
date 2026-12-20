@@ -17,6 +17,13 @@ def setting(name, default, lower, upper, convert=float):
     return value
 
 
+def observed_end(end, last, interval, stream_end, decoded_end):
+    limits = [t for t in (stream_end, decoded_end) if t is not None]
+    if not limits or min(limits) <= last:
+        raise ValueError("unknown last frame support")
+    return min(end, last + interval, *limits)
+
+
 def sample(request, interval, budget, detect):
     import av
     import numpy as np
@@ -35,6 +42,10 @@ def sample(request, interval, budget, detect):
             raise ValueError("unknown origin or unsupported dimensions")
         stream.cctx.thread_count = 2
         clock = stream.time_base
+        if container.start_time is None or abs(stream.start_time * clock - container.start_time / av.time_base) > 1e-6:
+            raise ValueError("unsupported offset between video and container clocks")
+        stream_end = float(stream.duration * clock) if stream.duration else None
+        decoded_end = None
         if start:
             container.seek(stream.start_time + int(start / clock), stream=stream, backward=True)
         previous = None
@@ -43,6 +54,7 @@ def sample(request, interval, budget, detect):
             if frame.pts is None or frame.time_base != clock or frame.rotation:
                 raise ValueError("unavailable presentation clock or unsupported rotation")
             t = float((frame.pts - stream.start_time) * clock)
+            decoded_end = float((frame.pts - stream.start_time + frame.duration) * clock) if frame.duration > 0 else t
             if t >= end:
                 break
             if t < next_time - 1e-9 or t < start:
@@ -71,11 +83,13 @@ def sample(request, interval, budget, detect):
             previous = gray
             next_time = t + interval
             if len(rows) == budget:
+                if stream_end is not None:
+                    decoded_end = None
                 break
     if not rows:
         raise ValueError("no sampled frames")
     # Last support is at most one sample interval. EOF and budget gaps stay explicit.
-    observed = {"start": rows[0]["time"], "end": min(end, rows[-1]["time"] + interval)}
+    observed = {"start": rows[0]["time"], "end": observed_end(end, rows[-1]["time"], interval, stream_end, decoded_end)}
     for i, row in enumerate(rows):
         row["end"] = rows[i+1]["time"] if i + 1 < len(rows) else observed["end"]
     return rows, bounds, {"value": str(clock.numerator), "timescale": str(clock.denominator)}, observed

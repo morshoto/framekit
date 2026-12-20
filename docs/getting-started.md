@@ -1105,6 +1105,9 @@ per sample and 1–600 frames. The default budget covers about 30 seconds at
 Truncation, sparse sampling, transitions, intentional stillness or blur and
 smooth camera motion can obscure or mimic problems. No cue authorizes deletion.
 
+The packaged decoder requires matching video and container start times.
+Observed coverage stops at the video end even when other streams continue.
+
 For action descriptions, framing and sparse subject boxes on Apple Silicon,
 add `mlx-vlm==0.8.5` to that environment. Set `FRAMEKIT_VISUAL_MODEL_PATH` to
 an absolute, already installed, trusted local MLX vision model directory,
@@ -1276,6 +1279,60 @@ backend and capability details, and `editing.route` for the requested
 operation's selected path. Unsupported operations return a structured
 unavailable result. The headless path does not launch, activate, or focus
 Final Cut Pro.
+
+#### Inspect music timing
+
+Register a local WAV or MP3 with `headless.media.register`, then call
+`audio.analyze` with `{ "projectId": "demo", "mediaId": "<registered ID>", "mode": "rhythm" }`.
+Omit `range`. The default `levels` mode is unchanged. Rhythm uses local FFmpeg
+(`FFMPEG_BIN` or PATH, no model or upload), decoding up to 120 seconds of mono
+16 kHz PCM in 20 seconds with a 3.84 MB PCM limit. Cancellation stops decoding.
+A missing binary is unavailable. Invalid or unsupported decodes fail explicitly.
+
+Read `rhythm.onsets` separately from `rhythm.beats`. At least six strong
+attacks must agree on a stable pulse within 25 ms, covering at least 80% of
+expected positions. Dense offbeat attacks require additional precise matches. The estimate can miss rubato,
+subdivisions and quiet music or mistake periodic noise for music.
+An unstable pulse returns `UNAVAILABLE` with onsets and no invented beats.
+`PARTIAL` marks a measured prefix. Treat the rest as unknown.
+`mapping.sourceFrames` and `occurrenceFrames` report nearest frames, signed
+error and half-frame tolerance separately from rational source times.
+The source digest, decoder configuration and immutable evidence are checked
+on reuse. The returned `analysisRef` binds this observation to the revision.
+Analysis never places music or authorizes an edit.
+
+### Narration, music ducking and a timed chime
+
+For a local review on macOS, install an appropriate voice, set
+`FRAMEKIT_TTS_PROVIDER=say` and `FRAMEKIT_TTS_VOICE=Samantha` (or another installed
+voice) in the server environment and restart it. Narration is unavailable by
+default. Check the voice license before use or distribution. Framekit grants
+no rights to system voices. FFmpeg is required for decoding and rendering.
+
+1. Call `audio.generate` with `{"kind":"narration","text":"Welcome back.","wordsPerMinute":160}`
+   (1–600 plain text characters, 100–250 words/minute, up to 60 seconds).
+   For a half-second procedural effect, call it with `{"kind":"chime"}`.
+   Review each local WAV and its adjacent provenance file. These remain in
+   the server state directory. Narration provenance includes the voice,
+   synthesis rate and SHA-256 of the text. Treat the recording and digest
+   as sensitive. Generation alone does not register media.
+2. Pass each `sourcePath` and its `outputDigest` as `expectedDigest` to
+   `headless.media.register` with the project ID and latest revision.
+   Register the music bed the same way. Keep the source files available.
+3. In a single `headless.edit.approved-preview`, insert a registered
+   `role: "audio"` narration with ID `voice`, then a `role: "music"` bed on
+   another positive track. Set this field on the music occurrence:
+   `"ducking":{"narrationId":"voice","attackMs":400,"holdMs":200,"releaseMs":500,"reductionDb":12}`.
+   Insert the chime as a separate `audio` occurrence with its own start
+   time and track. Check timings and gain before approving, then render.
+
+The bed ramps down linearly in dB before the narration, stays reduced for
+its full placed duration plus the hold, and returns to its static gain.
+Allow room for both ramps. Attack and release are 1–5000 ms, hold is
+0–5000 ms and reduction is greater than 0 through 60 dB. Ducking follows
+one occurrence per bed, including any pauses. A peak limiter protects
+the mixed signal. Check the encoded result for peaks and intelligibility.
+This envelope is headless-only and cannot be exported to FCPXML.
 
 ## Connect Codex
 
