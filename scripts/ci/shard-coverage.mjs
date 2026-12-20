@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
-import { createGzip, createGunzip } from 'node:zlib';
+import { constants, createBrotliCompress, createBrotliDecompress } from 'node:zlib';
 import { pipeline } from 'node:stream/promises';
 import { createInterface } from 'node:readline';
 import { join, relative, resolve, matchesGlob } from 'node:path';
@@ -13,8 +13,15 @@ import { coverageOwners } from './coverage-report.mjs';
 const json = async file => JSON.parse(await readFile(file, 'utf8'));
 const check = (condition, message) => { if (!condition) throw Error('COVERAGE_INVALID: ' + message); };
 const whole = n => Number.isSafeInteger(n) && n > 0 && n <= 256;
-const payload = 'raw-coverage.json.gz';
+const payload = 'raw-coverage.json.br';
 const manifest = 'coverage-manifest.json';
+// Repeated source maps and scripts can be several MiB apart in the JSONL.
+// Use Brotli's 16 MiB window without rewriting or interning any V8 records.
+const chunkSize = 256 * 1024;
+const compression = { chunkSize, params: {
+  [constants.BROTLI_PARAM_QUALITY]: 2,
+  [constants.BROTLI_PARAM_LGWIN]: 24,
+} };
 const digest = async file => {
   const hash = createHash('sha256');
   for await (const chunk of createReadStream(file)) hash.update(chunk);
@@ -27,9 +34,15 @@ const identity = async (dir, index, count, ctx) => {
   check(metadata.testedSha === ctx.sha && metadata.repositoryRoot === ctx.root &&
     metadata.nodeVersion === process.versions.node && Array.isArray(metadata.selectedFiles) &&
     metadata.selectedFiles.length > 0, 'test metadata');
-  return { schema: 1, run: ctx.run, attempt: ctx.attempt, sha: ctx.sha, index, count,
+  return { schema: 2, run: ctx.run, attempt: ctx.attempt, sha: ctx.sha, index, count,
     metadataDigest: await digest(metaPath), configDigest: await digest(join(ctx.root, '.c8rc.json')) };
 };
+
+function validateScripts(scripts) {
+  check(scripts.every(script => typeof script?.url === 'string' && Array.isArray(script.functions) &&
+    script.functions.every(fn => Array.isArray(fn?.ranges) && fn.ranges.length > 0)),
+  'invalid V8 script');
+}
 
 function localPath(url, root) {
   if (!url.startsWith('file:') && !url.startsWith('/')) return '';
@@ -57,28 +70,33 @@ export async function pack(index, count, ctx) {
   const files = (await readdir(raw)).sort();
   check(files.length > 0, 'empty V8 directory');
   let processes = 0, scripts = 0;
+  const rawHash = createHash('sha256');
   async function* records() {
     for (const file of files) {
       const report = await json(join(raw, file));
-      check(Array.isArray(report.result), 'invalid V8 report ' + file);
+      check(Array.isArray(report?.result), 'invalid V8 report ' + file);
       report.result = report.result.filter(script => {
+        check(typeof script?.url === 'string', 'invalid V8 script URL');
         if (missing.size) missing.delete(localPath(script.url, ctx.root));
         return included(script.url);
       });
       if (!report.result.length) continue;
+      validateScripts(report.result);
       if (report['source-map-cache']) {
         report['source-map-cache'] = Object.fromEntries(Object.entries(report['source-map-cache'])
           .filter(([url]) => included(url)));
       }
       processes++;
       scripts += report.result.length;
-      yield JSON.stringify(report) + '\n';
+      const record = Buffer.from(JSON.stringify(report) + '\n');
+      rawHash.update(record);
+      yield record;
     }
   }
   const output = join(dir, payload);
-  await pipeline(records(), createGzip({ level: 1 }), createWriteStream(output));
+  await pipeline(records(), createBrotliCompress(compression), createWriteStream(output));
   check(!missing.size, 'missing V8 test reports: ' + [...missing].join(', '));
-  const meta = { id, files: files.length, processes, scripts, sha256: await digest(output) };
+  const meta = { id, files: files.length, processes, scripts, rawSha256: rawHash.digest('hex'), sha256: await digest(output) };
   await writeFile(join(dir, manifest), JSON.stringify(meta) + '\n');
   console.log('Coverage inputs:', meta.files, 'processes,', scripts, 'included scripts');
 }
@@ -95,7 +113,8 @@ export async function merge(count, ctx) {
     const folder = join(dir, name), file = join(folder, payload);
     const meta = await json(join(folder, manifest));
     check(isDeepStrictEqual(meta.id, await identity(folder, i, count, ctx)) &&
-      meta.files > 0 && meta.files >= meta.processes && (await digest(file)) === meta.sha256, 'stale or corrupt shard ' + i);
+      [meta.files, meta.processes, meta.scripts].every(n => Number.isSafeInteger(n) && n > 0) &&
+      meta.files >= meta.processes && /^[a-f0-9]{64}$/.test(meta.rawSha256) && (await digest(file)) === meta.sha256, 'stale or corrupt shard ' + i);
     verified.push({ file, meta });
   }
   await mkdir(join(ctx.artifacts, 'test-results'), { recursive: true });
@@ -103,15 +122,23 @@ export async function merge(count, ctx) {
   let total = 0;
   for (const { file, meta } of verified) {
     let processes = 0, scripts = 0;
-    await pipeline(createReadStream(file), createGunzip(), async input => {
-      for await (const line of createInterface({ input, crlfDelay: Infinity })) {
-        const report = JSON.parse(line);
-        check(Array.isArray(report.result) && report.result.length, 'empty process');
-        scripts += report.result.length;
-        await writeFile(join(out, 'shard-' + meta.id.index + '-' + processes++ + '.json'), line, { flag: 'wx' });
+    const rawHash = createHash('sha256');
+    await pipeline(createReadStream(file), createBrotliDecompress({ chunkSize }), async input => {
+      input.on('data', chunk => rawHash.update(chunk));
+      const lines = createInterface({ input, crlfDelay: Infinity });
+      try {
+        for await (const line of lines) {
+          const report = JSON.parse(line);
+          check(Array.isArray(report?.result) && report.result.length, 'empty process');
+          validateScripts(report.result);
+          scripts += report.result.length;
+          await writeFile(join(out, 'shard-' + meta.id.index + '-' + processes++ + '.json'), line, { flag: 'wx' });
+        }
+      } finally {
+        lines.close();
       }
     });
-    check(processes === meta.processes && scripts === meta.scripts, 'incomplete shard ' + meta.id.index);
+    check(processes === meta.processes && scripts === meta.scripts && rawHash.digest('hex') === meta.rawSha256, 'incomplete shard ' + meta.id.index);
     total += scripts;
   }
   check(total > 0, 'no measured production scripts');
