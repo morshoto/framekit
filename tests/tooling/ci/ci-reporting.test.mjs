@@ -93,6 +93,8 @@ test('FFmpeg setup verifies cached pairs and retries cold installs without trust
     refreshed=false
     ready=${installed}
     RUNNER_TEMP=$(mktemp -d)
+    HOME="$RUNNER_TEMP/home"
+    mkdir -p "$HOME"
     GITHUB_PATH="$RUNNER_TEMP/path"
     GITHUB_STEP_SUMMARY="$RUNNER_TEMP/summary"
     touch "$GITHUB_PATH" "$GITHUB_STEP_SUMMARY"

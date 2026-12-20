@@ -41,28 +41,30 @@ runs:
           hash -r
           media_ready || { echo "::error::FFmpeg and ffprobe must both run" >&2; exit 1; }
           if [[ "$(uname -s)" == "Linux" ]]; then
-            rm -rf "$cache_dir"
-            mkdir -p "$cache_dir/bin" "$cache_dir/libexec" "$cache_dir/lib"
-            ffmpeg_bin="$(command -v ffmpeg)"
-            ffprobe_bin="$(command -v ffprobe)"
-            cp -L "$ffmpeg_bin" "$cache_dir/libexec/ffmpeg"
-            cp -L "$ffprobe_bin" "$cache_dir/libexec/ffprobe"
-            ldd "$ffmpeg_bin" "$ffprobe_bin" 2>/dev/null | awk '/=> \// { print $3 }' | sort -u | while read -r lib; do
-              case "$(basename "$lib")" in
-                libc.so*|libm.so*|libdl.so*|libpthread.so*|librt.so*|libresolv.so*|ld-linux*) continue ;;
-              esac
-              cp -L "$lib" "$cache_dir/lib/" 2>/dev/null || true
-            done
-            for tool in ffmpeg ffprobe; do
-              cat > "$cache_dir/bin/$tool" <<'WRAPPER'
-        #!/usr/bin/env bash
-        dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-        exec env LD_LIBRARY_PATH="$dir/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$dir/libexec/$(basename "$0")" "$@"
-        WRAPPER
-              chmod +x "$cache_dir/bin/$tool"
-            done
-            if ! ("$cache_dir/bin/ffmpeg" -version >/dev/null && "$cache_dir/bin/ffprobe" -version >/dev/null); then
+            ffmpeg_bin="$(type -P ffmpeg || true)"
+            ffprobe_bin="$(type -P ffprobe || true)"
+            if [[ -x "$ffmpeg_bin" && -x "$ffprobe_bin" ]]; then
               rm -rf "$cache_dir"
+              mkdir -p "$cache_dir/bin" "$cache_dir/libexec" "$cache_dir/lib"
+              cp -L "$ffmpeg_bin" "$cache_dir/libexec/ffmpeg"
+              cp -L "$ffprobe_bin" "$cache_dir/libexec/ffprobe"
+              ldd "$ffmpeg_bin" "$ffprobe_bin" 2>/dev/null | awk '/=> \// { print $3 }' | sort -u | while read -r lib; do
+                case "$(basename "$lib")" in
+                  libc.so*|libm.so*|libdl.so*|libpthread.so*|librt.so*|libresolv.so*|ld-linux*) continue ;;
+                esac
+                cp -L "$lib" "$cache_dir/lib/" 2>/dev/null || true
+              done
+              for tool in ffmpeg ffprobe; do
+                printf '%s\n' \
+                  '#!/usr/bin/env bash' \
+                  'dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"' \
+                  'exec env LD_LIBRARY_PATH="$dir/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$dir/libexec/$(basename "$0")" "$@"' \
+                  > "$cache_dir/bin/$tool"
+                chmod +x "$cache_dir/bin/$tool"
+              done
+              if ! ("$cache_dir/bin/ffmpeg" -version >/dev/null && "$cache_dir/bin/ffprobe" -version >/dev/null); then
+                rm -rf "$cache_dir"
+              fi
             fi
           fi
         fi
