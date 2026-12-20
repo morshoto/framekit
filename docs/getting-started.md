@@ -716,6 +716,30 @@ and its `planDigest` to commit and render without an FCPXML artifact. To export,
 include `fcpxml` with a path and explicit target in both calls; adding or removing
 the target requires a new preview because the digest binds the output intent.
 
+For a read-only check of an approved rough cut or approved edit, call
+`headless.render.analyze` with `projectId`, `sequenceId`, `expectedRevision` and
+`renderId`. Use the same server session for approval, execution and rendering.
+Accept the brief for the rendered revision. Each required action needs a
+reviewed source coverage range. The tool compares three picture samples per
+required range against the decoded output, checks moving shot repetitions,
+frame differences and audio dropouts. A `shot-level-change` cue compares whole-shot
+mono RMS across cuts between near silence and sustained sound. Listen in context
+before changing levels. It cannot establish a click or an unintended edit.
+A specified speech policy of `preserve`
+also flags possible clipped onsets and long internal pauses from sound levels.
+A picture match cannot establish meaning or distinguish identical takes.
+Low sound levels alone cannot establish a safe deletion.
+
+The supported input is a zero-origin primary storyline of up to 16 straight
+cuts and 60 seconds, at matching integer rates of 12–60 fps, without titles,
+transforms, audio effects or connected layers. FFmpeg runs locally. Review is
+partial. Caption timing, mix balance and subjective judgments remain outside
+these checks. Review any proposed `feedback` before sending it to
+`headless.feedback.preview`. Only explicitly approve a new preview after
+checking affected and downstream clips. Re-render to a new path, accept the
+brief at the new revision and inspect again. Stop on uncertainty or no
+measurable improvement. Retain the undo handle until review is complete.
+
 To visually review a completed headless render, call `headless.render.frames`
 with its `renderId` and either `times` (1–12 seconds values) or `titleOffset`
 (start with `0`) to sample each title in pages of up to 12. With `titleOffset`,
