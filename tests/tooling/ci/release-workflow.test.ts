@@ -179,6 +179,11 @@ test('release deployment starts only by dispatch from main', async () => {
 		assert.throws(() => authorizeDispatch({ ...input, ...invalid }, trusted), /RECOVERY_INVALID/);
 	assert.throws(() => authorizeDispatch(input, 'refs/tags/v0.3.2'), /RECOVERY_INVALID/);
 	assert.equal(authorizeDispatch({ ...input, mode: '', caller_run_id: '', release_tag: '', expected_sha: '' }, trusted), false);
+	// GitHub omits optional blank inputs from the automatic tagpr dispatch.
+	const automatic = { release_tag: input.release_tag, expected_sha: input.expected_sha, confirm_publish: true, reason: 'tagpr' };
+	assert.equal(authorizeDispatch(automatic, trusted), false);
+	assert.throws(() => authorizeDispatch({ ...automatic, caller_run_id: '12' }, trusted), /RECOVERY_INVALID_LINK/);
+	assert.throws(() => authorizeDispatch({ ...automatic, mode: null }, trusted), /RECOVERY_INVALID/);
 	const triggers = workflow.slice(0, workflow.indexOf('permissions:'));
 	assert.match(triggers, /workflow_dispatch:/);
 	assert.doesNotMatch(triggers, /^    (push|pull_request|release|repository_dispatch):/m);
