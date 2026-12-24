@@ -571,6 +571,88 @@ four attempts. The credential-free REST emulator covers competing writers,
 restart, malformed snapshots, uncertain results and shutdown. These checks
 cannot establish actual IAM, retention or provider behavior.
 
+### Synthetic dashboards and release alerts
+
+From the root, use Terraform 1.13.5 with the locked provider, Python 3 and
+Prometheus 3.5.0's `promtool` on PATH. These checks use mock plans and
+temporary synthetic fixtures. They need no backend or cloud credentials.
+
+```sh
+terraform -chdir=observability/cloud init -backend=false -input=false -lockfile=readonly
+terraform -chdir=observability/cloud fmt -check -recursive
+terraform -chdir=observability/cloud validate
+terraform -chdir=observability/cloud test
+python3 observability/cloud/tests/check-monitoring.py
+```
+
+An active synthetic service creates three dashboards. Product Analytics
+shows tool activity, analysis completions, independent plan stages and
+successful verified-phase render reports. MCP Reliability shows outcomes,
+bounded connection errors, counts above one second (bins 8–13) and native
+uncertainty. Release Health compares published activity and ingestion
+traffic. A report of verification cannot establish actual playback,
+editability or native success. Counts describe activity. They cannot
+measure people, conversion, retention or adoption. Opt-in selection,
+retries, loss and suppression below 20 per series bias all comparisons.
+Missing failures stay unknown. Check sealed-hour readback before interpreting
+an alert or quiet chart.
+
+**Owner-authorized rehearsal only.** Use a dedicated staging project with
+no linked metrics scopes, unrelated workloads, inherited reader grants or
+unreviewed sinks. The reader can list all time series in scope, including
+infrastructure metrics. Dashboard filters do not restrict IAM. Withhold
+access if that scope is inappropriate. Do not use production credentials
+in local Grafana.
+
+1. Record the approver, purpose, expiry and individual Google account
+   privately. Remove old group entries and review removal of the previous
+   Monitoring Viewer bindings. Set `viewer_members` to approved lowercase
+   `user:` addresses only. Keep billing, deployment and IAM with the owner.
+   Leave `sanitized_log_readers` empty unless an independent review confirms
+   a pre-existing regional `reviewed-infrastructure` view in the
+   `framekit-sanitized-infrastructure` bucket contains only sanitized
+   infrastructure records. Views cannot redact sensitive fields. This
+   module creates no sink and grants no access to default or raw logs.
+2. Use separate authorized test accounts. Verify the reader can list and
+   get dashboards and query the expected gauges via the Monitoring API.
+   Check that writes, bucket reads, log reads, invocation and IAM changes
+   are denied using permission checks. Verify an ordinary contributor
+   cannot list metrics or dashboards. Verify a separately approved log
+   operator can query only that view. Remove each principal from its set,
+   apply the reviewed change and repeat with fresh credentials after IAM
+   propagation. Investigate any residual group or inherited access.
+3. Have the owner approve the test thresholds and same-project
+   `notification_channels`. With no channels there are no alert policies.
+   For `release_trial`, supply distinct numeric `baseline` and `candidate`
+   versions and `candidate_hour` as UTC hour-start Unix seconds. Run only
+   the pinned baseline during the preceding hour and only the pinned
+   candidate during the candidate hour. Record both digests. Discard
+   mixed runs. The assigned version counts are synthetic comparisons.
+   Client versions are absent from the aggregate contract, so installed
+   version mix remains unavailable.
+4. Publish each hour using the staging procedure below. For example, use 80 ok and 20 failed
+   executions, then 50 ok and 50 failed with otherwise identical labels.
+   Check the assigned counts and 0.30 increase in the failure fraction
+   during the hour starting two hours after the candidate hour begins.
+   Regression requires at least 100 published executions per arm and a
+   rise above ten percentage points. Repeat with 99 total on either side
+   and verify silence. Separately use an approved fault fixture to check
+   ingestion above 5% HTTP 5xx with at least 100 requests in 15 minutes.
+   Both conditions must persist for five minutes. Verify delivery and
+   recovery. Silence alone cannot establish ingestion health.
+5. For emergency disable, clear both reader sets and remove the trial.
+   Revoke staging invocation and deployment access, then remove the image
+   and tester together. Check denial, service removal, writer revocation,
+   dashboard and alert removal, and absence of further writes. Restore
+   only an approved pinned candidate after review. Check retention and
+   independent sink evidence separately.
+
+Attach sanitized results, exact commit, image digests, commands, timestamps
+and independent reviewer decision to #947 and #939. Production remains
+disabled pending #945 and #946, privacy and security review of consent,
+retention, egress, abuse, cost and rollback, an explicit owner decision
+and separate rollout authorization.
+
 ### Owner-authorized synthetic staging
 
 Build a standalone Node 22 service and generate request bodies offline.
