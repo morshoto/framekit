@@ -17,7 +17,7 @@ The helper exits nonzero when the tag, GitHub release, expected native assets, o
 
 1. Confirm the tag resolves to the intended commit.
 2. Confirm the GitHub release draft/prerelease state and matching target.
-3. For v0.3.2 and v0.3.3 confirm the release has zero attachments. The helper rejects versions without a trusted policy. For full releases confirm `FramekitFinalCutWorkflow-VERSION.zip` and its `.sha256` asset exist.
+3. For v0.3.2, v0.3.3 and v0.3.4 confirm the release has zero attachments. The helper rejects versions without a trusted policy. For full releases confirm `FramekitFinalCutWorkflow-VERSION.zip` and its `.sha256` asset exist.
 4. Confirm the `Release` workflow reached a terminal successful conclusion for the exact tag commit.
 5. Confirm `npm view --registry=https://registry.npmjs.org PACKAGE@VERSION version` returns the exact version.
 6. When end-user availability is the goal, run package/plugin and clean-client smoke tests against the published package.
