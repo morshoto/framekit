@@ -253,13 +253,24 @@ alongside the budget. Enforcement uses estimated usage and fixed resources can
 still incur charges. Require owner evidence of a hard cap and automatic
 shutdown before staging exit. Mock plans cannot establish enforcement.
 
-For emergency shutdown, remove the staging tester's Cloud Run invoker grant
-and verify that test requests fail, then unset the staging image and tester and
-apply the plan that removes the service. Verify that the service no longer
-exists and the staging writer grants to Monitoring and the bucket are removed.
+Cloud Run limits both the service and each revision to one instance. Verify
+both settings after rollback, since revision limits alone do not bound a
+traffic split. These settings do not guarantee a spending ceiling.
+
+For emergency shutdown, set `staging_access_suspended = true` in the private
+staging variables. Keep the image, tester and any deployment principal in place.
+Review and apply the plan removing the managed invoker, revision update,
+act-as, federation and publisher grants. Check inherited and unmanaged access
+separately. Verify the tester receives HTTP 403 while the service still exists
+and verify the deployer cannot update it. If access persists, proceed immediately
+to shutdown and investigate the remaining access. With suspension still set,
+unset the staging image and tester and apply the plan removing the service.
+Verify that the service no longer exists and the staging writer grants to
+Monitoring and the bucket are removed.
 Retain the private bucket for independent inspection and verify cleanup. To roll back a candidate,
-restore the last reviewed image digest and tester, review the plan and repeat
-the staging checks.
+restore the last reviewed image digest and tester under suspension. Verify
+denial first. Clear suspension only after reviewing all grants the plan restores,
+including deployment access, then repeat the staging checks.
 
 For independent staging evidence, use unique synthetic markers in rejected
 bodies and exercise accepted, rejected, unauthorized and oversized traffic
