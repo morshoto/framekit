@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 const releases = [
   { tag: 'v0.3.2', scope: 'artifact-only' },
   { tag: 'v0.3.3', scope: 'artifact-only' },
+  { tag: 'v0.3.4', scope: 'artifact-only' },
 ];
 
 export function checkPolicy(record, tag, expected) {
