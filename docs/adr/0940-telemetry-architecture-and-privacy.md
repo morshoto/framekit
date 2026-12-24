@@ -253,18 +253,21 @@ alongside the budget. Enforcement uses estimated usage and fixed resources can
 still incur charges. Require owner evidence of a hard cap and automatic
 shutdown before staging exit. Mock plans cannot establish enforcement.
 
-Cloud Run limits both the service and each revision to one instance. Verify
-both settings after rollback, since revision limits alone do not bound a
-traffic split. These settings do not guarantee a spending ceiling.
+Terraform sets the Cloud Run maximum to one instance for the service and
+for each revision. Verify both settings after rollback because traffic can
+split across revisions. [Cloud Run can briefly exceed the configured maximum](https://docs.cloud.google.com/run/docs/configuring/max-instances)
+during traffic spikes. Allow for extra capacity and cost.
 
 For emergency shutdown, set `staging_access_suspended = true` in the private
 staging variables. Keep the image, tester and any deployment principal in place.
 Review and apply the plan removing the managed invoker, revision update,
 act-as, federation and publisher grants. Check inherited and unmanaged access
-separately. Verify the tester receives HTTP 403 while the service still exists
-and verify the deployer cannot update it. If access persists, proceed immediately
-to shutdown and investigate the remaining access. With suspension still set,
-unset the staging image and tester and apply the plan removing the service.
+separately. IAM changes can take time to propagate, so an empty service policy
+alone cannot confirm denial. Verify that the tester receives HTTP 403
+while the service still exists and the deployer cannot update it. If access
+persists, proceed immediately to shutdown and investigate the remaining access.
+With suspension still set, unset the staging image and tester and apply the
+plan removing the service.
 Verify that the service no longer exists and the staging writer grants to
 Monitoring and the bucket are removed.
 Retain the private bucket for independent inspection and verify cleanup. To roll back a candidate,
