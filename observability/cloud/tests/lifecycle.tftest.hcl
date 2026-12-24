@@ -100,3 +100,33 @@ run "reject_foreign_budget_channel" {
   }
   expect_failures = [var.notification_channels]
 }
+
+run "emergency_revoke_before_shutdown" {
+  command = plan
+  variables {
+    environment                  = "staging"
+    staging_image                = "us-central1-docker.pkg.dev/framekit-test/telemetry/ingestion@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    staging_tester               = "serviceAccount:staging-qa@framekit-test.iam.gserviceaccount.com"
+    staging_deployment_principal = "principal://iam.googleapis.com/projects/123456789012/locations/global/workloadIdentityPools/staging-ci/subject/repo:morshoto/framekit:ref:refs/heads/main"
+    staging_access_suspended     = true
+  }
+  assert {
+    condition = (
+      length(google_cloud_run_v2_service_iam_member.tester) == 0 &&
+      length(google_cloud_run_v2_service_iam_member.deployer) == 0 &&
+      length(google_service_account_iam_member.deployer_act_as) == 0 &&
+      length(google_service_account_iam_member.federated_deployer) == 0 &&
+      length(google_artifact_registry_repository_iam_member.publisher) == 0
+    )
+    error_message = "Suspension must revoke tester and deployment grants."
+  }
+  assert {
+    condition = (
+      length(google_service_account.deployment) == 1 &&
+      google_cloud_run_v2_service.ingestion[0].template[0].containers[0].image == var.staging_image &&
+      !google_cloud_run_v2_service.ingestion[0].invoker_iam_disabled &&
+      google_storage_bucket.aggregates[0].name == run.mock_deploy.staging_aggregate_bucket
+    )
+    error_message = "Keep the candidate and identities in place to verify denial before shutdown."
+  }
+}
