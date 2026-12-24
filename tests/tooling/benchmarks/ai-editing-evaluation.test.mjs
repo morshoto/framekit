@@ -415,3 +415,20 @@ test('installed cross-model baseline preserves failed plans and separate gain di
     }
   }
 });
+
+test('the human decision applies only to the reviewed assisted render', async () => {
+  const { report } = await baseline();
+  const evidence = JSON.parse(await readFile(new URL(
+    '../../../scripts/benchmarks/ai-editing/results/cross-model-v1.json', import.meta.url), 'utf8'));
+  const digest = 'b24065d45e2b5748b9abcd6a004ec65b2af6793cc7150efb43c8e6cae58f2dad';
+  const approved = [];
+  for (const model of evidence.models) {
+    const { first, revision, human } = report(model.trials);
+    assert.equal(first.accepted + revision.accepted, 0);
+    assert.equal(human.accepted, model.name === 'qwen3-coder:30b' ? 1 : 0);
+    for (const trial of model.trials) {
+      if (trial.human.review === 'approved') approved.push(trial.human.sha256);
+    }
+  }
+  assert.deepEqual(approved, [digest]);
+});
