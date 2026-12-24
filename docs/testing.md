@@ -135,6 +135,44 @@ not launch or activate Final Cut Pro. Keep private media, raw tool output,
 credentials, local filesystem paths, and crash dumps out of committed test
 fixtures and reports.
 
+### Compare local MCP trials
+
+With Node 22, FFmpeg and FFprobe, run `pnpm run build:package` in each
+clean checkout after the frozen install. From the candidate checkout, use
+two distinct build commits and a new file outside the repository.
+
+```sh
+qa_dir=$(mktemp -d)
+node observability/local/run-trials.mjs --baseline "$BASELINE_ROOT" \
+  --candidate . --output "$qa_dir/trials.json"
+```
+
+Both builds run the same revision 1 fixtures with telemetry off. `render`
+checks a synthetic edit, decoded render and FCPXML. `deadline` gives MCP
+initialization 1 ms to exercise a timeout. Unexpected outcomes produce a
+nonzero exit after writing the local report. Elapsed milliseconds include
+startup, verification and cleanup. Peak RSS is the MCP process lifetime
+high-water mark in KiB, excluding FFmpeg. The summary takes the maximum
+across trials. If the process cannot report memory, the peak is unavailable.
+
+For local human and provider evidence, pass `--observations FILE` with a
+JSON array like the following, using the actual build commit. Each case,
+revision and commit may appear once. Unknown or duplicate trials fail.
+
+```json
+[{"caseId":"render","revision":1,"buildCommit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "firstPass":"rejected","interventions":2,
+  "usage":{"inputTokens":30,"outputTokens":10},"costUsdMicros":125}]
+```
+
+Count completion over all attempts, including failures and timeouts. Count
+first-pass approvals over reviewed trials only (`approved` or `rejected`),
+independently of technical completion. Record manual corrections per observed
+trial, including explicit zero. Use provider-reported token counts and cost
+in millionths of a US dollar. Omit unknown fields. JSON `null` means
+unavailable, including totals with any missing measurement. Keep inputs and
+reports local. No review or usage fields are sent to MCP or telemetry.
+
 ### Manual FCPXML import and export QA
 
 The following workflow prepares disposable, non-private media and an FCPXML
