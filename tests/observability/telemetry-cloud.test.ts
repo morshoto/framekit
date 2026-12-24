@@ -280,6 +280,11 @@ test("independent readback checks the sealed object and every unsampled Monitori
     if (url.hostname === "storage.googleapis.com") {
       assert.equal(decodeURIComponent(url.pathname), "/storage/v1/b/" + bucket + "/o/hourly/" + hour + ".json");
       assert.equal(url.searchParams.get("alt"), "media");
+      if (corrupt === "duplicate cancelled") {
+        const duplicate = structuredClone(snapshot);
+        duplicate.points.find((p: typeof point) => p.attributes.outcome === "cancelled").value = 20;
+        return Response.json(duplicate);
+      }
       return Response.json(corrupt === "marker" ? { ...snapshot, prompt: "private-canary" } :
         corrupt === "open" ? { ...snapshot, sealed: false } : snapshot);
     }
@@ -301,7 +306,7 @@ test("independent readback checks the sealed object and every unsampled Monitori
   const verify = () => verifySyntheticReadback(project, hour, "fixture", read);
   await verify();
   assert.equal(queries.size, 1 + duration.buckets.length);
-  for (corrupt of ["marker", "open", "missing", "count", "timestamp", "suppression", "partial", "error"]) {
+  for (corrupt of ["marker", "open", "duplicate cancelled", "missing", "count", "timestamp", "suppression", "partial", "error"]) {
     await assert.rejects(verify, /Readback mismatch/, corrupt);
   }
   await assert.rejects(() => verifySyntheticReadback("../bad", hour, "fixture", read));

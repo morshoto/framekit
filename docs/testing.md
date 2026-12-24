@@ -618,6 +618,27 @@ short-lived token from the workload metadata server. Do not supply a key.
    The 90-day aggregate retention policy and zero raw/IP retention still
    require independent evidence and privacy approval.
 
+### Independent synthetic aggregate readback
+
+After publication and Monitoring propagation, have an independent reviewer
+with read-only object and Monitoring access run this from the reviewed checkout.
+Set `STAGING_PROJECT` to the approved project ID and `CANARY_HOUR` to the
+original cases file's UTC `timeBucket` (for example, `2026-12-14T02:00:00Z`).
+Keep shell tracing off and pipe the reviewer's short-lived credentials directly to stdin.
+
+```sh
+gcloud auth print-access-token --project="$STAGING_PROJECT" |
+  node --import tsx apps/telemetry-ingestion/src/synthetic-readback.ts "$STAGING_PROJECT" "$CANARY_HOUR"
+```
+
+The command only reads the sealed hourly object and queries each expected
+metric type for that hour, without filtering out cancelled labels. It checks
+the complete stored point set, one published series per type, exact labels,
+timestamps, counts and suppression. Extra pages or partial responses fail
+the check. Record the revision, hour and exit status only. A pass covers
+these aggregates alone. Inspect other metric types, logs, inherited routes,
+provider metadata and deletion separately before privacy sign-off.
+
 ## Project status automation
 
 The `Project status sync` workflow keeps issue `Status:` labels and Project #3's Status
