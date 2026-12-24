@@ -87,3 +87,10 @@ test('incompatible manifests and contradictory observations fail closed', () => 
     assert.throws(() => scoreRuns(example, [{ ...control, ...patch }]));
   }
 });
+
+test('missing trial records cannot silently inflate the completion denominator', () => {
+  const sparse = [control];
+  sparse.length = 2;
+  assert.throws(() => scoreRuns(example, sparse), /Invalid agent editing trial/);
+  assert.throws(() => scoreRuns(example, { length: 0 }), /Invalid agent editing trials/);
+});
