@@ -306,3 +306,129 @@ test('natural pacing pins all retained words and protects deliberate breaks in b
   assert.ok(cases.some(c=>c.bed && c.hold==='uncertain'));
   assert.ok(cases.some(c=>c.protectedRanges && c.hold==='protected'));
 });
+
+const baseline = () => import('../../../scripts/benchmarks/ai-editing/cross-model.mjs');
+
+test('shuffled takes expose only observations and score by source identity', async () => {
+  const { present, resolveShots, score } = await baseline();
+  const inputs = [
+    { id: 'private', frames: 200, observations: ['one'], secret: 'hidden' },
+    { id: 'other', frames: 200, observations: ['two'] },
+  ];
+  const view = present(inputs, [1, 0]);
+  assert.deepEqual(view, [
+    { file: 'clip-1.mp4', frames: 200, observations: ['two'] },
+    { file: 'clip-2.mp4', frames: 200, observations: ['one'] },
+  ]);
+  const plan = [{ file: 'clip-2.mp4', start: 0, end: 180 }, { file: 'clip-1.mp4', start: 20, end: 200 }];
+  const shots = resolveShots(inputs, [1, 0], plan);
+  const rules = { frames: [359, 361], groups: [[['private', 0, 190, 170]], [['other', 20, 200, 180]]] };
+  assert.equal(score(rules, shots, 360), true);
+  assert.equal(score(rules, shots, 362), false);
+  assert.equal(score(rules, shots.toReversed(), 360), false);
+  assert.equal(score(rules, shots, 359), false);
+  assert.equal(score(rules, [{ ...shots[0], end: 169 }, shots[1]], 349), false);
+  assert.throws(() => present(inputs, [0, 0]));
+  for (const patch of [{ end: 201 }, { start: -1 }, { end: 0.5 }, { file: '../file' }]) {
+    assert.throws(() => resolveShots(inputs, [1, 0], [{ ...plan[0], ...patch }]));
+  }
+});
+
+test('model denominators preserve failures and isolate revision and human review', async () => {
+  const { summarize } = await baseline();
+  const trials = [
+    { first: { state: 'timeout' }, revision: { state: 'pass', review: 'approved' } },
+    { first: { state: 'pass' }, human: { state: 'pass', review: 'approved', interventions: 2 } },
+  ];
+  const result = summarize(trials);
+  assert.deepEqual(result.first, { attempted: 2, technical: 1, accepted: 0, pending: 1, interventions: 0 });
+  assert.equal(result.revision.accepted, 1);
+  assert.equal(result.human.attempted, 1);
+  assert.equal(result.human.interventions, 2);
+  assert.throws(() => summarize([{}]));
+  assert.throws(() => summarize([{ first: { state: 'timeout', review: 'approved' } }]));
+});
+
+test('a cross-model report requires paired orders and retains unpriced failures', async () => {
+  const { report } = await baseline();
+  const row = { state: 'mismatch', elapsedMs: 12, peakRssKiB: 100, inputTokens: 3, outputTokens: 2, private: 'canary' };
+  const trials = ['coffee', 'speech'].flatMap(task => ['original', 'shuffled'].map(order =>
+    ({ task, order, first: row, revision: { ...row, state: 'failed', peakRssKiB: null } })));
+  const result = report(trials);
+  assert.equal(result.first.attempted, 4);
+  assert.equal(result.first.elapsedMs, 48);
+  assert.equal(result.first.inputTokens, 12);
+  assert.equal(result.first.outputTokens, 8);
+  assert.equal(result.first.costUsdMicros, null);
+  assert.equal(result.first.peakRssKiB, 100);
+  assert.equal(result.revision.peakRssKiB, null);
+  assert.equal(result.revision.failed, 4);
+  assert.equal(result.human.elapsedMs, null);
+  assert.doesNotMatch(JSON.stringify(result), /canary/);
+  assert.throws(() => report(trials.slice(1)));
+  assert.throws(() => report([...trials, trials[0]]));
+  assert.throws(() => report([{ ...trials[0], revision: null }, ...trials.slice(1)]));
+});
+
+test('installed cross-model baseline preserves failed plans and separate gain diagnostics', async () => {
+  const { report } = await baseline();
+  const evidence = JSON.parse(await readFile(new URL(
+    '../../../scripts/benchmarks/ai-editing/results/cross-model-v1.json', import.meta.url), 'utf8'));
+  assert.equal(evidence.models.length, 2);
+  assert.equal(new Set(evidence.models.map(model => model.digest)).size, 2);
+  assert.equal(evidence.controls.length, 4);
+  for (const [original, shuffled] of [[0, 1], [2, 3]]) {
+    const control = evidence.controls[original].scripted;
+    assert.match(control.sha256, /^[0-9a-f]{64}$/);
+    assert.equal(control.sha256, evidence.controls[shuffled].scripted.sha256);
+  }
+  for (const model of evidence.models) {
+    const totals = report(model.trials);
+    assert.equal(totals.human.attempted, 4);
+    assert.equal(totals.human.interventions, 4);
+    for (const { human, task } of model.trials) {
+      if (human.state !== 'pass') continue;
+      if (task === 'coffee') assert.equal(human.frames, 360);
+      else assert.ok(human.peakDbfs < 0 && human.frames >= 144 && human.frames <= 192);
+    }
+    for (const stage of ['first', 'revision']) {
+      assert.equal(totals[stage].attempted, 4);
+      assert.equal(totals[stage].failed, 2);
+      assert.equal(totals[stage].mismatched, 2);
+      assert.equal(totals[stage].accepted, 0);
+      assert.equal(totals[stage].costUsdMicros, null);
+      for (const trial of model.trials) {
+        const row = trial[stage];
+        if (row.reason === 'token-limit') {
+          assert.equal(row.sha256, undefined);
+          assert.equal(row.outputTokens, evidence.options.num_predict);
+        } else {
+          assert.match(row.sha256, /^[0-9a-f]{64}$/);
+          assert.equal(row.sha256, trial.first.sha256);
+          if (row.reason === 'true-peak') {
+            assert.ok(row.peakDbfs >= 0);
+            assert.ok(row.diagnostics[1].peakDbfs < 0);
+            assert.equal(row.diagnostics[1].state, 'mismatch');
+          }
+        }
+      }
+    }
+  }
+});
+
+test('the human decision applies only to the reviewed assisted render', async () => {
+  const { report } = await baseline();
+  const evidence = JSON.parse(await readFile(new URL(
+    '../../../scripts/benchmarks/ai-editing/results/cross-model-v1.json', import.meta.url), 'utf8'));
+  const digest = 'b24065d45e2b5748b9abcd6a004ec65b2af6793cc7150efb43c8e6cae58f2dad';
+  const approved = [];
+  for (const model of evidence.models) {
+    const { first, revision, human } = report(model.trials);
+    assert.equal(first.accepted + revision.accepted, 0);
+    assert.equal(human.accepted, model.name === 'qwen3-coder:30b' ? 1 : 0);
+    for (const trial of model.trials) {
+      if (trial.human.review === 'approved') approved.push(trial.human.sha256);
+    }
+  }
+  assert.deepEqual(approved, [digest]);
+});
