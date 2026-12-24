@@ -15,9 +15,10 @@ provider "google" {
 }
 
 locals {
-  project_id     = var.use_existing_project ? data.google_project.existing[0].project_id : google_project.telemetry[0].project_id
-  project_number = var.use_existing_project ? data.google_project.existing[0].number : google_project.telemetry[0].number
-  deploy_staging = var.environment == "staging" && var.staging_image != null && var.staging_tester != null
+  project_id        = var.use_existing_project ? data.google_project.existing[0].project_id : google_project.telemetry[0].project_id
+  project_number    = var.use_existing_project ? data.google_project.existing[0].number : google_project.telemetry[0].number
+  deploy_staging    = var.environment == "staging" && var.staging_image != null && var.staging_tester != null
+  deployment_grants = var.staging_access_suspended ? 0 : length(google_service_account.deployment)
   services = toset(concat(["logging.googleapis.com", "monitoring.googleapis.com"], var.environment == "staging" ? [
     "artifactregistry.googleapis.com",
     "iam.googleapis.com",
@@ -147,6 +148,13 @@ resource "google_cloud_run_v2_service" "ingestion" {
   invoker_iam_disabled = false
   deletion_protection  = false
 
+  # Bound total capacity across revisions during rollout and rollback.
+  scaling {
+    min_instance_count = 0
+    max_instance_count = 1
+  }
+
+
   template {
     service_account                  = google_service_account.ingestion[0].email
     timeout                          = "5s"
@@ -186,7 +194,7 @@ resource "google_cloud_run_v2_service" "ingestion" {
 }
 
 resource "google_cloud_run_v2_service_iam_member" "tester" {
-  count    = local.deploy_staging ? 1 : 0
+  count    = local.deploy_staging && !var.staging_access_suspended ? 1 : 0
   project  = local.project_id
   location = var.region
   name     = google_cloud_run_v2_service.ingestion[0].name
@@ -208,14 +216,14 @@ resource "google_service_account" "deployment" {
 }
 
 resource "google_service_account_iam_member" "federated_deployer" {
-  count              = length(google_service_account.deployment)
+  count              = local.deployment_grants
   service_account_id = google_service_account.deployment[0].name
   role               = "roles/iam.workloadIdentityUser"
   member             = var.staging_deployment_principal
 }
 
 resource "google_artifact_registry_repository_iam_member" "publisher" {
-  count      = length(google_service_account.deployment)
+  count      = local.deployment_grants
   project    = local.project_id
   location   = var.region
   repository = google_artifact_registry_repository.staging[0].name
@@ -235,7 +243,7 @@ resource "google_project_iam_custom_role" "revision_update" {
 }
 
 resource "google_cloud_run_v2_service_iam_member" "deployer" {
-  count    = local.deploy_staging ? length(google_service_account.deployment) : 0
+  count    = local.deploy_staging ? local.deployment_grants : 0
   project  = local.project_id
   location = var.region
   name     = google_cloud_run_v2_service.ingestion[0].name
@@ -244,7 +252,7 @@ resource "google_cloud_run_v2_service_iam_member" "deployer" {
 }
 
 resource "google_service_account_iam_member" "deployer_act_as" {
-  count              = local.deploy_staging ? length(google_service_account.deployment) : 0
+  count              = local.deploy_staging ? local.deployment_grants : 0
   service_account_id = google_service_account.ingestion[0].name
   role               = "roles/iam.serviceAccountUser"
   member             = "serviceAccount:${google_service_account.deployment[0].email}"
