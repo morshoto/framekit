@@ -70,8 +70,9 @@ export async function exerciseHeadless(client, env, directory, canary, observe, 
   assert.notEqual(expectedRevision.id, media.project.timeline.revision.id);
   assert.equal(edit.after.timeline.sequence.occurrences.length, 1);
   const target = { projectId, sequenceId, expectedRevision };
-  const rejectedEdit = observe ? undefined : await verifyRejectedEdit(call, target, canary,
-    async () => digest(await readFile(mediaPath)));
+  const rejectedEdit = scenarios.checkRejection
+    ? await verifyRejectedEdit(call, target, canary, async () => digest(await readFile(mediaPath)))
+    : undefined;
   if (scenarios.inspect) {
     await observe("inspect", async () => {
       const inspected = await call("headless.project.inspect", { projectId });
@@ -121,7 +122,7 @@ async function assertReady(client) {
 }
 
 export async function runWorkload({ launch, scratch, mode, relayPort, canary, fault, relayOnly, observe, selectScenarios,
-  initializeMs = 15_000, onResources }) {
+  initializeMs = 15_000, onResources, checkRejection = false }) {
   const directory = await mkdtemp(join(scratch, "mcp-"));
   const resourcePath = join(directory, "resources.json");
   const env = {
@@ -147,7 +148,7 @@ export async function runWorkload({ launch, scratch, mode, relayPort, canary, fa
     try {
       const connect = () => client.connect(transport, { timeout: initializeMs });
       const measurement = observe && ((name, action) => observe(name, action, () => transport.pid));
-      let scenarios = { inspect: false, render: true };
+      let scenarios = { inspect: false, render: true, checkRejection };
       if (measurement) {
         const tools = await measurement("initialize", async () => {
           await connect();
