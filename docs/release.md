@@ -50,8 +50,8 @@ stable association and intended release notes are both verified.
 
 ## Artifact-only distribution
 
-The maintainer approved [v0.3.2](https://github.com/morshoto/framekit/issues/899#issuecomment-7866811396)
-and [v0.3.3](https://github.com/morshoto/framekit/issues/899#issuecomment-7880551996)
+The maintainer approved [v0.3.2](https://github.com/morshoto/framekit/issues/899#issuecomment-7866811396),
+[v0.3.3](https://github.com/morshoto/framekit/issues/899#issuecomment-7880551996) and v0.3.4
 individually. These versions ship the headless npm package and GitHub
 release with zero attachments. They skip Native signing, notarization,
 archive creation and upload. Swift CodeQL and release security checks still

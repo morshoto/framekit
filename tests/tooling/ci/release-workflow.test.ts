@@ -496,7 +496,7 @@ esac
 test('only approved versions can resolve a distribution scope', async () => {
 	const { releaseScope, checkPolicy } = await import('../../../.github/release/scope.mjs' as string);
 	const sha = 'a'.repeat(40);
-	for (const version of ['0.3.2', '0.3.3']) {
+	for (const version of ['0.3.2', '0.3.3', '0.3.4']) {
 		const tag = 'v' + version;
 		assert.equal(releaseScope(tag, sha, version), 'artifact-only');
 		for (const scope of ['', 'full', 'unknown']) assert.throws(() => releaseScope(tag, sha, version, scope));
@@ -504,7 +504,7 @@ test('only approved versions can resolve a distribution scope', async () => {
 			assert.throws(() => releaseScope(tag, invalid, version));
 		}
 	}
-	for (const version of ['0.3.1', '0.3.4', '1.0.0', '0.3.3-rc']) {
+	for (const version of ['0.3.1', '0.3.5', '1.0.0', '0.3.3-rc']) {
 		assert.throws(() => releaseScope('v' + version, sha, version));
 	}
 	assert.throws(() => releaseScope('v0.3.3', sha, '0.3.2'));

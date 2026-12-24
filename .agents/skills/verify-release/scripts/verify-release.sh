@@ -3,7 +3,7 @@ set -Eeuo pipefail
 
 usage() {
   printf 'Usage: %s OWNER/REPO VERSION [NPM_PACKAGE]\n' "$0" >&2
-  printf '%s\n' 'Read-only published release checks. v0.3.2 and v0.3.3 require zero attachments.' >&2
+  printf '%s\n' 'Read-only published release checks. v0.3.2, v0.3.3 and v0.3.4 require zero attachments.' >&2
 }
 
 [[ ${1:-} == "--help" || ${1:-} == "-h" ]] && { usage; exit 0; }
