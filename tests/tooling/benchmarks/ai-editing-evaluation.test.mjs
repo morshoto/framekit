@@ -369,3 +369,49 @@ test('a cross-model report requires paired orders and retains unpriced failures'
   assert.throws(() => report([...trials, trials[0]]));
   assert.throws(() => report([{ ...trials[0], revision: null }, ...trials.slice(1)]));
 });
+
+test('installed cross-model baseline preserves failed plans and separate gain diagnostics', async () => {
+  const { report } = await baseline();
+  const evidence = JSON.parse(await readFile(new URL(
+    '../../../scripts/benchmarks/ai-editing/results/cross-model-v1.json', import.meta.url), 'utf8'));
+  assert.equal(evidence.models.length, 2);
+  assert.equal(new Set(evidence.models.map(model => model.digest)).size, 2);
+  assert.equal(evidence.controls.length, 4);
+  for (const [original, shuffled] of [[0, 1], [2, 3]]) {
+    const control = evidence.controls[original].scripted;
+    assert.match(control.sha256, /^[0-9a-f]{64}$/);
+    assert.equal(control.sha256, evidence.controls[shuffled].scripted.sha256);
+  }
+  for (const model of evidence.models) {
+    const totals = report(model.trials);
+    assert.equal(totals.human.attempted, 4);
+    assert.equal(totals.human.interventions, 4);
+    for (const { human, task } of model.trials) {
+      if (human.state !== 'pass') continue;
+      if (task === 'coffee') assert.equal(human.frames, 360);
+      else assert.ok(human.peakDbfs < 0 && human.frames >= 144 && human.frames <= 192);
+    }
+    for (const stage of ['first', 'revision']) {
+      assert.equal(totals[stage].attempted, 4);
+      assert.equal(totals[stage].failed, 2);
+      assert.equal(totals[stage].mismatched, 2);
+      assert.equal(totals[stage].accepted, 0);
+      assert.equal(totals[stage].costUsdMicros, null);
+      for (const trial of model.trials) {
+        const row = trial[stage];
+        if (row.reason === 'token-limit') {
+          assert.equal(row.sha256, undefined);
+          assert.equal(row.outputTokens, evidence.options.num_predict);
+        } else {
+          assert.match(row.sha256, /^[0-9a-f]{64}$/);
+          assert.equal(row.sha256, trial.first.sha256);
+          if (row.reason === 'true-peak') {
+            assert.ok(row.peakDbfs >= 0);
+            assert.ok(row.diagnostics[1].peakDbfs < 0);
+            assert.equal(row.diagnostics[1].state, 'mismatch');
+          }
+        }
+      }
+    }
+  }
+});
