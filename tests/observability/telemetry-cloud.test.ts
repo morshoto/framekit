@@ -258,3 +258,51 @@ test("owner can reproduce the two-process synthetic canary sequence against a sh
   assert.equal(counters.length, 1);
   assert.equal(counters[0]?.points[0].value.int64Value, "20");
 });
+
+test("independent readback checks the sealed object and every unsampled Monitoring series", async () => {
+  const { verifySyntheticReadback } = await import("../../apps/telemetry-ingestion/src/synthetic-readback.js");
+  const cloud = emulate();
+  const store = cloud.store();
+  const signal = AbortSignal.timeout(3000);
+  await store.append(delta, signal);
+  await store.append(delta, signal);
+  await store.append({ ...delta, points: [{ ...point, attributes: { ...point.attributes, outcome: "cancelled" } }] }, signal);
+  await store.publishClosedHour(closed, signal);
+  const snapshot = JSON.parse(cloud.objects.get("hourly/" + hour + ".json")!.data);
+  const series = cloud.writes[0]!.timeSeries;
+  let corrupt = "";
+  const queries = new Set<string>();
+  const read: typeof fetch = async (input, init) => {
+    const url = new URL(String(input));
+    assert.equal(init?.redirect, "error");
+    assert.equal(init?.method ?? "GET", "GET");
+    assert.equal(new Headers(init?.headers).get("authorization"), "Bearer fixture");
+    if (url.hostname === "storage.googleapis.com") {
+      assert.equal(decodeURIComponent(url.pathname), "/storage/v1/b/" + bucket + "/o/hourly/" + hour + ".json");
+      assert.equal(url.searchParams.get("alt"), "media");
+      return Response.json(corrupt === "marker" ? { ...snapshot, prompt: "private-canary" } :
+        corrupt === "open" ? { ...snapshot, sealed: false } : snapshot);
+    }
+    assert.equal(url.origin + url.pathname, "https://monitoring.googleapis.com/v3/projects/" + project + "/timeSeries");
+    assert.equal(url.searchParams.get("interval.startTime"), hour);
+    assert.equal(url.searchParams.get("interval.endTime"), "2026-12-14T03:00:00Z");
+    const filter = url.searchParams.get("filter")!;
+    queries.add(filter);
+    const timeSeries = structuredClone(series.filter(s => filter === 'metric.type = "' + s.metric.type + '"'));
+    assert.equal(timeSeries.length, 1);
+    const item = timeSeries[0]!;
+    if (corrupt === "missing" && item.metric.type.endsWith("bin_1")) timeSeries.pop();
+    if (corrupt === "count") item.points[0].value.int64Value = "9";
+    if (corrupt === "timestamp") item.points[0].interval.endTime = hour;
+    if (corrupt === "suppression") timeSeries.push({ ...item, metric: { ...item.metric, labels: { outcome: "cancelled" } } });
+    return Response.json({ timeSeries, ...(corrupt === "partial" ? { nextPageToken: "more" } : {}),
+      ...(corrupt === "error" ? { executionErrors: [{}] } : {}) });
+  };
+  const verify = () => verifySyntheticReadback(project, hour, "fixture", read);
+  await verify();
+  assert.equal(queries.size, 1 + duration.buckets.length);
+  for (corrupt of ["marker", "open", "missing", "count", "timestamp", "suppression", "partial", "error"]) {
+    await assert.rejects(verify, /Readback mismatch/, corrupt);
+  }
+  await assert.rejects(() => verifySyntheticReadback("../bad", hour, "fixture", read));
+});
