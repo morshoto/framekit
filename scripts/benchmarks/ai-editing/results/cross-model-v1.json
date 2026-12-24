@@ -63,8 +63,8 @@
   "formatInstruction": "Return only JSON {\"shots\":[{\"file\":string,\"start\":integer,\"end\":integer}]} for a Framekit MCP edit. Use half-open source frames at 24 fps. Observations are [start,end,description or word]. Shots play consecutively in array order.",
   "revisionInstruction": "Review your previous answer against the same request and return your final edit in the same format.",
   "negativeControls": "reject unknown operation, no approval, stale revision, compare state and hashes, inspect applied content, render, undo, verify restoration. Invalid range, timeout, failed verification or no output stays in denominator.",
-  "decision": "NO_GO",
-  "humanReview": null,
+  "decision": "NO_GO_UNAIDED",
+  "humanReview": "Accepted the single assisted coffee render marked approved. No approval extends to any other stage or render.",
   "diagnosticGainDb": [
     -6,
     -9
@@ -420,12 +420,13 @@
             "peakDbfs": -8.7,
             "sha256": "b24065d45e2b5748b9abcd6a004ec65b2af6793cc7150efb43c8e6cae58f2dad",
             "revision": "ir:d9ac8264aa838a6b49b1524d5befabff9c475b77dd2fed617d540a8a1fe6a924",
-            "reason": "pending-review",
+            "reason": "accepted",
             "elapsedMs": 25675,
             "peakRssKiB": 18405136,
             "inputTokens": 640,
             "outputTokens": 59,
-            "interventions": 1
+            "interventions": 1,
+            "review": "approved"
           }
         },
         {
@@ -579,5 +580,19 @@
       "Keep only the speaker\u2019s name, role and birthplace with safe audio gain. The client applies \u22129 dB. Return the same JSON format."
     ],
     "note": "One supplemental round after user feedback. Additional requirements of exactly 360 coffee frames and no greeting in speech. No change to original trials."
+  },
+  "verification": {
+    "primaryExecutions": 18,
+    "diagnosticExecutions": 16,
+    "assistedExecutions": 8,
+    "checks": [
+      "unsupported operation",
+      "approval denied",
+      "stale preview",
+      "timeline readback",
+      "source hashes",
+      "Undo restoration"
+    ],
+    "acceptedRenderComparison": "Compared 360 decoded luma frames at 80x45 against source ranges. Mean absolute error 0.443 levels, worst frame 1.111 on an 8-bit scale. Descriptive only."
   }
 }
