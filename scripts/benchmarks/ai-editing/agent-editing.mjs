@@ -70,7 +70,11 @@ function ratio(numerator, denominator) {
 // Null means unobserved. Never infer editorial approval from technical success.
 export function scoreRuns(manifest, runs) {
   validateCase(manifest);
-  const technical = runs.map(run => evaluate(manifest, run));
+  requireField(Array.isArray(runs), 'trials');
+  const technical = Array.from(runs, run => {
+    requireField(run != null, 'trial');
+    return evaluate(manifest, run);
+  });
   const observed = runs.filter(run => run.interventions !== null);
   const reviewed = runs.filter(run => run.firstPass !== null);
   return {
