@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.3.4](https://github.com/morshoto/framekit/compare/v0.3.3...v0.3.4) - 2026-12-24
+
+### Bug Fixes
+- fix: backport verified npm recovery for v0.3.3 by @morshoto in https://github.com/morshoto/framekit/pull/1188
+
 ## [v0.3.3](https://github.com/morshoto/framekit/compare/v0.3.2...v0.3.3) - 2026-12-20
 
 ### New Features
