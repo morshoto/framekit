@@ -48,8 +48,10 @@ variable "viewer_members" {
   type    = set(string)
   default = []
   validation {
-    condition     = alltrue([for member in var.viewer_members : can(regex("^(user|group):[^ :]+$", member))])
-    error_message = "Supply named user or group principals for read-only Monitoring access."
+    condition = length(var.viewer_members) == 0 || (var.environment == "staging" && alltrue([
+      for member in var.viewer_members : can(regex("^user:[a-z0-9._%+-]+@[a-z0-9.-]+[.][a-z]{2,}$", member)) && !endswith(member, ".gserviceaccount.com")
+    ]))
+    error_message = "Only individually approved lowercase staging Google user accounts may read metrics."
   }
 }
 
