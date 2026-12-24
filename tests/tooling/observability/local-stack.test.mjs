@@ -141,7 +141,7 @@ test("rejected edit QA checks the full project and source before continuing", as
     { code: "INPUT_INVALID", projectUnchanged: true, sourceUnchanged: true });
   assert.deepEqual(calls, [
     { name: "headless.project.inspect", args: { projectId: "synthetic" }, code: undefined },
-    { name: "headless.edit.execute", args: { ...target, operations: [{ type: "canary" }] }, code: "INPUT_INVALID" },
+    { name: "headless.edit.execute", args: { ...target, operations: { type: "canary" } }, code: "INPUT_INVALID" },
     { name: "headless.project.inspect", args: { projectId: "synthetic" }, code: undefined },
   ]);
 });
