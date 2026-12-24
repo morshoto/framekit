@@ -85,17 +85,17 @@ async function checkChannel(launch, channel, label) {
     for (let index = 0; index < repeats; index++) {
       const sides = index % 2 ? ["candidate", "baseline"] : ["baseline", "candidate"];
       for (const side of sides) {
-        const { value } = await scenario(side === "baseline" ? "off" : "local");
-        evidence[side].push(value);
+        const { value, requests } = await scenario(side === "baseline" ? "off" : "local");
+        evidence[side].push({ ...value, requests });
       }
     }
     evidence.scenarios.success = "passed";
     evidence.scenarios.validationFailure = "INPUT_INVALID";
     const production = await scenario("production");
-    evidence.scenarios.productionMode = { requests: production.requests, subprocessEgressBlocked: production.value.subprocessEgressBlocked };
+    evidence.scenarios.productionMode = { requests: production.requests, rejectedEdit: production.value.rejectedEdit, subprocessEgressBlocked: production.value.subprocessEgressBlocked };
     for (const fault of ["outage", "timeout"]) {
       const { requests, value } = await scenario("local", fault);
-      evidence.scenarios[fault] = { requests, mcpAfterFault: "ready", subprocessEgressBlocked: value.subprocessEgressBlocked, artifact: value.artifact };
+      evidence.scenarios[fault] = { requests, rejectedEdit: value.rejectedEdit, mcpAfterFault: "ready", subprocessEgressBlocked: value.subprocessEgressBlocked, artifact: value.artifact };
     }
     evidence.comparison = compareSamples(evidence.baseline, evidence.candidate);
     evidence.queries = await queryEvidence(query, channel, launch.version, repeats, canaries);

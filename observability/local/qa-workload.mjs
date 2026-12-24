@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { promisify } from "node:util";
+import { isDeepStrictEqual, promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { verifyArtifactFacts } from "./qa-evidence.mjs";
@@ -17,6 +17,17 @@ const frame = { value: "1", timescale: "30" };
 const projectId = "observability-qa-project";
 const sequenceId = "observability-qa-sequence";
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
+
+export async function verifyRejectedEdit(call, target, canary, sourceDigest) {
+  const inspect = () => call("headless.project.inspect", { projectId: target.projectId });
+  const before = await inspect();
+  const source = await sourceDigest();
+  await call("headless.edit.execute", { ...target, operations: { type: canary } }, "INPUT_INVALID");
+  // Do not include project contents or source paths in assertion output.
+  assert.ok(isDeepStrictEqual(await inspect(), before), "Rejected edit changed project");
+  assert.ok(await sourceDigest() === source, "Rejected edit changed source");
+  return { code: "INPUT_INVALID", projectUnchanged: true, sourceUnchanged: true };
+}
 
 export async function exerciseHeadless(client, env, directory, canary, observe, scenarios) {
   async function call(name, args, errorCode) {
@@ -59,6 +70,8 @@ export async function exerciseHeadless(client, env, directory, canary, observe, 
   assert.notEqual(expectedRevision.id, media.project.timeline.revision.id);
   assert.equal(edit.after.timeline.sequence.occurrences.length, 1);
   const target = { projectId, sequenceId, expectedRevision };
+  const rejectedEdit = observe ? undefined : await verifyRejectedEdit(call, target, canary,
+    async () => digest(await readFile(mediaPath)));
   if (scenarios.inspect) {
     await observe("inspect", async () => {
       const inspected = await call("headless.project.inspect", { projectId });
@@ -96,7 +109,7 @@ export async function exerciseHeadless(client, env, directory, canary, observe, 
     probe: JSON.parse(probe.stdout), rgb: decoded.stdout, pcm: audio.stdout, xml: exportBytes.toString("utf8"),
     sourceUrl: pathToFileURL(mediaPath).href,
   });
-  return { durationMs, artifact: { ...facts, sourceSha256: sourceHash,
+  return { durationMs, rejectedEdit, artifact: { ...facts, sourceSha256: sourceHash,
     renderSha256: digest(renderBytes), fcpxmlSha256: digest(exportBytes) } };
 }
 
