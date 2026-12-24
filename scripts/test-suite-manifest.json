@@ -3584,6 +3584,23 @@
       "network": "none"
     },
     {
+      "path": "tests/tooling/benchmarks/agent-editing.test.mjs",
+      "owner": "scripts/benchmarks",
+      "reviewed": true,
+      "tags": [
+        "unit"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "scripts/benchmarks"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/tooling/benchmarks/ai-caption-quality.test.mjs",
       "owner": "scripts/benchmarks",
       "reviewed": true,
