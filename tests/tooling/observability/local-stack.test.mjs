@@ -128,3 +128,34 @@ test("QA checks decoded audio and video and the exported timeline independently"
   assert.throws(() => verifyArtifactFacts({ ...facts, xml: facts.xml.replace('30/30s', '31/30s') }), /clip duration/);
   assert.throws(() => verifyArtifactFacts({ ...facts, probe: { streams: facts.probe.streams.slice(0, 1) } }), /audio/);
 });
+
+test("rejected edit QA checks the full project and source before continuing", async () => {
+  const { verifyRejectedEdit } = await import("../../../observability/local/qa-workload.mjs");
+  const target = { projectId: "synthetic", sequenceId: "sequence", expectedRevision: { id: "1" } };
+  const calls = [];
+  const call = async (name, args, code) => {
+    calls.push({ name, args, code });
+    return { timeline: { revision: target.expectedRevision } };
+  };
+  assert.deepEqual(await verifyRejectedEdit(call, target, "canary", async () => "same"),
+    { code: "INPUT_INVALID", projectUnchanged: true, sourceUnchanged: true });
+  assert.deepEqual(calls, [
+    { name: "headless.project.inspect", args: { projectId: "synthetic" }, code: undefined },
+    { name: "headless.edit.execute", args: { ...target, operations: [{ type: "canary" }] }, code: "INPUT_INVALID" },
+    { name: "headless.project.inspect", args: { projectId: "synthetic" }, code: undefined },
+  ]);
+});
+
+for (const changed of ["project", "source"]) {
+  test(`rejected edit QA fails on silent ${changed} mutation`, async () => {
+    const { verifyRejectedEdit } = await import("../../../observability/local/qa-workload.mjs");
+    let rejected = false;
+    const call = async (name) => {
+      if (name === "headless.edit.execute") rejected = true;
+      return { timeline: { revision: "same", markers: changed === "project" && rejected ? ["private"] : [] } };
+    };
+    await assert.rejects(verifyRejectedEdit(call, { projectId: "synthetic" }, "canary",
+      async () => changed === "source" && rejected ? "modified" : "original"),
+    new RegExp(`Rejected edit changed ${changed}`));
+  });
+}
