@@ -3897,6 +3897,24 @@
       "network": "none"
     },
     {
+      "path": "tests/tooling/ci/npm-recovery.test.mjs",
+      "owner": "scripts",
+      "reviewed": true,
+      "tags": [
+        "unit",
+        "documentation"
+      ],
+      "evidence": "unit",
+      "dependsOn": [
+        "scripts"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/tooling/ci/pr-reconciliation-batch.test.mjs",
       "owner": "scripts",
       "tags": [
@@ -3969,12 +3987,50 @@
       "network": "none"
     },
     {
+      "path": "tests/tooling/ci/recovery-report.test.mjs",
+      "owner": "scripts",
+      "reviewed": true,
+      "tags": [
+        "fast-integration",
+        "fixture-e2e",
+        "integration"
+      ],
+      "evidence": "static",
+      "dependsOn": [
+        "scripts"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/tooling/ci/release-gate-ci.test.ts",
       "owner": "scripts",
       "tags": [
         "fixture-e2e",
         "integration",
         "release-gate"
+      ],
+      "requires": [],
+      "reviewed": true,
+      "evidence": "static",
+      "dependsOn": [
+        "scripts"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/tooling/ci/release-draft.test.ts",
+      "owner": "scripts",
+      "tags": [
+        "fast-integration",
+        "fixture-e2e",
+        "integration"
       ],
       "requires": [],
       "reviewed": true,

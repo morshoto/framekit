@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 // Only trusted workflow code defines distribution. A request can narrow this
@@ -107,19 +107,28 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const { tag, commit_sha: sha } = mode === 'plan'
       ? JSON.parse(process.env.TAGPR_PLAN) : { tag: arg, commit_sha: commit };
     if (mode === 'plan' && sha !== process.env.GITHUB_SHA) throw new Error('Unexpected tagpr commit');
-    console.log(`${tag} ${sha} ${inspectCandidate(tag, sha)}`);
+    const checked = inspectCandidate(tag, sha);
+    if (mode === 'plan' && process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `scope=${checked}\n`);
+    console.log(`${tag} ${sha} ${checked}`);
     process.exit(0);
   }
-  if (![undefined, 'package', 'public'].includes(mode)) throw new Error('Unknown release scope check');
+  if (![undefined, 'candidate', 'package', 'public'].includes(mode)) throw new Error('Unknown release scope check');
   const { RELEASE_TAG: tag, RELEASE_SHA: sha, RELEASE_SCOPE: scope, RELEASE_ID: id, GITHUB_REPOSITORY: repo } = process.env;
   const candidate = JSON.parse(readFileSync('package.json', 'utf8'));
   const head = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
   if (!scope || head !== sha || candidate.name !== '@morshoto/framekit') throw new Error('Unexpected release checkout');
   if (releaseScope(tag, sha, candidate.version, scope) === 'artifact-only') {
-    if (mode === 'package') assertArtifactPackage(arg, tag, sha);
+    if (mode === 'package' || mode === 'candidate') assertArtifactPackage(arg, tag, sha);
     const release = JSON.parse(execFileSync('gh', ['api', `repos/${repo}/releases/${id}`], { encoding: 'utf8' }));
     if (mode === 'package') checkPublicationState(release, process.env.NPM_PUBLISHED);
     if (String(release.id) !== id || release.target_commitish !== sha) throw new Error('Conflicting release target');
     assertArtifactRelease(release, mode === 'public', tag);
+    if (mode === 'candidate') appendFileSync(process.env.GITHUB_OUTPUT,
+      'assets=NOT_REQUIRED\nallow_absence=' + (release.draft || process.env.AUTHORIZED_RECOVERY === 'true') + '\n');
+  } else if (mode === 'candidate') {
+    const release = JSON.parse(execFileSync('gh', ['api', `repos/${repo}/releases/${id}`], { encoding: 'utf8', stdio: 'pipe' }));
+    if (String(release.id) !== id || release.target_commitish !== sha || release.tag_name !== tag
+        || release.prerelease !== false || typeof release.draft !== 'boolean') throw new Error('Conflicting release target');
+    appendFileSync(process.env.GITHUB_OUTPUT, 'allow_absence=' + (release.draft || process.env.AUTHORIZED_RECOVERY === 'true') + '\n');
   }
 }
