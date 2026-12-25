@@ -25,3 +25,26 @@ npx -y @morshoto/framekit@0.3.2 mcp --headless
 Framekit v0.3.2 では Workflow Extension を配布していません。Final Cut Pro がなくても動画と FCPXML を書き出せます。[ファイル交換の制約](/ja/docs/final-cut-pro/)を確認してください。
 
 [クイックスタート](/ja/docs/quick-start/)で接続を確認しましょう。
+
+## macOS 版 Claude Desktop
+
+カスタム拡張機能を許可し、Node.js 20 以降を利用できる Claude Desktop プロファイルが必要です。
+[Framekit のリリース](https://github.com/morshoto/framekit/releases)に
+`framekit-VERSION.mcpb` と対応する `.sha256` が両方ある場合のみ利用してください。Desktop 実機での検証は未完了です。
+ヘッドレスサーバーと JavaScript の依存関係を同梱しています。メディア処理にはアプリの PATH に
+FFmpeg と ffprobe を用意します。クローンや JSON の編集、Final Cut のインストールは不要です。
+
+1. 両方のファイルを同じフォルダに保存し、その中で VERSION を実際のバージョンに置き換えて
+   `shasum -a 256 -c framekit-VERSION.mcpb.sha256` を実行します。不一致なら中止してください。
+2. 設定 → Desktop app → Extensions → Manage の Advanced settings で検証済みファイルを選択します。
+   有効化する前に、利用者の権限でファイルを読み取り、ローカルプログラムを実行し、プロジェクトの状態や
+   書き出し先に書き込めることを確認します。ツールごとの承認を有効に保ち、想定外のパスや操作は拒否します。
+3. 新しいチャットで「Framekit のツールを一覧表示し、引数なしで connection.status だけを実行して」と依頼し、
+   その読み取りだけを承認します。ヘッドレスでは Final Cut ブリッジが未接続で正常です。
+   ツールが見つからない場合は拡張機能のログ、ランタイムのバージョン、組織のポリシーを確認します。
+   FFmpeg が見つからない場合は両方のコマンドを用意し、Claude を再起動します。[環境診断](/ja/docs/troubleshooting/)も参照してください。
+
+更新時は旧版を無効にし、新版のチェックサムを検証してインストールし、同じ読み取りを確認します。
+上書きできない場合は先に旧版を削除します。アンインストール時は Extensions から Framekit を削除し、
+新しいチャットでツールが消えたことを確認します。元のメディア、書き出したファイル、`~/.framekit` は残してください。
+Workflow Extension のインストールや OS 権限の自動付与は行いません。

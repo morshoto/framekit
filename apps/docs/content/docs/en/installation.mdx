@@ -27,3 +27,27 @@ Framekit v0.3.2 does not ship a Workflow Extension. You can render video and exp
 Continue to [Quick Start](/en/docs/quick-start/) to check your connection.
 
 For symptom-based diagnostics and safe recovery, see [Troubleshooting](/en/docs/troubleshooting/).
+
+## Claude Desktop on macOS
+
+Use a Claude Desktop profile that allows custom extensions and provides Node.js 20 or newer.
+Only use a [Framekit release](https://github.com/morshoto/framekit/releases) that includes both
+`framekit-VERSION.mcpb` and its `.sha256` file. Desktop acceptance is pending.
+The bundle includes the headless server and JavaScript dependencies. Install FFmpeg and
+ffprobe on the app's PATH for media operations. No clone, JSON editing or Final Cut installation is required.
+
+1. Download both files into one directory. There, run `shasum -a 256 -c framekit-VERSION.mcpb.sha256`
+   with the actual version. Stop on a mismatch.
+2. In Settings → Desktop app → Extensions → Manage, open Advanced settings and select the
+   verified file to install. Review local access before enabling it. The server can read files,
+   run local programs and write project state and exports with your account's permissions.
+   Keep tool approvals enabled. Decline unexpected paths or operations.
+3. In a new chat, ask “List Framekit tools and call only connection.status with no arguments.”
+   Approve only that read. A disconnected Final Cut bridge is expected in headless mode.
+   If tools are missing, check the extension logs, runtime version and organization policy.
+   If FFmpeg is missing, install both commands and restart Claude. See [runtime diagnostics](/en/docs/troubleshooting/).
+
+To update, disable the old version, verify the new pair, install it and repeat the read.
+If replacement is unavailable, remove the old extension first. To uninstall, remove Framekit
+in Extensions and confirm its tools disappear in a new chat. Leave source media, exports and
+`~/.framekit` intact. This bundle does not install the Workflow Extension or grant OS permissions.

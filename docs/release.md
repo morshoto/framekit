@@ -133,6 +133,22 @@ npm trust github @morshoto/framekit \
    the tag, commit, npm package and public asset list.
    Full releases also require downloading and checking both native assets.
 
+## Optional Claude Desktop bundle
+
+Run `pnpm run build:package` then `node scripts/mcpb/check.mjs` with Python 3 and unzip
+available. The check builds twice, compares bytes, inspects the archive and starts the
+extracted server in an isolated home without media tools. Outputs are in `artifacts/mcpb/`.
+This checks stdio only. Before distribution, follow the installation guide in a clean
+macOS Claude Desktop profile. Record app, Node and bundle versions, checksum, tool count,
+disconnected status, missing dependency guidance, upgrade and removal results with paths
+redacted. Verify a disposable media file remains unchanged.
+
+Only with separate maintainer authorization and successful Desktop QA, dispatch Release
+from main with the explicit approved full release tag and `attach_mcpb` enabled.
+The workflow attaches the checked bundle and SHA-256 file to the draft and downloads
+both for comparison after publication. Artifact-only releases and npm-only recovery
+cannot attach this bundle. All native release checks still apply.
+
 ## Native release assets
 
 For full releases, native packaging requires the dedicated runner labelled
