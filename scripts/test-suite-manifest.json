@@ -1450,6 +1450,29 @@
       "network": "none"
     },
     {
+      "path": "tests/cli/project-folder.test.ts",
+      "owner": "apps/cli",
+      "tags": [
+        "fixture-e2e",
+        "headless",
+        "integration"
+      ],
+      "requires": [
+        "ffmpeg",
+        "ffprobe"
+      ],
+      "reviewed": true,
+      "evidence": "process",
+      "dependsOn": [
+        "apps/cli",
+        "packages/runtime"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/distribution/clean-mcp-clients.test.ts",
       "owner": "packages/runtime",
       "tags": [

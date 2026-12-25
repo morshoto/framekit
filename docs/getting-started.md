@@ -236,6 +236,42 @@ and the command makes no GitHub status request. Choose **Don't ask again**
 or set `FRAMEKIT_STAR_PROMPT=off` to disable the prompt. MCP, JSON output,
 redirected terminals, CI, and QA omit it.
 
+### Share a project folder
+
+From the repository root, install dependencies with `pnpm install --frozen-lockfile`
+and make sure FFmpeg and FFprobe are on your PATH. Use a saved edit that supports
+storyboard preview. Choose a new folder under an existing parent.
+Omit `--output` to use the project name in your working directory.
+
+```sh
+pnpm run framekit -- export folder --project PROJECT_ID --output ./Delivery
+# Review the external paths in Delivery/Project.json before allowing access.
+pnpm run framekit -- export folder --check ./Delivery --allow-external-media
+```
+
+The JSON summary locates the MP4, editable FCPXML, storyboard PNG and proposed
+`.fcpbundle`. Framekit does not create or open a Final Cut library. Keep any
+library, credentials, reservations and local diagnostics separate when sharing.
+The export includes `Project.json` for subsequent checks. An interrupted export
+may leave a partial folder. Choose a fresh destination to retry.
+
+By default the XML and summary reference external source paths. Add
+`--copy-media` only with permission to share the used sources. Review paths and
+media before sharing. For a copied folder, run `--check` at its new location
+without `--allow-external-media`. Only use that flag for a trusted reference
+folder after reviewing the paths. The checker rejects symbolic links in place
+of `Project.json`, `Media` or `Storyboard`.
+
+`valid` checks the digests of the sources, XML, movie and storyboard against
+`Project.json`. Missing digests fail validation. If the XML is missing,
+unreadable or changed, `xmlNeedsRelink` is `null` because the current links are
+unknown. Restore the original XML or export a fresh folder before relying on them.
+
+With intact XML, `xmlNeedsRelink` is `true` when a source is missing or changed,
+or when copied media has moved away from the absolute paths in the XML.
+Use `relink` to locate affected files in Final Cut Pro and verify playback there.
+A folder check cannot confirm native relinking.
+
 ### Create an edit from JSON
 
 An MCP client can turn an AI-authored edit into a Framekit-owned project and a
