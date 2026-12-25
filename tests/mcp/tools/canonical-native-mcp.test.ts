@@ -1490,6 +1490,7 @@ test("publish reservation excludes edits and permits verification of only the sa
   const projectPublisher = {
     isAvailable: () => false,
     getPublishJob: (id: string) => ({ jobId: id, state: id === "publish-job-1" ? state : "awaiting-confirmation", artifactDigest: "a".repeat(64), targetLibraryPath: "/tmp/target.fcpbundle" }),
+    loadPublishJob: async (jobId: string) => ({ jobId, state }),
     executePublishJob: async (_id: string, _confirm: boolean, verify?: boolean) => {
       if (verify) { verifications += 1; state = "verified"; return { jobId: "publish-job-1", state }; }
       dispatches += 1;
@@ -1528,11 +1529,28 @@ test("publish reservation excludes edits and permits verification of only the sa
       await restarted.client.close();
       await restarted.server.close();
     }
-    const verified = await client.callTool({ name: "artifact.publish.execute", arguments: { jobId: "publish-job-1", confirm: true, confirmVerification: true } });
+    // Complete verification while status is waiting for recovery evidence.
+    const inspect = guard.inspectNativeReservation.bind(guard);
+    let verification: Promise<Awaited<ReturnType<typeof client.callTool>>> | undefined;
+    guard.inspectNativeReservation = async () => {
+      guard.inspectNativeReservation = inspect;
+      const observed = await inspect();
+      verification = client.callTool({ name: "artifact.publish.execute", arguments: { jobId: "publish-job-1", confirm: true, confirmVerification: true } });
+      await verification;
+      return observed;
+    };
+    const status = JSON.parse(textFrom(await client.callTool({ name: "artifact.publish.status", arguments: { jobId: "publish-job-1" } })));
+    const verified = await verification;
+    assert.ok(verified);
     assert.equal(verified.isError ?? false, false, textFrom(verified));
-    assert.equal(JSON.parse(textFrom(verified)).nextAction, "none");
-    assert.equal(JSON.parse(textFrom(verified)).retryable, false);
-    assert.equal(JSON.parse(textFrom(verified)).recoveryReservation.reason, "native-quiescence-unproven");
+    const result = JSON.parse(textFrom(verified));
+    assert.equal(result.nextAction, "none");
+    assert.equal(result.retryable, false);
+    assert.equal(result.recoveryReservation.reason, "native-quiescence-unproven");
+    assert.equal(status.state, "verified");
+    assert.equal(status.nextAction, "none");
+    assert.equal(status.retryable, false);
+    assert.equal(status.recoveryReservation.reason, "native-quiescence-unproven");
     assert.equal(dispatches, 1);
     assert.equal(verifications, 1);
     await assert.rejects(guard.assertClear(), /FINAL_CUT_CANONICAL_RECOVERY_REQUIRED/);
