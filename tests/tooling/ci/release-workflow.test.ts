@@ -184,6 +184,21 @@ test('release deployment starts only by dispatch from main', async () => {
 	assert.equal(authorizeDispatch(automatic, trusted), false);
 	assert.throws(() => authorizeDispatch({ ...automatic, caller_run_id: '12' }, trusted), /RECOVERY_INVALID_LINK/);
 	assert.throws(() => authorizeDispatch({ ...automatic, mode: null }, trusted), /RECOVERY_INVALID/);
+	// Resolve receives the complete typed workflow_dispatch inputs, including defaults.
+	const regular = { ...automatic, mode: '', caller_run_id: '', attach_mcpb: false };
+	for (const attach_mcpb of [false, true]) {
+		assert.equal(authorizeDispatch({ ...regular, attach_mcpb }, trusted), false);
+	}
+	for (const mode of ['publish-npm', 'resume-release']) {
+		assert.equal(authorizeDispatch({ ...input, mode, attach_mcpb: false }, trusted), true);
+		assert.throws(() => authorizeDispatch({ ...input, mode, attach_mcpb: true }, trusted), /RECOVERY_INVALID_MCPB/);
+	}
+	for (const attach_mcpb of ['false', 'true', 1, null]) {
+		assert.throws(() => authorizeDispatch({ ...regular, attach_mcpb }, trusted), /RECOVERY_INVALID_MCPB/);
+	}
+	assert.throws(() => authorizeDispatch({ ...regular, release_tag: '', attach_mcpb: true }, trusted), /RECOVERY_INVALID_MCPB/);
+	assert.throws(() => authorizeDispatch({ ...regular, unknown: false }, trusted), /RECOVERY_INVALID_FIELDS/);
+	assert.throws(() => authorizeDispatch({ ...regular, confirm_publish: false, attach_mcpb: true }, trusted), /RECOVERY_INVALID_CONFIRMATION/);
 	const triggers = workflow.slice(0, workflow.indexOf('permissions:'));
 	assert.match(triggers, /workflow_dispatch:/);
 	assert.doesNotMatch(triggers, /^    (push|pull_request|release|repository_dispatch):/m);
@@ -886,4 +901,18 @@ esac
 	assert.notEqual(run({ nativePackagingResult: 'success' }).status, 0);
 	assert.notEqual(run({ workflowRun: { databaseId: 41, checkedOutTagSha: sha } }).status, 0);
 	assert.notEqual(run({}, [{ name: 'old.zip' }]).status, 0);
+});
+
+test('Claude bundles require explicit full release authorization and public readback', async () => {
+	const workflow = await readFile(resolve(repository, '.github/workflows/release.yml'), 'utf8');
+	const consumer = await readFile(resolve(repository, '.github/action/consumer-runtime/action.yml'), 'utf8');
+	assert.match(consumer, /run: node scripts\/mcpb\/check.mjs/);
+	assert.match(workflow, /attach_mcpb:\s+description: [^\n]+\s+type: boolean\s+default: false/);
+	const steps = workflow.split(/\n +- (?:name|uses):/).filter(step => step.includes('candidate-mcpb-') || step.includes('mcpb/check') || step.includes('artifacts.mjs mcpb-'));
+	assert.equal(steps.length, 5);
+	for (const step of steps) {
+		assert.match(step, /if: inputs.attach_mcpb && inputs.release_tag == needs.resolve.outputs.tag && needs.resolve.outputs.scope == 'full' && inputs.mode != 'publish-npm'/);
+	}
+	assert.ok(workflow.indexOf('artifacts.mjs mcpb-attach') > workflow.indexOf('Attach checked native assets'));
+	assert.ok(workflow.indexOf('artifacts.mjs mcpb-public') > workflow.indexOf('Publish GitHub release'));
 });
