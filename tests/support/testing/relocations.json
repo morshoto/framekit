@@ -3410,6 +3410,7 @@
       "\"failure to commit verified delivery cannot advertise verified status\""
     ],
     "tests/integration/canonical-native-mcp.test.ts": [
+      "`delivered named trim handles ${scenario}`",
       "`publish guidance survives restart after ${scenario}`",
       "\"unguarded native Undo errors prohibit replay and require fresh approval\"",
       "\"confirmed rollback only requires recovery inspection while a reservation remains\"",
