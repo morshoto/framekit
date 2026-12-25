@@ -1,5 +1,5 @@
 {/* 出荷される MCP ツールスキーマと CLI コマンド定義から自動生成されています。更新するには `pnpm run docs:generate-reference` を実行してください。 */}
-{/* English SHA-256: 0dd1b8ba2d59a4604006fc2f0569621e6c7e4dca9e042779356e8c2de2b5a4ef */}
+{/* English SHA-256: 81b79af4b9d338c2d11f0a3929289eec8ef8ca883824651ca4a66466dbfc3519 */}
 
 ## 利用可能な機能を調べる
 
@@ -3242,6 +3242,7 @@ Create a deterministic, explainable, read-only shot plan from analyzed editor or
 | `motion` | `"static" \| "low" \| "medium" \| "high"` | いいえ | — |
 | `range` | `object` | いいえ | — |
 | `capabilities` | `("metadata" \| "speech" \| "audio" \| "noise" \| "visual")[]` | いいえ | — |
+| `visualReview` | `object` | いいえ | With projectId, rank timed visual labels on registered video. Pass the returned plan to headless.rough-cut.preview for frames. Select source frames with an exclusive endFrame. |
 | `maxShots` | `integer` | いいえ | — |
 | `projectId` | `string` | いいえ | — |
 
