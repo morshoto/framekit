@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { buildBundle, inspectText } from "./build.mjs";
@@ -19,8 +20,14 @@ try {
   }
   const archive = await buildBundle(resolve(process.argv[2] ?? "artifacts/mcpb"));
   const repeat = await buildBundle(home);
-  assert.deepEqual(readFileSync(archive), readFileSync(repeat));
+  const digest = file => createHash("sha256").update(readFileSync(file)).digest("hex");
+  assert.equal(digest(archive), digest(repeat));
+  assert.equal(readFileSync(archive + ".sha256", "utf8"), digest(archive) + "  " + basename(archive) + "\n");
+  const names = execFileSync("unzip", ["-Z1", archive], { encoding: "utf8" }).trim().split("\n");
+  assert.deepEqual(names, ["THIRD-PARTY-NOTICES.txt", "manifest.json", "server/build-identity.json",
+    "server/main.mjs", "server/package.json"]);
   execFileSync("python3", ["-m", "zipfile", "-e", archive, install]);
+  for (const name of names) inspectText(readFileSync(join(install, name), "utf8"));
   const manifest = read(join(install, "manifest.json"));
   assert.equal(manifest.manifest_version, "0.3");
   assert.equal(manifest.version, version);
