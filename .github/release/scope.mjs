@@ -2,8 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-// Only trusted workflow code defines distribution. A request can narrow this
-// to an expected scope, never add an authorization.
+// Keep historical approvals and add reviewed, exact-tag native exceptions here.
+// Workflow inputs can check the resolved scope but cannot change it.
 const releases = [
   { tag: 'v0.3.2', scope: 'artifact-only' },
   { tag: 'v0.3.3', scope: 'artifact-only' },
@@ -18,16 +18,32 @@ export function checkPolicy(record, tag, expected) {
   return record.scope;
 }
 
+// Release jobs run before dependency installation. Parse canonical stable
+// tags here so prereleases and build metadata never inherit the default.
+export function policyFor(tag, records) {
+  const version = typeof tag === 'string' && /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(tag);
+  if (!version) return undefined;
+  const parts = version.slice(1).map(Number);
+  if (!parts.every(Number.isSafeInteger)) return undefined;
+  const matches = records.filter((entry) => entry.tag === tag);
+  if (matches.length > 1) throw new Error('Duplicate release policy');
+  if (matches.length === 1) return matches[0];
+
+  const [major, minor, patch] = parts;
+  if (major === 0 && (minor < 3 || (minor === 3 && patch < 5))) return undefined;
+  return { tag, scope: 'artifact-only' };
+}
+
 export function approvedScope(tag, expected) {
-  const matches = releases.filter((entry) => entry.tag === tag);
-  return checkPolicy(matches.length === 1 ? matches[0] : undefined, tag, expected);
+  return checkPolicy(policyFor(tag, releases), tag, expected);
 }
 
 // Keep the legacy v0.1.6 provenance fixture verifiable. This read-only
 // assessment never grants an authorization to create tags or deploy.
 export function verificationScope(tag) {
   if (tag === 'v0.1.6') return 'full';
-  return releases.some((entry) => entry.tag === tag) ? approvedScope(tag) : undefined;
+  const record = policyFor(tag, releases);
+  return record && checkPolicy(record, tag);
 }
 
 export function artifactNotesFor(tag) {
