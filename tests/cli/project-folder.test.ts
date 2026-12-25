@@ -7,6 +7,8 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
+import { folderExportTimeline } from "../../apps/cli/src/project-folder.js";
+import type { TimelineIr } from "@framekit/runtime";
 import { createCliHeadlessProjectService } from "../../apps/cli/src/headless-projects.js";
 import { FfmpegMediaMetadataProbe } from "../../adapters/headless/typescript/src/index.js";
 import { createMediaFixturePool } from "../support/headless/media-fixtures.js";
@@ -14,7 +16,7 @@ import { createMediaFixturePool } from "../support/headless/media-fixtures.js";
 const pool = createMediaFixturePool();
 test.after(() => pool.dispose());
 
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, customize?: (timeline: TimelineIr, root: string) => Promise<void>) {
   const root = await realpath(await mkdtemp(join(tmpdir(), "Framekit 旅 ")));
   t.after(() => rm(root, { recursive: true, force: true }));
   await pool.copyTo(root);
@@ -22,14 +24,14 @@ async function fixture(t: TestContext) {
   const source = join(root, "朝 & light.mp4");
   await rename(join(root, "fixture-red-440hz.mp4"), source);
   await copyFile(source, join(root, "unused-private.mp4"));
-  const service = createCliHeadlessProjectService({ directory: join(state, "projects") });
+  const service = createCliHeadlessProjectService({ directory: join(state, "projects"), mediaProbe: new FfmpegMediaMetadataProbe() });
   const second = { value: "1", timescale: "1" };
   const media = {
     id: "shot", name: "Shot", mediaKind: "video" as const, sourceKind: "local-file" as const, source,
     sourceDigest: createHash("sha256").update(await readFile(source)).digest("hex"),
     metadata: await new FfmpegMediaMetadataProbe().probe(source),
   };
-  await service.create({
+  const timeline: TimelineIr = {
     schemaVersion: 1, project: { id: "morning", name: "First Light" },
     sequence: {
       id: "master", name: "Master", durationTime: second, frameDuration: { value: "1", timescale: "30" },
@@ -39,12 +41,14 @@ async function fixture(t: TestContext) {
     },
     resources: [media, { ...media, id: "unused", source: join(root, "unused-private.mp4") }],
     revision: { id: "rev", sequence: 0, timestamp: "2026-10-29T00:00:00.000Z" },
-  });
+  };
+  await customize?.(timeline, root);
+  await service.create(timeline);
   await writeFile(join(state, "reservations.json"), "PRIVATE");
   const run = async (...args: string[]) => JSON.parse((await promisify(execFile)(process.execPath,
     ["--import", import.meta.resolve("tsx"), join(process.cwd(), "apps/cli/src/main.ts"), "export", "folder", ...args],
     { cwd: root, env: { ...process.env, FRAMEKIT_STATE_DIR: state, TEST_CREDENTIAL: "PRIVATE" } })).stdout);
-  return { run, source, root, folder: join(root, "First Light") };
+  return { run, service, source, root, folder: join(root, "First Light") };
 }
 
 test("folder defaults reference media and explain broken external links", async t => {
@@ -109,4 +113,67 @@ test("existing destination and library remain untouched", async t => {
   await mkdir(library, { recursive: true });
   await assert.rejects(run("--project", "morning"), /EEXIST|already exists/);
   assert.deepEqual(await readdir(folder), ["First Light.fcpbundle"]);
+});
+
+async function generateResource(root: string, id: string, size: string, image = false) {
+  const source = join(root, id + (image ? ".png" : ".mp4"));
+  await promisify(execFile)(process.env.FFMPEG_BIN || "ffmpeg", [
+    "-v", "error", "-f", "lavfi", "-i", "color=blue:s=" + size + ":r=30:d=1",
+    ...(image ? ["-frames:v", "1"] : ["-c:v", "libx264"]), "-threads", "1", source,
+  ]);
+  return { id, source, name: id, sourceKind: "local-file" as const, mediaKind: image ? "image" as const : "video" as const,
+    sourceDigest: createHash("sha256").update(await readFile(source)).digest("hex"),
+    metadata: await new FfmpegMediaMetadataProbe().probe(source) };
+}
+
+for (const placed of [false, true]) {
+  test(`copy export preserves the saved brand kit with a ${placed ? "placed" : "registered-only"} logo`, async t => {
+    const { run, service } = await fixture(t, async (timeline, root) => {
+      const logo = await generateResource(root, "logo", "32x32", true);
+      timeline.resources.push(logo);
+      const transform = { scaleX: 1, scaleY: 1, positionX: 0, positionY: 0 };
+      timeline.project.brandKit = {
+        titleStyle: { fontSize: 36, color: "#00ff00" },
+        font: { family: "Fixture", style: "Regular", postscriptName: "Fixture-Regular", digest: "a".repeat(64) },
+        logo: { mediaId: logo.id, sourceDigest: logo.sourceDigest, transform },
+      };
+      if (placed) timeline.sequence.occurrences.push({ ...timeline.sequence.occurrences[0]!,
+        id: "mark", mediaId: logo.id, track: 1, attachedTo: "clip", transform });
+    });
+    const before = await service.open("morning");
+    const snapshot = folderExportTimeline(before.timeline);
+    assert.equal(snapshot.project.brandKit?.logo?.mediaId, placed ? "logo" : undefined);
+    assert.equal(snapshot.resources.some(resource => resource.id === "logo"), placed);
+    assert.equal(before.timeline.project.brandKit?.logo?.mediaId, "logo");
+    if (placed) {
+      // Storyboards cannot yet represent overlays. Do not discard a placed logo to bypass that gate.
+      await assert.rejects(run("--project", "morning", "--copy-media"), /HEADLESS_STORYBOARD_UNSUPPORTED/);
+      return;
+    }
+    const result = await run("--project", "morning", "--copy-media");
+    assert.equal(result.valid, true);
+    assert.equal((await readdir(result.mediaDirectory)).some(name => name.endsWith("logo.png")), placed);
+    assert.equal((await readFile(result.xml, "utf8")).includes("logo.png"), placed);
+    assert.deepEqual((await service.open("morning")).timeline, before.timeline);
+  });
+}
+
+test("folder movie and sequence share the first primary shot dimensions despite resource ordering", async t => {
+  const { run } = await fixture(t, async (timeline, root) => {
+    timeline.resources = [await generateResource(root, "z", "1920x1080"), await generateResource(root, "a", "1280x720")];
+    const first = timeline.sequence.occurrences[0]!;
+    first.mediaId = "z";
+    timeline.sequence.occurrences.push({ ...first, id: "second", mediaId: "a", startTime: first.durationTime });
+    timeline.sequence.durationTime = { value: "2", timescale: "1" };
+  });
+  const result = await run("--project", "morning");
+  const movie = await new FfmpegMediaMetadataProbe().probe(result.movie);
+  const video = movie.streams.find(stream => stream.kind === "video");
+  assert.ok(video);
+  assert.deepEqual([video.width, video.height], [1920, 1080]);
+  const xml = await readFile(result.xml, "utf8");
+  const format = /<sequence format="([^"]+)"/.exec(xml)?.[1];
+  assert.ok(format);
+  assert.match(xml, new RegExp(`<format id="${format}"[^>]*width="${video.width}" height="${video.height}"`));
+  assert.match(xml, /<format id="format-[^"]+"[^>]*width="1280" height="720"/);
 });

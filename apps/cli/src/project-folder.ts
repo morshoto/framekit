@@ -73,13 +73,22 @@ async function check(folder: string) {
   return { ...files, mode: data.mode, libraryExists, valid: !missingOrChanged.length, missingOrChanged, xmlNeedsRelink: relink.length > 0, relink };
 }
 
+export function folderExportTimeline(saved: Parameters<typeof compileTimelineIrToFcpxml>[0]) {
+  const timeline = structuredClone(saved);
+  const used = new Set(timeline.sequence.occurrences.map(item => item.mediaId));
+  const kit = timeline.project.brandKit;
+  if (kit?.logo && !used.has(kit.logo.mediaId)) delete kit.logo;
+  timeline.resources = timeline.resources.filter(resource => used.has(resource.id));
+  return timeline;
+}
+
 async function create(project: string, output: string | undefined, copy: boolean) {
   const state = process.env.FRAMEKIT_STATE_DIR ?? join(homedir(), ".framekit");
   const service = createCliHeadlessProjectService({
     directory: join(state, "projects"), protectedStateDirectory: state,
     mediaProbe: new FfmpegMediaMetadataProbe(), renderer: new FfmpegTimelineRenderer(), verifier: new FfmpegRenderVerifier(),
   });
-  const { timeline } = await service.open(project);
+  const timeline = folderExportTimeline((await service.open(project)).timeline);
   const name = timeline.project.name.replace(/[\/\\:\x00-\x1f]/g, "_").trim() || project;
   const folder = resolve(output ?? name);
   const files = paths(folder, name);
@@ -89,8 +98,6 @@ async function create(project: string, output: string | undefined, copy: boolean
     throw new Error("Choose a new folder outside Framekit state and Final Cut libraries");
   }
   const { sequence, revision } = timeline;
-  const used = new Set(sequence.occurrences.map(item => item.mediaId));
-  timeline.resources = timeline.resources.filter(resource => used.has(resource.id));
   const primary = sequence.occurrences.find(item => item.track === 0);
   const video = timeline.resources.find(resource => resource.id === primary?.mediaId)?.metadata?.streams.find(stream => stream.kind === "video");
   const dimensions = { width: video?.width ?? 1920, height: video?.height ?? 1080 };
@@ -114,7 +121,7 @@ async function create(project: string, output: string | undefined, copy: boolean
     resource.source = resolve(folder, path);
     media.push({ path, digest: resource.sourceDigest });
   }
-  const { xml } = compileTimelineIrToFcpxml(timeline, { target: exportTarget(project, sequence.id) });
+  const { xml } = compileTimelineIrToFcpxml(timeline, { target: exportTarget(project, sequence.id), sequenceDimensions: dimensions });
   await writeFile(files.xml, xml, { flag: "wx" });
   const manifest: Manifest = {
     version: 1, name, files: relativeFiles(name), mode: copy ? "copy" : "reference", media,
