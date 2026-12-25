@@ -1713,9 +1713,10 @@ async function verifyRestart(empty: boolean, opening?: "active" | "inactive" | "
       completeImport: async (artifact: string, destination: string) => {
         observations++;
         assert.equal(artifact, deliveryPath);
-        assert.equal(destination, targetLibraryPath);
+        assert.equal(destination, join(await realpath(directory), basename(targetLibraryPath)));
         assert.equal(await readFile(artifact, "utf8"), source);
         if (opening === "cancel") throw new Error("FINAL_CUT_IMPORT_BLOCKED: save cancelled");
+        return true;
       },
       open: async (request: { projectName: string }) => {
         assert.equal(request.projectName, "Restart Publish");
@@ -2615,5 +2616,37 @@ test("pending dispatch wins over a verified legacy record on restart", async () 
     assert.equal(fixture.deliveryCalls(), 1);
   } finally {
     await rm(fixture.directory, { recursive: true, force: true });
+  }
+});
+
+test("dialog review rejects ambiguous or redirected product XML before dispatch", async () => {
+  const directory = await mkdtemp(join(os.tmpdir(), "framekit-review-"));
+  const sourcePath = join(directory, "product.fcpxml");
+  const publisher = createPublisherForTest({
+    sourcePath,
+    projectOpener: {
+      preflight: async () => {}, activate: async () => {}, open: async () => {},
+      completeImport: async () => false,
+    },
+  });
+  const project = '<project name="Morning"><sequence/></project>';
+  const event = `<event name="Ritual">${project}</event>`;
+  try {
+    for (const body of [
+      `<library>${event}${event}</library>`,
+      `<library><event name="Ritual">${project}${project}</event></library>`,
+      `<library location="file:///other">${event}</library>`,
+      `<import-options/><library>${event}</library>`,
+      `<library>${event}</library><event/>`,
+    ]) {
+      const source = `<fcpxml version="1.11">${body}</fcpxml>`;
+      await writeFile(sourcePath, source);
+      await assert.rejects(publisher.preparePublish({
+        artifactPath: sourcePath, artifactDigest: digest(source), sourceTransactionId: "txn-dialog",
+        targetLibraryPath: join(directory, "New.fcpbundle"),
+      }), /FINAL_CUT_IMPORT_BLOCKED/, body);
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
   }
 });

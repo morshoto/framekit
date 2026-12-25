@@ -418,3 +418,73 @@ test("a matching project in the wrong event cannot satisfy the approved import",
     projectName: "Project", sequenceName: "Main", eventName: "Wrong",
   }), /TARGET_MISMATCH/);
 });
+
+test("the production opener binds dialog operations to the staged XML and reviewed path", async () => {
+  const { createImportedProjectOpener } = await import("@framekit/final-cut");
+  const calls: string[][] = [];
+  const provider = new FinalCutLibraryInspectionProvider({ executor: async () => validResponse });
+  const opener = createImportedProjectOpener(provider, async args => { calls.push(args); return "saved"; });
+  assert.equal(await opener.completeImport!("/tmp/token.fcpxml", "/tmp/Fresh.fcpbundle", false), true);
+  await opener.completeImport!("/tmp/token.fcpxml", "/tmp/Fresh.fcpbundle", true);
+  assert.deepEqual(calls, [
+    ["import", "/tmp/token.fcpxml", "/tmp/Fresh.fcpbundle"],
+    ["observe", "/tmp/token.fcpxml", "/tmp/Fresh.fcpbundle"],
+  ]);
+});
+
+test("scripted import dialogs fail closed before unsafe actions", { skip: process.platform !== "darwin" }, async () => {
+  const { dialogPolicy, projectOpeningScript } = await import("../../../adapters/final-cut/typescript/src/project-opener.js");
+  // Type-check the real AX bindings without connecting to Final Cut.
+  const fixture = String.raw`
+import Foundation
+typealias Element = String
+let scenario = CommandLine.arguments[1]
+let artifact = "/tmp/token.fcpxml", destination = "/tmp/Fresh.fcpbundle"
+let observeOnly = scenario == "repeat"
+var step = 0
+func stop(_ reason: String) -> Never { print("blocked",reason); exit(0) }
+func fresh() { if scenario == "collision" && step == 2 { stop("collision") } }
+func prompt() -> Element? {
+    if scenario == "silent" || (scenario == "cancel" && step > 0) || step == 3 { return nil }
+    return step == 0 ? "open" : "save"
+}
+func title(_ e: Element) -> String {
+    if e == "open" { return scenario == "locale" ? "ライブラリを開く" : "Open Library" }
+    return scenario == "replace" ? "Replace?" : "Save"
+}
+func texts(_ e: Element) -> [String] { [scenario == "other" ? "other.fcpxml" : "token.fcpxml"] }
+func controls(_ e: Element, _ role: String, _ names: [String]) -> [Element] {
+    if scenario == "unrelated" && e == "save" { return [] }
+    if scenario == "duplicate" { return ["New","New"] }
+    return [names[0]]
+}
+func press(_ e: Element) { print(e); step += 1 }
+func folder(_ e: Element) -> String? { ["folder","unrelated"].contains(scenario) ? "/wrong" : "/tmp" }
+func navigate(_ e: Element, _ path: String) { print("navigate") }
+func fill(_ e: Element, _ name: String) { print(name); step += 1 }
+func fieldValue(_ e: Element) -> String { scenario == "rename" ? "Other" : "Fresh" }
+func pauseUI() {}
+`;
+  const { mkdtemp, writeFile, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const directory = await mkdtemp(join(tmpdir(), "framekit-dialogs-"));
+  try {
+    const source = join(directory, "main.swift");
+    const binary = join(directory, "dialogs");
+    await writeFile(source, projectOpeningScript);
+    await execFile("/usr/bin/xcrun", ["swiftc", "-typecheck", source]);
+    await writeFile(source, fixture + dialogPolicy);
+    await execFile("/usr/bin/xcrun", ["swiftc", source, "-o", binary]);
+    for (const [scenario, actions] of Object.entries({
+      success: ["New", "Fresh", "Save", "saved"], silent: ["idle"],
+      other: [], locale: [], repeat: [], duplicate: [], cancel: ["New"], replace: ["New"], unrelated: ["New"],
+      collision: ["New", "Fresh"], rename: ["New", "Fresh"], folder: ["New", "navigate"],
+    })) {
+      const lines = (await execFile(binary, [scenario])).stdout.trim().split("\n");
+      if (!["success", "silent"].includes(scenario)) assert.match(lines.pop()!, /^blocked /, scenario);
+      assert.deepEqual(lines, actions, scenario);
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
