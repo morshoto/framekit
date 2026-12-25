@@ -58,8 +58,12 @@ export function resolveRelease(requestedTag, expectedSha = '') {
   return { id, tag, sha, scope, release };
 }
 
-export function authorizeDispatch(input, ref) {
+export function authorizeDispatch({ attach_mcpb = false, ...input }, ref) {
   const manual = input.mode !== undefined && input.mode !== '';
+  // MCPB publication is a typed, explicitly tagged regular-release opt-in.
+  if (typeof attach_mcpb !== 'boolean' || (attach_mcpb && (manual || !input.release_tag))) {
+    throw new Error('RECOVERY_INVALID_MCPB');
+  }
   if (manual && (!input.expected_sha || !input.caller_run_id || !input.release_tag)) throw new Error('RECOVERY_INVALID_LINK');
   if (!manual && input.caller_run_id) throw new Error('RECOVERY_INVALID_LINK');
   const request = validateRecoveryInputs({

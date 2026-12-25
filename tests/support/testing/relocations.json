@@ -3326,6 +3326,7 @@
       "'selection reports do not count a name filter as a selected file'"
     ],
     "tests/integration/release-workflow.test.ts": [
+      "'Claude bundles require explicit full release authorization and public readback'",
       "'preparation binds only a unique empty tagpr draft to an existing reachable release commit'",
       "'draft binding CLI checks remote tag identity and ancestry before its only PATCH'",
       "'checked Linux and native artifacts gate deployment in the same run'",
