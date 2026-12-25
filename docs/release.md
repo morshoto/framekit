@@ -245,6 +245,35 @@ releases. Preserve the tested tag, source commit, artifact digest, verification 
 and any remaining blocker with the evidence. Never present fixture success,
 artifact dispatch, or metadata observation as a completed native import.
 
+## MCP Registry synchronization
+
+After release provenance succeeds, **Release → Check MCP Registry and report
+readback** checks the public release and npm package. This separate job can
+fail while npm and the GitHub release remain successful. Check its summary
+even when Release is green. An npm-only repair does not run this job.
+
+Use **Actions → Manual npm recovery** on `main` with the stable `release_tag`,
+full `expected_sha` and `confirm_publish=false`. Select `registry-dry-run`
+first. It has read-only access and never authenticates to the catalog.
+`would-publish` means the target is missing. `unchanged` means the exact and
+latest records match. `stale` means a newer version takes precedence.
+
+For an authorized listing, a maintainer sets the repository variable
+`MCP_REGISTRY_APPROVED_TARGET` to `vX.Y.Z@FULL_COMMIT_SHA` for that release.
+Without an exact match, automatic sync is a dry run and `registry-only`
+refuses to write. Use `registry-only` to recover a missing listing and clear
+the variable after verification. Both write paths share one queue and use
+read-only repository access plus GitHub OIDC (`id-token: write`) with a
+checksum-pinned publisher. No npm token, PAT or registry secret is required.
+
+Each visibility check makes at most six attempts ten seconds apart. For
+`NPM_TIMEOUT`, check npm propagation. For conflicts, inspect the package
+ownership, commit, provenance and advertised command. After an uncertain
+write or `READBACK_TIMEOUT`, check pending review and both public lookups
+before retrying. Only `verified` confirms matching readback after a change.
+Record the tag, SHA, run link and sanitized outcome. Never rerun npm
+publication or move a tag to repair a listing.
+
 ## Maintainer recovery / メンテナー向け復旧手順
 
 Open **Actions → Manual npm recovery → Run workflow** and select `main`.
