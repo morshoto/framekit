@@ -1490,6 +1490,7 @@ test("publish reservation excludes edits and permits verification of only the sa
   const projectPublisher = {
     isAvailable: () => false,
     getPublishJob: (id: string) => ({ jobId: id, state: id === "publish-job-1" ? state : "awaiting-confirmation", artifactDigest: "a".repeat(64), targetLibraryPath: "/tmp/target.fcpbundle" }),
+    loadPublishJob: async (jobId: string) => ({ jobId, state }),
     executePublishJob: async (_id: string, _confirm: boolean, verify?: boolean) => {
       if (verify) { verifications += 1; state = "verified"; return { jobId: "publish-job-1", state }; }
       dispatches += 1;
@@ -1528,9 +1529,28 @@ test("publish reservation excludes edits and permits verification of only the sa
       await restarted.client.close();
       await restarted.server.close();
     }
-    const verified = await client.callTool({ name: "artifact.publish.execute", arguments: { jobId: "publish-job-1", confirm: true, confirmVerification: true } });
+    // Complete verification while status is waiting for recovery evidence.
+    const inspect = guard.inspectNativeReservation.bind(guard);
+    let verification: ReturnType<typeof client.callTool> | undefined;
+    guard.inspectNativeReservation = async () => {
+      guard.inspectNativeReservation = inspect;
+      const observed = await inspect();
+      verification = client.callTool({ name: "artifact.publish.execute", arguments: { jobId: "publish-job-1", confirm: true, confirmVerification: true } });
+      await verification;
+      return observed;
+    };
+    const status = JSON.parse(textFrom(await client.callTool({ name: "artifact.publish.status", arguments: { jobId: "publish-job-1" } })));
+    const verified = await verification;
+    assert.ok(verified);
     assert.equal(verified.isError ?? false, false, textFrom(verified));
-    assert.equal(JSON.parse(textFrom(verified)).recoveryReservation.reason, "native-quiescence-unproven");
+    const result = JSON.parse(textFrom(verified));
+    assert.equal(result.nextAction, "none");
+    assert.equal(result.retryable, false);
+    assert.equal(result.recoveryReservation.reason, "native-quiescence-unproven");
+    assert.equal(status.state, "verified");
+    assert.equal(status.nextAction, "none");
+    assert.equal(status.retryable, false);
+    assert.equal(status.recoveryReservation.reason, "native-quiescence-unproven");
     assert.equal(dispatches, 1);
     assert.equal(verifications, 1);
     await assert.rejects(guard.assertClear(), /FINAL_CUT_CANONICAL_RECOVERY_REQUIRED/);
@@ -1636,6 +1656,9 @@ test("disabled built-in publisher returns a safe pre-dispatch retry", async () =
     const result = JSON.parse(textFrom(response));
     assert.equal(result.state, "awaiting-final-cut");
     assert.equal(result.nextAction, "retry");
+    assert.equal(result.retryable, true);
+    const status = await client.callTool({ name: "artifact.publish.status", arguments: { jobId: job.jobId } });
+    assert.deepEqual(JSON.parse(textFrom(status)), result);
     assert.equal(result.recoveryReservation, undefined);
     await guard.assertClear();
   } finally {
@@ -2521,6 +2544,9 @@ test("built-in publisher without live state returns a safe pre-dispatch retry", 
     const result = JSON.parse(textFrom(await client.callTool({ name: "artifact.publish.execute", arguments: { jobId: job.jobId, confirm: true } })));
     assert.equal(result.state, "awaiting-final-cut");
     assert.equal(result.nextAction, "retry");
+    assert.equal(result.retryable, true);
+    const status = await client.callTool({ name: "artifact.publish.status", arguments: { jobId: job.jobId } });
+    assert.deepEqual(JSON.parse(textFrom(status)), result);
     assert.equal(result.error.code, "FINAL_CUT_PUBLISH_VERIFICATION_UNAVAILABLE");
     assert.equal(result.recoveryReservation, undefined);
     await guard.assertClear();
@@ -2542,6 +2568,7 @@ test("mutable live-state availability cannot establish non-dispatch", async () =
   try {
     const response = await client.callTool({ name: "artifact.publish.execute", arguments: { jobId: job.jobId, confirm: true } });
     assert.ok(calls > 0);
+    assert.doesNotMatch(JSON.parse(textFrom(response)).error.message, /retry this job/i);
     assert.equal(JSON.parse(textFrom(response)).recoveryReservation.reason, "native-quiescence-unproven");
     await assert.rejects(guard.assertClear(), /RECOVERY_REQUIRED/);
   } finally { await client.close(); await server.close(); await rm(directory, { recursive: true, force: true }); }
@@ -2736,3 +2763,107 @@ test("unguarded native Undo errors prohibit replay and require fresh approval", 
     await server.close();
   }
 });
+
+test("publish restart correlates the guarded attempt without authorizing recovery", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-publish-correlated-"));
+  const source = '<fcpxml version="1.11"><library><event><project uid="p" name="Project"><sequence uid="s" name="Main" /></project></event></library></fcpxml>';
+  const sourcePath = join(directory, "source.fcpxml");
+  const publishJobsDirectory = join(directory, "jobs");
+  await writeFile(sourcePath, source);
+  const guard = new FileCanonicalRecoveryGuard(join(directory, "pending.json"));
+  const publisher = new FinalCutProjectPublisher({
+    enabled: true, sourcePath, publishJobsDirectory,
+    executor: async () => "sent",
+    liveState: async () => ({ project: { id: "old-project", name: "Existing" },
+  sequence: { id: "old-sequence", name: "Existing", startTime: { value: "0", timescale: "1" },
+    duration: { value: "1", timescale: "1" }, frameDuration: { value: "1", timescale: "24" } }, revision: { id: "before", sequence: 1, timestamp: new Date(0).toISOString() } }),
+    targetBinding: async () => { throw new Error("no verification authorized"); },
+    readCanonicalSnapshot: async () => { throw new Error("no verification authorized"); },
+  });
+  // The fixture sender has no headed editor dependency.
+  publisher.executionMode = () => "background-capable";
+  const job = await publisher.preparePublish({ sourceTransactionId: "txn", artifactPath: sourcePath,
+    artifactDigest: createHash("sha256").update(source).digest("hex"), targetLibraryPath: join(directory, "New.fcpbundle") });
+  const { client, server } = await connect(createRuntime([]), { canonicalRecovery: guard, projectPublisher: publisher });
+  try {
+    const result = await client.callTool({ name: "artifact.publish.execute", arguments: { jobId: job.jobId, confirm: true } });
+    assert.equal(result.isError ?? false, false, textFrom(result));
+    const observed = await guard.inspectNativeRecoveryEvidence();
+    const stored = new FinalCutProjectPublisher({ publishJobsDirectory }).getPublishJob(job.jobId);
+    assert.ok(observed.reservation?.dispatchId);
+    assert.equal(stored.reconciliation?.dispatchId, observed.reservation.dispatchId);
+    assert.equal(stored.reconciliation?.nativeReservationId, observed.reservation.reservationId);
+    assert.equal(stored.reconciliation?.recoveryEligibility, "unavailable");
+    await assert.rejects(guard.assertClear(), /RECOVERY_REQUIRED/);
+  } finally {
+    await client.close(); await server.close(); await rm(directory, { recursive: true, force: true });
+  }
+});
+
+for (const acknowledged of [false, true]) {
+  test(`publish guidance survives restart after ${acknowledged ? "delivery and opening failure" : "unavailable active sequence"}`, async (t) => {
+    const directory = await mkdtemp(join(tmpdir(), "framekit-publish-guidance-"));
+    const sourcePath = join(directory, "project.fcpxml");
+    const targetLibraryPath = join(directory, "New.fcpbundle");
+    const source = '<fcpxml version="1.11"><library><event><project uid="project" name="Project"><sequence uid="sequence" name="Main" /></project></event></library></fcpxml>';
+    await writeFile(sourcePath, source);
+    let deliveries = 0;
+    async function start() {
+      const publisher = new FinalCutProjectPublisher({
+        enabled: true, sourcePath, publishJobsDirectory: join(directory, "jobs"), verificationTimeoutMs: 0,
+        liveState: async () => {
+          if (!acknowledged || deliveries) throw new Error("active sequence unavailable");
+          return {
+            project: { id: "before", name: "Existing" },
+            sequence: { id: "before", name: "Existing", startTime: { value: "0", timescale: "1" },
+              duration: { value: "10", timescale: "1" }, frameDuration: { value: "1", timescale: "24" } },
+            revision: { id: "before", sequence: 1, timestamp: new Date(0).toISOString() },
+          };
+        },
+        targetBinding: async () => { throw new Error("project opening failed"); },
+        readCanonicalSnapshot: async () => { throw new Error("no active project"); },
+        documentDelivery: { deliverFcpxml: async () => {
+          deliveries++;
+          return { status: "dispatched", route: "background-document-open", attempted: true, imported: false,
+            requestedActivates: false, activation: "preserved", ui: "unknown",
+            target: { requestedLibraryLocation: targetLibraryPath, guarantee: "requested-unverified" } };
+        } },
+      });
+      publisher.executionMode = () => "background-capable";
+      const { client, server } = await connect(createRuntime([]), {
+        canonicalRecovery: new FileCanonicalRecoveryGuard(join(directory, "pending.json")), projectPublisher: publisher,
+      });
+      t.after(async () => { await client.close(); await server.close(); });
+      return { client, publisher };
+    }
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const { client, publisher } = await start();
+    const { jobId } = await publisher.preparePublish({ sourceTransactionId: "txn-guidance", artifactPath: sourcePath,
+      artifactDigest: createHash("sha256").update(source).digest("hex"), targetLibraryPath });
+    const execute = (client: Client, confirmVerification = false) => client.callTool({
+      name: "artifact.publish.execute", arguments: { jobId, confirm: true, confirmVerification },
+    });
+    const first = JSON.parse(textFrom(await execute(client)));
+    if (acknowledged) assert.equal(first.delivery.status, "dispatched");
+    const result = acknowledged ? JSON.parse(textFrom(await execute(client, true))) : first;
+    assert.equal(result.state, acknowledged ? "verification-pending" : "awaiting-final-cut");
+    if (!acknowledged) assert.equal(result.error.code, "FINAL_CUT_PUBLISH_STATE_UNAVAILABLE");
+    const action = acknowledged ? "confirm-verification" : "inspect";
+    assert.equal(result.nextAction, action);
+    assert.equal(result.retryable, false);
+    for (const owner of [true, false]) {
+      const session = owner ? client : (await start()).client;
+      const status = JSON.parse(textFrom(await session.callTool({ name: "artifact.publish.status", arguments: { jobId } })));
+      const evidence = JSON.parse(textFrom(await session.callTool({ name: "editor.native.recovery.evidence.inspect", arguments: {} })));
+      assert.deepEqual(evidence.safeNextActions, ["inspect", "retain-reservation"]);
+      assert.equal(evidence.dispatchState, "possibly-dispatched");
+      assert.equal(evidence.reservation.reservationId, result.recoveryReservation.reservationId);
+      assert.deepEqual(status.recoveryReservation, result.recoveryReservation);
+      assert.equal(status.nextAction, owner ? action : "inspect");
+      assert.equal(status.retryable, false);
+      assert.equal((await execute(session)).isError, true);
+      if (!owner) assert.equal((await execute(session, true)).isError, true);
+      assert.equal(deliveries, acknowledged ? 1 : 0);
+    }
+  });
+}

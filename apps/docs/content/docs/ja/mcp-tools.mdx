@@ -1,5 +1,5 @@
 {/* 出荷される MCP ツールスキーマと CLI コマンド定義から自動生成されています。更新するには `pnpm run docs:generate-reference` を実行してください。 */}
-{/* English SHA-256: 82419e7902fd143e1d6de590d1291f762f8e4d4dd952db896057aae86c8349ee */}
+{/* English SHA-256: 4c648ee0cb63a731bdd1ca63ecc3553bda207b5a703fbc0e3448c91fc15fe97b */}
 
 ## 利用可能な機能を調べる
 
@@ -205,7 +205,7 @@ Experimental direct import; explicitly confirm both creation and headed readback
 
 ### `artifact.publish.execute`
 
-Dispatch a prepared native handoff with confirm=true; for a pending job separately authorize headed readback with confirmVerification=true. Dispatch does not prove project creation.
+Dispatch a prepared native handoff with confirm=true. Dispatch does not prove project creation. With a retained reservation, never retry import. Only nextAction=confirm-verification permits separate headed readback with confirmVerification=true.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
@@ -246,7 +246,7 @@ Prepare an experimental, opt-in native handoff from a verified artifact without 
 
 ### `artifact.publish.status`
 
-Read the current state of a prepared artifact publish job without opening Final Cut or retrying it.
+Read publish state without opening Final Cut or retrying. For nextAction=inspect, use editor.native.recovery.evidence.inspect and retain the reservation. Restart does not transfer verification ownership.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
@@ -3247,6 +3247,7 @@ Create a deterministic, explainable, read-only shot plan from analyzed editor or
 | `motion` | `"static" \| "low" \| "medium" \| "high"` | いいえ | — |
 | `range` | `object` | いいえ | — |
 | `capabilities` | `("metadata" \| "speech" \| "audio" \| "noise" \| "visual")[]` | いいえ | — |
+| `visualReview` | `object` | いいえ | With projectId, rank timed visual labels on registered video. Pass the returned plan to headless.rough-cut.preview for frames. Select source frames with an exclusive endFrame. |
 | `maxShots` | `integer` | いいえ | — |
 | `projectId` | `string` | いいえ | — |
 
