@@ -90,6 +90,36 @@ round trips and assisted recovery outside the release claims. The
 [separate native gate](https://github.com/morshoto/framekit/issues/1045)
 remains open.
 
+## First MCP Registry listing
+
+Use a clean checkout with the repository toolchain, npm/npx and network
+access. The [official publisher](https://modelcontextprotocol.io/registry/quickstart)
+requires GitHub authentication as the repository owner and an exact
+`mcpName` match in the public npm package. Search the registry for Framekit,
+the npm identifier and the GitHub owner first. Reuse an existing identity
+and stop if ownership is ambiguous.
+
+Run `node scripts/mcp-registry.mjs VERSION check` with the exact stable
+npm latest version. It checks the official schema and public lookup, then
+runs `npx -y @morshoto/framekit@VERSION mcp --headless` over stdio with a
+temporary home, working directory and npm cache. It checks initialization
+and tool discovery, then rejects a missing ownership marker. Wait for a
+regular release containing the marker if necessary. Never republish a
+historical version.
+
+The server requires Node.js 20 or later and runs with the invoking user's
+permissions. Limit access to intended project, media and output paths.
+No credentials or Final Cut installation are required for discovery.
+Tool discovery grants no edit approval and provides no native acceptance.
+
+For an unlisted server, run the same command with `prepare` in place of
+`check` to create a new local `server.json`. Review it and obtain separate
+maintainer authorization before running `mcp-publisher login github` and
+`mcp-publisher publish` from that directory. Keep the file out of Git.
+Run the checker with `verify` after submission. Record the printed lookup
+URL, version, command and redacted results in the issue. Keep review pending
+until the active latest entry matches and the clean client passes.
+
 ## npm trusted publishing
 
 Configure npm Trusted Publishing for `@morshoto/framekit` with provider
