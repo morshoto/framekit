@@ -225,3 +225,12 @@ describe("reference docs generator (#801)", () => {
     }
   });
 });
+
+it("documents guided rough-cut examples and shared approval requirements", async () => {
+  const tools = await extractMcpToolDefinitions();
+  const preview = tools.find(tool => tool.name === "headless.rough-cut.preview")!;
+  const execute = tools.find(tool => tool.name === "headless.rough-cut.execute")!;
+  assert.deepEqual(Object.keys(buildExampleCall(preview).arguments), ["guided"]);
+  assert.deepEqual(Object.keys(buildExampleCall(execute).arguments).sort(), ["approved", "planDigest"]);
+  assert.deepEqual(extractInputParameters(execute.inputSchema).filter(p => p.required).map(p => p.name).sort(), ["approved", "planDigest"]);
+});

@@ -3296,7 +3296,9 @@
       "\"headless Undo reports save and independent readback failures without verified success\"",
       "\"concurrent headless Undo attempts cannot both restore the same revision\"",
       "\"artifact-first production MCP edits, restores, exports and renders fractional-frame media\"",
-      "\"storyboard rejects stale media and cleans up after cancellation\""
+      "\"storyboard rejects stale media and cleans up after cancellation\"",
+      "\"guided rough-cut carries a brief through review, cancellation, stale inputs and local delivery\"",
+      "\"guided rough-cut discovers footage, follows brief order and binds optional native preview\""
     ],
     "tests/integration/project-status-sync.test.ts": [
       "'PR workflow fails visibly when the project token is missing'",
@@ -3422,6 +3424,7 @@
       "\"native import forwards the caller-approved target to file and directory preview\"",
       "\"native import preserves the exact approved target identifiers\"",
       "\"uncertain Blade readback blocks subsequent native edits\"",
+      "\"guided native progress requires matching semantic readback and never repeats dispatch\"",
       "\"native MCP import binds approved bytes and a new exact Browser identity without retry\"",
       "\"approved publish preflight runs before reservation and respects retained operations\"",
       "\"publish restart correlates the guarded attempt without authorizing recovery\""
@@ -3531,7 +3534,8 @@
       "\"basic titles retain contrast over bright and dark footage\"",
       "\"changed basic title rendering rejects old renderer plans\"",
       "\"basic 720p title fits the observed Final Cut bounds\"",
-      "\"BT.709 dissolve samples meet the 720p Final Cut reference bounds\""
+      "\"BT.709 dissolve samples meet the 720p Final Cut reference bounds\"",
+      "\"media probe preserves exact silent video ticks across container rounding\""
     ],
     "tests/integration/timeline-ir-fcpxml.test.ts": [
       "\"round-trips approved names independently of revision and legacy suffixes\"",

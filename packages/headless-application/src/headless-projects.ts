@@ -168,7 +168,7 @@ export interface HeadlessProjectWorkflow {
   undoEdit(projectId: string, sequenceId: string, undoId: string, expectedRevision: ContextRevision): Promise<HeadlessUndoResult>;
   exportFcpxml(projectId: string, sequenceId: string, expectedRevision: ContextRevision, outputPath: string, target: TimelineIrToFcpxmlTarget): Promise<{ artifact: { path: string; digest: string; bytes: number; verified: true }; provenance: TimelineIrToFcpxmlResult["provenance"]; coverage: TimelineIrToFcpxmlResult["coverage"] }>;
   previewRoughCut(request: HeadlessRoughCutRequest, signal?: AbortSignal, requireStoryboard?: boolean): Promise<HeadlessRoughCutPreview>;
-  executeRoughCut(request: HeadlessRoughCutExecutionRequest): Promise<HeadlessRoughCutExecution>;
+  executeRoughCut(request: HeadlessRoughCutExecutionRequest, signal?: AbortSignal): Promise<HeadlessRoughCutExecution>;
   verifyPublishableRoughCut(
     executionId: string,
     artifactPath: string,
@@ -836,7 +836,7 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
     };
   }
 
-  public async executeRoughCut(request: HeadlessRoughCutExecutionRequest): Promise<HeadlessRoughCutExecution> {
+  public async executeRoughCut(request: HeadlessRoughCutExecutionRequest, signal?: AbortSignal): Promise<HeadlessRoughCutExecution> {
     if (request.approved !== true) {
       throw new Error("HEADLESS_ROUGH_CUT_APPROVAL_REQUIRED: set approved=true after reviewing the preview");
     }
@@ -929,6 +929,7 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
     const fcpxmlArtifact = request.fcpxml && fcpxml ? await writeVerifiedFcpxml(
       request.fcpxml.path, fcpxml.xml, fcpxml.digest, request.fcpxml.overwrite === true,
     ) : undefined;
+    signal?.throwIfAborted();
     const committed = await transaction.execute(prepared.command);
     const executionId = `rough-cut-${randomUUID()}`;
     try {
