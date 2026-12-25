@@ -5,14 +5,14 @@ import { access, lstat, mkdir, mkdtemp, open, readFile, realpath, rename, rm, st
 import { createHash, randomUUID } from "node:crypto";
 import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
-import { promisify } from "node:util";
+import { isDeepStrictEqual, promisify } from "node:util";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { EditorLiveState, ProjectSnapshot } from "@framekit/runtime";
 import { FcpxmlDocumentAdapter } from "./fcpxml.js";
 import { verifyFinalCutPublishReadback, type FinalCutPublishReadbackEvidence } from "./publish-readback.js";
 import { NoActiveSequenceError, type FinalCutFcpxmlDelivery } from "./live.js";
 
-import { isVerifiedPublishJob, normalizePersistedPublishJob } from "./publisher-status.js";
+import { isVerifiedPublishJob, normalizePersistedPublishJob, reconcilePublishJob } from "./publisher-status.js";
 export { readPersistedFinalCutPublishJobStatus } from "./publisher-status.js";
 
 const execFile = promisify(execFileCallback);
@@ -136,6 +136,17 @@ export interface FinalCutProjectPublishJob {
     backgroundSupported: boolean;
     reason: string;
   };
+  reconciliation?: {
+    outcome: "pre-dispatch-rejected" | "ambiguous-dispatch" | "acknowledged" | "verified-delivery";
+    dispatchId?: string;
+    nativeReservationId?: string;
+    targetReservationId?: string;
+    sender: "unknown" | "not-started" | "active-or-interrupted" | "sender-settled";
+    receiver: "unproven";
+    recoveryEligibility: "unavailable";
+    missingEvidence: string[];
+    safeNextActions: string[];
+  };
   /** Dispatch acknowledgement alone does not prove a native project exists. */
   delivery?: FinalCutProjectPublishDelivery;
   /** Matching live target observation; this does not prove semantic readback. */
@@ -221,6 +232,17 @@ interface PublishJobRuntime {
   reservationPath?: string;
   reservationId?: string;
   importAttempted?: boolean;
+  dispatch?: {
+    jobId: string;
+    dispatchId: string;
+    nativeReservationId?: string;
+    targetReservationId?: string;
+    route: FinalCutProjectPublishRoute;
+    artifactDigest: string;
+    importedDigest: string;
+    targetLibraryPath?: string;
+    senderSettled: boolean;
+  };
   expectedSnapshot?: ProjectSnapshot;
   sourceMediaDigests?: FinalCutPublishSourceMediaDigest[];
   approvedSourceMediaDigests?: FinalCutPublishSourceMediaDigest[];
@@ -234,7 +256,12 @@ export interface PersistedPublishJob {
 
 /** Imports a validated FCPXML artifact as a new Final Cut project. */
 export class FinalCutProjectPublisher {
-  private readonly dispatchContext = new AsyncLocalStorage<() => void>();
+  private readonly revisions = new Map<string, string>();
+  private readonly executing = new Set<string>();
+  private readonly dispatchContext = new AsyncLocalStorage<{
+    onDispatch: () => void;
+    correlation?: { dispatchId: string; nativeReservationId: string };
+  }>();
   private readonly enabled: boolean;
   private readonly requireEmptySession: boolean;
   private readonly sourcePath?: string;
@@ -272,8 +299,9 @@ export class FinalCutProjectPublisher {
     this.loadPersistedPublishJobs();
   }
 
-  public async trackNativeDispatch<T>(operation: () => Promise<T>, onDispatch: () => void): Promise<T> {
-    return this.dispatchContext.run(onDispatch, operation);
+  public async trackNativeDispatch<T>(operation: () => Promise<T>, onDispatch: () => void,
+    correlation?: { dispatchId: string; nativeReservationId: string }): Promise<T> {
+    return this.dispatchContext.run({ onDispatch, correlation }, operation);
   }
 
   public isAvailable(): boolean {
@@ -471,6 +499,16 @@ export class FinalCutProjectPublisher {
     confirmVerification: boolean,
     verificationOnly: boolean,
   ): Promise<FinalCutProjectPublishJob> {
+    if (this.executing.has(jobId)) throw new Error("PUBLISH_JOB_CHANGED: job is already executing");
+    this.executing.add(jobId);
+    try {
+      return await this.runPublishJob(jobId, confirm, confirmVerification, verificationOnly);
+    } finally {
+      this.executing.delete(jobId);
+    }
+  }
+
+  private async runPublishJob(jobId: string, confirm: boolean, confirmVerification: boolean, verificationOnly: boolean) {
     const storedJob = this.publishJobs.get(jobId) ?? await this.loadPublishJob(jobId);
     const job = clonePublishJob(storedJob);
     if (job.state === "verified") return clonePublishJob(job);
@@ -488,6 +526,13 @@ export class FinalCutProjectPublisher {
         job.nextAction = "status";
         job.retryable = false;
         return clonePublishJob(job);
+      }
+      const pending = this.publishJobRuntime.get(jobId);
+      if (!pending?.importAttempted || !pending.expectedSnapshot || !pending.sourceMediaDigests) {
+        job.nextAction = "status";
+        job.retryable = false;
+        job.error = { code: "PUBLISH_EVIDENCE_UNAVAILABLE", message: "Missing dispatch marker or readback inputs. Inspect the job and retain the reservation." };
+        return job;
       }
       if (!confirmVerification) {
         job.nextAction = "confirm-verification";
@@ -603,7 +648,7 @@ export class FinalCutProjectPublisher {
       return this.markVerified(job, result);
     } catch (error) {
       const normalized = publishError(error);
-      if (normalized.code === "PUBLISH_TARGET_LIBRARY_RESERVED") return this.markFailed(job, error);
+      if (!runtime.importAttempted && normalized.code === "PUBLISH_TARGET_LIBRARY_RESERVED") return this.markFailed(job, error);
       if (!runtime.importAttempted) {
         await releaseTargetLibraryReservation(runtime);
         return this.markAwaitingFinalCut(job, normalized.code, normalized.message);
@@ -646,40 +691,44 @@ export class FinalCutProjectPublisher {
       identity,
       ...(targetLibraryPath ? { targetLibraryPath } : {}),
     };
+    const job: FinalCutProjectPublishJob = {
+      jobId: `publish-job-${randomUUID()}`,
+      state: "verification-pending",
+      nextAction: "retry",
+      retryable: true,
+      executionMode: "headed-only",
+      sourceTransactionId: request.sourceTransactionId,
+      sourcePath: this.sourcePath ?? request.artifactPath,
+      sourceTarget: { kind: "artifact", artifactPath: this.sourcePath ?? request.artifactPath },
+      artifactDigest: request.artifactDigest,
+      ...(targetLibraryPath ? { targetLibraryPath } : {}),
+      projectName: identity.projectName,
+      sequenceName: identity.sequenceName,
+      confirmationRequired: false,
+      handoff: {
+        mode: "headed-only",
+        route: this.publishRoute,
+        backgroundSupported: false,
+        reason: "A direct publish may have reached Final Cut; verify this job before another import so its target reservation remains protected.",
+      },
+    };
+    this.publishJobRuntime.set(job.jobId, runtime);
     try {
-      const result = await this.importAndVerify({ ...request, ...(targetLibraryPath ? { targetLibraryPath } : {}) }, source, identity, beforeLive, runtime);
+      const result = await this.importAndVerify({ ...request, ...(targetLibraryPath ? { targetLibraryPath } : {}) },
+        source, identity, beforeLive, runtime, job);
       if (!result) throw new Error("FINAL_CUT_PUBLISH_VERIFICATION_PENDING: separate verification is required");
-      return result;
+      const verified = await this.markVerified(job, result);
+      if (!verified.result) throw new Error(verified.error?.message);
+      return verified.result;
     } catch (error) {
-      if (!runtime.importAttempted) throw error;
-
+      if (!runtime.importAttempted) {
+        if (this.publishJobs.has(job.jobId)) this.markFailed(job, error);
+        else this.publishJobRuntime.delete(job.jobId);
+        throw error;
+      }
       const normalized = publishError(error);
-      const job: FinalCutProjectPublishJob = {
-        jobId: `publish-job-${randomUUID()}`,
-        state: "verification-pending",
-        nextAction: "retry",
-        retryable: true,
-        executionMode: "headed-only",
-        sourceTransactionId: request.sourceTransactionId,
-        sourcePath: this.sourcePath ?? request.artifactPath,
-        sourceTarget: { kind: "artifact", artifactPath: this.sourcePath ?? request.artifactPath },
-        artifactDigest: request.artifactDigest,
-        ...(targetLibraryPath ? { targetLibraryPath } : {}),
-        projectName: identity.projectName,
-        sequenceName: identity.sequenceName,
-        confirmationRequired: false,
-        ...(runtime.delivery ? { delivery: structuredClone(runtime.delivery) } : {}),
-        ...(!runtime.delivery ? { dispatchError: structuredClone(normalized) } : {}),
-        ...(runtime.observedTarget ? { observedTarget: structuredClone(runtime.observedTarget) } : {}),
-        handoff: {
-          mode: "headed-only",
-          route: this.publishRoute,
-          backgroundSupported: false,
-          reason: "A direct publish may have reached Final Cut; verify this job before another import so its target reservation remains protected.",
-        },
-        error: normalized,
-      };
-      this.publishJobRuntime.set(job.jobId, runtime);
+      job.error = normalized;
+      if (!runtime.delivery) job.dispatchError = structuredClone(normalized);
       this.persistPublishJob(job);
       throw new Error(`FINAL_CUT_PUBLISH_VERIFICATION_PENDING: publish job ${job.jobId} retained the target reservation; inspect with artifact.publish.status and resume with artifact.publish.execute (${normalized.message})`);
     }
@@ -816,7 +865,11 @@ export class FinalCutProjectPublisher {
       await validateTargetLibraryPath(targetLibraryPath, Boolean(this.documentDelivery));
       if (route === "headed-apple-event") {
         this.persistImportAttemptBeforeDispatch(publishJob, runtime);
-        await this.executor(importXmlScript(importedPath));
+        try {
+          await this.executor(importXmlScript(importedPath));
+        } finally {
+          if (runtime?.dispatch) runtime.dispatch.senderSettled = true;
+        }
         delivery = {
           status: "dispatched",
           route: "headed-apple-event",
@@ -829,12 +882,18 @@ export class FinalCutProjectPublisher {
         };
       } else if (this.documentDelivery) {
         this.persistImportAttemptBeforeDispatch(publishJob, runtime);
-        const dispatched = await this.documentDelivery.deliverFcpxml({
-          artifactPath: importedPath,
-          ...(targetLibraryPath ? { targetLibraryLocation: targetLibraryPath } : {}),
-          activates: false,
-        });
-        if (runtime && dispatched.status !== "dispatched" && !dispatched.attempted) {
+        let dispatched: FinalCutFcpxmlDelivery;
+        try {
+          dispatched = await this.documentDelivery.deliverFcpxml({
+            artifactPath: importedPath,
+            ...(targetLibraryPath ? { targetLibraryLocation: targetLibraryPath } : {}),
+            activates: false,
+          });
+        } finally {
+          if (runtime?.dispatch) runtime.dispatch.senderSettled = true;
+        }
+        if (runtime && dispatched.status !== "dispatched" && dispatched.attempted === false && dispatched.imported === false) {
+          delete runtime.dispatch;
           runtime.importAttempted = false;
           this.persistRuntimeForJob(publishJob, runtime);
         }
@@ -859,14 +918,12 @@ export class FinalCutProjectPublisher {
       if (runtime) runtime.delivery = delivery;
       if (publishJob) publishJob.delivery = structuredClone(delivery);
       this.persistRuntimeForJob(publishJob, runtime);
-      if (publishJob) {
-        if (publishJob.handoff.automaticOpening && this.projectOpener && targetLibraryPath) {
-          publishJob.observedTarget = structuredClone(
-            await this.openDeliveredProject(targetLibraryPath, identity, beforeLive, this.projectOpener),
-          );
-        }
-        return undefined;
+      if (publishJob?.handoff.automaticOpening && this.projectOpener && targetLibraryPath) {
+        publishJob.observedTarget = structuredClone(
+          await this.openDeliveredProject(targetLibraryPath, identity, beforeLive, this.projectOpener),
+        );
       }
+      if (!request.confirmVerification) return undefined;
       const verifiedTarget = await waitForImportedProject(
         this.liveState,
         async (targetPath, targetIdentity) => {
@@ -878,7 +935,10 @@ export class FinalCutProjectPublisher {
         this.verificationTimeoutMs,
         this.pollIntervalMs,
       );
-      if (runtime) runtime.observedTarget = structuredClone(verifiedTarget.targetBinding);
+      if (publishJob) {
+        publishJob.observedTarget = structuredClone(verifiedTarget.targetBinding);
+        this.persistPublishJob(publishJob);
+      }
       await assertSourceMediaUnchanged(sourceMediaDigests);
       const semanticReadback = await this.readAndVerifyCanonicalTarget(
         expectedSnapshot,
@@ -898,7 +958,6 @@ export class FinalCutProjectPublisher {
         semanticReadback,
         sourceMediaDigests,
       );
-      if (runtime) await releaseTargetLibraryReservation(runtime);
       completed = true;
       return result;
     } catch (error) {
@@ -944,7 +1003,10 @@ export class FinalCutProjectPublisher {
         || opened.projectId !== current.projectId || opened.sequenceId !== current.sequenceId)) {
         throw new Error("FINAL_CUT_PUBLISH_TARGET_MISMATCH: cannot verify the same automatically opened target");
       }
-      job.observedTarget = structuredClone(current);
+      if (job.observedTarget && !isDeepStrictEqual(job.observedTarget, verifiedTarget.targetBinding)) {
+        throw new Error("PUBLISH_OBSERVED_TARGET_CHANGED: retained destination differs from live identity. Keep the reservation.");
+      }
+      job.observedTarget = structuredClone(verifiedTarget.targetBinding);
       this.persistPublishJob(job);
       await assertSourceMediaUnchanged(runtime.sourceMediaDigests);
       const semanticReadback = await this.readAndVerifyCanonicalTarget(
@@ -971,9 +1033,10 @@ export class FinalCutProjectPublisher {
         semanticReadback,
         runtime.sourceMediaDigests,
       );
-      await releaseTargetLibraryReservation(runtime);
-      await removeCompletedImportArtifact(runtime);
-      return this.markVerified(job, result);
+      // Readback proves delivery, never receiver quiescence or writer exclusion.
+      const verified = await this.markVerified(job, result);
+      if (verified.state === "verified") await removeCompletedImportArtifact(runtime);
+      return verified;
     } catch (error) {
       job.state = "verification-pending";
       job.nextAction = "retry";
@@ -993,6 +1056,7 @@ export class FinalCutProjectPublisher {
     delete job.error;
 
     try {
+      reconcilePublishJob(job, this.publishJobRuntime.get(job.jobId));
       await this.persistVerifiedPublishJob(job);
       this.persistPublishJob(job);
     } catch (error) {
@@ -1001,6 +1065,7 @@ export class FinalCutProjectPublisher {
       job.retryable = true;
       delete job.createdTarget;
       delete job.result;
+      reconcilePublishJob(job, this.publishJobRuntime.get(job.jobId));
       job.error = {
         code: "FINAL_CUT_PUBLISH_JOB_PERSISTENCE_FAILED",
         message: error instanceof Error ? error.message : String(error),
@@ -1110,7 +1175,9 @@ export class FinalCutProjectPublisher {
       }
       let persisted: PersistedPublishJob;
       try {
-        persisted = JSON.parse(readFileSync(path, "utf8")) as PersistedPublishJob;
+        const contents = readFileSync(path, "utf8");
+        persisted = JSON.parse(contents) as PersistedPublishJob;
+        this.revisions.set(name, hash(contents));
       } catch (error) {
         throw new Error(`PUBLISH_JOB_STORE_INVALID: could not read ${path}`, { cause: error });
       }
@@ -1132,18 +1199,30 @@ export class FinalCutProjectPublisher {
     runtime: PublishJobRuntime | undefined,
   ): void {
     if (!runtime) return;
+    const context = this.dispatchContext.getStore();
+    if (job && runtime.importedDigest) {
+      runtime.dispatch = {
+        jobId: job.jobId, dispatchId: context?.correlation?.dispatchId ?? randomUUID(),
+        nativeReservationId: context?.correlation?.nativeReservationId,
+        targetReservationId: runtime.reservationId, route: job.handoff.route,
+        artifactDigest: job.artifactDigest, importedDigest: runtime.importedDigest,
+        targetLibraryPath: job.targetLibraryPath, senderSettled: false,
+      };
+    }
     runtime.importAttempted = true;
     try {
       this.persistRuntimeForJob(job, runtime);
     } catch (error) {
+      delete runtime.dispatch;
       runtime.importAttempted = false;
       throw error;
     }
-    this.dispatchContext.getStore()?.();
     markReservationDispatchAttempt(runtime);
+    context?.onDispatch();
   }
 
   private persistPublishJob(job: FinalCutProjectPublishJob): void {
+    reconcilePublishJob(job, this.publishJobRuntime.get(job.jobId), true);
     if (!this.publishJobsDirectory) {
       this.publishJobs.set(job.jobId, clonePublishJob(job));
       return;
@@ -1162,11 +1241,26 @@ export class FinalCutProjectPublisher {
         ? { runtime: structuredClone(this.publishJobRuntime.get(job.jobId)!) }
         : {}),
     };
+    // Serialize compare-and-replace across publishers. A crash while holding
+    // this guard fails closed. Never steal a writer's claim based on age.
+    const name = basename(path);
+    const claim = path + ".writing";
+    const contents = JSON.stringify(record) + "\n";
+    writeFileSync(claim, job.jobId, { flag: "wx", mode: 0o600 });
     try {
-      writeFileSync(temporary, `${JSON.stringify(record)}\n`, { encoding: "utf8", flag: "wx", mode: 0o600 });
+      const expected = this.revisions.get(name);
+      let current: string | undefined;
+      try { current = hash(readFileSync(path, "utf8")); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+      if (current !== expected) throw new Error("PUBLISH_JOB_CHANGED: inspect the latest stored job before continuing");
+      writeFileSync(temporary, contents, { flag: "wx", mode: 0o600, flush: true });
       renameSync(temporary, path);
+      this.revisions.set(name, hash(contents));
+      const directory = openSync(this.publishJobsDirectory, constants.O_RDONLY);
+      try { fsyncSync(directory); } finally { closeSync(directory); }
     } finally {
       rmSync(temporary, { force: true });
+      rmSync(claim);
     }
     this.publishJobs.set(job.jobId, clonePublishJob(job));
   }
@@ -1239,6 +1333,9 @@ async function readPublishBaseline(
   }
   if (requireEmptySession) {
     throw new Error("PUBLISH_BASELINE_MISMATCH: expected an empty Final Cut session before import");
+  }
+  if (!live.project?.id?.trim() || !live.sequence?.id?.trim()) {
+    throw new Error("FINAL_CUT_PUBLISH_STATE_UNAVAILABLE: before import: missing active project or sequence identity");
   }
   return live;
 }
@@ -1486,7 +1583,10 @@ function markReservationDispatchAttempt(runtime: PublishJobRuntime): void {
     if (reservation.reservationId !== runtime.reservationId || reservation.phase !== "reserved") {
       throw new Error("PUBLISH_TARGET_LIBRARY_RESERVED: reservation changed before dispatch");
     }
-    const content = Buffer.from(JSON.stringify({ ...reservation, phase: "dispatch-attempted" }));
+    const content = Buffer.from(JSON.stringify({
+      ...reservation, phase: "dispatch-attempted",
+      jobId: runtime.dispatch?.jobId, dispatchId: runtime.dispatch?.dispatchId,
+    }));
     ftruncateSync(fd, 0);
     let written = 0;
     while (written < content.length) {
