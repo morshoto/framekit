@@ -51,7 +51,10 @@ async function check(folder: string) {
   if (data.version !== 1 || !["copy", "reference"].includes(data.mode) || !data.media?.length) throw new Error("Invalid project summary");
   if (!isDeepStrictEqual(data.files, relativeFiles(data.name))) throw new Error("Invalid project file layout");
   const files = paths(folder, data.name);
-  const relocated = data.mode === "copy" && data.xmlFolder !== folder;
+  // XML contains absolute paths. A missing original is a move, even when the copied bytes match.
+  const relocated = data.mode === "copy" && data.xmlFolder !== folder
+    && (typeof data.xmlFolder !== "string" || !isAbsolute(data.xmlFolder)
+      || await realpath(data.xmlFolder).catch(() => undefined) !== await realpath(folder));
   const relink: string[] = [];
   const missingOrChanged: string[] = [];
   for (const { path, digest: expected } of data.media) {
@@ -70,7 +73,8 @@ async function check(folder: string) {
     if (!actual || actual !== expected) missingOrChanged.push(file);
   }
   const libraryExists = await lstat(files.library).then(stat => stat.isDirectory(), () => false);
-  return { ...files, mode: data.mode, libraryExists, valid: !missingOrChanged.length, missingOrChanged, xmlNeedsRelink: relink.length > 0, relink };
+  const xmlNeedsRelink = missingOrChanged.includes(files.xml) ? null : relink.length > 0;
+  return { ...files, mode: data.mode, libraryExists, valid: !missingOrChanged.length, missingOrChanged, xmlNeedsRelink, relink };
 }
 
 export function folderExportTimeline(saved: Parameters<typeof compileTimelineIrToFcpxml>[0]) {

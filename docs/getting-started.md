@@ -238,13 +238,14 @@ redirected terminals, CI, and QA omit it.
 
 ### Share a project folder
 
-For a saved edit that supports storyboard preview, run the following commands
-with FFmpeg and FFprobe installed. Choose a new folder under an existing parent.
+From the repository root, install dependencies with `pnpm install --frozen-lockfile`
+and make sure FFmpeg and FFprobe are on your PATH. Use a saved edit that supports
+storyboard preview. Choose a new folder under an existing parent.
 Omit `--output` to use the project name in your working directory.
 
 ```sh
-framekit export folder --project PROJECT_ID --output ./Delivery
-framekit export folder --check ./Delivery
+pnpm run framekit -- export folder --project PROJECT_ID --output ./Delivery
+pnpm run framekit -- export folder --check ./Delivery
 ```
 
 The JSON summary locates the MP4, editable FCPXML, storyboard PNG and proposed
@@ -257,9 +258,14 @@ By default the XML and summary reference external source paths. Add
 `--copy-media` only with permission to share the used sources. Review paths and
 media before sharing. After moving the folder, run `--check` at its new location.
 `valid` checks the digests of the sources, XML, movie and storyboard against
-`Project.json`. Missing digests fail validation. Even when the bytes match, absolute XML links may still point to the
-old folder. Use `relink` to locate the affected files in Final Cut Pro and
-verify playback there. A folder check cannot confirm native relinking.
+`Project.json`. Missing digests fail validation. If the XML is missing,
+unreadable or changed, `xmlNeedsRelink` is `null` because the current links are
+unknown. Restore the original XML or export a fresh folder before relying on them.
+
+With intact XML, `xmlNeedsRelink` is `true` when a source is missing or changed,
+or when copied media has moved away from the absolute paths in the XML.
+Use `relink` to locate affected files in Final Cut Pro and verify playback there.
+A folder check cannot confirm native relinking.
 
 ### Create an edit from JSON
 

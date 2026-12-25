@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFile, realpath, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { copyFile, realpath, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -71,6 +71,18 @@ test("folder defaults reference media and explain broken external links", async 
     assert.equal(changed.xmlNeedsRelink, false);
     await writeFile(file, original);
   }
+  const xml = await readFile(result.xml, "utf8");
+  const changedXml = xml.replace(pathToFileURL(source).href.replaceAll("&", "&amp;"), "file:///missing.mp4");
+  assert.notEqual(changedXml, xml);
+  await writeFile(result.xml, changedXml);
+  const changed = await run("--check", folder);
+  assert.equal(changed.valid, false);
+  assert.deepEqual(changed.missingOrChanged, [result.xml]);
+  assert.equal(changed.xmlNeedsRelink, null);
+  await rm(result.xml);
+  assert.equal((await run("--check", folder)).xmlNeedsRelink, null);
+  await writeFile(result.xml, xml);
+  assert.equal((await run("--check", folder)).xmlNeedsRelink, false);
   await rm(source);
   const check = await run("--check", folder);
   assert.deepEqual(check.relink, [source]);
@@ -94,6 +106,12 @@ test("copy mode packages only used media and detects relocation and changed byte
     storyboard: "Storyboard/Overview.png", mediaDirectory: "Media",
   });
   await rm(source);
+  const alias = join(root, "Alias");
+  await symlink(folder, alias, "dir");
+  const same = await run("--check", alias);
+  assert.equal(same.valid, true);
+  assert.equal(same.xmlNeedsRelink, false);
+  assert.deepEqual(same.relink, []);
   const moved = join(root, "移動");
   await rename(folder, moved);
   const checked = await run("--check", moved);
