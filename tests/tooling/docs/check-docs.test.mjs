@@ -189,7 +189,7 @@ test("both README entry points lead to the verified example and onboarding", asy
     assert.ok(tutorial >= 0 && setup > tutorial, `${file}: tutorial precedes contributor setup`);
     assert.match(text, /\.\/apps\/docs\/public\/images\/first-video-cc0-output\.png/);
     assert.match(text, /v0\.2\.6/);
-    assert.match(text, /https:\/\/github\.com\/morshoto\/framekit\/stargazers/);
+    assert.match(text, /\[[^\]]*Star[^\]]*\]\(https:\/\/github\.com\/morshoto\/framekit\)/);
     assert.match(text, /codex plugin marketplace add morshoto\/framekit/);
   }
 });
