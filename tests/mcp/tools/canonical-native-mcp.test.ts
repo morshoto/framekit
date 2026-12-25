@@ -13,6 +13,7 @@ import {
   FinalCutNativeAutomationAdapter,
   FileCanonicalRecoveryGuard,
   FinalCutProjectPublisher,
+  FINAL_CUT_PUBLISH_READBACK_CHECKS,
   NativeFinalCutMediaImportError,
   type NativeFinalCutEditor,
   FinalCutSessionAdapter,
@@ -2735,4 +2736,32 @@ test("unguarded native Undo errors prohibit replay and require fresh approval", 
     await client.close();
     await server.close();
   }
+});
+
+test("guided native progress requires matching semantic readback and never repeats dispatch", async () => {
+  const target = { kind: "editor.project", projectId: "p", sequenceId: "s", projectName: "Cut" };
+  const sourceTransactionId = "headless-rough-cut:fixture";
+  const digest = "a".repeat(64);
+  const semanticReadback = { verified: true, expectedDigest: digest, observedDigest: digest, checked: FINAL_CUT_PUBLISH_READBACK_CHECKS };
+  const job = { jobId: "job-1", sourceTransactionId, state: "verification-pending", nextAction: "confirm-verification",
+    sourcePath: "/fixture.fcpxml", targetLibraryPath: "/fixture.fcpbundle", createdTarget: target,
+    result: { verified: true, sourceTransactionId, createdTarget: target, semanticReadback,
+      sourcePath: "/fixture.fcpxml", targetLibraryPath: "/fixture.fcpbundle", sourceMediaIntegrity: { unchanged: true } } };
+  const projectPublisher = { loadPublishJob: async () => job } as unknown as FinalCutProjectPublisher;
+  const { client, server } = await connect(createRuntime([]), { projectPublisher });
+  const status = () => client.callTool({ name: "artifact.publish.status", arguments: { jobId: job.jobId } });
+  try {
+    const pending = JSON.parse(textFrom(await status()));
+    assert.deepEqual(pending.next.arguments, { jobId: job.jobId });
+    assert.match(pending.next.instruction, /confirmVerification/);
+    assert.equal(pending.nativeVerified, false);
+    job.state = "verified";
+    job.nextAction = "none";
+    assert.equal(JSON.parse(textFrom(await status())).nativeVerified, true);
+    semanticReadback.observedDigest = "b".repeat(64);
+    assert.equal((await status()).isError, true);
+    semanticReadback.observedDigest = digest;
+    job.result.createdTarget = { ...target, projectId: "wrong" };
+    assert.equal((await status()).isError, true);
+  } finally { await client.close(); await server.close(); }
 });
