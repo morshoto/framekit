@@ -112,7 +112,11 @@ const connection = liveMode
   : undefined;
 const offlineHeadless = headlessFinalCut && process.env.FRAMEKIT_AUTO_CONNECT !== "1";
 const autoConnect = liveMode && !offlineHeadless && process.env.FRAMEKIT_AUTO_CONNECT !== "0";
-if (autoConnect) connection?.startAutoConnect();
+const canonicalRecovery = liveMode
+  ? new FileCanonicalRecoveryGuard(join(framekitStateDirectory, "canonical-recovery", "pending.json"))
+  : undefined;
+const startAutoConnect = () => connection?.startAutoConnect(() => canonicalRecovery!.assertClear());
+if (autoConnect) startAutoConnect();
 // Capability discovery also reads the live adapter without the connection manager.
 const liveAdapter = offlineHeadless
   ? new FinalCutLiveAdapter({
@@ -125,7 +129,7 @@ const backgroundLibraryProvider = liveMode ? new FinalCutLibraryInspectionProvid
 const nativeOperationLease = autoConnect
   ? createNativeOperationLease(
       () => connection?.stopAutoConnect(),
-      () => connection?.startAutoConnect(),
+      startAutoConnect,
     )
   : undefined;
 const nativeEditor = liveMode
@@ -147,9 +151,6 @@ const canonicalNativeTargetResolver = canonicalNativeProviderEnabled
   ? createFinalCutNativeTargetResolver(nativeEditor!)
   : undefined;
 
-const canonicalRecovery = liveMode
-  ? new FileCanonicalRecoveryGuard(join(framekitStateDirectory, "canonical-recovery", "pending.json"))
-  : undefined;
 const canonicalNativeProvider = canonicalNativeProviderEnabled
   ? new FinalCutCanonicalNativeProvider({
       recoveryGuard: canonicalRecovery,
@@ -280,6 +281,8 @@ const projectPublisher = shouldConfigureFinalCutProjectPublisher({
   canonicalNativeProviderEnabled,
 })
   ? new FinalCutProjectPublisher({
+      inspectPermissions: () => backgroundLibraryProvider!.inspectPermissions(),
+      inspectCatalog: () => backgroundLibraryProvider!.inspectRunningCatalog(),
       projectOpener: publishEnabled && backgroundLibraryProvider ? createImportedProjectOpener(backgroundLibraryProvider) : undefined,
       requireEmptySession: process.env.FRAMEKIT_FINAL_CUT_E2E_EMPTY_SESSION === "1",
       enabled: publishEnabled,

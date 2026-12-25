@@ -381,6 +381,32 @@ async function frontmostBundleIdentifier(): Promise<string> {
   return result.stdout.trim();
 }
 
+test("fresh delivery checks permissions without prompting and queries only a running catalog", async () => {
+  const scripts: string[] = [];
+  const provider = new FinalCutLibraryInspectionProvider({
+    executor: async script => {
+      scripts.push(script);
+      return scripts.length === 1 ? '{"automation":false,"accessibility":true}' : validResponse;
+    },
+  });
+  assert.deepEqual(await provider.inspectPermissions(), { automation: false, accessibility: true });
+  assert.match(scripts[0]!, /AEDeterminePermissionToAutomateTarget\(.*false\)/);
+  assert.match(scripts[0]!, /AXIsProcessTrusted\(\)/);
+  assert.doesNotMatch(scripts[0]!, /Application\(|activate\(|launch\(/);
+  assert.equal(await provider.inspectRunningCatalog(), true);
+  assert.match(scripts[1]!, /runningApplicationsWithBundleIdentifier/);
+  assert.match(scripts[1]!, /Application\(.*processIdentifier\)/);
+  assert.doesNotMatch(scripts[1]!, /Application\("com.apple.FinalCut"\)/);
+});
+
+test("fresh delivery treats malformed permission evidence and partial catalogs as unknown", async () => {
+  const provider = new FinalCutLibraryInspectionProvider({
+    executor: async () => '{"automation":"yes","accessibility":1,"version":1,"libraries":null}',
+  });
+  assert.deepEqual(await provider.inspectPermissions(), {});
+  assert.equal(await provider.inspectRunningCatalog(), undefined);
+});
+
 test("project opening requires a unique catalog name and exact event identity", async () => {
   const catalog = JSON.parse(validResponse);
   const provider = new FinalCutLibraryInspectionProvider({ executor: async () => JSON.stringify(catalog) });

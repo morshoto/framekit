@@ -3074,6 +3074,9 @@
   },
   "recordedAtCommit": "37a92fa1",
   "addedTestNames": {
+    "tests/integration/connection.test.ts": [
+      "\"background reconnect checks recovery before probing the bridge\""
+    ],
     "tests/integration/editor-first-routing.test.ts": [
       "\"discovery preflights Final Cut before a video rough cut and preserves job identity\""
     ],
@@ -3109,7 +3112,8 @@
     ],
     "tests/integration/runtime-alignment.test.ts": [
       "\"headed handoff reports a stale bridge before reservation and resumes the same job\"",
-      "\"handoff readiness rejects incomplete, substituted or mutable native identity before exposing a target\""
+      "\"handoff readiness rejects incomplete, substituted or mutable native identity before exposing a target\"",
+      "\"fresh project readiness explains each gate without disclosing paths or dispatching\""
     ],
     "tests/integration/native-recovery-readonly.test.ts": [
       "\"pre-dispatch release retains changed intent even when owner and version match\"",
@@ -3221,7 +3225,9 @@
       "\"opening preflight propagates denied permissions and unexpected dialogs without selection\"",
       "\"a matching project in the wrong event cannot satisfy the approved import\"",
       "\"the production opener binds dialog operations to the staged XML and reviewed path\"",
-      "\"scripted import dialogs fail closed before unsafe actions\""
+      "\"scripted import dialogs fail closed before unsafe actions\"",
+      "\"fresh delivery checks permissions without prompting and queries only a running catalog\"",
+      "\"fresh delivery treats malformed permission evidence and partial catalogs as unknown\""
     ],
     "packages/runtime/test/project-store.test.ts": [
       "\"project creation cannot replace a record published after its absence check\"",
