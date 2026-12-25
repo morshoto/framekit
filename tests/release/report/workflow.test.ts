@@ -16,7 +16,13 @@ test("release workflow runs the report only for milestone releases", async () =>
   assert.match(workflow, /pnpm run test:coverage/);
   assert.match(workflow, /git worktree add --detach/);
   assert.match(workflow, /pnpm run release-report/);
-  assert.match(workflow, /gh release upload/);
+  const policy = workflow.indexOf("verificationScope(process.env.RELEASE_TAG)");
+  assert.ok(policy > 0 && policy < workflow.indexOf("Check out release tag"));
+  assert.match(workflow, /uses: actions\/upload-artifact@[a-f0-9]{40}/);
+  assert.match(workflow, /path: candidate\/artifacts\/release-report/);
+  const attach = workflow.indexOf("if: needs.milestone-report.outputs.scope == 'full'");
+  assert.doesNotMatch(workflow.slice(0, attach), /contents: write/);
+  assert.ok(attach > policy && attach < workflow.indexOf("gh release upload"));
   assert.match(workflow, /report\.json/);
   assert.match(workflow, /report\.md/);
   assert.match(workflow, /coverage\.svg/);

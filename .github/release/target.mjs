@@ -59,7 +59,7 @@ export function resolveRelease(requestedTag, expectedSha = '') {
 }
 
 export function authorizeDispatch(input, ref) {
-  const manual = input.mode !== '';
+  const manual = input.mode !== undefined && input.mode !== '';
   if (manual && (!input.expected_sha || !input.caller_run_id || !input.release_tag)) throw new Error('RECOVERY_INVALID_LINK');
   if (!manual && input.caller_run_id) throw new Error('RECOVERY_INVALID_LINK');
   const request = validateRecoveryInputs({
