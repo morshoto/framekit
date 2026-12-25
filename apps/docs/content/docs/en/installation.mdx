@@ -67,3 +67,27 @@ mkdir framekit-first-edit && cd framekit-first-edit && (
 Review the two one-second clips. The source should play from 1–2 seconds (`second-half`), then 0–1 (`first-half`). Type `yes` only if you approve that order and both local outputs. Any other answer stops before execution.
 
 In the printed output directory, run `ffplay -autoexit edit.mp4`. Expect two seconds of silent video. The client checks decoded frames and audio, and separately checks the source references and timing in `edit.fcpxml`. Keep the sample beside the XML until you finish using it. For a fresh attempt, start in another empty folder.
+
+## Claude Desktop on macOS
+
+Use a Claude Desktop profile that allows custom extensions and provides Node.js 20 or newer.
+Only use a [Framekit release](https://github.com/morshoto/framekit/releases) that includes both
+`framekit-VERSION.mcpb` and its `.sha256` file. Desktop acceptance is pending.
+The bundle includes the headless server and JavaScript dependencies. Install FFmpeg and
+ffprobe on the app's PATH for media operations. No clone, JSON editing or Final Cut installation is required.
+
+1. Download both files into one directory. There, run `shasum -a 256 -c framekit-VERSION.mcpb.sha256`
+   with the actual version. Stop on a mismatch.
+2. In Settings → Desktop app → Extensions → Manage, open Advanced settings and select the
+   verified file to install. Review local access before enabling it. The server can read files,
+   run local programs and write project state and exports with your account's permissions.
+   Keep tool approvals enabled. Decline unexpected paths or operations.
+3. In a new chat, ask “List Framekit tools and call only connection.status with no arguments.”
+   Approve only that read. A disconnected Final Cut bridge is expected in headless mode.
+   If tools are missing, check the extension logs, runtime version and organization policy.
+   If FFmpeg is missing, install both commands and restart Claude. See [runtime diagnostics](/en/docs/troubleshooting/).
+
+To update, disable the old version, verify the new pair, install it and repeat the read.
+If replacement is unavailable, remove the old extension first. To uninstall, remove Framekit
+in Extensions and confirm its tools disappear in a new chat. Leave source media, exports and
+`~/.framekit` intact. This bundle does not install the Workflow Extension or grant OS permissions.

@@ -16,6 +16,10 @@ on:
                 description: Pin target commit for delegated recovery
                 type: string
                 default: ''
+            attach_mcpb:
+                description: Authorize Claude bundle distribution for this explicit full release tag after Desktop QA
+                type: boolean
+                default: false
             confirm_publish:
                 description: Authorize publication of a verified missing package
                 type: boolean
@@ -130,6 +134,16 @@ jobs:
                   working-directory: candidate
             - name: Build release package
               run: pnpm run build:package
+            - name: Check Claude Desktop bundle
+              if: inputs.attach_mcpb && inputs.release_tag == needs.resolve.outputs.tag && needs.resolve.outputs.scope == 'full' && inputs.mode != 'publish-npm'
+              run: node scripts/mcpb/check.mjs "$RUNNER_TEMP/mcpb"
+            - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+              if: inputs.attach_mcpb && inputs.release_tag == needs.resolve.outputs.tag && needs.resolve.outputs.scope == 'full' && inputs.mode != 'publish-npm'
+              with:
+                  name: candidate-mcpb-${{ needs.resolve.outputs.sha }}
+                  path: ${{ runner.temp }}/mcpb/
+                  if-no-files-found: error
+                  overwrite: true
             - name: Pack candidate and record its source SHA in npm metadata
               env:
                   RELEASE_SHA: ${{ needs.resolve.outputs.sha }}
@@ -344,6 +358,11 @@ jobs:
               with:
                   name: candidate-native-${{ needs.resolve.outputs.sha }}
                   path: ${{ runner.temp }}/native
+            - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+              if: inputs.attach_mcpb && inputs.release_tag == needs.resolve.outputs.tag && needs.resolve.outputs.scope == 'full' && inputs.mode != 'publish-npm'
+              with:
+                  name: candidate-mcpb-${{ needs.resolve.outputs.sha }}
+                  path: ${{ runner.temp }}/mcpb
             - name: Set up npm Trusted Publishing
               run: npm install --global npm@11.5.1
             - name: Confirm the remote tag still names the checked SHA
@@ -383,6 +402,9 @@ jobs:
             - name: Attach checked native assets to draft
               if: needs.resolve.outputs.scope == 'full' && inputs.mode != 'publish-npm'
               run: node ../.github/release/artifacts.mjs attach "$RUNNER_TEMP/native" "$(mktemp -d)"
+            - name: Attach authorized Claude Desktop bundle and checksum
+              if: inputs.attach_mcpb && inputs.release_tag == needs.resolve.outputs.tag && needs.resolve.outputs.scope == 'full' && inputs.mode != 'publish-npm'
+              run: node ../.github/release/artifacts.mjs mcpb-attach "$RUNNER_TEMP/mcpb" "$(mktemp -d)"
             - name: Publish GitHub release
               if: inputs.mode != 'publish-npm'
               env:
@@ -396,6 +418,9 @@ jobs:
                     gh api --method PATCH "$endpoint" \
                       -f tag_name="$RELEASE_TAG" -F draft=false --silent
                   fi
+            - name: Verify published Claude Desktop bundle and checksum
+              if: inputs.attach_mcpb && inputs.release_tag == needs.resolve.outputs.tag && needs.resolve.outputs.scope == 'full' && inputs.mode != 'publish-npm'
+              run: node ../.github/release/artifacts.mjs mcpb-public "$RUNNER_TEMP/mcpb" "$(mktemp -d)"
             - name: Verify public distribution scope
               if: inputs.mode != 'publish-npm'
               run: node ../.github/release/scope.mjs public
