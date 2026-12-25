@@ -3074,6 +3074,12 @@
   },
   "recordedAtCommit": "37a92fa1",
   "addedTestNames": {
+    "tests/integration/editor-first-routing.test.ts": [
+      "\"discovery preflights Final Cut before a video rough cut and preserves job identity\""
+    ],
+    "tests/integration/codex-plugin.test.ts": [
+      "\"coffee walkthrough separates local, blocked, pending and verified destinations\""
+    ],
     "tests/integration/codeql-workflow.test.ts": [
       "'trusted CodeQL publisher waits only for an absent matching base report and rechecks the entire policy'"
     ],
