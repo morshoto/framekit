@@ -1235,6 +1235,17 @@ again and inspect the original job with `artifact.publish.status`. Follow the
 [recovery instructions](#when-a-native-operation-is-interrupted) if a reservation
 is pending. A locally rendered MP4 and FCPXML do not confirm native delivery.
 
+For a new library, review the destination and foreground behavior in
+`artifact.publish.preview`. When automatic opening is listed, approved
+`artifact.publish.execute` brings Final Cut forward after delivery and uses
+Accessibility to open the uniquely identified project if necessary. This
+requires the Swift toolchain, Automation access to Final Cut and Accessibility
+permission for the host. Ambiguous matches, unexpected sheets and changes to
+the active timeline stop opening. Never repeat an import to resolve these.
+Inspect the same job and separately approve headed XML verification with
+`confirmVerification` when requested. Only a verified result establishes
+delivery. Check playback and editability in Final Cut separately.
+
 ## Connect Codex
 
 The Codex plugin starts the published Framekit package; it does not install the

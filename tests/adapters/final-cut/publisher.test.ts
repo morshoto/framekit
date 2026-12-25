@@ -1621,7 +1621,11 @@ test("FCPXML publish jobs resume verification without importing twice", async ()
 test("FCPXML publish jobs resume verification after publisher restart", () => verifyRestart(false));
 test("fresh library imports once from an explicitly empty Final Cut session", () => verifyRestart(true));
 
-async function verifyRestart(empty: boolean) {
+test("approved opening selects the imported project once", () => verifyRestart(false, "inactive"));
+test("approved opening preserves the already active project", () => verifyRestart(true, "active"));
+test("approved opening rejects an unrelated active project", () => verifyRestart(false, "wrong"));
+
+async function verifyRestart(empty: boolean, opening?: "active" | "inactive" | "wrong") {
   const directory = await mkdtemp(join(os.tmpdir(), "framekit-publisher-restart-resume-"));
   const sourcePath = join(directory, "project.fcpxml");
   const targetLibraryPath = join(directory, "New Library.fcpbundle");
@@ -1715,11 +1719,26 @@ async function verifyRestart(empty: boolean) {
       assert.equal(deliveryCalls, 0);
     }
   }
-  const firstPublisher = createPublisherForTest({
+  let opens = 0;
+  let foregrounds = 0;
+  const createReadyPublisher = () => createPublisherForTest({
     ...publisherOptions,
     requireEmptySession: empty,
-    liveState: async () => empty ? bridgeFailure("NO_ACTIVE_SEQUENCE") : beforeState,
+    ...(opening ? { projectOpener: {
+      preflight: async () => {},
+      activate: async () => { foregrounds++; },
+      open: async (request: { projectName: string }) => {
+        assert.equal(request.projectName, "Restart Publish");
+        opens++;
+      },
+    } } : {}),
+    liveState: async () => {
+      if (deliveryCalls && (opening === "active" || opens)) return createdState;
+      if (deliveryCalls && opening === "wrong") return { ...beforeState, project: { id: "unexpected", name: "Unexpected" } };
+      return empty ? bridgeFailure("NO_ACTIVE_SEQUENCE") : beforeState;
+    },
   });
+  const firstPublisher = createReadyPublisher();
   const prepared = await firstPublisher.preparePublish({
     sourceTransactionId: "txn-restart-resume",
     artifactPath: sourcePath,
@@ -1727,6 +1746,14 @@ async function verifyRestart(empty: boolean) {
     targetLibraryPath,
   });
   persistedJobId = prepared.jobId;
+  if (opening) {
+    assert.match(prepared.handoff.reason, /foreground.*automatically open/i);
+    await firstPublisher.preflightPublishJob(prepared.jobId);
+    await writeFile(sourcePath, source + " ");
+    await assert.rejects(firstPublisher.preflightPublishJob(prepared.jobId), /SOURCE_CHANGED|digest/i);
+    await writeFile(sourcePath, source);
+    assert.equal(deliveryCalls, 0);
+  }
 
   if (empty) {
     for (const code of ["ACTIVE_SEQUENCE_UNAVAILABLE", "FINAL_CUT_LIVE_UNAVAILABLE"]) {
@@ -1736,8 +1763,25 @@ async function verifyRestart(empty: boolean) {
     }
   }
   // The unavailable publishers persisted newer job versions. Resume from disk.
-  const ready = empty ? createPublisherForTest({ ...publisherOptions, liveState: () => bridgeFailure("NO_ACTIVE_SEQUENCE") }) : firstPublisher;
+  const ready = empty ? createReadyPublisher() : firstPublisher;
   const pending = await ready.executePublishJob(prepared.jobId, true);
+  if (opening) {
+    assert.equal(foregrounds, 1);
+    assert.equal(opens, opening === "inactive" ? 1 : 0);
+    assert.equal(deliveryCalls, 1);
+    if (opening === "wrong") {
+      assert.match(pending.error?.message ?? "", /TARGET_MISMATCH/);
+      assert.equal(pending.nextAction, "status");
+      assert.equal(pending.retryable, false);
+      const blocked = await ready.executePublishJob(prepared.jobId, true, true);
+      assert.deepEqual(blocked, pending);
+      assert.equal(deliveryCalls, 1);
+      assert.equal(pending.dispatchError, undefined);
+      assert.equal(pending.delivery?.status, "dispatched");
+      return;
+    }
+    assert.equal(pending.error, undefined);
+  }
 
   assert.equal(pending.state, "verification-pending");
   assert.equal(pending.delivery?.status, "dispatched");
@@ -1746,6 +1790,19 @@ async function verifyRestart(empty: boolean) {
   assert.equal(pending.result, undefined);
   assert.equal(deliveryCalls, 1);
   assert.match(await readFile(deliveryPath, "utf8"), /<fcpxml/);
+  if (opening) {
+    const changed = createPublisherForTest({
+      ...publisherOptions,
+      targetBinding: async () => ({ ...await publisherOptions.targetBinding(), eventId: "replacement" }),
+      liveState: async () => createdState,
+      readCanonicalSnapshot: async () => { throw new Error("must reject replacement before XML export"); },
+    });
+    const refused = await changed.executePublishJob(prepared.jobId, true, true);
+    assert.equal(refused.state, "verification-pending");
+    assert.match(refused.error?.message ?? "", /TARGET_MISMATCH/);
+    assert.equal(refused.observedTarget?.eventId, "event-created");
+    assert.equal(deliveryCalls, 1);
+  }
   const disabledPublisher = createPublisherForTest({
     ...publisherOptions,
     enabled: false,

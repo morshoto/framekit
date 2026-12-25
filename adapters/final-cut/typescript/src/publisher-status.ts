@@ -13,6 +13,7 @@ export function normalizePersistedPublishJob(value: unknown, filename: string): 
     || !validStates.includes(job.state) || filename !== `${job.jobId}.json` || !job.handoff || typeof job.handoff !== "object") {
     throw new Error("PUBLISH_JOB_STORE_INVALID: invalid publish job record");
   }
+  if (job.handoff.automaticOpening !== undefined && job.handoff.automaticOpening !== true) throw new Error("PUBLISH_JOB_STORE_INVALID: invalid opening approval");
   if (job.state === "verification-pending" && !persisted.runtime) throw new Error("PUBLISH_JOB_STORE_INVALID: pending job is missing recovery state");
   const runtime = persisted.runtime;
   const dispatch = runtime?.dispatch;

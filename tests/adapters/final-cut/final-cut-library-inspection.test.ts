@@ -380,3 +380,75 @@ async function frontmostBundleIdentifier(): Promise<string> {
   const result = await execFile("swift", ["-e", source], { maxBuffer: 10_000 });
   return result.stdout.trim();
 }
+
+test("project opening requires a unique catalog name and exact event identity", async () => {
+  const catalog = JSON.parse(validResponse);
+  const provider = new FinalCutLibraryInspectionProvider({ executor: async () => JSON.stringify(catalog) });
+  const target = { libraryPath: "/tmp/Library.fcpbundle", libraryId: "library-1", eventId: "event-1",
+    projectName: "Project", projectId: "project-1", sequenceId: "sequence-1" };
+  assert.deepEqual(await provider.resolveOpeningNames(target), { library: "Library", event: "Event", project: "Project" });
+  await assert.rejects(provider.resolveOpeningNames({ ...target, eventId: "wrong" }), /TARGET_MISMATCH/);
+  const projects = catalog.libraries[0].events[0].projects;
+  projects.push({ ...projects[0], id: "duplicate", sequence: { ...projects[0].sequence, id: "duplicate-sequence" } });
+  await assert.rejects(provider.resolveOpeningNames(target), /TARGET_MISMATCH/);
+});
+
+test("opening preflight propagates denied permissions and unexpected dialogs without selection", async () => {
+  const { createImportedProjectOpener } = await import("@framekit/final-cut");
+  const provider = new FinalCutLibraryInspectionProvider({ executor: async () => validResponse });
+  const calls: string[][] = [];
+  const opener = createImportedProjectOpener(provider, async args => {
+    calls.push(args);
+    if (args[0] === "preflight") throw new Error("Accessibility denied");
+    if (args[0] === "activate") throw new Error("unexpected dialog");
+  });
+  await assert.rejects(opener.preflight(), /Accessibility denied/);
+  await assert.rejects(opener.activate(), /unexpected dialog/);
+  await assert.rejects(opener.open({ libraryPath: "/tmp/Library.fcpbundle", libraryId: "library-1", eventId: "wrong",
+    projectName: "Project", projectId: "project-1", sequenceId: "sequence-1" }), /TARGET_MISMATCH/);
+  assert.deepEqual(calls, [["preflight"], ["activate"]]);
+  await opener.open({ libraryPath: "/tmp/Library.fcpbundle", libraryId: "library-1", eventId: "event-1",
+    projectName: "Project", projectId: "project-1", sequenceId: "sequence-1" });
+  assert.deepEqual(calls.at(-1), ["open", "Library", "Event", "Project"]);
+});
+
+test("only the selected event Browser can supply a project while the Timeline Index matches", {
+  skip: process.platform !== "darwin",
+}, async () => {
+  const { browserPolicy, projectOpeningScript } = await import("../../../adapters/final-cut/typescript/src/project-opener.js");
+  const runSwift = promisify(execFileCallback);
+  const { mkdtemp, writeFile, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const directory = await mkdtemp(join(tmpdir(), "framekit-browser-"));
+  try {
+    const source = join(directory, "main.swift");
+    await writeFile(source, projectOpeningScript);
+    await runSwift("/usr/bin/xcrun", ["swiftc", "-typecheck", source]);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+  const fixture = `
+typealias AXUIElement = String
+var linked = ["index", "browser"]
+var loaded = false
+func value(_ e: String, _ key: String) -> Any? {
+    if key == "AXSelected" { return true }
+    if key == "AXLinkedUIElements" { return linked }
+    return e == "index" ? "Timeline Index" : "Browser"
+}
+func role(_ e: String) -> String { "AXTable" }
+func find(_ e: String, roles: Set<String>) -> [String] { roles.contains(role(e)) ? [e] : [] }
+func rows(_ e: String) -> [String] { e == "index" || loaded ? [e + "-row"] : [] }
+func matches(_ e: String, _ name: String) -> Bool { name == "First Light" }
+${browserPolicy}
+func candidates() -> [String] { projectCandidates("event","First Light") }
+precondition(candidates().isEmpty)
+loaded = true
+precondition(candidates() == ["browser-row"])
+linked.append("second-browser")
+precondition(candidates().isEmpty)
+linked = ["index"]
+precondition(candidates().isEmpty)
+`;
+  await runSwift("/usr/bin/xcrun", ["swift", "-e", fixture]);
+});

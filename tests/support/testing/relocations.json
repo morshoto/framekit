@@ -3215,7 +3215,10 @@
       "'release dependency setup targets the selected checkout and only deploy configures npm'"
     ],
     "tests/integration/final-cut-library-inspection.test.ts": [
-      "\"read-only library inspection preserves frontmost application\""
+      "\"only the selected event Browser can supply a project while the Timeline Index matches\"",
+      "\"read-only library inspection preserves frontmost application\"",
+      "\"project opening requires a unique catalog name and exact event identity\"",
+      "\"opening preflight propagates denied permissions and unexpected dialogs without selection\""
     ],
     "packages/runtime/test/project-store.test.ts": [
       "\"project creation cannot replace a record published after its absence check\"",
@@ -3375,6 +3378,9 @@
     ],
     "tests/integration/publisher.test.ts": [
       "\"fresh library imports once from an explicitly empty Final Cut session\"",
+      "\"approved opening selects the imported project once\"",
+      "\"approved opening preserves the already active project\"",
+      "\"approved opening rejects an unrelated active project\"",
       "\"a delayed sender cannot be overwritten by a stale publisher\"",
       "\"interruption before the marker never promotes an unrelated target\"",
       "\"a local rejection before dispatch survives restart\"",
@@ -3384,7 +3390,7 @@
       "\"failure to commit verified delivery cannot advertise verified status\""
     ],
     "tests/integration/canonical-native-mcp.test.ts": [
-      "`publish guidance survives restart after ${acknowledged ? \"delivery and opening failure\" : \"unavailable active sequence\"}`",
+      "`publish guidance survives restart after ${scenario}`",
       "\"unguarded native Undo errors prohibit replay and require fresh approval\"",
       "\"confirmed rollback only requires recovery inspection while a reservation remains\"",
       "\"serialized partial native imports preserve uncertain recovery guidance\"",
@@ -3395,6 +3401,7 @@
       "\"native import preserves the exact approved target identifiers\"",
       "\"uncertain Blade readback blocks subsequent native edits\"",
       "\"native MCP import binds approved bytes and a new exact Browser identity without retry\"",
+      "\"approved publish preflight runs before reservation and respects retained operations\"",
       "\"publish restart correlates the guarded attempt without authorizing recovery\""
     ],
     "tests/integration/native.test.ts": [
