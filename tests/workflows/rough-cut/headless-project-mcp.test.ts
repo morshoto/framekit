@@ -5789,10 +5789,11 @@ test("guided rough-cut carries a brief through review, cancellation, stale input
     assert.equal((await preview({ ...guided, sources: [join(directory, "missing.mp4")] })).isError, true);
     assert.equal((await preview({ ...guided, sources: [source], xmlPath: source })).isError, true);
     const stale = payload(await preview());
+    const original = await readFile(source);
     await writeFile(source, "changed");
     assert.equal((await accept(stale)).isError, true);
+    await writeFile(source, original);
     assert.deepEqual((await inspect(stale)).revision, stale.plan.revision);
-    await execFileAsync(process.execPath, ["scripts/generate-headless-render-fixtures.mjs", directory]);
     const changed = payload(await preview());
     const registered = payload(await client.callTool({ name: "headless.media.register", arguments: {
       projectId: changed.projectId, sourcePath: join(directory, "fixture-blue-880hz.mp4"), expectedRevision: changed.plan.revision,

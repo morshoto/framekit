@@ -1,3 +1,4 @@
+import { guidedSchema, prepareGuidedCut } from "./guided-rough-cut.js";
 import { prepareCaptionOperations } from "./caption-conflict.js";
 import { HeadlessSessionEvidenceLedger } from "./headless-session-evidence.js";
 import { recordPossibleNativeDispatch, recordRetainedNativeReservation, withNativeReservationGuidance } from "./tools/recovery-guidance.js";
@@ -1885,12 +1886,28 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     }
   });
 
+  const reviews = new Map<string, { request: HeadlessRoughCutRequest; targetLibraryPath?: string }>();
   registerValidatedTool(server, "headless.rough-cut.preview", {
-    description: "Preview a semantic rough-cut plan and a bounded storyboard; the digest binds the plan and operations without mutating the timeline.",
-    inputSchema: headlessRoughCutRequestSchema.shape,
-  }, async (request, extra) => {
+    description: "Start with guided for a brief and authorized footage. Creates a fresh local project and registers sources. Review shots, warnings, storyboard and outputs before approval. Or preview an existing digest-bound plan without changing its timeline.",
+    inputSchema: z.union([z.object({ guided: guidedSchema }).strict(), headlessRoughCutRequestSchema]),
+  }, async (input, extra) => {
     try {
-      const preview = await requireHeadlessProjects().previewRoughCut(request as unknown as HeadlessRoughCutRequest, extra.mcpReq.signal, true);
+      const projects = requireHeadlessProjects();
+      const request = "guided" in input
+        ? await prepareGuidedCut(input.guided, projects, runtime, extra.mcpReq.signal)
+        : input as unknown as HeadlessRoughCutRequest;
+      const preview = await projects.previewRoughCut(request, extra.mcpReq.signal, true);
+      if ("guided" in input) {
+        extra.mcpReq.signal.throwIfAborted();
+        if (reviews.size >= 32) reviews.delete(reviews.keys().next().value!);
+        reviews.set(preview.planDigest, { request, targetLibraryPath: input.guided.targetLibraryPath });
+        Object.assign(preview, {
+          projectId: request.projectId, sequenceId: request.sequenceId,
+          progress: `Review ${preview.plan.shots.length} shots and both outputs. No edits applied.`,
+          next: { tool: "headless.rough-cut.execute", arguments: { planDigest: preview.planDigest },
+            instruction: "In this server session add approved=true only after explicit edit approval, or approved=false to cancel." },
+        });
+      }
       if (!preview.storyboard && preview.storyboardUnavailable) return jsonResult(preview);
       if (!preview.storyboard) throw new Error("HEADLESS_STORYBOARD_UNAVAILABLE: storyboard renderer returned no image");
       const { data, mimeType, ...metadata } = preview.storyboard;
@@ -1904,18 +1921,31 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   });
 
   registerValidatedTool(server, "headless.rough-cut.execute", {
-    description: "Execute an explicitly approved semantic rough-cut plan and its digest-bound Timeline IR operations headlessly, verify MP4 output, and optionally write equivalent editable FCPXML. Recorded in persisted rough-cut execution history, not in the headless.evidence same-process ledger.",
-    inputSchema: {
-      ...headlessRoughCutRequestSchema.shape,
-      approved: z.boolean(),
-      planDigest: z.string().regex(/^[a-f0-9]{64}$/),
-    },
-  }, async (request) => sessionResult(async () => {
+    description: "Execute a reviewed rough cut. For guided previews send only planDigest and approved in the same session. False cancels. True commits after render and XML verification. Native handoff requires separate approval. Full plan replay remains available.",
+    inputSchema: z.union([
+      z.object({ approved: z.boolean(), planDigest: z.string().regex(/^[a-f0-9]{64}$/) }).strict(),
+      headlessRoughCutRequestSchema.extend({ approved: z.boolean(), planDigest: z.string().regex(/^[a-f0-9]{64}$/) }),
+    ]),
+  }, async (input, extra) => sessionResult(async () => {
+    const review = "projectId" in input ? undefined : reviews.get(input.planDigest);
+    if (!("projectId" in input) && !review) throw new Error("GUIDED_REVIEW_UNAVAILABLE: preview again in this session");
+    if (review) {
+      reviews.delete(input.planDigest);
+      if (!input.approved) return { status: "cancelled", progress: "Review discarded. No edits applied.", next: null };
+      for (const shot of review.request.plan.shots) await verifyLocalMediaSource(shot.sourceIdentity, extra.mcpReq.signal);
+    }
+    const request = { ...review?.request, ...input } as unknown as HeadlessRoughCutExecutionRequest;
     try {
-      const executed = await requireHeadlessProjects().executeRoughCut(request as unknown as HeadlessRoughCutExecutionRequest);
+      const executed = await requireHeadlessProjects().executeRoughCut(request, extra.mcpReq.signal);
       sessionEvidence.invalidate(request.projectId, request.sequenceId);
       return {
         ...executed,
+        ...(review ? {
+          status: "local-complete", progress: "Edit committed and local video and XML verified. No native delivery.",
+          next: review.targetLibraryPath ? { tool: "artifact.publish.preview", arguments: {
+            headlessExecutionId: executed.executionId, artifactPath: request.fcpxml!.path, targetLibraryPath: review.targetLibraryPath,
+          } } : null,
+        } : {}),
         sessionEvidence: {
           tracked: false,
           scope: "rough-cut-execution-record" as const,

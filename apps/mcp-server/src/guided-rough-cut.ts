@@ -1,0 +1,73 @@
+import { randomUUID } from "node:crypto";
+import { lstat, readdir } from "node:fs/promises";
+import { isAbsolute, join } from "node:path";
+import { z } from "zod/v4";
+import type { AgentVideoRuntime } from "@framekit/runtime";
+import type { HeadlessProjectWorkflow, HeadlessRoughCutRequest } from "@framekit/headless-application";
+import { projectSnapshotFromTimelineIr } from "./headless-project-snapshot.js";
+
+const path = z.string().min(1).refine(isAbsolute, "Use an absolute local path");
+export const guidedSchema = z.object({
+  brief: z.string().trim().min(1),
+  name: z.string().trim().min(1),
+  sources: z.array(path).min(1).max(100).describe("Authorized local video files or folders. Only direct video children are discovered."),
+  videoPath: path.describe("New MP4 path"),
+  xmlPath: path.describe("New editable FCPXML path"),
+  width: z.number().int().positive().default(1920),
+  height: z.number().int().positive().default(1080),
+  fps: z.number().int().positive().default(24),
+  targetLibraryPath: path.optional().describe("Offer a separate native preview after local completion. Never authorizes dispatch."),
+  eventName: z.string().trim().min(1).optional(),
+}).strict();
+
+async function discover(sources: string[]) {
+  const files = new Set<string>();
+  for (const source of sources) {
+    const info = await lstat(source);
+    if (info.isFile()) files.add(source);
+    else if (info.isDirectory()) {
+      const entries = await readdir(source, { withFileTypes: true });
+      for (const name of entries.filter(entry => entry.isFile() && /\.(mov|mp4|m4v|mxf|webm|mkv)$/i.test(entry.name))
+        .map(entry => entry.name).sort()) files.add(join(source, name));
+    } else throw new Error("GUIDED_SOURCE_INVALID: authorize regular files or directories");
+  }
+  if (!files.size || files.size > 100) throw new Error("GUIDED_SOURCE_COUNT: select 1 to 100 videos");
+  return files;
+}
+
+export async function prepareGuidedCut(input: z.output<typeof guidedSchema>, projects: HeadlessProjectWorkflow,
+  runtime: AgentVideoRuntime, signal: AbortSignal): Promise<HeadlessRoughCutRequest> {
+  const files = await discover(input.sources);
+  const projectId = randomUUID();
+  const sequenceId = randomUUID();
+  const rate = String(input.fps);
+  signal.throwIfAborted();
+  let project = await projects.create({
+    schemaVersion: 1, project: { id: projectId, name: input.name }, resources: [],
+    sequence: { id: sequenceId, name: input.name, durationTime: { value: "0", timescale: "1" },
+      frameDuration: { value: "1", timescale: rate }, occurrences: [], storyElements: [], markers: [], captions: [], titles: [], transitions: [] },
+    revision: { id: randomUUID(), sequence: 0, timestamp: new Date().toISOString() },
+  });
+  for (const file of files) {
+    signal.throwIfAborted();
+    project = (await projects.registerMedia(projectId, file, project.timeline.revision)).project;
+  }
+  const snapshot = projectSnapshotFromTimelineIr(project.timeline);
+  const plan = await runtime.planRoughCutInProject({ query: input.brief }, snapshot);
+  if (!plan.shots.length) {
+    plan.warnings.push("No analyzed match. Review whole clips in source order. Brief relevance is unverified.");
+    plan.shots = snapshot.media.map((media, index) => {
+      if (media.mediaKind !== "video" || !media.duration || !media.sourceDigest) {
+        throw new Error("GUIDED_SOURCE_INVALID: video duration and source proof required");
+      }
+      return { order: index + 1, sourceIdentity: media, range: { start: 0, end: media.duration },
+        confidence: 0, matchedProperties: [], rationale: "Registered video in source order" };
+    });
+  }
+  return { projectId, sequenceId, plan,
+    render: { outputPath: input.videoPath, format: "mp4", width: input.width, height: input.height,
+      frameRate: { value: rate, timescale: "1" } },
+    fcpxml: { path: input.xmlPath, target: { provider: "final-cut", libraryUid: randomUUID(), eventUid: randomUUID(),
+      projectUid: projectId, sequenceUid: sequenceId, ...(input.eventName ? { eventName: input.eventName } : {}) } },
+  };
+}
