@@ -236,6 +236,31 @@ and the command makes no GitHub status request. Choose **Don't ask again**
 or set `FRAMEKIT_STAR_PROMPT=off` to disable the prompt. MCP, JSON output,
 redirected terminals, CI, and QA omit it.
 
+### Share a project folder
+
+For a saved edit that supports storyboard preview, run the following commands
+with FFmpeg and FFprobe installed. Choose a new folder under an existing parent.
+Omit `--output` to use the project name in your working directory.
+
+```sh
+framekit export folder --project PROJECT_ID --output ./Delivery
+framekit export folder --check ./Delivery
+```
+
+The JSON summary locates the MP4, editable FCPXML, storyboard PNG and proposed
+`.fcpbundle`. Framekit does not create or open a Final Cut library. Keep any
+library, credentials, reservations and local diagnostics separate when sharing.
+The export includes `Project.json` for subsequent checks. An interrupted export
+may leave a partial folder. Choose a fresh destination to retry.
+
+By default the XML and summary reference external source paths. Add
+`--copy-media` only with permission to share the used sources. Review paths and
+media before sharing. After moving the folder, run `--check` at its new location.
+`valid` checks source digests, XML integrity and the presence of the movie and
+storyboard. Even when the bytes match, absolute XML links may still point to the
+old folder. Use `relink` to locate the affected files in Final Cut Pro and
+verify playback there. A folder check cannot confirm native relinking.
+
 ### Create an edit from JSON
 
 An MCP client can turn an AI-authored edit into a Framekit-owned project and a

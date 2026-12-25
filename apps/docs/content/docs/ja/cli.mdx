@@ -1,5 +1,5 @@
 {/* 出荷される MCP ツールスキーマと CLI コマンド定義から自動生成されています。更新するには `pnpm run docs:generate-reference` を実行してください。 */}
-{/* English SHA-256: a8569d5fe50d2d5dce9eb13e5b6495c5ec901649bf840e5e72a82fc066a0b5ee */}
+{/* English SHA-256: afc7176733ec118a146fae3fecd8e6af255484c5f47fd26d6ef1cd404152214a */}
 
 ## コマンドの実行方法
 
@@ -8,6 +8,7 @@ Framekit の CLI は `framekit` です。公開パッケージでは `npx -y @mo
 | コマンド | 用途 |
 | --- | --- |
 | [`framekit help`](#framekit-help) | CLI の使い方と利用可能なコマンドを表示します。 |
+| [`framekit export folder --project PROJECT_ID [--output NEW_FOLDER] [--copy-media]`](#framekit-export-folder---project-project_id---output-new_folder---copy-media) | 検証済み MP4、編集用 FCPXML、絵コンテを書き出し、Final Cut ライブラリの候補を含むパスを JSON で返します。FFmpeg、FFprobe と絵コンテ対応のタイムラインが必要です。 |
 | [`framekit export fcpxml --project PROJECT_ID --output NEW_FILE.fcpxml [--json]`](#framekit-export-fcpxml---project-project_id---output-new_filefcpxml---json) | Framekit プロジェクトの現在のリビジョンを、検証済みの新しい FCPXML ファイルに書き出します。 |
 | [`framekit connect finalcut [--development] [--json]`](#framekit-connect-finalcut---development---json) | Final Cut Pro Workflow Extension との接続を確認・確立します。--development を付けると開発用拡張をビルドして接続します（Final Cut Pro が再読み込みされることがあります）。 |
 | [`framekit doctor runtime [--json]`](#framekit-doctor-runtime---json) | パッケージ版 Framekit のランタイム依存関係とローカル環境の準備状況を診断します。 |
@@ -25,6 +26,21 @@ CLI の使い方と利用可能なコマンドを表示します。
 
 ```sh
 framekit help
+```
+
+### `framekit export folder --project PROJECT_ID [--output NEW_FOLDER] [--copy-media]`
+
+検証済み MP4、編集用 FCPXML、絵コンテを書き出し、Final Cut ライブラリの候補を含むパスを JSON で返します。FFmpeg、FFprobe と絵コンテ対応のタイムラインが必要です。
+
+| オプション | 説明 |
+| --- | --- |
+| `--project PROJECT_ID` | 保存済みの Framekit プロジェクトを指定します。 |
+| `--output NEW_FOLDER` | 新しいフォルダを作成します。既定では作業ディレクトリ内にプロジェクト名を使います。 |
+| `--copy-media` | 使用した素材を Media にコピーします。既定では XML は外部ファイルを参照します。 |
+| `--check FOLDER` | 単独で指定し、移動後のフォルダを検査して再リンクが必要な素材を表示します。 |
+
+```sh
+framekit export folder --project PROJECT_ID --output ./Delivery
 ```
 
 ### `framekit export fcpxml --project PROJECT_ID --output NEW_FILE.fcpxml [--json]`

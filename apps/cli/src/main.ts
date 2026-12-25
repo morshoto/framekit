@@ -37,6 +37,21 @@ export const CLI_COMMANDS: readonly CliCommandDefinition[] = Object.freeze([
     showInHelp: false,
   },
   {
+    id: "export-folder",
+    command: "export folder",
+    usage: "framekit export folder --project PROJECT_ID [--output NEW_FOLDER] [--copy-media]",
+    summary: "Export a verified MP4, editable FCPXML and storyboard. Report JSON paths including a proposed Final Cut library location. Requires FFmpeg, FFprobe and a storyboard-compatible timeline.",
+    jaSummary: "検証済み MP4、編集用 FCPXML、絵コンテを書き出し、Final Cut ライブラリの候補を含むパスを JSON で返します。FFmpeg、FFprobe と絵コンテ対応のタイムラインが必要です。",
+    options: [
+      { flag: "--project PROJECT_ID", description: "Use a saved Framekit project.", jaDescription: "保存済みの Framekit プロジェクトを指定します。" },
+      { flag: "--output NEW_FOLDER", description: "Create a new folder. Defaults to the project name in the working directory.", jaDescription: "新しいフォルダを作成します。既定では作業ディレクトリ内にプロジェクト名を使います。" },
+      { flag: "--copy-media", description: "Copy used sources into Media. By default the XML references external files.", jaDescription: "使用した素材を Media にコピーします。既定では XML は外部ファイルを参照します。" },
+      { flag: "--check FOLDER", description: "Use alone to check an exported folder and list media to relink after moving it.", jaDescription: "単独で指定し、移動後のフォルダを検査して再リンクが必要な素材を表示します。" },
+    ],
+    example: "framekit export folder --project PROJECT_ID --output ./Delivery",
+    showInHelp: true,
+  },
+  {
     id: "export-fcpxml",
     command: "export fcpxml",
     usage: "framekit export fcpxml --project PROJECT_ID --output NEW_FILE.fcpxml [--json]",
