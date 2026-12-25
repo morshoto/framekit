@@ -1,0 +1,94 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test, { type TestContext } from "node:test";
+import { pathToFileURL } from "node:url";
+import { promisify } from "node:util";
+import { createCliHeadlessProjectService } from "../../apps/cli/src/headless-projects.js";
+import { FfmpegMediaMetadataProbe } from "../../adapters/headless/typescript/src/index.js";
+import { createMediaFixturePool } from "../support/headless/media-fixtures.js";
+
+const pool = createMediaFixturePool();
+test.after(() => pool.dispose());
+
+async function fixture(t: TestContext) {
+  const root = await mkdtemp(join(tmpdir(), "Framekit 旅 "));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await pool.copyTo(root);
+  const state = join(root, "state");
+  const source = join(root, "朝 & light.mp4");
+  await rename(join(root, "fixture-red-440hz.mp4"), source);
+  const service = createCliHeadlessProjectService({ directory: join(state, "projects") });
+  const second = { value: "1", timescale: "1" };
+  const media = {
+    id: "shot", name: "Shot", mediaKind: "video" as const, sourceKind: "local-file" as const, source,
+    sourceDigest: createHash("sha256").update(await readFile(source)).digest("hex"),
+    metadata: await new FfmpegMediaMetadataProbe().probe(source),
+  };
+  await service.create({
+    schemaVersion: 1, project: { id: "morning", name: "First Light" },
+    sequence: {
+      id: "master", name: "Master", durationTime: second, frameDuration: { value: "1", timescale: "30" },
+      occurrences: [{ id: "clip", name: "Shot", startTime: { value: "0", timescale: "1" },
+        durationTime: second, track: 0, role: "video", mediaId: media.id }],
+      storyElements: [], markers: [], captions: [], titles: [], transitions: [],
+    },
+    resources: [media, { ...media, id: "unused", source: join(root, "unused-private.mp4") }],
+    revision: { id: "rev", sequence: 0, timestamp: "2026-10-29T00:00:00.000Z" },
+  });
+  await writeFile(join(state, "reservations.json"), "PRIVATE");
+  const run = async (...args: string[]) => JSON.parse((await promisify(execFile)(process.execPath,
+    ["--import", import.meta.resolve("tsx"), join(process.cwd(), "apps/cli/src/main.ts"), "export", "folder", ...args],
+    { cwd: root, env: { ...process.env, FRAMEKIT_STATE_DIR: state, TEST_CREDENTIAL: "PRIVATE" } })).stdout);
+  return { run, source, root, folder: join(root, "First Light") };
+}
+
+test("folder defaults reference media and explain broken external links", async t => {
+  const { run, source, folder } = await fixture(t);
+  const result = await run("--project", "morning");
+  assert.equal(result.folder, folder);
+  assert.equal(result.mode, "reference");
+  assert.equal(result.library, join(folder, "First Light.fcpbundle"));
+  assert.equal(result.libraryExists, false);
+  assert.deepEqual(await readdir(join(folder, "Media")), []);
+  assert.equal((await readFile(result.movie)).subarray(4, 8).toString(), "ftyp");
+  assert.equal((await readFile(result.storyboard)).subarray(1, 4).toString(), "PNG");
+  assert.doesNotMatch(await readFile(result.xml, "utf8"), /unused-private/);
+  await rm(source);
+  const check = await run("--check", folder);
+  assert.deepEqual(check.relink, [source]);
+  assert.equal(check.valid, false);
+});
+
+test("copy mode packages only used media and detects relocation and changed bytes", async t => {
+  const { run, root, source, folder } = await fixture(t);
+  const result = await run("--project", "morning", "--copy-media", "--output", folder);
+  assert.equal(result.mode, "copy");
+  assert.deepEqual((await readdir(folder)).sort(), ["First Light.fcpxml", "First Light.mp4", "Media", "Project.json", "Storyboard"]);
+  const [file] = await readdir(join(folder, "Media"));
+  const copy = join(folder, "Media", file!);
+  assert.deepEqual(await readFile(copy), await readFile(source));
+  assert.ok((await readFile(result.xml, "utf8")).includes(pathToFileURL(copy).href.replaceAll("&", "&amp;")));
+  assert.doesNotMatch(await readFile(join(folder, "Project.json"), "utf8"), /PRIVATE|reservations|unused-private/);
+  await rm(source);
+  const moved = join(root, "移動");
+  await rename(folder, moved);
+  const checked = await run("--check", moved);
+  assert.equal(checked.valid, true);
+  assert.equal(checked.xmlNeedsRelink, true);
+  const relocated = join(moved, "Media", file!);
+  assert.deepEqual(checked.relink, [relocated]);
+  await writeFile(relocated, "changed");
+  assert.equal((await run("--check", moved)).valid, false);
+});
+
+test("existing destination and library remain untouched", async t => {
+  const { run, folder } = await fixture(t);
+  const library = join(folder, "First Light.fcpbundle");
+  await mkdir(library, { recursive: true });
+  await assert.rejects(run("--project", "morning"), /EEXIST|already exists/);
+  assert.deepEqual(await readdir(folder), ["First Light.fcpbundle"]);
+});
