@@ -32,15 +32,23 @@ function productXml() {
   }, { target: {
     provider: "final-cut", libraryUid: "library", eventUid: "event", eventName: "Morning Ritual",
     projectUid: "project", sequenceUid: "sequence",
-  } }).xml;
+  } });
 }
 
 test("unchanged First Light compiler output proves only the reference cut", () => {
-  const xml = productXml();
+  const { xml, destination } = productXml();
   assert.deepEqual(compareFirstLightXml(xml, url), {
-    scope: "xml-only", clips: 11, frames: 636, projectNameMatchesExactly: false,
+    scope: "xml-only", clips: 11, frames: 636, projectNameMatchesExactly: destination.projectName === "First Light",
   });
   assert.equal(compareFirstLightXml(xml.replace('start="18s"', 'start="432/24s"'), url).frames, 636);
+});
+
+test("First Light distinguishes the approved display name from legacy exports", () => {
+  const { xml, destination } = productXml();
+  const exact = xml.replace(destination.projectName, "First Light");
+  assert.equal(compareFirstLightXml(exact, url).projectNameMatchesExactly, true);
+  const legacy = exact.replace("First Light", "First Light (Framekit edit-1-0123456789)");
+  assert.equal(compareFirstLightXml(legacy, url).projectNameMatchesExactly, false);
 });
 
 for (const [before, after] of [
@@ -49,10 +57,14 @@ for (const [before, after] of [
   ['hasAudio="0"', 'hasAudio="1"'], ['width="1920"', 'width="1280"'],
   ['frameDuration="1/24s"', 'frameDuration="1/25s"'], [url, url + ".other"],
   ['<spine>', '<spine><gap duration="1s"/>'], ['</asset-clip>', '<audio ref="a"/></asset-clip>'],
+  ['<asset-clip ', '<asset-clip enabled="0" '],
+  ['<asset ', '<asset hasAudio="1" '],
+  ['start="0s"', 'start="1s"'], ['<sequence ', '<sequence tcStart="1s" '],
+  ['</spine>', '<asset-clip ref="extra"/></spine>'],
   ['Morning Ritual', 'Other'], ['First Light', 'Other'],
 ] as const) {
   test("First Light rejects drift in " + before, () => {
-    const xml = productXml();
+    const { xml } = productXml();
     const changed = xml.replace(before, after);
     assert.notEqual(changed, xml);
     assert.throws(() => compareFirstLightXml(changed, url), /FIRST_LIGHT/);
