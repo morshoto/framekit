@@ -887,3 +887,17 @@ esac
 	assert.notEqual(run({ workflowRun: { databaseId: 41, checkedOutTagSha: sha } }).status, 0);
 	assert.notEqual(run({}, [{ name: 'old.zip' }]).status, 0);
 });
+
+test('Claude bundles require explicit full release authorization and public readback', async () => {
+	const workflow = await readFile(resolve(repository, '.github/workflows/release.yml'), 'utf8');
+	const consumer = await readFile(resolve(repository, '.github/action/consumer-runtime/action.yml'), 'utf8');
+	assert.match(consumer, /run: node scripts\/mcpb\/check.mjs/);
+	assert.match(workflow, /attach_mcpb:\s+description: [^\n]+\s+type: boolean\s+default: false/);
+	const steps = workflow.split(/\n +- (?:name|uses):/).filter(step => step.includes('candidate-mcpb-') || step.includes('mcpb/check') || step.includes('artifacts.mjs mcpb-'));
+	assert.equal(steps.length, 5);
+	for (const step of steps) {
+		assert.match(step, /if: inputs.attach_mcpb && inputs.release_tag == needs.resolve.outputs.tag && needs.resolve.outputs.scope == 'full' && inputs.mode != 'publish-npm'/);
+	}
+	assert.ok(workflow.indexOf('artifacts.mjs mcpb-attach') > workflow.indexOf('Attach checked native assets'));
+	assert.ok(workflow.indexOf('artifacts.mjs mcpb-public') > workflow.indexOf('Publish GitHub release'));
+});
