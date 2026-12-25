@@ -514,9 +514,9 @@ test("clean npm first edit verifies media, approval and handoff", { timeout: 180
   const root = join(cwd, "node_modules/@morshoto/framekit", sample);
   const source = join(root, "sample.mp4");
   const original = await readFile(source);
-  const run = (answer: string) => {
-    const result = exec(process.execPath, [join(root, "run.mjs")], { cwd });
-    result.child.stdin!.end(answer + "\n");
+  const run = (answer?: string) => {
+    const result = exec(process.execPath, [join(root, "run.mjs")], { cwd, timeout: 30_000 });
+    result.child.stdin!.end(answer === undefined ? "" : answer + "\n");
     return result;
   };
   await rm(source);
@@ -524,6 +524,7 @@ test("clean npm first edit verifies media, approval and handoff", { timeout: 180
   await writeFile(source, Buffer.alloc(original.length));
   await assert.rejects(run("yes"), /SHA-256 mismatch/);
   await writeFile(source, original);
+  assert.match((await run()).stdout, /Declined/);
   const declined = await run("no");
   assert.match(declined.stdout, /Declined/);
   const folder = (stdout: string) => stdout.match(/^Directory: (.+)$/m)![1]!;
@@ -539,6 +540,14 @@ test("clean npm first edit verifies media, approval and handoff", { timeout: 180
   await writeFile(xml, document.replaceAll("sample.mp4", "other.mp4"));
   await assert.rejects(verify(), /XML source/);
   await writeFile(xml, document);
-  await copyFile(source, join(directory, "edit.mp4"));
+  const output = join(directory, "edit.mp4");
+  const good = join(directory, "good.mp4");
+  await copyFile(output, good);
+  await exec("ffmpeg", ["-v", "error", "-y", "-i", good, "-f", "lavfi", "-i", "sine=duration=2",
+    "-map", "0", "-map", "1:a", "-c", "copy", "-c:a:1", "aac", output]);
+  await assert.rejects(verify(), /audio layout/);
+  await exec("ffmpeg", ["-v", "error", "-y", "-i", good, "-c:v", "copy", "-ac", "2", output]);
+  await assert.rejects(verify(), /audio layout/);
+  await copyFile(source, output);
   await assert.rejects(verify(), /frame order/);
 });
