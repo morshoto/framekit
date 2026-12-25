@@ -45,7 +45,7 @@ test("standalone export creates and verifies a versioned file and refuses to ove
   assert.equal(result.provenance.revision.id, project.timeline.revision.id);
   const xml = await readFile(output, "utf8");
   assert.match(xml, /<fcpxml version="1.11">/);
-  assert.match(xml, /CLI Headless Project [(]Framekit /);
+  assert.match(xml, /<project uid="framekit-export-project-[a-f0-9]+-framekit-[a-f0-9]{10}" name="CLI Headless Project">/);
   await assert.rejects(run(), /already exists|EEXIST/i);
   assert.equal(await readFile(output, "utf8"), xml);
   await assert.rejects(readFile(join(stateDir, "star-prompt-state.json")), { code: "ENOENT" });

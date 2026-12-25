@@ -213,6 +213,19 @@ test("binds an imported project to the exact Final Cut library path", async () =
   });
 });
 
+test("rejects same-name native projects with distinct project and sequence IDs", async () => {
+  const response = JSON.parse(validResponse);
+  const projects = response.libraries[0].events[0].projects;
+  const first = projects[0];
+  projects.push({ ...first, id: "project-2", sequence: { ...first.sequence, id: "sequence-2" } });
+  const provider = new FinalCutLibraryInspectionProvider({ executor: async () => JSON.stringify(response) });
+
+  await assert.rejects(
+    provider.resolveProjectBinding("/tmp/Library.fcpbundle", { projectName: "Project", sequenceName: "Main" }),
+    /FINAL_CUT_PUBLISH_TARGET_MISMATCH: .*found 2/,
+  );
+});
+
 test("does not bind a project when the native library path is unavailable", async () => {
   const response = JSON.parse(validResponse) as { libraries: Array<Record<string, unknown>> };
   delete response.libraries[0]!.path;
