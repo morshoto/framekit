@@ -219,17 +219,22 @@ const launchKit = ".github/growth/launch.md";
 
 test("launch links reuse the reviewed sample, release and reporting guide", async () => {
   const kit = await readFile(launchKit, "utf8");
-  const source = "https://commons.wikimedia.org/wiki/File:Brewing_Coffee_with_Moka_Alessi_and_Peugeot_Bresil_Mill_-_ASMR_Coffee_Making.webm";
-  assert.ok(kit.includes(source));
-  assert.ok(kit.includes("https://creativecommons.org/licenses/by/3.0/"));
+  const destinations = new Set(Array.from(kit.matchAll(/\]\(([^)\s]+)\)/g), match => match[1]));
+  for (const link of [
+    "https://commons.wikimedia.org/wiki/File:Brewing_Coffee_with_Moka_Alessi_and_Peugeot_Bresil_Mill_-_ASMR_Coffee_Making.webm",
+    "https://creativecommons.org/licenses/by/3.0/",
+    "https://github.com/morshoto/framekit/releases/tag/v0.3.4",
+    "https://morshoto.github.io/framekit/en/docs/troubleshooting/",
+    "./reporting.md",
+  ]) {
+    assert.ok(destinations.has(link), link);
+  }
   assert.match(kit, /Shokuiku Cuisine/);
-  assert.ok(kit.includes("https://github.com/morshoto/framekit/releases/tag/v0.3.4"));
-  assert.ok(kit.includes("https://morshoto.github.io/framekit/en/docs/troubleshooting/"));
   assert.match(kit, /Framekit-V3-1-Motion-Test\.mp4/);
   assert.doesNotMatch(kit, /stick figure|棒人間|first-video-cc0|Sample_Flash_Animation/i);
   for (const language of ["en", "ja"]) {
     const file = `first-light.${language}.vtt`;
-    assert.ok(kit.includes(`](./${file})`));
+    assert.ok(destinations.has(`./${file}`));
     const captions = await readFile(`.github/growth/${file}`, "utf8");
     const [header, ...cues] = captions.trim().split(/\n\n/);
     assert.equal(header, "WEBVTT");
@@ -241,7 +246,6 @@ test("launch links reuse the reviewed sample, release and reporting guide", asyn
       assert.match(lines.join(""), language === "ja" ? /[一-龯ぁ-んァ-ン]/ : /[a-z]/i);
     }
   }
-  assert.match(kit, /\]\(\.\/reporting\.md\)/);
 });
 
 test("each outreach log entry points to bilingual, disclosed copy", async () => {
