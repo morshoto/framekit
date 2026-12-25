@@ -2774,11 +2774,38 @@ test("guided native progress requires matching semantic readback and never repea
     sourcePath: "/fixture.fcpxml", targetLibraryPath: "/fixture.fcpbundle", createdTarget: target,
     result: { verified: true, sourceTransactionId, createdTarget: target, semanticReadback,
       sourcePath: "/fixture.fcpxml", targetLibraryPath: "/fixture.fcpbundle", sourceMediaIntegrity: { unchanged: true } } };
-  const projectPublisher = { loadPublishJob: async () => job } as unknown as FinalCutProjectPublisher;
+  let attempts = 0;
+  let imports = 0;
+  const projectPublisher = {
+    isAvailable: () => false,
+    loadPublishJob: async () => job,
+    executePublishJob: async (id: string, confirm: boolean, verify: boolean) => {
+      assert.equal(id, job.jobId);
+      assert.equal(confirm, true);
+      if (++attempts === 1) return { jobId: id, sourceTransactionId, state: "awaiting-final-cut",
+        nextAction: "retry", retryable: true, error: { message: "Start Final Cut Pro" } };
+      if (!verify) imports++;
+      return job;
+    },
+  } as unknown as FinalCutProjectPublisher;
   const { client, server } = await connect(createRuntime([]), { projectPublisher });
   const status = () => client.callTool({ name: "artifact.publish.status", arguments: { jobId: job.jobId } });
   try {
-    const pending = JSON.parse(textFrom(await status()));
+    const blocked = JSON.parse(textFrom(await client.callTool({ name: "artifact.publish.execute",
+      arguments: { jobId: job.jobId, confirm: true } })));
+    assert.equal(blocked.next.tool, "artifact.publish.execute");
+    assert.deepEqual(blocked.next.arguments, { jobId: job.jobId });
+    assert.match(blocked.next.instruction, /Final Cut Pro.*explicit approval/);
+    assert.equal((await client.callTool({ name: blocked.next.tool, arguments: blocked.next.arguments })).isError, true);
+    assert.equal(attempts, 1);
+    const pending = JSON.parse(textFrom(await client.callTool({ name: blocked.next.tool,
+      arguments: { ...blocked.next.arguments, confirm: true } })));
+    assert.deepEqual(JSON.parse(textFrom(await status())).next, pending.next);
+    const verification = await client.callTool({ name: pending.next.tool,
+      arguments: { ...pending.next.arguments, confirm: true, confirmVerification: true } });
+    assert.equal(verification.isError ?? false, false);
+    assert.equal(attempts, 3);
+    assert.equal(imports, 1);
     assert.deepEqual(pending.next.arguments, { jobId: job.jobId });
     assert.match(pending.next.instruction, /confirmVerification/);
     assert.equal(pending.nativeVerified, false);

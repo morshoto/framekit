@@ -106,6 +106,11 @@ export function publishProgress(job: Omit<FinalCutProjectPublishJob, "nextAction
         instruction: "Retain the reservation. Do not retry import or request headed readback." } };
   }
   const args = { jobId: job.jobId };
+  if (job.state === "awaiting-final-cut" && job.nextAction === "retry") {
+    return { ...job, nativeVerified, progress: "Native handoff blocked before dispatch.",
+      next: { tool: "artifact.publish.execute", arguments: args,
+        instruction: "Resolve the reported prerequisite and ensure Final Cut Pro is ready. Only after fresh explicit approval retry this same job with confirm=true." } };
+  }
   const next = job.state === "awaiting-confirmation" && job.nextAction === "confirm"
     ? { tool: "artifact.publish.execute", arguments: args, instruction: "Only after explicit approval of this native handoff add confirm=true." }
     : job.state === "verification-pending" && job.nextAction === "confirm-verification"
