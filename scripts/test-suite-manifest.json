@@ -3975,6 +3975,24 @@
       "network": "none"
     },
     {
+      "path": "tests/tooling/ci/mcp-sync.test.mjs",
+      "owner": "scripts",
+      "reviewed": true,
+      "tags": [
+        "unit",
+        "documentation"
+      ],
+      "evidence": "unit",
+      "dependsOn": [
+        "scripts"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/tooling/ci/npm-recovery.test.mjs",
       "owner": "scripts",
       "reviewed": true,

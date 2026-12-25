@@ -12,9 +12,9 @@ on:
         type: choice
         required: true
         default: preflight
-        options: [preflight, verify-only, repair-draft, publish-npm, resume-release]
+        options: [preflight, verify-only, repair-draft, publish-npm, resume-release, registry-dry-run, registry-only]
       expected_sha:
-        description: Optional exact 40-character commit SHA
+        description: Exact 40-character commit SHA (required for registry modes)
         type: string
         required: false
       confirm_publish:
@@ -32,7 +32,55 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  registry-dry-run:
+    if: github.ref == 'refs/heads/main' && inputs.mode == 'registry-dry-run'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check MCP Registry and report readback
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: registry-dry-run
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          CONFIRM_PUBLISH: ${{ inputs.confirm_publish }}
+        run: node .github/release/mcp-recovery.mjs
+
+  registry-only:
+    if: github.ref == 'refs/heads/main' && inputs.mode == 'registry-only'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: framekit-mcp-registry
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check MCP Registry and report readback
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: registry-only
+          APPROVED_TARGET: ${{ vars.MCP_REGISTRY_APPROVED_TARGET }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+          CONFIRM_PUBLISH: ${{ inputs.confirm_publish }}
+        run: node .github/release/mcp-recovery.mjs
+
   inspect:
+    if: inputs.mode != 'registry-dry-run' && inputs.mode != 'registry-only'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     # GitHub restricts draft visibility to push-capable callers. This job
@@ -116,7 +164,7 @@ jobs:
 
   recovery-report:
     name: Report release recovery evidence
-    if: always()
+    if: always() && inputs.mode != 'registry-dry-run' && inputs.mode != 'registry-only'
     needs: [inspect, repair, deployment]
     runs-on: ubuntu-latest
     timeout-minutes: 5

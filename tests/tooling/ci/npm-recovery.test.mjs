@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { load } from 'js-yaml';
 import { validateRecoveryInputs } from '../../../.github/release/recovery-inputs.mjs';
 
 const ref = 'refs/heads/main';
@@ -100,10 +101,12 @@ test('manual workflow grants scoped permissions and never implements a second pu
   assert.match(yaml,/default: false/);
   assert.match(yaml,/cancel-in-progress: false/);
   assert.match(yaml,/group: manual-npm-.*inputs.release_tag/);
-  assert.doesNotMatch(yaml,/id-token|npm publish|NODE_AUTH_TOKEN|NPM_TOKEN|secrets\.|pull_request|push:/);
+  assert.deepEqual(Object.entries(load(yaml).jobs).filter(([, job]) => job.permissions?.['id-token']).map(([id]) => id), ['registry-only']);
+  assert.equal(yaml.match(/id-token: write/g)?.length, 1);
+  assert.doesNotMatch(yaml,/npm publish|NODE_AUTH_TOKEN|NPM_TOKEN|secrets\.|pull_request|push:/);
   assert.equal(yaml.match(/actions: write/g)?.length,1);
   const checkouts = yaml.split('uses: actions/checkout@').slice(1);
-  assert.equal(checkouts.length, 4);
+  assert.equal(checkouts.length, 6);
   for (const checkout of checkouts) assert.match(checkout.split('\n      - ')[0], /persist-credentials: false/);
   assert.match(yaml,/needs.inspect.outputs.mode == 'repair-draft'[\s\S]*bind-draft.mjs --repair-draft/);
   assert.match(yaml,/needs.inspect.outputs.mode == 'publish-npm'.*needs.inspect.outputs.mode == 'resume-release'/);
