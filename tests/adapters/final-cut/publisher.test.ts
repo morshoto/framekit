@@ -6,7 +6,7 @@ import os from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
-import { FcpxmlDocumentAdapter, FinalCutProjectPublisher, parseFinalCutProjectPublishRoute } from "@framekit/final-cut";
+import { FcpxmlDocumentAdapter, FinalCutLiveAdapter, FinalCutProjectPublisher, parseFinalCutProjectPublishRoute } from "@framekit/final-cut";
 import { readPersistedFinalCutPublishJobStatus } from "../../../adapters/final-cut/typescript/src/publisher.js";
 import type { EditorLiveState } from "@framekit/runtime";
 
@@ -1592,7 +1592,10 @@ test("FCPXML publish jobs resume verification without importing twice", async ()
   assert.equal(liveStateCalls, 5);
 });
 
-test("FCPXML publish jobs resume verification after publisher restart", async () => {
+test("FCPXML publish jobs resume verification after publisher restart", () => verifyRestart(false));
+test("fresh library imports once from an explicitly empty Final Cut session", () => verifyRestart(true));
+
+async function verifyRestart(empty: boolean) {
   const directory = await mkdtemp(join(os.tmpdir(), "framekit-publisher-restart-resume-"));
   const sourcePath = join(directory, "project.fcpxml");
   const targetLibraryPath = join(directory, "New Library.fcpbundle");
@@ -1668,7 +1671,7 @@ test("FCPXML publish jobs resume verification after publisher restart", async ()
   };
   const firstPublisher = createPublisherForTest({
     ...publisherOptions,
-    liveState: async () => beforeState,
+    liveState: async () => empty ? bridgeFailure("NO_ACTIVE_SEQUENCE") : beforeState,
   });
   const prepared = await firstPublisher.preparePublish({
     sourceTransactionId: "txn-restart-resume",
@@ -1678,6 +1681,13 @@ test("FCPXML publish jobs resume verification after publisher restart", async ()
   });
   persistedJobId = prepared.jobId;
 
+  if (empty) {
+    for (const code of ["ACTIVE_SEQUENCE_UNAVAILABLE", "FINAL_CUT_LIVE_UNAVAILABLE"]) {
+      const unavailable = createPublisherForTest({ ...publisherOptions, liveState: () => bridgeFailure(code) });
+      assert.equal((await unavailable.executePublishJob(prepared.jobId, true)).state, "awaiting-final-cut");
+      assert.equal(deliveryCalls, 0);
+    }
+  }
   const pending = await firstPublisher.executePublishJob(prepared.jobId, true);
 
   assert.equal(pending.state, "verification-pending");
@@ -1711,6 +1721,7 @@ test("FCPXML publish jobs resume verification after publisher restart", async ()
   const resumed = await restartedPublisher.executePublishJob(prepared.jobId, true, true);
 
   assert.equal(resumed.state, "verified");
+  assert.deepEqual(resumed.result?.activeProject.before, empty ? undefined : beforeState.project);
   await assert.rejects(readFile(deliveryPath, "utf8"), { code: "ENOENT" });
   assert.deepEqual(resumed.createdTarget, {
     kind: "editor.project",
@@ -1724,7 +1735,13 @@ test("FCPXML publish jobs resume verification after publisher restart", async ()
   });
   assert.equal(deliveryCalls, 1, "restart recovery must not dispatch a second import");
   assert.equal(restartedPublisher.getPublishJob(prepared.jobId).state, "verified");
-});
+}
+
+function bridgeFailure(code: string) {
+  return new FinalCutLiveAdapter({
+    request: async ({ id }) => ({ version: 1, id, ok: false, error: { code, message: "no active sequence" } }),
+  }).readLiveState();
+}
 
 async function createCheckpointFailureFixture(prefix: string) {
   const directory = await mkdtemp(join(os.tmpdir(), prefix));
