@@ -3,9 +3,6 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import Ajv from "ajv";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { assertMcpServerVersion } from "./mcp-version.mjs";
 
 const local = JSON.parse(await readFile(new URL("../package.json", import.meta.url)));
@@ -58,6 +55,8 @@ async function get(url, allowMissing = false) {
 }
 
 async function smoke(record) {
+  const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+  const { StdioClientTransport } = await import("@modelcontextprotocol/sdk/client/stdio.js");
   const cwd = await mkdtemp(join(tmpdir(), "framekit-registry-"));
   const client = new Client({ name: "registry-check", version: "1.0.0" });
   try {
@@ -79,6 +78,7 @@ async function smoke(record) {
 }
 
 async function main(version, mode) {
+  const { default: Ajv } = await import("ajv");
   assert.ok(["check", "prepare", "verify"].includes(mode), "Use VERSION check|prepare|verify");
   const pkg = await get("https://registry.npmjs.org/" + encodeURIComponent(local.name) + "/latest");
   const record = candidate(pkg, version);
