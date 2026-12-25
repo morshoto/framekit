@@ -36,7 +36,8 @@ Export a verified MP4, editable FCPXML and storyboard. Report JSON paths includi
 | `--project PROJECT_ID` | Use a saved Framekit project. |
 | `--output NEW_FOLDER` | Create a new folder. Defaults to the project name in the working directory. |
 | `--copy-media` | Copy used sources into Media. By default the XML references external files. |
-| `--check FOLDER` | Use alone to check an exported folder and list media to relink after moving it. |
+| `--check FOLDER` | Check an exported folder and list media to relink after moving it. |
+| `--allow-external-media` | With --check, permit reading external media listed in a trusted reference folder’s Project.json. |
 
 ```sh
 framekit export folder --project PROJECT_ID --output ./Delivery

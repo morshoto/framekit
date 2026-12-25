@@ -1,5 +1,5 @@
 {/* 出荷される MCP ツールスキーマと CLI コマンド定義から自動生成されています。更新するには `pnpm run docs:generate-reference` を実行してください。 */}
-{/* English SHA-256: afc7176733ec118a146fae3fecd8e6af255484c5f47fd26d6ef1cd404152214a */}
+{/* English SHA-256: fb09d87640292cb5425ccd890f56781d90df5bd3e19f519cd583549aa119c62d */}
 
 ## コマンドの実行方法
 
@@ -37,7 +37,8 @@ framekit help
 | `--project PROJECT_ID` | 保存済みの Framekit プロジェクトを指定します。 |
 | `--output NEW_FOLDER` | 新しいフォルダを作成します。既定では作業ディレクトリ内にプロジェクト名を使います。 |
 | `--copy-media` | 使用した素材を Media にコピーします。既定では XML は外部ファイルを参照します。 |
-| `--check FOLDER` | 単独で指定し、移動後のフォルダを検査して再リンクが必要な素材を表示します。 |
+| `--check FOLDER` | 移動後のフォルダを検査して再リンクが必要な素材を表示します。 |
+| `--allow-external-media` | --check と併用し、信頼できる参照フォルダの Project.json に記載された外部メディアの読み取りを許可します。 |
 
 ```sh
 framekit export folder --project PROJECT_ID --output ./Delivery

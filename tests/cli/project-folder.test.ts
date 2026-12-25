@@ -54,6 +54,13 @@ async function fixture(t: TestContext, customize?: (timeline: TimelineIr, root: 
 test("folder defaults reference media and explain broken external links", async t => {
   const { run, source, folder } = await fixture(t);
   const result = await run("--project", "morning");
+  const summary = JSON.parse(await readFile(join(folder, "Project.json"), "utf8"));
+  const records = join(folder, "..", "state", "projects");
+  const render = (await readdir(records)).find(name => name.startsWith("render-") && name.endsWith(".json"));
+  assert.ok(render);
+  const record = JSON.parse(await readFile(join(records, render), "utf8"));
+  assert.equal(summary.movieDigest, record.outcome.verification.artifact.fileDigest);
+  assert.equal(summary.storyboardDigest, createHash("sha256").update(await readFile(result.storyboard)).digest("hex"));
   assert.equal(result.folder, folder);
   assert.equal(result.mode, "reference");
   assert.equal(result.library, join(folder, "First Light.fcpbundle"));
@@ -62,10 +69,13 @@ test("folder defaults reference media and explain broken external links", async 
   assert.equal((await readFile(result.movie)).subarray(4, 8).toString(), "ftyp");
   assert.equal((await readFile(result.storyboard)).subarray(1, 4).toString(), "PNG");
   assert.doesNotMatch(await readFile(result.xml, "utf8"), /unused-private/);
+  await assert.rejects(run("--check", folder), /--allow-external-media/);
+  await assert.rejects(run("--project", "morning", "--allow-external-media"), /Expected/);
+  const checkReferences = () => run("--check", folder, "--allow-external-media");
   for (const file of [result.movie, result.storyboard]) {
     const original = await readFile(file);
     await writeFile(file, "");
-    const changed = await run("--check", folder);
+    const changed = await checkReferences();
     assert.equal(changed.valid, false);
     assert.deepEqual(changed.missingOrChanged, [file]);
     assert.equal(changed.xmlNeedsRelink, false);
@@ -75,16 +85,16 @@ test("folder defaults reference media and explain broken external links", async 
   const changedXml = xml.replace(pathToFileURL(source).href.replaceAll("&", "&amp;"), "file:///missing.mp4");
   assert.notEqual(changedXml, xml);
   await writeFile(result.xml, changedXml);
-  const changed = await run("--check", folder);
+  const changed = await checkReferences();
   assert.equal(changed.valid, false);
   assert.deepEqual(changed.missingOrChanged, [result.xml]);
   assert.equal(changed.xmlNeedsRelink, null);
   await rm(result.xml);
-  assert.equal((await run("--check", folder)).xmlNeedsRelink, null);
+  assert.equal((await checkReferences()).xmlNeedsRelink, null);
   await writeFile(result.xml, xml);
-  assert.equal((await run("--check", folder)).xmlNeedsRelink, false);
+  assert.equal((await checkReferences()).xmlNeedsRelink, false);
   await rm(source);
-  const check = await run("--check", folder);
+  const check = await checkReferences();
   assert.deepEqual(check.relink, [source]);
   assert.equal(check.valid, false);
   assert.equal(check.xmlNeedsRelink, true);
@@ -105,6 +115,15 @@ test("copy mode packages only used media and detects relocation and changed byte
     movie: "First Light.mp4", xml: "First Light.fcpxml", library: "First Light.fcpbundle",
     storyboard: "Storyboard/Overview.png", mediaDirectory: "Media",
   });
+  for (const entry of ["Media", "Storyboard", "Project.json"]) {
+    const original = join(folder, entry);
+    const external = join(root, "outside-" + entry);
+    await rename(original, external);
+    await symlink(external, original);
+    await assert.rejects(run("--check", folder), /Invalid packaged path/);
+    await rm(original);
+    await rename(external, original);
+  }
   await rm(source);
   const alias = join(root, "Alias");
   await symlink(folder, alias, "dir");

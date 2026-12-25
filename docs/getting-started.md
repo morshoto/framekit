@@ -245,7 +245,8 @@ Omit `--output` to use the project name in your working directory.
 
 ```sh
 pnpm run framekit -- export folder --project PROJECT_ID --output ./Delivery
-pnpm run framekit -- export folder --check ./Delivery
+# Review the external paths in Delivery/Project.json before allowing access.
+pnpm run framekit -- export folder --check ./Delivery --allow-external-media
 ```
 
 The JSON summary locates the MP4, editable FCPXML, storyboard PNG and proposed
@@ -256,7 +257,11 @@ may leave a partial folder. Choose a fresh destination to retry.
 
 By default the XML and summary reference external source paths. Add
 `--copy-media` only with permission to share the used sources. Review paths and
-media before sharing. After moving the folder, run `--check` at its new location.
+media before sharing. For a copied folder, run `--check` at its new location
+without `--allow-external-media`. Only use that flag for a trusted reference
+folder after reviewing the paths. The checker rejects symbolic links in place
+of `Project.json`, `Media` or `Storyboard`.
+
 `valid` checks the digests of the sources, XML, movie and storyboard against
 `Project.json`. Missing digests fail validation. If the XML is missing,
 unreadable or changed, `xmlNeedsRelink` is `null` because the current links are
