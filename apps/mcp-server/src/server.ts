@@ -4009,8 +4009,9 @@ function retainedPublishGuidance(job: object, reservationId: string | undefined,
     const message = result.error.message.replace(/; (?:retry this job|bring Final Cut Pro to the front and retry this job|retain this job and resume verification).*$/i, "");
     result.error = { ...result.error, message };
   }
+  const unopened = result.handoff?.automaticOpening && result.delivery && !result.observedTarget;
   const nextAction = result.state === "verified" ? "none"
-    : result.state === "verification-pending" && canVerify ? "confirm-verification" : "inspect";
+    : result.state === "verification-pending" && canVerify && !unopened ? "confirm-verification" : "inspect";
   return {
     ...result, nextAction, retryable: false,
     ...(reservationId ? { recoveryReservation: { status: "recovery-required", reservationId, reason: "native-quiescence-unproven" } } : {}),
