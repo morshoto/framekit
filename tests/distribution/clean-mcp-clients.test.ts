@@ -596,3 +596,14 @@ function client(name: string, clientVersion: string, registrationCommand: string
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
+
+test("Glama maintainers match the GitHub owner of the published package", async () => {
+  const manifest = JSON.parse(await readFile(resolve(repository, "package.json"), "utf8"));
+  const source = new URL(manifest.repository.url);
+  assert.equal(source.origin, "https://github.com");
+  const owner = source.pathname.split("/")[1];
+  assert.equal(manifest.name, `@${owner}/framekit`);
+  const metadata = JSON.parse(await readFile(resolve(repository, "glama.json"), "utf8"));
+  assert.equal(metadata.$schema, "https://glama.ai/mcp/schemas/server.json");
+  assert.deepEqual(metadata.maintainers, [owner]);
+});

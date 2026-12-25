@@ -21,7 +21,7 @@ Framekit helps MCP-compatible AI agents work with video: organize local media, r
 - Render an MP4 and export a versioned FCPXML interchange artifact from a Framekit-owned project without opening Final Cut Pro.
 - Connect supported MCP clients, including Codex and Claude Code.
 
-**Framekit v0.3.2** supports headless editing and file exchange. Use the `@morshoto/framekit/fcpxml` JavaScript API to review explicit clip mappings for [supported FCPXML revisions](./docs/testing.md#reviewed-fcpxml-occurrence-mapping) and publish to a new destination. Keep the earlier revision for restoration.
+**Framekit v0.3.4** supports headless editing and file exchange. Use the `@morshoto/framekit/fcpxml` JavaScript API to review explicit clip mappings for [supported FCPXML revisions](./docs/testing.md#reviewed-fcpxml-occurrence-mapping) and publish to a new destination. Keep the earlier revision for restoration.
 
 This version ships no Workflow Extension. Final Cut import, playback, editability, live round trips and native Undo remain unverified. See [capability boundaries](./docs/architecture.md#headless-and-native-editing).
 
@@ -35,10 +35,10 @@ codex plugin marketplace add morshoto/framekit
 
 For Claude Code, [install the editing skill and headless MCP server together](./docs/getting-started.md#connect-claude-code).
 
-In Codex, open `/plugins`, install **Framekit**, and start a new Codex session. The plugin uses the published package without a repository checkout. For a stdio MCP client pinned to v0.3.2, use this server command after publication:
+In Codex, open `/plugins`, install **Framekit**, and start a new Codex session. The plugin uses the published package without a repository checkout. For a stdio MCP client pinned to v0.3.4, use this server command:
 
 ```sh
-npx -y @morshoto/framekit@0.3.2 mcp --headless
+npx -y @morshoto/framekit@0.3.4 mcp --headless
 ```
 
 Install FFmpeg and ffprobe for local media and rendering. See [installation and other MCP clients](./docs/getting-started.md).
