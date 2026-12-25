@@ -146,6 +146,7 @@ describe("reference docs generator (#801)", () => {
 
   it("renders CLI reference MDX from CLI_COMMANDS and keeps formatCliHelp aligned", () => {
     const helpText = formatCliHelp();
+    assert.match(helpText, /framekit export folder/);
     assert.match(helpText, /framekit connect finalcut/);
     assert.match(helpText, /framekit doctor runtime/);
     assert.match(helpText, /framekit support report/);
