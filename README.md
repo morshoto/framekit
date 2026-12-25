@@ -45,6 +45,8 @@ Install FFmpeg and ffprobe for local media and rendering. See [installation and 
 
 [Your First Video](./apps/docs/content/docs/en/your-first-video.mdx) walks through a reproducible headless example, from preview and approval to MP4 inspection. This image is a frame from an earlier v0.2.6 headless render of the same public-domain source and edit; it is not a Final Cut screenshot. The tutorial records the sample, verification and version details.
 
+[Make a nine-second film from three Blender shots](https://morshoto.github.io/framekit/en/blog/make-your-first-ai-edited-video/).
+
 ![Frame from a headless render of a public-domain animation](./apps/docs/public/images/first-video-cc0-output.png)
 
 For the fuller production workflow, see the [Codex video production runbook](./plugins/framekit/references/tests/codex-video-production-e2e.md). If Framekit is useful to you, consider [giving the project a Star](https://github.com/morshoto/framekit/stargazers).

@@ -300,12 +300,12 @@ test('tutorial and blog discovery link to verified content on mobile', async ({ 
   await page.getByRole('button', { name: 'Open navigation' }).click();
   await page.getByRole('dialog', { name: 'Documentation navigation' }).getByRole('link', { name: 'Blog' }).click();
   await expect(page).toHaveURL(/\/en\/blog\/$/);
-  await page.getByRole('link', { name: /How to make your first AI-edited video/ }).click();
-  await expect(page.getByRole('heading', { level: 1 })).toContainText('AI-edited video');
-  await expect(page.getByRole('link', { name: 'Your First Video' }).first()).toBeVisible();
+  await page.getByRole('link', { name: /Three shots in nine seconds/ }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('Three shots');
+  await expect(page.getByRole('link', { name: 'Three shots in nine seconds' }).first()).toBeVisible();
   await expect(page.getByRole('region', { name: 'Support Framekit on GitHub' }).getByRole('link', { name: /Star on GitHub/ })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.getByRole('button', { name: /^Search docs/ }).click();
-  await page.getByRole('combobox').fill('AI-edited video');
+  await page.getByRole('combobox').fill('Three shots');
   await expect(page.locator('[role=option][href*="/en/blog/make-your-first-ai-edited-video/"]').first()).toBeVisible();
 });

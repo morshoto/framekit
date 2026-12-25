@@ -271,3 +271,55 @@ proof of import, playback, editability or Undo in Final Cut Pro.
 ## If something fails
 
 Check the first failing message and installed versions. If the client reports “Framekit server not found”, run the pinned install command above from the example directory and try the setup again. Missing FFmpeg, an encoder, or a renderer capability can prevent rendering. Use [Troubleshooting](/en/docs/troubleshooting/) for symptom-based checks and the [Error Reference](/en/docs/error-reference/) for coded errors. The MP4 is a headless output; FCPXML is a separate handoff artifact, and neither proves import, playback, or an edit in Final Cut Pro.
+
+## Three shots in nine seconds
+
+This self-contained walkthrough uses the published Framekit 0.3.2 server (commit `96ea66102fa659ad06e966489084172dea3aa5b8`). Start in a new folder, separate from the examples above. The client supplies the shot order and frame ranges directly over MCP. The only interactive prompt asks you to approve that preview. No model selects footage.
+
+### Prepare the three sources
+
+The example uses an original Blender scene and synthesized music. On macOS we used Blender 5.3, Python 3.13 with NumPy, Node.js 22, npm and FFmpeg 9.0.2 with libx264 and ffprobe. Download the [scene](/examples/orrery/orrery.py), [score](/examples/orrery/score.py) and [assembly script](/examples/orrery/build-sources.sh) into the new folder using the filenames shown below. Inspect the scripts first. Rendering the 288 source frames can take several minutes.
+
+```sh
+python3 -m venv .venv
+source .venv/bin/activate
+python3 -m pip install numpy
+mkdir frames
+/Applications/Blender.app/Contents/MacOS/Blender --background --factory-startup --python-exit-code 1 --python orrery.py -- all
+python3 score.py
+bash build-sources.sh
+cd tutorial
+```
+
+The assembly script writes three four-second MP4s and `sources.sha256`. The manifest records the files you generated locally. If you already have the walkthrough’s three clips and manifest, start in their folder with Python and NumPy available.
+
+### Preview and approve
+
+Save [edit.mjs](/examples/orrery/edit.mjs), [deny-connect.cjs](/examples/orrery/deny-connect.cjs) and [verify.py](/examples/orrery/verify.py) beside the MP4s. Review the files, then run these commands.
+
+```sh
+npm install --ignore-scripts @morshoto/framekit@0.3.2 @modelcontextprotocol/sdk@1.32.2
+shasum -a 256 -c sources.sha256
+node edit.mjs
+```
+
+Registration checks each file’s digest and leaves the sequence empty. The preview excludes the end of each range. For example, `[12, 84)` keeps frames 12 through 83. The table lists the first and last frames kept.
+
+| File | Source frames | Timeline frames |
+| --- | --- | --- |
+| wide.mp4 | 12–83 | 0–71 |
+| detail.mp4 | 12–83 | 72–143 |
+| overhead.mp4 | 12–83 | 144–215 |
+
+Check the order, trims and output settings. Type `yes` only to approve this exact preview. Any other answer stops before execution. If the outcome is uncertain, inspect the saved state before retrying. Keep project state private because it contains local paths.
+
+### Check both cuts
+
+Replace `edit-XXXXXX` with the folder printed after rendering. Expect a nine-second 1280 × 720 H.264 video with 216 frames at 24 fps and 48 kHz AAC audio.
+
+```sh
+ffprobe -v error -count_frames -show_entries stream=codec_type,width,height,r_frame_rate,nb_read_frames:format=duration -of json edit-XXXXXX/orrery.mp4
+python3 verify.py edit-XXXXXX
+```
+
+The verifier checks the saved preview, source hashes, frame timing, downscaled images and audio correlation per shot. Play the MP4 and listen at three and six seconds for a continuous melody. The verification covers the headless edit only.
