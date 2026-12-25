@@ -1007,6 +1007,7 @@ test("fresh project readiness explains each gate without disclosing paths or dis
     ["permissions", "unknown", "automation", "unknown"],
     ["existing", "blocked", "destination", "blocked"],
     ["unspecified", "unknown", "destination", "unknown"],
+    ["no-build", "unknown", "loadedBuild", "unknown"],
     ["stale", "blocked", "loadedBuild", "blocked"],
     ["disabled", "blocked", "nativeWrites", "blocked"],
     ["offline", "blocked", "liveProvider", "blocked"],
@@ -1014,7 +1015,7 @@ test("fresh project readiness explains each gate without disclosing paths or dis
     ["pending", "blocked", "retainedOperation", "blocked"],
   ] as const) await t.test(scenario, async () => {
     let probes = 0;
-    const runtime = metadataOnlyRuntime(scenario === "stale" ? { ...extensionFingerprint, commit: "old" } : extensionFingerprint);
+    const runtime = metadataOnlyRuntime(scenario === "no-build" ? null : scenario === "stale" ? { ...extensionFingerprint, commit: "old" } : extensionFingerprint);
     const inspect = runtime.inspectEditor.bind(runtime);
     runtime.inspectEditor = async (...args) => { probes++; return inspect(...args); };
     const reservation = scenario === "pending" ? await guard.beginNative("artifact.publish.execute") : undefined;
@@ -1024,7 +1025,12 @@ test("fresh project readiness explains each gate without disclosing paths or dis
         probes++;
         if (scenario === "empty") throw new NoActiveSequenceError(directory);
         if (scenario === "missing") throw new Error(directory);
-        return (scenario === "incomplete" ? {} : { project: { id: "p" }, sequence: { id: "s" } }) as any;
+        const revision = { id: "r", sequence: 1, timestamp: new Date(0).toISOString() };
+        const frameDuration = { value: "1", timescale: "24" };
+        return scenario === "incomplete" ? { revision } : {
+          revision, project: { id: "p", name: "Project" },
+          sequence: { id: "s", name: "Main", frameDuration, startTime: { value: "0", timescale: "24" }, duration: frameDuration },
+        };
       },
       targetBinding: async () => { throw new Error(directory); },
       readCanonicalSnapshot: async () => { throw new Error(directory); },
@@ -1051,9 +1057,17 @@ test("fresh project readiness explains each gate without disclosing paths or dis
         assert.deepEqual(connection.nativeHandoffReadiness, result);
         if (scenario === "pending") {
           await read("connection.status");
-          await read("editor.native.handoff.readiness", { publishJobId: "some-job" });
+          const job = await read("editor.native.handoff.readiness", { publishJobId: "some-job" });
+          assert.equal(job.status, "blocked");
+          assert.equal(job.operation, undefined);
+          assert.equal(job.targetBinding.available, true);
+          assert.equal(job.reasons[0].code, "FINAL_CUT_CANONICAL_RECOVERY_REQUIRED");
           assert.equal(probes, 0);
           assert.equal((await guard.inspectNativeReservation())?.reservationId, reservation?.reservationId);
+        }
+        if (scenario === "disabled") {
+          assert.equal(result.checks.targetBinding, "ready");
+          assert.equal(result.checks.liveProvider, "ready");
         }
         if (scenario === "stale") assert.match(result.nextAction, /restart/i);
       }, { processMode: "headed", projectPublisher, canonicalRecovery: guard });
