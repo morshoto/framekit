@@ -102,6 +102,23 @@ for _ in 0..<40 {
 stop("Save panel did not close")
 `;
 
+// Run the same selection policy against AX elements and scripted trees.
+export const browserPolicy = String.raw`
+func projectCandidates(_ group: AXUIElement, _ project: String) -> [AXUIElement] {
+    guard value(group,"AXSelected") as? Bool == true else { return [] }
+    let linked = value(group,"AXLinkedUIElements") as? [AXUIElement] ?? []
+    let browsers = linked.filter { item in
+        ["AXGroup","AXScrollArea","AXSplitGroup","AXLayoutArea","AXTable","AXOutline","AXList","AXGrid"].contains(role(item))
+            && ["AXTitle","AXDescription"].contains { ["Browser","Event Browser"].contains(value(item,$0) as? String ?? "") }
+    }
+    guard browsers.count == 1, let browser = browsers.first else { return [] }
+    let containers = find(browser,roles: ["AXTable","AXOutline","AXList","AXGrid"])
+    guard containers.count == 1, let container = containers.first else { return [] }
+    let items = rows(container)
+    return (items.isEmpty ? find(container,roles: ["AXCell","AXLayoutItem","AXListItem"]) : items).filter { matches($0,project) }
+}
+`;
+
 // The target strings are passed as JSON, never interpolated into executable code.
 export const projectOpeningScript = String.raw`
 import Cocoa
@@ -256,23 +273,23 @@ guard libraries.count == 1, let parent = libraries.first else { stop("ambiguous 
 if value(parent,"AXDisclosing") as? Bool == false { setTrue(parent,"AXDisclosing"); Thread.sleep(forTimeInterval: 0.25) }
 let events = (value(parent,"AXDisclosedRows") as? [AXUIElement] ?? []).filter { matches($0,event) }
 guard events.count == 1, let group = events.first else { stop("ambiguous or missing event") }
+${browserPolicy}
+func currentCandidates() -> [AXUIElement] {
+    _ = checkWindows()
+    return projectCandidates(group,project)
+}
 setTrue(group,"AXSelected")
 for _ in 0..<30 {
     Thread.sleep(forTimeInterval: 0.15)
     guard app.isActive, value(group,"AXSelected") as? Bool == true else { stop("event selection changed") }
-    let containers = checkWindows().flatMap { find($0, roles: ["AXTable","AXOutline","AXList","AXGrid"]) }
-    let candidates = containers.flatMap { container -> [AXUIElement] in
-        if role(container) == "AXOutline" && rows(container).contains(where: { CFEqual($0,parent) }) { return [] }
-        let items = rows(container)
-        return (items.isEmpty ? find(container, roles: ["AXCell","AXLayoutItem","AXListItem"]) : items).filter { matches($0,project) }
-    }
+    let candidates = currentCandidates()
     if candidates.count > 1 { stop("ambiguous project") }
     guard let item = candidates.first else { continue }
     _ = AXUIElementPerformAction(item, "AXScrollToVisible" as CFString)
     var actions: CFArray?
     AXUIElementCopyActionNames(item,&actions)
     if (actions as? [String] ?? []).contains("AXOpen") {
-        guard app.isActive, AXUIElementPerformAction(item,"AXOpen" as CFString) == .success else { stop("project open failed") }
+        guard app.isActive, currentCandidates() == [item], AXUIElementPerformAction(item,"AXOpen" as CFString) == .success else { stop("project open failed") }
         exit(0)
     }
     guard let pos = value(item,"AXPosition"), let size = value(item,"AXSize"),
@@ -285,7 +302,7 @@ for _ in 0..<30 {
     for _ in 0..<12 {
         guard let current = hit else { break }
         if CFEqual(current,item) {
-            guard app.isActive, matches(item,project), value(group,"AXSelected") as? Bool == true else { stop("target changed") }
+            guard app.isActive, currentCandidates() == [item] else { stop("target changed") }
             for count in 1...2 {
                 for type in [CGEventType.leftMouseDown, CGEventType.leftMouseUp] {
                     guard let click = CGEvent(mouseEventSource:nil,mouseType:type,mouseCursorPosition:p,mouseButton:.left) else { stop("cannot create click") }
