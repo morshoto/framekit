@@ -29,6 +29,18 @@ test("publisher QA binds the pre-import project, sequence and revision", async (
 test("publisher evidence keeps the overall gate open and excludes private paths", () => {
   const evidence = buildPublisherEvidence({ candidateCommit: "a".repeat(40), artifactDigest: "b".repeat(64), executionId: "execution", job: { jobId: "job", result: { importedDigest: "c".repeat(64), sourceTransactionId: "transaction", createdTarget: { libraryId: "library", eventId: "event", projectId: "project", sequenceId: "sequence", libraryPath: "/private/library" }, semanticReadback: { verified: true }, sourceMediaIntegrity: { unchanged: true, digests: [{ source: "/private/source", sha256: "d".repeat(64) }] } } } });
   assert.equal(evidence.issueVerdict, "NO_GO");
+  const pending = buildPublisherEvidence({
+    job: { jobId: "pending", recoveryReservation: { reservationId: "reserved" }, result: {
+      createdTarget: { projectId: "project", sequenceId: "sequence" },
+      sourceMediaIntegrity: { unchanged: true, digests: [] }, semanticReadback: { verified: true },
+    } },
+    beforeLive: { empty: true }, libraryObserved: true,
+  });
+  assert.equal(pending.issueVerdict, "NO_GO");
+  assert.equal(pending.libraryObserved, true);
+  assert.equal(pending.recoveryReservationId, "reserved");
+  assert.ok(pending.outstanding.includes("native-recovery"));
+  assert.equal(pending.afterLive, undefined);
   assert.equal(evidence.jobId, "job");
   assert.doesNotMatch(JSON.stringify(evidence), /\/private/);
   assert.ok(evidence.outstanding.includes("plugin-and-package-identities"));

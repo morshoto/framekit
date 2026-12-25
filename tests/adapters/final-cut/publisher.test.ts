@@ -1669,8 +1669,29 @@ async function verifyRestart(empty: boolean) {
       libraryPath: targetLibraryPath,
     }),
   };
+  if (empty) {
+    for (const changeAt of [1, 2]) {
+      let reads = 0;
+      const guarded = createPublisherForTest({
+        ...publisherOptions, requireEmptySession: true,
+        liveState: async () => ++reads >= changeAt ? beforeState : bridgeFailure("NO_ACTIVE_SEQUENCE"),
+      });
+      const approval = await guarded.preparePublish({
+        artifactPath: sourcePath, artifactDigest: digest(source), sourceTransactionId: "txn-empty", targetLibraryPath,
+      });
+      const restarted = createPublisherForTest({
+        ...publisherOptions,
+        liveState: async () => ++reads >= changeAt ? beforeState : bridgeFailure("NO_ACTIVE_SEQUENCE"),
+      });
+      persistedJobId = approval.jobId;
+      const blocked = await restarted.executePublishJob(approval.jobId, true);
+      assert.equal(blocked.error?.code, "PUBLISH_BASELINE_MISMATCH");
+      assert.equal(deliveryCalls, 0);
+    }
+  }
   const firstPublisher = createPublisherForTest({
     ...publisherOptions,
+    requireEmptySession: empty,
     liveState: async () => empty ? bridgeFailure("NO_ACTIVE_SEQUENCE") : beforeState,
   });
   const prepared = await firstPublisher.preparePublish({

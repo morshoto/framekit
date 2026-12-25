@@ -965,8 +965,11 @@ test("headed handoff reports a stale bridge before reservation and resumes the s
   try {
     await withClient(metadataOnlyRuntime(fingerprint), async (client) => {
       const status = JSON.parse(textFrom(await client.callTool({ name: "connection.status", arguments: {} })));
-      assert.equal(status.state, "unavailable");
-      assert.equal(status.lastError.code, "FRAMEKIT_BUILD_ALIGNMENT_MISMATCH");
+      assert.equal(status.state, "ready");
+      assert.equal(status.capabilities.families.connection.status.available, true);
+      assert.equal(status.preflight.capabilities.connection.status.available, true);
+      assert.equal(status.nativeHandoffReadiness.status, "blocked");
+      assert.equal(status.nativeHandoffReadiness.reasons[0].code, "FRAMEKIT_BUILD_ALIGNMENT_MISMATCH");
       assert.equal(status.capabilities.editor.artifactPublish, false);
       assert.equal(status.preflight.nativeHandoffReadiness.status, "blocked");
       const execute = () => client.callTool({
