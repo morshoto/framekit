@@ -107,7 +107,8 @@ if [[ "$successful_run_count" == 0 && "$scope" == artifact-only && -n "$tag_comm
   run_ids=$(gh api --paginate "repos/$repo/actions/workflows/release.yml/runs?per_page=100" \
     --jq ".workflow_runs[] | select(.head_branch == \"main\" and .event == \"workflow_dispatch\" and
       .status == \"completed\" and .conclusion == \"success\" and
-      (.display_title == \"Release $tag\" or .display_title == \"Resume pending release\")) | .id")
+      (.display_title == \"Release $tag\" or .display_title == \"Resume pending release\" or
+       (.display_title | startswith(\"Recovery resume-release $tag caller \")))) | .id")
   while read -r run_id; do
     [[ "$run_id" =~ ^[0-9]+$ ]] || continue
     if gh run download "$run_id" --repo "$repo" --name "release-provenance-$run_id" --dir "$recovery_dir/$run_id" &&

@@ -202,7 +202,9 @@ native assets and upload any missing checksum for a verified archive.
 Keep the original run and its artifacts available while a release is pending.
 
 After successful provenance verification, minor and major releases trigger the
-independent **Release milestone report** workflow. To recover a report failure
+independent **Release milestone report** workflow. Download the report from
+the workflow run’s `milestone-report-<tag>` artifact. Only full releases also
+receive report attachments on GitHub. To recover a report failure
 or a failed report dispatch, open that workflow, select **Run workflow** on
 `main`, and enter the published tag. Report failures leave deployment
 successful.

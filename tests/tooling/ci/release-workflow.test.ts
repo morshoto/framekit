@@ -864,7 +864,7 @@ case "$*" in
   "run list"*"--commit"*) echo '[]' ;;
   # The matching recovery is on the next page after unrelated dispatches.
   "run list"*"--limit 30"*) echo 56 ;;
-  "api --paginate repos/mock/project/actions/workflows/release.yml/runs?per_page=100"*"Resume pending release"*) echo 56; echo 42 ;;
+  "api --paginate repos/mock/project/actions/workflows/release.yml/runs?per_page=100"*"Resume pending release"*"Recovery resume-release v0.3.3 caller "*) echo 56; echo 42 ;;
   "run download"*)
     for dir in "$@"; do :; done
     mkdir -p "$dir"
@@ -884,5 +884,6 @@ esac
 	assert.equal(result.status, 0, result.stderr);
 	assert.match(result.stdout, /PASS recovery_run=42/);
 	assert.notEqual(run({ nativePackagingResult: 'success' }).status, 0);
+	assert.notEqual(run({ workflowRun: { databaseId: 41, checkedOutTagSha: sha } }).status, 0);
 	assert.notEqual(run({}, [{ name: 'old.zip' }]).status, 0);
 });
