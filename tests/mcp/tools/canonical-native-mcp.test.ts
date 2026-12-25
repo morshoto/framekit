@@ -2764,6 +2764,40 @@ test("unguarded native Undo errors prohibit replay and require fresh approval", 
   }
 });
 
+test("publish restart correlates the guarded attempt without authorizing recovery", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-publish-correlated-"));
+  const source = '<fcpxml version="1.11"><library><event><project uid="p" name="Project"><sequence uid="s" name="Main" /></project></event></library></fcpxml>';
+  const sourcePath = join(directory, "source.fcpxml");
+  const publishJobsDirectory = join(directory, "jobs");
+  await writeFile(sourcePath, source);
+  const guard = new FileCanonicalRecoveryGuard(join(directory, "pending.json"));
+  const publisher = new FinalCutProjectPublisher({
+    enabled: true, sourcePath, publishJobsDirectory,
+    executor: async () => "sent",
+    liveState: async () => ({ revision: { id: "before", sequence: 1, timestamp: new Date(0).toISOString() } }),
+    targetBinding: async () => { throw new Error("no verification authorized"); },
+    readCanonicalSnapshot: async () => { throw new Error("no verification authorized"); },
+  });
+  // The fixture sender has no headed editor dependency.
+  publisher.executionMode = () => "background-capable";
+  const job = await publisher.preparePublish({ sourceTransactionId: "txn", artifactPath: sourcePath,
+    artifactDigest: createHash("sha256").update(source).digest("hex"), targetLibraryPath: join(directory, "New.fcpbundle") });
+  const { client, server } = await connect(createRuntime([]), { canonicalRecovery: guard, projectPublisher: publisher });
+  try {
+    const result = await client.callTool({ name: "artifact.publish.execute", arguments: { jobId: job.jobId, confirm: true } });
+    assert.equal(result.isError ?? false, false, textFrom(result));
+    const observed = await guard.inspectNativeRecoveryEvidence();
+    const stored = new FinalCutProjectPublisher({ publishJobsDirectory }).getPublishJob(job.jobId);
+    assert.ok(observed.reservation?.dispatchId);
+    assert.equal(stored.reconciliation?.dispatchId, observed.reservation.dispatchId);
+    assert.equal(stored.reconciliation?.nativeReservationId, observed.reservation.reservationId);
+    assert.equal(stored.reconciliation?.recoveryEligibility, "unavailable");
+    await assert.rejects(guard.assertClear(), /RECOVERY_REQUIRED/);
+  } finally {
+    await client.close(); await server.close(); await rm(directory, { recursive: true, force: true });
+  }
+});
+
 for (const acknowledged of [false, true]) {
   test(`publish guidance survives restart after ${acknowledged ? "delivery and opening failure" : "unavailable active sequence"}`, async (t) => {
     const directory = await mkdtemp(join(tmpdir(), "framekit-publish-guidance-"));
