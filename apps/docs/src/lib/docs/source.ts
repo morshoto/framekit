@@ -18,7 +18,7 @@ const pages: Page[] = [
   } },
   { slug: 'installation', section: 'getting-started', order: 1, translations: {
     en: { title: 'Installation', description: 'Install Framekit and prepare your environment.', status: 'ready' },
-    ja: { title: 'インストール', description: '必要な環境を確認し、Framekit をインストールします。', status: 'ready', translatedFrom: '8a5e8edf79d75cd3f73c7700e905f84c56241748926458db2a7720119cfe91a0' },
+    ja: { title: 'インストール', description: '必要な環境を確認し、Framekit をインストールします。', status: 'ready', translatedFrom: 'ba162eb482f397f17036470fc0077b12f0f88b56c38126d92e5c12e8b32760ff' },
   } },
   { slug: 'quick-start', section: 'getting-started', order: 2, translations: {
     en: { title: 'Quick Start', description: 'Connect an MCP client and inspect your editing capabilities.', status: 'ready' },
