@@ -15,6 +15,8 @@ interface Manifest {
   files: ReturnType<typeof relativeFiles>;
   mode: "copy" | "reference";
   media: { path: string; digest: string }[];
+  movieDigest: string;
+  storyboardDigest: string;
   xmlDigest: string;
   xmlFolder?: string;
 }
@@ -61,9 +63,11 @@ async function check(folder: string) {
     if (!matches || matches !== expected) missingOrChanged.push(source);
     if (relocated || !matches || matches !== expected) relink.push(source);
   }
-  for (const file of [files.movie, files.storyboard, files.xml]) {
-    if (!await lstat(file).then(stat => stat.isFile(), () => false)
-      || (file === files.xml && await digest(file) !== data.xmlDigest)) missingOrChanged.push(file);
+  for (const [file, expected] of [
+    [files.movie, data.movieDigest], [files.storyboard, data.storyboardDigest], [files.xml, data.xmlDigest],
+  ] as const) {
+    const actual = await digest(file).catch(() => undefined);
+    if (!actual || actual !== expected) missingOrChanged.push(file);
   }
   const libraryExists = await lstat(files.library).then(stat => stat.isDirectory(), () => false);
   return { ...files, mode: data.mode, libraryExists, valid: !missingOrChanged.length, missingOrChanged, xmlNeedsRelink: relink.length > 0, relink };
@@ -114,6 +118,7 @@ async function create(project: string, output: string | undefined, copy: boolean
   await writeFile(files.xml, xml, { flag: "wx" });
   const manifest: Manifest = {
     version: 1, name, files: relativeFiles(name), mode: copy ? "copy" : "reference", media,
+    movieDigest: await digest(files.movie), storyboardDigest: await digest(files.storyboard),
     xmlDigest: createHash("sha256").update(xml).digest("hex"), ...(copy && { xmlFolder: folder }),
   };
   await writeFile(join(folder, "Project.json"), JSON.stringify(manifest, null, 2) + "\n", { flag: "wx" });

@@ -58,6 +58,15 @@ test("folder defaults reference media and explain broken external links", async 
   assert.equal((await readFile(result.movie)).subarray(4, 8).toString(), "ftyp");
   assert.equal((await readFile(result.storyboard)).subarray(1, 4).toString(), "PNG");
   assert.doesNotMatch(await readFile(result.xml, "utf8"), /unused-private/);
+  for (const file of [result.movie, result.storyboard]) {
+    const original = await readFile(file);
+    await writeFile(file, "");
+    const changed = await run("--check", folder);
+    assert.equal(changed.valid, false);
+    assert.deepEqual(changed.missingOrChanged, [file]);
+    assert.equal(changed.xmlNeedsRelink, false);
+    await writeFile(file, original);
+  }
   await rm(source);
   const check = await run("--check", folder);
   assert.deepEqual(check.relink, [source]);

@@ -256,8 +256,8 @@ may leave a partial folder. Choose a fresh destination to retry.
 By default the XML and summary reference external source paths. Add
 `--copy-media` only with permission to share the used sources. Review paths and
 media before sharing. After moving the folder, run `--check` at its new location.
-`valid` checks source digests, XML integrity and the presence of the movie and
-storyboard. Even when the bytes match, absolute XML links may still point to the
+`valid` checks the digests of the sources, XML, movie and storyboard against
+`Project.json`. Missing digests fail validation. Even when the bytes match, absolute XML links may still point to the
 old folder. Use `relink` to locate the affected files in Final Cut Pro and
 verify playback there. A folder check cannot confirm native relinking.
 
