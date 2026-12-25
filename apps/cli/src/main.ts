@@ -197,8 +197,8 @@ export const CLI_COMMANDS: readonly CliCommandDefinition[] = Object.freeze([
       },
       {
         flag: "--headless",
-        description: "Start the live backend in headless mode with native writes disabled.",
-        jaDescription: "ネイティブ書き込みを無効にしてライブバックエンドをヘッドレスモードで起動します。",
+        description: "Disable native writes and leave the bridge disconnected unless FRAMEKIT_AUTO_CONNECT=1. Cannot be combined with --development.",
+        jaDescription: "ネイティブ書き込みを無効にします。FRAMEKIT_AUTO_CONNECT=1 を指定した場合だけブリッジに接続します。--development と併用できません。",
       },
       {
         flag: "--development",
@@ -335,6 +335,9 @@ export async function runMcp(args: string[], dependencies: McpStartupDependencie
   if (headless && editor !== "final-cut-live") {
     throw new Error("Usage: --headless is only supported with --editor final-cut-live");
   }
+  if (headless && development) {
+    throw new Error("Usage: --headless cannot be combined with --development");
+  }
   if (development && editor !== "final-cut-live") {
     throw new Error("Usage: --development is only supported with --editor final-cut-live");
   }
@@ -356,7 +359,7 @@ export async function runMcp(args: string[], dependencies: McpStartupDependencie
         ? {
             FRAMEKIT_FINAL_CUT_HEADLESS: "1",
             FRAMEKIT_FINAL_CUT_NATIVE_WRITES: "0",
-            FRAMEKIT_AUTO_CONNECT: "1",
+            FRAMEKIT_AUTO_CONNECT: process.env.FRAMEKIT_AUTO_CONNECT === "1" ? "1" : "0",
           }
         : {}),
     },

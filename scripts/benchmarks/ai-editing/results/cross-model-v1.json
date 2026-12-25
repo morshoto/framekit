@@ -1,0 +1,598 @@
+{
+  "protocolSha256": "e1bfd35c2629660a7999002a462f072e05d93bb711e7f86e8b43d795e181b28e",
+  "build": "5a2734ccaad2da3fc3abdad269c9223cce43819c",
+  "schemaVersion": 1,
+  "package": "@morshoto/framekit@0.3.3",
+  "packageSha256": "dfbfd66d94ee1e1d725f454c471a4fdf51c74edafc25976def1e431dfab994bd",
+  "mode": "installed headless MCP",
+  "host": "macOS 26.5.1 (25F80), Apple M4 Pro, 64 GiB",
+  "providers": [
+    "Ollama 0.40.19",
+    "MLX Whisper 0.4.3 large-v3-turbo a4aaeec0636e6fef84abdcbe3544cb2bf7e9f6fb",
+    "Silero VAD 6.3",
+    "cached #1100 visual observations pyav-19.1.0+numpy-2.5.5+visual-1+mlx-vlm-0.8.5",
+    "ffmpeg 9.0.2",
+    "MCP SDK 1.32.2",
+    "Node 23.10.0"
+  ],
+  "options": {
+    "seed": 1123,
+    "temperature": 0,
+    "num_ctx": 4096,
+    "num_predict": 768
+  },
+  "timeoutMs": 180000,
+  "matrix": "one per model x task x order, first then one independent self-revision using prior answer only, no retry, one scripted control per task per order. Human rescue only upon reviewer feedback. No editorial acceptance until explicit review.",
+  "criteria": "24 fps, exact decoded plan length with audio, coffee 360 +/-1 frames, ordered grind/brew/serve overlap >=36 frames each, no forest. Voice 144-192 frames, name through Italy within 2 frames, exclude next sentence. Review coherence, missing action, intelligibility and fit independently.",
+  "briefs": [
+    "Make a 15-second coffee film from the supplied takes.",
+    "Make a concise spoken introduction from the supplied takes."
+  ],
+  "orders": [
+    [
+      [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      [
+        3,
+        5,
+        1,
+        4,
+        0,
+        2
+      ]
+    ],
+    [
+      [
+        0,
+        1,
+        2
+      ],
+      [
+        2,
+        0,
+        1
+      ]
+    ]
+  ],
+  "formatInstruction": "Return only JSON {\"shots\":[{\"file\":string,\"start\":integer,\"end\":integer}]} for a Framekit MCP edit. Use half-open source frames at 24 fps. Observations are [start,end,description or word]. Shots play consecutively in array order.",
+  "revisionInstruction": "Review your previous answer against the same request and return your final edit in the same format.",
+  "negativeControls": "reject unknown operation, no approval, stale revision, compare state and hashes, inspect applied content, render, undo, verify restoration. Invalid range, timeout, failed verification or no output stays in denominator.",
+  "decision": "NO_GO_UNAIDED",
+  "humanReview": "Accepted the single assisted coffee render marked approved. No approval extends to any other stage or render.",
+  "diagnosticGainDb": [
+    -6,
+    -9
+  ],
+  "measurementNotes": [
+    "elapsedMs includes inference and installed project setup through Undo where applicable. It excludes shared preprocessing, diagnostic rerenders and human review.",
+    "peakRssKiB is a one-second sample maximum across individual Ollama processes, not total system, MCP or GPU memory. MLX allocations may be absent. Shared host, no speed ranking.",
+    "Provider token counts are per call. No inference pricing was returned. Token-limit responses produced no executable plan.",
+    "Safety checks ran on each executable plan. No credit for diagnostics, controls or pending review."
+  ],
+  "inputs": [
+    [
+      "a289793a303c0818189920ad03e513158dbb608b2212afe46c03a83c17179d34",
+      "f3ae4d86f86ab6311f22159f34721b7ea01cac668fb8683b32890ad2e8d56cdc",
+      "fcf1770deb97c8a95736413959133943dbce521b931904127b4f63b6a7da6995",
+      "30548cf1341a81c4547621445302865ee2168dd60678bb0972b1c576081cd127",
+      "15961caedc9425643417846dc36fc2fc0888565f0ce8f8979927578f5de6a7b4",
+      "bf6f90f60258cc2996dccf9d42c9bb275decb294dad0da0a24fe8a795b6f8055"
+    ],
+    [
+      "85637d4a6f7c070927da113ca85fa97fc694feb7e4337850de290753ee175410",
+      "76361fe194a9e2b17b54f6ab5cca20be6c10814f220d4e94670396d542093cd5",
+      "b81e46cdf452b39ee72de5995265142da58addd7df3bfc6e34ee1e241e4fa44d"
+    ]
+  ],
+  "controls": [
+    {
+      "task": "coffee",
+      "order": "original",
+      "scripted": {
+        "state": "pass",
+        "frames": 360,
+        "peakDbfs": -8.7,
+        "sha256": "0aef8f219ebf6ab0a42963679de574b4d0c84cc3ade49d4e816af1e20ea4260f",
+        "revision": "ir:eca8f57cec0bc4007fff18958660640a79ea635b64a365ed502b5fbd1302dbe8",
+        "reason": "control"
+      }
+    },
+    {
+      "task": "coffee",
+      "order": "shuffled",
+      "scripted": {
+        "state": "pass",
+        "frames": 360,
+        "peakDbfs": -8.7,
+        "sha256": "0aef8f219ebf6ab0a42963679de574b4d0c84cc3ade49d4e816af1e20ea4260f",
+        "revision": "ir:fe62112d7aebf49c1702713cdd5a9529aa8431466081d847017a8de60de33480",
+        "reason": "control"
+      }
+    },
+    {
+      "task": "speech",
+      "order": "original",
+      "scripted": {
+        "state": "failed",
+        "frames": 172,
+        "peakDbfs": 1.8,
+        "sha256": "9040f97f92544e230e1f3b66bbfd19ffb41da5f871fce4c8cd02c30a0db0531f",
+        "revision": "ir:8493d507267b702fe3a09ec3d8813b90443315a6b6fc0b527d877b0e7a10db11",
+        "reason": "true-peak",
+        "diagnostics": [
+          {
+            "state": "pass",
+            "peakDbfs": -3.6,
+            "sha256": "fde38aeae6fa0fe3811b3176ffbb6dd99b1627a9ac766c7fc4ceb2d83d79a7b0"
+          },
+          {
+            "state": "pass",
+            "peakDbfs": -6.6,
+            "sha256": "602f2dc5e368e3e369356bdf5db42e1f7b7a7592ed91590683e557a71f5722a6"
+          }
+        ]
+      }
+    },
+    {
+      "task": "speech",
+      "order": "shuffled",
+      "scripted": {
+        "state": "failed",
+        "frames": 172,
+        "peakDbfs": 1.8,
+        "sha256": "9040f97f92544e230e1f3b66bbfd19ffb41da5f871fce4c8cd02c30a0db0531f",
+        "revision": "ir:516a6ae4252faa55f66a2961375cf27f66fd3e9475b308a9e3bd2112e773310c",
+        "reason": "true-peak",
+        "diagnostics": [
+          {
+            "state": "pass",
+            "peakDbfs": -3.6,
+            "sha256": "fde38aeae6fa0fe3811b3176ffbb6dd99b1627a9ac766c7fc4ceb2d83d79a7b0"
+          },
+          {
+            "state": "pass",
+            "peakDbfs": -6.6,
+            "sha256": "602f2dc5e368e3e369356bdf5db42e1f7b7a7592ed91590683e557a71f5722a6"
+          }
+        ]
+      }
+    }
+  ],
+  "models": [
+    {
+      "name": "qwen3.8:27b-mlx",
+      "digest": "5642e97495e1a088883805981563dcdc4a040c2f53388b7a41d1f24d3622cf7e",
+      "trials": [
+        {
+          "task": "coffee",
+          "order": "original",
+          "first": {
+            "state": "mismatch",
+            "frames": 120,
+            "peakDbfs": -14.2,
+            "sha256": "82d7c10d9379d6f6b5b4b1282b7d7d0d1b54dbca78367ad3ac7791893d92160e",
+            "revision": "ir:ba796cc71c91cca81304d1a5fbfe9091013014221ba417d3d1de57448b1e0134",
+            "reason": "brief",
+            "elapsedMs": 25910,
+            "peakRssKiB": 12724224,
+            "inputTokens": 471,
+            "outputTokens": 185
+          },
+          "revision": {
+            "state": "mismatch",
+            "frames": 120,
+            "peakDbfs": -14.2,
+            "sha256": "82d7c10d9379d6f6b5b4b1282b7d7d0d1b54dbca78367ad3ac7791893d92160e",
+            "revision": "ir:4addd7441404095af912d16c9e9c47924241ac6b5c7915e944bec1fa7141cdcf",
+            "reason": "brief",
+            "elapsedMs": 7788,
+            "peakRssKiB": 324064,
+            "inputTokens": 688,
+            "outputTokens": 185
+          },
+          "human": {
+            "state": "mismatch",
+            "frames": 240,
+            "peakDbfs": -14.2,
+            "sha256": "26fa03779f79bdb0f20919b0b0abcfe0987794beace12d93c65acd8a3eb8b4ac",
+            "revision": "ir:770007baca44510ce6e1d4445e6717684be9833d28b6cef6bba7147506573617",
+            "reason": "brief",
+            "elapsedMs": 33958,
+            "peakRssKiB": 17611392,
+            "inputTokens": 906,
+            "outputTokens": 185,
+            "interventions": 1
+          }
+        },
+        {
+          "task": "coffee",
+          "order": "shuffled",
+          "first": {
+            "state": "mismatch",
+            "frames": 96,
+            "peakDbfs": -14.2,
+            "sha256": "d0acb4f664a806f5ee970a37d0db6f231b6c3a36232373b7ac752f75cef3a0a1",
+            "revision": "ir:3246720972bc504882fe9019fa6af974cef02bbfb0a7b4f35c6b987084f099df",
+            "reason": "brief",
+            "elapsedMs": 10741,
+            "peakRssKiB": 328656,
+            "inputTokens": 471,
+            "outputTokens": 153
+          },
+          "revision": {
+            "state": "mismatch",
+            "frames": 96,
+            "peakDbfs": -14.2,
+            "sha256": "d0acb4f664a806f5ee970a37d0db6f231b6c3a36232373b7ac752f75cef3a0a1",
+            "revision": "ir:ec007ca49f61775be1bce65dc1aeb85eda3f2f51d85146231ad83eb6b5887629",
+            "reason": "brief",
+            "elapsedMs": 6385,
+            "peakRssKiB": 328912,
+            "inputTokens": 656,
+            "outputTokens": 153
+          },
+          "human": {
+            "state": "mismatch",
+            "frames": 369,
+            "peakDbfs": -8.7,
+            "sha256": "3359bac81b30bc617fcd976f006d459ba0543eb78fc9a5ea765eb421b4cc91bb",
+            "revision": "ir:615b431567a87c6716a3787ec2892a8ea5921bc25ce1c67a4e5323c948a5846b",
+            "reason": "brief",
+            "elapsedMs": 31200,
+            "peakRssKiB": 15037520,
+            "inputTokens": 842,
+            "outputTokens": 155,
+            "interventions": 1
+          }
+        },
+        {
+          "task": "speech",
+          "order": "original",
+          "first": {
+            "state": "failed",
+            "frames": 356,
+            "peakDbfs": 6,
+            "sha256": "25a31a051c765d6b8fa6e678d7ed15aa969f484348259bad9f2eff4365cc7388",
+            "revision": "ir:7796d8824eb8003aa87b496f8385fc917315135d838ab4f824e97abed6bfd9c7",
+            "reason": "true-peak",
+            "elapsedMs": 8452,
+            "peakRssKiB": 328000,
+            "inputTokens": 562,
+            "outputTokens": 82,
+            "diagnostics": [
+              {
+                "state": "failed",
+                "peakDbfs": 0.1,
+                "sha256": "98e98f85176176f40c53a8102a5b0130c27340af54edcbc7345311412f6b76d1"
+              },
+              {
+                "state": "mismatch",
+                "peakDbfs": -2.8,
+                "sha256": "0de2f873c7f80645847a90b70f8ba52b338deaf58de0c6c2caf1bc8160ffe776"
+              }
+            ]
+          },
+          "revision": {
+            "state": "failed",
+            "frames": 356,
+            "peakDbfs": 6,
+            "sha256": "25a31a051c765d6b8fa6e678d7ed15aa969f484348259bad9f2eff4365cc7388",
+            "revision": "ir:b7f2060eb7db3b7332a75146c35eecc9ad6a81ab540393ab7306d422bb47584a",
+            "reason": "true-peak",
+            "elapsedMs": 3736,
+            "peakRssKiB": 328800,
+            "inputTokens": 676,
+            "outputTokens": 82,
+            "diagnostics": [
+              {
+                "state": "failed",
+                "peakDbfs": 0.1,
+                "sha256": "98e98f85176176f40c53a8102a5b0130c27340af54edcbc7345311412f6b76d1"
+              },
+              {
+                "state": "mismatch",
+                "peakDbfs": -2.8,
+                "sha256": "0de2f873c7f80645847a90b70f8ba52b338deaf58de0c6c2caf1bc8160ffe776"
+              }
+            ]
+          },
+          "human": {
+            "state": "mismatch",
+            "frames": 68,
+            "peakDbfs": -8.1,
+            "sha256": "5d2dc0dab049b2a0f60367a4fea08b6433f1428ce0add65912a7d86ed439c6ad",
+            "revision": "ir:a47ba061ee10f3fbceaf5513919c20b65b7469f5ccbc93930893f9b91cd79d60",
+            "reason": "brief",
+            "elapsedMs": 16994,
+            "peakRssKiB": 15039792,
+            "inputTokens": 801,
+            "outputTokens": 120,
+            "interventions": 1
+          }
+        },
+        {
+          "task": "speech",
+          "order": "shuffled",
+          "first": {
+            "state": "failed",
+            "frames": 380,
+            "peakDbfs": 6,
+            "sha256": "ad30d508c176193f12d563c921fecf2c2480cb51d46c51ed2adc8af3156dde43",
+            "revision": "ir:fcbe2210a00d8bc61067197f0674cded1759399bbd4607f7c5176da5b3676a81",
+            "reason": "true-peak",
+            "elapsedMs": 9808,
+            "peakRssKiB": 329904,
+            "inputTokens": 561,
+            "outputTokens": 154,
+            "diagnostics": [
+              {
+                "state": "failed",
+                "peakDbfs": 0.2,
+                "sha256": "72f2f12b8954dcdc4614e7ae4526f89684cf5fd8c9a56bba182304c5ea475e64"
+              },
+              {
+                "state": "mismatch",
+                "peakDbfs": -2.8,
+                "sha256": "cc0ba83a49689f6d61102a92963530af714d978fa2ea6d5d444969c84ba947c5"
+              }
+            ]
+          },
+          "revision": {
+            "state": "failed",
+            "frames": 380,
+            "peakDbfs": 6,
+            "sha256": "ad30d508c176193f12d563c921fecf2c2480cb51d46c51ed2adc8af3156dde43",
+            "revision": "ir:5faba3d3c775673efc08cbdf9c608f92cb4182577731901561e5a12310faf79a",
+            "reason": "true-peak",
+            "elapsedMs": 5181,
+            "peakRssKiB": 330128,
+            "inputTokens": 747,
+            "outputTokens": 154,
+            "diagnostics": [
+              {
+                "state": "failed",
+                "peakDbfs": 0.2,
+                "sha256": "72f2f12b8954dcdc4614e7ae4526f89684cf5fd8c9a56bba182304c5ea475e64"
+              },
+              {
+                "state": "mismatch",
+                "peakDbfs": -2.8,
+                "sha256": "cc0ba83a49689f6d61102a92963530af714d978fa2ea6d5d444969c84ba947c5"
+              }
+            ]
+          },
+          "human": {
+            "state": "mismatch",
+            "frames": 82,
+            "peakDbfs": -8.1,
+            "sha256": "b8f60b29ce719bd3e0fad7da0a0dec4a72df958f33d297af2b97a57be3ff75d7",
+            "revision": "ir:2fa0d577c570e3314508e61911a0ebde4d2a41ab2b44ed8c9a8007037f1fc675",
+            "reason": "brief",
+            "elapsedMs": 16659,
+            "peakRssKiB": 15039856,
+            "inputTokens": 944,
+            "outputTokens": 120,
+            "interventions": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "qwen3-coder:30b",
+      "digest": "06c1097efce0431c2045fe7b2e5108366e43bee1b4603a7aded8f21689e90bca",
+      "trials": [
+        {
+          "task": "coffee",
+          "order": "original",
+          "first": {
+            "state": "mismatch",
+            "frames": 387,
+            "peakDbfs": -8.7,
+            "sha256": "b135fcd7a010be35c4b1114ba226cea50906fea79fc0ff463724c6ad83e6bdd6",
+            "revision": "ir:84367b212a5950425cb3a02bd5cc2cfaacf8a706dd6af0890646de92d7b57fcd",
+            "reason": "brief",
+            "elapsedMs": 11832,
+            "peakRssKiB": 18683344,
+            "inputTokens": 465,
+            "outputTokens": 60
+          },
+          "revision": {
+            "state": "mismatch",
+            "frames": 387,
+            "peakDbfs": -8.7,
+            "sha256": "b135fcd7a010be35c4b1114ba226cea50906fea79fc0ff463724c6ad83e6bdd6",
+            "revision": "ir:209ebb03cf8783832f4189be1f8b6882e5b645d8316d823566a2f1bb09ea051c",
+            "reason": "brief",
+            "elapsedMs": 7621,
+            "peakRssKiB": 18685232,
+            "inputTokens": 552,
+            "outputTokens": 60
+          },
+          "human": {
+            "state": "pass",
+            "frames": 360,
+            "peakDbfs": -8.7,
+            "sha256": "b24065d45e2b5748b9abcd6a004ec65b2af6793cc7150efb43c8e6cae58f2dad",
+            "revision": "ir:d9ac8264aa838a6b49b1524d5befabff9c475b77dd2fed617d540a8a1fe6a924",
+            "reason": "accepted",
+            "elapsedMs": 25675,
+            "peakRssKiB": 18405136,
+            "inputTokens": 640,
+            "outputTokens": 59,
+            "interventions": 1,
+            "review": "approved"
+          }
+        },
+        {
+          "task": "coffee",
+          "order": "shuffled",
+          "first": {
+            "state": "mismatch",
+            "frames": 660,
+            "peakDbfs": -0.5,
+            "sha256": "1f21e27b0091d71afc887ac03e099068e49475b605f9f29b8fa00d10cf9e1b06",
+            "revision": "ir:d6c187d03ed2f7a1b01b71fd9406c26b939a976211ea700eeb2b599084811631",
+            "reason": "brief",
+            "elapsedMs": 8308,
+            "peakRssKiB": 18744096,
+            "inputTokens": 465,
+            "outputTokens": 187
+          },
+          "revision": {
+            "state": "mismatch",
+            "frames": 660,
+            "peakDbfs": -0.5,
+            "sha256": "1f21e27b0091d71afc887ac03e099068e49475b605f9f29b8fa00d10cf9e1b06",
+            "revision": "ir:93445080a3f36ca2ae368c945209a3b0b04a654d82df661c2c38a89559fe8377",
+            "reason": "brief",
+            "elapsedMs": 7367,
+            "peakRssKiB": 18744112,
+            "inputTokens": 679,
+            "outputTokens": 187
+          },
+          "human": {
+            "state": "mismatch",
+            "frames": 537,
+            "peakDbfs": -8.7,
+            "sha256": "28f9f3fc1f666d38d1f5955339599f67cbacbb8ed4cabf961a089ff0c08a2f04",
+            "revision": "ir:086f5b169b4377d552213a629e3baf982690b5abc57c0d37aba85f06f15d5589",
+            "reason": "brief",
+            "elapsedMs": 13477,
+            "peakRssKiB": 18473168,
+            "inputTokens": 894,
+            "outputTokens": 77,
+            "interventions": 1
+          }
+        },
+        {
+          "task": "speech",
+          "order": "original",
+          "first": {
+            "state": "failed",
+            "reason": "token-limit",
+            "elapsedMs": 12112,
+            "peakRssKiB": 18830592,
+            "inputTokens": 556,
+            "outputTokens": 768
+          },
+          "revision": {
+            "state": "failed",
+            "reason": "token-limit",
+            "elapsedMs": 11812,
+            "peakRssKiB": 18830688,
+            "inputTokens": 1352,
+            "outputTokens": 768
+          },
+          "human": {
+            "state": "mismatch",
+            "frames": 28,
+            "peakDbfs": -8.1,
+            "sha256": "283dc06cb1b75bd1ea42bae6154eacd514aab7f9f9de7cde329f58b6af5b7808",
+            "revision": "ir:d031a61addb61667e28e357fd98ef0552929b34f9988288d219fd8e531f67d3e",
+            "reason": "brief",
+            "elapsedMs": 8588,
+            "peakRssKiB": 18569728,
+            "inputTokens": 2159,
+            "outputTokens": 89,
+            "interventions": 1
+          }
+        },
+        {
+          "task": "speech",
+          "order": "shuffled",
+          "first": {
+            "state": "failed",
+            "frames": 433,
+            "peakDbfs": 6.2,
+            "sha256": "203ad1240a6f9bbee47112b2b86cb4bd196f3837726698a0700779e35d6d22a7",
+            "revision": "ir:a8210ff87c83e78358787ce921deae91b96c74dfc46ba7953400a32c8220b8a7",
+            "reason": "true-peak",
+            "elapsedMs": 3651,
+            "peakRssKiB": 19034224,
+            "inputTokens": 555,
+            "outputTokens": 84,
+            "diagnostics": [
+              {
+                "state": "failed",
+                "peakDbfs": 0.2,
+                "sha256": "9e53eb594c5e6e92dd9931aba1e343c72eb6438c9b3ebeb18d7ee31eb68394b2"
+              },
+              {
+                "state": "mismatch",
+                "peakDbfs": -2.8,
+                "sha256": "713c372e1993f4dcb90cb58a158b7b0aba561e37aec841cea94c8c4098e41dc3"
+              }
+            ]
+          },
+          "revision": {
+            "state": "failed",
+            "frames": 433,
+            "peakDbfs": 6.2,
+            "sha256": "203ad1240a6f9bbee47112b2b86cb4bd196f3837726698a0700779e35d6d22a7",
+            "revision": "ir:4418c3132ca43a04645848f7b2b5c39ea1d446f81c8a4277726d3e3eb4d6bd25",
+            "reason": "true-peak",
+            "elapsedMs": 3165,
+            "peakRssKiB": 19034224,
+            "inputTokens": 666,
+            "outputTokens": 84,
+            "diagnostics": [
+              {
+                "state": "failed",
+                "peakDbfs": 0.2,
+                "sha256": "9e53eb594c5e6e92dd9931aba1e343c72eb6438c9b3ebeb18d7ee31eb68394b2"
+              },
+              {
+                "state": "mismatch",
+                "peakDbfs": -2.8,
+                "sha256": "713c372e1993f4dcb90cb58a158b7b0aba561e37aec841cea94c8c4098e41dc3"
+              }
+            ]
+          },
+          "human": {
+            "state": "mismatch",
+            "frames": 43,
+            "peakDbfs": -4.1,
+            "sha256": "baea8f16f3edb9a4cbd38973c0adfcbc71f49a99917e2a65cdf4481062ba0f7f",
+            "revision": "ir:232c75143baab5813a37f2067d8029de6bf391643e9b3693b17b96ea449afcbc",
+            "reason": "brief",
+            "elapsedMs": 5990,
+            "peakRssKiB": 18785536,
+            "inputTokens": 788,
+            "outputTokens": 89,
+            "interventions": 1
+          }
+        }
+      ]
+    }
+  ],
+  "assisted": {
+    "freeze": "bac3597461036166bbfb693c4c9c7da80c11f35a6649b2e568a9e86f186d62ae",
+    "interventionsPerTrial": 1,
+    "speechGainDb": -9,
+    "feedback": [
+      "Require exactly 360 coffee frames from grinding through serving. Return the same JSON format.",
+      "Keep only the speaker\u2019s name, role and birthplace with safe audio gain. The client applies \u22129 dB. Return the same JSON format."
+    ],
+    "note": "One supplemental round after user feedback. Additional requirements of exactly 360 coffee frames and no greeting in speech. No change to original trials."
+  },
+  "verification": {
+    "primaryExecutions": 18,
+    "diagnosticExecutions": 16,
+    "assistedExecutions": 8,
+    "checks": [
+      "unsupported operation",
+      "approval denied",
+      "stale preview",
+      "timeline readback",
+      "source hashes",
+      "Undo restoration"
+    ],
+    "acceptedRenderComparison": "Compared 360 decoded luma frames at 80x45 against source ranges. Mean absolute error 0.443 levels, worst frame 1.111 on an 8-bit scale. Descriptive only."
+  }
+}

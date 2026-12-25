@@ -99,7 +99,15 @@ stable target or timeline revision. Read-after-write verifies a mutation
 against the same target and revision contract. Canonical native rename, trim,
 marker, ripple-delete, and gain readback reject collateral changes outside the
 supported operation projection and attempt verified recovery. Composite edit
-verification compares equivalent rational times by value. A provider advertising
+verification compares equivalent rational times by value. The canonical native
+provider advertises `singleOperationTransactions` only when its single-operation
+preview, readback, and restoration prerequisites are ready; it reports
+`compositeTransactions: false`. Native Undo currently retains only the latest
+edit, so a snapshot cannot establish recoverable multi-operation execution.
+Single-operation editor previews retain their revision, semantic-operation,
+readback, and rollback gates. Filler and dialogue Skills continue to require
+composite support and remain unavailable on this provider.
+A provider advertising
 `markerIdentityMode: "editor-assigned"` may return a different ID for a uniquely
 added marker; verification still checks its semantics and all other changes. Canonical Final Cut reads reject
 live target or revision changes during export; native edits recheck the live
@@ -115,7 +123,14 @@ and gain remain unavailable until that binding can be proven. Source-bound
 operations require an explicit source-observation capability and nonselecting
 discovery. They also require an independent selected Inspector observation
 bound to the selected identity, with source path and source range matching the
-canonical snapshot. The bundled adapter does not yet supply that observation.
+canonical snapshot. For every occurrence of that source, a provider must
+independently observe the online original, its exact source range, native
+identity, canonical occurrence ID, project, sequence and live revision. The
+selected Inspector must confirm the same binding. When a source SHA-256 is
+supplied, aliases of the same local path must agree and both observations
+must confirm it. Neither the canonical digest
+nor a matching position substitutes for the live revision. The bundled adapter
+does not yet supply these observations.
 The observed Browser source must also match the canonical snapshot's
 absolute local path or file URL; a matching basename alone is insufficient.
 Equal-named Browser items are distinguishable only when every candidate has an
@@ -262,6 +277,17 @@ Supported FCPXML dialogue subroles are retained as `nativeAudioRole` on
 canonical clips and editing-session occurrences, including during materialization
 and publish readback comparison. Unsupported roles on audio elements fail closed.
 
+Edit and filler-removal services serialize writes and Undo on each shared adapter
+instance. A concurrent caller receives `WRITE_IN_PROGRESS`. Successful mutations
+must return a new committed revision that matches the readback. A different
+revision may belong to another writer and cannot be rolled back. After a failed
+dispatch, compensation requires the provider to attest that the observed change
+is the terminal prefix of that transaction. A snapshot alone cannot establish
+ownership or completion. Uncertain outcomes and unverified restoration block
+further writes and Undo on that instance with `RECOVERY_REQUIRED`. Native
+providers still need durable exclusion across processes. Multi-cut filler
+removal requires composite transaction support and verifies the ripple result.
+
 An incremental result must match its target and revision cursor. Concurrency
 conflicts and stale-write errors, ambiguous or incomplete observations, and
 unavailable providers require a fresh canonical
@@ -293,16 +319,26 @@ If standalone Browser search automation exceeds its deadline, it reports
 If Browser traversal reports an inaccessible descendant or unscanned children
 at its depth limit, search returns `FINAL_CUT_NATIVE_SEARCH_UNAVAILABLE` rather
 than an empty or partial result. Empty results require an explicit completed-scan
-response; missing or malformed responses are unavailable. These checks do not
-prove that every native Browser layout is fully observable.
+response from a recognized results root with the requested filter still
+applied. Missing, malformed, unsupported and partial responses are unavailable.
+The adapter records traversal paths within each scan. Only direct text or image
+children of a matching item with the same name and identifier can be grouped
+with it. Other repeated identifiers are ambiguous and invalidate cached handles.
+Paths never serve as persistent media identities. These structural checks do
+not establish live Browser layout coverage or original-source provenance.
 
 The bundled native adapter cannot independently observe the original source of a
 Browser asset. It reports native media import unavailable and rejects file and
 directory execution before dispatch; directory preview remains non-mutating.
 An explicitly injected source observer must bind the Browser identity and
-original local path to the approved library, event, project, sequence, and
-revision. The import target is supplied as `expectedImportTarget`; directory
-preview binds it into the preview token. Fixture observers do not establish a
+online original local path to the approved library, event, project, sequence,
+and revision. For this adapter, `editor.native.media.import` requires
+`expectedImportTarget` and `expectedSourceDigest` (64 lowercase SHA-256 hex
+digits). Directory preview binds the target and each file's `sourceDigest` to
+the token. The adapter hashes the regular file before discovery, checks file
+identity immediately before dispatch, and verifies the original bytes and
+target again before publishing the imported handle and `sourceDigest`.
+These local checks cannot fence the receiver during application. Fixture observers do not establish a
 supported live Final Cut capability, complete timeline integrity, or native
 acceptance. Existing recovery reservations remain authoritative.
 
@@ -390,8 +426,9 @@ third-party loading is out of scope.
 
 The normal Framekit-owned editing path is headless. It does not require Final
 Cut Pro to be installed, open, or frontmost. It works when Final Cut Pro is
-closed or when Final Cut Pro is not installed. The bundled Workflow Extension provides metadata
-only unless a configured provider advertises more. A failed headless operation
+closed or when Final Cut Pro is not installed. Framekit v0.3.2 ships no
+Workflow Extension. In separate native builds, the extension provides
+metadata only unless a configured provider advertises more. A failed headless operation
 has no implicit headed-native fallback or foreground activation.
 
 The artifact-first workflow uses separate capability and evidence boundaries:
@@ -467,7 +504,10 @@ new `.fcpbundle` is a separate operation with an explicit destination and
 confirmation; a dispatch acknowledgment is not proof that Final Cut imported
 it. Verified publish jobs can be recovered after restart; handoff readiness
 revalidates the saved library, event, project, and sequence against the live
-target before reporting them as rebound. Pending publish status may include a `delivery` dispatch acknowledgment;
+target before reporting them as rebound. It requires the requested job ID,
+matching builds, an available publisher and binding provider, and four nonempty
+native IDs that agree across the saved job, verified result and fresh observation.
+Pending publish status may include a `delivery` dispatch acknowledgment;
 that evidence remains unverified and does not include a created target or
 verified result. An unacknowledged import attempt retains its `dispatchError`
 even if a later verification produces a different error. A pending job may
@@ -524,6 +564,14 @@ a newly pinned provider version when their contents change. Provider identity
 does not establish native source binding or acceptance.
 
 ### Local analyzer source verification
+
+Editor speech, loudness and combined media analysis require a unique media
+resource with a resolved source. Before returning or caching evidence, Framekit
+checks the editor target, canonical content, revision and source identity again.
+Drift returns `STALE_CONTEXT`. The native canonical adapter cannot independently
+identify original media, so it reports transcription, VAD and loudness unavailable
+and rejects these requests before snapshot export. Named headless projects
+continue to use their registered media without an editor read.
 
 Command analyzers stream a SHA-256 check before provider execution and compare
 any supplied source digest (hex or `sha256:`-prefixed hex) with the actual

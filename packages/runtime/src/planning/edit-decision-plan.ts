@@ -6,6 +6,11 @@ import type { ContextRevision, RationalTime, TimeRange } from "../domain/primiti
 import type { ProjectSnapshot } from "../domain/project.js";
 import { bindSpeechAnalysis } from "../speech/analysis.js";
 import { FillerDetector } from "../speech/filler-detector.js";
+import { paceSelectedTake, type PostEditPacing } from "./post-edit-pacing.js";
+import { planPauses, validatePausePolicy, type PausePolicy, type PauseReview } from "./pause-policy.js";
+import { reviewedSpeechBounds, speechConflicts, type SpeechEvidenceDecision, type ReviewedSpeech } from "./speech-evidence.js";
+import { compareTakes, type TakeReviewGroup, type TakeReviewRequest } from "./take-review.js";
+import { checkQuietCut, refineSpeechCut, validateSpeechCutPolicy, type SpeechCutPolicy, type SpeechCutRefinement } from "./speech-cut-refinement.js";
 import { assessAgentCutBoundaries } from "./agent-cut-boundaries.js";
 import type { AgentCutBoundaryAssessment } from "./agent-cut-boundaries.js";
 import type { FillerReasonCode } from "../speech/filler-detector.js";
@@ -19,7 +24,8 @@ import { planCaptionGroups } from "./caption-planning.js";
 import type { CaptionGroup, CaptionPlanRequest, CaptionWord } from "./caption-planning.js";
 import { assertBriefBinding, assertBriefSourceCoverage } from "./creative-brief.js";
 import type { AcceptedCreativeBrief, CreativeBrief } from "./creative-brief.js";
-import { planMusic } from "./music-planning.js";
+import type { MusicLevelReader } from "./measured-music.js";
+import { planMusic, planMeasuredMusic } from "./music-planning.js";
 import type { MusicPlan, MusicPlanRequest } from "./music-planning.js";
 import { rankNarrativeCutsWithEvidence } from "./narrative-cuts.js";
 import type { NarrativeCutCandidate } from "./narrative-cuts.js";
@@ -39,18 +45,25 @@ export interface EditDecisionPlanRequest {
   vadContext?: AnalysisEvidenceContext;
   audioContext?: AnalysisEvidenceContext;
   pauseMarginSeconds?: number;
+  pausePolicy?: PausePolicy;
   includeFillerObservations?: boolean;
+  takeReview?: TakeReviewRequest;
+  /** Loaded by the project service, never accepted from planning arguments. */
+  reviewedSpeech?: ReviewedSpeech;
+  cutRefinement?: SpeechCutPolicy;
   agentCutProposals?: { startTime: RationalTime; durationTime: RationalTime; rationale: string; intent: "silence" | "filler" | "semantic" }[];
   caption: Omit<CaptionPlanRequest, "snapshot" | "projectId" | "timelineId" | "revision" | "occurrenceId">;
-  music: Omit<MusicPlanRequest, "snapshot" | "projectId" | "timelineId" | "revision" | "brief" | "accepted">;
+  music: Omit<MusicPlanRequest, "snapshot" | "projectId" | "timelineId" | "revision" | "brief" | "accepted"> & { measuredGain?: { targetDifferenceDb?: number } };
 }
 export type EditDecision =
-  | { kind: "agent-cut"; support: "unavailable"; rationale: string; reviewRequired: true; range: TimeRange; candidate: NarrativeCutCandidate; analysisRef: AnalysisRef; boundaryAssessment: AgentCutBoundaryAssessment }
+  | SpeechEvidenceDecision
+  | { kind: "agent-cut"; support: "unavailable"; rationale: string; reviewRequired: true; range: TimeRange; candidate: NarrativeCutCandidate; analysisRef: AnalysisRef; boundaryAssessment: AgentCutBoundaryAssessment; refinement?: SpeechCutRefinement; takeGroupId?: string; pacing?: PostEditPacing }
+  | { kind: "take-review"; support: "unavailable"; rationale: string; group: TakeReviewGroup; reviewRequired: true; analysisRef: AnalysisRef }
   | { kind: "filler-observation"; support: "unavailable"; rationale: string; reviewRequired: true; reasonCodes: FillerReasonCode[]; confidenceStatus: "meets-threshold" | "below-threshold"; protection: "overlaps-protected" | "not-evaluated"; range: TimeRange; sourceRange: TimeRange; word: { text: string; start: number; end: number; confidence: number }; analysisRef: AnalysisRef }
   | { kind: "filler-unavailable"; support: "unavailable"; rationale: string }
-  | { kind: "cut"; support: "unavailable"; rationale: string; range: TimeRange; candidate: NarrativeCutCandidate; analysisRef: AnalysisRef }
+  | { kind: "cut"; support: "unavailable"; rationale: string; range: TimeRange; candidate: NarrativeCutCandidate; analysisRef: AnalysisRef; refinement?: SpeechCutRefinement; pause?: PauseReview }
   | { kind: "caption"; support: "unavailable"; rationale: string; range: TimeRange; group: CaptionGroup; analysisRef: AnalysisRef }
-  | { kind: "cut-unavailable"; support: "unavailable"; rationale: string }
+  | { kind: "cut-unavailable"; support: "unavailable"; rationale: string; refinement?: SpeechCutRefinement; pause?: PauseReview }
   | { kind: "caption-unavailable"; support: "unavailable"; rationale: string }
   | { kind: "caption-word-omission"; support: "unavailable"; rationale: string; word: CaptionWord; analysisRef: AnalysisRef }
   | { kind: "caption-omission"; support: "no-op"; rationale: string }
@@ -157,7 +170,7 @@ export function hasValidEditDecisionPlanDigest(plan: EditDecisionPlan): boolean 
 }
 
 /** Integrate verified proposals without executing or silently switching editor backends. */
-export async function createEditDecisionPlan(request: EditDecisionPlanRequest, artifacts: AnalysisArtifactStore, verifySource: AnalysisSourceVerifier, briefStore: CreativeBriefStore): Promise<EditDecisionPlanResult> {
+export async function createEditDecisionPlan(request: EditDecisionPlanRequest, artifacts: AnalysisArtifactStore, verifySource: AnalysisSourceVerifier, briefStore: CreativeBriefStore, readMusicLevels?: MusicLevelReader): Promise<EditDecisionPlanResult> {
   try {
     request = structuredClone(request);
     if (typeof verifySource === "function") {
@@ -286,8 +299,21 @@ export async function createEditDecisionPlan(request: EditDecisionPlanRequest, a
     }
     const agentDecisions: EditDecision[] = [];
     const agentWarnings: string[] = [];
-    if (request.agentCutProposals !== undefined) {
-      if (!Array.isArray(request.agentCutProposals) || request.agentCutProposals.length > 10 || clip.enabled === false
+    let cutMapping: SpeechOccurrenceMapping | undefined;
+    if (request.cutRefinement !== undefined) validateSpeechCutPolicy(request.cutRefinement);
+    if (request.pausePolicy !== undefined) {
+      validatePausePolicy(request.pausePolicy);
+      if (request.pauseMarginSeconds !== undefined || request.agentCutProposals?.length) {
+        throw new Error("PAUSE_POLICY_INVALID: use a separate plan for manual removals or legacy pause margins.");
+      }
+    }
+    if (request.takeReview !== undefined && (!request.takeReview || typeof request.takeReview !== "object"
+      || Array.isArray(request.takeReview) || request.agentCutProposals?.length || request.pauseMarginSeconds !== undefined || request.pausePolicy)) {
+      throw new Error("TAKE_SELECTION_INVALID: use a separate plan for manual cuts and pauses.");
+    }
+    if (request.agentCutProposals !== undefined || request.cutRefinement || request.takeReview || request.pausePolicy) {
+      const proposals = request.agentCutProposals === undefined ? [] : request.agentCutProposals;
+      if (!Array.isArray(proposals) || proposals.length > 10 || clip.enabled === false
         || !request.speechRef || !speechContext || !request.vadRef || !vadContext) {
         return { status: "unavailable", reason: "Agent cut proposals require pinned speech and VAD evidence." };
       }
@@ -305,11 +331,30 @@ export async function createEditDecisionPlan(request: EditDecisionPlanRequest, a
         return { status: "unavailable", reason: "Agent cut proposals require complete pinned evidence coverage." };
       }
       const coverage = bound.vadCoverage ?? (bound.vadSegments ? [{ ...bound.observedRange, status: "available" as const, segments: bound.vadSegments }] : undefined);
-      const mapping = mapSpeechAnalysisToOccurrence({ ...bound, revision: structuredClone(request.revision), ...(coverage ? { vadCoverage: coverage } : {}) }, {
+      const occurrence = {
         occurrenceId: clip.id, mediaId: source.mediaId, revision: request.revision,
         sourceRange: { start: sourceStart, end: sourceStart + clip.duration, startTime: sourceStartTime, durationTime: clip.durationTime },
         sequenceRange: { start: clip.start, end: clip.start + clip.duration, startTime: clip.startTime, durationTime: clip.durationTime },
-      }, { sequenceFrameDuration: snapshot.timeline.frameDuration });
+      };
+      const sequenceFrameDuration = snapshot.timeline.frameDuration;
+      const map = (words: typeof bound.words, segments?: typeof bound.vadSegments) => mapSpeechAnalysisToOccurrence({
+        ...bound, words, revision: request.revision, vadSegments: segments ?? bound.vadSegments,
+        vadCoverage: segments ? undefined : coverage,
+      }, occurrence, { sequenceFrameDuration });
+      let mapping = map(bound.words);
+      const providerWords = mapping.words.map(entry => entry.word);
+      const providerVad = mapping.vadSegments?.map(entry => entry.segment);
+      const correction = request.takeReview && request.reviewedSpeech;
+      if (correction?.words && providerVad) {
+        const reviewed = bindSpeechAnalysis({ ...bound, words: correction.words }, {
+          input: { project: { ...snapshot, revision: request.speechRef.analysisRevision }, media: source }, provider: speechContext.provider,
+        });
+        const guards = [...(bound.protectedSegments ?? []),...(bound.silenceSegments ?? [])];
+        mapping = map(reviewed.words,reviewedSpeechBounds(reviewed.words,providerVad,guards));
+        if (!reviewed.words.length || mapping.words.length !== reviewed.words.length) {
+          throw new Error("SPEECH_REVIEW_INVALID: supply all words within the reviewed occurrence.");
+        }
+      }
       if (mapping.capability !== "transcription-plus-vad" || !mapping.vadSegments
         || bound.requestedRange.start > sourceStart || bound.requestedRange.end < sourceStart + clip.duration) {
         return { status: "unavailable", reason: "Agent cut proposals require complete speech and VAD coverage." };
@@ -318,7 +363,32 @@ export async function createEditDecisionPlan(request: EditDecisionPlanRequest, a
       const frame = parseRational(snapshot.timeline.frameDuration, "AGENT_CUT_INVALID");
       const clipStart = parseRational(clip.startTime, "AGENT_CUT_INVALID");
       const clipEnd = coverageAdd(clipStart, parseRational(clip.durationTime, "AGENT_CUT_INVALID"));
-      for (const proposal of request.agentCutProposals) {
+      cutMapping = mapping;
+      const edgePolicy = request.cutRefinement ?? (request.takeReview ? { guardFrames:1,maxAdjustmentFrames:0 } : undefined);
+      let selected = proposals;
+      if (request.takeReview && edgePolicy) {
+        const vadSegments = mapping.vadSegments.map(entry => entry.segment);
+        const conflicts = speechConflicts(mapping.words.map(entry => entry.word),vadSegments,request.takeReview);
+        const { groups, proposal, unresolvedInterruptions } = compareTakes(mapping,source.sourceDigest,correction?.digest ?? request.speechRef.artifactDigest,request.takeReview,
+          request.brief.sourceCoverage.filter(item=>item.sourceId === source.mediaId),edgePolicy,conflicts.length > 0);
+        agentDecisions.push({kind:"speech-evidence",reviewRequired:true,support:"unavailable",occurrenceId:clip.id,
+          sourceRange:mapping.sourceRange,analysisRef:structuredClone(request.speechRef),unresolvedInterruptions,words:providerWords,vadSegments:providerVad!,conflicts,
+          ...(correction ? {correction,reviewedVadSegments:vadSegments,providerConflicts:speechConflicts(providerWords,providerVad!,request.takeReview)} : {}),
+          actions:["inspect-source","review-words","reanalyze"],
+          rationale:conflicts.length ? "Possible missing speech or inaccurate timing. Listen before correcting. All take removals are withheld."
+            : unresolvedInterruptions.length ? "Possible interruption without a matching restart. Inspect the source and retain unconfirmed speech."
+            : "No timing conflict detected. This does not verify the transcript or intent."});
+        for (const group of groups) agentDecisions.push({kind:"take-review",group,support:"unavailable",reviewRequired:true,
+          analysisRef:structuredClone(request.speechRef),rationale:group.reasons.join(" ") || "Compare both versions and explicitly choose the retained speech."});
+        if (request.takeReview.pacing !== undefined) {
+          validatePausePolicy(request.takeReview.pacing);
+          if (!proposal) throw new Error("TAKE_SELECTION_INVALID: post-edit pacing requires a selected removal.");
+        }
+        selected = proposal ? [proposal] : [];
+        if (correction?.words) agentWarnings.push("Take review uses reviewer-supplied words and confidence. Captions and other analyses still use the original provider evidence.");
+        else agentWarnings.push("These are transcript clues. Confidence is the minimum recognized word confidence. It cannot establish intent or detect missing speech.");
+      }
+      for (const proposal of selected) {
         if (!proposal || !["silence", "filler", "semantic"].includes(proposal.intent) || typeof proposal.rationale !== "string" || !proposal.rationale.trim() || proposal.rationale.length > 400
           || ![proposal.startTime?.value, proposal.startTime?.timescale, proposal.durationTime?.value, proposal.durationTime?.timescale].every((part) => typeof part === "string" && part.length <= 30)) throw new Error("AGENT_CUT_INVALID: rationale and bounded exact times are required");
         const start = parseRational(proposal.startTime, "AGENT_CUT_INVALID");
@@ -327,21 +397,38 @@ export async function createEditDecisionPlan(request: EditDecisionPlanRequest, a
           || (coverageCompare(start, clipStart) === 0 && coverageCompare(coverageAdd(start, duration), clipEnd) === 0)
           || frame.value <= 0n || (start.value * frame.timescale) % (start.timescale * frame.value) !== 0n
           || (duration.value * frame.timescale) % (duration.timescale * frame.value) !== 0n) throw new Error("AGENT_CUT_INVALID: range must lie within the occurrence and be frame aligned");
-        const sourceTime = addRationalTimes(sourceStartTime, subtractRationalTimes(proposal.startTime, clip.startTime));
-        const sourceRange = { start: seconds(sourceTime), end: seconds(addRationalTimes(sourceTime, proposal.durationTime)), startTime: sourceTime, durationTime: structuredClone(proposal.durationTime) };
-        const sequenceRange = { start: seconds(proposal.startTime), end: seconds(addRationalTimes(proposal.startTime, proposal.durationTime)), startTime: structuredClone(proposal.startTime), durationTime: structuredClone(proposal.durationTime) };
+        const original = { start: seconds(proposal.startTime), end: seconds(addRationalTimes(proposal.startTime, proposal.durationTime)),
+          startTime: structuredClone(proposal.startTime), durationTime: structuredClone(proposal.durationTime) };
+        let refinement = edgePolicy ? refineSpeechCut(mapping, original, proposal.intent, edgePolicy) : undefined;
+        if (refinement && proposal.intent === "silence") refinement = await checkQuietCut(refinement, mapping, source, readMusicLevels);
+        if (refinement && !refinement.adjusted) {
+          agentDecisions.push({ kind: "cut-unavailable", support: "unavailable", rationale: refinement.reason, refinement });
+          continue;
+        }
+        let pacing: PostEditPacing | undefined;
+        if (request.takeReview?.pacing && refinement?.adjusted && edgePolicy) {
+          ({refinement,pacing} = await paceSelectedTake(mapping,refinement,request.takeReview.pacing,edgePolicy,source,
+            snapshot.timeline.clips,readMusicLevels,Boolean(correction?.words)));
+        }
+        const sequenceRange = refinement?.adjusted ?? original;
+        const sourceTime = addRationalTimes(sourceStartTime, subtractRationalTimes(sequenceRange.startTime, clip.startTime));
+        const sourceRange = { start: seconds(sourceTime), end: seconds(addRationalTimes(sourceTime, sequenceRange.durationTime)),
+          startTime: sourceTime, durationTime: structuredClone(sequenceRange.durationTime) };
         // Provider boundaries are floating-point seconds; treat sub-nanosecond
         // adjacency as protected rather than letting rounding hide an overlap.
         const overlaps = (range: TimeRange) => range.start < sourceRange.end + 1e-9 && sourceRange.start < range.end + 1e-9;
         if (mapping.protectedSegments?.some((entry) => overlaps(entry.sourceRange))) throw new Error("AGENT_CUT_PROTECTED: proposal overlaps protected speech");
         const words = mapping.words.filter((entry) => overlaps(entry.sourceRange));
         const speech = mapping.vadSegments.filter((entry) => entry.segment.kind === "speech" && overlaps(entry.sourceRange));
-        const boundaryAssessment = assessAgentCutBoundaries({ startTime: proposal.startTime, durationTime: proposal.durationTime }, mapping.words, mapping.vadSegments);
-        const candidate: NarrativeCutCandidate = { inputDigest: digest({ proposal, ref: request.speechRef, revision: request.revision, occurrenceId: clip.id }), analysisRefDigest: request.speechRef.artifactDigest,
-          occurrenceId: clip.id, sourceRange, sequenceRange, confidence: 0, rationale: proposal.rationale.trim(), reviewRequired: true,
+        const boundaryAssessment = assessAgentCutBoundaries(sequenceRange, mapping.words, mapping.vadSegments);
+        const wordLabel = correction?.words ? "Reviewer-supplied words and confidence" : "Overlapping recognized words";
+        const speechLabel = correction?.words ? "Reviewed speech bounds (may extend VAD)" : "VAD reports speech within this range";
+        const candidate: NarrativeCutCandidate = { inputDigest: digest({ proposal, ...(correction ? {reviewDigest:correction.digest} : {}), ...(pacing ? {pacing,policy:request.takeReview?.pacing} : {}), ...(refinement ? { refinement } : {}), ref: request.speechRef, revision: request.revision, occurrenceId: clip.id }), analysisRefDigest: request.speechRef.artifactDigest,
+          occurrenceId: clip.id, sourceRange, sequenceRange, confidence: 0, rationale: proposal.rationale.trim() + (pacing ? " " + pacing.reason : ""), reviewRequired: true,
           evidence: [
-            words.length ? `Overlapping recognized words: ${words.map((entry) => `${entry.word.text} (${entry.sourceRange.start}–${entry.sourceRange.end} s, confidence ${entry.word.confidence})`).join(", ")}` : "No recognized word overlaps; transcription may omit speech.",
-            speech.length ? `VAD reports speech within this range: ${speech.map((entry) => `${entry.sourceRange.start}–${entry.sourceRange.end} s`).join(", ")}.` : "VAD reports no speech overlap; VAD can miss speech.",
+            words.length ? `${wordLabel}: ${words.map((entry) => `${entry.word.text} (${entry.sourceRange.start}–${entry.sourceRange.end} s, confidence ${entry.word.confidence})`).join(", ")}` : "No recognized word overlaps; transcription may omit speech.",
+            speech.length ? `${speechLabel}: ${speech.map((entry) => `${entry.sourceRange.start}–${entry.sourceRange.end} s`).join(", ")}.` : "VAD reports no speech overlap; VAD can miss speech.",
+            ...(correction?.words ? [`Speech correction: ${correction.digest}.`] : []),
             "Proposal confidence is unavailable; zero is a placeholder, not a probability.",
           ] };
         if (!preservesRequiredCoverage(candidate, request, source)) throw new Error("AGENT_CUT_PROTECTED: required source coverage would be lost or cannot be verified");
@@ -353,14 +440,47 @@ export async function createEditDecisionPlan(request: EditDecisionPlanRequest, a
           || (proposal.intent === "filler" && boundaryAssessment.kind !== "complete-filler-candidate")) {
           throw new Error("AGENT_CUT_INTENT_CONFLICT: recognized words or VAD speech conflict with the stated removal intent");
         }
-        agentDecisions.push({ kind: "agent-cut", support: "unavailable", rationale: candidate.rationale, reviewRequired: true, range: sequenceRange, candidate, analysisRef: structuredClone(request.speechRef), boundaryAssessment });
+        agentDecisions.push({ kind: "agent-cut", support: "unavailable", rationale: candidate.rationale, reviewRequired: true, range: sequenceRange, candidate, analysisRef: structuredClone(request.speechRef), boundaryAssessment, ...(refinement ? { refinement } : {}),
+          ...(pacing ? {pacing} : {}), ...(request.takeReview?.selection ? {takeGroupId:request.takeReview.selection.groupId} : {}) });
       }
-      if (agentDecisions.length) agentWarnings.push("Agent-proposed ranges require independent listening and separate approval; evidence does not establish editorial or speech safety. Word confidence does not verify text or timing. Boundary classifications use estimated word/VAD times, not acoustic proof. Audio silence measurements and unreported protections are not evaluated.");
+      if (selected.length) agentWarnings.push("Agent-proposed ranges require independent listening and separate approval; evidence does not establish editorial or speech safety. Word confidence does not verify text or timing. Boundary classifications use estimated word/VAD times, not acoustic proof. "
+        + (request.cutRefinement || request.takeReview?.pacing ? "Decoded peaks cannot verify the join. Unreported protections are not evaluated." : "Audio silence measurements and unreported protections are not evaluated."));
     }
     const cutDecisions: EditDecision[] = [];
     const cutWarnings: string[] = [];
-    if (!request.vadRef || !vadContext) {
+    if (request.takeReview) {
+      cutWarnings.push(request.takeReview.pacing
+        ? "Pacing checks only the selected join. Review other pauses separately."
+        : "Review one take at a time. Pause recommendations require a separate plan.");
+    } else if (!request.vadRef || !vadContext) {
       cutDecisions.push({ kind: "cut-unavailable", support: "unavailable", rationale: "Source-bound VAD evidence is unavailable; no cuts were proposed." });
+    } else if (request.pausePolicy && cutMapping && request.speechRef) {
+      const { output, limited } = await planPauses(cutMapping, request.pausePolicy, source, snapshot.timeline.clips,
+        readMusicLevels, request.cutRefinement);
+      if (limited) cutWarnings.push("This pass covers at most 100 pauses and ten acoustic checks. Review the rest separately.");
+      cutWarnings.push("Only within-occurrence transcript gaps are checked. Listen for soft words, breaths and intended pacing.");
+      for (const { pause, rationale, refinement } of output) {
+        if (!refinement?.adjusted) {
+          cutDecisions.push({ kind:"cut-unavailable", support:"unavailable", rationale, pause, ...(refinement ? { refinement } : {}) });
+          continue;
+        }
+        const range = refinement.adjusted;
+        const sourceTime = addRationalTimes(cutMapping.sourceRange.startTime!, subtractRationalTimes(range.startTime, clip.startTime));
+        const toSeconds = (time: RationalTime) => Number(time.value)/Number(time.timescale);
+        const candidate: NarrativeCutCandidate = {
+          occurrenceId: clip.id, inputDigest: digest({ pause, refinement, policy: request.pausePolicy, revision: request.revision }),
+          analysisRefDigest: request.vadRef.artifactDigest, sequenceRange: range,
+          sourceRange: { start: toSeconds(sourceTime), end: toSeconds(addRationalTimes(sourceTime,range.durationTime)),
+            startTime: sourceTime, durationTime: range.durationTime },
+          rationale, confidence: 0, reviewRequired: true, evidence: [pause.kind, refinement.reason, "Confidence is unscored. Listen before approval."],
+        };
+        if (!preservesRequiredCoverage(candidate, request, source)) {
+          cutDecisions.push({ kind:"cut-unavailable", support:"unavailable", rationale:"Required source coverage must be retained.",
+            pause:{...pause,kind:"protected",removedSeconds:0,remainingSeconds:pause.originalSeconds} });
+          continue;
+        }
+        cutDecisions.push({ kind:"cut", support:"unavailable", range, candidate, pause, rationale, refinement, analysisRef:structuredClone(request.vadRef) });
+      }
     } else {
       const sourceStart = clip.sourceStart ?? 0;
       const sourceStartTime = clip.sourceStartTime ?? { value: "0", timescale: "1" };
@@ -373,13 +493,38 @@ export async function createEditDecisionPlan(request: EditDecisionPlanRequest, a
       const safe = cuts.plan.candidates.filter((candidate) => preservesRequiredCoverage(candidate, request, source));
       if (safe.length !== cuts.plan.candidates.length) cutWarnings.push("Some cut candidates were withheld because required source coverage would be lost or could not be verified.");
       if (!safe.length && cuts.plan.candidates.length) cutDecisions.push({ kind: "cut-unavailable", support: "unavailable", rationale: "No candidate preserves verified required source coverage." });
-      cutDecisions.push(...safe.map((candidate): EditDecision => ({ kind: "cut", support: "unavailable", rationale: candidate.rationale, range: structuredClone(candidate.sequenceRange), candidate, analysisRef: structuredClone(cuts.analysisRef) })));
+      for (const original of safe) {
+        let candidate = original;
+        let refinement: SpeechCutRefinement | undefined;
+        if (request.cutRefinement && cutMapping) {
+          if (cutDecisions.length >= 10) {
+            cutWarnings.push("Only the first ten ranked removals were checked. Review additional gaps separately.");
+            break;
+          }
+          refinement = await checkQuietCut(refineSpeechCut(cutMapping,original.sequenceRange,"silence",request.cutRefinement),
+            cutMapping,source,readMusicLevels);
+          if (!refinement.adjusted) {
+            cutDecisions.push({ kind:"cut-unavailable", support:"unavailable", rationale:refinement.reason, refinement });
+            continue;
+          }
+          const range = refinement.adjusted;
+          const sourceTime = addRationalTimes(sourceStartTime, subtractRationalTimes(range.startTime,clip.startTime));
+          const toSeconds = (time: RationalTime) => Number(time.value)/Number(time.timescale);
+          candidate = { ...original, inputDigest:digest({ original:original.inputDigest,refinement }), sequenceRange:range,
+            sourceRange:{start:toSeconds(sourceTime),end:toSeconds(addRationalTimes(sourceTime,range.durationTime)),
+              startTime:sourceTime,durationTime:structuredClone(range.durationTime)},
+            evidence:[...original.evidence,refinement.reason] };
+        }
+        cutDecisions.push({ kind:"cut", support:"unavailable", rationale:candidate.rationale,
+          range:structuredClone(candidate.sequenceRange), candidate, analysisRef:structuredClone(cuts.analysisRef),
+          ...(refinement ? { refinement } : {}) });
+      }
       cutWarnings.push(...cuts.plan.warnings);
     }
     const captionPolicy = request.brief.captionPolicy;
     const policyValue = captionPolicy.kind === "specified" ? captionPolicy.value.trim().toLowerCase() : undefined;
-    if ((request.caption.wordCorrections?.length || request.caption.omitWordIndices?.length) && (policyValue !== "basic" || !request.speechRef || !speechContext)) {
-      return { status: "unavailable", reason: "Caption corrections and omissions require a basic caption plan and pinned speech evidence." };
+    if ((request.caption.insertions?.length || request.caption.wordCorrections?.length || request.caption.omitWordIndices?.length) && (policyValue !== "basic" || !request.speechRef || !speechContext)) {
+      return { status: "unavailable", reason: request.caption.insertions?.length ? "Caption insertions require a basic caption plan and pinned speech evidence." : "Caption corrections and omissions require a basic caption plan and pinned speech evidence." };
     }
     const captionDecisions: EditDecision[] = [];
     const captionWarnings: string[] = [];
@@ -393,13 +538,13 @@ export async function createEditDecisionPlan(request: EditDecisionPlanRequest, a
       const captions = await planCaptionGroups({ ...request.caption, snapshot, projectId: request.projectId, timelineId: request.timelineId,
         revision: request.revision, occurrenceId: request.occurrenceId }, request.speechRef, speechContext, artifacts, verifySource);
       if (captions.status !== "available") {
-        if (captions.code !== "UNREPRESENTABLE_WORDS") return { status: "unavailable", reason: `Caption evidence: ${captions.reason}` };
+        if (request.caption.insertions?.length || captions.code !== "UNREPRESENTABLE_WORDS") return { status: "unavailable", reason: `Caption evidence: ${captions.reason}` };
         captionDecisions.push({ kind: "caption-unavailable", support: "unavailable", rationale: captions.reason });
         captionDecisions.push(...(captions.omittedWords ?? []).map((word): EditDecision => ({ kind: "caption-word-omission", support: "unavailable", rationale: "Review the caller-supplied omission; pinned speech evidence is unchanged.", word: structuredClone(word), analysisRef: structuredClone(request.speechRef!) })));
         if (captions.omittedWords?.length) captionWarnings.push("User-supplied caption omissions require review and do not alter the pinned transcript or speech evidence.");
       } else {
         captionDecisions.push(...(captions.plan.omittedWords ?? []).map((word): EditDecision => ({ kind: "caption-word-omission", support: "unavailable", rationale: "Review the caller-supplied omission; pinned speech evidence is unchanged.", word: structuredClone(word), analysisRef: structuredClone(captions.plan.analysisRef) })));
-        captionDecisions.push(...captions.plan.groups.map((group): EditDecision => ({ kind: "caption", support: "unavailable", rationale: "Review mapped transcript text, timing and any emphasis before title placement.", range: structuredClone(group.sequenceRange), group, analysisRef: structuredClone(captions.plan.analysisRef) })));
+        captionDecisions.push(...captions.plan.groups.map((group): EditDecision => ({ kind: "caption", support: "unavailable", rationale: group.insertion ? "Review the supplied missing speech and timing uncertainty separately from the transcript." : "Review mapped transcript text, timing and any emphasis before title placement.", range: structuredClone(group.sequenceRange), group, analysisRef: structuredClone(captions.plan.analysisRef) })));
         captionWarnings.push(...captions.plan.warnings);
       }
 
@@ -423,11 +568,22 @@ export async function createEditDecisionPlan(request: EditDecisionPlanRequest, a
       }, { sequenceFrameDuration: snapshot.timeline.frameDuration });
       await verifySource(source);
     }
-    const music = planMusic({ ...request.music, ...(pinnedMusicSpeech ? { speechMapping: pinnedMusicSpeech } : {}), snapshot, projectId: request.projectId, timelineId: request.timelineId,
-      revision: request.revision, brief: request.brief, accepted: request.accepted });
+    const musicInput = { ...request.music, ...(pinnedMusicSpeech ? { speechMapping: pinnedMusicSpeech } : {}), snapshot, projectId: request.projectId, timelineId: request.timelineId,
+      revision: request.revision, brief: request.brief, accepted: request.accepted };
+    const music = request.music.measuredGain
+      ? await planMeasuredMusic({ ...musicInput, speechMapping: pinnedMusicSpeech }, request.music.measuredGain.targetDifferenceDb ?? 16, readMusicLevels)
+      : planMusic(musicInput);
+    const protectedSpans = captionDecisions.flatMap((item) => item.kind === "caption" && item.group.insertion ? [item.group.insertion] : []);
+    const protectSpeech = (item: EditDecision): EditDecision => {
+      if ((item.kind === "cut" || item.kind === "agent-cut") && protectedSpans.some(({ sequenceRange, uncertaintySeconds }) =>
+        item.range.start < sequenceRange.end + uncertaintySeconds && item.range.end > sequenceRange.start - uncertaintySeconds)) {
+        return { kind: "cut-unavailable", support: "unavailable", rationale: "A reviewer-supplied caption or its timing uncertainty conflicts with this cut." };
+      }
+      return item;
+    };
     const decisions: EditDecision[] = [
-      ...cutDecisions,
-      ...agentDecisions,
+      ...cutDecisions.map(protectSpeech),
+      ...agentDecisions.map(protectSpeech),
       ...fillerDecisions,
       ...captionDecisions,
       music.decision === "omit-music"
@@ -468,11 +624,11 @@ export async function createEditDecisionPlan(request: EditDecisionPlanRequest, a
 }
 
 /** Recompute against current evidence; a matching plan is not execution authorization. */
-export async function assertEditDecisionPlanCurrent(request: EditDecisionPlanRequest, plan: EditDecisionPlan, artifacts: AnalysisArtifactStore, verifySource: AnalysisSourceVerifier, briefStore: CreativeBriefStore): Promise<EditDecisionPlanValidity> {
+export async function assertEditDecisionPlanCurrent(request: EditDecisionPlanRequest, plan: EditDecisionPlan, artifacts: AnalysisArtifactStore, verifySource: AnalysisSourceVerifier, briefStore: CreativeBriefStore, readMusicLevels?: MusicLevelReader): Promise<EditDecisionPlanValidity> {
   let expected: EditDecisionPlan;
   try { expected = structuredClone(plan); }
   catch { return { status: "stale", reason: "Plan cannot be safely inspected." }; }
-  const current = await createEditDecisionPlan(request, artifacts, verifySource, briefStore);
+  const current = await createEditDecisionPlan(request, artifacts, verifySource, briefStore, readMusicLevels);
   if (current.status !== "available") return { status: "stale", reason: current.reason };
   return isDeepStrictEqual(current.plan, expected) ? { status: "current" } : { status: "stale", reason: "Plan inputs, decisions or digest changed." };
 }

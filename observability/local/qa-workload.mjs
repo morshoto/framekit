@@ -18,7 +18,7 @@ const projectId = "observability-qa-project";
 const sequenceId = "observability-qa-sequence";
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
-async function exerciseHeadless(client, env, directory, canary, observe, scenarios) {
+export async function exerciseHeadless(client, env, directory, canary, observe, scenarios) {
   async function call(name, args, errorCode) {
     const result = await client.callTool({ name, arguments: args }, undefined, { timeout: 30_000 });
     assert.equal(Boolean(result.isError), Boolean(errorCode), `Unexpected result from ${name}`);
@@ -107,7 +107,8 @@ async function assertReady(client) {
   return { ready: true };
 }
 
-export async function runWorkload({ launch, scratch, mode, relayPort, canary, fault, relayOnly, observe, selectScenarios }) {
+export async function runWorkload({ launch, scratch, mode, relayPort, canary, fault, relayOnly, observe, selectScenarios,
+  initializeMs = 15_000, onResources }) {
   const directory = await mkdtemp(join(scratch, "mcp-"));
   const resourcePath = join(directory, "resources.json");
   const env = {
@@ -117,6 +118,7 @@ export async function runWorkload({ launch, scratch, mode, relayPort, canary, fa
     FRAMEKIT_EDITOR: "headless", FRAMEKIT_AUTO_CONNECT: "0", FRAMEKIT_FINAL_CUT_NATIVE_WRITES: "0",
     FRAMEKIT_TELEMETRY_MODE: mode, FRAMEKIT_TELEMETRY_OTLP_ENDPOINT: `http://127.0.0.1:${relayPort}/v1/metrics`,
     FRAMEKIT_QA_RESOURCES: resourcePath,
+    ...(onResources ? { FRAMEKIT_QA_TRIAL: "1" } : {}),
     TSX_TSCONFIG_PATH: fileURLToPath(new URL("../../tsconfig.json", import.meta.url)),
   };
   const client = new Client({ name: "framekit-observability-qa", version: "1.0.0" });
@@ -124,10 +126,13 @@ export async function runWorkload({ launch, scratch, mode, relayPort, canary, fa
     command: process.execPath, args: ["--import", preload, ...launch.args], cwd: directory, env, stderr: "pipe",
   });
   transport.stderr.resume();
+  // Initialization failures trigger an asynchronous close inside the SDK.
+  const closed = new Promise(resolve => { client.onclose = resolve; });
   try {
     let result;
+    let resources;
     try {
-      const connect = () => client.connect(transport, { timeout: 15_000 });
+      const connect = () => client.connect(transport, { timeout: initializeMs });
       const measurement = observe && ((name, action) => observe(name, action, () => transport.pid));
       let scenarios = { inspect: false, render: true };
       if (measurement) {
@@ -153,8 +158,22 @@ export async function runWorkload({ launch, scratch, mode, relayPort, canary, fa
       }
     } finally {
       await client.close();
+      if (onResources) {
+        let timer;
+        try {
+          await Promise.race([closed, new Promise(resolve => { timer = setTimeout(resolve, 5000); })]);
+        } finally {
+          clearTimeout(timer);
+        }
+        // A killed process may never run the exit preload. Preserve the original failure.
+        const raw = await readFile(resourcePath, "utf8").catch(() => null);
+        if (raw) {
+          resources = JSON.parse(raw);
+          onResources(resources);
+        }
+      }
     }
-    const resources = JSON.parse(await readFile(resourcePath, "utf8"));
+    if (!onResources) resources = JSON.parse(await readFile(resourcePath, "utf8"));
     return { ...result, ...resources };
   } finally {
     await rm(directory, { recursive: true, force: true });

@@ -2598,7 +2598,7 @@
       "'release verification allows npm validation time to complete'",
       "'release verification treats authenticated npm validation as pending'",
       "'release lifecycle status requests have a bounded timeout'",
-      "'release lifecycle status parsing falls back on malformed responses'",
+      "'release lifecycle rejects malformed responses and permits explicit registry fallback'",
       "'release retries tolerate a duplicate npm publish after a visibility race'",
       "'release workflow validates the built MCP server version before publishing'",
       "'release documentation provides the exact npm trust command'",
@@ -3074,6 +3074,44 @@
   },
   "recordedAtCommit": "37a92fa1",
   "addedTestNames": {
+    "tests/integration/codeql-workflow.test.ts": [
+      "'trusted CodeQL publisher waits only for an absent matching base report and rechecks the entire policy'"
+    ],
+    "tests/evaluation/mcp-evaluation.test.ts": [
+      "\"the headless route advertises approval and separates saved revisions from undo\"",
+      "\"discovery comparison rejects incomparable runs and counts wrong choices, retries and unsafe calls\"",
+      "\"decision references are immutable, bounded, one-use and fail on restart or another session\"",
+      "\"saved discovery sessions rescore without a model, retain failed attempts and reject inconsistent evidence\"",
+      "\"headless discovery exposes actionable prerequisites and preserves approval inputs\""
+    ],
+    "tests/integration/cli-development.test.ts": [
+      "\"headless MCP startup only passes through an explicit bridge opt-in\""
+    ],
+    "tests/integration/composite-transactions.test.ts": [
+      "\"single-operation previews require an explicit provider guarantee when batches are unavailable\""
+    ],
+    "tests/integration/publisher-e2e.test.ts": [
+      "\"publisher handles a missing dispatch response without permitting retry\"",
+      "\"publisher handles a missing verification response without permitting retry\"",
+      "\"publisher binds inputs before asynchronous preview\"",
+      "\"publisher stage recorder cannot change the prepared job identity\"",
+      "\"publisher stage recorder cannot erase a recovery reservation\"",
+      "\"publisher waits for asynchronous stage recording before proceeding\"",
+      "\"publisher never starts verification when recording dispatch fails\"",
+      "\"publisher never treats failed verified-stage recording as permission to redispatch\"",
+      "\"publisher reports lost verification response without allowing redispatch\""
+    ],
+    "tests/integration/runtime-alignment.test.ts": [
+      "\"handoff readiness rejects incomplete, substituted or mutable native identity before exposing a target\""
+    ],
+    "tests/integration/native-recovery-readonly.test.ts": [
+      "\"pre-dispatch release retains changed intent even when owner and version match\"",
+      "`orphan ${suffix} blocks entry and acquisition even without pending bytes`",
+      "\"a conflicting durable dispatch marker prevents preflight cleanup\"",
+      "\"changed ownership before dispatch stops provider entry and prevents release\"",
+      "`unexpected sender settlement prevents ${action}`",
+      "`orphaned ${residue} evidence survives restart and prevents conflicting acquisition`"
+    ],
     "tests/integration/cli-headless-projects.test.ts": [
       "\"standalone export creates and verifies a versioned file and refuses to overwrite it\""
     ],
@@ -3096,6 +3134,7 @@
       "\"Docs component folders require separate source, index, styles, story, and test files\""
     ],
     "tests/integration/render-and-verify.test.ts": [
+      "\"overlay exclusion requires a verified still or video stream with no audio track\"",
       "\"verification rejects a fully black replacement of a bright source but permits intended black\"",
       "\"reverified artifact distinguishes total output silence from unknown music audibility\"",
       "\"a valid 60 fps render satisfies the output-frame duration bound\"",
@@ -3112,6 +3151,7 @@
       "\"headless.rough-cut.execute declares non-ledger scope and invalidates active evidence sessions\""
     ],
     "tests/integration/mcp.test.ts": [
+      "\"headless MCP startup leaves the bridge disconnected without explicit opt-in\"",
       "\"MCP preserves omitted opaque input behavior across SDK migration\"",
       "\"all tools with required root inputs reject empty arguments\"",
       "\"MCP stdio restarts after clean shutdown\"",
@@ -3163,7 +3203,9 @@
       "'milestone warnings create, update, resolve and avoid duplicate comments'",
       "'milestone warning reconciliation checks both sides and skips other repositories'",
       "'milestone warning API paginates dependencies and fails on GraphQL errors'",
-      "'assign workflow schedules and serializes milestone warnings'"
+      "'assign workflow schedules and serializes milestone warnings'",
+      "'runtime comparisons are manual and report semantics stay in PR checks'",
+      "'release dependency setup targets the selected checkout and only deploy configures npm'"
     ],
     "tests/integration/final-cut-library-inspection.test.ts": [
       "\"read-only library inspection preserves frontmost application\""
@@ -3180,6 +3222,9 @@
       "\"a scoped lock reports a failed unawaited save\""
     ],
     "tests/integration/headless-project-mcp.test.ts": [
+      "\"production MCP persists reviewed take evidence and invalidates stale decisions across clients\"",
+      "\"project brand kit binds logo and typography to approval and supplies render defaults\"",
+      "\"approved JPEG overlay rechecks source bytes, persists, exports and restores\"",
       "\"production MCP returns actionable EMPTY_TIMELINE guidance on empty timeline and succeeds after approved initial placement\"",
       "\"production MCP preserves session evidence continuity across headless.edit-json.execute and decision edits\"",
       "\"production MCP rejects a black replacement of a non-black source\"",
@@ -3236,7 +3281,7 @@
       "'PR source paginates links/checks, uses current heads and test-merge results, and skips closed PRs'",
       "'PR source fails before status writes if GitHub cannot return complete state'",
       "'reconciliation uses current PR state, keeps closed issues Done, and combines related PRs'",
-      "'PR workflow reacts to lifecycle, review, CI and base changes without executing PR code'",
+      "'PR workflow supports manual sync without executing PR code'",
       "'delayed PR label events cannot move an already closed issue out of Done'"
     ],
     "tests/integration/project-transactions.test.ts": [
@@ -3251,13 +3296,23 @@
       "'selection reports do not count a name filter as a selected file'"
     ],
     "tests/integration/release-workflow.test.ts": [
+      "'preparation binds only a unique empty tagpr draft to an existing reachable release commit'",
+      "'draft binding CLI checks remote tag identity and ancestry before its only PATCH'",
       "'checked Linux and native artifacts gate deployment in the same run'",
       "'deployment retries attach only missing native assets and reject conflicts'",
       "'deployment retries reuse matching npm bytes and reject a conflicting version'",
       "'native archive validation accepts the configured certificate fingerprint or name'",
       "'recovery selects exactly one reachable stable draft'",
       "'release deployment starts only by dispatch from main'",
-      "'release documentation describes all three operator actions'"
+      "'release documentation describes all three operator actions'",
+      "'stable releases default to artifact-only and reject scope escalation'",
+      "'a reviewed native exception applies only to its exact stable tag'",
+      "'preparation checks the actual tagpr plan before tag creation'",
+      "'offline release checks bind the plan, target, package and public readback to the same candidate'",
+      "'release helper requires verified run evidence on anonymous recovery'",
+      "'artifact-only publication and retries require accurate notes and zero attachments'",
+      "'artifact notes replace stale generated scope exactly once and preserve the changelog'",
+      "'artifact deploy still requires Swift policy, checked package and explicit native exclusion'"
     ],
     "tests/integration/boundary-policy.test.ts": [
       "\"document entrypoint preserves existing compiler and parser exports without native controls\"",
@@ -3267,6 +3322,9 @@
       "\"source-only post-write analysis cannot verify an occurrence gain edit\""
     ],
     "tests/integration/semantic-media.test.ts": [
+      "\"editor analysis rejects drift before returning or caching provider evidence\"",
+      "\"ambiguous or unresolved editor sources never reach an analyzer\"",
+      "\"MCP rejects unbound native sources before inspection while named snapshots stay independent\"",
       "\"source audio analysis cannot authorize an occurrence gain edit\"",
       "\"source audio results explicitly identify the measured signal\"",
       "\"audio measurements reject a different occurrence before previewing edits\"",
@@ -3316,7 +3374,8 @@
       "\"unavailable built-in media import does not create or release a reservation\"",
       "\"native import forwards the caller-approved target to file and directory preview\"",
       "\"native import preserves the exact approved target identifiers\"",
-      "\"uncertain Blade readback blocks subsequent native edits\""
+      "\"uncertain Blade readback blocks subsequent native edits\"",
+      "\"native MCP import binds approved bytes and a new exact Browser identity without retry\""
     ],
     "tests/integration/native.test.ts": [
       "\"native append Undo cannot verify same-duration wrong content\"",
@@ -3356,9 +3415,19 @@
       "\"native Blade rejects changed preview scope and playhead before dispatch\"",
       "\"native Blade rejects same-name wrong selected occurrence before dispatch\"",
       "\"native Blade never retries an uncertain dispatched command\"",
-      "\"native Blade rechecks the playhead after occurrence validation\""
+      "\"native Blade rechecks the playhead after occurrence validation\"",
+      "\"native Browser search only groups direct decorations within one observed item\"",
+      "\"native Browser search refuses repeated opaque identifiers and ambiguous empty receipts\"",
+      "\"selected Browser verification rejects synthetic identity, sibling aliasing and truncated reads\"",
+      "\"native directory import rechecks later files against approved bytes during a batch\""
+    ],
+    "tests/integration/rough-cut-headed-evidence.test.ts": [
+      "\"rough-cut import requires the exact original and one matching Browser identity\"",
+      "\"each rough-cut mutation needs fresh action approval and unchanged live target\""
     ],
     "tests/integration/canonical-native-provider.test.ts": [
+      "\"missing native methods reject single edits before checkpoint or dispatch\"",
+      "\"canonical single-edit readiness never advertises recoverable batches through MCP\"",
       "\"canonical resolver rejects nonpositive target duration before discovery\"",
       "\"canonical resolver rejects overlapping same-source occurrences before discovery\"",
       "\"canonical resolver permits adjacent repeated source occurrences\"",
@@ -3366,7 +3435,13 @@
       "\"ripple source observation preserves checkpoint when discovery may dispatch\"",
       "\"canonical resolver rejects unrecorded overlapping native occurrences before selection\"",
       "\"canonical resolver rejects a partial scan of repeated source occurrences\"",
-      "\"canonical resolver rejects unexpected or displaced repeated native occurrences\""
+      "\"canonical resolver rejects unexpected or displaced repeated native occurrences\"",
+      "\"canonical discovery and Inspector require independent online original evidence for the live revision\"",
+      "\"canonical discovery rejects contradictory repeated-source observations before selection\"",
+      "\"canonical resolver refuses unavailable or selecting discovery before Browser access\"",
+      "\"canonical discovery rejects aliased Browser and snapshot identities before selection\"",
+      "\"canonical discovery rejects malformed rationals and occurrences outside supplied original bounds\"",
+      "\"canonical original digests agree across local URL aliases, discovery and Inspector\""
     ],
     "tests/integration/final-cut-publish-readback.test.ts": [
       "\"FCPXML comparison requires explicit exports and fails on changed source content\"",
@@ -3383,12 +3458,16 @@
     "tests/integration/fcpxml-media-representation.test.ts": [
       "\"FCPXML retains an explicit exact source range without inventing a missing origin\"",
       "\"FCPXML snapshots preserve explicit sequence timecode origin without inventing one\"",
-      "\"FCPXML original representations honor the default kind and reject ambiguous sources\""
+      "\"FCPXML original representations honor the default kind and reject ambiguous sources\"",
+      "\"FCPXML does not silently normalize ambiguous file URLs into trusted local originals\""
     ],
     "tests/integration/local-media-registration.test.ts": [
       "\"dissolve metadata verification rejects mismatched probe data and changed files\""
     ],
     "tests/integration/headless-renderer.test.ts": [
+      "\"uncut AAC preserves the onset of a quiet voiced burst at frame 15\"",
+      "\"silent picture-in-picture follows source time, clips at canvas edges and rejects ambiguous layering\"",
+      "\"connected stills preserve alpha, pixel position, layer order and frame boundaries\"",
       "\"FFmpeg renderer rejects a trailing primary video gap\"",
       "\"render review selects the containing frame for one-frame titles and the final frame\"",
       "\"FFmpeg renderer rejects a trailing gap even when music continues\"",
@@ -3446,7 +3525,8 @@
     ],
     "tests/release-gate/native-editing.test.ts": [
       "\"in-progress release provenance requires successful deployment evidence for the tag SHA\"",
-      "\"release job evidence survives failed-job reruns and selects the newest execution\""
+      "\"release job evidence survives failed-job reruns and selects the newest execution\"",
+      "\"artifact provenance requires a skipped signing job and an empty public inventory for each approved artifact version\""
     ],
     "tests/integration/skill-conformance.test.ts": [
       "\"expired, reused, unknown, and stale preview tokens are rejected for the fixture Skill\"",
@@ -3540,6 +3620,13 @@
       ]
     }
   },
+  "featureIntegrations": [
+    {
+      "pullRequest": 743,
+      "commit": "6cbe62525247336c6d7cca9f51c571e4c91a8d25",
+      "reason": "Retain the canonical capability and single-operation rollback regressions while integrating the main test relocation. Both original test identities are registered as additions; no baseline assertions are removed."
+    }
+  ],
   "upstreamIntegrations": [
     {
       "commit": "7dc138dc27aaaf103d234e86fb076444f59c761c",

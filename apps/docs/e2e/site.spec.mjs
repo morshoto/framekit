@@ -1,3 +1,4 @@
+import { locales } from '../src/lib/i18n/config.mjs';
 import { test, expect } from './fixture.mjs';
 import AxeBuilder from '@axe-core/playwright';
 
@@ -8,7 +9,7 @@ test('landing and localized articles load with healthy assets', async ({ page, s
   await page.goto(`${site}/`, { waitUntil: 'networkidle' });
   await expect(page.getByRole('main')).toHaveCount(1);
   await expect(page.getByRole('contentinfo').getByRole('link', { name: 'GitHub', exact: true })).toBeVisible();
-  for (const locale of ['en', 'ja']) {
+  for (const locale of locales) {
     await page.goto(`${site}/${locale}/docs/introduction/`, { waitUntil: 'networkidle' });
     await expect(page.locator('html')).toHaveAttribute('lang', locale);
     await expect(page.getByRole('main')).toHaveCount(1);
@@ -242,7 +243,7 @@ test('keyboard search traps focus and returns it to the trigger', async ({ page,
 test('landing offers distinct paths and Japanese pages show translated content', async ({ page, site }) => {
   await page.goto(`${site}/`);
   await expect(page.getByRole('link', { name: 'Install Framekit' })).toHaveAttribute('href', /\/en\/docs\/installation\/$/);
-  for (const text of ['Work with a Framekit project', 'Set up the integration', 'Become a contributor']) await expect(page.getByRole('link', { name: new RegExp(text) })).toBeVisible();
+  for (const text of ['Work with a Framekit project', 'Check handoff limits', 'Become a contributor']) await expect(page.getByRole('link', { name: new RegExp(text) })).toBeVisible();
   await page.goto(`${site}/en/docs/quick-start/`);
   await expect(page.getByText('Use Framekit to check the connection status', { exact: false })).toBeVisible();
   await page.getByRole('link', { name: '日本語' }).click();

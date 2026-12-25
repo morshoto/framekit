@@ -1,4 +1,5 @@
 {/* 出荷される MCP ツールスキーマと CLI コマンド定義から自動生成されています。更新するには `pnpm run docs:generate-reference` を実行してください。 */}
+{/* English SHA-256: a8569d5fe50d2d5dce9eb13e5b6495c5ec901649bf840e5e72a82fc066a0b5ee */}
 
 ## コマンドの実行方法
 
@@ -124,7 +125,7 @@ Framekit MCP サーバーを stdio で起動します。フィクスチャを使
 | オプション | 説明 |
 | --- | --- |
 | `--editor final-cut-live|fixture` | エディタバックエンドを選択します（既定は final-cut-live）。 |
-| `--headless` | ネイティブ書き込みを無効にしてライブバックエンドをヘッドレスモードで起動します。 |
+| `--headless` | ネイティブ書き込みを無効にします。FRAMEKIT_AUTO_CONNECT=1 を指定した場合だけブリッジに接続します。--development と併用できません。 |
 | `--development` | 起動前に開発用 Final Cut 拡張をビルドして接続します。 |
 
 ```sh

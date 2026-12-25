@@ -1,3 +1,4 @@
+import { locales } from '../src/lib/i18n/config.mjs';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -51,7 +52,7 @@ test('checks editorial content and rejects broken links and missing registration
   const dir = await mkdtemp(join(tmpdir(), 'framekit-editorial-'));
   try {
     const content = join(dir, 'content'); const editorial = join(dir, 'editorial'); const pub = join(dir, 'public');
-    for (const root of [content, editorial]) for (const locale of ['en', 'ja']) await mkdir(join(root, locale), { recursive: true });
+    for (const root of [content, editorial]) for (const locale of locales) await mkdir(join(root, locale), { recursive: true });
     await mkdir(pub);
     await writeFile(join(content, 'en', 'guide.mdx'), '## Guide');
     await writeFile(join(editorial, 'en', 'post.mdx'), '[good](/en/docs/guide/#guide) [bad](/en/docs/missing/)');

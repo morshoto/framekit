@@ -1,3 +1,5 @@
+import { lstat } from "node:fs/promises";
+import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
 import { publishQaRecord } from "./atomic-record.js";
 import { readQaRecord } from "./read-record.js";
@@ -69,7 +71,11 @@ export interface QaEvidenceReuseDecision {
 }
 
 export interface QaEvidenceReuseRecord extends QaEvidenceReuseDecision {
-  schemaVersion: 1;
+  schemaVersion: 2;
+  priorIdentity: QaReuseEvidenceIdentity;
+  priorDispatch: QaPriorDispatchState;
+  priorNativeQuiescence: QaNativeQuiescence;
+  currentDispatch: "NOT_DISPATCHED" | "UNKNOWN_AFTER_DISPATCH";
   qaRunId: string;
   priorQaRunId: string;
   priorEvidenceClass: QaEvidenceClass;
@@ -97,24 +103,6 @@ const validEvidenceClasses = new Set<QaEvidenceClass>(["headed-native", "headles
 const validDispatches = new Set<QaPriorDispatchState>(["NOT_DISPATCHED", "UNKNOWN_AFTER_DISPATCH", "DISPATCHED"]);
 const validReadbacks = new Set<QaReadbackStatus>(["verified", "pending", "failed", "none"]);
 const validQuiescence = new Set<QaNativeQuiescence>(["verified", "unproven"]);
-const validReasons = new Set<QaEvidenceReuseReason>([
-  "exact-headed-native-evidence-match",
-  "uncertain-dispatch-retained",
-  "current-run-dispatch-uncertain",
-  "native-quiescence-unproven",
-  "non-native-evidence-not-reusable",
-  "identity-mismatch",
-  "incomplete-native-proof",
-  "readback-failed",
-  "readback-pending-verification-only",
-]);
-const validNextActions = new Set<QaEvidenceReuseNextAction>([
-  "reuse-prior-evidence",
-  "verification-only-resume",
-  "require-separate-authorized-operation",
-  "inspect-and-recover-reservation",
-]);
-
 function isHex(value: unknown, length: number): value is string {
   return typeof value === "string" && value.length === length && /^[a-f0-9]+$/.test(value);
 }
@@ -220,60 +208,83 @@ export function assessQaEvidenceReuse(input: QaEvidenceReuseInput): QaEvidenceRe
   return make("reusable", "exact-headed-native-evidence-match", "reuse-prior-evidence");
 }
 
-function validatePersistedRecord(value: unknown, manifest: QaRunManifest): QaEvidenceReuseRecord {
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("QA_REUSE_EVIDENCE_CORRUPT");
-  const item = value as Record<string, unknown>;
-  const expectedKeys = [
-    "candidateIdentity", "createdTargetId", "decision", "dispatchAllowed",
-    "invalidatedFields", "nextAction", "priorAuthorizationDigest", "priorEvidenceClass",
-    "priorQaRunId", "qaRunId", "readbackStatus", "reason", "replayAllowed", "schemaVersion", "scope",
-  ].join(",");
-  if (Object.keys(item).sort().join(",") !== expectedKeys || item.schemaVersion !== 1) {
-    throw new Error("QA_REUSE_EVIDENCE_CORRUPT");
-  }
-  if (item.qaRunId !== manifest.qaRunId) throw new Error("QA_REUSE_EVIDENCE_CORRUPT");
-  if (typeof item.priorQaRunId !== "string" || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(item.priorQaRunId)) {
-    throw new Error("QA_REUSE_EVIDENCE_CORRUPT");
-  }
-  if (!validEvidenceClasses.has(item.priorEvidenceClass as QaEvidenceClass)) throw new Error("QA_REUSE_EVIDENCE_CORRUPT");
-  if (item.priorAuthorizationDigest !== null && !isHex(item.priorAuthorizationDigest, 64)) {
-    throw new Error("QA_REUSE_EVIDENCE_CORRUPT");
-  }
-  if (item.createdTargetId !== null && (typeof item.createdTargetId !== "string" || !/^[a-zA-Z0-9._:-]{1,128}$/.test(item.createdTargetId))) {
-    throw new Error("QA_REUSE_EVIDENCE_CORRUPT");
-  }
-  if (!validReadbacks.has(item.readbackStatus as QaReadbackStatus)) throw new Error("QA_REUSE_EVIDENCE_CORRUPT");
-  validateIdentity(item.candidateIdentity, "QA_REUSE_EVIDENCE_CORRUPT");
-  const candidate = item.candidateIdentity as QaReuseEvidenceIdentity;
-  if (manifestSharedFields.some(key => candidate[key] !== manifest[key])) throw new Error("QA_REUSE_EVIDENCE_CORRUPT");
-  if (item.decision !== "reusable" && item.decision !== "invalidated") throw new Error("QA_REUSE_EVIDENCE_CORRUPT");
-  if (!validReasons.has(item.reason as QaEvidenceReuseReason)) throw new Error("QA_REUSE_EVIDENCE_CORRUPT");
-  if (!validNextActions.has(item.nextAction as QaEvidenceReuseNextAction)) throw new Error("QA_REUSE_EVIDENCE_CORRUPT");
-  if (!Array.isArray(item.invalidatedFields) || item.invalidatedFields.some(field => !identityComparisonFields.includes(field as QaReuseIdentityKey))) {
-    throw new Error("QA_REUSE_EVIDENCE_CORRUPT");
-  }
-  if (item.scope !== "evidence-reuse-assessment" || item.dispatchAllowed !== false || item.replayAllowed !== false) {
-    throw new Error("QA_REUSE_EVIDENCE_CORRUPT");
-  }
-  if (item.decision === "reusable") {
-    if (
-      item.priorEvidenceClass !== "headed-native"
-      || item.readbackStatus !== "verified"
-      || item.priorAuthorizationDigest === null
-      || item.createdTargetId === null
-      || (item.invalidatedFields as QaReuseIdentityKey[]).length > 0
-      || item.reason !== "exact-headed-native-evidence-match"
-      || item.nextAction !== "reuse-prior-evidence"
-    ) {
-      throw new Error("QA_REUSE_EVIDENCE_CORRUPT");
-    }
-  } else if (item.reason === "exact-headed-native-evidence-match" || item.nextAction === "reuse-prior-evidence") {
-    throw new Error("QA_REUSE_EVIDENCE_CORRUPT");
-  }
-  return {
-    ...(item as unknown as QaEvidenceReuseRecord),
-    candidateIdentity: canonicalizeIdentity(candidate),
+function buildRecord(
+  qaRunId: string,
+  bound: QaEvidenceReuseInput,
+  currentDispatch: QaEvidenceReuseRecord["currentDispatch"],
+): QaEvidenceReuseRecord {
+  if (qaRunId === bound.prior.qaRunId) throw new Error("QA_REUSE_INPUT_INVALID");
+  const evaluated = assessQaEvidenceReuse(bound);
+  const decision: QaEvidenceReuseDecision = currentDispatch === "UNKNOWN_AFTER_DISPATCH"
+    ? {
+        decision: "invalidated",
+        reason: "current-run-dispatch-uncertain",
+        invalidatedFields: evaluated.invalidatedFields,
+        nextAction: "inspect-and-recover-reservation",
+        dispatchAllowed: false,
+        replayAllowed: false,
+      }
+    : evaluated;
+
+  const record: QaEvidenceReuseRecord = {
+    schemaVersion: 2,
+    currentDispatch,
+    priorIdentity: canonicalizeIdentity(bound.prior.identity),
+    priorDispatch: bound.prior.dispatch,
+    priorNativeQuiescence: bound.prior.nativeQuiescence,
+    qaRunId,
+    priorQaRunId: bound.prior.qaRunId,
+    priorEvidenceClass: bound.prior.evidenceClass,
+    priorAuthorizationDigest: bound.prior.authorizationDigest,
+    createdTargetId: bound.prior.createdTargetId,
+    readbackStatus: bound.prior.readbackStatus,
+    candidateIdentity: canonicalizeIdentity(bound.candidate),
+    ...decision,
+    scope: "evidence-reuse-assessment",
   };
+  return record;
+}
+
+// Recompute the decision from the complete, sanitized observation. Version 1
+// omitted prior identity and dispatch facts, so it cannot establish equivalence.
+function validatePersistedRecord(value: unknown, manifest: QaRunManifest): QaEvidenceReuseRecord {
+  try {
+    const item = value as QaEvidenceReuseRecord;
+    if (item.currentDispatch !== "NOT_DISPATCHED" && item.currentDispatch !== "UNKNOWN_AFTER_DISPATCH") {
+      throw new Error();
+    }
+    const input = {
+      candidate: item.candidateIdentity,
+      prior: {
+        schemaVersion: 1 as const,
+        qaRunId: item.priorQaRunId,
+        evidenceClass: item.priorEvidenceClass,
+        authorizationDigest: item.priorAuthorizationDigest,
+        createdTargetId: item.createdTargetId,
+        identity: item.priorIdentity,
+        dispatch: item.priorDispatch,
+        nativeQuiescence: item.priorNativeQuiescence,
+        readbackStatus: item.readbackStatus,
+      },
+    };
+    const expected = buildRecord(manifest.qaRunId, input, item.currentDispatch);
+    if (!isDeepStrictEqual(value, expected)
+      || manifestSharedFields.some(key => input.candidate[key] !== manifest[key])) throw new Error();
+    return expected;
+  } catch {
+    throw new Error("QA_REUSE_EVIDENCE_CORRUPT");
+  }
+}
+
+// The local runner can only record NOT_DISPATCHED or UNKNOWN_AFTER_DISPATCH.
+// A supplied external observation must never override a local run with that ID.
+async function requireExternalPrior(root: string, id: string, code: string): Promise<void> {
+  try {
+    await lstat(join(root, id));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+  }
+  throw new Error(code);
 }
 
 /** Persist one sanitized evidence-reuse assessment for a QA run; never authorizes or replays dispatch. */
@@ -288,30 +299,8 @@ export async function recordQaEvidenceReuseAssessment(
   if (manifestSharedFields.some(key => bound.candidate[key] !== run.manifest[key])) {
     throw new Error("QA_RUN_IDENTITY_MISMATCH");
   }
-  const evaluated = assessQaEvidenceReuse(bound);
-  const decision: QaEvidenceReuseDecision = run.dispatch === "UNKNOWN_AFTER_DISPATCH"
-    ? {
-        decision: "invalidated",
-        reason: "current-run-dispatch-uncertain",
-        invalidatedFields: evaluated.invalidatedFields,
-        nextAction: "inspect-and-recover-reservation",
-        dispatchAllowed: false,
-        replayAllowed: false,
-      }
-    : evaluated;
-
-  const record: QaEvidenceReuseRecord = {
-    schemaVersion: 1,
-    qaRunId,
-    priorQaRunId: bound.prior.qaRunId,
-    priorEvidenceClass: bound.prior.evidenceClass,
-    priorAuthorizationDigest: bound.prior.authorizationDigest,
-    createdTargetId: bound.prior.createdTargetId,
-    readbackStatus: bound.prior.readbackStatus,
-    candidateIdentity: canonicalizeIdentity(bound.candidate),
-    ...decision,
-    scope: "evidence-reuse-assessment",
-  };
+  const record = buildRecord(qaRunId, bound, run.dispatch);
+  await requireExternalPrior(root, record.priorQaRunId, "QA_REUSE_INPUT_INVALID");
   const path = join(root, qaRunId, "evidence-reuse.json");
   try {
     await publishQaRecord(path, `${JSON.stringify(record)}\n`);
@@ -319,7 +308,7 @@ export async function recordQaEvidenceReuseAssessment(
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
     const existing = await readQaEvidenceReuseAssessment(root, qaRunId);
-    if (existing && JSON.stringify(existing) === JSON.stringify(record)) return existing;
+    if (existing && isDeepStrictEqual(existing, record)) return existing;
     throw new Error("QA_REUSE_EVIDENCE_CONFLICT");
   }
 }
@@ -336,9 +325,14 @@ export async function readQaEvidenceReuseAssessment(root: string, qaRunId: strin
     throw new Error("QA_REUSE_EVIDENCE_CORRUPT");
   }
   const record = validatePersistedRecord(parsed, run.manifest);
+  await requireExternalPrior(root, record.priorQaRunId, "QA_REUSE_EVIDENCE_CORRUPT");
+  if (record.currentDispatch === "UNKNOWN_AFTER_DISPATCH" && run.dispatch !== record.currentDispatch) {
+    throw new Error("QA_REUSE_EVIDENCE_CORRUPT");
+  }
   if (run.dispatch === "UNKNOWN_AFTER_DISPATCH") {
     return {
       ...record,
+      currentDispatch: run.dispatch,
       decision: "invalidated",
       reason: "current-run-dispatch-uncertain",
       nextAction: "inspect-and-recover-reservation",

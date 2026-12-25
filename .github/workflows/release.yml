@@ -1,5 +1,5 @@
 name: Release
-run-name: ${{ inputs.release_tag && format('Release {0}', inputs.release_tag) || 'Resume pending release' }}
+run-name: ${{ inputs.caller_run_id && format('Recovery {0} {1} caller {2}', inputs.mode, inputs.release_tag, inputs.caller_run_id) || inputs.release_tag && format('Release {0}', inputs.release_tag) || 'Resume pending release' }}
 
 on:
     workflow_dispatch:
@@ -8,19 +8,59 @@ on:
                 description: Automatic tagpr target. Leave blank to resume the sole pending draft.
                 required: false
                 type: string
+            mode:
+                description: Delegated recovery mode. Leave blank for the regular release.
+                type: string
+                default: ''
+            expected_sha:
+                description: Pin target commit for delegated recovery
+                type: string
+                default: ''
+            confirm_publish:
+                description: Authorize publication of a verified missing package
+                type: boolean
+                default: false
+            reason:
+                description: Reason for publication
+                type: string
+                required: true
+            caller_run_id:
+                description: Linked manual recovery workflow
+                type: string
+                default: ''
+
+# Serializing across tags also protects latest during older-version recovery.
+concurrency:
+    group: framekit-npm-deployments
+    queue: max
 
 permissions:
     contents: read
 
 jobs:
+    reject-untrusted:
+        if: github.ref != 'refs/heads/main'
+        runs-on: ubuntu-latest
+        permissions: {}
+        steps:
+            - run: exit 1
+
     resolve:
         if: github.ref == 'refs/heads/main'
         name: Resolve release target
+        # GitHub only lists unpublished drafts for callers with push access.
+        # This job runs trusted main code only and never executes the candidate.
+        permissions:
+            contents: write
         runs-on: ubuntu-latest
         outputs:
+            scope: ${{ steps.target.outputs.scope }}
             tag: ${{ steps.target.outputs.tag }}
             sha: ${{ steps.target.outputs.sha }}
             id: ${{ steps.target.outputs.id }}
+            recovery: ${{ steps.target.outputs.recovery }}
+            draft: ${{ steps.target.outputs.draft }}
+            notes: ${{ steps.target.outputs.notes }}
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
               with:
@@ -29,7 +69,7 @@ jobs:
             - id: target
               env:
                   GH_TOKEN: ${{ github.token }}
-                  REQUESTED_TAG: ${{ inputs.release_tag }}
+                  DISPATCH_INPUTS: ${{ toJSON(inputs) }}
               run: node .github/release/target.mjs
 
     swift-release-scan:
@@ -73,6 +113,10 @@ jobs:
         env:
             RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
         steps:
+            - name: Check out release workflow source
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+              with:
+                  persist-credentials: false
             - name: Check out candidate SHA
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
               with:
@@ -80,16 +124,10 @@ jobs:
                   path: candidate
                   fetch-depth: 0
                   persist-credentials: false
-            - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+            - uses: ./.github/action/setup
               with:
-                  package_json_file: candidate/package.json
-            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-              with:
-                  node-version: 24.23.0
-                  cache: pnpm
-                  cache-dependency-path: candidate/pnpm-lock.yaml
-            - name: Install dependencies
-              run: pnpm install --frozen-lockfile
+                  node-version: '24.23.0'
+                  working-directory: candidate
             - name: Build release package
               run: pnpm run build:package
             - name: Pack candidate and record its source SHA in npm metadata
@@ -120,6 +158,10 @@ jobs:
         env:
             RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
         steps:
+            - name: Check out release workflow source
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+              with:
+                  persist-credentials: false
             - name: Check out candidate SHA
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
               with:
@@ -127,22 +169,15 @@ jobs:
                   path: candidate
                   fetch-depth: 0
                   persist-credentials: false
-            - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+            - uses: ./.github/action/setup
               with:
-                  package_json_file: candidate/package.json
-            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-              with:
-                  node-version: 24.23.0
-                  cache: pnpm
-                  cache-dependency-path: candidate/pnpm-lock.yaml
-            - name: Install dependencies
-              run: pnpm install --frozen-lockfile
+                  node-version: '24.23.0'
+                  working-directory: candidate
             - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
               with:
                   name: candidate-npm-${{ needs.resolve.outputs.sha }}
                   path: ${{ runner.temp }}/npm
-            - name: Install FFmpeg fixture toolchain
-              run: sudo apt-get update && sudo apt-get install --no-install-recommends -y ffmpeg
+            - uses: ./.github/action/setup-ffmpeg
             - name: Verify packaged npm installation
               run: |
                   set -euo pipefail
@@ -195,6 +230,7 @@ jobs:
 
     build-native:
         name: Package signed native assets
+        if: needs.resolve.outputs.scope == 'full'
         needs: [resolve, swift-release-gate]
         runs-on: [self-hosted, macOS, framekit-release]
         timeout-minutes: 60
@@ -251,7 +287,12 @@ jobs:
 
     deploy:
         name: Deploy checked release assets
-        needs: [resolve, check-package, build-native]
+        needs: [resolve, check-package, build-native, swift-release-gate]
+        if: >-
+            !cancelled() && needs.resolve.result == 'success' &&
+            needs.check-package.result == 'success' && needs.swift-release-gate.result == 'success' &&
+            ((needs.resolve.outputs.scope == 'full' && needs.build-native.result == 'success') ||
+             (needs.resolve.outputs.scope == 'artifact-only' && needs.build-native.result == 'skipped'))
         runs-on: ubuntu-latest
         timeout-minutes: 45
         concurrency:
@@ -260,10 +301,20 @@ jobs:
         permissions:
             contents: write
             id-token: write
+            statuses: write
+        outputs:
+            npm: ${{ steps.verify.outputs.npm || steps.plan.outputs.npm }}
+            integrity: ${{ steps.verify.outputs.integrity || steps.plan.outputs.integrity }}
+            provenance: ${{ steps.verify.outputs.provenance || steps.plan.outputs.provenance }}
+            assets: ${{ steps.asset-check.outputs.assets }}
+            attempts: ${{ steps.verify.outputs.attempts || steps.plan.outputs.attempts }}
+            failure_code: ${{ steps.verify.outputs.failure_code || steps.plan.outputs.failure_code }}
         defaults:
             run:
                 working-directory: candidate
         env:
+            RELEASE_SCOPE: ${{ needs.resolve.outputs.scope }}
+            RELEASE_SHA: ${{ needs.resolve.outputs.sha }}
             GH_TOKEN: ${{ github.token }}
             RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
             RELEASE_ID: ${{ needs.resolve.outputs.id }}
@@ -279,134 +330,77 @@ jobs:
                   path: candidate
                   fetch-depth: 0
                   persist-credentials: false
-            - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+            - uses: ./.github/action/setup
               with:
-                  package_json_file: candidate/package.json
-            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-              with:
-                  node-version: 24.23.0
-                  cache: pnpm
-                  cache-dependency-path: candidate/pnpm-lock.yaml
+                  node-version: '24.23.0'
+                  working-directory: candidate
                   registry-url: https://registry.npmjs.org
-            - name: Install dependencies
-              run: pnpm install --frozen-lockfile
             - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
               with:
                   name: candidate-npm-${{ needs.resolve.outputs.sha }}
                   path: ${{ runner.temp }}/npm
             - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+              if: needs.resolve.outputs.scope == 'full'
               with:
                   name: candidate-native-${{ needs.resolve.outputs.sha }}
                   path: ${{ runner.temp }}/native
             - name: Set up npm Trusted Publishing
               run: npm install --global npm@11.5.1
-            - id: npm-status
-              name: Check npm publication status
-              run: |
-                  set -euo pipefail
-                  package_name="$(node -p "require('./package.json').name")"
-                  specifier="$package_name@${RELEASE_TAG#v}"
-                  if integrity="$(npm view --prefer-online "$specifier" dist.integrity 2>"$RUNNER_TEMP/npm-status.log")"; then
-                    node ../.github/release/artifacts.mjs npm-integrity "$RUNNER_TEMP/npm/candidate.tgz" "$integrity" "$specifier"
-                    echo "published=true" >> "$GITHUB_OUTPUT"
-                  elif grep -Eq 'E404|404 Not Found|No match found for version' "$RUNNER_TEMP/npm-status.log"; then
-                    echo "published=false" >> "$GITHUB_OUTPUT"
-                  else
-                    cat "$RUNNER_TEMP/npm-status.log" >&2
-                    exit 1
-                  fi
             - name: Confirm the remote tag still names the checked SHA
               env:
                   RELEASE_SHA: ${{ needs.resolve.outputs.sha }}
               run: node ../.github/release/artifacts.mjs verify-tag "$RELEASE_TAG" "$RELEASE_SHA"
-            - name: Attach checked native assets to draft
-              run: node ../.github/release/artifacts.mjs attach "$RUNNER_TEMP/native" "$(mktemp -d)"
+            - name: Validate candidate scope and draft before npm publication
+              id: asset-check
+              env:
+                  AUTHORIZED_RECOVERY: ${{ needs.resolve.outputs.recovery }}
+              run: node ../.github/release/scope.mjs candidate "$RUNNER_TEMP/npm/candidate.tgz"
+            - name: Decide and reserve at most one npm write
+              id: plan
+              env:
+                  CONFIRM_PUBLISH: ${{ inputs.confirm_publish }}
+                  ALLOW_ABSENCE: ${{ steps.asset-check.outputs.allow_absence }}
+                  NPM_LIFECYCLE_TOKEN: ${{ secrets.NPM_LIFECYCLE_TOKEN }}
+              run: node ../.github/release/publication.mjs plan "$RUNNER_TEMP/npm/candidate.tgz"
             - name: Publish npm package
-              if: steps.npm-status.outputs.published != 'true'
+              if: steps.plan.outputs.dist_tag != ''
+              env:
+                  DIST_TAG: ${{ steps.plan.outputs.dist_tag }}
               run: |
-                  set -euo pipefail
-                  if npm publish --access public "$RUNNER_TEMP/npm/candidate.tgz" 2>"$RUNNER_TEMP/npm-publish.log"; then
-                    exit 0
-                  fi
-                  cat "$RUNNER_TEMP/npm-publish.log" >&2
-                  if grep -Eq 'EPUBLISHCONFLICT|previously published versions' "$RUNNER_TEMP/npm-publish.log"; then
-                    echo "npm already has this version. Registry verification will compare artifact integrity."
-                    exit 0
-                  fi
-                  exit 1
-
+                  # A lost response can still be a successful write. Verify without retrying.
+                  npm publish --access public --provenance --fetch-retries=0 --tag "$DIST_TAG" "$RUNNER_TEMP/npm/candidate.tgz" >/dev/null 2>&1 || echo "Confirming npm write through independent registry readback."
             - name: Verify npm publication
+              id: verify
               env:
                   NPM_LIFECYCLE_TOKEN: ${{ secrets.NPM_LIFECYCLE_TOKEN }}
-              run: |
-                  set -euo pipefail
-                  expected_version="${RELEASE_TAG#v}"
-                  package_name="$(node -p "require('./package.json').name")"
-                  encoded_package_name="${package_name//\//%2F}"
-                  error_log="${RUNNER_TEMP}/npm-verify-error.log"
-                  lifecycle_error_log="${RUNNER_TEMP}/npm-lifecycle-status-error.log"
-                  max_attempts=17
-                  retry_delay_seconds=60
-                  for attempt in $(seq 1 "${max_attempts}"); do
-                    lifecycle_status=""
-                    if [ -n "${NPM_LIFECYCLE_TOKEN:-}" ]; then
-                      if lifecycle_response="$(curl --fail --silent --show-error \
-                        --max-time 15 \
-                        --oauth2-bearer "${NPM_LIFECYCLE_TOKEN}" \
-                        "https://registry.npmjs.org/-/package/${encoded_package_name}/version/${expected_version}/status" \
-                        2>"${lifecycle_error_log}")"; then
-                        if lifecycle_status="$(node -e 'try { const payload = JSON.parse(process.argv[1]); process.stdout.write(typeof payload.status === "string" ? payload.status : ""); } catch { process.exit(1); }' "${lifecycle_response}")"; then
-                          :
-                        else
-                          lifecycle_status=""
-                          echo "npm lifecycle status response is invalid; using public registry verification."
-                        fi
-                      else
-                        echo "npm lifecycle status is unavailable; using public registry verification."
-                      fi
-                    fi
-                    if [ "${lifecycle_status}" = "validating" ]; then
-                      if [ "${attempt}" -lt "${max_attempts}" ]; then
-                        echo "npm ${package_name}@${expected_version} is still validating; retrying in ${retry_delay_seconds}s (attempt ${attempt}/${max_attempts})."
-                        sleep "${retry_delay_seconds}"
-                        continue
-                      fi
-                    fi
-                    if published_integrity="$(npm view --prefer-online "${package_name}@${expected_version}" dist.integrity 2>"${error_log}")"; then
-                      node ../.github/release/artifacts.mjs npm-integrity "$RUNNER_TEMP/npm/candidate.tgz" "$published_integrity" "${package_name}@${expected_version}"
-                      echo "Verified ${package_name}@${expected_version} on attempt ${attempt}."
-                      exit 0
-                    fi
-                    if ! grep -Eq 'E404|404 Not Found|No match found for version' "${error_log}"; then
-                      cat "${error_log}" >&2
-                      exit 1
-                    fi
-                    if [ "${attempt}" -lt "${max_attempts}" ]; then
-                      echo "npm ${package_name}@${expected_version} is not visible yet; retrying in ${retry_delay_seconds}s (attempt ${attempt}/${max_attempts})."
-                      sleep "${retry_delay_seconds}"
-                    fi
-                  done
-                  cat "${error_log}" >&2
-                  exit 1
-
+              run: node ../.github/release/publication.mjs verify "$RUNNER_TEMP/npm/candidate.tgz"
             - name: Verify clean published Codex MCP installation
               env:
                   FRAMEKIT_CLEAN_CLIENT: codex
                   FRAMEKIT_CLEAN_MCP_EVIDENCE_OUTPUT: artifacts/release-candidate/clean-mcp-clients.json
                   RELEASE_COMMIT: ${{ needs.resolve.outputs.sha }}
               run: pnpm run test:clean-mcp-clients
+            - name: Attach checked native assets to draft
+              if: needs.resolve.outputs.scope == 'full' && inputs.mode != 'publish-npm'
+              run: node ../.github/release/artifacts.mjs attach "$RUNNER_TEMP/native" "$(mktemp -d)"
             - name: Publish GitHub release
+              if: inputs.mode != 'publish-npm'
               env:
                   RELEASE_SHA: ${{ needs.resolve.outputs.sha }}
               run: |
                   set -euo pipefail
                   node ../.github/release/artifacts.mjs verify-tag "$RELEASE_TAG" "$RELEASE_SHA"
+                  node ../.github/release/scope.mjs
                   endpoint="repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID"
                   if [ "$(gh api "$endpoint" --jq .draft)" = true ]; then
                     gh api --method PATCH "$endpoint" \
                       -f tag_name="$RELEASE_TAG" -F draft=false --silent
                   fi
+            - name: Verify public distribution scope
+              if: inputs.mode != 'publish-npm'
+              run: node ../.github/release/scope.mjs public
             - name: Verify public native archive and checksum
+              if: needs.resolve.outputs.scope == 'full' && inputs.mode != 'publish-npm'
               run: node ../.github/release/artifacts.mjs public "$RUNNER_TEMP/native" "$(mktemp -d)"
             - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
               with:
@@ -418,6 +412,7 @@ jobs:
     verify-provenance:
         name: Verify complete release provenance
         needs: [resolve, deploy]
+        if: "!cancelled() && inputs.mode != 'publish-npm' && needs.deploy.result == 'success'"
         runs-on: ubuntu-latest
         permissions:
             actions: read
@@ -434,13 +429,9 @@ jobs:
                   path: candidate
                   fetch-depth: 0
                   persist-credentials: false
-            - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
-            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+            - uses: ./.github/action/setup
               with:
-                  node-version: 24.23.0
-                  cache: pnpm
-            - name: Install dependencies
-              run: pnpm install --frozen-lockfile
+                  node-version: '24.23.0'
             - name: Verify complete release provenance
               env:
                   GH_TOKEN: ${{ github.token }}
@@ -461,7 +452,7 @@ jobs:
     dispatch-report:
         name: Start independent milestone report
         needs: [resolve, verify-provenance]
-        if: endsWith(needs.resolve.outputs.tag, '.0')
+        if: "!cancelled() && needs.verify-provenance.result == 'success' && endsWith(needs.resolve.outputs.tag, '.0')"
         continue-on-error: true
         runs-on: ubuntu-latest
         permissions:
@@ -471,3 +462,40 @@ jobs:
                   GH_TOKEN: ${{ github.token }}
                   RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
               run: gh workflow run release-report.yml --ref main --repo "$GITHUB_REPOSITORY" -f release_tag="$RELEASE_TAG"
+
+    recovery-report:
+      name: Report release recovery evidence
+      if: always()
+      needs: [resolve, swift-release-gate, build-package, check-package, build-native, deploy, verify-provenance]
+      runs-on: ubuntu-latest
+      timeout-minutes: 5
+      permissions:
+        contents: read
+      steps:
+        - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+          with:
+            ref: ${{ github.ref == 'refs/heads/main' && github.sha || 'refs/heads/main' }}
+            persist-credentials: false
+        - name: Write sanitized release diagnostics
+          env:
+              RELEASE_TAG: ${{ needs.resolve.outputs.tag || inputs.release_tag }}
+              RELEASE_SHA: ${{ needs.resolve.outputs.sha }}
+              RELEASE_SCOPE: ${{ needs.resolve.outputs.scope }}
+              MODE: ${{ inputs.mode || 'automatic' }}
+              STAGE: ${{ needs.resolve.result != 'success' && 'resolve' || needs.deploy.result == 'skipped' && 'checks' || needs.deploy.result != 'success' && 'deploy' || needs.verify-provenance.result == 'failure' && 'verify' || 'complete' }}
+              OUTCOME: ${{ contains(needs.*.result, 'cancelled') && 'cancelled' || needs.resolve.result != 'success' && 'blocked' || needs.deploy.result != 'success' && 'failure' || needs.verify-provenance.result != 'success' && inputs.mode != 'publish-npm' && 'failure' || 'success' }}
+              FAILURE_CODE: ${{ needs.deploy.outputs.failure_code || needs.resolve.result != 'success' && 'TARGET_FAILED' || needs.deploy.result == 'skipped' && 'CHECKS_FAILED' || needs.deploy.result == 'failure' && 'DEPLOY_FAILED' || needs.verify-provenance.result == 'failure' && 'VERIFICATION_FAILED' || '' }}
+              LINKED_RUN_ID: ${{ inputs.caller_run_id }}
+              DRAFT: ${{ needs.resolve.outputs.draft }}
+              NOTES: ${{ needs.resolve.outputs.notes }}
+              NPM: ${{ needs.deploy.outputs.npm }}
+              INTEGRITY: ${{ needs.deploy.outputs.integrity }}
+              PROVENANCE: ${{ needs.deploy.outputs.provenance }}
+              ASSETS: ${{ needs.deploy.outputs.assets }}
+              ATTEMPTS: ${{ needs.deploy.outputs.attempts }}
+          run: node .github/release/recovery-report.mjs
+        - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+          with:
+            name: release-recovery-${{ github.run_id }}-${{ github.run_attempt }}
+            path: release-recovery.json
+            if-no-files-found: error

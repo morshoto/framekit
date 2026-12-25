@@ -1,10 +1,10 @@
 import { execFile as execFileCallback } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open, readFile } from "node:fs/promises";
 import os from "node:os";
-import { isAbsolute, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { isAbsolute, join, normalize } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
 const execFile = promisify(execFileCallback);
@@ -159,6 +159,7 @@ export function sanitizeCanonicalEvidence(run, environment) {
   const restoredTarget = findTarget(run.restored, run.target.occurrenceId);
   assert(beforeTarget && afterTarget && restoredTarget, "target occurrence is missing from a canonical snapshot");
   assert(isNonEmptyString(beforeTarget.name) && isNonEmptyString(afterTarget.name), "target names are unavailable");
+  assert(run.target.approvedName === afterTarget.name, "observed rename differs from the approved name");
   assert(beforeTarget.name !== afterTarget.name, "canonical mutation did not change the target occurrence");
   assert(beforeTarget.name === restoredTarget.name, "restored target occurrence does not match the pre-edit state");
   const expectedAfter = structuredClone(run.before);
@@ -166,8 +167,12 @@ export function sanitizeCanonicalEvidence(run, environment) {
   assert(canonicalEvidenceDigest(normalizeEvidenceTimes(expectedAfter)) === canonicalEvidenceDigest(normalizeEvidenceTimes(run.after)),
     "canonical mutation included collateral timeline or media changes");
 
-  const modifiedItemIds = (run.diff.modified ?? []).map((change) => change?.itemId).filter(isNonEmptyString);
-  assert(modifiedItemIds.includes(run.target.occurrenceId), "canonical diff does not identify the target occurrence");
+  const capabilities = sanitizeCapabilities(run.capabilities);
+  assert(["projectRead", "timelineSnapshotRead", "timelineWrite", "readAfterWrite", "rollback"]
+    .every(key => run.capabilities.editor[key] === true), "canonical read, write, verification and rollback capabilities are required");
+  assert(restoredRevision.id !== beforeRevision.id, "restoration reused the original revision identity");
+  verifyRenameDiff(run.diff, run.project, beforeRevision, afterRevision, beforeTarget, afterTarget);
+  const modifiedItemIds = [run.target.occurrenceId];
   const sourceMediaIntegrity = verifyCanonicalSourceIntegrity(run.before, run.sourceIntegrity);
 
   return {
@@ -177,7 +182,7 @@ export function sanitizeCanonicalEvidence(run, environment) {
     recordedAt: requireString(run.recordedAt, "recordedAt"),
     environment: sanitizeEnvironment(environment),
     editor: sanitizeIdentity(run.editor),
-    capabilities: sanitizeCapabilities(run.capabilities),
+    capabilities,
     project: {
       id: requireString(run.project.id, "project id"),
       name: requireString(run.project.name, "project name"),
@@ -217,6 +222,42 @@ export function sanitizeCanonicalEvidence(run, environment) {
       omitted: ["media sources", "raw snapshots", "transaction identifiers", "diagnostics"],
     },
   };
+}
+
+// Verify the raw transaction before discarding private clip data from the summary.
+function verifyRenameDiff(diff, project, before, after, original, renamed) {
+  const same = (left, right) => stableCanonicalJson(left) === stableCanonicalJson(right);
+  const provenance = diff.provenance;
+  assert(same(diff.from, before) && same(diff.to, after) && provenance?.source === "project-snapshot"
+    && provenance.projectId === project.id && provenance.sequenceId === project.sequenceId
+    && same(provenance.fromRevision, before) && same(provenance.toRevision, after), "rename diff target or revision mismatch");
+  assert(requireFiniteNumber(diff.durationDelta, "duration delta") === 0
+    && normalizeEvidenceTime(diff.durationDeltaTime).value === "0" && diff.playheadChange === undefined
+    && ["added", "removed", "markerChanges", "captionChanges", "storyElementChanges", "mediaChanges"]
+      .every(key => Array.isArray(diff[key]) && diff[key].length === 0), "rename diff includes collateral or missing changes");
+  const normalizeClip = clip => {
+    assert(clip && typeof clip === "object", "rename diff clip missing");
+    const value = { ...clip };
+    for (const key of ["startTime", "durationTime", "sourceStartTime"]) {
+      if (value[key] !== undefined) value[key] = normalizeEvidenceTime(value[key]);
+    }
+    return value;
+  };
+  const matches = change => change?.type === "ITEM_MODIFIED" && change.itemId === original.id
+    && same(normalizeClip(change.before), normalizeClip(original)) && same(normalizeClip(change.after), normalizeClip(renamed));
+  assert(Array.isArray(diff.modified) && diff.modified.length === 1 && matches(diff.modified[0])
+    && Array.isArray(diff.changes) && diff.changes.length === 1 && diff.changes[0]?.scope === "clip"
+    && matches(diff.changes[0]), "rename diff does not match the observed occurrence");
+  // The runtime records both sides when equivalent rational times have distinct encodings.
+  const encoding = clip => [clip?.startTime?.value, clip?.startTime?.timescale, clip?.durationTime?.value, clip?.durationTime?.timescale];
+  const { before: previous, after: next } = diff.modified[0];
+  const expected = [encoding(previous)];
+  if (!same(expected[0], encoding(next))) expected.push(encoding(next));
+  assert(Array.isArray(diff.affectedRanges) && same(diff.affectedRanges.map(encoding), expected)
+    && diff.affectedRanges.every(range => range?.start === original.start && range.end === original.start + original.duration
+      && same(normalizeEvidenceTime(range.startTime), normalizeEvidenceTime(original.startTime))
+      && same(normalizeEvidenceTime(range.durationTime), normalizeEvidenceTime(original.durationTime))),
+  "rename diff affected range mismatch");
 }
 
 function verifyCanonicalSourceIntegrity(snapshot, integrity) {
@@ -476,6 +517,65 @@ export function sanitizePictureInPictureEvidence(run, environment) {
   };
 }
 
+/** The interactive response is single-use and specific to the displayed action and revision. */
+export async function approveRoughCutAction(request, ask, inspect, hashSource) {
+  const { action, target, revision, details } = structuredClone(request);
+  if (!["trim", "undo", "import", "select", "append", "insert", "title"].includes(action)
+    || ![target?.libraryId, target?.eventId, target?.projectId, target?.sequenceId, revision].every(isNonEmptyString)
+    || !/^[a-zA-Z0-9_.:-]+$/.test(revision) || !details || Object.keys(details).length === 0) {
+    throw new Error("FINAL_CUT_E2E_ACTION_UNAPPROVED: incomplete operation scope");
+  }
+  const sourceBound = ["import", "select", "append", "insert"].includes(action);
+  if (sourceBound && (typeof details.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(details.sha256))) {
+    throw new Error("FINAL_CUT_E2E_ACTION_UNAPPROVED: exact source digest required");
+  }
+  const scope = JSON.stringify({ action, target, revision, details });
+  const nonce = createHash("sha256").update(randomUUID()).update(scope).digest("hex").slice(0, 12);
+  const challenge = `approve ${action} ${revision} ${nonce}`;
+  const answer = await ask(`Review this one operation: ${scope}\nType "${challenge}" to proceed: `, challenge);
+  if (answer !== challenge) throw new Error("FINAL_CUT_E2E_ACTION_UNAPPROVED: exact confirmation required");
+  const current = await inspect();
+  if (current?.project?.id !== target.projectId || current?.sequence?.id !== target.sequenceId
+    || current?.revision?.id !== revision) {
+    throw new Error("FINAL_CUT_E2E_TARGET_CHANGED: live state changed during approval");
+  }
+  if (sourceBound && await hashSource?.() !== details.sha256) {
+    throw new Error("FINAL_CUT_E2E_SOURCE_CHANGED: original changed during approval");
+  }
+  if (JSON.stringify({ action: request.action, target: request.target, revision: request.revision, details: request.details }) !== scope) {
+    throw new Error("FINAL_CUT_E2E_TARGET_CHANGED: approved scope changed");
+  }
+  return revision;
+}
+
+export function approvedRoughCutImportTarget(target, restored, answer) {
+  const { libraryId, eventId, projectId, sequenceId } = target;
+  const revision = restored?.revision?.id;
+  if (![libraryId, eventId, projectId, sequenceId, revision].every(isNonEmptyString)
+    || projectId !== restored?.project?.id || sequenceId !== restored?.sequence?.id || answer !== revision) {
+    throw new Error("FINAL_CUT_E2E_IMPORT_UNAPPROVED: exact target and restored revision required");
+  }
+  return { libraryId, eventId, projectId, sequenceId, revision };
+}
+
+export function assertRoughCutImportedSource(path, digest, imported) {
+  if (typeof digest !== "string" || !/^[a-f0-9]{64}$/.test(digest)
+    || imported?.sourcePath !== path || imported?.sourceDigest !== digest) {
+    throw new Error("FINAL_CUT_E2E_MEDIA_IMPORT_FAILED: original path or digest does not match the approved import");
+  }
+}
+
+export function assertRoughCutImportBinding(path, imported, results) {
+  const match = Array.isArray(results) && results.length === 1 ? results[0] : undefined;
+  if (typeof path !== "string" || !isAbsolute(path) || normalize(path) !== path || imported?.sourcePath !== path
+    || typeof imported.mediaHandle !== "string" || !imported.mediaHandle.trim()
+    || typeof imported.sourceIdentity !== "string" || !imported.sourceIdentity.trim()
+    || match?.handle !== imported.mediaHandle || match.sourceIdentity !== imported.sourceIdentity
+    || (match.source !== path && match.source !== pathToFileURL(path).href)) {
+    throw new Error("FINAL_CUT_E2E_MEDIA_DISCOVERY_FAILED: exact original and unique Browser identity required");
+  }
+}
+
 export function sanitizeRoughCutEvidence(run, environment) {
   assert(run?.passed === true, "rough-cut headed run did not pass");
   assert(run.editor, "editor identity is missing");
@@ -492,20 +592,24 @@ export function sanitizeRoughCutEvidence(run, environment) {
   assert(run.verification?.import === true, "media import verification is missing");
   assert(run.verification?.placement === true, "media placement verification is missing");
   assert(run.verification?.animation === true, "animation verification is missing");
-  assert(run.verification?.undo === true, "Undo verification is missing");
-  assert(run.rollback?.restored === true, "rollback restoration is missing");
+  assert(run.project.before.id === run.project.after.id, "rough-cut project changed");
+  assert(run.sequence.before.id === run.sequence.after.id, "rough-cut sequence changed");
+  assert(run.preflight?.operation === "trim-to-duration" && run.preflight.undoVerified === true, "preflight Undo verification is missing");
 
   const nativeCapabilities = sanitizeBooleanCapabilities(run.nativeCapabilities, roughCutNativeCapabilityKeys);
   const beforeRevision = requireSafeIdentity(run.revisions?.before, "rough-cut before revision");
   const afterRevision = requireSafeIdentity(run.revisions?.after, "rough-cut after revision");
-  const restoredRevision = requireSafeIdentity(run.revisions?.restored, "rough-cut restored revision");
+  const initialRevision = requireSafeIdentity(run.preflight.beforeRevision, "preflight before revision");
+  const trimmedRevision = requireSafeIdentity(run.preflight.trimmedRevision, "preflight trim revision");
+  const restoredRevision = requireSafeIdentity(run.preflight.restoredRevision, "preflight restored revision");
   assert(beforeRevision !== afterRevision, "rough-cut mutation revision did not advance");
-  assert(afterRevision !== restoredRevision, "rough-cut restoration revision did not advance");
+  assert(new Set([initialRevision, trimmedRevision, restoredRevision, afterRevision]).size === 4
+    && beforeRevision === restoredRevision, "preflight and assembly revisions are inconsistent");
   const steps = sanitizeToolResultList(run.stepResults ?? run.toolResults);
   assert(steps.every((step) => step.status === "passed"), "successful rough-cut evidence contains a non-passed step");
 
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     evidenceType: "headed-native-rough-cut-acceptance",
     passed: true,
     recordedAt: requireString(run.recordedAt, "recordedAt"),
@@ -566,18 +670,16 @@ export function sanitizeRoughCutEvidence(run, environment) {
     revisions: {
       before: beforeRevision,
       after: afterRevision,
-      restored: restoredRevision,
     },
-    verification: {
-      import: true,
-      placement: true,
-      animation: true,
-      undo: true,
+    verification: { import: true, placement: true, animation: true },
+    preflight: {
+      operation: "trim-to-duration",
+      beforeRevision: initialRevision,
+      trimmedRevision,
+      restoredRevision,
+      undoVerified: true,
     },
-    rollback: {
-      status: requireSafeIdentity(run.rollback.status, "rough-cut rollback status"),
-      restored: true,
-    },
+    assemblyUndo: "unrun",
     steps,
     toolResults: sanitizeToolResultList(run.toolResults),
     sanitization: {

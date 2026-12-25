@@ -8,6 +8,7 @@ import { sameMediaSourceIdentity } from "../domain/media.js";
 import type { MediaSourceIdentity, SpeechOccurrenceMapping } from "../domain/media.js";
 import type { ContextRevision, TimeRange } from "../domain/primitives.js";
 import type { ProjectSnapshot } from "../domain/project.js";
+import { recommendMusicGain, type MusicLevelReader, type MusicGainRecommendation } from "./measured-music.js";
 import { assertBriefBinding, assertBriefSourceCoverage } from "./creative-brief.js";
 import type { AcceptedCreativeBrief, CreativeBrief } from "./creative-brief.js";
 
@@ -42,6 +43,8 @@ export interface MusicPlan {
   reason: string;
   warnings: string[];
   dialogueVerificationRequired: boolean;
+  gainRecommendation?: MusicGainRecommendation;
+  gainSelection?: "manual" | "measured";
   /** A proposed static music level, not proof that dialogue will be audible. */
   dialogueProtection?: {
     range: TimeRange;
@@ -240,4 +243,28 @@ export async function previewMusicPlan(
   await assertCurrentAcceptedBrief(briefStore, request.projectId, request.accepted);
   const { previewToken: _editorToken, ...review } = preview;
   return review;
+}
+
+/** Validate brief, identity, placement and overlap through the existing planner.
+ * The preliminary zero gain is never exposed as a fallback. */
+export async function planMeasuredMusic(request: MusicPlanRequest, targetDifferenceDb: number, read?: MusicLevelReader): Promise<MusicPlan> {
+  const manual = request.gainDb !== undefined;
+  const initial = planMusic({ ...request, gainDb: request.gainDb ?? 0 });
+  if (!request.music || initial.decision !== "propose-music") return initial;
+  if (manual && request.gainDb! < -60) return { ...planMusic({ ...request, gainDb: undefined }), reason: "Manual gain must be between -60 and 0 dB." };
+  const gainRecommendation = await recommendMusicGain({
+    media: request.snapshot.media, clips: request.snapshot.timeline.clips, music: request.music, placement: request.placement,
+    overlap: initial.dialogueProtection?.speechOverlap, targetDifferenceDb,
+  }, read);
+  if (!manual && gainRecommendation.status === "unavailable") {
+    return { ...planMusic(request), gainRecommendation, reason: gainRecommendation.reason };
+  }
+  const plan = planMusic({ ...request, gainDb: request.gainDb ?? gainRecommendation.recommendedGainDb });
+  const warnings = [...plan.warnings, "Speech-window RMS includes other source sound. Sample peaks are estimates. Verify the decoded mix and listen."];
+  if (manual) {
+    warnings.push("Explicit gain overrides the measured recommendation.");
+    if (gainRecommendation.status === "unavailable") warnings.push(gainRecommendation.reason);
+    else if (request.gainDb! > gainRecommendation.peakGainLimitDb) warnings.push("Peak risk: manual gain exceeds the estimated headroom limit.");
+  }
+  return { ...plan, warnings, gainRecommendation, gainSelection: manual ? "manual" : "measured" };
 }

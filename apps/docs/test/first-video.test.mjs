@@ -97,7 +97,8 @@ test('publishes the verified prompt and describes observed calls', async () => {
   const guide = await read('../content/docs/en/your-first-video.mdx');
   assert.match(guide, /headless\.edit\.approved-preview[^\n]*headless\.edit\.approved-execute[^\n]*headless\.render/);
   assert.doesNotMatch(guide, /not yet been verified/i);
-  assert.match(await read('../src/lib/docs/source.ts'), /slug: 'your-first-video'[^\n]*status: 'ready'/);
+  const { getDocument } = await import('../src/lib/docs/source.ts');
+  assert.equal(getDocument('en', 'your-first-video')?.status, 'ready');
 });
 
 test('distinguishes current local MCP evidence from the plugin run', async () => {

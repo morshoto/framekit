@@ -311,13 +311,12 @@ test("unexpected canonical changes roll back the complete filler transaction", a
   });
   const applyTransaction = adapter.applyTransaction!.bind(adapter);
   adapter.applyTransaction = async (operations, revision) => {
-    await applyTransaction(operations, revision);
-    const current = await adapter.readProject();
-    await adapter.apply({
+    // Model a collateral change in the same commit. A separate writer is never owned.
+    await applyTransaction([...operations, {
       type: "add-marker",
-      timelineId: current.timeline.id,
+      timelineId: before.timeline.id,
       marker: { id: "unexpected", start: 0, duration: 0, name: "Unexpected" },
-    }, current.revision);
+    }], revision);
   };
 
   const execution = await runtime.executeSkill(preview.previewToken);

@@ -1,3 +1,4 @@
+import { locales } from '../src/lib/i18n/config.mjs';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { mkdir, readFile } from 'node:fs/promises';
@@ -22,14 +23,21 @@ try {
     const page = await browser.newPage({ viewport:{width,height:900} }); const errors=[];
     page.on('pageerror', error => errors.push(error.message));
     page.on('response', response => { if (response.url().startsWith(origin + base + '/') && response.status() >= 400) errors.push(`${response.status()} ${response.url()}`); });
-    for (const lang of ['en', 'ja']) for (const slug of ['introduction', 'getting-started', 'examples']) {
+    for (const lang of locales) for (const slug of ['introduction', 'getting-started', 'examples']) {
       await page.goto(`${origin}${base}/${lang}/docs/${slug}/`, { waitUntil:'networkidle' });
       assert.equal(await page.locator('html').getAttribute('lang'), lang);
+      const description = await page.locator('meta[name="description"]').getAttribute('content');
+      assert.ok(description?.trim() && !description.includes('サンプルのドキュメント'), `${lang}/${slug} description`);
+      if (width === 1440) {
+        const sidebar = page.locator('aside[aria-label="Documentation sidebar"]');
+        assert.ok(await sidebar.locator(`a[href="${base}/${lang}/docs/${slug}/"]`).count(), 'ready page absent from navigation');
+        if (lang === 'ja') assert.equal(await sidebar.locator('a[href*="/docs/your-first-video/"]').count(), 0);
+      }
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `${lang}/${slug} overflow at ${width}`);
       await page.reload({ waitUntil:'networkidle' });
     }
     await page.goto(`${origin}${base}/`, { waitUntil:'networkidle' });
-    await page.getByRole('link', { name:'Get started' }).click();
+    await page.getByRole('link', { name:'Install Framekit' }).click();
     await page.waitForURL(`**${base}/en/docs/installation/`);
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
     await page.goto(`${origin}${base}/en/docs/getting-started/`, { waitUntil:'networkidle' });

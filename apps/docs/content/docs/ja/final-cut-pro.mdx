@@ -1,9 +1,13 @@
-## Workflow Extension を接続する
+## v0.3.2 での FCPXML の受け渡し
 
-Codex プラグインと Final Cut Workflow Extension は個別に配布されています。ライブ接続が必要な場合は、対応する [GitHub リリース](https://github.com/morshoto/framekit/releases)から署名済みの拡張をインストールし、接続状態を診断します。
+Framekit v0.3.2 では Workflow Extension を配布していません。[ヘッドレス編集](/ja/docs/headless-editing/)で動画とバージョン付き FCPXML を書き出せます。Final Cut での読み込み、再生、編集、往復作業、Undo は未検証です。旧版の拡張機能を組み合わせないでください。
+
+## 拡張機能が配布されているバージョンの接続診断
+
+[該当バージョンのリリース](https://github.com/morshoto/framekit/releases)に署名済みのアーカイブとチェックサムがある場合に限り、その拡張機能を使用してください。同じバージョンの CLI で接続を確認します。
 
 ```sh
-npx -y @morshoto/framekit doctor finalcut
+framekit doctor finalcut
 ```
 
 詳細は `connection.status` と `editor.inspect` で確認できます。メタデータ専用のブリッジは、接続が正常でもエディタ情報の取得に限られ、タイムラインの確定状態の取得や書き込みには使えません。FCPXML はデータ交換用のファイルです。ファイルを編集しても、Final Cut Pro で開いているプロジェクトへの反映は確認できません。

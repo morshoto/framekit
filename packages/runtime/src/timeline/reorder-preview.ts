@@ -31,7 +31,7 @@ function compare(left: RationalTime, right: RationalTime): number {
   return difference < 0n ? -1 : difference > 0n ? 1 : 0;
 }
 
-function snapshotDigest(snapshot: ProjectSnapshot): string {
+export function snapshotDigest(snapshot: ProjectSnapshot): string {
   const json = JSON.stringify(snapshot, (_key, value: unknown) => {
     if (!value || typeof value !== "object" || Array.isArray(value)) return value;
     return Object.fromEntries(Object.entries(value).sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0));
@@ -66,17 +66,8 @@ function assertNumericTime(value: number, exact: RationalTime): void {
   }
 }
 
-/** Plan a contiguous primary-storyline reorder without dispatching an editor operation. */
-export function previewPrimaryStorylineReorder(
-  snapshot: ProjectSnapshot,
-  occurrenceId: string,
-  destination: PrimaryStorylineDestination,
-): PrimaryStorylineReorderPreview {
-  if (!destination || typeof destination !== "object"
-    || !["start", "end", "before", "after"].includes(destination.kind)
-    || ((destination.kind === "before" || destination.kind === "after") && (typeof destination.occurrenceId !== "string" || !destination.occurrenceId))) {
-    throw new Error("REORDER_INVALID: destination is invalid");
-  }
+/** Validate the complete contiguous primary-storyline projection before a structural edit. */
+export function validatePrimaryStoryline(snapshot: ProjectSnapshot): Clip[] {
   assertFiniteNumbers(snapshot);
   if (!snapshot.projectId || !snapshot.timeline.id || !snapshot.revision.id || !Number.isSafeInteger(snapshot.revision.sequence) || snapshot.revision.sequence < 0) {
     throw new Error("REORDER_INVALID: target and revision are required");
@@ -135,6 +126,22 @@ export function previewPrimaryStorylineReorder(
     assertNumericTime(element.duration, element.durationTime);
     storyIds.add(element.id);
   }
+  return clips;
+}
+
+/** Plan a contiguous primary-storyline reorder without dispatching an editor operation. */
+export function previewPrimaryStorylineReorder(
+  snapshot: ProjectSnapshot,
+  occurrenceId: string,
+  destination: PrimaryStorylineDestination,
+): PrimaryStorylineReorderPreview {
+  if (!destination || typeof destination !== "object"
+    || !["start", "end", "before", "after"].includes(destination.kind)
+    || ((destination.kind === "before" || destination.kind === "after") && (typeof destination.occurrenceId !== "string" || !destination.occurrenceId))) {
+    throw new Error("REORDER_INVALID: destination is invalid");
+  }
+  const clips = validatePrimaryStoryline(snapshot);
+  const ids = new Set(clips.map((clip) => clip.id));
   const oldIndex = clips.findIndex((clip) => clip.id === occurrenceId);
   if (oldIndex < 0) throw new Error("REORDER_TARGET_NOT_FOUND: moving occurrence is missing");
   if ((destination.kind === "before" || destination.kind === "after") && !ids.has(destination.occurrenceId)) {
@@ -164,7 +171,7 @@ export function previewPrimaryStorylineReorder(
   return result;
 }
 
-function comparable(value: unknown): unknown {
+export function comparable(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(comparable);
   if (!value || typeof value !== "object") return value;
   const object = value as Record<string, unknown>;

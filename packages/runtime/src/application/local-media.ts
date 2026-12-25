@@ -89,7 +89,7 @@ export class LocalMediaRegistrar {
     const resource: TimelineIrResource = {
       id: stableMediaId(source.path, digest),
       name: basename(source.path),
-      mediaKind: metadata.streams.some((stream) => stream.kind === "video") ? "video" : "audio",
+      mediaKind: metadata.stillImage ? "image" : metadata.streams.some((stream) => stream.kind === "video") ? "video" : "audio",
       source: source.path,
       sourceKind: "local-file",
       sourceDigest: digest,
@@ -161,15 +161,15 @@ export class LocalMediaRegistrar {
 }
 
 /** Revalidate a regular local source against its declared SHA-256 identity. */
-export async function verifyLocalMediaSource(media: MediaSourceIdentity): Promise<void> {
+export async function verifyLocalMediaSource(media: MediaSourceIdentity, signal?: AbortSignal): Promise<void> {
   const expected = media.sourceDigest?.replace(/^sha256:/, "");
   if (!expected || !/^[a-f0-9]{64}$/.test(expected)) {
     throw new LocalMediaError("MEDIA_CHANGED", "a SHA-256 source digest is required", { id: media.mediaId });
   }
   const identity = await inspectLocalFile(media.source);
-  const actual = await digestFile(identity.path);
+  const actual = await digestFile(identity.path, signal);
   if (actual !== expected) throw new LocalMediaError("MEDIA_CHANGED", "source bytes differ from the registered digest", { id: media.mediaId });
-  await assertStableSource(identity, expected);
+  await assertStableSource(identity, expected, signal);
 }
 
 interface LocalFileIdentity {
@@ -198,14 +198,14 @@ async function inspectLocalFile(sourcePath: string): Promise<LocalFileIdentity> 
   return { path, device: details.dev, inode: details.ino, size: details.size, mtimeMs: details.mtimeMs, ctimeMs: details.ctimeMs };
 }
 
-async function assertStableSource(identity: LocalFileIdentity, expectedDigest: string): Promise<void> {
+async function assertStableSource(identity: LocalFileIdentity, expectedDigest: string, signal?: AbortSignal): Promise<void> {
   const current = await inspectLocalFile(identity.path);
   if (current.device !== identity.device
     || current.inode !== identity.inode
     || current.size !== identity.size
     || current.mtimeMs !== identity.mtimeMs
     || current.ctimeMs !== identity.ctimeMs
-    || await digestFile(current.path) !== expectedDigest) {
+    || await digestFile(current.path, signal) !== expectedDigest) {
     throw new LocalMediaError("MEDIA_CHANGED", `local source changed during registration: ${identity.path}`, {
       source: identity.path,
       expectedDigest,
@@ -213,10 +213,10 @@ async function assertStableSource(identity: LocalFileIdentity, expectedDigest: s
   }
 }
 
-async function digestFile(path: string): Promise<string> {
+async function digestFile(path: string, signal?: AbortSignal): Promise<string> {
   const digest = createHash("sha256");
   await new Promise<void>((resolvePromise, reject) => {
-    const stream = createReadStream(path);
+    const stream = createReadStream(path, { signal });
     stream.on("data", (chunk: string | Buffer) => digest.update(chunk));
     stream.once("error", reject);
     stream.once("end", resolvePromise);

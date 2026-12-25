@@ -7,6 +7,7 @@ import {
   createCommandAnalyzers,
   selectAnalyzerEnvironment,
   createFinalCutLiveAdapter,
+  FinalCutLiveAdapter,
   FcpxmlDocumentAdapter,
   FinalCutAssetRegistry,
   FinalCutMediaRegistry,
@@ -29,14 +30,14 @@ import {
   isFinalCutVideoProbeAvailable,
 } from "@framekit/final-cut";
 import { FixtureAudioAnalyzer, FixtureMetadataAnalyzer, FixtureSpeechAnalyzer, FixtureVisualAnalyzer } from "@framekit/testkit";
-import { AgentVideoRuntime, createTelemetryFromEnv, FileAnalysisArtifactStore, JsonCreativeBriefStore, JsonSemanticMediaIndexStore, verifyLocalMediaSource } from "@framekit/runtime";
+import { AgentVideoRuntime, createTelemetryFromEnv, FileAnalysisArtifactStore, JsonSpeechReviewStore, JsonCreativeBriefStore, JsonSemanticMediaIndexStore, verifyLocalMediaSource } from "@framekit/runtime";
 import { assertCreativeBriefProjectBinding, HeadlessCreativeBriefService, HeadlessProjectService } from "@framekit/headless-application";
 import { createMcpServer } from "./server.js";
 import { HeadlessDecisionPlanService } from "./headless-decision-plan.js";
 import { projectSnapshotFromTimelineIr } from "./headless-project-snapshot.js";
 import { createCanonicalSessionChangeSource } from "./headless-sessions.js";
 import { createCanonicalNativeSnapshotReader } from "./canonical-native-snapshot.js";
-import { FfmpegMediaMetadataProbe, FfmpegRenderVerifier, FfmpegTimelineRenderer, FfmpegStoryboardRenderer, FfmpegRenderFrameExtractor, inspectSourceSignal } from "@framekit/headless-renderer";
+import { FfmpegMediaMetadataProbe, FfmpegRenderVerifier, FfmpegTimelineRenderer, FfmpegStoryboardRenderer, FfmpegRenderFrameExtractor, inspectSourceSignal, readMusicLevels } from "@framekit/headless-renderer";
 import { shouldConfigureFinalCutProjectPublisher } from "./final-cut-runtime-config.js";
 import { resolveTelemetryEditorMode, resolveTelemetryInstallChannel } from "./telemetry.js";
 import { FRAMEKIT_VERSION } from "./version.js";
@@ -108,9 +109,17 @@ const connection = liveMode
       existingSocketOnly: process.env.FRAMEKIT_FINAL_CUT_EXISTING_SOCKET_ONLY === "1",
     })
   : undefined;
-const autoConnect = liveMode && process.env.FRAMEKIT_AUTO_CONNECT !== "0";
+const offlineHeadless = headlessFinalCut && process.env.FRAMEKIT_AUTO_CONNECT !== "1";
+const autoConnect = liveMode && !offlineHeadless && process.env.FRAMEKIT_AUTO_CONNECT !== "0";
 if (autoConnect) connection?.startAutoConnect();
-const liveAdapter = liveMode ? createFinalCutLiveAdapter() : undefined;
+// Capability discovery also reads the live adapter without the connection manager.
+const liveAdapter = offlineHeadless
+  ? new FinalCutLiveAdapter({
+      async request() {
+        throw new Error("CAPABILITY_UNAVAILABLE: live Final Cut editor state is disabled for this headless session");
+      },
+    })
+  : liveMode ? createFinalCutLiveAdapter() : undefined;
 const backgroundLibraryProvider = liveMode ? new FinalCutLibraryInspectionProvider() : undefined;
 const nativeOperationLease = autoConnect
   ? createNativeOperationLease(
@@ -347,7 +356,7 @@ const server = createMcpServer(runtime, {
   telemetry,
   editorMode: telemetryEditorMode,
   processMode: liveMode && !headlessFinalCut ? "headed" : "headless",
-  connectionStatus: () => connection?.ensureConnected(),
+  connectionStatus: () => offlineHeadless ? connection?.getStatus() : connection?.ensureConnected(),
   nativeEditor,
   disposableNative,
   nativeOperationSession,
@@ -373,6 +382,8 @@ const server = createMcpServer(runtime, {
   analysisEvidence: { index: semanticMediaIndexStore, artifacts: analysisArtifacts,
     currentProvider: currentAnalysisProvider },
   headlessDecisionPlans: new HeadlessDecisionPlanService({
+    reviews: new JsonSpeechReviewStore(join(framekitStateDirectory, "speech-reviews"), analysisArtifacts),
+    readMusicLevels,
     readProject: async (projectId) => projectSnapshotFromTimelineIr((await headlessProjects.open(projectId)).timeline),
     storeForProject: briefStoreForProject, artifacts: analysisArtifacts, index: semanticMediaIndexStore, verifySource: verifyLocalMediaSource,
     currentProvider: currentAnalysisProvider,

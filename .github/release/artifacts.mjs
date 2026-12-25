@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { releaseScope } from './scope.mjs';
 
 export function verifyRegistryIntegrity(published, checked, artifact) {
   if (published === undefined) return false;
@@ -36,11 +37,15 @@ function verifyRemoteTag(tag, sha) {
 
 function nativeAssets(mode, directory, existingDirectory) {
   const { GITHUB_REPOSITORY: repository, RELEASE_ID: id, RELEASE_TAG: tag } = process.env;
+  const manifest = JSON.parse(readFileSync('package.json', 'utf8'));
+  releaseScope(tag, process.env.RELEASE_SHA, manifest.version, 'full');
+  const head = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+  if (head !== process.env.RELEASE_SHA || manifest.name !== '@morshoto/framekit') throw new Error('Unexpected Native checkout');
   const endpoint = `repos/${repository}/releases/${id}`;
   const release = JSON.parse(execFileSync('gh', ['api', endpoint], { encoding: 'utf8' }));
   const archive = `FramekitFinalCutWorkflow-${tag.slice(1)}.zip`;
   const checksum = `${archive}.sha256`;
-  if ((release.tag_name || release.name) !== tag) throw new Error(`Release ${id} no longer identifies ${tag}.`);
+  if (release.tag_name !== tag || String(release.id) !== id || release.target_commitish !== head) throw new Error(`Release ${id} no longer identifies ${tag}.`);
 
   mkdirSync(existingDirectory, { recursive: true });
   const attached = {};

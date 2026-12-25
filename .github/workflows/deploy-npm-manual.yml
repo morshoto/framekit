@@ -1,0 +1,150 @@
+name: Manual npm recovery
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Stable release tag (vX.Y.Z)
+        type: string
+        required: true
+      mode:
+        description: Inspect metadata, repair a draft or delegate to Release
+        type: choice
+        required: true
+        default: preflight
+        options: [preflight, verify-only, repair-draft, publish-npm, resume-release]
+      expected_sha:
+        description: Optional exact 40-character commit SHA
+        type: string
+        required: false
+      confirm_publish:
+        description: Authorize npm publication for publish-npm or resume-release
+        type: boolean
+        default: false
+      reason:
+        description: Required for writes. Provide only public audit information.
+        type: string
+        required: false
+
+permissions: {}
+concurrency:
+  group: manual-npm-${{ inputs.release_tag }}
+  cancel-in-progress: false
+
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # GitHub restricts draft visibility to push-capable callers. This job
+    # only reads release and registry metadata using trusted main code.
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.target.outputs.tag }}
+      sha: ${{ steps.target.outputs.sha }}
+      scope: ${{ steps.target.outputs.scope }}
+      mode: ${{ steps.target.outputs.mode }}
+      id: ${{ steps.target.outputs.id }}
+      draft: ${{ steps.target.outputs.draft }}
+      notes: ${{ steps.target.outputs.notes }}
+      assets: ${{ steps.target.outputs.assets }}
+      npm: ${{ steps.target.outputs.npm }}
+      failure_code: ${{ steps.target.outputs.failure_code }}
+    steps:
+      - name: Reject untrusted workflow references
+        if: github.ref != 'refs/heads/main'
+        run: exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUEST: ${{ toJSON(inputs) }}
+        run: node .github/release/manual-deploy.mjs inspect
+
+  repair:
+    needs: inspect
+    if: github.ref == 'refs/heads/main' && needs.inspect.outputs.mode == 'repair-draft'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      draft: ${{ steps.bind.outputs.draft }}
+      notes: ${{ steps.bind.outputs.notes }}
+      attempts: ${{ steps.bind.outputs.attempts }}
+      failure_code: ${{ steps.bind.outputs.failure_code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - id: bind
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.inspect.outputs.tag }}
+          EXPECTED_SHA: ${{ needs.inspect.outputs.sha }}
+        run: node .github/release/bind-draft.mjs --repair-draft
+
+  deployment:
+    needs: inspect
+    if: github.ref == 'refs/heads/main' && (needs.inspect.outputs.mode == 'publish-npm' || needs.inspect.outputs.mode == 'resume-release')
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    permissions:
+      contents: read
+      actions: write
+    outputs:
+      linked_run_id: ${{ steps.dispatch.outputs.linked_run_id }}
+      outcome: ${{ steps.dispatch.outputs.outcome }}
+      failure_code: ${{ steps.dispatch.outputs.failure_code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - id: dispatch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ needs.inspect.outputs.sha }}
+          REQUEST: ${{ toJSON(inputs) }}
+        run: node .github/release/manual-deploy.mjs dispatch
+
+  recovery-report:
+    name: Report release recovery evidence
+    if: always()
+    needs: [inspect, repair, deployment]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.ref == 'refs/heads/main' && github.sha || 'refs/heads/main' }}
+          persist-credentials: false
+      - name: Write sanitized release diagnostics
+        env:
+            RELEASE_TAG: ${{ needs.inspect.outputs.tag || inputs.release_tag }}
+            RELEASE_SHA: ${{ needs.inspect.outputs.sha }}
+            RELEASE_SCOPE: ${{ needs.inspect.outputs.scope }}
+            MODE: ${{ inputs.mode }}
+            STAGE: ${{ needs.inspect.result != 'success' && 'inspect' || inputs.mode == 'repair-draft' && 'repair' || needs.deployment.result != 'skipped' && 'dispatch' || 'inspect' }}
+            OUTCOME: ${{ contains(needs.*.result, 'cancelled') && 'cancelled' || needs.inspect.result != 'success' && 'blocked' || needs.repair.result == 'failure' && 'failure' || needs.deployment.outputs.outcome || needs.deployment.result == 'failure' && 'failure' || 'success' }}
+            FAILURE_CODE: ${{ needs.inspect.outputs.failure_code || needs.repair.outputs.failure_code || needs.deployment.outputs.failure_code || needs.inspect.result != 'success' && 'INPUT_BLOCKED' || needs.deployment.result == 'failure' && 'DISPATCH_FAILED' || '' }}
+            DRAFT: ${{ needs.repair.outputs.draft || needs.inspect.outputs.draft }}
+            NOTES: ${{ needs.repair.outputs.notes || needs.inspect.outputs.notes }}
+            ATTEMPTS: ${{ needs.repair.outputs.attempts }}
+            ASSETS: ${{ needs.inspect.outputs.assets }}
+            NPM: ${{ needs.inspect.outputs.npm }}
+            LINKED_RUN_ID: ${{ needs.deployment.outputs.linked_run_id }}
+        run: node .github/release/recovery-report.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-recovery-${{ github.run_id }}-${{ github.run_attempt }}
+          path: release-recovery.json
+          if-no-files-found: error
