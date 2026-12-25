@@ -13,10 +13,18 @@ function compare(a: RationalTime, b: RationalTime) {
 const zero = { value: "0", timescale: "1" };
 
 export function planNamedTrim({ timeline }: ProjectSnapshot, input: NamedTrim) {
-  const match = /^shorten (?:the )?(.+?)(?: shot)? by (one|two|three|four|five|six|seven|eight|nine|ten|\d{1,9}(?:\.\d{1,9})?) seconds?\.?$/i.exec(input.request.trim());
+  const match = /^shorten (.+?) by (one|two|three|four|five|six|seven|eight|nine|ten|\d{1,9}(?:\.\d{1,9})?) seconds?\.?$/i.exec(input.request.trim());
   if (!match) throw new Error("UNSUPPORTED_REQUEST: use shorten the <name> shot by <amount> seconds");
   const name = match[1]!.trim().toLowerCase();
-  const candidates = timeline.clips.filter(c => c.name.trim().toLowerCase() === name);
+  // Articles and "shot" may themselves be part of a literal clip name.
+  // Consider every interpretation together so none wins by matching first.
+  const names = new Set([name, name.replace(/^the /, "")]);
+  for (const phrase of [...names]) {
+    const bare = phrase.replace(/ shot$/, "");
+    names.add(bare);
+    if (/^[a-z]{3,}ing$/.test(bare)) names.add(bare.slice(0, -3));
+  }
+  const candidates = timeline.clips.filter(c => names.has(c.name.trim().toLowerCase()));
   if (!candidates.length) throw new Error("TARGET_NOT_FOUND: no shot named " + name);
   if (candidates.length > 1) throw new Error("AMBIGUOUS_SHOT: select an occurrence by ID: " + candidates.map(c => c.id).join(", "));
   const clip = candidates[0]!;
@@ -27,8 +35,9 @@ export function planNamedTrim({ timeline }: ProjectSnapshot, input: NamedTrim) {
   }
   let cursor = zero;
   const ids = new Set<string>();
+  const stories = new Map(timeline.storyElements.map(story => [story.id, story]));
   for (const item of timeline.clips) {
-    const story = timeline.storyElements.find(e => e.id === item.id);
+    const story = stories.get(item.id);
     if (!item.id.trim() || ids.has(item.id) || !item.mediaId?.trim() || item.track !== 0 || item.attachedTo
       || story?.kind !== "asset-clip" || (story.lane ?? 0) !== 0 || story.attachedTo || story.mediaId !== item.mediaId
       || !story.startTime || !story.durationTime || compare(story.startTime, item.startTime)

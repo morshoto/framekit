@@ -10,7 +10,7 @@ Use `project.select` with the delivered project and sequence IDs, then confirm t
 {"request":"shorten the Pour shot by two seconds","protectedRanges":[]}
 ```
 
-Use the exact clip name, ignoring case. Supply every protected sequence range as rational `start` and `end` times. The trim stops if it would remove or shift protected material. Only contiguous primary asset clips without markers or captions are supported. Duplicate names require clarification. Other requests and off-frame cuts stop without a token.
+Names ignore case. “The pouring shot” can match “Pour” or “Pouring”. Literal names such as “The Pouring Shot” also count, so multiple interpretations stop the preview. Supply every protected sequence range as rational `start` and `end` times. The trim stops if it would remove or shift protected material. Only contiguous primary asset clips without markers or captions are supported. Duplicate names require clarification. Other requests and off-frame cuts stop without a token.
 
 Review the shot, neighboring starts and total duration with the user. After approval, pass that token once to `editor.timeline.edit.execute`. If anything changed, inspect and preview again. Check the verified transaction and source ranges. Use `edit.undo` with the transaction ID only when authorized and available. This workflow requires native target and source binding, write capability and canonical readback. A preview alone provides no native proof.
 
