@@ -138,6 +138,20 @@ npm trust github @morshoto/framekit \
    `headless.project.create`. Record sanitized results. Add a Glama backlink
    only after the public page resolves to this repository and the command passes.
    Discovery does not verify native support or authorize edits.
+5. Before proposing Framekit to [awesome-mcp-servers](https://github.com/punkpeye/awesome-mcp-servers),
+   check the current [contribution rules](https://github.com/punkpeye/awesome-mcp-servers/blob/main/CONTRIBUTING.md),
+   README and open PRs for the repository and package. Update an existing entry
+   or pending PR instead of adding a duplicate. Wait for a verified Glama listing,
+   a real quality score (the unlisted badge also returns HTTP 200) and a merged
+   README backlink. The [candidate patch](../scripts/release/awesome-mcp-servers.patch)
+   assumes the repository slug matches the Glama slug. Check both links and
+   the description against the current release before use.
+   From a clean upstream checkout, run `git apply --check "$PATCH"` with
+   `PATCH` set to the absolute path of the candidate. Recheck alphabetical
+   placement in Multimedia Process and refresh the context if needed.
+   With separate maintainer authorization, apply the patch and submit one PR
+   mentioning the backlink. Track its URL, review status and follow-up owner
+   in the issue. Upstream acceptance does not gate a Framekit release.
 
 ## Release flow
 
