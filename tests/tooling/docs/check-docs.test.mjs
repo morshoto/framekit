@@ -256,7 +256,9 @@ test("each outreach log entry points to bilingual, disclosed copy", async () => 
     const row = rows.find(line => line.startsWith(`| [${venue}](#`));
     assert.ok(row, venue);
     const cells = row.split("|").slice(1, -1);
-    assert.equal(cells.length, 6);
+    assert.equal(cells.length, 8);
+    assert.match(cells[6], /Day 7|\d{4}-\d{2}-\d{2}/);
+    assert.match(cells[7], /Day 30|\d{4}-\d{2}-\d{2}/);
     assert.ok(cells.every(cell => cell.trim()), venue);
     const anchor = cells[0].match(/\(#([\w-]+)\)/)?.[1];
     const draft = sections.find(section =>
