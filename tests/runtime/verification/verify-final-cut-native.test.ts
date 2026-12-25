@@ -32,6 +32,15 @@ test("publisher preflight accepts a ready console without executing", async () =
   const result = await runPreflight('"IOConsoleLocked" = No', "publisher");
   assert.equal(result.code, 0);
   assert.match(result.stdout, /mode=publisher/);
+  const empty = { FRAMEKIT_FINAL_CUT_E2E_EMPTY_SESSION: "1" };
+  const conflict = await runPreflight('"IOConsoleLocked" = No', "publisher", empty);
+  assert.equal(conflict.code, 1);
+  const clean = await runPreflight('"IOConsoleLocked" = No', "publisher", {
+    ...empty, FRAMEKIT_FINAL_CUT_E2E_PROJECT_ID: "", FRAMEKIT_FINAL_CUT_E2E_SEQUENCE_ID: "",
+    FRAMEKIT_FINAL_CUT_E2E_REVISION_ID: "",
+  });
+  assert.equal(clean.code, 0);
+  assert.match(clean.stdout, /no headed scenario was executed/);
   assert.match(result.stdout, /no headed scenario was executed/);
 });
 
@@ -79,7 +88,7 @@ type PreflightResult = {
   stderr: string;
 };
 
-async function runPreflight(lockProbe: string, mode = "canonical-read"): Promise<PreflightResult> {
+async function runPreflight(lockProbe: string, mode = "canonical-read", overrides: NodeJS.ProcessEnv = {}): Promise<PreflightResult> {
   const directory = await mkdtemp(join(os.tmpdir(), "framekit-headed-preflight-"));
   const bin = join(directory, "bin");
   await writeFile(join(directory, "ioreg-output"), `${lockProbe}\n`);
@@ -103,6 +112,8 @@ async function runPreflight(lockProbe: string, mode = "canonical-read"): Promise
       FRAMEKIT_FINAL_CUT_E2E_PROJECT_ID: "project",
       FRAMEKIT_FINAL_CUT_E2E_SEQUENCE_ID: "sequence",
       FRAMEKIT_FINAL_CUT_E2E_REVISION_ID: "revision",
+      FRAMEKIT_FINAL_CUT_E2E_EMPTY_SESSION: "",
+      ...overrides,
     };
     try {
       const result = await exec("bash", [preflight, mode], {

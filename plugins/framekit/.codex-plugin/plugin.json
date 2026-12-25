@@ -18,7 +18,7 @@
     "capabilities": ["Interactive"],
     "defaultPrompt": [
       "Create a reviewable video rough cut from local media",
-      "Preview changes to my Framekit timeline before applying them",
+      "Preview my coffee reel and check Final Cut readiness before delivery",
       "Verify my rendered video and export versioned FCPXML"
     ]
   },
