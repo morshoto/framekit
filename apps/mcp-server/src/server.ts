@@ -2443,7 +2443,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   });
 
   registerValidatedTool(server, "artifact.publish.execute", {
-    description: "Dispatch a prepared native handoff with confirm=true; for a pending job separately authorize headed readback with confirmVerification=true. Dispatch does not prove project creation.",
+    description: "Dispatch a prepared native handoff with confirm=true. Dispatch does not prove project creation. With a retained reservation, never retry import. Only nextAction=confirm-verification permits separate headed readback with confirmVerification=true.",
     inputSchema: {
       jobId: z.string().trim().min(1),
       confirm: z.literal(true),
@@ -2458,7 +2458,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   });
 
   registerValidatedTool(server, "artifact.publish.status", {
-    description: "Read the current state of a prepared artifact publish job without opening Final Cut or retrying it.",
+    description: "Read publish state without opening Final Cut or retrying. For nextAction=inspect, use editor.native.recovery.evidence.inspect and retain the reservation. Restart does not transfer verification ownership.",
     inputSchema: { jobId: z.string().trim().min(1) },
   }, async ({ jobId }) => {
     if (!options.projectPublisher) throw new Error("CAPABILITY_UNAVAILABLE: Final Cut project publishing requires FRAMEKIT_FCPXML_PATH and native writes");
@@ -3986,18 +3986,49 @@ async function assertRequiredBuildAlignment(runtime: AgentVideoRuntime, options:
   }
 }
 
+// The persisted job describes publisher progress. Only the guard knows whether
+// this server still owns the right to resume readback.
+function retainedPublishGuidance(job: object, reservationId: string | undefined, canVerify: boolean) {
+  const result = { ...job } as Partial<FinalCutProjectPublishJob>;
+  // Older persisted errors can carry advice that predates the reservation.
+  if (result.error && typeof result.error.message === "string") {
+    const message = result.error.message.replace(/; (?:retry this job|bring Final Cut Pro to the front and retry this job|retain this job and resume verification).*$/i, "");
+    result.error = { ...result.error, message };
+  }
+  const nextAction = result.state === "verified" ? "none"
+    : result.state === "verification-pending" && canVerify ? "confirm-verification" : "inspect";
+  return {
+    ...result, nextAction, retryable: false,
+    ...(reservationId ? { recoveryReservation: { status: "recovery-required", reservationId, reason: "native-quiescence-unproven" } } : {}),
+  };
+}
+
 function withPublishRecoveryGuard<T extends object>(
   provider: T,
   recovery: Pick<FileCanonicalRecoveryGuard, "assertClear" | "beginNative" | "inspectNativeReservation">,
   validateRoute: (provider: T, property: "executePublishJob" | "publishNewProject") => Promise<void>,
 ): T {
-  const allowed = new Set<PropertyKey>(["isAvailable", "inspectReadiness", "executionMode", "getPublishJob", "loadPublishJob", "preparePublish"]);
+  const allowed = new Set<PropertyKey>(["isAvailable", "inspectReadiness", "executionMode", "getPublishJob", "preparePublish"]);
   let current: { jobId?: string; reservation: Awaited<ReturnType<FileCanonicalRecoveryGuard["beginNative"]>>; active: boolean; dispatched: boolean; needsBinding: boolean; requestedIntent?: { libraryPath: string; artifactDigest: string; state: string }; requestedConfiguration?: Array<PropertyDescriptor | undefined> } | undefined;
   return new Proxy(provider, {
     get(target, property) {
       if (property !== "executePublishJob" && property !== "publishNewProject") {
         const value = Reflect.get(target, property, target) as unknown;
         if (typeof value !== "function") return value;
+        if (property === "loadPublishJob") {
+          return async (jobId: string) => {
+            // Canonical checkpoints share this path. Keep status readable when
+            // inspection cannot establish a native reservation or a clear guard.
+            const observed = await recovery.inspectNativeReservation().catch(() => null);
+            // Verification can settle during inspection without releasing the reservation.
+            const job = await Reflect.apply(value, target, [jobId]) as FinalCutProjectPublishJob;
+            if (observed === null || (!observed && current)) return retainedPublishGuidance(job, undefined, false);
+            if (!observed) return job;
+            const canVerify = current?.reservation.reservationId === observed.reservationId
+              && !current.active && current.jobId === jobId && job.jobId === jobId;
+            return retainedPublishGuidance(job, observed.reservationId, canVerify);
+          };
+        }
         if (allowed.has(property)) return value.bind(target);
         return async (...args: unknown[]) => {
           await recovery.assertClear();
@@ -4188,6 +4219,7 @@ function withPublishRecoveryGuard<T extends object>(
             ? await Reflect.apply(track, target, [invoke, () => { entry!.dispatched = true; }])
             : await invoke();
           if (entry.dispatched && result && typeof result === "object" && !Array.isArray(result)) {
+            if (jobId) return retainedPublishGuidance(result, entry.reservation.reservationId, true);
             return { ...result, recoveryReservation: { status: "recovery-required", reservationId: entry.reservation.reservationId, reason: "native-quiescence-unproven" } };
           }
           return result;
