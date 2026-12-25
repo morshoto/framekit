@@ -62,6 +62,7 @@ test("folder defaults reference media and explain broken external links", async 
   const check = await run("--check", folder);
   assert.deepEqual(check.relink, [source]);
   assert.equal(check.valid, false);
+  assert.equal(check.xmlNeedsRelink, true);
 });
 
 test("copy mode packages only used media and detects relocation and changed bytes", async t => {
@@ -74,6 +75,11 @@ test("copy mode packages only used media and detects relocation and changed byte
   assert.deepEqual(await readFile(copy), await readFile(source));
   assert.ok((await readFile(result.xml, "utf8")).includes(pathToFileURL(copy).href.replaceAll("&", "&amp;")));
   assert.doesNotMatch(await readFile(join(folder, "Project.json"), "utf8"), /PRIVATE|reservations|unused-private/);
+  const summary = JSON.parse(await readFile(join(folder, "Project.json"), "utf8"));
+  assert.deepEqual(summary.files, {
+    movie: "First Light.mp4", xml: "First Light.fcpxml", library: "First Light.fcpbundle",
+    storyboard: "Storyboard/Overview.png", mediaDirectory: "Media",
+  });
   await rm(source);
   const moved = join(root, "移動");
   await rename(folder, moved);
@@ -82,6 +88,8 @@ test("copy mode packages only used media and detects relocation and changed byte
   assert.equal(checked.xmlNeedsRelink, true);
   const relocated = join(moved, "Media", file!);
   assert.deepEqual(checked.relink, [relocated]);
+  await mkdir(join(moved, "First Light.fcpbundle"));
+  assert.equal((await run("--check", moved)).libraryExists, true);
   await writeFile(relocated, "changed");
   assert.equal((await run("--check", moved)).valid, false);
 });
