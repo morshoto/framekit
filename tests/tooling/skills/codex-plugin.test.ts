@@ -306,3 +306,18 @@ test("full CI checks both clients' installed files against the canonical plugin"
     assert.match(smoke, /await verifyInstalledPlugin\(/);
   }
 });
+
+test("installation guidance distinguishes skill discovery from MCP registration", async () => {
+  const guide = await readFile(resolve(repository, "docs/getting-started.md"), "utf8");
+  for (const command of [
+    "codex plugin marketplace upgrade framekit",
+    "codex plugin remove framekit@framekit",
+    "claude plugin marketplace add morshoto/framekit --scope user",
+    "claude plugin install framekit@framekit --scope user",
+    "claude plugin update framekit@framekit --scope user",
+    "claude plugin uninstall framekit@framekit --scope user",
+    "$framekit",
+    "/framekit:framekit",
+  ]) assert.ok(guide.includes(command), command);
+  assert.match(guide, /MCP registration alone does not install the skill/i);
+});
