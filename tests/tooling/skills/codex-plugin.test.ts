@@ -249,6 +249,11 @@ test("tagpr releases publish the package consumed by the plugin", async () => {
 
 test("coffee walkthrough separates local, blocked, pending and verified destinations", async () => {
   const skill = await readFile(resolve(repository, "plugins/framekit/skills/framekit/SKILL.md"), "utf8");
+  const runbook = await readFile(resolve(repository, "plugins/framekit/references/tests/codex-video-production-e2e.md"), "utf8");
+  for (const text of [skill, runbook]) {
+    assert.match(text, /nextAction=inspect[\s\S]*editor\.native\.recovery\.evidence\.inspect/);
+    assert.match(text, /nextAction=confirm-verification[\s\S]*confirmVerification: true/);
+  }
   const guide = skill.replace(/\s+/g, " ");
   assert.match(guide, /coffee.*editor\.native\.handoff\.readiness.*headless\.media\.register/i);
   assert.match(guide, /FRAMEKIT_BUILD_ALIGNMENT_MISMATCH.*restart Final Cut/i);
