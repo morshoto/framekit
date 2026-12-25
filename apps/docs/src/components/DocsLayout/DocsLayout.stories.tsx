@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite';
+import { searchDevelopmentDocs } from '../../lib/search/development-search';
 import { getNavigationGroups } from '../../lib/docs/source';
 import { CodeBlock } from '../CodeBlock';
 import { DocsLayout } from './index';
@@ -8,6 +9,7 @@ const meta = {
   component: DocsLayout,
   args: {
     locale: 'en',
+    search: async (query, locale) => searchDevelopmentDocs(query, locale),
     title: 'Preview a timeline change',
     description: 'Inspect the current sequence before applying an edit.',
     groups: getNavigationGroups('en'),
@@ -33,6 +35,29 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Default: Story = {};
+export const Installation: Story = {
+  args: {
+    title: 'Installation',
+    slug: 'installation',
+    section: 'Getting Started',
+    activeHref: '/en/docs/installation/',
+    description: 'Connect Framekit to Codex and start editing video in a local project.',
+    headings: [
+      { id: 'requirements', title: 'Requirements' },
+      { id: 'install', title: 'Install the Codex plugin' },
+    ],
+    previous: { title: 'Introduction', href: '/en/docs/introduction/' },
+    next: { title: 'Quick Start', href: '/en/docs/quick-start/' },
+    children: <>
+      <h2 id="requirements">Requirements</h2>
+      <p>Install Node.js 20 or newer. Codex starts the published Framekit package with <code>npx</code>.</p>
+      <h2 id="install">Install the Codex plugin</h2>
+      <p>Add the Framekit marketplace from your terminal.</p>
+      <CodeBlock language="sh" code="codex plugin marketplace add morshoto/framekit" />
+      <p>Open <code>/plugins</code> in Codex, install <strong>Framekit</strong>, and start a new session.</p>
+    </>,
+  },
+};
 export const LongContent: Story = {
   args: {
     title: 'Inspect a Final Cut Pro timeline before previewing an edit in Framekit',

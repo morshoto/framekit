@@ -1,1 +1,10 @@
-.breadcrumbs { color: var(--text-muted); font-size: .875rem; ol { list-style: none; display: flex; flex-wrap: wrap; gap: 8px; padding: 0; } li + li::before { content: '/'; margin-right: 8px; } li { overflow-wrap: anywhere; } }
+.breadcrumbs {
+  color: var(--text-muted);
+  font-size: .8125rem;
+  ol { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
+  li { overflow-wrap: anywhere; }
+  li + li::before { content: '›' / ''; margin-right: 8px; font-weight: 400; color: var(--text-muted); }
+  a { color: inherit; text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  [aria-current] { color: var(--text); font-weight: 600; }
+}
