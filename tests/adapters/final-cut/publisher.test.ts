@@ -2612,3 +2612,36 @@ test("restart rejects mismatched dispatch bindings and legacy replay states", as
   assert.throws(() => createPublisherForTest(f.options), /PUBLISH_JOB_STORE_INVALID/);
   assert.equal(f.deliveryCalls(), 1);
 });
+
+test("interruption at dispatch retains a spent target before the sender runs", async () => {
+  const f = await createCheckpointFailureFixture("publish-boundary-");
+  const id = f.job.jobId;
+  const pending = await f.publisher.trackNativeDispatch(
+    () => f.publisher.executePublishJob(id, true),
+    () => { throw new Error("interrupted after marker"); },
+  );
+  assert.equal(pending.reconciliation?.outcome, "ambiguous-dispatch");
+  const lock = JSON.parse(await readFile(await reservationPathFor(f.job.targetLibraryPath!), "utf8"));
+  assert.equal(lock.phase, "dispatch-attempted");
+  assert.equal(lock.dispatchId, pending.reconciliation?.dispatchId);
+  assert.equal(lock.jobId, id);
+  const restarted = createPublisherForTest(f.options);
+  assert.equal((await restarted.executePublishJob(id, true)).state, "verification-pending");
+  assert.equal(f.deliveryCalls(), 0);
+});
+
+test("failure to commit verified delivery cannot advertise verified status", async () => {
+  const f = await createCheckpointFailureFixture("publish-verified-write-");
+  const id = f.job.jobId;
+  await f.publisher.executePublishJob(id, true);
+  const store = f.publisher as unknown as { persistPublishJob(job: typeof f.job): void };
+  const persist = store.persistPublishJob.bind(f.publisher);
+  store.persistPublishJob = job => {
+    persist(job);
+    if (job.state === "verified") throw new Error("directory sync failed");
+  };
+  const pending = await f.publisher.verifyPublishJob(id);
+  assert.equal(pending.state, "verification-pending");
+  assert.equal(pending.reconciliation?.outcome, "acknowledged");
+  assert.equal(f.deliveryCalls(), 1);
+});
