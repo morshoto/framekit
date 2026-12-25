@@ -12,6 +12,7 @@ import { z } from "zod/v4";
 import {
   AgentVideoRuntime,
   canonicalSnapshotDigest,
+  planVisualReview,
   pinAnalysisEvidence,
   sameAnalyzerDescriptor,
   type AnalyzerDescriptor,
@@ -309,6 +310,14 @@ const timelineSemanticContextQuerySchema = z.object({
   expectedTarget: contextTargetSchema.optional(),
 }).strict();
 const roughCutPlanSchema = mediaIndexQuerySchema.extend({
+  visualReview: z.object({
+    mediaIds: z.array(z.string().min(1)).min(1).max(12),
+    actions: z.array(z.string().trim().min(1)).min(1).max(12),
+    selections: z.array(z.object({
+      mediaId: z.string().min(1), sourceDigest: z.string().min(1), action: z.string().min(1),
+      startFrame: z.number().int().nonnegative(), endFrame: z.number().int().positive(),
+    }).strict()).min(1).max(12).optional(),
+  }).strict().optional().describe("With projectId, rank timed visual labels on registered video. Pass the returned plan to headless.rough-cut.preview for frames. Select source frames with an exclusive endFrame."),
   maxShots: z.number().int().positive().optional(),
   projectId: z.string().min(1).optional(),
 });
@@ -2417,7 +2426,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   });
 
   registerValidatedTool(server, "artifact.publish.execute", {
-    description: "Dispatch a prepared native handoff with confirm=true; for a pending job separately authorize headed readback with confirmVerification=true. Dispatch does not prove project creation.",
+    description: "Dispatch a prepared native handoff with confirm=true. Dispatch does not prove project creation. With a retained reservation, never retry import. Only nextAction=confirm-verification permits separate headed readback with confirmVerification=true.",
     inputSchema: {
       jobId: z.string().trim().min(1),
       confirm: z.literal(true),
@@ -2432,7 +2441,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   });
 
   registerValidatedTool(server, "artifact.publish.status", {
-    description: "Read the current state of a prepared artifact publish job without opening Final Cut or retrying it.",
+    description: "Read publish state without opening Final Cut or retrying. For nextAction=inspect, use editor.native.recovery.evidence.inspect and retain the reservation. Restart does not transfer verification ownership.",
     inputSchema: { jobId: z.string().trim().min(1) },
   }, async ({ jobId }) => {
     if (!options.projectPublisher) throw new Error("CAPABILITY_UNAVAILABLE: Final Cut project publishing requires FRAMEKIT_FCPXML_PATH and native writes");
@@ -3104,7 +3113,28 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     description: "Create a deterministic, explainable, read-only shot plan from analyzed editor or named headless project media; does not mutate the timeline.",
     inputSchema: roughCutPlanSchema.shape,
   }, async (request) => {
-    const { projectId, ...planRequest } = request;
+    const { projectId, visualReview, ...planRequest } = request;
+    if (visualReview) return sessionResult(async () => {
+      if (!projectId || Object.keys(planRequest).length) throw new Error("INVALID_VISUAL_REVIEW: use only projectId and visualReview");
+      const projects = requireHeadlessProjects();
+      const { timeline } = await projects.open(projectId);
+      const snapshot = projectSnapshotFromTimelineIr(timeline);
+      const inputs = [];
+      for (const mediaId of new Set(visualReview.mediaIds)) {
+        const resource = timeline.resources.find(item => item.id === mediaId);
+        const source = snapshot.media.find(item => item.mediaId === mediaId);
+        if (!source || resource?.sourceKind !== "local-file" || resource.mediaKind !== "video" || !resource.metadata || !resource.sourceDigest) {
+          throw new Error("MEDIA_NOT_REGISTERED: visual review requires registered local video");
+        }
+        await verifyLocalMediaSource(source);
+        const understanding = await runtime.understandMediaInProject(mediaId, snapshot, () => verifyLocalMediaSource(source));
+        inputs.push({ understanding, metadata: resource.metadata });
+      }
+      for (const input of inputs) await verifyLocalMediaSource(input.understanding.sourceIdentity);
+      const current = await projects.open(projectId);
+      if (JSON.stringify(current.timeline.revision) !== JSON.stringify(timeline.revision)) throw new Error("STALE_CONTEXT: project changed during visual review");
+      return planVisualReview(inputs, timeline.revision, visualReview.actions, visualReview.selections);
+    });
     if (!projectId) return jsonResult(await runtime.planRoughCut(planRequest));
     return sessionResult(async () => {
       const project = await requireHeadlessProjects().open(projectId);
@@ -3968,18 +3998,49 @@ async function assertRequiredBuildAlignment(runtime: AgentVideoRuntime, options:
   }
 }
 
+// The persisted job describes publisher progress. Only the guard knows whether
+// this server still owns the right to resume readback.
+function retainedPublishGuidance(job: object, reservationId: string | undefined, canVerify: boolean) {
+  const result = { ...job } as Partial<FinalCutProjectPublishJob>;
+  // Older persisted errors can carry advice that predates the reservation.
+  if (result.error && typeof result.error.message === "string") {
+    const message = result.error.message.replace(/; (?:retry this job|bring Final Cut Pro to the front and retry this job|retain this job and resume verification).*$/i, "");
+    result.error = { ...result.error, message };
+  }
+  const nextAction = result.state === "verified" ? "none"
+    : result.state === "verification-pending" && canVerify ? "confirm-verification" : "inspect";
+  return {
+    ...result, nextAction, retryable: false,
+    ...(reservationId ? { recoveryReservation: { status: "recovery-required", reservationId, reason: "native-quiescence-unproven" } } : {}),
+  };
+}
+
 function withPublishRecoveryGuard<T extends object>(
   provider: T,
   recovery: Pick<FileCanonicalRecoveryGuard, "assertClear" | "beginNative" | "inspectNativeReservation">,
   validateRoute: (provider: T, property: "executePublishJob" | "publishNewProject") => Promise<void>,
 ): T {
-  const allowed = new Set<PropertyKey>(["isAvailable", "inspectReadiness", "executionMode", "getPublishJob", "loadPublishJob", "preparePublish"]);
-  let current: { jobId?: string; reservation: Awaited<ReturnType<FileCanonicalRecoveryGuard["beginNative"]>>; active: boolean; dispatched: boolean; needsBinding: boolean; requestedIntent?: { libraryPath: string; artifactDigest: string; state: string }; requestedConfiguration?: Array<PropertyDescriptor | undefined> } | undefined;
+  const allowed = new Set<PropertyKey>(["isAvailable", "inspectReadiness", "executionMode", "getPublishJob", "preparePublish"]);
+  let current: { jobId?: string; reservation: Awaited<ReturnType<FileCanonicalRecoveryGuard["beginNative"]>>; active: boolean; dispatched: boolean; needsBinding: boolean; dispatchId?: string; requestedIntent?: { libraryPath: string; artifactDigest: string; state: string }; requestedConfiguration?: Array<PropertyDescriptor | undefined> } | undefined;
   return new Proxy(provider, {
     get(target, property) {
       if (property !== "executePublishJob" && property !== "publishNewProject") {
         const value = Reflect.get(target, property, target) as unknown;
         if (typeof value !== "function") return value;
+        if (property === "loadPublishJob") {
+          return async (jobId: string) => {
+            // Canonical checkpoints share this path. Keep status readable when
+            // inspection cannot establish a native reservation or a clear guard.
+            const observed = await recovery.inspectNativeReservation().catch(() => null);
+            // Verification can settle during inspection without releasing the reservation.
+            const job = await Reflect.apply(value, target, [jobId]) as FinalCutProjectPublishJob;
+            if (observed === null || (!observed && current)) return retainedPublishGuidance(job, undefined, false);
+            if (!observed) return job;
+            const canVerify = current?.reservation.reservationId === observed.reservationId
+              && !current.active && current.jobId === jobId && job.jobId === jobId;
+            return retainedPublishGuidance(job, observed.reservationId, canVerify);
+          };
+        }
         if (allowed.has(property)) return value.bind(target);
         return async (...args: unknown[]) => {
           await recovery.assertClear();
@@ -4034,7 +4095,7 @@ function withPublishRecoveryGuard<T extends object>(
           const requestedIntent = context && job ? { libraryPath: context.requestedTarget.libraryPath,
             artifactDigest: context.artifactDigest, state: job.state } : undefined;
           const reservation = await recovery.beginNative(operation, context);
-          entry = { jobId, reservation, active: true, dispatched: pending, needsBinding: !context,
+          entry = { jobId, reservation, active: true, dispatched: pending, needsBinding: !context, dispatchId: context?.dispatchId,
             ...(requestedIntent ? { requestedIntent } : {}), ...(requestedConfiguration ? { requestedConfiguration } : {}) };
           current = entry;
         }
@@ -4167,9 +4228,13 @@ function withPublishRecoveryGuard<T extends object>(
           if (acquiringReservation && trustedShape && !provenDisabled) await entry.reservation.markDispatchPossible();
           if (!provenDisabled) await validateRoute(target, property as "executePublishJob" | "publishNewProject");
           const result: unknown = typeof track === "function"
-            ? await Reflect.apply(track, target, [invoke, () => { entry!.dispatched = true; }])
+            ? await Reflect.apply(track, target, [invoke, () => { entry!.dispatched = true; },
+                ...(trustedShape && entry.dispatchId ? [{
+                  dispatchId: entry.dispatchId, nativeReservationId: entry.reservation.reservationId,
+                }] : [])])
             : await invoke();
           if (entry.dispatched && result && typeof result === "object" && !Array.isArray(result)) {
+            if (jobId) return retainedPublishGuidance(result, entry.reservation.reservationId, true);
             return { ...result, recoveryReservation: { status: "recovery-required", reservationId: entry.reservation.reservationId, reason: "native-quiescence-unproven" } };
           }
           return result;
