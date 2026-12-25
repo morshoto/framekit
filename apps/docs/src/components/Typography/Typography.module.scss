@@ -26,3 +26,18 @@
   .display { font-size: clamp(2.375rem, 9vw, 3.125rem); }
   .lead { font-size: 0.875rem; }
 }
+
+.title {
+  font-size: clamp(2.25rem, 1.6rem + 2.5vw, 3.5rem);
+  font-weight: 650;
+  line-height: 1.08;
+  letter-spacing: -.04em;
+  text-wrap: balance;
+}
+
+.intro {
+  max-width: 58ch;
+  color: var(--text-muted);
+  font-size: clamp(1.125rem, 1rem + .5vw, 1.25rem);
+  line-height: 1.6;
+}
