@@ -134,8 +134,12 @@ Call `artifact.publish.preview` with the exact FCPXML `artifactPath`,
 whose parent directory exists. Show the user its source proof, artifact digest,
 target project/sequence, and new library path. Require explicit user authorization for that
 import before calling `artifact.publish.execute` with the returned `jobId` and
-`confirm: true`. Inspect the same job with `artifact.publish.status`. For a
-`verification-pending` job, obtain separate user authorization for headed
+`confirm: true`. Inspect the same job with `artifact.publish.status`.
+For `nextAction=inspect`, call `editor.native.recovery.evidence.inspect`
+with `{}`, retain the reservation and stop. Never retry an import with a
+retained reservation. Restarting does not transfer verification ownership.
+Only for `verification-pending` with `nextAction=confirm-verification`,
+obtain separate user authorization for headed
 semantic readback of that exact job, target, and artifact digest before calling
 `artifact.publish.execute` again with `confirm: true` and
 `confirmVerification: true`.
@@ -145,7 +149,7 @@ After interruption or dispatch, call `artifact.publish.status` with the original
 
 - `awaiting-confirmation` needs import approval. For `awaiting-final-cut`,
   wait for readiness and inspect again. Resume only if explicitly retryable
-  and authorized. For `verification-pending` say “Import was dispatched.
+  and authorized. When readback is permitted, say “Import was dispatched.
   Verification is pending. May I read back this same job in Final Cut?”
 - For `verified`, call `editor.native.handoff.readiness` with `publishJobId`
   set to that job ID. Require `verified` and a matching live `createdTarget`.
