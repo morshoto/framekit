@@ -411,3 +411,10 @@ test("opening preflight propagates denied permissions and unexpected dialogs wit
     projectName: "Project", projectId: "project-1", sequenceId: "sequence-1" });
   assert.deepEqual(calls.at(-1), ["open", "Library", "Event", "Project"]);
 });
+
+test("a matching project in the wrong event cannot satisfy the approved import", async () => {
+  const provider = new FinalCutLibraryInspectionProvider({ executor: async () => validResponse });
+  await assert.rejects(provider.resolveProjectBinding("/tmp/Library.fcpbundle", {
+    projectName: "Project", sequenceName: "Main", eventName: "Wrong",
+  }), /TARGET_MISMATCH/);
+});

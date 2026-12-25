@@ -1599,12 +1599,15 @@ test("approved opening selects the imported project once", () => verifyRestart(f
 test("approved opening preserves the already active project", () => verifyRestart(true, "active"));
 test("approved opening rejects an unrelated active project", () => verifyRestart(false, "wrong"));
 
-async function verifyRestart(empty: boolean, opening?: "active" | "inactive" | "wrong") {
+test("a cancelled library save spends dispatch without opening", () => verifyRestart(false, "cancel"));
+test("a delayed catalog continues observing dialogs without redispatch", () => verifyRestart(false, "delayed"));
+
+async function verifyRestart(empty: boolean, opening?: "active" | "inactive" | "wrong" | "cancel" | "delayed") {
   const directory = await mkdtemp(join(os.tmpdir(), "framekit-publisher-restart-resume-"));
   const sourcePath = join(directory, "project.fcpxml");
   const targetLibraryPath = join(directory, "New Library.fcpbundle");
   const publishJobsDirectory = join(directory, "publish-jobs");
-  const source = '<fcpxml version="1.11"><library><event><project uid="project-restart" name="Restart Publish"><sequence uid="sequence-restart" name="Main" /></project></event></library></fcpxml>';
+  const source = '<fcpxml version="1.11"><library><event name="Reviewed Event"><project uid="project-restart" name="Restart Publish"><sequence uid="sequence-restart" name="Main" /></project></event></library></fcpxml>';
   await writeFile(sourcePath, source);
   let deliveryCalls = 0;
   let persistedJobId = "";
@@ -1639,7 +1642,7 @@ async function verifyRestart(empty: boolean, opening?: "active" | "inactive" | "
     enabled: true,
     sourcePath,
     publishJobsDirectory,
-    verificationTimeoutMs: 0,
+    verificationTimeoutMs: opening === "delayed" ? 2000 : 0,
     pollIntervalMs: 0,
     documentDelivery: {
       deliverFcpxml: async ({ artifactPath, targetLibraryLocation, activates }: { artifactPath: string; targetLibraryLocation?: string; activates: boolean }) => {
@@ -1693,14 +1696,27 @@ async function verifyRestart(empty: boolean, opening?: "active" | "inactive" | "
       assert.equal(deliveryCalls, 0);
     }
   }
+  let observations = 0;
   let opens = 0;
   let foregrounds = 0;
   const firstPublisher = createPublisherForTest({
     ...publisherOptions,
     requireEmptySession: empty,
+    targetBinding: async (_path, identity) => {
+      if (opening) assert.equal(identity.eventName, "Reviewed Event");
+      if (opening === "delayed" && observations < 2) throw new Error("FINAL_CUT_PUBLISH_TARGET_PENDING: wait");
+      return publisherOptions.targetBinding();
+    },
     ...(opening ? { projectOpener: {
       preflight: async () => {},
       activate: async () => { foregrounds++; },
+      completeImport: async (artifact: string, destination: string) => {
+        observations++;
+        assert.equal(artifact, deliveryPath);
+        assert.equal(destination, targetLibraryPath);
+        assert.equal(await readFile(artifact, "utf8"), source);
+        if (opening === "cancel") throw new Error("FINAL_CUT_IMPORT_BLOCKED: save cancelled");
+      },
       open: async (request: { projectName: string }) => {
         assert.equal(request.projectName, "Restart Publish");
         opens++;
@@ -1720,6 +1736,7 @@ async function verifyRestart(empty: boolean, opening?: "active" | "inactive" | "
   });
   persistedJobId = prepared.jobId;
   if (opening) {
+    assert.match(prepared.handoff.reason, /New.*Save.*Reviewed Event/);
     assert.match(prepared.handoff.reason, /foreground.*automatically open/i);
     await firstPublisher.preflightPublishJob(prepared.jobId);
     await writeFile(sourcePath, source + " ");
@@ -1737,11 +1754,12 @@ async function verifyRestart(empty: boolean, opening?: "active" | "inactive" | "
   }
   const pending = await firstPublisher.executePublishJob(prepared.jobId, true);
   if (opening) {
-    assert.equal(foregrounds, 1);
-    assert.equal(opens, opening === "inactive" ? 1 : 0);
+    assert.equal(observations, opening === "delayed" ? 2 : 1);
+    assert.equal(foregrounds, 0);
+    assert.equal(opens, opening === "inactive" || opening === "delayed" ? 1 : 0);
     assert.equal(deliveryCalls, 1);
-    if (opening === "wrong") {
-      assert.match(pending.error?.message ?? "", /TARGET_MISMATCH/);
+    if (opening === "wrong" || opening === "cancel") {
+      assert.match(pending.error?.message ?? "", opening === "cancel" ? /save cancelled/ : /TARGET_MISMATCH/);
       assert.equal(pending.nextAction, "status");
       assert.equal(pending.retryable, false);
       const blocked = await firstPublisher.executePublishJob(prepared.jobId, true, true);
