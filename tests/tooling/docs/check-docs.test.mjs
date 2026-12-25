@@ -214,3 +214,42 @@ for (const file of ["README.md", "README.ja.md"]) {
     assert.match(text, /docs\/architecture\.md#headless-and-native-editing/);
   });
 }
+
+const launchKit = ".github/growth/launch.md";
+
+test("launch links reuse the reviewed sample, release and reporting guide", async () => {
+  const kit = await readFile(launchKit, "utf8");
+  const readme = await readFile("README.md", "utf8");
+  for (const link of [
+    "https://github.com/morshoto/framekit/releases/tag/v0.3.4",
+    "https://commons.wikimedia.org/wiki/File:Sample_Flash_Animation.webm",
+    "https://morshoto.github.io/framekit/images/first-video-cc0-output.mp4",
+  ]) {
+    assert.ok(readme.includes(link) && kit.includes(link), link);
+  }
+  for (const slug of ["your-first-video", "troubleshooting"]) {
+    assert.ok(kit.includes(`https://morshoto.github.io/framekit/en/docs/${slug}/`));
+    await readFile(`apps/docs/content/docs/en/${slug}.mdx`);
+  }
+  assert.match(kit, /!\[[^\]]+\]\(\.\.\/\.\.\/apps\/docs\/public\/images\/first-video-cc0-output\.png\)/);
+  assert.match(kit, /\]\(\.\/reporting\.md\)/);
+});
+
+test("each outreach log entry points to bilingual, disclosed copy", async () => {
+  const kit = await readFile(launchKit, "utf8");
+  const rows = kit.split("\n").filter(line => line.startsWith("| ["));
+  assert.equal(rows.length, 4);
+  for (const venue of ["X", "r/mcp", "Show HN", "r/finalcutpro"]) {
+    const row = rows.find(line => line.startsWith(`| [${venue}](#`));
+    assert.ok(row, venue);
+    const cells = row.split("|").slice(1, -1);
+    assert.equal(cells.length, 6);
+    assert.ok(cells.every(cell => cell.trim()), venue);
+    const anchor = cells[0].match(/\(#([\w-]+)\)/)?.[1];
+    const draft = kit.split(/^### /m).find(section =>
+      section.split("\n")[0].toLowerCase().replaceAll(" ", "-") === anchor);
+    assert.ok(draft, anchor);
+    assert.match(draft, /^EN: .*maintain Framekit/m);
+    assert.match(draft, /^JA: .*Framekit.*開発/m);
+  }
+});
