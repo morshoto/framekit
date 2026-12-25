@@ -1,3 +1,13 @@
+## Approved revision
+
+Open the [first rough cut](/en/docs/headless-editing/) in the same headless project. Check that the current sequence still ends with `first-half`. Its name describes the source range, even though it plays last.
+
+> Keep the opening shot unchanged. Trim the end of first-half to leave half a second. Show me the new duration and wait. Only after I approve, apply this preview and render the new revision to revision.mp4. Keep edit.mp4.
+
+Expect 12 frames followed by 6. If the preview shows 18 frames in that order, approve only that change. The client must use the [approved execution tool](/en/docs/mcp-tools/#headlesseditapproved-execute) with the new `previewToken`. If the revision changed or the token expired, inspect again and ask for a new preview and approval.
+
+Reopen the committed revision and compare both videos. They should start together and the new one should end half a second earlier. If they disagree, stop before [Final Cut Pro handoff](/en/docs/final-cut-pro/) and check which revision was rendered.
+
 ## Preview and verify
 
 Inspect the target and current revision, preview the intended operation, and execute only the matching preview. A stale revision, ambiguous identity, or unavailable capability must stop the operation. Verify the resulting state against the same target; do not infer success from dispatch alone.
