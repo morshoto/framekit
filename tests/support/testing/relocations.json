@@ -3074,6 +3074,9 @@
   },
   "recordedAtCommit": "37a92fa1",
   "addedTestNames": {
+    "tests/integration/connection.test.ts": [
+      "\"background reconnect checks recovery before probing the bridge\""
+    ],
     "tests/integration/editor-first-routing.test.ts": [
       "\"discovery preflights Final Cut before a video rough cut and preserves job identity\""
     ],
@@ -3108,7 +3111,9 @@
       "\"publisher reports lost verification response without allowing redispatch\""
     ],
     "tests/integration/runtime-alignment.test.ts": [
-      "\"handoff readiness rejects incomplete, substituted or mutable native identity before exposing a target\""
+      "\"headed handoff reports a stale bridge before reservation and resumes the same job\"",
+      "\"handoff readiness rejects incomplete, substituted or mutable native identity before exposing a target\"",
+      "\"fresh project readiness explains each gate without disclosing paths or dispatching\""
     ],
     "tests/integration/native-recovery-readonly.test.ts": [
       "\"pre-dispatch release retains changed intent even when owner and version match\"",
@@ -3214,7 +3219,16 @@
       "'release dependency setup targets the selected checkout and only deploy configures npm'"
     ],
     "tests/integration/final-cut-library-inspection.test.ts": [
-      "\"read-only library inspection preserves frontmost application\""
+      "\"rejects same-name native projects with distinct project and sequence IDs\"",
+      "\"read-only library inspection preserves frontmost application\"",
+      "\"only the selected event Browser can supply a project while the Timeline Index matches\"",
+      "\"project opening requires a unique catalog name and exact event identity\"",
+      "\"opening preflight propagates denied permissions and unexpected dialogs without selection\"",
+      "\"a matching project in the wrong event cannot satisfy the approved import\"",
+      "\"the production opener binds dialog operations to the staged XML and reviewed path\"",
+      "\"scripted import dialogs fail closed before unsafe actions\"",
+      "\"fresh delivery checks permissions without prompting and queries only a running catalog\"",
+      "\"fresh delivery treats malformed permission evidence and partial catalogs as unknown\""
     ],
     "packages/runtime/test/project-store.test.ts": [
       "\"project creation cannot replace a record published after its absence check\"",
@@ -3373,6 +3387,13 @@
       "\"speech binding rejects malformed or misleading VAD coverage\""
     ],
     "tests/integration/publisher.test.ts": [
+      "\"fresh library imports once from an explicitly empty Final Cut session\"",
+      "\"approved opening selects the imported project once\"",
+      "\"approved opening preserves the already active project\"",
+      "\"approved opening rejects an unrelated active project\"",
+      "\"a cancelled library save spends dispatch without opening\"",
+      "\"a delayed catalog continues observing dialogs without redispatch\"",
+      "\"dialog review rejects ambiguous or redirected product XML before dispatch\"",
       "\"a delayed sender cannot be overwritten by a stale publisher\"",
       "\"interruption before the marker never promotes an unrelated target\"",
       "\"a local rejection before dispatch survives restart\"",
@@ -3383,7 +3404,7 @@
     ],
     "tests/integration/canonical-native-mcp.test.ts": [
       "`delivered named trim handles ${scenario}`",
-      "`publish guidance survives restart after ${acknowledged ? \"delivery and opening failure\" : \"unavailable active sequence\"}`",
+      "`publish guidance survives restart after ${scenario}`",
       "\"unguarded native Undo errors prohibit replay and require fresh approval\"",
       "\"confirmed rollback only requires recovery inspection while a reservation remains\"",
       "\"serialized partial native imports preserve uncertain recovery guidance\"",
@@ -3394,6 +3415,7 @@
       "\"native import preserves the exact approved target identifiers\"",
       "\"uncertain Blade readback blocks subsequent native edits\"",
       "\"native MCP import binds approved bytes and a new exact Browser identity without retry\"",
+      "\"approved publish preflight runs before reservation and respects retained operations\"",
       "\"publish restart correlates the guarded attempt without authorizing recovery\""
     ],
     "tests/integration/native.test.ts": [
@@ -3504,6 +3526,8 @@
       "\"BT.709 dissolve samples meet the 720p Final Cut reference bounds\""
     ],
     "tests/integration/timeline-ir-fcpxml.test.ts": [
+      "\"round-trips approved names independently of revision and legacy suffixes\"",
+      "\"refuses ambiguous same-name projects instead of reading the first\"",
       "\"encodes an explicitly selected basic title font\"",
       "\"dissolve plans preserve source frames across rates and odd durations\"",
       "\"native dissolve readback preserves visible semantics without inventing stripped IDs\"",

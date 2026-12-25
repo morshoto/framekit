@@ -554,7 +554,7 @@ test("compiles Timeline IR to deterministic versioned FCPXML on the edit frame g
   assert.match(first.xml, /value="Review &amp; approve"/);
   assert.match(first.xml, /<marker[^>]*note="com\.framekit\.id:review-42"/);
   assert.match(first.xml, /<caption[^>]*>\s*<text>Hello &lt;world&gt;<\/text>\s*<note>com\.framekit\.id:subtitle-abc<\/note>\s*<\/caption>/);
-  assert.match(first.xml, /<project uid="project-1-framekit-[a-f0-9]{10}" name="Project \(Framekit revision-1-4-[a-f0-9]{10}\)">/);
+  assert.match(first.xml, /<project uid="project-1-framekit-[a-f0-9]{10}" name="Project">/);
   assert.match(first.xml, /<sequence format="r1" duration="10s">/);
   assert.equal(first.destination.sequenceName, first.destination.projectName);
   assert.equal(first.destination.mode, "versioned");
@@ -912,6 +912,32 @@ test("sanitizes versioned destination IDs without regex backtracking", () => {
   assert.match(result.destination.sequenceUid, /^sequence-name-framekit-[a-f0-9]{10}$/);
 });
 
+test("round-trips approved names independently of revision and legacy suffixes", () => {
+  const value = timeline();
+  const clipName = "朝の光 ☕ & <蒸気> \"泡\" '豆'";
+  value.sequence.occurrences[0]!.name = clipName;
+  for (const name of ["First Light", "Morning Ritual", clipName, "Project (Framekit revision-1-4-1234567890)"]) {
+    value.project.name = name;
+    const artifact = compileTimelineIrToFcpxml(value, { target: { ...target, eventName: "朝 & <Coffee>" } });
+    assert.match(artifact.xml, /<event uid="event-1" name="朝 &amp; &lt;Coffee&gt;">/);
+    const snapshot = FcpxmlDocumentAdapter.readProjectFromContent("coffee.fcpxml", artifact.xml);
+    assert.equal(snapshot.projectName, name);
+    assert.equal(snapshot.timeline.name, name);
+    assert.equal(snapshot.timeline.clips[0]?.name, clipName);
+    assert.equal(snapshot.projectId, `fcpxml:project:${artifact.provenance.destination.projectUid}`);
+  }
+});
+
+test("refuses ambiguous same-name projects instead of reading the first", () => {
+  const value = timeline();
+  const first = compileTimelineIrToFcpxml(value, { target });
+  value.revision.sequence++;
+  const second = compileTimelineIrToFcpxml(value, { target });
+  const project = second.xml.match(/<project\b[\s\S]*?<\/project>/)![0];
+  const xml = first.xml.replace("</event>", () => project + "</event>");
+  assert.throws(() => FcpxmlDocumentAdapter.readProjectFromContent("duplicate.fcpxml", xml), /AMBIGUOUS/);
+});
+
 test("binds versioned destination identities to the canonical revision", () => {
   const nextRevision = timeline();
   nextRevision.revision = { ...nextRevision.revision, id: "revision-2", sequence: 5 };
@@ -920,7 +946,12 @@ test("binds versioned destination identities to the canonical revision", () => {
 
   assert.notEqual(first.destination.projectUid, second.destination.projectUid);
   assert.notEqual(first.destination.sequenceUid, second.destination.sequenceUid);
-  assert.notEqual(first.destination.projectName, second.destination.projectName);
+  assert.equal(first.destination.projectName, second.destination.projectName);
+  const original = FcpxmlDocumentAdapter.readProjectFromContent("same.fcpxml", first.xml);
+  const revised = FcpxmlDocumentAdapter.readProjectFromContent("same.fcpxml", second.xml);
+  assert.equal(original.projectName, revised.projectName);
+  assert.notEqual(original.projectId, revised.projectId);
+  assert.notEqual(original.timeline.id, revised.timeline.id);
   assert.equal(first.coverage.exact.includes("versioned-destination"), true);
   assert.equal(compileTimelineIrToFcpxml(timeline(), { target: { ...target, materialization: "reuse-existing" } }).coverage.exact.includes("versioned-destination"), false);
 });

@@ -536,6 +536,8 @@ public final class FinalCutLiveWorkflowExtension: NSViewController {
         case "state":
             do {
                 return BridgeResponse(version: protocolVersion, id: request.id, ok: true, result: BridgeResult(identity: identity, capabilities: capabilities, state: try state(), changes: nil, delivery: nil), error: nil)
+            } catch StateError.noActiveSequence {
+                return failure(request, code: "NO_ACTIVE_SEQUENCE", message: "no active sequence")
             } catch {
                 return failure(request, code: "ACTIVE_SEQUENCE_UNAVAILABLE", message: String(describing: error))
             }
@@ -664,10 +666,13 @@ public final class FinalCutLiveWorkflowExtension: NSViewController {
         }
     }
 
+    private enum StateError: Error { case noActiveSequence }
+
     private func state() throws -> LiveState {
-        guard let host, let timeline = host.timeline, let sequence = timeline.activeSequence else {
-            throw NSError(domain: "Framekit", code: 1, userInfo: [NSLocalizedDescriptionKey: "no active sequence"])
+        guard let host, let timeline = host.timeline else {
+            throw NSError(domain: "Framekit", code: 1, userInfo: [NSLocalizedDescriptionKey: "timeline unavailable"])
         }
+        guard let sequence = timeline.activeSequence else { throw StateError.noActiveSequence }
         let playhead = timeline.playheadTime()
         let range = timeline.sequenceTimeRange
         let unavailable = unavailableLiveTimeFields([

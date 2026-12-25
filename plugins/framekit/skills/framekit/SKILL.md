@@ -132,9 +132,13 @@ For a new handoff only, recheck readiness with `{}` and require `ready`.
 Call `artifact.publish.preview` with the exact FCPXML `artifactPath`,
 `headlessExecutionId` from `executionId`, and a new absolute `.fcpbundle` `targetLibraryPath`
 whose parent directory exists. Show the user its source proof, artifact digest,
-target project/sequence, and new library path. Require explicit user authorization for that
+target project/sequence, and new library path. If `handoff.newLibrary` is present,
+show the reviewed event, project and canonical path. Explain that Final Cut
+will come to the foreground, Framekit may choose New and Save to create the
+library, and the imported project may open automatically. Require explicit user authorization for that
 import before calling `artifact.publish.execute` with the returned `jobId` and
 `confirm: true`. Inspect the same job with `artifact.publish.status`.
+For `nextAction=status`, report the blocker and stop.
 For `nextAction=inspect`, call `editor.native.recovery.evidence.inspect`
 with `{}`, retain the reservation and stop. Never retry an import with a
 retained reservation. Restarting does not transfer verification ownership.

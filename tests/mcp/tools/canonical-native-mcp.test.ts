@@ -2898,6 +2898,42 @@ test("unguarded native Undo errors prohibit replay and require fresh approval", 
   }
 });
 
+test("approved publish preflight runs before reservation and respects retained operations", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-publish-readiness-"));
+  const source = '<fcpxml version="1.11"><library><event><project uid="p" name="Project"><sequence uid="s" name="Main" /></project></event></library></fcpxml>';
+  const artifactPath = join(directory, "edit.fcpxml");
+  await writeFile(artifactPath, source);
+  const publisher = new FinalCutProjectPublisher({ enabled: true, sourcePath: artifactPath });
+  const job = await publisher.preparePublish({ sourceTransactionId: "txn", artifactPath,
+    artifactDigest: createHash("sha256").update(source).digest("hex") });
+  const guard = new FileCanonicalRecoveryGuard(join(directory, "pending.json"));
+  let checks = 0;
+  const { client, server } = await connect(createRuntime([]), {
+    canonicalRecovery: guard, projectPublisher: publisher,
+    publishPreflight: async (id: string) => {
+      checks++;
+      assert.equal(id, job.jobId);
+      await guard.assertClear();
+      throw new Error("FINAL_CUT_PUBLISH_STATE_UNAVAILABLE: no timeline provider");
+    },
+  });
+  try {
+    const execute = () => client.callTool({ name: "artifact.publish.execute", arguments: { jobId: job.jobId, confirm: true } });
+    assert.match(textFrom(await execute()), /FINAL_CUT_PUBLISH_STATE_UNAVAILABLE/);
+    assert.equal(checks, 1);
+    await guard.assertClear();
+    assert.equal(publisher.getPublishJob(job.jobId).state, "awaiting-confirmation");
+    const held = await guard.beginNative("native.publish.direct");
+    assert.match(textFrom(await execute()), /FINAL_CUT_CANONICAL_RECOVERY_REQUIRED/);
+    assert.equal(checks, 1);
+    await held.release();
+  } finally {
+    await client.close();
+    await server.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("publish restart correlates the guarded attempt without authorizing recovery", async () => {
   const directory = await mkdtemp(join(tmpdir(), "framekit-publish-correlated-"));
   const source = '<fcpxml version="1.11"><library><event><project uid="p" name="Project"><sequence uid="s" name="Main" /></project></event></library></fcpxml>';
@@ -2908,7 +2944,9 @@ test("publish restart correlates the guarded attempt without authorizing recover
   const publisher = new FinalCutProjectPublisher({
     enabled: true, sourcePath, publishJobsDirectory,
     executor: async () => "sent",
-    liveState: async () => ({ revision: { id: "before", sequence: 1, timestamp: new Date(0).toISOString() } }),
+    liveState: async () => ({ project: { id: "old-project", name: "Existing" },
+  sequence: { id: "old-sequence", name: "Existing", startTime: { value: "0", timescale: "1" },
+    duration: { value: "1", timescale: "1" }, frameDuration: { value: "1", timescale: "24" } }, revision: { id: "before", sequence: 1, timestamp: new Date(0).toISOString() } }),
     targetBinding: async () => { throw new Error("no verification authorized"); },
     readCanonicalSnapshot: async () => { throw new Error("no verification authorized"); },
   });
@@ -2932,8 +2970,9 @@ test("publish restart correlates the guarded attempt without authorizing recover
   }
 });
 
-for (const acknowledged of [false, true]) {
-  test(`publish guidance survives restart after ${acknowledged ? "delivery and opening failure" : "unavailable active sequence"}`, async (t) => {
+for (const scenario of ["unavailable", "delivered", "unopened"]) {
+  const acknowledged = scenario !== "unavailable";
+  test(`publish guidance survives restart after ${scenario}`, async (t) => {
     const directory = await mkdtemp(join(tmpdir(), "framekit-publish-guidance-"));
     const sourcePath = join(directory, "project.fcpxml");
     const targetLibraryPath = join(directory, "New.fcpbundle");
@@ -2943,6 +2982,7 @@ for (const acknowledged of [false, true]) {
     async function start() {
       const publisher = new FinalCutProjectPublisher({
         enabled: true, sourcePath, publishJobsDirectory: join(directory, "jobs"), verificationTimeoutMs: 0,
+        ...(scenario === "unopened" ? { projectOpener: { preflight: async () => {}, activate: async () => {}, open: async () => {} } } : {}),
         liveState: async () => {
           if (!acknowledged || deliveries) throw new Error("active sequence unavailable");
           return {
@@ -2980,7 +3020,7 @@ for (const acknowledged of [false, true]) {
     const result = acknowledged ? JSON.parse(textFrom(await execute(client, true))) : first;
     assert.equal(result.state, acknowledged ? "verification-pending" : "awaiting-final-cut");
     if (!acknowledged) assert.equal(result.error.code, "FINAL_CUT_PUBLISH_STATE_UNAVAILABLE");
-    const action = acknowledged ? "confirm-verification" : "inspect";
+    const action = scenario === "delivered" ? "confirm-verification" : "inspect";
     assert.equal(result.nextAction, action);
     assert.equal(result.retryable, false);
     for (const owner of [true, false]) {

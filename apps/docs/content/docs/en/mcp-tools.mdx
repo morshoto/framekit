@@ -399,9 +399,12 @@ Preview a clip-scoped basic color correction with before/after values without mu
 
 ### `connection.status`
 
-Read Framekit's Final Cut connection state before editor-first capability discovery.
+Read Framekit's Final Cut connection state and optionally check fresh project delivery.
 
-No input parameters.
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `operation` | `"createFreshProject"` | no | Check fresh project delivery before preparing an artifact. |
+| `targetLibraryPath` | `string` | no | New absolute .fcpbundle destination for createFreshProject. Omit for unknown eligibility. |
 
 ```json
 {
@@ -795,10 +798,12 @@ No input parameters.
 
 ### `editor.native.handoff.readiness`
 
-Read native Final Cut handoff readiness without launching, activating, importing, or mutating Final Cut.
+Check createFreshProject for ready, blocked or unknown prerequisites and a next action. Omit inputs for provider readiness or pass publishJobId alone for target verification. Does not launch, activate, import or mutate Final Cut.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
+| `operation` | `"createFreshProject"` | no | Check fresh project delivery before preparing an artifact. |
+| `targetLibraryPath` | `string` | no | New absolute .fcpbundle destination for createFreshProject. Omit for unknown eligibility. |
 | `publishJobId` | `string` | no | — |
 
 ```json

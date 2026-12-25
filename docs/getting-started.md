@@ -1225,6 +1225,47 @@ operation's selected path. Unsupported operations return a structured
 unavailable result. The headless path does not launch, activate, or focus
 Final Cut Pro.
 
+Before editing for a fresh Final Cut project, call `editor.native.handoff.readiness`
+with `operation: "createFreshProject"` and a new absolute `targetLibraryPath`
+ending in `.fcpbundle`. Pass the same inputs to `connection.status` for the
+same assessment under `nativeHandoffReadiness`. Without inputs the tools
+report general provider readiness. Use `publishJobId` alone to verify a job.
+
+Follow `nextAction` for a blocked or unknown check. A missing destination or
+unavailable timeline leaves eligibility unknown. An explicitly empty session
+can qualify for a fresh library. A retained operation stops live probes.
+Headless editing remains available when native publishing is disabled.
+A ready assessment still requires the checks in `requiresPreparedArtifact`,
+confirmation, and native verification after import.
+On a headed server with a live publisher, `connection.status` can report a
+ready connection while `nativeHandoffReadiness.status` is `blocked`. A missing
+or mismatched extension fingerprint disables publishing.
+Check the loaded version and commit, install the matching extension, quit and
+reopen Final Cut Pro, then open Window → Extensions → Framekit. Check readiness
+again and inspect the original job with `artifact.publish.status`. Follow the
+[recovery instructions](#when-a-native-operation-is-interrupted) if a reservation
+is pending. A locally rendered MP4 and FCPXML do not confirm native delivery.
+
+For a new library, review the path, event, project and foreground behavior in
+`artifact.publish.preview`. When `handoff.newLibrary` is present, confirmation
+authorizes one unchanged XML import and the New and Save actions. The
+experimental helper requires a matching English Open Library prompt and
+verifiable save folder and filename. If no dialog appears, it checks the
+catalog directly. An unfamiliar prompt, cancellation or occupied destination
+blocks automation. Never confirm a replacement or dispatch again.
+Dialog approvals use version 2 publish records. Older publishers reject a
+store containing these records. Keep the compatible publisher and store
+together across upgrades and rollbacks. Never delete a pending job to retry.
+When automatic opening is listed, approved
+`artifact.publish.execute` brings Final Cut forward after delivery and uses
+Accessibility to open the uniquely identified project if necessary. This
+requires the Swift toolchain, Automation access to Final Cut and Accessibility
+permission for the host. Ambiguous matches, unexpected sheets and changes to
+the active timeline stop opening. Never repeat an import to resolve these.
+Inspect the same job and separately approve headed XML verification with
+`confirmVerification` when requested. Only a verified result establishes
+delivery. Check playback and editability in Final Cut separately.
+
 ## Connect Codex
 
 The Codex plugin starts the published Framekit package; it does not install the
