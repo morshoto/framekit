@@ -14,6 +14,7 @@ import {
   FcpxmlDocumentAdapter,
   FileCanonicalRecoveryGuard,
   FinalCutLiveAdapter,
+  NoActiveSequenceError,
   FinalCutProjectPublisher,
   FinalCutSessionAdapter,
 } from "@framekit/final-cut";
@@ -988,4 +989,76 @@ test("headed handoff reports a stale bridge before reservation and resumes the s
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test("fresh project readiness explains each gate without disclosing paths or dispatching", async (t) => {
+  const directory = await mkdtemp(join(os.tmpdir(), "framekit-private-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const guard = new FileCanonicalRecoveryGuard(join(directory, "pending.json"));
+  const targetLibraryPath = join(directory, "fresh.fcpbundle");
+  await writeFile(join(directory, "existing.fcpbundle"), "");
+  for (const [scenario, status, gate, evidence] of [
+    ["active", "ready", "baseline", "active"],
+    ["empty", "ready", "baseline", "empty"],
+    ["missing", "unknown", "baseline", "unknown"],
+    ["incomplete", "unknown", "baseline", "unknown"],
+    ["automation", "blocked", "automation", "blocked"],
+    ["accessibility", "blocked", "accessibility", "blocked"],
+    ["permissions", "unknown", "automation", "unknown"],
+    ["existing", "blocked", "destination", "blocked"],
+    ["unspecified", "unknown", "destination", "unknown"],
+    ["stale", "blocked", "loadedBuild", "blocked"],
+    ["disabled", "blocked", "nativeWrites", "blocked"],
+    ["offline", "blocked", "liveProvider", "blocked"],
+    ["catalog", "blocked", "catalog", "blocked"],
+    ["pending", "blocked", "retainedOperation", "blocked"],
+  ] as const) await t.test(scenario, async () => {
+    let probes = 0;
+    const runtime = metadataOnlyRuntime(scenario === "stale" ? { ...extensionFingerprint, commit: "old" } : extensionFingerprint);
+    const inspect = runtime.inspectEditor.bind(runtime);
+    runtime.inspectEditor = async (...args) => { probes++; return inspect(...args); };
+    const reservation = scenario === "pending" ? await guard.beginNative("artifact.publish.execute") : undefined;
+    const projectPublisher = new FinalCutProjectPublisher({
+      enabled: scenario !== "disabled",
+      liveState: scenario === "offline" ? undefined : async () => {
+        probes++;
+        if (scenario === "empty") throw new NoActiveSequenceError(directory);
+        if (scenario === "missing") throw new Error(directory);
+        return (scenario === "incomplete" ? {} : { project: { id: "p" }, sequence: { id: "s" } }) as any;
+      },
+      targetBinding: async () => { throw new Error(directory); },
+      readCanonicalSnapshot: async () => { throw new Error(directory); },
+      inspectPermissions: async () => {
+        probes++;
+        if (scenario === "permissions") throw new Error(directory);
+        return { automation: scenario !== "automation", accessibility: scenario !== "accessibility" };
+      },
+      inspectCatalog: async () => { probes++; return scenario !== "catalog"; },
+    });
+    const args = { operation: "createFreshProject", ...(scenario === "unspecified" ? {} : {
+      targetLibraryPath: scenario === "existing" ? join(directory, "existing.fcpbundle") : targetLibraryPath,
+    }) };
+    try {
+      await withClient(runtime, async (client) => {
+        const read = async (name: string, input = {}) => JSON.parse(textFrom(await client.callTool({ name, arguments: input })));
+        const result = await read("editor.native.handoff.readiness", args);
+        assert.equal(result.status, status);
+        assert.equal(result.checks[gate], evidence);
+        assert.ok(result.nextAction.length > 10);
+        assert.ok(result.requiresPreparedArtifact.includes("artifactDigest"));
+        assert.equal(JSON.stringify(result).includes(directory), false);
+        const connection = await read("connection.status", args);
+        assert.deepEqual(connection.nativeHandoffReadiness, result);
+        if (scenario === "pending") {
+          await read("connection.status");
+          await read("editor.native.handoff.readiness", { publishJobId: "some-job" });
+          assert.equal(probes, 0);
+          assert.equal((await guard.inspectNativeReservation())?.reservationId, reservation?.reservationId);
+        }
+        if (scenario === "stale") assert.match(result.nextAction, /restart/i);
+      }, { processMode: "headed", projectPublisher, canonicalRecovery: guard });
+    } finally {
+      await reservation?.release();
+    }
+  });
 });
