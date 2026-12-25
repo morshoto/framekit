@@ -1060,6 +1060,7 @@ export interface McpConnectionStatus {
   identity?: EditorIdentity;
   capabilities?: unknown;
   preflight?: McpCapabilityPreflight;
+  nativeHandoffReadiness?: NativeHandoffReadiness;
 }
 
 export interface McpCapabilityPreflight extends CapabilityPreflight {
@@ -3585,17 +3586,11 @@ async function effectiveConnectionStatus(
 
   try {
     const inspected = await inspectMcpEditor(runtime, options);
-    const alignment = inspected.preflight.buildAlignment;
-    const blocked = requiresLivePublishAlignment(options) && alignment.status !== "matched";
     return {
       ...status,
-      ...(blocked ? {
-        state: "unavailable" as const,
-        lastError: {
-          code: alignment.status === "missing" ? "FRAMEKIT_BUILD_ALIGNMENT_MISSING" : "FRAMEKIT_BUILD_ALIGNMENT_MISMATCH",
-          message: `${alignment.message}. Load the matching Workflow Extension, restart Final Cut Pro and recheck handoff readiness before resuming the same job.`,
-        },
-      } : {}),
+      // Editor connectivity remains useful even if publishing is blocked.
+      ...(requiresLivePublishAlignment(options)
+        ? { nativeHandoffReadiness: inspected.preflight.nativeHandoffReadiness } : {}),
       identity: inspected.identity,
       capabilities: inspected.capabilities,
       preflight: inspected.preflight,
@@ -3829,7 +3824,7 @@ async function createNativeHandoffReadiness(
       code: buildAlignment.status === "mismatched"
         ? "FRAMEKIT_BUILD_ALIGNMENT_MISMATCH"
         : "FRAMEKIT_BUILD_ALIGNMENT_MISSING",
-      message: `Workflow Extension build alignment is ${buildAlignment.status}: ${buildAlignment.message}`,
+      message: `Workflow Extension build alignment is ${buildAlignment.status}: ${buildAlignment.message}. Load the matching extension, restart Final Cut Pro and recheck readiness before resuming the same job.`,
     });
   }
 

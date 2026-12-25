@@ -20,13 +20,15 @@ export function verifyBaselineTarget(live, expected) {
   }
 }
 
-export function buildPublisherEvidence({ candidateCommit, artifactDigest, executionId, job, beforeLive, afterLive, editor }) {
+export function buildPublisherEvidence({ candidateCommit, artifactDigest, executionId, job, beforeLive, afterLive, editor, libraryObserved }) {
   const result = job.result;
   const target = result.createdTarget;
   return {
     workflow: "fcpxml-publisher",
     issueVerdict: "NO_GO",
-    outstanding: ["plugin-and-package-identities", "unrelated-project-integrity", "independent-native-acceptance-review"],
+    outstanding: ["plugin-and-package-identities", "unrelated-project-integrity", "independent-native-acceptance-review",
+      ...(job.recoveryReservation ? ["native-recovery", "independent-post-import-inspection"] : [])],
+    ...(job.recoveryReservation ? { recoveryReservationId: job.recoveryReservation.reservationId, libraryObserved } : {}),
     candidateCommit, artifactDigest, executionId, jobId: job.jobId,
     sourceTransactionId: result.sourceTransactionId,
     importedDigest: result.importedDigest,

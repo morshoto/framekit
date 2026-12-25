@@ -128,6 +128,7 @@ export interface FinalCutProjectPublishJob {
   projectName: string;
   sequenceName: string;
   confirmationRequired: boolean;
+  requireEmptySession?: true;
   handoff: {
     mode: "headed-only" | "background-document-open";
     route: FinalCutProjectPublishRoute;
@@ -165,6 +166,7 @@ export function parseFinalCutProjectPublishRoute(
 }
 
 export interface FinalCutProjectPublisherOptions {
+  requireEmptySession?: boolean;
   enabled?: boolean;
   /** Managed FCPXML path for legacy publishing; headless artifacts use request paths. */
   sourcePath?: string;
@@ -226,6 +228,7 @@ export interface PersistedPublishJob {
 export class FinalCutProjectPublisher {
   private readonly dispatchContext = new AsyncLocalStorage<() => void>();
   private readonly enabled: boolean;
+  private readonly requireEmptySession: boolean;
   private readonly sourcePath?: string;
   private readonly publishJobDirectory?: string;
   private readonly executor: (script: string) => Promise<string>;
@@ -243,6 +246,7 @@ export class FinalCutProjectPublisher {
 
   public constructor(options: FinalCutProjectPublisherOptions) {
     this.enabled = options.enabled ?? false;
+    this.requireEmptySession = options.requireEmptySession === true;
     this.sourcePath = options.sourcePath;
     this.publishJobDirectory = options.publishJobDirectory;
     this.executor = options.executor ?? runAppleScript;
@@ -329,6 +333,7 @@ export class FinalCutProjectPublisher {
       projectName: validated.identity.projectName,
       sequenceName: validated.identity.sequenceName,
       confirmationRequired: true,
+      ...(this.requireEmptySession ? { requireEmptySession: true as const } : {}),
       handoff: {
         mode: this.publishRoute === "background-document-open" ? "background-document-open" : "headed-only",
         route: this.publishRoute,
@@ -505,7 +510,7 @@ export class FinalCutProjectPublisher {
 
     let beforeLive: PublishBaseline;
     try {
-      beforeLive = await readPublishBaseline(this.liveState, job.targetLibraryPath);
+      beforeLive = await readPublishBaseline(this.liveState, job.targetLibraryPath, job.requireEmptySession || this.requireEmptySession);
     } catch (error) {
       const normalized = publishError(error);
       return this.markAwaitingFinalCut(job, normalized.code, normalized.message);
@@ -592,7 +597,7 @@ export class FinalCutProjectPublisher {
       request.targetLibraryPath,
       Boolean(this.documentDelivery) || request.sourceTransactionId.startsWith("headless-rough-cut:"),
     );
-    const beforeLive = await readPublishBaseline(this.liveState, targetLibraryPath);
+    const beforeLive = await readPublishBaseline(this.liveState, targetLibraryPath, this.requireEmptySession);
     const runtime: PublishJobRuntime = {
       beforeLive,
       identity,
@@ -722,6 +727,9 @@ export class FinalCutProjectPublisher {
       if (runtime && reservation) {
         runtime.reservationPath = reservation.path;
         runtime.reservationId = reservation.id;
+      }
+      if (publishJob?.requireEmptySession || this.requireEmptySession) {
+        await readPublishBaseline(this.liveState, targetLibraryPath, true);
       }
       await validateTargetLibraryPath(targetLibraryPath, Boolean(this.documentDelivery));
       if (route === "headed-apple-event") {
@@ -1121,15 +1129,21 @@ type PublishBaseline = Pick<EditorLiveState, "project" | "sequence">;
 async function readPublishBaseline(
   liveState: () => Promise<EditorLiveState>,
   targetLibraryPath: string | undefined,
+  requireEmptySession: boolean,
 ): Promise<PublishBaseline> {
+  let live: EditorLiveState;
   try {
-    return await liveState();
+    live = await liveState();
   } catch (error) {
     // Only an explicitly empty session can omit the old IDs. The fresh library
     // still needs independent binding, active IDs and canonical XML readback.
     if (targetLibraryPath && error instanceof NoActiveSequenceError) return {};
     throw new Error(`FINAL_CUT_PUBLISH_STATE_UNAVAILABLE: before import: ${error instanceof Error ? error.message : String(error)}`);
   }
+  if (requireEmptySession) {
+    throw new Error("PUBLISH_BASELINE_MISMATCH: expected an empty Final Cut session before import");
+  }
+  return live;
 }
 
 async function readLiveState(

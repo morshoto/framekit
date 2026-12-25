@@ -103,8 +103,16 @@ try {
 
   const job = await runPublishStages(callJson, {
     artifactPath, headlessExecutionId: executionId, targetLibraryPath, artifactDigest: approvedDigest,
-  }, (stage, snapshot) => {
+  }, async (stage, snapshot) => {
     process.stderr.write(`${JSON.stringify({ stage, jobId: snapshot.jobId, state: snapshot.state, artifactDigest: approvedDigest, errorCode: snapshot.error?.code, reservationId: snapshot.recoveryReservation?.reservationId, recoveryReason: snapshot.recoveryReservation?.reason })}\n`);
+    if (stage === "verification-recovery-required") {
+      // Do not contact Final Cut again under an uncertain reservation.
+      const libraryObserved = await stat(targetLibraryPath).then(info => info.isDirectory(), () => false);
+      const evidence = buildPublisherEvidence({
+        candidateCommit, artifactDigest: approvedDigest, executionId, job: snapshot, beforeLive, editor, libraryObserved,
+      });
+      process.stdout.write(`${JSON.stringify(evidence, null, 2)}\n`);
+    }
   }, async () => readPublisherBaseline(callJson, baseline));
   const result = job.result;
 

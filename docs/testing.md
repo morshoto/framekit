@@ -445,11 +445,12 @@ First use `.agents/skills/verify-final-cut-native/scripts/run-headed-check.sh
 publisher` for a non-mutating console and foreground preflight. For an approved
 empty session, set `FRAMEKIT_FINAL_CUT_E2E_EMPTY_SESSION=1` and omit the three
 baseline IDs. This requires an explicit `NO_ACTIVE_SEQUENCE` response before
-preview and again before dispatch. A missing timeline provider or unavailable
+preview and again inside the publisher before dispatch. A missing timeline provider or unavailable
 timing data still blocks the run. Use a fresh library and verify the created
 project, sequence, clip order, source ranges and media through native readback.
-The runner
-dispatches once and requests semantic readback separately; if dispatch is
+If recovery is required, the runner records available readback and library
+evidence, stops with NO-GO and leaves independent live inspection outstanding.
+The runner dispatches once and requests semantic readback separately; if dispatch is
 uncertain, inspect the recorded job rather than dispatching again. Its output
 keeps the issue verdict at NO-GO until the remaining identity and integrity
 evidence has been independently reviewed.

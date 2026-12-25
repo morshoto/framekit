@@ -278,6 +278,7 @@ const projectPublisher = shouldConfigureFinalCutProjectPublisher({
   canonicalNativeProviderEnabled,
 })
   ? new FinalCutProjectPublisher({
+      requireEmptySession: process.env.FRAMEKIT_FINAL_CUT_E2E_EMPTY_SESSION === "1",
       enabled: !headlessFinalCut && process.env.FRAMEKIT_FINAL_CUT_NATIVE_WRITES === "1",
       sourcePath: fcpxmlPath,
       publishJobDirectory: join(framekitStateDirectory, "publish-jobs"),

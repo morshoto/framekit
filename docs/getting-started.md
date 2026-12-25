@@ -1209,8 +1209,9 @@ unavailable result. The headless path does not launch, activate, or focus
 Final Cut Pro.
 
 For Final Cut delivery, check `editor.native.handoff.readiness` before editing.
-A headed server with a live publisher reports `connection.status` as
-`unavailable` when the loaded extension fingerprint is missing or mismatched.
+On a headed server with a live publisher, `connection.status` can report a
+ready connection while `nativeHandoffReadiness.status` is `blocked`. A missing
+or mismatched extension fingerprint disables publishing.
 Check the loaded version and commit, install the matching extension, quit and
 reopen Final Cut Pro, then open Window → Extensions → Framekit. Check readiness
 again and inspect the original job with `artifact.publish.status`. Follow the
