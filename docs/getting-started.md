@@ -754,6 +754,23 @@ images sample the actual output, but do not show motion, audio, all frames or
 native Final Cut behavior. Extraction verifies the presentation timestamp of
 the frame containing each requested time and fails if it cannot be established.
 
+To review visual candidates, call `rough-cut.plan` with a headless `projectId`
+and `visualReview` such as `{"mediaIds":["video-1"],"actions":["grind","pour","serve"]}`.
+Use IDs returned by registration. The configured visual analyzer must provide
+timed scene or subject labels matching the requested actions, ignoring case.
+Check `sources` for audio availability and source-wide motion, and
+`missingActions` for gaps. A missing match does not prove the action was never
+filmed. The proposed `plan` takes the highest-confidence match per action in
+request order. Overlapping detections of the same action on identical source
+bytes are suppressed when the overlap covers at least 90% of the longer range.
+
+Pass the returned `plan` to `headless.rough-cut.preview` to inspect the frames.
+To compare another take or trim a shot, call the planner again with
+`visualReview.selections` in edit order. Copy `mediaId`, `sourceDigest`,
+`action`, `startFrame` and `endFrame` from each candidate. You can narrow
+the zero-based range within the candidate (end exclusive). Frame numbers
+use the registered video stream rate. Preview the resulting plan again.
+
 For a semantic rough-cut plan, `headless.rough-cut.preview` also returns an MCP
 PNG image and storyboard metadata alongside the existing JSON preview. The
 sheet samples each primary shot start and each title midpoint in chronological

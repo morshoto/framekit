@@ -3074,6 +3074,12 @@
   },
   "recordedAtCommit": "37a92fa1",
   "addedTestNames": {
+    "tests/integration/editor-first-routing.test.ts": [
+      "\"discovery preflights Final Cut before a video rough cut and preserves job identity\""
+    ],
+    "tests/integration/codex-plugin.test.ts": [
+      "\"coffee walkthrough separates local, blocked, pending and verified destinations\""
+    ],
     "tests/integration/codeql-workflow.test.ts": [
       "'trusted CodeQL publisher waits only for an absent matching base report and rechecks the entire policy'"
     ],
@@ -3222,6 +3228,7 @@
       "\"a scoped lock reports a failed unawaited save\""
     ],
     "tests/integration/headless-project-mcp.test.ts": [
+      "\"visual shot review ranks repeated scenes and preserves selected frames through approval\"",
       "\"production MCP persists reviewed take evidence and invalidates stale decisions across clients\"",
       "\"project brand kit binds logo and typography to approval and supplies render defaults\"",
       "\"approved JPEG overlay rechecks source bytes, persists, exports and restores\"",

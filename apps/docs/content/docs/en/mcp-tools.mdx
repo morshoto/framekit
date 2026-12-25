@@ -3202,6 +3202,7 @@ Create a deterministic, explainable, read-only shot plan from analyzed editor or
 | `motion` | `"static" \| "low" \| "medium" \| "high"` | no | — |
 | `range` | `object` | no | — |
 | `capabilities` | `("metadata" \| "speech" \| "audio" \| "noise" \| "visual")[]` | no | — |
+| `visualReview` | `object` | no | With projectId, rank timed visual labels on registered video. Pass the returned plan to headless.rough-cut.preview for frames. Select source frames with an exclusive endFrame. |
 | `maxShots` | `integer` | no | — |
 | `projectId` | `string` | no | — |
 

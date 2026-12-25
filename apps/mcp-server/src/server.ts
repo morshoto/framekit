@@ -13,6 +13,7 @@ import { z } from "zod/v4";
 import {
   AgentVideoRuntime,
   canonicalSnapshotDigest,
+  planVisualReview,
   pinAnalysisEvidence,
   sameAnalyzerDescriptor,
   type AnalyzerDescriptor,
@@ -310,6 +311,14 @@ const timelineSemanticContextQuerySchema = z.object({
   expectedTarget: contextTargetSchema.optional(),
 }).strict();
 const roughCutPlanSchema = mediaIndexQuerySchema.extend({
+  visualReview: z.object({
+    mediaIds: z.array(z.string().min(1)).min(1).max(12),
+    actions: z.array(z.string().trim().min(1)).min(1).max(12),
+    selections: z.array(z.object({
+      mediaId: z.string().min(1), sourceDigest: z.string().min(1), action: z.string().min(1),
+      startFrame: z.number().int().nonnegative(), endFrame: z.number().int().positive(),
+    }).strict()).min(1).max(12).optional(),
+  }).strict().optional().describe("With projectId, rank timed visual labels on registered video. Pass the returned plan to headless.rough-cut.preview for frames. Select source frames with an exclusive endFrame."),
   maxShots: z.number().int().positive().optional(),
   projectId: z.string().min(1).optional(),
 });
@@ -3130,7 +3139,28 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     description: "Create a deterministic, explainable, read-only shot plan from analyzed editor or named headless project media; does not mutate the timeline.",
     inputSchema: roughCutPlanSchema.shape,
   }, async (request) => {
-    const { projectId, ...planRequest } = request;
+    const { projectId, visualReview, ...planRequest } = request;
+    if (visualReview) return sessionResult(async () => {
+      if (!projectId || Object.keys(planRequest).length) throw new Error("INVALID_VISUAL_REVIEW: use only projectId and visualReview");
+      const projects = requireHeadlessProjects();
+      const { timeline } = await projects.open(projectId);
+      const snapshot = projectSnapshotFromTimelineIr(timeline);
+      const inputs = [];
+      for (const mediaId of new Set(visualReview.mediaIds)) {
+        const resource = timeline.resources.find(item => item.id === mediaId);
+        const source = snapshot.media.find(item => item.mediaId === mediaId);
+        if (!source || resource?.sourceKind !== "local-file" || resource.mediaKind !== "video" || !resource.metadata || !resource.sourceDigest) {
+          throw new Error("MEDIA_NOT_REGISTERED: visual review requires registered local video");
+        }
+        await verifyLocalMediaSource(source);
+        const understanding = await runtime.understandMediaInProject(mediaId, snapshot, () => verifyLocalMediaSource(source));
+        inputs.push({ understanding, metadata: resource.metadata });
+      }
+      for (const input of inputs) await verifyLocalMediaSource(input.understanding.sourceIdentity);
+      const current = await projects.open(projectId);
+      if (JSON.stringify(current.timeline.revision) !== JSON.stringify(timeline.revision)) throw new Error("STALE_CONTEXT: project changed during visual review");
+      return planVisualReview(inputs, timeline.revision, visualReview.actions, visualReview.selections);
+    });
     if (!projectId) return jsonResult(await runtime.planRoughCut(planRequest));
     return sessionResult(async () => {
       const project = await requireHeadlessProjects().open(projectId);
