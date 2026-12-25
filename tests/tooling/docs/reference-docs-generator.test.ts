@@ -146,6 +146,7 @@ describe("reference docs generator (#801)", () => {
 
   it("renders CLI reference MDX from CLI_COMMANDS and keeps formatCliHelp aligned", () => {
     const helpText = formatCliHelp();
+    assert.match(helpText, /framekit export folder/);
     assert.match(helpText, /framekit connect finalcut/);
     assert.match(helpText, /framekit doctor runtime/);
     assert.match(helpText, /framekit support report/);
@@ -224,4 +225,13 @@ describe("reference docs generator (#801)", () => {
       assert.ok(enMcp.includes(`### \`${tool.name}\``), `missing section for tool ${tool.name}`);
     }
   });
+});
+
+it("documents guided rough-cut examples and shared approval requirements", async () => {
+  const tools = await extractMcpToolDefinitions();
+  const preview = tools.find(tool => tool.name === "headless.rough-cut.preview")!;
+  const execute = tools.find(tool => tool.name === "headless.rough-cut.execute")!;
+  assert.deepEqual(Object.keys(buildExampleCall(preview).arguments), ["guided"]);
+  assert.deepEqual(Object.keys(buildExampleCall(execute).arguments).sort(), ["approved", "planDigest"]);
+  assert.deepEqual(extractInputParameters(execute.inputSchema).filter(p => p.required).map(p => p.name).sort(), ["approved", "planDigest"]);
 });

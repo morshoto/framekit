@@ -3074,6 +3074,9 @@
   },
   "recordedAtCommit": "37a92fa1",
   "addedTestNames": {
+    "tests/integration/package-distribution.test.ts": [
+      "\"clean npm first edit verifies media, approval and handoff\""
+    ],
     "tests/integration/connection.test.ts": [
       "\"background reconnect checks recovery before probing the bridge\""
     ],
@@ -3081,7 +3084,11 @@
       "\"discovery preflights Final Cut before a video rough cut and preserves job identity\""
     ],
     "tests/integration/codex-plugin.test.ts": [
-      "\"coffee walkthrough separates local, blocked, pending and verified destinations\""
+      "\"coffee walkthrough separates local, blocked, pending and verified destinations\"",
+      "\"Claude Code installs the same plugin tree without a second skill or server definition\"",
+      "\"the installed workflow stops when required MCP tools are missing\"",
+      "\"full CI checks both clients' installed files against the canonical plugin\"",
+      "\"installation guidance distinguishes skill discovery from MCP registration\""
     ],
     "tests/integration/codeql-workflow.test.ts": [
       "'trusted CodeQL publisher waits only for an absent matching base report and rechecks the entire policy'"
@@ -3140,6 +3147,8 @@
       "\"support report discovers configured media tools without running them\""
     ],
     "tests/documentation/check-docs.test.mjs": [
+      "`${file} shows the source, result and approval prompt before setup`",
+      "`${file} links release evidence for its pinned headless server`",
       "\"both README entry points lead to the verified example and onboarding\"",
       "\"Docs component files live inside component folders\"",
       "\"Docs component folders require separate source, index, styles, story, and test files\""
@@ -3169,6 +3178,7 @@
       "\"headless.project.create requires a structured timeline and rejects missing or malformed input\""
     ],
     "tests/integration/clean-mcp-clients.test.ts": [
+      "\"Glama maintainers match the GitHub owner of the published package\"",
       "\"clean client diagnostics can select the packed candidate\"",
       "\"MCP server uses the stable v2 server dependency\""
     ],
@@ -3289,7 +3299,9 @@
       "\"headless Undo reports save and independent readback failures without verified success\"",
       "\"concurrent headless Undo attempts cannot both restore the same revision\"",
       "\"artifact-first production MCP edits, restores, exports and renders fractional-frame media\"",
-      "\"storyboard rejects stale media and cleans up after cancellation\""
+      "\"storyboard rejects stale media and cleans up after cancellation\"",
+      "\"guided rough-cut carries a brief through review, cancellation, stale inputs and local delivery\"",
+      "\"guided rough-cut discovers footage, follows brief order and binds optional native preview\""
     ],
     "tests/integration/project-status-sync.test.ts": [
       "'PR workflow fails visibly when the project token is missing'",
@@ -3317,6 +3329,7 @@
       "'selection reports do not count a name filter as a selected file'"
     ],
     "tests/integration/release-workflow.test.ts": [
+      "'Claude bundles require explicit full release authorization and public readback'",
       "'preparation binds only a unique empty tagpr draft to an existing reachable release commit'",
       "'draft binding CLI checks remote tag identity and ancestry before its only PATCH'",
       "'checked Linux and native artifacts gate deployment in the same run'",
@@ -3403,6 +3416,7 @@
       "\"failure to commit verified delivery cannot advertise verified status\""
     ],
     "tests/integration/canonical-native-mcp.test.ts": [
+      "`delivered named trim handles ${scenario}`",
       "`publish guidance survives restart after ${scenario}`",
       "\"unguarded native Undo errors prohibit replay and require fresh approval\"",
       "\"confirmed rollback only requires recovery inspection while a reservation remains\"",
@@ -3413,6 +3427,7 @@
       "\"native import forwards the caller-approved target to file and directory preview\"",
       "\"native import preserves the exact approved target identifiers\"",
       "\"uncertain Blade readback blocks subsequent native edits\"",
+      "\"guided native progress requires matching semantic readback and never repeats dispatch\"",
       "\"native MCP import binds approved bytes and a new exact Browser identity without retry\"",
       "\"approved publish preflight runs before reservation and respects retained operations\"",
       "\"publish restart correlates the guarded attempt without authorizing recovery\""
@@ -3522,7 +3537,8 @@
       "\"basic titles retain contrast over bright and dark footage\"",
       "\"changed basic title rendering rejects old renderer plans\"",
       "\"basic 720p title fits the observed Final Cut bounds\"",
-      "\"BT.709 dissolve samples meet the 720p Final Cut reference bounds\""
+      "\"BT.709 dissolve samples meet the 720p Final Cut reference bounds\"",
+      "\"media probe preserves exact silent video ticks across container rounding\""
     ],
     "tests/integration/timeline-ir-fcpxml.test.ts": [
       "\"round-trips approved names independently of revision and legacy suffixes\"",

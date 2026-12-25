@@ -1,4 +1,5 @@
 import { freshProjectReadiness, recoveryBlocked } from "./fresh-project-readiness.js";
+import { guidedSchema, prepareGuidedCut, publishProgress } from "./guided-rough-cut.js";
 import { prepareCaptionOperations } from "./caption-conflict.js";
 import { HeadlessSessionEvidenceLedger } from "./headless-session-evidence.js";
 import { recordPossibleNativeDispatch, recordRetainedNativeReservation, withNativeReservationGuidance } from "./tools/recovery-guidance.js";
@@ -1931,12 +1932,28 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     }
   });
 
+  const reviews = new Map<string, { request: HeadlessRoughCutRequest; targetLibraryPath?: string }>();
   registerValidatedTool(server, "headless.rough-cut.preview", {
-    description: "Preview a semantic rough-cut plan and a bounded storyboard; the digest binds the plan and operations without mutating the timeline.",
-    inputSchema: headlessRoughCutRequestSchema.shape,
-  }, async (request, extra) => {
+    description: "Start with guided for a brief and authorized footage. Creates a fresh local project and registers sources. Review shots, warnings, storyboard and outputs before approval. Or preview an existing digest-bound plan without changing its timeline.",
+    inputSchema: z.union([z.object({ guided: guidedSchema }).strict(), headlessRoughCutRequestSchema]),
+  }, async (input, extra) => {
     try {
-      const preview = await requireHeadlessProjects().previewRoughCut(request as unknown as HeadlessRoughCutRequest, extra.mcpReq.signal, true);
+      const projects = requireHeadlessProjects();
+      const request = "guided" in input
+        ? await prepareGuidedCut(input.guided, projects, runtime, extra.mcpReq.signal)
+        : input as unknown as HeadlessRoughCutRequest;
+      const preview = await projects.previewRoughCut(request, extra.mcpReq.signal, true);
+      if ("guided" in input) {
+        extra.mcpReq.signal.throwIfAborted();
+        if (reviews.size >= 32) reviews.delete(reviews.keys().next().value!);
+        reviews.set(preview.planDigest, { request, targetLibraryPath: input.guided.targetLibraryPath });
+        Object.assign(preview, {
+          projectId: request.projectId, sequenceId: request.sequenceId,
+          progress: `Review ${preview.plan.shots.length} shots and both outputs. No edits applied.`,
+          next: { tool: "headless.rough-cut.execute", arguments: { planDigest: preview.planDigest },
+            instruction: "In this server session add approved=true only after explicit edit approval, or approved=false to cancel." },
+        });
+      }
       if (!preview.storyboard && preview.storyboardUnavailable) return jsonResult(preview);
       if (!preview.storyboard) throw new Error("HEADLESS_STORYBOARD_UNAVAILABLE: storyboard renderer returned no image");
       const { data, mimeType, ...metadata } = preview.storyboard;
@@ -1950,18 +1967,31 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   });
 
   registerValidatedTool(server, "headless.rough-cut.execute", {
-    description: "Execute an explicitly approved semantic rough-cut plan and its digest-bound Timeline IR operations headlessly, verify MP4 output, and optionally write equivalent editable FCPXML. Recorded in persisted rough-cut execution history, not in the headless.evidence same-process ledger.",
-    inputSchema: {
-      ...headlessRoughCutRequestSchema.shape,
-      approved: z.boolean(),
-      planDigest: z.string().regex(/^[a-f0-9]{64}$/),
-    },
-  }, async (request) => sessionResult(async () => {
+    description: "Execute a reviewed rough cut. For guided previews send only planDigest and approved in the same session. False cancels. True commits after verifying the render and any requested XML. Full plan replay remains available. Execution history does not enter the headless.evidence ledger. Native handoff requires separate approval.",
+    inputSchema: z.union([
+      z.object({ approved: z.boolean(), planDigest: z.string().regex(/^[a-f0-9]{64}$/) }).strict(),
+      headlessRoughCutRequestSchema.extend({ approved: z.boolean(), planDigest: z.string().regex(/^[a-f0-9]{64}$/) }),
+    ]),
+  }, async (input, extra) => sessionResult(async () => {
+    const review = "projectId" in input ? undefined : reviews.get(input.planDigest);
+    if (!("projectId" in input) && !review) throw new Error("GUIDED_REVIEW_UNAVAILABLE: preview again in this session");
+    if (review) {
+      reviews.delete(input.planDigest);
+      if (!input.approved) return { status: "cancelled", progress: "Review discarded. No edits applied.", next: null };
+      for (const shot of review.request.plan.shots) await verifyLocalMediaSource(shot.sourceIdentity, extra.mcpReq.signal);
+    }
+    const request = { ...review?.request, ...input } as unknown as HeadlessRoughCutExecutionRequest;
     try {
-      const executed = await requireHeadlessProjects().executeRoughCut(request as unknown as HeadlessRoughCutExecutionRequest);
+      const executed = await requireHeadlessProjects().executeRoughCut(request, extra.mcpReq.signal);
       sessionEvidence.invalidate(request.projectId, request.sequenceId);
       return {
         ...executed,
+        ...(review ? {
+          status: "local-complete", progress: "Edit committed and local video and XML verified. No native delivery.",
+          next: review.targetLibraryPath ? { tool: "artifact.publish.preview", arguments: {
+            headlessExecutionId: executed.executionId, artifactPath: request.fcpxml!.path, targetLibraryPath: review.targetLibraryPath,
+          } } : null,
+        } : {}),
         sessionEvidence: {
           tracked: false,
           scope: "rough-cut-execution-record" as const,
@@ -2455,7 +2485,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       artifactDigest,
       targetLibraryPath,
     });
-    return jsonResult({ ...job, ...(sourceProof ? { sourceProof } : {}) });
+    return jsonResult({ ...publishProgress(job, job.jobId), ...(sourceProof ? { sourceProof } : {}) });
   });
 
   registerValidatedTool(server, "artifact.publish.execute", {
@@ -2470,7 +2500,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     if (!publishRouteIsGuarded && options.projectPublisher.isAvailable() && requiresHeadedPublishingRoute(options.projectPublisher)) {
       await requireEditingRoute(runtime, options, "timeline.publish.new-project");
     }
-    return jsonResult(await options.projectPublisher.executePublishJob(jobId, confirm, confirmVerification));
+    return jsonResult(publishProgress(await options.projectPublisher.executePublishJob(jobId, confirm, confirmVerification), jobId));
   });
 
   registerValidatedTool(server, "artifact.publish.status", {
@@ -2478,7 +2508,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     inputSchema: { jobId: z.string().trim().min(1) },
   }, async ({ jobId }) => {
     if (!options.projectPublisher) throw new Error("CAPABILITY_UNAVAILABLE: Final Cut project publishing requires FRAMEKIT_FCPXML_PATH and native writes");
-    return jsonResult(await options.projectPublisher.loadPublishJob(jobId));
+    return jsonResult(publishProgress(await options.projectPublisher.loadPublishJob(jobId), jobId));
   });
 
   registerValidatedTool(server, "artifact.publish", {
@@ -3331,17 +3361,24 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   });
 
   registerValidatedTool(server, "editor.timeline.edit.preview", {
-    description: "Validate and preview an ordered live timeline edit against the identified active project and sequence without mutating it.",
+    description: "Preview ordered edits or a delivered primary storyline trim on the identified active revision. For a named trim use headed operations {request: 'shorten the Pour shot by two seconds', protectedRanges: []}. Include all protected ranges. Review ripple timing and obtain approval before execute.",
     inputSchema: {
       projectId: z.string().trim().min(1),
       sequenceId: z.string().trim().min(1),
       baseRevision: revisionValueSchema,
-      operations: workflowOperationsSchema,
+      operations: z.union([workflowOperationsSchema, z.strictObject({
+        request: z.string().trim().min(1).max(400),
+        protectedRanges: z.array(z.strictObject({ start: rationalTimeSchema, end: rationalTimeSchema })),
+      })]),
       verification: verificationPolicySchema.optional(),
       path: editingPathSchema,
     },
   }, async ({ projectId, sequenceId, baseRevision, operations, verification, path }) => {
     await requireEditingRoute(runtime, options, "timeline.edit", path);
+    if (!Array.isArray(operations)) {
+      if (path !== "headed") throw new Error("CAPABILITY_UNAVAILABLE: named trims require path headed");
+      return jsonResult(await runtime.previewNamedTrim({ projectId, sequenceId }, { baseRevision, verification, ...operations }));
+    }
     return jsonResult(await runtime.previewTimelineEdit(
       { projectId, sequenceId },
       { baseRevision, operations, ...(verification ? { verification } : {}) },

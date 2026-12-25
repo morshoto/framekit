@@ -21,3 +21,11 @@ const runtimeFiles = candidates
   .filter(relative => /^(?:adapters|apps|packages)\//.test(relative))
   .sort();
 await writeFile(path.join(outputDirectory, "runtime-files.json"), `${JSON.stringify({ schemaVersion: 1, files: runtimeFiles })}\n`);
+
+const firstEdit = path.join(outputDirectory, "first-edit");
+await rm(firstEdit, { recursive: true, force: true });
+await mkdir(firstEdit);
+for (const file of ["manifest.json", "run.mjs", "verify.mjs"]) {
+  await cp(path.join(repositoryRoot, "examples/first-edit", file), path.join(firstEdit, file));
+}
+await cp(path.join(repositoryRoot, "apps/docs/public/images/first-video-cc0-output.mp4"), path.join(firstEdit, "sample.mp4"));

@@ -978,6 +978,14 @@ test("emits connected elements with parent-relative exact offsets", () => {
 });
 
 test("requires an explicit Final Cut target and fails closed for unsupported IR", () => {
+  for (const width of [0, -1, 1.5, Infinity]) {
+    assert.throws(() => compileTimelineIrToFcpxml(timeline(), { target, sequenceDimensions: { width, height: 720 } }),
+      /FCPXML_INVALID_SEQUENCE_DIMENSIONS/);
+  }
+  const standalone = compileTimelineIrToFcpxml(timeline(), { target });
+  const delivery = compileTimelineIrToFcpxml(timeline(), { target, sequenceDimensions: { width: 1920, height: 1080 } });
+  assert.match(standalone.xml, /<format id="r1"[^>]*width="1280" height="720"/);
+  assert.notEqual(delivery.destination.projectUid, standalone.destination.projectUid);
   assert.throws(
     () => compileTimelineIrToFcpxml(timeline(), { target: { ...target, projectUid: "" } }),
     /FCPXML_TARGET_BINDING_INVALID/,

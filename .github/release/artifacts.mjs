@@ -35,16 +35,19 @@ function verifyRemoteTag(tag, sha) {
   if (actual !== sha) throw new Error(`Release tag ${tag} moved from ${sha} to ${actual}.`);
 }
 
-function nativeAssets(mode, directory, existingDirectory) {
+function releaseAssets(mode, directory, existingDirectory, mcpb = false) {
   const { GITHUB_REPOSITORY: repository, RELEASE_ID: id, RELEASE_TAG: tag } = process.env;
   const manifest = JSON.parse(readFileSync('package.json', 'utf8'));
   releaseScope(tag, process.env.RELEASE_SHA, manifest.version, 'full');
   const head = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-  if (head !== process.env.RELEASE_SHA || manifest.name !== '@morshoto/framekit') throw new Error('Unexpected Native checkout');
+  if (head !== process.env.RELEASE_SHA || manifest.name !== '@morshoto/framekit') throw new Error('Unexpected release checkout');
   const endpoint = `repos/${repository}/releases/${id}`;
   const release = JSON.parse(execFileSync('gh', ['api', endpoint], { encoding: 'utf8' }));
-  const archive = `FramekitFinalCutWorkflow-${tag.slice(1)}.zip`;
+  const archive = mcpb ? `framekit-${manifest.version}.mcpb` : `FramekitFinalCutWorkflow-${tag.slice(1)}.zip`;
   const checksum = `${archive}.sha256`;
+  if (mcpb && readFileSync(join(directory, checksum), 'utf8') !== digest(join(directory, archive)) + '  ' + archive + '\n') {
+    throw new Error('Claude bundle checksum mismatch');
+  }
   if (release.tag_name !== tag || String(release.id) !== id || release.target_commitish !== head) throw new Error(`Release ${id} no longer identifies ${tag}.`);
 
   mkdirSync(existingDirectory, { recursive: true });
@@ -52,7 +55,7 @@ function nativeAssets(mode, directory, existingDirectory) {
   for (const name of [archive, checksum]) {
     const asset = release.assets.find((entry) => entry.name === name);
     if (!asset) continue;
-    if (asset.state !== 'uploaded') throw new Error(`${name}: incomplete native upload.`);
+    if (asset.state !== 'uploaded') throw new Error(`${name}: incomplete asset upload.`);
     const path = join(existingDirectory, name);
     const fd = openSync(path, 'wx');
     try {
@@ -76,7 +79,7 @@ function nativeAssets(mode, directory, existingDirectory) {
   const checked = Object.fromEntries([archive, checksum].map((name) => [name, digest(join(directory, name))]));
   const missing = missingNativeAssets(checked, attached);
   if (mode === 'public') {
-    if (release.draft || missing.length) throw new Error(`Public native assets unavailable for ${tag}: ${missing.join(', ')}`);
+    if (release.draft || missing.length) throw new Error(`Public release assets unavailable for ${tag}: ${missing.join(', ')}`);
     return;
   }
 
@@ -111,7 +114,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     case 'prepare':
     case 'attach':
     case 'public':
-      nativeAssets(mode, file, value);
+      releaseAssets(mode, file, value);
+      break;
+    case 'mcpb-attach':
+    case 'mcpb-public':
+      releaseAssets(mode.slice(5), file, value, true);
       break;
     default:
       throw new Error(`Unknown release artifact operation: ${mode}`);

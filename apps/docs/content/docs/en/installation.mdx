@@ -16,14 +16,78 @@ Open `/plugins` in Codex, install **Framekit**, and start a new Codex session. A
 
 ## Pin the headless MCP server
 
-For a stdio client, use this command once v0.3.2 is available on npm. Install FFmpeg and ffprobe for local media and rendering.
+For a stdio client, use this command to pin v0.3.4. Install FFmpeg and ffprobe for local media and rendering.
 
 ```sh
-npx -y @morshoto/framekit@0.3.2 mcp --headless
+npx -y @morshoto/framekit@0.3.4 mcp --headless
 ```
 
-Framekit v0.3.2 does not ship a Workflow Extension. You can render video and export FCPXML without installing Final Cut Pro. See [handoff limits](/en/docs/final-cut-pro/).
+Framekit v0.3.4 does not ship a Workflow Extension. You can render video and export FCPXML without installing Final Cut Pro. See [handoff limits](/en/docs/final-cut-pro/).
 
 Continue to [Quick Start](/en/docs/quick-start/) to check your connection.
 
 For symptom-based diagnostics and safe recovery, see [Troubleshooting](/en/docs/troubleshooting/).
+
+## Check a local npm install before rendering
+
+In the directory where you installed Framekit with npm, run the installed CLI so you check the same version the example uses:
+
+```sh
+./node_modules/.bin/framekit doctor runtime --json
+```
+
+Stop if a required check fails. For `FFMPEG_UNAVAILABLE` or `FFPROBE_UNAVAILABLE`, install both tools on the client's `PATH`, correct or unset stale `FFMPEG_BIN` and `FFPROBE_BIN` overrides, then rerun the check. Wait for `ready: true` before previewing the edit.
+
+- `FINAL_CUT_CONNECTION_UNCHECKED` allows a local MP4 render. It gives no evidence of a native connection or import.
+- `ANALYZER_NOT_CONFIGURED` is expected for an unused provider. For optional source audio analysis, set `FRAMEKIT_AUDIO_ANALYZER` to the trusted backend executable and rerun the check. If you see `ANALYZER_READINESS_UNCHECKED`, test the provider separately before relying on its results.
+
+Review the preview before approving. If rendering stops after approval, inspect the saved revision and output before retrying.
+
+## Try the sample with the published server
+
+On macOS with Node.js 22, npm, curl, FFmpeg (libx264 and AAC), ffprobe and ffplay, start in a writable folder. Framekit 0.3.4 predates the bundled sample. These commands download the CC0 excerpt and client from a pinned Framekit revision into a fresh local installation. The client checks the sample against the manifest before preview.
+
+```sh
+mkdir framekit-first-edit && cd framekit-first-edit && (
+  set -e
+  npm install --prefix . --ignore-scripts --no-audit --no-fund --no-save --no-package-lock @morshoto/framekit@0.3.4 @modelcontextprotocol/sdk@1.32.2
+  ./node_modules/.bin/framekit doctor runtime --json
+  sample=node_modules/@morshoto/framekit/dist-package/first-edit
+  mkdir "$sample"
+  base=https://raw.githubusercontent.com/morshoto/framekit/dc0c214d144ade436fda3406eb1ae492710c85e7
+  for file in manifest.json verify.mjs run.mjs; do
+    curl -fsSL "$base/examples/first-edit/$file" -o "$sample/$file"
+  done
+  curl -fsSL "$base/apps/docs/public/images/first-video-cc0-output.mp4" -o "$sample/sample.mp4"
+  cat "$sample/manifest.json"
+  node "$sample/run.mjs"
+)
+```
+
+Review the two one-second clips. The source should play from 1–2 seconds (`second-half`), then 0–1 (`first-half`). Type `yes` only if you approve that order and both local outputs. Any other answer stops before execution.
+
+In the printed output directory, run `ffplay -autoexit edit.mp4`. Expect two seconds of silent video. The client checks decoded frames and audio, and separately checks the source references and timing in `edit.fcpxml`. Keep the sample beside the XML until you finish using it. For a fresh attempt, start in another empty folder.
+
+## Claude Desktop on macOS
+
+Use a Claude Desktop profile that allows custom extensions and provides Node.js 20 or newer.
+Only use a [Framekit release](https://github.com/morshoto/framekit/releases) that includes both
+`framekit-VERSION.mcpb` and its `.sha256` file. Desktop acceptance is pending.
+The bundle includes the headless server and JavaScript dependencies. Install FFmpeg and
+ffprobe on the app's PATH for media operations. No clone, JSON editing or Final Cut installation is required.
+
+1. Download both files into one directory. There, run `shasum -a 256 -c framekit-VERSION.mcpb.sha256`
+   with the actual version. Stop on a mismatch.
+2. In Settings → Desktop app → Extensions → Manage, open Advanced settings and select the
+   verified file to install. Review local access before enabling it. The server can read files,
+   run local programs and write project state and exports with your account's permissions.
+   Keep tool approvals enabled. Decline unexpected paths or operations.
+3. In a new chat, ask “List Framekit tools and call only connection.status with no arguments.”
+   Approve only that read. A disconnected Final Cut bridge is expected in headless mode.
+   If tools are missing, check the extension logs, runtime version and organization policy.
+   If FFmpeg is missing, install both commands and restart Claude. See [runtime diagnostics](/en/docs/troubleshooting/).
+
+To update, disable the old version, verify the new pair, install it and repeat the read.
+If replacement is unavailable, remove the old extension first. To uninstall, remove Framekit
+in Extensions and confirm its tools disappear in a new chat. Leave source media, exports and
+`~/.framekit` intact. This bundle does not install the Workflow Extension or grant OS permissions.

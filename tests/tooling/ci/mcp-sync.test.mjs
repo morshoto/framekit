@@ -169,12 +169,12 @@ test('trusted checkout can run registry recovery without installing dependencies
       copyFileSync(file, join(cwd, file));
     }
     const result = spawnSync(process.execPath, ['.github/release/mcp-recovery.mjs'], {
-      cwd, encoding: 'utf8', env: { GITHUB_STEP_SUMMARY: 'summary', RELEASE_TAG: 'PRIVATE' },
+      cwd, encoding: 'utf8', env: { GITHUB_STEP_SUMMARY: 'summary', RELEASE_TAG: 'UNTRUSTED_TAG' },
     });
     assert.equal(result.status, 1);
     assert.equal(result.stderr, '');
     assert.match(result.stdout, /INVALID_TARGET/);
-    assert.doesNotMatch(result.stdout + readFileSync(join(cwd, 'summary'), 'utf8'), /PRIVATE/);
+    assert.doesNotMatch(result.stdout + readFileSync(join(cwd, 'summary'), 'utf8'), /UNTRUSTED_TAG/);
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }

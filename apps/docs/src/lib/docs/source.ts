@@ -18,7 +18,7 @@ const pages: Page[] = [
   } },
   { slug: 'installation', section: 'getting-started', order: 1, translations: {
     en: { title: 'Installation', description: 'Install Framekit and prepare your environment.', status: 'ready' },
-    ja: { title: 'インストール', description: '必要な環境を確認し、Framekit をインストールします。', status: 'ready', translatedFrom: '92b0cbe7a888cae6100d02afce74255c32fa92a760fa35f62c89aeaf5185f861' },
+    ja: { title: 'インストール', description: '必要な環境を確認し、Framekit をインストールします。', status: 'ready', translatedFrom: '1338687c26c4d91bf7b8d690ba8cce3cdf9366076a04f9393bf60fab04e2e55c' },
   } },
   { slug: 'quick-start', section: 'getting-started', order: 2, translations: {
     en: { title: 'Quick Start', description: 'Connect an MCP client and inspect your editing capabilities.', status: 'ready' },
@@ -42,7 +42,7 @@ const pages: Page[] = [
   } },
   { slug: 'revisions-and-safety', section: 'concepts', order: 1, translations: {
     en: { title: 'Revisions & Safety', description: 'Use revisions, previews, verification, and recovery safely.', status: 'ready' },
-    ja: { title: 'リビジョンと安全性', description: '編集前の確認、プレビュー、結果の検証、復旧の手順を説明します。', status: 'ready', translatedFrom: 'e06b1b2fb73560984856521b077e9622fec99297e169bb884bdd7435b4e715d2' },
+    ja: { title: 'リビジョンと安全性', description: '編集前の確認、プレビュー、結果の検証、復旧の手順を説明します。', status: 'ready', translatedFrom: '7e831458571bc70bd5d7df820666f514883230afbd3b3d207f73a8ec1ec19686' },
   } },
   { slug: 'cli', section: 'reference', order: 0, translations: {
     en: { title: 'CLI Reference', description: 'Find the supported Framekit command-line entry points.', status: 'ready' },
@@ -79,7 +79,7 @@ const pages: Page[] = [
   { slug: 'examples', section: 'guides', order: 3, translations: {
     en: { title: 'Examples', description: 'Explore safe, practical Framekit workflows.', status: 'ready' },
     // The added English-only tutorial link has no Japanese destination.
-    ja: { title: 'サンプル', description: '接続の診断、フィクスチャの起動、手元のメディアの編集を試します。', status: 'ready', translatedFrom: '66ff8945e7533e2c96e2ec78270e086a918abef00763e49f6165cfb446c9ffd2', acknowledgedSource: 'fec48ffdd99c306d12898dc2962edadccf03067dab3782a2cea29e58898aae7a' },
+    ja: { title: 'サンプル', description: '接続の診断、フィクスチャの起動、手元のメディアの編集を試します。', status: 'ready', translatedFrom: '91d58d5859af433b8e8e7dfb937a7d13d4dbc74998fd155b3a434c9b3232dc56' },
   } },
   { slug: 'troubleshooting', section: 'guides', order: 4, translations: {
     en: { title: 'Troubleshooting', description: 'Diagnose symptoms and recover safely.', status: 'ready' },

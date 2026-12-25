@@ -36,6 +36,8 @@ export interface TimelineIrToFcpxmlTarget extends FinalCutTargetIdentity {
 export interface TimelineIrToFcpxmlOptions {
   target: TimelineIrToFcpxmlTarget;
   version?: typeof FRAMEKIT_FCPXML_VERSION;
+  /** Match a companion movie while retaining each source's own format. */
+  sequenceDimensions?: { width: number; height: number };
   /** Explicit requested font; installation on the Final Cut target is not implied. */
   basicTitleFont?: { family: string; style: string; postscriptName: string; digest: string };
 }
@@ -145,7 +147,12 @@ export function compileTimelineIrToFcpxml(
   if (unsupported.length > 0) {
     throw new Error(`FCPXML_UNSUPPORTED_TIMELINE_FEATURE: ${unsupported.join(", ")}`);
   }
-  const destination = resolveDestination(timeline, options.target, explicitTitleFont);
+  const dimensions = options.sequenceDimensions;
+  if (dimensions !== undefined && (!dimensions || !Number.isSafeInteger(dimensions.width) || dimensions.width <= 0
+    || !Number.isSafeInteger(dimensions.height) || dimensions.height <= 0)) {
+    throw new Error("FCPXML_INVALID_SEQUENCE_DIMENSIONS: expected positive integer width and height");
+  }
+  const destination = resolveDestination(timeline, options.target, explicitTitleFont, dimensions);
   const dissolve = timeline.sequence.transitions?.length ? planFcpxmlDissolve(timeline) : undefined;
 
   const resourceIds = createResourceIds(timeline);
@@ -201,7 +208,7 @@ export function compileTimelineIrToFcpxml(
     && (occurrence.role === undefined || occurrence.role === "video")).map((occurrence) => occurrence.mediaId));
   const formatResources = positionedTitles || hasOverlays ? resources.filter((resource) => primaryMediaIds.has(resource.id))
     : resources.filter(resource => resource.mediaKind !== "image");
-  const projectVideo = formatResources.flatMap((resource) => resource.metadata?.streams.filter((stream) =>
+  const projectVideo = dimensions ?? formatResources.flatMap((resource) => resource.metadata?.streams.filter((stream) =>
     stream.kind === "video" && stream.width !== undefined && stream.height !== undefined) ?? [])[0];
   if ((positionedTitles || hasOverlays) && (!projectVideo?.width || !projectVideo.height)) {
     throw new Error("FCPXML_TITLE_POSITION_DIMENSIONS_UNAVAILABLE: positioned titles require an explicit project video format");
@@ -459,6 +466,7 @@ function resolveDestination(
   timeline: TimelineIr,
   target: TimelineIrToFcpxmlTarget,
   titleFont?: TimelineIrToFcpxmlOptions["basicTitleFont"],
+  dimensions?: TimelineIrToFcpxmlOptions["sequenceDimensions"],
 ): TimelineIrToFcpxmlResult["destination"] {
   if (target.materialization === "reuse-existing") {
     return {
@@ -473,7 +481,8 @@ function resolveDestination(
   const fontBinding = timeline.sequence.titles?.length && titleFont
     ? `:title-font:${JSON.stringify([titleFont.family, titleFont.style, titleFont.postscriptName, titleFont.digest])}:basic-title-defaults:63:center`
     : "";
-  const revisionKey = shortHash(`${timeline.project.id}:${timeline.sequence.id}:${timeline.revision.id}:${timeline.revision.sequence}:${timeline.revision.timestamp}:${timelineIrDigest(timeline)}${fontBinding}`);
+  const formatBinding = dimensions ? `:raster:${dimensions.width}x${dimensions.height}` : "";
+  const revisionKey = shortHash(`${timeline.project.id}:${timeline.sequence.id}:${timeline.revision.id}:${timeline.revision.sequence}:${timeline.revision.timestamp}:${timelineIrDigest(timeline)}${fontBinding}${formatBinding}`);
   const projectName = timeline.project.name;
   return {
     mode: "versioned",

@@ -1,17 +1,17 @@
 # Getting started
 
-Framekit v0.3.2 runs locally without Final Cut Pro. For a stdio MCP client,
-use Node.js 20 or newer and configure this server command once the version
-is available on npm. Install FFmpeg and ffprobe for video work.
+Framekit v0.3.4 runs locally without Final Cut Pro. For a stdio MCP client,
+use Node.js 20 or newer and configure this server command.
+Install FFmpeg and ffprobe for video work.
 
 ```sh
-npx -y @morshoto/framekit@0.3.2 mcp --headless
+npx -y @morshoto/framekit@0.3.4 mcp --headless
 ```
 
 The headless server skips the automatic bridge connection by default.
 Keep `FRAMEKIT_AUTO_CONNECT=0` to explicitly disable it. Only
 `FRAMEKIT_AUTO_CONNECT=1` opts in to automatic connection in headless mode.
-Neither the v0.3.2 package nor the planned v0.3.3 distribution includes a Workflow Extension. Live Final Cut
+Framekit v0.3.4 does not include a Workflow Extension. Live Final Cut
 instructions below apply to separate development or compatible native builds.
 
 Use `headless.edit.approved-preview` and `headless.edit.approved-execute`
@@ -235,6 +235,42 @@ you would like to star the repository. The preference is stored locally
 and the command makes no GitHub status request. Choose **Don't ask again**
 or set `FRAMEKIT_STAR_PROMPT=off` to disable the prompt. MCP, JSON output,
 redirected terminals, CI, and QA omit it.
+
+### Share a project folder
+
+From the repository root, install dependencies with `pnpm install --frozen-lockfile`
+and make sure FFmpeg and FFprobe are on your PATH. Use a saved edit that supports
+storyboard preview. Choose a new folder under an existing parent.
+Omit `--output` to use the project name in your working directory.
+
+```sh
+pnpm run framekit -- export folder --project PROJECT_ID --output ./Delivery
+# Review the external paths in Delivery/Project.json before allowing access.
+pnpm run framekit -- export folder --check ./Delivery --allow-external-media
+```
+
+The JSON summary locates the MP4, editable FCPXML, storyboard PNG and proposed
+`.fcpbundle`. Framekit does not create or open a Final Cut library. Keep any
+library, credentials, reservations and local diagnostics separate when sharing.
+The export includes `Project.json` for subsequent checks. An interrupted export
+may leave a partial folder. Choose a fresh destination to retry.
+
+By default the XML and summary reference external source paths. Add
+`--copy-media` only with permission to share the used sources. Review paths and
+media before sharing. For a copied folder, run `--check` at its new location
+without `--allow-external-media`. Only use that flag for a trusted reference
+folder after reviewing the paths. The checker rejects symbolic links in place
+of `Project.json`, `Media` or `Storyboard`.
+
+`valid` checks the digests of the sources, XML, movie and storyboard against
+`Project.json`. Missing digests fail validation. If the XML is missing,
+unreadable or changed, `xmlNeedsRelink` is `null` because the current links are
+unknown. Restore the original XML or export a fresh folder before relying on them.
+
+With intact XML, `xmlNeedsRelink` is `true` when a source is missing or changed,
+or when copied media has moved away from the absolute paths in the XML.
+Use `relink` to locate affected files in Final Cut Pro and verify playback there.
+A folder check cannot confirm native relinking.
 
 ### Create an edit from JSON
 
@@ -708,6 +744,29 @@ Headless edit previews and executions include `warnings` for primary-lane gaps
 or overlaps that prevent rendering, and for unsupported-timeline or dissolve
 FCPXML preflight failures on timelines with transitions. Review these before
 committing; an empty list does not guarantee every render or export will succeed.
+
+### From a brief to an editable cut
+
+Call `headless.rough-cut.preview` with the `guided` form shown in tool
+discovery. Supply the brief, project name, authorized local files or folders,
+and new MP4 and FCPXML paths. The server creates a fresh project and registers
+sources. Review the proposed ranges, warnings, storyboard availability and
+outputs with the user. Without matching analyzed ranges, whole clips are a
+review proposal only. Source audio is preserved.
+
+Follow `next.tool` with `next.arguments` in the same server session. Add
+`approved: true` only after explicit edit approval or `approved: false` to
+cancel. The server keeps the last 32 pending guided previews. A restart,
+expired review or changed input requires a fresh preview. Cancellation leaves
+the registered project at its prior revision. Inspect output files before
+retrying an interrupted render or export.
+
+Stop at `local-complete` for local work. Supplying `targetLibraryPath` offers
+a separate publish preview. Review its destination, source proof and foreground
+effects before requesting explicit dispatch approval. Follow the job ID and
+request separate approval for headed verification when prompted. Pending or
+failed jobs do not prove delivery. Never repeat an uncertain dispatch or use a
+UI fallback. Only `nativeVerified: true` reports matching native readback.
 
 For render-only rough cuts, call `headless.rough-cut.preview` with the project,
 sequence, semantic plan, and `render` parameters, omitting `fcpxml`. The preview
@@ -1280,9 +1339,16 @@ published MCP server runs through `npx` and needs no repository checkout or
 manual `codex mcp add` command. The plugin can also be installed from its
 marketplace with `codex plugin add framekit@framekit`.
 
+The plugin lives in the current Codex profile. Start a new session and
+invoke `$framekit`. To refresh the Git source, run
+`codex plugin marketplace upgrade framekit`, then remove and reinstall
+with `codex plugin remove framekit@framekit` and
+`codex plugin add framekit@framekit`. To uninstall, stop after removal.
+To forget the source too, run `codex plugin marketplace remove framekit`.
+
 ### Diagnostics for separate native builds
 
-Skip this section for v0.3.2 and v0.3.3. For a version that distributes a signed
+Skip this section for v0.3.2 through v0.3.4. For a version that distributes a signed
 extension, use only the assets listed for that exact [GitHub release](https://github.com/morshoto/framekit/releases).
 Check that the npm package selected by `npx` matches the extension before
 running the connection diagnostic:
@@ -1298,7 +1364,36 @@ operation's capability before use.
 
 ## Connect Claude Code
 
-Register the published package as a user-scoped stdio server:
+Install the same editing skill as [Codex](#connect-codex) for your user
+across projects. Both plugins need a client with plugin support, Git for
+the repository marketplace, Node.js 20+ with `npx` for the published server,
+and FFmpeg and ffprobe for media work. No development checkout is required.
+
+```sh
+claude plugin marketplace add morshoto/framekit --scope user
+claude plugin install framekit@framekit --scope user
+claude plugin details framekit@framekit
+```
+
+Restart Claude Code and invoke `/framekit:framekit`. Try “Show me the shots
+for a grind-then-pour coffee reel before rendering an MP4.” Review the
+exact preview and output settings before approving execution.
+
+To update, run `claude plugin marketplace update framekit` followed by
+`claude plugin update framekit@framekit --scope user`. To remove, run
+`claude plugin uninstall framekit@framekit --scope user` and optionally
+`claude plugin marketplace remove framekit`. Restart after changes.
+
+### Skill and server setup
+
+The skill guides tool selection and approval. Both plugins also register
+the headless MCP server that provides the tools. MCP registration alone does not install the skill.
+Avoid registering a second server if the plugin already supplies it.
+If a required tool is absent, stop, check `codex mcp list` or `claude mcp list`,
+restore the connection and check again in a new session. Neither plugin
+installs the Workflow Extension or grants native editing permission.
+
+For tools alone, register the published package as a user-scoped stdio server:
 
 ```sh
 claude mcp add --env FRAMEKIT_EDITOR=final-cut-live \
