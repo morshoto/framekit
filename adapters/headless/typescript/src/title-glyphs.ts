@@ -15,7 +15,11 @@ export function inspectTitleFont(bytes: Buffer, texts: readonly string[]): { fac
     const font = "fonts" in opened ? opened.fonts[0] : opened;
     if (!font) return { problem: "the selected title font has no first face" };
     const { familyName, subfamilyName, postscriptName } = font;
-    if (![familyName, subfamilyName, postscriptName].every((value) => typeof value === "string" && value.trim().length > 0)) {
+    if (
+      typeof familyName !== "string" || !familyName.trim() ||
+      typeof subfamilyName !== "string" || !subfamilyName.trim() ||
+      typeof postscriptName !== "string" || !postscriptName.trim()
+    ) {
       return { problem: "the selected title font has no identifiable family or face" };
     }
     for (const text of texts) {
