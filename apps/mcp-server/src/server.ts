@@ -1,4 +1,4 @@
-import { guidedSchema, prepareGuidedCut } from "./guided-rough-cut.js";
+import { guidedSchema, prepareGuidedCut, publishProgress } from "./guided-rough-cut.js";
 import { prepareCaptionOperations } from "./caption-conflict.js";
 import { HeadlessSessionEvidenceLedger } from "./headless-session-evidence.js";
 import { recordPossibleNativeDispatch, recordRetainedNativeReservation, withNativeReservationGuidance } from "./tools/recovery-guidance.js";
@@ -2439,7 +2439,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       artifactDigest,
       targetLibraryPath,
     });
-    return jsonResult({ ...job, ...(sourceProof ? { sourceProof } : {}) });
+    return jsonResult({ ...publishProgress(job, job.jobId), ...(sourceProof ? { sourceProof } : {}) });
   });
 
   registerValidatedTool(server, "artifact.publish.execute", {
@@ -2454,7 +2454,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     if (!publishRouteIsGuarded && options.projectPublisher.isAvailable() && requiresHeadedPublishingRoute(options.projectPublisher)) {
       await requireEditingRoute(runtime, options, "timeline.publish.new-project");
     }
-    return jsonResult(await options.projectPublisher.executePublishJob(jobId, confirm, confirmVerification));
+    return jsonResult(publishProgress(await options.projectPublisher.executePublishJob(jobId, confirm, confirmVerification), jobId));
   });
 
   registerValidatedTool(server, "artifact.publish.status", {
@@ -2462,7 +2462,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     inputSchema: { jobId: z.string().trim().min(1) },
   }, async ({ jobId }) => {
     if (!options.projectPublisher) throw new Error("CAPABILITY_UNAVAILABLE: Final Cut project publishing requires FRAMEKIT_FCPXML_PATH and native writes");
-    return jsonResult(await options.projectPublisher.loadPublishJob(jobId));
+    return jsonResult(publishProgress(await options.projectPublisher.loadPublishJob(jobId), jobId));
   });
 
   registerValidatedTool(server, "artifact.publish", {

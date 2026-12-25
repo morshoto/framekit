@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+import { FINAL_CUT_PUBLISH_READBACK_CHECKS, type FinalCutProjectPublishJob } from "@framekit/final-cut";
 import { randomUUID } from "node:crypto";
 import { lstat, readdir } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
@@ -70,4 +72,29 @@ export async function prepareGuidedCut(input: z.output<typeof guidedSchema>, pro
     fcpxml: { path: input.xmlPath, target: { provider: "final-cut", libraryUid: randomUUID(), eventUid: randomUUID(),
       projectUid: projectId, sequenceUid: sequenceId, ...(input.eventName ? { eventName: input.eventName } : {}) } },
   };
+}
+
+/** Keep the publisher's job authoritative. Never infer delivery from a dispatch. */
+export function publishProgress(job: FinalCutProjectPublishJob, expectedJobId: string) {
+  if (!job.sourceTransactionId?.startsWith("headless-rough-cut:")) return job;
+  const result = job.result;
+  const readback = result?.semanticReadback;
+  const nativeVerified = job.state === "verified";
+  if (job.jobId !== expectedJobId || (nativeVerified && (
+    !result?.verified || !result.sourceMediaIntegrity?.unchanged
+    || !job.createdTarget?.projectId || !job.createdTarget.sequenceId
+    || !isDeepStrictEqual(job.createdTarget, result.createdTarget)
+    || result.sourceTransactionId !== job.sourceTransactionId || result.sourcePath !== job.sourcePath
+    || result.targetLibraryPath !== job.targetLibraryPath
+    || !readback?.verified || !/^[a-f0-9]{64}$/.test(readback.expectedDigest)
+    || readback.expectedDigest !== readback.observedDigest
+    || !FINAL_CUT_PUBLISH_READBACK_CHECKS.every(check => readback.checked?.includes(check))
+  ))) throw new Error("FINAL_CUT_PUBLISH_PROOF_INVALID: job or native readback does not match. Do not redispatch.");
+  const args = { jobId: job.jobId };
+  const next = job.state === "awaiting-confirmation" && job.nextAction === "confirm"
+    ? { tool: "artifact.publish.execute", arguments: args, instruction: "Only after explicit approval of this native handoff add confirm=true." }
+    : job.state === "verification-pending" && job.nextAction === "confirm-verification"
+      ? { tool: "artifact.publish.execute", arguments: args, instruction: "Only after separate headed readback approval add confirm=true and confirmVerification=true. Never redispatch." }
+      : nativeVerified || job.state === "failed" ? null : { tool: "artifact.publish.status", arguments: args };
+  return { ...job, nativeVerified, progress: nativeVerified ? "Native readback matched." : `Native delivery unverified (${job.state}).`, next };
 }
