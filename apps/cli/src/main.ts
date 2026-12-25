@@ -236,6 +236,11 @@ async function main(): Promise<void> {
   const argv = process.argv.slice(2);
   if (argv[0] === "--") argv.shift();
   const [command = "help", ...args] = argv;
+  if (command === "export" && args[0] === "folder") {
+    const { runFolderExport } = await import("./project-folder.js");
+    await runFolderExport(args.slice(1));
+    return;
+  }
   if (command === "export" && args[0] === "fcpxml") {
     const { runFcpxmlExport } = await import("./export-fcpxml.js");
     await runFcpxmlExport(args.slice(1));

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { copyFile, realpath, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -15,12 +15,13 @@ const pool = createMediaFixturePool();
 test.after(() => pool.dispose());
 
 async function fixture(t: TestContext) {
-  const root = await mkdtemp(join(tmpdir(), "Framekit 旅 "));
+  const root = await realpath(await mkdtemp(join(tmpdir(), "Framekit 旅 ")));
   t.after(() => rm(root, { recursive: true, force: true }));
   await pool.copyTo(root);
   const state = join(root, "state");
   const source = join(root, "朝 & light.mp4");
   await rename(join(root, "fixture-red-440hz.mp4"), source);
+  await copyFile(source, join(root, "unused-private.mp4"));
   const service = createCliHeadlessProjectService({ directory: join(state, "projects") });
   const second = { value: "1", timescale: "1" };
   const media = {
