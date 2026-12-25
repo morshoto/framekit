@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import type { EditorLiveState, ProjectSnapshot } from "@framekit/runtime";
 import { FcpxmlDocumentAdapter } from "./fcpxml.js";
 import { verifyFinalCutPublishReadback, type FinalCutPublishReadbackEvidence } from "./publish-readback.js";
-import type { FinalCutFcpxmlDelivery } from "./live.js";
+import { NoActiveSequenceError, type FinalCutFcpxmlDelivery } from "./live.js";
 
 import { isVerifiedPublishJob, normalizePersistedPublishJob, reconcilePublishJob } from "./publisher-status.js";
 export { readPersistedFinalCutPublishJobStatus } from "./publisher-status.js";
@@ -128,6 +128,7 @@ export interface FinalCutProjectPublishJob {
   projectName: string;
   sequenceName: string;
   confirmationRequired: boolean;
+  requireEmptySession?: true;
   handoff: {
     mode: "headed-only" | "background-document-open";
     route: FinalCutProjectPublishRoute;
@@ -176,6 +177,7 @@ export function parseFinalCutProjectPublishRoute(
 }
 
 export interface FinalCutProjectPublisherOptions {
+  requireEmptySession?: boolean;
   enabled?: boolean;
   /** Managed FCPXML path for legacy publishing; headless artifacts use request paths. */
   sourcePath?: string;
@@ -210,7 +212,7 @@ export interface FinalCutProjectPublisherOptions {
 }
 
 interface PublishJobRuntime {
-  beforeLive: EditorLiveState;
+  beforeLive: PublishBaseline;
   identity: { projectName: string; sequenceName: string };
   targetLibraryPath?: string;
   /** Logical UID from the source FCPXML; Final Cut assigns the native library ID on import. */
@@ -253,6 +255,7 @@ export class FinalCutProjectPublisher {
     correlation?: { dispatchId: string; nativeReservationId: string };
   }>();
   private readonly enabled: boolean;
+  private readonly requireEmptySession: boolean;
   private readonly sourcePath?: string;
   private readonly publishJobDirectory?: string;
   private readonly executor: (script: string) => Promise<string>;
@@ -270,6 +273,7 @@ export class FinalCutProjectPublisher {
 
   public constructor(options: FinalCutProjectPublisherOptions) {
     this.enabled = options.enabled ?? false;
+    this.requireEmptySession = options.requireEmptySession === true;
     this.sourcePath = options.sourcePath;
     this.publishJobDirectory = options.publishJobDirectory;
     this.executor = options.executor ?? runAppleScript;
@@ -357,6 +361,7 @@ export class FinalCutProjectPublisher {
       projectName: validated.identity.projectName,
       sequenceName: validated.identity.sequenceName,
       confirmationRequired: true,
+      ...(this.requireEmptySession ? { requireEmptySession: true as const } : {}),
       handoff: {
         mode: this.publishRoute === "background-document-open" ? "background-document-open" : "headed-only",
         route: this.publishRoute,
@@ -548,9 +553,9 @@ export class FinalCutProjectPublisher {
       return this.markFailed(job, new Error("FINAL_CUT_PUBLISH_TARGET_BINDING_UNAVAILABLE: no native provider can bind the imported artifact to a created target; no import was attempted"));
     }
 
-    let beforeLive: EditorLiveState;
+    let beforeLive: PublishBaseline;
     try {
-      beforeLive = await readLiveState(this.liveState, "before import");
+      beforeLive = await readPublishBaseline(this.liveState, job.targetLibraryPath, job.requireEmptySession || this.requireEmptySession);
     } catch (error) {
       const normalized = publishError(error);
       return this.markAwaitingFinalCut(job, normalized.code, normalized.message);
@@ -637,7 +642,7 @@ export class FinalCutProjectPublisher {
       request.targetLibraryPath,
       Boolean(this.documentDelivery) || request.sourceTransactionId.startsWith("headless-rough-cut:"),
     );
-    const beforeLive = await readLiveState(this.liveState, "before import");
+    const beforeLive = await readPublishBaseline(this.liveState, targetLibraryPath, this.requireEmptySession);
     const runtime: PublishJobRuntime = {
       beforeLive,
       identity,
@@ -730,7 +735,7 @@ export class FinalCutProjectPublisher {
     request: FinalCutProjectPublishRequest,
     source: string,
     identity: { projectName: string; sequenceName: string },
-    beforeLive: EditorLiveState,
+    beforeLive: PublishBaseline,
     runtime?: PublishJobRuntime,
     publishJob?: FinalCutProjectPublishJob,
   ): Promise<FinalCutProjectPublishResult | undefined> {
@@ -771,6 +776,9 @@ export class FinalCutProjectPublisher {
       if (runtime && reservation) {
         runtime.reservationPath = reservation.path;
         runtime.reservationId = reservation.id;
+      }
+      if (publishJob?.requireEmptySession || this.requireEmptySession) {
+        await readPublishBaseline(this.liveState, targetLibraryPath, true);
       }
       await validateTargetLibraryPath(targetLibraryPath, Boolean(this.documentDelivery));
       if (route === "headed-apple-event") {
@@ -1212,6 +1220,31 @@ function appleScriptString(value: string): string {
   return `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replace(/[\r\n]/g, " ")}"`;
 }
 
+type PublishBaseline = Pick<EditorLiveState, "project" | "sequence">;
+
+async function readPublishBaseline(
+  liveState: () => Promise<EditorLiveState>,
+  targetLibraryPath: string | undefined,
+  requireEmptySession: boolean,
+): Promise<PublishBaseline> {
+  let live: EditorLiveState;
+  try {
+    live = await liveState();
+  } catch (error) {
+    // Only an explicitly empty session can omit the old IDs. The fresh library
+    // still needs independent binding, active IDs and canonical XML readback.
+    if (targetLibraryPath && error instanceof NoActiveSequenceError) return {};
+    throw new Error(`FINAL_CUT_PUBLISH_STATE_UNAVAILABLE: before import: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  if (requireEmptySession) {
+    throw new Error("PUBLISH_BASELINE_MISMATCH: expected an empty Final Cut session before import");
+  }
+  if (!live.project?.id?.trim() || !live.sequence?.id?.trim()) {
+    throw new Error("FINAL_CUT_PUBLISH_STATE_UNAVAILABLE: before import: missing active project or sequence identity");
+  }
+  return live;
+}
+
 async function readLiveState(
   liveState: () => Promise<EditorLiveState>,
   phase: string,
@@ -1232,7 +1265,7 @@ async function waitForImportedProject(
   ) => Promise<FinalCutProjectPublishTargetBinding>,
   targetLibraryPath: string | undefined,
   identity: { projectName: string; sequenceName: string },
-  before: EditorLiveState,
+  before: PublishBaseline,
   timeoutMs: number,
   pollIntervalMs: number,
 ): Promise<{ live: EditorLiveState; targetBinding: FinalCutProjectPublishTargetBinding }> {
@@ -1286,7 +1319,7 @@ async function waitForImportedProject(
 function isImportedProject(
   live: EditorLiveState,
   identity: { projectName: string; sequenceName: string },
-  before: EditorLiveState,
+  before: PublishBaseline,
   targetBinding?: FinalCutProjectPublishTargetBinding,
 ): boolean {
   if (!live.project || !live.sequence) return false;
@@ -1588,7 +1621,7 @@ function publishResult(
   importedPath: string,
   importedDigest: string,
   identity: { projectName: string; sequenceName: string },
-  beforeLive: EditorLiveState,
+  beforeLive: PublishBaseline,
   live: EditorLiveState,
   targetBinding: FinalCutProjectPublishTargetBinding,
   delivery: FinalCutProjectPublishDelivery | undefined,

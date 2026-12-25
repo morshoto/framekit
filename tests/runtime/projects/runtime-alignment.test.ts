@@ -12,6 +12,7 @@ import type {
 } from "@framekit/final-cut";
 import {
   FcpxmlDocumentAdapter,
+  FileCanonicalRecoveryGuard,
   FinalCutLiveAdapter,
   FinalCutProjectPublisher,
   FinalCutSessionAdapter,
@@ -181,6 +182,8 @@ async function withClient(
     requireBuildAlignment?: boolean;
     validationCommit?: string;
     includeConnectionCapabilities?: boolean;
+    processMode?: "headless" | "headed";
+    canonicalRecovery?: FileCanonicalRecoveryGuard;
     nativeEditor?: NativeFinalCutEditor;
     nativeOperationSession?: Pick<NativeOperationSession, "submit" | "status" | "retry" | "cancel">;
     projectPublisher?: FinalCutProjectPublisher;
@@ -189,7 +192,8 @@ async function withClient(
   } = {},
 ): Promise<void> {
   const server = createMcpServer(runtime, {
-    processMode: "headless",
+    processMode: overrides.processMode ?? "headless",
+    canonicalRecovery: overrides.canonicalRecovery,
     buildFingerprint: overrides.buildFingerprint ?? { version: "0.1.7", commit: "test-commit" },
     requireBuildAlignment: overrides.requireBuildAlignment,
     validationCommit: overrides.validationCommit,
@@ -941,5 +945,47 @@ test("handoff readiness rejects incomplete, substituted or mutable native identi
       assert.ok(result.reasons.length > 0);
       assert.equal(reads, fault === "changed-during-rebind" ? 1 : 0, fault);
     }, { projectPublisher: publisher });
+  }
+});
+
+test("headed handoff reports a stale bridge before reservation and resumes the same job", async () => {
+  const directory = await mkdtemp(join(os.tmpdir(), "framekit-alignment-"));
+  const guard = new FileCanonicalRecoveryGuard(join(directory, "checkpoint.json"));
+  const fingerprint = { ...extensionFingerprint, version: "0.1.6" };
+  const ids: string[] = [];
+  const projectPublisher = {
+    isAvailable: () => true,
+    executionMode: () => "background-capable",
+    getPublishJob: () => ({ jobId: "publish-job-stale", state: "awaiting-confirmation" }),
+    executePublishJob: async (jobId: string) => {
+      ids.push(jobId);
+      return { jobId, state: "verification-pending" };
+    },
+  } as unknown as FinalCutProjectPublisher;
+  try {
+    await withClient(metadataOnlyRuntime(fingerprint), async (client) => {
+      const status = JSON.parse(textFrom(await client.callTool({ name: "connection.status", arguments: {} })));
+      assert.equal(status.state, "ready");
+      assert.equal(status.capabilities.families.connection.status.available, true);
+      assert.equal(status.preflight.capabilities.connection.status.available, true);
+      assert.equal(status.nativeHandoffReadiness.status, "blocked");
+      assert.equal(status.nativeHandoffReadiness.reasons[0].code, "FRAMEKIT_BUILD_ALIGNMENT_MISMATCH");
+      assert.equal(status.capabilities.editor.artifactPublish, false);
+      assert.equal(status.preflight.nativeHandoffReadiness.status, "blocked");
+      const execute = () => client.callTool({
+        name: "artifact.publish.execute", arguments: { jobId: "publish-job-stale", confirm: true },
+      });
+      assert.match(textFrom(await execute()), /FRAMEKIT_BUILD_ALIGNMENT_MISMATCH/);
+      assert.deepEqual(ids, []);
+      await guard.assertClear();
+      fingerprint.version = extensionFingerprint.version;
+      const ready = JSON.parse(textFrom(await client.callTool({ name: "connection.status", arguments: {} })));
+      assert.equal(ready.state, "ready");
+      assert.equal(ready.capabilities.editor.artifactPublish, true);
+      assert.equal(JSON.parse(textFrom(await execute())).state, "verification-pending");
+      assert.deepEqual(ids, ["publish-job-stale"]);
+    }, { processMode: "headed", projectPublisher, canonicalRecovery: guard });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
   }
 });

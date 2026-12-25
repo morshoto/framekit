@@ -177,6 +177,8 @@ export class UnixSocketFinalCutLiveTransport implements FinalCutLiveTransport {
   }
 }
 
+export class NoActiveSequenceError extends Error {}
+
 export class FinalCutLiveAdapter implements LiveEditorStatePort {
   private selectedTarget?: { projectId: string; sequenceId: string };
 
@@ -336,6 +338,9 @@ export class FinalCutLiveAdapter implements LiveEditorStatePort {
       throw new Error(`FINAL_CUT_LIVE_PROTOCOL: unsupported version ${response.version}`);
     }
     if (!response.ok) {
+      if (input.method === "state" && response.error.code === "NO_ACTIVE_SEQUENCE") {
+        throw new NoActiveSequenceError(`NO_ACTIVE_SEQUENCE: ${response.error.message}`);
+      }
       throw new Error(`${response.error.code}: ${response.error.message}`);
     }
     return response.result;

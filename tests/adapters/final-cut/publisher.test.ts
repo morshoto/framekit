@@ -6,7 +6,7 @@ import os from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
-import { FcpxmlDocumentAdapter, FinalCutProjectPublisher, parseFinalCutProjectPublishRoute } from "@framekit/final-cut";
+import { FcpxmlDocumentAdapter, FinalCutLiveAdapter, FinalCutProjectPublisher, parseFinalCutProjectPublishRoute } from "@framekit/final-cut";
 import { readPersistedFinalCutPublishJobStatus } from "../../../adapters/final-cut/typescript/src/publisher.js";
 import type { EditorLiveState } from "@framekit/runtime";
 
@@ -109,6 +109,12 @@ test("publisher readiness requires live verification, target binding, and canoni
     }],
   });
 });
+
+const activeBaseline = {
+  project: { id: "old-project", name: "Existing" },
+  sequence: { id: "old-sequence", name: "Existing", startTime: { value: "0", timescale: "1" },
+    duration: { value: "1", timescale: "1" }, frameDuration: { value: "1", timescale: "24" } },
+};
 
 function createPublisherForTest(options: ConstructorParameters<typeof FinalCutProjectPublisher>[0]) {
   const sourcePath = options.sourcePath;
@@ -427,7 +433,7 @@ test("FCPXML publisher does not fallback after an attempted background open", as
     targetBinding: async () => ({ projectId: "fallback-project", sequenceId: "fallback-sequence", libraryPath: disabledTargetLibraryPath }),
     liveState: async () => {
       liveStateCalls += 1;
-      return { revision: { id: `before-${liveStateCalls}`, sequence: liveStateCalls, timestamp: new Date(0).toISOString() } };
+      return { ...activeBaseline, revision: { id: `before-${liveStateCalls}`, sequence: liveStateCalls, timestamp: new Date(0).toISOString() } };
     },
     executor: async (script) => {
       fallbackScripts.push(script);
@@ -532,6 +538,25 @@ test("FCPXML publisher requires exact live identity for a library-bound target",
   const source = '<fcpxml version="1.11"><library><event><project name="Bound Project"><sequence name="Main" /></project></event></library></fcpxml>';
   await writeFile(sourcePath, source);
 
+  for (const identity of [{}, { project: activeBaseline.project }, { sequence: activeBaseline.sequence },
+    { ...activeBaseline, project: { id: " ", name: "Existing" } },
+    { ...activeBaseline, sequence: { ...activeBaseline.sequence, id: "" } }]) {
+    for (const targetLibraryPath of [undefined, join(directory, "Fresh.fcpbundle")]) {
+      let dispatches = 0;
+      const publisher = createPublisherForTest({
+        enabled: true, sourcePath, verificationTimeoutMs: 0,
+        liveState: async () => ({ ...identity, revision: { id: "rev", sequence: 1, timestamp: new Date(0).toISOString() } }),
+        targetBinding: async () => ({ projectId: "p", sequenceId: "s" }),
+        executor: async () => { dispatches++; return "imported"; },
+      });
+      const job = await publisher.preparePublish({ sourceTransactionId: "txn-baseline", artifactPath: sourcePath,
+        artifactDigest: digest(source), targetLibraryPath });
+      const blocked = await publisher.executePublishJob(job.jobId, true);
+      assert.equal(blocked.error?.code, "FINAL_CUT_PUBLISH_STATE_UNAVAILABLE");
+      assert.equal(dispatches, 0);
+    }
+  }
+
   const incompleteOrMismatchedStates: EditorLiveState[] = [
     { revision: { id: "revision", sequence: 2, timestamp: new Date(0).toISOString() } },
     { project: { id: "project-bound", name: "Bound Project" }, revision: { id: "revision", sequence: 2, timestamp: new Date(0).toISOString() } },
@@ -548,19 +573,20 @@ test("FCPXML publisher requires exact live identity for a library-bound target",
   ];
 
   for (const [index, invalidState] of incompleteOrMismatchedStates.entries()) {
+    let dispatched = false;
     const targetLibraryPath = join(directory, `Bound Library ${index}.fcpbundle`);
     await assert.rejects(createPublisherForTest({
       enabled: true,
       sourcePath,
       verificationTimeoutMs: 0,
       pollIntervalMs: 0,
-      executor: async () => "imported",
+      executor: async () => { dispatched = true; return "imported"; },
       targetBinding: async () => ({
         projectId: "project-bound",
         sequenceId: "sequence-bound",
         libraryPath: targetLibraryPath,
       }),
-      liveState: async () => invalidState,
+      liveState: async () => dispatched ? invalidState : { ...activeBaseline, revision: invalidState.revision },
     }).publishNewProject({
       sourceTransactionId: "txn-library-identity",
       artifactPath: sourcePath,
@@ -680,7 +706,7 @@ test("FCPXML publisher recovers a dead reservation only when its target is absen
     executor: async () => "imported",
     targetBinding: async () => ({ projectId: "project-stale", sequenceId: "sequence-stale", libraryPath: targetLibraryPath }),
     liveState: async () => liveStateCalls++ === 0
-      ? { revision: { id: "before", sequence: 1, timestamp: new Date(0).toISOString() } }
+      ? { ...activeBaseline, revision: { id: "before", sequence: 1, timestamp: new Date(0).toISOString() } }
       : {
         project: { id: "project-stale", name: "Stale Project" },
         sequence: { id: "sequence-stale", name: "Main", startTime: { value: "0", timescale: "1" }, duration: { value: "1", timescale: "1" }, frameDuration: { value: "1", timescale: "24" } },
@@ -744,7 +770,7 @@ test("FCPXML publisher allows only one process to recover a stale library reserv
         allowMissingImmutableIdsForReadback: true,
       }).readProject(),
       liveState: async () => stateCalls++ === 0
-        ? { revision: { id: "before-" + workerId, sequence: 1, timestamp: new Date(0).toISOString() } }
+        ? { ...${JSON.stringify(activeBaseline)}, revision: { id: "before-" + workerId, sequence: 1, timestamp: new Date(0).toISOString() } }
         : {
           project: { id: "project-" + workerId, name: "Concurrent Project" },
           sequence: { id: "sequence-" + workerId, name: "Main", startTime: { value: "0", timescale: "1" }, duration: { value: "1", timescale: "1" }, frameDuration: { value: "1", timescale: "24" } },
@@ -834,7 +860,7 @@ test("FCPXML publisher keeps malformed, legacy and live-process reservations", a
       sourcePath,
       executor: async () => "must not import",
       targetBinding: async () => ({ projectId: "project-protected", sequenceId: "sequence-protected" }),
-      liveState: async () => ({ revision: { id: "before", sequence: 1, timestamp: new Date(0).toISOString() } }),
+      liveState: async () => ({ ...activeBaseline, revision: { id: "before", sequence: 1, timestamp: new Date(0).toISOString() } }),
     });
 
     await assert.rejects(publisher.publishNewProject({
@@ -863,7 +889,7 @@ test("FCPXML direct publish transfers an ambiguous reservation to a resumable jo
     executor: async () => { throw new Error("native import outcome is uncertain"); },
     targetBinding: async () => ({ projectId: "project-pending", sequenceId: "sequence-pending", libraryPath: targetLibraryPath }),
     liveState: async () => liveStateCalls++ === 0
-      ? { revision: { id: "before", sequence: 1, timestamp: new Date(0).toISOString() } }
+      ? { ...activeBaseline, revision: { id: "before", sequence: 1, timestamp: new Date(0).toISOString() } }
       : {
         project: { id: "project-pending", name: "Pending Project" },
         sequence: { id: "sequence-pending", name: "Main", startTime: { value: "0", timescale: "1" }, duration: { value: "1", timescale: "1" }, frameDuration: { value: "1", timescale: "24" } },
@@ -906,7 +932,7 @@ test("retained direct publish reports headed verification when document delivery
       deliverFcpxml: async () => { throw new Error("native import outcome is uncertain"); },
     },
     targetBinding: async () => ({ projectId: "project-pending", sequenceId: "sequence-pending" }),
-    liveState: async () => ({ revision: { id: "before", sequence: 1, timestamp: new Date(0).toISOString() } }),
+    liveState: async () => ({ ...activeBaseline, revision: { id: "before", sequence: 1, timestamp: new Date(0).toISOString() } }),
   });
 
   let publishError: Error | undefined;
@@ -974,7 +1000,7 @@ test("FCPXML publisher exposes target selection as an interaction-required bound
     targetBinding: async () => ({ projectId: "project-imported", sequenceId: "sequence-imported" }),
     liveState: async () => {
       liveStateCalls += 1;
-      return { revision: { id: "before", sequence: 1, timestamp: new Date(0).toISOString() } };
+      return { ...activeBaseline, revision: { id: "before", sequence: 1, timestamp: new Date(0).toISOString() } };
     },
   }).publishNewProject({
     sourceTransactionId: "txn-document-target",
@@ -1052,7 +1078,7 @@ test("FCPXML publisher refuses to import without headed semantic readback", asyn
     enabled: true,
     sourcePath,
     targetBinding: async () => ({ projectId: "native-project", sequenceId: "native-sequence" }),
-    liveState: async () => ({ revision: { id: "before", sequence: 1, timestamp: new Date(0).toISOString() } }),
+    liveState: async () => ({ ...activeBaseline, revision: { id: "before", sequence: 1, timestamp: new Date(0).toISOString() } }),
     executor: async () => {
       executorCalled = true;
       return "unexpected";
@@ -1080,7 +1106,7 @@ test("FCPXML publisher refuses to import when approved source media is missing",
     enabled: true,
     sourcePath,
     targetBinding: async () => ({ projectId: "native-project", sequenceId: "native-sequence" }),
-    liveState: async () => ({ revision: { id: "before", sequence: 1, timestamp: new Date(0).toISOString() } }),
+    liveState: async () => ({ ...activeBaseline, revision: { id: "before", sequence: 1, timestamp: new Date(0).toISOString() } }),
     executor: async () => {
       executorCalled = true;
       return "unexpected";
@@ -1592,7 +1618,10 @@ test("FCPXML publish jobs resume verification without importing twice", async ()
   assert.equal(liveStateCalls, 5);
 });
 
-test("FCPXML publish jobs resume verification after publisher restart", async () => {
+test("FCPXML publish jobs resume verification after publisher restart", () => verifyRestart(false));
+test("fresh library imports once from an explicitly empty Final Cut session", () => verifyRestart(true));
+
+async function verifyRestart(empty: boolean) {
   const directory = await mkdtemp(join(os.tmpdir(), "framekit-publisher-restart-resume-"));
   const sourcePath = join(directory, "project.fcpxml");
   const targetLibraryPath = join(directory, "New Library.fcpbundle");
@@ -1666,9 +1695,30 @@ test("FCPXML publish jobs resume verification after publisher restart", async ()
       libraryPath: targetLibraryPath,
     }),
   };
+  if (empty) {
+    for (const changeAt of [1, 2]) {
+      let reads = 0;
+      const guarded = createPublisherForTest({
+        ...publisherOptions, requireEmptySession: true,
+        liveState: async () => ++reads >= changeAt ? beforeState : bridgeFailure("NO_ACTIVE_SEQUENCE"),
+      });
+      const approval = await guarded.preparePublish({
+        artifactPath: sourcePath, artifactDigest: digest(source), sourceTransactionId: "txn-empty", targetLibraryPath,
+      });
+      const restarted = createPublisherForTest({
+        ...publisherOptions,
+        liveState: async () => ++reads >= changeAt ? beforeState : bridgeFailure("NO_ACTIVE_SEQUENCE"),
+      });
+      persistedJobId = approval.jobId;
+      const blocked = await restarted.executePublishJob(approval.jobId, true);
+      assert.equal(blocked.error?.code, "PUBLISH_BASELINE_MISMATCH");
+      assert.equal(deliveryCalls, 0);
+    }
+  }
   const firstPublisher = createPublisherForTest({
     ...publisherOptions,
-    liveState: async () => beforeState,
+    requireEmptySession: empty,
+    liveState: async () => empty ? bridgeFailure("NO_ACTIVE_SEQUENCE") : beforeState,
   });
   const prepared = await firstPublisher.preparePublish({
     sourceTransactionId: "txn-restart-resume",
@@ -1678,7 +1728,16 @@ test("FCPXML publish jobs resume verification after publisher restart", async ()
   });
   persistedJobId = prepared.jobId;
 
-  const pending = await firstPublisher.executePublishJob(prepared.jobId, true);
+  if (empty) {
+    for (const code of ["ACTIVE_SEQUENCE_UNAVAILABLE", "FINAL_CUT_LIVE_UNAVAILABLE"]) {
+      const unavailable = createPublisherForTest({ ...publisherOptions, liveState: () => bridgeFailure(code) });
+      assert.equal((await unavailable.executePublishJob(prepared.jobId, true)).state, "awaiting-final-cut");
+      assert.equal(deliveryCalls, 0);
+    }
+  }
+  // The unavailable publishers persisted newer job versions. Resume from disk.
+  const ready = empty ? createPublisherForTest({ ...publisherOptions, liveState: () => bridgeFailure("NO_ACTIVE_SEQUENCE") }) : firstPublisher;
+  const pending = await ready.executePublishJob(prepared.jobId, true);
 
   assert.equal(pending.state, "verification-pending");
   assert.equal(pending.delivery?.status, "dispatched");
@@ -1711,6 +1770,7 @@ test("FCPXML publish jobs resume verification after publisher restart", async ()
   const resumed = await restartedPublisher.executePublishJob(prepared.jobId, true, true);
 
   assert.equal(resumed.state, "verified");
+  assert.deepEqual(resumed.result?.activeProject.before, empty ? undefined : beforeState.project);
   await assert.rejects(readFile(deliveryPath, "utf8"), { code: "ENOENT" });
   assert.deepEqual(resumed.createdTarget, {
     kind: "editor.project",
@@ -1724,7 +1784,13 @@ test("FCPXML publish jobs resume verification after publisher restart", async ()
   });
   assert.equal(deliveryCalls, 1, "restart recovery must not dispatch a second import");
   assert.equal(restartedPublisher.getPublishJob(prepared.jobId).state, "verified");
-});
+}
+
+function bridgeFailure(code: string) {
+  return new FinalCutLiveAdapter({
+    request: async ({ id }) => ({ version: 1, id, ok: false, error: { code, message: "no active sequence" } }),
+  }).readLiveState();
+}
 
 async function createCheckpointFailureFixture(prefix: string, onSend?: () => Promise<void>) {
   const directory = await mkdtemp(join(os.tmpdir(), prefix));
@@ -2381,7 +2447,7 @@ test("direct publish retains an uncertain dispatch error after verification", as
     enabled: true, sourcePath, verificationTimeoutMs: 0, pollIntervalMs: 0,
     executor: async () => { attempts++; throw new Error("FINAL_CUT_DELIVERY_TIMEOUT: acknowledgment unavailable"); },
     targetBinding: async () => { throw new Error("FINAL_CUT_PUBLISH_TARGET_PENDING: target unavailable"); },
-    liveState: async () => ({ revision: { id: "before", sequence: 1, timestamp: new Date(0).toISOString() } }),
+    liveState: async () => ({ ...activeBaseline, revision: { id: "before", sequence: 1, timestamp: new Date(0).toISOString() } }),
   });
   let message = "";
   try {
@@ -2435,7 +2501,7 @@ test("direct publish exposes dispatch evidence while readback is pending", async
     } },
     targetBinding: async () => ({ projectId: "observed-project", sequenceId: "observed-sequence", libraryPath: targetLibraryPath }),
     liveState: async () => calls === 0
-      ? { revision: { id: "before", sequence: 1, timestamp: new Date(0).toISOString() } }
+      ? { ...activeBaseline, revision: { id: "before", sequence: 1, timestamp: new Date(0).toISOString() } }
       : {
         project: { id: "observed-project", name: "Pending" },
         sequence: { id: "observed-sequence", name: "Main", startTime: { value: "0", timescale: "1" }, duration: { value: "1", timescale: "1" }, frameDuration: { value: "1", timescale: "24" } },
