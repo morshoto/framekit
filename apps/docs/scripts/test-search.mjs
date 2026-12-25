@@ -13,6 +13,20 @@ const server = createServer(async (req,res) => {
 await new Promise(resolve => server.listen(0,'127.0.0.1',resolve)); let browser;
 try {
   browser=await chromium.launch({executablePath:process.env.STORYBOOK_CHROMIUM_PATH||undefined}); const origin=`http://127.0.0.1:${server.address().port}`; await mkdir('artifacts/search',{recursive:true});
+  for (const [slug, en, ja] of [
+    ['headless-editing', 'first rough cut', 'ラフカット'],
+    ['revisions-and-safety', 'approved revision', '承認後の修正'],
+    ['final-cut-pro', 'Final Cut Pro handoff', '受け渡し'],
+  ]) {
+    for (const [locale, query] of [['en', en], ['ja', ja]]) {
+      const page = await browser.newPage();
+      await page.goto(`${origin}${base}/${locale}/docs/examples/`, { waitUntil: 'networkidle' });
+      await page.getByRole('button', { name: 'Search docs' }).click();
+      await page.getByRole('combobox').fill(query);
+      await page.locator(`[role=option][href*="/${locale}/docs/${slug}/"]`).first().waitFor();
+      await page.close();
+    }
+  }
   for (const [locale, query, title] of [['en','local-first','Introduction']]) for (const colorScheme of ['light', 'dark']) {
     const context=await browser.newContext({viewport:{width:375,height:800}, colorScheme}); const page=await context.newPage(); const errors=[];
     page.on('pageerror',error=>errors.push(error.message)); page.on('response',response=>{if(response.url().startsWith(origin) && response.status()>=400) errors.push(`${response.status()} ${response.url()}`);});
