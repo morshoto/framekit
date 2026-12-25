@@ -176,10 +176,31 @@ JSON.stringify({
     return catalog;
   }
 
+  /** Accessibility exposes display names. Refuse any ambiguous catalog projection. */
+  public async resolveOpeningNames(target: {
+    libraryPath?: string; libraryId?: string; eventId?: string; projectId: string; sequenceId: string; projectName: string;
+  }): Promise<{ library: string; event: string; project: string }> {
+    const result = await this.inspect();
+    if (result.status === "error" || result.status === "unavailable") throw new Error(result.error.message);
+    const libraries = result.catalog.libraries;
+    const library = libraries.find(item => item.id === target.libraryId);
+    const event = library?.events.find(item => item.id === target.eventId);
+    const project = event?.projects.find(item => item.id === target.projectId);
+    if (!library?.path || !target.libraryPath || normalizeLibraryPath(library.path) !== normalizeLibraryPath(target.libraryPath)
+      || !event || !project || project.name !== target.projectName
+      || libraries.filter(item => item.name === library.name).length !== 1
+      || library.events.filter(item => item.name === event.name).length !== 1
+      || libraries.flatMap(item => item.events.flatMap(group => group.projects)).filter(item => item.name === project.name).length !== 1
+      || project.sequences.length !== 1 || project.sequences[0]?.id !== target.sequenceId) {
+      throw new Error("FINAL_CUT_PUBLISH_TARGET_MISMATCH: cannot uniquely identify library, event and project for opening");
+    }
+    return { library: library.name, event: event.name, project: project.name };
+  }
+
   /** Bind a newly imported project to the exact library location requested by its FCPXML. */
   public async resolveProjectBinding(
     libraryPath: string,
-    identity: { projectName: string; sequenceName: string },
+    identity: { projectName: string; sequenceName: string; eventName?: string },
   ): Promise<{ projectId: string; sequenceId: string; libraryId: string; eventId: string; libraryPath: string }> {
     const result = await this.inspect();
     if (result.status === "unavailable" || result.status === "error") {
@@ -207,6 +228,11 @@ JSON.stringify({
       throw new Error(`FINAL_CUT_PUBLISH_TARGET_MISMATCH: expected one project and sequence in ${expectedPath}, found ${matches.length}`);
     }
     const match = matches[0]!;
+    if (identity.eventName && (match.event.name !== identity.eventName
+      || library.events.filter(event => event.name === identity.eventName).length !== 1
+      || match.event.projects.filter(project => project.name === identity.projectName).length !== 1)) {
+      throw new Error("FINAL_CUT_PUBLISH_TARGET_MISMATCH: ambiguous or unexpected imported event or project");
+    }
     return {
       projectId: match.project.id,
       sequenceId: match.sequence.id,

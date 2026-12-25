@@ -1621,12 +1621,19 @@ test("FCPXML publish jobs resume verification without importing twice", async ()
 test("FCPXML publish jobs resume verification after publisher restart", () => verifyRestart(false));
 test("fresh library imports once from an explicitly empty Final Cut session", () => verifyRestart(true));
 
-async function verifyRestart(empty: boolean) {
+test("approved opening selects the imported project once", () => verifyRestart(false, "inactive"));
+test("approved opening preserves the already active project", () => verifyRestart(true, "active"));
+test("approved opening rejects an unrelated active project", () => verifyRestart(false, "wrong"));
+
+test("a cancelled library save spends dispatch without opening", () => verifyRestart(false, "cancel"));
+test("a delayed catalog continues observing dialogs without redispatch", () => verifyRestart(false, "delayed"));
+
+async function verifyRestart(empty: boolean, opening?: "active" | "inactive" | "wrong" | "cancel" | "delayed") {
   const directory = await mkdtemp(join(os.tmpdir(), "framekit-publisher-restart-resume-"));
   const sourcePath = join(directory, "project.fcpxml");
   const targetLibraryPath = join(directory, "New Library.fcpbundle");
   const publishJobsDirectory = join(directory, "publish-jobs");
-  const source = '<fcpxml version="1.11"><library><event><project uid="project-restart" name="Restart Publish"><sequence uid="sequence-restart" name="Main" /></project></event></library></fcpxml>';
+  const source = '<fcpxml version="1.11"><library><event name="Reviewed Event"><project uid="project-restart" name="Restart Publish"><sequence uid="sequence-restart" name="Main" /></project></event></library></fcpxml>';
   await writeFile(sourcePath, source);
   let deliveryCalls = 0;
   let persistedJobId = "";
@@ -1661,7 +1668,7 @@ async function verifyRestart(empty: boolean) {
     enabled: true,
     sourcePath,
     publishJobsDirectory,
-    verificationTimeoutMs: 0,
+    verificationTimeoutMs: opening === "delayed" ? 2000 : 0,
     pollIntervalMs: 0,
     documentDelivery: {
       deliverFcpxml: async ({ artifactPath, targetLibraryLocation, activates }: { artifactPath: string; targetLibraryLocation?: string; activates: boolean }) => {
@@ -1715,11 +1722,40 @@ async function verifyRestart(empty: boolean) {
       assert.equal(deliveryCalls, 0);
     }
   }
-  const firstPublisher = createPublisherForTest({
+  let observations = 0;
+  let opens = 0;
+  let foregrounds = 0;
+  const createReadyPublisher = () => createPublisherForTest({
     ...publisherOptions,
     requireEmptySession: empty,
-    liveState: async () => empty ? bridgeFailure("NO_ACTIVE_SEQUENCE") : beforeState,
+    targetBinding: async (_path, identity) => {
+      if (opening) assert.equal(identity.eventName, "Reviewed Event");
+      if (opening === "delayed" && observations < 2) throw new Error("FINAL_CUT_PUBLISH_TARGET_PENDING: wait");
+      return publisherOptions.targetBinding();
+    },
+    ...(opening ? { projectOpener: {
+      preflight: async () => {},
+      activate: async () => { foregrounds++; },
+      completeImport: async (artifact: string, destination: string) => {
+        observations++;
+        assert.equal(artifact, deliveryPath);
+        assert.equal(destination, join(await realpath(directory), basename(targetLibraryPath)));
+        assert.equal(await readFile(artifact, "utf8"), source);
+        if (opening === "cancel") throw new Error("FINAL_CUT_IMPORT_BLOCKED: save cancelled");
+        return true;
+      },
+      open: async (request: { projectName: string }) => {
+        assert.equal(request.projectName, "Restart Publish");
+        opens++;
+      },
+    } } : {}),
+    liveState: async () => {
+      if (deliveryCalls && (opening === "active" || opens)) return createdState;
+      if (deliveryCalls && opening === "wrong") return { ...beforeState, project: { id: "unexpected", name: "Unexpected" } };
+      return empty ? bridgeFailure("NO_ACTIVE_SEQUENCE") : beforeState;
+    },
   });
+  const firstPublisher = createReadyPublisher();
   const prepared = await firstPublisher.preparePublish({
     sourceTransactionId: "txn-restart-resume",
     artifactPath: sourcePath,
@@ -1727,6 +1763,22 @@ async function verifyRestart(empty: boolean) {
     targetLibraryPath,
   });
   persistedJobId = prepared.jobId;
+  if (opening) {
+    const recordPath = join(publishJobsDirectory, prepared.jobId + ".json");
+    const record = JSON.parse(await readFile(recordPath, "utf8"));
+    assert.equal(record.version, 2, "older executors must reject dialog approvals");
+    await writeFile(recordPath, JSON.stringify({ ...record, version: 1 }));
+    assert.throws(() => createPublisherForTest(publisherOptions), /PUBLISH_JOB_STORE_INVALID/);
+    await writeFile(recordPath, JSON.stringify(record));
+    assert.equal((await readPersistedFinalCutPublishJobStatus(publishJobsDirectory, prepared.jobId)).state, "awaiting-confirmation");
+    assert.match(prepared.handoff.reason, /New.*Save.*Reviewed Event/);
+    assert.match(prepared.handoff.reason, /foreground.*automatically open/i);
+    await firstPublisher.preflightPublishJob(prepared.jobId);
+    await writeFile(sourcePath, source + " ");
+    await assert.rejects(firstPublisher.preflightPublishJob(prepared.jobId), /SOURCE_CHANGED|digest/i);
+    await writeFile(sourcePath, source);
+    assert.equal(deliveryCalls, 0);
+  }
 
   if (empty) {
     for (const code of ["ACTIVE_SEQUENCE_UNAVAILABLE", "FINAL_CUT_LIVE_UNAVAILABLE"]) {
@@ -1736,8 +1788,26 @@ async function verifyRestart(empty: boolean) {
     }
   }
   // The unavailable publishers persisted newer job versions. Resume from disk.
-  const ready = empty ? createPublisherForTest({ ...publisherOptions, liveState: () => bridgeFailure("NO_ACTIVE_SEQUENCE") }) : firstPublisher;
+  const ready = empty || opening ? createReadyPublisher() : firstPublisher;
   const pending = await ready.executePublishJob(prepared.jobId, true);
+  if (opening) {
+    assert.equal(observations, opening === "delayed" ? 2 : 1);
+    assert.equal(foregrounds, 0);
+    assert.equal(opens, opening === "inactive" || opening === "delayed" ? 1 : 0);
+    assert.equal(deliveryCalls, 1);
+    if (opening === "wrong" || opening === "cancel") {
+      assert.match(pending.error?.message ?? "", opening === "cancel" ? /save cancelled/ : /TARGET_MISMATCH/);
+      assert.equal(pending.nextAction, "status");
+      assert.equal(pending.retryable, false);
+      const blocked = await ready.executePublishJob(prepared.jobId, true, true);
+      assert.deepEqual(blocked, pending);
+      assert.equal(deliveryCalls, 1);
+      assert.equal(pending.dispatchError, undefined);
+      assert.equal(pending.delivery?.status, "dispatched");
+      return;
+    }
+    assert.equal(pending.error, undefined);
+  }
 
   assert.equal(pending.state, "verification-pending");
   assert.equal(pending.delivery?.status, "dispatched");
@@ -1746,6 +1816,19 @@ async function verifyRestart(empty: boolean) {
   assert.equal(pending.result, undefined);
   assert.equal(deliveryCalls, 1);
   assert.match(await readFile(deliveryPath, "utf8"), /<fcpxml/);
+  if (opening) {
+    const changed = createPublisherForTest({
+      ...publisherOptions,
+      targetBinding: async () => ({ ...await publisherOptions.targetBinding(), eventId: "replacement" }),
+      liveState: async () => createdState,
+      readCanonicalSnapshot: async () => { throw new Error("must reject replacement before XML export"); },
+    });
+    const refused = await changed.executePublishJob(prepared.jobId, true, true);
+    assert.equal(refused.state, "verification-pending");
+    assert.match(refused.error?.message ?? "", /TARGET_MISMATCH/);
+    assert.equal(refused.observedTarget?.eventId, "event-created");
+    assert.equal(deliveryCalls, 1);
+  }
   const disabledPublisher = createPublisherForTest({
     ...publisherOptions,
     enabled: false,
@@ -2576,6 +2659,38 @@ test("pending dispatch wins over a verified legacy record on restart", async () 
     assert.equal(fixture.deliveryCalls(), 1);
   } finally {
     await rm(fixture.directory, { recursive: true, force: true });
+  }
+});
+
+test("dialog review rejects ambiguous or redirected product XML before dispatch", async () => {
+  const directory = await mkdtemp(join(os.tmpdir(), "framekit-review-"));
+  const sourcePath = join(directory, "product.fcpxml");
+  const publisher = createPublisherForTest({
+    sourcePath,
+    projectOpener: {
+      preflight: async () => {}, activate: async () => {}, open: async () => {},
+      completeImport: async () => false,
+    },
+  });
+  const project = '<project name="Morning"><sequence/></project>';
+  const event = `<event name="Ritual">${project}</event>`;
+  try {
+    for (const body of [
+      `<library>${event}${event}</library>`,
+      `<library><event name="Ritual">${project}${project}</event></library>`,
+      `<library location="file:///other">${event}</library>`,
+      `<import-options/><library>${event}</library>`,
+      `<library>${event}</library><event/>`,
+    ]) {
+      const source = `<fcpxml version="1.11">${body}</fcpxml>`;
+      await writeFile(sourcePath, source);
+      await assert.rejects(publisher.preparePublish({
+        artifactPath: sourcePath, artifactDigest: digest(source), sourceTransactionId: "txn-dialog",
+        targetLibraryPath: join(directory, "New.fcpbundle"),
+      }), /FINAL_CUT_IMPORT_BLOCKED/, body);
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
   }
 });
 

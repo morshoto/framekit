@@ -406,3 +406,157 @@ test("fresh delivery treats malformed permission evidence and partial catalogs a
   assert.deepEqual(await provider.inspectPermissions(), {});
   assert.equal(await provider.inspectRunningCatalog(), undefined);
 });
+
+test("project opening requires a unique catalog name and exact event identity", async () => {
+  const catalog = JSON.parse(validResponse);
+  const provider = new FinalCutLibraryInspectionProvider({ executor: async () => JSON.stringify(catalog) });
+  const target = { libraryPath: "/tmp/Library.fcpbundle", libraryId: "library-1", eventId: "event-1",
+    projectName: "Project", projectId: "project-1", sequenceId: "sequence-1" };
+  assert.deepEqual(await provider.resolveOpeningNames(target), { library: "Library", event: "Event", project: "Project" });
+  await assert.rejects(provider.resolveOpeningNames({ ...target, eventId: "wrong" }), /TARGET_MISMATCH/);
+  const projects = catalog.libraries[0].events[0].projects;
+  projects.push({ ...projects[0], id: "duplicate", sequence: { ...projects[0].sequence, id: "duplicate-sequence" } });
+  await assert.rejects(provider.resolveOpeningNames(target), /TARGET_MISMATCH/);
+});
+
+test("opening preflight propagates denied permissions and unexpected dialogs without selection", async () => {
+  const { createImportedProjectOpener } = await import("@framekit/final-cut");
+  const provider = new FinalCutLibraryInspectionProvider({ executor: async () => validResponse });
+  const calls: string[][] = [];
+  const opener = createImportedProjectOpener(provider, async args => {
+    calls.push(args);
+    if (args[0] === "preflight") throw new Error("Accessibility denied");
+    if (args[0] === "activate") throw new Error("unexpected dialog");
+  });
+  await assert.rejects(opener.preflight(), /Accessibility denied/);
+  await assert.rejects(opener.activate(), /unexpected dialog/);
+  await assert.rejects(opener.open({ libraryPath: "/tmp/Library.fcpbundle", libraryId: "library-1", eventId: "wrong",
+    projectName: "Project", projectId: "project-1", sequenceId: "sequence-1" }), /TARGET_MISMATCH/);
+  assert.deepEqual(calls, [["preflight"], ["activate"]]);
+  await opener.open({ libraryPath: "/tmp/Library.fcpbundle", libraryId: "library-1", eventId: "event-1",
+    projectName: "Project", projectId: "project-1", sequenceId: "sequence-1" });
+  assert.deepEqual(calls.at(-1), ["open", "Library", "Event", "Project"]);
+});
+
+test("a matching project in the wrong event cannot satisfy the approved import", async () => {
+  const provider = new FinalCutLibraryInspectionProvider({ executor: async () => validResponse });
+  await assert.rejects(provider.resolveProjectBinding("/tmp/Library.fcpbundle", {
+    projectName: "Project", sequenceName: "Main", eventName: "Wrong",
+  }), /TARGET_MISMATCH/);
+});
+
+test("the production opener binds dialog operations to the staged XML and reviewed path", async () => {
+  const { createImportedProjectOpener } = await import("@framekit/final-cut");
+  const calls: string[][] = [];
+  const provider = new FinalCutLibraryInspectionProvider({ executor: async () => validResponse });
+  const opener = createImportedProjectOpener(provider, async args => { calls.push(args); return "saved"; });
+  assert.equal(await opener.completeImport!("/tmp/token.fcpxml", "/tmp/Fresh.fcpbundle", false), true);
+  await opener.completeImport!("/tmp/token.fcpxml", "/tmp/Fresh.fcpbundle", true);
+  assert.deepEqual(calls, [
+    ["import", "/tmp/token.fcpxml", "/tmp/Fresh.fcpbundle"],
+    ["observe", "/tmp/token.fcpxml", "/tmp/Fresh.fcpbundle"],
+  ]);
+});
+
+test("scripted import dialogs fail closed before unsafe actions", { skip: process.platform !== "darwin" }, async () => {
+  const { dialogPolicy, projectOpeningScript } = await import("../../../adapters/final-cut/typescript/src/project-opener.js");
+  // Type-check the real AX bindings without connecting to Final Cut.
+  // Folder URL extraction and Go to Folder use real AX controls only in native QA.
+  // Here we exercise the policy on their observed outputs, including a failed navigation.
+  const fixture = String.raw`
+import Foundation
+typealias Element = String
+let scenario = CommandLine.arguments[1]
+let artifact = "/tmp/token.fcpxml", destination = "/tmp/Fresh.fcpbundle"
+let observeOnly = scenario == "repeat"
+var step = 0
+func stop(_ reason: String) -> Never { print("blocked",reason); exit(0) }
+func fresh() { if scenario == "collision" && step == 2 { stop("collision") } }
+func prompt() -> Element? {
+    if scenario == "silent" || (scenario == "cancel" && step > 0) || step == 3 { return nil }
+    return step == 0 ? "open" : "save"
+}
+func title(_ e: Element) -> String {
+    if e == "open" { return scenario == "locale" ? "ライブラリを開く" : "Open Library" }
+    return scenario == "replace" ? "Replace?" : "Save"
+}
+func texts(_ e: Element) -> [String] {
+    let name = scenario == "other" ? "other.fcpxml" : scenario == "partial" ? "prefix-token.fcpxml" : "token.fcpxml"
+    return ["Which library do you want to import " + name + " into?"]
+}
+func controls(_ e: Element, _ role: String, _ names: [String]) -> [Element] {
+    if scenario == "unrelated" && e == "save" { return [] }
+    if scenario == "duplicate" { return ["New","New"] }
+    return [names[0]]
+}
+func press(_ e: Element) { print(e); step += 1 }
+func folder(_ e: Element) -> String? { ["folder","unrelated"].contains(scenario) ? "/wrong" : "/tmp" }
+func navigate(_ e: Element, _ path: String) { print("navigate") }
+func fill(_ e: Element, _ name: String) { print(name); step += 1 }
+func fieldValue(_ e: Element) -> String { scenario == "rename" ? "Other" : "Fresh" }
+func pauseUI() {}
+`;
+  const { mkdtemp, writeFile, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const directory = await mkdtemp(join(tmpdir(), "framekit-dialogs-"));
+  try {
+    const source = join(directory, "main.swift");
+    const binary = join(directory, "dialogs");
+    await writeFile(source, projectOpeningScript);
+    await execFile("/usr/bin/xcrun", ["swiftc", "-typecheck", source]);
+    await writeFile(source, fixture + dialogPolicy);
+    await execFile("/usr/bin/xcrun", ["swiftc", source, "-o", binary]);
+    for (const [scenario, actions] of Object.entries({
+      success: ["New", "Fresh", "Save", "saved"], silent: ["idle"],
+      other: [], partial: [], locale: [], repeat: [], duplicate: [], cancel: ["New"], replace: ["New"], unrelated: ["New"],
+      collision: ["New", "Fresh"], rename: ["New", "Fresh"], folder: ["New", "navigate"],
+    })) {
+      const lines = (await execFile(binary, [scenario])).stdout.trim().split("\n");
+      if (!["success", "silent"].includes(scenario)) assert.match(lines.pop()!, /^blocked /, scenario);
+      assert.deepEqual(lines, actions, scenario);
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("only the selected event Browser can supply a project while the Timeline Index matches", {
+  skip: process.platform !== "darwin",
+}, async () => {
+  const { browserPolicy, projectOpeningScript } = await import("../../../adapters/final-cut/typescript/src/project-opener.js");
+  const runSwift = promisify(execFileCallback);
+  const { mkdtemp, writeFile, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const directory = await mkdtemp(join(tmpdir(), "framekit-browser-"));
+  try {
+    const source = join(directory, "main.swift");
+    await writeFile(source, projectOpeningScript);
+    await runSwift("/usr/bin/xcrun", ["swiftc", "-typecheck", source]);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+  const fixture = `
+typealias AXUIElement = String
+var linked = ["index", "browser"]
+var loaded = false
+func value(_ e: String, _ key: String) -> Any? {
+    if key == "AXSelected" { return true }
+    if key == "AXLinkedUIElements" { return linked }
+    return e == "index" ? "Timeline Index" : "Browser"
+}
+func role(_ e: String) -> String { "AXTable" }
+func find(_ e: String, roles: Set<String>) -> [String] { roles.contains(role(e)) ? [e] : [] }
+func rows(_ e: String) -> [String] { e == "index" || loaded ? [e + "-row"] : [] }
+func matches(_ e: String, _ name: String) -> Bool { name == "First Light" }
+${browserPolicy}
+func candidates() -> [String] { projectCandidates("event","First Light") }
+precondition(candidates().isEmpty)
+loaded = true
+precondition(candidates() == ["browser-row"])
+linked.append("second-browser")
+precondition(candidates().isEmpty)
+linked = ["index"]
+precondition(candidates().isEmpty)
+`;
+  await runSwift("/usr/bin/xcrun", ["swift", "-e", fixture]);
+});
