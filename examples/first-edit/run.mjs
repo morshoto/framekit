@@ -52,8 +52,11 @@ async function edit() {
   console.log('Review:', JSON.stringify(preview.after.timeline.sequence, null, 2));
   const prompt = createInterface({ input: process.stdin, output: process.stdout });
   let answer;
-  try { answer = await prompt.question('Apply this edit and write edit.mp4 and edit.fcpxml? Type yes: '); }
-  finally { prompt.close(); }
+  try {
+    process.stdout.write('Apply this edit and write edit.mp4 and edit.fcpxml? Type yes: ');
+    const line = await prompt[Symbol.asyncIterator]().next();
+    answer = line.value;
+  } finally { prompt.close(); }
   if (answer !== 'yes') return console.log('Declined');
   await sample(sourcePath);
   const committed = await call('headless.edit.approved-execute', {

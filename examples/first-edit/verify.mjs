@@ -24,7 +24,9 @@ function checkRender(source, output) {
     '-v', 'error', '-show_streams', '-of', 'json', output,
   ]));
   const video = streams.find(stream => stream.codec_type === 'video');
-  const sound = streams.find(stream => stream.codec_type === 'audio');
+  const tracks = streams.filter(stream => stream.codec_type === 'audio');
+  assert.ok(tracks.length === 1 && tracks[0].channels === 1, 'Expected a single mono audio layout');
+  const [sound] = tracks;
   assert.equal(video.width, width);
   assert.equal(video.height, height);
   assert.equal(video.avg_frame_rate, fps + '/1');
@@ -34,7 +36,7 @@ function checkRender(source, output) {
   const decode = (file, args) => execFileSync('ffmpeg', [
     '-v', 'error', '-xerror', '-nostdin', '-i', file, ...args, '-',
   ], { maxBuffer: 4 * 1024 * 1024 });
-  const pcm = decode(output, ['-map', '0:a:0', '-ac', '1', '-f', 's16le']);
+  const pcm = decode(output, ['-map', '0:a:0', '-f', 's16le']);
   // AAC decoders can retain up to one trailing packet of padding.
   const samples = durationSeconds * audio.sampleRate;
   assert.ok(pcm.length / 2 >= samples && pcm.length / 2 < samples + 1024, 'Decoded audio duration');
