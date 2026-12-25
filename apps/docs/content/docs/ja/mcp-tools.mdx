@@ -1,5 +1,5 @@
 {/* 出荷される MCP ツールスキーマと CLI コマンド定義から自動生成されています。更新するには `pnpm run docs:generate-reference` を実行してください。 */}
-{/* English SHA-256: f0d3ce5a49739c6700187cfff84af8a0dda35ff01111bd0c9ee1b41ea881bbc6 */}
+{/* English SHA-256: 55953d4da4c59bd5bf9d892c25889fefb9d05ee86e8cc8a9032e6d7429f24634 */}
 
 ## 利用可能な機能を調べる
 
@@ -1476,14 +1476,14 @@ Execute one short-lived live timeline edit preview token exactly once and verify
 
 ### `editor.timeline.edit.preview`
 
-Validate and preview an ordered live timeline edit against the identified active project and sequence without mutating it.
+Preview ordered edits or a delivered primary storyline trim on the identified active revision. For a named trim use headed operations \{request: 'shorten the Pour shot by two seconds', protectedRanges: []\}. Include all protected ranges. Review ripple timing and obtain approval before execute.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
 | `projectId` | `string` | はい | — |
 | `sequenceId` | `string` | はい | — |
 | `baseRevision` | `object` | はい | — |
-| `operations` | `object[]` | はい | — |
+| `operations` | `object[] \| object` | はい | — |
 | `verification` | `object` | いいえ | — |
 | `path` | `"headless" \| "headed"` | いいえ | — |
 
@@ -1500,7 +1500,7 @@ Validate and preview an ordered live timeline edit against the identified active
     },
     "operations": [
       {
-        "type": "rename-clip",
+        "type": "<type>",
         "clipId": "<clipId>",
         "name": "<name>"
       }

@@ -2,6 +2,18 @@
 
 Inspect the target and current revision, preview the intended operation, and execute only the matching preview. A stale revision, ambiguous identity, or unavailable capability must stop the operation. Verify the resulting state against the same target; do not infer success from dispatch alone.
 
+## Shorten a delivered shot
+
+Use `project.select` with the delivered project and sequence IDs, then confirm the headed `project.inspect` against that target. Copy its current revision into `editor.timeline.edit.preview` with the same IDs and `path` set to `headed`. Pass the following value for `operations` only when no ranges are protected.
+
+```json
+{"request":"shorten the Pour shot by two seconds","protectedRanges":[]}
+```
+
+Use the exact clip name, ignoring case. Supply every protected sequence range as rational `start` and `end` times. The trim stops if it would remove or shift protected material. Only contiguous primary asset clips without markers or captions are supported. Duplicate names require clarification. Other requests and off-frame cuts stop without a token.
+
+Review the shot, neighboring starts and total duration with the user. After approval, pass that token once to `editor.timeline.edit.execute`. If anything changed, inspect and preview again. Check the verified transaction and source ranges. Use `edit.undo` with the transaction ID only when authorized and available. This workflow requires native target and source binding, write capability and canonical readback. A preview alone provides no native proof.
+
 ## Native evidence and recovery
 
 A native UI operation needs an explicitly authorized headed path, exact target binding, canonical readback, and verified Undo or rollback. Fixture tests, FCPXML files, and metadata-only bridge observations each prove less than a live native edit.

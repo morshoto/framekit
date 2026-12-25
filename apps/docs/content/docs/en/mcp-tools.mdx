@@ -1475,14 +1475,14 @@ Execute one short-lived live timeline edit preview token exactly once and verify
 
 ### `editor.timeline.edit.preview`
 
-Validate and preview an ordered live timeline edit against the identified active project and sequence without mutating it.
+Preview ordered edits or a delivered primary storyline trim on the identified active revision. For a named trim use headed operations \{request: 'shorten the Pour shot by two seconds', protectedRanges: []\}. Include all protected ranges. Review ripple timing and obtain approval before execute.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `projectId` | `string` | yes | — |
 | `sequenceId` | `string` | yes | — |
 | `baseRevision` | `object` | yes | — |
-| `operations` | `object[]` | yes | — |
+| `operations` | `object[] \| object` | yes | — |
 | `verification` | `object` | no | — |
 | `path` | `"headless" \| "headed"` | no | — |
 
@@ -1499,7 +1499,7 @@ Validate and preview an ordered live timeline edit against the identified active
     },
     "operations": [
       {
-        "type": "rename-clip",
+        "type": "<type>",
         "clipId": "<clipId>",
         "name": "<name>"
       }

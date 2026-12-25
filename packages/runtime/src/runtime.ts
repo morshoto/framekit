@@ -197,6 +197,10 @@ export class AgentVideoRuntime {
     return this.edits.previewArtifactEdit({ artifactPath }, request);
   }
 
+  public async previewNamedTrim(...args: Parameters<EditService["previewNamedTrim"]>) {
+    return this.edits.previewNamedTrim(...args);
+  }
+
   public async previewTimelineEdit(
     target: EditorTimelineEditTargetInput,
     request: CompositeEditRequest,
