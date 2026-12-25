@@ -3752,6 +3752,26 @@
       "network": "none"
     },
     {
+      "path": "tests/tooling/benchmarks/first-light.test.ts",
+      "owner": "scripts/benchmarks",
+      "reviewed": true,
+      "tags": [
+        "integration",
+        "fixture-e2e"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "scripts/benchmarks",
+        "adapters/final-cut/typescript",
+        "packages/runtime"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/tooling/ci/assign-efficiency.test.mjs",
       "tags": [
         "documentation",
