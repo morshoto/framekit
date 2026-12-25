@@ -1737,6 +1737,13 @@ async function verifyRestart(empty: boolean, opening?: "active" | "inactive" | "
   });
   persistedJobId = prepared.jobId;
   if (opening) {
+    const recordPath = join(publishJobsDirectory, prepared.jobId + ".json");
+    const record = JSON.parse(await readFile(recordPath, "utf8"));
+    assert.equal(record.version, 2, "older executors must reject dialog approvals");
+    await writeFile(recordPath, JSON.stringify({ ...record, version: 1 }));
+    assert.throws(() => createPublisherForTest(publisherOptions), /PUBLISH_JOB_STORE_INVALID/);
+    await writeFile(recordPath, JSON.stringify(record));
+    assert.equal((await readPersistedFinalCutPublishJobStatus(publishJobsDirectory, prepared.jobId)).state, "awaiting-confirmation");
     assert.match(prepared.handoff.reason, /New.*Save.*Reviewed Event/);
     assert.match(prepared.handoff.reason, /foreground.*automatically open/i);
     await firstPublisher.preflightPublishJob(prepared.jobId);
