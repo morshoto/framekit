@@ -14,6 +14,7 @@ import {
   type TimelineIr,
 } from "@framekit/runtime";
 import { FfmpegMediaMetadataProbe, FfmpegRenderVerifier, FfmpegStoryboardRenderer, FfmpegTimelineRenderer, FfmpegRenderFrameExtractor } from "../../../adapters/headless/typescript/src/index.js";
+import { inspectTitleFont } from "../../../adapters/headless/typescript/src/title-glyphs.js";
 import { resolveFontFile } from "../../../adapters/headless/typescript/src/ffmpeg-renderer.js";
 import { compileTimelineIrToFcpxml, FcpxmlDocumentAdapter } from "@framekit/final-cut/fcpxml";
 
@@ -197,6 +198,13 @@ test("FFmpeg renderer rejects titles with unavailable glyphs", async () => {
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test("title font inspection rejects a face without name records", async () => {
+  const bytes = Buffer.from(await readFile(join(repositoryRoot, "tests/fixtures/fonts/noto-sans-jp-test.otf.base64"), "utf8"), "base64");
+  const nameTable = bytes.readUInt32BE(bytes.indexOf("name") + 8);
+  bytes.writeUInt16BE(0, nameTable + 2); // Clear the OpenType name record count.
+  assert.deepEqual(inspectTitleFont(bytes, ["A"]), { problem: "the selected title font has no identifiable family or face" });
 });
 
 test("FFmpeg renders a supported mixed-script title without tofu", async () => {
