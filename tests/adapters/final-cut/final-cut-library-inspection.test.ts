@@ -411,3 +411,44 @@ test("opening preflight propagates denied permissions and unexpected dialogs wit
     projectName: "Project", projectId: "project-1", sequenceId: "sequence-1" });
   assert.deepEqual(calls.at(-1), ["open", "Library", "Event", "Project"]);
 });
+
+test("only the selected event Browser can supply a project while the Timeline Index matches", {
+  skip: process.platform !== "darwin",
+}, async () => {
+  const { browserPolicy, projectOpeningScript } = await import("../../../adapters/final-cut/typescript/src/project-opener.js");
+  const runSwift = promisify(execFileCallback);
+  const { mkdtemp, writeFile, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const directory = await mkdtemp(join(tmpdir(), "framekit-browser-"));
+  try {
+    const source = join(directory, "main.swift");
+    await writeFile(source, projectOpeningScript);
+    await runSwift("/usr/bin/xcrun", ["swiftc", "-typecheck", source]);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+  const fixture = `
+typealias AXUIElement = String
+var linked = ["index", "browser"]
+var loaded = false
+func value(_ e: String, _ key: String) -> Any? {
+    if key == "AXSelected" { return true }
+    if key == "AXLinkedUIElements" { return linked }
+    return e == "index" ? "Timeline Index" : "Browser"
+}
+func role(_ e: String) -> String { "AXTable" }
+func find(_ e: String, roles: Set<String>) -> [String] { roles.contains(role(e)) ? [e] : [] }
+func rows(_ e: String) -> [String] { e == "index" || loaded ? [e + "-row"] : [] }
+func matches(_ e: String, _ name: String) -> Bool { name == "First Light" }
+${browserPolicy}
+func candidates() -> [String] { projectCandidates("event","First Light") }
+precondition(candidates().isEmpty)
+loaded = true
+precondition(candidates() == ["browser-row"])
+linked.append("second-browser")
+precondition(candidates().isEmpty)
+linked = ["index"]
+precondition(candidates().isEmpty)
+`;
+  await runSwift("/usr/bin/xcrun", ["swift", "-e", fixture]);
+});
