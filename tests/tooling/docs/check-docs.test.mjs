@@ -189,7 +189,28 @@ test("both README entry points lead to the verified example and onboarding", asy
     assert.ok(tutorial >= 0 && setup > tutorial, `${file}: tutorial precedes contributor setup`);
     assert.match(text, /\.\/apps\/docs\/public\/images\/first-video-cc0-output\.png/);
     assert.match(text, /v0\.2\.6/);
-    assert.match(text, /https:\/\/github\.com\/morshoto\/framekit\/stargazers/);
+    assert.match(text, /\[[^\]]*Star[^\]]*\]\(https:\/\/github\.com\/morshoto\/framekit\)/);
     assert.match(text, /codex plugin marketplace add morshoto\/framekit/);
   }
 });
+
+for (const file of ["README.md", "README.ja.md"]) {
+  test(`${file} shows the source, result and approval prompt before setup`, async () => {
+    const text = await readFile(file, "utf8");
+    const intro = text.split("codex plugin marketplace add")[0];
+    assert.match(intro, /commons\.wikimedia\.org\/wiki\/File:Sample_Flash_Animation\.webm/);
+    assert.match(intro, /!\[[^\]]+\]\(\.\/apps\/docs\/public\/images\/first-video-cc0-output\.png\)/);
+    assert.match(intro, /\/images\/first-video-cc0-output\.mp4/);
+    assert.match(intro, /^> .*?(?:approv|承認).*MP4.*FCPXML/m);
+    assert.equal(text.split("https://github.com/morshoto/framekit/issues/1236").length, 2);
+  });
+
+  test(`${file} links release evidence for its pinned headless server`, async () => {
+    const text = await readFile(file, "utf8");
+    const pin = text.match(/npx -y @morshoto\/framekit@(\d+\.\d+\.\d+) mcp --headless/);
+    assert.ok(pin);
+    assert.ok(text.includes(`https://github.com/morshoto/framekit/releases/tag/v${pin[1]}`));
+    assert.match(text, /Workflow Extension/);
+    assert.match(text, /docs\/architecture\.md#headless-and-native-editing/);
+  });
+}

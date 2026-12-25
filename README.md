@@ -1,29 +1,16 @@
-<div align="center">
-  <img width="300" height="300" alt="image" src="https://github.com/user-attachments/assets/64248af3-2738-4f60-8155-11d63990624d" />
-</div>
-
-<p align="center">
-  <img src="https://img.shields.io/badge/Node.js-20%2B-339933?logo=node.js&logoColor=white" alt="Node.js 20 or newer" />
-  <img src="https://img.shields.io/badge/pnpm-12.18.0-F69220?logo=pnpm&logoColor=white" alt="pnpm 12.18.0" />
-  <img src="https://img.shields.io/badge/Final%20Cut%20Pro-macOS-000000?logo=apple&logoColor=white" alt="Final Cut Pro on macOS" />
-  <a href="https://discord.gg/Dmp8FSF4vg"><img src="https://img.shields.io/badge/Discord-Join%20Chat-5865F2?logo=discord&logoColor=white" alt="Join the Framekit Discord" /></a>
-</p>
-
 # Framekit
 
 English | [日本語](./README.ja.md)
 
-Framekit helps MCP-compatible AI agents work with video: organize local media, review an editing plan, and produce a headless video and FCPXML handoff for Final Cut Pro.
+Edit local video with an MCP agent. Try trimming an animation to its first two seconds.
 
-## What you can do
+> Show me a preview using only the first two seconds of sample.webm. Once I approve it, export an MP4 for review and an FCPXML file for Final Cut Pro.
 
-- Register local media, analyze it with configured providers, and review a rough-cut plan before applying edits.
-- Render an MP4 and export a versioned FCPXML interchange artifact from a Framekit-owned project without opening Final Cut Pro.
-- Connect supported MCP clients, including Codex and Claude Code.
+[Original animation (CC0)](https://commons.wikimedia.org/wiki/File:Sample_Flash_Animation.webm) → [Play the cut (MP4, 2 seconds, silent)](https://morshoto.github.io/framekit/images/first-video-cc0-output.mp4)
 
-**Framekit v0.3.4** supports headless editing and file exchange. Use the `@morshoto/framekit/fcpxml` JavaScript API to review explicit clip mappings for [supported FCPXML revisions](./docs/testing.md#reviewed-fcpxml-occurrence-mapping) and publish to a new destination. Keep the earlier revision for restoration.
+![A black stick figure standing against a white background](./apps/docs/public/images/first-video-cc0-output.png)
 
-This version ships no Workflow Extension. Final Cut import, playback, editability, live round trips and native Undo remain unverified. See [capability boundaries](./docs/architecture.md#headless-and-native-editing).
+[Get the sample and reproduce the edit](./apps/docs/content/docs/en/your-first-video.mdx). The v0.2.6 walkthrough verified the first 24 frames as an MP4. The still shows the same edit. FCPXML is a separate export. [First-edit timing checks](https://github.com/morshoto/framekit/issues/1236)
 
 ## Quick start
 
@@ -43,15 +30,28 @@ npx -y @morshoto/framekit@0.3.4 mcp --headless
 
 Install FFmpeg and ffprobe for local media and rendering. See [installation and other MCP clients](./docs/getting-started.md).
 
-## Try a verified example
+## What you can do
 
-[Your First Video](./apps/docs/content/docs/en/your-first-video.mdx) walks through a reproducible headless example, from preview and approval to MP4 inspection. This image is a frame from an earlier v0.2.6 headless render of the same public-domain source and edit; it is not a Final Cut screenshot. The tutorial records the sample, verification and version details.
+- Register local media, analyze it with configured providers, and review a rough-cut plan before applying edits.
+- Render an MP4 and export a versioned FCPXML interchange artifact from a Framekit-owned project without opening Final Cut Pro.
+- Connect supported MCP clients, including Codex and Claude Code.
 
-![Frame from a headless render of a public-domain animation](./apps/docs/public/images/first-video-cc0-output.png)
+[Framekit v0.3.4](https://github.com/morshoto/framekit/releases/tag/v0.3.4) supports headless editing and file exchange. Use the `@morshoto/framekit/fcpxml` JavaScript API to review explicit clip mappings for [supported FCPXML revisions](./docs/testing.md#reviewed-fcpxml-occurrence-mapping) and publish to a new destination. Keep the earlier revision for restoration.
 
-For the fuller production workflow, see the [Codex video production runbook](./plugins/framekit/references/tests/codex-video-production-e2e.md). If Framekit is useful to you, consider [giving the project a Star](https://github.com/morshoto/framekit/stargazers).
+This version ships no Workflow Extension. Final Cut import, playback, editability, live round trips and native Undo remain unverified. See [capability boundaries](./docs/architecture.md#headless-and-native-editing).
+
+[How four shots were chosen for a coffee film](https://github.com/morshoto/framekit/issues/1175)
+
+For the fuller production workflow, see the [Codex video production runbook](./plugins/framekit/references/tests/codex-video-production-e2e.md). If Framekit is useful to you, consider [giving the project a Star](https://github.com/morshoto/framekit).
 
 ## Contributor setup
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Node.js-20%2B-339933?logo=node.js&logoColor=white" alt="Node.js 20 or newer" />
+  <img src="https://img.shields.io/badge/pnpm-12.18.0-F69220?logo=pnpm&logoColor=white" alt="pnpm 12.18.0" />
+  <img src="https://img.shields.io/badge/Final%20Cut%20Pro-macOS-000000?logo=apple&logoColor=white" alt="Final Cut Pro on macOS" />
+  <a href="https://discord.gg/Dmp8FSF4vg"><img src="https://img.shields.io/badge/Discord-Join%20Chat-5865F2?logo=discord&logoColor=white" alt="Join the Framekit Discord" /></a>
+</p>
 
 Contributor toolchain: Node.js 22.23.5 and pnpm 12.18.0.
 Consumer runtime: Node.js >=20.
