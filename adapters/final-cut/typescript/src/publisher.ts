@@ -171,7 +171,7 @@ export function parseFinalCutProjectPublishRoute(
 export interface ImportedProjectOpener {
   preflight(): Promise<void>;
   activate(): Promise<void>;
-  completeImport?(artifactPath: string, destination: string, observeOnly: boolean): Promise<boolean | void>;
+  completeImport?(artifactPath: string, destination: string, observeOnly: boolean): Promise<boolean>;
   open(request: FinalCutProjectPublishTargetBinding & { projectName: string }): Promise<void>;
 }
 
@@ -746,15 +746,15 @@ export class FinalCutProjectPublisher {
 
   private async openDeliveredProject(
     path: string, identity: { projectName: string; sequenceName: string },
-    before: PublishBaseline, opener: ImportedProjectOpener, artifact: string,
+    before: PublishBaseline, opener: ImportedProjectOpener, artifact: string, approvedPath?: string,
   ): Promise<FinalCutProjectPublishTargetBinding> {
     if (!opener.completeImport) await opener.activate();
     let saved = false;
     const deadline = Date.now() + this.verificationTimeoutMs;
     let bound: FinalCutProjectPublishTargetBinding;
     for (;;) {
-      if (opener.completeImport) {
-        saved = await opener.completeImport(artifact, path, saved) === true || saved;
+      if (opener.completeImport && approvedPath) {
+        saved = await opener.completeImport(artifact, approvedPath, saved) || saved;
       }
       try {
         bound = await this.targetBinding!(path, identity);
@@ -841,6 +841,10 @@ export class FinalCutProjectPublisher {
       if (reviewed && publishJob) {
         await this.checkImportReview(publishJob, source);
         await this.projectOpener!.preflight();
+        await validateTargetLibraryPath(reviewed.path, true);
+        if (hash(await readFile(importedPath, "utf8")) !== request.artifactDigest) {
+          throw new Error("PUBLISH_SOURCE_CHANGED: staged XML differs from the approved artifact");
+        }
       }
       if (route === "headed-apple-event") {
         this.persistImportAttemptBeforeDispatch(publishJob, runtime);
@@ -890,7 +894,7 @@ export class FinalCutProjectPublisher {
       if (publishJob) {
         if (publishJob.handoff.automaticOpening && this.projectOpener && targetLibraryPath) {
           publishJob.observedTarget = structuredClone(
-            await this.openDeliveredProject(targetLibraryPath, identity, beforeLive, this.projectOpener, importedPath),
+            await this.openDeliveredProject(targetLibraryPath, identity, beforeLive, this.projectOpener, importedPath, reviewed?.path),
           );
         }
         return undefined;
@@ -1235,7 +1239,7 @@ async function reviewedImport(source: string, path?: string) {
   const eventName = event?.["@name"];
   const projectName = event?.project?.["@name"];
   if (!path || !eventName?.trim() || !projectName?.trim() || root["import-options"] !== undefined
-    || library["@location"] !== undefined || root.event || root.project
+    || library["@location"] !== undefined || root.event !== undefined || root.project !== undefined
     || projectIdentityFromXml(source).projectName !== projectName) {
     throw new Error("FINAL_CUT_IMPORT_BLOCKED: require one named event and project without an embedded destination");
   }
