@@ -3081,7 +3081,11 @@
       "\"discovery preflights Final Cut before a video rough cut and preserves job identity\""
     ],
     "tests/integration/codex-plugin.test.ts": [
-      "\"coffee walkthrough separates local, blocked, pending and verified destinations\""
+      "\"coffee walkthrough separates local, blocked, pending and verified destinations\"",
+      "\"Claude Code installs the same plugin tree without a second skill or server definition\"",
+      "\"the installed workflow stops when required MCP tools are missing\"",
+      "\"full CI checks both clients' installed files against the canonical plugin\"",
+      "\"installation guidance distinguishes skill discovery from MCP registration\""
     ],
     "tests/integration/codeql-workflow.test.ts": [
       "'trusted CodeQL publisher waits only for an absent matching base report and rechecks the entire policy'"
@@ -3169,6 +3173,7 @@
       "\"headless.project.create requires a structured timeline and rejects missing or malformed input\""
     ],
     "tests/integration/clean-mcp-clients.test.ts": [
+      "\"Glama maintainers match the GitHub owner of the published package\"",
       "\"clean client diagnostics can select the packed candidate\"",
       "\"MCP server uses the stable v2 server dependency\""
     ],

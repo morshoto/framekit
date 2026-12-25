@@ -143,6 +143,32 @@ npm trust github @morshoto/framekit \
   --yes
 ```
 
+## Refresh MCP directory listings
+
+1. After npm publication, run `npm view @morshoto/framekit@latest version repository bin engines`.
+   Check the repository owner against the maintainer in [glama.json](../glama.json)
+   and the [Glama schema](https://glama.ai/mcp/schemas/server.json).
+   Update the [stdio command](./getting-started.md), both READMEs and both
+   installation pages together. Run `node --test apps/docs/test/capabilities-guide.test.mjs`.
+2. Search [Glama](https://glama.ai/mcp/servers?query=framekit),
+   [MCP.so](https://mcp.so/search?q=framekit) and the
+   [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers?search=framekit)
+   by package and repository. Check the source before trusting a name match.
+   Record the URL, owner, version, command and discrepancies in the release issue.
+   Compare the [automatic npm mirror](https://data.jsdelivr.com/v1/package/npm/@morshoto/framekit)
+   separately from manual submissions and pending reviews.
+3. Fix upstream metadata first. Wait for automatic indexes to refresh. Only
+   with separate maintainer authorization, [claim or refresh](https://glama.ai/blog/2025-07-08-what-is-glamajson)
+   an existing record or submit a missing one after checking pending requests.
+   If blocked, record the lookup and next owner. Avoid duplicate submissions.
+4. Compare the public instructions with npm before running them. In an empty
+   directory with a fresh home and npm cache, run the displayed headless command
+   through a stdio client. Check the exact version in `initialize`, send
+   `notifications/initialized` and confirm `tools/list` includes
+   `headless.project.create`. Record sanitized results. Add a Glama backlink
+   only after the public page resolves to this repository and the command passes.
+   Discovery does not verify native support or authorize edits.
+
 ## Release flow
 
 1. **Merge the tagpr release PR** into `main` to ship a new version.

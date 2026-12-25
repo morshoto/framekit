@@ -10,7 +10,7 @@ Framekit は MCP 対応の AI エージェントによる動画編集を支援�
 - Final Cut Pro を開かずに、Framekit 管理のプロジェクトから MP4 とバージョン付き FCPXML 交換ファイルを出力できます。
 - Codex や Claude Code などの MCP クライアントから利用できます。
 
-**Framekit v0.3.2** はヘッドレス編集とファイル交換に対応しています。JavaScript API `@morshoto/framekit/fcpxml` では、[対応する FCPXML](./docs/testing.md#reviewed-fcpxml-occurrence-mapping) に含まれるクリップの対応付けを確認し、新しい保存先に書き出せます。復元用に以前のリビジョンを保管してください。
+**Framekit v0.3.4** はヘッドレス編集とファイル交換に対応しています。JavaScript API `@morshoto/framekit/fcpxml` では、[対応する FCPXML](./docs/testing.md#reviewed-fcpxml-occurrence-mapping) に含まれるクリップの対応付けを確認し、新しい保存先に書き出せます。復元用に以前のリビジョンを保管してください。
 
 このバージョンでは Workflow Extension を配布していません。Final Cut での読み込み、再生、編集、往復作業、Undo は未検証です。[機能の制約](./docs/architecture.md#headless-and-native-editing)を参照してください。
 
@@ -22,10 +22,12 @@ Node.js 20 以上を用意し、Codex のプラグインマーケットプレイ
 codex plugin marketplace add morshoto/framekit
 ```
 
-Codex の `/plugins` で **Framekit** をインストールし、新しい Codex セッションを開始します。公開パッケージを使うため、リポジトリのチェックアウトは不要です。公開後に v0.3.2 を指定する場合は、stdio 対応 MCP クライアントに次の起動コマンドを設定してください。
+Claude Code では[編集スキルとヘッドレス MCP サーバーをまとめてインストール](./docs/getting-started.md#connect-claude-code)できます。
+
+Codex の `/plugins` で **Framekit** をインストールし、新しい Codex セッションを開始します。公開パッケージを使うため、リポジトリのチェックアウトは不要です。v0.3.4 を指定する場合は、stdio 対応 MCP クライアントに次の起動コマンドを設定してください。
 
 ```sh
-npx -y @morshoto/framekit@0.3.2 mcp --headless
+npx -y @morshoto/framekit@0.3.4 mcp --headless
 ```
 
 ローカルメディアの読み込みと動画の書き出しには FFmpeg と ffprobe を用意してください。[インストールと他の MCP クライアントの設定](./docs/getting-started.md)を参照してください。
