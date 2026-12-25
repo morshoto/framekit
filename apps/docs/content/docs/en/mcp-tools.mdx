@@ -39,8 +39,8 @@ Edit the identified managed FCPXML artifact in the background and return its art
 | --- | --- | --- | --- |
 | `clipId` | `string` | no | — |
 | `name` | `string` | no | — |
-| `baseRevision` | `object` | no | — |
-| `artifactPath` | `string` | no | — |
+| `baseRevision` | `object` | yes | — |
+| `artifactPath` | `string` | yes | — |
 | `verification` | `object` | no | — |
 | `duration` | `number` | no | — |
 | `durationTime` | `object` | no | — |
@@ -55,7 +55,17 @@ Edit the identified managed FCPXML artifact in the background and return its art
 ```json
 {
   "tool": "artifact.edit",
-  "arguments": {}
+  "arguments": {
+    "type": "rename-clip",
+    "clipId": "<clipId>",
+    "name": "<name>",
+    "baseRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "artifactPath": "<artifactPath>"
+  }
 }
 ```
 
@@ -1433,9 +1443,9 @@ Edit the active Final Cut project and sequence identified by IDs and base revisi
 | --- | --- | --- | --- |
 | `clipId` | `string` | no | — |
 | `name` | `string` | no | — |
-| `baseRevision` | `object` | no | — |
-| `projectId` | `string` | no | — |
-| `sequenceId` | `string` | no | — |
+| `baseRevision` | `object` | yes | — |
+| `projectId` | `string` | yes | — |
+| `sequenceId` | `string` | yes | — |
 | `path` | `"headless" \| "headed"` | no | — |
 | `verification` | `object` | no | — |
 | `duration` | `number` | no | — |
@@ -1451,7 +1461,18 @@ Edit the active Final Cut project and sequence identified by IDs and base revisi
 ```json
 {
   "tool": "editor.timeline.edit",
-  "arguments": {}
+  "arguments": {
+    "type": "rename-clip",
+    "clipId": "<clipId>",
+    "name": "<name>",
+    "baseRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>"
+  }
 }
 ```
 
@@ -1575,6 +1596,7 @@ Save explicitly reviewed words for take comparison only. Use a current takeRevie
   "tool": "headless.analysis.review-speech",
   "arguments": {
     "projectId": "<projectId>",
+    "planRef": "<planRef>",
     "planDigest": "<planDigest>",
     "reviewed": true,
     "words": [
@@ -1584,8 +1606,7 @@ Save explicitly reviewed words for take comparison only. Use a current takeRevie
         "end": 1,
         "confidence": 0
       }
-    ],
-    "planRef": "<planRef>"
+    ]
   }
 }
 ```
@@ -1990,8 +2011,8 @@ Prepare a single-use headless caption preview bound to the reviewed decision pla
   "tool": "headless.decision.approved-preview-captions",
   "arguments": {
     "projectId": "<projectId>",
-    "planDigest": "<planDigest>",
-    "planRef": "<planRef>"
+    "planRef": "<planRef>",
+    "planDigest": "<planDigest>"
   }
 }
 ```
@@ -2026,9 +2047,9 @@ Prepare a single-use headless cut preview bound to the reviewed decision plan. F
   "tool": "headless.decision.approved-preview-cut",
   "arguments": {
     "projectId": "<projectId>",
+    "planRef": "<planRef>",
     "planDigest": "<planDigest>",
-    "candidateIndex": 0,
-    "planRef": "<planRef>"
+    "candidateIndex": 0
   }
 }
 ```
@@ -2062,8 +2083,8 @@ Prepare a single-use headless music preview bound to the reviewed decision plan.
   "tool": "headless.decision.approved-preview-music",
   "arguments": {
     "projectId": "<projectId>",
-    "planDigest": "<planDigest>",
-    "planRef": "<planRef>"
+    "planRef": "<planRef>",
+    "planDigest": "<planDigest>"
   }
 }
 ```
@@ -2159,8 +2180,8 @@ Preview reviewed basic captions in a Framekit-owned headless timeline without ex
   "tool": "headless.decision.preview-captions",
   "arguments": {
     "projectId": "<projectId>",
-    "planDigest": "<planDigest>",
-    "planRef": "<planRef>"
+    "planRef": "<planRef>",
+    "planDigest": "<planDigest>"
   }
 }
 ```
@@ -2195,9 +2216,9 @@ Preview one reviewed cut in a contiguous headless primary storyline without exec
   "tool": "headless.decision.preview-cut",
   "arguments": {
     "projectId": "<projectId>",
+    "planRef": "<planRef>",
     "planDigest": "<planDigest>",
-    "candidateIndex": 0,
-    "planRef": "<planRef>"
+    "candidateIndex": 0
   }
 }
 ```
@@ -2231,8 +2252,8 @@ Preview the exact reviewed music proposal in the Framekit-owned headless timelin
   "tool": "headless.decision.preview-music",
   "arguments": {
     "projectId": "<projectId>",
-    "planDigest": "<planDigest>",
-    "planRef": "<planRef>"
+    "planRef": "<planRef>",
+    "planDigest": "<planDigest>"
   }
 }
 ```
@@ -2828,69 +2849,24 @@ Recheck current artifact bytes against a historical headless render record. This
 
 ### `headless.rough-cut.execute`
 
-Execute an explicitly approved semantic rough-cut plan and its digest-bound Timeline IR operations headlessly, verify MP4 output, and optionally write equivalent editable FCPXML. Recorded in persisted rough-cut execution history, not in the headless.evidence same-process ledger.
+Execute a reviewed rough cut. For guided previews send only planDigest and approved in the same session. False cancels. True commits after render and XML verification. Native handoff requires separate approval. Full plan replay remains available.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
-| `projectId` | `string` | yes | — |
-| `sequenceId` | `string` | yes | — |
-| `plan` | `object` | yes | — |
-| `operations` | `unknown[]` | no | Ordered Timeline IR edit operations included in the preview and bound into planDigest. |
-| `sourceAudioPolicy` | `"preserve-and-mix"` | no | Retain source audio and mix registered audio/music occurrences using their configured gain. |
-| `render` | `object` | yes | — |
-| `fcpxml` | `object` | no | — |
 | `approved` | `boolean` | yes | — |
 | `planDigest` | `string` | yes | — |
+| `projectId` | `string` | no | — |
+| `sequenceId` | `string` | no | — |
+| `plan` | `object` | no | — |
+| `operations` | `unknown[]` | no | Ordered Timeline IR edit operations included in the preview and bound into planDigest. |
+| `sourceAudioPolicy` | `"preserve-and-mix"` | no | Retain source audio and mix registered audio/music occurrences using their configured gain. |
+| `render` | `object` | no | — |
+| `fcpxml` | `object` | no | — |
 
 ```json
 {
   "tool": "headless.rough-cut.execute",
   "arguments": {
-    "projectId": "<projectId>",
-    "sequenceId": "<sequenceId>",
-    "plan": {
-      "planner": {
-        "id": "<id>",
-        "version": 0
-      },
-      "revision": {
-        "id": "<id>",
-        "sequence": 0,
-        "timestamp": "<timestamp>"
-      },
-      "query": {},
-      "shots": [
-        {
-          "order": 1,
-          "sourceIdentity": {
-            "mediaId": "<mediaId>",
-            "source": "<source>"
-          },
-          "range": {
-            "start": "<start>",
-            "end": "<end>"
-          },
-          "confidence": 0,
-          "matchedProperties": [
-            "<matchedPropertiesItem>"
-          ],
-          "rationale": "<rationale>"
-        }
-      ],
-      "warnings": [
-        "<warningsItem>"
-      ]
-    },
-    "render": {
-      "outputPath": "<outputPath>",
-      "format": "mp4",
-      "width": 1,
-      "height": 1,
-      "frameRate": {
-        "value": "<value>",
-        "timescale": "<timescale>"
-      }
-    },
     "approved": false,
     "planDigest": "<planDigest>"
   }
@@ -2899,66 +2875,31 @@ Execute an explicitly approved semantic rough-cut plan and its digest-bound Time
 
 ### `headless.rough-cut.preview`
 
-Preview a semantic rough-cut plan and a bounded storyboard; the digest binds the plan and operations without mutating the timeline.
+Start with guided for a brief and authorized footage. Creates a fresh local project and registers sources. Review shots, warnings, storyboard and outputs before approval. Or preview an existing digest-bound plan without changing its timeline.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
-| `projectId` | `string` | yes | — |
-| `sequenceId` | `string` | yes | — |
-| `plan` | `object` | yes | — |
+| `guided` | `object` | no | — |
+| `projectId` | `string` | no | — |
+| `sequenceId` | `string` | no | — |
+| `plan` | `object` | no | — |
 | `operations` | `unknown[]` | no | Ordered Timeline IR edit operations included in the preview and bound into planDigest. |
 | `sourceAudioPolicy` | `"preserve-and-mix"` | no | Retain source audio and mix registered audio/music occurrences using their configured gain. |
-| `render` | `object` | yes | — |
+| `render` | `object` | no | — |
 | `fcpxml` | `object` | no | — |
 
 ```json
 {
   "tool": "headless.rough-cut.preview",
   "arguments": {
-    "projectId": "<projectId>",
-    "sequenceId": "<sequenceId>",
-    "plan": {
-      "planner": {
-        "id": "<id>",
-        "version": 0
-      },
-      "revision": {
-        "id": "<id>",
-        "sequence": 0,
-        "timestamp": "<timestamp>"
-      },
-      "query": {},
-      "shots": [
-        {
-          "order": 1,
-          "sourceIdentity": {
-            "mediaId": "<mediaId>",
-            "source": "<source>"
-          },
-          "range": {
-            "start": "<start>",
-            "end": "<end>"
-          },
-          "confidence": 0,
-          "matchedProperties": [
-            "<matchedPropertiesItem>"
-          ],
-          "rationale": "<rationale>"
-        }
+    "guided": {
+      "brief": "<brief>",
+      "name": "<name>",
+      "sources": [
+        "<sourcesItem>"
       ],
-      "warnings": [
-        "<warningsItem>"
-      ]
-    },
-    "render": {
-      "outputPath": "<outputPath>",
-      "format": "mp4",
-      "width": 1,
-      "height": 1,
-      "frameRate": {
-        "value": "<value>",
-        "timescale": "<timescale>"
-      }
+      "videoPath": "<videoPath>",
+      "xmlPath": "<xmlPath>"
     }
   }
 }
@@ -3049,24 +2990,34 @@ Preview adding a searched or imported music bed with placement, gain, and fades;
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
-| `baseRevision` | `object` | no | — |
-| `occurrenceId` | `string` | no | — |
+| `baseRevision` | `object` | yes | — |
+| `occurrenceId` | `string` | yes | — |
 | `duration` | `number` | no | — |
-| `targetLane` | `integer` | no | — |
+| `targetLane` | `integer` | yes | — |
 | `gainDb` | `number` | no | — |
 | `fadeIn` | `number` | no | — |
 | `fadeOut` | `number` | no | — |
 | `ducking` | `object` | no | — |
 | `verification` | `object` | no | — |
 | `mediaId` | `string` | no | — |
-| `placement` | `"append" \| "insert"` | no | — |
+| `placement` | `"append" \| "insert"` | yes | — |
 | `import` | `object` | no | — |
 | `start` | `number` | no | — |
 
 ```json
 {
   "tool": "music.add",
-  "arguments": {}
+  "arguments": {
+    "baseRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "occurrenceId": "<occurrenceId>",
+    "targetLane": -9007199254740991,
+    "mediaId": "<mediaId>",
+    "placement": "append"
+  }
 }
 ```
 
@@ -3093,24 +3044,34 @@ Preview adding a searched or imported music bed without mutating the timeline.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
-| `baseRevision` | `object` | no | — |
-| `occurrenceId` | `string` | no | — |
+| `baseRevision` | `object` | yes | — |
+| `occurrenceId` | `string` | yes | — |
 | `duration` | `number` | no | — |
-| `targetLane` | `integer` | no | — |
+| `targetLane` | `integer` | yes | — |
 | `gainDb` | `number` | no | — |
 | `fadeIn` | `number` | no | — |
 | `fadeOut` | `number` | no | — |
 | `ducking` | `object` | no | — |
 | `verification` | `object` | no | — |
 | `mediaId` | `string` | no | — |
-| `placement` | `"append" \| "insert"` | no | — |
+| `placement` | `"append" \| "insert"` | yes | — |
 | `import` | `object` | no | — |
 | `start` | `number` | no | — |
 
 ```json
 {
   "tool": "music.add.preview",
-  "arguments": {}
+  "arguments": {
+    "baseRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "occurrenceId": "<occurrenceId>",
+    "targetLane": -9007199254740991,
+    "mediaId": "<mediaId>",
+    "placement": "append"
+  }
 }
 ```
 
@@ -3675,7 +3636,11 @@ Apply one supported edit after editing.route confirms the required capabilities;
 ```json
 {
   "tool": "timeline.edit",
-  "arguments": {}
+  "arguments": {
+    "type": "rename-clip",
+    "clipId": "<clipId>",
+    "name": "<name>"
+  }
 }
 ```
 

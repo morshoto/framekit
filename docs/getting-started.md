@@ -709,6 +709,29 @@ or overlaps that prevent rendering, and for unsupported-timeline or dissolve
 FCPXML preflight failures on timelines with transitions. Review these before
 committing; an empty list does not guarantee every render or export will succeed.
 
+### From a brief to an editable cut
+
+Call `headless.rough-cut.preview` with the `guided` form shown in tool
+discovery. Supply the brief, project name, authorized local files or folders,
+and new MP4 and FCPXML paths. The server creates a fresh project and registers
+sources. Review the proposed ranges, warnings, storyboard availability and
+outputs with the user. Without matching analyzed ranges, whole clips are a
+review proposal only. Source audio is preserved.
+
+Follow `next.tool` with `next.arguments` in the same server session. Add
+`approved: true` only after explicit edit approval or `approved: false` to
+cancel. The server keeps the last 32 pending guided previews. A restart,
+expired review or changed input requires a fresh preview. Cancellation leaves
+the registered project at its prior revision. Inspect output files before
+retrying an interrupted render or export.
+
+Stop at `local-complete` for local work. Supplying `targetLibraryPath` offers
+a separate publish preview. Review its destination, source proof and foreground
+effects before requesting explicit dispatch approval. Follow the job ID and
+request separate approval for headed verification when prompted. Pending or
+failed jobs do not prove delivery. Never repeat an uncertain dispatch or use a
+UI fallback. Only `nativeVerified: true` reports matching native readback.
+
 For render-only rough cuts, call `headless.rough-cut.preview` with the project,
 sequence, semantic plan, and `render` parameters, omitting `fcpxml`. The preview
 reports FCPXML as `not-requested`. Execute the same request with `approved: true`
