@@ -932,7 +932,7 @@ export class FinalCutProjectPublisher {
       );
       // Readback proves delivery, never receiver quiescence or writer exclusion.
       const verified = await this.markVerified(job, result);
-      if (verified.state === "verified") await removeCompletedImportArtifact(runtime).catch(() => undefined);
+      if (verified.state === "verified") await removeCompletedImportArtifact(runtime);
       return verified;
     } catch (error) {
       job.state = "verification-pending";
@@ -953,6 +953,7 @@ export class FinalCutProjectPublisher {
     delete job.error;
 
     try {
+      reconcilePublishJob(job, this.publishJobRuntime.get(job.jobId));
       await this.persistVerifiedPublishJob(job);
       this.persistPublishJob(job);
     } catch (error) {
@@ -961,6 +962,7 @@ export class FinalCutProjectPublisher {
       job.retryable = true;
       delete job.createdTarget;
       delete job.result;
+      reconcilePublishJob(job, this.publishJobRuntime.get(job.jobId));
       job.error = {
         code: "FINAL_CUT_PUBLISH_JOB_PERSISTENCE_FAILED",
         message: error instanceof Error ? error.message : String(error),
@@ -1112,8 +1114,8 @@ export class FinalCutProjectPublisher {
       runtime.importAttempted = false;
       throw error;
     }
-    context?.onDispatch();
     markReservationDispatchAttempt(runtime);
+    context?.onDispatch();
   }
 
   private persistPublishJob(job: FinalCutProjectPublishJob): void {
@@ -1453,7 +1455,10 @@ function markReservationDispatchAttempt(runtime: PublishJobRuntime): void {
     if (reservation.reservationId !== runtime.reservationId || reservation.phase !== "reserved") {
       throw new Error("PUBLISH_TARGET_LIBRARY_RESERVED: reservation changed before dispatch");
     }
-    const content = Buffer.from(JSON.stringify({ ...reservation, phase: "dispatch-attempted" }));
+    const content = Buffer.from(JSON.stringify({
+      ...reservation, phase: "dispatch-attempted",
+      jobId: runtime.dispatch?.jobId, dispatchId: runtime.dispatch?.dispatchId,
+    }));
     ftruncateSync(fd, 0);
     let written = 0;
     while (written < content.length) {
