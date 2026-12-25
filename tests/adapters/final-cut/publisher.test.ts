@@ -1742,8 +1742,11 @@ async function verifyRestart(empty: boolean, opening?: "active" | "inactive" | "
     assert.equal(deliveryCalls, 1);
     if (opening === "wrong") {
       assert.match(pending.error?.message ?? "", /TARGET_MISMATCH/);
-      assert.equal(pending.nextAction, "confirm-verification");
+      assert.equal(pending.nextAction, "status");
       assert.equal(pending.retryable, false);
+      const blocked = await firstPublisher.executePublishJob(prepared.jobId, true, true);
+      assert.deepEqual(blocked, pending);
+      assert.equal(deliveryCalls, 1);
       assert.equal(pending.dispatchError, undefined);
       assert.equal(pending.delivery?.status, "dispatched");
       return;

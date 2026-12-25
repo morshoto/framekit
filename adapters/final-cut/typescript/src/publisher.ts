@@ -483,6 +483,12 @@ export class FinalCutProjectPublisher {
     // Once a dispatch may have occurred, unavailable providers must never
     // transition the job back to a state that can dispatch again.
     if (job.state === "verification-pending") {
+      if (job.handoff.automaticOpening && job.delivery && !job.observedTarget) {
+        // An acknowledged delivery alone cannot establish what was opened.
+        job.nextAction = "status";
+        job.retryable = false;
+        return clonePublishJob(job);
+      }
       if (!confirmVerification) {
         job.nextAction = "confirm-verification";
         job.retryable = false;
@@ -603,9 +609,10 @@ export class FinalCutProjectPublisher {
         return this.markAwaitingFinalCut(job, normalized.code, normalized.message);
       }
       job.state = "verification-pending";
-      job.nextAction = "retry";
-      job.retryable = true;
-      job.dispatchError = structuredClone(normalized);
+      // Once delivery is acknowledged, opening errors never authorize another import.
+      job.nextAction = runtime.delivery ? "status" : "retry";
+      job.retryable = !runtime.delivery;
+      if (!runtime.delivery) job.dispatchError = structuredClone(normalized);
       job.error = normalized;
       this.persistPublishJob(job);
       return clonePublishJob(job);
@@ -721,7 +728,7 @@ export class FinalCutProjectPublisher {
   private async openDeliveredProject(
     path: string, identity: { projectName: string; sequenceName: string },
     before: PublishBaseline, opener: ImportedProjectOpener,
-  ): Promise<void> {
+  ): Promise<FinalCutProjectPublishTargetBinding> {
     await opener.activate();
     const deadline = Date.now() + this.verificationTimeoutMs;
     let bound: FinalCutProjectPublishTargetBinding;
@@ -743,7 +750,7 @@ export class FinalCutProjectPublisher {
     let opened = false;
     for (;;) {
       const live = await readPublishBaseline(this.liveState!, path, false);
-      if (live.project && live.sequence && isImportedProject(live, identity, before, bound)) return;
+      if (live.project && live.sequence && isImportedProject(live, identity, before, bound)) return bound;
       if (live.project?.id !== before.project?.id || live.sequence?.id !== before.sequence?.id) {
         throw new Error("FINAL_CUT_PUBLISH_TARGET_MISMATCH: unexpected active timeline during opening");
       }
@@ -854,7 +861,9 @@ export class FinalCutProjectPublisher {
       this.persistRuntimeForJob(publishJob, runtime);
       if (publishJob) {
         if (publishJob.handoff.automaticOpening && this.projectOpener && targetLibraryPath) {
-          await this.openDeliveredProject(targetLibraryPath, identity, beforeLive, this.projectOpener);
+          publishJob.observedTarget = structuredClone(
+            await this.openDeliveredProject(targetLibraryPath, identity, beforeLive, this.projectOpener),
+          );
         }
         return undefined;
       }
@@ -927,7 +936,15 @@ export class FinalCutProjectPublisher {
         this.verificationTimeoutMs,
         this.pollIntervalMs,
       );
-      job.observedTarget = structuredClone(verifiedTarget.targetBinding);
+      const opened = job.observedTarget;
+      const current = verifiedTarget.targetBinding;
+      if (job.handoff.automaticOpening && (!opened || !opened.libraryPath || !current.libraryPath
+        || normalizeLibraryPath(opened.libraryPath) !== normalizeLibraryPath(current.libraryPath)
+        || opened.libraryId !== current.libraryId || opened.eventId !== current.eventId
+        || opened.projectId !== current.projectId || opened.sequenceId !== current.sequenceId)) {
+        throw new Error("FINAL_CUT_PUBLISH_TARGET_MISMATCH: cannot verify the same automatically opened target");
+      }
+      job.observedTarget = structuredClone(current);
       this.persistPublishJob(job);
       await assertSourceMediaUnchanged(runtime.sourceMediaDigests);
       const semanticReadback = await this.readAndVerifyCanonicalTarget(
