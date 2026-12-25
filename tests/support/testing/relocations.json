@@ -3074,9 +3074,6 @@
   },
   "recordedAtCommit": "37a92fa1",
   "addedTestNames": {
-    "tests/integration/publisher.test.ts": [
-      "\"fresh library imports once from an explicitly empty Final Cut session\""
-    ],
     "tests/integration/editor-first-routing.test.ts": [
       "\"discovery preflights Final Cut before a video rough cut and preserves job identity\""
     ],
@@ -3377,6 +3374,7 @@
       "\"speech binding rejects malformed or misleading VAD coverage\""
     ],
     "tests/integration/publisher.test.ts": [
+      "\"fresh library imports once from an explicitly empty Final Cut session\"",
       "\"a delayed sender cannot be overwritten by a stale publisher\"",
       "\"interruption before the marker never promotes an unrelated target\"",
       "\"a local rejection before dispatch survives restart\"",
