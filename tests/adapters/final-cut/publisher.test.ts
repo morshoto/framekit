@@ -697,7 +697,7 @@ test("FCPXML publisher recovers a dead reservation only when its target is absen
   });
 
   assert.equal(result.verified, true);
-  await assert.rejects(readFile(reservationPath), { code: "ENOENT" });
+  assert.match(await readFile(reservationPath, "utf8"), /dispatch-attempted/);
 });
 
 test("FCPXML publisher allows only one process to recover a stale library reservation", async () => {
@@ -2423,11 +2423,14 @@ test("direct publish exposes dispatch evidence while readback is pending", async
   const targetLibraryPath = join(directory, "Pending.fcpbundle");
   const source = '<fcpxml version="1.11"><library><event><project name="Pending"><sequence name="Main" /></project></event></library></fcpxml>';
   await writeFile(sourcePath, source);
+  const publishJobsDirectory = join(directory, "jobs");
+  let dispatchRecord: string | undefined;
   let calls = 0;
   const publisher = createPublisherForTest({
-    enabled: true, sourcePath, verificationTimeoutMs: 0, pollIntervalMs: 0,
+    enabled: true, sourcePath, publishJobsDirectory, verificationTimeoutMs: 0, pollIntervalMs: 0,
     documentDelivery: { deliverFcpxml: async () => {
       calls++;
+      dispatchRecord = (await readdir(publishJobsDirectory)).find(name => name.endsWith(".json"));
       return { status: "dispatched", route: "background-document-open", attempted: true, imported: false, requestedActivates: false, activation: "preserved", ui: "unknown", target: { requestedLibraryLocation: targetLibraryPath, guarantee: "requested-unverified" } };
     } },
     targetBinding: async () => ({ projectId: "observed-project", sequenceId: "observed-sequence", libraryPath: targetLibraryPath }),
@@ -2446,6 +2449,7 @@ test("direct publish exposes dispatch evidence while readback is pending", async
   } catch (caught) { error = caught as Error; }
   const jobId = error?.message.match(/publish job ([\w-]+)/)?.[1];
   assert.ok(jobId);
+  assert.equal(dispatchRecord, jobId + ".json");
   const job = publisher.getPublishJob(jobId);
   assert.equal(job.state, "verification-pending");
   assert.equal(job.delivery?.status, "dispatched");
@@ -2585,5 +2589,26 @@ test("interrupted readback pins the observed destination across restart", async 
   assert.equal(conflict.error?.code, "PUBLISH_OBSERVED_TARGET_CHANGED");
   assert.deepEqual(conflict.observedTarget, pending.observedTarget);
   assert.equal((await createPublisherForTest(f.options).verifyPublishJob(id)).state, "verified");
+  assert.equal(f.deliveryCalls(), 1);
+});
+
+test("restart rejects mismatched dispatch bindings and legacy replay states", async () => {
+  const f = await createCheckpointFailureFixture("publish-corrupt-");
+  await f.publisher.executePublishJob(f.job.jobId, true);
+  const path = join(f.publishJobsDirectory, f.job.jobId + ".json");
+  const bytes = await readFile(path, "utf8");
+  for (const key of ["jobId", "route", "artifactDigest", "importedDigest", "targetLibraryPath", "targetReservationId", "dispatchId"]) {
+    const record = JSON.parse(bytes);
+    record.runtime.dispatch[key] = "different";
+    await writeFile(path, JSON.stringify(record));
+    assert.throws(() => createPublisherForTest(f.options), /PUBLISH_JOB_STORE_INVALID/, key);
+  }
+  const legacy = JSON.parse(bytes);
+  delete legacy.runtime.dispatch;
+  delete legacy.runtime.importAttempted;
+  delete legacy.job.reconciliation;
+  legacy.job.state = "awaiting-final-cut";
+  await writeFile(path, JSON.stringify(legacy));
+  assert.throws(() => createPublisherForTest(f.options), /PUBLISH_JOB_STORE_INVALID/);
   assert.equal(f.deliveryCalls(), 1);
 });
