@@ -5830,3 +5830,37 @@ test("guided rough-cut carries a brief through review, cancellation, stale input
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("guided rough-cut discovers footage, follows brief order and binds optional native preview", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-guided-publish-"));
+  const footage = join(directory, "footage");
+  const { client, transport } = await connectProductionClient(dirname(fileURLToPath(import.meta.url)), {
+    ...Object.fromEntries(Object.entries(process.env).filter((item): item is [string, string] => item[1] !== undefined)),
+    FRAMEKIT_EDITOR: "final-cut-live", FRAMEKIT_AUTO_CONNECT: "0", FRAMEKIT_FINAL_CUT_HEADLESS: "1",
+    FRAMEKIT_FINAL_CUT_NATIVE_WRITES: "0", FRAMEKIT_FINAL_CUT_SOCKET: join(directory, "missing.sock"),
+    FRAMEKIT_FCPXML_PATH: join(directory, "missing.fcpxml"), FRAMEKIT_STATE_DIR: join(directory, "state"),
+  });
+  try {
+    await execFileAsync(process.execPath, ["scripts/generate-headless-render-fixtures.mjs", footage]);
+    const guided = { brief: "Start with green, then blue, then red", name: "Three shots", sources: [footage],
+      width: 320, height: 180, fps: 30, videoPath: join(directory, "cut.mp4"), xmlPath: join(directory, "cut.fcpxml"),
+      targetLibraryPath: join(directory, "Disposable.fcpbundle") };
+    const review = payload(await client.callTool({ name: "headless.rough-cut.preview", arguments: { guided } }));
+    assert.deepEqual(review.plan.shots.map((shot: any) => shot.sourceIdentity.source.split("/").pop()),
+      ["fixture-green-1320hz.mp4", "fixture-blue-880hz.mp4", "fixture-red-440hz.mp4"]);
+    const local = payload(await client.callTool({ name: review.next.tool, arguments: { ...review.next.arguments, approved: true } }));
+    assert.equal(local.status, "local-complete");
+    assert.equal(local.next.tool, "artifact.publish.preview");
+    const prepare = () => client.callTool({ name: local.next.tool, arguments: local.next.arguments });
+    const prepared = payload(await prepare());
+    assert.equal(prepared.sourceProof.planDigest, review.planDigest);
+    assert.equal(prepared.sourceProof.renderId, local.render.renderId);
+    assert.equal(prepared.nativeVerified, false);
+    assert.deepEqual(prepared.next.arguments, { jobId: prepared.jobId });
+    assert.equal((await client.callTool({ name: prepared.next.tool, arguments: prepared.next.arguments })).isError, true);
+    await writeFile(guided.xmlPath, "changed");
+    assert.equal((await prepare()).isError, true);
+  } finally {
+    await client.close(); await transport.close(); await rm(directory, { recursive: true, force: true });
+  }
+});
