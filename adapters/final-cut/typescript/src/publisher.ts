@@ -643,40 +643,44 @@ export class FinalCutProjectPublisher {
       identity,
       ...(targetLibraryPath ? { targetLibraryPath } : {}),
     };
+    const job: FinalCutProjectPublishJob = {
+      jobId: `publish-job-${randomUUID()}`,
+      state: "verification-pending",
+      nextAction: "retry",
+      retryable: true,
+      executionMode: "headed-only",
+      sourceTransactionId: request.sourceTransactionId,
+      sourcePath: this.sourcePath ?? request.artifactPath,
+      sourceTarget: { kind: "artifact", artifactPath: this.sourcePath ?? request.artifactPath },
+      artifactDigest: request.artifactDigest,
+      ...(targetLibraryPath ? { targetLibraryPath } : {}),
+      projectName: identity.projectName,
+      sequenceName: identity.sequenceName,
+      confirmationRequired: false,
+      handoff: {
+        mode: "headed-only",
+        route: this.publishRoute,
+        backgroundSupported: false,
+        reason: "A direct publish may have reached Final Cut; verify this job before another import so its target reservation remains protected.",
+      },
+    };
+    this.publishJobRuntime.set(job.jobId, runtime);
     try {
-      const result = await this.importAndVerify({ ...request, ...(targetLibraryPath ? { targetLibraryPath } : {}) }, source, identity, beforeLive, runtime);
+      const result = await this.importAndVerify({ ...request, ...(targetLibraryPath ? { targetLibraryPath } : {}) },
+        source, identity, beforeLive, runtime, job);
       if (!result) throw new Error("FINAL_CUT_PUBLISH_VERIFICATION_PENDING: separate verification is required");
-      return result;
+      const verified = await this.markVerified(job, result);
+      if (!verified.result) throw new Error(verified.error?.message);
+      return verified.result;
     } catch (error) {
-      if (!runtime.importAttempted) throw error;
-
+      if (!runtime.importAttempted) {
+        if (this.publishJobs.has(job.jobId)) this.markFailed(job, error);
+        else this.publishJobRuntime.delete(job.jobId);
+        throw error;
+      }
       const normalized = publishError(error);
-      const job: FinalCutProjectPublishJob = {
-        jobId: `publish-job-${randomUUID()}`,
-        state: "verification-pending",
-        nextAction: "retry",
-        retryable: true,
-        executionMode: "headed-only",
-        sourceTransactionId: request.sourceTransactionId,
-        sourcePath: this.sourcePath ?? request.artifactPath,
-        sourceTarget: { kind: "artifact", artifactPath: this.sourcePath ?? request.artifactPath },
-        artifactDigest: request.artifactDigest,
-        ...(targetLibraryPath ? { targetLibraryPath } : {}),
-        projectName: identity.projectName,
-        sequenceName: identity.sequenceName,
-        confirmationRequired: false,
-        ...(runtime.delivery ? { delivery: structuredClone(runtime.delivery) } : {}),
-        ...(!runtime.delivery ? { dispatchError: structuredClone(normalized) } : {}),
-        ...(runtime.observedTarget ? { observedTarget: structuredClone(runtime.observedTarget) } : {}),
-        handoff: {
-          mode: "headed-only",
-          route: this.publishRoute,
-          backgroundSupported: false,
-          reason: "A direct publish may have reached Final Cut; verify this job before another import so its target reservation remains protected.",
-        },
-        error: normalized,
-      };
-      this.publishJobRuntime.set(job.jobId, runtime);
+      job.error = normalized;
+      if (!runtime.delivery) job.dispatchError = structuredClone(normalized);
       this.persistPublishJob(job);
       throw new Error(`FINAL_CUT_PUBLISH_VERIFICATION_PENDING: publish job ${job.jobId} retained the target reservation; inspect with artifact.publish.status and resume with artifact.publish.execute (${normalized.message})`);
     }
@@ -824,7 +828,7 @@ export class FinalCutProjectPublisher {
       if (runtime) runtime.delivery = delivery;
       if (publishJob) publishJob.delivery = structuredClone(delivery);
       this.persistRuntimeForJob(publishJob, runtime);
-      if (publishJob) return undefined;
+      if (!request.confirmVerification) return undefined;
       const verifiedTarget = await waitForImportedProject(
         this.liveState,
         async (targetPath, targetIdentity) => {
@@ -836,7 +840,10 @@ export class FinalCutProjectPublisher {
         this.verificationTimeoutMs,
         this.pollIntervalMs,
       );
-      if (runtime) runtime.observedTarget = structuredClone(verifiedTarget.targetBinding);
+      if (publishJob) {
+        publishJob.observedTarget = structuredClone(verifiedTarget.targetBinding);
+        this.persistPublishJob(publishJob);
+      }
       await assertSourceMediaUnchanged(sourceMediaDigests);
       const semanticReadback = await this.readAndVerifyCanonicalTarget(
         expectedSnapshot,
@@ -856,7 +863,6 @@ export class FinalCutProjectPublisher {
         semanticReadback,
         sourceMediaDigests,
       );
-      if (runtime) await releaseTargetLibraryReservation(runtime);
       completed = true;
       return result;
     } catch (error) {

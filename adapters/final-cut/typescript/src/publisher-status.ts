@@ -14,7 +14,25 @@ export function normalizePersistedPublishJob(value: unknown, filename: string): 
     throw new Error("PUBLISH_JOB_STORE_INVALID: invalid publish job record");
   }
   if (job.state === "verification-pending" && !persisted.runtime) throw new Error("PUBLISH_JOB_STORE_INVALID: pending job is missing recovery state");
-  if (persisted.runtime?.importAttempted === true && job.state !== "verification-pending" && job.state !== "verified") throw new Error("PUBLISH_JOB_STORE_INVALID: spent import has a re-dispatchable state");
+  const runtime = persisted.runtime;
+  const dispatch = runtime?.dispatch;
+  const spent = runtime?.importAttempted || dispatch || runtime?.delivery || job.delivery || job.dispatchError
+    || job.observedTarget || job.createdTarget || job.result || job.reconciliation?.dispatchId;
+  if (spent && job.state !== "verification-pending" && job.state !== "verified") {
+    throw new Error("PUBLISH_JOB_STORE_INVALID: spent import has a re-dispatchable state");
+  }
+  if (dispatch && (!runtime.importAttempted || dispatch.jobId !== job.jobId
+    || typeof dispatch.dispatchId !== "string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(dispatch.dispatchId)
+    || dispatch.route !== job.handoff.route || dispatch.artifactDigest !== job.artifactDigest
+    || dispatch.importedDigest !== runtime.importedDigest || dispatch.targetReservationId !== runtime.reservationId
+    || dispatch.targetLibraryPath !== runtime.targetLibraryPath || dispatch.targetLibraryPath !== job.targetLibraryPath
+    || typeof dispatch.senderSettled !== "boolean" || runtime.identity?.projectName !== job.projectName
+    || runtime.identity?.sequenceName !== job.sequenceName
+    || dispatch.dispatchId !== job.reconciliation?.dispatchId
+    || dispatch.nativeReservationId !== job.reconciliation?.nativeReservationId
+    || dispatch.targetReservationId !== job.reconciliation?.targetReservationId)) {
+    throw new Error("PUBLISH_JOB_STORE_INVALID: conflicting publish dispatch evidence");
+  }
   if (job.state === "verified" && !isVerifiedPublishJob(job, job.jobId)) throw new Error("PUBLISH_JOB_STORE_INVALID: verified job is missing consistent native target proof");
   job.handoff.route ??= "background-document-open";
   if (job.handoff.route !== "background-document-open" && job.handoff.route !== "headed-apple-event") throw new Error("PUBLISH_JOB_STORE_INVALID: invalid publish route");
