@@ -3144,6 +3144,7 @@
       "\"support report discovers configured media tools without running them\""
     ],
     "tests/documentation/check-docs.test.mjs": [
+      "\"awesome-mcp-servers patch adds one local server in repository order\"",
       "`${file} shows the source, result and approval prompt before setup`",
       "`${file} links release evidence for its pinned headless server`",
       "\"both README entry points lead to the verified example and onboarding\"",
