@@ -9,6 +9,9 @@ Use this skill for a video or rough-cut request using local media, or when the
 user asks to inspect or work with Final Cut Pro through Framekit MCP. For the
 repeatable production run, follow the [Codex video production runbook](../../references/tests/codex-video-production-e2e.md).
 
+If a required tool is missing, stop and ask the user to connect the Framekit MCP server before retrying.
+Check the available tools again in a new session. Never substitute shell edits.
+
 The plugin starts offline. It ships no native extension. Use the
 headless workflow for rendered video and versioned FCPXML. Live inspection,
 import, editing and native Undo remain unverified for this release.

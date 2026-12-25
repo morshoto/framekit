@@ -1280,6 +1280,13 @@ published MCP server runs through `npx` and needs no repository checkout or
 manual `codex mcp add` command. The plugin can also be installed from its
 marketplace with `codex plugin add framekit@framekit`.
 
+The plugin lives in the current Codex profile. Start a new session and
+invoke `$framekit`. To refresh the Git source, run
+`codex plugin marketplace upgrade framekit`, then remove and reinstall
+with `codex plugin remove framekit@framekit` and
+`codex plugin add framekit@framekit`. To uninstall, stop after removal.
+To forget the source too, run `codex plugin marketplace remove framekit`.
+
 ### Diagnostics for separate native builds
 
 Skip this section for v0.3.2 through v0.3.4. For a version that distributes a signed
@@ -1298,7 +1305,36 @@ operation's capability before use.
 
 ## Connect Claude Code
 
-Register the published package as a user-scoped stdio server:
+Install the same editing skill as [Codex](#connect-codex) for your user
+across projects. Both plugins need a client with plugin support, Git for
+the repository marketplace, Node.js 20+ with `npx` for the published server,
+and FFmpeg and ffprobe for media work. No development checkout is required.
+
+```sh
+claude plugin marketplace add morshoto/framekit --scope user
+claude plugin install framekit@framekit --scope user
+claude plugin details framekit@framekit
+```
+
+Restart Claude Code and invoke `/framekit:framekit`. Try “Show me the shots
+for a grind-then-pour coffee reel before rendering an MP4.” Review the
+exact preview and output settings before approving execution.
+
+To update, run `claude plugin marketplace update framekit` followed by
+`claude plugin update framekit@framekit --scope user`. To remove, run
+`claude plugin uninstall framekit@framekit --scope user` and optionally
+`claude plugin marketplace remove framekit`. Restart after changes.
+
+### Skill and server setup
+
+The skill guides tool selection and approval. Both plugins also register
+the headless MCP server that provides the tools. MCP registration alone does not install the skill.
+Avoid registering a second server if the plugin already supplies it.
+If a required tool is absent, stop, check `codex mcp list` or `claude mcp list`,
+restore the connection and check again in a new session. Neither plugin
+installs the Workflow Extension or grants native editing permission.
+
+For tools alone, register the published package as a user-scoped stdio server:
 
 ```sh
 claude mcp add --env FRAMEKIT_EDITOR=final-cut-live \

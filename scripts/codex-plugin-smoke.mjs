@@ -5,12 +5,13 @@ import os from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { verifyInstalledPlugin } from "./verify-installed-plugin.mjs";
 
 const exec = promisify(execFile);
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const codex = process.env.CODEX_BIN ?? "codex";
 const codexHome = await mkdtemp(join(os.tmpdir(), "framekit-codex-plugin-"));
-const environment = { ...process.env, CODEX_HOME: codexHome };
+const environment = { ...process.env, HOME: codexHome, CODEX_HOME: codexHome };
 const CODEX_TIMEOUT_MS = 30_000;
 
 const packageManifest = JSON.parse(await readFile(join(repository, "package.json"), "utf8"));
@@ -27,6 +28,7 @@ try {
   const installResult = await runCodex(["plugin", "add", "framekit@framekit", "--json"]);
   assert.equal(installResult.pluginId, "framekit@framekit");
   assert.equal(installResult.version, expectedVersion);
+  await verifyInstalledPlugin(installResult.installedPath);
 
   const servers = await runCodex(["mcp", "list", "--json"]);
   assert.ok(Array.isArray(servers));
@@ -50,7 +52,7 @@ try {
 async function runCodex(args) {
   try {
     const { stdout } = await exec(codex, args, {
-      cwd: repository,
+      cwd: codexHome,
       env: environment,
       maxBuffer: 10 * 1024 * 1024,
       timeout: CODEX_TIMEOUT_MS,
