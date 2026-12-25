@@ -512,7 +512,15 @@ that evidence remains unverified and does not include a created target or
 verified result. An unacknowledged import attempt retains its `dispatchError`
 even if a later verification produces a different error. A pending job may
 report an `observedTarget` after matching live identity; that observation alone
-is not semantic verification. A second,
+is not semantic verification. On restart, inspect the same job with
+`artifact.publish.status`. Its `reconciliation` distinguishes local rejection
+before dispatch, ambiguous dispatch, acknowledgment and verified delivery.
+Match the dispatch and reservation IDs to the guarded attempt when available.
+A missing marker in a pending legacy record leaves the outcome uncertain.
+Retain the reservation and inspect missing evidence. Neither sender settlement
+nor verified delivery establishes receiver terminality or excludes late or
+legacy writers. There is no automatic release or recovery authorization.
+When the guard permits verification, a second,
 explicit confirmation on the same job authorizes
 headed semantic readback; direct publishing requires separate creation and
 readback confirmation fields. A reservation with an attempted or unknown
