@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { FINAL_CUT_PUBLISH_READBACK_CHECKS, type FinalCutProjectPublishJob } from "@framekit/final-cut";
 import { randomUUID } from "node:crypto";
 import { lstat, readdir } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
+import { basename, extname, isAbsolute, join } from "node:path";
 import { z } from "zod/v4";
 import type { AgentVideoRuntime } from "@framekit/runtime";
 import type { HeadlessProjectWorkflow, HeadlessRoughCutRequest } from "@framekit/headless-application";
@@ -57,13 +57,21 @@ export async function prepareGuidedCut(input: z.output<typeof guidedSchema>, pro
   const snapshot = projectSnapshotFromTimelineIr(project.timeline);
   const plan = await runtime.planRoughCutInProject({ query: input.brief }, snapshot);
   if (!plan.shots.length) {
-    plan.warnings.push("No analyzed match. Review whole clips in source order. Brief relevance is unverified.");
+    plan.warnings.push("No analyzed match. Review whole clips ordered by filename cues, then source order. Content is unverified.");
+    const cues = input.brief.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+    const rank = (name: string) => {
+      const terms = basename(name, extname(name)).toLowerCase().split(/[^\p{L}\p{N}]+/u);
+      const position = cues.findIndex(cue => terms.includes(cue));
+      return position < 0 ? cues.length : position;
+    };
+    snapshot.media.sort((a, b) => rank(a.source) - rank(b.source));
     plan.shots = snapshot.media.map((media, index) => {
       if (media.mediaKind !== "video" || !media.duration || !media.sourceDigest) {
         throw new Error("GUIDED_SOURCE_INVALID: video duration and source proof required");
       }
       return { order: index + 1, sourceIdentity: media, range: { start: 0, end: media.duration },
-        confidence: 0, matchedProperties: [], rationale: "Registered video in source order" };
+        confidence: 0, matchedProperties: rank(media.source) < cues.length ? ["filename"] : [],
+        rationale: rank(media.source) < cues.length ? "Filename cue in brief" : "Registered video in source order" };
     });
   }
   return { projectId, sequenceId, plan,
