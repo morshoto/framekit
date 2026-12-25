@@ -46,6 +46,10 @@ export function compareFirstLightXml(xml: string, expectedUrl: string) {
     && atFrame(format["@_frameDuration"], 1), "format");
   const asset = root.resources?.asset;
   check(atFrame(asset?.["@_start"] ?? "0s", 0), "source origin");
+  const length = /^(\d+)(?:\/(\d+))?s$/.exec(asset?.["@_duration"]);
+  check(length, "source duration");
+  const scale = BigInt(length[2] ?? 1);
+  const sourceFrames = BigInt(length[1]!) * 24n;
   const media = asset?.["media-rep"];
   check(asset?.["@_id"] && asset["@_hasVideo"] === "1" && (asset["@_hasAudio"] ?? "0") === "0"
     && media?.["@_kind"] === "original-media" && media["@_src"] === expectedUrl, "media");
@@ -54,6 +58,7 @@ export function compareFirstLightXml(xml: string, expectedUrl: string) {
   check(Array.isArray(clips) && clips.length === shots.length && Object.keys(spine).length === 1, "spine");
   let offset = 0;
   for (const [index, [start, duration]] of shots.entries()) {
+    check(scale > 0n && BigInt(start + duration) * scale <= sourceFrames, "source duration");
     const clip = clips[index];
     check(clip?.["@_ref"] === asset["@_id"] && atFrame(clip["@_offset"], offset)
       && atFrame(clip["@_start"], start) && atFrame(clip["@_duration"], duration)

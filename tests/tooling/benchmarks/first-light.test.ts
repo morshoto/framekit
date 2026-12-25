@@ -51,6 +51,15 @@ test("First Light distinguishes the approved display name from legacy exports", 
   assert.equal(compareFirstLightXml(legacy, url).projectNameMatchesExactly, false);
 });
 
+test("First Light requires the source to cover the last out-point exactly or beyond", () => {
+  const { xml } = productXml();
+  const withDuration = (duration: string) => xml.replace(/(<asset [^>]*?)duration="[^"]+"/, `$1duration="${duration}"`);
+  assert.equal(compareFirstLightXml(withDuration("7026/24s"), url).frames, 636);
+  for (const duration of ["1s", "7025999/24000s", "1/0s", ""]) {
+    assert.throws(() => compareFirstLightXml(withDuration(duration), url), /source duration/);
+  }
+});
+
 for (const [before, after] of [
   ['start="18s"', 'start="32s"'], ['offset="2s"', 'offset="3s"'],
   ['duration="2s"', 'duration="1s"'], ['duration="53/2s"', 'duration="26s"'],
