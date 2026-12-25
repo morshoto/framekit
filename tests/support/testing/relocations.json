@@ -3208,6 +3208,7 @@
       "'release dependency setup targets the selected checkout and only deploy configures npm'"
     ],
     "tests/integration/final-cut-library-inspection.test.ts": [
+      "\"rejects same-name native projects with distinct project and sequence IDs\"",
       "\"read-only library inspection preserves frontmost application\""
     ],
     "packages/runtime/test/project-store.test.ts": [
@@ -3485,6 +3486,8 @@
       "\"BT.709 dissolve samples meet the 720p Final Cut reference bounds\""
     ],
     "tests/integration/timeline-ir-fcpxml.test.ts": [
+      "\"round-trips approved names independently of revision and legacy suffixes\"",
+      "\"refuses ambiguous same-name projects instead of reading the first\"",
       "\"encodes an explicitly selected basic title font\"",
       "\"dissolve plans preserve source frames across rates and odd durations\"",
       "\"native dissolve readback preserves visible semantics without inventing stripped IDs\"",
