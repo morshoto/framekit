@@ -3987,11 +3987,12 @@ function withPublishRecoveryGuard<T extends object>(
         if (typeof value !== "function") return value;
         if (property === "loadPublishJob") {
           return async (jobId: string) => {
-            const job = await Reflect.apply(value, target, [jobId]) as FinalCutProjectPublishJob;
             // Canonical checkpoints share this path. Keep status readable when
             // inspection cannot establish a native reservation or a clear guard.
             const observed = await recovery.inspectNativeReservation().catch(() => null);
-            if (observed === null) return retainedPublishGuidance(job, undefined, false);
+            // Verification can settle during inspection without releasing the reservation.
+            const job = await Reflect.apply(value, target, [jobId]) as FinalCutProjectPublishJob;
+            if (observed === null || (!observed && current)) return retainedPublishGuidance(job, undefined, false);
             if (!observed) return job;
             const canVerify = current?.reservation.reservationId === observed.reservationId
               && !current.active && current.jobId === jobId && job.jobId === jobId;

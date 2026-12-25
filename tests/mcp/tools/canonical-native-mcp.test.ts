@@ -1531,7 +1531,7 @@ test("publish reservation excludes edits and permits verification of only the sa
     }
     // Complete verification while status is waiting for recovery evidence.
     const inspect = guard.inspectNativeReservation.bind(guard);
-    let verification: Promise<Awaited<ReturnType<typeof client.callTool>>> | undefined;
+    let verification: ReturnType<typeof client.callTool> | undefined;
     guard.inspectNativeReservation = async () => {
       guard.inspectNativeReservation = inspect;
       const observed = await inspect();
