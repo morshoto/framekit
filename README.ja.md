@@ -22,6 +22,8 @@ Node.js 20 以上を用意し、Codex のプラグインマーケットプレイ
 codex plugin marketplace add morshoto/framekit
 ```
 
+Claude Code では[編集スキルとヘッドレス MCP サーバーをまとめてインストール](./docs/getting-started.md#connect-claude-code)できます。
+
 Codex の `/plugins` で **Framekit** をインストールし、新しい Codex セッションを開始します。公開パッケージを使うため、リポジトリのチェックアウトは不要です。公開後に v0.3.2 を指定する場合は、stdio 対応 MCP クライアントに次の起動コマンドを設定してください。
 
 ```sh

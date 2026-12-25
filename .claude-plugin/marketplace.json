@@ -1,0 +1,13 @@
+{
+  "name": "framekit",
+  "metadata": { "description": "Editing workflows for Framekit MCP" },
+  "owner": { "name": "Framekit Contributors" },
+  "plugins": [
+    {
+      "name": "framekit",
+      "source": "./plugins/framekit",
+      "description": "Produce reviewable videos with Framekit MCP",
+      "strict": false
+    }
+  ]
+}
