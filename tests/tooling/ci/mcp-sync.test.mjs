@@ -93,3 +93,102 @@ test('partial publication needs matching latest and exact readback before succes
   await assert.rejects(run(), /READBACK_TIMEOUT/);
   assert.equal(writes.length, 1);
 });
+
+import { readFileSync } from 'node:fs';
+import { load } from 'js-yaml';
+const workflow = name => load(readFileSync('.github/workflows/' + name + '.yml', 'utf8'));
+
+test('only trusted release and isolated manual recovery call registry sync', () => {
+  const release = workflow('release').jobs['registry-sync'];
+  assert.deepEqual(release.needs, ['resolve', 'verify-provenance']);
+  assert.match(release.if, /needs.verify-provenance.result == 'success'/);
+  assert.equal(release['continue-on-error'], true);
+  const manual = workflow('deploy-npm-manual');
+  for (const mode of ['registry-dry-run', 'registry-only']) {
+    assert.ok(manual.on.workflow_dispatch.inputs.mode.options.includes(mode));
+    assert.ok(manual.jobs.inspect.if.includes(mode));
+    assert.ok(manual.jobs['recovery-report'].if.includes(mode));
+  }
+  for (const job of [release, manual.jobs['registry-only'], manual.jobs['registry-dry-run']]) {
+    assert.match(job.if, /github.ref == 'refs\/heads\/main'/);
+    assert.equal(job.steps[0].with['persist-credentials'], false);
+    assert.equal(job.steps[0].with.ref, '${{ github.sha }}');
+    assert.equal(job.steps.at(-1).run, 'node .github/release/mcp-recovery.mjs');
+    assert.equal(job.permissions.contents, 'read');
+    assert.doesNotMatch(JSON.stringify(job), /npm publish|actions: write|git push|secrets\./);
+  }
+  assert.deepEqual(manual.jobs['registry-dry-run'].permissions, { contents: 'read' });
+  for (const job of [release, manual.jobs['registry-only']]) {
+    assert.equal(job.permissions['id-token'], 'write');
+    assert.equal(job.concurrency.group, 'framekit-mcp-registry');
+    assert.equal(job.steps.at(-1).env.APPROVED_TARGET, '${{ vars.MCP_REGISTRY_APPROVED_TARGET }}');
+  }
+});
+
+test('registry-only recovery binds approval to the public release and never leaks failures', async () => {
+  const { recover } = await import('../../../.github/release/mcp-recovery.mjs');
+  const env = { GITHUB_REF: 'refs/heads/main', GITHUB_REPOSITORY: 'morshoto/framekit',
+    RELEASE_TAG: target.tag, EXPECTED_SHA: target.sha, MODE: 'registry-only',
+    APPROVED_TARGET: target.tag + '@' + target.sha, CONFIRM_PUBLISH: 'false' };
+  const { io, writes } = fixture();
+  io.resolve = () => ({ ...target, release: { draft: false } });
+  for (const change of [{ APPROVED_TARGET: '' }, { EXPECTED_SHA: '' }, { CONFIRM_PUBLISH: 'true' },
+    { GITHUB_REF: 'refs/heads/other' }, { GITHUB_REPOSITORY: 'other/framekit' }]) {
+    await assert.rejects(recover({ ...env, ...change }, io));
+  }
+  await assert.rejects(recover(env, { ...io, resolve: () => ({ ...target, release: { draft: true } }) }));
+  assert.equal(await recover({ ...env, MODE: 'registry-dry-run' }, io), 'would-publish');
+  assert.equal(await recover({ ...env, MODE: 'release', APPROVED_TARGET: '' }, io), 'would-publish');
+  assert.equal(writes.length, 0);
+  assert.equal(await recover(env, io), 'verified');
+  assert.equal(await recover(env, io), 'unchanged');
+  assert.equal(writes.length, 1);
+});
+
+test('advances a valid older listing and rejects an equal version with changed arguments', async () => {
+  const { candidate } = await import('../../../scripts/mcp-registry.mjs');
+  const { io, run, writes } = fixture();
+  const previous = candidate({ ...pkg, version: '1.2.2' }, '1.2.2');
+  io.lookup = (_, v) => writes.length ? entry(writes[0]) : v === 'latest' ? entry(previous) : null;
+  assert.equal(await run(), 'verified');
+  writes[0].packages[0].packageArguments.pop();
+  await assert.rejects(run(), /LISTING_CONFLICT/);
+  assert.equal(writes.length, 1);
+});
+
+test('trusted checkout can run registry recovery without installing dependencies or echoing input', async () => {
+  const { spawnSync } = await import('node:child_process');
+  const { mkdtempSync, mkdirSync, copyFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const cwd = mkdtempSync(join(tmpdir(), 'registry-recovery-'));
+  try {
+    for (const dir of ['scripts', '.github/release']) mkdirSync(join(cwd, dir), { recursive: true });
+    for (const file of ['package.json', 'scripts/mcp-registry.mjs', 'scripts/mcp-version.mjs',
+      ...['mcp-recovery', 'mcp-sync', 'manual-deploy', 'recovery-inputs', 'scope', 'target'].map(name => '.github/release/' + name + '.mjs')]) {
+      copyFileSync(file, join(cwd, file));
+    }
+    const result = spawnSync(process.execPath, ['.github/release/mcp-recovery.mjs'], {
+      cwd, encoding: 'utf8', env: { GITHUB_STEP_SUMMARY: 'summary', RELEASE_TAG: 'PRIVATE' },
+    });
+    assert.equal(result.status, 1);
+    assert.equal(result.stderr, '');
+    assert.match(result.stdout, /INVALID_TARGET/);
+    assert.doesNotMatch(result.stdout + readFileSync(join(cwd, 'summary'), 'utf8'), /PRIVATE/);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test('transient npm failures retry while registry outages never imply absence', async () => {
+  const { io, run, writes } = fixture();
+  let calls = 0;
+  io.npm = () => {
+    if (++calls === 1) throw Error('PRIVATE');
+    return npm;
+  };
+  io.lookup = () => { throw Error('PRIVATE'); };
+  await assert.rejects(run(), /LOOKUP_FAILED/);
+  assert.equal(calls, 2);
+  assert.equal(writes.length, 0);
+});
