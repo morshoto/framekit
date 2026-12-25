@@ -185,7 +185,12 @@ function sampleValueForSchema(name: string, schema: Record<string, unknown> | un
 
 /** Expand local Zod definitions for examples and include fields from every input form. */
 export function documentedInput(schema: Record<string, unknown>): Record<string, unknown> {
-  if (!schema.$defs) return schema;
+  if (!schema.$defs) {
+    const choices = schema.anyOf as { required?: string[] }[] | undefined;
+    if (!choices?.length || schema.required) return schema;
+    const shared = choices[0]?.required?.filter(key => choices.every(choice => choice.required?.includes(key)));
+    return { ...schema, required: shared ?? [] };
+  }
   const { $defs, ...body } = schema;
   const definitions = $defs as Record<string, Record<string, unknown>>;
   function expand(node: unknown, seen = new Set<string>()): unknown {
@@ -200,7 +205,7 @@ export function documentedInput(schema: Record<string, unknown>): Record<string,
     return Object.fromEntries(Object.entries(rest).map(([name, value]) => [name, expand(value, seen)]));
   }
   const result = expand(body) as Record<string, unknown>;
-  const choices = result.anyOf as { properties?: Record<string, unknown> }[] | undefined;
+  const choices = result.anyOf as { required?: string[]; properties?: Record<string, unknown> }[] | undefined;
   if (choices) result.properties = Object.assign({}, ...choices.map(choice => choice.properties), result.properties);
   return result;
 }
@@ -225,13 +230,11 @@ export function extractInputParameters(inputSchema: Record<string, unknown>): In
 }
 
 export function buildExampleCall(tool: McpToolDocDefinition): { tool: string; arguments: Record<string, unknown> } {
-  const properties = (documentedInput(tool.inputSchema).properties ?? {}) as Record<string, Record<string, unknown>>;
-  const required = Array.isArray(tool.inputSchema?.required)
-    ? tool.inputSchema.required.filter((entry): entry is string => typeof entry === "string")
-    : [];
-
-  // A plan digest alone cannot identify the inputs. Show the compact preview branch.
-  if (properties.planRef && properties.planDigest) required.push("planRef");
+  const schema = documentedInput(tool.inputSchema);
+  const preferred = (schema.anyOf as Record<string, unknown>[] | undefined)?.[0];
+  const properties = (preferred?.properties ?? schema.properties ?? {}) as Record<string, Record<string, unknown>>;
+  const fields = preferred?.required ?? schema.required;
+  const required = Array.isArray(fields) ? fields.filter((key): key is string => typeof key === "string") : [];
   const args: Record<string, unknown> = {};
   for (const key of required) {
     args[key] = sampleValueForSchema(key, properties[key], 0);

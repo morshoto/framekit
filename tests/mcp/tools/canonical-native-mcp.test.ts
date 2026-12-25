@@ -14,6 +14,7 @@ import {
   FinalCutNativeAutomationAdapter,
   FileCanonicalRecoveryGuard,
   FinalCutProjectPublisher,
+  FINAL_CUT_PUBLISH_READBACK_CHECKS,
   NativeFinalCutMediaImportError,
   type NativeFinalCutEditor,
   FinalCutSessionAdapter,
@@ -2932,6 +2933,67 @@ test("approved publish preflight runs before reservation and respects retained o
     await server.close();
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test("guided native progress requires matching semantic readback and never repeats dispatch", async () => {
+  const target = { kind: "editor.project", projectId: "p", sequenceId: "s", projectName: "Cut" };
+  const sourceTransactionId = "headless-rough-cut:fixture";
+  const digest = "a".repeat(64);
+  const semanticReadback = { verified: true, expectedDigest: digest, observedDigest: digest, checked: FINAL_CUT_PUBLISH_READBACK_CHECKS };
+  const job = { jobId: "job-1", sourceTransactionId, state: "verification-pending", nextAction: "confirm-verification",
+    sourcePath: "/fixture.fcpxml", targetLibraryPath: "/fixture.fcpbundle", createdTarget: target,
+    result: { verified: true, sourceTransactionId, createdTarget: target, semanticReadback,
+      sourcePath: "/fixture.fcpxml", targetLibraryPath: "/fixture.fcpbundle", sourceMediaIntegrity: { unchanged: true } } };
+  let attempts = 0;
+  let imports = 0;
+  const projectPublisher = {
+    isAvailable: () => false,
+    loadPublishJob: async () => job,
+    executePublishJob: async (id: string, confirm: boolean, verify: boolean) => {
+      assert.equal(id, job.jobId);
+      assert.equal(confirm, true);
+      if (++attempts === 1) return { jobId: id, sourceTransactionId, state: "awaiting-final-cut",
+        nextAction: "retry", retryable: true, error: { message: "Start Final Cut Pro" } };
+      if (!verify) imports++;
+      return job;
+    },
+  } as unknown as FinalCutProjectPublisher;
+  const { client, server } = await connect(createRuntime([]), { projectPublisher });
+  const status = () => client.callTool({ name: "artifact.publish.status", arguments: { jobId: job.jobId } });
+  try {
+    const blocked = JSON.parse(textFrom(await client.callTool({ name: "artifact.publish.execute",
+      arguments: { jobId: job.jobId, confirm: true } })));
+    assert.equal(blocked.next.tool, "artifact.publish.execute");
+    assert.deepEqual(blocked.next.arguments, { jobId: job.jobId });
+    assert.match(blocked.next.instruction, /Final Cut Pro.*explicit approval/);
+    assert.equal((await client.callTool({ name: blocked.next.tool, arguments: blocked.next.arguments })).isError, true);
+    assert.equal(attempts, 1);
+    const pending = JSON.parse(textFrom(await client.callTool({ name: blocked.next.tool,
+      arguments: { ...blocked.next.arguments, confirm: true } })));
+    assert.deepEqual(JSON.parse(textFrom(await status())).next, pending.next);
+    const verification = await client.callTool({ name: pending.next.tool,
+      arguments: { ...pending.next.arguments, confirm: true, confirmVerification: true } });
+    assert.equal(verification.isError ?? false, false);
+    assert.equal(attempts, 3);
+    assert.equal(imports, 1);
+    assert.deepEqual(pending.next.arguments, { jobId: job.jobId });
+    assert.match(pending.next.instruction, /confirmVerification/);
+    assert.equal(pending.nativeVerified, false);
+    job.nextAction = "inspect";
+    const retained = JSON.parse(textFrom(await status()));
+    assert.equal(retained.nativeVerified, false);
+    assert.equal(retained.next.tool, "editor.native.recovery.evidence.inspect");
+    assert.deepEqual(retained.next.arguments, {});
+    assert.match(retained.next.instruction, /retain the reservation/i);
+    job.state = "verified";
+    job.nextAction = "none";
+    assert.equal(JSON.parse(textFrom(await status())).nativeVerified, true);
+    semanticReadback.observedDigest = "b".repeat(64);
+    assert.equal((await status()).isError, true);
+    semanticReadback.observedDigest = digest;
+    job.result.createdTarget = { ...target, projectId: "wrong" };
+    assert.equal((await status()).isError, true);
+  } finally { await client.close(); await server.close(); }
 });
 
 test("publish restart correlates the guarded attempt without authorizing recovery", async () => {
