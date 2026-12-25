@@ -18,7 +18,7 @@ const pages: Page[] = [
   } },
   { slug: 'installation', section: 'getting-started', order: 1, translations: {
     en: { title: 'Installation', description: 'Install Framekit and prepare your environment.', status: 'ready' },
-    ja: { title: 'インストール', description: '必要な環境を確認し、Framekit をインストールします。', status: 'ready', translatedFrom: '4d70e15ef939a7f95363a8b0e1e87bdc9d03b0c578ebb3b3d3e14fd98254de7c' },
+    ja: { title: 'インストール', description: '必要な環境を確認し、Framekit をインストールします。', status: 'ready', translatedFrom: '1338687c26c4d91bf7b8d690ba8cce3cdf9366076a04f9393bf60fab04e2e55c' },
   } },
   { slug: 'quick-start', section: 'getting-started', order: 2, translations: {
     en: { title: 'Quick Start', description: 'Connect an MCP client and inspect your editing capabilities.', status: 'ready' },
@@ -42,7 +42,7 @@ const pages: Page[] = [
   } },
   { slug: 'revisions-and-safety', section: 'concepts', order: 1, translations: {
     en: { title: 'Revisions & Safety', description: 'Use revisions, previews, verification, and recovery safely.', status: 'ready' },
-    ja: { title: 'リビジョンと安全性', description: '編集前の確認、プレビュー、結果の検証、復旧の手順を説明します。', status: 'ready', translatedFrom: 'e06b1b2fb73560984856521b077e9622fec99297e169bb884bdd7435b4e715d2' },
+    ja: { title: 'リビジョンと安全性', description: '編集前の確認、プレビュー、結果の検証、復旧の手順を説明します。', status: 'ready', translatedFrom: '7e831458571bc70bd5d7df820666f514883230afbd3b3d207f73a8ec1ec19686' },
   } },
   { slug: 'cli', section: 'reference', order: 0, translations: {
     en: { title: 'CLI Reference', description: 'Find the supported Framekit command-line entry points.', status: 'ready' },

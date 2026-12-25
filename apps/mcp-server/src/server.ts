@@ -3331,17 +3331,24 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   });
 
   registerValidatedTool(server, "editor.timeline.edit.preview", {
-    description: "Validate and preview an ordered live timeline edit against the identified active project and sequence without mutating it.",
+    description: "Preview ordered edits or a delivered primary storyline trim on the identified active revision. For a named trim use headed operations {request: 'shorten the Pour shot by two seconds', protectedRanges: []}. Include all protected ranges. Review ripple timing and obtain approval before execute.",
     inputSchema: {
       projectId: z.string().trim().min(1),
       sequenceId: z.string().trim().min(1),
       baseRevision: revisionValueSchema,
-      operations: workflowOperationsSchema,
+      operations: z.union([workflowOperationsSchema, z.strictObject({
+        request: z.string().trim().min(1).max(400),
+        protectedRanges: z.array(z.strictObject({ start: rationalTimeSchema, end: rationalTimeSchema })),
+      })]),
       verification: verificationPolicySchema.optional(),
       path: editingPathSchema,
     },
   }, async ({ projectId, sequenceId, baseRevision, operations, verification, path }) => {
     await requireEditingRoute(runtime, options, "timeline.edit", path);
+    if (!Array.isArray(operations)) {
+      if (path !== "headed") throw new Error("CAPABILITY_UNAVAILABLE: named trims require path headed");
+      return jsonResult(await runtime.previewNamedTrim({ projectId, sequenceId }, { baseRevision, verification, ...operations }));
+    }
     return jsonResult(await runtime.previewTimelineEdit(
       { projectId, sequenceId },
       { baseRevision, operations, ...(verification ? { verification } : {}) },
