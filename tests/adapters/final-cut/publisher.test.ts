@@ -890,7 +890,7 @@ test("FCPXML direct publish transfers an ambiguous reservation to a resumable jo
   assert.match(await readFile(await reservationPathFor(targetLibraryPath), "utf8"), /reservationId/);
   const resumed = await publisher.executePublishJob(jobId, true, true);
   assert.equal(resumed.state, "verified");
-  await assert.rejects(readFile(await reservationPathFor(targetLibraryPath)), { code: "ENOENT" });
+  assert.match(await readFile(await reservationPathFor(targetLibraryPath), "utf8"), /dispatch-attempted/);
 });
 
 test("retained direct publish reports headed verification when document delivery is configured", async () => {
@@ -1726,7 +1726,7 @@ test("FCPXML publish jobs resume verification after publisher restart", async ()
   assert.equal(restartedPublisher.getPublishJob(prepared.jobId).state, "verified");
 });
 
-async function createCheckpointFailureFixture(prefix: string) {
+async function createCheckpointFailureFixture(prefix: string, onSend?: () => Promise<void>) {
   const directory = await mkdtemp(join(os.tmpdir(), prefix));
   const sourcePath = join(directory, "project.fcpxml");
   const targetLibraryPath = join(directory, "New Library.fcpbundle");
@@ -1734,7 +1734,7 @@ async function createCheckpointFailureFixture(prefix: string) {
   const source = '<fcpxml version="1.11"><library><event><project uid="checkpoint-project" name="Checkpoint Project"><sequence uid="checkpoint-sequence" name="Main" /></project></event></library></fcpxml>';
   await writeFile(sourcePath, source);
   let deliveryCalls = 0;
-  const publisher = createPublisherForTest({
+  const options: ConstructorParameters<typeof FinalCutProjectPublisher>[0] = {
     enabled: true,
     sourcePath,
     publishJobsDirectory,
@@ -1743,6 +1743,7 @@ async function createCheckpointFailureFixture(prefix: string) {
     documentDelivery: {
       deliverFcpxml: async () => {
         deliveryCalls += 1;
+        await onSend?.();
         return {
           status: "dispatched",
           route: "background-document-open",
@@ -1771,7 +1772,8 @@ async function createCheckpointFailureFixture(prefix: string) {
         : { id: "checkpoint-sequence", name: "Main", startTime: { value: "0", timescale: "1" }, duration: { value: "1", timescale: "1" }, frameDuration: { value: "1", timescale: "24" } },
       revision: { id: `revision-${deliveryCalls}`, sequence: deliveryCalls, timestamp: new Date(0).toISOString() },
     }),
-  });
+  };
+  const publisher = createPublisherForTest(options);
   const job = await publisher.preparePublish({
     sourceTransactionId: "txn-checkpoint-failure",
     artifactPath: sourcePath,
@@ -1783,6 +1785,7 @@ async function createCheckpointFailureFixture(prefix: string) {
     publishJobsDirectory,
     publisher,
     job,
+    options,
     deliveryCalls: () => deliveryCalls,
   };
 }
@@ -2504,4 +2507,83 @@ test("pending dispatch wins over a verified legacy record on restart", async () 
   } finally {
     await rm(fixture.directory, { recursive: true, force: true });
   }
+});
+
+test("a delayed sender cannot be overwritten by a stale publisher", async () => {
+  let start!: () => void;
+  let finish!: () => void;
+  const started = new Promise<void>(resolve => { start = resolve; });
+  const finished = new Promise<void>(resolve => { finish = resolve; });
+  const f = await createCheckpointFailureFixture("publish-delayed-", async () => {
+    start();
+    await finished;
+  });
+  const stale = createPublisherForTest(f.options);
+  const id = f.job.jobId;
+  const sending = f.publisher.executePublishJob(id, true);
+  await started;
+  try {
+    const interrupted = createPublisherForTest(f.options).getPublishJob(id);
+    assert.equal(interrupted.reconciliation?.outcome, "ambiguous-dispatch");
+    assert.equal(interrupted.reconciliation?.sender, "active-or-interrupted");
+    assert.deepEqual(interrupted.reconciliation?.missingEvidence,
+      ["receiver-terminal-quiescence", "independent-target-outcome", "legacy-writer-exclusion"]);
+    await assert.rejects(stale.executePublishJob(id, true), /PUBLISH_JOB_CHANGED/);
+  } finally {
+    finish();
+    await sending;
+  }
+  const ack = createPublisherForTest(f.options).getPublishJob(id);
+  assert.equal(ack.reconciliation?.outcome, "acknowledged");
+  assert.equal(ack.reconciliation?.sender, "sender-settled");
+  const verified = await createPublisherForTest(f.options).verifyPublishJob(id);
+  assert.equal(verified.reconciliation?.outcome, "verified-delivery");
+  assert.equal(verified.reconciliation?.dispatchId, ack.reconciliation?.dispatchId);
+  assert.ok(ack.reconciliation?.dispatchId);
+  assert.deepEqual(verified.reconciliation?.missingEvidence, ["receiver-terminal-quiescence", "legacy-writer-exclusion"]);
+  assert.equal(verified.reconciliation?.recoveryEligibility, "unavailable");
+  assert.match(await readFile(await reservationPathFor(f.job.targetLibraryPath!), "utf8"), /dispatch-attempted/);
+  assert.equal(f.deliveryCalls(), 1);
+});
+
+test("interruption before the marker never promotes an unrelated target", async () => {
+  const f = await createCheckpointFailureFixture("publish-unmarked-");
+  const path = join(f.publishJobsDirectory, f.job.jobId + ".json");
+  const record = JSON.parse(await readFile(path, "utf8"));
+  record.job.state = "verification-pending";
+  record.runtime = {};
+  await writeFile(path, JSON.stringify(record));
+  const restarted = createPublisherForTest(f.options);
+  const blocked = await restarted.verifyPublishJob(f.job.jobId);
+  assert.equal(blocked.state, "verification-pending");
+  assert.equal(blocked.reconciliation?.outcome, "ambiguous-dispatch");
+  assert.equal(blocked.reconciliation?.sender, "unknown");
+  assert.equal(blocked.nextAction, "status");
+  assert.equal(f.deliveryCalls(), 0);
+});
+
+test("a local rejection before dispatch survives restart", async () => {
+  const f = await createCheckpointFailureFixture("publish-rejected-");
+  await writeFile(f.job.sourcePath, "changed");
+  await f.publisher.executePublishJob(f.job.jobId, true);
+  const rejected = createPublisherForTest(f.options).getPublishJob(f.job.jobId);
+  assert.equal(rejected.reconciliation?.outcome, "pre-dispatch-rejected");
+  assert.equal(f.deliveryCalls(), 0);
+});
+
+test("interrupted readback pins the observed destination across restart", async () => {
+  const f = await createCheckpointFailureFixture("publish-readback-");
+  const id = f.job.jobId;
+  await f.publisher.executePublishJob(id, true);
+  const interrupted = createPublisherForTest({ ...f.options, readCanonicalSnapshot: async () => { throw new Error("interrupted"); } });
+  const pending = await interrupted.verifyPublishJob(id);
+  assert.ok(pending.observedTarget);
+  const changed = createPublisherForTest({ ...f.options, targetBinding: async () => ({
+    ...pending.observedTarget!, eventId: "different-event",
+  }) });
+  const conflict = await changed.verifyPublishJob(id);
+  assert.equal(conflict.error?.code, "PUBLISH_OBSERVED_TARGET_CHANGED");
+  assert.deepEqual(conflict.observedTarget, pending.observedTarget);
+  assert.equal((await createPublisherForTest(f.options).verifyPublishJob(id)).state, "verified");
+  assert.equal(f.deliveryCalls(), 1);
 });
