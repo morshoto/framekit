@@ -3147,6 +3147,8 @@
       "\"support report discovers configured media tools without running them\""
     ],
     "tests/documentation/check-docs.test.mjs": [
+      "\"launch links reuse the reviewed sample, release and reporting guide\"",
+      "\"each outreach log entry points to bilingual, disclosed copy\"",
       "`${file} shows the source, result and approval prompt before setup`",
       "`${file} links release evidence for its pinned headless server`",
       "\"both README entry points lead to the verified example and onboarding\"",

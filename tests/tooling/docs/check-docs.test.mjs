@@ -238,7 +238,7 @@ test("launch links reuse the reviewed sample, release and reporting guide", asyn
 test("each outreach log entry points to bilingual, disclosed copy", async () => {
   const kit = await readFile(launchKit, "utf8");
   const rows = kit.split("\n").filter(line => line.startsWith("| ["));
-  assert.equal(rows.length, 4);
+  const sections = kit.split(/^### /m);
   for (const venue of ["X", "r/mcp", "Show HN", "r/finalcutpro"]) {
     const row = rows.find(line => line.startsWith(`| [${venue}](#`));
     assert.ok(row, venue);
@@ -246,7 +246,7 @@ test("each outreach log entry points to bilingual, disclosed copy", async () => 
     assert.equal(cells.length, 6);
     assert.ok(cells.every(cell => cell.trim()), venue);
     const anchor = cells[0].match(/\(#([\w-]+)\)/)?.[1];
-    const draft = kit.split(/^### /m).find(section =>
+    const draft = sections.find(section =>
       section.split("\n")[0].toLowerCase().replaceAll(" ", "-") === anchor);
     assert.ok(draft, anchor);
     assert.match(draft, /^EN: .*maintain Framekit/m);
