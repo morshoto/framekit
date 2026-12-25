@@ -25,3 +25,43 @@ npx -y @morshoto/framekit@0.3.4 mcp --headless
 Framekit v0.3.4 では Workflow Extension を配布していません。Final Cut Pro がなくても動画と FCPXML を書き出せます。[ファイル交換の制約](/ja/docs/final-cut-pro/)を確認してください。
 
 [クイックスタート](/ja/docs/quick-start/)で接続を確認しましょう。
+
+## npm でインストールした環境を書き出し前に確認する
+
+サンプルと同じバージョンを診断するため、npm で Framekit をインストールしたディレクトリで次のコマンドを実行します。
+
+```sh
+./node_modules/.bin/framekit doctor runtime --json
+```
+
+必須項目に失敗したら、いったん作業を止めます。`FFMPEG_UNAVAILABLE` または `FFPROBE_UNAVAILABLE` が出たら、両方のツールをクライアントの `PATH` から実行できるようにし、古い `FFMPEG_BIN` と `FFPROBE_BIN` の設定を修正または解除して診断を再実行します。`ready: true` を確認してからプレビューに進んでください。
+
+- `FINAL_CUT_CONNECTION_UNCHECKED` と表示されてもローカルで MP4 を書き出せます。Final Cut Pro への接続や読み込みは未確認です。
+- 使わない解析機能の `ANALYZER_NOT_CONFIGURED` は無視できます。素材の音声を解析する場合は、信頼できるバックエンドの実行ファイルを `FRAMEKIT_AUDIO_ANALYZER` に指定して再度診断します。`ANALYZER_READINESS_UNCHECKED` と表示されたら、結果を使う前に別途動作を確認してください。
+
+プレビューを確認してから承認します。承認後に書き出しが止まった場合は、再試行する前に保存済みのリビジョンと出力を確認してください。
+
+## 公開済みのサーバーでサンプルを試す
+
+macOS で Node.js 22、npm、curl、FFmpeg（libx264 と AAC）、ffprobe、ffplay を用意し、書き込み可能なフォルダで始めます。Framekit 0.3.4 にはサンプルが同梱されていないため、次のコマンドで特定のリビジョンから CC0 素材の抜粋とクライアントを新しいインストール先に取得します。クライアントはプレビューの前に素材をマニフェストと照合します。
+
+```sh
+mkdir framekit-first-edit && cd framekit-first-edit && (
+  set -e
+  npm install --prefix . --ignore-scripts --no-audit --no-fund --no-save --no-package-lock @morshoto/framekit@0.3.4 @modelcontextprotocol/sdk@1.32.2
+  ./node_modules/.bin/framekit doctor runtime --json
+  sample=node_modules/@morshoto/framekit/dist-package/first-edit
+  mkdir "$sample"
+  base=https://raw.githubusercontent.com/morshoto/framekit/dc0c214d144ade436fda3406eb1ae492710c85e7
+  for file in manifest.json verify.mjs run.mjs; do
+    curl -fsSL "$base/examples/first-edit/$file" -o "$sample/$file"
+  done
+  curl -fsSL "$base/apps/docs/public/images/first-video-cc0-output.mp4" -o "$sample/sample.mp4"
+  cat "$sample/manifest.json"
+  node "$sample/run.mjs"
+)
+```
+
+各クリップが 1 秒で、素材の 1〜2 秒（`second-half`）、0〜1 秒（`first-half`）の順に並ぶことを確認します。この順序と両方のファイルの書き出しを承認する場合だけ `yes` と入力します。それ以外の回答では編集前に停止します。
+
+表示された出力フォルダで `ffplay -autoexit edit.mp4` を実行し、無音の動画が 2 秒間再生されることを確認してください。クライアントはデコードした映像と音声を検査し、`edit.fcpxml` の素材参照と時間情報も個別に確認します。XML を使い終わるまで素材は同じ場所に残してください。やり直す場合は別の空のフォルダで始めます。
