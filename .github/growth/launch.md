@@ -38,12 +38,14 @@ This exercise uses the source behind [#1175](https://github.com/morshoto/frameki
 
 ## Channel log
 
-| Draft | Approval | Publication URL | Date (UTC) | Feedback | Follow-up |
-| --- | --- | --- | --- | --- | --- |
-| [X](#x) | Pending | Unpublished | Unscheduled | None yet | Verify poster alt text |
-| [r/mcp](#mcp) | Pending | Unpublished | Unscheduled | None yet | Author rewrite and Showcase flair |
-| [Show HN](#show-hn) | Pending | Unpublished | Unscheduled | None yet | Maker writes original submission |
-| [r/finalcutpro](#final-cut-pro) | Pending | Unpublished | Unscheduled | None yet | Locate current monthly thread |
+The release maintainer keeps this log on main after [#1239](https://github.com/morshoto/framekit/issues/1239) closes. For each approved post, use a follow-up PR to replace the relative checkpoints with UTC dates (YYYY-MM-DD) and link the aggregate review outcomes. Append a row for a later publication so earlier decisions remain visible. Before scheduling, compare the listing status in [#1249](https://github.com/morshoto/framekit/pull/1249) and capture the [#980 baseline](./reporting.md).
+
+| Draft | Approval | Publication URL | Date (UTC) | Feedback | Follow-up | First review | Monthly review |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| [X](#x) | Pending | Unpublished | Unscheduled | None yet | Verify poster alt text | Day 7 · Check available referrals | Day 30 · Review referral trend |
+| [r/mcp](#mcp) | Pending | Unpublished | Unscheduled | None yet | Author rewrite and Showcase flair | Day 7 · Collect preview questions | Day 30 · Review setup friction |
+| [Show HN](#show-hn) | Pending | Unpublished | Unscheduled | None yet | Maker writes original submission | Day 7 · Group technical questions | Day 30 · Review reproducibility reports |
+| [r/finalcutpro](#final-cut-pro) | Pending | Unpublished | Unscheduled | None yet | Locate current monthly thread | Day 7 · Collect handoff questions | Day 30 · Review timing terminology |
 
 ## Drafts and rule checks
 
@@ -83,7 +85,7 @@ JA: Framekit を開発しています。コーヒーを注ぐ 6 秒の確認用 
 
 ## Review schedule
 
-For each authorized publication record the public URL and UTC date (day 0), owner and actual day 7 and day 30 due dates in Follow-up. Preserve a pre-post baseline and weekly snapshots using [#980 aggregate reporting](./reporting.md). Keep raw data private. Log only sanitized themes, actions, owner and next check.
+For each authorized publication record the public URL and UTC date (day 0), owner in Follow-up and both review dates in their columns. Preserve a pre-post baseline and weekly snapshots using [#980 aggregate reporting](./reporting.md). Keep raw data private. Log only sanitized themes, actions, owner and next check.
 
 - **Day 7** — compare the first seven complete UTC days after publication with the previous seven before publication. Review referrers, views, clones and repeated setup questions. Fix misleading instructions and record what changed.
 - **Day 30** — compare equivalent 30-day windows where preserved. Review npm downloads, star deltas, search clicks and any authorized video aggregates alongside feedback. Record keep, revise or retire per channel and why.
