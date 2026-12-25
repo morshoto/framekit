@@ -20,6 +20,8 @@ Install the Codex plugin marketplace (Node.js 20 or newer is required):
 codex plugin marketplace add morshoto/framekit
 ```
 
+For Claude Code, [install the editing skill and headless MCP server together](./docs/getting-started.md#connect-claude-code).
+
 In Codex, open `/plugins`, install **Framekit**, and start a new Codex session. The plugin uses the published package without a repository checkout. For a stdio MCP client pinned to v0.3.4, use this server command:
 
 ```sh
