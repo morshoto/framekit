@@ -1742,6 +1742,10 @@ async function verifyRestart(empty: boolean, opening?: "active" | "inactive" | "
     assert.equal(deliveryCalls, 1);
     if (opening === "wrong") {
       assert.match(pending.error?.message ?? "", /TARGET_MISMATCH/);
+      assert.equal(pending.nextAction, "confirm-verification");
+      assert.equal(pending.retryable, false);
+      assert.equal(pending.dispatchError, undefined);
+      assert.equal(pending.delivery?.status, "dispatched");
       return;
     }
     assert.equal(pending.error, undefined);
@@ -1754,6 +1758,19 @@ async function verifyRestart(empty: boolean, opening?: "active" | "inactive" | "
   assert.equal(pending.result, undefined);
   assert.equal(deliveryCalls, 1);
   assert.match(await readFile(deliveryPath, "utf8"), /<fcpxml/);
+  if (opening) {
+    const changed = createPublisherForTest({
+      ...publisherOptions,
+      targetBinding: async () => ({ ...await publisherOptions.targetBinding(), eventId: "replacement" }),
+      liveState: async () => createdState,
+      readCanonicalSnapshot: async () => { throw new Error("must reject replacement before XML export"); },
+    });
+    const refused = await changed.executePublishJob(prepared.jobId, true, true);
+    assert.equal(refused.state, "verification-pending");
+    assert.match(refused.error?.message ?? "", /TARGET_MISMATCH/);
+    assert.equal(refused.observedTarget?.eventId, "event-created");
+    assert.equal(deliveryCalls, 1);
+  }
   const disabledPublisher = createPublisherForTest({
     ...publisherOptions,
     enabled: false,
