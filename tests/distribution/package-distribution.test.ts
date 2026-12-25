@@ -501,3 +501,44 @@ async function verifyInstalledSafeFailure(directory: string, archive: string, so
     assert.deepEqual(await readdir(dirname(pending)), ["pending.json"]);
   }
 }
+
+test("clean npm first edit verifies media, approval and handoff", { timeout: 180_000 }, async t => {
+  const { archive, files } = await packageArtifact();
+  const sample = "dist-package/first-edit";
+  for (const file of ["sample.mp4", "manifest.json", "run.mjs", "verify.mjs"]) {
+    assert.ok(files.some(entry => entry.path === sample + "/" + file), file);
+  }
+  const cwd = await mkdtemp(join(os.tmpdir(), "first edit-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  await exec("npm", ["install", "--ignore-scripts", "--no-audit", "--no-fund", archive, "@modelcontextprotocol/sdk@1.32.2"], { cwd });
+  const root = join(cwd, "node_modules/@morshoto/framekit", sample);
+  const source = join(root, "sample.mp4");
+  const original = await readFile(source);
+  const run = (answer: string) => {
+    const result = exec(process.execPath, [join(root, "run.mjs")], { cwd });
+    result.child.stdin!.end(answer + "\n");
+    return result;
+  };
+  await rm(source);
+  await assert.rejects(run("yes"), /Missing sample.mp4/);
+  await writeFile(source, Buffer.alloc(original.length));
+  await assert.rejects(run("yes"), /SHA-256 mismatch/);
+  await writeFile(source, original);
+  const declined = await run("no");
+  assert.match(declined.stdout, /Declined/);
+  const folder = (stdout: string) => stdout.match(/^Directory: (.+)$/m)![1]!;
+  assert.deepEqual((await readdir(folder(declined.stdout))).sort(), ["sample.mp4", "state"]);
+  assert.deepEqual(await readFile(join(folder(declined.stdout), "sample.mp4")), original);
+  assert.deepEqual(await readFile(source), original);
+  const approved = await run("yes");
+  assert.match(approved.stdout, /Verified/);
+  const directory = folder(approved.stdout);
+  const xml = join(directory, "edit.fcpxml");
+  const verify = () => exec(process.execPath, [join(root, "verify.mjs"), directory], { cwd });
+  const document = await readFile(xml, "utf8");
+  await writeFile(xml, document.replace("sample.mp4", "other.mp4"));
+  await assert.rejects(verify(), /XML source/);
+  await writeFile(xml, document);
+  await copyFile(source, join(directory, "edit.mp4"));
+  await assert.rejects(verify(), /frame order/);
+});
