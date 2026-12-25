@@ -68,9 +68,12 @@ with fresh IDs and a current timestamp, for example:
    rationale and speech/VAD evidence. If the pour is silent or missing, ask
    for supported footage or revised intent. Never invent ranges or evidence.
 3. Preserve shot identities and evidence when applying the requested order.
+   Include requested title/music `operations` and set
+   `sourceAudioPolicy: "preserve-and-mix"` when requested.
    Call `headless.rough-cut.preview` with `projectId`, `sequenceId`, the returned
-   `plan` and these output fields. Substitute approved absolute paths and
-   fresh export identifiers. For MP4 only, omit `fcpxml`. Include FCPXML for
+   `plan` and these output fields. Use approved absolute paths outside Framekit state
+   and fresh export identifiers. On `HEADLESS_OUTPUT_COLLISION`, choose a
+   separate output directory and preview again before approval. For MP4 only, omit `fcpxml`. Include FCPXML for
    a later native handoff.
 
 ```json
@@ -83,8 +86,7 @@ with fresh IDs and a current timestamp, for example:
 }
 ```
 
-4. Include requested title/music `operations` and `sourceAudioPolicy:
-   "preserve-and-mix"` when requested. Review the storyboard (or disclose
+4. Review the storyboard (or disclose
    its absence), final timeline, audio, provenance and output settings.
    Obtain approval for that exact plan and preview. If anything changes,
    refresh the evidence and preview for new approval.
@@ -92,7 +94,7 @@ with fresh IDs and a current timestamp, for example:
    its `planDigest` and `approved: true`. Require `committed: true` and
    `render.status` of `passed`. Claim XML only with `fcpxmlArtifact.verified`
    true. Keep `executionId`, actual versioned path, digest and source and
-   canonical revisions. For two verified files only, report their paths and
+   canonical revisions. If both files pass and no import ran, report their paths and
    say “The MP4 and editable FCPXML are ready locally. Nothing was imported.”
 
 Headless analysis revalidates local media and binds results to source identity
