@@ -40,7 +40,7 @@ This version ships no Workflow Extension. Final Cut import, playback, editabilit
 
 [How four shots were chosen for a coffee film](https://github.com/morshoto/framekit/issues/1175)
 
-For the fuller production workflow, see the [Codex video production runbook](./plugins/framekit/references/tests/codex-video-production-e2e.md). If Framekit is useful to you, consider [giving the project a Star](https://github.com/morshoto/framekit/stargazers).
+For the fuller production workflow, see the [Codex video production runbook](./plugins/framekit/references/tests/codex-video-production-e2e.md). If Framekit is useful to you, consider [giving the project a Star](https://github.com/morshoto/framekit).
 
 ## Contributor setup
 

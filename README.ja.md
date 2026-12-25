@@ -40,7 +40,7 @@ npx -y @morshoto/framekit@0.3.4 mcp --headless
 
 [コーヒーの映像で見るカットの選び方（英語）](https://github.com/morshoto/framekit/issues/1175)
 
-より詳しい制作手順は [Codex 動画制作ランブック](./plugins/framekit/references/tests/codex-video-production-e2e.md)を参照してください。Framekit が役に立ったら、[Star](https://github.com/morshoto/framekit/stargazers) で応援していただけるとうれしいです。
+より詳しい制作手順は [Codex 動画制作ランブック](./plugins/framekit/references/tests/codex-video-production-e2e.md)を参照してください。Framekit が役に立ったら、[Star](https://github.com/morshoto/framekit) で応援していただけるとうれしいです。
 
 ## 開発への参加
 
