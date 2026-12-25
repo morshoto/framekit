@@ -26,7 +26,7 @@ const meta = {
     layout: 'fullscreen',
     docs: {
       description: {
-        component: 'Use headings to structure a page, lead text for the introduction, and body text for the details. Set the heading level independently of its visual style.',
+        component: 'Use headings to structure a page, intro for an article introduction, lead for the landing page, and body for paragraphs. Set the heading level independently of its visual style.',
       },
     },
   },
