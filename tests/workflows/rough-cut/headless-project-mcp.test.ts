@@ -350,7 +350,11 @@ test("production rough-cut renders without FCPXML and rejects changed export int
   try {
     await execFileAsync(process.execPath, ["scripts/generate-headless-render-fixtures.mjs", directory]);
     ({ client, transport } = await connectProductionClient(here, environment));
-    const created = payload(await client.callTool({ name: "headless.project.create", arguments: { timeline: emptyTimeline() } }));
+    const skill = await readFile("plugins/framekit/skills/framekit/SKILL.md", "utf8");
+    const examples = [...skill.matchAll(/`{3}json\n([\s\S]*?)\n`{3}/g)].map(match => JSON.parse(match[1]!));
+    assert.equal(examples.length, 2, "coffee project and output examples");
+    const [create, outputs] = examples;
+    const created = payload(await client.callTool({ name: "headless.project.create", arguments: create }));
     const projectId = created.timeline.project.id;
     const sequenceId = created.timeline.sequence.id;
     const registered = payload(await client.callTool({ name: "headless.media.register", arguments: { projectId, sourcePath: join(directory, "fixture-red-440hz.mp4"), expectedRevision: created.timeline.revision } }));
@@ -358,9 +362,9 @@ test("production rough-cut renders without FCPXML and rejects changed export int
     const request = {
       projectId, sequenceId,
       plan: { planner: { id: "framekit.rough-cut", version: 1 }, revision: registered.project.timeline.revision, query: { query: "clip" }, shots: [{ order: 1, sourceIdentity: { mediaId: source.id, source: source.source, sourceDigest: source.sourceDigest, mediaKind: "video", duration: 2 }, range: { start: 0.25, end: 1.25 }, confidence: 1, matchedProperties: ["selected"], rationale: "selected" }], warnings: [] },
-      render: { outputPath: join(directory, "render.mp4"), format: "mp4", width: 320, height: 180, frameRate: { value: "30", timescale: "1" } },
+      render: { ...outputs.render, outputPath: join(directory, "render.mp4") },
     };
-    const target = { path: join(directory, "edit.fcpxml"), target: { provider: "final-cut", libraryUid: "library", eventUid: "event", projectUid: "project", sequenceUid: "sequence" } };
+    const target = { ...outputs.fcpxml, path: join(directory, "edit.fcpxml") };
     const noExport = payload(await client.callTool({ name: "headless.rough-cut.preview", arguments: request }));
     const withExport = payload(await client.callTool({ name: "headless.rough-cut.preview", arguments: { ...request, fcpxml: target } }));
     assert.deepEqual(noExport.fcpxml, { status: "not-requested" });

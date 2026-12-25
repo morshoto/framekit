@@ -197,6 +197,9 @@ export const EDITOR_FIRST_MCP_INSTRUCTIONS = [
 export const HEADLESS_FIRST_MCP_INSTRUCTIONS = [
   "Framekit uses the headless Framekit-owned project as the default editing path.",
   'When a client supplies named bindings for entire inputs, copy each binding as the complete argument value. For example, preserve "expectedRevision":"@expectedRevision" without wrapping it in an object. Never invent nested fields. The client must resolve bindings before MCP validation. Otherwise provide full JSON values.',
+  "For a Final Cut destination, check editor.native.handoff.readiness first on a headed server. Report blockers before offering local output. A ready connection alone does not prove delivery.",
+  "For a narrated rough cut, create or open a headless project, then use headless.media.register, media.understand, rough-cut.plan and headless.rough-cut.preview. Review shots and outputs before explicit approval for headless.rough-cut.execute. MP4 and optional FCPXML are local files.",
+  "Native import requires separate approval of artifact.publish.preview before artifact.publish.execute. Inspect artifact.publish.status with the same jobId. Require verified status and matching target readback. Never repeat an uncertain import.",
   "1. Call connection.status only for diagnostics; Final Cut availability is not required for headless editing.",
   "2. For Timeline IR edits call editing.route with operation timeline.edit, path headless and a concrete editType. Stop if unavailable.",
   "3. Use headless.project.open or headless.project.inspect. Review headless.edit.approved-preview, get explicit approval, then pass its single-use token to headless.edit.approved-execute.",

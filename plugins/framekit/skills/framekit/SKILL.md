@@ -9,7 +9,7 @@ Use this skill for a video or rough-cut request using local media, or when the
 user asks to inspect or work with Final Cut Pro through Framekit MCP. For the
 repeatable production run, follow the [Codex video production runbook](../../references/tests/codex-video-production-e2e.md).
 
-The v0.3.2 plugin starts offline. It ships no native extension. Use the
+The plugin starts offline. It ships no native extension. Use the
 headless workflow for rendered video and versioned FCPXML. Live inspection,
 import, editing and native Undo remain unverified for this release.
 
@@ -24,41 +24,78 @@ existing Final Cut project only through available read capabilities, and do
 not claim an unavailable style was observed. Present a representative image
 when available and distinguish a mockup from a rendered timeline.
 
-The plugin starts Framekit with `--headless`. Call `connection.status` to report
-live Final Cut readiness, but a non-ready connection does not block a
-Framekit-owned headless project. Continue through headless tools; do not invent
-live project state or silently switch to UI automation.
+### Coffee walkthrough
 
-1. Use a named Framekit project. Open the project the user selected, or create
-   one with a valid empty Timeline IR when they requested a new project. Do not
-   repurpose another project without their direction.
-2. Register each user-selected local source with `headless.media.register`,
-   carrying forward the exact returned project revision as `expectedRevision`.
-   Keep the returned resource IDs and source digests.
-3. Call `media.understand` for each resource with both `projectId` and `mediaId`.
-   Report analyzed and unavailable capabilities separately. Use only returned
-   transcript, VAD, loudness, and source identity evidence.
-4. Call `rough-cut.plan` with `projectId` and the user's editorial query. Review
-   each proposed source, range, confidence, rationale, and evidence. Ask for
-   clarification when the plan has no supported shots or misses the user's
-  intent. The planner matches individual query terms and ranks supported
-  speech ranges by term hits; include terms for each intended source, then
-  confirm every intended source appears in the result. Follow the user's
-  requested source order, ranges, title, music, and audio policy. Reorder
-  returned shots only when requested, preserving their source identities,
-  ranges, and evidence. Do not create speech/VAD evidence or unsupported shot
-  ranges. Get approval for the exact plan before execution.
-5. Call `headless.rough-cut.preview` with that plan and explicit output paths.
-   Put requested title and music edits in its `operations`, and set
-   `sourceAudioPolicy: "preserve-and-mix"` when requested. Review its plan
-   digest, final timeline, source audio policy, render and FCPXML output intent,
-   provenance, and verification requirements with the user. Get approval for
-   the exact preview and output settings before executing. Execute only the
-   unchanged approved plan, operations, and settings.
-6. Call `headless.rough-cut.execute` with the returned digest and
-   `approved: true`. Report completion only when it confirms a verified MP4
-   and FCPXML. Keep the `executionId`, exact artifact path and digest, source
-   revision, and canonical revision for a possible later handoff.
+> Cut my narrated grind and pour clips into a coffee reel, in that order.
+> Show me the shots first. Save a review MP4 and editable FCPXML.
+
+**Choose the destination first.** For local files, proceed offline. Use
+`connection.status` for diagnostics. For “put it in Final Cut”, first call
+`editor.native.handoff.readiness` with `{}` on the intended headed server.
+The installed plugin runs `--headless`. If blocked, quote the reasons and
+confirm whether local files alone are useful before proceeding. A ready
+connection alone cannot clear a blocker. For `FRAMEKIT_BUILD_ALIGNMENT_MISMATCH`:
+
+> “Import is blocked. Save your work, load the matching Workflow Extension
+> and fully restart Final Cut. I’ll check the running builds again before import.”
+
+**Select the media.** Confirm the exact local paths if ambiguous. For an existing
+project use `headless.project.open` then `headless.project.inspect` with
+`projectId`. Use `headless.media.search` with `projectId` and `query` to reuse
+matching registered sources. For a new reel call `headless.project.create`
+with fresh IDs and a current timestamp, for example:
+
+```json
+{"timeline":{
+  "schemaVersion":1,"project":{"id":"coffee","name":"Coffee"},
+  "sequence":{"id":"reel","name":"Morning brew","durationTime":{"value":"0","timescale":"1"},
+    "frameDuration":{"value":"1","timescale":"30"},"occurrences":[],"storyElements":[],
+    "markers":[],"captions":[],"titles":[],"transitions":[]},
+  "resources":[],"revision":{"id":"coffee-0","sequence":0,"timestamp":"2026-01-01T00:00:00Z"}
+}}
+```
+
+1. Take `projectId` and `sequenceId` from `timeline.project.id` and
+   `timeline.sequence.id`. Call `headless.media.register` once per new clip with
+   `projectId`, `sourcePath` and the full `timeline.revision` as `expectedRevision`.
+   For the next registration use the returned `project.timeline.revision`. Keep
+   `resource.id` as `mediaId` and retain `resource.sourceDigest`.
+2. After all registrations, call `media.understand` with `projectId` and each
+   `mediaId`. Report unavailable modalities. For narration mentioning both
+   actions call `rough-cut.plan` with `projectId` and `query: "grind pour"`.
+   The planner matches individual query terms and ranks speech by hits.
+   Check every intended source appears. Show source ranges, confidence,
+   rationale and speech/VAD evidence. If the pour is silent or missing, ask
+   for supported footage or revised intent. Never invent ranges or evidence.
+3. Preserve shot identities and evidence when applying the requested order.
+   Include requested title/music `operations` and set
+   `sourceAudioPolicy: "preserve-and-mix"` when requested.
+   Call `headless.rough-cut.preview` with `projectId`, `sequenceId`, the returned
+   `plan` and these output fields. Use approved absolute paths outside Framekit state
+   and fresh export identifiers. On `HEADLESS_OUTPUT_COLLISION`, choose a
+   separate output directory and preview again before approval. For MP4 only, omit `fcpxml`. Include FCPXML for
+   a later native handoff.
+
+```json
+{
+  "render":{"outputPath":"/exports/coffee.mp4","format":"mp4","width":1280,
+    "height":720,"frameRate":{"value":"30","timescale":"1"}},
+  "fcpxml":{"path":"/exports/coffee.fcpxml","target":{"provider":"final-cut",
+    "libraryUid":"brew","eventUid":"morning","projectUid":"coffee",
+    "sequenceUid":"reel","materialization":"versioned"}}
+}
+```
+
+4. Review the storyboard (or disclose
+   its absence), final timeline, audio, provenance and output settings.
+   Obtain approval for that exact plan and preview. If anything changes,
+   refresh the evidence and preview for new approval.
+5. Call `headless.rough-cut.execute` with the unchanged preview inputs plus
+   its `planDigest` and `approved: true`. Require `committed: true` and
+   `render.status` of `passed`. Claim XML only with `fcpxmlArtifact.verified`
+   true. Keep `executionId`, actual versioned path, digest and source and
+   canonical revisions. If both files pass and no import ran, report their paths and
+   say “The MP4 and editable FCPXML are ready locally. Nothing was imported.”
 
 Headless analysis revalidates local media and binds results to source identity
 and project revision. `CAPABILITY_UNAVAILABLE` or an unavailable analyzer is a
@@ -66,7 +103,7 @@ real limitation; do not fill in missing analysis. Headless rendering and
 FCPXML generation do not contact Final Cut.
 
 After a headless render, inspect the actual rendered picture before judging
-visual quality. Call `headless.render.frames` with its render ID and
+visual quality. Call `headless.render.frames` with `renderId` from `render.renderId` and
 `titleOffset: 0`, then follow `nextTitleOffset` for each `titlePhase` (early,
 middle and late). Request additional `times` around shot or background
 changes, including cuts within a title. Inspect the images for face and
@@ -79,11 +116,10 @@ subjective style choices. For sequences without titles, request representative
 `times` including cut boundaries. Images are sampled frames, not proof of motion,
 audio quality, unexamined frames, or native editing.
 
-## Optional native handoff (experimental; not guaranteed in v0.1.18)
+## Optional native handoff (experimental)
 
 The plugin's server cannot import into Final Cut because it starts with native
-writes disabled. The separate native publishing path is experimental and is
-not a v0.1.18 release guarantee. A native handoff requires a separately
+writes disabled. A native handoff requires a separately
 configured headed Framekit server, a ready Final Cut session, and
 `artifactPublish` capability. A non-activating document-open acknowledgment
 means only that dispatch was accepted; do not claim a native project was
@@ -92,23 +128,35 @@ readback. Follow the native setup in the runbook. If readiness or capability is
 missing, report the specific blocker and keep the verified local artifacts
 available.
 
+For a new handoff only, recheck readiness with `{}` and require `ready`.
 Call `artifact.publish.preview` with the exact FCPXML `artifactPath`,
-`headlessExecutionId`, and a new absolute `.fcpbundle` `targetLibraryPath`
+`headlessExecutionId` from `executionId`, and a new absolute `.fcpbundle` `targetLibraryPath`
 whose parent directory exists. Show the user its source proof, artifact digest,
 target project/sequence, and new library path. Require explicit user authorization for that
 import before calling `artifact.publish.execute` with the returned `jobId` and
-`confirm: true`. Inspect the same job with `artifact.publish.status`. For a
-`verification-pending` job, obtain separate user authorization for headed
+`confirm: true`. Inspect the same job with `artifact.publish.status`.
+For `nextAction=inspect`, call `editor.native.recovery.evidence.inspect`
+with `{}`, retain the reservation and stop. Never retry an import with a
+retained reservation. Restarting does not transfer verification ownership.
+Only for `verification-pending` with `nextAction=confirm-verification`,
+obtain separate user authorization for headed
 semantic readback of that exact job, target, and artifact digest before calling
 `artifact.publish.execute` again with `confirm: true` and
 `confirmVerification: true`.
 
-If the job is `awaiting-final-cut`, report that it is pending and wait until the
-user makes Final Cut ready; inspect the same job before retrying it. If the job
-is `verification-pending`, request the separate readback authorization above
-and never create a second import job. Claim successful delivery only when status is `verified`
-and includes matching target readback. Never infer an import from a queued,
-pending, dispatched, or unverifiable result.
+After interruption or dispatch, call `artifact.publish.status` with the original
+`jobId` before any action. Never repeat an uncertain import.
+
+- `awaiting-confirmation` needs import approval. For `awaiting-final-cut`,
+  wait for readiness and inspect again. Resume only if explicitly retryable
+  and authorized. When readback is permitted, say “Import was dispatched.
+  Verification is pending. May I read back this same job in Final Cut?”
+- For `verified`, call `editor.native.handoff.readiness` with `publishJobId`
+  set to that job ID. Require `verified` and a matching live `createdTarget`.
+  Compare the active project and sequence and semantic readback against the
+  approved cut, including media, order and timing. Only then say “I verified
+  the editable Coffee timeline in Final Cut against the approved cut.”
+  If evidence is missing or differs, state what remains unverified and stop.
 
 ## Live Final Cut inspection
 
