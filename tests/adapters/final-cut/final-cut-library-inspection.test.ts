@@ -392,3 +392,22 @@ test("project opening requires a unique catalog name and exact event identity", 
   projects.push({ ...projects[0], id: "duplicate", sequence: { ...projects[0].sequence, id: "duplicate-sequence" } });
   await assert.rejects(provider.resolveOpeningNames(target), /TARGET_MISMATCH/);
 });
+
+test("opening preflight propagates denied permissions and unexpected dialogs without selection", async () => {
+  const { createImportedProjectOpener } = await import("@framekit/final-cut");
+  const provider = new FinalCutLibraryInspectionProvider({ executor: async () => validResponse });
+  const calls: string[][] = [];
+  const opener = createImportedProjectOpener(provider, async args => {
+    calls.push(args);
+    if (args[0] === "preflight") throw new Error("Accessibility denied");
+    if (args[0] === "activate") throw new Error("unexpected dialog");
+  });
+  await assert.rejects(opener.preflight(), /Accessibility denied/);
+  await assert.rejects(opener.activate(), /unexpected dialog/);
+  await assert.rejects(opener.open({ libraryPath: "/tmp/Library.fcpbundle", libraryId: "library-1", eventId: "wrong",
+    projectName: "Project", projectId: "project-1", sequenceId: "sequence-1" }), /TARGET_MISMATCH/);
+  assert.deepEqual(calls, [["preflight"], ["activate"]]);
+  await opener.open({ libraryPath: "/tmp/Library.fcpbundle", libraryId: "library-1", eventId: "event-1",
+    projectName: "Project", projectId: "project-1", sequenceId: "sequence-1" });
+  assert.deepEqual(calls.at(-1), ["open", "Library", "Event", "Project"]);
+});

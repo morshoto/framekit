@@ -22,6 +22,7 @@ import {
   DisposableNativeEditWorkflow,
   FinalCutBackgroundMaterializationPublisher,
   FinalCutProjectPublisher,
+  createImportedProjectOpener,
   parseFinalCutProjectPublishRoute,
   FinalCutVideoExporter,
   FinalCutSessionAdapter,
@@ -272,14 +273,16 @@ const disposableNative = liveMode && !headlessFinalCut && !fcpxmlPath && nativeE
 const nativeOperationSession = disposableNative && nativeEditor
   ? createDisposableNativeOperationSession({ workflow: disposableNative, native: nativeEditor, recoveryGuard: canonicalRecovery })
   : undefined;
+const publishEnabled = !headlessFinalCut && process.env.FRAMEKIT_FINAL_CUT_NATIVE_WRITES === "1";
 const projectPublisher = shouldConfigureFinalCutProjectPublisher({
   liveMode,
   fcpxmlPath,
   canonicalNativeProviderEnabled,
 })
   ? new FinalCutProjectPublisher({
+      projectOpener: publishEnabled && backgroundLibraryProvider ? createImportedProjectOpener(backgroundLibraryProvider) : undefined,
       requireEmptySession: process.env.FRAMEKIT_FINAL_CUT_E2E_EMPTY_SESSION === "1",
-      enabled: !headlessFinalCut && process.env.FRAMEKIT_FINAL_CUT_NATIVE_WRITES === "1",
+      enabled: publishEnabled,
       sourcePath: fcpxmlPath,
       publishJobDirectory: join(framekitStateDirectory, "publish-jobs"),
       publishJobsDirectory: join(framekitStateDirectory, "publish-jobs"),
@@ -362,6 +365,7 @@ const server = createMcpServer(runtime, {
   disposableNative,
   nativeOperationSession,
   projectPublisher,
+  publishPreflight: publishEnabled && projectPublisher ? (jobId) => projectPublisher.preflightPublishJob(jobId) : undefined,
   canonicalRecovery,
   ...(sessionMaterializationPublisher?.isAvailable() ? { sessionMaterializationPublisher } : {}),
   videoExporter,

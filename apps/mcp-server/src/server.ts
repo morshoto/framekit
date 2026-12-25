@@ -1094,6 +1094,8 @@ export interface McpServerOptions {
   disposableNative?: Pick<DisposableNativeEditWorkflow, "preview" | "execute" | "undo">;
   nativeOperationSession?: Pick<NativeOperationSession, "submit" | "status" | "retry" | "cancel">;
   projectPublisher?: FinalCutProjectPublisher;
+  /** Explicit production read-only preflight. Never invoke arbitrary publisher methods before reservation. */
+  publishPreflight?: (jobId: string) => Promise<void>;
   canonicalRecovery?: Pick<FileCanonicalRecoveryGuard, "inspectVersioned" | "inspectNativeReservation" | "assertClear" | "beginNative"> & Partial<Pick<FileCanonicalRecoveryGuard, "inspectNativeRecoveryEvidence">>;
   videoExporter?: FinalCutVideoExporter;
   backgroundRenderer?: BackgroundRenderExportProvider;
@@ -1168,7 +1170,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
               if (!publisher.isAvailable()) throw new Error("CAPABILITY_UNAVAILABLE: Final Cut project publishing requires FRAMEKIT_FCPXML_PATH, native writes, live project verification, and a target-binding provider");
               if (requiresHeadedPublishingRoute(publisher)) await requireEditingRoute(runtime, options, "timeline.publish.new-project");
             }
-          }) }
+          }, options.publishPreflight) }
         : {}),
     };
   }
@@ -3972,6 +3974,7 @@ function withPublishRecoveryGuard<T extends object>(
   provider: T,
   recovery: Pick<FileCanonicalRecoveryGuard, "assertClear" | "beginNative" | "inspectNativeReservation">,
   validateRoute: (provider: T, property: "executePublishJob" | "publishNewProject") => Promise<void>,
+  preflight?: (jobId: string) => Promise<void>,
 ): T {
   const allowed = new Set<PropertyKey>(["isAvailable", "inspectReadiness", "executionMode", "getPublishJob", "loadPublishJob", "preparePublish"]);
   let current: { jobId?: string; reservation: Awaited<ReturnType<FileCanonicalRecoveryGuard["beginNative"]>>; active: boolean; dispatched: boolean; needsBinding: boolean; requestedIntent?: { libraryPath: string; artifactDigest: string; state: string }; requestedConfiguration?: Array<PropertyDescriptor | undefined> } | undefined;
@@ -4015,6 +4018,14 @@ function withPublishRecoveryGuard<T extends object>(
           // Never invoke caller-controlled job lookup before the reservation.
           const job = jobId ? inertBuiltInPublishJob(target, jobId) : undefined;
           if (job && job.jobId !== jobId) throw new Error("FINAL_CUT_CANONICAL_RECOVERY_REQUIRED: publish job identity mismatch");
+          if (jobId && preflight && (job?.state === "awaiting-confirmation" || job?.state === "awaiting-final-cut")) {
+            await recovery.assertClear();
+            await preflight(jobId);
+            await validateRoute(target, "executePublishJob");
+            if (current || !isDeepStrictEqual(inertBuiltInPublishJob(target, jobId), job)) {
+              throw new Error("FINAL_CUT_CANONICAL_RECOVERY_REQUIRED: publish job changed during preflight");
+            }
+          }
           const pending = job?.state === "verification-pending";
           const operation = jobId
             ? `native.publish.${createHash("sha256").update(jobId).digest("hex")}`
