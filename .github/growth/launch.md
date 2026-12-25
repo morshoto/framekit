@@ -1,37 +1,40 @@
-# Framekit community launch kit
+# First Light · Framekit community launch kit
 
-**Unpublished.** The release maintainer owns this log. Before sharing anything, confirm authorship, recheck the venue rules and links, and obtain separate maintainer approval for the exact text, account, destination and attachments. Record the approved revision and decision link below. A merge gives no publication permission. Skip uncertain venues. No automated posts, mass outreach, vote requests, incentives or tracking links.
+**Unpublished.** The release maintainer owns the log. Before sharing, confirm authorship, recheck rules and links, and obtain separate maintainer approval for the exact text, account, destination and attachments. Record the approved revision and decision link. A merge gives no publication permission. No automated posts, mass outreach, vote requests, incentives or tracking links.
 
-## Try the edit
+## The film
 
-[Sample and step-by-step guide](https://morshoto.github.io/framekit/en/docs/your-first-video/) · [Troubleshooting](https://morshoto.github.io/framekit/en/docs/troubleshooting/) · [Source repository](https://github.com/morshoto/framekit)
+A maker asks for a short coffee film with one constraint. Hold the pour for six seconds. A Framekit card suggests a duration, then the camera pulls back to show where the shot fits in the edit.
 
-Download the guide’s sample as `sample.webm`. In a headless MCP session with access to that file, try this narrower version of the [README exercise](../../README.md). Use absolute paths locally and omit them from posts.
+**Internal review only.** First Light V3.1 (`Framekit-V3-1-Motion-Test.mp4`) is a silent 12-second motion study, 288 frames at 24 fps, 1280 × 720. The windows, suggestion and timeline are simulated. The six seconds refer to the proposed edit. The study shows no real inference, approval, software interaction or Final Cut import.
 
-> Create a fresh Framekit project. Register sample.webm and show me a timeline with only its first two seconds, starting at zero. Wait for my approval. Then render that exact edit to a new 400 × 290 MP4 at 12 fps. Stop if the revision changes.
+- [English captions](./first-light.en.vtt) · [日本語字幕](./first-light.ja.vtt). The four visual cues follow cuts at frames 66, 120 and 198. There is no audio track.
+- Poster at 0:06.5 · A stream of coffee falls into a white cup beside a Framekit card suggesting a six-second shot.
+- 代替テキスト · 白いカップにコーヒーが注がれ、隣の Framekit のカードに「6.0 秒」と表示されている。
+- Credit with every approved adaptation: *First Light* adapts [Brewing Coffee with Moka Alessi and Peugeot Bresil Mill](https://commons.wikimedia.org/wiki/File:Brewing_Coffee_with_Moka_Alessi_and_Peugeot_Bresil_Mill_-_ASMR_Coffee_Making.webm) by [Shokuiku Cuisine](https://www.youtube.com/watch?v=cEo86BFOlIg), [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). Changes include transcoding, excerpts, audio removal, crops, stills, editing and 3D presentation.
+- The Codex icon is for internal review. Clear or replace it, review brand permissions, font licensing and privacy, and recheck captions against the final cut before distribution. Keep the study and its stills private. Share only the credited public source link until clearance and publication approval.
 
-> Framekit で新規プロジェクトを作り、sample.webm を登録して。冒頭の 2 秒だけを先頭に置いたタイムラインを見せて、私の承認を待って。承認後、その内容を 400 × 290、12 fps の新しい MP4 に書き出して。リビジョンが変わったら中止して。
+## Try the six-second pour
 
-Expect one clip and 24 silent frames. Declining leaves the project and registration in place. The scripted check below tests the edit, not how an agent interprets the prompt.
+[Public sample](https://upload.wikimedia.org/wikipedia/commons/transcoded/c/c5/Brewing_Coffee_with_Moka_Alessi_and_Peugeot_Bresil_Mill_-_ASMR_Coffee_Making.webm/Brewing_Coffee_with_Moka_Alessi_and_Peugeot_Bresil_Mill_-_ASMR_Coffee_Making.webm.480p.vp9.webm) · [Setup](https://morshoto.github.io/framekit/en/docs/installation/) · [Troubleshooting](https://morshoto.github.io/framekit/en/docs/troubleshooting/)
 
-## Evidence and media
+Save the 480p VP9 WebM as `coffee.webm`. Give a headless MCP client access to the file. Use this prompt for the individual shot illustrated in the film.
 
-[Framekit v0.3.4](https://github.com/morshoto/framekit/releases/tag/v0.3.4) supports headless MP4 rendering and separate FCPXML file export. No Workflow Extension ships here. This exercise checks only MP4. Final Cut import, playback, editability and Undo remain unverified. Do not promise client parity or live editing.
+> In a new Framekit project, preview coffee.webm from 04:23 up to 04:29 at normal speed. Place that one shot at zero. Wait for my approval, then render the same revision to a new 854 × 480 MP4 at 24 fps. Stop if the revision changes. Leave Final Cut closed.
 
-On 2026-12-26 JST the published package matched tag commit `df5443d9e0be40a27c27f1b7cdf0acae2b15bf95`. To repeat the stdio check with Node 22.24.0, FFmpeg and ffprobe, follow the guide’s download and SHA-256 checks in an empty directory. Keep SDK 1.32.2 and install @morshoto/framekit@0.3.4 instead of 0.2.6. In the downloaded client only, replace all occurrences of `0.2.6` with `0.3.4` and the old 40-character build commit with the tag commit above. Keep both identity checks enabled. Run `node first-video.mjs sample.webm` twice. Decline once, then inspect the fresh preview and approve only the requested trim. Run the guide’s probe. Observed declined, then passed, 2.000 seconds. Compare decoded video using `ffmpeg -v error -i FILE -map 0:v -f hash -` on each MP4. Both returned SHA-256 `fbb0cfcc1cb6607a2db0f0a4c7bb27f1ddd0e61520ad7ed1158c2fbde753f3b7`. Container bytes differed.
+> Framekit の新規プロジェクトで、coffee.webm の 4 分 23 秒から 4 分 29 秒までを等速で先頭に置き、編集案を見せて。私の承認後、同じリビジョンを 854 × 480、24 fps の新しい MP4 に書き出して。変更があれば中止して。Final Cut は開かないで。
 
-Use [#1237](https://github.com/morshoto/framekit/issues/1237)’s v0.2.6 poster and [silent MP4](https://morshoto.github.io/framekit/images/first-video-cc0-output.mp4) from [Sample Flash Animation by H0iadfpwijdf](https://commons.wikimedia.org/wiki/File:Sample_Flash_Animation.webm) ([CC0](https://creativecommons.org/publicdomain/zero/1.0/)). Prefer the poster with the corresponding alt text and link. For playback include the timed description below. The audio stream is silent throughout, with no speech to transcribe.
+### Release check
 
-![A black stick figure stands on a white background.](../../apps/docs/public/images/first-video-cc0-output.png)
+On 2026-12-26 JST, the published [Framekit v0.3.4](https://github.com/morshoto/framekit/releases/tag/v0.3.4) matched tag commit `df5443d9e0be40a27c27f1b7cdf0acae2b15bf95`. A scripted stdio run with Node 22.24.0 and MCP SDK 1.32.2 checked the edit independently of the film. Natural-language client behavior may vary. FCPXML is a separate export. This release ships no Workflow Extension. Final Cut import, playback, editability and Undo remain unverified.
 
-代替テキスト：白い背景に黒い棒人間が立っている。
+To reproduce with FFmpeg and ffprobe, start in an empty folder with the [example client](https://github.com/morshoto/framekit/blob/0b876c9ef2a314b6c2601eabc980b74c3b3fcc14/apps/docs/public/examples/first-video.mjs). Save a local copy as `coffee.mjs`. Install with `npm install --no-save --no-package-lock @morshoto/framekit@0.3.4 @modelcontextprotocol/sdk@1.32.2`.
 
-| Time | English captions | 日本語字幕 |
-| --- | --- | --- |
-| 0:00–0:01 | [Silent] A stick figure waves. | ［無音］棒人間が手を振る。 |
-| 0:01–0:02 | It lifts its head off and tosses it out of view. | 頭を持ち上げて画面の外に投げる。 |
+1. Check `shasum -a 256 coffee.webm` against `b1ba1e9c8d04f4cb1a83eef82bcd1019fd3d22cbb27080404e264e10919aa168`. Stop on mismatch. Set `sampleDigest` to that value. Update the client’s version and commit pins to the release above, retaining both identity checks.
+2. Name the occurrence “Coffee pour”. Keep its start at zero. Set source start to 263 seconds and duration to 6 seconds, both at timescale 1. Use frame duration 1/24, render rate 24/1 and dimensions 854 × 480.
+3. Run `node coffee.mjs coffee.webm`. Decline once. The project and registration remain without a render. Run again, inspect the single shot and approve only a matching preview. Expect `passed`. In the printed folder run `ffprobe -v error -count_frames -show_entries stream=codec_type,width,height,avg_frame_rate,nb_read_frames:format=duration first-video.mp4`. Observed 144 video frames, 6.000 seconds, with an audio stream. Check the pour into the white cup at normal speed.
 
-Keep [#979’s publication checklist](https://github.com/morshoto/framekit/issues/979#issuecomment-7879412902) with its tutorial owner. Its three-shot master, music, captions and YouTube links are excluded pending rights, version, approval and signed-out playback checks. Reconcile the sample with [#1235](https://github.com/morshoto/framekit/issues/1235) before changing it. Check [#1234](https://github.com/morshoto/framekit/issues/1234) with the directory submission owner before scheduling. Reuse the same release scope, avoid duplicate announcements and record any overlapping listing dates.
+This exercise uses the source behind [#1175](https://github.com/morshoto/framekit/issues/1175) with different timing. Keep [#1237’s README walkthrough](https://github.com/morshoto/framekit/issues/1237) and [#1235’s bundled exercise](https://github.com/morshoto/framekit/issues/1235) separate. [#979’s tutorial owner](https://github.com/morshoto/framekit/issues/979#issuecomment-7879412902) retains recording, rights, caption review, approval and signed-out playback checks. Coordinate dates with [#1234](https://github.com/morshoto/framekit/issues/1234) and record overlapping directory listings.
 
 ## Channel log
 
@@ -44,39 +47,39 @@ Keep [#979’s publication checklist](https://github.com/morshoto/framekit/issue
 
 ## Drafts and rule checks
 
-Reviewed 2026-12-26 JST. Choose one appropriate language per audience. Japanese versions for English-only discussions are internal translations. For longer posts include the guide and troubleshooting links above where allowed.
+Reviewed 2026-12-26 JST. Choose one appropriate language per audience. Japanese versions for English-only discussions are internal translations. For longer posts include the sample and troubleshooting links above where allowed.
 
 ### X
 
 [X authenticity policy](https://help.x.com/en/rules-and-policies/authenticity) — post once from the maker’s account, avoid duplicate replies and coordinated engagement.
 
-EN: I maintain Framekit. Can you catch the moment the stick figure loses its head? Preview a two-second cut with an MCP agent, then approve the MP4 render. https://morshoto.github.io/framekit/en/docs/your-first-video/
+EN: I maintain Framekit. How long would you hold a coffee pour? Try six seconds. Preview one shot, check the timing and approve the MP4 render. https://github.com/morshoto/framekit/blob/main/.github/growth/launch.md#try-the-six-second-pour
 
-JA: Framekit を開発しています。棒人間の頭が飛ぶのは何秒目？ MCP エージェントに冒頭 2 秒の編集案を出してもらい、確認してから MP4 に書き出せます。手順（英語） https://morshoto.github.io/framekit/en/docs/your-first-video/
+JA: Framekit を開発しています。コーヒーを注ぐ場面、何秒見せますか？ まずは 6 秒。編集案で尺を確かめ、承認してから MP4 に書き出す手順です。 https://github.com/morshoto/framekit/blob/main/.github/growth/launch.md#try-the-six-second-pour
 
 ### MCP
 
 [r/mcp rules](https://www.reddit.com/r/mcp/) — use Showcase, disclose authorship and share working software. The maker should rewrite these notes from their own run. Avoid generated promotional copy and waitlists.
 
-EN: I maintain Framekit. What should an MCP client show before applying a video edit? Our sample registers a local clip, previews a two-second trim and waits for approval. Try declining first. The project exists, but there’s no render. Is that distinction clear in your client?
+EN: I maintain Framekit. What should an MCP client show before a cut? Our coffee example takes 04:23–04:29 and puts it at 00:00. Can you distinguish source time from timeline time in the preview? Try declining first. The project remains without a render.
 
-JA: Framekit を開発しています。編集を承認する前に MCP クライアントで何を確認したいですか？ 素材を登録して冒頭 2 秒の編集案を一度断ってみてください。プロジェクトは残り、動画は書き出されません。この違いは画面から読み取れますか？
+JA: Framekit を開発しています。コーヒーの素材の 4 分 23 秒から 6 秒間を先頭に置きます。MCP クライアントの編集案で、素材の時刻とタイムラインの時刻を区別できますか？ 一度断ると、プロジェクトは残りますが動画は書き出されません。
 
 ### Show HN
 
 [Show HN](https://news.ycombinator.com/showhn.html) · [HN guidelines](https://news.ycombinator.com/newsguidelines.html) — **brief only, never paste generated text**. The maker must personally write the title beginning with “Show HN” and discussion, link the runnable repository, explain the design choice and be available for questions. Skip routine version announcements and vote solicitation.
 
-EN: I maintain Framekit. How can a human review an agent’s proposed cut before rendering? Walk through a local MCP edit, explain why approval is tied to a revision and invite readers to try the decline path without Final Cut.
+EN: I maintain Framekit. Use the coffee pour to explain why an edit needs two clocks and why approval is tied to a revision. Invite readers to change the proposed timing and inspect the result before rendering.
 
-JA: Framekit を開発しています。エージェントの編集案をどう確認するかを題材に、承認をリビジョンに結び付けた理由と、Final Cut を開かずに編集を断る手順を自分の言葉で紹介します。
+JA: Framekit を開発しています。コーヒーを注ぐ場面を例に、素材とタイムラインで時刻が異なる理由と、承認をリビジョンに結び付けた理由を自分の言葉で紹介します。
 
 ### Final Cut Pro
 
 [r/finalcutpro rules 5–6](https://www.reddit.com/r/finalcutpro/) — only comment in the monthly **Dev & Tools Megathread**. No standalone promotion or creative feedback request. Participate in technical discussion and respect moderator discretion.
 
-EN: I maintain Framekit. For editors checking a cut before handoff, the sample produces a two-second review MP4. FCPXML is a separate file export. We haven’t verified import or editability in Final Cut. Which timing details do you check against a reference movie before import?
+EN: I maintain Framekit. For a handoff, would you label this coffee pour by source time (04:23) or sequence time (00:00)? The example renders a six-second reference MP4. FCPXML export is separate. Import and editability in Final Cut are unverified.
 
-JA: Framekit を開発しています。受け渡し前の確認用に 2 秒の MP4 を作る例です。FCPXML は別に書き出します。Final Cut への読み込みや再編集は未検証です。読み込み前に確認用動画と照合するタイミング情報は何ですか？
+JA: Framekit を開発しています。コーヒーを注ぐ 6 秒の確認用 MP4 を渡すとき、素材の 4 分 23 秒とシーケンスの 0 秒、どちらを伝えますか？ FCPXML は別途書き出します。Final Cut での読み込みと再編集は未検証です。
 
 ## Review schedule
 
