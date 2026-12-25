@@ -8,10 +8,18 @@ export function normalizePersistedPublishJob(value: unknown, filename: string): 
   const persisted = value as PersistedPublishJob | undefined;
   const job = persisted?.job;
   const validStates: FinalCutProjectPublishJobState[] = ["awaiting-confirmation", "awaiting-final-cut", "verification-pending", "verified", "failed"];
-  if (!persisted || persisted.version !== 1 || !job || typeof job.jobId !== "string"
+  if (!persisted || !job || typeof job.jobId !== "string"
     || !/^publish-job-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(job.jobId)
     || !validStates.includes(job.state) || filename !== `${job.jobId}.json` || !job.handoff || typeof job.handoff !== "object") {
     throw new Error("PUBLISH_JOB_STORE_INVALID: invalid publish job record");
+  }
+  const approval = job.handoff.newLibrary;
+  if (persisted.version !== (approval === undefined ? 1 : 2)
+    || (approval !== undefined && (!approval || job.handoff.automaticOpening !== true
+      || typeof approval.path !== "string" || !isAbsolute(approval.path)
+      || typeof approval.eventName !== "string" || !approval.eventName.trim()
+      || typeof approval.projectName !== "string" || approval.projectName !== job.projectName))) {
+    throw new Error("PUBLISH_JOB_STORE_INVALID: incompatible library import approval");
   }
   if (job.handoff.automaticOpening !== undefined && job.handoff.automaticOpening !== true) throw new Error("PUBLISH_JOB_STORE_INVALID: invalid opening approval");
   if (job.state === "verification-pending" && !persisted.runtime) throw new Error("PUBLISH_JOB_STORE_INVALID: pending job is missing recovery state");

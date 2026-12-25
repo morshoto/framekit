@@ -3218,7 +3218,10 @@
       "\"only the selected event Browser can supply a project while the Timeline Index matches\"",
       "\"read-only library inspection preserves frontmost application\"",
       "\"project opening requires a unique catalog name and exact event identity\"",
-      "\"opening preflight propagates denied permissions and unexpected dialogs without selection\""
+      "\"opening preflight propagates denied permissions and unexpected dialogs without selection\"",
+      "\"a matching project in the wrong event cannot satisfy the approved import\"",
+      "\"the production opener binds dialog operations to the staged XML and reviewed path\"",
+      "\"scripted import dialogs fail closed before unsafe actions\""
     ],
     "packages/runtime/test/project-store.test.ts": [
       "\"project creation cannot replace a record published after its absence check\"",
@@ -3381,6 +3384,9 @@
       "\"approved opening selects the imported project once\"",
       "\"approved opening preserves the already active project\"",
       "\"approved opening rejects an unrelated active project\"",
+      "\"a cancelled library save spends dispatch without opening\"",
+      "\"a delayed catalog continues observing dialogs without redispatch\"",
+      "\"dialog review rejects ambiguous or redirected product XML before dispatch\"",
       "\"a delayed sender cannot be overwritten by a stale publisher\"",
       "\"interruption before the marker never promotes an unrelated target\"",
       "\"a local rejection before dispatch survives restart\"",

@@ -158,11 +158,14 @@ In the headed session:
 2. Call `artifact.publish.preview` with the exact output `artifactPath` and
    headless `headlessExecutionId`, plus the new absolute `.fcpbundle`
    `targetLibraryPath`. Review its source proof, artifact digest, target
-   project/sequence, and library path.
+   project/sequence, and library path. If `handoff.newLibrary` is present,
+   include its canonical path, event and project, foreground activation,
+   possible New and Save actions and automatic project opening in the review.
 3. Show those details and ask the user to authorize importing that artifact
    into that library. Then call `artifact.publish.execute` with the returned
    `jobId` and literal `confirm: true`.
-4. Read `artifact.publish.status` for that same job. For `nextAction=inspect`,
+4. Read `artifact.publish.status` for that same job. Stop and report any
+   status-only blocker. For `nextAction=inspect`,
    call `editor.native.recovery.evidence.inspect` with `{}`, retain the reservation
    and stop. Never retry import while a reservation is retained. Only for
    `verification-pending` with `nextAction=confirm-verification`,

@@ -169,7 +169,7 @@ export class FinalCutLibraryInspectionProvider {
   /** Bind a newly imported project to the exact library location requested by its FCPXML. */
   public async resolveProjectBinding(
     libraryPath: string,
-    identity: { projectName: string; sequenceName: string },
+    identity: { projectName: string; sequenceName: string; eventName?: string },
   ): Promise<{ projectId: string; sequenceId: string; libraryId: string; eventId: string; libraryPath: string }> {
     const result = await this.inspect();
     if (result.status === "unavailable" || result.status === "error") {
@@ -197,6 +197,11 @@ export class FinalCutLibraryInspectionProvider {
       throw new Error(`FINAL_CUT_PUBLISH_TARGET_MISMATCH: expected one project and sequence in ${expectedPath}, found ${matches.length}`);
     }
     const match = matches[0]!;
+    if (identity.eventName && (match.event.name !== identity.eventName
+      || library.events.filter(event => event.name === identity.eventName).length !== 1
+      || match.event.projects.filter(project => project.name === identity.projectName).length !== 1)) {
+      throw new Error("FINAL_CUT_PUBLISH_TARGET_MISMATCH: ambiguous or unexpected imported event or project");
+    }
     return {
       projectId: match.project.id,
       sequenceId: match.sequence.id,

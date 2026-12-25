@@ -1235,8 +1235,17 @@ again and inspect the original job with `artifact.publish.status`. Follow the
 [recovery instructions](#when-a-native-operation-is-interrupted) if a reservation
 is pending. A locally rendered MP4 and FCPXML do not confirm native delivery.
 
-For a new library, review the destination and foreground behavior in
-`artifact.publish.preview`. When automatic opening is listed, approved
+For a new library, review the path, event, project and foreground behavior in
+`artifact.publish.preview`. When `handoff.newLibrary` is present, confirmation
+authorizes one unchanged XML import and the New and Save actions. The
+experimental helper requires a matching English Open Library prompt and
+verifiable save folder and filename. If no dialog appears, it checks the
+catalog directly. An unfamiliar prompt, cancellation or occupied destination
+blocks automation. Never confirm a replacement or dispatch again.
+Dialog approvals use version 2 publish records. Older publishers reject a
+store containing these records. Keep the compatible publisher and store
+together across upgrades and rollbacks. Never delete a pending job to retry.
+When automatic opening is listed, approved
 `artifact.publish.execute` brings Final Cut forward after delivery and uses
 Accessibility to open the uniquely identified project if necessary. This
 requires the Swift toolchain, Automation access to Final Cut and Accessibility
