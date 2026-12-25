@@ -39,11 +39,13 @@ export function compareFirstLightXml(xml: string, expectedUrl: string) {
   check(event?.["@_name"] === "Morning Ritual" && /^First Light(?: \(Framekit [\w.-]+-[\da-f]{10}\))?$/.test(name), "identity");
   const sequence = project.sequence;
   check(atFrame(sequence?.["@_duration"], 636), "duration");
+  check(atFrame(sequence["@_tcStart"] ?? "0s", 0), "timecode origin");
   const formats = [root.resources?.format].flat().filter(format => format?.["@_id"] === sequence["@_format"]);
   const format = formats[0];
   check(formats.length === 1 && format?.["@_width"] === "1920" && format["@_height"] === "1080"
     && atFrame(format["@_frameDuration"], 1), "format");
   const asset = root.resources?.asset;
+  check(atFrame(asset?.["@_start"] ?? "0s", 0), "source origin");
   const media = asset?.["media-rep"];
   check(asset?.["@_id"] && asset["@_hasVideo"] === "1" && (asset["@_hasAudio"] ?? "0") === "0"
     && media?.["@_kind"] === "original-media" && media["@_src"] === expectedUrl, "media");
