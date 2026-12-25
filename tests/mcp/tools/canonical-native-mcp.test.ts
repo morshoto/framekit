@@ -2774,7 +2774,9 @@ test("publish restart correlates the guarded attempt without authorizing recover
   const publisher = new FinalCutProjectPublisher({
     enabled: true, sourcePath, publishJobsDirectory,
     executor: async () => "sent",
-    liveState: async () => ({ revision: { id: "before", sequence: 1, timestamp: new Date(0).toISOString() } }),
+    liveState: async () => ({ project: { id: "old-project", name: "Existing" },
+  sequence: { id: "old-sequence", name: "Existing", startTime: { value: "0", timescale: "1" },
+    duration: { value: "1", timescale: "1" }, frameDuration: { value: "1", timescale: "24" } }, revision: { id: "before", sequence: 1, timestamp: new Date(0).toISOString() } }),
     targetBinding: async () => { throw new Error("no verification authorized"); },
     readCanonicalSnapshot: async () => { throw new Error("no verification authorized"); },
   });

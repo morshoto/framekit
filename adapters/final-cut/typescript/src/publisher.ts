@@ -1239,6 +1239,9 @@ async function readPublishBaseline(
   if (requireEmptySession) {
     throw new Error("PUBLISH_BASELINE_MISMATCH: expected an empty Final Cut session before import");
   }
+  if (!live.project?.id?.trim() || !live.sequence?.id?.trim()) {
+    throw new Error("FINAL_CUT_PUBLISH_STATE_UNAVAILABLE: before import: missing active project or sequence identity");
+  }
   return live;
 }
 
