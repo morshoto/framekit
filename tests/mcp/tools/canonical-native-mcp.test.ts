@@ -9,6 +9,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import {
+  FcpxmlDocumentAdapter,
   FinalCutCanonicalNativeProvider,
   FinalCutNativeAutomationAdapter,
   FileCanonicalRecoveryGuard,
@@ -2737,20 +2738,22 @@ test("unguarded native Undo errors prohibit replay and require fresh approval", 
   }
 });
 
-function deliveredTimeline() {
+function deliveredTimeline(corruptReadback: boolean) {
   const current = snapshot("Pour");
   const time = (seconds: number) => ({ value: String(seconds), timescale: "1" });
   function layout(length: number) {
-    current.timeline.duration = length + 2;
-    current.timeline.durationTime = time(length + 2);
-    const first = current.timeline.clips[0]!;
-    current.timeline.clips = [
-      { ...first, duration: length, durationTime: time(length), sourceStart: 3, sourceStartTime: time(3) },
-      { ...first, id: "shot-2", name: "Manual rename", start: length, startTime: time(length),
-        duration: 2, durationTime: time(2), sourceStart: 17, sourceStartTime: time(17) },
-    ];
-    current.timeline.storyElements = current.timeline.clips.map(({ id, start, duration, startTime, durationTime }) =>
-      ({ ...current.timeline.storyElements[0]!, id, start, duration, startTime, durationTime }));
+    const xml = `<fcpxml version="1.11"><resources>
+      <format id="f" frameDuration="1/24s" width="1280" height="720"/>
+      <asset id="a" name="takes" start="0s" duration="30s" hasVideo="1" format="f">
+        <media-rep kind="original-media" src="file:///media/takes.mov"/>
+      </asset></resources><library><event name="Delivery"><project name="Canonical MCP" uid="delivered">
+      <sequence format="f" duration="${length + 2}s"><spine>
+        <asset-clip ref="a" id="shot-1" name="Pour" offset="0s" start="3s" duration="${length}s"/>
+        <asset-clip ref="a" id="shot-2" name="Manual rename" offset="${length}s" start="17s" duration="2s"/>
+      </spine></sequence></project></event></library></fcpxml>`;
+    const parsed = FcpxmlDocumentAdapter.readProjectFromContent("/media/delivery.fcpxml", xml);
+    current.timeline = { ...parsed.timeline, id: current.timeline.id, name: current.timeline.name };
+    current.media = parsed.media;
   }
   layout(6);
   const calls: string[] = [];
@@ -2772,6 +2775,7 @@ function deliveredTimeline() {
         calls.push("trim");
         assert.deepEqual(end, time(4));
         layout(4);
+        if (corruptReadback) current.timeline.clips[1]!.sourceStartTime = time(20);
         return { operationId: "trim", undoAvailable: true };
       },
       undo: async () => {
@@ -2793,14 +2797,17 @@ function deliveredTimeline() {
   return { current, calls, runtime, time };
 }
 
-for (const scenario of ["approved", "duplicate", "protected", "stale", "unsupported", "wrong target", "off grid", "source drift"] as const) {
+for (const scenario of ["approved", "duplicate", "protected", "stale", "unsupported", "wrong target", "off grid", "source drift", "bad readback", "missing", "overtrim", "complex"] as const) {
   test(`delivered named trim handles ${scenario}`, async () => {
-    const { current, calls, runtime, time } = deliveredTimeline();
+    const { current, calls, runtime, time } = deliveredTimeline(scenario === "bad readback");
+    if (scenario === "complex") current.timeline.clips[1]!.track = 1;
     if (scenario === "duplicate") current.timeline.clips[1]!.name = "pour";
     const before = await runtime.inspectProject();
     const { client, server } = await connect(runtime);
     try {
       const request = scenario === "unsupported" ? "rebuild the whole video"
+        : scenario === "missing" ? "shorten the Missing shot by two seconds"
+        : scenario === "overtrim" ? "shorten the Pour shot by 6 seconds"
         : scenario === "off grid" ? "shorten Pour by 0.01 seconds" : "shorten the Pour shot by two seconds";
       const result = await client.callTool({ name: "editor.timeline.edit.preview", arguments: {
         path: "headed", projectId: before.projectId, sequenceId: scenario === "wrong target" ? "other" : before.timeline.id,
@@ -2808,9 +2815,9 @@ for (const scenario of ["approved", "duplicate", "protected", "stale", "unsuppor
           protectedRanges: scenario === "protected" ? [{ start: time(6), end: time(7) }] : [] },
       } });
       assert.deepEqual(calls, []);
-      const failure = { duplicate: /AMBIGUOUS.*shot-2/, protected: /PROTECTED_RANGE/, unsupported: /UNSUPPORTED_REQUEST/,
+      const failure = { missing: /TARGET_NOT_FOUND/, overtrim: /INVALID_OPERATION/, complex: /CAPABILITY_UNAVAILABLE/, duplicate: /AMBIGUOUS.*shot-2/, protected: /PROTECTED_RANGE/, unsupported: /UNSUPPORTED_REQUEST/,
         "wrong target": /TARGET_MISMATCH/, "off grid": /FRAME_ALIGNMENT_REQUIRED/ };
-      if (scenario !== "approved" && scenario !== "stale" && scenario !== "source drift") {
+      if (scenario !== "approved" && scenario !== "stale" && scenario !== "source drift" && scenario !== "bad readback") {
         assert.match(textFrom(result), failure[scenario]);
         return;
       }
@@ -2823,6 +2830,13 @@ for (const scenario of ["approved", "duplicate", "protected", "stale", "unsuppor
       if (scenario === "source drift") current.timeline.clips[1]!.sourceStartTime = time(19);
       const executed = await client.callTool({ name: "editor.timeline.edit.execute",
         arguments: { path: "headed", previewToken: preview.previewToken } });
+      if (scenario === "bad readback") {
+        assert.equal(executed.isError, true);
+        assert.match(textFrom(executed), /READBACK_FAILED/);
+        assert.deepEqual(calls, ["trim", "undo"]);
+        assert.equal(canonicalSnapshotDigest(await runtime.inspectProject()), canonicalSnapshotDigest(before));
+        return;
+      }
       if (scenario !== "approved") {
         assert.match(textFrom(executed), /STALE_CONTEXT/);
         assert.deepEqual(calls, []);
