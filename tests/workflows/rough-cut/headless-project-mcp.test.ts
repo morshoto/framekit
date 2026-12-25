@@ -5755,3 +5755,77 @@ test("project brand kit binds logo and typography to approval and supplies rende
   await commit([{ type: "set-brand-kit", kit: null }]);
   assert.equal((await inspect()).project.brandKit, undefined);
 });
+
+test("guided rough-cut carries a brief through review, cancellation, stale inputs and local delivery", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-guided-"));
+  const environment = {
+    ...Object.fromEntries(Object.entries(process.env).filter((item): item is [string, string] => item[1] !== undefined)),
+    FRAMEKIT_EDITOR: "final-cut-live", FRAMEKIT_AUTO_CONNECT: "0", FRAMEKIT_FINAL_CUT_HEADLESS: "1",
+    FRAMEKIT_FINAL_CUT_NATIVE_WRITES: "0", FRAMEKIT_FINAL_CUT_SOCKET: join(directory, "missing.sock"),
+    FRAMEKIT_STATE_DIR: join(directory, "state"),
+  };
+  const { client, transport } = await connectProductionClient(dirname(fileURLToPath(import.meta.url)), environment);
+  try {
+    await execFileAsync(process.execPath, ["scripts/generate-headless-render-fixtures.mjs", directory]);
+    const source = join(directory, "fixture-red-440hz.mp4");
+    const guided = { brief: "Open with red", name: "First shot", sources: [source],
+      width: 320, height: 180, fps: 30, videoPath: join(directory, "cut.mp4"), xmlPath: join(directory, "cut.fcpxml") };
+    const preview = (args = guided) => client.callTool({ name: "headless.rough-cut.preview", arguments: { guided: args } });
+    const accept = (review: any, approved = true) => client.callTool({ name: review.next.tool, arguments: { ...review.next.arguments, approved } });
+    const inspect = async (review: any) => payload(await client.callTool({ name: "headless.project.inspect", arguments: { projectId: review.projectId } })).timeline;
+    const reviewResult = await preview();
+    assert.equal(reviewResult.isError, undefined, toolErrorText(reviewResult));
+    const review = payload(reviewResult);
+    assert.equal(review.plan.query.query, guided.brief);
+    assert.ok(review.provenance[0].sourceIdentity.sourceDigest);
+    assert.deepEqual(review.next.arguments, { planDigest: review.planDigest });
+    assert.equal(review.next.tool, "headless.rough-cut.execute");
+    assert.ok(review.progress);
+    assert.equal((reviewResult.content as any[])[1].type, "image");
+    const before = await inspect(review);
+    assert.equal(payload(await accept(review, false)).status, "cancelled");
+    assert.equal((await accept(review)).isError, true);
+    assert.deepEqual(await inspect(review), before);
+    assert.equal((await preview({ ...guided, sources: [join(directory, "missing.mp4")] })).isError, true);
+    assert.equal((await preview({ ...guided, sources: [source], xmlPath: source })).isError, true);
+    const stale = payload(await preview());
+    await writeFile(source, "changed");
+    assert.equal((await accept(stale)).isError, true);
+    assert.deepEqual((await inspect(stale)).revision, stale.plan.revision);
+    await execFileAsync(process.execPath, ["scripts/generate-headless-render-fixtures.mjs", directory]);
+    const changed = payload(await preview());
+    const registered = payload(await client.callTool({ name: "headless.media.register", arguments: {
+      projectId: changed.projectId, sourcePath: join(directory, "fixture-blue-880hz.mp4"), expectedRevision: changed.plan.revision,
+    } }));
+    assert.equal((await accept(changed)).isError, true);
+    assert.deepEqual(await inspect(changed), registered.project.timeline);
+    for (const path of [guided.videoPath, guided.xmlPath]) {
+      await writeFile(path, "preserve");
+      const blocked = await preview();
+      if (!blocked.isError) {
+        const pending = payload(blocked);
+        assert.equal((await accept(pending)).isError, true);
+        assert.deepEqual((await inspect(pending)).revision, pending.plan.revision);
+      }
+      assert.equal(await readFile(path, "utf8"), "preserve");
+      await rm(path);
+      await rm(guided.videoPath, { force: true });
+    }
+    const ready = payload(await preview());
+    const result = await accept(ready);
+    assert.equal(result.isError, undefined, toolErrorText(result));
+    const local = payload(result);
+    assert.equal(local.status, "local-complete");
+    assert.equal(local.render.status, "passed");
+    assert.equal(local.fcpxmlArtifact.verified, true);
+    assert.equal(local.planDigest, ready.planDigest);
+    assert.deepEqual(local.after.timeline.revision, (await inspect(ready)).revision);
+    assert.equal(local.next, null);
+    assert.equal((await accept(ready)).isError, true);
+    assert.equal((await inspect(ready)).sequence.occurrences.length, 1);
+  } finally {
+    await client.close();
+    await transport.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
