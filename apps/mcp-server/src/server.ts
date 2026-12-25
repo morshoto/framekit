@@ -1132,15 +1132,6 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       ...(options.nativeOperationSession
         ? { nativeOperationSession: withBuildAlignmentGuard(options.nativeOperationSession, assertAlignment) }
         : {}),
-      ...(options.projectPublisher
-        ? {
-            projectPublisher: withBuildAlignmentGuard(
-              options.projectPublisher,
-              assertAlignment,
-              ["isAvailable", "inspectReadiness", "executionMode", "getPublishJob", "loadPublishJob"],
-            ),
-          }
-        : {}),
       ...(options.videoExporter
         ? { videoExporter: withBuildAlignmentGuard(options.videoExporter, assertAlignment, ["isAvailable"]) }
         : {}),
@@ -1178,6 +1169,18 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
             }
           }) }
         : {}),
+    };
+  }
+  // Check the loaded bridge before acquiring a native dispatch reservation.
+  // A stale extension must leave the approved job resumable after a restart.
+  if (options.projectPublisher && (options.requireBuildAlignment || requiresLivePublishAlignment(options))) {
+    options = {
+      ...options,
+      projectPublisher: withBuildAlignmentGuard(
+        options.projectPublisher,
+        () => assertRequiredBuildAlignment(runtime, options),
+        ["isAvailable", "inspectReadiness", "executionMode", "getPublishJob", "loadPublishJob"],
+      ),
     };
   }
   const server = new McpServer(
@@ -3566,6 +3569,10 @@ async function connectionStatus(options: McpServerOptions): Promise<McpConnectio
   };
 }
 
+function requiresLivePublishAlignment(options: McpServerOptions): boolean {
+  return options.processMode === "headed" && Boolean(options.connectionStatus && options.projectPublisher);
+}
+
 async function effectiveConnectionStatus(
   runtime: AgentVideoRuntime,
   options: McpServerOptions,
@@ -3578,8 +3585,17 @@ async function effectiveConnectionStatus(
 
   try {
     const inspected = await inspectMcpEditor(runtime, options);
+    const alignment = inspected.preflight.buildAlignment;
+    const blocked = requiresLivePublishAlignment(options) && alignment.status !== "matched";
     return {
       ...status,
+      ...(blocked ? {
+        state: "unavailable" as const,
+        lastError: {
+          code: alignment.status === "missing" ? "FRAMEKIT_BUILD_ALIGNMENT_MISSING" : "FRAMEKIT_BUILD_ALIGNMENT_MISMATCH",
+          message: `${alignment.message}. Load the matching Workflow Extension, restart Final Cut Pro and recheck handoff readiness before resuming the same job.`,
+        },
+      } : {}),
       identity: inspected.identity,
       capabilities: inspected.capabilities,
       preflight: inspected.preflight,
@@ -3683,7 +3699,8 @@ async function inspectMcpEditor(runtime: AgentVideoRuntime, options: McpServerOp
       ? options.projectPublisher.executionMode()
       : "headed-only")
     : "unavailable";
-  const publishingAvailable = configuredPublisher && (
+  const alignedForPublish = !requiresLivePublishAlignment(options) || buildAlignment.status === "matched";
+  const publishingAvailable = configuredPublisher && alignedForPublish && (
     publisherExecutionMode === "background-capable"
     || processMode === "headed"
   );

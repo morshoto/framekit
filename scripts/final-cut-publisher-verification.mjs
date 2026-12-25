@@ -1,6 +1,18 @@
 import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
 
+export async function readPublisherBaseline(call, expected) {
+  let live;
+  try {
+    live = await call("editor.live.inspect");
+  } catch (error) {
+    if (expected.empty && error.message === "NO_ACTIVE_SEQUENCE: no active sequence") return { empty: true };
+    throw error;
+  }
+  verifyBaselineTarget(live, expected);
+  return live;
+}
+
 export function verifyBaselineTarget(live, expected) {
   if (!expected?.projectId || !expected?.sequenceId || !expected?.revisionId
     || live?.project?.id !== expected.projectId || live?.sequence?.id !== expected.sequenceId || live?.revision?.id !== expected.revisionId) {
@@ -21,7 +33,7 @@ export function buildPublisherEvidence({ candidateCommit, artifactDigest, execut
     createdTarget: { libraryId: target.libraryId, eventId: target.eventId, projectId: target.projectId, sequenceId: target.sequenceId },
     semanticReadback: result.semanticReadback,
     sourceMediaIntegrity: { unchanged: result.sourceMediaIntegrity.unchanged, digests: result.sourceMediaIntegrity.digests.map(({ sha256 }) => sha256) },
-    beforeLive: beforeLive && { projectId: beforeLive.project?.id, sequenceId: beforeLive.sequence?.id, revision: beforeLive.revision },
+    beforeLive: beforeLive?.empty ? { empty: true } : beforeLive && { projectId: beforeLive.project?.id, sequenceId: beforeLive.sequence?.id, revision: beforeLive.revision },
     afterLive: afterLive && { projectId: afterLive.project?.id, sequenceId: afterLive.sequence?.id, revision: afterLive.revision },
     editor: editor && { backend: editor.identity?.backend, version: editor.identity?.version, extensionFingerprint: editor.identity?.buildFingerprint, mcpFingerprint: editor.preflight?.fingerprint },
   };
@@ -158,7 +170,10 @@ export function verifyPublishedTarget({ result, beforeLive, afterLive, expectedP
   if (targetLibraryPath && (!result.createdTarget.libraryId || !result.createdTarget.eventId || result.createdTarget.libraryPath !== targetLibraryPath)) {
     throw new Error("PUBLISH_LIBRARY_IDENTITY_UNAVAILABLE: native library and event identities must be bound to the approved destination");
   }
-  if (result.activeProject?.before?.id !== beforeLive.project.id || activeProjectAfterId !== projectId) {
+  const baselineMatches = beforeLive.empty
+    ? result.activeProject?.before === undefined
+    : Boolean(beforeLive.project?.id && result.activeProject?.before?.id === beforeLive.project.id);
+  if (!baselineMatches || activeProjectAfterId !== projectId) {
     throw new Error("FINAL_CUT_E2E_PUBLISH_TARGET_VERIFICATION_FAILED: active project identity was not changed to the imported project");
   }
 

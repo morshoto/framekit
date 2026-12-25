@@ -12,7 +12,7 @@ const repositoryRoot = join(dirname(fileURLToPath(import.meta.url)), "../../..")
 test("publisher QA binds the pre-import project, sequence and revision", async () => {
   const empty = async () => { throw new Error("NO_ACTIVE_SEQUENCE: no active sequence"); };
   assert.deepEqual(await readPublisherBaseline(empty, { empty: true }), { empty: true });
-  await assert.rejects(readPublisherBaseline(empty, { projectId: "project" }), /NO_ACTIVE_SEQUENCE/);
+  await assert.rejects(readPublisherBaseline(empty, { projectId: "project", sequenceId: "sequence", revisionId: "revision" }), /NO_ACTIVE_SEQUENCE/);
   await assert.rejects(readPublisherBaseline(async () => { throw new Error("ACTIVE_SEQUENCE_UNAVAILABLE"); },
     { empty: true }), /ACTIVE_SEQUENCE_UNAVAILABLE/);
   await assert.rejects(readPublisherBaseline(async () => ({}), { empty: true }), /PUBLISH_BASELINE_MISMATCH/);

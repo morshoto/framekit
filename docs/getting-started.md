@@ -1208,6 +1208,15 @@ operation's selected path. Unsupported operations return a structured
 unavailable result. The headless path does not launch, activate, or focus
 Final Cut Pro.
 
+For Final Cut delivery, check `editor.native.handoff.readiness` before editing.
+A headed server with a live publisher reports `connection.status` as
+`unavailable` when the loaded extension fingerprint is missing or mismatched.
+Check the loaded version and commit, install the matching extension, quit and
+reopen Final Cut Pro, then open Window → Extensions → Framekit. Check readiness
+again and inspect the original job with `artifact.publish.status`. Follow the
+[recovery instructions](#when-a-native-operation-is-interrupted) if a reservation
+is pending. A locally rendered MP4 and FCPXML do not confirm native delivery.
+
 ## Connect Codex
 
 The Codex plugin starts the published Framekit package; it does not install the
