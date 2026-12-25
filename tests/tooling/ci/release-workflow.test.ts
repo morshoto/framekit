@@ -184,6 +184,21 @@ test('release deployment starts only by dispatch from main', async () => {
 	assert.equal(authorizeDispatch(automatic, trusted), false);
 	assert.throws(() => authorizeDispatch({ ...automatic, caller_run_id: '12' }, trusted), /RECOVERY_INVALID_LINK/);
 	assert.throws(() => authorizeDispatch({ ...automatic, mode: null }, trusted), /RECOVERY_INVALID/);
+	// Resolve receives the complete typed workflow_dispatch inputs, including defaults.
+	const regular = { ...automatic, mode: '', caller_run_id: '', attach_mcpb: false };
+	for (const attach_mcpb of [false, true]) {
+		assert.equal(authorizeDispatch({ ...regular, attach_mcpb }, trusted), false);
+	}
+	for (const mode of ['publish-npm', 'resume-release']) {
+		assert.equal(authorizeDispatch({ ...input, mode, attach_mcpb: false }, trusted), true);
+		assert.throws(() => authorizeDispatch({ ...input, mode, attach_mcpb: true }, trusted), /RECOVERY_INVALID_MCPB/);
+	}
+	for (const attach_mcpb of ['false', 'true', 1, null]) {
+		assert.throws(() => authorizeDispatch({ ...regular, attach_mcpb }, trusted), /RECOVERY_INVALID_MCPB/);
+	}
+	assert.throws(() => authorizeDispatch({ ...regular, release_tag: '', attach_mcpb: true }, trusted), /RECOVERY_INVALID_MCPB/);
+	assert.throws(() => authorizeDispatch({ ...regular, unknown: false }, trusted), /RECOVERY_INVALID_FIELDS/);
+	assert.throws(() => authorizeDispatch({ ...regular, confirm_publish: false, attach_mcpb: true }, trusted), /RECOVERY_INVALID_CONFIRMATION/);
 	const triggers = workflow.slice(0, workflow.indexOf('permissions:'));
 	assert.match(triggers, /workflow_dispatch:/);
 	assert.doesNotMatch(triggers, /^    (push|pull_request|release|repository_dispatch):/m);
