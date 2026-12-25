@@ -380,3 +380,15 @@ async function frontmostBundleIdentifier(): Promise<string> {
   const result = await execFile("swift", ["-e", source], { maxBuffer: 10_000 });
   return result.stdout.trim();
 }
+
+test("project opening requires a unique catalog name and exact event identity", async () => {
+  const catalog = JSON.parse(validResponse);
+  const provider = new FinalCutLibraryInspectionProvider({ executor: async () => JSON.stringify(catalog) });
+  const target = { libraryPath: "/tmp/Library.fcpbundle", libraryId: "library-1", eventId: "event-1",
+    projectName: "Project", projectId: "project-1", sequenceId: "sequence-1" };
+  assert.deepEqual(await provider.resolveOpeningNames(target), { library: "Library", event: "Event", project: "Project" });
+  await assert.rejects(provider.resolveOpeningNames({ ...target, eventId: "wrong" }), /TARGET_MISMATCH/);
+  const projects = catalog.libraries[0].events[0].projects;
+  projects.push({ ...projects[0], id: "duplicate", sequence: { ...projects[0].sequence, id: "duplicate-sequence" } });
+  await assert.rejects(provider.resolveOpeningNames(target), /TARGET_MISMATCH/);
+});

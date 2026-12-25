@@ -3215,7 +3215,8 @@
       "'release dependency setup targets the selected checkout and only deploy configures npm'"
     ],
     "tests/integration/final-cut-library-inspection.test.ts": [
-      "\"read-only library inspection preserves frontmost application\""
+      "\"read-only library inspection preserves frontmost application\"",
+      "\"project opening requires a unique catalog name and exact event identity\""
     ],
     "packages/runtime/test/project-store.test.ts": [
       "\"project creation cannot replace a record published after its absence check\"",
@@ -3380,7 +3381,8 @@
       "\"native import forwards the caller-approved target to file and directory preview\"",
       "\"native import preserves the exact approved target identifiers\"",
       "\"uncertain Blade readback blocks subsequent native edits\"",
-      "\"native MCP import binds approved bytes and a new exact Browser identity without retry\""
+      "\"native MCP import binds approved bytes and a new exact Browser identity without retry\"",
+      "\"approved publish preflight runs before reservation and respects retained operations\""
     ],
     "tests/integration/native.test.ts": [
       "\"native append Undo cannot verify same-duration wrong content\"",

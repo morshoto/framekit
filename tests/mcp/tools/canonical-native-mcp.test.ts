@@ -2736,3 +2736,39 @@ test("unguarded native Undo errors prohibit replay and require fresh approval", 
     await server.close();
   }
 });
+
+test("approved publish preflight runs before reservation and respects retained operations", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-publish-readiness-"));
+  const source = '<fcpxml version="1.11"><library><event><project uid="p" name="Project"><sequence uid="s" name="Main" /></project></event></library></fcpxml>';
+  const artifactPath = join(directory, "edit.fcpxml");
+  await writeFile(artifactPath, source);
+  const publisher = new FinalCutProjectPublisher({ enabled: true, sourcePath: artifactPath });
+  const job = await publisher.preparePublish({ sourceTransactionId: "txn", artifactPath,
+    artifactDigest: createHash("sha256").update(source).digest("hex") });
+  const guard = new FileCanonicalRecoveryGuard(join(directory, "pending.json"));
+  let checks = 0;
+  const { client, server } = await connect(createRuntime([]), {
+    canonicalRecovery: guard, projectPublisher: publisher,
+    publishPreflight: async (id: string) => {
+      checks++;
+      assert.equal(id, job.jobId);
+      await guard.assertClear();
+      throw new Error("FINAL_CUT_PUBLISH_STATE_UNAVAILABLE: no timeline provider");
+    },
+  });
+  try {
+    const execute = () => client.callTool({ name: "artifact.publish.execute", arguments: { jobId: job.jobId, confirm: true } });
+    assert.match(textFrom(await execute()), /FINAL_CUT_PUBLISH_STATE_UNAVAILABLE/);
+    assert.equal(checks, 1);
+    await guard.assertClear();
+    assert.equal(publisher.getPublishJob(job.jobId).state, "awaiting-confirmation");
+    const held = await guard.beginNative("native.publish.direct");
+    assert.match(textFrom(await execute()), /FINAL_CUT_CANONICAL_RECOVERY_REQUIRED/);
+    assert.equal(checks, 1);
+    await held.release();
+  } finally {
+    await client.close();
+    await server.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
