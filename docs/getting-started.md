@@ -1,17 +1,17 @@
 # Getting started
 
-Framekit v0.3.2 runs locally without Final Cut Pro. For a stdio MCP client,
-use Node.js 20 or newer and configure this server command once the version
-is available on npm. Install FFmpeg and ffprobe for video work.
+Framekit v0.3.4 runs locally without Final Cut Pro. For a stdio MCP client,
+use Node.js 20 or newer and configure this server command.
+Install FFmpeg and ffprobe for video work.
 
 ```sh
-npx -y @morshoto/framekit@0.3.2 mcp --headless
+npx -y @morshoto/framekit@0.3.4 mcp --headless
 ```
 
 The headless server skips the automatic bridge connection by default.
 Keep `FRAMEKIT_AUTO_CONNECT=0` to explicitly disable it. Only
 `FRAMEKIT_AUTO_CONNECT=1` opts in to automatic connection in headless mode.
-Neither the v0.3.2 package nor the planned v0.3.3 distribution includes a Workflow Extension. Live Final Cut
+Framekit v0.3.4 does not include a Workflow Extension. Live Final Cut
 instructions below apply to separate development or compatible native builds.
 
 Use `headless.edit.approved-preview` and `headless.edit.approved-execute`
@@ -1289,7 +1289,7 @@ To forget the source too, run `codex plugin marketplace remove framekit`.
 
 ### Diagnostics for separate native builds
 
-Skip this section for v0.3.2 and v0.3.3. For a version that distributes a signed
+Skip this section for v0.3.2 through v0.3.4. For a version that distributes a signed
 extension, use only the assets listed for that exact [GitHub release](https://github.com/morshoto/framekit/releases).
 Check that the npm package selected by `npx` matches the extension before
 running the connection diagnostic:
