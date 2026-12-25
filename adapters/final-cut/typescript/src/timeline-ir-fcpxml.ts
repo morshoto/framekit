@@ -474,8 +474,7 @@ function resolveDestination(
     ? `:title-font:${JSON.stringify([titleFont.family, titleFont.style, titleFont.postscriptName, titleFont.digest])}:basic-title-defaults:63:center`
     : "";
   const revisionKey = shortHash(`${timeline.project.id}:${timeline.sequence.id}:${timeline.revision.id}:${timeline.revision.sequence}:${timeline.revision.timestamp}:${timelineIrDigest(timeline)}${fontBinding}`);
-  const revisionName = `${safeId(timeline.revision.id)}-${timeline.revision.sequence}`;
-  const projectName = `${timeline.project.name} (Framekit ${revisionName}-${revisionKey})`;
+  const projectName = timeline.project.name;
   return {
     mode: "versioned",
     projectUid: `${safeId(target.projectUid)}-framekit-${revisionKey}`,

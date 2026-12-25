@@ -612,3 +612,20 @@ test("existing-socket-only connection never installs, activates, or retries afte
   assert.equal(stopped.lastError?.code, "FINAL_CUT_EXISTING_SOCKET_UNAVAILABLE");
   assert.deepEqual(calls, ["probe", "probe"]);
 });
+
+test("background reconnect checks recovery before probing the bridge", async () => {
+  let probes = 0;
+  const manager = new FinalCutConnectionManager({
+    probe: async () => {
+      probes++;
+      return { identity: { name: "Final Cut Pro", version: "test", backend: "workflow-extension-ipc" }, capabilities };
+    },
+  });
+  try {
+    manager.startAutoConnect(async () => { throw new Error("pending native operation"); });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(probes, 0);
+  } finally {
+    manager.stopAutoConnect();
+  }
+});

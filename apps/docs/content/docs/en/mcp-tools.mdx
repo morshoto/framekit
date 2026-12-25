@@ -409,9 +409,12 @@ Preview a clip-scoped basic color correction with before/after values without mu
 
 ### `connection.status`
 
-Read Framekit's Final Cut connection state before editor-first capability discovery.
+Read Framekit's Final Cut connection state and optionally check fresh project delivery.
 
-No input parameters.
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `operation` | `"createFreshProject"` | no | Check fresh project delivery before preparing an artifact. |
+| `targetLibraryPath` | `string` | no | New absolute .fcpbundle destination for createFreshProject. Omit for unknown eligibility. |
 
 ```json
 {
@@ -805,10 +808,12 @@ No input parameters.
 
 ### `editor.native.handoff.readiness`
 
-Read native Final Cut handoff readiness without launching, activating, importing, or mutating Final Cut.
+Check createFreshProject for ready, blocked or unknown prerequisites and a next action. Omit inputs for provider readiness or pass publishJobId alone for target verification. Does not launch, activate, import or mutate Final Cut.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
+| `operation` | `"createFreshProject"` | no | Check fresh project delivery before preparing an artifact. |
+| `targetLibraryPath` | `string` | no | New absolute .fcpbundle destination for createFreshProject. Omit for unknown eligibility. |
 | `publishJobId` | `string` | no | — |
 
 ```json
@@ -1496,14 +1501,14 @@ Execute one short-lived live timeline edit preview token exactly once and verify
 
 ### `editor.timeline.edit.preview`
 
-Validate and preview an ordered live timeline edit against the identified active project and sequence without mutating it.
+Preview ordered edits or a delivered primary storyline trim on the identified active revision. For a named trim use headed operations \{request: 'shorten the Pour shot by two seconds', protectedRanges: []\}. Include all protected ranges. Review ripple timing and obtain approval before execute.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `projectId` | `string` | yes | — |
 | `sequenceId` | `string` | yes | — |
 | `baseRevision` | `object` | yes | — |
-| `operations` | `object[]` | yes | — |
+| `operations` | `object[] \| object` | yes | — |
 | `verification` | `object` | no | — |
 | `path` | `"headless" \| "headed"` | no | — |
 
@@ -1520,7 +1525,7 @@ Validate and preview an ordered live timeline edit against the identified active
     },
     "operations": [
       {
-        "type": "rename-clip",
+        "type": "<type>",
         "clipId": "<clipId>",
         "name": "<name>"
       }

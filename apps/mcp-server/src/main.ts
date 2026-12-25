@@ -22,6 +22,7 @@ import {
   DisposableNativeEditWorkflow,
   FinalCutBackgroundMaterializationPublisher,
   FinalCutProjectPublisher,
+  createImportedProjectOpener,
   parseFinalCutProjectPublishRoute,
   FinalCutVideoExporter,
   FinalCutSessionAdapter,
@@ -111,7 +112,11 @@ const connection = liveMode
   : undefined;
 const offlineHeadless = headlessFinalCut && process.env.FRAMEKIT_AUTO_CONNECT !== "1";
 const autoConnect = liveMode && !offlineHeadless && process.env.FRAMEKIT_AUTO_CONNECT !== "0";
-if (autoConnect) connection?.startAutoConnect();
+const canonicalRecovery = liveMode
+  ? new FileCanonicalRecoveryGuard(join(framekitStateDirectory, "canonical-recovery", "pending.json"))
+  : undefined;
+const startAutoConnect = () => connection?.startAutoConnect(() => canonicalRecovery!.assertClear());
+if (autoConnect) startAutoConnect();
 // Capability discovery also reads the live adapter without the connection manager.
 const liveAdapter = offlineHeadless
   ? new FinalCutLiveAdapter({
@@ -124,7 +129,7 @@ const backgroundLibraryProvider = liveMode ? new FinalCutLibraryInspectionProvid
 const nativeOperationLease = autoConnect
   ? createNativeOperationLease(
       () => connection?.stopAutoConnect(),
-      () => connection?.startAutoConnect(),
+      startAutoConnect,
     )
   : undefined;
 const nativeEditor = liveMode
@@ -146,9 +151,6 @@ const canonicalNativeTargetResolver = canonicalNativeProviderEnabled
   ? createFinalCutNativeTargetResolver(nativeEditor!)
   : undefined;
 
-const canonicalRecovery = liveMode
-  ? new FileCanonicalRecoveryGuard(join(framekitStateDirectory, "canonical-recovery", "pending.json"))
-  : undefined;
 const canonicalNativeProvider = canonicalNativeProviderEnabled
   ? new FinalCutCanonicalNativeProvider({
       recoveryGuard: canonicalRecovery,
@@ -272,13 +274,18 @@ const disposableNative = liveMode && !headlessFinalCut && !fcpxmlPath && nativeE
 const nativeOperationSession = disposableNative && nativeEditor
   ? createDisposableNativeOperationSession({ workflow: disposableNative, native: nativeEditor, recoveryGuard: canonicalRecovery })
   : undefined;
+const publishEnabled = !headlessFinalCut && process.env.FRAMEKIT_FINAL_CUT_NATIVE_WRITES === "1";
 const projectPublisher = shouldConfigureFinalCutProjectPublisher({
   liveMode,
   fcpxmlPath,
   canonicalNativeProviderEnabled,
 })
   ? new FinalCutProjectPublisher({
-      enabled: !headlessFinalCut && process.env.FRAMEKIT_FINAL_CUT_NATIVE_WRITES === "1",
+      inspectPermissions: () => backgroundLibraryProvider!.inspectPermissions(),
+      inspectCatalog: () => backgroundLibraryProvider!.inspectRunningCatalog(),
+      projectOpener: publishEnabled && backgroundLibraryProvider ? createImportedProjectOpener(backgroundLibraryProvider) : undefined,
+      requireEmptySession: process.env.FRAMEKIT_FINAL_CUT_E2E_EMPTY_SESSION === "1",
+      enabled: publishEnabled,
       sourcePath: fcpxmlPath,
       publishJobDirectory: join(framekitStateDirectory, "publish-jobs"),
       publishJobsDirectory: join(framekitStateDirectory, "publish-jobs"),
@@ -361,6 +368,7 @@ const server = createMcpServer(runtime, {
   disposableNative,
   nativeOperationSession,
   projectPublisher,
+  publishPreflight: publishEnabled && projectPublisher ? (jobId) => projectPublisher.preflightPublishJob(jobId) : undefined,
   canonicalRecovery,
   ...(sessionMaterializationPublisher?.isAvailable() ? { sessionMaterializationPublisher } : {}),
   videoExporter,

@@ -968,7 +968,17 @@ export class FcpxmlDocumentAdapter implements EditorPort {
   }
 
   private projectNode(): XmlNode {
-    return findElement(this.xml ?? [], "project") ?? {};
+    const pending = [...(this.xml ?? [])];
+    let project: XmlNode | undefined;
+    for (const node of pending) {
+      if (Object.hasOwn(node, "project")) {
+        if (project) throw new Error("FCPXML_PROJECT_AMBIGUOUS: expected a single project in the document");
+        project = node;
+      } else if (["fcpxml", "library", "event"].some((key) => Object.hasOwn(node, key))) {
+        pending.push(...storyEntries(node).map((entry) => entry.node));
+      }
+    }
+    return project ?? {};
   }
 
   private storyElementFromXml(entry: TimelineEntry, timelineId: string): StoryElement {

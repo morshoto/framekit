@@ -1,17 +1,17 @@
 # Getting started
 
-Framekit v0.3.2 runs locally without Final Cut Pro. For a stdio MCP client,
-use Node.js 20 or newer and configure this server command once the version
-is available on npm. Install FFmpeg and ffprobe for video work.
+Framekit v0.3.4 runs locally without Final Cut Pro. For a stdio MCP client,
+use Node.js 20 or newer and configure this server command.
+Install FFmpeg and ffprobe for video work.
 
 ```sh
-npx -y @morshoto/framekit@0.3.2 mcp --headless
+npx -y @morshoto/framekit@0.3.4 mcp --headless
 ```
 
 The headless server skips the automatic bridge connection by default.
 Keep `FRAMEKIT_AUTO_CONNECT=0` to explicitly disable it. Only
 `FRAMEKIT_AUTO_CONNECT=1` opts in to automatic connection in headless mode.
-Neither the v0.3.2 package nor the planned v0.3.3 distribution includes a Workflow Extension. Live Final Cut
+Framekit v0.3.4 does not include a Workflow Extension. Live Final Cut
 instructions below apply to separate development or compatible native builds.
 
 Use `headless.edit.approved-preview` and `headless.edit.approved-execute`
@@ -1248,6 +1248,47 @@ operation's selected path. Unsupported operations return a structured
 unavailable result. The headless path does not launch, activate, or focus
 Final Cut Pro.
 
+Before editing for a fresh Final Cut project, call `editor.native.handoff.readiness`
+with `operation: "createFreshProject"` and a new absolute `targetLibraryPath`
+ending in `.fcpbundle`. Pass the same inputs to `connection.status` for the
+same assessment under `nativeHandoffReadiness`. Without inputs the tools
+report general provider readiness. Use `publishJobId` alone to verify a job.
+
+Follow `nextAction` for a blocked or unknown check. A missing destination or
+unavailable timeline leaves eligibility unknown. An explicitly empty session
+can qualify for a fresh library. A retained operation stops live probes.
+Headless editing remains available when native publishing is disabled.
+A ready assessment still requires the checks in `requiresPreparedArtifact`,
+confirmation, and native verification after import.
+On a headed server with a live publisher, `connection.status` can report a
+ready connection while `nativeHandoffReadiness.status` is `blocked`. A missing
+or mismatched extension fingerprint disables publishing.
+Check the loaded version and commit, install the matching extension, quit and
+reopen Final Cut Pro, then open Window → Extensions → Framekit. Check readiness
+again and inspect the original job with `artifact.publish.status`. Follow the
+[recovery instructions](#when-a-native-operation-is-interrupted) if a reservation
+is pending. A locally rendered MP4 and FCPXML do not confirm native delivery.
+
+For a new library, review the path, event, project and foreground behavior in
+`artifact.publish.preview`. When `handoff.newLibrary` is present, confirmation
+authorizes one unchanged XML import and the New and Save actions. The
+experimental helper requires a matching English Open Library prompt and
+verifiable save folder and filename. If no dialog appears, it checks the
+catalog directly. An unfamiliar prompt, cancellation or occupied destination
+blocks automation. Never confirm a replacement or dispatch again.
+Dialog approvals use version 2 publish records. Older publishers reject a
+store containing these records. Keep the compatible publisher and store
+together across upgrades and rollbacks. Never delete a pending job to retry.
+When automatic opening is listed, approved
+`artifact.publish.execute` brings Final Cut forward after delivery and uses
+Accessibility to open the uniquely identified project if necessary. This
+requires the Swift toolchain, Automation access to Final Cut and Accessibility
+permission for the host. Ambiguous matches, unexpected sheets and changes to
+the active timeline stop opening. Never repeat an import to resolve these.
+Inspect the same job and separately approve headed XML verification with
+`confirmVerification` when requested. Only a verified result establishes
+delivery. Check playback and editability in Final Cut separately.
+
 ## Connect Codex
 
 The Codex plugin starts the published Framekit package; it does not install the
@@ -1262,9 +1303,16 @@ published MCP server runs through `npx` and needs no repository checkout or
 manual `codex mcp add` command. The plugin can also be installed from its
 marketplace with `codex plugin add framekit@framekit`.
 
+The plugin lives in the current Codex profile. Start a new session and
+invoke `$framekit`. To refresh the Git source, run
+`codex plugin marketplace upgrade framekit`, then remove and reinstall
+with `codex plugin remove framekit@framekit` and
+`codex plugin add framekit@framekit`. To uninstall, stop after removal.
+To forget the source too, run `codex plugin marketplace remove framekit`.
+
 ### Diagnostics for separate native builds
 
-Skip this section for v0.3.2 and v0.3.3. For a version that distributes a signed
+Skip this section for v0.3.2 through v0.3.4. For a version that distributes a signed
 extension, use only the assets listed for that exact [GitHub release](https://github.com/morshoto/framekit/releases).
 Check that the npm package selected by `npx` matches the extension before
 running the connection diagnostic:
@@ -1280,7 +1328,36 @@ operation's capability before use.
 
 ## Connect Claude Code
 
-Register the published package as a user-scoped stdio server:
+Install the same editing skill as [Codex](#connect-codex) for your user
+across projects. Both plugins need a client with plugin support, Git for
+the repository marketplace, Node.js 20+ with `npx` for the published server,
+and FFmpeg and ffprobe for media work. No development checkout is required.
+
+```sh
+claude plugin marketplace add morshoto/framekit --scope user
+claude plugin install framekit@framekit --scope user
+claude plugin details framekit@framekit
+```
+
+Restart Claude Code and invoke `/framekit:framekit`. Try “Show me the shots
+for a grind-then-pour coffee reel before rendering an MP4.” Review the
+exact preview and output settings before approving execution.
+
+To update, run `claude plugin marketplace update framekit` followed by
+`claude plugin update framekit@framekit --scope user`. To remove, run
+`claude plugin uninstall framekit@framekit --scope user` and optionally
+`claude plugin marketplace remove framekit`. Restart after changes.
+
+### Skill and server setup
+
+The skill guides tool selection and approval. Both plugins also register
+the headless MCP server that provides the tools. MCP registration alone does not install the skill.
+Avoid registering a second server if the plugin already supplies it.
+If a required tool is absent, stop, check `codex mcp list` or `claude mcp list`,
+restore the connection and check again in a new session. Neither plugin
+installs the Workflow Extension or grants native editing permission.
+
+For tools alone, register the published package as a user-scoped stdio server:
 
 ```sh
 claude mcp add --env FRAMEKIT_EDITOR=final-cut-live \

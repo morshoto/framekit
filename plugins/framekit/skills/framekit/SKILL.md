@@ -9,6 +9,9 @@ Use this skill for a video or rough-cut request using local media, or when the
 user asks to inspect or work with Final Cut Pro through Framekit MCP. For the
 repeatable production run, follow the [Codex video production runbook](../../references/tests/codex-video-production-e2e.md).
 
+If a required tool is missing, stop and ask the user to connect the Framekit MCP server before retrying.
+Check the available tools again in a new session. Never substitute shell edits.
+
 The plugin starts offline. It ships no native extension. Use the
 headless workflow for rendered video and versioned FCPXML. Live inspection,
 import, editing and native Undo remain unverified for this release.
@@ -132,9 +135,13 @@ For a new handoff only, recheck readiness with `{}` and require `ready`.
 Call `artifact.publish.preview` with the exact FCPXML `artifactPath`,
 `headlessExecutionId` from `executionId`, and a new absolute `.fcpbundle` `targetLibraryPath`
 whose parent directory exists. Show the user its source proof, artifact digest,
-target project/sequence, and new library path. Require explicit user authorization for that
+target project/sequence, and new library path. If `handoff.newLibrary` is present,
+show the reviewed event, project and canonical path. Explain that Final Cut
+will come to the foreground, Framekit may choose New and Save to create the
+library, and the imported project may open automatically. Require explicit user authorization for that
 import before calling `artifact.publish.execute` with the returned `jobId` and
 `confirm: true`. Inspect the same job with `artifact.publish.status`.
+For `nextAction=status`, report the blocker and stop.
 For `nextAction=inspect`, call `editor.native.recovery.evidence.inspect`
 with `{}`, retain the reservation and stop. Never retry an import with a
 retained reservation. Restarting does not transfer verification ownership.

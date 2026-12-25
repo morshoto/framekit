@@ -4,6 +4,10 @@ set -euo pipefail
 project_root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(git -C "$project_root" rev-parse --show-toplevel)"
 build_version="$(node -p "require('$repo_root/package.json').version")"
+# Use the same release for both bundles. CFBundleVersion needs a positive
+# first component even during the 0.x release series.
+IFS=. read -r major minor patch <<< "${build_version%%-*}"
+build_number="$((major + 1)).$minor.$patch"
 build_commit="$(git -C "$repo_root" rev-parse HEAD)"
 final_cut_app="${FINAL_CUT_APP:-/Applications/Final Cut Pro.app}"
 signing_identity="${FRAMEKIT_CODESIGN_IDENTITY:--}"
@@ -27,6 +31,8 @@ xcodebuild \
   CODE_SIGN_IDENTITY="$signing_identity" \
   CODE_SIGNING_REQUIRED="$signing_required" \
   CODE_SIGNING_ALLOWED=YES \
+  MARKETING_VERSION="$build_version" \
+  CURRENT_PROJECT_VERSION="$build_number" \
   FRAMEKIT_BUILD_VERSION="$build_version" \
   FRAMEKIT_BUILD_COMMIT="$build_commit"
 

@@ -1,5 +1,5 @@
 {/* 出荷される MCP ツールスキーマと CLI コマンド定義から自動生成されています。更新するには `pnpm run docs:generate-reference` を実行してください。 */}
-{/* English SHA-256: 1b7955c441e948a2c5aacbca7ea78c81f3c6a1dbe5cc6f6bf36dab1f2046f5c7 */}
+{/* English SHA-256: 520085246bcb47412f9e71d0ace599c8a1aa772285b7c88e88e054f2fbf072e5 */}
 
 ## 利用可能な機能を調べる
 
@@ -410,9 +410,12 @@ Preview a clip-scoped basic color correction with before/after values without mu
 
 ### `connection.status`
 
-Read Framekit's Final Cut connection state before editor-first capability discovery.
+Read Framekit's Final Cut connection state and optionally check fresh project delivery.
 
-入力パラメータはありません。
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `operation` | `"createFreshProject"` | いいえ | Check fresh project delivery before preparing an artifact. |
+| `targetLibraryPath` | `string` | いいえ | New absolute .fcpbundle destination for createFreshProject. Omit for unknown eligibility. |
 
 ```json
 {
@@ -806,10 +809,12 @@ Activate Final Cut Pro and focus its timeline without changing project or timeli
 
 ### `editor.native.handoff.readiness`
 
-Read native Final Cut handoff readiness without launching, activating, importing, or mutating Final Cut.
+Check createFreshProject for ready, blocked or unknown prerequisites and a next action. Omit inputs for provider readiness or pass publishJobId alone for target verification. Does not launch, activate, import or mutate Final Cut.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
+| `operation` | `"createFreshProject"` | いいえ | Check fresh project delivery before preparing an artifact. |
+| `targetLibraryPath` | `string` | いいえ | New absolute .fcpbundle destination for createFreshProject. Omit for unknown eligibility. |
 | `publishJobId` | `string` | いいえ | — |
 
 ```json
@@ -1497,14 +1502,14 @@ Execute one short-lived live timeline edit preview token exactly once and verify
 
 ### `editor.timeline.edit.preview`
 
-Validate and preview an ordered live timeline edit against the identified active project and sequence without mutating it.
+Preview ordered edits or a delivered primary storyline trim on the identified active revision. For a named trim use headed operations \{request: 'shorten the Pour shot by two seconds', protectedRanges: []\}. Include all protected ranges. Review ripple timing and obtain approval before execute.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
 | `projectId` | `string` | はい | — |
 | `sequenceId` | `string` | はい | — |
 | `baseRevision` | `object` | はい | — |
-| `operations` | `object[]` | はい | — |
+| `operations` | `object[] \| object` | はい | — |
 | `verification` | `object` | いいえ | — |
 | `path` | `"headless" \| "headed"` | いいえ | — |
 
@@ -1521,7 +1526,7 @@ Validate and preview an ordered live timeline edit against the identified active
     },
     "operations": [
       {
-        "type": "rename-clip",
+        "type": "<type>",
         "clipId": "<clipId>",
         "name": "<name>"
       }

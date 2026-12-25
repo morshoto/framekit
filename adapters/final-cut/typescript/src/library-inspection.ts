@@ -112,6 +112,37 @@ export class FinalCutLibraryInspectionProvider {
     this.applicationIdentifier = options.applicationIdentifier ?? "com.apple.FinalCut";
   }
 
+  /** Query TCC without sending an event or asking the user to grant access. */
+  public async inspectPermissions(): Promise<{ automation?: boolean; accessibility?: boolean }> {
+    const script = `
+ObjC.import('AppKit');
+ObjC.import('ApplicationServices');
+ObjC.bindFunction('AEDeterminePermissionToAutomateTarget', ['int', ['void *', 'unsigned int', 'unsigned int', 'bool']]);
+function allowed(id) {
+  var target = $.NSAppleEventDescriptor.descriptorWithBundleIdentifier(id);
+  var status = $.AEDeterminePermissionToAutomateTarget(target.aeDesc, 0x2a2a2a2a, 0x2a2a2a2a, false);
+  // Denied or would require a prompt. A stopped receiver is unknown.
+  return status === 0 ? true : (status === -1743 || status === -1744 ? false : undefined);
+}
+var receivers = [allowed(${JSON.stringify(this.applicationIdentifier)}), allowed("com.apple.systemevents")];
+JSON.stringify({
+  automation: receivers.indexOf(false) >= 0 ? false : receivers.indexOf(undefined) >= 0 ? undefined : true,
+  accessibility: Boolean($.AXIsProcessTrusted())
+});`;
+    const result = JSON.parse(await this.executor(script, FINAL_CUT_LIBRARY_INSPECTION_TIMEOUT_MS));
+    return {
+      ...(typeof result?.automation === "boolean" ? { automation: result.automation } : {}),
+      ...(typeof result?.accessibility === "boolean" ? { accessibility: result.accessibility } : {}),
+    };
+  }
+
+  public async inspectRunningCatalog(): Promise<boolean | undefined> {
+    const script = buildFinalCutLibraryInspectionScript(this.applicationIdentifier, true);
+    const result = parseFinalCutLibraryInspectionResponse(await this.executor(script, FINAL_CUT_LIBRARY_INSPECTION_TIMEOUT_MS));
+    if (result.status === "available") return true;
+    return result.status === "unavailable" ? false : undefined;
+  }
+
   public async inspect(): Promise<FinalCutLibraryInspectionResult> {
     try {
       const response = await this.executor(
@@ -145,10 +176,31 @@ export class FinalCutLibraryInspectionProvider {
     return catalog;
   }
 
+  /** Accessibility exposes display names. Refuse any ambiguous catalog projection. */
+  public async resolveOpeningNames(target: {
+    libraryPath?: string; libraryId?: string; eventId?: string; projectId: string; sequenceId: string; projectName: string;
+  }): Promise<{ library: string; event: string; project: string }> {
+    const result = await this.inspect();
+    if (result.status === "error" || result.status === "unavailable") throw new Error(result.error.message);
+    const libraries = result.catalog.libraries;
+    const library = libraries.find(item => item.id === target.libraryId);
+    const event = library?.events.find(item => item.id === target.eventId);
+    const project = event?.projects.find(item => item.id === target.projectId);
+    if (!library?.path || !target.libraryPath || normalizeLibraryPath(library.path) !== normalizeLibraryPath(target.libraryPath)
+      || !event || !project || project.name !== target.projectName
+      || libraries.filter(item => item.name === library.name).length !== 1
+      || library.events.filter(item => item.name === event.name).length !== 1
+      || libraries.flatMap(item => item.events.flatMap(group => group.projects)).filter(item => item.name === project.name).length !== 1
+      || project.sequences.length !== 1 || project.sequences[0]?.id !== target.sequenceId) {
+      throw new Error("FINAL_CUT_PUBLISH_TARGET_MISMATCH: cannot uniquely identify library, event and project for opening");
+    }
+    return { library: library.name, event: event.name, project: project.name };
+  }
+
   /** Bind a newly imported project to the exact library location requested by its FCPXML. */
   public async resolveProjectBinding(
     libraryPath: string,
-    identity: { projectName: string; sequenceName: string },
+    identity: { projectName: string; sequenceName: string; eventName?: string },
   ): Promise<{ projectId: string; sequenceId: string; libraryId: string; eventId: string; libraryPath: string }> {
     const result = await this.inspect();
     if (result.status === "unavailable" || result.status === "error") {
@@ -176,6 +228,11 @@ export class FinalCutLibraryInspectionProvider {
       throw new Error(`FINAL_CUT_PUBLISH_TARGET_MISMATCH: expected one project and sequence in ${expectedPath}, found ${matches.length}`);
     }
     const match = matches[0]!;
+    if (identity.eventName && (match.event.name !== identity.eventName
+      || library.events.filter(event => event.name === identity.eventName).length !== 1
+      || match.event.projects.filter(project => project.name === identity.projectName).length !== 1)) {
+      throw new Error("FINAL_CUT_PUBLISH_TARGET_MISMATCH: ambiguous or unexpected imported event or project");
+    }
     return {
       projectId: match.project.id,
       sequenceId: match.sequence.id,
@@ -187,7 +244,13 @@ export class FinalCutLibraryInspectionProvider {
 }
 
 /** Build the JXA program used for direct, read-only Final Cut Apple Events. */
-export function buildFinalCutLibraryInspectionScript(applicationIdentifier = "com.apple.FinalCut"): string {
+export function buildFinalCutLibraryInspectionScript(applicationIdentifier = "com.apple.FinalCut", runningOnly = false): string {
+  const identifier = JSON.stringify(applicationIdentifier);
+  const application = runningOnly ? `
+ObjC.import("AppKit");
+var apps = $.NSRunningApplication.runningApplicationsWithBundleIdentifier(${identifier});
+if (apps.count !== 1) throw new Error("A single running Final Cut instance is required");
+var finalCut = Application(apps.firstObject.processIdentifier);` : `var finalCut = Application(${identifier});`;
   return `
 function safeCall(target, property) {
   try {
@@ -264,7 +327,7 @@ function libraryValue(library) {
   };
 }
 
-var finalCut = Application(${JSON.stringify(applicationIdentifier)});
+${application}
 var libraries = collectionCall(finalCut, "libraries");
 JSON.stringify({
   version: 1,
