@@ -37,6 +37,11 @@ runs:
       shell: bash
       run: pnpm run test:codex-plugin
 
+    - name: Validate clean Claude Code plugin installation
+      if: ${{ inputs.validation-level == 'full' }}
+      shell: bash
+      run: npm exec --yes --package=@anthropic-ai/claude-code@2.1.358 -- node scripts/claude-plugin-smoke.mjs
+
     - name: Run simulated-native tests
       shell: bash
       env:
