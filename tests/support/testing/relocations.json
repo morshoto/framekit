@@ -3371,6 +3371,15 @@
       "\"speech binding rejects conflicting VAD availability evidence\"",
       "\"speech binding rejects malformed or misleading VAD coverage\""
     ],
+    "tests/integration/publisher.test.ts": [
+      "\"a delayed sender cannot be overwritten by a stale publisher\"",
+      "\"interruption before the marker never promotes an unrelated target\"",
+      "\"a local rejection before dispatch survives restart\"",
+      "\"interrupted readback pins the observed destination across restart\"",
+      "\"restart rejects mismatched dispatch bindings and legacy replay states\"",
+      "\"interruption at dispatch retains a spent target before the sender runs\"",
+      "\"failure to commit verified delivery cannot advertise verified status\""
+    ],
     "tests/integration/canonical-native-mcp.test.ts": [
       "`publish guidance survives restart after ${acknowledged ? \"delivery and opening failure\" : \"unavailable active sequence\"}`",
       "\"unguarded native Undo errors prohibit replay and require fresh approval\"",
@@ -3382,7 +3391,8 @@
       "\"native import forwards the caller-approved target to file and directory preview\"",
       "\"native import preserves the exact approved target identifiers\"",
       "\"uncertain Blade readback blocks subsequent native edits\"",
-      "\"native MCP import binds approved bytes and a new exact Browser identity without retry\""
+      "\"native MCP import binds approved bytes and a new exact Browser identity without retry\"",
+      "\"publish restart correlates the guarded attempt without authorizing recovery\""
     ],
     "tests/integration/native.test.ts": [
       "\"native append Undo cannot verify same-duration wrong content\"",
