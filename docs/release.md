@@ -50,30 +50,35 @@ stable association and intended release notes are both verified.
 
 ## Artifact-only distribution
 
-The maintainer approved [v0.3.2](https://github.com/morshoto/framekit/issues/899#issuecomment-7866811396),
-[v0.3.3](https://github.com/morshoto/framekit/issues/899#issuecomment-7880551996) and v0.3.4
-individually. These versions ship the headless npm package and GitHub
-release with zero attachments. They skip Native signing, notarization,
-archive creation and upload. Swift CodeQL and release security checks still
-apply. A failed signing job cannot change the scope.
+Starting with **v0.3.5**, merging a tagpr release PR for a stable version
+defaults to `artifact-only`. No per-version policy change is needed. After
+the release checks pass, Framekit publishes the headless npm package and
+a GitHub release with zero attachments. Swift CodeQL and release security
+checks still apply. Native signing, notarization and archive upload are skipped.
 
-Only version records in [the trusted policy](../.github/release/scope.mjs)
-authorize distribution. Unknown versions or modes, inconsistent evidence
-and conflicting targets stop the run. Neither PR labels nor workflow inputs
-can grant approval. Future Native distribution requires a separate maintainer
-decision, applicable [#1045 evidence](https://github.com/morshoto/framekit/issues/1045)
-and a reviewed `full` record for that exact version.
+Native distribution requires a maintainer decision, applicable
+[#1045 evidence](https://github.com/morshoto/framekit/issues/1045) and a
+reviewed `full` record for the exact tag in
+[the trusted policy](../.github/release/scope.mjs). PR labels and workflow
+inputs cannot enable native distribution. A failed signing job cannot
+fall back to artifact-only publication.
 
-Before merging [#1071](https://github.com/morshoto/framekit/pull/1071), run
-these checks from a trusted, up-to-date `main` checkout. The fetch reads the
-PR head without fetching release tags. Inspection reads the commit without
-running candidate code. It must print `v0.3.3`, the reviewed SHA and
-`artifact-only`. Repeat after any PR refresh.
+The individual approvals for [v0.3.2](https://github.com/morshoto/framekit/issues/899#issuecomment-7866811396),
+[v0.3.3](https://github.com/morshoto/framekit/issues/899#issuecomment-7880551996)
+and v0.3.4 remain in effect for retries. Earlier versions, prereleases,
+build metadata and malformed tags do not inherit the default.
+
+To check a release PR from an up-to-date `main` checkout, substitute its
+number and tag below. Inspection reads the package and plugin manifests
+without running candidate code. Confirm the printed tag, reviewed commit
+and scope after each PR refresh.
 
 ```sh
-git fetch --no-tags origin refs/pull/1071/head
+pr=1201
+tag=v0.3.5
+git fetch --no-tags origin "refs/pull/$pr/head"
 candidate=$(git rev-parse FETCH_HEAD)
-node .github/release/scope.mjs inspect v0.3.3 "$candidate"
+node .github/release/scope.mjs inspect "$tag" "$candidate"
 pnpm exec tsx --test tests/tooling/ci/release-workflow.test.ts tests/release/gate/native-editing.test.ts
 ```
 
@@ -197,7 +202,9 @@ native assets and upload any missing checksum for a verified archive.
 Keep the original run and its artifacts available while a release is pending.
 
 After successful provenance verification, minor and major releases trigger the
-independent **Release milestone report** workflow. To recover a report failure
+independent **Release milestone report** workflow. Download the report from
+the workflow run’s `milestone-report-<tag>` artifact. Only full releases also
+receive report attachments on GitHub. To recover a report failure
 or a failed report dispatch, open that workflow, select **Run workflow** on
 `main`, and enter the published tag. Report failures leave deployment
 successful.

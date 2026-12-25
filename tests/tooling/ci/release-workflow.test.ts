@@ -498,26 +498,42 @@ esac
 	}
 });
 
-test('only approved versions can resolve a distribution scope', async () => {
-	const { releaseScope, checkPolicy } = await import('../../../.github/release/scope.mjs' as string);
+test('stable releases default to artifact-only and reject scope escalation', async () => {
+	const { releaseScope, checkPolicy, verificationScope, artifactNotesFor } = await import('../../../.github/release/scope.mjs' as string);
 	const sha = 'a'.repeat(40);
-	for (const version of ['0.3.2', '0.3.3', '0.3.4']) {
+	for (const version of ['0.3.2', '0.3.3', '0.3.4', '0.3.5', '0.3.10', '0.4.0', '0.10.0', '1.0.0']) {
 		const tag = 'v' + version;
 		assert.equal(releaseScope(tag, sha, version), 'artifact-only');
+		assert.equal(verificationScope(tag), 'artifact-only');
+		assert.ok(artifactNotesFor(tag).startsWith('Framekit ' + tag + ' ships the headless npm package only.'));
 		for (const scope of ['', 'full', 'unknown']) assert.throws(() => releaseScope(tag, sha, version, scope));
 		for (const invalid of ['', '0'.repeat(40), sha.slice(1), 'z'.repeat(40), [sha]]) {
 			assert.throws(() => releaseScope(tag, invalid, version));
 		}
 	}
-	for (const version of ['0.3.1', '0.3.5', '1.0.0', '0.3.3-rc']) {
+	for (const version of ['0.2.99', '0.3.1', '0.3.5-rc.1', '1.0.0+build', '01.0.0', '0.03.5', '0.3.05', '1.2', '1.2.3.4', '9007199254740992.0.0']) {
 		assert.throws(() => releaseScope('v' + version, sha, version));
+		assert.equal(verificationScope('v' + version), undefined);
 	}
 	assert.throws(() => releaseScope('v0.3.3', sha, '0.3.2'));
+	assert.throws(() => releaseScope('v0.1.6', sha, '0.1.6'));
+	assert.equal(verificationScope('v0.1.6'), 'full');
 	// Exercise full without granting any historical version a fresh deployment.
 	const historical = { tag: 'v0.3.1', scope: 'full' };
 	assert.equal(checkPolicy(historical, 'v0.3.1'), 'full');
 	assert.throws(() => checkPolicy(historical, 'v0.3.3'));
 	assert.throws(() => checkPolicy({ ...historical, scope: 'unknown' }, 'v0.3.1'));
+});
+
+test('a reviewed native exception applies only to its exact stable tag', async () => {
+	const { policyFor, checkPolicy } = await import('../../../.github/release/scope.mjs' as string);
+	const native = { tag: 'v1.0.0', scope: 'full' };
+	assert.equal(checkPolicy(policyFor(native.tag, [native]), native.tag), 'full');
+	assert.throws(() => checkPolicy(policyFor(native.tag, [native]), native.tag, 'artifact-only'));
+	assert.equal(policyFor('v1.0.1', [native]).scope, 'artifact-only');
+	assert.throws(() => policyFor(native.tag, [native, native]));
+	const invalid = { ...native, scope: 'unknown' };
+	assert.throws(() => checkPolicy(policyFor(native.tag, [invalid]), native.tag));
 });
 
 test('artifact-only publication and retries require accurate notes and zero attachments', async () => {
@@ -848,7 +864,7 @@ case "$*" in
   "run list"*"--commit"*) echo '[]' ;;
   # The matching recovery is on the next page after unrelated dispatches.
   "run list"*"--limit 30"*) echo 56 ;;
-  "api --paginate repos/mock/project/actions/workflows/release.yml/runs?per_page=100"*"Resume pending release"*) echo 56; echo 42 ;;
+  "api --paginate repos/mock/project/actions/workflows/release.yml/runs?per_page=100"*"Resume pending release"*"Recovery resume-release v0.3.3 caller "*) echo 56; echo 42 ;;
   "run download"*)
     for dir in "$@"; do :; done
     mkdir -p "$dir"
@@ -868,5 +884,6 @@ esac
 	assert.equal(result.status, 0, result.stderr);
 	assert.match(result.stdout, /PASS recovery_run=42/);
 	assert.notEqual(run({ nativePackagingResult: 'success' }).status, 0);
+	assert.notEqual(run({ workflowRun: { databaseId: 41, checkedOutTagSha: sha } }).status, 0);
 	assert.notEqual(run({}, [{ name: 'old.zip' }]).status, 0);
 });

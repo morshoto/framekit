@@ -587,5 +587,8 @@ test("artifact provenance requires a skipped signing job and an empty public inv
   assert.equal(verify("0.3.3", "unavailable", []), false);
   assert.equal(verify("0.3.3", "skipped", [{ name: "old.zip.sha256" }]), false);
   assert.equal(verify("0.3.4", "skipped", []), true);
-  assert.equal(verify("0.3.5", "skipped", []), false);
+  assert.equal(verify("0.3.5", "skipped", []), true);
+  assert.equal(verify("0.3.5", "success", []), false);
+  assert.equal(verify("1.0.0", "skipped", [{ name: "native.zip" }]), false);
+  assert.equal(verify("0.3.5-rc.1", "skipped", []), false);
 });
