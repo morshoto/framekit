@@ -3144,6 +3144,8 @@
       "\"support report discovers configured media tools without running them\""
     ],
     "tests/documentation/check-docs.test.mjs": [
+      "`${file} shows the source, result and approval prompt before setup`",
+      "`${file} links release evidence for its pinned headless server`",
       "\"both README entry points lead to the verified example and onboarding\"",
       "\"Docs component files live inside component folders\"",
       "\"Docs component folders require separate source, index, styles, story, and test files\""
