@@ -2836,8 +2836,9 @@ test("publish restart correlates the guarded attempt without authorizing recover
   }
 });
 
-for (const acknowledged of [false, true]) {
-  test(`publish guidance survives restart after ${acknowledged ? "delivery and opening failure" : "unavailable active sequence"}`, async (t) => {
+for (const scenario of ["unavailable", "delivered", "unopened"]) {
+  const acknowledged = scenario !== "unavailable";
+  test(`publish guidance survives restart after ${scenario}`, async (t) => {
     const directory = await mkdtemp(join(tmpdir(), "framekit-publish-guidance-"));
     const sourcePath = join(directory, "project.fcpxml");
     const targetLibraryPath = join(directory, "New.fcpbundle");
@@ -2847,6 +2848,7 @@ for (const acknowledged of [false, true]) {
     async function start() {
       const publisher = new FinalCutProjectPublisher({
         enabled: true, sourcePath, publishJobsDirectory: join(directory, "jobs"), verificationTimeoutMs: 0,
+        ...(scenario === "unopened" ? { projectOpener: { preflight: async () => {}, activate: async () => {}, open: async () => {} } } : {}),
         liveState: async () => {
           if (!acknowledged || deliveries) throw new Error("active sequence unavailable");
           return {
@@ -2884,7 +2886,7 @@ for (const acknowledged of [false, true]) {
     const result = acknowledged ? JSON.parse(textFrom(await execute(client, true))) : first;
     assert.equal(result.state, acknowledged ? "verification-pending" : "awaiting-final-cut");
     if (!acknowledged) assert.equal(result.error.code, "FINAL_CUT_PUBLISH_STATE_UNAVAILABLE");
-    const action = acknowledged ? "confirm-verification" : "inspect";
+    const action = scenario === "delivered" ? "confirm-verification" : "inspect";
     assert.equal(result.nextAction, action);
     assert.equal(result.retryable, false);
     for (const owner of [true, false]) {
