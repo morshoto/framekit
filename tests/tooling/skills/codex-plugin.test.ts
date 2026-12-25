@@ -246,3 +246,20 @@ test("tagpr releases publish the package consumed by the plugin", async () => {
     "the GitHub release must be published only after npm verification",
   );
 });
+
+test("coffee walkthrough separates local, blocked, pending and verified destinations", async () => {
+  const skill = await readFile(resolve(repository, "plugins/framekit/skills/framekit/SKILL.md"), "utf8");
+  const guide = skill.replace(/\s+/g, " ");
+  assert.match(guide, /coffee.*editor\.native\.handoff\.readiness.*headless\.media\.register/i);
+  assert.match(guide, /FRAMEKIT_BUILD_ALIGNMENT_MISMATCH.*restart Final Cut/i);
+  assert.match(guide, /MP4 only.*omit .fcpxml./i);
+  assert.match(guide, /render\.status.*passed.*fcpxmlArtifact\.verified/);
+  assert.match(guide, /artifact\.publish\.status.*jobId.*publishJobId.*createdTarget/);
+  assert.match(guide, /“[^”]*MP4[^”]*FCPXML[^”]*import[^”]*”/);
+  assert.match(guide, /“[^”]*pending[^”]*”/i);
+  assert.match(guide, /“[^”]*verified[^”]*Final Cut[^”]*”/i);
+  const manifest = await readJson("plugins/framekit/.codex-plugin/plugin.json") as {
+    interface: { defaultPrompt: string[] };
+  };
+  assert.ok(manifest.interface.defaultPrompt.some(prompt => /coffee.*Final Cut/i.test(prompt)));
+});
