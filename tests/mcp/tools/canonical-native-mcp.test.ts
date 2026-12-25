@@ -9,6 +9,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import {
+  FcpxmlDocumentAdapter,
   FinalCutCanonicalNativeProvider,
   FinalCutNativeAutomationAdapter,
   FileCanonicalRecoveryGuard,
@@ -20,6 +21,7 @@ import {
 import {
   AgentVideoRuntime,
   canonicalSnapshotDigest,
+  createProjectSelectionResult,
   type ContextRevision,
   type EditorChange,
   type EditorIdentity,
@@ -2739,6 +2741,138 @@ test("confirmed rollback only requires recovery inspection while a reservation r
   }
 });
 
+function deliveredTimeline(corruptReadback: boolean) {
+  const current = snapshot("Pour");
+  const time = (seconds: number) => ({ value: String(seconds), timescale: "1" });
+  function layout(length: number) {
+    const xml = `<fcpxml version="1.11"><resources>
+      <format id="f" frameDuration="1/24s" width="1280" height="720"/>
+      <asset id="a" name="takes" start="0s" duration="30s" hasVideo="1" format="f">
+        <media-rep kind="original-media" src="file:///media/takes.mov"/>
+      </asset></resources><library><event name="Delivery"><project name="Canonical MCP" uid="delivered">
+      <sequence format="f" duration="${length + 2}s"><spine>
+        <asset-clip ref="a" id="shot-1" name="Pour" offset="0s" start="3s" duration="${length}s"/>
+        <asset-clip ref="a" id="shot-2" name="Manual rename" offset="${length}s" start="17s" duration="2s"/>
+      </spine></sequence></project></event></library></fcpxml>`;
+    const parsed = FcpxmlDocumentAdapter.readProjectFromContent("/media/delivery.fcpxml", xml);
+    current.timeline = { ...parsed.timeline, id: current.timeline.id, name: current.timeline.name };
+    current.media = parsed.media;
+  }
+  layout(6);
+  const catalog = {
+    projects: [{ id: current.projectId, name: current.projectName,
+      sequences: [{ id: current.timeline.id, name: current.timeline.name }] }],
+    activeProjectId: current.projectId,
+    activeSequenceId: current.timeline.id,
+  };
+  const calls: string[] = [];
+  const provider = new FinalCutCanonicalNativeProvider({
+    live: {
+      getIdentity: async () => identity,
+      getCapabilities: async () => ({ editor: { projectSelection: true, projectSelectionMode: "headed-only" } }) as never,
+      selectProject: async target => createProjectSelectionResult(catalog, target, liveState().revision!),
+      readLiveState: async () => {
+        const live = liveState();
+        live.sequence!.duration = current.timeline.durationTime!;
+        return live;
+      },
+      liveChangesSince: async () => [],
+    },
+    native: {
+      renameSelectedClip: async () => { throw new Error("unexpected rename"); },
+      trimSelectedClipToRange: async ({ end }) => {
+        calls.push("trim");
+        assert.deepEqual(end, time(4));
+        layout(4);
+        if (corruptReadback) current.timeline.clips[1]!.sourceStartTime = time(20);
+        return { operationId: "trim", undoAvailable: true };
+      },
+      undo: async () => {
+        calls.push("undo");
+        layout(6);
+        return { undone: true, verification: { verified: true } };
+      },
+    },
+    backgroundCatalog: {
+      backend: "final-cut-background-library",
+      listProjects: async () => structuredClone(catalog),
+    },
+    readSnapshot: async () => structuredClone(current),
+    resolveTarget: Object.assign(async () => undefined, { sourceBindingAvailable: true }),
+  });
+  const runtime = new AgentVideoRuntime(new FinalCutSessionAdapter({ live: provider }));
+  return { current, calls, runtime, time };
+}
+
+for (const scenario of ["approved", "duplicate", "literal ambiguity", "protected", "stale", "unsupported", "wrong target", "off grid", "source drift", "bad readback", "missing", "overtrim", "complex"] as const) {
+  test(`delivered named trim handles ${scenario}`, async () => {
+    const { current, calls, runtime, time } = deliveredTimeline(scenario === "bad readback");
+    if (scenario === "complex") current.timeline.clips[1]!.track = 1;
+    if (scenario === "duplicate") current.timeline.clips[1]!.name = "pour";
+    if (scenario === "literal ambiguity") current.timeline.clips[1]!.name = "The Pour Shot";
+    const { client, server } = await connect(runtime);
+    try {
+      const expectedTarget = { projectId: current.projectId, sequenceId: current.timeline.id };
+      const selected = await client.callTool({ name: "project.select", arguments: expectedTarget });
+      assert.ok(!selected.isError, textFrom(selected));
+      const inspected = await client.callTool({ name: "project.inspect", arguments: { expectedTarget, confirmHeadedRead: true } });
+      assert.ok(!inspected.isError, textFrom(inspected));
+      const before: ProjectSnapshot = JSON.parse(textFrom(inspected));
+      const request = scenario === "unsupported" ? "rebuild the whole video"
+        : scenario === "approved" ? "shorten the pouring shot by two seconds"
+        : scenario === "missing" ? "shorten the Missing shot by two seconds"
+        : scenario === "overtrim" ? "shorten the Pour shot by 6 seconds"
+        : scenario === "off grid" ? "shorten Pour by 0.01 seconds" : "shorten the Pour shot by two seconds";
+      const result = await client.callTool({ name: "editor.timeline.edit.preview", arguments: {
+        path: "headed", projectId: before.projectId, sequenceId: scenario === "wrong target" ? "other" : before.timeline.id,
+        baseRevision: before.revision, operations: { request,
+          protectedRanges: scenario === "protected" ? [{ start: time(6), end: time(7) }] : [] },
+      } });
+      assert.deepEqual(calls, []);
+      const failure = { "literal ambiguity": /AMBIGUOUS.*shot-2/, missing: /TARGET_NOT_FOUND/, overtrim: /INVALID_OPERATION/, complex: /CAPABILITY_UNAVAILABLE/, duplicate: /AMBIGUOUS.*shot-2/, protected: /PROTECTED_RANGE/, unsupported: /UNSUPPORTED_REQUEST/,
+        "wrong target": /TARGET_MISMATCH/, "off grid": /FRAME_ALIGNMENT_REQUIRED/ };
+      if (scenario !== "approved" && scenario !== "stale" && scenario !== "source drift" && scenario !== "bad readback") {
+        assert.match(textFrom(result), failure[scenario]);
+        return;
+      }
+      assert.ok(!result.isError, textFrom(result));
+      const preview = JSON.parse(textFrom(result));
+      assert.equal(preview.operations[0].duration, 4);
+      assert.deepEqual(preview.ripple.duration, { before: time(8), after: time(6) });
+      assert.deepEqual(preview.ripple.neighbors, [{ id: "shot-2", name: "Manual rename", before: time(6), after: time(4) }]);
+      if (scenario === "stale") current.timeline.clips[1]!.name = "Changed after preview";
+      if (scenario === "source drift") current.timeline.clips[1]!.sourceStartTime = time(19);
+      const executed = await client.callTool({ name: "editor.timeline.edit.execute",
+        arguments: { path: "headed", previewToken: preview.previewToken } });
+      if (scenario === "bad readback") {
+        assert.equal(executed.isError, true);
+        assert.match(textFrom(executed), /READBACK_FAILED/);
+        assert.deepEqual(calls, ["trim", "undo"]);
+        assert.equal(canonicalSnapshotDigest(await runtime.inspectProject()), canonicalSnapshotDigest(before));
+        return;
+      }
+      if (scenario !== "approved") {
+        assert.match(textFrom(executed), /STALE_CONTEXT/);
+        assert.deepEqual(calls, []);
+        return;
+      }
+      assert.ok(!executed.isError, textFrom(executed));
+      const transaction = JSON.parse(textFrom(executed));
+      assert.equal(transaction.status, "VERIFIED");
+      assert.equal(transaction.after.timeline.duration, 6);
+      assert.deepEqual(transaction.after.timeline.clips.map((c: ProjectSnapshot["timeline"]["clips"][number]) =>
+        [c.name, c.start, c.duration, c.sourceStartTime]), [["Pour", 0, 4, time(3)], ["Manual rename", 4, 2, time(17)]]);
+      const undo = await client.callTool({ name: "edit.undo", arguments: { transactionId: transaction.id } });
+      assert.ok(!undo.isError, textFrom(undo));
+      const restored = JSON.parse(textFrom(undo));
+      assert.equal(canonicalSnapshotDigest(restored), canonicalSnapshotDigest(before));
+      assert.deepEqual(calls, ["trim", "undo"]);
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+}
 test("unguarded native Undo errors prohibit replay and require fresh approval", async () => {
   let errorCode = "";
   const nativeEditor = {
