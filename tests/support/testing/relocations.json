@@ -3074,6 +3074,9 @@
   },
   "recordedAtCommit": "37a92fa1",
   "addedTestNames": {
+    "tests/integration/package-distribution.test.ts": [
+      "\"clean npm first edit verifies media, approval and handoff\""
+    ],
     "tests/integration/connection.test.ts": [
       "\"background reconnect checks recovery before probing the bridge\""
     ],

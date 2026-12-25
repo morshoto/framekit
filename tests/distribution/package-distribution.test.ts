@@ -536,7 +536,7 @@ test("clean npm first edit verifies media, approval and handoff", { timeout: 180
   const xml = join(directory, "edit.fcpxml");
   const verify = () => exec(process.execPath, [join(root, "verify.mjs"), directory], { cwd });
   const document = await readFile(xml, "utf8");
-  await writeFile(xml, document.replace("sample.mp4", "other.mp4"));
+  await writeFile(xml, document.replaceAll("sample.mp4", "other.mp4"));
   await assert.rejects(verify(), /XML source/);
   await writeFile(xml, document);
   await copyFile(source, join(directory, "edit.mp4"));
