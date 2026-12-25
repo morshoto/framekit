@@ -83,7 +83,9 @@ export async function prepareGuidedCut(input: z.output<typeof guidedSchema>, pro
 }
 
 /** Keep the publisher's job authoritative. Never infer delivery from a dispatch. */
-export function publishProgress(job: FinalCutProjectPublishJob, expectedJobId: string) {
+export function publishProgress(job: Omit<FinalCutProjectPublishJob, "nextAction"> & {
+  nextAction: FinalCutProjectPublishJob["nextAction"] | "inspect";
+}, expectedJobId: string) {
   if (!job.sourceTransactionId?.startsWith("headless-rough-cut:")) return job;
   const result = job.result;
   const readback = result?.semanticReadback;
@@ -98,6 +100,11 @@ export function publishProgress(job: FinalCutProjectPublishJob, expectedJobId: s
     || readback.expectedDigest !== readback.observedDigest
     || !FINAL_CUT_PUBLISH_READBACK_CHECKS.every(check => readback.checked?.includes(check))
   ))) throw new Error("FINAL_CUT_PUBLISH_PROOF_INVALID: job or native readback does not match. Do not redispatch.");
+  if (job.nextAction === "inspect" && !nativeVerified) {
+    return { ...job, nativeVerified, progress: "Native delivery unverified. Recovery inspection required.",
+      next: { tool: "editor.native.recovery.evidence.inspect", arguments: {},
+        instruction: "Retain the reservation. Do not retry import or request headed readback." } };
+  }
   const args = { jobId: job.jobId };
   const next = job.state === "awaiting-confirmation" && job.nextAction === "confirm"
     ? { tool: "artifact.publish.execute", arguments: args, instruction: "Only after explicit approval of this native handoff add confirm=true." }
