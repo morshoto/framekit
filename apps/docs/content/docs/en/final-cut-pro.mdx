@@ -1,3 +1,13 @@
+## Final Cut Pro handoff
+
+Start with the [approved revision](/en/docs/revisions-and-safety/), its reference render and the original [rough cut media](/en/docs/headless-editing/). Keep `sample.mp4` in place. The XML points to that file. Sending the XML alone can leave the recipient with offline clips.
+
+> Export the exact revision used for revision.mp4 to a new revision.fcpxml using a versioned target. Report the revision, source file, clip order and duration. Stop before opening Final Cut Pro.
+
+1. **Export.** Check the [export result](/en/docs/mcp-tools/#headlessfcpxmlexport) and inspect the XML. Both clips should reference the sample, with the second half playing first and a total of 1.5 seconds. If the destination exists, choose a fresh filename. Resolve missing media before proceeding.
+2. **Manual import.** Only with permission, import the XML into a disposable Final Cut Pro library. Compare playback with `revision.mp4`, check the cut at one second and confirm both clips are independently editable. If media is offline, stop and confirm the original file before relinking. Record any mismatch and keep the XML and render for comparison.
+3. **Native delivery.** Neither export nor a successful manual import verifies automated delivery. The [v0.3.4 release](https://github.com/morshoto/framekit/releases/tag/v0.3.4) has no Workflow Extension archive. Native delivery remains unverified for this example. A separate headed run needs the distribution, authorization and readback checks below.
+
 ## FCPXML handoff in v0.3.2
 
 Framekit v0.3.2 does not ship a Workflow Extension. Use [headless editing](/en/docs/headless-editing/) to render a video and export versioned FCPXML. Import, playback, editability, live round trips and native Undo remain unverified. Do not pair this version with an older extension.
