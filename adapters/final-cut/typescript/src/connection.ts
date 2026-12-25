@@ -176,10 +176,19 @@ export class FinalCutConnectionManager {
     return structuredClone(this.status);
   }
 
-  public startAutoConnect(): void {
+  public startAutoConnect(assertClear?: () => Promise<void>): void {
     if (this.interval) return;
-    void this.ensureConnected({ allowEditorLaunch: false });
-    this.interval = setInterval(() => void this.ensureConnected({ allowEditorLaunch: false }), this.pollIntervalMs);
+    const poll = async () => {
+      try {
+        if (assertClear) await assertClear();
+      } catch {
+        return;
+      }
+      if (this.interval === interval) await this.ensureConnected({ allowEditorLaunch: false });
+    };
+    const interval = setInterval(() => void poll(), this.pollIntervalMs);
+    this.interval = interval;
+    void poll();
   }
 
   public stopAutoConnect(): void {

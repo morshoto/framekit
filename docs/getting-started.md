@@ -1208,7 +1208,18 @@ operation's selected path. Unsupported operations return a structured
 unavailable result. The headless path does not launch, activate, or focus
 Final Cut Pro.
 
-For Final Cut delivery, check `editor.native.handoff.readiness` before editing.
+Before editing for a fresh Final Cut project, call `editor.native.handoff.readiness`
+with `operation: "createFreshProject"` and a new absolute `targetLibraryPath`
+ending in `.fcpbundle`. Pass the same inputs to `connection.status` for the
+same assessment under `nativeHandoffReadiness`. Without inputs the tools
+report general provider readiness. Use `publishJobId` alone to verify a job.
+
+Follow `nextAction` for a blocked or unknown check. A missing destination or
+unavailable timeline leaves eligibility unknown. An explicitly empty session
+can qualify for a fresh library. A retained operation stops live probes.
+Headless editing remains available when native publishing is disabled.
+A ready assessment still requires the checks in `requiresPreparedArtifact`,
+confirmation, and native verification after import.
 On a headed server with a live publisher, `connection.status` can report a
 ready connection while `nativeHandoffReadiness.status` is `blocked`. A missing
 or mismatched extension fingerprint disables publishing.

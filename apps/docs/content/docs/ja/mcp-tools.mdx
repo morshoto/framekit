@@ -1,5 +1,5 @@
 {/* 出荷される MCP ツールスキーマと CLI コマンド定義から自動生成されています。更新するには `pnpm run docs:generate-reference` を実行してください。 */}
-{/* English SHA-256: f0d3ce5a49739c6700187cfff84af8a0dda35ff01111bd0c9ee1b41ea881bbc6 */}
+{/* English SHA-256: 82419e7902fd143e1d6de590d1291f762f8e4d4dd952db896057aae86c8349ee */}
 
 ## 利用可能な機能を調べる
 
@@ -400,9 +400,12 @@ Preview a clip-scoped basic color correction with before/after values without mu
 
 ### `connection.status`
 
-Read Framekit's Final Cut connection state before editor-first capability discovery.
+Read Framekit's Final Cut connection state and optionally check fresh project delivery.
 
-入力パラメータはありません。
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `operation` | `"createFreshProject"` | いいえ | Check fresh project delivery before preparing an artifact. |
+| `targetLibraryPath` | `string` | いいえ | New absolute .fcpbundle destination for createFreshProject. Omit for unknown eligibility. |
 
 ```json
 {
@@ -796,10 +799,12 @@ Activate Final Cut Pro and focus its timeline without changing project or timeli
 
 ### `editor.native.handoff.readiness`
 
-Read native Final Cut handoff readiness without launching, activating, importing, or mutating Final Cut.
+Check createFreshProject for ready, blocked or unknown prerequisites and a next action. Omit inputs for provider readiness or pass publishJobId alone for target verification. Does not launch, activate, import or mutate Final Cut.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
+| `operation` | `"createFreshProject"` | いいえ | Check fresh project delivery before preparing an artifact. |
+| `targetLibraryPath` | `string` | いいえ | New absolute .fcpbundle destination for createFreshProject. Omit for unknown eligibility. |
 | `publishJobId` | `string` | いいえ | — |
 
 ```json

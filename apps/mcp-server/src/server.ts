@@ -1,3 +1,4 @@
+import { freshProjectReadiness, recoveryBlocked } from "./fresh-project-readiness.js";
 import { prepareCaptionOperations } from "./caption-conflict.js";
 import { HeadlessSessionEvidenceLedger } from "./headless-session-evidence.js";
 import { recordPossibleNativeDispatch, recordRetainedNativeReservation, withNativeReservationGuidance } from "./tools/recovery-guidance.js";
@@ -1380,17 +1381,47 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     inputSchema: { jobId: z.string().min(1), sessionId: z.string().min(1) },
   }, async ({ jobId, sessionId }) => sessionResult(async () => requireMaterializations().resync(jobId, sessionId)));
 
+  const freshProjectInput = {
+    operation: z.literal("createFreshProject").optional().describe("Check fresh project delivery before preparing an artifact."),
+    targetLibraryPath: z.string().optional().describe("New absolute .fcpbundle destination for createFreshProject. Omit for unknown eligibility."),
+  };
+  async function inspectRequest(input: { operation?: string; targetLibraryPath?: string; publishJobId?: string }, connection: boolean) {
+    const fresh = input.operation !== undefined || input.targetLibraryPath !== undefined;
+    if (fresh && input.publishJobId) throw new Error("Choose fresh project readiness or publishJobId verification separately");
+    const retained = await recoveryBlocked(options);
+    if (!fresh && !retained) return connection
+      ? effectiveConnectionStatus(runtime, options)
+      : inspectNativeHandoffReadiness(runtime, options, input.publishJobId);
+
+    // Never call ensureConnected, inspect the bridge or rebind a job while recovery is pending.
+    const inspected = !retained && options.canonicalRecovery && options.processMode === "headed"
+      ? await inspectMcpEditor(runtime, { ...options, requireBuildAlignment: false }).catch(() => undefined)
+      : undefined;
+    const alignment = inspected?.preflight.buildAlignment
+      ?? assessBuildAlignment(options.buildFingerprint ?? FRAMEKIT_BUILD_FINGERPRINT, undefined, options.validationCommit);
+    const readiness = fresh
+      ? await freshProjectReadiness(options, retained, alignment, input.targetLibraryPath)
+      : await createNativeHandoffReadiness(options.projectPublisher, alignment, input.publishJobId, retained);
+    if (!connection) return readiness;
+    return {
+      state: inspected ? "ready" : "unavailable",
+      nativeHandoffReadiness: readiness,
+      ...(inspected ? {
+        identity: inspected.identity,
+        capabilities: inspected.capabilities,
+        preflight: { ...inspected.preflight, nativeHandoffReadiness: readiness },
+      } : {}),
+    };
+  }
   registerValidatedTool(server, "connection.status", {
-    description: "Read Framekit's Final Cut connection state before editor-first capability discovery.",
-    inputSchema: {},
-  }, async () => jsonResult(await effectiveConnectionStatus(runtime, options)));
+    description: "Read Framekit's Final Cut connection state and optionally check fresh project delivery.",
+    inputSchema: freshProjectInput,
+  }, async input => jsonResult(await inspectRequest(input, true)));
 
   registerValidatedTool(server, "editor.native.handoff.readiness", {
-    description: "Read native Final Cut handoff readiness without launching, activating, importing, or mutating Final Cut.",
-    inputSchema: { publishJobId: z.string().trim().min(1).optional() },
-  }, async ({ publishJobId }) => jsonResult(
-    await inspectNativeHandoffReadiness(runtime, options, publishJobId),
-  ));
+    description: "Check createFreshProject for ready, blocked or unknown prerequisites and a next action. Omit inputs for provider readiness or pass publishJobId alone for target verification. Does not launch, activate, import or mutate Final Cut.",
+    inputSchema: { ...freshProjectInput, publishJobId: z.string().trim().min(1).optional() },
+  }, async input => jsonResult(await inspectRequest(input, false)));
 
   registerValidatedTool(server, "editor.native.recovery.evidence.inspect", {
     description: "Read point-in-time native reservation and sender evidence without changing state or proving receiver quiescence. Recovery eligibility is unavailable.",
@@ -3810,9 +3841,16 @@ async function createNativeHandoffReadiness(
   publisher: FinalCutProjectPublisher | undefined,
   buildAlignment: BuildAlignmentReport,
   publishJobId?: string,
+  retained = false,
 ): Promise<NativeHandoffReadiness> {
   const publisherReadiness = inspectProjectPublisherReadiness(publisher);
   const reasons = [...publisherReadiness.reasons];
+  if (retained) {
+    reasons.unshift({
+      code: "FINAL_CUT_CANONICAL_RECOVERY_REQUIRED",
+      message: "Inspect editor.native.recovery.evidence.inspect before any live probe. Do not retry or release.",
+    });
+  }
   if ((publisherReadiness.available !== true || publisherReadiness.targetBindingAvailable !== true) && reasons.length === 0) {
     reasons.push({
       code: "FINAL_CUT_PUBLISH_TARGET_BINDING_UNAVAILABLE",
@@ -3830,7 +3868,7 @@ async function createNativeHandoffReadiness(
 
   let publish: NativeHandoffReadiness["publish"];
   let verifiedTarget: NativeHandoffReadiness["createdTarget"];
-  if (publishJobId) {
+  if (publishJobId && !retained) {
     if (!publisher || typeof publisher.getPublishJob !== "function") {
       reasons.push({
         code: "FINAL_CUT_PUBLISH_JOB_UNAVAILABLE",

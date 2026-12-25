@@ -3074,6 +3074,9 @@
   },
   "recordedAtCommit": "37a92fa1",
   "addedTestNames": {
+    "tests/integration/connection.test.ts": [
+      "\"background reconnect checks recovery before probing the bridge\""
+    ],
     "tests/integration/publisher.test.ts": [
       "\"fresh library imports once from an explicitly empty Final Cut session\""
     ],
@@ -3106,7 +3109,8 @@
     ],
     "tests/integration/runtime-alignment.test.ts": [
       "\"headed handoff reports a stale bridge before reservation and resumes the same job\"",
-      "\"handoff readiness rejects incomplete, substituted or mutable native identity before exposing a target\""
+      "\"handoff readiness rejects incomplete, substituted or mutable native identity before exposing a target\"",
+      "\"fresh project readiness explains each gate without disclosing paths or dispatching\""
     ],
     "tests/integration/native-recovery-readonly.test.ts": [
       "\"pre-dispatch release retains changed intent even when owner and version match\"",
@@ -3212,7 +3216,9 @@
       "'release dependency setup targets the selected checkout and only deploy configures npm'"
     ],
     "tests/integration/final-cut-library-inspection.test.ts": [
-      "\"read-only library inspection preserves frontmost application\""
+      "\"read-only library inspection preserves frontmost application\"",
+      "\"fresh delivery checks permissions without prompting and queries only a running catalog\"",
+      "\"fresh delivery treats malformed permission evidence and partial catalogs as unknown\""
     ],
     "packages/runtime/test/project-store.test.ts": [
       "\"project creation cannot replace a record published after its absence check\"",

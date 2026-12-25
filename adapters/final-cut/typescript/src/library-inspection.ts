@@ -112,6 +112,37 @@ export class FinalCutLibraryInspectionProvider {
     this.applicationIdentifier = options.applicationIdentifier ?? "com.apple.FinalCut";
   }
 
+  /** Query TCC without sending an event or asking the user to grant access. */
+  public async inspectPermissions(): Promise<{ automation?: boolean; accessibility?: boolean }> {
+    const script = `
+ObjC.import('AppKit');
+ObjC.import('ApplicationServices');
+ObjC.bindFunction('AEDeterminePermissionToAutomateTarget', ['int', ['void *', 'unsigned int', 'unsigned int', 'bool']]);
+function allowed(id) {
+  var target = $.NSAppleEventDescriptor.descriptorWithBundleIdentifier(id);
+  var status = $.AEDeterminePermissionToAutomateTarget(target.aeDesc, 0x2a2a2a2a, 0x2a2a2a2a, false);
+  // Denied or would require a prompt. A stopped receiver is unknown.
+  return status === 0 ? true : (status === -1743 || status === -1744 ? false : undefined);
+}
+var receivers = [allowed(${JSON.stringify(this.applicationIdentifier)}), allowed("com.apple.systemevents")];
+JSON.stringify({
+  automation: receivers.indexOf(false) >= 0 ? false : receivers.indexOf(undefined) >= 0 ? undefined : true,
+  accessibility: Boolean($.AXIsProcessTrusted())
+});`;
+    const result = JSON.parse(await this.executor(script, FINAL_CUT_LIBRARY_INSPECTION_TIMEOUT_MS));
+    return {
+      ...(typeof result?.automation === "boolean" ? { automation: result.automation } : {}),
+      ...(typeof result?.accessibility === "boolean" ? { accessibility: result.accessibility } : {}),
+    };
+  }
+
+  public async inspectRunningCatalog(): Promise<boolean | undefined> {
+    const script = buildFinalCutLibraryInspectionScript(this.applicationIdentifier, true);
+    const result = parseFinalCutLibraryInspectionResponse(await this.executor(script, FINAL_CUT_LIBRARY_INSPECTION_TIMEOUT_MS));
+    if (result.status === "available") return true;
+    return result.status === "unavailable" ? false : undefined;
+  }
+
   public async inspect(): Promise<FinalCutLibraryInspectionResult> {
     try {
       const response = await this.executor(
@@ -187,7 +218,13 @@ export class FinalCutLibraryInspectionProvider {
 }
 
 /** Build the JXA program used for direct, read-only Final Cut Apple Events. */
-export function buildFinalCutLibraryInspectionScript(applicationIdentifier = "com.apple.FinalCut"): string {
+export function buildFinalCutLibraryInspectionScript(applicationIdentifier = "com.apple.FinalCut", runningOnly = false): string {
+  const identifier = JSON.stringify(applicationIdentifier);
+  const application = runningOnly ? `
+ObjC.import("AppKit");
+var apps = $.NSRunningApplication.runningApplicationsWithBundleIdentifier(${identifier});
+if (apps.count !== 1) throw new Error("A single running Final Cut instance is required");
+var finalCut = Application(apps.firstObject.processIdentifier);` : `var finalCut = Application(${identifier});`;
   return `
 function safeCall(target, property) {
   try {
@@ -264,7 +301,7 @@ function libraryValue(library) {
   };
 }
 
-var finalCut = Application(${JSON.stringify(applicationIdentifier)});
+${application}
 var libraries = collectionCall(finalCut, "libraries");
 JSON.stringify({
   version: 1,

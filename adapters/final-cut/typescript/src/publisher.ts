@@ -166,6 +166,8 @@ export function parseFinalCutProjectPublishRoute(
 }
 
 export interface FinalCutProjectPublisherOptions {
+  inspectPermissions?: () => Promise<{ automation?: boolean; accessibility?: boolean }>;
+  inspectCatalog?: () => Promise<boolean | undefined>;
   requireEmptySession?: boolean;
   enabled?: boolean;
   /** Managed FCPXML path for legacy publishing; headless artifacts use request paths. */
@@ -227,6 +229,8 @@ export interface PersistedPublishJob {
 /** Imports a validated FCPXML artifact as a new Final Cut project. */
 export class FinalCutProjectPublisher {
   private readonly dispatchContext = new AsyncLocalStorage<() => void>();
+  private readonly inspectPermissions?: FinalCutProjectPublisherOptions["inspectPermissions"];
+  private readonly inspectCatalog?: FinalCutProjectPublisherOptions["inspectCatalog"];
   private readonly enabled: boolean;
   private readonly requireEmptySession: boolean;
   private readonly sourcePath?: string;
@@ -245,6 +249,8 @@ export class FinalCutProjectPublisher {
   private readonly publishJobRuntime = new Map<string, PublishJobRuntime>();
 
   public constructor(options: FinalCutProjectPublisherOptions) {
+    this.inspectPermissions = options.inspectPermissions;
+    this.inspectCatalog = options.inspectCatalog;
     this.enabled = options.enabled ?? false;
     this.requireEmptySession = options.requireEmptySession === true;
     this.sourcePath = options.sourcePath;
@@ -302,6 +308,23 @@ export class FinalCutProjectPublisher {
       targetBindingAvailable: Boolean(this.targetBinding),
       reasons,
     };
+  }
+
+  /** Read the baseline without preparing a job or asking for UI access. */
+  public async inspectFreshProject() {
+    const permissions = await this.inspectPermissions?.().catch(() => undefined);
+    const catalog = permissions?.automation === true
+      ? await this.inspectCatalog?.().catch(() => undefined) : undefined;
+    let baseline: "active" | "empty" | "unknown" | "blocked" = "unknown";
+    try {
+      const live = await this.liveState?.();
+      if (live?.project?.id.trim() && live.sequence?.id.trim()) {
+        baseline = this.requireEmptySession ? "blocked" : "active";
+      }
+    } catch (error) {
+      if (error instanceof NoActiveSequenceError) baseline = "empty";
+    }
+    return { ...permissions, catalog, baseline };
   }
 
   public executionMode(): "background-capable" | "headed-only" {
@@ -1425,6 +1448,16 @@ async function removeCompletedImportArtifact(runtime: PublishJobRuntime): Promis
   const directory = dirname(resolve(runtime.importedPath));
   if (dirname(directory) !== resolve(tmpdir()) || !basename(directory).startsWith("framekit-finalcut-publish-")) return;
   await rm(directory, { recursive: true, force: true }).catch(() => {});
+}
+
+export async function inspectFreshLibraryDestination(path?: string) {
+  if (!path) return "unknown";
+  try {
+    await validateTargetLibraryPath(path, true);
+    return "ready";
+  } catch {
+    return "blocked";
+  }
 }
 
 async function validateTargetLibraryPath(path: string | undefined, required: boolean): Promise<string | undefined> {
