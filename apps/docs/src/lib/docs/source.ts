@@ -79,7 +79,7 @@ const pages: Page[] = [
   { slug: 'examples', section: 'guides', order: 3, translations: {
     en: { title: 'Examples', description: 'Explore safe, practical Framekit workflows.', status: 'ready' },
     // The added English-only tutorial link has no Japanese destination.
-    ja: { title: 'サンプル', description: '接続の診断、フィクスチャの起動、手元のメディアの編集を試します。', status: 'ready', translatedFrom: '66ff8945e7533e2c96e2ec78270e086a918abef00763e49f6165cfb446c9ffd2', acknowledgedSource: 'fec48ffdd99c306d12898dc2962edadccf03067dab3782a2cea29e58898aae7a' },
+    ja: { title: 'サンプル', description: '接続の診断、フィクスチャの起動、手元のメディアの編集を試します。', status: 'ready', translatedFrom: '91d58d5859af433b8e8e7dfb937a7d13d4dbc74998fd155b3a434c9b3232dc56' },
   } },
   { slug: 'troubleshooting', section: 'guides', order: 4, translations: {
     en: { title: 'Troubleshooting', description: 'Diagnose symptoms and recover safely.', status: 'ready' },
