@@ -1921,7 +1921,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   });
 
   registerValidatedTool(server, "headless.rough-cut.execute", {
-    description: "Execute a reviewed rough cut. For guided previews send only planDigest and approved in the same session. False cancels. True commits after render and XML verification. Native handoff requires separate approval. Full plan replay remains available.",
+    description: "Execute a reviewed rough cut. For guided previews send only planDigest and approved in the same session. False cancels. True commits after verifying the render and any requested XML. Full plan replay remains available. Execution history does not enter the headless.evidence ledger. Native handoff requires separate approval.",
     inputSchema: z.union([
       z.object({ approved: z.boolean(), planDigest: z.string().regex(/^[a-f0-9]{64}$/) }).strict(),
       headlessRoughCutRequestSchema.extend({ approved: z.boolean(), planDigest: z.string().regex(/^[a-f0-9]{64}$/) }),

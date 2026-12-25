@@ -1,5 +1,5 @@
 {/* 出荷される MCP ツールスキーマと CLI コマンド定義から自動生成されています。更新するには `pnpm run docs:generate-reference` を実行してください。 */}
-{/* English SHA-256: d8bc755063b7eb2b2c86df370905ad35c549217b13b4906e43e54c5c61e3786a */}
+{/* English SHA-256: e4a091a7e357c42fb6569aa6084ee2cf27372fd5d9dd1bdb41929a8437f54d8b */}
 
 ## 利用可能な機能を調べる
 
@@ -2850,7 +2850,7 @@ Recheck current artifact bytes against a historical headless render record. This
 
 ### `headless.rough-cut.execute`
 
-Execute a reviewed rough cut. For guided previews send only planDigest and approved in the same session. False cancels. True commits after render and XML verification. Native handoff requires separate approval. Full plan replay remains available.
+Execute a reviewed rough cut. For guided previews send only planDigest and approved in the same session. False cancels. True commits after verifying the render and any requested XML. Full plan replay remains available. Execution history does not enter the headless.evidence ledger. Native handoff requires separate approval.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
