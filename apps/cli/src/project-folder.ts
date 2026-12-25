@@ -3,7 +3,7 @@ import { constants, createReadStream } from "node:fs";
 import { copyFile, lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { parseArgs } from "node:util";
+import { isDeepStrictEqual, parseArgs } from "node:util";
 import { compileTimelineIrToFcpxml } from "@framekit/final-cut/fcpxml";
 import { FfmpegMediaMetadataProbe, FfmpegRenderVerifier, FfmpegStoryboardRenderer, FfmpegTimelineRenderer } from "@framekit/headless-renderer";
 import { exportTarget } from "./export-fcpxml.js";
@@ -12,18 +12,28 @@ import { createCliHeadlessProjectService } from "./headless-projects.js";
 interface Manifest {
   version: 1;
   name: string;
+  files: ReturnType<typeof relativeFiles>;
   mode: "copy" | "reference";
   media: { path: string; digest: string }[];
   xmlDigest: string;
   xmlFolder?: string;
 }
 
-function paths(folder: string, name: string) {
+function relativeFiles(name: string) {
   if (!name.trim() || name === "." || name === ".." || /[\/\\:\x00-\x1f]/.test(name)) throw new Error("Invalid project filename");
   return {
-    folder, movie: join(folder, name + ".mp4"), xml: join(folder, name + ".fcpxml"),
-    library: join(folder, name + ".fcpbundle"), storyboard: join(folder, "Storyboard", "Overview.png"),
-    mediaDirectory: join(folder, "Media"),
+    movie: name + ".mp4", xml: name + ".fcpxml",
+    library: name + ".fcpbundle", storyboard: "Storyboard/Overview.png",
+    mediaDirectory: "Media",
+  };
+}
+
+function paths(folder: string, name: string) {
+  const files = relativeFiles(name);
+  return {
+    folder, movie: join(folder, files.movie), xml: join(folder, files.xml),
+    library: join(folder, files.library), storyboard: join(folder, files.storyboard),
+    mediaDirectory: join(folder, files.mediaDirectory),
   };
 }
 
@@ -37,8 +47,9 @@ async function digest(path: string) {
 async function check(folder: string) {
   const data: Manifest = JSON.parse(await readFile(join(folder, "Project.json"), "utf8"));
   if (data.version !== 1 || !["copy", "reference"].includes(data.mode) || !data.media?.length) throw new Error("Invalid project summary");
+  if (!isDeepStrictEqual(data.files, relativeFiles(data.name))) throw new Error("Invalid project file layout");
   const files = paths(folder, data.name);
-  const xmlNeedsRelink = data.mode === "copy" && data.xmlFolder !== folder;
+  const relocated = data.mode === "copy" && data.xmlFolder !== folder;
   const relink: string[] = [];
   const missingOrChanged: string[] = [];
   for (const { path, digest: expected } of data.media) {
@@ -48,14 +59,14 @@ async function check(folder: string) {
     const source = resolve(folder, path);
     const matches = await digest(source).catch(() => undefined);
     if (!matches || matches !== expected) missingOrChanged.push(source);
-    if (xmlNeedsRelink || !matches || matches !== expected) relink.push(source);
+    if (relocated || !matches || matches !== expected) relink.push(source);
   }
   for (const file of [files.movie, files.storyboard, files.xml]) {
     if (!await lstat(file).then(stat => stat.isFile(), () => false)
       || (file === files.xml && await digest(file) !== data.xmlDigest)) missingOrChanged.push(file);
   }
   const libraryExists = await lstat(files.library).then(stat => stat.isDirectory(), () => false);
-  return { ...files, mode: data.mode, libraryExists, valid: !missingOrChanged.length, missingOrChanged, xmlNeedsRelink, relink };
+  return { ...files, mode: data.mode, libraryExists, valid: !missingOrChanged.length, missingOrChanged, xmlNeedsRelink: relink.length > 0, relink };
 }
 
 async function create(project: string, output: string | undefined, copy: boolean) {
@@ -102,7 +113,7 @@ async function create(project: string, output: string | undefined, copy: boolean
   const { xml } = compileTimelineIrToFcpxml(timeline, { target: exportTarget(project, sequence.id) });
   await writeFile(files.xml, xml, { flag: "wx" });
   const manifest: Manifest = {
-    version: 1, name, mode: copy ? "copy" : "reference", media,
+    version: 1, name, files: relativeFiles(name), mode: copy ? "copy" : "reference", media,
     xmlDigest: createHash("sha256").update(xml).digest("hex"), ...(copy && { xmlFolder: folder }),
   };
   await writeFile(join(folder, "Project.json"), JSON.stringify(manifest, null, 2) + "\n", { flag: "wx" });
