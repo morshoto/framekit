@@ -2741,31 +2741,6 @@ test("confirmed rollback only requires recovery inspection while a reservation r
   }
 });
 
-test("unguarded native Undo errors prohibit replay and require fresh approval", async () => {
-  let errorCode = "";
-  const nativeEditor = {
-    capabilities: () => ({}),
-    undo: async () => { throw new Error(`${errorCode}: native operation needs recovery`); },
-  } as unknown as NativeFinalCutEditor;
-  const { client, server } = await connect(createRuntime([]), { nativeEditor });
-  try {
-    for (const code of [
-      "FINAL_CUT_NATIVE_UNDO_UNCERTAIN", "FINAL_CUT_NATIVE_UNDO_OUTCOME_UNCERTAIN", "FINAL_CUT_NATIVE_UNDO_VERIFICATION_FAILED",
-    ]) {
-      errorCode = code;
-      const result = await client.callTool({ name: "editor.native.undo", arguments: { operationId: "undo-test" } });
-      assert.equal(result.isError, true);
-      assert.equal(textFrom(result).split(":")[0], code);
-      assert.deepEqual(result._meta?.["framekit/recovery"], {
-        outcome: "uncertain", retry: "never", nextReadOnlyTool: "editor.inspect", requiresFreshApproval: true,
-      });
-    }
-  } finally {
-    await client.close();
-    await server.close();
-  }
-});
-
 function deliveredTimeline(corruptReadback: boolean) {
   const current = snapshot("Pour");
   const time = (seconds: number) => ({ value: String(seconds), timescale: "1" });
@@ -2898,6 +2873,64 @@ for (const scenario of ["approved", "duplicate", "literal ambiguity", "protected
     }
   });
 }
+test("unguarded native Undo errors prohibit replay and require fresh approval", async () => {
+  let errorCode = "";
+  const nativeEditor = {
+    capabilities: () => ({}),
+    undo: async () => { throw new Error(`${errorCode}: native operation needs recovery`); },
+  } as unknown as NativeFinalCutEditor;
+  const { client, server } = await connect(createRuntime([]), { nativeEditor });
+  try {
+    for (const code of [
+      "FINAL_CUT_NATIVE_UNDO_UNCERTAIN", "FINAL_CUT_NATIVE_UNDO_OUTCOME_UNCERTAIN", "FINAL_CUT_NATIVE_UNDO_VERIFICATION_FAILED",
+    ]) {
+      errorCode = code;
+      const result = await client.callTool({ name: "editor.native.undo", arguments: { operationId: "undo-test" } });
+      assert.equal(result.isError, true);
+      assert.equal(textFrom(result).split(":")[0], code);
+      assert.deepEqual(result._meta?.["framekit/recovery"], {
+        outcome: "uncertain", retry: "never", nextReadOnlyTool: "editor.inspect", requiresFreshApproval: true,
+      });
+    }
+  } finally {
+    await client.close();
+    await server.close();
+  }
+});
+
+test("publish restart correlates the guarded attempt without authorizing recovery", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-publish-correlated-"));
+  const source = '<fcpxml version="1.11"><library><event><project uid="p" name="Project"><sequence uid="s" name="Main" /></project></event></library></fcpxml>';
+  const sourcePath = join(directory, "source.fcpxml");
+  const publishJobsDirectory = join(directory, "jobs");
+  await writeFile(sourcePath, source);
+  const guard = new FileCanonicalRecoveryGuard(join(directory, "pending.json"));
+  const publisher = new FinalCutProjectPublisher({
+    enabled: true, sourcePath, publishJobsDirectory,
+    executor: async () => "sent",
+    liveState: async () => ({ revision: { id: "before", sequence: 1, timestamp: new Date(0).toISOString() } }),
+    targetBinding: async () => { throw new Error("no verification authorized"); },
+    readCanonicalSnapshot: async () => { throw new Error("no verification authorized"); },
+  });
+  // The fixture sender has no headed editor dependency.
+  publisher.executionMode = () => "background-capable";
+  const job = await publisher.preparePublish({ sourceTransactionId: "txn", artifactPath: sourcePath,
+    artifactDigest: createHash("sha256").update(source).digest("hex"), targetLibraryPath: join(directory, "New.fcpbundle") });
+  const { client, server } = await connect(createRuntime([]), { canonicalRecovery: guard, projectPublisher: publisher });
+  try {
+    const result = await client.callTool({ name: "artifact.publish.execute", arguments: { jobId: job.jobId, confirm: true } });
+    assert.equal(result.isError ?? false, false, textFrom(result));
+    const observed = await guard.inspectNativeRecoveryEvidence();
+    const stored = new FinalCutProjectPublisher({ publishJobsDirectory }).getPublishJob(job.jobId);
+    assert.ok(observed.reservation?.dispatchId);
+    assert.equal(stored.reconciliation?.dispatchId, observed.reservation.dispatchId);
+    assert.equal(stored.reconciliation?.nativeReservationId, observed.reservation.reservationId);
+    assert.equal(stored.reconciliation?.recoveryEligibility, "unavailable");
+    await assert.rejects(guard.assertClear(), /RECOVERY_REQUIRED/);
+  } finally {
+    await client.close(); await server.close(); await rm(directory, { recursive: true, force: true });
+  }
+});
 
 for (const acknowledged of [false, true]) {
   test(`publish guidance survives restart after ${acknowledged ? "delivery and opening failure" : "unavailable active sequence"}`, async (t) => {

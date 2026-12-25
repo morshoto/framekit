@@ -3986,7 +3986,7 @@ function withPublishRecoveryGuard<T extends object>(
   validateRoute: (provider: T, property: "executePublishJob" | "publishNewProject") => Promise<void>,
 ): T {
   const allowed = new Set<PropertyKey>(["isAvailable", "inspectReadiness", "executionMode", "getPublishJob", "preparePublish"]);
-  let current: { jobId?: string; reservation: Awaited<ReturnType<FileCanonicalRecoveryGuard["beginNative"]>>; active: boolean; dispatched: boolean; needsBinding: boolean; requestedIntent?: { libraryPath: string; artifactDigest: string; state: string }; requestedConfiguration?: Array<PropertyDescriptor | undefined> } | undefined;
+  let current: { jobId?: string; reservation: Awaited<ReturnType<FileCanonicalRecoveryGuard["beginNative"]>>; active: boolean; dispatched: boolean; needsBinding: boolean; dispatchId?: string; requestedIntent?: { libraryPath: string; artifactDigest: string; state: string }; requestedConfiguration?: Array<PropertyDescriptor | undefined> } | undefined;
   return new Proxy(provider, {
     get(target, property) {
       if (property !== "executePublishJob" && property !== "publishNewProject") {
@@ -4060,7 +4060,7 @@ function withPublishRecoveryGuard<T extends object>(
           const requestedIntent = context && job ? { libraryPath: context.requestedTarget.libraryPath,
             artifactDigest: context.artifactDigest, state: job.state } : undefined;
           const reservation = await recovery.beginNative(operation, context);
-          entry = { jobId, reservation, active: true, dispatched: pending, needsBinding: !context,
+          entry = { jobId, reservation, active: true, dispatched: pending, needsBinding: !context, dispatchId: context?.dispatchId,
             ...(requestedIntent ? { requestedIntent } : {}), ...(requestedConfiguration ? { requestedConfiguration } : {}) };
           current = entry;
         }
@@ -4193,7 +4193,10 @@ function withPublishRecoveryGuard<T extends object>(
           if (acquiringReservation && trustedShape && !provenDisabled) await entry.reservation.markDispatchPossible();
           if (!provenDisabled) await validateRoute(target, property as "executePublishJob" | "publishNewProject");
           const result: unknown = typeof track === "function"
-            ? await Reflect.apply(track, target, [invoke, () => { entry!.dispatched = true; }])
+            ? await Reflect.apply(track, target, [invoke, () => { entry!.dispatched = true; },
+                ...(trustedShape && entry.dispatchId ? [{
+                  dispatchId: entry.dispatchId, nativeReservationId: entry.reservation.reservationId,
+                }] : [])])
             : await invoke();
           if (entry.dispatched && result && typeof result === "object" && !Array.isArray(result)) {
             if (jobId) return retainedPublishGuidance(result, entry.reservation.reservationId, true);
