@@ -449,6 +449,33 @@ jobs:
                   if-no-files-found: error
                   overwrite: true
 
+    registry-sync:
+      needs: [resolve, verify-provenance]
+      if: "!cancelled() && github.ref == 'refs/heads/main' && needs.verify-provenance.result == 'success'"
+      continue-on-error: true
+      runs-on: ubuntu-latest
+      timeout-minutes: 10
+      permissions:
+        contents: read
+        id-token: write
+      concurrency:
+        group: framekit-mcp-registry
+        queue: max
+      steps:
+        - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+          with:
+            ref: ${{ github.sha }}
+            fetch-depth: 0
+            persist-credentials: false
+        - name: Check MCP Registry and report readback
+          env:
+            GH_TOKEN: ${{ github.token }}
+            MODE: release
+            APPROVED_TARGET: ${{ vars.MCP_REGISTRY_APPROVED_TARGET }}
+            RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+            EXPECTED_SHA: ${{ needs.resolve.outputs.sha }}
+          run: node .github/release/mcp-recovery.mjs
+
     dispatch-report:
         name: Start independent milestone report
         needs: [resolve, verify-provenance]
