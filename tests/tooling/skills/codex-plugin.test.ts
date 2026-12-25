@@ -252,6 +252,7 @@ test("coffee walkthrough separates local, blocked, pending and verified destinat
   const guide = skill.replace(/\s+/g, " ");
   assert.match(guide, /coffee.*editor\.native\.handoff\.readiness.*headless\.media\.register/i);
   assert.match(guide, /FRAMEKIT_BUILD_ALIGNMENT_MISMATCH.*restart Final Cut/i);
+  assert.match(guide, /outside Framekit state/i);
   assert.match(guide, /MP4 only.*omit .fcpxml./i);
   assert.match(guide, /render\.status.*passed.*fcpxmlArtifact\.verified/);
   assert.match(guide, /artifact\.publish\.status.*jobId.*publishJobId.*createdTarget/);
