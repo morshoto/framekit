@@ -42,7 +42,7 @@ const pages: Page[] = [
   } },
   { slug: 'revisions-and-safety', section: 'concepts', order: 1, translations: {
     en: { title: 'Revisions & Safety', description: 'Use revisions, previews, verification, and recovery safely.', status: 'ready' },
-    ja: { title: 'リビジョンと安全性', description: '編集前の確認、プレビュー、結果の検証、復旧の手順を説明します。', status: 'ready', translatedFrom: 'e06b1b2fb73560984856521b077e9622fec99297e169bb884bdd7435b4e715d2' },
+    ja: { title: 'リビジョンと安全性', description: '編集前の確認、プレビュー、結果の検証、復旧の手順を説明します。', status: 'ready', translatedFrom: '7e831458571bc70bd5d7df820666f514883230afbd3b3d207f73a8ec1ec19686' },
   } },
   { slug: 'cli', section: 'reference', order: 0, translations: {
     en: { title: 'CLI Reference', description: 'Find the supported Framekit command-line entry points.', status: 'ready' },
