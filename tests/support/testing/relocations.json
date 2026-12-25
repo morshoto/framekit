@@ -3105,6 +3105,7 @@
       "\"publisher reports lost verification response without allowing redispatch\""
     ],
     "tests/integration/runtime-alignment.test.ts": [
+      "\"headed handoff reports a stale bridge before reservation and resumes the same job\"",
       "\"handoff readiness rejects incomplete, substituted or mutable native identity before exposing a target\""
     ],
     "tests/integration/native-recovery-readonly.test.ts": [
