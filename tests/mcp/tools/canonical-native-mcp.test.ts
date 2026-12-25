@@ -21,6 +21,7 @@ import {
 import {
   AgentVideoRuntime,
   canonicalSnapshotDigest,
+  createProjectSelectionResult,
   type ContextRevision,
   type EditorChange,
   type EditorIdentity,
@@ -2756,12 +2757,18 @@ function deliveredTimeline(corruptReadback: boolean) {
     current.media = parsed.media;
   }
   layout(6);
+  const catalog = {
+    projects: [{ id: current.projectId, name: current.projectName,
+      sequences: [{ id: current.timeline.id, name: current.timeline.name }] }],
+    activeProjectId: current.projectId,
+    activeSequenceId: current.timeline.id,
+  };
   const calls: string[] = [];
   const provider = new FinalCutCanonicalNativeProvider({
     live: {
       getIdentity: async () => identity,
       getCapabilities: async () => ({ editor: { projectSelection: true, projectSelectionMode: "headed-only" } }) as never,
-      selectProject: async () => { throw new Error("must never switch the active project"); },
+      selectProject: async target => createProjectSelectionResult(catalog, target, liveState().revision!),
       readLiveState: async () => {
         const live = liveState();
         live.sequence!.duration = current.timeline.durationTime!;
@@ -2786,9 +2793,7 @@ function deliveredTimeline(corruptReadback: boolean) {
     },
     backgroundCatalog: {
       backend: "final-cut-background-library",
-      listProjects: async () => ({ projects: [{ id: current.projectId, name: current.projectName,
-        sequences: [{ id: current.timeline.id, name: current.timeline.name }] }],
-        activeProjectId: current.projectId, activeSequenceId: current.timeline.id }),
+      listProjects: async () => structuredClone(catalog),
     },
     readSnapshot: async () => structuredClone(current),
     resolveTarget: Object.assign(async () => undefined, { sourceBindingAvailable: true }),
@@ -2797,15 +2802,22 @@ function deliveredTimeline(corruptReadback: boolean) {
   return { current, calls, runtime, time };
 }
 
-for (const scenario of ["approved", "duplicate", "protected", "stale", "unsupported", "wrong target", "off grid", "source drift", "bad readback", "missing", "overtrim", "complex"] as const) {
+for (const scenario of ["approved", "duplicate", "literal ambiguity", "protected", "stale", "unsupported", "wrong target", "off grid", "source drift", "bad readback", "missing", "overtrim", "complex"] as const) {
   test(`delivered named trim handles ${scenario}`, async () => {
     const { current, calls, runtime, time } = deliveredTimeline(scenario === "bad readback");
     if (scenario === "complex") current.timeline.clips[1]!.track = 1;
     if (scenario === "duplicate") current.timeline.clips[1]!.name = "pour";
-    const before = await runtime.inspectProject();
+    if (scenario === "literal ambiguity") current.timeline.clips[1]!.name = "The Pour Shot";
     const { client, server } = await connect(runtime);
     try {
+      const expectedTarget = { projectId: current.projectId, sequenceId: current.timeline.id };
+      const selected = await client.callTool({ name: "project.select", arguments: expectedTarget });
+      assert.ok(!selected.isError, textFrom(selected));
+      const inspected = await client.callTool({ name: "project.inspect", arguments: { expectedTarget, confirmHeadedRead: true } });
+      assert.ok(!inspected.isError, textFrom(inspected));
+      const before: ProjectSnapshot = JSON.parse(textFrom(inspected));
       const request = scenario === "unsupported" ? "rebuild the whole video"
+        : scenario === "approved" ? "shorten the pouring shot by two seconds"
         : scenario === "missing" ? "shorten the Missing shot by two seconds"
         : scenario === "overtrim" ? "shorten the Pour shot by 6 seconds"
         : scenario === "off grid" ? "shorten Pour by 0.01 seconds" : "shorten the Pour shot by two seconds";
@@ -2815,7 +2827,7 @@ for (const scenario of ["approved", "duplicate", "protected", "stale", "unsuppor
           protectedRanges: scenario === "protected" ? [{ start: time(6), end: time(7) }] : [] },
       } });
       assert.deepEqual(calls, []);
-      const failure = { missing: /TARGET_NOT_FOUND/, overtrim: /INVALID_OPERATION/, complex: /CAPABILITY_UNAVAILABLE/, duplicate: /AMBIGUOUS.*shot-2/, protected: /PROTECTED_RANGE/, unsupported: /UNSUPPORTED_REQUEST/,
+      const failure = { "literal ambiguity": /AMBIGUOUS.*shot-2/, missing: /TARGET_NOT_FOUND/, overtrim: /INVALID_OPERATION/, complex: /CAPABILITY_UNAVAILABLE/, duplicate: /AMBIGUOUS.*shot-2/, protected: /PROTECTED_RANGE/, unsupported: /UNSUPPORTED_REQUEST/,
         "wrong target": /TARGET_MISMATCH/, "off grid": /FRAME_ALIGNMENT_REQUIRED/ };
       if (scenario !== "approved" && scenario !== "stale" && scenario !== "source drift" && scenario !== "bad readback") {
         assert.match(textFrom(result), failure[scenario]);
@@ -2848,7 +2860,9 @@ for (const scenario of ["approved", "duplicate", "protected", "stale", "unsuppor
       assert.equal(transaction.after.timeline.duration, 6);
       assert.deepEqual(transaction.after.timeline.clips.map((c: ProjectSnapshot["timeline"]["clips"][number]) =>
         [c.name, c.start, c.duration, c.sourceStartTime]), [["Pour", 0, 4, time(3)], ["Manual rename", 4, 2, time(17)]]);
-      const restored = await runtime.undo(transaction.id);
+      const undo = await client.callTool({ name: "edit.undo", arguments: { transactionId: transaction.id } });
+      assert.ok(!undo.isError, textFrom(undo));
+      const restored = JSON.parse(textFrom(undo));
       assert.equal(canonicalSnapshotDigest(restored), canonicalSnapshotDigest(before));
       assert.deepEqual(calls, ["trim", "undo"]);
     } finally {
