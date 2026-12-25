@@ -204,7 +204,7 @@ Experimental direct import; explicitly confirm both creation and headed readback
 
 ### `artifact.publish.execute`
 
-Dispatch a prepared native handoff with confirm=true; for a pending job separately authorize headed readback with confirmVerification=true. Dispatch does not prove project creation.
+Dispatch a prepared native handoff with confirm=true. Dispatch does not prove project creation. With a retained reservation, never retry import. Only nextAction=confirm-verification permits separate headed readback with confirmVerification=true.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -245,7 +245,7 @@ Prepare an experimental, opt-in native handoff from a verified artifact without 
 
 ### `artifact.publish.status`
 
-Read the current state of a prepared artifact publish job without opening Final Cut or retrying it.
+Read publish state without opening Final Cut or retrying. For nextAction=inspect, use editor.native.recovery.evidence.inspect and retain the reservation. Restart does not transfer verification ownership.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
