@@ -1470,6 +1470,24 @@
       "network": "none"
     },
     {
+      "path": "tests/distribution/mcp-registry.test.mjs",
+      "owner": "scripts/release",
+      "tags": [
+        "package",
+        "release-gate"
+      ],
+      "requires": [],
+      "reviewed": true,
+      "evidence": "fixture",
+      "dependsOn": [
+        "scripts/mcp-registry.mjs"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/distribution/package-build-identity.test.ts",
       "owner": "scripts/release",
       "tags": [
