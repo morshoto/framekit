@@ -435,6 +435,8 @@ test("the production opener binds dialog operations to the staged XML and review
 test("scripted import dialogs fail closed before unsafe actions", { skip: process.platform !== "darwin" }, async () => {
   const { dialogPolicy, projectOpeningScript } = await import("../../../adapters/final-cut/typescript/src/project-opener.js");
   // Type-check the real AX bindings without connecting to Final Cut.
+  // Folder URL extraction and Go to Folder use real AX controls only in native QA.
+  // Here we exercise the policy on their observed outputs, including a failed navigation.
   const fixture = String.raw`
 import Foundation
 typealias Element = String

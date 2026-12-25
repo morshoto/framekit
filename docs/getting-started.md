@@ -1225,6 +1225,9 @@ experimental helper requires a matching English Open Library prompt and
 verifiable save folder and filename. If no dialog appears, it checks the
 catalog directly. An unfamiliar prompt, cancellation or occupied destination
 blocks automation. Never confirm a replacement or dispatch again.
+Dialog approvals use version 2 publish records. Older publishers reject a
+store containing these records. Keep the compatible publisher and store
+together across upgrades and rollbacks. Never delete a pending job to retry.
 When automatic opening is listed, approved
 `artifact.publish.execute` brings Final Cut forward after delivery and uses
 Accessibility to open the uniquely identified project if necessary. This

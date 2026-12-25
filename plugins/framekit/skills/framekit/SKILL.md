@@ -95,10 +95,14 @@ available.
 Call `artifact.publish.preview` with the exact FCPXML `artifactPath`,
 `headlessExecutionId`, and a new absolute `.fcpbundle` `targetLibraryPath`
 whose parent directory exists. Show the user its source proof, artifact digest,
-target project/sequence, and new library path. Require explicit user authorization for that
+target project/sequence, and new library path. If `handoff.newLibrary` is present,
+show the reviewed event, project and canonical path. Explain that Final Cut
+will come to the foreground, Framekit may choose New and Save to create the
+library, and the imported project may open automatically. Require explicit user authorization for that
 import before calling `artifact.publish.execute` with the returned `jobId` and
-`confirm: true`. Inspect the same job with `artifact.publish.status`. For a
-`verification-pending` job, obtain separate user authorization for headed
+`confirm: true`. Inspect the same job with `artifact.publish.status`. If `nextAction` is `status`,
+report the blocker and stop. For a `verification-pending` job requesting
+`confirm-verification`, obtain separate user authorization for headed
 semantic readback of that exact job, target, and artifact digest before calling
 `artifact.publish.execute` again with `confirm: true` and
 `confirmVerification: true`.

@@ -230,7 +230,7 @@ interface PublishJobRuntime {
 }
 
 export interface PersistedPublishJob {
-  version: 1;
+  version: 1 | 2;
   job: FinalCutProjectPublishJob;
   runtime?: PublishJobRuntime;
 }
@@ -1188,7 +1188,8 @@ export class FinalCutProjectPublisher {
     const path = join(this.publishJobsDirectory, `${job.jobId}.json`);
     const temporary = `${path}.${randomUUID()}.tmp`;
     const record: PersistedPublishJob = {
-      version: 1,
+      // Version 1 executors rewrite XML and cannot honor reviewed dialog consent.
+      version: job.handoff.newLibrary ? 2 : 1,
       job: structuredClone(job),
       ...(this.publishJobRuntime.has(job.jobId)
         ? { runtime: structuredClone(this.publishJobRuntime.get(job.jobId)!) }
