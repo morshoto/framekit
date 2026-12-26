@@ -253,10 +253,13 @@ export async function discoverSourceIntervals(source: MediaSourceIdentity, optio
       options.signal?.throwIfAborted();
       if (deadline.aborted) break;
       const seek = Math.max(0, offset + metadata.startPts * tick - Number(format?.start_time ?? 0));
+      // FFmpeg parses -ss at microsecond precision and rejects exponential
+      // notation from rounding residue when the two origins coincide.
+      const seekSeconds = seek < 0.000001 ? "0" : String(seek);
       try {
         const output = await run(options.ffmpegPath ?? (process.env.FFMPEG_BIN || "ffmpeg"), [
           "-nostdin", "-nostats", "-loglevel", "info", "-xerror", "-copyts", ...input,
-          "-threads", "1", "-filter_threads", "1", "-ss", String(seek), "-i", path, "-map", "0:" + video.index,
+          "-threads", "1", "-filter_threads", "1", "-ss", seekSeconds, "-i", path, "-map", "0:" + video.index,
           "-vf", "trim=end_frame=" + size + ",scale=240:160:force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuv420p,signalstats,metadata=mode=print,showinfo",
           "-frames:v", String(size), "-fps_mode", "passthrough", "-threads", "1", "-f", "image2pipe", "-vcodec", "png", "pipe:1",
         ], { encoding: "buffer", signal, killSignal: "SIGKILL", maxBuffer: size * 128 * 1024 + 65536 });
