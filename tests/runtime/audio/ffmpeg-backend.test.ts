@@ -18,7 +18,7 @@ async function backend(t: test.TestContext, options: {
   await writeFile(probe, ["#!/usr/bin/env node",
     'require("node:fs").appendFileSync(process.env.TEST_CALLS, "probe\\n");',
     'const audio = {codec_type:"audio", sample_rate:"48000", channels:1, channel_layout:"mono", start_time: process.env.TEST_MODE === "offset" ? "1" : "0"};',
-    'process.stdout.write(JSON.stringify({streams: process.env.TEST_MODE === "multiple" ? [audio,audio] : [audio],format:{duration:"5"}}));',
+    'process.stdout.write(JSON.stringify({streams: process.env.TEST_MODE === "absent" ? [] : process.env.TEST_MODE === "multiple" ? [audio,audio] : [audio],format:{duration:"5"}}));',
   ].join("\n"));
   await writeFile(meter, ["#!/usr/bin/env node",
     'const fs=require("node:fs"); const args=process.argv.slice(2);',
@@ -97,3 +97,10 @@ for (const mode of ["multiple", "offset", "truncated", "malformed", "silence"]) 
     assert.match(result.stderr, /AUDIO_(SOURCE|MEASUREMENT)_UNAVAILABLE/);
   });
 }
+
+test("FFmpeg distinguishes absent audio from ambiguous streams", async t => {
+  const result = await backend(t, { mode: "absent" });
+  assert.notEqual(result.code, 0);
+  assert.match(result.stderr, /NO_AUDIO_STREAM/);
+  assert.equal(result.invoked, "probe\n");
+});
