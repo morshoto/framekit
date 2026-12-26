@@ -801,6 +801,25 @@ cannot confirm an action. A full-source fallback has zero confidence and
 no matched properties. Check `candidateDiagnostics` for rejection counts,
 the candidate count before `maxShots` and actions lacking timed support.
 
+When ordinary `rough-cut.plan` returns no shots, check `diagnostics.cause`,
+`missingEvidence` and `nextAction`. In `diagnostics.counts`, `indexed` counts
+sources with evidence and `filtered` counts those excluded by the query.
+The planner’s `candidateDiagnostics.filteredCount` counts entries that reached
+candidate selection. Check the project and registered video first. If a filter removed the indexed footage, broaden the query. For stale
+evidence or a configured provider with no observations, run `media.understand`
+with the same project and media IDs. Review uncovered footage when analysis
+succeeded but produced no usable ranges. An empty result cannot establish
+that an action never occurred.
+
+Use `framekit doctor runtime --json` to compare `requirements` with
+`readiness` before analysis. A silent visual cut needs neither speech
+transcription nor an audio track. Discovery checks for an executable without
+running the analyzer or connecting to Final Cut. A configured provider can
+still fail during analysis. Check each `media.understand` analysis record's
+`outcome` for missing streams, dependency errors, timeouts, invalid output,
+partial coverage or successful empty results. The production command factory
+has no noise analyzer.
+
 To review visual candidates, call `rough-cut.plan` with a headless `projectId`
 and `visualReview` such as `{"mediaIds":["video-1"],"actions":["grind","pour","serve"]}`.
 Use IDs returned by registration. The configured visual analyzer must provide
