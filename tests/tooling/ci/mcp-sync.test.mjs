@@ -20,6 +20,7 @@ function fixture() {
   const writes = [];
   const waits = [];
   const io = {
+    manifest: sha => { assert.equal(sha, target.sha); return {}; },
     npm: () => npm,
     lookup: () => writes.length ? entry(writes[0]) : null,
     publish: record => { writes.push(record); },
@@ -48,7 +49,7 @@ test('missing npm version times out without publishing', async () => {
 });
 
 test('rejects mismatched provenance or ownership before listing', async () => {
-  for (const change of [{ gitHead: 'b'.repeat(40) }, { mcpName: 'io.github.other/framekit' }]) {
+  for (const change of [{ license: 'MIT' }, { dependencies: { extra: '1' } }, { gitHead: 'b'.repeat(40) }, { mcpName: 'io.github.other/framekit' }]) {
     const { io, run, writes } = fixture();
     io.npm = () => ({ ...npm, versions: { [version]: { ...pkg, ...change } } });
     await assert.rejects(run(), /NPM_CONFLICT/);
