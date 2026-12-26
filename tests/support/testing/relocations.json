@@ -3373,6 +3373,9 @@
       "\"source-only post-write analysis cannot verify an occurrence gain edit\""
     ],
     "tests/integration/semantic-media.test.ts": [
+      "\"duplicate media slots reject refresh and preserve the exact document\"",
+      "\"custom stores without atomic publication cannot save refreshes\"",
+      "\"unlabeled ranges without evidence cannot become shots\"",
       "\"fresh unpinned analysis rejects observations outside declared coverage\"",
       "\"provider drift during source validation aborts current and persisted reads\"",
       "\"orphaned semantic labels cannot supply shot ranges\"",

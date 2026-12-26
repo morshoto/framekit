@@ -1541,3 +1541,44 @@ test("orphaned semantic labels cannot supply shot ranges", async () => {
   assert.equal(item?.semantic.transcript, "retained words");
   assert.deepEqual(item?.semantic.usableRanges, []);
 });
+
+test("duplicate media slots reject refresh and preserve the exact document", async (t) => {
+  const { readFile, writeFile } = await import("node:fs/promises");
+  const directory = await mkdtemp(join(tmpdir(), "visual-duplicate-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, "index.json");
+  const store = new JsonSemanticMediaIndexStore(path);
+  const entry = await new AgentVideoRuntime(semanticFixture().adapter, {
+    semanticMediaIndexStore: store, visualAnalyzer: labeledVisual("old"),
+  }).understandMedia(visualId);
+  const publish = await store.beginRefresh(visualId);
+  const raw = JSON.stringify({ schemaVersion: 1, entries: [entry, { ...entry, visual: await labeledVisual("new").analyze() }] }, null, 2);
+  await writeFile(path, raw);
+  await assert.rejects(publish(entry), /SEMANTIC_INDEX_CORRUPT/);
+  await assert.rejects(store.beginRefresh(visualId), /SEMANTIC_INDEX_CORRUPT/);
+  await assert.rejects(store.list(), /SEMANTIC_INDEX_CORRUPT/);
+  await assert.rejects(store.save(entry), /SEMANTIC_INDEX_CORRUPT/);
+  assert.equal(await readFile(path, "utf8"), raw);
+});
+
+test("custom stores without atomic publication cannot save refreshes", async () => {
+  let writes = 0;
+  const runtime = new AgentVideoRuntime(semanticFixture().adapter, {
+    visualAnalyzer: labeledVisual("new"),
+    semanticMediaIndexStore: {
+      load: async () => undefined, list: async () => [], save: async () => { writes++; },
+    },
+  });
+  await assert.rejects(runtime.understandMedia(visualId), /SEMANTIC_INDEX_UNSUPPORTED/);
+  assert.equal(writes, 0);
+});
+
+test("unlabeled ranges without evidence cannot become shots", async () => {
+  const { adapter } = semanticFixture();
+  adapter.replaceMedia({ visual: undefined, metadata: undefined, analysis: undefined, semantic: {
+    scenes: [], subjects: [], environments: [], moods: [], timeOfDay: [], usableRanges: [{ start: 1, end: 4 }],
+  } });
+  const runtime = new AgentVideoRuntime(adapter);
+  assert.equal((await runtime.planRoughCut({})).shots.length, 0);
+  assert.deepEqual((await runtime.indexMedia())[0]?.semantic.usableRanges, []);
+});
