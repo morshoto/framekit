@@ -3116,18 +3116,16 @@ for (const outcome of ["resumed", "embedded", "lost-on-binding", "lost-during-ex
       publisher.executionMode = () => "background-capable";
       const runtime = createRuntime([]);
       const fingerprint = { version: "0.3.4", commit: "a".repeat(40) };
-      {
-        const inspect = runtime.inspectEditor.bind(runtime);
-        runtime.inspectEditor = async args => {
-          const result = await inspect(args);
-          return { ...result, identity: { ...result.identity, buildFingerprint: fingerprint } };
-        };
-      }
+      const inspectEditor = runtime.inspectEditor.bind(runtime);
+      runtime.inspectEditor = async args => {
+        const result = await inspectEditor(args);
+        return { ...result, identity: { ...result.identity, buildFingerprint: fingerprint } };
+      };
       const { client, server } = await connect(runtime, {
         processMode: "headed", buildFingerprint: fingerprint,
-          inspectConsole: async () => locked ? "locked" as const : "unlocked" as const,
-          inspectPublishRecord: outcome === "embedded" ? undefined : (id: string) => readPersistedPublishRecord(join(directory, "jobs"), id),
-          headlessProjects: { verifyPublishableRoughCutTransaction: async () => proof } as unknown as import("@framekit/headless-application").HeadlessProjectWorkflow,
+        inspectConsole: async () => locked ? "locked" as const : "unlocked" as const,
+        inspectPublishRecord: outcome === "embedded" ? undefined : (id: string) => readPersistedPublishRecord(join(directory, "jobs"), id),
+        headlessProjects: { verifyPublishableRoughCutTransaction: async () => proof } as unknown as import("@framekit/headless-application").HeadlessProjectWorkflow,
         canonicalRecovery: new FileCanonicalRecoveryGuard(join(directory, "pending.json")), projectPublisher: publisher,
       });
       t.after(async () => { await client.close(); await server.close(); });

@@ -406,14 +406,16 @@ export function renderMcpToolsMdx(tools: readonly McpToolDocDefinition[], locale
           deliveryGuidance({ jobId, state: "awaiting-final-cut", nextAction: "retry", retryable: true,
             reconciliation: { outcome: "pre-dispatch-rejected" } }),
           deliveryGuidance({ jobId, state: "awaiting-user", nextAction: "confirm-verification", delivery: { status: "dispatched" },
-            assistance: { step: "save-reviewed-library", destination: { path: "/example/Reviewed.fcpbundle", eventName: "Event", projectName: "Project" }, expiresAt: 1 } }),
+            assistance: { step: "save-reviewed-library", destination: { path: "/example/Reviewed.fcpbundle", eventName: "Event", projectName: "Project" }, expiresAt: Date.UTC(2100, 0, 1) } }),
+          deliveryGuidance({ jobId, state: "verification-pending", nextAction: "inspect",
+            handoff: { automaticOpening: true }, delivery: { status: "dispatched" } }),
           deliveryGuidance({ jobId, state: "verification-pending", nextAction: "inspect" }, "FINAL_CUT_IMPORT_BLOCKED"),
           deliveryGuidance({ jobId, delivery: { status: "dispatched" }, nextAction: "inspect" }, "FINAL_CUT_PUBLISH_OPEN_TIMEOUT"),
           deliveryGuidance({ jobId, delivery: { status: "dispatched" }, state: "verification-pending", nextAction: "confirm-verification" }),
         ];
         lines.push("", isJa
-          ? "配信時の応答メタデータの例です。再試行には前提条件の再確認と新たな承認が必要です。送信が不明または受理済みの場合は再インポートせず、状態を確認してください。confirm-verification の場合のみ、別途承認を得て同じジョブの読み戻しを行えます。same-job-open-and-verify では、保存後に対象プロジェクトを開く承認も必要です。"
-          : "Redacted delivery metadata examples. Recheck all prerequisites and obtain fresh approval before a corrected retry. If dispatch is unknown or acknowledged, inspect status without importing again. Only confirm-verification permits separately approved readback of the same job. For same-job-open-and-verify, also approve opening the reviewed project after Save.",
+          ? "配信時の応答メタデータの例です。再試行には前提条件の再確認と新たな承認が必要です。送信が不明または受理済みの場合は再インポートせず、状態を確認してください。confirm-verification の場合のみ、別途承認を得て同じジョブの読み戻しを行えます。same-job-open-and-verify では、保存後に対象プロジェクトを開く承認も必要です。次の例は期限切れのため確認のみ可能です。"
+          : "Redacted delivery metadata examples. Recheck all prerequisites and obtain fresh approval before a corrected retry. If dispatch is unknown or acknowledged, inspect status without importing again. Only confirm-verification permits separately approved readback of the same job. For same-job-open-and-verify, also approve opening the reviewed project after Save. The following example shows inspection only after expiry.",
           "", "```json", JSON.stringify(examples.map(value => ({ _meta: { "framekit/delivery": value } })), null, 2), "```");
       }
       if (tool.name === "editor.native.handoff.readiness") {

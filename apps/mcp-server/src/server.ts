@@ -1,4 +1,4 @@
-import { inspectRecord, inspectResume, inspectionOnly, resumeReference, resumeSchema, sameStoredJob } from "./publish-resume.js";
+import { inspectManagedSave, inspectRecord, inspectResume, inspectionOnly, resumeReference, resumeSchema, sameStoredJob } from "./publish-resume.js";
 import { deliveryGuidance, PublishPreflightError, readinessGuidance, withDelivery, type DeliveryGuidance } from "./tools/delivery-guidance.js";
 import { localCapabilities } from "./workflow-capabilities.js";
 import { freshProjectReadiness, passiveWorkflow, recoveryBlocked } from "./fresh-project-readiness.js";
@@ -2550,7 +2550,11 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     return jsonResult({ ...publishProgress(job, job.jobId), ...(sourceProof ? { sourceProof, resume: resumeReference(job, sourceProof) } : {}) });
   });
 
-  function publishResponse(job: FinalCutProjectPublishJob, jobId: string) {
+  function publishResponse(job: Parameters<typeof publishProgress>[0], jobId: string) {
+    if (job.state === "awaiting-user" && (!options.inspectPublishRecord || !verifyOwned || !options.inspectConsole || options.processMode !== "headed")) {
+      const blocked = inspectionOnly(jobId);
+      return withDelivery(jsonResult({ ...blocked, nextAction: "inspect" }), blocked.deliveryGuidance);
+    }
     const progress = publishProgress(job, jobId);
     if (options.inspectPublishRecord && job.sourceTransactionId?.startsWith("headless-rough-cut:")
       && (job.state === "verification-pending" || job.state === "awaiting-user") && deliveryGuidance(job).nextAction === "confirm-verification") {
@@ -2570,17 +2574,23 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       confirm: z.literal(true),
       confirmVerification: z.boolean().optional(),
       resume: resumeSchema.optional(),
-      confirmAssistedSave: z.literal(true).optional().describe("Only after the reviewed Save and separate approval for opening and readback. Requires the original resume and confirmVerification."),
+      confirmAssistedSave: z.literal(true).optional().describe("Only after the reviewed Save and separate approval for opening and readback. Requires confirmVerification and, for headless projects, the original resume."),
     }).strict(),
   }, async ({ jobId, confirm, confirmVerification, resume, confirmAssistedSave }) => {
     if (resume || confirmAssistedSave) {
       const blocked = inspectionOnly(jobId);
       const stop = () => withDelivery(jsonResult(blocked), blocked.deliveryGuidance);
-      if (!resume || !verifyOwned || jobId !== resume.jobId || !confirmVerification) return stop();
+      if (!verifyOwned || !confirmVerification) return stop();
       let expected: FinalCutProjectPublishJob | undefined;
-      const assessment = await inspectResume(options, resume, job => { expected = job; });
-      if (!expected) return withDelivery(jsonResult(assessment), assessment.deliveryGuidance);
-      if ((assessment.status === "awaiting-user") !== !!confirmAssistedSave) return stop();
+      if (resume) {
+        if (jobId !== resume.jobId) return stop();
+        const assessment = await inspectResume(options, resume, job => { expected = job; });
+        if (!expected) return withDelivery(jsonResult(assessment), assessment.deliveryGuidance);
+        if ((assessment.status === "awaiting-user") !== !!confirmAssistedSave) return stop();
+      } else {
+        expected = await inspectManagedSave(options, jobId).catch(() => undefined);
+        if (!expected) return stop();
+      }
       const pending = expected;
       try {
         const verified = await verifyOwned(pending, async () => {
@@ -2591,13 +2601,16 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
           if (!sameStoredJob(await inspectRecord(options, jobId), durablePublishJob(pending))) throw new Error("PUBLISH_JOB_CHANGED");
         });
         if (verified.state === "verified" && (!sameStoredJob(await inspectRecord(options, jobId), verified)
-          || (await inspectResume(options, resume)).status !== "historical")) return stop();
+          || (resume && (await inspectResume(options, resume)).status !== "historical"))) return stop();
+        if (pending.state === "awaiting-user" && verified.state !== "verified") {
+          return publishResponse({ ...verified, nextAction: "inspect", retryable: false }, jobId);
+        }
         return publishResponse(verified, jobId);
       } catch { return stop(); }
     }
     if (options.inspectPublishRecord) {
       const saved = await inspectRecord(options, jobId);
-      if (!saved || (confirmVerification && saved.state !== "verification-pending")
+      if (!saved || (saved.assisted && saved.state === "verification-pending") || (confirmVerification && saved.state !== "verification-pending")
         || (saved.state === "verification-pending" && (!confirmVerification || saved.sourceTransactionId.startsWith("headless-rough-cut:")))
         || saved.state === "verified" || saved.state === "failed") {
         const blocked = inspectionOnly(jobId);
@@ -4264,7 +4277,7 @@ function withPublishRecoveryGuard<T extends FinalCutProjectPublisher>(
             }
             const getJob = Reflect.get(target, "getPublishJob", target) as (id: string) => { jobId?: unknown; state?: string } | undefined;
             const job = getJob.call(target, jobId);
-            if ((job?.state !== "verification-pending" && job?.state !== "awaiting-user") || (job.jobId !== undefined && job.jobId !== jobId)) {
+            if (job?.state !== "verification-pending" || (job.jobId !== undefined && job.jobId !== jobId)) {
               throw new Error("FINAL_CUT_CANONICAL_RECOVERY_REQUIRED: publish job changed before verification");
             }
           } catch (error) {

@@ -1300,7 +1300,9 @@ For `confirm-verification`, obtain separate readback approval and copy the
 returned arguments, including `resume`, into `artifact.publish.execute` with
 `confirm: true` and `confirmVerification: true`. For `awaiting-user`, check the original Save panel and destination.
 Only after the user saves and separately approves opening and readback,
-include `confirmAssistedSave: true` with those same arguments. A restart
+include `confirmAssistedSave: true` with those same arguments. For an ordinary
+transaction with no headless preview reference, use the same `jobId` and all
+three confirmations without `resume`. A restart
 cannot recover this permission. For `inspect`, retain the reservation and stop. Never recreate a missing job or infer it from a name.
 
 Follow `nextAction` for a blocked or unknown check. A missing destination or

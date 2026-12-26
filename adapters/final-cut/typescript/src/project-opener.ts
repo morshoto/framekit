@@ -39,8 +39,9 @@ export function createImportedProjectOpener(
       if (result !== "saved" && result !== "idle") throw new Error("FINAL_CUT_IMPORT_BLOCKED: missing dialog result");
       return result === "saved";
     },
-    async open(target) {
+    async open(target, checkOwnership) {
       const { library, event, project } = await catalog.resolveOpeningNames(target);
+      await checkOwnership?.();
       await perform(["open", library, event, project]);
     },
   };

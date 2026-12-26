@@ -222,7 +222,7 @@ Dispatch a prepared native handoff with confirm=true. Dispatch does not prove pr
 | `confirm` | `true` | yes | — |
 | `confirmVerification` | `boolean` | no | — |
 | `resume` | `object` | no | Copy resume from the approved headless artifact.publish.preview. Inspect this exact job without connecting or importing. |
-| `confirmAssistedSave` | `true` | no | Only after the reviewed Save and separate approval for opening and readback. Requires the original resume and confirmVerification. |
+| `confirmAssistedSave` | `true` | no | Only after the reviewed Save and separate approval for opening and readback. Requires confirmVerification and, for headless projects, the original resume. |
 
 ```json
 {
@@ -234,7 +234,7 @@ Dispatch a prepared native handoff with confirm=true. Dispatch does not prove pr
 }
 ```
 
-Redacted delivery metadata examples. Recheck all prerequisites and obtain fresh approval before a corrected retry. If dispatch is unknown or acknowledged, inspect status without importing again. Only confirm-verification permits separately approved readback of the same job. For same-job-open-and-verify, also approve opening the reviewed project after Save.
+Redacted delivery metadata examples. Recheck all prerequisites and obtain fresh approval before a corrected retry. If dispatch is unknown or acknowledged, inspect status without importing again. Only confirm-verification permits separately approved readback of the same job. For same-job-open-and-verify, also approve opening the reviewed project after Save. The following example shows inspection only after expiry.
 
 ```json
 [
@@ -258,6 +258,18 @@ Redacted delivery metadata examples. Recheck all prerequisites and obtain fresh 
         "dispatchCertainty": "acknowledged",
         "nextAction": "confirm-verification",
         "retryScope": "same-job-open-and-verify",
+        "verificationRequired": true
+      }
+    }
+  },
+  {
+    "_meta": {
+      "framekit/delivery": {
+        "jobId": "publish-job-example",
+        "phase": "opening",
+        "dispatchCertainty": "acknowledged",
+        "nextAction": "inspect",
+        "retryScope": "observation-only",
         "verificationRequired": true
       }
     }

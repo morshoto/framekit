@@ -54,6 +54,22 @@ export function inspectionOnly(jobId: string) {
   };
 }
 
+/** Ordinary transactions have no headless preview proof. Only the live owner's
+ * exact durable record can authorize their separately approved Save step. */
+export async function inspectManagedSave(options: McpServerOptions, jobId: string) {
+  if (!options.inspectPublishRecord || !options.canonicalRecovery || !options.projectPublisher) return;
+  const saved = await inspectRecord(options, jobId);
+  if (!saved?.assisted || saved.state !== "verification-pending" || !saved.sourceTransactionId
+    || saved.sourceTransactionId.startsWith("headless-rough-cut:") || saved.reconciliation?.sender !== "sender-settled") return;
+  const active = options.projectPublisher.getPublishJob(jobId);
+  if (active.state !== "awaiting-user" || !active.assistance || !active.handoff.newLibrary
+    || !isDeepStrictEqual(active.assistance.destination, active.handoff.newLibrary)
+    || !sameStoredJob(durablePublishJob(active), saved)) return;
+  const local = await options.projectPublisher.loadPublishJob(jobId);
+  if (local.jobId === jobId && "recoveryReservation" in local
+    && deliveryGuidance(local).retryScope === "same-job-open-and-verify") return active;
+}
+
 export async function inspectResume(options: McpServerOptions, resume: Resume, onPending?: (job: FinalCutProjectPublishJob) => void) {
   const { jobId, sourceTransactionId, artifactPath, artifactDigest, targetLibraryPath } = resume;
   const blocked = inspectionOnly(jobId);
