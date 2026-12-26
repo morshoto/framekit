@@ -43,6 +43,44 @@ Stop if a required check fails. For `FFMPEG_UNAVAILABLE` or `FFPROBE_UNAVAILABLE
 
 Review the preview before approving. If rendering stops after approval, inspect the saved revision and output before retrying.
 
+## FFmpeg on a clean Mac
+
+For the current source build, use matching numeric releases of FFmpeg and ffprobe (8.x or 9.x, including the same patch). The supported Mac target is native Apple silicon (`arm64`). Qualification used macOS 26.5.1 and FFmpeg 9.1 with a fresh npm consumer and an isolated environment. Linux `x64` CI exercises 8.0.1. Intel Mac (`x64`), Rosetta and Windows execution remain unverified. The pinned 0.3.4 example below predates the pair check.
+
+With [Homebrew](https://formulae.brew.sh/formula/ffmpeg), run `brew install ffmpeg` yourself if needed. If you already have a trusted pair, use its bin directory instead. In the directory containing your local npm install, check both tools and collect the paths for your client.
+
+```sh
+tools="$(brew --prefix ffmpeg)/bin"
+"$tools/ffmpeg" -version
+"$tools/ffprobe" -version
+env FFMPEG_BIN="$tools/ffmpeg" FFPROBE_BIN="$tools/ffprobe" \
+  ./node_modules/.bin/framekit doctor runtime --json
+```
+
+Each headless tool uses its own override first, then the client process's `PATH` when unset. A broken override takes precedence. A GUI client may skip your shell profile. Pass both **absolute paths** in its launch environment, restart it and run the doctor in that same environment. Shell expressions in a GUI environment field may be literal. Framekit never searches a guessed Homebrew prefix, installs tools or edits your profile.
+
+- If Terminal succeeds but the app fails, compare `lookup` and `version` for each tool. For `MEDIA_TOOL_VERSION_MISMATCH`, choose both from one installation. For unknown or unsupported versions, use a supported release build and rerun the check.
+- For `FFMPEG_PERMISSION_DENIED` or `FFPROBE_PERMISSION_DENIED`, check execute access to the file and its parent directories. Reinstall from the trusted distributor or ask your administrator. Keep macOS security protections enabled.
+- `MEDIA_TOOL_PAIR_OK` verifies version banners only. Try a short silent clip before a long job. Local discovery needs FFmpeg's signalstats, metadata and showinfo filters and PNG encoding. The MP4 example also needs libx264 and AAC.
+
+**Why system tools?** They add no media binaries to the npm download. Your distributor supplies the build, licenses and updates. Record its version and checksum to reproduce it. Bundling would pin the build but add binaries and libraries per platform, require provenance and [license checks](https://ffmpeg.org/legal.html) for each build, and tie security updates to new packages. For scale, the tested Nix 9.1 installation and its dependencies occupy about 226 MiB, including shared libraries. Other builds vary.
+
+### Optional local analysis
+
+Leave analyzer variables unset for silent visual discovery. It measures frames locally without a model or API key. Semantic labels need a separate provider. The following examples use the packaged scripts and apply to one process. Choose only the provider you need. Put Python 3 and the media tools on the provider's `PATH` even when the headless client uses overrides.
+
+```sh
+runtime="$(npm root)/@morshoto/framekit/dist-package/apps/mcp-server/runtime"
+env PATH="$tools:$PATH" FRAMEKIT_AUDIO_ANALYZER="$runtime/ffmpeg-audio-backend.py" \
+  ./node_modules/.bin/framekit mcp --headless
+```
+
+- **Audio** measures source loudness and silence. Temporary decoded audio uses four bytes per sample per channel (about 23 MB per minute at 48 kHz stereo). The script removes its temporary directory on normal exit.
+- **Speech** requires a separate Python environment with MLX Whisper or OpenAI Whisper and a prepared local model. Set `FRAMEKIT_SPEECH_ANALYZER` to `$runtime/speech-analyzer-wrapper.mjs`, `FRAMEKIT_SPEECH_BACKEND` to `$runtime/whisper-speech-backend.py` and `FRAMEKIT_WHISPER_MODEL` to the absolute model path. Budget disk and memory for the weights and compute time for transcription. Model names can trigger downloads. See the [pinned setup and optional VAD recipe](https://github.com/morshoto/framekit/blob/main/docs/getting-started.md).
+- **Local vision** requires your own trusted [JSON command](/en/docs/configuration/). Set `FRAMEKIT_VISUAL_ANALYZER` to its executable, `FRAMEKIT_VISUAL_ANALYZER_VERSION` to its revision and `FRAMEKIT_VISUAL_ANALYZER_MODEL_ID` to the model revision. It takes precedence over local discovery. Model storage and CPU, GPU and memory use depend on that provider.
+
+Commands receive source details and may read media, inherit environment variables or contact a network. Review them before sharing footage. To remove a provider, stop the process, remove its variables from the client and restart. Delete only dedicated environments and model caches you no longer need. Existing project evidence can remain on disk.
+
 ## Try the sample with the published server
 
 On macOS with Node.js 22, npm, curl, FFmpeg (libx264 and AAC), ffprobe and ffplay, start in a writable folder. Framekit 0.3.4 predates the bundled sample. These commands download the CC0 excerpt and client from a pinned Framekit revision into a fresh local installation. The client checks the sample against the manifest before preview.

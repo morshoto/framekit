@@ -180,7 +180,7 @@ test('installation guides share the runtime media policy and optional provider r
   const { supportedMediaMajors } = await import('../../../bin/runtime-diagnostics.mjs');
   const commands = await Promise.all(['en', 'ja'].map(async locale => {
     const guide = await read(`../content/docs/${locale}/installation.mdx`);
-    const setup = guide.split('<!-- media-setup -->')[1];
+    const setup = guide.split('## FFmpeg ')[1]?.split('\n## ')[0];
     assert.ok(setup, locale);
     for (const major of supportedMediaMajors) assert.ok(setup.includes(`${major}.x`));
     for (const token of ['arm64', 'x64', 'FFMPEG_BIN', 'FFPROBE_BIN', 'MEDIA_TOOL_VERSION_MISMATCH',
