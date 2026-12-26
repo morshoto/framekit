@@ -24,10 +24,11 @@ try {
   assert.equal(digest(archive), digest(repeat));
   assert.equal(readFileSync(archive + ".sha256", "utf8"), digest(archive) + "  " + basename(archive) + "\n");
   const names = execFileSync("unzip", ["-Z1", archive], { encoding: "utf8" }).trim().split("\n");
-  assert.deepEqual(names, ["THIRD-PARTY-NOTICES.txt", "manifest.json", "server/build-identity.json",
+  assert.deepEqual(names, ["LICENSE", "NOTICE", "THIRD-PARTY-NOTICES.txt", "manifest.json", "server/build-identity.json",
     "server/main.mjs", "server/package.json"]);
   execFileSync("python3", ["-m", "zipfile", "-e", archive, install]);
   for (const name of names) inspectText(readFileSync(join(install, name), "utf8"));
+  for (const name of ["LICENSE", "NOTICE"]) assert.equal(digest(join(install, name)), digest(name));
   const manifest = read(join(install, "manifest.json"));
   assert.equal(manifest.manifest_version, "0.3");
   assert.equal(manifest.version, version);
@@ -55,6 +56,8 @@ try {
   try {
     await client.connect(transport);
     assert.equal(client.getServerVersion().version, version);
+    const commit = read(join(install, "server/build-identity.json")).commit;
+    assert.equal(client.getServerVersion().websiteUrl, "https://github.com/morshoto/framekit/tree/" + commit);
     const { tools } = await client.listTools();
     assert.ok(tools.some(tool => tool.name === "connection.status"));
     const sample = await client.callTool({ name: "connection.status", arguments: {} });

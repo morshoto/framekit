@@ -85,6 +85,7 @@ import { assessBuildAlignment, type BuildAlignmentReport } from "./build-alignme
 import {
   FRAMEKIT_BUILD_FINGERPRINT,
   FRAMEKIT_VERSION,
+  FRAMEKIT_SOURCE_URL,
   type FramekitBuildFingerprint,
 } from "./version.js";
 import { EditingSessionRepository, type EditingSessionChangeSource } from "./headless-sessions.js";
@@ -1202,12 +1203,15 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       ),
     };
   }
-  const server = new McpServer(
-    { name: "framekit", version: FRAMEKIT_VERSION },
-    { instructions: options.headlessProjects
+  const instructions = options.headlessProjects
       ? HEADLESS_FIRST_MCP_INSTRUCTIONS + (options.processMode === "headless"
         ? "\nThis server runs in headless mode. Native editing is unavailable even when editor.native tools appear in tools/list." : "")
-      : EDITOR_FIRST_MCP_INSTRUCTIONS },
+      : EDITOR_FIRST_MCP_INSTRUCTIONS;
+  const server = new McpServer(
+    { name: "framekit", version: FRAMEKIT_VERSION, websiteUrl: FRAMEKIT_SOURCE_URL },
+    { instructions: FRAMEKIT_SOURCE_URL
+      ? `${instructions}\nFramekit source code: ${FRAMEKIT_SOURCE_URL}`
+      : instructions },
   );
   const telemetryEditorMode = options.editorMode ?? resolveTelemetryEditorMode({
     hasNativeEditor: Boolean(options.nativeEditor),
