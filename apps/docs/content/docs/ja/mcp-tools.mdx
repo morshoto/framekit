@@ -1,5 +1,5 @@
 {/* 出荷される MCP ツールスキーマと CLI コマンド定義から自動生成されています。更新するには `pnpm run docs:generate-reference` を実行してください。 */}
-{/* English SHA-256: 0204d2fb5d9ca7a8c68d783a284e5df84b8ca14e9452bc0c21e827f0d44d91e0 */}
+{/* English SHA-256: 52471a2fe755f32c3d38ab198e5f99e13c858313348cca684dff2ba4c4fa7248 */}
 
 ## 利用可能な機能を調べる
 
@@ -1466,6 +1466,131 @@ Read point-in-time native reservation and sender evidence without changing state
 {
   "tool": "editor.native.recovery.evidence.inspect",
   "arguments": {}
+}
+```
+
+開発中の診断例です。現在のツールはこのメタデータを返しません。過去の記録と、別のジョブで承認後に読み戻しだけが可能な例を示します。どちらもインポートを許可しません。
+
+```json
+{
+  "_meta": {
+    "framekit/recoveryDiagnostics": {
+      "records": [
+        {
+          "reservation": "retain",
+          "clearance": "unavailable",
+          "nextAction": "inspect",
+          "record": "search-v2",
+          "kind": "native.searchmedia",
+          "version": 2,
+          "source": "reservation-and-boot-chronology",
+          "observation": "The reservation predates boot and contains no executable query. Original volatile work cannot survive continuously across boot. Restored requests and prior focus or Return effects remain unknown.",
+          "recordedInvocation": "unknown",
+          "historicalOutcome": "unknown",
+          "missingEvidence": [
+            "original-request-and-focus-trace",
+            "receiver-terminality",
+            "restored-writer-exclusion",
+            "independent-target-outcome"
+          ]
+        },
+        {
+          "reservation": "retain",
+          "clearance": "unavailable",
+          "nextAction": "inspect",
+          "record": "publish-v3",
+          "kind": "native.publish",
+          "version": 3,
+          "source": "saved-execute-matched-source-and-simulation",
+          "code": "matched-active-sequence-failure",
+          "observation": "Saved execute response and matched source indicate ACTIVE_SEQUENCE_UNAVAILABLE before delivery. Historical simulation observed zero document opens. A stale writer could overwrite a later attempt. No overwrite was established here.",
+          "recordedInvocation": "failed-before-document-open",
+          "historicalOutcome": "ambiguous-dispatch",
+          "missingEvidence": [
+            "authenticated-dispatch-history",
+            "independent-target-outcome",
+            "receiver-terminality",
+            "legacy-writer-exclusion"
+          ]
+        }
+      ],
+      "newOperation": {
+        "status": "blocked",
+        "reasons": [
+          "console-locked",
+          "decision-missing"
+        ]
+      },
+      "attempt": {
+        "outcome": "not-supplied"
+      },
+      "availableActions": [
+        "inspect",
+        "edit",
+        "retrieve",
+        "xmlGeneration",
+        "request-operator"
+      ],
+      "blockedActions": [
+        "dispatch",
+        "repeat-import",
+        "release-reservation",
+        "confirm-verification"
+      ],
+      "recommendedNextAction": "inspect",
+      "guidance": "Inspect saved evidence and retain reservations. Use available local actions. Skip unchanged native checks.",
+      "recheckWhen": [
+        {
+          "code": "console-locked",
+          "change": "The operator must unlock the active console."
+        },
+        {
+          "code": "decision-missing",
+          "change": "Obtain a reviewed isolation decision for this exact destination and retained records."
+        }
+      ]
+    }
+  }
+}
+```
+
+```json
+{
+  "_meta": {
+    "framekit/recoveryDiagnostics": {
+      "records": [],
+      "newOperation": {
+        "status": "blocked",
+        "reasons": [
+          "decision-missing"
+        ]
+      },
+      "attempt": {
+        "outcome": "acknowledged"
+      },
+      "availableActions": [
+        "inspect",
+        "request-operator",
+        "confirm-verification"
+      ],
+      "blockedActions": [
+        "dispatch",
+        "repeat-import",
+        "release-reservation",
+        "edit",
+        "retrieve",
+        "xmlGeneration"
+      ],
+      "recommendedNextAction": "confirm-verification",
+      "guidance": "Seek approval for same-job readback only.",
+      "recheckWhen": [
+        {
+          "code": "decision-missing",
+          "change": "Obtain a reviewed isolation decision for this exact destination and retained records."
+        }
+      ]
+    }
+  }
 }
 ```
 

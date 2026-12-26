@@ -1789,6 +1789,24 @@
       "network": "none"
     },
     {
+      "path": "tests/mcp/tools/recovery-diagnostics.test.ts",
+      "owner": "apps/mcp-server",
+      "tags": [
+        "contract",
+        "unit"
+      ],
+      "requires": [],
+      "reviewed": true,
+      "evidence": "fixture",
+      "dependsOn": [
+        "apps/mcp-server"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/mcp/tools/skill-mcp-contract.test.ts",
       "owner": "apps/mcp-server",
       "tags": [

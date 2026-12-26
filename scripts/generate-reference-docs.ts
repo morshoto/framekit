@@ -1,3 +1,4 @@
+import { diagnoseRecovery } from "../apps/mcp-server/src/tools/recovery-diagnostics.js";
 import { deliveryGuidance } from "../apps/mcp-server/src/tools/delivery-guidance.js";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
@@ -400,6 +401,27 @@ export function renderMcpToolsMdx(tools: readonly McpToolDocDefinition[], locale
       lines.push("```json");
       lines.push(JSON.stringify(example, null, 2));
       lines.push("```");
+      if (tool.name === "editor.native.recovery.evidence.inspect") {
+        const historical = diagnoseRecovery({
+          search: { fingerprint: "sample-search", observation: "preboot-no-query" },
+          publish: { fingerprint: "sample-publish", job: "matched-active-sequence-failure" },
+          local: { edit: "ready", retrieve: "ready", xmlGeneration: "ready" },
+          console: "locked", build: "aligned",
+        });
+        const pending = diagnoseRecovery({
+          build: "aligned", console: "unlocked", owner: "current",
+          jobId: "job", operationId: "operation", attemptId: "attempt",
+          attempt: { jobId: "job", operationId: "operation", attemptId: "attempt", phase: "verification-pending",
+            acknowledgment: "acknowledged", dispatchCertainty: "acknowledged", verification: "pending",
+            retryScope: "observation-only", nextAction: "confirm-verification" },
+        });
+        lines.push("", isJa
+          ? "開発中の診断例です。現在のツールはこのメタデータを返しません。過去の記録と、別のジョブで承認後に読み戻しだけが可能な例を示します。どちらもインポートを許可しません。"
+          : "Offline diagnostics under development. Installed tools do not emit this metadata yet. These examples show retained history and a separate job eligible for approved readback only. Neither authorizes import.");
+        for (const report of [historical, pending]) {
+          lines.push("", "```json", JSON.stringify({ _meta: { "framekit/recoveryDiagnostics": report } }, null, 2), "```");
+        }
+      }
       if (tool.name === "artifact.publish.execute") {
         const jobId = "publish-job-example";
         const examples = [
