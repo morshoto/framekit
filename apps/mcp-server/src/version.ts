@@ -13,6 +13,13 @@ interface PackageManifest {
 
 export const FRAMEKIT_VERSION = readFramekitVersion();
 
+// Only the embedded package identity can identify an official source tree.
+// Local Git state and alignment overrides may refer to unpublished revisions.
+const packaged = readPackageBuildIdentity();
+export const FRAMEKIT_SOURCE_URL = packaged
+  ? `https://github.com/morshoto/framekit/tree/${packaged.commit}`
+  : undefined;
+
 export type FramekitBuildFingerprint = BuildFingerprint;
 
 export const FRAMEKIT_BUILD_FINGERPRINT: FramekitBuildFingerprint = Object.freeze({
@@ -59,7 +66,6 @@ function readFramekitCommit(): string {
     return configured.toLowerCase();
   }
 
-  const packaged = readPackageBuildIdentity();
   if (packaged) return packaged.commit;
 
   const repositoryRoot = findRepositoryRoot(dirname(fileURLToPath(import.meta.url)));
