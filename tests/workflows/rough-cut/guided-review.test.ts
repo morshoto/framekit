@@ -71,3 +71,82 @@ test("fresh silent footage exposes partial coverage and unverified suggestions",
   assert.equal(preview.analysis[0].review.tool, "rough-cut.plan");
   assert.ok(!(await readdir(dir)).includes("cut.mp4"));
 });
+
+test("issued frames resume through late action, retarget, replan and require a new preview", async t => {
+  const { review, call, projectId, base, source, dir } = await fresh(t);
+  const first = await review();
+  assert.equal(first.status, "partial");
+  assert.ok(first.nextCursor && first.total > 12);
+  const ids = new Set<string>();
+  let page = first;
+  let late;
+  for (;;) {
+    assert.deepEqual(page.coverage, first.coverage);
+    assert.deepEqual(page.limitations, first.limitations);
+    assert.equal(page.frames.length, page.images.length);
+    assert.ok(page.frames.length <= 12 && page.frames.length > 0);
+    for (const [index, frame] of page.frames.entries()) {
+      assert.equal(frame.id, frame.measurement.frameId);
+      assert.ok(frame.start >= frame.measurement.start && frame.end <= frame.measurement.end);
+      assert.equal(frame.data, undefined);
+      assert.equal(page.images[index].type, "image");
+      assert.equal(Buffer.from(page.images[index].data, "base64").subarray(1, 4).toString(), "PNG");
+      assert.ok(!ids.has(frame.id));
+      ids.add(frame.id);
+      if (Math.abs(frame.start * Number(page.timebase.value) / Number(page.timebase.timescale) - 59.8) < 0.001) {
+        late = { pageId: page.pageId, sourceDigest: page.sourceDigest, frameId: frame.id, start: frame.start,
+          end: frame.end, kind: "interpretation", label: "pour", confidence: 0.8 };
+      }
+    }
+    if (!page.nextCursor) break;
+    page = await review({ cursor: page.nextCursor });
+  }
+  assert.equal(ids.size, first.total);
+  assert.ok(late);
+  assert.equal((await review({ cursor: first.nextCursor })).frames[0].id, [...ids][12]);
+  await assert.rejects(review({ cursor: first.nextCursor, targetSeconds: 30 }), /VISUAL_/);
+  await assert.rejects(review({ expectedRevision: { ...base.expectedRevision, sequence: 100 } }), /VISUAL_STALE/);
+  await assert.rejects(review({ observation: { ...late, end: late.end + 1 } }), /VISUAL_INVALID/);
+  const planned = await review({ observation: late });
+  assert.deepEqual(planned.missingActions, ["serve"]);
+  assert.equal(planned.shots[0].range.start, 59.8);
+  assert.equal(planned.planDigest, undefined);
+  assert.doesNotMatch(JSON.stringify(planned), /unrelated.mp4|guided-review-/);
+  await assert.rejects(review({ observation: late }), /VISUAL_DUPLICATE/);
+  const target = await review({ targetSeconds: 30.05 });
+  assert.equal(target.frames.length, 1);
+  const frame = target.frames[0];
+  assert.equal(frame.start * +target.timebase.value / +target.timebase.timescale, 30);
+  const combined = await review({ targetSeconds: 30.05, observation: {
+    pageId: target.pageId, sourceDigest: target.sourceDigest, frameId: frame.id, start: frame.start, end: frame.end,
+    kind: "interpretation", label: "serve", confidence: 0.6,
+  } });
+  assert.deepEqual(combined.shots.map((s: any) => s.observation.label), ["pour", "serve"]);
+  assert.deepEqual(combined.missingActions, []);
+  const replanned = await review({ replan: true });
+  assert.deepEqual(replanned.shots, combined.shots);
+  await assert.rejects(call("headless.rough-cut.execute", { approved: true, planDigest: combined.reviewProposal }));
+  const preview = await call("headless.rough-cut.preview", { reviewProposal: replanned.reviewProposal,
+    render: { outputPath: join(dir, "review.mp4"), format: "mp4", width: 96, height: 64, frameRate: { value: "10", timescale: "1" } } });
+  assert.equal(preview.storyboard.samples.length, 2);
+  assert.equal(preview.plan.shots[0].range.start, 59.8);
+  assert.equal((await call("headless.rough-cut.execute", { planDigest: preview.planDigest, approved: false })).status, "cancelled");
+  assert.deepEqual((await call("headless.project.inspect", { projectId })).timeline.revision, base.expectedRevision);
+  assert.ok(!(await readdir(dir)).includes("review.mp4"));
+  await writeFile(source, "replacement");
+  await assert.rejects(review({ cursor: first.nextCursor }), /MEDIA_CHANGED|VISUAL_STALE/);
+});
+
+test("local review never sends images or authorizes a claimed agent origin", async t => {
+  const { review, dir } = await fresh(t, "local");
+  const page = await review();
+  assert.deepEqual(page.images, []);
+  assert.equal(page.origin.kind, "local-review");
+  assert.ok((await readFile(join(dir, "state", "visual-reviews", page.frames[0].localFile))).length > 50);
+  await assert.rejects(review({ sharing: "agent" }));
+  const plan = await review({ replan: true });
+  assert.deepEqual(plan.shots, []);
+  assert.deepEqual(plan.missingActions, ["pour", "serve"]);
+  assert.ok(plan.nextAction);
+  assert.equal(plan.reviewProposal, undefined);
+});
