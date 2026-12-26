@@ -114,7 +114,12 @@ export class FfmpegTimelineRenderer implements FramekitRenderProvider {
     }
   }
 
-  public async render(plan: FramekitRenderPlan): Promise<FramekitRenderProviderResult> {
+  public async inspectReadiness(plan: FramekitRenderPlan): Promise<void> {
+    await this.prepareRender(plan);
+    await execFileAsync(this.ffmpegPath, ["-version"], { env: this.environment, timeout: 3000 });
+  }
+
+  private async prepareRender(plan: FramekitRenderPlan) {
     if (plan.renderer.id !== this.id || plan.renderer.version !== this.version) {
       throw new FfmpegRenderError("HEADLESS_RENDER_PLAN_MISMATCH", "render plan is bound to another renderer version");
     }
@@ -136,6 +141,11 @@ export class FfmpegTimelineRenderer implements FramekitRenderProvider {
     await access(outputDirectory).catch(() => {
       throw new FfmpegRenderError("HEADLESS_RENDER_OUTPUT_INVALID", `output directory does not exist: ${outputDirectory}`);
     });
+    return { model, outputPath, outputDirectory };
+  }
+
+  public async render(plan: FramekitRenderPlan): Promise<FramekitRenderProviderResult> {
+    const { model, outputPath, outputDirectory } = await this.prepareRender(plan);
     const stagingDirectory = await mkdtemp(join(outputDirectory, ".framekit-render-"));
     const stagingPath = join(stagingDirectory, `render.${plan.parameters.format}`);
     try {

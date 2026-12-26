@@ -1,5 +1,5 @@
 {/* 出荷される MCP ツールスキーマと CLI コマンド定義から自動生成されています。更新するには `pnpm run docs:generate-reference` を実行してください。 */}
-{/* English SHA-256: 8c2f1b5b0200097aba66ab497cc47a015820d498e6c88d11132f3a4b4b16b274 */}
+{/* English SHA-256: ed6a382e6646f67a01f2c87393ebcb433ef563db6b12cdfc7786fc7e1e581aa1 */}
 
 ## 利用可能な機能を調べる
 
@@ -469,6 +469,7 @@ Read Framekit's Final Cut connection state and optionally check fresh project de
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
+| `workflow` | `object` | いいえ | Request advisory workflowCapabilities. Pass \{\} for discovery or supply project, revision, render, FCPXML, and passive job inputs. Never grants approval. |
 | `operation` | `"createFreshProject"` | いいえ | Check fresh project delivery before preparing an artifact. |
 | `targetLibraryPath` | `string` | いいえ | New absolute .fcpbundle destination for createFreshProject. Omit for unknown eligibility. |
 
@@ -868,6 +869,7 @@ Check createFreshProject for ready, blocked or unknown prerequisites and a next 
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
+| `workflow` | `object` | いいえ | Request advisory workflowCapabilities. Pass \{\} for discovery or supply project, revision, render, FCPXML, and passive job inputs. Never grants approval. |
 | `operation` | `"createFreshProject"` | いいえ | Check fresh project delivery before preparing an artifact. |
 | `targetLibraryPath` | `string` | いいえ | New absolute .fcpbundle destination for createFreshProject. Omit for unknown eligibility. |
 | `publishJobId` | `string` | いいえ | — |
@@ -876,6 +878,176 @@ Check createFreshProject for ready, blocked or unknown prerequisites and a next 
 {
   "tool": "editor.native.handoff.readiness",
   "arguments": {}
+}
+```
+
+両方のツールに `workflow: {}` を渡すと、操作ごとの見通しを確認できます。`connection.status` では `nativeHandoffReadiness` の中に結果が入ります。以下は接続なし、一部の条件が未確認、準備完了の応答例です。import は新規プロジェクトの前提条件のみを示します。XML はローカルで読み戻します。実行には別途承認が必要です。
+
+```json
+{
+  "scenario": "disconnected",
+  "workflowCapabilities": {
+    "advisory": true,
+    "operations": {
+      "search": {
+        "status": "unknown",
+        "reason": "projectRequired",
+        "nextAction": "Choose a projectId from headless.project.list."
+      },
+      "planning": {
+        "status": "unknown",
+        "reason": "projectRequired",
+        "nextAction": "Choose a projectId from headless.project.list."
+      },
+      "render": {
+        "status": "unknown",
+        "reason": "projectRequired",
+        "nextAction": "Choose a projectId from headless.project.list."
+      },
+      "xmlGeneration": {
+        "status": "unknown",
+        "reason": "projectRequired",
+        "nextAction": "Choose a projectId from headless.project.list."
+      },
+      "xmlValidation": {
+        "status": "unknown",
+        "reason": "artifactRequired",
+        "nextAction": "Supply an existing .fcpxml artifactPath for local readback."
+      },
+      "import": {
+        "status": "blocked",
+        "reason": "nativeWrites",
+        "nextAction": "Use a headed server with FRAMEKIT_FINAL_CUT_NATIVE_WRITES=1 after authorization, or continue headless editing."
+      },
+      "nativeEditing": {
+        "status": "blocked",
+        "reason": "nativeWrites",
+        "nextAction": "Use a headed server with FRAMEKIT_FINAL_CUT_NATIVE_WRITES=1 after authorization, or continue headless editing."
+      },
+      "recoveryInspection": {
+        "status": "ready",
+        "reason": "passiveEvidence",
+        "nextAction": "Use editor.native.recovery.evidence.inspect."
+      },
+      "jobInspection": {
+        "status": "blocked",
+        "reason": "publisherUnavailable",
+        "nextAction": "Configure a publisher with passive job status."
+      }
+    }
+  }
+}
+```
+
+```json
+{
+  "scenario": "partial",
+  "workflowCapabilities": {
+    "advisory": true,
+    "operations": {
+      "search": {
+        "status": "ready",
+        "reason": "projectSearch",
+        "nextAction": "Use headless.media.search with this projectId and query."
+      },
+      "planning": {
+        "status": "ready",
+        "reason": "usableShots",
+        "nextAction": "Review rough-cut.plan for this project and query."
+      },
+      "render": {
+        "status": "ready",
+        "reason": "renderPreflight",
+        "nextAction": "Review the output path before headless.render."
+      },
+      "xmlGeneration": {
+        "status": "ready",
+        "reason": "compiled",
+        "nextAction": "Review the target before headless.fcpxml.export."
+      },
+      "xmlValidation": {
+        "status": "ready",
+        "reason": "localXmlReadback",
+        "nextAction": "Review the parsed artifact separately from native import."
+      },
+      "import": {
+        "status": "unknown",
+        "reason": "destination",
+        "nextAction": "Provide a new absolute .fcpbundle targetLibraryPath under an existing writable directory."
+      },
+      "nativeEditing": {
+        "status": "ready",
+        "reason": "activeSequence",
+        "nextAction": "Check editing.route for the specific edit and review its preview."
+      },
+      "recoveryInspection": {
+        "status": "ready",
+        "reason": "passiveEvidence",
+        "nextAction": "Use editor.native.recovery.evidence.inspect."
+      },
+      "jobInspection": {
+        "status": "unknown",
+        "reason": "jobIdRequired",
+        "nextAction": "Use artifact.publish.status with the existing jobId."
+      }
+    }
+  }
+}
+```
+
+```json
+{
+  "scenario": "ready",
+  "workflowCapabilities": {
+    "advisory": true,
+    "operations": {
+      "search": {
+        "status": "ready",
+        "reason": "projectSearch",
+        "nextAction": "Use headless.media.search with this projectId and query."
+      },
+      "planning": {
+        "status": "ready",
+        "reason": "usableShots",
+        "nextAction": "Review rough-cut.plan for this project and query."
+      },
+      "render": {
+        "status": "ready",
+        "reason": "renderPreflight",
+        "nextAction": "Review the output path before headless.render."
+      },
+      "xmlGeneration": {
+        "status": "ready",
+        "reason": "compiled",
+        "nextAction": "Review the target before headless.fcpxml.export."
+      },
+      "xmlValidation": {
+        "status": "ready",
+        "reason": "localXmlReadback",
+        "nextAction": "Review the parsed artifact separately from native import."
+      },
+      "import": {
+        "status": "ready",
+        "reason": "freshProjectEligible",
+        "nextAction": "Prepare the approved artifact and review the publish preview before confirmation."
+      },
+      "nativeEditing": {
+        "status": "ready",
+        "reason": "activeSequence",
+        "nextAction": "Check editing.route for the specific edit and review its preview."
+      },
+      "recoveryInspection": {
+        "status": "ready",
+        "reason": "passiveEvidence",
+        "nextAction": "Use editor.native.recovery.evidence.inspect."
+      },
+      "jobInspection": {
+        "status": "ready",
+        "reason": "knownJob",
+        "nextAction": "Read artifact.publish.status without retrying dispatch."
+      }
+    }
+  }
 }
 ```
 

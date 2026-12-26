@@ -17,6 +17,7 @@ import {
   FileCanonicalRecoveryGuard,
   FinalCutCanonicalSnapshotSource,
   FinalCutLibraryInspectionProvider,
+  inspectFinalCutConsole,
   FinalCutNativeAutomationAdapter,
   createFinalCutNativeTargetResolver,
   DisposableNativeEditWorkflow,
@@ -360,6 +361,7 @@ const telemetryEditorMode = resolveTelemetryEditorMode({
 });
 
 const server = createMcpServer(runtime, {
+  inspectConsole: async () => (await inspectFinalCutConsole()).state,
   telemetry,
   editorMode: telemetryEditorMode,
   processMode: liveMode && !headlessFinalCut ? "headed" : "headless",

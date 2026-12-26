@@ -76,6 +76,8 @@ export interface FramekitRenderAndVerifyResult {
 }
 
 export interface FramekitRenderArtifactVerifier {
+  /** Optional read-only checks. Absence leaves readiness unknown. */
+  inspectReadiness?(plan: FramekitRenderPlan): Promise<void>;
   verify(
     plan: FramekitRenderPlan,
     result: FramekitRenderProviderResult,
