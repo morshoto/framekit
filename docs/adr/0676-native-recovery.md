@@ -529,20 +529,21 @@ parity. Never promote a test flag, client field or injected Boolean to proof.
 * A (#1275) `decide(request, evidence, tick)` is test-only. Preserve
   `nativeEligible: false`, both fingerprints, validity, missing evidence and
   uncovered writers. Never import research code into production.
-* B (#1272, `2f7aafac`) `bindDestination(document, snapshot)` followed by
+* B (#1272, `92b570c5`) `bindDestination(document, snapshot)` followed by
   `validateDestinationFcpxml({bytes, manifest, approvedManifestSha256, current})`.
   Preserve independently approved manifest hash, ordered identities,
   revision, timeline digest, event/project UIDs and actual bytes.
-* C (#1274, `a037e5ec`) `SingleUseDelivery` takes `DeliveryBinding` and
+* C (#1274, `3969bd06`) `SingleUseDelivery` takes `DeliveryBinding` and
   separate attempt ID. Map A search/publish fingerprints, job, epoch,
   destination/parent, builds, focus and readback to typed fields. Add
-  operation, generation, expiry, XML and media digests. Its binding lacks
-  an explicit manifest digest. Require immutable linkage to B's separate
-  approval before considering live use. Exercise `DeliveryPorts` preflight,
+  operation, generation, expiry, XML and media digests. Supply the observed
+  Final Cut build as `editorBuild` and B's independently approved
+  `approvedManifestSha256` as `manifestDigest`. Both participate in claim
+  identity. Exercise `DeliveryPorts` preflight,
   validate, open, readbackAuthority and observe with fakes only. A Swift
   path reopen cannot satisfy immutable text consumption. A per-job claim
   alone cannot reject an equivalent approval under another job.
-* D (#1273, `65da520d`) `diagnoseRecovery(RecoverySnapshot, result?)`
+* D (#1273, `6b20d1f7`) `diagnoseRecovery(RecoverySnapshot, result?)`
   and `withRecoveryDiagnostics(result, snapshot)` consume independently
   derived observations. Use saved status first (#1203, #1216). Keep
   unavailable/unknown distinct and intersect local actions with actual
@@ -569,7 +570,8 @@ duplicate tickets. Both are offline, parallel to E and require no native
 authorization.
 
 1. P0 v0.3.5, coordinator owner, M, under #1267 after B/C contract freeze.
-   Bind the approved manifest digest and stable intent ID across job aliases.
+   Extend the existing per-job manifest binding with a stable intent ID
+   across job aliases. Verify that a changed manifest invalidates the mapping.
    Define explicit new consent for an intentional second copy. Race two
    distinct job IDs against one approval, inject a stale restore and corrupt
    the mapping. Require at most one fake open and inspect-only on ambiguity.
