@@ -23,14 +23,28 @@ export async function probeVisual(call, projectId, mediaId, sourceDigest) {
     projectId, visualReview: { mediaIds: [mediaId], actions: ['nonexistent'] },
   });
   const source = review?.sources?.[0];
+  // Recompute the runtime's provider, revision, source and coverage binding in
+  // the trusted evaluator. The installed server never supplies the verifier.
+  const { visualDigest } = await import('../../packages/runtime/src/application/visual-cache.ts');
+  const { sameMediaSourceIdentity } = await import('../../packages/runtime/src/domain/media.ts');
+  const statuses = Array.isArray(analysis?.analysis) ? analysis.analysis : [];
+  const proof = statuses.find(item => item?.capability === 'visual')?.provenance;
+  const revision = analysis?.analysisRevision;
+  const verified = Boolean(matches(analysis?.sourceIdentity) && analysis.mediaId === mediaId
+    && analysis.sourceIdentity.duration === 2 && revision?.id && Number.isSafeInteger(revision.sequence)
+    && proof?.visualDigest && !/fixture|mock|testkit/i.test(proof.analyzer?.provider)
+    && proof.visualDigest === visualDigest(analysis) && analysis.visual.scenes.some(bounded));
   return {
-    analysis: matches(analysis?.sourceIdentity) && Array.isArray(analysis.visual?.scenes)
-      && analysis.visual.scenes.some(bounded),
+    analysis: verified,
     visualReview: source?.mediaId === mediaId && source.audio === 'absent' && source.visual === 'analyzed'
       && review.missingActions?.length === 1 && review.missingActions[0] === 'nonexistent'
       && Array.isArray(review.candidates) && !review.candidates.length
       && Array.isArray(review.plan?.shots) && !review.plan.shots.length,
-    planning: Array.isArray(ordinary?.shots) && ordinary.shots.length > 0
-      && ordinary.shots.every(shot => matches(shot.sourceIdentity) && bounded(shot.range)),
+    planning: verified && Array.isArray(ordinary?.shots) && ordinary.shots.length > 0
+      && ordinary.shots.every(shot => shot?.sourceIdentity
+        && sameMediaSourceIdentity(shot.sourceIdentity, analysis.sourceIdentity)
+        && Number.isFinite(shot.confidence) && shot.confidence > 0 && shot.confidence <= 1
+        && bounded(shot.range) && analysis.visual.scenes.some(scene =>
+          bounded(scene) && scene.start <= shot.range.start && shot.range.end <= scene.end)),
   };
 }
