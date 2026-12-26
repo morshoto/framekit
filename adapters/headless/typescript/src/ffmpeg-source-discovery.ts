@@ -1,8 +1,7 @@
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
-import { verifyLocalMediaSource, type MediaSourceIdentity } from "@framekit/runtime";
+import { verifyLocalMediaSource, visualFrameId, type MediaSourceIdentity } from "@framekit/runtime";
 
 const run = promisify(execFile);
 const frameLimit = 480;
@@ -174,8 +173,7 @@ function summarize(samples: Sample[], sourceDigest: string, duration: number) {
   }
   const frames = groups.map(group => {
     const frame = group[Math.floor(group.length / 2)]!;
-    const id = "sha256:" + createHash("sha256").update(JSON.stringify([sourceDigest, frame.start, frame.end]))
-      .update(frame.png).digest("hex");
+    const id = visualFrameId(sourceDigest, frame, frame.png);
     return { id, start: frame.start, end: frame.end, mimeType: "image/png" as const, data: frame.png.toString("base64") };
   });
   const intervals = groups.map((group, index) => {
