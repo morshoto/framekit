@@ -3191,6 +3191,7 @@
       "\"headless.project.create requires a structured timeline and rejects missing or malformed input\""
     ],
     "tests/integration/clean-mcp-clients.test.ts": [
+      "\"installed audit separates runtime bytes from paginated public inputs\"",
       "\"Glama maintainers match the GitHub owner of the published package\"",
       "\"clean client diagnostics can select the packed candidate\"",
       "\"MCP server uses the stable v2 server dependency\""
