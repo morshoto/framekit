@@ -120,7 +120,7 @@ export class JsonSemanticMediaIndexStore implements SemanticMediaIndexStore {
     let value: unknown;
     try {
       value = JSON.parse(raw);
-    } catch (error) {
+    } catch {
       throw new Error("SEMANTIC_INDEX_CORRUPT: index JSON is malformed");
     }
     if (!value || typeof value !== "object"
@@ -128,7 +128,17 @@ export class JsonSemanticMediaIndexStore implements SemanticMediaIndexStore {
       || !Array.isArray((value as { entries?: unknown }).entries)) {
       throw new Error("SEMANTIC_INDEX_CORRUPT: unsupported semantic index document");
     }
-    return structuredClone(value as SemanticMediaIndexDocument);
+    const document = value as SemanticMediaIndexDocument;
+    const ids = new Set<string>();
+    for (const entry of document.entries) {
+      if (typeof entry?.mediaId !== "string" || !entry.mediaId.trim() || ids.has(entry.mediaId)
+        || entry.sourceIdentity?.mediaId !== entry.mediaId || entry.sourceIdentity.source !== entry.source
+        || !Array.isArray(entry.analysis) || !entry.analysisRevision?.id) {
+        throw new Error("SEMANTIC_INDEX_CORRUPT: invalid or duplicate media slot");
+      }
+      ids.add(entry.mediaId);
+    }
+    return document;
   }
 }
 

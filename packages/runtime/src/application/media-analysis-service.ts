@@ -237,6 +237,7 @@ export class MediaAnalysisService {
       if (attachToLiveContext) this.context.attachMediaUnderstanding(cached.entry);
       return structuredClone(cached.entry);
     }
+    if (store && !publish) throw new Error("SEMANTIC_INDEX_UNSUPPORTED: atomic refresh required");
     const retained = cached?.entry;
     const reuse = (capability: MediaAnalysisCapability) => cached && !cached.refresh.has(capability);
     const input = { project, media };
@@ -293,8 +294,7 @@ export class MediaAnalysisService {
     if (digest && provenance) provenance.visualDigest = digest;
     await validateBeforePublish?.();
     checkProvider();
-    if (publish) await publish(understanding);
-    else await store?.save(understanding);
+    await publish?.(understanding);
     checkProvider();
     if (attachToLiveContext) this.context.attachMediaUnderstanding(understanding);
     return structuredClone(understanding);
@@ -559,8 +559,9 @@ export class MediaAnalysisService {
     const entries = project.media
       .map(media => {
         const semantic = media.semantic;
-        const orphanedTags = semantic?.scenes.length || semantic?.subjects.length || semantic?.motion;
-        if (!media.visual && !orphanedTags && !media.analysis?.some(record => record.capability === "visual")) return media;
+        const derived = semantic?.scenes.length || semantic?.subjects.length || semantic?.motion
+          || semantic?.usableRanges.length;
+        if (!media.visual && !derived && !media.analysis?.some(record => record.capability === "visual")) return media;
         const evidence = understandingFromMediaContext(media, project.revision)!;
         // Raw editor inputs are not analyzed evidence for other capabilities.
         for (const capability of ["speech", "audio", "metadata"] as const) {

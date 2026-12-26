@@ -482,18 +482,14 @@ test("rough-cut planning matches individual terms across media", async () => {
       sourceDigest: `sha256:${id}`,
       mediaKind: "video",
       duration: 5,
-      semantic: {
-        subjects: [],
-        scenes: [],
-        environments: [],
-        timeOfDay: [],
-        moods: [],
-        usableRanges: [{ start: 0, end: 5 }],
-        transcript,
-      },
+      metadata: { usableRanges: [{ start: 0, end: 5 }] },
+      speech: { words: [{ text: transcript, start: 0, end: 5, confidence: 1 }] },
     })),
   });
-  const runtime = new AgentVideoRuntime(adapter);
+  const runtime = new AgentVideoRuntime(adapter, {
+    metadataAnalyzer: new FixtureMetadataAnalyzer(), speechAnalyzer: new FixtureSpeechAnalyzer(),
+  });
+  for (const { id } of labels) await runtime.understandMedia(id);
 
   const plan = await runtime.planRoughCut({
     query: "river hiker cyclist coast lighthouse sailboat bay",
@@ -1492,7 +1488,7 @@ test("index publication recovers a dead owner without stealing a live lock", asy
   await mkdir(lock);
   await writeFile(owner(process.pid), "");
   const original = await readFile(path, "utf8");
-  const pending = store.save({ ...entry, mediaId: "another" });
+  const pending = store.save({ ...entry, mediaId: "another", sourceIdentity: { ...entry.sourceIdentity, mediaId: "another" } });
   await new Promise(resolve => setTimeout(resolve, 60));
   assert.equal(await readFile(path, "utf8"), original);
   await unlink(owner(process.pid));
