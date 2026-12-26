@@ -24,11 +24,14 @@ export class ContextEngine {
   private readonly snapshots = new Map<string, ProjectSnapshot>();
   private readonly mediaUnderstanding = new Map<string, MediaUnderstanding>();
 
-  public constructor(private readonly editor: EditorPort) {}
+  public constructor(
+    private readonly editor: EditorPort,
+    private readonly filterEvidence?: (entry: MediaUnderstanding, snapshot: ProjectSnapshot) => Promise<MediaUnderstanding>,
+  ) {}
 
   public async inspectProject(): Promise<ProjectSnapshot> {
     const snapshot = await this.editor.readProject();
-    const enriched = this.withAttachedUnderstanding(snapshot);
+    const enriched = await this.withAttachedUnderstanding(snapshot);
     this.snapshots.set(enriched.revision.id, structuredClone(enriched));
     return enriched;
   }
@@ -353,16 +356,16 @@ export class ContextEngine {
     }
   }
 
-  private withAttachedUnderstanding(snapshot: ProjectSnapshot): ProjectSnapshot {
+  private async withAttachedUnderstanding(snapshot: ProjectSnapshot): Promise<ProjectSnapshot> {
     const next = structuredClone(snapshot);
-    next.media = next.media.map((media) => {
+    next.media = await Promise.all(next.media.map(async (media) => {
       const understanding = this.mediaUnderstanding.get(media.mediaId);
       if (!understanding) return media;
       if (!isCurrentUnderstanding(understanding, media, snapshot.revision)) {
         this.mediaUnderstanding.delete(media.mediaId);
         return media;
       }
-      const attached = structuredClone(understanding);
+      const attached = this.filterEvidence ? await this.filterEvidence(understanding, snapshot) : structuredClone(understanding);
       return {
         ...media,
         metadata: attached.metadata,
@@ -373,7 +376,7 @@ export class ContextEngine {
         analysis: attached.analysis,
         analysisRevision: attached.analysisRevision.id,
       };
-    });
+    }));
     return next;
   }
 }

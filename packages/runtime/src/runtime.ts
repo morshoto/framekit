@@ -86,7 +86,7 @@ export class AgentVideoRuntime {
     options: RuntimeOptions = {},
   ) {
     this.editor = adapter;
-    const context = new ContextEngine(adapter);
+    const context = new ContextEngine(adapter, (entry, snapshot) => this.media.validateAttachment(entry, snapshot));
     const verificationEngine = options.verificationEngine ?? new DefaultVerificationEngine();
     const transactions = new InMemoryTransactionStore();
     this.projects = new ProjectService(adapter, context, options);

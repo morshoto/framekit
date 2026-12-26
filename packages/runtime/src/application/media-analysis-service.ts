@@ -1,3 +1,4 @@
+import { matchesVisualProvider, validObservations, validVisualPayload, visualDigest, visualMiss } from "./visual-cache.js";
 import type {
   AnalysisOutcome,
   AudioAnalysis,
@@ -26,7 +27,7 @@ import type {
   TimelineSemanticOccurrenceContext,
   VisualAnalysis,
 } from "../domain/media.js";
-import { sameAnalyzerDescriptor, sameMediaSourceIdentity } from "../domain/media.js";
+import { analysisOutcomes, sameAnalyzerDescriptor, sameMediaSourceIdentity } from "../domain/media.js";
 import type { EditTransaction } from "../domain/editing.js";
 import type { ProjectSnapshot } from "../domain/project.js";
 import type { TimeRange } from "../domain/primitives.js";
@@ -195,11 +196,23 @@ export class MediaAnalysisService {
     };
   }
 
+  private guardVisualProvider() {
+    const analyzer = this.options.visualAnalyzer;
+    const descriptor = structuredClone(analyzer?.descriptor);
+    return () => {
+      if (analyzer !== this.options.visualAnalyzer || JSON.stringify(descriptor) !== JSON.stringify(analyzer?.descriptor)) {
+        throw new Error("STALE_CONTEXT: visual analyzer changed during evidence read");
+      }
+    };
+  }
+
   public async analyzeVisual(mediaId: string, range?: TimeRange): Promise<VisualAnalysis> {
     if (!this.options.visualAnalyzer) throw new Error("CAPABILITY_UNAVAILABLE: visual analysis");
     const project = await this.project.inspectProject();
     const media = findMedia(project, mediaId);
-    return this.options.visualAnalyzer.analyze({ project, media }, range);
+    const result = await this.options.visualAnalyzer.analyze({ project, media }, range);
+    if (!validObservations(result, media.duration)) throw new Error("ANALYSIS_INVALID: inconsistent visual observations");
+    return result;
   }
 
   public async understandMedia(mediaId: string): Promise<MediaUnderstanding> {
@@ -214,16 +227,26 @@ export class MediaAnalysisService {
     validateBeforePublish?: () => Promise<void>,
   ): Promise<MediaUnderstanding> {
     const media = findAnalysisMedia(project, mediaId);
+    const store = this.options.semanticMediaIndexStore;
+    const analyzer = this.options.visualAnalyzer;
+    const checkProvider = this.guardVisualProvider();
+    const publish = await store?.beginRefresh?.(mediaId);
     const cached = await this.loadCachedUnderstanding(project, media);
-    if (cached) {
+    checkProvider();
+    if (cached && !cached.refresh.size) {
       await validateBeforePublish?.();
-      if (attachToLiveContext) this.context.attachMediaUnderstanding(cached);
-      return structuredClone(cached);
+      checkProvider();
+      if (attachToLiveContext) this.context.attachMediaUnderstanding(cached.entry);
+      return structuredClone(cached.entry);
     }
+    if (store && !publish) throw new Error("SEMANTIC_INDEX_UNSUPPORTED: atomic refresh required");
+    const retained = cached?.entry;
+    const reuse = (capability: MediaAnalysisCapability) => cached && !cached.refresh.has(capability);
     const input = { project, media };
     const [speechResult, audioResult, noiseResult, visualResult, metadataResult] = await Promise.all([
-      settle(() => this.options.speechAnalyzer ? this.analyzeSpeechForProject(project, media) : undefined),
+      settle(async () => reuse("speech") ? retained?.speech : this.options.speechAnalyzer ? this.analyzeSpeechForProject(project, media) : undefined),
       settle(async () => {
+        if (reuse("audio")) return retained?.audio;
         if (!this.options.audioAnalyzer) return undefined;
         const result = await this.analyzeAudioForProject(project, media);
         if (result.valid === false) {
@@ -232,17 +255,20 @@ export class MediaAnalysisService {
         return result;
       }),
       settle(async () => {
+        if (reuse("noise")) return retained?.noise;
         const result = await this.options.noiseAnalyzer?.analyze(input);
         if (result?.valid === false) throw new Error("ANALYSIS_INVALID: noise measurement rejected");
         return result;
       }),
       settle(async () => {
-        if (!this.options.visualAnalyzer) return undefined;
-        const result = await this.options.visualAnalyzer.analyze(input);
-        if (!validVisualResult(result, media.duration)) throw new Error("ANALYZER_INVALID_OUTPUT");
+        if (reuse("visual")) return retained?.visual;
+        if (!analyzer) return undefined;
+        const result = await analyzer.analyze(input);
+        if (!validVisualPayload(result, media.duration)) throw new Error("ANALYZER_INVALID_OUTPUT");
         return result;
       }),
       settle(async () => {
+        if (reuse("metadata")) return retained?.metadata;
         if (!this.options.metadataAnalyzer) return undefined;
         const result = await this.options.metadataAnalyzer.analyze(input);
         if (!validMetadataResult(result, media.duration)) throw new Error("ANALYZER_INVALID_OUTPUT");
@@ -270,16 +296,22 @@ export class MediaAnalysisService {
           !speech?.words.length && !speech?.vadSegments?.some(segment => segment.kind === "speech")),
         analysisStatus("audio", this.options.audioAnalyzer, sourceIdentity, Boolean(audio), audio?.measuredRange ? [audio.measuredRange] : [], failureReason(audioResult)),
         analysisStatus("noise", this.options.noiseAnalyzer, sourceIdentity, Boolean(noise), noise?.affectedRanges, failureReason(noiseResult)),
-        analysisStatus("visual", this.options.visualAnalyzer, sourceIdentity, Boolean(visual), [], failureReason(visualResult),
+        analysisStatus("visual", analyzer, sourceIdentity, Boolean(visual),
+          visual?.observedRange ? [visual.observedRange] : [], failureReason(visualResult),
           !visual?.scenes.length && !visual?.subjects.length && !visual?.keyframes.length && !visual?.motion),
         analysisStatus("metadata", this.options.metadataAnalyzer, sourceIdentity, Boolean(metadata), metadata?.usableRanges, failureReason(metadataResult),
           !Object.values(metadata ?? {}).some(value => Array.isArray(value) && value.length > 0)),
       ],
       analysisRevision: project.revision,
     };
+    const digest = visualDigest(understanding);
+    const provenance = understanding.analysis.find(item => item.capability === "visual")?.provenance;
+    if (digest && provenance) provenance.visualDigest = digest;
     await validateBeforePublish?.();
+    checkProvider();
+    await publish?.(understanding);
+    checkProvider();
     if (attachToLiveContext) this.context.attachMediaUnderstanding(understanding);
-    await this.options.semanticMediaIndexStore?.save(understanding);
     return structuredClone(understanding);
   }
 
@@ -293,18 +325,24 @@ export class MediaAnalysisService {
   }
 
   public async indexMedia(query: MediaIndexQuery = {}): Promise<MediaIndexEntry[]> {
+    const checkProvider = this.guardVisualProvider();
     const project = await this.project.inspectProject();
     const current = await this.indexFromProject(project, query);
     const persisted = await this.persistedIndexEntries(query, project);
+    checkProvider();
     return mergeIndexEntries(persisted, current);
   }
 
   public async planRoughCut(request: RoughCutPlanRequest): Promise<RoughCutPlan> {
+    const checkProvider = this.guardVisualProvider();
     const project = await this.project.inspectProject();
-    return this.planRoughCutInProject(request, project);
+    const plan = await this.planRoughCutInProject(request, project);
+    checkProvider();
+    return plan;
   }
 
   public async planRoughCutInProject(request: RoughCutPlanRequest, project: ProjectSnapshot): Promise<RoughCutPlan> {
+    const checkProvider = this.guardVisualProvider();
     const { maxShots: _maxShots, ...query } = request;
     const sources = project.media.map(sourceIdentityOf);
     const relevant = (await this.options.semanticMediaIndexStore?.list() ?? [])
@@ -313,11 +351,12 @@ export class MediaAnalysisService {
     // Only matching entries may trigger source validation (which can hash a whole file).
     const matches = (entry: MediaIndexEntry) => matchesMediaIndexQuery(entry, query);
     const attached = this.projectEntries(project);
-    const cached = this.reusableEntries(stored, project);
+    const cached = this.reusableEntries(relevant, project);
     const selected = attached.filter(matches);
     const selectedCache = cached.filter(matches);
     const current = await this.validIndexEntries(selected, project);
     const persisted = await this.validIndexEntries(selectedCache, project);
+    checkProvider();
     const matched = mergeIndexEntries(persisted, current);
     const plan = planRoughCut(matched, project.revision, request);
     if (plan.shots.length) return plan;
@@ -342,6 +381,7 @@ export class MediaAnalysisService {
   public async inspectTimelineSemanticContext(
     query: TimelineSemanticContextQuery = {},
   ): Promise<TimelineSemanticContext> {
+    const checkProvider = this.guardVisualProvider();
     const project = await this.project.inspectProject();
     const requestedOccurrenceIds = query.occurrenceIds ? new Set(query.occurrenceIds) : undefined;
     const occurrences: TimelineSemanticOccurrenceContext[] = [];
@@ -354,6 +394,7 @@ export class MediaAnalysisService {
         }
       }
     }
+    checkProvider();
     return {
       projectId: project.projectId,
       timelineId: project.timeline.id,
@@ -396,7 +437,8 @@ export class MediaAnalysisService {
     }
     const persisted = media.sourceDigest?.trim()
       ? await this.options.semanticMediaIndexStore?.load(sourceIdentity) : undefined;
-    const understanding = persisted ?? understandingFromMediaContext(media, project.revision);
+    const evidence = persisted ?? understandingFromMediaContext(media, project.revision);
+    const understanding = evidence && this.forCurrentProviders(evidence, project);
     if (!understanding) {
       return unavailableTimelineOccurrence(clip.id, "source-bound semantic index entry is unavailable", clip.mediaId, sourceRange, sourceIdentity);
     }
@@ -440,34 +482,37 @@ export class MediaAnalysisService {
   }
 
   private async validateCurrentSource(project: ProjectSnapshot, media: MediaContext): Promise<void> {
-    await Promise.all([this.options.speechAnalyzer, this.options.audioAnalyzer]
+    await Promise.all([this.options.speechAnalyzer, this.options.audioAnalyzer, this.options.visualAnalyzer]
       .map((analyzer) => analyzer?.validateSource?.({ project, media })));
   }
 
   private async loadCachedUnderstanding(
     project: ProjectSnapshot,
     media: MediaContext,
-  ): Promise<MediaUnderstanding | undefined> {
+  ): Promise<{ entry: MediaUnderstanding; refresh: Set<MediaAnalysisCapability> } | undefined> {
     const store = this.options.semanticMediaIndexStore;
     if (!store) return undefined;
     // A path, media label, or timeline revision alone cannot prove unchanged bytes.
     if (!media.sourceDigest?.trim()) return undefined;
     const cached = await store.load(sourceIdentityOf(media));
-    if (!cached || cached.noise?.valid === false || !cacheMatchesAnalyzers(cached, this.options)) return undefined;
-    if ((cached.visual !== undefined && !validVisualResult(cached.visual, media.duration))
-      || (cached.metadata !== undefined && !validMetadataResult(cached.metadata, media.duration))) return undefined;
+    if (!cached) return undefined;
+    const refresh = incompatibleCapabilities(cached, this.options);
+    if (cached.noise?.valid === false) refresh.add("noise");
+    if (cached.metadata !== undefined && !validMetadataResult(cached.metadata, media.duration)) refresh.add("metadata");
     if (cached.speech && (!coversWholeSource(cached.speech.requestedRange, media.duration)
-      || !coversWholeSource(cached.speech.observedRange, media.duration))) return undefined;
-    if (!sourceSpeechIsReusable(cached, cached.analysisRevision, project)) return undefined;
-    if (!sourceAudioIsReusable(cached)) return undefined;
+      || !coversWholeSource(cached.speech.observedRange, media.duration)
+      || !sourceSpeechIsReusable(cached, cached.analysisRevision, project))) refresh.add("speech");
     if (cached.audio && (!coversWholeSource(cached.audio.requestedRange, media.duration)
-      || !coversWholeSource(cached.audio.measuredRange, media.duration))) return undefined;
+      || !coversWholeSource(cached.audio.measuredRange, media.duration)
+      || !sourceAudioIsReusable(cached))) refresh.add("audio");
     try {
       await this.validateCurrentSource(project, media);
     } catch {
       // Fresh analyzer calls report independent source/provider unavailability.
       return undefined;
     }
+    const miss = visualMiss(cached, this.options, project.revision);
+    if (miss) this.options.onVisualCacheMiss?.(miss);
     const rebound = structuredClone(cached);
     const sourceIdentity = sourceIdentityOf(media);
     rebound.sourceIdentity = sourceIdentity;
@@ -484,18 +529,69 @@ export class MediaAnalysisService {
       rebound.audio.sourceIdentity = sourceIdentity;
       rebound.audio.revision = structuredClone(project.revision);
     }
-    return rebound;
+    if (miss) refresh.add("visual");
+    if (!refresh.size) rebound.semantic = semanticFromAnalyses(rebound.speech, rebound.audio, rebound.visual, rebound.metadata);
+    return { entry: rebound, refresh };
+  }
+
+  public async validateAttachment(entry: MediaUnderstanding, project: ProjectSnapshot): Promise<MediaUnderstanding> {
+    const checkProvider = this.guardVisualProvider();
+    const result = this.forCurrentProviders(entry, project);
+    if (result.visual && this.options.visualAnalyzer?.validateSource) {
+      try {
+        await this.options.visualAnalyzer.validateSource({ project, media: { ...entry.sourceIdentity } });
+      } catch {
+        // The snapshot can still carry the old digest after a file is replaced in place.
+        this.options.onVisualCacheMiss?.("source-mismatch");
+        return {
+          mediaId: entry.mediaId, source: entry.source, sourceIdentity: structuredClone(entry.sourceIdentity),
+          analysisRevision: structuredClone(entry.analysisRevision), analysis: [], semantic: emptySemanticDescription(),
+        };
+      }
+    }
+    checkProvider();
+    return result;
+  }
+
+  private forCurrentProviders(entry: MediaUnderstanding, project: ProjectSnapshot): MediaUnderstanding {
+    const miss = visualMiss(entry, this.options, project.revision);
+    if (miss) this.options.onVisualCacheMiss?.(miss);
+    const result = structuredClone(entry);
+    if (miss) {
+      delete result.visual;
+      // Preserve only the outcome, never invalidated observations, provider details or error text.
+      const visual = result.analysis.find(item => item.capability === "visual");
+      result.analysis = result.analysis.filter(item => item.capability !== "visual");
+      if (visual) {
+        const outcome = visual.status !== "analyzed" || visual.outcome === "successful_empty" || visual.outcome === "partial"
+          ? visual.outcome : "stale";
+        result.analysis.push({ capability: "visual", status: "unavailable",
+          outcome: outcome && analysisOutcomes.includes(outcome) ? outcome : "failed" });
+      }
+    }
+    result.semantic = semanticFromAnalyses(result.speech, result.audio, result.visual, result.metadata);
+    return result;
   }
 
   private async persistedIndexEntries(query: MediaIndexQuery, project: ProjectSnapshot): Promise<MediaIndexEntry[]> {
     const entries = await this.options.semanticMediaIndexStore?.list() ?? [];
     return this.validIndexEntries(this.reusableEntries(entries, project)
+      .filter(entry => entry.analysis.some(record => record.status === "analyzed"))
       .filter(entry => matchesMediaIndexQuery(entry, query)), project);
   }
 
   private reusableEntries(entries: MediaUnderstanding[], project: ProjectSnapshot): MediaIndexEntry[] {
-    return entries.filter(entry => entry.sourceIdentity.sourceDigest?.trim() && sourceAudioIsReusable(entry)
-      && sourceSpeechIsReusable(entry, entry.analysisRevision, project)).map(understandingToIndexEntry);
+    return entries
+      .filter((entry) => entry.sourceIdentity.sourceDigest?.trim() && sourceAudioIsReusable(entry)
+        && sourceSpeechIsReusable(entry, entry.analysisRevision, project))
+      .filter(entry => {
+        const current = project.media.find(media => media.mediaId === entry.mediaId);
+        if (!current || sameMediaSourceIdentity(entry.sourceIdentity, sourceIdentityOf(current))) return true;
+        this.options.onVisualCacheMiss?.("source-mismatch");
+        return false;
+      })
+      .map(entry => this.forCurrentProviders(entry, project))
+      .map(understandingToIndexEntry);
   }
 
   private async validIndexEntries(entries: MediaIndexEntry[], project: ProjectSnapshot): Promise<MediaIndexEntry[]> {
@@ -519,6 +615,22 @@ export class MediaAnalysisService {
 
   private projectEntries(project: ProjectSnapshot): MediaIndexEntry[] {
     return project.media
+      .map(media => {
+        const semantic = media.semantic;
+        const derived = semantic?.scenes.length || semantic?.subjects.length || semantic?.motion
+          || semantic?.usableRanges.length;
+        if (!media.visual && !derived && !media.analysis?.some(record => record.capability === "visual")) return media;
+        const evidence = understandingFromMediaContext(media, project.revision)!;
+        // Raw editor inputs are not analyzed evidence for other capabilities.
+        for (const capability of ["speech", "audio", "metadata"] as const) {
+          if (!evidence.analysis.some(item => item.capability === capability && item.status === "analyzed")) {
+            delete evidence[capability];
+          }
+        }
+        const entry = this.forCurrentProviders(evidence, project);
+        if (!media.analysis && semantic?.transcript) entry.semantic.transcript = semantic.transcript;
+        return { ...media, semantic: entry.semantic, analysis: entry.analysis };
+      })
       .map((media) => ({
         sourceIdentity: sourceIdentityOf(media),
         semantic: media.semantic ?? emptySemanticDescription(),
@@ -853,23 +965,6 @@ function validInterval(start: number, end: number, duration = Infinity): boolean
   return Number.isFinite(start) && Number.isFinite(end) && start >= 0 && start < end && end <= duration;
 }
 
-function validVisualResult(visual: VisualAnalysis, duration?: number): boolean {
-  // Empty arrays are a successful observation. Reject malformed entries before deriving shot ranges.
-  return Boolean(visual) && Array.isArray(visual.scenes) && Array.isArray(visual.subjects) && Array.isArray(visual.keyframes)
-    && visual.scenes.every(scene => scene && typeof scene.id === "string" && validInterval(scene.start, scene.end, duration)
-      && (scene.label === undefined || typeof scene.label === "string")
-      && (scene.confidence === undefined || Number.isFinite(scene.confidence)))
-    && visual.subjects.every(subject => subject && typeof subject.id === "string" && typeof subject.label === "string"
-      && Number.isFinite(subject.confidence)
-      && (subject.start === undefined || (Number.isFinite(subject.start) && subject.start >= 0 && subject.start < (duration ?? Infinity)))
-      && (subject.end === undefined || validInterval(subject.start ?? 0, subject.end, duration)))
-    && visual.keyframes.every(frame => frame && typeof frame.source === "string" && Number.isFinite(frame.time)
-      && frame.time >= 0 && frame.time <= (duration ?? Infinity)
-      && (frame.labels === undefined || (Array.isArray(frame.labels) && frame.labels.every(label => typeof label === "string"))))
-    && (visual.motion === undefined || (Number.isFinite(visual.motion?.score)
-      && (visual.motion.label === undefined || ["static", "low", "medium", "high"].includes(visual.motion.label))));
-}
-
 function validMetadataResult(metadata: MetadataAnalysis, duration?: number): boolean {
   return metadata !== null && typeof metadata === "object" && !Array.isArray(metadata)
     && [metadata.subjects, metadata.scenes, metadata.environments, metadata.timeOfDay, metadata.moods]
@@ -1193,7 +1288,9 @@ function analyzedProvidersMatch(understanding: Pick<MediaUnderstanding, "analysi
   };
   return understanding.analysis.every((record) => {
     const analyzer = configured[record.capability];
-    if (record.status !== "analyzed" || !analyzer) return true;
+    if (record.status !== "analyzed") return true;
+    if (record.capability === "visual") return matchesVisualProvider(record.provenance?.analyzer, options);
+    if (!analyzer) return true;
     return record.provenance?.analyzer !== undefined
       && sameDescriptor(record.provenance.analyzer, analyzer.descriptor ?? { id: `framekit.${record.capability}`, provider: "unknown" });
   });
@@ -1204,23 +1301,29 @@ function coversWholeSource(range: TimeRange | undefined, duration: number | unde
     && range !== undefined && range.start === 0 && range.end === duration;
 }
 
-function cacheMatchesAnalyzers(understanding: MediaUnderstanding, options: RuntimeOptions): boolean {
+function incompatibleCapabilities(understanding: MediaUnderstanding, options: RuntimeOptions) {
   const configured: Array<[MediaAnalysisCapability, { descriptor?: AnalyzerDescriptor } | undefined]> = [
     ["speech", options.speechAnalyzer],
     ["audio", options.audioAnalyzer],
     ["noise", options.noiseAnalyzer],
-    ["visual", options.visualAnalyzer],
     ["metadata", options.metadataAnalyzer],
   ];
-  return configured.every(([capability, analyzer]) => {
-    const record = understanding.analysis.find((candidate) => candidate.capability === capability);
-    if (!analyzer) return record?.status !== "analyzed";
-    return record?.status === "analyzed"
-      && record.provenance?.analyzer !== undefined
-      && sameDescriptor(record.provenance.analyzer, analyzer.descriptor ?? { id: `framekit.${capability}`, provider: "unknown" });
-  });
+  const refresh = new Set<MediaAnalysisCapability>();
+  for (const [capability, analyzer] of configured) {
+    const records = understanding.analysis.filter(candidate => candidate.capability === capability);
+    const record = records[0];
+    if (!analyzer) {
+      if (understanding[capability] || records.some(item => item.status === "analyzed")) refresh.add(capability);
+      continue;
+    }
+    const provenance = record?.provenance;
+    if (!understanding[capability] || records.length !== 1 || record?.status !== "analyzed"
+      || !provenance?.source || !sameMediaSourceIdentity(provenance.source, understanding.sourceIdentity)
+      || !provenance.analyzer || !sameDescriptor(provenance.analyzer,
+        analyzer.descriptor ?? { id: `framekit.${capability}`, provider: "unknown" })) refresh.add(capability);
+  }
+  return refresh;
 }
-
 
 function emptySemanticDescription(): MediaSemanticDescription {
   return {
@@ -1294,7 +1397,7 @@ function analysisStatus(
   return {
     capability,
     status: "analyzed",
-    outcome: (capability === "speech" || capability === "audio") && source.duration !== undefined
+    outcome: (capability === "speech" || capability === "audio" || (capability === "visual" && ranges.length > 0)) && source.duration !== undefined
       && !coversWholeSource(ranges[0], source.duration) ? "partial" : empty ? "successful_empty" : "analyzed",
     provenance: {
       analyzer: analyzer.descriptor ?? { id: `framekit.${capability}`, provider: "unknown" },

@@ -45,7 +45,8 @@ export function explainEmptyPlan(
     visual: readinessFor("visual"), metadata: readinessFor("metadata"), audio: readinessFor("audio"),
     speech: readinessFor("speech"), noise: readinessFor("noise"),
   };
-  const hasEvidence = (entry: MediaIndexEntry) => entry.analysis.some(record => record.status === "analyzed")
+  const hasEvidence = (entry: MediaIndexEntry) => entry.analysis.some(record => record.status === "analyzed"
+    || record.outcome === "successful_empty" || record.outcome === "partial")
     || entry.semantic.usableRanges.length > 0;
   const counts = {
     input: sources.length,
