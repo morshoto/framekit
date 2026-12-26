@@ -3142,6 +3142,7 @@
       "\"standalone export creates and verifies a versioned file and refuses to overwrite it\""
     ],
     "tests/integration/cli-dev-doctor.test.ts": [
+      "\"consumer doctor reports task requirements and discovers providers without running them\"",
       "\"consumer doctor qualifies matched media releases without disclosing version banners\"",
       "\"Windows runtime diagnostics discovers media tools without spawning them\"",
       "\"interrupting the consumer doctor stops its version probes\"",
@@ -3376,6 +3377,13 @@
       "\"source-only post-write analysis cannot verify an occurrence gain edit\""
     ],
     "tests/integration/semantic-media.test.ts": [
+      "\"rough-cut validation and recovery follow the selected source\"",
+      "\"digestless records do not imply replacement and invalid noise stays private\"",
+      "\"empty plan diagnostics separate missing context, stale evidence, filters and ranges\"",
+      "\"MCP explains five unavailable analyzers without leaking media or requiring audio\"",
+      "\"analysis outcomes isolate provider errors, empty evidence and partial coverage\"",
+      "\"incomplete speech coverage remains distinct from complete analysis\"",
+      "\"passive headless diagnostics retain failures and identify replaced sources\"",
       "\"overlapping supporting scenes share footage but adjacent cuts stay separate\"",
       "\"visual clipping preserves source ticks and rejects contradictory clocks\"",
       "\"mixed sources clamp speech before collecting words and never escape visual requests\"",
