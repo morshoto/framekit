@@ -107,10 +107,12 @@ test('silent smoke requires timed analysis and source-bound public results', asy
   const shot = { sourceIdentity, range: { start: 0, end: 1 }, confidence: 0.8 };
   const analyzer = { id: 'local', provider: 'cpu', version: '1', model: 'scene', configurationDigest: 'b'.repeat(64),
     samplingPolicy: 'dense', schemaVersion: 1 };
+  const evidence = { kind: 'scene', id: 'scene-1', analyzer, confidence: 0.8 };
+  shot.visualEvidence = evidence;
   const provenance = { source: { ...sourceIdentity }, analyzer, ranges: [{ start: 0, end: 2 }] };
   const status = { capability: 'visual', status: 'analyzed', provenance };
   const entry = { mediaId, sourceIdentity, analysis: [status], analysisRevision: { id: 'revision', sequence: 1 },
-    visual: { observedRange: { start: 0, end: 2 }, scenes: [{ start: 0, end: 1 }], subjects: [], keyframes: [] } };
+    visual: { observedRange: { start: 0, end: 2 }, scenes: [{ id: 'scene-1', confidence: 0.8, start: 0, end: 1 }], subjects: [], keyframes: [] } };
   provenance.visualDigest = visualDigest(entry);
   const replies = {
     'media.understand': entry,
@@ -135,6 +137,12 @@ test('silent smoke requires timed analysis and source-bound public results', asy
   assert.equal((await run()).analysis, false);
   analyzer.provider = 'cpu';
   provenance.visualDigest = digest;
+  for (const invalid of [undefined, { ...evidence, id: 'unmeasured' }, { ...evidence, kind: 'subject' },
+    { ...evidence, confidence: 0.3 }, { ...evidence, analyzer: { ...analyzer, model: 'other' } }]) {
+    shot.visualEvidence = invalid;
+    assert.equal((await run()).planning, false);
+  }
+  shot.visualEvidence = evidence;
   shot.range = { start: 1, end: 2 };
   assert.equal((await run()).planning, false);
   shot.range = { start: 0, end: 2 };
