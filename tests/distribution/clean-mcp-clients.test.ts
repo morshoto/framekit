@@ -607,3 +607,27 @@ test("Glama maintainers match the GitHub owner of the published package", async 
   assert.equal(metadata.$schema, "https://glama.ai/mcp/schemas/server.json");
   assert.deepEqual(metadata.maintainers, [owner]);
 });
+
+test("installed audit separates runtime bytes from paginated public inputs", async () => {
+  const { auditPackage } = await import("../../scripts/audit-installed-package.js");
+  const root = await mkdtemp(join(tmpdir(), "package-audit-"));
+  try {
+    await mkdir(join(root, "runtime"));
+    await writeFile(join(root, "runtime/backend.py"), "abc");
+    const snapshot = await auditPackage(root, async cursor => cursor === undefined
+      ? { tools: [{ name: "media.understand", inputSchema: { type: "object" } }], nextCursor: "second" }
+      : { tools: [{ name: "media.review", inputSchema: { type: "object", properties: {
+        range: { description: "private fixture" },
+      } } }] });
+    assert.deepEqual(snapshot, {
+      files: { "runtime/backend.py": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" },
+      tools: { "media.understand": [], "media.review": ["range"] },
+    });
+    await writeFile(join(root, "runtime/backend.py"), "changed");
+    const changed = await auditPackage(root, async () => ({ tools: [] }));
+    assert.notDeepEqual(changed.files, snapshot.files);
+    await assert.rejects(auditPackage(root, async () => ({ tools: [], nextCursor: "loop" })), /cursor/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
