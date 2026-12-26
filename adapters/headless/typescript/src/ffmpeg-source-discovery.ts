@@ -1,8 +1,7 @@
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
-import { verifyLocalMediaSource, type MediaSourceIdentity } from "@framekit/runtime";
+import { verifyLocalMediaSource, visualFrameId, type MediaSourceIdentity } from "@framekit/runtime";
 
 const run = promisify(execFile);
 const frameLimit = 480;
@@ -75,7 +74,7 @@ function metadataFor(streams: Stream[], video: Stream | undefined, seconds: numb
   const frameRate = ratio(video?.avg_frame_rate) ? video!.avg_frame_rate! : video?.r_frame_rate;
   const rotation = video?.side_data_list?.find(s => s.rotation !== undefined)?.rotation ?? Number(video?.tags?.rotate ?? 0);
   const startPts = video?.start_pts ?? 0;
-  if (!ratio(base) || durationTicks === undefined || !Number.isSafeInteger(durationTicks) || durationTicks <= 0 ||
+  if (!value || !timescale || !ratio(base) || durationTicks === undefined || !Number.isSafeInteger(durationTicks) || durationTicks <= 0 ||
       !Number.isSafeInteger(startPts) || !Number.isFinite(rotation) || (video && !ratio(frameRate))) {
     throw new Error("MEDIA_PROBE_FAILED: invalid video timing or rotation");
   }
@@ -174,8 +173,7 @@ function summarize(samples: Sample[], sourceDigest: string, duration: number) {
   }
   const frames = groups.map(group => {
     const frame = group[Math.floor(group.length / 2)]!;
-    const id = "sha256:" + createHash("sha256").update(JSON.stringify([sourceDigest, frame.start, frame.end]))
-      .update(frame.png).digest("hex");
+    const id = visualFrameId(sourceDigest, frame, frame.png);
     return { id, start: frame.start, end: frame.end, mimeType: "image/png" as const, data: frame.png.toString("base64") };
   });
   const intervals = groups.map((group, index) => {
@@ -239,7 +237,8 @@ export async function discoverSourceIntervals(source: MediaSourceIdentity, optio
     video.duration_ts = timing.duration;
     starts = timing.starts;
   }
-  const metadata = metadataFor(streams, video, Number(format?.duration));
+  const metadata = { ...metadataFor(streams, video, Number(format?.duration)),
+    containerStartMicros: Math.round(Number(format?.start_time ?? 0) * 1_000_000) };
   const provider = { backend: "ffmpeg", version: "unknown", policy: "local-visual-v1", maxFrames };
   const limitations = [
     "Motion is the largest normalized mean Y/U/V difference at interval entry. Flashes can resemble cuts.",
