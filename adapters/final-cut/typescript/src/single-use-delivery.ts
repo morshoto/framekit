@@ -1,3 +1,4 @@
+import { pinIntent, reserveDestination } from "./delivery-intent.js";
 import { DeliveryJournal, digest, type Phase } from "./delivery-journal.js";
 import { missingPublishEvidence } from "./publisher-status.js";
 
@@ -48,6 +49,10 @@ function identity(input: DeliveryBinding, attemptId: string) {
     throw Error("DELIVERY_BINDING_INVALID");
   }
   return digest(JSON.stringify([fields, hashes, b.generation, b.mediaDigests, b.focusChanges, b.readbackScope, b.expiresAt]));
+}
+
+function intentScope(b: DeliveryBinding) {
+  return identity({ ...b, jobId: "alias" }, "alias");
 }
 
 function evidence({ jobId, operationId }: DeliveryBinding, attemptId: string, phase: Phase, canVerify: boolean) {
@@ -101,6 +106,7 @@ export class SingleUseDelivery {
     const state = journal.read();
     if (state.phase === "prepared") {
       if (Date.now() >= b.expiresAt) throw Error("DELIVERY_APPROVAL_EXPIRED");
+      pinIntent(this.root, b, intentScope(b), true);
       journal.append(state, "approved");
     }
     return this.status(b, attemptId);
@@ -129,13 +135,21 @@ export class SingleUseDelivery {
       journal.append(preflight, "rejected-before-dispatch");
       return status();
     }
-    // Consumption and claim are one durable transition. Never catch a persistence
+    pinIntent(this.root, b, intentScope(b), false);
+    const checkOwner = reserveDestination(this.root, b, identity(b, attemptId), intentScope(b));
+    if (!checkOwner) {
+      journal.append(preflight, "rejected-before-dispatch");
+      return status();
+    }
+    // Never catch a persistence
     // failure as preflight rejection: the link may already be visible.
     if (!journal.append(preflight, "dispatch-claimed")) return status();
     const claim = journal.read();
     if (claim.phase !== "dispatch-claimed" || claim.index !== preflight.index + 1) throw Error("DELIVERY_CLAIM_UNAVAILABLE");
     let acknowledged = false;
     try {
+      checkOwner();
+      pinIntent(this.root, b, intentScope(b), false);
       validate(xml); // Recheck after the storage barrier, with no await before open.
       acknowledged = await this.ports.open(xml) === "acknowledged";
     } catch { /* The receiver may already have accepted the document. */ }
