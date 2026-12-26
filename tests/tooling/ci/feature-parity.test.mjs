@@ -97,3 +97,86 @@ test('verified npm statement must bind the package, hosted signer, source and ar
     assert.throws(() => check(copy));
   }
 });
+
+test('silent smoke requires timed analysis and source-bound public results', async () => {
+  const { probeVisual } = await import('../../../scripts/release/visual-smoke.mjs');
+  const sourceDigest = '1'.repeat(64);
+  const mediaId = 'registered';
+  const sourceIdentity = { mediaId, sourceDigest };
+  const shot = { sourceIdentity, range: { start: 0, end: 1 } };
+  const replies = {
+    'media.understand': { sourceIdentity, visual: { scenes: [{ start: 0, end: 1 }] } },
+    'rough-cut.plan': { shots: [shot] },
+    review: { sources: [{ mediaId, audio: 'absent', visual: 'analyzed' }], missingActions: ['nonexistent'],
+      candidates: [], plan: { shots: [] } },
+  };
+  const run = () => probeVisual(async (name, args) => replies[args.visualReview ? 'review' : name], 'test', mediaId, sourceDigest);
+  assert.deepEqual(await run(), { analysis: true, visualReview: true, planning: true });
+  replies['media.understand'].sourceIdentity = { mediaId: 'fixture', sourceDigest };
+  replies.review.plan.shots.push(shot);
+  shot.range.end = 20;
+  assert.deepEqual(await run(), { analysis: false, visualReview: false, planning: false });
+  replies['media.understand'] = {};
+  replies.review = {};
+  replies['rough-cut.plan'] = { shots: [] };
+  assert.deepEqual(await run(), { analysis: false, visualReview: false, planning: false });
+});
+
+test('installed module guard rejects escaped imports and fixture-only registration', async () => {
+  const { registered, confined } = await import('../../../scripts/release/visual-smoke.mjs');
+  const tools = { 'media.understand': ['projectId', 'mediaId'], 'rough-cut.plan': ['visualReview', 'projectId', 'capabilities'] };
+  assert.equal(registered(tools), true);
+  tools['rough-cut.plan'] = ['projectId'];
+  assert.equal(registered(tools), false);
+  assert.equal(confined('/tmp/install', 'file:///tmp/install/node_modules/app.js'), true);
+  assert.equal(confined('/tmp/install', 'file:///tmp/install-other/runtime.js'), false);
+  assert.equal(confined('/tmp/install', 'file:///tmp/install/%2e%2e/repo/main.js'), false);
+});
+
+test('read-only verifier refuses malformed pins before external installation', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'parity-input-'));
+  try {
+    const manifest = join(cwd, 'manifest.json');
+    writeFileSync(manifest, JSON.stringify({ ...expected, commit: '/private/secret' }));
+    assert.throws(() => execFileSync(process.execPath, ['--import', 'tsx', 'scripts/release/check-feature-parity.mjs',
+      manifest, 'untrusted.tgz'], { stdio: 'pipe' }), error => {
+      assert.equal(error.status, 1);
+      assert.deepEqual(JSON.parse(error.stdout), { status: 'BLOCKED', reason: 'manifest' });
+      return true;
+    });
+  } finally { rmSync(cwd, { recursive: true, force: true }); }
+});
+
+test('release archives require signed release bindings before upload and independent public verification', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { load } = await import('js-yaml');
+  const jobs = load(readFileSync('.github/workflows/release.yml', 'utf8')).jobs;
+  const job = jobs['attest-archives'];
+  assert.match(job.if, /scope == 'full'/);
+  assert.match(job.if, /mode != 'publish-npm'/);
+  assert.deepEqual(job.permissions, { contents: 'read', 'id-token': 'write', attestations: 'write' });
+  assert.ok(jobs.deploy.needs.includes('attest-archives'));
+  assert.match(jobs.deploy.if, /needs\.attest-archives\.result == 'success'/);
+  const signing = job.steps.find(step => step.uses?.startsWith('actions/attest@'));
+  assert.match(signing.uses, /^actions\/attest@[a-f0-9]{40}$/);
+  assert.match(signing.with['subject-path'], /native/);
+  assert.match(signing.with['subject-path'], /mcpb/);
+  assert.match(signing.with.predicate, /needs.resolve.outputs.sha/);
+  assert.match(signing.with.predicate, /needs.resolve.outputs.tag/);
+  assert.ok(jobs.deploy.steps.some(step => step.run?.includes('verify-archive.mjs')));
+});
+
+test('verified archive claim cannot be reused across releases, files or digests', async () => {
+  const { boundArchive } = await import('../../../.github/release/verify-archive.mjs');
+  const target = { tag: 'v0.3.5', name: 'framekit-0.3.5.mcpb', commit: identity.commit };
+  const statement = { predicateType: 'https://github.com/morshoto/framekit/release/v1',
+    predicate: { ...target, repository: 'morshoto/framekit' },
+    subject: [{ name: target.name, digest: { sha256: identity.sha256 } }] };
+  const results = [{ verificationResult: { statement } }];
+  assert.ok(boundArchive(results, target, identity.sha256));
+  assert.equal(boundArchive([], target, identity.sha256), false);
+  for (const key of ['tag', 'commit', 'name']) {
+    assert.equal(boundArchive(results, { ...target, [key]: 'other' }, identity.sha256), false);
+  }
+  assert.equal(boundArchive(results, target, 'f'.repeat(64)), false);
+});

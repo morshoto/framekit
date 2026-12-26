@@ -212,7 +212,7 @@ test('release deployment starts only by dispatch from main', async () => {
 test('checked Linux and native artifacts gate deployment in the same run', async () => {
 	const workflow = await readFile(resolve(repository, '.github/workflows/release.yml'), 'utf8');
 	assert.match(workflow, /build-native:[\s\S]*?needs: \[resolve, swift-release-gate\]/);
-	assert.match(workflow, /deploy:[\s\S]*?needs: \[resolve, check-package, build-native, swift-release-gate\]/);
+	assert.match(workflow, /deploy:[\s\S]*?needs: \[resolve, check-package, build-native, swift-release-gate, attest-archives\]/);
 	assert.match(workflow, /check-package:[\s\S]*?needs: \[resolve, build-package\]/);
 	assert.match(workflow, /scan_sha: \$\{\{ needs\.resolve\.outputs\.sha \}\}/);
 	assert.match(workflow, /ref: \$\{\{ needs\.resolve\.outputs\.sha \}\}/);
