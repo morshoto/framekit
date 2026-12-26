@@ -30,7 +30,13 @@ test("reject unsupported contracts before any tool call", async () => {
     await assert.rejects(discover(client(version), manifest), { code: "UNSUPPORTED_VERSION" });
   }
   const { properties } = inputSchema;
+  const revision = properties.expectedRevision;
   const incompatible = [
+    { ...inputSchema, allOf: [false] },
+    { ...inputSchema, properties: { ...properties, projectId: { type: "string", maxLength: 0 } } },
+    { ...inputSchema, properties: { ...properties, expectedRevision: { ...revision, additionalProperties: false,
+      properties: { ...revision.properties, sequence: { type: "integer", maximum: -1 } } } } },
+    { ...inputSchema, properties: { ...properties, expectedRevision: { ...revision, not: {} } } },
     { ...inputSchema, required: ["projectId"] },
     { ...inputSchema, properties: { ...properties, operations: { type: "string" } } },
     { ...inputSchema, properties: { ...properties,

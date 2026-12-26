@@ -412,5 +412,6 @@ test("the standalone SDK cannot import private runtime types", async t => {
     ...fixture, packages: [...packages, sdk],
     policy: { ...policy, allowedDependencies: FRAMEKIT_BOUNDARY_POLICY.allowedDependencies },
   });
-  assertViolation(result, "forbidden-dependency");
+  assert.deepEqual(result.violations.filter(item => item.code === "forbidden-dependency")
+    .map(item => item.source), ["packages/sdk/src/index.ts"]);
 });
