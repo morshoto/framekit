@@ -794,7 +794,7 @@ Ordinary `rough-cut.plan` uses indexed evidence. It prefers dialogue when
 available. Use `capabilities: ["visual"]`, a scene, subject or motion filter,
 or a query matching a timed visual label to find visual shots. Adjacent
 observations stay separate even when their usable coverage merges. Visual
-ranges are source-relative and clipped to the requested interval. Inspect
+and speech ranges are source-relative and clipped to the requested interval. Inspect
 `shots[].visualEvidence` for the observation ID, analyzer and confidence
 (`null` when unknown). A filename can retrieve media in `media.index` but
 cannot confirm an action. A full-source fallback has zero confidence and

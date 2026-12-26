@@ -94,6 +94,11 @@ function candidatesForEntry(entry: MediaIndexEntry, request: RoughCutPlanRequest
   const visualIntent = request.scene || request.subject || request.motion || request.capabilities?.includes("visual");
   const visual = visualCandidates(entry, request, terms, rejected);
   if (visual.length && (visualIntent || terms.length)) return visual;
+  // A timed visual query stays visual even when its only matching shot was clipped out.
+  if (entry.visual && terms.length && [...entry.visual.scenes, ...entry.visual.subjects].some(item =>
+    item.start !== undefined && item.end !== undefined && terms.some(term => item.label?.toLowerCase().includes(term)))) {
+    return [];
+  }
   if (!visualIntent) {
     const speech = speechCandidatesForEntry(entry, request);
     if (speech.length) return speech;
@@ -214,7 +219,7 @@ function speechCandidatesForEntry(entry: MediaIndexEntry, request: RoughCutPlanR
   const ranges: Array<{ range: { start: number; end: number }; vad?: SpeechSegment }> = speechSegments.length > 0
     ? speechSegments.map((segment) => ({ range: { start: segment.start, end: segment.end }, vad: segment }))
     : wordRanges(speech.words).map((range) => ({ range }));
-  return ranges.flatMap(({ range, vad }) => clipToUsableRanges(entry, range).map((clipped) => {
+  return ranges.flatMap(({ range, vad }) => clipToUsableRanges(entry, range, request.range).map((clipped) => {
     const words = speech.words.filter((word) => word.end > clipped.start && word.start < clipped.end);
     const transcript = words.filter((word) => word.filler !== true).map((word) => word.text).join(" ").trim();
     const queryMatches = queryMatchCount(request.query, words);
@@ -264,14 +269,10 @@ function wordRanges(words: SpeechWord[]): Array<{ start: number; end: number }> 
   return ranges;
 }
 
-function clipToUsableRanges(entry: MediaIndexEntry, range: { start: number; end: number }): Array<{ start: number; end: number }> {
+function clipToUsableRanges(entry: MediaIndexEntry, range: TimeRange, requested?: TimeRange): TimeRange[] {
   const bounds = entry.semantic.usableRanges.length > 0 ? entry.semantic.usableRanges : [range];
-  const duration = entry.sourceIdentity.duration;
-  return bounds.flatMap((bound) => {
-    const start = Math.max(range.start, bound.start, 0);
-    const end = Math.min(range.end, bound.end, duration ?? Number.POSITIVE_INFINITY);
-    return end > start ? [{ start, end }] : [];
-  });
+  return bounds.flatMap(bound => intersect(range, { start: bound.start, end: bound.end },
+    entry.sourceIdentity.duration, requested) ?? []);
 }
 
 function queryMatchCount(query: string | undefined, words: SpeechWord[]): number {
