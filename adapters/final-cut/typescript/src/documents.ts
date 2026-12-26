@@ -19,3 +19,11 @@ export {
   type PublishInterchangeRevisionRequest,
   type StoredInterchangeRevision,
 } from "@framekit/runtime";
+
+export {
+  validateDestinationFcpxml,
+  type DestinationManifest,
+  type DestinationObservation,
+  type DestinationValidationInput,
+} from "./destination-fcpxml.js";
+export { observeDestinationFcpxml } from "./destination-observation.js";

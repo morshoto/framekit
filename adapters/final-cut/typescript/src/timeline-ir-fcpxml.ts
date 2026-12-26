@@ -1,3 +1,4 @@
+import { bindDestination, type DestinationObservation } from "./destination-fcpxml.js";
 import { planFcpxmlDissolve } from "./fcpxml-transition-plan.js";
 import { createHash } from "node:crypto";
 import { isAbsolute } from "node:path";
@@ -111,6 +112,35 @@ interface RenderableElement {
 export function compileTimelineIrToFcpxml(
   timeline: TimelineIr,
   options: TimelineIrToFcpxmlOptions,
+): TimelineIrToFcpxmlResult {
+  return compileDocument(timeline, options);
+}
+
+/** Fresh export only. Callers allocate unused target identities before approval. */
+export function compileDestinationFcpxml(
+  timeline: TimelineIr,
+  options: TimelineIrToFcpxmlOptions & { target: TimelineIrToFcpxmlTarget & { eventName: string } },
+  observation: DestinationObservation,
+) {
+  if (options.target.materialization === "reuse-existing" || !observation.destinationUrl) {
+    throw new Error("FCPXML_NEW_DESTINATION_REQUIRED");
+  }
+  const document = compileDocument(timeline, options, observation.destinationUrl);
+  for (const resource of timeline.resources) {
+    if (resource.sourceDigest === undefined) continue;
+    const url = resource.source!.startsWith("file://") ? resource.source : pathToFileURL(resource.source!).href;
+    const observed = observation.media.find(item => item.url === url);
+    if (!observed || observed.sha256 !== resource.sourceDigest.replace(/^sha256:/, "")) {
+      throw new Error("FCPXML_MEDIA_DIGEST_MISMATCH");
+    }
+  }
+  return bindDestination(document, observation);
+}
+
+function compileDocument(
+  timeline: TimelineIr,
+  options: TimelineIrToFcpxmlOptions,
+  destinationUrl?: string,
 ): TimelineIrToFcpxmlResult {
   validateTimelineIr(timeline);
   if (timeline.sequence.timecodeStart && parseExactRational(timeline.sequence.timecodeStart).value !== 0n) {
@@ -245,6 +275,9 @@ export function compileTimelineIrToFcpxml(
     '<?xml version="1.0" encoding="UTF-8"?>',
     "<!DOCTYPE fcpxml>",
     `<fcpxml version="${FRAMEKIT_FCPXML_VERSION}">`,
+    ...(destinationUrl ? [
+      `  <import-options><option key="library location" value="${xmlEscape(destinationUrl)}"/></import-options>`,
+    ] : []),
     "  <resources>",
     `    <format id="${formatId}"${projectFormatName ? ` name="${projectFormatName}"` : ""} frameDuration="${formatRational(timeline.sequence.frameDuration, "sequence.frameDuration")}"${projectDimensions} />`,
     ...(resources.some((resource) => resource.mediaKind === "audio")

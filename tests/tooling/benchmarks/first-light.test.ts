@@ -1,35 +1,20 @@
+import { mkdtemp, mkdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
 import assert from "node:assert/strict";
 import test from "node:test";
-import { compileTimelineIrToFcpxml } from "@framekit/final-cut/fcpxml";
+import { createHash } from "node:crypto";
+import { observeDestinationFcpxml, compileDestinationFcpxml, validateDestinationFcpxml, compileTimelineIrToFcpxml } from "@framekit/final-cut/fcpxml";
 import { compareFirstLightXml, verifyFirstLightSource } from "../../../scripts/benchmarks/first-light.js";
 
-const time = (frames: number) => ({ value: String(frames), timescale: "24" });
-const source = "/media/Moka.mp4";
-const url = "file:///media/Moka.mp4";
+import { firstLight, observation, reference } from "../../../scripts/benchmarks/first-light-destination.js";
+
+const url = observation.media[0].url;
 
 function productXml() {
-  // Independently transcribed in seconds from the original, unadjusted edit.
-  const starts = [18, 32, 41, 52, 137, 150, 157, 175, 210, 263, 290.75];
-  const cuts = [0, 2, 4, 5.5, 7, 9, 10.5, 12.5, 16, 18.5, 24.5, 26.5];
-  return compileTimelineIrToFcpxml({
-    schemaVersion: 1,
-    project: { id: "project", name: "First Light" },
-    revision: { id: "edit", sequence: 1, timestamp: "2026-12-25T00:00:00.000Z" },
-    sequence: {
-      storyElements: [], markers: [], captions: [], id: "sequence", name: "First Light", durationTime: time(636), frameDuration: time(1),
-      occurrences: starts.map((start, index) => ({
-        id: "shot-" + index, name: "Shot " + index, track: 0, role: "video", mediaId: "moka",
-        startTime: time(cuts[index]! * 24), durationTime: time((cuts[index + 1]! - cuts[index]!) * 24),
-        sourceStartTime: time(start * 24),
-      })),
-    },
-    resources: [{
-      id: "moka", name: "Moka.mp4", source, mediaKind: "video",
-      metadata: { durationTime: time(7234), streams: [
-        { kind: "video", width: 1920, height: 1080, frameRate: { value: "24", timescale: "1" } },
-      ] },
-    }],
-  }, { target: {
+  return compileTimelineIrToFcpxml(firstLight(), { target: {
     provider: "final-cut", libraryUid: "library", eventUid: "event", eventName: "Morning Ritual",
     projectUid: "project", sequenceUid: "sequence",
   } });
@@ -83,4 +68,120 @@ for (const [before, after] of [
 test("First Light rejects missing and substituted source bytes", async () => {
   await assert.rejects(verifyFirstLightSource(import.meta.filename + ".missing"), /ENOENT/);
   await assert.rejects(verifyFirstLightSource(import.meta.filename), /FIRST_LIGHT_SOURCE/);
+});
+
+function sender() {
+  const { xml, manifest, manifestSha256 } = reference();
+  return { bytes: Buffer.from(xml), manifest, approvedManifestSha256: manifestSha256,
+    current: { ...observation, revision: manifest.revision, timelineDigest: manifest.timelineDigest,
+      controlThroughCreation: true } };
+}
+
+test("destination export preserves the approved First Light cut and pins the final bytes", () => {
+  const result = reference();
+  assert.deepEqual(result, reference());
+  assert.deepEqual(compareFirstLightXml(result.xml, url), {
+    scope: "xml-only", clips: 11, frames: 636, projectNameMatchesExactly: true,
+  });
+  assert.equal(result.manifest.xmlSha256, createHash("sha256").update(result.xml).digest("hex"));
+  assert.equal(Object.isFrozen(result.manifest.media[0]), true);
+  assert.equal(Object.isFrozen(result.manifest.revision), true);
+  assert.equal(productXml().xml.includes("import-options"), false);
+  const input = sender();
+  assert.deepEqual(validateDestinationFcpxml(input), { status: "validated" });
+  input.current.controlThroughCreation = false;
+  assert.deepEqual(validateDestinationFcpxml(input), { status: "blocked", reason: "destination-control-required" });
+});
+
+test("canonical local library paths round-trip XML escaping and URL encoding", () => {
+  const destinationUrl = pathToFileURL('/fixtures/日本語/朝 & "coffee" #1 + 50% \'☕\'.fcpbundle').href;
+  const result = reference({ ...observation, destinationUrl });
+  assert.equal(result.manifest.destinationUrl, destinationUrl);
+  assert.match(result.xml, /&amp;/);
+  for (const path of [
+    "https://host/a.fcpbundle", "file://host/a.fcpbundle", "file://localhost/a.fcpbundle",
+    "file:///fixtures/", "file:///fixtures", "file:///fixtures/a.fcpbundle/",
+    "file:///fixtures/../a.fcpbundle", "file:///fixtures/%2E%2E/a.fcpbundle",
+    "file:///fixtures/%252e%252e/a.fcpbundle", "file:///a%252Fb.fcpbundle", "file:///a%2Fb.fcpbundle",
+    "file:///a%5Cb.fcpbundle", "file:///a.fcpbundle?x", "file:///a.fcpbundle#x",
+    "file:///a//b.fcpbundle", "file:///a.fcpbundle/b.fcpbundle", "file:///a%00.fcpbundle",
+  ]) assert.throws(() => reference({ ...observation, destinationUrl: path }), path);
+});
+
+test("even digest-consistent malformed documents fail independent structural validation", () => {
+  const input = sender();
+  const xml = input.bytes.toString();
+  const option = xml.match(/<option .*?\/>/)![0];
+  const options = xml.match(/<import-options>.*?<\/import-options>/)![0];
+  for (const changed of [
+    xml.replace(options, ""), xml.replace(options, options + options),
+    xml.replace(option, option + option), xml.replace(option, option + option.replace("Review", "Other")),
+    xml.replace("value=", 'value="other" value='), xml.replace("Review", "Other"),
+    xml.replace("<library>", '<library location="file:///other.fcpbundle">'),
+    xml.replace("1.11", "1.12"), xml.replace("Morning Ritual", "Other"), xml.replace("First Light", "Other"),
+    xml.replace(url, url + ".other"), xml.replace("<spine>", "<spine>" + options),
+  ]) {
+    const bytes = Buffer.from(changed);
+    const manifest = { ...input.manifest, xmlSha256: createHash("sha256").update(bytes).digest("hex") };
+    const json = JSON.stringify(manifest, (_, item) => item && typeof item === "object" && !Array.isArray(item)
+      ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item);
+    const approvedManifestSha256 = createHash("sha256").update(json).digest("hex");
+    assert.throws(() => validateDestinationFcpxml({ ...input, bytes, manifest, approvedManifestSha256 }),
+      /MISMATCH: (XML$|library location|event or project|version|media URLs)/);
+  }
+});
+
+test("final sender rejects stale approval, request, bytes, revision, media and destination observations", () => {
+  const input = sender();
+  const { current, manifest } = input;
+  for (const patch of [
+    { destinationUrl: "file:///fixtures/Other.fcpbundle" }, { parentIdentity: "different" },
+    { canonicalAncestors: false }, { destinationState: "occupied" as const }, { destinationState: "unknown" as const },
+    { timelineDigest: "0".repeat(64) }, { revision: { ...current.revision, sequence: 2 } },
+    { media: [] }, { media: [{ ...current.media[0], identity: "different" }] },
+    { media: [{ ...current.media[0], sha256: "0".repeat(64) }] },
+  ]) assert.throws(() => validateDestinationFcpxml({ ...input, current: { ...current, ...patch } }));
+  assert.throws(() => validateDestinationFcpxml({ ...input, manifest: { ...manifest, parentIdentity: "changed" } }), /approval/);
+  validateDestinationFcpxml(input);
+  input.bytes[0] = 0xff;
+  assert.throws(() => validateDestinationFcpxml(input), /XML digest/);
+});
+
+test("live filesystem observations detect parent swaps, dangling links, occupied leaves and source changes", async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "destination-")));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const parent = join(root, "destination");
+  const leaf = join(parent, "Review.fcpbundle");
+  const media = join(root, "source.mp4");
+  await mkdir(parent);
+  await writeFile(media, "one");
+  const observe = () => observeDestinationFcpxml(pathToFileURL(leaf).href, [pathToFileURL(media).href]);
+  const before = await observe();
+  await writeFile(media, "two");
+  assert.notEqual((await observe()).media[0].sha256, before.media[0].sha256);
+  await rename(parent, parent + "-old");
+  await symlink(parent + "-old", parent);
+  await assert.rejects(observe);
+  await rm(parent);
+  await mkdir(parent);
+  assert.notEqual((await observe()).parentIdentity, before.parentIdentity);
+  await symlink(join(root, "missing"), leaf);
+  await assert.rejects(observe);
+  await rm(leaf);
+  await writeFile(leaf, "alias");
+  await assert.rejects(observe);
+  await rm(leaf);
+  await mkdir(leaf);
+  await assert.rejects(observe);
+});
+
+test("destination variant rejects unsupported versions, reuse and drift from pinned timeline media", () => {
+  const target = { provider: "final-cut", libraryUid: "new", eventUid: "event", eventName: "Morning Ritual",
+    projectUid: "project", sequenceUid: "sequence" } as const;
+  assert.throws(() => compileDestinationFcpxml(firstLight(), { target, version: "1.10" as "1.11" }, observation), /VERSION/);
+  assert.throws(() => compileDestinationFcpxml(firstLight(),
+    { target: { ...target, materialization: "reuse-existing" } }, observation), /NEW_DESTINATION/);
+  const timeline = firstLight();
+  timeline.resources[0].sourceDigest = "sha256:" + "0".repeat(64);
+  assert.throws(() => compileDestinationFcpxml(timeline, { target }, observation), /MEDIA_DIGEST/);
 });
