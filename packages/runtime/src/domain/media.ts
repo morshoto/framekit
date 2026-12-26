@@ -111,7 +111,16 @@ export interface AnalysisProvenance {
   ranges: TimeRange[];
 }
 
+export const analysisOutcomes = [
+  "unconfigured", "implementation_unavailable", "configured", "dependency_missing",
+  "no_relevant_stream", "timeout", "invalid_output", "failed", "successful_empty",
+  "partial", "analyzed", "stale",
+] as const;
+export type AnalysisOutcome = typeof analysisOutcomes[number];
+
 export interface MediaAnalysisStatus {
+  /** Optional for previously stored analysis records. */
+  outcome?: AnalysisOutcome;
   capability: MediaAnalysisCapability;
   status: "analyzed" | "available" | "unavailable";
   provenance?: AnalysisProvenance;
@@ -194,7 +203,23 @@ export interface RoughCutSpeechEvidence {
   };
 }
 
+export const analysisRequirements = {
+  silentVisual: ["visual"], transcription: ["speech"], loudness: ["audio"],
+  noiseReduction: ["noise"], semanticTags: ["metadata"],
+} as const satisfies Record<string, readonly MediaAnalysisCapability[]>;
+
+export interface EmptyPlanDiagnostics {
+  counts: { input: number; indexed: number; filtered: number; candidates: number };
+  cause: "wrong_context" | "unsupported_media" | "stale_evidence" | "no_query_matches" | "no_ranges";
+  missingEvidence: ("project_media" | "video" | "current_analysis" | "matching_entries" | "usable_ranges")[];
+  nextAction: "check_project" | "import_video" | "analyze_source" | "change_query" | "configure_provider"
+    | "repair_provider" | "review_footage";
+  requirements: typeof analysisRequirements;
+  readiness: Record<MediaAnalysisCapability, AnalysisOutcome>;
+}
+
 export interface RoughCutPlan {
+  diagnostics?: EmptyPlanDiagnostics;
   candidateDiagnostics?: {
     inputCount: number;
     indexedCount: number;
