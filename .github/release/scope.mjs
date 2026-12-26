@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { appendFileSync, readFileSync } from 'node:fs';
+import { checkCommit, sourceInstructions } from '../../scripts/build/source-instructions.mjs';
 import { pathToFileURL } from 'node:url';
 
 // Keep historical approvals and add reviewed, exact-tag native exceptions here.
@@ -55,12 +56,6 @@ export function artifactNotesFor(tag) {
   return `Framekit ${tag} ships the headless npm package only. Preview and approve edits, render video locally and export versioned FCPXML. Review supported external changes and restore saved Framekit revisions. No Native Workflow Extension or production telemetry is included. Live Final Cut import, editing, Undo and round trips remain unverified.${source}`;
 }
 
-function checkCommit(sha) {
-  if (typeof sha !== 'string' || !/^[a-f0-9]{40}$/.test(sha) || /^0+$/.test(sha)) {
-    throw new Error('Invalid release identity');
-  }
-}
-
 export function releaseScope(tag, sha, version, expected) {
   checkCommit(sha);
   if (typeof version !== 'string' || tag !== 'v' + version) throw new Error('Invalid release identity');
@@ -85,11 +80,6 @@ export function assertPackageFiles(files) {
       || !files.includes('package/dist-package/apps/mcp-server/src/main.js')
       || files.some((file) => !allowed.test(file) && file !== 'package/dist-package/SOURCE.txt'
         && file !== 'package/dist-package/first-edit/sample.mp4')) throw new Error('Unexpected artifact-only package contents');
-}
-
-export function sourceInstructions(sha) {
-  checkCommit(sha);
-  return `https://github.com/morshoto/framekit/tree/${sha}\npnpm install --frozen-lockfile\npnpm run build:package\n`;
 }
 
 export function assertDistributionMetadata(manifest, original, sha) {

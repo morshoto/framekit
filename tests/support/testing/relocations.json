@@ -3077,6 +3077,7 @@
   "addedTestNames": {
     "tests/integration/package-distribution.test.ts": [
       "\"clean npm first edit verifies media, approval and handoff\"",
+      "\"package builds without excluded release tooling\"",
       "\"the npm archive preserves the scoped grant and upstream license verbatim\"",
       "\"English and Japanese examples distinguish source offers and editing outputs\""
     ],

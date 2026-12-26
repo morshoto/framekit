@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { sourceInstructions } from "../.github/release/scope.mjs";
+import { sourceInstructions } from "./build/source-instructions.mjs";
 import { createPackageBuildIdentity } from "../apps/mcp-server/src/build-identity.js";
 
 const repositoryRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
