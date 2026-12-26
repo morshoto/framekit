@@ -1352,12 +1352,17 @@ test("passive headless diagnostics retain failures and identify replaced sources
   const { adapter } = semanticFixture();
   const snapshot = await adapter.readProject();
   let runs = 0;
+  const store = new InMemorySemanticMediaIndexStore();
   const runtime = new AgentVideoRuntime(adapter, {
-    semanticMediaIndexStore: new InMemorySemanticMediaIndexStore(),
+    semanticMediaIndexStore: store,
     visualAnalyzer: { analyze: async () => { runs++; throw new Error("ANALYZER_TIMEOUT: private"); } },
   });
-  await runtime.understandMediaInProject("media-semantic-1", snapshot);
+  const unavailable = await runtime.understandMediaInProject("media-semantic-1", snapshot);
+  unavailable.metadata = { usableRanges: [{ start: 1, end: 2 }] };
+  await store.save(unavailable);
   const failed = await runtime.planRoughCutInProject({}, snapshot);
+  assert.deepEqual(failed.shots, []);
+  assert.equal(failed.diagnostics?.counts.indexed, 0);
   assert.equal(failed.diagnostics?.readiness.visual, "timeout");
   assert.equal(failed.diagnostics?.nextAction, "repair_provider");
   const multiple = structuredClone(snapshot);
@@ -1507,6 +1512,17 @@ test("visual cache rejects legacy, partial, mixed and unverifiable records", asy
 
 test("failed, empty and short visual refreshes never become warm hits", async () => {
   const { adapter } = semanticFixture();
+  const emptyStore = new InMemorySemanticMediaIndexStore();
+  const provider = labeledVisual("empty");
+  const first = new AgentVideoRuntime(adapter, { semanticMediaIndexStore: emptyStore,
+    visualAnalyzer: { ...provider, async analyze() { return { ...await provider.analyze(), scenes: [] }; } } });
+  await first.understandMedia(visualId);
+  assert.equal((await first.planRoughCut({})).diagnostics?.readiness.visual, "successful_empty");
+  const changed = new AgentVideoRuntime(adapter, { semanticMediaIndexStore: emptyStore,
+    visualAnalyzer: labeledVisual("new", "changed") });
+  const plan = await changed.planRoughCut({});
+  assert.equal(plan.diagnostics?.cause, "stale_evidence");
+  assert.equal(plan.diagnostics?.counts.indexed, 0);
   for (const mode of ["failed", "empty", "partial", "unknown"]) {
     const store = new InMemorySemanticMediaIndexStore();
     const open = (visualAnalyzer: import("@framekit/runtime").VisualAnalyzer) =>

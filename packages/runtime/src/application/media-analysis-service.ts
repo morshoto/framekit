@@ -1,4 +1,4 @@
-import { matchesVisualProvider, validObservations, validVisualPayload, visualDigest, visualMiss } from "./visual-cache.js";
+import { identifiedVisualProvider, matchesVisualProvider, validObservations, validVisualPayload, visualDigest, visualMiss } from "./visual-cache.js";
 import type {
   AnalysisOutcome,
   AudioAnalysis,
@@ -357,7 +357,9 @@ export class MediaAnalysisService {
     const current = await this.validIndexEntries(selected, project);
     const persisted = await this.validIndexEntries(selectedCache, project);
     checkProvider();
-    const matched = mergeIndexEntries(persisted, current);
+    // Failure-only entries inform recovery, but cannot contribute shots.
+    const matched = mergeIndexEntries(persisted.filter(entry =>
+      entry.analysis.some(record => record.status === "analyzed")), current);
     const plan = planRoughCut(matched, project.revision, request);
     if (plan.shots.length) return plan;
 
@@ -563,7 +565,9 @@ export class MediaAnalysisService {
       const visual = result.analysis.find(item => item.capability === "visual");
       result.analysis = result.analysis.filter(item => item.capability !== "visual");
       if (visual) {
-        const outcome = visual.status !== "analyzed" || visual.outcome === "successful_empty" || visual.outcome === "partial"
+        const providerChanged = miss === "identity-mismatch" && identifiedVisualProvider(visual.provenance?.analyzer);
+        const diagnosticOnly = visual.outcome === "successful_empty" || visual.outcome === "partial";
+        const outcome = visual.status !== "analyzed" || (diagnosticOnly && !providerChanged)
           ? visual.outcome : "stale";
         result.analysis.push({ capability: "visual", status: "unavailable",
           outcome: outcome && analysisOutcomes.includes(outcome) ? outcome : "failed" });
@@ -591,7 +595,11 @@ export class MediaAnalysisService {
         return false;
       })
       .map(entry => this.forCurrentProviders(entry, project))
-      .map(understandingToIndexEntry);
+      .map(entry => {
+        const indexed = understandingToIndexEntry(entry);
+        if (!indexed.analysis.some(record => record.status === "analyzed")) indexed.semantic = emptySemanticDescription();
+        return indexed;
+      });
   }
 
   private async validIndexEntries(entries: MediaIndexEntry[], project: ProjectSnapshot): Promise<MediaIndexEntry[]> {

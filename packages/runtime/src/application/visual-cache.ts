@@ -4,7 +4,7 @@ import type { AnalyzerDescriptor, MediaUnderstanding, VisualAnalysis, VisualAnal
 import type { ContextRevision } from "../domain/primitives.js";
 import type { RuntimeOptions } from "./runtime-options.js";
 
-function identified(value?: Partial<VisualAnalyzerIdentity>): value is VisualAnalyzerIdentity {
+export function identifiedVisualProvider(value?: Partial<VisualAnalyzerIdentity>): value is VisualAnalyzerIdentity {
   return !!value && [value.id, value.provider, value.version, value.model, value.configurationDigest, value.samplingPolicy]
     .every(field => typeof field === "string" && field.trim().length > 0)
     && Number.isSafeInteger(value.schemaVersion) && value.schemaVersion! > 0;
@@ -46,7 +46,7 @@ export function visualDigest(entry: MediaUnderstanding): string | undefined {
   const { visual, sourceIdentity: source, analysisRevision } = entry;
   const duration = source.duration;
   if (records.length !== 1 || records[0]?.status !== "analyzed" || !provenance?.source
-    || !identified(provenance.analyzer) || !sameMediaSourceIdentity(source, provenance.source)
+    || !identifiedVisualProvider(provenance.analyzer) || !sameMediaSourceIdentity(source, provenance.source)
     || !source.sourceDigest?.trim() || !duration || !Number.isFinite(duration) || duration <= 0
     || !Array.isArray(provenance.ranges) || provenance.ranges.length !== 1
     || provenance.ranges[0]?.start !== 0 || provenance.ranges[0]?.end !== duration
@@ -58,7 +58,7 @@ export function visualDigest(entry: MediaUnderstanding): string | undefined {
 
 export function matchesVisualProvider(saved: AnalyzerDescriptor | undefined, options: RuntimeOptions): boolean {
   const current = options.visualAnalyzer?.descriptor;
-  return identified(saved) && identified(current) && sameAnalyzerDescriptor(saved, current)
+  return identifiedVisualProvider(saved) && identifiedVisualProvider(current) && sameAnalyzerDescriptor(saved, current)
     && saved.samplingPolicy === current.samplingPolicy && saved.schemaVersion === current.schemaVersion;
 }
 
