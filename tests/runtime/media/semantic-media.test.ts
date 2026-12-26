@@ -1413,7 +1413,12 @@ printf '{"scenes":[{"id":"s","start":1,"end":2,"label":"%s"}],"subjects":[],"key
   }
   assert.equal((await readFile(calls, "utf8")).trim().split("\n").length, 3);
   assert.doesNotMatch(await readFile(path, "utf8"), /secret-value|\/analyzer"/);
+  const attached = open("b", "grind");
+  await attached.understandMedia(visualId);
+  assert.equal((await attached.inspectMedia(visualId)).visual?.scenes[0]?.label, "grind");
   await writeFile(source, "replacement");
+  assert.equal((await attached.inspectMedia(visualId)).visual, undefined);
+  assert.equal((await attached.inspectProject()).media[0]?.semantic?.scenes[0], undefined);
   assert.equal((await open("b", "grind").planRoughCut({ scene: "grind" })).shots.length, 0);
   assert.equal((await open("b", "grind").understandMedia(visualId)).visual, undefined);
 });
