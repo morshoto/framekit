@@ -3375,6 +3375,7 @@
     "tests/integration/semantic-media.test.ts": [
       "\"overlapping supporting scenes share footage but adjacent cuts stay separate\"",
       "\"visual clipping preserves source ticks and rejects contradictory clocks\"",
+      "\"mixed sources clamp speech before collecting words and never escape visual requests\"",
       "\"overlapping provider coverage never repeats a shot\"",
       "\"invalid scenes cannot support combined visual matches\"",
       "\"targeted planning validates matching project sources only\"",

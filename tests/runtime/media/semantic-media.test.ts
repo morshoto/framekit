@@ -1439,3 +1439,19 @@ test("visual clipping preserves source ticks and rejects contradictory clocks", 
     { start: 0.011, end: 2, startTime: tick(11), durationTime: tick(1989) },
   ]);
 });
+
+test("mixed sources clamp speech before collecting words and never escape visual requests", async () => {
+  const { runtime } = await visualPlanFixture(true);
+  assert.deepEqual((await runtime.planRoughCut({ query: "pour", range: { start: 3, end: 5 } })).shots, []);
+  assert.deepEqual((await runtime.planRoughCut({ query: "pour", range: { start: 1, end: 2 } })).shots, []);
+  const { adapter } = semanticFixture();
+  adapter.replaceMedia({ speech: {
+    words: [{ text: "before", start: 1, end: 2, confidence: 1 }, { text: "talk", start: 2, end: 3, confidence: 0.7 }],
+    vadSegments: [{ kind: "speech", start: 1, end: 3 }],
+  } });
+  const reader = new AgentVideoRuntime(adapter, { visualAnalyzer: new FixtureVisualAnalyzer(), speechAnalyzer: new FixtureSpeechAnalyzer() });
+  await reader.understandMedia("media-semantic-1");
+  const bounded = await reader.planRoughCut({ query: "talk", range: { start: 2.25, end: 3.5 } });
+  assert.deepEqual(bounded.shots.map(s => [s.range, s.evidence?.transcript, s.confidence]), [[{ start: 2.25, end: 3 }, "talk", 0.7]]);
+  assert.deepEqual((await reader.planRoughCut({})).shots.map(s => s.range), [{ start: 1, end: 3 }]);
+});
