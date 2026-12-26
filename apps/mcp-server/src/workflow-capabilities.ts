@@ -64,7 +64,8 @@ export async function localCapabilities(
   const planning = await runtime.planRoughCutInProject({ query }, projectSnapshotFromTimelineIr(project.timeline)).then(
     plan => plan.shots.length
       ? localSteps.usableShots
-      : step("blocked", "noUsableShots", "Analyze registered video with media.understand or revise the query."),
+      : { ...step("blocked", "noUsableShots", plan.diagnostics?.nextAction ?? "Check rough-cut.plan with this projectId."),
+          diagnostics: plan.diagnostics },
     () => step("unknown", "planUnavailable", "Check rough-cut.plan with this projectId."),
   );
   const missing = step("unknown", "targetRequired", "Copy sequenceId and expectedRevision from headless.project.inspect.");
