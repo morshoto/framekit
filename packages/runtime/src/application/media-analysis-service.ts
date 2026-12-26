@@ -236,8 +236,18 @@ export class MediaAnalysisService {
         if (result?.valid === false) throw new Error("ANALYSIS_INVALID: noise measurement rejected");
         return result;
       }),
-      settle(() => this.options.visualAnalyzer?.analyze(input)),
-      settle(() => this.options.metadataAnalyzer?.analyze(input)),
+      settle(async () => {
+        if (!this.options.visualAnalyzer) return undefined;
+        const result = await this.options.visualAnalyzer.analyze(input);
+        if (!validVisualResult(result, media.duration)) throw new Error("ANALYZER_INVALID_OUTPUT");
+        return result;
+      }),
+      settle(async () => {
+        if (!this.options.metadataAnalyzer) return undefined;
+        const result = await this.options.metadataAnalyzer.analyze(input);
+        if (!validMetadataResult(result, media.duration)) throw new Error("ANALYZER_INVALID_OUTPUT");
+        return result;
+      }),
     ]);
     const speech = fulfilledValue(speechResult);
     const audio = fulfilledValue(audioResult);
@@ -444,6 +454,8 @@ export class MediaAnalysisService {
     if (!media.sourceDigest?.trim()) return undefined;
     const cached = await store.load(sourceIdentityOf(media));
     if (!cached || cached.noise?.valid === false || !cacheMatchesAnalyzers(cached, this.options)) return undefined;
+    if ((cached.visual !== undefined && !validVisualResult(cached.visual, media.duration))
+      || (cached.metadata !== undefined && !validMetadataResult(cached.metadata, media.duration))) return undefined;
     if (cached.speech && (!coversWholeSource(cached.speech.requestedRange, media.duration)
       || !coversWholeSource(cached.speech.observedRange, media.duration))) return undefined;
     if (!sourceSpeechIsReusable(cached, cached.analysisRevision, project)) return undefined;
@@ -835,6 +847,37 @@ function sameRational(left: { value: string; timescale: string }, right: { value
   const leftParts = parseRational(left, "ANALYSIS_INVALID");
   const rightParts = parseRational(right, "ANALYSIS_INVALID");
   return leftParts.value * rightParts.timescale === rightParts.value * leftParts.timescale;
+}
+
+function validInterval(start: number, end: number, duration = Infinity): boolean {
+  return Number.isFinite(start) && Number.isFinite(end) && start >= 0 && start < end && end <= duration;
+}
+
+function validVisualResult(visual: VisualAnalysis, duration?: number): boolean {
+  // Empty arrays are a successful observation. Reject malformed entries before deriving shot ranges.
+  return Boolean(visual) && Array.isArray(visual.scenes) && Array.isArray(visual.subjects) && Array.isArray(visual.keyframes)
+    && visual.scenes.every(scene => scene && typeof scene.id === "string" && validInterval(scene.start, scene.end, duration)
+      && (scene.label === undefined || typeof scene.label === "string")
+      && (scene.confidence === undefined || Number.isFinite(scene.confidence)))
+    && visual.subjects.every(subject => subject && typeof subject.id === "string" && typeof subject.label === "string"
+      && Number.isFinite(subject.confidence)
+      && (subject.start === undefined || (Number.isFinite(subject.start) && subject.start >= 0 && subject.start < (duration ?? Infinity)))
+      && (subject.end === undefined || validInterval(subject.start ?? 0, subject.end, duration)))
+    && visual.keyframes.every(frame => frame && typeof frame.source === "string" && Number.isFinite(frame.time)
+      && frame.time >= 0 && frame.time <= (duration ?? Infinity)
+      && (frame.labels === undefined || (Array.isArray(frame.labels) && frame.labels.every(label => typeof label === "string"))))
+    && (visual.motion === undefined || (Number.isFinite(visual.motion?.score)
+      && (visual.motion.label === undefined || ["static", "low", "medium", "high"].includes(visual.motion.label))));
+}
+
+function validMetadataResult(metadata: MetadataAnalysis, duration?: number): boolean {
+  return metadata !== null && typeof metadata === "object" && !Array.isArray(metadata)
+    && [metadata.subjects, metadata.scenes, metadata.environments, metadata.timeOfDay, metadata.moods]
+      .every(tags => tags === undefined || (Array.isArray(tags)
+        && tags.every(tag => tag && typeof tag.value === "string" && Number.isFinite(tag.confidence))))
+    && (metadata.usableRanges === undefined || (Array.isArray(metadata.usableRanges)
+      && metadata.usableRanges.every(range => range && validInterval(range.start, range.end, duration))))
+    && (metadata.confidence === undefined || Number.isFinite(metadata.confidence));
 }
 
 function semanticFromAnalyses(
@@ -1283,6 +1326,8 @@ function failureReason<T>(result: PromiseSettledResult<T> | undefined) {
   if (result?.status !== "rejected") return undefined;
   const message = String(result.reason);
   const failures: [RegExp, AnalysisOutcome, string][] = [
+    // JSON parser errors can echo provider text that looks like another failure code.
+    [/^(?:Error: )?ANALYZER_INVALID_OUTPUT\b/, "invalid_output", "ANALYZER_INVALID_OUTPUT"],
     [/ANALYZER_SOURCE_CHANGED/, "stale", "ANALYZER_SOURCE_CHANGED"],
     [/ANALYSIS_STALE: audio analysis revision/, "stale", "ANALYSIS_STALE: audio analysis revision mismatch"],
     [/ANALYSIS_STALE|ANALYZER_MODEL_CHANGED/, "stale", "ANALYSIS_STALE"],

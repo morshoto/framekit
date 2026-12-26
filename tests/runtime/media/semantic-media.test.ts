@@ -1302,9 +1302,32 @@ test("MCP explains five unavailable analyzers without leaking media or requiring
 });
 
 test("analysis outcomes isolate provider errors, empty evidence and partial coverage", async () => {
+  for (const invalid of [
+    { scenes: [null] }, { scenes: [{ id: "private-scene", start: 5, end: 2 }] },
+    { subjects: [{}] }, { keyframes: [{ time: -1, source: "private-frame" }] },
+    { motion: { score: "private-score" } },
+  ]) {
+    const store = new InMemorySemanticMediaIndexStore();
+    const runtime = new AgentVideoRuntime(semanticFixture().adapter, {
+      semanticMediaIndexStore: store,
+      visualAnalyzer: { analyze: async () => ({ scenes: [], subjects: [], keyframes: [], ...invalid } as never) },
+      metadataAnalyzer: { analyze: async () => [] as never },
+    });
+    const result = await runtime.understandMedia("media-semantic-1");
+    for (const capability of ["visual", "metadata"]) {
+      assert.equal(result.analysis.find(r => r.capability === capability)?.outcome, "invalid_output");
+    }
+    assert.equal(result.visual, undefined);
+    assert.equal(result.metadata, undefined);
+    assert.doesNotMatch(JSON.stringify([result, await store.list()]), /private-/);
+    const plan = await runtime.planRoughCut({});
+    assert.deepEqual(plan.shots, []);
+    assert.equal(plan.diagnostics?.nextAction, "repair_provider");
+  }
   for (const [message, expected] of [
     ["ANALYZER_TIMEOUT", "timeout"], ["ANALYZER_INVALID_OUTPUT", "invalid_output"],
     ["spawn ENOENT", "dependency_missing"], ["NO_AUDIO_STREAM", "no_relevant_stream"],
+    ["ANALYZER_INVALID_OUTPUT: invalid JSON containing ENOENT", "invalid_output"],
     ["unexpected", "failed"],
   ]) {
     const runtime = new AgentVideoRuntime(semanticFixture().adapter, {
