@@ -105,3 +105,10 @@ variable "notification_channels" {
     error_message = "Supply up to five approved Monitoring email channels from this project."
   }
 }
+
+variable "staging_access_suspended" {
+  description = "Revoke managed staging tester and deployment grants before shutting down the service."
+  type        = bool
+  default     = false
+  nullable    = false
+}

@@ -87,6 +87,7 @@ run "staging_uses_authenticated_bounded_ingress" {
   assert {
     condition = (
       google_cloud_run_v2_service.ingestion[0].invoker_iam_disabled == false &&
+      try(google_cloud_run_v2_service.ingestion[0].scaling[0].max_instance_count, 0) == 1 &&
       google_cloud_run_v2_service.ingestion[0].template[0].scaling[0].max_instance_count == 1 &&
       google_cloud_run_v2_service.ingestion[0].template[0].max_instance_request_concurrency == 4 &&
       google_cloud_run_v2_service_iam_member.tester[0].member == var.staging_tester
