@@ -3305,6 +3305,7 @@
       "\"storyboard rejects stale media and cleans up after cancellation\"",
       "\"guided rough-cut carries a brief through review, cancellation, stale inputs and local delivery\"",
       "\"guided rough-cut discovers footage, follows brief order and binds optional native preview\"",
+      "\"guided media routing keeps colliding Browser handles separate\"",
       "\"workflow discovery checks project inputs and render dependencies during retained search\""
     ],
     "tests/integration/project-status-sync.test.ts": [

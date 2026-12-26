@@ -4,7 +4,8 @@ import { randomUUID } from "node:crypto";
 import { lstat, readdir } from "node:fs/promises";
 import { basename, extname, isAbsolute, join } from "node:path";
 import { z } from "zod/v4";
-import type { AgentVideoRuntime } from "@framekit/runtime";
+import { revisionValueSchema } from "./revision-schema.js";
+import { LocalMediaError, type AgentVideoRuntime } from "@framekit/runtime";
 import type { HeadlessProjectWorkflow, HeadlessRoughCutRequest } from "@framekit/headless-application";
 import { projectSnapshotFromTimelineIr } from "./headless-project-snapshot.js";
 
@@ -12,7 +13,14 @@ const path = z.string().min(1).refine(isAbsolute, "Use an absolute local path");
 export const guidedSchema = z.object({
   brief: z.string().trim().min(1),
   name: z.string().trim().min(1),
-  sources: z.array(path).min(1).max(100).describe("Authorized local video files or folders. Only direct video children are discovered."),
+  sources: z.union([
+    z.array(path).min(1).max(100).describe("Authorized local video files or folders. Only direct video children are discovered."),
+    z.object({
+      projectId: z.string().min(1),
+      expectedRevision: revisionValueSchema,
+      queries: z.array(z.string().trim().min(1)).min(1).max(100).describe("One unique registered video per query, in order. Prefer exact media IDs."),
+    }).strict(),
+  ]),
   videoPath: path.describe("New MP4 path"),
   xmlPath: path.describe("New editable FCPXML path"),
   width: z.number().int().positive().default(1920),
@@ -37,9 +45,48 @@ async function discover(sources: string[]) {
   return files;
 }
 
+type IndexedSources = Exclude<z.output<typeof guidedSchema>["sources"], string[]>;
+
+async function resolveIndexedSources(input: IndexedSources, projects: HeadlessProjectWorkflow, signal: AbortSignal) {
+  const { projectId, expectedRevision, queries } = input;
+  const selected = new Map<string, string>();
+  const scope = "headless.media.search";
+  for (const query of queries) {
+    signal.throwIfAborted();
+    let result;
+    try {
+      result = await projects.searchMedia(projectId, query);
+    } catch (error) {
+      if (!(error instanceof LocalMediaError) && !["EACCES", "EPERM", "ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException)?.code ?? "")) throw error;
+      return { discovery: { scope, projectId, expectedRevision, query },
+        next: { action: "confirm-or-register", instruction: "Confirm access to this project and its registered files before retrying." } };
+    }
+    const { revision, media } = result;
+    const discovery = { scope, projectId, revision, query };
+    if (!isDeepStrictEqual(revision, expectedRevision)) {
+      return { discovery, next: { action: "refresh-revision", instruction: "Inspect this project and confirm the selection at its current revision." } };
+    }
+    const matches = media.map(({ id, source, sourceDigest }) => ({ mediaId: id, source, sourceDigest }));
+    const clarify = () => ({ discovery: { ...discovery, matches },
+      next: { action: "confirm-or-register", instruction: "Confirm the authorized file or register it in this project and search again." } });
+    if (matches.length > 1) {
+      return { discovery: { ...discovery, matches }, next: { action: "choose-media-id", instruction: "Confirm one of these project media IDs and retry with that ID." } };
+    }
+    const resource = media[0];
+    if (!resource || resource.sourceKind !== "local-file" || resource.mediaKind !== "video"
+        || !resource.source || !isAbsolute(resource.source) || !resource.sourceDigest) return clarify();
+    selected.set(resource.source, resource.sourceDigest);
+  }
+  return { selected, discovery: { scope, projectId, revision: expectedRevision, queries } };
+}
+
 export async function prepareGuidedCut(input: z.output<typeof guidedSchema>, projects: HeadlessProjectWorkflow,
-  runtime: AgentVideoRuntime, signal: AbortSignal): Promise<HeadlessRoughCutRequest> {
-  const files = await discover(input.sources);
+  runtime: AgentVideoRuntime, signal: AbortSignal) {
+  const resolved = Array.isArray(input.sources)
+    ? { files: await discover(input.sources) }
+    : await resolveIndexedSources(input.sources, projects, signal);
+  if ("next" in resolved && resolved.next) return { discovery: resolved.discovery, next: resolved.next };
+  const files = "files" in resolved ? resolved.files : resolved.selected.keys();
   const projectId = randomUUID();
   const sequenceId = randomUUID();
   const rate = String(input.fps);
@@ -52,7 +99,11 @@ export async function prepareGuidedCut(input: z.output<typeof guidedSchema>, pro
   });
   for (const file of files) {
     signal.throwIfAborted();
-    project = (await projects.registerMedia(projectId, file, project.timeline.revision)).project;
+    const registration = await projects.registerMedia(projectId, file, project.timeline.revision);
+    if ("selected" in resolved && registration.resource.sourceDigest !== resolved.selected.get(file)) {
+      throw new Error("MEDIA_CHANGED: confirm the registered project source and search again");
+    }
+    project = registration.project;
   }
   const snapshot = projectSnapshotFromTimelineIr(project.timeline);
   const plan = await runtime.planRoughCutInProject({ query: input.brief }, snapshot);
@@ -74,12 +125,13 @@ export async function prepareGuidedCut(input: z.output<typeof guidedSchema>, pro
         rationale: rank(media.source) < cues.length ? "Filename cue in brief" : "Registered video in source order" };
     });
   }
-  return { projectId, sequenceId, plan,
+  const request: HeadlessRoughCutRequest = { projectId, sequenceId, plan,
     render: { outputPath: input.videoPath, format: "mp4", width: input.width, height: input.height,
       frameRate: { value: rate, timescale: "1" } },
     fcpxml: { path: input.xmlPath, target: { provider: "final-cut", libraryUid: randomUUID(), eventUid: randomUUID(),
       projectUid: projectId, sequenceUid: sequenceId, ...(input.eventName ? { eventName: input.eventName } : {}) } },
   };
+  return { request, ...("discovery" in resolved ? { discovery: resolved.discovery } : {}) };
 }
 
 /** Keep the publisher's job authoritative. Never infer delivery from a dispatch. */

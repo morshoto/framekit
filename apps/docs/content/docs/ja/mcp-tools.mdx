@@ -1,5 +1,5 @@
 {/* 出荷される MCP ツールスキーマと CLI コマンド定義から自動生成されています。更新するには `pnpm run docs:generate-reference` を実行してください。 */}
-{/* English SHA-256: fa61dd6ca7ced24a8296df67d22ec6d7e1ab7ebb30cd92994f0c7d18afdc18c7 */}
+{/* English SHA-256: 9011c9d114157689ed1ac12f957073cb797de161c70d187ed16e821c76ad8602 */}
 
 ## 利用可能な機能を調べる
 
@@ -3053,7 +3053,7 @@ Execute a reviewed rough cut. For guided previews send only planDigest and appro
 
 ### `headless.rough-cut.preview`
 
-Start with guided for a brief and authorized footage. Creates a fresh local project and registers sources. Review shots, warnings, storyboard and outputs before approval. Or preview an existing digest-bound plan without changing its timeline.
+Start with guided for a brief and authorized footage. Use sources=\{projectId,expectedRevision,queries\} for indexed project footage or an array of authorized local paths. Creates a fresh local project after source selection. Review shots, warnings, storyboard and outputs before approval. Or preview an existing digest-bound plan without changing its timeline.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
