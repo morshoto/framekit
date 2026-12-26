@@ -24,17 +24,10 @@ function legacySchedule(post) {
   };
 }
 
-// Deterministic interleavings. Only "receiver" assumes mandatory mediation
-// at every effect. The other policies are intentionally vulnerable controls.
-export function run(policy, fault) {
-  const receiver = makeReceiver(scope.destination, scope.xmlDigest);
+export function effectGate(receiver, policy, valid) {
   const token = Symbol('one receiver-owned operation');
   let active = false;
   let spent = false;
-  let evidence = proof;
-  const request = { ...scope };
-  const tick = fault === 'expired' ? 20 : 10;
-  const valid = () => decide(request, evidence, tick).eligibility === 'simulation-only';
   function post(kind, source) {
     const approved = source === token;
     const protectedEffect = policy === 'receiver' ||
@@ -50,6 +43,23 @@ export function run(policy, fault) {
   const old = legacySchedule(post);
   active = true;
   receiver.focusSave();
+  return {
+    old, open: () => post('open', token),
+    controlled: () => active && policy === 'receiver' && valid() && receiver.matches(),
+    loseControl: () => { active = false; },
+  };
+}
+
+// Deterministic interleavings. Only "receiver" assumes mandatory mediation
+// at every effect. The other policies are intentionally vulnerable controls.
+export function run(policy, fault) {
+  const receiver = makeReceiver(scope.destination, scope.xmlDigest);
+  let evidence = proof;
+  const request = { ...scope };
+  const tick = fault === 'expired' ? 20 : 10;
+  const valid = () => decide(request, evidence, tick).eligibility === 'simulation-only';
+  const gate = effectGate(receiver, policy, valid);
+  const { old } = gate;
   if (fault === 'stale') request.epoch = 'boot-1/window-7';
   if (fault === 'wrong-target') request.destination = 'other-library';
   if (fault === 'corrupt') evidence = null;
@@ -68,12 +78,12 @@ export function run(policy, fault) {
       if (fault === 'swap-after-check') receiver.apply('replace', 'path-writer');
       if (fault === 'xml-swap') receiver.apply('xml-swap', 'path-writer');
       if (fault !== 'late' && !(policy === 'launch' && fault === 'restored')) old[fault]?.();
-      if (!post('open', token)) return 'inspect-only';
+      if (!gate.open()) return 'inspect-only';
       if (fault === 'crash-after' || fault === 'restart-delegate') return 'terminated';
       if (fault === 'lost-reply') return 'inspect-only';
       if (fault === 'late') old.late();
       if (fault === 'lost-verification' || fault === 'fail-open') {
-        if (fault === 'fail-open') active = false;
+        if (fault === 'fail-open') gate.loseControl();
         evidence = null;
         old.accepted();
       }
