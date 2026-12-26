@@ -10,7 +10,11 @@ import { discover, SdkError } from "../../packages/sdk/src/index.js";
 const exec = promisify(execFile);
 const name = "headless.edit.preview";
 const manifest = { apiVersion: 1, id: "test", requires: [name] } as const;
-const inputSchema = { type: "object", required: ["projectId", "sequenceId", "expectedRevision", "operations"] };
+const inputSchema = { type: "object", properties: {
+  projectId: { type: "string" }, sequenceId: { type: "string" }, operations: { type: "array" },
+  expectedRevision: { type: "object", required: ["id", "sequence", "timestamp"],
+    properties: { id: { type: "string" }, sequence: { type: "integer" }, timestamp: { type: "string" } } },
+}, required: ["projectId", "sequenceId", "expectedRevision", "operations"] };
 
 test("reject unsupported contracts before any tool call", async () => {
   const calls: string[] = [];
@@ -24,7 +28,14 @@ test("reject unsupported contracts before any tool call", async () => {
   for (const version of ["0.3.3", "0.4.0", "0.3.5-beta", "0.3.04", "unknown"]) {
     await assert.rejects(discover(client(version), manifest), { code: "UNSUPPORTED_VERSION" });
   }
-  for (const tools of [[], [{ name, inputSchema: { type: "object", required: ["projectId"] } }]]) {
+  const { properties } = inputSchema;
+  const incompatible = [
+    { ...inputSchema, required: ["projectId"] },
+    { ...inputSchema, properties: { ...properties, operations: { type: "string" } } },
+    { ...inputSchema, properties: { ...properties,
+      expectedRevision: { ...properties.expectedRevision, required: ["digest"] } } },
+  ];
+  for (const tools of [[], ...incompatible.map(inputSchema => [{ name, inputSchema }])]) {
     await assert.rejects(discover(client("0.3.4", tools), manifest), { code: "MISSING_CAPABILITY" });
   }
   await assert.rejects(discover(client(), { ...manifest, apiVersion: 2 }), { code: "UNSUPPORTED_VERSION" });
