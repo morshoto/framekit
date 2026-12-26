@@ -1328,3 +1328,21 @@ test("incomplete speech coverage remains distinct from complete analysis", async
   assert.equal(analysis.find(r => r.capability === "speech")?.outcome, "partial");
   assert.equal(analysis.find(r => r.capability === "metadata")?.outcome, "analyzed");
 });
+
+test("passive headless diagnostics retain failures and identify replaced sources", async () => {
+  const { adapter } = semanticFixture();
+  const snapshot = await adapter.readProject();
+  let runs = 0;
+  const runtime = new AgentVideoRuntime(adapter, {
+    semanticMediaIndexStore: new InMemorySemanticMediaIndexStore(),
+    visualAnalyzer: { analyze: async () => { runs++; throw new Error("ANALYZER_TIMEOUT: private"); } },
+  });
+  await runtime.understandMediaInProject("media-semantic-1", snapshot);
+  const failed = await runtime.planRoughCutInProject({}, snapshot);
+  assert.equal(failed.diagnostics?.readiness.visual, "timeout");
+  assert.equal(failed.diagnostics?.nextAction, "repair_provider");
+  snapshot.media[0]!.sourceDigest = "changed";
+  const replaced = await runtime.planRoughCutInProject({}, snapshot);
+  assert.equal(replaced.diagnostics?.cause, "stale_evidence");
+  assert.equal(runs, 1);
+});

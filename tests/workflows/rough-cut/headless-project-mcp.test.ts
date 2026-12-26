@@ -6110,6 +6110,8 @@ test("workflow discovery checks project inputs and render dependencies during re
   assert.equal(steps.import.status, "blocked");
   assert.equal(steps.nativeEditing.status, "blocked");
   assert.equal(steps.planning.status, "blocked", "no analyzed shots");
+  assert.equal(steps.planning.diagnostics.nextAction, "configure_provider");
+  assert.deepEqual(steps.planning.diagnostics.requirements.silentVisual, ["visual"]);
   assert.equal((await inspect(service, {})).search.status, "unknown");
   assert.equal((await inspect(service, { projectId })).render.status, "unknown");
   assert.equal((await inspect(new HeadlessProjectService(options), workflow)).render.status, "blocked");
