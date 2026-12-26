@@ -3373,6 +3373,10 @@
       "\"source-only post-write analysis cannot verify an occurrence gain edit\""
     ],
     "tests/integration/semantic-media.test.ts": [
+      "\"overlapping provider coverage never repeats a shot\"",
+      "\"invalid scenes cannot support combined visual matches\"",
+      "\"targeted planning validates matching project sources only\"",
+      "\"rejected providers and failed source validation report stale matches\"",
       "\"five adjacent static scenes survive merged coverage and persisted reload\"",
       "\"visual intent overrides conflicting speech while ordinary dialogue stays speech-first\"",
       "\"retrieval cues and untimed fallback cannot confirm an action\"",

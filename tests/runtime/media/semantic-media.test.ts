@@ -1362,3 +1362,53 @@ test("source-relative rational intervals respect measured coverage without mergi
   const plan = await new AgentVideoRuntime(adapter, options).planRoughCut({});
   assert.deepEqual(plan.shots.map(s => s.range), [{ start: 1, end: 2 }, exact, { start: 4, end: 5 }]);
 });
+
+test("overlapping provider coverage never repeats a shot", async () => {
+  const { adapter, options, understanding } = await visualPlanFixture();
+  const record = understanding.analysis.find(r => r.capability === "visual")!;
+  record.provenance!.ranges = [{ start: 5, end: 10 }, { start: 0, end: 7 }];
+  await options.semanticMediaIndexStore.save(understanding);
+  const result = await new AgentVideoRuntime(adapter, options).planRoughCut({});
+  assert.deepEqual(result.shots.map(s => [s.range.start, s.range.end]), [[0, 2], [2, 4], [4, 6], [6, 8], [8, 10]]);
+});
+
+test("invalid scenes cannot support combined visual matches", async () => {
+  const { adapter } = semanticFixture();
+  adapter.replaceMedia({ visual: { scenes: [{ id: "bad", start: 0, end: 5, label: "prep", confidence: 2 }],
+    subjects: [{ id: "action", label: "pour", confidence: 0.8, start: 2, end: 4 }], keyframes: [] } });
+  const runtime = new AgentVideoRuntime(adapter, { visualAnalyzer: new FixtureVisualAnalyzer() });
+  await runtime.understandMedia("media-semantic-1");
+  assert.deepEqual((await runtime.planRoughCut({ scene: "prep", subject: "pour" })).shots, []);
+});
+
+test("targeted planning validates matching project sources only", async () => {
+  const { adapter, options, understanding } = await visualPlanFixture();
+  const unrelated = structuredClone(understanding);
+  unrelated.sourceIdentity.mediaId = unrelated.mediaId = "outside-project";
+  unrelated.sourceIdentity.sourceDigest = "sha256:other";
+  await options.semanticMediaIndexStore.save(unrelated);
+  const calls: string[] = [];
+  const speechAnalyzer = Object.assign(new FixtureSpeechAnalyzer(), {
+    async validateSource({ media }: { media: MediaContext }) { calls.push(media.mediaId); },
+  });
+  const runtime = new AgentVideoRuntime(adapter, { ...options, speechAnalyzer });
+  await runtime.planRoughCut({ scene: "missing" });
+  assert.deepEqual(calls, []);
+  await runtime.planRoughCut({ scene: "pour" });
+  assert.deepEqual(calls, ["media-semantic-1"]);
+});
+
+test("rejected providers and failed source validation report stale matches", async () => {
+  const { adapter, options } = await visualPlanFixture();
+  const changed = new FixtureVisualAnalyzer();
+  changed.descriptor.version = "2";
+  const failing = Object.assign(new FixtureSpeechAnalyzer(), {
+    async validateSource() { throw new Error("offline"); },
+  });
+  for (const override of [{ visualAnalyzer: changed }, { speechAnalyzer: failing }]) {
+    const runtime = new AgentVideoRuntime(adapter, { ...options, ...override });
+    const plan = await runtime.planRoughCut({ scene: "pour" });
+    assert.deepEqual(plan.shots, []);
+    assert.equal(plan.candidateDiagnostics?.rejected.stale, 1);
+  }
+});
