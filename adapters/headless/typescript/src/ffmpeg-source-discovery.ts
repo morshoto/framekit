@@ -155,7 +155,7 @@ function summarize(samples: Sample[], sourceDigest: string, duration: number) {
       contrast: group[Math.floor(group.length / 2)]!.contrast };
   });
   const complete = ranges.length === 1 && ranges[0]!.start === 0 && ranges[0]!.end === duration;
-  const status = complete ? "complete" : frames.length ? "partial" : "unavailable";
+  const status: "complete" | "partial" | "unavailable" = complete ? "complete" : frames.length ? "partial" : "unavailable";
   return { status, coverage: { frames: observed.size, ranges }, intervals, frames };
 }
 
@@ -174,14 +174,16 @@ export async function discoverSourceIntervals(source: MediaSourceIdentity, optio
   await verifyLocalMediaSource(source, signal);
   const sourceDigest = source.sourceDigest!.replace(/^sha256:/, "");
   const path = resolve(source.source);
-  const input = ["-protocol_whitelist", "file,pipe", "-max_alloc", "67108864"];
-  const probe = await run(options.ffprobePath ?? (process.env.FFPROBE_BIN || "ffprobe"), [
+  // A playlist would bind the digest of a manifest to images from other files.
+  const input = ["-protocol_whitelist", "file", "-max_alloc", "67108864", "-format_whitelist",
+    "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpegts,mpeg,flv,ogg,mxf,asf,wav,mp3,flac,aac"];
+  const probe = await Promise.resolve().then(() => run(options.ffprobePath ?? (process.env.FFPROBE_BIN || "ffprobe"), [
     "-v", "error", ...input, "-show_entries",
     "stream=index,codec_type,time_base,start_pts,duration_ts,avg_frame_rate,r_frame_rate,nb_frames:stream_disposition=attached_pic:stream_side_data=rotation:stream_tags=rotate:format=duration,start_time",
     "-of", "json", path,
-  ], { signal, maxBuffer: 1024 * 1024, killSignal: "SIGKILL" }).catch((error: NodeJS.ErrnoException) => {
+  ], { signal, maxBuffer: 1024 * 1024, killSignal: "SIGKILL" })).catch((error: NodeJS.ErrnoException) => {
     signal.throwIfAborted();
-    if (error.code === "ENOENT") throw new Error("DEPENDENCY_MISSING: install ffprobe on PATH");
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") throw new Error("DEPENDENCY_MISSING: install ffprobe on PATH");
     throw new Error("MEDIA_PROBE_FAILED: check the source and ffprobe installation");
   });
   const { streams = [], format } = JSON.parse(probe.stdout) as {
@@ -216,14 +218,15 @@ export async function discoverSourceIntervals(source: MediaSourceIdentity, optio
         decoded.push(...samples(output.stdout, log, video, metadata.durationTicks, size, offset));
       } catch (error) {
         options.signal?.throwIfAborted();
-        if ((error as NodeJS.ErrnoException).code === "ENOENT") throw new Error("DEPENDENCY_MISSING: install ffmpeg on PATH");
+        if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) throw new Error("DEPENDENCY_MISSING: install ffmpeg on PATH");
         if (deadline.aborted) break;
         limitations.push("FFmpeg could not measure a window. Check source integrity and filter support.");
       }
     }
   }
   if (deadline.aborted) limitations.push("Sampling deadline reached.");
-  await verifyLocalMediaSource(source, options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(10000)]) : AbortSignal.timeout(10000));
+  const verification = AbortSignal.timeout(10_000);
+  await verifyLocalMediaSource(source, options.signal ? AbortSignal.any([options.signal, verification]) : verification);
   // Reordered VFR packets can extend past the container duration.
   for (const frame of decoded) metadata.durationTicks = Math.max(metadata.durationTicks, frame.end);
   return { sourceDigest, provider, metadata, limitations, ...summarize(decoded, sourceDigest, metadata.durationTicks) };
