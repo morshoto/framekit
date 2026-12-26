@@ -79,7 +79,7 @@ function argumentsFor(request: PreviewRequest) {
 }
 
 function parse(result: unknown): PreviewResult {
-  if (record(result) && result.isError) throw new SdkError("TOOL_ERROR");
+  if (record(result) && result.isError) throw new SdkError("TOOL_ERROR", result);
   if (record(result) && Array.isArray(result.content)) {
     const item = result.content.find(entry => entry?.type === "text");
     if (text(item?.text)) {
@@ -109,9 +109,19 @@ function matchesObject(schema: unknown, fields: Record<string, string>) {
     });
 }
 
+// The public MCP schema currently exposes an unconstrained array (items: {}).
+// Fail closed on new validation keywords until their semantics are supported.
+function supportsOperations(schema: unknown) {
+  if (!record(schema) || schema.type !== "array") return false;
+  const { items } = schema;
+  return Object.keys(schema).every(key => ["type", "items", "title", "description"].includes(key))
+    && (items === undefined || items === true || (record(items) && Object.keys(items).length === 0));
+}
+
 function supportsPreview(schema: unknown) {
   return matchesObject(schema, { projectId: "string", sequenceId: "string", expectedRevision: "object", operations: "array" })
     && record(schema) && record(schema.properties)
+    && supportsOperations(schema.properties.operations)
     && matchesObject(schema.properties.expectedRevision, { id: "string", sequence: "integer", timestamp: "string" });
 }
 
