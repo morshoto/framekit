@@ -52,9 +52,12 @@ export function verifyDependencyNotices(inputs, actual) {
 }
 
 export async function buildBundle(directory) {
-  const { name, version, engines } = read("package.json");
+  const { name, version, engines, license } = read("package.json");
   const identity = read("dist-package/apps/mcp-server/src/build-identity.json");
   if (identity.version !== version || !/^\d+\.\d+\.\d+$/.test(version)) throw new Error("Invalid build version");
+  const commit = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+  if (identity.commit !== commit) throw new Error("MCPB: rebuild package for " + commit);
+  if (!license) throw new Error("MCPB: missing root license");
   const result = await build({
     entryPoints: ["scripts/mcpb/start.mjs"], bundle: true, write: false, metafile: true,
     platform: "node", format: "esm", target: "node20", charset: "utf8",
@@ -66,7 +69,8 @@ export async function buildBundle(directory) {
     banner: { js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);' },
   });
   const manifest = {
-    manifest_version: "0.3", name: "framekit", display_name: "Framekit", version,
+    manifest_version: "0.3", name: "framekit", display_name: "Framekit", version, license,
+    homepage: "https://github.com/morshoto/framekit/tree/" + commit,
     description: "Headless editing. Review each tool request. Reads local files, writes project state and exports, and runs FFmpeg and ffprobe. No native Final Cut writes.",
     author: { name: "Framekit contributors" },
     tools_generated: true,
@@ -88,7 +92,7 @@ export async function buildBundle(directory) {
     "manifest.json": json(manifest),
     "server/main.mjs": result.outputFiles[0].text,
     "server/build-identity.json": json(identity),
-    "server/package.json": json({ name, version, engines, type: "module" }),
+    "server/package.json": json({ name, version, engines, license, type: "module" }),
     "THIRD-PARTY-NOTICES.txt": dependencies(result.metafile.inputs),
   };
   for (const text of Object.values(entries)) inspectText(text);
