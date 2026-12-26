@@ -17,18 +17,22 @@ printed by the guard before retrying.
 
 ## Contribution rights
 
-**Proposal pending maintainer approval.** Check the [license map tracking
-issue](https://github.com/morshoto/framekit/issues/1251) before submitting.
-There is no approved map yet. Leave affected changes in draft until the
-maintainer confirms the terms for every path. A proposed license grants no rights.
+Check the [license map and approval status](https://github.com/morshoto/framekit/issues/1251)
+before submitting. The [initial path map](https://github.com/morshoto/framekit/blob/a1f3e7ceff842df36cf862e922565604923b5e8a/NOTICE)
+lists original runtime, CLI, MCP server and listed TypeScript adapter code
+under AGPL-3.0-only. It excludes the Swift bridge, plugins and documentation
+and gives no independent SDK grant. Use the approved `NOTICE` and exceptions
+for the target revision. If the map is pending, a path is excluded or its terms are
+unclear, keep the PR in draft until the owner confirms applicable terms.
+A proposed license grants no rights.
 
-Under this proposal you offer your new work under the same terms Framekit
+By submitting, you offer your new work under the same terms Framekit
 uses to distribute that path. Copyright stays with its owner. Confirm that
 you can make that offer, including employer or client permission where
 needed. Each coauthor confirms their own part. Prior contributions and
 historical consent stay with #1251. No retroactive sign-off is requested.
 
-We propose manual review without mandatory [DCO](https://developercertificate.org/)
+We use manual review without mandatory [DCO](https://developercertificate.org/)
 sign-off or a CLA. This avoids per-commit paperwork but requires reviewers to
 check origin on every PR. A DCO records origin and authority to submit. It
 does not grant extra relicensing rights. A CLA could negotiate additional
@@ -36,9 +40,9 @@ rights but would require separate approval and agreement management.
 
 | Example | What to check before review |
 | --- | --- |
-| Original timeline fix in `packages/runtime` | Confirm authorship and the core entry in #1251. Check MCP and adapter paths separately, especially vendor code. |
-| New [SDK](https://github.com/morshoto/framekit/issues/1256) helper | Ask the SDK maintainer to confirm independent authorship and the SDK entry. Keep copied runtime code out. Check standalone examples separately. |
-| Documentation or translation | Check the docs entry and the source text, snippets and screenshots individually. |
+| Original timeline fix in `packages/runtime` | Confirm authorship. If the approved core entry specifies AGPL-3.0-only, offer the patch under AGPL-3.0-only. Check MCP and adapter paths separately, especially vendor code. |
+| New [SDK](https://github.com/morshoto/framekit/issues/1256) helper | Ask the SDK maintainer to confirm independent authorship and the SDK entry. Keep copied runtime code out. Use Apache-2.0 only if separately approved for that path. Check standalone examples separately. |
+| Documentation or translation | The core grant does not cover excluded docs. Confirm separate terms for the text, snippets and screenshots. |
 | External clip | For the [CC0 sample](https://commons.wikimedia.org/wiki/File:Sample_Flash_Animation.webm), retain the source and CC0 designation. For each new asset list creator, public source, terms, edits and required credit. Check audio separately. |
 
 For third-party material preserve notices and verify permission to modify
@@ -60,25 +64,28 @@ updated diff and credits, then record only the decision and scope in the PR.
 
 ## Contribution rights (JA)
 
-**貢献時の権利確認（メンテナー承認前の案）**。
+**貢献時の権利確認**
 提出前に[ライセンス対応表の進捗](https://github.com/morshoto/framekit/issues/1251)を確認してください。
-承認済みの対応表はまだありません。全パスの条件が確定するまで該当 PR はドラフトのままにしてください。
+[初回の対応表](https://github.com/morshoto/framekit/blob/a1f3e7ceff842df36cf862e922565604923b5e8a/NOTICE)では、
+ランタイム、CLI、MCP サーバー、記載された TypeScript アダプターの独自コードが AGPL-3.0-only の対象です。
+Swift ブリッジ、プラグイン、文書は対象外で、独立 SDK への許諾もありません。
+対象リビジョンの承認済み `NOTICE` と例外を確認します。対応表が未承認の場合や、対象外または条件不明のパスがある場合は、所有者が条件を確認するまで PR をドラフトのままにしてください。
 候補のライセンスだけでは利用許諾は成立しません。
 
-本案では、新規の貢献を対象パスの配布条件と同じ条件で提供します。著作権は権利者に残ります。
+新規の貢献は、提出時に対象パスの配布条件と同じ条件で提供します。著作権は権利者に残ります。
 必要に応じて勤務先や委託元の許可を得て、共著者も各自の担当分を確認してください。
 過去の貢献への同意は #1251 で扱い、遡って署名を求めません。
 
-[DCO](https://developercertificate.org/) による署名や CLA を必須とせず、手動で確認する案です。
+[DCO](https://developercertificate.org/) による署名や CLA を必須とせず、手動で確認します。
 コミットごとの手間は減りますが、レビュー担当者は毎回出所を確認します。
 DCO は出所と提出権限の証明で、追加の再ライセンス権を与えるものではありません。
 CLA で追加の権利を取り決める場合は、別途承認と契約管理が必要です。
 
 | 例 | レビュー前の確認事項 |
 | --- | --- |
-| `packages/runtime` のタイムライン修正 | 自作であることと #1251 のコアの条件を確認します。MCP、アダプター、特にベンダーのコードは個別に確認します。 |
-| [SDK](https://github.com/morshoto/framekit/issues/1256) の関数追加 | ランタイムから転載せず、独自実装であることと SDK の条件を SDK 担当者に確認します。単体のサンプルは別に扱います。 |
-| ドキュメントや翻訳 | 文書の条件に加え、原文、コード例、画面画像を個別に確認します。 |
+| `packages/runtime` のタイムライン修正 | 自作であることを確認し、承認済みのコアの条件が AGPL-3.0-only なら同じ条件で提供します。MCP、アダプター、特にベンダーのコードは個別に確認します。 |
+| [SDK](https://github.com/morshoto/framekit/issues/1256) の関数追加 | ランタイムから転載せず、独自実装であることと SDK の条件を SDK 担当者に確認します。Apache-2.0 は対象パスで別途承認された場合に限ります。単体のサンプルは別に扱います。 |
+| ドキュメントや翻訳 | 対象外の文書にコアの条件は適用されません。原文、コード例、画面画像の条件を個別に確認します。 |
 | 外部映像 | [CC0 のサンプル](https://commons.wikimedia.org/wiki/File:Sample_Flash_Animation.webm)には出典と CC0 表示を残します。新しい素材ごとに作者、公開元、条件、変更点、必要なクレジットを明記し、音声も別途確認します。 |
 
 第三者の素材は権利表示を残し、改変と再配布の許可を確認してください。公開されているだけでは不十分です。
