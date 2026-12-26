@@ -7,6 +7,7 @@ import type {
   SpeechSegment,
   SpeechWord,
 } from "../domain/media.js";
+import { mergeRanges } from "./usable-ranges.js";
 import { sameMediaSourceIdentity } from "../domain/media.js";
 import type { ContextRevision, TimeRange } from "../domain/primitives.js";
 
@@ -115,6 +116,12 @@ function intersect(item: TimeRange, bound: TimeRange, duration?: number, request
   return { start, end, ...(exact ? { startTime: exact.startTime, durationTime: exact.durationTime } : {}) };
 }
 
+function validObservation(item: Partial<TimeRange> & { confidence?: number }): boolean {
+  return item.start !== undefined && item.end !== undefined && item.end > item.start
+    && Number.isFinite(item.start) && Number.isFinite(item.end)
+    && (item.confidence === undefined || (Number.isFinite(item.confidence) && item.confidence >= 0 && item.confidence <= 1));
+}
+
 function visualCandidates(entry: MediaIndexEntry, request: RoughCutPlanRequest, terms: string[], rejected: Rejections) {
   if (!entry.visual) return [];
   const provenance = entry.analysis.find(record => record.capability === "visual" && record.status === "analyzed")?.provenance;
@@ -127,10 +134,10 @@ function visualCandidates(entry: MediaIndexEntry, request: RoughCutPlanRequest, 
   const subject = request.subject?.trim().toLowerCase();
   // A combined filter requires both observations at the same source time.
   const scenes = scene && subject
-    ? entry.visual.scenes.filter(item => item.label?.trim().toLowerCase() === scene)
+    ? entry.visual.scenes.filter(item => validObservation(item) && item.label?.trim().toLowerCase() === scene)
     : undefined;
-  const bounds = entry.semantic.usableRanges.flatMap(bound => provenance.ranges.length
-    ? provenance.ranges.flatMap(coverage => intersect(bound, coverage) ?? []) : [bound]);
+  const bounds = mergeRanges(entry.semantic.usableRanges.flatMap(bound => provenance.ranges.length
+    ? provenance.ranges.flatMap(coverage => intersect(bound, coverage) ?? []) : [bound]));
   const authorized = scenes ? bounds.flatMap(bound => scenes.flatMap(item => intersect(item, bound) ?? [])) : bounds;
   const observations = [
     ...entry.visual.scenes.map(item => ({ kind: "scene" as const, item })),
@@ -146,8 +153,7 @@ function visualCandidates(entry: MediaIndexEntry, request: RoughCutPlanRequest, 
       rejected.noMatch++;
       continue;
     }
-    if (start === undefined || end === undefined || !Number.isFinite(start) || !Number.isFinite(end)
-      || (confidence !== undefined && (!Number.isFinite(confidence) || confidence < 0 || confidence > 1))) {
+    if (start === undefined || end === undefined || !validObservation(item)) {
       rejected.noRange++;
       continue;
     }

@@ -33,6 +33,7 @@ import { ContextEngine } from "../context/context-engine.js";
 import { ProjectService } from "./project-service.js";
 import type { RuntimeOptions } from "./runtime-options.js";
 import { CapabilityUnavailableError } from "../domain/capabilities.js";
+import { mergeRanges } from "../planning/usable-ranges.js";
 import { planRoughCut } from "../planning/rough-cut.js";
 import { bindSpeechAnalysis } from "../speech/analysis.js";
 import { mapSpeechAnalysisToOccurrence } from "../speech/mapping.js";
@@ -275,7 +276,7 @@ export class MediaAnalysisService {
 
   public async indexMedia(query: MediaIndexQuery = {}): Promise<MediaIndexEntry[]> {
     const project = await this.project.inspectProject();
-    const current = await this.indexFromProject(project, query);
+    const current = await this.validIndexEntries(this.projectIndexEntries(project, query), project);
     const persisted = await this.persistedIndexEntries(query, project);
     return mergeIndexEntries(persisted, current).map(({ visual: _visual, ...entry }) => entry);
   }
@@ -287,19 +288,27 @@ export class MediaAnalysisService {
 
   public async planRoughCutInProject(request: RoughCutPlanRequest, project: ProjectSnapshot): Promise<RoughCutPlan> {
     const { maxShots: _maxShots, ...query } = request;
-    const current = await this.indexFromProject(project, {});
-    const persisted = await this.persistedIndexEntries({}, project);
-    const projectMedia = project.media.map(sourceIdentityOf);
-    const matchingPersisted = persisted.filter((entry) => projectMedia.some((source) =>
-      sameMediaSourceIdentity(source, entry.sourceIdentity)));
-    const entries = mergeIndexEntries(matchingPersisted, current);
-    const matches = (entry: MediaIndexEntry) => matchesMediaIndexQuery(entry, query);
-    const filtered = mergeIndexEntries(matchingPersisted.filter(matches), current.filter(matches));
+    const sources = new Map(project.media.map(media => [media.mediaId, sourceIdentityOf(media)]));
+    const current = this.projectIndexEntries(project, query);
+    const stored = await this.options.semanticMediaIndexStore?.list() ?? [];
+    let stale = 0;
+    const persisted = stored.flatMap(record => {
+      const source = sources.get(record.sourceIdentity.mediaId);
+      if (!source || !matchesMediaIndexQuery(record, query)) return [];
+      if (!record.sourceIdentity.sourceDigest?.trim() || !sameMediaSourceIdentity(source, record.sourceIdentity)
+        || !sourceAudioIsReusable(record) || !sourceSpeechIsReusable(record, record.analysisRevision, project)) {
+        stale++;
+        return [];
+      }
+      return [understandingToIndexEntry(record)];
+    });
+    // Provider validation may hash source files and models. Only validate eligible records.
+    const validCurrent = await this.validIndexEntries(current, project);
+    const validPersisted = await this.validIndexEntries(persisted, project);
+    stale += current.length - validCurrent.length + persisted.length - validPersisted.length;
+    const filtered = mergeIndexEntries(validPersisted, validCurrent);
     return planRoughCut(filtered, project.revision, request, {
-      inputCount: project.media.length,
-      indexedCount: entries.length,
-      stale: persisted.filter(entry => !matchingPersisted.includes(entry)
-        && projectMedia.some(source => source.mediaId === entry.sourceIdentity.mediaId)).length,
+      inputCount: project.media.length, indexedCount: sources.size, stale,
     });
   }
 
@@ -473,8 +482,8 @@ export class MediaAnalysisService {
     return valid;
   }
 
-  private async indexFromProject(project: ProjectSnapshot, query: MediaIndexQuery): Promise<MediaIndexEntry[]> {
-    const entries = project.media
+  private projectIndexEntries(project: ProjectSnapshot, query: MediaIndexQuery): MediaIndexEntry[] {
+    return project.media
       .map((media) => ({
         sourceIdentity: sourceIdentityOf(media),
         semantic: media.semantic ?? emptySemanticDescription(),
@@ -496,7 +505,6 @@ export class MediaAnalysisService {
         ...(media.analysisRevision ? { analysisRevision: media.analysisRevision } : {}),
       }))
       .filter((entry) => matchesMediaIndexQuery(entry, query));
-    return this.validIndexEntries(entries, project);
   }
 
   public async reanalyzeAffectedRanges(
@@ -780,23 +788,6 @@ function encompassingRange(ranges: TimeRange[]): TimeRange {
     start: Math.min(...ranges.map((range) => range.start)),
     end: Math.max(...ranges.map((range) => range.end)),
   };
-}
-
-function mergeRanges(ranges: TimeRange[]): TimeRange[] {
-  const merged: TimeRange[] = [];
-  for (const range of [...ranges].sort((left, right) => left.start - right.start || left.end - right.end)) {
-    const previous = merged[merged.length - 1];
-    if (!previous || range.start > previous.end) {
-      merged.push(structuredClone(range));
-      continue;
-    }
-    if (range.end > previous.end) {
-      previous.end = range.end;
-      delete previous.startTime;
-      delete previous.durationTime;
-    }
-  }
-  return merged;
 }
 
 function sameDescriptor(left: AnalyzerDescriptor, right: AnalyzerDescriptor): boolean {
@@ -1166,7 +1157,7 @@ function emptySemanticDescription(): MediaSemanticDescription {
   };
 }
 
-function matchesMediaIndexQuery(entry: MediaIndexEntry, query: MediaIndexQuery): boolean {
+function matchesMediaIndexQuery(entry: Pick<MediaIndexEntry, "sourceIdentity" | "semantic" | "speech" | "analysis">, query: MediaIndexQuery): boolean {
   const terms = query.query?.trim().toLowerCase().split(/\s+/u).filter(Boolean) ?? [];
   const values = [
     entry.sourceIdentity.mediaId,
@@ -1192,7 +1183,7 @@ function matchesMediaIndexQuery(entry: MediaIndexEntry, query: MediaIndexQuery):
   return true;
 }
 
-function indexEntryRanges(entry: MediaIndexEntry): TimeRange[] {
+function indexEntryRanges(entry: Pick<MediaIndexEntry, "semantic" | "speech">): TimeRange[] {
   const speechRanges = entry.speech?.vadSegments
     ?.filter((segment) => segment.kind === "speech")
     .map(({ start, end }) => ({ start, end }))
