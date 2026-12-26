@@ -1335,3 +1335,30 @@ test("replaced source cannot supply persisted shots", async () => {
   assert.deepEqual(plan.shots, []);
   assert.deepEqual(plan.diagnostics?.missingActions, ["pour"]);
 });
+
+test("combined scene and subject require overlapping support inside provider coverage", async () => {
+  const { adapter } = semanticFixture();
+  adapter.replaceMedia({ visual: {
+    scenes: [{ id: "prep", label: "prep", start: 0, end: 5 }],
+    subjects: [{ id: "pour", label: "pour", confidence: 0.7, start: 2, end: 8 }],
+    keyframes: [],
+  } });
+  const runtime = new AgentVideoRuntime(adapter, { visualAnalyzer: new FixtureVisualAnalyzer() });
+  await runtime.understandMedia("media-semantic-1");
+  const plan = await runtime.planRoughCut({ scene: "prep", subject: "pour" });
+  assert.deepEqual(plan.shots.map(s => s.range), [{ start: 2, end: 5 }]);
+  assert.deepEqual(plan.diagnostics?.missingActions, []);
+  assert.equal((await runtime.planRoughCut({ scene: "prep", subject: "pour", range: { start: 6, end: 7 } })).shots.length, 0);
+});
+
+test("source-relative rational intervals respect measured coverage without merging adjacent cuts", async () => {
+  const { adapter, options, understanding } = await visualPlanFixture();
+  const visual = understanding.analysis.find(record => record.capability === "visual")!;
+  const exact = { start: 2, end: 4, startTime: { value: "2000", timescale: "1000" },
+    durationTime: { value: "2000", timescale: "1000" } };
+  Object.assign(understanding.visual!.scenes[1]!, exact);
+  visual.provenance!.ranges = [{ start: 1, end: 5 }];
+  await options.semanticMediaIndexStore.save(understanding);
+  const plan = await new AgentVideoRuntime(adapter, options).planRoughCut({});
+  assert.deepEqual(plan.shots.map(s => s.range), [{ start: 1, end: 2 }, exact, { start: 4, end: 5 }]);
+});

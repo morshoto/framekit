@@ -6033,6 +6033,7 @@ test("visual shot review ranks repeated scenes and preserves selected frames thr
     assert.equal(ordinary.diagnostics.rejected.duplicate, 1);
     const ordinaryPreview = payload(await call("headless.rough-cut.preview", { ...request, plan: ordinary }));
     assert.equal(ordinaryPreview.storyboard.samples.length, 2);
+    assert.deepEqual(ordinaryPreview.provenance[0].visualEvidence, ordinary.shots[0].visualEvidence);
     const previewResult = await call("headless.rough-cut.preview", request);
     const preview = payload(previewResult);
     const sample = preview.storyboard.samples[0];
