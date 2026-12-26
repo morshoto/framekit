@@ -86,7 +86,12 @@ test('manual inspection verifies the pinned candidate before permitting a mode',
   const version = {name:'@morshoto/framekit',version:'0.3.3',gitHead:valid.expected_sha,
     dist:{integrity:'sha512-'+'a'.repeat(86)+'==',attestations:{provenance:{predicateType:'https://slsa.dev/provenance/v1'}}}};
   const doc = {name:version.name,versions:{'0.3.3':version},'dist-tags':{latest:'0.3.3'}};
-  assert.equal(registryState(target,doc),'published');
+  assert.equal(registryState(target,doc,{}),'published');
+  const metadata = { license: 'AGPL-3.0-only', dependencies: { example: '1.2.3' } };
+  const published = { ...doc, versions: { '0.3.3': { ...version, ...metadata } } };
+  assert.equal(registryState(target,published,metadata),'published');
+  assert.throws(() => registryState(target,doc,metadata), /npm.*license/);
+  assert.throws(() => registryState(target,published,{...metadata, dependencies:{}}), /npm.*dependencies/);
   assert.equal(registryState({...target,tag:'v0.3.2'},doc),'absent');
   assert.throws(() => registryState({...target,sha:'f'.repeat(40)},doc),/RECOVERY_CONFLICT/);
   assert.throws(() => registryState(target,{}),/RECOVERY_REGISTRY/);
