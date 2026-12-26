@@ -3,6 +3,7 @@ import { deliveryGuidance, PublishPreflightError, readinessGuidance, withDeliver
 import { localCapabilities } from "./workflow-capabilities.js";
 import { freshProjectReadiness, passiveWorkflow, recoveryBlocked } from "./fresh-project-readiness.js";
 import { revisionValueSchema } from "./revision-schema.js";
+import { FrameReviews, type ReviewHost } from "./frame-review.js";
 import { guidedSchema, prepareGuidedCut, publishProgress } from "./guided-rough-cut.js";
 import { prepareCaptionOperations } from "./caption-conflict.js";
 import { HeadlessSessionEvidenceLedger } from "./headless-session-evidence.js";
@@ -1122,6 +1123,7 @@ export interface McpServerOptions {
   materializationDirectory?: string;
   sessionMaterializationPublisher?: SessionMaterializationPublisher;
   headlessProjects?: HeadlessProjectWorkflow;
+  frameReview?: ReviewHost;
   headlessBriefs?: HeadlessCreativeBriefService;
   headlessDecisionPlans?: HeadlessDecisionPlanService;
   analysisEvidence?: { index: SemanticMediaIndexStore; artifacts: AnalysisArtifactStore;
@@ -2008,6 +2010,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     }
   });
 
+  const frames = options.frameReview && options.headlessProjects ? new FrameReviews(options.headlessProjects, options.frameReview) : undefined;
   const storyboardPages = new Map<string, {
     request: HeadlessRoughCutRequest; planDigest: string; offset: number; expiresAt: number;
   }>();
@@ -2024,7 +2027,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
         throw new Error("HEADLESS_STORYBOARD_EXPIRED: preview the plan again in this session");
       }
       const prepared = "guided" in input
-        ? await prepareGuidedCut(input.guided, projects, runtime, extra.mcpReq.signal)
+        ? await prepareGuidedCut(input.guided, projects, runtime, extra.mcpReq.signal, frames)
         : { request: page?.request ?? input as unknown as HeadlessRoughCutRequest };
       if ("next" in prepared) return jsonResult(prepared);
       const { request } = prepared;
@@ -2043,6 +2046,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
         reviews.set(preview.planDigest, { request, targetLibraryPath: input.guided.targetLibraryPath });
         Object.assign(preview, {
           projectId: request.projectId, sequenceId: request.sequenceId,
+          ...("analysis" in prepared ? { analysis: prepared.analysis, verifiedContent: prepared.verifiedContent, missingActions: prepared.missingActions } : {}),
           ...("discovery" in prepared ? { discovery: prepared.discovery } : {}),
           progress: `Review ${preview.plan.shots.length} shots and both outputs. No edits applied.`,
           next: { tool: "headless.rough-cut.execute", arguments: { planDigest: preview.planDigest },
