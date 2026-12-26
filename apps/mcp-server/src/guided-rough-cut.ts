@@ -131,7 +131,7 @@ export async function prepareGuidedCut(input: z.output<typeof guidedSchema>, pro
       } catch (error) {
         signal.throwIfAborted();
         const code = error instanceof Error ? error.message.split(":")[0] : "";
-        if (!["DEPENDENCY_MISSING", "MEDIA_PROBE_FAILED", "TimeoutError"].includes(code!)) throw error;
+        if (!["DEPENDENCY_MISSING", "MEDIA_PROBE_FAILED", "VISUAL_TIMEOUT"].includes(code!)) throw error;
         analysis.push({ mediaId: media.mediaId, outcomes, status: "unavailable", code, nextAction: "Check FFmpeg and ffprobe, then retry discovery." });
       }
     } else {

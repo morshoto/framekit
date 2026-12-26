@@ -40,7 +40,7 @@ import { HeadlessDecisionPlanService } from "./headless-decision-plan.js";
 import { projectSnapshotFromTimelineIr } from "./headless-project-snapshot.js";
 import { createCanonicalSessionChangeSource } from "./headless-sessions.js";
 import { createCanonicalNativeSnapshotReader } from "./canonical-native-snapshot.js";
-import { discoverSourceIntervals, FfmpegMediaMetadataProbe, FfmpegRenderVerifier, FfmpegTimelineRenderer, FfmpegStoryboardRenderer, FfmpegRenderFrameExtractor, inspectSourceSignal, readMusicLevels } from "@framekit/headless-renderer";
+import { discoveryIdentity, discoverSourceIntervals, FfmpegMediaMetadataProbe, FfmpegRenderVerifier, FfmpegTimelineRenderer, FfmpegStoryboardRenderer, FfmpegRenderFrameExtractor, inspectSourceSignal, readMusicLevels } from "@framekit/headless-renderer";
 import { shouldConfigureFinalCutProjectPublisher } from "./final-cut-runtime-config.js";
 import { resolveTelemetryEditorMode, resolveTelemetryInstallChannel } from "./telemetry.js";
 import { FRAMEKIT_VERSION } from "./version.js";
@@ -400,7 +400,7 @@ const server = createMcpServer(runtime, {
   frameReview: {
     directory: join(framekitStateDirectory, "visual-reviews"),
     sharing: process.env.FRAMEKIT_VISUAL_REVIEW === "agent" ? "agent" : "local-review",
-    discover: discoverSourceIntervals,
+    discover: discoverSourceIntervals, identity: discoveryIdentity,
   },
   headlessBriefs: new HeadlessCreativeBriefService({
     openProject: (projectId) => headlessProjects.open(projectId),

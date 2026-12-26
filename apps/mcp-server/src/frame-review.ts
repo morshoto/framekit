@@ -26,6 +26,7 @@ export interface ReviewHost {
   directory: string;
   sharing: "agent" | "local-review";
   discover(source: MediaSourceIdentity, options: { signal: AbortSignal; targetSeconds?: number }): Promise<Evidence>;
+  identity?(): Promise<string>;
   now?: () => number;
 }
 
@@ -61,13 +62,20 @@ export class FrameReviews {
 
   async evidence(target: ReviewTarget, signal: AbortSignal) {
     const source = await registeredVideo(this.projects, target, signal);
-    const key = JSON.stringify([target.projectId, target.expectedRevision, source, target.targetSeconds]);
+    const provider = await this.host.identity?.();
+    const key = JSON.stringify([target.projectId, target.expectedRevision, source, target.targetSeconds, provider]);
     const now = this.host.now?.() ?? Date.now();
     const cached = this.cache.get(key);
     if (cached && cached.expires > now) return cached.evidence;
-    const evidence = await this.host.discover(source, { signal, targetSeconds: target.targetSeconds });
+    const evidence = await this.host.discover(source, { signal, targetSeconds: target.targetSeconds }).catch(error => {
+      signal.throwIfAborted();
+      if (error instanceof Error && error.name === "TimeoutError") {
+        throw new Error("VISUAL_TIMEOUT: retry with a specific targetSeconds");
+      }
+      throw error;
+    });
     signal.throwIfAborted();
-    if (!isDeepStrictEqual(source, await registeredVideo(this.projects, target, signal))
+    if (provider !== await this.host.identity?.() || !isDeepStrictEqual(source, await registeredVideo(this.projects, target, signal))
       || evidence.sourceDigest !== source.sourceDigest!.replace(/^sha256:/, "")) {
       throw new Error("VISUAL_STALE: source changed during discovery");
     }
@@ -84,13 +92,13 @@ export class FrameReviews {
   private readonly proposals = new Map<string, { projectId: string; sequenceId: string; plan: RoughCutPlan; expires: number }>();
   private readonly reviewed = new Map<string, ReviewTarget[]>();
 
-  private service(target: ReviewTarget, signal: AbortSignal) {
+  private service(target: ReviewTarget, signal: AbortSignal, pinned?: Evidence) {
     const { directory, sharing, now } = this.host;
     return new VisualObservationService({
       directory, now,
       load: async () => ({ projectId: target.projectId, revision: target.expectedRevision,
         source: await registeredVideo(this.projects, target, signal), access: { kind: sharing, reviewerId: "framekit-mcp" } }),
-      discover: () => this.evidence(target, signal),
+      discover: async () => pinned ?? this.evidence(target, signal),
     });
   }
 
@@ -101,26 +109,28 @@ export class FrameReviews {
     const now = this.host.now?.() ?? Date.now();
     const prior = cursor ? this.pages.get(cursor) : undefined;
     if (cursor && (!prior || prior.expires <= now)) throw new Error("VISUAL_EXPIRED: request a fresh first page");
-    const service = this.service(target, signal);
+
     const scope = JSON.stringify([projectId, expectedRevision]);
     if (observation || replan) {
       const targets = [...(this.reviewed.get(scope) ?? [])];
       if (!targets.some(item => isDeepStrictEqual(item, target))) targets.push(target);
       if (targets.length > 128) throw new Error("VISUAL_LIMIT: use a smaller review set");
-      if (observation) await service.submit(observation);
+      if (observation) await this.service(target, signal).submit(observation);
       if (!this.reviewed.has(scope) && this.reviewed.size >= 32) this.reviewed.delete(this.reviewed.keys().next().value!);
       this.reviewed.set(scope, targets);
       return { metadata: await this.plan(targets, actions, signal), images: [] };
     }
+    const provider = await this.host.identity?.();
     const evidence = await this.evidence(target, signal);
-    const key = createHash("sha256").update(JSON.stringify([target, actions, this.host.sharing, evidence.sourceDigest,
+    const key = createHash("sha256").update(JSON.stringify([target, provider, actions, this.host.sharing, evidence.sourceDigest,
       evidence.provider, evidence.metadata, evidence.coverage, evidence.intervals])).digest("hex");
     if (prior && prior.key !== key) throw new Error("VISUAL_STALE: review parameters or evidence changed");
     if (!evidence.frames.length) return { metadata: { status: "unavailable", total: 0, frames: [],
       coverage: evidence.coverage, limitations: evidence.limitations, missingActions: actions,
       nextAction: "Check the video stream and FFmpeg, then request a specific targetSeconds." }, images: [] };
     const offset = prior?.offset ?? 0;
-    const page = await service.issuePage(offset, 12);
+    const page = await this.service(target, signal, evidence).issuePage(offset, 12);
+    if (provider !== await this.host.identity?.()) throw new Error("VISUAL_STALE: provider changed during review");
     signal.throwIfAborted();
     const images = page.frames.flatMap(frame => frame.data ? [{ type: "image" as const, data: frame.data, mimeType: frame.mimeType }] : []);
     const next = offset + page.frames.length;

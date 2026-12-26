@@ -1,5 +1,8 @@
+import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
-import { resolve } from "node:path";
+import { delimiter, resolve } from "node:path";
+import { constants } from "node:fs";
+import { access, stat } from "node:fs/promises";
 import { promisify } from "node:util";
 import { verifyLocalMediaSource, visualFrameId, type MediaSourceIdentity } from "@framekit/runtime";
 
@@ -294,4 +297,23 @@ export async function discoverSourceIntervals(source: MediaSourceIdentity, optio
   // Reordered VFR packets can extend past the container duration.
   for (const frame of decoded) metadata.durationTicks = Math.max(metadata.durationTicks, frame.end);
   return { sourceDigest, provider, metadata, limitations, ...summarize(decoded, sourceDigest, metadata.durationTicks) };
+}
+
+/** Invalidate session samples when the selected binaries change, without invoking providers. */
+export async function discoveryIdentity() {
+  async function binary(command: string) {
+    const candidates = command.includes("/") || command.includes("\\") ? [command]
+      : (process.env.PATH ?? "/usr/bin:/bin").split(delimiter).map(dir => resolve(dir, command));
+    for (let path of candidates) {
+      if (process.platform === "win32" && !path.toLowerCase().endsWith(".exe")) path += ".exe";
+      try {
+        await access(path, constants.X_OK);
+        const file = await stat(path, { bigint: true });
+        if (file.isFile()) return [path, file.dev, file.ino, file.size, file.ctimeNs].join(":");
+      } catch { /* Continue searching PATH. */ }
+    }
+    return null;
+  }
+  const binaries = await Promise.all([binary(process.env.FFMPEG_BIN || "ffmpeg"), binary(process.env.FFPROBE_BIN || "ffprobe")]);
+  return createHash("sha256").update(JSON.stringify([binaries, process.env.FRAMEKIT_VISUAL_ANALYZER])).digest("hex");
 }
