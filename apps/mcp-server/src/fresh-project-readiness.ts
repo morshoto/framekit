@@ -37,7 +37,6 @@ export async function freshProjectReadiness(
   consoleState: "locked" | "unlocked" | "unknown" | undefined,
   native: Record<string, { available: boolean }> | undefined,
   local: Awaited<ReturnType<typeof localCapabilities>>,
-  jobId?: string,
 ) {
   const publisher = options.projectPublisher;
   const configured = publisher?.inspectReadiness?.();
@@ -77,7 +76,7 @@ export async function freshProjectReadiness(
       editor: !!options.nativeEditor && (!native || supportsEdit),
       editProbe,
       recovery: !!options.canonicalRecovery?.inspectNativeRecoveryEvidence,
-      jobInspection: passiveJobStatus(publisher, jobId),
+      jobInspection: jobCapability(publisher?.loadPublishJob ? "unspecified" : "unavailable"),
     }),
     buildAlignment,
     requiresPreparedArtifact: ["artifactDigest", "sourceTransactionId", "sourceMediaDigests", "targetLibraryUid"],
@@ -121,14 +120,17 @@ export function summarizeReadiness(
   };
 }
 
-function passiveJobStatus(publisher: McpServerOptions["projectPublisher"], jobId?: string) {
-  if (!publisher?.loadPublishJob) return jobCapability("unavailable");
-  if (!jobId) return jobCapability("unspecified");
-  // Loading a persisted job can rebind it. Only consult the in-process cache.
-  try {
-    if (publisher.getPublishJob(jobId).jobId === jobId) return jobCapability("cached");
-  } catch { /* The job may exist on disk. */ }
-  return jobCapability("uncached");
+export function passiveWorkflow(options: McpServerOptions, retained: boolean, known: boolean,
+  local: Awaited<ReturnType<typeof localCapabilities>>) {
+  const checks = Object.fromEntries(Object.keys(actions).map(key => [key, "unknown"])) as Parameters<typeof summarizeReadiness>[0];
+  if (retained) checks.retainedOperation = "blocked";
+  const { workflowCapabilities } = summarizeReadiness(checks, local, {
+    editor: !!options.nativeEditor, editProbe: "unknown",
+    recovery: !!options.canonicalRecovery?.inspectNativeRecoveryEvidence,
+    jobInspection: jobCapability(known ? "cached" : "uncached"),
+  });
+  workflowCapabilities.operations.import = step("blocked", "existingJob", "Inspect the original job before any import.");
+  return workflowCapabilities;
 }
 
 export function jobCapability(evidence: "unavailable" | "unspecified" | "cached" | "uncached") {

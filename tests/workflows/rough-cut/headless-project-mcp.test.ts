@@ -5964,6 +5964,21 @@ test("guided rough-cut discovers footage, follows brief order and binds optional
       await restarted.transport.close();
     }
     assert.equal((await prepare()).isError, true);
+    await writeFile(path, "{");
+    const conflicting = await connectProductionClient(dirname(fileURLToPath(import.meta.url)), {
+      PATH: process.env.PATH!, HOME: directory, FRAMEKIT_EDITOR: "final-cut-live", FRAMEKIT_FINAL_CUT_HEADLESS: "1",
+      FRAMEKIT_AUTO_CONNECT: "0", FRAMEKIT_FINAL_CUT_NATIVE_WRITES: "0", FRAMEKIT_STATE_DIR: join(directory, "state"),
+      FRAMEKIT_FCPXML_PATH: join(directory, "missing.fcpxml"), FRAMEKIT_FINAL_CUT_SOCKET: join(directory, "missing.sock"),
+    });
+    try {
+      const response = payload(await conflicting.client.callTool({ name: "editor.native.handoff.readiness",
+        arguments: { resume: prepared.resume } }));
+      assert.equal(response.deliveryGuidance.nextAction, "inspect");
+      assert.equal(await readFile(path, "utf8"), "{");
+    } finally {
+      await conflicting.client.close();
+      await conflicting.transport.close();
+    }
   } finally {
     await client.close(); await transport.close(); await rm(directory, { recursive: true, force: true });
   }

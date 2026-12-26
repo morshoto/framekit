@@ -1,5 +1,5 @@
 {/* 出荷される MCP ツールスキーマと CLI コマンド定義から自動生成されています。更新するには `pnpm run docs:generate-reference` を実行してください。 */}
-{/* English SHA-256: ed6a382e6646f67a01f2c87393ebcb433ef563db6b12cdfc7786fc7e1e581aa1 */}
+{/* English SHA-256: 0204d2fb5d9ca7a8c68d783a284e5df84b8ca14e9452bc0c21e827f0d44d91e0 */}
 
 ## 利用可能な機能を調べる
 
@@ -222,6 +222,7 @@ Dispatch a prepared native handoff with confirm=true. Dispatch does not prove pr
 | `jobId` | `string` | はい | — |
 | `confirm` | `true` | はい | — |
 | `confirmVerification` | `boolean` | いいえ | — |
+| `resume` | `object` | いいえ | Copy resume from the approved headless artifact.publish.preview. Inspect this exact job without connecting or importing. |
 
 ```json
 {
@@ -469,6 +470,7 @@ Read Framekit's Final Cut connection state and optionally check fresh project de
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
+| `resume` | `object` | いいえ | Copy resume from the approved headless artifact.publish.preview. Inspect this exact job without connecting or importing. |
 | `workflow` | `object` | いいえ | Request advisory workflowCapabilities. Pass \{\} for discovery or supply project, revision, render, FCPXML, and passive job inputs. Never grants approval. |
 | `operation` | `"createFreshProject"` | いいえ | Check fresh project delivery before preparing an artifact. |
 | `targetLibraryPath` | `string` | いいえ | New absolute .fcpbundle destination for createFreshProject. Omit for unknown eligibility. |
@@ -865,13 +867,15 @@ Activate Final Cut Pro and focus its timeline without changing project or timeli
 
 ### `editor.native.handoff.readiness`
 
-Check createFreshProject for ready, blocked or unknown prerequisites and a next action. Omit inputs for provider readiness or pass publishJobId alone for target verification. Does not launch, activate, import or mutate Final Cut.
+Check createFreshProject for ready, blocked or unknown prerequisites and a next action. Omit inputs for provider readiness or pass resume for passive history. Only verifyCurrentTarget with publishJobId requests live revalidation. Does not launch, activate, import or mutate Final Cut.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
+| `resume` | `object` | いいえ | Copy resume from the approved headless artifact.publish.preview. Inspect this exact job without connecting or importing. |
 | `workflow` | `object` | いいえ | Request advisory workflowCapabilities. Pass \{\} for discovery or supply project, revision, render, FCPXML, and passive job inputs. Never grants approval. |
 | `operation` | `"createFreshProject"` | いいえ | Check fresh project delivery before preparing an artifact. |
 | `targetLibraryPath` | `string` | いいえ | New absolute .fcpbundle destination for createFreshProject. Omit for unknown eligibility. |
+| `verifyCurrentTarget` | `true` | いいえ | — |
 | `publishJobId` | `string` | いいえ | — |
 
 ```json
