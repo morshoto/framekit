@@ -900,7 +900,7 @@ test("artifact-first production MCP edits, restores, exports and renders fractio
 test("guided media routing keeps colliding Browser handles separate", async t => {
   const directory = await mkdtemp(join(tmpdir(), "framekit-routing-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const service = new HeadlessProjectService({ directory, mediaProbe: new FfmpegMediaMetadataProbe() });
+  const service = new HeadlessProjectService({ directory: join(directory, "state", "projects"), storyboard: new FfmpegStoryboardRenderer(), mediaProbe: new FfmpegMediaMetadataProbe() });
   const initial = await service.create(emptyTimeline());
   const projectId = initial.timeline.project.id;
   const source = join(directory, "same.mp4");
@@ -916,7 +916,7 @@ test("guided media routing keeps colliding Browser handles separate", async t =>
     focusTimeline: () => calls.push("focus"),
     searchMedia: async (query: string) => { calls.push("browser"); return [{ name: query, handle: "live-only" }]; },
   } as unknown as NonNullable<Parameters<typeof createMcpServer>[1]>["nativeEditor"];
-  const server = createMcpServer(runtime, { headlessProjects: service, nativeEditor });
+  const server = createMcpServer(runtime, { headlessProjects: service, nativeEditor, connectionStatus: () => { calls.push("connection"); return undefined; } });
   const client = new Client({ name: "routing", version: "1" });
   const [local, remote] = InMemoryTransport.createLinkedPair();
   await server.connect(remote);
