@@ -6013,6 +6013,7 @@ test("visual shot review ranks repeated scenes and preserves selected frames thr
   const sourcePath = join(directory, "silent.mp4");
   const analyzer = join(directory, "scenes.sh");
   const visual = {
+    observedRange: { start: 0, end: 2 },
     scenes: [
       { id: "early", label: "pour", start: 0, end: 1, confidence: 0.5 },
       { id: "repeat", label: "pour", start: 1, end: 2, confidence: 0.7 },
@@ -6024,6 +6025,7 @@ test("visual shot review ranks repeated scenes and preserves selected frames thr
     ...Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)),
     FRAMEKIT_EDITOR: "final-cut-live", FRAMEKIT_AUTO_CONNECT: "0", FRAMEKIT_FINAL_CUT_HEADLESS: "1",
     FRAMEKIT_FINAL_CUT_NATIVE_WRITES: "0", FRAMEKIT_FINAL_CUT_SOCKET: join(directory, "missing.sock"),
+    FRAMEKIT_VISUAL_ANALYZER_VERSION: "test-v1", FRAMEKIT_VISUAL_ANALYZER_MODEL_ID: "fixture-model",
     FRAMEKIT_STATE_DIR: join(directory, "state"), FRAMEKIT_VISUAL_ANALYZER: analyzer,
     FRAMEKIT_SPEECH_ANALYZER: "", FRAMEKIT_AUDIO_ANALYZER: "",
   };
@@ -6043,6 +6045,8 @@ test("visual shot review ranks repeated scenes and preserves selected frames thr
     const visualReview = { mediaIds: [mediaId], actions: ["pour", "serve"] };
     const review = payload(await call("rough-cut.plan", { projectId, visualReview }));
     assert.deepEqual(review.missingActions, ["serve"]);
+    const indexed = payload(await call("rough-cut.plan", { projectId, scene: "pour" }));
+    assert.ok(indexed.shots.length > 0, "production MCP reuses pinned visual evidence");
     assert.deepEqual(review.candidates.map((c: any) => [c.startFrame, c.endFrame, c.confidence]), [[30, 60, 0.95], [0, 30, 0.5]]);
     assert.equal(review.sources[0].audio, "absent");
     assert.deepEqual(review.sources[0].motion, visual.motion);

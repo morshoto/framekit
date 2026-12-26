@@ -97,7 +97,15 @@ export function sameMediaSourceIdentity(left: MediaSourceIdentity, right: MediaS
     && left.duration === right.duration;
 }
 
+/** Public provider identity. Never put credentials or raw configuration in these fields. */
+export interface VisualAnalyzerIdentity extends Required<AnalyzerDescriptor> {
+  samplingPolicy: string;
+  schemaVersion: number;
+}
+
 export interface AnalysisProvenance {
+  /** Binds visual observations to the original source, revision, coverage and provider. */
+  visualDigest?: string;
   analyzer: AnalyzerDescriptor;
   source: MediaSourceIdentity;
   ranges: TimeRange[];
@@ -166,7 +174,7 @@ export interface RoughCutShot {
     id: string;
     label?: string;
     confidence: number | null;
-    analyzer: AnalyzerDescriptor;
+    analyzer: AnalyzerDescriptor & Partial<VisualAnalyzerIdentity>;
   };
 }
 
@@ -419,6 +427,8 @@ export interface VisualMotion {
 }
 
 export interface VisualAnalysis {
+  /** Explicit coverage, independent of the intervals where subjects were detected. */
+  observedRange?: TimeRange;
   scenes: VisualScene[];
   subjects: VisualSubject[];
   motion?: VisualMotion;
@@ -514,8 +524,9 @@ export interface NoiseAnalyzer {
 }
 
 export interface VisualAnalyzer {
+  validateSource?(input: AnalysisInput): Promise<void>;
   analyze(input: AnalysisInput, range?: TimeRange): Promise<VisualAnalysis>;
-  readonly descriptor?: AnalyzerDescriptor;
+  readonly descriptor?: AnalyzerDescriptor & Partial<VisualAnalyzerIdentity>;
 }
 
 export interface MetadataAnalyzer {

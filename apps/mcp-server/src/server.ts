@@ -1947,7 +1947,10 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       matchedProperties: z.array(z.string()),
       visualEvidence: z.object({
         kind: z.enum(["scene", "subject"]), id: z.string(), label: z.string().optional(),
-        confidence: z.number().min(0).max(1).nullable(), analyzer: evidenceProviderSchema,
+        confidence: z.number().min(0).max(1).nullable(),
+        analyzer: evidenceProviderSchema.extend({
+          samplingPolicy: z.string().min(1).optional(), schemaVersion: z.number().int().positive().optional(),
+        }),
       }).strict().optional(),
       rationale: z.string().min(1),
       evidence: z.object({

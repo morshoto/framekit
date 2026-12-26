@@ -1147,6 +1147,15 @@ standard output. `FRAMEKIT_ANALYZER_TIMEOUT_MS` changes the bounded provider
 timeout. Missing providers report unavailable analysis; they do not invent
 media descriptions.
 
+To reuse visual observations across calls, set `FRAMEKIT_VISUAL_ANALYZER_VERSION`
+and `FRAMEKIT_VISUAL_ANALYZER_MODEL_ID` to public identifiers for the backend
+and model. Update them when the implementation or weights change. Never use
+credentials as identifiers. The command must return a nonempty result with
+`observedRange` covering the source in seconds, for example
+`{"start":0,"end":12}` for a 12-second source. Only report coverage actually
+analyzed. Changes to the command or its environment invalidate reuse.
+Without both identifiers and verified coverage, request fresh visual analysis.
+
 For a Framekit-owned headless project, pass its `projectId` and a registered
 `mediaId` to `speech.analyze`, `audio.analyze`, or `media.understand`. Speech
 and audio also accept an optional source-relative `range`. The project is

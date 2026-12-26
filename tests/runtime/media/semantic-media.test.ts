@@ -14,6 +14,7 @@ import {
   InMemoryEditorAdapter,
 } from "@framekit/testkit";
 import { AgentVideoRuntime, DIALOGUE_NORMALIZATION_DEFAULTS, InMemorySemanticMediaIndexStore, JsonSemanticMediaIndexStore, type MediaContext, type AudioAnalysis } from "@framekit/runtime";
+import { planRoughCut } from "../../../packages/runtime/src/planning/rough-cut.js";
 import { createMcpServer } from "../../../apps/mcp-server/src/server.js";
 
 function textFrom(result: unknown): string {
@@ -482,18 +483,14 @@ test("rough-cut planning matches individual terms across media", async () => {
       sourceDigest: `sha256:${id}`,
       mediaKind: "video",
       duration: 5,
-      semantic: {
-        subjects: [],
-        scenes: [],
-        environments: [],
-        timeOfDay: [],
-        moods: [],
-        usableRanges: [{ start: 0, end: 5 }],
-        transcript,
-      },
+      metadata: { usableRanges: [{ start: 0, end: 5 }] },
+      speech: { words: [{ text: transcript, start: 0, end: 5, confidence: 1 }] },
     })),
   });
-  const runtime = new AgentVideoRuntime(adapter);
+  const runtime = new AgentVideoRuntime(adapter, {
+    metadataAnalyzer: new FixtureMetadataAnalyzer(), speechAnalyzer: new FixtureSpeechAnalyzer(),
+  });
+  for (const { id } of labels) await runtime.understandMedia(id);
 
   const plan = await runtime.planRoughCut({
     query: "river hiker cyclist coast lighthouse sailboat bay",
@@ -1358,8 +1355,12 @@ test("source-relative rational intervals respect measured coverage without mergi
     durationTime: { value: "2000", timescale: "1000" } };
   Object.assign(understanding.visual!.scenes[1]!, exact);
   visual.provenance!.ranges = [{ start: 1, end: 5 }];
+  // Mutated coverage cannot be replayed from the cache. Exercise interval math on the handcrafted input directly.
   await options.semanticMediaIndexStore.save(understanding);
-  const plan = await new AgentVideoRuntime(adapter, options).planRoughCut({});
+  const cached = await new AgentVideoRuntime(adapter, options).planRoughCut({});
+  assert.deepEqual(cached.shots, []);
+  const plan = planRoughCut([{ ...understanding, analysisRevision: understanding.analysisRevision.id }],
+    understanding.analysisRevision, {});
   assert.deepEqual(plan.shots.map(s => s.range), [{ start: 1, end: 2 }, exact, { start: 4, end: 5 }]);
 });
 
@@ -1367,8 +1368,12 @@ test("overlapping provider coverage never repeats a shot", async () => {
   const { adapter, options, understanding } = await visualPlanFixture();
   const record = understanding.analysis.find(r => r.capability === "visual")!;
   record.provenance!.ranges = [{ start: 5, end: 10 }, { start: 0, end: 7 }];
+  // Mutated coverage cannot be replayed from the cache. Exercise interval math on the handcrafted input directly.
   await options.semanticMediaIndexStore.save(understanding);
-  const result = await new AgentVideoRuntime(adapter, options).planRoughCut({});
+  const cached = await new AgentVideoRuntime(adapter, options).planRoughCut({});
+  assert.deepEqual(cached.shots, []);
+  const result = planRoughCut([{ ...understanding, analysisRevision: understanding.analysisRevision.id }],
+    understanding.analysisRevision, {});
   assert.deepEqual(result.shots.map(s => [s.range.start, s.range.end]), [[0, 2], [2, 4], [4, 6], [6, 8], [8, 10]]);
 });
 
@@ -1433,8 +1438,12 @@ test("visual clipping preserves source ticks and rejects contradictory clocks", 
   Object.assign(scenes[0]!, { startTime: tick(0), durationTime: tick(2000) });
   Object.assign(scenes[1]!, { startTime: tick(5000), durationTime: tick(2000) });
   Object.assign(scenes[2]!, { startTime: tick(4000), durationTime: tick(2400) });
+  // Mutated coverage cannot be replayed from the cache. Exercise interval math on the handcrafted input directly.
   await options.semanticMediaIndexStore.save(understanding);
-  const plan = await new AgentVideoRuntime(adapter, options).planRoughCut({ range: { start: 0.011, end: 6 } });
+  const cached = await new AgentVideoRuntime(adapter, options).planRoughCut({});
+  assert.deepEqual(cached.shots, []);
+  const plan = planRoughCut([{ ...understanding, analysisRevision: understanding.analysisRevision.id }],
+    understanding.analysisRevision, { range: { start: 0.011, end: 6 } });
   assert.deepEqual(plan.shots.map(s => s.range), [
     { start: 0.011, end: 2, startTime: tick(11), durationTime: tick(1989) },
   ]);
@@ -1454,4 +1463,335 @@ test("mixed sources clamp speech before collecting words and never escape visual
   const bounded = await reader.planRoughCut({ query: "talk", range: { start: 2.25, end: 3.5 } });
   assert.deepEqual(bounded.shots.map(s => [s.range, s.evidence?.transcript, s.confidence]), [[{ start: 2.25, end: 3 }, "talk", 0.7]]);
   assert.deepEqual((await reader.planRoughCut({})).shots.map(s => s.range), [{ start: 1, end: 3 }]);
+});
+
+const visualId = "media-semantic-1";
+function labeledVisual(label: string, samplingPolicy = "dense") {
+  return {
+    descriptor: { id: "fake", provider: "local", version: "1", model: "model",
+      configurationDigest: "config", samplingPolicy, schemaVersion: 1 },
+    async analyze() {
+      return { scenes: [{ id: "s", label, start: 1, end: 4 }], subjects: [], keyframes: [],
+        observedRange: { start: 0, end: 12 } };
+    },
+  };
+}
+
+test("visual restart distinguishes sampling policies and retains independent metadata", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "visual-cache-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const { adapter } = semanticFixture();
+  const metadata = new FixtureMetadataAnalyzer();
+  let calls = 0;
+  const reasons: string[] = [];
+  const open = (visualAnalyzer?: ReturnType<typeof labeledVisual>) => new AgentVideoRuntime(adapter, {
+    semanticMediaIndexStore: new JsonSemanticMediaIndexStore(join(directory, "index.json")),
+    visualAnalyzer, onVisualCacheMiss: (reason: string) => reasons.push(reason),
+    metadataAnalyzer: { descriptor: metadata.descriptor, analyze: async (...args: Parameters<typeof metadata.analyze>) => {
+      calls++;
+      return metadata.analyze(...args);
+    } },
+  });
+  await open(labeledVisual("pour")).understandMedia(visualId);
+  const warm = await open(labeledVisual("unexpected")).understandMedia(visualId);
+  assert.equal(warm.visual?.scenes[0]?.label, "pour");
+  const next = open(labeledVisual("grind", "sparse"));
+  assert.equal((await next.understandMedia(visualId)).visual?.scenes[0]?.label, "grind");
+  assert.equal(calls, 1);
+  assert.ok(reasons.includes("identity-mismatch"));
+  assert.equal((await open().planRoughCut({ scene: "grind" })).shots.length, 0);
+  assert.equal((await open().indexMedia({ environment: "studio" })).length, 1);
+  adapter.replaceMedia({ sourceDigest: "new" });
+  assert.equal((await next.indexMedia({ scene: "grind" })).length, 0);
+});
+
+test("visual cache rejects legacy, partial, mixed and unverifiable records", async () => {
+  const { adapter } = semanticFixture();
+  const store = new InMemorySemanticMediaIndexStore();
+  const open = (label: string) => new AgentVideoRuntime(adapter, {
+    semanticMediaIndexStore: store, visualAnalyzer: labeledVisual(label),
+  });
+  const original = await open("old").understandMedia(visualId);
+  for (const change of ["legacy", "partial", "mixed", "empty", "revision", "schema", "source"]) {
+    const entry = structuredClone(original);
+    const record = entry.analysis.find(item => item.capability === "visual")!;
+    if (change === "legacy") delete record.provenance!.visualDigest;
+    if (change === "partial") record.provenance!.ranges = [{ start: 0, end: 3 }];
+    if (change === "mixed") entry.analysis.push({ ...structuredClone(record), status: "unavailable" });
+    if (change === "empty") entry.visual!.scenes = [];
+    if (change === "revision") entry.analysisRevision.id = "other";
+    if (change === "schema") Object.assign(record.provenance!.analyzer, { schemaVersion: 2 });
+    if (change === "source") record.provenance!.source = { ...entry.sourceIdentity, sourceDigest: "other" };
+    await store.save(entry);
+    assert.equal((await open("new").indexMedia({ scene: "old" })).length, 0, change);
+    assert.equal((await open("new").understandMedia(visualId)).visual?.scenes[0]?.label, "new", change);
+  }
+});
+
+test("failed, empty and short visual refreshes never become warm hits", async () => {
+  const { adapter } = semanticFixture();
+  for (const mode of ["failed", "empty", "partial", "unknown"]) {
+    const store = new InMemorySemanticMediaIndexStore();
+    const open = (visualAnalyzer: import("@framekit/runtime").VisualAnalyzer) =>
+      new AgentVideoRuntime(adapter, { semanticMediaIndexStore: store, visualAnalyzer });
+    await open(labeledVisual("old", "previous")).understandMedia(visualId);
+    const fake = labeledVisual("bad");
+    const result = await open({ ...fake, async analyze() {
+      if (mode === "failed") throw new Error("sensitive command details");
+      const output = await fake.analyze();
+      if (mode === "empty") output.scenes = [];
+      return { ...output, observedRange: mode === "unknown" ? undefined : { start: 0, end: 5 } };
+    } }).understandMedia(visualId);
+    assert.equal(JSON.stringify(result).includes("sensitive command"), false);
+    assert.equal((await open(fake).indexMedia({ scene: "bad" })).length, 0);
+    assert.equal((await open(labeledVisual("fresh")).understandMedia(visualId)).visual?.scenes[0]?.label, "fresh");
+  }
+});
+
+test("a late provider cannot overwrite a newer visual completion", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "visual-race-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const { adapter } = semanticFixture();
+  const store = () => new JsonSemanticMediaIndexStore(join(directory, "index.json"));
+  let release!: () => void, started!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  const ready = new Promise<void>(resolve => { started = resolve; });
+  const slow = labeledVisual("slow");
+  const first = new AgentVideoRuntime(adapter, { semanticMediaIndexStore: store(),
+    visualAnalyzer: { ...slow, async analyze() { started(); await wait; return slow.analyze(); } } });
+  const pending = first.understandMedia(visualId);
+  await ready;
+  await new AgentVideoRuntime(adapter, { semanticMediaIndexStore: store(),
+    visualAnalyzer: labeledVisual("fast", "other") }).understandMedia(visualId);
+  release();
+  await assert.rejects(pending, /STALE_CONTEXT/);
+  assert.equal((await store().list())[0]?.visual?.scenes[0]?.label, "fast");
+  assert.equal((await first.indexMedia({ scene: "slow" })).length, 0);
+});
+
+test("command visual identity binds effective configuration without exposing it", () => {
+  const descriptor = (command: string, model: string, value: string) => createCommandAnalyzers({
+    visualCommand: command, visualModelIdentity: model, visualProviderVersion: "1",
+    visualEnvironment: { SETTING: value },
+  }).visualAnalyzer!.descriptor;
+  const original = descriptor("private-command", "a", "secret");
+  assert.deepEqual(original, descriptor("private-command", "a", "secret"));
+  assert.doesNotMatch(JSON.stringify(original), /private-command|secret/);
+  assert.notDeepEqual(original, descriptor("other", "a", "secret"));
+  assert.notDeepEqual(original, descriptor("private-command", "b", "secret"));
+  assert.notDeepEqual(original, descriptor("private-command", "a", "changed"));
+});
+
+test("attached visual evidence cannot survive provider drift or incomplete coverage", async () => {
+  const { adapter } = semanticFixture();
+  const visualAnalyzer = labeledVisual("old");
+  const runtime = new AgentVideoRuntime(adapter, { visualAnalyzer });
+  await runtime.understandMedia(visualId);
+  visualAnalyzer.descriptor.model = "new";
+  assert.equal((await runtime.inspectMedia(visualId)).semantic?.scenes[0]?.value, undefined);
+  assert.equal((await runtime.planRoughCut({ scene: "old" })).shots.length, 0);
+  const partial = new AgentVideoRuntime(adapter, { visualAnalyzer: {
+    ...visualAnalyzer, async analyze() {
+      return { ...await visualAnalyzer.analyze(), observedRange: { start: 0, end: 3 } };
+    },
+  } });
+  await partial.understandMedia(visualId);
+  assert.equal((await partial.planRoughCut({ scene: "old" })).shots.length, 0);
+});
+
+test("one command across restarts binds model, environment and physical source bytes", async (t) => {
+  const { writeFile, readFile } = await import("node:fs/promises");
+  const { createHash } = await import("node:crypto");
+  const directory = await mkdtemp(join(tmpdir(), "visual-command-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const source = join(directory, "media");
+  const command = join(directory, "analyzer");
+  const calls = join(directory, "calls");
+  const path = join(directory, "index.json");
+  await writeFile(source, "original");
+  await writeFile(command, `#!/bin/sh
+cat >/dev/null
+echo called >> "$CALLS"
+printf '{"scenes":[{"id":"s","start":1,"end":2,"label":"%s"}],"subjects":[],"keyframes":[],"observedRange":{"start":0,"end":12}}' "$LABEL"
+`, { mode: 0o755 });
+  const { adapter } = semanticFixture();
+  adapter.replaceMedia({ source, sourceDigest: createHash("sha256").update("original").digest("hex") });
+  const open = (model: string, label: string) => new AgentVideoRuntime(adapter, {
+    ...createCommandAnalyzers({ visualCommand: command, visualModelIdentity: model, visualProviderVersion: "1",
+      visualEnvironment: { LABEL: label, CALLS: calls, TOKEN: "secret-value" } }),
+    semanticMediaIndexStore: new JsonSemanticMediaIndexStore(path),
+  });
+  for (const [model, label] of [["a", "pour"], ["a", "pour"], ["b", "pour"], ["b", "grind"]] as const) {
+    assert.equal((await open(model, label).understandMedia(visualId)).visual?.scenes[0]?.label, label);
+  }
+  assert.equal((await readFile(calls, "utf8")).trim().split("\n").length, 3);
+  assert.doesNotMatch(await readFile(path, "utf8"), /secret-value|\/analyzer"/);
+  const attached = open("b", "grind");
+  await attached.understandMedia(visualId);
+  assert.equal((await attached.inspectMedia(visualId)).visual?.scenes[0]?.label, "grind");
+  await writeFile(source, "replacement");
+  assert.equal((await attached.inspectMedia(visualId)).visual, undefined);
+  assert.equal((await attached.inspectProject()).media[0]?.semantic?.scenes[0], undefined);
+  assert.equal((await open("b", "grind").planRoughCut({ scene: "grind" })).shots.length, 0);
+  assert.equal((await open("b", "grind").understandMedia(visualId)).visual, undefined);
+});
+
+test("contradictory visual observations cannot be replayed as complete", async () => {
+  const { adapter } = semanticFixture();
+  for (const invalid of [{ end: 13 }, { start: -1 }, { start: 4 }, { confidence: 2 }]) {
+    const store = new InMemorySemanticMediaIndexStore();
+    const fake = labeledVisual("invalid");
+    const open = (visualAnalyzer: import("@framekit/runtime").VisualAnalyzer) =>
+      new AgentVideoRuntime(adapter, { semanticMediaIndexStore: store, visualAnalyzer });
+    await open({ ...fake, async analyze() {
+      const output = await fake.analyze();
+      Object.assign(output.scenes[0]!, invalid);
+      return output;
+    } }).understandMedia(visualId);
+    assert.equal((await open(fake).indexMedia({ scene: "invalid" })).length, 0);
+    const result = await open(labeledVisual("fresh")).understandMedia(visualId);
+    assert.equal(result.visual?.scenes[0]?.label, "fresh");
+  }
+});
+
+test("unverified project labels cannot reach rough cuts through inactive records", async () => {
+  const { adapter } = semanticFixture();
+  const entry = await new AgentVideoRuntime(adapter, { visualAnalyzer: labeledVisual("stale") }).understandMedia(visualId);
+  for (const status of [undefined, "available", "unavailable"] as const) {
+    adapter.replaceMedia({ visual: entry.visual, semantic: entry.semantic,
+      analysis: status ? [{ capability: "visual", status }] : undefined });
+    const runtime = new AgentVideoRuntime(adapter);
+    assert.equal((await runtime.indexMedia({ scene: "stale" })).length, 0);
+    assert.equal((await runtime.planRoughCut({ scene: "stale" })).shots.length, 0);
+  }
+});
+
+test("failed speech retries independently while visual configuration changes", async () => {
+  const { adapter } = semanticFixture();
+  const store = new InMemorySemanticMediaIndexStore();
+  const metadata = new FixtureMetadataAnalyzer();
+  let speechCalls = 0, metadataCalls = 0;
+  const open = (policy: string) => new AgentVideoRuntime(adapter, {
+    semanticMediaIndexStore: store, visualAnalyzer: labeledVisual(policy, policy),
+    speechAnalyzer: { async analyze() { speechCalls++; throw new Error("offline"); } },
+    metadataAnalyzer: { descriptor: metadata.descriptor, async analyze(input) {
+      if (++metadataCalls > 1) throw new Error("unavailable");
+      return metadata.analyze(input);
+    } },
+  });
+  await open("first").understandMedia(visualId);
+  const refreshed = await open("second").understandMedia(visualId);
+  assert.equal(speechCalls, 2);
+  assert.equal(metadataCalls, 1);
+  assert.equal(refreshed.semantic.environments[0]?.value, "studio");
+  assert.equal(refreshed.semantic.scenes[0]?.value, "second");
+});
+
+test("index publication recovers a dead owner without stealing a live lock", async (t) => {
+  const { mkdir, writeFile, readFile, unlink } = await import("node:fs/promises");
+  const { spawnSync } = await import("node:child_process");
+  const directory = await mkdtemp(join(tmpdir(), "visual-owner-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, "index.json");
+  const lock = path + ".lock";
+  await mkdir(lock);
+  const owner = (pid: number) => join(lock, pid + "-e448189a-48fd-4469-b720-35b297697222");
+  const child = spawnSync(process.execPath, ["-e", ""]);
+  assert.equal(child.status, 0);
+  await writeFile(owner(child.pid), "");
+  const store = new JsonSemanticMediaIndexStore(path);
+  const entry = await new AgentVideoRuntime(semanticFixture().adapter).understandMedia(visualId);
+  await store.save(entry);
+  await mkdir(lock);
+  await writeFile(owner(process.pid), "");
+  const original = await readFile(path, "utf8");
+  const pending = store.save({ ...entry, mediaId: "another", sourceIdentity: { ...entry.sourceIdentity, mediaId: "another" } });
+  await new Promise(resolve => setTimeout(resolve, 60));
+  assert.equal(await readFile(path, "utf8"), original);
+  await unlink(owner(process.pid));
+  await pending;
+  assert.equal((await store.list()).length, 2);
+});
+
+test("fresh unpinned analysis rejects observations outside declared coverage", async () => {
+  const { adapter } = semanticFixture();
+  for (const start of [0, 2, 5]) {
+    const runtime = new AgentVideoRuntime(adapter, { visualAnalyzer: { async analyze() {
+      return { ...await labeledVisual("pour").analyze(), observedRange: { start, end: start + 4 } };
+    } } });
+    const result = await runtime.understandMedia(visualId);
+    assert.equal(result.visual?.scenes[0]?.label, start === 0 ? "pour" : undefined);
+    assert.equal(result.analysis.find(item => item.capability === "visual")?.status, start === 0 ? "analyzed" : "unavailable");
+  }
+});
+
+test("provider drift during source validation aborts current and persisted reads", async () => {
+  for (const persisted of [true, false]) {
+    for (const plan of [true, false]) {
+      const { adapter } = semanticFixture();
+      const fake = labeledVisual("old");
+      const options = {
+        semanticMediaIndexStore: persisted ? new InMemorySemanticMediaIndexStore() : undefined,
+        visualAnalyzer: { ...fake, async validateSource() { fake.descriptor.model = "new"; } },
+      };
+      const runtime = new AgentVideoRuntime(adapter, options);
+      await runtime.understandMedia(visualId);
+      const reader = persisted ? new AgentVideoRuntime(adapter, options) : runtime;
+      const query = { scene: "old" };
+      await assert.rejects(plan ? reader.planRoughCut(query) : reader.indexMedia(query), /STALE_CONTEXT/);
+    }
+  }
+});
+
+test("orphaned semantic labels cannot supply shot ranges", async () => {
+  const { adapter } = semanticFixture();
+  const entry = await new AgentVideoRuntime(adapter, { visualAnalyzer: labeledVisual("old") }).understandMedia(visualId);
+  adapter.replaceMedia({ visual: undefined, metadata: undefined, analysis: undefined,
+    semantic: { ...entry.semantic, transcript: "retained words" } });
+  const runtime = new AgentVideoRuntime(adapter);
+  assert.equal((await runtime.planRoughCut({ scene: "old" })).shots.length, 0);
+  const [item] = await runtime.indexMedia({ query: "retained" });
+  assert.equal(item?.semantic.transcript, "retained words");
+  assert.deepEqual(item?.semantic.usableRanges, []);
+});
+
+test("duplicate media slots reject refresh and preserve the exact document", async (t) => {
+  const { readFile, writeFile } = await import("node:fs/promises");
+  const directory = await mkdtemp(join(tmpdir(), "visual-duplicate-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, "index.json");
+  const store = new JsonSemanticMediaIndexStore(path);
+  const entry = await new AgentVideoRuntime(semanticFixture().adapter, {
+    semanticMediaIndexStore: store, visualAnalyzer: labeledVisual("old"),
+  }).understandMedia(visualId);
+  const publish = await store.beginRefresh(visualId);
+  const raw = JSON.stringify({ schemaVersion: 1, entries: [entry, { ...entry, visual: await labeledVisual("new").analyze() }] }, null, 2);
+  await writeFile(path, raw);
+  await assert.rejects(publish(entry), /SEMANTIC_INDEX_CORRUPT/);
+  await assert.rejects(store.beginRefresh(visualId), /SEMANTIC_INDEX_CORRUPT/);
+  await assert.rejects(store.list(), /SEMANTIC_INDEX_CORRUPT/);
+  await assert.rejects(store.save(entry), /SEMANTIC_INDEX_CORRUPT/);
+  assert.equal(await readFile(path, "utf8"), raw);
+});
+
+test("custom stores without atomic publication cannot save refreshes", async () => {
+  let writes = 0;
+  const runtime = new AgentVideoRuntime(semanticFixture().adapter, {
+    visualAnalyzer: labeledVisual("new"),
+    semanticMediaIndexStore: {
+      load: async () => undefined, list: async () => [], save: async () => { writes++; },
+    },
+  });
+  await assert.rejects(runtime.understandMedia(visualId), /SEMANTIC_INDEX_UNSUPPORTED/);
+  assert.equal(writes, 0);
+});
+
+test("unlabeled ranges without evidence cannot become shots", async () => {
+  const { adapter } = semanticFixture();
+  adapter.replaceMedia({ visual: undefined, metadata: undefined, analysis: undefined, semantic: {
+    scenes: [], subjects: [], environments: [], moods: [], timeOfDay: [], usableRanges: [{ start: 1, end: 4 }],
+  } });
+  const runtime = new AgentVideoRuntime(adapter);
+  assert.equal((await runtime.planRoughCut({})).shots.length, 0);
+  assert.deepEqual((await runtime.indexMedia())[0]?.semantic.usableRanges, []);
 });
