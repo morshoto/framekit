@@ -904,7 +904,21 @@ esac
 	assert.notEqual(run({}, [{ name: 'old.zip' }]).status, 0);
 });
 
-test('Claude bundles require explicit full release authorization and public readback', async () => {
+test('Claude bundles require explicit full release authorization and public readback', async t => {
+	const { verifyDependencyNotices } = await import('../../../scripts/mcpb/build.mjs' as string);
+	const root = await mkdtemp(join(tmpdir(), 'framekit-mcpb-'));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const directory = join(root, 'node_modules/@fixture/example');
+	await mkdir(directory, { recursive: true });
+	await writeFile(join(directory, 'package.json'), JSON.stringify({ name: '@fixture/example', version: '1.0.0', license: 'Apache-2.0' }));
+	await writeFile(join(directory, 'LICENSE'), 'License text');
+	await writeFile(join(directory, 'NOTICE.txt'), 'Attribution');
+	const inputs = { [join(directory, 'index.js')]: {} };
+	const expected = '@fixture/example@1.0.0\nLicense text\nAttribution';
+	verifyDependencyNotices(inputs, expected);
+	for (const bad of ['', expected.replace('Attribution', ''), expected.replace('1.0.0', '0.9.0')]) {
+		assert.throws(() => verifyDependencyNotices(inputs, bad), /MCPB.*THIRD-PARTY-NOTICES/);
+	}
 	const workflow = await readFile(resolve(repository, '.github/workflows/release.yml'), 'utf8');
 	const consumer = await readFile(resolve(repository, '.github/action/consumer-runtime/action.yml'), 'utf8');
 	assert.match(consumer, /run: node scripts\/mcpb\/check.mjs/);
