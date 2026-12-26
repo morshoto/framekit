@@ -3373,6 +3373,13 @@
       "\"source-only post-write analysis cannot verify an occurrence gain edit\""
     ],
     "tests/integration/semantic-media.test.ts": [
+      "\"five adjacent static scenes survive merged coverage and persisted reload\"",
+      "\"visual intent overrides conflicting speech while ordinary dialogue stays speech-first\"",
+      "\"retrieval cues and untimed fallback cannot confirm an action\"",
+      "\"overlapping actions retain distinct boundaries and strongest exact repeat\"",
+      "\"replaced source cannot supply persisted shots\"",
+      "\"combined scene and subject require overlapping support inside provider coverage\"",
+      "\"source-relative rational intervals respect measured coverage without merging adjacent cuts\"",
       "\"editor analysis rejects drift before returning or caching provider evidence\"",
       "\"ambiguous or unresolved editor sources never reach an analyzer\"",
       "\"MCP rejects unbound native sources before inspection while named snapshots stay independent\"",

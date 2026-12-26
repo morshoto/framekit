@@ -6030,7 +6030,7 @@ test("visual shot review ranks repeated scenes and preserves selected frames thr
       render: { outputPath: join(directory, "edit.mp4"), format: "mp4", width: 320, height: 180, frameRate: { value: "30", timescale: "1" } } };
     const ordinary = payload(await call("rough-cut.plan", { projectId, scene: "pour" }));
     assert.deepEqual(ordinary.shots.map((shot: any) => shot.visualEvidence.id), ["best", "early"]);
-    assert.equal(ordinary.diagnostics.rejected.duplicate, 1);
+    assert.equal(ordinary.candidateDiagnostics.rejected.duplicate, 1);
     const ordinaryPreview = payload(await call("headless.rough-cut.preview", { ...request, plan: ordinary }));
     assert.equal(ordinaryPreview.storyboard.samples.length, 2);
     assert.deepEqual(ordinaryPreview.provenance[0].visualEvidence, ordinary.shots[0].visualEvidence);

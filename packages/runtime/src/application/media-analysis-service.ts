@@ -293,7 +293,8 @@ export class MediaAnalysisService {
     const matchingPersisted = persisted.filter((entry) => projectMedia.some((source) =>
       sameMediaSourceIdentity(source, entry.sourceIdentity)));
     const entries = mergeIndexEntries(matchingPersisted, current);
-    const filtered = entries.filter(entry => matchesMediaIndexQuery(entry, query));
+    const matches = (entry: MediaIndexEntry) => matchesMediaIndexQuery(entry, query);
+    const filtered = mergeIndexEntries(matchingPersisted.filter(matches), current.filter(matches));
     return planRoughCut(filtered, project.revision, request, {
       inputCount: project.media.length,
       indexedCount: entries.length,

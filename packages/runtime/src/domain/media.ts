@@ -187,7 +187,7 @@ export interface RoughCutSpeechEvidence {
 }
 
 export interface RoughCutPlan {
-  diagnostics?: {
+  candidateDiagnostics?: {
     inputCount: number;
     indexedCount: number;
     filteredCount: number;
@@ -397,8 +397,6 @@ export interface AudioMeasurement {
 
 export interface VisualScene extends TimeRange {
   id: string;
-  start: number;
-  end: number;
   label?: string;
   confidence?: number;
 }
@@ -407,8 +405,6 @@ export interface VisualSubject extends Partial<TimeRange> {
   id: string;
   label: string;
   confidence: number;
-  start?: number;
-  end?: number;
 }
 
 export interface VisualKeyframe {

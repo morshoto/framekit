@@ -30,6 +30,9 @@ export function planRoughCut(
     .flatMap((entry) => candidatesForEntry(entry, request, rejected))
     .sort((left, right) => {
       if (left.queryMatches !== right.queryMatches) return right.queryMatches - left.queryMatches;
+      if (Boolean(left.visualEvidence) !== Boolean(right.visualEvidence) && (left.queryMatches || request.scene || request.subject)) {
+        return left.visualEvidence ? -1 : 1;
+      }
       if (left.visualEvidence && right.visualEvidence && (left.queryMatches || request.scene || request.subject)) {
         const difference = (right.visualEvidence.confidence ?? -1) - (left.visualEvidence.confidence ?? -1);
         if (difference) return difference;
@@ -44,6 +47,7 @@ export function planRoughCut(
     shotFor(entry, range, request, index + 1, evidence, visualEvidence));
   const actions = [...new Set([...tokenize(request.query), request.scene, request.subject].filter((x): x is string => !!x?.trim()))];
   const missingActions = actions.filter(action => !candidates.some(c =>
+    (c.visualEvidence && (action === request.scene || action === request.subject)) ||
     c.visualEvidence?.label?.toLowerCase().includes(action.toLowerCase())
     || c.evidence?.transcript.toLowerCase().includes(action.toLowerCase())));
   const excludedAudioMediaIds = entries
@@ -59,7 +63,7 @@ export function planRoughCut(
     planner: { id: "framekit.rough-cut", version: 1 },
     revision: structuredClone(revision),
     query: structuredClone(request),
-    diagnostics: { inputCount: counts.inputCount, indexedCount: counts.indexedCount, filteredCount: entries.length,
+    candidateDiagnostics: { inputCount: counts.inputCount, indexedCount: counts.indexedCount, filteredCount: entries.length,
       candidateCount: candidates.length, rejected, missingActions },
     shots,
     warnings,
@@ -74,7 +78,7 @@ interface RoughCutCandidate {
   queryMatches: number;
 }
 
-type Rejections = NonNullable<RoughCutPlan["diagnostics"]>["rejected"];
+type Rejections = NonNullable<RoughCutPlan["candidateDiagnostics"]>["rejected"];
 
 function candidatesForEntry(entry: MediaIndexEntry, request: RoughCutPlanRequest, rejected: Rejections): RoughCutCandidate[] {
   const terms = tokenize(request.query);
@@ -119,6 +123,15 @@ function visualCandidates(entry: MediaIndexEntry, request: RoughCutPlanRequest, 
     return [];
   }
   const unique = new Map<string, RoughCutCandidate>();
+  const scene = request.scene?.trim().toLowerCase();
+  const subject = request.subject?.trim().toLowerCase();
+  // A combined filter requires both observations at the same source time.
+  const scenes = scene && subject
+    ? entry.visual.scenes.filter(item => item.label?.trim().toLowerCase() === scene)
+    : undefined;
+  const bounds = entry.semantic.usableRanges.flatMap(bound => provenance.ranges.length
+    ? provenance.ranges.flatMap(coverage => intersect(bound, coverage) ?? []) : [bound]);
+  const authorized = scenes ? bounds.flatMap(bound => scenes.flatMap(item => intersect(item, bound) ?? [])) : bounds;
   const observations = [
     ...entry.visual.scenes.map(item => ({ kind: "scene" as const, item })),
     ...entry.visual.subjects.map(item => ({ kind: "subject" as const, item })),
@@ -127,8 +140,8 @@ function visualCandidates(entry: MediaIndexEntry, request: RoughCutPlanRequest, 
     const { start, end, confidence, id } = item;
     const label = item.label?.trim().toLowerCase();
     const matches = terms.filter(term => label?.includes(term));
-    if ((request.scene && (kind !== "scene" || label !== request.scene.trim().toLowerCase()))
-      || (request.subject && (kind !== "subject" || label !== request.subject.trim().toLowerCase()))
+    if ((scene && !subject && (kind !== "scene" || label !== scene))
+      || (subject && (kind !== "subject" || label !== subject))
       || (terms.length && !matches.length)) {
       rejected.noMatch++;
       continue;
@@ -138,7 +151,7 @@ function visualCandidates(entry: MediaIndexEntry, request: RoughCutPlanRequest, 
       rejected.noRange++;
       continue;
     }
-    const ranges = entry.semantic.usableRanges.flatMap(bound =>
+    const ranges = authorized.flatMap(bound =>
       intersect({ ...item, start, end }, bound, entry.sourceIdentity.duration, request.range) ?? []);
     if (!ranges.length) rejected.noRange++;
     for (const range of ranges) {
@@ -242,7 +255,8 @@ function shotFor(
   evidence?: RoughCutSpeechEvidence,
   visualEvidence?: RoughCutShot["visualEvidence"],
 ): RoughCutShot {
-  const fallback = !evidence && !visualEvidence && range.start === 0 && range.end === entry.sourceIdentity.duration;
+  const fallback = !evidence && !visualEvidence && entry.semantic.usableRanges.some(bound =>
+    bound.start === 0 && bound.end === entry.sourceIdentity.duration);
   const matchedTerms = tokenize(request.query).filter(term =>
     (visualEvidence?.label ?? evidence?.transcript ?? "").toLowerCase().includes(term));
   const matchedProperties = fallback ? [] : [

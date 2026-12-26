@@ -1919,7 +1919,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
 
   const count = z.number().int().nonnegative();
   const roughCutExecutionPlanSchema = z.object({
-    diagnostics: z.object({
+    candidateDiagnostics: z.object({
       inputCount: count, indexedCount: count, filteredCount: count, candidateCount: count,
       rejected: z.object({ audioOnly: count, retrievalOnly: count, noRange: count, duplicate: count,
         noMatch: count, stale: count }).strict(),

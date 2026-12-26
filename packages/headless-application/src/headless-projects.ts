@@ -267,6 +267,7 @@ export interface HeadlessRoughCutShotProvenance {
   confidence: number;
   matchedProperties: string[];
   rationale: string;
+  visualEvidence?: RoughCutPlan["shots"][number]["visualEvidence"];
   evidence?: HeadlessRoughCutSpeechEvidence;
 }
 
@@ -1475,6 +1476,7 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
         confidence: shot.confidence,
         matchedProperties: [...shot.matchedProperties],
         rationale: shot.rationale,
+        ...(shot.visualEvidence ? { visualEvidence: structuredClone(shot.visualEvidence) } : {}),
         ...(shotWithEvidence.evidence ? { evidence: structuredClone(shotWithEvidence.evidence) } : {}),
       });
     }

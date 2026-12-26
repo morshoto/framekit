@@ -1278,7 +1278,7 @@ test("five adjacent static scenes survive merged coverage and persisted reload",
       Array.from({ length: 5 }, (_, i) => [2 * i, 2 * i + 2, `cut-${i}`, 0.6]));
     assert.deepEqual(plan.shots[0]?.visualEvidence?.analyzer, options.visualAnalyzer.descriptor);
     assert.deepEqual(plan.shots[0]?.matchedProperties, []);
-    assert.equal(plan.diagnostics?.candidateCount, 5);
+    assert.equal(plan.candidateDiagnostics?.candidateCount, 5);
   }
 });
 
@@ -1298,8 +1298,8 @@ test("retrieval cues and untimed fallback cannot confirm an action", async () =>
   assert.equal((await runtime.indexMedia({ query: "interview" })).length, 1);
   const plan = await runtime.planRoughCut({ query: "interview" });
   assert.deepEqual(plan.shots, []);
-  assert.equal(plan.diagnostics?.rejected.retrievalOnly, 1);
-  assert.deepEqual(plan.diagnostics?.missingActions, ["interview"]);
+  assert.equal(plan.candidateDiagnostics?.rejected.retrievalOnly, 1);
+  assert.deepEqual(plan.candidateDiagnostics?.missingActions, ["interview"]);
   const { adapter } = semanticFixture();
   adapter.replaceMedia({ metadata: { usableRanges: [{ start: 0, end: 12 }], scenes: [{ value: "pour", confidence: 1 }] } });
   const fallback = new AgentVideoRuntime(adapter, { metadataAnalyzer: new FixtureMetadataAnalyzer() });
@@ -1307,7 +1307,7 @@ test("retrieval cues and untimed fallback cannot confirm an action", async () =>
   const result = await fallback.planRoughCut({ query: "pour" });
   assert.equal(result.shots[0]?.confidence, 0);
   assert.deepEqual(result.shots[0]?.matchedProperties, []);
-  assert.deepEqual(result.diagnostics?.missingActions, ["pour"]);
+  assert.deepEqual(result.candidateDiagnostics?.missingActions, ["pour"]);
 });
 
 test("overlapping actions retain distinct boundaries and strongest exact repeat", async () => {
@@ -1322,7 +1322,7 @@ test("overlapping actions retain distinct boundaries and strongest exact repeat"
   await runtime.understandMedia("media-semantic-1");
   const plan = await runtime.planRoughCut({ subject: "pour" });
   assert.deepEqual(plan.shots.map(s => s.visualEvidence?.id), ["strong", "other"]);
-  assert.equal(plan.diagnostics?.rejected.duplicate, 1);
+  assert.equal(plan.candidateDiagnostics?.rejected.duplicate, 1);
   const take = await runtime.planRoughCut({ scene: "hold" });
   assert.deepEqual(take.shots.map(s => s.range), [{ start: 0, end: 12 }]);
   assert.equal(take.shots[0]?.visualEvidence?.confidence, null);
@@ -1333,7 +1333,7 @@ test("replaced source cannot supply persisted shots", async () => {
   adapter.replaceMedia({ sourceDigest: "sha256:changed" });
   const plan = await new AgentVideoRuntime(adapter, options).planRoughCut({ scene: "pour" });
   assert.deepEqual(plan.shots, []);
-  assert.deepEqual(plan.diagnostics?.missingActions, ["pour"]);
+  assert.deepEqual(plan.candidateDiagnostics?.missingActions, ["pour"]);
 });
 
 test("combined scene and subject require overlapping support inside provider coverage", async () => {
@@ -1347,7 +1347,7 @@ test("combined scene and subject require overlapping support inside provider cov
   await runtime.understandMedia("media-semantic-1");
   const plan = await runtime.planRoughCut({ scene: "prep", subject: "pour" });
   assert.deepEqual(plan.shots.map(s => s.range), [{ start: 2, end: 5 }]);
-  assert.deepEqual(plan.diagnostics?.missingActions, []);
+  assert.deepEqual(plan.candidateDiagnostics?.missingActions, []);
   assert.equal((await runtime.planRoughCut({ scene: "prep", subject: "pour", range: { start: 6, end: 7 } })).shots.length, 0);
 });
 
