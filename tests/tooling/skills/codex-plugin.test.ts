@@ -257,6 +257,7 @@ test("coffee walkthrough separates local, blocked, pending and verified destinat
   const skill = await readFile(resolve(repository, "plugins/framekit/skills/framekit/SKILL.md"), "utf8");
   const runbook = await readFile(resolve(repository, "plugins/framekit/references/tests/codex-video-production-e2e.md"), "utf8");
   for (const text of [skill, runbook]) {
+    assert.match(text, /awaiting-user[\s\S]*save-reviewed-library[\s\S]*assisted/);
     assert.match(text, /nextAction=inspect[\s\S]*editor\.native\.recovery\.evidence\.inspect/);
     assert.match(text, /nextAction=confirm-verification[\s\S]*confirmVerification: true/);
   }
