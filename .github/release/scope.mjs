@@ -1,4 +1,6 @@
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
@@ -79,19 +81,49 @@ export function assertPackageFiles(files) {
   const allowed = /^package\/(?:package\.json|README(?:\.ja)?\.md|bin\/[\w-]+\.mjs|dist-package\/(?:[\w-]+\/)*[\w-]+\.(?:js|d\.ts|mjs|py|json))$/;
   if (new Set(files).size !== files.length || !files.includes('package/package.json') || !files.includes('package/bin/framekit.mjs')
       || !files.includes('package/dist-package/apps/mcp-server/src/main.js')
-      || files.some((file) => !allowed.test(file))) throw new Error('Unexpected artifact-only package contents');
+      || files.some((file) => !allowed.test(file) && file !== 'package/dist-package/SOURCE.txt'
+        && file !== 'package/dist-package/first-edit/sample.mp4')) throw new Error('Unexpected artifact-only package contents');
 }
 
-export function assertArtifactPackage(archive, tag, sha) {
+export function sourceInstructions(sha) {
+  checkCommit(sha);
+  return `https://github.com/morshoto/framekit/tree/${sha}\npnpm install --frozen-lockfile\npnpm run build:package\n`;
+}
+
+export function assertArtifactPackage(archive, tag, sha, scope = 'artifact-only') {
   const tar = (...args) => execFileSync('tar', args, { encoding: 'utf8' });
-  assertPackageFiles(tar('-tzf', archive).trimEnd().split('\n'));
+  const files = tar('-tzf', archive).trimEnd().split('\n');
+  if (scope === 'artifact-only') assertPackageFiles(files);
   const manifest = JSON.parse(tar('-xOzf', archive, 'package/package.json'));
   const build = JSON.parse(tar('-xOzf', archive, 'package/dist-package/apps/mcp-server/src/build-identity.json'));
-  releaseScope(tag, sha, manifest.version, 'artifact-only');
+  releaseScope(tag, sha, manifest.version, scope);
   if (manifest.name !== '@morshoto/framekit' || manifest.gitHead !== sha
       || build.schemaVersion !== 1 || build.version !== manifest.version || build.commit !== sha) {
-    throw new Error('Conflicting tarball identity');
+    throw new Error('npm: Conflicting tarball identity');
   }
+  const git = (...args) => execFileSync('git', args, { encoding: 'utf8' });
+  const original = JSON.parse(git('show', sha + ':package.json'));
+  for (const key of ['license', 'dependencies', 'optionalDependencies', 'peerDependencies']) {
+    if (!isDeepStrictEqual(manifest[key], original[key])) throw new Error(`npm: ${key} differs from ${sha}`);
+  }
+  // Earlier release commits predate the packaged first edit and source notice.
+  const sample = 'package/dist-package/first-edit/sample.mp4';
+  const notice = 'package/dist-package/first-edit/manifest.json';
+  const source = 'package/dist-package/SOURCE.txt';
+  if (!git('ls-tree', sha, '--', 'examples/first-edit/manifest.json')) {
+    if ([sample, notice, source].some(file => files.includes(file))) throw new Error('npm: unexpected sample or source notice');
+    return;
+  }
+  if (!files.includes(source) || tar('-xOzf', archive, source) !== sourceInstructions(sha)) {
+    throw new Error(`npm: missing or mismatched SOURCE.txt for ${sha}`);
+  }
+  const expected = git('show', sha + ':examples/first-edit/manifest.json');
+  if (!files.includes(notice) || tar('-xOzf', archive, notice) !== expected ||
+      JSON.parse(expected).source.license !== 'https://creativecommons.org/publicdomain/zero/1.0/') {
+    throw new Error('npm: missing or mismatched CC0 sample notice');
+  }
+  if (!files.includes(sample) || createHash('sha256').update(execFileSync('tar', ['-xOzf', archive, sample]))
+    .digest('hex') !== JSON.parse(expected).sample.sha256) throw new Error('npm: missing or mismatched sample.mp4');
 }
 
 // Once GitHub is public, a registry miss is a conflict, never a reason to publish again.
@@ -134,8 +166,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const candidate = JSON.parse(readFileSync('package.json', 'utf8'));
   const head = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
   if (!scope || head !== sha || candidate.name !== '@morshoto/framekit') throw new Error('Unexpected release checkout');
-  if (releaseScope(tag, sha, candidate.version, scope) === 'artifact-only') {
-    if (mode === 'package' || mode === 'candidate') assertArtifactPackage(arg, tag, sha);
+  releaseScope(tag, sha, candidate.version, scope);
+  if (mode === 'package' || mode === 'candidate') assertArtifactPackage(arg, tag, sha, scope);
+  if (scope === 'artifact-only') {
     const release = JSON.parse(execFileSync('gh', ['api', `repos/${repo}/releases/${id}`], { encoding: 'utf8' }));
     if (mode === 'package') checkPublicationState(release, process.env.NPM_PUBLISHED);
     if (String(release.id) !== id || release.target_commitish !== sha) throw new Error('Conflicting release target');
