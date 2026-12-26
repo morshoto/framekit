@@ -129,3 +129,18 @@ To update, disable the old version, verify the new pair, install it and repeat t
 If replacement is unavailable, remove the old extension first. To uninstall, remove Framekit
 in Extensions and confirm its tools disappear in a new chat. Leave source media, exports and
 `~/.framekit` intact. This bundle does not install the Workflow Extension or grant OS permissions.
+
+## Verify the installed release
+
+In a fresh directory, check the pinned package before starting the server.
+
+```sh
+npm install --ignore-scripts --no-audit --no-fund @morshoto/framekit@0.3.4
+npm audit signatures
+./node_modules/.bin/framekit doctor runtime --json
+```
+
+The [v0.3.4 verification record](https://github.com/morshoto/framekit/issues/554#issuecomment-8099402124)
+confirms that the registry and release workflow archives matched and the Codex
+plugin connected in headless mode. No native archive shipped. For workflow
+identity and capability checks see the [release guide](https://github.com/morshoto/framekit/blob/main/docs/release.md#verify-a-proposed-visual-capability).

@@ -242,7 +242,7 @@ test("tagpr releases publish the package consumed by the plugin", async () => {
     workflow,
     /check-package:[\s\S]*?actions\/checkout@(?:v7|[0-9a-f]{40}[ \t]+# v7)\s+with:\s+ref: \$\{\{ needs\.resolve\.outputs\.sha \}\}[\s\S]*?persist-credentials:\s+false/,
   );
-  assert.match(workflow, /needs: \[resolve, check-package, build-native, swift-release-gate\]/);
+  assert.match(workflow, /needs: \[resolve, check-package, build-native, swift-release-gate, attest-archives\]/);
   assert.match(workflow, /id-token:\s+write/);
   assert.match(workflow, /npm install --global npm@11\.5\.1/);
   assert.match(workflow, /npm publish --access public/);
