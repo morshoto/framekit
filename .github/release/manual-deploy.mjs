@@ -133,6 +133,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       });
     } else throw new Error('RECOVERY_INVALID_STAGE');
   } catch (error) {
+    if (error.code === 'NPM_CONFLICT') {
+      failure = 'NPM_CONFLICT';
+      console.error(error.message);
+    }
     const code = new Map([['RECOVERY_ABSENT','NPM_ABSENT'],['RECOVERY_CONFLICT','NPM_CONFLICT'],
       ['RECOVERY_DOWNSTREAM','DEPLOY_FAILED']]).get(error.message) ?? failure;
     output({failure_code:code,...(stage === 'dispatch' ? {outcome:code === 'DEPLOY_FAILED' ? 'failure' : 'pending'} : {})});

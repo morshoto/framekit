@@ -94,7 +94,9 @@ export function sourceInstructions(sha) {
 
 export function assertDistributionMetadata(manifest, original, sha) {
   for (const key of ['license', 'dependencies', 'optionalDependencies', 'peerDependencies']) {
-    if (!isDeepStrictEqual(manifest[key], original[key])) throw new Error(`npm: ${key} differs from ${sha}`);
+    if (!isDeepStrictEqual(manifest[key], original[key])) {
+      throw Object.assign(new Error(`npm: ${key} differs from ${sha}`), { code: 'NPM_CONFLICT' });
+    }
   }
 }
 
@@ -117,7 +119,7 @@ export function assertArtifactPackage(archive, tag, sha, scope = 'artifact-only'
   const sample = 'package/dist-package/first-edit/sample.mp4';
   const notice = 'package/dist-package/first-edit/manifest.json';
   const source = 'package/dist-package/SOURCE.txt';
-  if (!git('ls-tree', sha, '--', 'examples/first-edit/manifest.json')) {
+  if (['v0.3.2', 'v0.3.3', 'v0.3.4'].includes(tag) && !git('ls-tree', sha, '--', 'examples/first-edit/manifest.json')) {
     if (['package/LICENSE', 'package/NOTICE', sample, notice, source].some(file => files.includes(file))) throw new Error('npm: unexpected sample or source notice');
     return;
   }
