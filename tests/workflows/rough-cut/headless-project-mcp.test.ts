@@ -15,7 +15,7 @@ import { AgentVideoRuntime } from "@framekit/runtime";
 import { InMemoryEditorAdapter } from "@framekit/testkit";
 import { createMcpServer } from "../../../apps/mcp-server/src/server.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { FcpxmlDocumentAdapter } from "@framekit/final-cut";
+import { FileCanonicalRecoveryGuard, FcpxmlDocumentAdapter } from "@framekit/final-cut";
 import { compileTimelineIrToFcpxml } from "../../../adapters/final-cut/typescript/src/timeline-ir-fcpxml.js";
 import { HeadlessProjectService, externalEditOperations } from "@framekit/headless-application";
 import { createTimelineIrFromProjectSnapshot, FramekitProjectStore, timelineIrDigest, type FramekitProjectDocument, type TimelineIr } from "@framekit/runtime";
@@ -5940,4 +5940,71 @@ test("visual shot review ranks repeated scenes and preserves selected frames thr
     await connection?.client.close();
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test("workflow discovery checks project inputs and render dependencies during retained search", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-workflow-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await execFileAsync(process.execPath, ["scripts/generate-headless-render-fixtures.mjs", directory]);
+  const source = join(directory, "fixture-red-440hz.mp4");
+  const options = { directory: join(directory, "projects"), mediaProbe: new FfmpegMediaMetadataProbe() };
+  const service = new HeadlessProjectService({ ...options, renderer: new FfmpegTimelineRenderer(), verifier: new FfmpegRenderVerifier() });
+  const { timeline } = await service.create(emptyTimeline());
+  const projectId = timeline.project.id;
+  const sequenceId = timeline.sequence.id;
+  const registered = await service.registerMedia(projectId, source, timeline.revision);
+  const edit = await service.executeEdit(projectId, { schemaVersion: 1, expectedRevision: registered.project.timeline.revision,
+    operations: [{ type: "insert-occurrence", occurrence: occurrence("clip", registered.resource.id) }] }, sequenceId);
+  const target = { provider: "final-cut" as const, libraryUid: "library", eventUid: "event", projectUid: "project", sequenceUid: "sequence" };
+  const artifactPath = join(directory, "existing.fcpxml");
+  const expectedRevision = edit.after.timeline.revision;
+  await service.exportFcpxml(projectId, sequenceId, expectedRevision, artifactPath, target);
+  const workflow = { projectId, sequenceId, expectedRevision, artifactPath,
+    render: { outputPath: join(directory, "out.mp4"), format: "mp4", width: 320, height: 180, frameRate: { value: "30", timescale: "1" } },
+    fcpxml: { outputPath: join(directory, "out.fcpxml"), target } };
+  const path = join(directory, "pending.json");
+  const canonicalRecovery = new FileCanonicalRecoveryGuard(path);
+  await canonicalRecovery.beginNative("native.searchmedia");
+  const before = await readFile(path);
+  let probes = 0;
+  async function inspect(headlessProjects: HeadlessProjectService, input: object) {
+    const runtime = new AgentVideoRuntime(new InMemoryEditorAdapter({ projectId, timelineId: sequenceId, projectName: "Test", timelineName: "Main", clips: [] }));
+    runtime.inspectEditor = async () => { probes++; throw new Error("unexpected bridge inspection"); };
+    const server = createMcpServer(runtime, { headlessProjects, canonicalRecovery, processMode: "headed",
+      connectionStatus: () => { probes++; throw new Error("unexpected connection"); },
+      inspectConsole: async () => { probes++; return "unlocked"; } });
+    const client = new Client({ name: "workflow", version: "1" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    try {
+      await server.connect(b);
+      await client.connect(a);
+      const read = async (name: string) => payload(await client.callTool({ name, arguments: { workflow: input } }));
+      const result = await read("editor.native.handoff.readiness");
+      assert.deepEqual((await read("connection.status")).nativeHandoffReadiness, result);
+      assert.equal(JSON.stringify(result).includes(directory), false);
+      return result.workflowCapabilities.operations;
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  }
+  const steps = await inspect(service, workflow);
+  for (const name of ["search", "render", "xmlGeneration", "xmlValidation", "recoveryInspection"]) {
+    assert.equal(steps[name].status, "ready", JSON.stringify(steps[name]));
+  }
+  assert.equal(steps.import.status, "blocked");
+  assert.equal(steps.nativeEditing.status, "blocked");
+  assert.equal(steps.planning.status, "blocked", "no analyzed shots");
+  assert.equal((await inspect(service, {})).search.status, "unknown");
+  assert.equal((await inspect(service, { projectId })).render.status, "unknown");
+  assert.equal((await inspect(new HeadlessProjectService(options), workflow)).render.status, "blocked");
+  const missing = new HeadlessProjectService({ ...options, renderer: new FfmpegTimelineRenderer({ ffmpegPath: join(directory, "absent") }), verifier: new FfmpegRenderVerifier() });
+  assert.equal((await inspect(missing, workflow)).render.status, "blocked");
+  assert.equal(existsSync(workflow.render.outputPath), false);
+  assert.equal(existsSync(workflow.fcpxml.outputPath), false);
+  await unlink(source);
+  const offline = await inspect(service, workflow);
+  for (const name of ["search", "planning", "render", "xmlGeneration"]) assert.equal(offline[name].status, "blocked");
+  assert.equal(probes, 0);
+  assert.deepEqual(await readFile(path), before);
 });
