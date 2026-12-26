@@ -299,13 +299,43 @@ jobs:
                   if-no-files-found: error
                   overwrite: true
 
+    attest-archives:
+        name: Bind authorized archives to the release commit
+        needs: [resolve, check-package, build-native]
+        if: needs.resolve.outputs.scope == 'full' && inputs.mode != 'publish-npm'
+        runs-on: ubuntu-latest
+        permissions:
+            contents: read
+            id-token: write
+            attestations: write
+        steps:
+            - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+              with:
+                  name: candidate-native-${{ needs.resolve.outputs.sha }}
+                  path: native
+            - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+              if: inputs.attach_mcpb && inputs.release_tag == needs.resolve.outputs.tag && needs.resolve.outputs.scope == 'full' && inputs.mode != 'publish-npm'
+              with:
+                  name: candidate-mcpb-${{ needs.resolve.outputs.sha }}
+                  path: mcpb
+            - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+              with:
+                  subject-path: |
+                      native/*.zip
+                      mcpb/*.mcpb
+                  predicate-type: https://github.com/morshoto/framekit/release/v1
+                  predicate: >-
+                      {"repository":"morshoto/framekit","tag":"${{ needs.resolve.outputs.tag }}","commit":"${{ needs.resolve.outputs.sha }}"}
+                  create-storage-record: false
+
     deploy:
         name: Deploy checked release assets
-        needs: [resolve, check-package, build-native, swift-release-gate]
+        needs: [resolve, check-package, build-native, swift-release-gate, attest-archives]
         if: >-
             !cancelled() && needs.resolve.result == 'success' &&
             needs.check-package.result == 'success' && needs.swift-release-gate.result == 'success' &&
-            ((needs.resolve.outputs.scope == 'full' && needs.build-native.result == 'success') ||
+            ((needs.resolve.outputs.scope == 'full' && needs.build-native.result == 'success' &&
+              (inputs.mode == 'publish-npm' || needs.attest-archives.result == 'success')) ||
              (needs.resolve.outputs.scope == 'artifact-only' && needs.build-native.result == 'skipped'))
         runs-on: ubuntu-latest
         timeout-minutes: 45
@@ -316,6 +346,7 @@ jobs:
             contents: write
             id-token: write
             statuses: write
+            attestations: read
         outputs:
             npm: ${{ steps.verify.outputs.npm || steps.plan.outputs.npm }}
             integrity: ${{ steps.verify.outputs.integrity || steps.plan.outputs.integrity }}
@@ -427,6 +458,11 @@ jobs:
             - name: Verify public native archive and checksum
               if: needs.resolve.outputs.scope == 'full' && inputs.mode != 'publish-npm'
               run: node ../.github/release/artifacts.mjs public "$RUNNER_TEMP/native" "$(mktemp -d)"
+            - name: Authenticate independently downloaded release archives
+              if: inputs.mode != 'publish-npm' && needs.resolve.outputs.scope == 'full'
+              env:
+                  VERIFY_MCPB: ${{ inputs.attach_mcpb && inputs.release_tag == needs.resolve.outputs.tag }}
+              run: node ../.github/release/verify-archive.mjs "$VERIFY_MCPB"
             - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
               with:
                   name: clean-mcp-clients-${{ needs.resolve.outputs.tag }}

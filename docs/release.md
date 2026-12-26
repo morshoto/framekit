@@ -509,3 +509,43 @@ Milestone reports are generated from explicit baseline/current coverage,
 GitHub milestone activity, and the corresponding tags. Store their JSON,
 Markdown, and chart assets with the published release. Exact reruns from the same
 inputs should remain reproducible.
+
+## Verify a proposed visual capability
+
+Use a trusted checkout with full Git history, the reviewed PR commits, Node
+22.23.5 or newer, frozen dependencies, npm, FFmpeg and ffprobe. Fetch missing
+PR heads by their numbered GitHub pull refs. Run from the checkout. Use the
+exact `candidate.tgz` from the release build and an independently reviewed
+manifest. Never derive the expected pins from the archive under test.
+
+```sh
+node --import tsx scripts/release/check-feature-parity.mjs manifest.json candidate.tgz qa.json
+node --import tsx scripts/release/check-feature-parity.mjs manifest.json candidate.tgz qa.json --published
+```
+
+Use the second command only after publication with authenticated GitHub CLI
+access. It downloads the pinned npm version independently, verifies registry
+signatures and the signed SLSA subject against the trusted Release workflow,
+then repeats the same isolated headless smoke. The workflow runs on main. Its
+signing revision may differ from the checked-out tag. The command never
+publishes or retags. For full releases the separate archive attestation job
+binds the ZIP and any authorized MCPB to the release tag and commit. Deployment
+verifies the public downloads against that signed claim as well as the existing
+checksums. This does not establish a signed extension installation.
+
+The [worked comparison](https://github.com/morshoto/framekit/issues/554#issuecomment-8099402124)
+includes a manifest. Use complete lowercase Git object IDs for `commit` and
+`tree`, a stable package `version`, the exact archive `sha256` and the
+`platform` reported by Node as OS-architecture. List required regular files
+relative to `dist-package` in `modules`. Each entry in `changes` needs a PR
+`head`. For a squash supply the PR merge base as `base` and the landed commit
+as `merge`. If the complete diff differs, investigate and update reviewed
+expectations before rerunning.
+
+Supply the trusted evaluator's redacted #1290 record as `qa.json` with the
+same five identity fields, numeric `issue` 1290 and independent `unaided`,
+`delivery` and `noVision` verdicts. Only three `PASS` values qualify. Use
+`-` for missing QA to collect diagnostics. A nonzero exit blocks the visual
+capability claim. Inspect the indexed module and change differences against
+the manifest. Requalify every changed archive, tree, revision or platform.
+Artifact availability and native acceptance have independent verdicts.
