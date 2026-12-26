@@ -18,11 +18,12 @@ const inputSchema = { type: "object", properties: {
 
 test("reject unsupported contracts before any tool call", async () => {
   const calls: string[] = [];
+  const failure = { isError: true, content: [{ type: "text", text: "stale revision" }] };
   function client(version = "0.3.5", tools = [{ name, inputSchema }]) {
     return {
       getServerVersion: () => ({ name: "framekit", version }),
       listTools: async () => ({ tools }),
-      callTool: async (request: { name: string }) => { calls.push(request.name); return { isError: true }; },
+      callTool: async (request: { name: string }) => { calls.push(request.name); return failure; },
     };
   }
   for (const version of ["0.3.3", "0.4.0", "0.3.5-beta", "0.3.04", "unknown"]) {
@@ -48,8 +49,23 @@ test("reject unsupported contracts before any tool call", async () => {
   assert.deepEqual(calls, []);
   await assert.rejects(sdk.preview({ ...target, operations: [{ type: "add-title", title: {
     id: "title", text: "Demo", startTime: { value: "0", timescale: "1" }, durationTime: { value: "1", timescale: "1" }, lane: 1,
-  } }] }), error => error instanceof SdkError && error.code === "TOOL_ERROR");
+  } }] }), error => error instanceof SdkError && error.code === "TOOL_ERROR" && error.cause === failure);
   assert.deepEqual(calls, [name]);
+});
+
+test("reject restrictive operation schemas during discovery", async () => {
+  let calls = 0;
+  for (const constraint of [{ items: { type: "string" } }, { maxItems: 0 }, { items: false },
+    { minItems: 2 }, { prefixItems: [false] }, { contains: { type: "number" } }]) {
+    const properties = { ...inputSchema.properties, operations: { type: "array", ...constraint } };
+    const client = {
+      getServerVersion: () => ({ name: "framekit", version: "0.3.4" }),
+      listTools: async () => ({ tools: [{ name, inputSchema: { ...inputSchema, properties } }] }),
+      callTool: async () => { calls++; },
+    };
+    await assert.rejects(discover(client, manifest), { code: "MISSING_CAPABILITY" });
+  }
+  assert.equal(calls, 0);
 });
 
 test("packed SDK runs a clean external plugin without changing the headless project", async t => {
