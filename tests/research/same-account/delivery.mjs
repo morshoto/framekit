@@ -12,7 +12,7 @@ import { destinationTimelineDigest, validateDestinationFcpxml } from '@framekit/
 import { firstLight, reference } from '../../../scripts/benchmarks/first-light-destination.ts';
 import { compareFirstLightXml } from '../../../scripts/benchmarks/first-light.ts';
 import { SingleUseDelivery } from '../../../adapters/final-cut/typescript/src/single-use-delivery.ts';
-import { digest } from '../../../adapters/final-cut/typescript/src/delivery-journal.ts';
+import { DeliveryJournal, digest } from '../../../adapters/final-cut/typescript/src/delivery-journal.ts';
 import { diagnoseRecovery } from '../../../apps/mcp-server/src/tools/recovery-diagnostics.ts';
 import { decideFirstLight, firstLightScope } from './decision.mjs';
 
@@ -34,15 +34,30 @@ function scoped(binding) {
   };
 }
 
+function passiveHistory(root) {
+  try { return { records: history(root) }; }
+  catch { return { records: {}, reason: 'history-unavailable' }; }
+}
+
 // Test-only application boundary. A saved job short-circuits every capability and sender probe.
 export function session(root, request, environment) {
-  if (!isAbsolute(root) || !lstatSync(root).isDirectory()) throw Error("DELIVERY_STORE_INVALID");
+  if (!isAbsolute(root) || root.split('/').some(part => part === '.' || part === '..')) throw Error('DELIVERY_STORE_INVALID');
+  root = root.replace(/\/+$/, '') || '/';
+  if (!lstatSync(root).isDirectory()) throw Error("DELIVERY_STORE_INVALID");
   const trace = ['status'];
   const file = name => join(root, name);
   if (!existsSync(file('approval')) && readdirSync(root).some(name => /^[a-f0-9]{64}\./.test(name))
       && !existsSync(file('approval'))) {
     trace.push('history');
-    return { trace, reason: 'incomplete-history', diagnostics: diagnoseRecovery(history(root)) };
+    // A chain alone can describe a checkpoint, never recover consent or authorize a sender.
+    let checkpoint;
+    try {
+      const first = JSON.parse(readRegular(file(digest(request.job) + '.1')).toString());
+      if (/^[a-f0-9]{64}$/.test(first.identity)) {
+        checkpoint = new DeliveryJournal(root, request.job, first.identity).read().phase;
+      }
+    } catch { /* Corrupt or unrelated chains remain inspect-only. */ }
+    return { trace, checkpoint, reason: 'incomplete-history', diagnostics: diagnoseRecovery(passiveHistory(root).records) };
   }
   if (existsSync(file('approval'))) {
     const { binding, attemptId } = JSON.parse(readRegular(file('approval')).toString());
@@ -53,8 +68,9 @@ export function session(root, request, environment) {
     const passive = new SingleUseDelivery(root, { readbackAuthority: () => ({ eligible: false }) });
     const attempt = passive.status(binding, attemptId);
     trace.push('history');
-    return { trace, attempt, diagnostics: diagnoseRecovery({
-      ...history(root), attempt, attemptId, jobId: binding.jobId, operationId: binding.operationId, owner: 'previous-process',
+    const { records, reason } = passiveHistory(root);
+    return { trace, attempt, reason, diagnostics: diagnoseRecovery({
+      ...records, attempt, attemptId, jobId: binding.jobId, operationId: binding.operationId, owner: 'previous-process',
     }) };
   }
 

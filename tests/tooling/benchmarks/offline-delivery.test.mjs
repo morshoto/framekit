@@ -43,7 +43,7 @@ for (const [scenario, expected] of Object.entries(scenarios)) {
 }
 test('unknown scenarios cannot simulate', () => assert.rejects(benchmark('unknown'), /UNKNOWN_SCENARIO/));
 
-import { fork } from 'node:child_process';
+import { fork, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -170,4 +170,41 @@ test('staged bytes must remain approved during asynchronous preflight', async t 
   writeFileSync(join(root, 'review.fcpxml'), 'replaced');
   assert.equal((await pending).phase, 'rejected-before-dispatch');
   noDispatch(root, receiver);
+});
+
+test('redirected root with trailing separators never stages bytes', t => {
+  const root = store(t);
+  const link = join(root, 'redirect');
+  symlinkSync(root, link);
+  assert.throws(() => start(link + '//', fakeReceiver(root)), /STORE_INVALID/);
+  assert.deepEqual(readdirSync(root).sort(), ['publish','redirect','search']);
+});
+
+test('status process reports intact prepared checkpoint without approval', t => {
+  const root = store(t);
+  const receiver = fakeReceiver(root);
+  start(root, receiver);
+  rmSync(join(root, 'approval'));
+  rmSync(readdirSync(root).filter(name => name.endsWith('.2')).map(name => join(root, name))[0]);
+  const result = spawnSync(process.execPath, ['--import','tsx',
+    fileURLToPath(new URL('../../research/same-account/benchmark.mjs', import.meta.url)), root, 'status'],
+    { input: JSON.stringify({ job: 'fixture-job' }), encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  const saved = JSON.parse(result.stdout);
+  assert.equal(saved.phase, 'prepared');
+  assert.equal(saved.reason, 'incomplete-history');
+  assert.equal(saved.next, 'inspect');
+  noDispatch(root, receiver);
+});
+
+test('malformed retained history cannot hide saved status', t => {
+  const root = store(t);
+  const receiver = fakeReceiver(root);
+  start(root, receiver);
+  rmSync(join(root, 'search'));
+  symlinkSync(root, join(root, 'search'));
+  const saved = start(root, receiver);
+  assert.equal(saved.attempt.phase, 'approved');
+  assert.equal(saved.reason, 'history-unavailable');
+  assert.equal(saved.diagnostics.newOperation.status, 'blocked');
 });
