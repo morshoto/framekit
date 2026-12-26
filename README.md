@@ -81,6 +81,7 @@ For an in-memory fixture MCP server, run `pnpm run mcp`; see [Getting started](.
 - [Architecture](./docs/architecture.md)
 - [Testing](./docs/testing.md)
 - [Release](./docs/release.md)
+- [Trademarks and attribution](./TRADEMARKS.md#english)
 
 ## Development
 
