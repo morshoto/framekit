@@ -232,6 +232,17 @@ it("documents guided rough-cut examples and shared approval requirements", async
   const preview = tools.find(tool => tool.name === "headless.rough-cut.preview")!;
   const execute = tools.find(tool => tool.name === "headless.rough-cut.execute")!;
   assert.deepEqual(Object.keys(buildExampleCall(preview).arguments), ["guided"]);
+  const planner = tools.find(tool => tool.name === "rough-cut.plan")!;
+  const example = buildExampleCall(planner);
+  assert.ok(example.arguments.projectId);
+  const { frameReviewSchema } = await import("../../../apps/mcp-server/src/frame-review.js");
+  assert.deepEqual(frameReviewSchema.parse(example.arguments.frameReview).actions, ["grind", "pour"]);
+  for (const locale of ["en", "ja"] as const) {
+    const page = renderMcpToolsMdx([preview, planner], locale);
+    for (const token of ["storyboardCursor", "targetSeconds", "observation", "reviewProposal", "frameReview", "nextCursor"]) {
+      assert.ok(page.includes(token), token);
+    }
+  }
   assert.deepEqual(Object.keys(buildExampleCall(execute).arguments).sort(), ["approved", "planDigest"]);
   assert.deepEqual(extractInputParameters(execute.inputSchema).filter(p => p.required).map(p => p.name).sort(), ["approved", "planDigest"]);
 });

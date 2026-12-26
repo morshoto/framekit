@@ -963,6 +963,9 @@ test("headless media search returns both registered same-name sources through pr
     for (const guidance of [client.getInstructions() ?? "", await readFile("plugins/framekit/skills/framekit/SKILL.md", "utf8")]) {
       assert.match(guidance, /headless\.media\.search/);
       assert.match(guidance, /guided\.sources/);
+      for (const token of ["frameReview", "targetSeconds", "nextCursor", "storyboardCursor", "reviewProposal"]) {
+        assert.ok(guidance.includes(token), token);
+      }
       assert.match(guidance, /editor\.native\.media\.search/);
       assert.match(guidance, /live Browser/i);
     }
