@@ -10,9 +10,14 @@ function identified(value?: Partial<VisualAnalyzerIdentity>): value is VisualAna
     && Number.isSafeInteger(value.schemaVersion) && value.schemaVersion! > 0;
 }
 
-function validObservations(visual: VisualAnalysis, duration: number): boolean {
+export function validObservations(visual: VisualAnalysis, duration?: number): boolean {
+  const lower = visual.observedRange?.start ?? 0;
+  const upper = visual.observedRange?.end ?? duration ?? Infinity;
+  if (visual.observedRange !== undefined && (!Number.isFinite(visual.observedRange?.start)
+    || !Number.isFinite(visual.observedRange?.end) || lower < 0 || lower >= upper
+    || (duration !== undefined && upper > duration))) return false;
   const interval = (start: number, end: number) =>
-    Number.isFinite(start) && Number.isFinite(end) && start >= 0 && start < end && end <= duration;
+    Number.isFinite(start) && Number.isFinite(end) && start >= lower && start < end && end <= upper;
   const confidence = (value: number) => Number.isFinite(value) && value >= 0 && value <= 1;
   return Array.isArray(visual.scenes) && Array.isArray(visual.subjects) && Array.isArray(visual.keyframes)
     && Boolean(visual.scenes.length || visual.subjects.length || visual.keyframes.length || visual.motion)
@@ -20,8 +25,9 @@ function validObservations(visual: VisualAnalysis, duration: number): boolean {
       && (scene.label === undefined || typeof scene.label === "string")
       && (scene.confidence === undefined || confidence(scene.confidence)))
     && visual.subjects.every(subject => subject && typeof subject.label === "string" && subject.label.trim()
-      && confidence(subject.confidence) && interval(subject.start ?? 0, subject.end ?? duration))
-    && visual.keyframes.every(frame => frame && Number.isFinite(frame.time) && frame.time >= 0 && frame.time <= duration)
+      && confidence(subject.confidence) && (subject.start === undefined && subject.end === undefined
+        || interval(subject.start ?? lower, subject.end ?? upper)))
+    && visual.keyframes.every(frame => frame && Number.isFinite(frame.time) && frame.time >= lower && frame.time <= upper)
     && (visual.motion === undefined || Number.isFinite(visual.motion?.score));
 }
 

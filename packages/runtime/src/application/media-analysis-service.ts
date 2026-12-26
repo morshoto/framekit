@@ -1,4 +1,4 @@
-import { matchesVisualProvider, visualDigest, visualMiss } from "./visual-cache.js";
+import { matchesVisualProvider, validObservations, visualDigest, visualMiss } from "./visual-cache.js";
 import type {
   AudioAnalysis,
   AudioMeasurement,
@@ -194,11 +194,23 @@ export class MediaAnalysisService {
     };
   }
 
+  private guardVisualProvider() {
+    const analyzer = this.options.visualAnalyzer;
+    const descriptor = structuredClone(analyzer?.descriptor);
+    return () => {
+      if (analyzer !== this.options.visualAnalyzer || JSON.stringify(descriptor) !== JSON.stringify(analyzer?.descriptor)) {
+        throw new Error("STALE_CONTEXT: visual analyzer changed during evidence read");
+      }
+    };
+  }
+
   public async analyzeVisual(mediaId: string, range?: TimeRange): Promise<VisualAnalysis> {
     if (!this.options.visualAnalyzer) throw new Error("CAPABILITY_UNAVAILABLE: visual analysis");
     const project = await this.project.inspectProject();
     const media = findMedia(project, mediaId);
-    return this.options.visualAnalyzer.analyze({ project, media }, range);
+    const result = await this.options.visualAnalyzer.analyze({ project, media }, range);
+    if (!validObservations(result, media.duration)) throw new Error("ANALYSIS_INVALID: inconsistent visual observations");
+    return result;
   }
 
   public async understandMedia(mediaId: string): Promise<MediaUnderstanding> {
@@ -215,12 +227,7 @@ export class MediaAnalysisService {
     const media = findAnalysisMedia(project, mediaId);
     const store = this.options.semanticMediaIndexStore;
     const analyzer = this.options.visualAnalyzer;
-    const descriptor = structuredClone(analyzer?.descriptor);
-    const checkProvider = () => {
-      if (analyzer !== this.options.visualAnalyzer || JSON.stringify(descriptor) !== JSON.stringify(analyzer?.descriptor)) {
-        throw new Error("STALE_CONTEXT: visual analyzer changed during analysis");
-      }
-    };
+    const checkProvider = this.guardVisualProvider();
     const publish = await store?.beginRefresh?.(mediaId);
     const cached = await this.loadCachedUnderstanding(project, media);
     checkProvider();
@@ -245,7 +252,14 @@ export class MediaAnalysisService {
         return result;
       }),
       settle(async () => reuse("noise") ? retained?.noise : this.options.noiseAnalyzer?.analyze(input)),
-      settle(async () => reuse("visual") ? retained?.visual : analyzer?.analyze(input)),
+      settle(async () => {
+        if (reuse("visual")) return retained?.visual;
+        const result = await analyzer?.analyze(input);
+        if (result && !validObservations(result, media.duration)) {
+          throw new Error("ANALYSIS_INVALID: inconsistent visual observations");
+        }
+        return result;
+      }),
       settle(async () => reuse("metadata") ? retained?.metadata : this.options.metadataAnalyzer?.analyze(input)),
     ]);
     const speech = fulfilledValue(speechResult);
@@ -296,21 +310,28 @@ export class MediaAnalysisService {
   }
 
   public async indexMedia(query: MediaIndexQuery = {}): Promise<MediaIndexEntry[]> {
+    const checkProvider = this.guardVisualProvider();
     const project = await this.project.inspectProject();
     const current = await this.indexFromProject(project, query);
     const persisted = await this.persistedIndexEntries(query, project);
+    checkProvider();
     return mergeIndexEntries(persisted, current);
   }
 
   public async planRoughCut(request: RoughCutPlanRequest): Promise<RoughCutPlan> {
+    const checkProvider = this.guardVisualProvider();
     const project = await this.project.inspectProject();
-    return this.planRoughCutInProject(request, project);
+    const plan = await this.planRoughCutInProject(request, project);
+    checkProvider();
+    return plan;
   }
 
   public async planRoughCutInProject(request: RoughCutPlanRequest, project: ProjectSnapshot): Promise<RoughCutPlan> {
+    const checkProvider = this.guardVisualProvider();
     const { maxShots: _maxShots, ...query } = request;
     const current = await this.indexFromProject(project, query);
     const persisted = await this.persistedIndexEntries(query, project);
+    checkProvider();
     const projectMedia = project.media.map(sourceIdentityOf);
     const matchingPersisted = persisted.filter((entry) => projectMedia.some((source) =>
       sameMediaSourceIdentity(source, entry.sourceIdentity)));
@@ -320,6 +341,7 @@ export class MediaAnalysisService {
   public async inspectTimelineSemanticContext(
     query: TimelineSemanticContextQuery = {},
   ): Promise<TimelineSemanticContext> {
+    const checkProvider = this.guardVisualProvider();
     const project = await this.project.inspectProject();
     const requestedOccurrenceIds = query.occurrenceIds ? new Set(query.occurrenceIds) : undefined;
     const occurrences: TimelineSemanticOccurrenceContext[] = [];
@@ -332,6 +354,7 @@ export class MediaAnalysisService {
         }
       }
     }
+    checkProvider();
     return {
       projectId: project.projectId,
       timelineId: project.timeline.id,
@@ -516,7 +539,9 @@ export class MediaAnalysisService {
   private async indexFromProject(project: ProjectSnapshot, query: MediaIndexQuery): Promise<MediaIndexEntry[]> {
     const entries = project.media
       .map(media => {
-        if (!media.visual && !media.analysis?.some(record => record.capability === "visual")) return media;
+        const semantic = media.semantic;
+        const orphanedTags = semantic?.scenes.length || semantic?.subjects.length || semantic?.motion;
+        if (!media.visual && !orphanedTags && !media.analysis?.some(record => record.capability === "visual")) return media;
         const evidence = understandingFromMediaContext(media, project.revision)!;
         // Raw editor inputs are not analyzed evidence for other capabilities.
         for (const capability of ["speech", "audio", "metadata"] as const) {
@@ -525,6 +550,7 @@ export class MediaAnalysisService {
           }
         }
         const entry = this.forCurrentProviders(evidence, project);
+        if (!media.analysis && semantic?.transcript) entry.semantic.transcript = semantic.transcript;
         return { ...media, semantic: entry.semantic, analysis: entry.analysis };
       })
       .map((media) => ({
