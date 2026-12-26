@@ -3827,6 +3827,28 @@
       "network": "none"
     },
     {
+      "path": "tests/tooling/benchmarks/offline-delivery.test.mjs",
+      "owner": "scripts/benchmarks",
+      "reviewed": true,
+      "tags": [
+        "integration",
+        "fixture-e2e"
+      ],
+      "evidence": "process",
+      "dependsOn": [
+        "scripts/benchmarks",
+        "adapters/final-cut/typescript",
+        "packages/runtime",
+        "apps/mcp-server",
+        "tests/research/same-account"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/tooling/ci/assign-efficiency.test.mjs",
       "tags": [
         "documentation",
