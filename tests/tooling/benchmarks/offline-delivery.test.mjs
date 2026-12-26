@@ -1,3 +1,4 @@
+import { offlineJob } from '../../../adapters/final-cut/typescript/src/offline-delivery.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { benchmark } from '../../research/same-account/benchmark.mjs';
@@ -88,7 +89,7 @@ for (const fault of ['xml','corrupt','media','parent','occupied','symlink','appr
     const root = store(t);
     const receiver = fakeReceiver(root);
     start(root, receiver, 'local');
-    const stage = join(root, 'review.fcpxml');
+    const stage = offlineJob(root, 'fixture-job').path('review.fcpxml');
     if (fault === 'xml') writeFileSync(stage, readFileSync(stage, 'utf8').replaceAll('First Light','Second'));
     if (fault === 'corrupt') writeFileSync(stage, Buffer.from([255]));
     if (fault === 'symlink') {
@@ -97,8 +98,8 @@ for (const fault of ['xml','corrupt','media','parent','occupied','symlink','appr
       rmSync(stage);
       symlinkSync(copy, stage);
     }
-    if (fault === 'approval') writeFileSync(join(root,'approval'), JSON.stringify({ binding: { jobId: 'other' } }));
-    if (fault === 'manifest') writeFileSync(join(root,'preparation'), 'other');
+    if (fault === 'approval') writeFileSync(offlineJob(root, 'fixture-job').path('approval'), JSON.stringify({ binding: { jobId: 'other' } }));
+    if (fault === 'manifest') writeFileSync(offlineJob(root, 'fixture-job').path('preparation'), 'other');
     const before = () => readdirSync(root).sort().map(name => [name, readFileSync(join(root,name))]);
     const saved = before();
     assert.throws(() => start(root, receiver, 'eligible', (_, snapshot) => {
@@ -131,7 +132,7 @@ for (const record of ['approval', 'preparation']) {
     const root = store(t);
     const receiver = fakeReceiver(root);
     const c = start(root, receiver);
-    writeFileSync(join(root, record), '{}');
+    writeFileSync(offlineJob(root, 'fixture-job').path(record), '{}');
     assert.equal((await c.delivery.execute(c.binding, c.attemptId)).phase, 'rejected-before-dispatch');
     noDispatch(root, receiver);
   });
@@ -145,11 +146,95 @@ test('reject a redirected store before preparing', t => {
   assert.deepEqual(readdirSync(root).sort(), ['publish','redirect','search']);
 });
 
+test('fresh passive status after acknowledgment never acquires verification authority', async t => {
+  const root = store(t);
+  const receiver = fakeReceiver(root);
+  const c = start(root, receiver);
+  await c.delivery.execute(c.binding, c.attemptId);
+  const saved = start(root, receiver);
+  assert.equal(saved.attempt.phase, 'acknowledged');
+  assert.equal(saved.attempt.nextAction, 'inspect');
+  assert.equal(saved.delivery, undefined);
+  assert.equal(saved.capabilities.nativeDelivery, 'blocked');
+  assert.equal(receiver.observe().opens, 1);
+});
+
+import { aliasScope, secondScope } from '../../research/same-account/decision.mjs';
+
+for (const lost of [true, false]) {
+  test('one delivery across job aliases, explicit second destination, lost=' + lost, async t => {
+    const root = store(t);
+    const expiresAt = Date.now() + 60000;
+    const run = async (scope, operation, fault) => {
+      const receiver = fakeReceiver(root, fault, scope);
+      const c = start(root, receiver, fault, (e, snapshot) => {
+        e.consent.expiresAt = expiresAt;
+        if (!scope) return;
+        snapshot.destinationUrl = scope.destination;
+        e.evidence.scope = scope;
+        e.consent = { ...e.consent, scope, operation };
+        return { job: scope.job, destination: scope.destination, operation };
+      });
+      const result = await c.delivery.execute(c.binding, c.attemptId);
+      assert.ok(receiver.observe().unrelatedIntact);
+      return [result.phase, receiver.observe().opens];
+    };
+    assert.deepEqual(await run(undefined, undefined, lost ? 'lost' : 'eligible'),
+      [lost ? 'possibly-dispatched' : 'acknowledged', 1]);
+    assert.deepEqual(await run(aliasScope, 'fixture-operation'), ['rejected-before-dispatch', 0]);
+    assert.deepEqual(await run(secondScope, 'explicit-new-copy'), ['acknowledged', 1]);
+    assert.equal(readdirSync(root).filter(name => name.endsWith('.4') &&
+      JSON.parse(readFileSync(join(root,name))).phase === 'dispatch-claimed').length, 2);
+  });
+}
+
+test('fresh client completes the approved simulation and a second client only retrieves it', async t => {
+  const root = store(t);
+  const run = () => new Promise((resolve, reject) => {
+    const child = fork(fileURLToPath(new URL('../../research/same-account/benchmark.mjs', import.meta.url)),
+      [root, 'complete'], { execArgv: ['--import','tsx'] });
+    child.on('error', reject);
+    child.on('exit', code => code === 0 ? resolve() : reject(Error('exit ' + code)));
+  });
+  await run();
+  const c = start(root, fakeReceiver(root));
+  assert.equal(c.attempt.phase, 'verified');
+  assert.equal(c.attempt.nextAction, 'none');
+  assert.equal(readFileSync(join(root,'checks'),'utf8'), '1');
+  assert.deepEqual(c.trace, ['status','history']);
+});
+
+test('concurrent verification has no dispatch port', async t => {
+  const root = store(t);
+  const receiver = fakeReceiver(root);
+  const c = start(root, receiver);
+  await c.delivery.execute(c.binding, c.attemptId);
+  const results = await Promise.all([c.verify(c.binding,c.attemptId), c.verify(c.binding,c.attemptId)]);
+  assert.ok(results.every(r => r.phase === 'verified'));
+  assert.equal(receiver.observe().opens, 1);
+  assert.equal(readFileSync(join(root,'checks'),'utf8'), '11');
+});
+
+for (const fault of ['unsupported-history','lost-isolation','build-replaced']) {
+  test(fault + ' blocks delivery', async t => {
+    const root = store(t);
+    const receiver = fakeReceiver(root);
+    if (fault === 'unsupported-history') writeFileSync(join(root,'search'), '{"version":99}');
+    let env;
+    const c = start(root, receiver, fault, e => { env = e; });
+    if (fault === 'lost-isolation') env.evidence = undefined;
+    if (fault === 'build-replaced') env.builds = {};
+    if (c.delivery) assert.equal((await c.delivery.execute(c.binding, c.attemptId)).phase, 'rejected-before-dispatch');
+    else assert.equal(c.diagnostics.newOperation.status, 'blocked');
+    noDispatch(root, receiver);
+  });
+}
+
 test('incomplete approval history cannot recreate a sender after restart', t => {
   const root = store(t);
   const receiver = fakeReceiver(root);
   const c = start(root, receiver);
-  const approval = join(root, 'approval');
+  const approval = offlineJob(root, 'fixture-job').path('approval');
   rmSync(approval);
   const before = readdirSync(root).sort();
   const saved = start(root, receiver, 'eligible', e => {
@@ -167,7 +252,7 @@ test('staged bytes must remain approved during asynchronous preflight', async t 
   const receiver = fakeReceiver(root);
   const c = start(root, receiver);
   const pending = c.delivery.execute(c.binding, c.attemptId);
-  writeFileSync(join(root, 'review.fcpxml'), 'replaced');
+  writeFileSync(offlineJob(root, 'fixture-job').path('review.fcpxml'), 'replaced');
   assert.equal((await pending).phase, 'rejected-before-dispatch');
   noDispatch(root, receiver);
 });

@@ -1,3 +1,4 @@
+import { offlineJob } from '../../../adapters/final-cut/typescript/src/offline-delivery.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, appendFileSync } from 'node:fs';
@@ -18,8 +19,9 @@ export const request = Object.freeze({
   destination: 'file:///fixtures/Review.fcpbundle', event: 'Morning Ritual', project: 'First Light',
 });
 
-export function fakeReceiver(root, fault) {
-  const { destination, xmlDigest } = firstLightScope;
+export function fakeReceiver(root, fault, expected = firstLightScope) {
+  const { destination, xmlDigest } = expected;
+  const receipt = join(root, 'received-' + digest(destination));
   const receiver = makeReceiver(destination, xmlDigest);
   const escaped = [];
   let gate;
@@ -40,14 +42,14 @@ export function fakeReceiver(root, fault) {
       }
       if (digest(text) !== xmlDigest) receiver.apply('xml-swap', 'path-writer');
       if (!gate.open()) throw Error('RECEIVER_REFUSED');
-      writeFileSync(join(root, 'received'), JSON.stringify({ text, attemptId, destination }), { flag: 'wx' });
+      writeFileSync(receipt, JSON.stringify({ text, attemptId, destination }), { flag: 'wx' });
       if (fault === 'lost' || fault === 'restart') throw Error('LOST_ACK');
       return 'acknowledged';
     },
     read() {
       appendFileSync(join(root, 'checks'), '1');
       if (fault === 'interrupted') throw Error('INTERRUPTED');
-      const record = JSON.parse(readFileSync(join(root, 'received'), 'utf8'));
+      const record = JSON.parse(readFileSync(receipt, 'utf8'));
       return { ...record, clean: receiver.observe().clean };
     },
   };
@@ -63,10 +65,10 @@ export function start(root, receiver, fault, modify = () => {}) {
     evidence: fault === 'missing' ? undefined : { ...proof, scope: firstLightScope, continuous: fault !== 'both' },
     tick: () => fault === 'expired' ? proof.until : proof.from, consent: fault === 'no-consent' ? undefined : consent,
   };
-  modify(environment, snapshot);
+  const changes = modify(environment, snapshot);
   const client = session(root, { ...request, simulate: fault !== 'local',
-    destination: fault === 'request' ? 'file:///fixtures/Other.fcpbundle' : request.destination }, environment);
-  if (fault === 'xml') appendFileSync(join(root, 'review.fcpxml'), ' ');
+    destination: fault === 'request' ? 'file:///fixtures/Other.fcpbundle' : request.destination, ...changes }, environment);
+  if (fault === 'xml') appendFileSync(offlineJob(root, 'fixture-job').path('review.fcpxml'), ' ');
   if (fault === 'destination') snapshot.destinationUrl = 'file:///fixtures/Other.fcpbundle';
   if (fault === 'media') snapshot.media[0].identity = 'replacement';
   return client;
@@ -94,11 +96,11 @@ async function exercise(client, fault, root) {
     if (stale) assert.equal(stale(), false);
     if (result.phase !== 'acknowledged') return result;
     if (fault === 'readback') {
-      const file = join(root, 'received');
+      const file = join(root, 'received-' + digest(binding.destinationUrl));
       const record = JSON.parse(readFileSync(file, 'utf8'));
       writeFileSync(file, JSON.stringify({ ...record, attemptId: 'unrelated' }));
     }
-    return await delivery.verify(binding, attemptId);
+    return await client.verify(binding, attemptId);
   } finally { clock?.mock.restore(); }
 }
 
@@ -142,15 +144,16 @@ export async function benchmark(fault) {
     const phases = readdirSync(root).filter(name => name.startsWith(digest(firstLightScope.job) + '.'))
       .map(name => JSON.parse(contents(name)).phase);
     const observation = receiver.observe();
-    assert.equal(observation.opens, Number(existsSync(file('received'))));
+    assert.equal(observation.opens, Number(existsSync(file('received-' + digest(firstLightScope.destination)))));
     assert.deepEqual(observation.prior, []);
     const mismatch = client.reason === 'request-mismatch';
-    if (mismatch) assert.ok(!existsSync(file('review.fcpxml')));
+    if (mismatch) assert.ok(!existsSync(offlineJob(root, request.job).path('review.fcpxml')));
     else if (!attempt) assert.ok(diagnostics.availableActions.includes('retrieve'));
     else if (attempt.nextAction !== 'none') assert.equal(attempt.nextAction, diagnostics.recommendedNextAction);
     return {
       state: mismatch ? client.reason : attempt?.phase ?? 'local-only', claims: phases.filter(p => p === 'dispatch-claimed').length,
-      opens: observation.opens, verifications: contents('checks').length,
+      operation: attempt?.operationId, acknowledgments: phases.filter(p => p === 'acknowledged').length,
+      recovery: diagnostics.attempt.outcome, opens: observation.opens, verifications: contents('checks').length,
       next: mismatch ? diagnostics.recommendedNextAction : attempt?.nextAction ?? 'retrieve', historyIntact: history() === original,
       unrelatedIntact: observation.unrelatedIntact, trace: client.trace, escaped: receiver.escaped, diagnostics,
       reason: client.reason, statusTrace: fresh?.trace, savedStateIntact: fresh?.savedStateIntact,
@@ -160,7 +163,10 @@ export async function benchmark(fault) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [, , root, fault] = process.argv;
-  if (fault === 'approve') {
+  if (fault === 'complete') {
+    const client = start(root, fakeReceiver(root));
+    await exercise(client, fault, root);
+  } else if (fault === 'approve') {
     start(root, fakeReceiver(root), fault, e => { e.consent.expiresAt = Number(process.argv[4]); });
   } else if (fault === 'status') {
     const { trace, attempt, diagnostics } = session(root, JSON.parse(readFileSync(0, 'utf8')));

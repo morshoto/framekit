@@ -74,6 +74,12 @@ function evidence({ jobId, operationId }: DeliveryBinding, attemptId: string, ph
 export class SingleUseDelivery {
   constructor(private readonly root: string, private readonly ports: DeliveryPorts) {}
 
+  static inspect(root: string, b: DeliveryBinding, attemptId: string) {
+    const { phase } = new DeliveryJournal(root, b.jobId, identity(b, attemptId)).read();
+    if (phase === "initial") throw Error("DELIVERY_HISTORY_UNAVAILABLE");
+    return evidence(b, attemptId, phase, false);
+  }
+
   private journal(b: DeliveryBinding, attemptId: string) {
     return new DeliveryJournal(this.root, b.jobId, identity(b, attemptId));
   }
