@@ -6,7 +6,7 @@ function buildKey(builds) {
   const tuple = [builds?.mcpBuild, builds?.extensionBuild, builds?.editorBuild];
   return tuple.every(value => typeof value === 'string' && value.trim()) ? JSON.stringify(tuple) : '';
 }
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { destinationTimelineDigest, validateDestinationFcpxml } from '@framekit/final-cut/fcpxml';
 import { firstLight, reference } from '../../../scripts/benchmarks/first-light-destination.ts';
@@ -36,6 +36,7 @@ function scoped(binding) {
 
 // Test-only application boundary. A saved job short-circuits every capability and sender probe.
 export function session(root, request, environment) {
+  if (!isAbsolute(root) || !lstatSync(root).isDirectory()) throw Error("DELIVERY_STORE_INVALID");
   const trace = ['status'];
   const file = name => join(root, name);
   if (existsSync(file('approval'))) {
@@ -77,7 +78,8 @@ export function session(root, request, environment) {
     return result.status === 'validated';
   };
   validate(Buffer.from(xml), initial, false);
-  publish(file('preparation'), JSON.stringify([request.job, request.operation, request.attemptId, manifestSha256]));
+  const preparation = JSON.stringify([request.job, request.operation, request.attemptId, manifestSha256]);
+  publish(file('preparation'), preparation);
   validate(publish(stage, xml), initial, false);
   const { attemptId } = request;
   const binding = {
@@ -104,7 +106,10 @@ export function session(root, request, environment) {
     return { trace, diagnostics: diagnostics(), reason: 'approval-mismatch' };
   }
   trace.push('approval');
+  const approval = JSON.stringify({ binding, attemptId });
   const authority = () => {
+    if (!readRegular(file('approval')).equals(Buffer.from(approval)) ||
+        !readRegular(file('preparation')).equals(Buffer.from(preparation))) throw Error('DELIVERY_RECORD_CONFLICT');
     const latest = history(root);
     const snapshot = observe();
     const current = { ...binding, mcpBuild: environment.builds?.mcpBuild, editorBuild: environment.builds?.editorBuild,
@@ -135,7 +140,7 @@ export function session(root, request, environment) {
   const delivery = sender();
   if (!Number.isSafeInteger(binding.expiresAt) || binding.expiresAt <= Date.now()) throw Error('DELIVERY_APPROVAL_EXPIRED');
   delivery.prepare(binding, attemptId);
-  publish(file('approval'), JSON.stringify({ binding, attemptId }));
+  publish(file('approval'), approval);
   delivery.approve(binding, attemptId);
   return { trace, diagnostics, delivery, sender, binding, attemptId };
 }

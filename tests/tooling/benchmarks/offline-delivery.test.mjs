@@ -125,3 +125,22 @@ test('restart after preparation and concurrent identical approval', async t => {
   assert.equal(start(root, fakeReceiver(root)).attempt.phase, 'approved');
   noDispatch(root, fakeReceiver(root));
 });
+
+for (const record of ['approval', 'preparation']) {
+  test('recheck ' + record + ' before claim', async t => {
+    const root = store(t);
+    const receiver = fakeReceiver(root);
+    const c = start(root, receiver);
+    writeFileSync(join(root, record), '{}');
+    assert.equal((await c.delivery.execute(c.binding, c.attemptId)).phase, 'rejected-before-dispatch');
+    noDispatch(root, receiver);
+  });
+}
+
+test('reject a redirected store before preparing', t => {
+  const root = store(t);
+  const link = join(root, 'redirect');
+  symlinkSync(root, link);
+  assert.throws(() => start(link, fakeReceiver(root)), /STORE_INVALID/);
+  assert.deepEqual(readdirSync(root).sort(), ['publish','redirect','search']);
+});
