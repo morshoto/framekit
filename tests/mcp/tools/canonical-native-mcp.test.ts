@@ -2925,6 +2925,9 @@ test("approved publish preflight runs before reservation and respects retained o
   });
   try {
     const execute = () => client.callTool({ name: "artifact.publish.execute", arguments: { jobId: job.jobId, confirm: true } });
+    const prepared = await client.callTool({ name: "artifact.publish.status", arguments: { jobId: job.jobId } });
+    assert.equal(JSON.parse(textFrom(prepared)).nextAction, "confirm");
+    assert.equal(prepared._meta?.["framekit/delivery"], undefined);
     const refusal = await execute();
     assert.match(textFrom(refusal), /FINAL_CUT_PUBLISH_STATE_UNAVAILABLE/);
     assert.deepEqual(refusal._meta?.["framekit/delivery"], {
@@ -3173,6 +3176,9 @@ for (const scenario of ["disconnect", "cancel", "delayed", "dialog", "opening", 
       controller.abort();
       await assert.rejects(pending);
     }
+    const invalidStatus = await client.callTool({ name: "artifact.publish.status", arguments: {} });
+    assert.equal((invalidStatus._meta?.["framekit/recovery"] as { retry: string }).retry, "after-correction");
+    assert.equal(deliveryMetadata(invalidStatus).retryScope, "observation-only");
     const invalid = await client.callTool({ name: request.name, arguments: { jobId, confirm: false } });
     assert.equal(deliveryMetadata(invalid).jobId, jobId);
     assert.equal(deliveryMetadata(invalid).retryScope, "observation-only");

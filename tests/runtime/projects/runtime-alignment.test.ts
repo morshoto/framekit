@@ -1071,6 +1071,10 @@ test("fresh project readiness explains each gate without disclosing paths or dis
           assert.equal(job.operation, undefined);
           assert.equal(job.deliveryGuidance.jobId, "some-job");
           assert.equal(job.deliveryGuidance.nextAction, "inspect");
+          const mixed = await client.callTool({ name: "editor.native.handoff.readiness",
+            arguments: { publishJobId: "some-job", operation: "createFreshProject" } });
+          assert.equal(mixed.isError, true);
+          assert.deepEqual(mixed._meta?.["framekit/delivery"], job.deliveryGuidance);
           assert.equal(job.targetBinding.available, true);
           assert.equal(job.reasons[0].code, "FINAL_CUT_CANONICAL_RECOVERY_REQUIRED");
           assert.equal(probes, 0);
