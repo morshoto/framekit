@@ -2520,7 +2520,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   }
 
   registerValidatedTool(server, "artifact.publish.execute", {
-    description: "Dispatch a prepared native handoff with confirm=true. Dispatch does not prove project creation. With a retained reservation, never retry import. Only nextAction=confirm-verification permits separate headed readback with confirmVerification=true.",
+    description: "Dispatch a prepared native handoff with confirm=true. Dispatch does not prove project creation. With a retained reservation, never retry import. For awaiting-user, check the reviewed Save panel and record assistance separately. Only nextAction=confirm-verification permits same-job opening and headed readback with separate approval and confirmVerification=true.",
     inputSchema: {
       jobId: z.string().trim().min(1),
       confirm: z.literal(true),
