@@ -1,5 +1,6 @@
 import {
   analysisRequirements,
+  analysisOutcomes,
   type AnalysisOutcome,
   type EmptyPlanDiagnostics,
   type MediaAnalysisCapability,
@@ -18,7 +19,11 @@ export function explainEmptyPlan(
     const outcomes = new Set<AnalysisOutcome>();
     for (const entry of indexed) {
       const record = entry.analysis.find(item => item.capability === capability);
-      if (record?.outcome) outcomes.add(record.outcome);
+      // Stored JSON may predate the contract or describe a previous setup.
+      if (record?.status !== "analyzed" && (!configured[capability]
+        || record?.outcome === "unconfigured" || record?.outcome === "implementation_unavailable")) {
+        outcomes.add(defaultState(capability));
+      } else if (record?.outcome && analysisOutcomes.includes(record.outcome)) outcomes.add(record.outcome);
       else if (record?.status === "analyzed") outcomes.add("analyzed");
       else if (record?.status === "available") outcomes.add("configured");
       else if (configured[capability] && record) outcomes.add("failed");

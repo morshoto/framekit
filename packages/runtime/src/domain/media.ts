@@ -103,9 +103,12 @@ export interface AnalysisProvenance {
   ranges: TimeRange[];
 }
 
-export type AnalysisOutcome = "unconfigured" | "implementation_unavailable" | "configured"
-  | "dependency_missing" | "no_relevant_stream" | "timeout" | "invalid_output" | "failed"
-  | "successful_empty" | "partial" | "analyzed" | "stale";
+export const analysisOutcomes = [
+  "unconfigured", "implementation_unavailable", "configured", "dependency_missing",
+  "no_relevant_stream", "timeout", "invalid_output", "failed", "successful_empty",
+  "partial", "analyzed", "stale",
+] as const;
+export type AnalysisOutcome = typeof analysisOutcomes[number];
 
 export interface MediaAnalysisStatus {
   /** Optional for previously stored analysis records. */
