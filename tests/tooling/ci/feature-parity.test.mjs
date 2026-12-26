@@ -156,6 +156,7 @@ test('release archives require signed release bindings before upload and indepen
   assert.match(job.if, /mode != 'publish-npm'/);
   assert.deepEqual(job.permissions, { contents: 'read', 'id-token': 'write', attestations: 'write' });
   assert.ok(jobs.deploy.needs.includes('attest-archives'));
+  assert.equal(jobs.deploy.permissions.attestations, 'read');
   assert.match(jobs.deploy.if, /needs\.attest-archives\.result == 'success'/);
   const signing = job.steps.find(step => step.uses?.startsWith('actions/attest@'));
   assert.match(signing.uses, /^actions\/attest@[a-f0-9]{40}$/);

@@ -925,7 +925,7 @@ test('Claude bundles require explicit full release authorization and public read
 	assert.match(consumer, /run: node scripts\/mcpb\/check.mjs/);
 	assert.match(workflow, /attach_mcpb:\s+description: [^\n]+\s+type: boolean\s+default: false/);
 	const steps = workflow.split(/\n +- (?:name|uses):/).filter(step => step.includes('candidate-mcpb-') || step.includes('mcpb/check') || step.includes('artifacts.mjs mcpb-'));
-	assert.equal(steps.length, 5);
+	assert.equal(steps.length, 6);
 	for (const step of steps) {
 		assert.match(step, /if: inputs.attach_mcpb && inputs.release_tag == needs.resolve.outputs.tag && needs.resolve.outputs.scope == 'full' && inputs.mode != 'publish-npm'/);
 	}
