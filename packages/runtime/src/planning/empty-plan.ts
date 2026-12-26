@@ -5,6 +5,7 @@ import {
   type EmptyPlanDiagnostics,
   type MediaAnalysisCapability,
   type MediaIndexEntry,
+  type RoughCutPlan,
   type MediaSourceIdentity,
 } from "../domain/media.js";
 
@@ -12,7 +13,7 @@ export function explainEmptyPlan(
   sources: MediaSourceIdentity[],
   indexed: MediaIndexEntry[],
   matched: MediaIndexEntry[],
-  stale: boolean,
+  planner: NonNullable<RoughCutPlan["candidateDiagnostics"]>,
   configured: Record<MediaAnalysisCapability, boolean>,
 ): EmptyPlanDiagnostics {
   function readinessFor(capability: MediaAnalysisCapability): AnalysisOutcome {
@@ -49,11 +50,11 @@ export function explainEmptyPlan(
     || record.outcome === "successful_empty" || record.outcome === "partial")
     || entry.semantic.usableRanges.length > 0;
   const counts = {
-    input: sources.length,
+    input: planner.inputCount,
     indexed: indexed.filter(hasEvidence).length,
     filtered: indexed.filter(entry => hasEvidence(entry) && !matched.some(match =>
       match.sourceIdentity.mediaId === entry.sourceIdentity.mediaId)).length,
-    candidates: 0,
+    candidates: planner.candidateCount,
   };
   function result(cause: EmptyPlanDiagnostics["cause"], missing: EmptyPlanDiagnostics["missingEvidence"][number],
     nextAction: EmptyPlanDiagnostics["nextAction"]): EmptyPlanDiagnostics {
@@ -62,8 +63,9 @@ export function explainEmptyPlan(
 
   if (!sources.length) return result("wrong_context", "project_media", "check_project");
   if (sources.every(source => source.mediaKind === "audio")) return result("unsupported_media", "video", "import_video");
-  if (stale || Object.values(readiness).includes("stale")) return result("stale_evidence", "current_analysis", "analyze_source");
-  if (counts.filtered && !matched.length) return result("no_query_matches", "matching_entries", "change_query");
+  if (planner.rejected.stale || Object.values(readiness).includes("stale")) return result("stale_evidence", "current_analysis", "analyze_source");
+  if ((counts.filtered && !matched.length)
+    || (planner.rejected.retrievalOnly && !planner.rejected.noRange && matched.some(hasEvidence))) return result("no_query_matches", "matching_entries", "change_query");
   if (matched.length && matched.every(entry => entry.sourceIdentity.mediaKind === "audio")) {
     return result("unsupported_media", "video", "import_video");
   }

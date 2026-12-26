@@ -278,15 +278,6 @@ export class ContextEngine {
     this.mediaUnderstanding.set(understanding.mediaId, structuredClone(understanding));
   }
 
-  public matchesAttachedUnderstanding(
-    media: ProjectSnapshot["media"][number],
-    revision: ContextRevision,
-    matches: (entry: MediaUnderstanding) => boolean,
-  ): boolean {
-    const entry = this.mediaUnderstanding.get(media.mediaId);
-    return !!entry && isCurrentUnderstanding(entry, media, revision) && matches(structuredClone(entry));
-  }
-
   private async resolveTimelineChangesTarget(
     requested: TimelineChangesRequest["target"],
     source: TimelineChangesResult["source"],

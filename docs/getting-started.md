@@ -801,10 +801,11 @@ cannot confirm an action. A full-source fallback has zero confidence and
 no matched properties. Check `candidateDiagnostics` for rejection counts,
 the candidate count before `maxShots` and actions lacking timed support.
 
-
 When ordinary `rough-cut.plan` returns no shots, check `diagnostics.cause`,
-`missingEvidence` and `nextAction`. Check the project and registered video
-first. If a filter removed the indexed footage, broaden the query. For stale
+`missingEvidence` and `nextAction`. In `diagnostics.counts`, `indexed` counts
+sources with evidence and `filtered` counts those excluded by the query.
+The planner’s `candidateDiagnostics.filteredCount` counts entries that reached
+candidate selection. Check the project and registered video first. If a filter removed the indexed footage, broaden the query. For stale
 evidence or a configured provider with no observations, run `media.understand`
 with the same project and media IDs. Review uncovered footage when analysis
 succeeded but produced no usable ranges. An empty result cannot establish

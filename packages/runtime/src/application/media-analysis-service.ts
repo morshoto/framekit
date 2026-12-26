@@ -339,7 +339,8 @@ export class MediaAnalysisService {
     const staleIds = new Set<string>();
     const project = await this.project.inspectProject((entry, snapshot) => {
       const accepted = this.forCurrentProviders(entry, snapshot);
-      if (entry.visual && !accepted.visual && matchesMediaIndexQuery(entry, request)) staleIds.add(entry.mediaId);
+      if (accepted.analysis.some(record => record.capability === "visual" && record.outcome === "stale")
+        && matchesMediaIndexQuery(entry, request)) staleIds.add(entry.mediaId);
       return accepted;
     });
     const plan = await this.planRoughCutInProject(request, project, staleIds);
@@ -351,9 +352,9 @@ export class MediaAnalysisService {
     const checkProvider = this.guardVisualProvider();
     const { maxShots: _maxShots, ...query } = request;
     const sources = project.media.map(sourceIdentityOf);
+    const byId = new Map(sources.map(source => [source.mediaId, source]));
     const relevant = (await this.options.semanticMediaIndexStore?.list() ?? [])
-      .filter(entry => sources.some(source => source.mediaId === entry.sourceIdentity.mediaId));
-    const stored = relevant.filter(entry => sources.some(source => sameMediaSourceIdentity(source, entry.sourceIdentity)));
+      .filter(entry => byId.has(entry.sourceIdentity.mediaId));
     // Only matching entries may trigger source validation (which can hash a whole file).
     const matches = (entry: MediaIndexEntry) => matchesMediaIndexQuery(entry, query);
     const attached = this.projectEntries(project);
@@ -366,33 +367,43 @@ export class MediaAnalysisService {
     // Failure-only entries inform recovery, but cannot contribute shots.
     const matched = mergeIndexEntries(persisted.filter(entry =>
       entry.analysis.some(record => record.status === "analyzed")), current);
-    const plan = planRoughCut(matched, project.revision, request);
+    // Count each rejected source once, even if both attached and persisted evidence expired.
+    const expired = (entry: MediaIndexEntry) => entry.analysis.some(record =>
+      record.capability === "visual" && record.outcome === "stale");
+    const expiredCacheIds = new Set(cached.filter(expired).map(entry => entry.sourceIdentity.mediaId));
+    const visualIds = new Set(staleIds);
+    const matchedIds = new Set([...selected, ...selectedCache].map(entry => entry.sourceIdentity.mediaId));
+    const validated = new Set([...current, ...persisted]);
+    for (const entry of [...selected, ...selectedCache]) {
+      if (!validated.has(entry)) staleIds.add(entry.sourceIdentity.mediaId);
+      if (expired(entry)) visualIds.add(entry.sourceIdentity.mediaId);
+    }
+    // Only the diagnosis consults previous labels. Invalidated ranges never enter planning.
+    for (const entry of relevant) {
+      if (!entry.sourceIdentity.sourceDigest?.trim() || !matchesMediaIndexQuery(entry, query)) continue;
+      const source = byId.get(entry.sourceIdentity.mediaId);
+      if (!source || !sameMediaSourceIdentity(source, entry.sourceIdentity) || !sourceAudioIsReusable(entry)
+        || !sourceSpeechIsReusable(entry, entry.analysisRevision, project)) staleIds.add(entry.sourceIdentity.mediaId);
+      else if (expiredCacheIds.has(entry.sourceIdentity.mediaId)) visualIds.add(entry.sourceIdentity.mediaId);
+    }
+    for (const id of visualIds) staleIds.add(id);
+    for (const id of staleIds) matchedIds.add(id);
+    const sourceCount = byId.size;
+    const plan = planRoughCut(matched, project.revision, request, {
+      inputCount: sources.length, indexedCount: sourceCount, stale: staleIds.size, noMatch: sourceCount - matchedIds.size,
+    });
     if (plan.shots.length) return plan;
 
     // Bare project entries must not hide a recorded failure on a score tie.
     const diagnosticMatches = mergeIndexEntries(persisted, current.filter(entry =>
       entry.analysisRevision || !persisted.some(saved => sameMediaSourceIdentity(saved.sourceIdentity, entry.sourceIdentity))));
     const indexed = mergeIndexEntries([...cached, ...attached].filter(entry => !matches(entry)), diagnosticMatches);
-    // A provider change strips the very labels that matched the query. Consult the previous
-    // description only for the diagnosis, never to validate bytes or generate candidates.
-    const expired = (entry: MediaIndexEntry) => entry.analysis.some(record =>
-      record.capability === "visual" && record.outcome === "stale");
-    const previouslyMatched = (entry: MediaUnderstanding) => matches(understandingToIndexEntry(entry));
-    const staleVisual = cached.some(entry => expired(entry) && stored.some(saved =>
-      sameMediaSourceIdentity(saved.sourceIdentity, entry.sourceIdentity) && previouslyMatched(saved)))
-      || attached.some((entry, index) => expired(entry) && (matches(entry)
-        || this.context.matchesAttachedUnderstanding(project.media[index]!, project.revision, previouslyMatched)));
-    const stale = staleVisual || selected.length > current.length || selectedCache.length > persisted.length
-      || relevant.some(entry => entry.sourceIdentity.sourceDigest?.trim() && !stored.includes(entry)
-        && selected.some(item => item.sourceIdentity.mediaId === entry.mediaId))
-      || stored.some(entry => entry.sourceIdentity.sourceDigest?.trim() && matches(understandingToIndexEntry(entry))
-        && (!sourceAudioIsReusable(entry) || !sourceSpeechIsReusable(entry, entry.analysisRevision, project)));
-    plan.diagnostics = explainEmptyPlan(sources, indexed, diagnosticMatches, stale, {
+    plan.diagnostics = explainEmptyPlan(sources, indexed, diagnosticMatches, plan.candidateDiagnostics!, {
       visual: Boolean(this.options.visualAnalyzer), metadata: Boolean(this.options.metadataAnalyzer),
       speech: Boolean(this.options.speechAnalyzer), audio: Boolean(this.options.audioAnalyzer),
       noise: Boolean(this.options.noiseAnalyzer),
     });
-    if (staleVisual) plan.diagnostics.readiness.visual = "stale";
+    if (visualIds.size) plan.diagnostics.readiness.visual = "stale";
     return plan;
   }
 
