@@ -176,3 +176,25 @@ test("changed sampling invalidates earlier pages and allows a fresh review", asy
   const page = await service.issuePage();
   await service.submit({ ...input, pageId: page.pageId });
 });
+
+test("one frame has a single accepted interpretation across reviewer identities", async t => {
+  const { service, input, target } = await setup(t);
+  await service.submit(input);
+  target.access!.reviewerId = "vision-two";
+  const second = await service.issuePage();
+  await assert.rejects(service.submit(input), /VISUAL_STALE/);
+  await assert.rejects(service.submit({ ...input, pageId: second.pageId, label: "grind" }), /VISUAL_CONFLICT/);
+  await assert.rejects(service.submit({ ...input, pageId: second.pageId }), /VISUAL_DUPLICATE/);
+  assert.deepEqual((await service.plan([])).shots, []);
+  target.access!.reviewerId = "vision-one";
+  assert.equal((await service.plan([])).shots[0]?.observation.label, "pour");
+});
+
+test("shared review plans omit host source paths", async t => {
+  const { service, input, source } = await setup(t);
+  await service.submit(input);
+  const shared = await service.planForReview(["pour"]);
+  assert.equal(shared.shots[0]?.observation.frameId, input.frameId);
+  assert.ok(!JSON.stringify(shared).includes(source));
+  assert.ok(!("sourceIdentity" in shared.shots[0]!));
+});
