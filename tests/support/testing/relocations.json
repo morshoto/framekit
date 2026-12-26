@@ -2912,7 +2912,8 @@
       "'fails closed when GitHub does not provide the PR diff'",
       "'lets code-only PRs use the template without filling a docs declaration'",
       "'does not accept declarations left inside an unfinished HTML comment'",
-      "'contributor guidance limits docs changes to the four stated triggers'"
+      "'contributor guidance limits docs changes to the four stated triggers'",
+      "'rights checklist links both review guides and keeps evidence private'"
     ],
     "tests/release-gate/mcp-skill.test.ts": [
       "\"generic Skill tools execute filler removal and dialogue normalization\""

@@ -31,7 +31,7 @@ endorsement.
 These examples concern origin. They neither grant code or logo rights nor
 change license terms or limit lawful descriptive use, forks, competition or
 commercial activity. Check the terms for the exact files and version you use.
-The [license review](https://github.com/morshoto/framekit/issues/1251) is open.
+See the [code license review](https://github.com/morshoto/framekit/issues/1251) for scope and exceptions.
 This guidance adds no AGPL §7 terms.
 
 ## 日本語
@@ -53,7 +53,7 @@ This guidance adds no AGPL §7 terms.
 この指針は出所を明確にするためのものです。コードやロゴの使用許諾やライセンス条件の変更を行うものではなく、
 適法な説明目的の使用、フォーク、競合製品の開発、商用利用を制限しません。
 対象ファイルとバージョンごとの条件を確認してください。
-[ライセンスの確認](https://github.com/morshoto/framekit/issues/1251)は継続中です。
+適用範囲と例外は[コードのライセンスに関する検討記録](https://github.com/morshoto/framekit/issues/1251)をご覧ください。
 この指針による AGPL 第7条の追加条件はありません。
 
 ## Rights and questions / 権利の確認と問い合わせ
