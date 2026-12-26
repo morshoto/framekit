@@ -64,11 +64,11 @@ This guidance adds no AGPL §7 terms.
 | Blue F / 青い F [favicon](./apps/docs/src/app/icon.svg) | Ownership and reuse license unverified / 権利者・再利用条件は未確認です。 |
 | Green F and FRAMEKIT DOCS / 緑の F と文字表記 [social cards](./apps/docs/scripts/build-social.tsx) | Ownership and reuse license unverified / 権利者・再利用条件は未確認です。 |
 
-For logo reuse, ask in [#1253](https://github.com/morshoto/framekit/issues/1253)
+For logo reuse, [open an issue](https://github.com/morshoto/framekit/issues/new/choose)
 with a public description of the asset and intended placement. No owner-approved
 permissions contact is confirmed. Check with the rights holder before relying on
 permission. Third-party logos in demos have separate terms.
 
-ロゴの再利用については、公開できる範囲で対象と掲載場所を [#1253](https://github.com/morshoto/framekit/issues/1253)
+ロゴの再利用については、公開できる範囲で対象と掲載場所を [新しい Issue](https://github.com/morshoto/framekit/issues/new/choose)
 に記載してください。権利者公認の許諾窓口は未確認です。許諾が必要な場合は権利者に確認してください。
 デモに登場する第三者のロゴには別途条件が適用されます。

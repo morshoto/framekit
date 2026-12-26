@@ -289,6 +289,9 @@ test("Trademark guidance distinguishes forks and compatibility in both languages
   assert.match(english, /unofficial fork/);
   assert.match(japanese, /Framekit と互換性/);
   assert.match(japanese, /非公式フォーク/);
+  for (const label of ["open an issue", "新しい Issue"]) {
+    assert.ok(policy.includes(`[${label}](https://github.com/morshoto/framekit/issues/new/choose)`));
+  }
 });
 
 test("Distribution references match the package and identify the pending Registry listing", async () => {
