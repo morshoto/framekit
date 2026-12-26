@@ -3047,7 +3047,7 @@ test("publish restart correlates the guarded attempt without authorizing recover
   }
 });
 
-for (const outcome of ["delayed", "wrong-library", "cancel", "lost-lock", "changed-before-save", "unexpected"]) {
+for (const outcome of ["delayed", "wrong-library", "cancel", "lost-lock", "expired", "lost-while-polling", "changed-before-save", "unexpected"]) {
   test(`assisted save verifies one guarded dispatch after ${outcome}`, async t => {
     const directory = await mkdtemp(join(tmpdir(), "framekit-assisted-"));
     t.after(() => rm(directory, { recursive: true, force: true }));
@@ -3059,7 +3059,7 @@ for (const outcome of ["delayed", "wrong-library", "cancel", "lost-lock", "chang
     async function start() {
       const publisher = new FinalCutProjectPublisher({
         enabled: true, sourcePath, publishJobsDirectory: join(directory, "jobs"),
-        verificationTimeoutMs: outcome === "delayed" ? 1000 : 0, pollIntervalMs: 1,
+        verificationTimeoutMs: ["delayed", "lost-while-polling"].includes(outcome) ? 1000 : 0, pollIntervalMs: 1,
         projectOpener: {
           preflight: async () => {}, activate: async () => assert.fail("unexpected activation"),
           completeImport: async (artifact, destination, observeOnly) => {
@@ -3082,6 +3082,10 @@ for (const outcome of ["delayed", "wrong-library", "cancel", "lost-lock", "chang
         }),
         targetBinding: async (_, identity) => {
           assert.equal(identity.eventName, "Event");
+          if (outcome === "lost-while-polling" && observations === 1) {
+            await rm(join(directory, readdirSync(directory).find(name => name.endsWith(".lock"))!));
+            throw new Error("FINAL_CUT_PUBLISH_TARGET_PENDING: delayed");
+          }
           if (outcome === "cancel" || observations < 2 && outcome === "delayed") throw new Error("FINAL_CUT_PUBLISH_TARGET_PENDING: absent");
           return { projectId: "new", sequenceId: "new-sequence", eventId: "event", libraryId: "library",
             libraryPath: outcome === "wrong-library" ? join(directory, "Other.fcpbundle") : targetLibraryPath };
@@ -3125,7 +3129,11 @@ for (const outcome of ["delayed", "wrong-library", "cancel", "lost-lock", "chang
     assert.equal((await inspect()).state, "awaiting-user");
     assert.equal(first.nextAction, "confirm-verification");
     assert.equal(deliveryMetadata(response).phase, "dialog");
-    assert.equal(deliveryMetadata(response).retryScope, "observation-only");
+    if (outcome === "delayed") {
+      await assert.rejects(publisher.verifyPublishJob(jobId), /PUBLISH_VERIFICATION_ONLY_UNAVAILABLE/);
+      assert.equal((await inspect()).state, "awaiting-user");
+    }
+    assert.equal(deliveryMetadata(response).retryScope, "same-job-open-and-verify");
     assert.equal(opens, 0);
     const restarted = (await start()).client;
     const status = JSON.parse(textFrom(await restarted.callTool({ name: "artifact.publish.status", arguments: { jobId } })));
@@ -3133,6 +3141,10 @@ for (const outcome of ["delayed", "wrong-library", "cancel", "lost-lock", "chang
     assert.equal(status.assistance, undefined);
     assert.equal((await execute(restarted, true)).isError, true);
     assert.equal((await execute(client)).isError, true);
+    if (outcome === "expired") {
+      t.mock.method(Date, "now", () => first.assistance.expiresAt + 1);
+      assert.equal((await inspect()).nextAction, "inspect");
+    }
     if (outcome === "lost-lock") await rm(join(directory, readdirSync(directory).find(name => name.endsWith(".lock"))!));
     if (outcome === "lost-lock") {
       const stale = await inspect();
@@ -3147,6 +3159,8 @@ for (const outcome of ["delayed", "wrong-library", "cancel", "lost-lock", "chang
       assert.equal(result.nextAction, "inspect");
       await execute(client, true);
     }
+    if (outcome === "lost-while-polling") assert.equal(observations, 1);
+    if (outcome === "expired") assert.equal(observations, 0);
     assert.equal(opens, outcome === "delayed" ? 1 : 0);
     assert.equal(imports, 1);
     assert.equal(dialogs, 1);
