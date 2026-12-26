@@ -15,6 +15,15 @@
 
 <!-- close -->
 
+## Contribution rights
+
+[Review guide](https://github.com/morshoto/framekit/blob/main/CONTRIBUTING.md#contribution-rights) · [日本語](https://github.com/morshoto/framekit/blob/main/CONTRIBUTING.md#contribution-rights-ja)
+
+- [ ] Each contributor has permission to submit under the approved terms for each path.
+- [ ] Third-party sources, licenses, notices and attribution are included where applicable.
+
+Leave unresolved items unchecked and explain the gap. Do not post private evidence.
+
 ## Validation
 
 <!-- List the commands you ran and summarize the result. -->
