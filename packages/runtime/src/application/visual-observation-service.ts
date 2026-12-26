@@ -22,12 +22,12 @@ const ttl = 15 * 60_000;
 
 function binding(target: VisualObservationTarget, discovery: VisualDiscovery) {
   const { projectId, revision, source, access } = target;
-  const { provider, sourceDigest, metadata: { timebase, startPts, durationTicks } } = discovery;
+  const { provider, sourceDigest, metadata: { timebase, containerStartMicros, startPts, durationTicks } } = discovery;
   const { id, sequence, timestamp } = revision;
   const { backend, version, policy, maxFrames } = provider;
   return { schemaVersion: 1, projectId, revision: { id, sequence, timestamp }, mediaId: source.mediaId, sourceDigest,
     origin: { kind: access!.kind, reviewerId: access!.reviewerId }, provider: { backend, version, policy, maxFrames },
-    timebase: { value: timebase.value, timescale: timebase.timescale }, startPts, durationTicks };
+    timebase: { value: timebase.value, timescale: timebase.timescale }, containerStartMicros, startPts, durationTicks };
 }
 
 type Session = Awaited<ReturnType<typeof inspect>>;

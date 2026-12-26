@@ -1,6 +1,6 @@
 import type { MediaIndexEntry, MediaSourceIdentity, VisualAnalysis } from "../domain/media.js";
 import type { ContextRevision } from "../domain/primitives.js";
-import type { VisualObservation } from "../domain/visual-observations.js";
+import { visualSourceTime, type VisualObservation } from "../domain/visual-observations.js";
 import { planRoughCut } from "./rough-cut.js";
 
 /** Keep frames separate. A representative image cannot establish the duration of a hold. */
@@ -11,8 +11,11 @@ export function planObservedActions(source: MediaSourceIdentity, revision: Conte
       || (actions.length && !actions.includes(observation.label))) return [];
     const { frameId: id, label, confidence, start, end, timebase, origin } = observation;
     const time = (ticks: number) => ({ value: String(BigInt(ticks) * BigInt(timebase.value)), timescale: timebase.timescale });
-    const seconds = (ticks: number) => Number(time(ticks).value) / Number(timebase.timescale);
-    const range = { start: seconds(start), end: seconds(end), startTime: time(start), durationTime: time(end - start) };
+    const seconds = (ticks: number) => {
+      const position = visualSourceTime(observation, ticks);
+      return Number(position.value) / Number(position.timescale);
+    };
+    const range = { start: seconds(start), end: seconds(end), startTime: visualSourceTime(observation, start), durationTime: time(end - start) };
     const entry: MediaIndexEntry & { visual: VisualAnalysis } = {
       sourceIdentity: source, analysisRevision: revision.id,
       analysis: [{ capability: "visual", status: "analyzed", provenance: {

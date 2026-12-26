@@ -237,7 +237,8 @@ export async function discoverSourceIntervals(source: MediaSourceIdentity, optio
     video.duration_ts = timing.duration;
     starts = timing.starts;
   }
-  const metadata = metadataFor(streams, video, Number(format?.duration));
+  const metadata = { ...metadataFor(streams, video, Number(format?.duration)),
+    containerStartMicros: Math.round(Number(format?.start_time ?? 0) * 1_000_000) };
   const provider = { backend: "ffmpeg", version: "unknown", policy: "local-visual-v1", maxFrames };
   const limitations = [
     "Motion is the largest normalized mean Y/U/V difference at interval entry. Flashes can resemble cuts.",

@@ -1,3 +1,4 @@
+import { validVisualPng } from "./visual-png.js";
 import { createHash } from "node:crypto";
 import type { MediaSourceIdentity } from "./media.js";
 import type { ContextRevision, RationalTime } from "./primitives.js";
@@ -25,7 +26,7 @@ export interface VisualMeasurement extends VisualFrameBounds {
 export interface VisualDiscovery {
   sourceDigest: string;
   provider: { backend: string; version: string; policy: string; maxFrames: number };
-  metadata: { hasVideo: boolean; timebase: RationalTime; startPts: number; durationTicks: number };
+  metadata: { hasVideo: boolean; timebase: RationalTime; containerStartMicros: number; startPts: number; durationTicks: number };
   status: "complete" | "partial" | "unavailable";
   coverage: { frames: number; ranges: VisualFrameBounds[] };
   intervals: VisualMeasurement[];
@@ -53,7 +54,7 @@ export type VisualObservation = VisualObservationInput & {
   origin: NonNullable<VisualObservationTarget["access"]>;
   provider: VisualDiscovery["provider"];
   timebase: RationalTime;
-  startPts: number;
+  containerStartMicros: number; startPts: number;
   measurement: VisualMeasurement;
 };
 
@@ -83,13 +84,25 @@ export function parseVisualObservation(value: unknown): VisualObservationInput {
   return { pageId, frameId, sourceDigest, start, end, kind: input.kind, label: input.label, confidence: input.confidence };
 }
 
+/** Discovery uses first-video-relative ticks. Editor source time starts at the container origin. */
+export function visualSourceTime(clock: Pick<VisualObservation, "timebase" | "startPts" | "containerStartMicros">, ticks: number) {
+  const scale = BigInt(clock.timebase.timescale);
+  const unit = BigInt(clock.timebase.value);
+  const offset = BigInt(clock.startPts) * unit * 1_000_000n - BigInt(clock.containerStartMicros) * scale;
+  // ffprobe reports format.start_time to microseconds, even for fractional video clocks.
+  if (offset * 2n < -scale) throw new Error("VISUAL_INVALID: video precedes source origin");
+  const value = BigInt(ticks) * unit;
+  return offset * 2n <= scale ? { value: String(value), timescale: String(scale) }
+    : { value: String(value * 1_000_000n + offset), timescale: String(scale * 1_000_000n) };
+}
+
 export function validateVisualDiscovery(source: MediaSourceIdentity, discovery: VisualDiscovery) {
   const invalid = new Error("VISUAL_INVALID: inconsistent discovery evidence");
   const { provider, metadata, coverage, intervals, frames, sourceDigest, status } = discovery;
   if (status === "unavailable" || !metadata?.hasVideo) throw new Error("VISUAL_UNAVAILABLE: no video observations");
   const { timebase, durationTicks } = metadata;
   if (!/^[a-f0-9]{64}$/.test(sourceDigest) || sourceDigest !== source.sourceDigest?.replace(/^sha256:/, "")
-    || !Number.isSafeInteger(metadata.startPts) || !Number.isSafeInteger(durationTicks) || durationTicks <= 0
+    || !Number.isSafeInteger(metadata.containerStartMicros) || !Number.isSafeInteger(metadata.startPts) || !Number.isSafeInteger(durationTicks) || durationTicks <= 0
     || ![timebase?.value, timebase?.timescale].every(part => typeof part === "string" && /^[1-9]\d{0,15}$/.test(part))
     || ![provider?.backend, provider?.version, provider?.policy].every(part => typeof part === "string"
       && /^[\w.+-]{1,100}$/.test(part) && part !== "unknown")
@@ -100,8 +113,9 @@ export function validateVisualDiscovery(source: MediaSourceIdentity, discovery: 
     || !coverage.ranges.every((r, i) => ticks(r, durationTicks) && (!i || coverage.ranges[i - 1]!.end < r.start))) throw invalid;
   const complete = coverage.ranges.length === 1 && coverage.ranges[0]!.start === 0 && coverage.ranges[0]!.end === durationTicks;
   if (status !== (complete ? "complete" : "partial")) throw invalid;
+  const sourceEnd = visualSourceTime(metadata, durationTicks);
   if (source.duration !== undefined && (!Number.isFinite(source.duration) || source.duration <= 0
-    || Number(BigInt(durationTicks) * BigInt(timebase.value)) / Number(timebase.timescale) > source.duration)) throw invalid;
+    || Number(sourceEnd.value) / Number(sourceEnd.timescale) > source.duration)) throw invalid;
   if (frames.some(frame => !frame) || intervals.some(interval => !interval)) throw invalid;
   const byId = new Map(frames.map(frame => [frame.id, frame]));
   if (byId.size !== frames.length) throw invalid;
@@ -116,7 +130,7 @@ export function validateVisualDiscovery(source: MediaSourceIdentity, discovery: 
       || ![interval.black, interval.cut, interval.frozen].every(flag => typeof flag === "boolean")
       || frame.mimeType !== "image/png" || typeof frame.data !== "string" || frame.data.length > 196608) throw invalid;
     const bytes = Buffer.from(frame.data, "base64");
-    if (bytes.toString("base64") !== frame.data || bytes.subarray(0, 8).toString("hex") !== "89504e470d0a1a0a"
+    if (bytes.toString("base64") !== frame.data || !validVisualPng(bytes)
       || visualFrameId(sourceDigest, frame, bytes) !== frame.id) throw invalid;
     seen.add(frame.id);
     const { start, end, frameId, motion, contrast, cut, black, frozen } = interval;

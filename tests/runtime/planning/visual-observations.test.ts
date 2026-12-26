@@ -205,7 +205,10 @@ test("matching frame hashes cannot certify corrupt or incomplete images", async 
   const original = Buffer.from(frame.data, "base64");
   const corrupted = Buffer.from(original);
   corrupted[corrupted.length - 18]! ^= 1;
-  for (const bytes of [original.subarray(0, 8), original.subarray(0, -12), corrupted, Buffer.concat([original, original])]) {
+  // Valid chunk checksums, but a 1x1 RGB image cannot expand to 4096 bytes or use filter 5.
+  const oversized = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAAGklEQVR4nO3BAQ0AAADCoPdPbQ8HFAAAAPBuEAAAAUueozwAAAAASUVORK5CYII=", "base64");
+  const badFilter = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNlYGAAAAAYAAY32LKtAAAAAElFTkSuQmCC", "base64");
+  for (const bytes of [oversized, badFilter, original.subarray(0, 8), original.subarray(0, -12), corrupted, Buffer.concat([original, original])]) {
     frame.data = bytes.toString("base64");
     frame.id = visualFrameId(discovery.sourceDigest, frame, bytes);
     discovery.intervals[0]!.frameId = frame.id;
