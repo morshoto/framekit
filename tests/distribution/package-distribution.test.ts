@@ -72,6 +72,9 @@ test("development checkout launcher prefers source over a stale dist package", a
 test("the npm archive preserves the scoped grant and upstream license verbatim", async () => {
   const { archive } = await packageArtifact();
   const entry = async (path: string) => (await exec("tar", ["-xOf", archive, "package/" + path])).stdout;
+  const inventory = JSON.parse(await entry("dist-package/runtime-files.json"));
+  assert.ok(inventory.files.includes("apps/mcp-server/src/build-identity.json"),
+    "even a clean package must inventory its source identity");
   const license = await entry("LICENSE");
   assert.equal(createHash("sha256").update(license).digest("hex"),
     "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0");
