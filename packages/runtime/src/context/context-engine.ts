@@ -20,6 +20,8 @@ import type { RuntimeCapabilities } from "../domain/capabilities.js";
 import type { TimelineDiff } from "../domain/diff.js";
 import { withCanonicalTimelineMode, withCapabilityFamilies } from "../capabilities.js";
 
+export type PlanningEvidenceFilter = (entry: MediaUnderstanding, snapshot: ProjectSnapshot) => MediaUnderstanding;
+
 export class ContextEngine {
   private readonly snapshots = new Map<string, ProjectSnapshot>();
   private readonly mediaUnderstanding = new Map<string, MediaUnderstanding>();
@@ -29,8 +31,10 @@ export class ContextEngine {
     private readonly filterEvidence?: (entry: MediaUnderstanding, snapshot: ProjectSnapshot) => Promise<MediaUnderstanding>,
   ) {}
 
-  public async inspectProject(): Promise<ProjectSnapshot> {
+  public async inspectProject(planningFilter?: PlanningEvidenceFilter): Promise<ProjectSnapshot> {
     const snapshot = await this.editor.readProject();
+    // Planning validates selected sources later. Never cache that intermediate snapshot for inspection or diffs.
+    if (planningFilter) return this.withAttachedUnderstanding(snapshot, planningFilter);
     const enriched = await this.withAttachedUnderstanding(snapshot);
     this.snapshots.set(enriched.revision.id, structuredClone(enriched));
     return enriched;
@@ -356,7 +360,7 @@ export class ContextEngine {
     }
   }
 
-  private async withAttachedUnderstanding(snapshot: ProjectSnapshot): Promise<ProjectSnapshot> {
+  private async withAttachedUnderstanding(snapshot: ProjectSnapshot, planningFilter?: PlanningEvidenceFilter): Promise<ProjectSnapshot> {
     const next = structuredClone(snapshot);
     next.media = await Promise.all(next.media.map(async (media) => {
       const understanding = this.mediaUnderstanding.get(media.mediaId);
@@ -365,7 +369,9 @@ export class ContextEngine {
         this.mediaUnderstanding.delete(media.mediaId);
         return media;
       }
-      const attached = this.filterEvidence ? await this.filterEvidence(understanding, snapshot) : structuredClone(understanding);
+      const attached = planningFilter
+        ? planningFilter(structuredClone(understanding), snapshot)
+        : this.filterEvidence ? await this.filterEvidence(understanding, snapshot) : structuredClone(understanding);
       return {
         ...media,
         metadata: attached.metadata,

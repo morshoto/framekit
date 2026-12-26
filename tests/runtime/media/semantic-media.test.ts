@@ -1401,9 +1401,37 @@ test("targeted planning validates matching project sources only", async () => {
   assert.deepEqual(calls, []);
   await runtime.planRoughCut({ scene: "pour" });
   assert.deepEqual(calls, ["media-semantic-1"]);
+
+  for (const store of [undefined, new InMemorySemanticMediaIndexStore()]) {
+    let validations = 0;
+    const visualAnalyzer = Object.assign(new FixtureVisualAnalyzer(), {
+      async validateSource() { validations++; },
+    });
+    const live = new AgentVideoRuntime(adapter, { visualAnalyzer, semanticMediaIndexStore: store });
+    await live.understandMedia("media-semantic-1");
+    validations = 0;
+    await live.planRoughCut({ scene: "missing" });
+    assert.equal(validations, 0);
+    assert.equal((await live.planRoughCut({ scene: "pour" })).shots.length, 1);
+    assert.ok(validations > 0);
+    validations = 0;
+    await live.inspectProject();
+    assert.equal(validations, 1);
+  }
 });
 
 test("rejected providers and failed source validation report stale matches", async () => {
+  for (const store of [undefined, new InMemorySemanticMediaIndexStore()]) {
+    const { adapter } = await visualPlanFixture();
+    const visualAnalyzer = new FixtureVisualAnalyzer();
+    const live = new AgentVideoRuntime(adapter, { visualAnalyzer, semanticMediaIndexStore: store });
+    await live.understandMedia("media-semantic-1");
+    visualAnalyzer.descriptor.version = "changed";
+    const plan = await live.planRoughCut({ scene: "pour" });
+    assert.deepEqual(plan.shots, []);
+    assert.equal(plan.candidateDiagnostics?.rejected.stale, 1);
+    assert.equal(plan.candidateDiagnostics?.rejected.noMatch, 0);
+  }
   const { adapter, options } = await visualPlanFixture();
   const changed = new FixtureVisualAnalyzer();
   changed.descriptor.version = "2";

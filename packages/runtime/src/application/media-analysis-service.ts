@@ -321,31 +321,36 @@ export class MediaAnalysisService {
 
   public async planRoughCut(request: RoughCutPlanRequest): Promise<RoughCutPlan> {
     const checkProvider = this.guardVisualProvider();
-    const project = await this.project.inspectProject();
-    const plan = await this.planRoughCutInProject(request, project);
+    const staleIds = new Set<string>();
+    const project = await this.project.inspectProject((entry, snapshot) => {
+      const accepted = this.forCurrentProviders(entry, snapshot);
+      if (entry.visual && !accepted.visual && matchesMediaIndexQuery(entry, request)) staleIds.add(entry.mediaId);
+      return accepted;
+    });
+    const plan = await this.planRoughCutInProject(request, project, staleIds);
     checkProvider();
     return plan;
   }
 
-  public async planRoughCutInProject(request: RoughCutPlanRequest, project: ProjectSnapshot): Promise<RoughCutPlan> {
+  public async planRoughCutInProject(request: RoughCutPlanRequest, project: ProjectSnapshot, staleIds = new Set<string>()): Promise<RoughCutPlan> {
     const checkProvider = this.guardVisualProvider();
     const { maxShots: _maxShots, ...query } = request;
     const sources = new Map(project.media.map(media => [media.mediaId, sourceIdentityOf(media)]));
     const current = this.projectIndexEntries(project, query);
     const stored = await this.options.semanticMediaIndexStore?.list() ?? [];
     const matchedIds = new Set(current.map(entry => entry.sourceIdentity.mediaId));
-    let stale = 0;
+    for (const id of staleIds) matchedIds.add(id);
     const persisted = stored.flatMap(record => {
       const source = sources.get(record.sourceIdentity.mediaId);
       if (!source || !matchesMediaIndexQuery(record, query)) return [];
       matchedIds.add(source.mediaId);
       if (!record.sourceIdentity.sourceDigest?.trim() || !sameMediaSourceIdentity(source, record.sourceIdentity)
         || !sourceAudioIsReusable(record) || !sourceSpeechIsReusable(record, record.analysisRevision, project)) {
-        stale++;
+        staleIds.add(source.mediaId);
         return [];
       }
       const accepted = this.forCurrentProviders(record, project);
-      if (record.visual && !accepted.visual) stale++;
+      if (record.visual && !accepted.visual) staleIds.add(source.mediaId);
       if (!accepted.analysis.some(item => item.status === "analyzed") || !matchesMediaIndexQuery(accepted, query)) return [];
       return [understandingToIndexEntry(accepted)];
     });
@@ -353,10 +358,13 @@ export class MediaAnalysisService {
     const validCurrent = await this.validIndexEntries(current, project);
     const validPersisted = await this.validIndexEntries(persisted, project);
     checkProvider();
-    stale += current.length - validCurrent.length + persisted.length - validPersisted.length;
+    const validated = new Set([...validCurrent, ...validPersisted]);
+    for (const entry of [...current, ...persisted]) {
+      if (!validated.has(entry)) staleIds.add(entry.sourceIdentity.mediaId);
+    }
     const filtered = mergeIndexEntries(validPersisted, validCurrent);
     return planRoughCut(filtered, project.revision, request, {
-      inputCount: project.media.length, indexedCount: sources.size, stale, noMatch: sources.size - matchedIds.size,
+      inputCount: project.media.length, indexedCount: sources.size, stale: staleIds.size, noMatch: sources.size - matchedIds.size,
     });
   }
 
