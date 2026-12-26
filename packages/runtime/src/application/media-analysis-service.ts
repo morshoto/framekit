@@ -231,7 +231,11 @@ export class MediaAnalysisService {
         }
         return result;
       }),
-      settle(() => this.options.noiseAnalyzer?.analyze(input)),
+      settle(async () => {
+        const result = await this.options.noiseAnalyzer?.analyze(input);
+        if (result?.valid === false) throw new Error("ANALYSIS_INVALID: noise measurement rejected");
+        return result;
+      }),
       settle(() => this.options.visualAnalyzer?.analyze(input)),
       settle(() => this.options.metadataAnalyzer?.analyze(input)),
     ]);
@@ -296,20 +300,28 @@ export class MediaAnalysisService {
     const relevant = (await this.options.semanticMediaIndexStore?.list() ?? [])
       .filter(entry => sources.some(source => source.mediaId === entry.sourceIdentity.mediaId));
     const stored = relevant.filter(entry => sources.some(source => sameMediaSourceIdentity(source, entry.sourceIdentity)));
-    const current = await this.indexFromProject(project, {});
-    const persisted = await this.persistedIndexEntries({}, project, stored);
-    // Match before merging so a richer, nonmatching record cannot hide a match.
+    // Only matching entries may trigger source validation (which can hash a whole file).
     const matches = (entry: MediaIndexEntry) => matchesMediaIndexQuery(entry, query);
-    const matched = mergeIndexEntries(persisted.filter(matches), current.filter(matches));
+    const attached = this.projectEntries(project);
+    const cached = this.reusableEntries(stored, project);
+    const selected = attached.filter(matches);
+    const selectedCache = cached.filter(matches);
+    const current = await this.validIndexEntries(selected, project);
+    const persisted = await this.validIndexEntries(selectedCache, project);
+    const matched = mergeIndexEntries(persisted, current);
     const plan = planRoughCut(matched, project.revision, request);
     if (plan.shots.length) return plan;
 
-    // A bare headless snapshot has no analysis. Preserve a recorded failure on a
-    // score tie without changing the evidence used to select shots.
-    const indexed = mergeIndexEntries(persisted, current.filter(entry =>
+    // Bare project entries must not hide a recorded failure on a score tie.
+    const diagnosticMatches = mergeIndexEntries(persisted, current.filter(entry =>
       entry.analysisRevision || !persisted.some(saved => sameMediaSourceIdentity(saved.sourceIdentity, entry.sourceIdentity))));
-    const stale = relevant.length > persisted.length || current.length < sources.length;
-    plan.diagnostics = explainEmptyPlan(sources, indexed, matched, stale, {
+    const indexed = mergeIndexEntries([...cached, ...attached].filter(entry => !matches(entry)), diagnosticMatches);
+    const stale = selected.length > current.length || selectedCache.length > persisted.length
+      || relevant.some(entry => entry.sourceIdentity.sourceDigest?.trim() && !stored.includes(entry)
+        && selected.some(item => item.sourceIdentity.mediaId === entry.mediaId))
+      || stored.some(entry => entry.sourceIdentity.sourceDigest?.trim() && matches(understandingToIndexEntry(entry))
+        && (!sourceAudioIsReusable(entry) || !sourceSpeechIsReusable(entry, entry.analysisRevision, project)));
+    plan.diagnostics = explainEmptyPlan(sources, indexed, diagnosticMatches, stale, {
       visual: Boolean(this.options.visualAnalyzer), metadata: Boolean(this.options.metadataAnalyzer),
       speech: Boolean(this.options.speechAnalyzer), audio: Boolean(this.options.audioAnalyzer),
       noise: Boolean(this.options.noiseAnalyzer),
@@ -431,7 +443,7 @@ export class MediaAnalysisService {
     // A path, media label, or timeline revision alone cannot prove unchanged bytes.
     if (!media.sourceDigest?.trim()) return undefined;
     const cached = await store.load(sourceIdentityOf(media));
-    if (!cached || !cacheMatchesAnalyzers(cached, this.options)) return undefined;
+    if (!cached || cached.noise?.valid === false || !cacheMatchesAnalyzers(cached, this.options)) return undefined;
     if (cached.speech && (!coversWholeSource(cached.speech.requestedRange, media.duration)
       || !coversWholeSource(cached.speech.observedRange, media.duration))) return undefined;
     if (!sourceSpeechIsReusable(cached, cached.analysisRevision, project)) return undefined;
@@ -463,13 +475,15 @@ export class MediaAnalysisService {
     return rebound;
   }
 
-  private async persistedIndexEntries(query: MediaIndexQuery, project: ProjectSnapshot, stored?: MediaUnderstanding[]): Promise<MediaIndexEntry[]> {
-    const entries = stored ?? await this.options.semanticMediaIndexStore?.list() ?? [];
-    return this.validIndexEntries(entries
-      .filter((entry) => entry.sourceIdentity.sourceDigest?.trim() && sourceAudioIsReusable(entry)
-        && sourceSpeechIsReusable(entry, entry.analysisRevision, project))
-      .map(understandingToIndexEntry)
-      .filter((entry) => matchesMediaIndexQuery(entry, query)), project);
+  private async persistedIndexEntries(query: MediaIndexQuery, project: ProjectSnapshot): Promise<MediaIndexEntry[]> {
+    const entries = await this.options.semanticMediaIndexStore?.list() ?? [];
+    return this.validIndexEntries(this.reusableEntries(entries, project)
+      .filter(entry => matchesMediaIndexQuery(entry, query)), project);
+  }
+
+  private reusableEntries(entries: MediaUnderstanding[], project: ProjectSnapshot): MediaIndexEntry[] {
+    return entries.filter(entry => entry.sourceIdentity.sourceDigest?.trim() && sourceAudioIsReusable(entry)
+      && sourceSpeechIsReusable(entry, entry.analysisRevision, project)).map(understandingToIndexEntry);
   }
 
   private async validIndexEntries(entries: MediaIndexEntry[], project: ProjectSnapshot): Promise<MediaIndexEntry[]> {
@@ -488,7 +502,11 @@ export class MediaAnalysisService {
   }
 
   private async indexFromProject(project: ProjectSnapshot, query: MediaIndexQuery): Promise<MediaIndexEntry[]> {
-    const entries = project.media
+    return this.validIndexEntries(this.projectEntries(project).filter(entry => matchesMediaIndexQuery(entry, query)), project);
+  }
+
+  private projectEntries(project: ProjectSnapshot): MediaIndexEntry[] {
+    return project.media
       .map((media) => ({
         sourceIdentity: sourceIdentityOf(media),
         semantic: media.semantic ?? emptySemanticDescription(),
@@ -506,9 +524,7 @@ export class MediaAnalysisService {
           ? { audio: structuredClone(media.audio) }
           : {}),
         ...(media.analysisRevision ? { analysisRevision: media.analysisRevision } : {}),
-      }))
-      .filter((entry) => matchesMediaIndexQuery(entry, query));
-    return this.validIndexEntries(entries, project);
+      }));
   }
 
   public async reanalyzeAffectedRanges(

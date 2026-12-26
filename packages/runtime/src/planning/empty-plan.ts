@@ -17,7 +17,7 @@ export function explainEmptyPlan(
 ): EmptyPlanDiagnostics {
   function readinessFor(capability: MediaAnalysisCapability): AnalysisOutcome {
     const outcomes = new Set<AnalysisOutcome>();
-    for (const entry of indexed) {
+    for (const entry of matched.length ? matched : indexed) {
       const record = entry.analysis.find(item => item.capability === capability);
       // Stored JSON may predate the contract or describe a previous setup.
       if (record?.status !== "analyzed" && (!configured[capability]
@@ -62,7 +62,7 @@ export function explainEmptyPlan(
   if (!sources.length) return result("wrong_context", "project_media", "check_project");
   if (sources.every(source => source.mediaKind === "audio")) return result("unsupported_media", "video", "import_video");
   if (stale || Object.values(readiness).includes("stale")) return result("stale_evidence", "current_analysis", "analyze_source");
-  if (counts.filtered && !matched.some(hasEvidence)) return result("no_query_matches", "matching_entries", "change_query");
+  if (counts.filtered && !matched.length) return result("no_query_matches", "matching_entries", "change_query");
   if (matched.length && matched.every(entry => entry.sourceIdentity.mediaKind === "audio")) {
     return result("unsupported_media", "video", "import_video");
   }

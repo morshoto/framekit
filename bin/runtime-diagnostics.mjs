@@ -243,7 +243,7 @@ export async function runRuntimeDoctor(args) {
   const providerChecks = await Promise.all(analyzers.map(async kind => {
     const key = kind.toLowerCase();
     const variable = `FRAMEKIT_${kind}_ANALYZER`;
-    const command = process.env[variable]?.trim();
+    const command = process.env[variable];
     if (!command) {
       readiness[key] = "unconfigured";
       return check(`${key}-analyzer`, false, "unavailable", "ANALYZER_NOT_CONFIGURED", `Set ${variable} if you need this optional provider.`);
