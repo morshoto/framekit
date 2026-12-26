@@ -20,6 +20,7 @@ function fixture() {
   const writes = [];
   const waits = [];
   const io = {
+    manifest: sha => { assert.equal(sha, target.sha); return {}; },
     npm: () => npm,
     lookup: () => writes.length ? entry(writes[0]) : null,
     publish: record => { writes.push(record); },
@@ -48,7 +49,7 @@ test('missing npm version times out without publishing', async () => {
 });
 
 test('rejects mismatched provenance or ownership before listing', async () => {
-  for (const change of [{ gitHead: 'b'.repeat(40) }, { mcpName: 'io.github.other/framekit' }]) {
+  for (const change of [{ license: 'MIT' }, { dependencies: { extra: '1' } }, { gitHead: 'b'.repeat(40) }, { mcpName: 'io.github.other/framekit' }]) {
     const { io, run, writes } = fixture();
     io.npm = () => ({ ...npm, versions: { [version]: { ...pkg, ...change } } });
     await assert.rejects(run(), /NPM_CONFLICT/);
@@ -163,8 +164,8 @@ test('trusted checkout can run registry recovery without installing dependencies
   const { join } = await import('node:path');
   const cwd = mkdtempSync(join(tmpdir(), 'registry-recovery-'));
   try {
-    for (const dir of ['scripts', '.github/release']) mkdirSync(join(cwd, dir), { recursive: true });
-    for (const file of ['package.json', 'scripts/mcp-registry.mjs', 'scripts/mcp-version.mjs',
+    for (const dir of ['scripts/build', '.github/release']) mkdirSync(join(cwd, dir), { recursive: true });
+    for (const file of ['package.json', 'scripts/build/source-instructions.mjs', 'scripts/mcp-registry.mjs', 'scripts/mcp-version.mjs',
       ...['mcp-recovery', 'mcp-sync', 'manual-deploy', 'recovery-inputs', 'scope', 'target'].map(name => '.github/release/' + name + '.mjs')]) {
       copyFileSync(file, join(cwd, file));
     }

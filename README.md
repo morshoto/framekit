@@ -146,3 +146,10 @@ and the exceptions. The following examples apply to that code.
 Official packaged MCP servers expose the source link in initialization
 instructions and `serverInfo.websiteUrl`. See NOTICE for the exact checkout
 and build commands. A modified service must point users to its own version.
+
+In the npm package, open `dist-package/SOURCE.txt` for the exact source revision
+and build commands. In the desktop bundle, follow the manifest homepage and
+the build steps in NOTICE. For a local Codex installation, record the checkout
+with `git rev-parse HEAD` and run `pnpm run test:codex-plugin` after installing
+dependencies. The plugin loads the npm server separately. Check the running
+server’s source link for its revision.

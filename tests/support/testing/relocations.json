@@ -3077,6 +3077,7 @@
   "addedTestNames": {
     "tests/integration/package-distribution.test.ts": [
       "\"clean npm first edit verifies media, approval and handoff\"",
+      "\"package builds without excluded release tooling\"",
       "\"the npm archive preserves the scoped grant and upstream license verbatim\"",
       "\"English and Japanese examples distinguish source offers and editing outputs\""
     ],
@@ -3343,6 +3344,7 @@
       "'selection reports do not count a name filter as a selected file'"
     ],
     "tests/integration/release-workflow.test.ts": [
+      "'npm distribution binds source instructions, dependencies and CC0 sample to the checkout'",
       "'Claude bundles require explicit full release authorization and public readback'",
       "'preparation binds only a unique empty tagpr draft to an existing reachable release commit'",
       "'draft binding CLI checks remote tag identity and ancestry before its only PATCH'",
