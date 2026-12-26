@@ -7,7 +7,8 @@ import type {
   SpeechSegment,
   SpeechWord,
 } from "../domain/media.js";
-import type { ContextRevision } from "../domain/primitives.js";
+import { sameMediaSourceIdentity } from "../domain/media.js";
+import type { ContextRevision, TimeRange } from "../domain/primitives.js";
 
 const DEFAULT_MAX_SHOTS = 50;
 
@@ -15,24 +16,36 @@ export function planRoughCut(
   entries: MediaIndexEntry[],
   revision: ContextRevision,
   request: RoughCutPlanRequest,
+  counts = { inputCount: entries.length, indexedCount: entries.length, stale: 0 },
 ): RoughCutPlan {
   const maxShots = request.maxShots ?? DEFAULT_MAX_SHOTS;
   if (!Number.isInteger(maxShots) || maxShots <= 0) {
     throw new Error("INVALID_ROUGH_CUT_REQUEST: maxShots must be a positive integer");
   }
 
+  const rejected = { audioOnly: entries.filter(e => e.sourceIdentity.mediaKind === "audio").length,
+    retrievalOnly: 0, noRange: 0, duplicate: 0, noMatch: counts.indexedCount - entries.length, stale: counts.stale };
   const candidates = entries
     .filter((entry) => entry.sourceIdentity.mediaKind !== "audio")
-    .flatMap((entry) => candidatesForEntry(entry, request))
+    .flatMap((entry) => candidatesForEntry(entry, request, rejected))
     .sort((left, right) => {
       if (left.queryMatches !== right.queryMatches) return right.queryMatches - left.queryMatches;
+      if (left.visualEvidence && right.visualEvidence && (left.queryMatches || request.scene || request.subject)) {
+        const difference = (right.visualEvidence.confidence ?? -1) - (left.visualEvidence.confidence ?? -1);
+        if (difference) return difference;
+      }
       const mediaOrder = left.entry.sourceIdentity.mediaId.localeCompare(right.entry.sourceIdentity.mediaId);
       if (mediaOrder !== 0) return mediaOrder;
       if (left.range.start !== right.range.start) return left.range.start - right.range.start;
-      return left.range.end - right.range.end;
+      return left.range.end - right.range.end
+        || (left.visualEvidence?.id ?? "").localeCompare(right.visualEvidence?.id ?? "");
     });
-  const shots = candidates.slice(0, maxShots).map(({ entry, range, evidence }, index) =>
-    shotFor(entry, range, request, index + 1, evidence));
+  const shots = candidates.slice(0, maxShots).map(({ entry, range, evidence, visualEvidence }, index) =>
+    shotFor(entry, range, request, index + 1, evidence, visualEvidence));
+  const actions = [...new Set([...tokenize(request.query), request.scene, request.subject].filter((x): x is string => !!x?.trim()))];
+  const missingActions = actions.filter(action => !candidates.some(c =>
+    c.visualEvidence?.label?.toLowerCase().includes(action.toLowerCase())
+    || c.evidence?.transcript.toLowerCase().includes(action.toLowerCase())));
   const excludedAudioMediaIds = entries
     .filter((entry) => entry.sourceIdentity.mediaKind === "audio" && entry.semantic.usableRanges.length > 0)
     .map((entry) => entry.sourceIdentity.mediaId);
@@ -46,6 +59,8 @@ export function planRoughCut(
     planner: { id: "framekit.rough-cut", version: 1 },
     revision: structuredClone(revision),
     query: structuredClone(request),
+    diagnostics: { inputCount: counts.inputCount, indexedCount: counts.indexedCount, filteredCount: entries.length,
+      candidateCount: candidates.length, rejected, missingActions },
     shots,
     warnings,
   };
@@ -55,17 +70,90 @@ interface RoughCutCandidate {
   entry: MediaIndexEntry;
   range: RoughCutShot["range"];
   evidence?: RoughCutSpeechEvidence;
+  visualEvidence?: RoughCutShot["visualEvidence"];
   queryMatches: number;
 }
 
-function candidatesForEntry(entry: MediaIndexEntry, request: RoughCutPlanRequest): RoughCutCandidate[] {
-  const speechCandidates = speechCandidatesForEntry(entry, request);
-  if (speechCandidates.length > 0) return speechCandidates;
-  return entry.semantic.usableRanges.map((range) => ({
-    entry,
-    range: structuredClone(range),
-    queryMatches: 0,
-  }));
+type Rejections = NonNullable<RoughCutPlan["diagnostics"]>["rejected"];
+
+function candidatesForEntry(entry: MediaIndexEntry, request: RoughCutPlanRequest, rejected: Rejections): RoughCutCandidate[] {
+  const terms = tokenize(request.query);
+  const semantic = entry.semantic;
+  const content = [semantic.transcript, ...[semantic.subjects, semantic.scenes, semantic.environments,
+    semantic.timeOfDay, semantic.moods].flat().map(tag => tag.value)];
+  if (terms.length && !content.some(value => terms.some(term => value?.toLowerCase().includes(term)))) {
+    rejected.retrievalOnly++;
+    return [];
+  }
+  const visualIntent = request.scene || request.subject || request.motion || request.capabilities?.includes("visual");
+  const visual = visualCandidates(entry, request, terms, rejected);
+  if (visual.length && (visualIntent || terms.length)) return visual;
+  if (!visualIntent) {
+    const speech = speechCandidatesForEntry(entry, request);
+    if (speech.length) return speech;
+  }
+  if (visual.length || entry.visual?.scenes.length || entry.visual?.subjects.some(item => item.start !== undefined && item.end !== undefined)) {
+    return visual;
+  }
+  const fallback = semantic.usableRanges.flatMap(range => {
+    const clipped = intersect(range, range, entry.sourceIdentity.duration, request.range);
+    return clipped ? [{ entry, range: clipped, queryMatches: 0 }] : [];
+  });
+  if (!fallback.length) rejected.noRange++;
+  return fallback;
+}
+
+function intersect(item: TimeRange, bound: TimeRange, duration?: number, requested?: TimeRange): TimeRange | undefined {
+  const start = Math.max(0, item.start, bound.start, requested?.start ?? 0);
+  const end = Math.min(item.end, bound.end, duration ?? Infinity, requested?.end ?? Infinity);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return;
+  const exact = [item, bound, requested].find(r => r?.start === start && r.end === end && r.startTime && r.durationTime);
+  return { start, end, ...(exact ? { startTime: exact.startTime, durationTime: exact.durationTime } : {}) };
+}
+
+function visualCandidates(entry: MediaIndexEntry, request: RoughCutPlanRequest, terms: string[], rejected: Rejections) {
+  if (!entry.visual) return [];
+  const provenance = entry.analysis.find(record => record.capability === "visual" && record.status === "analyzed")?.provenance;
+  if (!provenance || !sameMediaSourceIdentity(provenance.source, entry.sourceIdentity)) {
+    rejected.stale++;
+    return [];
+  }
+  const unique = new Map<string, RoughCutCandidate>();
+  const observations = [
+    ...entry.visual.scenes.map(item => ({ kind: "scene" as const, item })),
+    ...entry.visual.subjects.map(item => ({ kind: "subject" as const, item })),
+  ];
+  for (const { kind, item } of observations) {
+    const { start, end, confidence, id } = item;
+    const label = item.label?.trim().toLowerCase();
+    const matches = terms.filter(term => label?.includes(term));
+    if ((request.scene && (kind !== "scene" || label !== request.scene.trim().toLowerCase()))
+      || (request.subject && (kind !== "subject" || label !== request.subject.trim().toLowerCase()))
+      || (terms.length && !matches.length)) {
+      rejected.noMatch++;
+      continue;
+    }
+    if (start === undefined || end === undefined || !Number.isFinite(start) || !Number.isFinite(end)
+      || (confidence !== undefined && (!Number.isFinite(confidence) || confidence < 0 || confidence > 1))) {
+      rejected.noRange++;
+      continue;
+    }
+    const ranges = entry.semantic.usableRanges.flatMap(bound =>
+      intersect({ ...item, start, end }, bound, entry.sourceIdentity.duration, request.range) ?? []);
+    if (!ranges.length) rejected.noRange++;
+    for (const range of ranges) {
+      const key = JSON.stringify([label, range.start, range.end]);
+      const previous = unique.get(key)?.visualEvidence;
+      if (previous) {
+        rejected.duplicate++;
+        const delta = (previous.confidence ?? -1) - (confidence ?? -1);
+        if (delta > 0 || (delta === 0 && previous.id <= id)) continue;
+      }
+      unique.set(key, { entry, range, queryMatches: matches.length,
+        visualEvidence: { kind, id, label: item.label, confidence: confidence ?? null, analyzer: provenance.analyzer } });
+    }
+  }
+  return [...unique.values()];
 }
 
 function speechCandidatesForEntry(entry: MediaIndexEntry, request: RoughCutPlanRequest): RoughCutCandidate[] {
@@ -152,9 +240,13 @@ function shotFor(
   request: RoughCutPlanRequest,
   order: number,
   evidence?: RoughCutSpeechEvidence,
+  visualEvidence?: RoughCutShot["visualEvidence"],
 ): RoughCutShot {
-  const matchedProperties = [
-    ...(request.query ? [`query:${request.query}`] : []),
+  const fallback = !evidence && !visualEvidence && range.start === 0 && range.end === entry.sourceIdentity.duration;
+  const matchedTerms = tokenize(request.query).filter(term =>
+    (visualEvidence?.label ?? evidence?.transcript ?? "").toLowerCase().includes(term));
+  const matchedProperties = fallback ? [] : [
+    ...matchedTerms.map(term => `query:${term}`),
     ...(request.subject ? [`subject:${request.subject}`] : []),
     ...(request.scene ? [`scene:${request.scene}`] : []),
     ...(request.environment ? [`environment:${request.environment}`] : []),
@@ -175,12 +267,15 @@ function shotFor(
     : semanticAnnotations.flatMap(({ tags }) => tags);
   const confidence = Math.max(0, ...confidenceTags.map((tag) => tag.confidence));
   const speechConfidence = evidence?.averageWordConfidence ?? 0;
-  const combinedConfidence = evidence ? Math.max(confidence, speechConfidence) : confidence;
+  const combinedConfidence = visualEvidence ? visualEvidence.confidence ?? 0
+    : evidence ? speechConfidence : fallback ? 0 : confidence;
   const reason = matchedProperties.length > 0
     ? `matches ${matchedProperties.map((property) => {
       const [kind, ...value] = property.split(":");
       return `${kind} "${value.join(":")}"`;
     }).join(", ")}`
+    : visualEvidence
+      ? `contains a timed ${visualEvidence.kind} "${visualEvidence.label ?? visualEvidence.id}"`
     : evidence
       ? `contains speech "${evidence.transcript || "(no transcript text)"}" in a VAD speech interval`
       : "has an explicitly analyzed usable range";
@@ -194,6 +289,7 @@ function shotFor(
     confidence: combinedConfidence,
     matchedProperties,
     rationale: `Selected ${entry.sourceIdentity.mediaId} because it ${reason}.${speechDetails}`,
+    ...(visualEvidence ? { visualEvidence: structuredClone(visualEvidence) } : {}),
     ...(evidence ? { evidence } : {}),
   };
 }

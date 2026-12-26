@@ -1917,7 +1917,14 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   }, async ({ projectId, sequenceId, undoId, expectedRevision }) => sessionResult(() => requireHeadlessProjects().undoEdit(projectId, sequenceId, undoId, expectedRevision)));
 
 
+  const count = z.number().int().nonnegative();
   const roughCutExecutionPlanSchema = z.object({
+    diagnostics: z.object({
+      inputCount: count, indexedCount: count, filteredCount: count, candidateCount: count,
+      rejected: z.object({ audioOnly: count, retrievalOnly: count, noRange: count, duplicate: count,
+        noMatch: count, stale: count }).strict(),
+      missingActions: z.array(z.string()),
+    }).strict().optional(),
     planner: z.object({ id: z.string().min(1), version: z.number().int().nonnegative() }).strict(),
     revision: revisionValueSchema,
     query: z.record(z.string(), z.unknown()),
@@ -1938,6 +1945,10 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       }).strict(),
       confidence: z.number().finite().nonnegative(),
       matchedProperties: z.array(z.string()),
+      visualEvidence: z.object({
+        kind: z.enum(["scene", "subject"]), id: z.string(), label: z.string().optional(),
+        confidence: z.number().min(0).max(1).nullable(), analyzer: evidenceProviderSchema,
+      }).strict().optional(),
       rationale: z.string().min(1),
       evidence: z.object({
         kind: z.literal("speech"),

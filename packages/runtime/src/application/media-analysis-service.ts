@@ -277,7 +277,7 @@ export class MediaAnalysisService {
     const project = await this.project.inspectProject();
     const current = await this.indexFromProject(project, query);
     const persisted = await this.persistedIndexEntries(query, project);
-    return mergeIndexEntries(persisted, current);
+    return mergeIndexEntries(persisted, current).map(({ visual: _visual, ...entry }) => entry);
   }
 
   public async planRoughCut(request: RoughCutPlanRequest): Promise<RoughCutPlan> {
@@ -287,12 +287,19 @@ export class MediaAnalysisService {
 
   public async planRoughCutInProject(request: RoughCutPlanRequest, project: ProjectSnapshot): Promise<RoughCutPlan> {
     const { maxShots: _maxShots, ...query } = request;
-    const current = await this.indexFromProject(project, query);
-    const persisted = await this.persistedIndexEntries(query, project);
+    const current = await this.indexFromProject(project, {});
+    const persisted = await this.persistedIndexEntries({}, project);
     const projectMedia = project.media.map(sourceIdentityOf);
     const matchingPersisted = persisted.filter((entry) => projectMedia.some((source) =>
       sameMediaSourceIdentity(source, entry.sourceIdentity)));
-    return planRoughCut(mergeIndexEntries(matchingPersisted, current), project.revision, request);
+    const entries = mergeIndexEntries(matchingPersisted, current);
+    const filtered = entries.filter(entry => matchesMediaIndexQuery(entry, query));
+    return planRoughCut(filtered, project.revision, request, {
+      inputCount: project.media.length,
+      indexedCount: entries.length,
+      stale: persisted.filter(entry => !matchingPersisted.includes(entry)
+        && projectMedia.some(source => source.mediaId === entry.sourceIdentity.mediaId)).length,
+    });
   }
 
   public async inspectTimelineSemanticContext(
@@ -477,6 +484,8 @@ export class MediaAnalysisService {
           analysisStatus("visual", this.options.visualAnalyzer, sourceIdentityOf(media), false),
           analysisStatus("metadata", this.options.metadataAnalyzer, sourceIdentityOf(media), false),
         ],
+        ...(media.analysis?.some(record => record.capability === "visual" && record.status === "analyzed") && media.visual
+          ? { visual: { scenes: media.visual.scenes, subjects: media.visual.subjects } } : {}),
         ...(media.analysis?.some((record) => record.capability === "speech" && record.status === "analyzed") && media.speech
           ? { speech: structuredClone(media.speech) }
           : {}),
@@ -807,7 +816,10 @@ function semanticFromAnalyses(
 ): MediaSemanticDescription {
   const usableRanges = mergeRanges([
     ...(metadata?.usableRanges ?? []),
-    ...(visual?.scenes ?? []).map((scene) => ({ start: scene.start, end: scene.end })),
+    ...(visual?.scenes ?? []).map(({ start, end, startTime, durationTime }) =>
+      ({ start, end, ...(startTime && durationTime ? { startTime, durationTime } : {}) })),
+    ...(visual?.subjects ?? []).flatMap(({ start, end }) =>
+      start !== undefined && end !== undefined && end > start ? [{ start, end }] : []),
     ...(speech?.vadSegments ?? []).filter((segment) => segment.kind === "speech").map((segment) => ({ start: segment.start, end: segment.end })),
   ]);
   return {
@@ -1008,6 +1020,7 @@ function understandingToIndexEntry(understanding: MediaUnderstanding): MediaInde
     sourceIdentity: structuredClone(understanding.sourceIdentity),
     semantic: structuredClone(understanding.semantic),
     analysis: structuredClone(understanding.analysis),
+    ...(understanding.visual ? { visual: { scenes: understanding.visual.scenes, subjects: understanding.visual.subjects } } : {}),
     ...(understanding.speech ? { speech: structuredClone(understanding.speech) } : {}),
     ...(understanding.audio ? { audio: structuredClone(understanding.audio) } : {}),
     analysisRevision: understanding.analysisRevision.id,
