@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { sameAnalyzerDescriptor, sameMediaSourceIdentity } from "../domain/media.js";
-import type { AnalyzerDescriptor, MediaUnderstanding, VisualAnalyzerIdentity } from "../domain/media.js";
+import type { AnalyzerDescriptor, MediaUnderstanding, VisualAnalysis, VisualAnalyzerIdentity } from "../domain/media.js";
 import type { ContextRevision } from "../domain/primitives.js";
 import type { RuntimeOptions } from "./runtime-options.js";
 
@@ -8,6 +8,21 @@ function identified(value?: Partial<VisualAnalyzerIdentity>): value is VisualAna
   return !!value && [value.id, value.provider, value.version, value.model, value.configurationDigest, value.samplingPolicy]
     .every(field => typeof field === "string" && field.trim().length > 0)
     && Number.isSafeInteger(value.schemaVersion) && value.schemaVersion! > 0;
+}
+
+function validObservations(visual: VisualAnalysis, duration: number): boolean {
+  const interval = (start: number, end: number) =>
+    Number.isFinite(start) && Number.isFinite(end) && start >= 0 && start < end && end <= duration;
+  const confidence = (value: number) => Number.isFinite(value) && value >= 0 && value <= 1;
+  return Array.isArray(visual.scenes) && Array.isArray(visual.subjects) && Array.isArray(visual.keyframes)
+    && Boolean(visual.scenes.length || visual.subjects.length || visual.keyframes.length || visual.motion)
+    && visual.scenes.every(scene => scene && interval(scene.start, scene.end)
+      && (scene.label === undefined || typeof scene.label === "string")
+      && (scene.confidence === undefined || confidence(scene.confidence)))
+    && visual.subjects.every(subject => subject && typeof subject.label === "string" && subject.label.trim()
+      && confidence(subject.confidence) && interval(subject.start ?? 0, subject.end ?? duration))
+    && visual.keyframes.every(frame => frame && Number.isFinite(frame.time) && frame.time >= 0 && frame.time <= duration)
+    && (visual.motion === undefined || Number.isFinite(visual.motion?.score));
 }
 
 export function visualDigest(entry: MediaUnderstanding): string | undefined {
@@ -21,8 +36,7 @@ export function visualDigest(entry: MediaUnderstanding): string | undefined {
     || !Array.isArray(provenance.ranges) || provenance.ranges.length !== 1
     || provenance.ranges[0]?.start !== 0 || provenance.ranges[0]?.end !== duration
     || visual?.observedRange?.start !== 0 || visual.observedRange.end !== duration
-    || !Array.isArray(visual.scenes) || !Array.isArray(visual.subjects) || !Array.isArray(visual.keyframes)
-    || !(visual.scenes.length || visual.subjects.length || visual.keyframes.length || visual.motion)) return undefined;
+    || !validObservations(visual, duration)) return undefined;
   const { analyzer, ranges } = provenance;
   return createHash("sha256").update(JSON.stringify({ source, analysisRevision, analyzer, ranges, visual })).digest("hex");
 }

@@ -221,6 +221,7 @@ export class MediaAnalysisService {
         throw new Error("STALE_CONTEXT: visual analyzer changed during analysis");
       }
     };
+    const publish = await store?.beginRefresh?.(mediaId);
     const cached = await this.loadCachedUnderstanding(project, media);
     checkProvider();
     if (cached && !cached.refreshVisual) {
@@ -229,7 +230,6 @@ export class MediaAnalysisService {
       if (attachToLiveContext) this.context.attachMediaUnderstanding(cached.entry);
       return structuredClone(cached.entry);
     }
-    const publish = await store?.beginRefresh?.(mediaId);
     const retained = cached?.entry;
     const input = { project, media };
     const [speechResult, audioResult, noiseResult, visualResult, metadataResult] = await Promise.all([
@@ -373,8 +373,8 @@ export class MediaAnalysisService {
     }
     const persisted = media.sourceDigest?.trim()
       ? await this.options.semanticMediaIndexStore?.load(sourceIdentity) : undefined;
-    const understanding = persisted ? this.forCurrentProviders(persisted, project)
-      : understandingFromMediaContext(media, project.revision);
+    const evidence = persisted ?? understandingFromMediaContext(media, project.revision);
+    const understanding = evidence && this.forCurrentProviders(evidence, project);
     if (!understanding) {
       return unavailableTimelineOccurrence(clip.id, "source-bound semantic index entry is unavailable", clip.mediaId, sourceRange, sourceIdentity);
     }
@@ -462,11 +462,11 @@ export class MediaAnalysisService {
       rebound.audio.sourceIdentity = sourceIdentity;
       rebound.audio.revision = structuredClone(project.revision);
     }
-    rebound.semantic = semanticFromAnalyses(rebound.speech, rebound.audio, rebound.visual, rebound.metadata);
+    if (!miss) rebound.semantic = semanticFromAnalyses(rebound.speech, rebound.audio, rebound.visual, rebound.metadata);
     return { entry: rebound, refreshVisual: !!miss };
   }
 
-  private forCurrentProviders(entry: MediaUnderstanding, project: ProjectSnapshot): MediaUnderstanding {
+  public forCurrentProviders(entry: MediaUnderstanding, project: ProjectSnapshot): MediaUnderstanding {
     const miss = visualMiss(entry, this.options, project.revision);
     if (miss) this.options.onVisualCacheMiss?.(miss);
     const result = structuredClone(entry);
@@ -512,6 +512,11 @@ export class MediaAnalysisService {
 
   private async indexFromProject(project: ProjectSnapshot, query: MediaIndexQuery): Promise<MediaIndexEntry[]> {
     const entries = project.media
+      .map(media => {
+        if (!media.analysis?.some(record => record.capability === "visual" && record.status === "analyzed")) return media;
+        const entry = this.forCurrentProviders(understandingFromMediaContext(media, project.revision)!, project);
+        return { ...media, semantic: entry.semantic, analysis: entry.analysis };
+      })
       .map((media) => ({
         sourceIdentity: sourceIdentityOf(media),
         semantic: media.semantic ?? emptySemanticDescription(),

@@ -3373,6 +3373,14 @@
       "\"source-only post-write analysis cannot verify an occurrence gain edit\""
     ],
     "tests/integration/semantic-media.test.ts": [
+      "\"visual restart distinguishes sampling policies and retains independent metadata\"",
+      "\"visual cache rejects legacy, partial, mixed and unverifiable records\"",
+      "\"failed, empty and short visual refreshes never become warm hits\"",
+      "\"a late provider cannot overwrite a newer visual completion\"",
+      "\"command visual identity binds effective configuration without exposing it\"",
+      "\"attached visual evidence cannot survive provider drift or incomplete coverage\"",
+      "\"one command across restarts binds model, environment and physical source bytes\"",
+      "\"contradictory visual observations cannot be replayed as complete\"",
       "\"editor analysis rejects drift before returning or caching provider evidence\"",
       "\"ambiguous or unresolved editor sources never reach an analyzer\"",
       "\"MCP rejects unbound native sources before inspection while named snapshots stay independent\"",

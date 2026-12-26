@@ -24,7 +24,10 @@ export class ContextEngine {
   private readonly snapshots = new Map<string, ProjectSnapshot>();
   private readonly mediaUnderstanding = new Map<string, MediaUnderstanding>();
 
-  public constructor(private readonly editor: EditorPort) {}
+  public constructor(
+    private readonly editor: EditorPort,
+    private readonly filterEvidence?: (entry: MediaUnderstanding, snapshot: ProjectSnapshot) => MediaUnderstanding,
+  ) {}
 
   public async inspectProject(): Promise<ProjectSnapshot> {
     const snapshot = await this.editor.readProject();
@@ -362,7 +365,7 @@ export class ContextEngine {
         this.mediaUnderstanding.delete(media.mediaId);
         return media;
       }
-      const attached = structuredClone(understanding);
+      const attached = this.filterEvidence?.(understanding, snapshot) ?? structuredClone(understanding);
       return {
         ...media,
         metadata: attached.metadata,
