@@ -492,7 +492,26 @@ export class MediaAnalysisService {
     return { entry: rebound, refresh };
   }
 
-  public forCurrentProviders(entry: MediaUnderstanding, project: ProjectSnapshot): MediaUnderstanding {
+  public async validateAttachment(entry: MediaUnderstanding, project: ProjectSnapshot): Promise<MediaUnderstanding> {
+    const checkProvider = this.guardVisualProvider();
+    const result = this.forCurrentProviders(entry, project);
+    if (result.visual && this.options.visualAnalyzer?.validateSource) {
+      try {
+        await this.options.visualAnalyzer.validateSource({ project, media: { ...entry.sourceIdentity } });
+      } catch {
+        // The snapshot can still carry the old digest after a file is replaced in place.
+        this.options.onVisualCacheMiss?.("source-mismatch");
+        return {
+          mediaId: entry.mediaId, source: entry.source, sourceIdentity: structuredClone(entry.sourceIdentity),
+          analysisRevision: structuredClone(entry.analysisRevision), analysis: [], semantic: emptySemanticDescription(),
+        };
+      }
+    }
+    checkProvider();
+    return result;
+  }
+
+  private forCurrentProviders(entry: MediaUnderstanding, project: ProjectSnapshot): MediaUnderstanding {
     const miss = visualMiss(entry, this.options, project.revision);
     if (miss) this.options.onVisualCacheMiss?.(miss);
     const result = structuredClone(entry);
