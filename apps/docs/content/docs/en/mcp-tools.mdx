@@ -232,7 +232,7 @@ Dispatch a prepared native handoff with confirm=true. Dispatch does not prove pr
 }
 ```
 
-Redacted delivery metadata examples. Recheck all prerequisites and obtain fresh approval before a corrected retry. If dispatch is unknown or acknowledged, inspect status without importing again. Only confirm-verification permits separately approved readback of the same job.
+Redacted delivery metadata examples. Recheck all prerequisites and obtain fresh approval before a corrected retry. If dispatch is unknown or acknowledged, inspect status without importing again. Only confirm-verification permits separately approved readback of the same job. For same-job-open-and-verify, also approve opening the reviewed project after Save.
 
 ```json
 [
@@ -245,6 +245,18 @@ Redacted delivery metadata examples. Recheck all prerequisites and obtain fresh 
         "nextAction": "correct-and-reapprove",
         "retryScope": "same-job-after-gates",
         "verificationRequired": false
+      }
+    }
+  },
+  {
+    "_meta": {
+      "framekit/delivery": {
+        "jobId": "publish-job-example",
+        "phase": "dialog",
+        "dispatchCertainty": "acknowledged",
+        "nextAction": "confirm-verification",
+        "retryScope": "same-job-open-and-verify",
+        "verificationRequired": true
       }
     }
   },
