@@ -213,3 +213,13 @@ test("first video presentation sets the origin when stream timing includes audio
   assert.equal(result.metadata.durationTicks, 2000);
   assert.deepEqual(result.coverage, { frames: 20, ranges: [{ start: 0, end: 2000 }] });
 });
+
+test("a nonzero container start preserves the first and last video samples", async (t) => {
+  const source = await matroska(t, "-output_ts_offset", "1.9");
+  const full = await discoverSourceIntervals(source);
+  assert.equal(full.metadata.startPts, 1900);
+  assert.equal(full.metadata.durationTicks, 2000);
+  assert.deepEqual(full.coverage, { frames: 20, ranges: [{ start: 0, end: 2000 }] });
+  const sparse = await discoverSourceIntervals(source, { maxFrames: 2 });
+  assert.deepEqual(sparse.coverage, { frames: 2, ranges: [{ start: 0, end: 100 }, { start: 1900, end: 2000 }] });
+});
