@@ -1,5 +1,8 @@
+import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
-import { resolve } from "node:path";
+import { delimiter, resolve } from "node:path";
+import { constants } from "node:fs";
+import { access, stat } from "node:fs/promises";
 import { promisify } from "node:util";
 import { verifyLocalMediaSource, visualFrameId, type MediaSourceIdentity } from "@framekit/runtime";
 
@@ -9,6 +12,8 @@ const timeLimit = 30_000;
 const stillThreshold = 0.002;
 
 interface DiscoveryOptions {
+  /** First-video-relative seconds. Issue only the displayed frame containing this instant. */
+  targetSeconds?: number;
   maxFrames?: number;
   timeoutMs?: number;
   signal?: AbortSignal;
@@ -249,7 +254,17 @@ export async function discoverSourceIntervals(source: MediaSourceIdentity, optio
   if (!video) limitations.push("No video stream available.");
   else {
     const tick = ratio(video.time_base);
-    const windows = schedule(starts, tick, maxFrames);
+    const target = options.targetSeconds;
+    if (target !== undefined && (!Number.isFinite(target) || target < 0 || target >= metadata.durationTicks * tick)) {
+      throw new Error("INVALID_TARGET: choose a time within the video stream");
+    }
+    let targetIndex = -1;
+    if (target !== undefined) while (targetIndex + 1 < starts.length && starts[targetIndex + 1]! * tick <= target) targetIndex++;
+    const targetTick = starts[targetIndex];
+    if (target !== undefined && targetTick === undefined) throw new Error("INVALID_TARGET: no displayed frame");
+    if (targetTick !== undefined) provider.policy = `local-target-v1-${targetTick}`;
+    const windows = targetTick === undefined ? schedule(starts, tick, maxFrames)
+      : [{ offset: starts[Math.max(0, targetIndex - 1)]! * tick, size: 2 }];
     for (const { offset, size } of windows) {
       options.signal?.throwIfAborted();
       if (deadline.aborted) break;
@@ -266,7 +281,8 @@ export async function discoverSourceIntervals(source: MediaSourceIdentity, optio
         ], { encoding: "buffer", signal, killSignal: "SIGKILL", maxBuffer: size * 128 * 1024 + 65536 });
         const log = output.stderr.toString();
         provider.version = /^ffmpeg version ([\w.+-]+)/m.exec(log)?.[1] ?? "unknown";
-        decoded.push(...samples(output.stdout, log, video, metadata.durationTicks, size, starts));
+        const measured = samples(output.stdout, log, video, metadata.durationTicks, size, starts);
+        decoded.push(...measured.filter(frame => targetTick === undefined || frame.start === targetTick));
       } catch (error) {
         options.signal?.throwIfAborted();
         if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) throw new Error("DEPENDENCY_MISSING: install ffmpeg on PATH");
@@ -281,4 +297,23 @@ export async function discoverSourceIntervals(source: MediaSourceIdentity, optio
   // Reordered VFR packets can extend past the container duration.
   for (const frame of decoded) metadata.durationTicks = Math.max(metadata.durationTicks, frame.end);
   return { sourceDigest, provider, metadata, limitations, ...summarize(decoded, sourceDigest, metadata.durationTicks) };
+}
+
+/** Invalidate session samples when the selected binaries change, without invoking providers. */
+export async function discoveryIdentity() {
+  async function binary(command: string) {
+    const candidates = command.includes("/") || command.includes("\\") ? [command]
+      : (process.env.PATH ?? "/usr/bin:/bin").split(delimiter).map(dir => resolve(dir, command));
+    for (let path of candidates) {
+      if (process.platform === "win32" && !path.toLowerCase().endsWith(".exe")) path += ".exe";
+      try {
+        await access(path, constants.X_OK);
+        const file = await stat(path, { bigint: true });
+        if (file.isFile()) return [path, file.dev, file.ino, file.size, file.ctimeNs].join(":");
+      } catch { /* Continue searching PATH. */ }
+    }
+    return null;
+  }
+  const binaries = await Promise.all([binary(process.env.FFMPEG_BIN || "ffmpeg"), binary(process.env.FFPROBE_BIN || "ffprobe")]);
+  return createHash("sha256").update(JSON.stringify([binaries, process.env.FRAMEKIT_VISUAL_ANALYZER])).digest("hex");
 }

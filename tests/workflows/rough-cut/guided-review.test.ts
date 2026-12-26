@@ -1,0 +1,238 @@
+import { FfmpegMediaMetadataProbe } from "@framekit/headless-renderer";
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test, { type TestContext } from "node:test";
+import { promisify } from "node:util";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+
+async function fresh(t: TestContext, sharing = "agent", external = false, brief = "pour") {
+  const dir = await mkdtemp(join(tmpdir(), "guided-review-"));
+  t.after(() => rm(dir, { force: true, recursive: true }));
+  const source = join(dir, "unrelated.mp4");
+  const provider = join(dir, "provider");
+  await writeFile(provider, `#!/bin/sh
+cat >/dev/null
+echo run >> "$HOME/calls"
+echo '{"observedRange":{"start":0,"end":60},"scenes":[{"id":"late","start":58,"end":59,"label":"pour","confidence":0.8}],"subjects":[],"keyframes":[]}'
+`, { mode: 0o755 });
+  await promisify(execFile)(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-f", "lavfi", "-i",
+    "color=black:s=96x64:r=10:d=60", "-vf", "drawbox=color=white:t=fill:enable='mod(n,2)*lt(n,40)+eq(n,598)'",
+    "-an", "-threads", "1", source]);
+  const transport = new StdioClientTransport({
+    command: process.execPath, args: process.env.FRAMEKIT_TEST_MCP_ENTRYPOINT
+      ? [process.env.FRAMEKIT_TEST_MCP_ENTRYPOINT] : ["--import", "tsx", "apps/mcp-server/src/main.ts"],
+    env: { PATH: process.env.PATH!, HOME: dir, FRAMEKIT_STATE_DIR: join(dir, "state"),
+      FRAMEKIT_EDITOR: "final-cut-live", FRAMEKIT_FINAL_CUT_HEADLESS: "1", FRAMEKIT_AUTO_CONNECT: "0",
+      FRAMEKIT_FINAL_CUT_SOCKET: join(dir, "absent.sock"), FRAMEKIT_FINAL_CUT_NATIVE_WRITES: "0",
+      FRAMEKIT_VISUAL_REVIEW: sharing, ...(external ? { FRAMEKIT_VISUAL_ANALYZER: provider,
+        FRAMEKIT_VISUAL_ANALYZER_VERSION: "1", FRAMEKIT_VISUAL_ANALYZER_MODEL_ID: "fixture" } : {}) },
+    stderr: "pipe",
+  });
+  const client = new Client({ name: "guided-review", version: "1" });
+  await client.connect(transport);
+  t.after(async () => { await client.close(); await transport.close(); });
+  const call = async (name: string, args: Record<string, unknown>) => {
+    const result = await client.callTool({ name, arguments: args });
+    const [first, ...images] = result.content as Array<{ text?: string; type: string; data?: string }>;
+    if (result.isError) throw new Error(first?.text);
+    return { ...JSON.parse(first!.text!), images };
+  };
+  const guided = { name: "Silent", brief, sources: [source], fps: 10, width: 96, height: 64,
+    videoPath: join(dir, "cut.mp4"), xmlPath: join(dir, "cut.fcpxml") };
+  const preview = await call("headless.rough-cut.preview", { guided });
+  const { projectId, plan } = preview;
+  const base = { expectedRevision: plan.revision, mediaId: plan.shots[0].sourceIdentity.mediaId, actions: ["pour", "serve"] };
+  const review = (fields: Record<string, unknown> = {}) =>
+    call("rough-cut.plan", { projectId, frameReview: { ...base, ...fields } });
+  return { preview, review, source, dir, call, projectId, base };
+}
+
+test("fresh guided analysis uses configured evidence before proposing a cut", async t => {
+  const { preview, dir, call, projectId, base } = await fresh(t, "agent", true);
+  assert.equal(preview.plan.shots[0].range.start, 58);
+  assert.equal(preview.plan.shots[0].visualEvidence.id, "late");
+  assert.equal(preview.analysis[0].provider, "configured");
+  await call("media.understand", { projectId, mediaId: base.mediaId });
+  assert.equal(await readFile(join(dir, "calls"), "utf8"), "run\n");
+});
+
+test("fresh silent footage exposes partial coverage and unverified suggestions", async t => {
+  const { preview, dir } = await fresh(t);
+  assert.equal(preview.analysis[0].status, "partial");
+  assert.ok(preview.analysis[0].coverage.ranges.length > 1);
+  assert.equal(preview.analysis[0].provider, "ffmpeg");
+  assert.deepEqual(preview.missingActions, ["pour"]);
+  assert.equal(preview.verifiedContent, false);
+  assert.equal(preview.plan.shots[0].confidence, 0);
+  assert.match(preview.plan.shots[0].rationale, /unverified/i);
+  assert.equal(preview.analysis[0].review.tool, "rough-cut.plan");
+  assert.ok(!(await readdir(dir)).includes("cut.mp4"));
+});
+
+test("long briefs yield replayable review arguments including late actions", async t => {
+  const { preview, call } = await fresh(t, "agent", false, "grind ".repeat(40) + "pour");
+  const { tool, arguments: args } = preview.analysis[0].review;
+  const page = await call(tool, args);
+  assert.deepEqual(args.frameReview.actions, ["grind", "pour"]);
+  assert.ok(page.frames.length);
+});
+
+test("issued frames resume through late action, retarget, replan and require a new preview", async t => {
+  const { review, call, projectId, base, source, dir } = await fresh(t);
+  const first = await review();
+  assert.equal(first.status, "partial");
+  assert.ok(first.nextCursor && first.total > 12);
+  const ids = new Set<string>();
+  let page = first;
+  let late;
+  for (;;) {
+    assert.deepEqual(page.coverage, first.coverage);
+    assert.deepEqual(page.limitations, first.limitations);
+    assert.equal(page.frames.length, page.images.length);
+    assert.ok(page.frames.length <= 12 && page.frames.length > 0);
+    for (const [index, frame] of page.frames.entries()) {
+      assert.equal(frame.id, frame.measurement.frameId);
+      assert.ok(frame.start >= frame.measurement.start && frame.end <= frame.measurement.end);
+      assert.equal(frame.data, undefined);
+      assert.equal(page.images[index].type, "image");
+      assert.equal(Buffer.from(page.images[index].data, "base64").subarray(1, 4).toString(), "PNG");
+      assert.ok(!ids.has(frame.id));
+      ids.add(frame.id);
+      if (Math.abs(frame.start * Number(page.timebase.value) / Number(page.timebase.timescale) - 59.8) < 0.001) {
+        late = { pageId: page.pageId, sourceDigest: page.sourceDigest, frameId: frame.id, start: frame.start,
+          end: frame.end, kind: "interpretation", label: "pour", confidence: 0.8 };
+      }
+    }
+    if (!page.nextCursor) break;
+    page = await review({ cursor: page.nextCursor });
+  }
+  assert.equal(ids.size, first.total);
+  assert.ok(late);
+  assert.equal((await review({ cursor: first.nextCursor })).frames[0].id, [...ids][12]);
+  await assert.rejects(review({ cursor: first.nextCursor, targetSeconds: 30 }), /VISUAL_/);
+  await assert.rejects(review({ expectedRevision: { ...base.expectedRevision, sequence: 100 } }), /VISUAL_STALE/);
+  await assert.rejects(review({ observation: { ...late, end: late.end + 1 } }), /VISUAL_INVALID/);
+  const planned = await review({ observation: late });
+  assert.deepEqual(planned.missingActions, ["serve"]);
+  assert.equal(planned.shots[0].range.start, 59.8);
+  assert.equal(planned.planDigest, undefined);
+  assert.doesNotMatch(JSON.stringify(planned), /unrelated.mp4|guided-review-/);
+  await assert.rejects(review({ observation: late }), /VISUAL_DUPLICATE/);
+  const target = await review({ targetSeconds: 30.05 });
+  assert.equal(target.frames.length, 1);
+  const frame = target.frames[0];
+  assert.equal(frame.start * +target.timebase.value / +target.timebase.timescale, 30);
+  const combined = await review({ targetSeconds: 30.05, observation: {
+    pageId: target.pageId, sourceDigest: target.sourceDigest, frameId: frame.id, start: frame.start, end: frame.end,
+    kind: "interpretation", label: "serve", confidence: 0.6,
+  } });
+  assert.deepEqual(combined.shots.map((s: any) => s.observation.label), ["pour", "serve"]);
+  assert.deepEqual(combined.missingActions, []);
+  assert.ok(Math.abs(combined.reviewedDurationSeconds - 0.2) < 1e-9);
+  assert.match(combined.warnings.join(" "), /duration/i);
+  const replanned = await review({ replan: true });
+  assert.deepEqual(replanned.shots, combined.shots);
+  await assert.rejects(call("headless.rough-cut.execute", { approved: true, planDigest: combined.reviewProposal }));
+  const preview = await call("headless.rough-cut.preview", { reviewProposal: replanned.reviewProposal,
+    render: { outputPath: join(dir, "review.mp4"), format: "mp4", width: 96, height: 64, frameRate: { value: "10", timescale: "1" } } });
+  assert.equal(preview.storyboard.samples.length, 2);
+  assert.equal(preview.plan.shots[0].range.start, 59.8);
+  assert.equal((await call("headless.rough-cut.execute", { planDigest: preview.planDigest, approved: false })).status, "cancelled");
+  assert.deepEqual((await call("headless.project.inspect", { projectId })).timeline.revision, base.expectedRevision);
+  assert.ok(!(await readdir(dir)).includes("review.mp4"));
+  await writeFile(source, "replacement");
+  await assert.rejects(review({ cursor: first.nextCursor }), /MEDIA_CHANGED|VISUAL_STALE/);
+});
+
+test("local review never sends images or authorizes a claimed agent origin", async t => {
+  const { review, dir } = await fresh(t, "local");
+  const page = await review();
+  assert.deepEqual(page.images, []);
+  assert.equal(page.origin.kind, "local-review");
+  assert.ok((await readFile(join(dir, "state", "visual-reviews", page.frames[0].localFile))).length > 50);
+  await assert.rejects(review({ sharing: "agent" }));
+  const plan = await review({ replan: true });
+  assert.deepEqual(plan.shots, []);
+  assert.deepEqual(plan.missingActions, ["pour", "serve"]);
+  assert.ok(plan.nextAction);
+  assert.equal(plan.reviewProposal, undefined);
+});
+
+test("frame pages pin sampling and expire without gaps, repeated extraction or native calls", async t => {
+  const { FrameReviews } = await import("../../../apps/mcp-server/src/frame-review.js");
+  const { HeadlessProjectService } = await import("@framekit/headless-application");
+  const { visualObservationFixture } = await import("@framekit/testkit");
+  const { visualFrameId } = await import("@framekit/runtime");
+  const { projectId, dir, base } = await fresh(t);
+  const projects = new HeadlessProjectService({ mediaProbe: new FfmpegMediaMetadataProbe(), directory: join(dir, "state", "projects") });
+  let now = Date.now();
+  let version = 1;
+  for (const count of [0, 1, 12, 13, 41]) {
+    let calls = 0;
+    const frames = new FrameReviews(projects, {
+      directory: join(dir, "fake"), sharing: "agent", now: () => now, identity: async () => String(version),
+      async discover(source, { signal }) {
+        signal.throwIfAborted();
+        calls++;
+        const evidence = visualObservationFixture(source.sourceDigest);
+        const { data, mimeType } = evidence.frames[0]!;
+        evidence.frames = Array.from({ length: count }, (_, start) => {
+          const bounds = { start, end: start + 1 };
+          return { ...bounds, data, mimeType, id: visualFrameId(evidence.sourceDigest, bounds, Buffer.from(data, "base64")) };
+        });
+        evidence.intervals = evidence.frames.map(({ id, start, end }) => ({ ...evidence.intervals[0]!, frameId: id, start, end }));
+        evidence.provider.maxFrames = 48;
+        evidence.provider.version = String(version);
+        evidence.coverage = { frames: count, ranges: count ? [{ start: 0, end: count }] : [] };
+        if (!count) evidence.status = "unavailable";
+        return { ...evidence, limitations: ["Test coverage only"] };
+      },
+    });
+    const read = async (cursor?: string, signal = new AbortController().signal) =>
+      (await frames.review(projectId, { ...base, cursor }, signal)).metadata;
+    const ids = new Set<string>();
+    let next: string | undefined;
+    let first: string | undefined;
+    do {
+      const page = await read(next);
+      assert.ok("frames" in page);
+      assert.equal(page.total, count);
+      assert.equal(page.frames.length, Math.min(12, count - ids.size));
+      for (const frame of page.frames) {
+        assert.ok(!ids.has(frame.id));
+        ids.add(frame.id);
+      }
+      next = "nextCursor" in page ? page.nextCursor : undefined;
+      first ??= next;
+    } while (next);
+    assert.equal(ids.size, count);
+    assert.equal(calls, 1);
+    await assert.rejects(read(undefined, AbortSignal.abort()), { name: "AbortError" });
+    if (first) {
+      version++;
+      await assert.rejects(read(first), /VISUAL_STALE/);
+      assert.equal(calls, 2);
+      now += 900_000;
+      await assert.rejects(read(first), /VISUAL_EXPIRED/);
+    }
+  }
+});
+
+test("timeouts cannot issue fabricated evidence or become cached successful coverage", async t => {
+  const { FrameReviews } = await import("../../../apps/mcp-server/src/frame-review.js");
+  const { HeadlessProjectService } = await import("@framekit/headless-application");
+  const { projectId, dir, base } = await fresh(t);
+  const projects = new HeadlessProjectService({ mediaProbe: new FfmpegMediaMetadataProbe(), directory: join(dir, "state", "projects") });
+  let calls = 0;
+  const frames = new FrameReviews(projects, { directory: dir, sharing: "agent",
+    async discover() { calls++; throw new DOMException("private-path", "TimeoutError"); } });
+  for (let i = 0; i < 2; i++) {
+    await assert.rejects(frames.review(projectId, base, new AbortController().signal),
+      error => error instanceof Error && /^VISUAL_TIMEOUT:/.test(error.message) && !/private/.test(error.message));
+  }
+  assert.equal(calls, 2);
+});

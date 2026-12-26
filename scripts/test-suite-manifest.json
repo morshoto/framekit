@@ -5152,6 +5152,33 @@
       "network": "none"
     },
     {
+      "path": "tests/workflows/rough-cut/guided-review.test.ts",
+      "owner": "apps/mcp-server",
+      "tags": [
+        "fixture-e2e",
+        "headless",
+        "integration"
+      ],
+      "requires": [
+        "ffmpeg",
+        "ffprobe"
+      ],
+      "reviewed": true,
+      "evidence": "process",
+      "dependsOn": [
+        "adapters/headless/typescript",
+        "adapters/final-cut/typescript",
+        "apps/mcp-server",
+        "packages/headless-application",
+        "packages/runtime",
+        "scripts"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/workflows/rough-cut/headless-project-mcp.test.ts",
       "owner": "adapters/final-cut/typescript",
       "tags": [

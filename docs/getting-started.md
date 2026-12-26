@@ -750,7 +750,8 @@ committing; an empty list does not guarantee every render or export will succeed
 Call `headless.rough-cut.preview` with the `guided` form shown in tool
 discovery. Supply the brief, project name, authorized local files or folders,
 and new MP4 and FCPXML paths. The server creates a fresh project and registers
-sources. Review the proposed ranges, warnings, storyboard availability and
+sources, refreshes analysis and reports coverage before planning. Supply
+`guided.actions` for explicit action names. Review the proposed ranges, warnings, storyboard availability and
 outputs with the user. Without matching analyzed ranges, whole clips are a
 review proposal only. Source audio is preserved.
 
@@ -820,6 +821,34 @@ still fail during analysis. Check each `media.understand` analysis record's
 partial coverage or successful empty results. The production command factory
 has no noise analyzer.
 
+For local source review, use the `analysis[].review` call from a guided preview
+or send `rough-cut.plan` a `projectId` and `frameReview` with the registered
+`mediaId`, full `expectedRevision` and requested `actions`. FFmpeg and ffprobe
+sample the source locally when no external visual analyzer is selected.
+By default, inspect the returned `localFile` names under `visual-reviews` in
+the Framekit state directory. Only if image sharing is authorized, start the
+server with `FRAMEKIT_VISUAL_REVIEW=agent` to receive PNGs in frame order.
+No image interpretation is performed by local sampling.
+
+Follow `nextCursor` as `frameReview.cursor` with the same inputs in this server
+session within 15 minutes. Check `coverage.ranges` and `limitations` on each page.
+To check a gap, omit the cursor and set `targetSeconds` relative to the first
+video frame. A partial sample cannot establish that an action never occurred.
+Submit one `frameReview.observation` with `pageId`, `sourceDigest`, `frameId`
+and the issued frame's half-open `start` and `end` ticks. Keep `targetSeconds`
+for targeted frames. The enclosing `measurement` describes a different interval.
+Use `kind: "interpretation"` with a label and confidence from 0 to 1, or
+`kind: "unknown"` with null confidence and no label.
+
+Use `frameReview.replan: true` without a cursor or observation. Review the
+missing actions and the proposed single-frame ranges. Compare
+`reviewedDurationSeconds` with the requested length. Six matching frames at
+24 fps cover only a quarter of a second. Send `reviewProposal`
+and `render` with optional `fcpxml` to `headless.rough-cut.preview`. Review
+all pages and request explicit approval before executing. A restart requires
+new cursors and a fresh preview. Reopen the same source and sampling targets
+to retrieve still-valid observations.
+
 To review visual candidates, call `rough-cut.plan` with a headless `projectId`
 and `visualReview` such as `{"mediaIds":["video-1"],"actions":["grind","pour","serve"]}`.
 Use IDs returned by registration. The configured visual analyzer must provide
@@ -846,8 +875,10 @@ or operations if needed, and preview again before executing with the new
 digest and explicit approval. Preview does not change the project or source
 media. A later rough cut appends its shots to the existing primary storyline;
 it does not replace earlier edits. Use the current revision and review the new
-preview before executing. The sheet is limited to 12 samples and a maximum of 640 × 360 pixels per
-sample. It does not show motion or audio, and frame-rate conversion can select
+preview before executing. Each sheet contains up to 12 samples at up to 640 × 360 pixels
+each. Send `storyboard.nextCursor` as the sole `storyboardCursor` argument to
+`headless.rough-cut.preview` until there is no next cursor. Pages retain the
+same plan digest. Restart the preview if the 15-minute cursor expires. It does not show motion or audio, and frame-rate conversion can select
 a nearby source frame. Unsupported visual compositions or sample limits return
 JSON and a plan digest without an image; `storyboardUnavailable` explains why.
 FFmpeg and its drawtext support are required for storyboard rendering.

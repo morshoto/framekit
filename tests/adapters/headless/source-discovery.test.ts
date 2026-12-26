@@ -58,6 +58,16 @@ test("budgeted discovery measures late action without claiming gaps or cuts acro
   assert.equal(result.coverage.ranges.at(-1)?.end, result.metadata.durationTicks);
   assert.ok(result.frames.some(f => f.start === result.metadata.durationTicks * 598 / 600));
   assert.ok(result.intervals.every(i => !i.cut));
+  const target = await discoverSourceIntervals(source, { targetSeconds: 30.05, maxFrames: 2 });
+  assert.equal(target.status, "partial");
+  assert.equal(target.frames.length, 1);
+  assert.equal(target.frames[0]?.start, result.metadata.durationTicks / 2);
+  assert.equal(target.frames[0]?.end, result.metadata.durationTicks * 301 / 600);
+  assert.equal(target.coverage.frames, 1);
+  assert.notEqual(target.provider.policy, result.provider.policy);
+  for (const targetSeconds of [-1, NaN, 60]) {
+    await assert.rejects(discoverSourceIntervals(source, { targetSeconds }), /INVALID_TARGET/);
+  }
   t.diagnostic(JSON.stringify({ ms: performance.now() - start, ...result.coverage, durationTicks: result.metadata.durationTicks }));
 });
 

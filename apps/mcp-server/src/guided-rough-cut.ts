@@ -1,3 +1,4 @@
+import { frameReviewSchema, registeredVideo, type FrameReviews } from "./frame-review.js";
 import { deliveryGuidance } from "./tools/delivery-guidance.js";
 import { isDeepStrictEqual } from "node:util";
 import { FINAL_CUT_PUBLISH_READBACK_CHECKS, type FinalCutProjectPublishJob } from "@framekit/final-cut";
@@ -13,6 +14,7 @@ import { projectSnapshotFromTimelineIr } from "./headless-project-snapshot.js";
 const path = z.string().min(1).refine(isAbsolute, "Use an absolute local path");
 export const guidedSchema = z.object({
   brief: z.string().trim().min(1),
+  actions: frameReviewSchema.shape.actions.optional(),
   name: z.string().trim().min(1),
   sources: z.union([
     z.array(path).min(1).max(100).describe("Authorized local video files or folders. Only direct video children are discovered."),
@@ -82,7 +84,7 @@ async function resolveIndexedSources(input: IndexedSources, projects: HeadlessPr
 }
 
 export async function prepareGuidedCut(input: z.output<typeof guidedSchema>, projects: HeadlessProjectWorkflow,
-  runtime: AgentVideoRuntime, signal: AbortSignal) {
+  runtime: AgentVideoRuntime, signal: AbortSignal, frames?: FrameReviews) {
   const resolved = Array.isArray(input.sources)
     ? { files: await discover(input.sources) }
     : await resolveIndexedSources(input.sources, projects, signal);
@@ -107,7 +109,45 @@ export async function prepareGuidedCut(input: z.output<typeof guidedSchema>, pro
     project = registration.project;
   }
   const snapshot = projectSnapshotFromTimelineIr(project.timeline);
-  const plan = await runtime.planRoughCutInProject({ query: input.brief }, snapshot);
+  const actions = input.actions ?? [...new Set(input.brief.toLowerCase().split(/\s+/u))];
+  const reviewActions = frameReviewSchema.shape.actions.safeParse(actions);
+  const analysis = [];
+  for (const media of snapshot.media) {
+    const target = { projectId, expectedRevision: snapshot.revision, mediaId: media.mediaId };
+    const verify = async () => {
+      if (!isDeepStrictEqual(media, await registeredVideo(projects, target, signal))) throw new Error("MEDIA_CHANGED: review the registered video again");
+    };
+    await verify();
+    const result = await runtime.understandMediaInProject(media.mediaId, snapshot, verify);
+    signal.throwIfAborted();
+    const visual = result.analysis.find(item => item.capability === "visual");
+    const outcomes = result.analysis.map(({ capability, outcome }) => ({ capability, outcome }));
+    if (frames && visual?.outcome === "unconfigured") {
+      try {
+        const evidence = await frames.evidence(target, signal);
+        const { status, coverage, limitations, metadata: { timebase } } = evidence;
+        analysis.push({ mediaId: media.mediaId, provider: "ffmpeg", outcomes, status, coverage, timebase, limitations,
+          candidates: evidence.frames.length, ...(reviewActions.success ? { review: { tool: "rough-cut.plan", arguments: { projectId,
+            frameReview: { expectedRevision: snapshot.revision, mediaId: media.mediaId, actions: reviewActions.data } } } }
+            : { nextAction: "Specify guided.actions with up to 100 action labels of at most 120 characters each to request frame review." }) });
+      } catch (error) {
+        signal.throwIfAborted();
+        const code = error instanceof Error ? error.message.split(":")[0] : "";
+        if (!["DEPENDENCY_MISSING", "MEDIA_PROBE_FAILED", "VISUAL_TIMEOUT"].includes(code!)) throw error;
+        analysis.push({ mediaId: media.mediaId, outcomes, status: "unavailable", code, nextAction: "Check FFmpeg and ffprobe, then retry discovery." });
+      }
+    } else {
+      analysis.push({ mediaId: media.mediaId, outcomes, provider: visual?.outcome === "unconfigured" ? "unconfigured" : "configured",
+        status: visual?.outcome, coverage: visual?.provenance?.ranges });
+    }
+    await verify();
+  }
+  const plan = await runtime.planRoughCutInProject({ query: input.actions?.join(" ") ?? input.brief, maxShots: 480 }, snapshot);
+  signal.throwIfAborted();
+  const verifiedContent = plan.shots.length > 0 && plan.shots.every(shot => shot.visualEvidence || shot.evidence);
+  const missingActions = input.actions ? actions.filter(action => !plan.shots.some(shot =>
+    [shot.visualEvidence?.label, shot.evidence?.transcript].some(value => value?.toLowerCase().includes(action.toLowerCase()))))
+    : plan.candidateDiagnostics?.missingActions ?? [];
   if (!plan.shots.length) {
     plan.warnings.push("No analyzed match. Review whole clips ordered by filename cues, then source order. Content is unverified.");
     const cues = input.brief.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
@@ -123,7 +163,7 @@ export async function prepareGuidedCut(input: z.output<typeof guidedSchema>, pro
       }
       return { order: index + 1, sourceIdentity: media, range: { start: 0, end: media.duration },
         confidence: 0, matchedProperties: rank(media.source) < cues.length ? ["filename"] : [],
-        rationale: rank(media.source) < cues.length ? "Filename cue in brief" : "Registered video in source order" };
+        rationale: rank(media.source) < cues.length ? "Unverified filename cue in brief" : "Unverified registered video in source order" };
     });
   }
   const request: HeadlessRoughCutRequest = { projectId, sequenceId, plan,
@@ -132,7 +172,7 @@ export async function prepareGuidedCut(input: z.output<typeof guidedSchema>, pro
     fcpxml: { path: input.xmlPath, target: { provider: "final-cut", libraryUid: randomUUID(), eventUid: randomUUID(),
       projectUid: projectId, sequenceUid: sequenceId, ...(input.eventName ? { eventName: input.eventName } : {}) } },
   };
-  return { request, ...("discovery" in resolved ? { discovery: resolved.discovery } : {}) };
+  return { request, analysis, verifiedContent, missingActions, ...("discovery" in resolved ? { discovery: resolved.discovery } : {}) };
 }
 
 /** Keep the publisher's job authoritative. Never infer delivery from a dispatch. */

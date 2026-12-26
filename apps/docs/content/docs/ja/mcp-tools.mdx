@@ -1,5 +1,5 @@
 {/* 出荷される MCP ツールスキーマと CLI コマンド定義から自動生成されています。更新するには `pnpm run docs:generate-reference` を実行してください。 */}
-{/* English SHA-256: 52471a2fe755f32c3d38ab198e5f99e13c858313348cca684dff2ba4c4fa7248 */}
+{/* English SHA-256: 4359cae4b6fa4587621ed2220581a9a34243c3b0544e8e5cdcfb8af4fb2a04bb */}
 
 ## 利用可能な機能を調べる
 
@@ -3237,7 +3237,7 @@ Execute a reviewed rough cut. For guided previews send only planDigest and appro
 
 ### `headless.rough-cut.preview`
 
-Start with guided for a brief and authorized footage. Use sources=\{projectId,expectedRevision,queries\} for indexed project footage or an array of authorized local paths. Creates a fresh local project after source selection. Review shots, warnings, storyboard and outputs before approval. Or preview an existing digest-bound plan without changing its timeline.
+Start with guided for a brief and authorized footage. Use sources=\{projectId,expectedRevision,queries\} for indexed project footage or an array of authorized local paths. Creates a fresh local project after source selection. Check analysis and missingActions. Review all shots, warnings, storyboard pages and outputs before approval. Or preview an existing digest-bound plan without changing its timeline.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
@@ -3249,6 +3249,8 @@ Start with guided for a brief and authorized footage. Use sources=\{projectId,ex
 | `sourceAudioPolicy` | `"preserve-and-mix"` | いいえ | Retain source audio and mix registered audio/music occurrences using their configured gain. |
 | `render` | `object` | いいえ | — |
 | `fcpxml` | `object` | いいえ | — |
+| `reviewProposal` | `string` | いいえ | — |
+| `storyboardCursor` | `string` | いいえ | Resume the next 12 shots and titles using storyboard.nextCursor in this session within 15 minutes. |
 
 ```json
 {
@@ -3551,7 +3553,7 @@ Preview a deterministic rough cut with capability and revision checks before exe
 
 ### `rough-cut.plan`
 
-Create a deterministic, explainable, read-only shot plan from analyzed editor or named headless project media; does not mutate the timeline.
+Plan from analyzed editor or named headless project media. Use frameReview to inspect source images, submit one observation or replan without timeline edits.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
@@ -3564,6 +3566,7 @@ Create a deterministic, explainable, read-only shot plan from analyzed editor or
 | `motion` | `"static" \| "low" \| "medium" \| "high"` | いいえ | — |
 | `range` | `object` | いいえ | — |
 | `capabilities` | `("metadata" \| "speech" \| "audio" \| "noise" \| "visual")[]` | いいえ | — |
+| `frameReview` | `object` | いいえ | With projectId, follow nextCursor as cursor or resample targetSeconds. Use observation with issued frame bounds, then replan. Preview reviewProposal separately before approval. |
 | `visualReview` | `object` | いいえ | With projectId, rank timed visual labels on registered video. Pass the returned plan to headless.rough-cut.preview for frames. Select source frames with an exclusive endFrame. |
 | `maxShots` | `integer` | いいえ | — |
 | `projectId` | `string` | いいえ | — |
@@ -3571,7 +3574,21 @@ Create a deterministic, explainable, read-only shot plan from analyzed editor or
 ```json
 {
   "tool": "rough-cut.plan",
-  "arguments": {}
+  "arguments": {
+    "frameReview": {
+      "expectedRevision": {
+        "id": "registered",
+        "sequence": 1,
+        "timestamp": "2026-01-01T00:00:00Z"
+      },
+      "mediaId": "camera-1",
+      "actions": [
+        "grind",
+        "pour"
+      ]
+    },
+    "projectId": "coffee"
+  }
 }
 ```
 
