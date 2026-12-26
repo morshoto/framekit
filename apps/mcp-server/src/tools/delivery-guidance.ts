@@ -14,7 +14,7 @@ export interface DeliveryGuidance {
   phase: "preflight" | "dispatch" | "dialog" | "opening" | "verification";
   dispatchCertainty: "not-sent" | "unknown" | "acknowledged" | "verified";
   nextAction: "correct-and-reapprove" | "inspect" | "confirm-verification" | "none" | "check-readiness";
-  retryScope: "same-job-after-gates" | "observation-only" | "none";
+  retryScope: "same-job-after-gates" | "same-job-open-and-verify" | "observation-only" | "none";
   verificationRequired: boolean;
 }
 
@@ -33,7 +33,7 @@ export function deliveryGuidance(job: Job, code = job.error?.code): DeliveryGuid
   const acknowledged = job.delivery?.status === "dispatched" || outcome === "acknowledged";
   if (job.state === "awaiting-user" && acknowledged && job.assistance && job.nextAction === "confirm-verification") {
     return { ...reference, phase: "dialog", dispatchCertainty: "acknowledged", nextAction: "confirm-verification",
-      retryScope: "observation-only", verificationRequired: true };
+      retryScope: "same-job-open-and-verify", verificationRequired: true };
   }
   const rejected = outcome === "pre-dispatch-rejected" && !acknowledged && !job.dispatchError
     && !job.recoveryReservation && job.nextAction !== "inspect"

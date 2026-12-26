@@ -96,7 +96,8 @@ guard prompt() == save, folder(save) == parent, fieldValue(field) == name,
       unique(save,"AXTextField",["saveAsNameTextField","Save As:","Save As"]) == field
 else { stop("Save folder or filename changed") }
 fresh()
-if needsManualSave(submit) {
+guard let actions = saveActions(submit) else { stop("cannot verify Save actions") }
+if !actions.contains("AXPress") {
     guard prompt() == save, folder(save) == parent, fieldValue(field) == name,
           unique(save,"AXButton",["Save"]) == submit else { stop("Save selection changed") }
     print("awaiting-user")
@@ -206,12 +207,12 @@ if mode == "import" || mode == "observe" {
             }
         }
     }
-    func needsManualSave(_ button: Element) -> Bool {
+    func saveActions(_ button: Element) -> [String]? {
         var actions: CFArray?
         guard value(button,"AXEnabled") as? Bool == true,
               AXUIElementCopyActionNames(button,&actions) == .success,
-              let names = actions as? [String] else { stop("cannot verify Save actions") }
-        return !names.contains("AXPress")
+              let names = actions as? [String] else { return nil }
+        return names
     }
     func press(_ e: Element) {
         guard let current = prompt(), nodes(current).contains(e), value(e,"AXEnabled") as? Bool == true,

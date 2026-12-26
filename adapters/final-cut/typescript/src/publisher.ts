@@ -570,12 +570,12 @@ export class FinalCutProjectPublisher {
     const storedJob = this.publishJobs.get(jobId) ?? await this.loadPublishJob(jobId);
     const job = clonePublishJob(storedJob);
     if (job.state === "verified") return clonePublishJob(job);
+    if (verificationOnly && job.state !== "verification-pending") {
+      throw new Error("PUBLISH_VERIFICATION_ONLY_UNAVAILABLE: job is not awaiting verification; no import was attempted");
+    }
     if (job.state === "awaiting-user") {
       if (!confirm || !confirmVerification) return job;
       return this.continueAssistedSave(job);
-    }
-    if (verificationOnly && job.state !== "verification-pending") {
-      throw new Error("PUBLISH_VERIFICATION_ONLY_UNAVAILABLE: job is not awaiting verification; no import was attempted");
     }
     if (job.state === "failed" && !job.retryable) return clonePublishJob(job);
     if (!confirm) throw new Error("PUBLISH_CONFIRMATION_REQUIRED: set confirm=true to create a new Final Cut project");
@@ -868,6 +868,7 @@ export class FinalCutProjectPublisher {
     let bound: FinalCutProjectPublishTargetBinding;
     for (;;) {
       if (opener.completeImport && approvedPath) {
+        await checkOwnership?.();
         const result = await opener.completeImport(artifact, approvedPath, saved);
         if (result === "awaiting-user") {
           if (saved) throw new Error("FINAL_CUT_IMPORT_BLOCKED: unexpected dialog during observation");
@@ -875,6 +876,7 @@ export class FinalCutProjectPublisher {
         }
         saved = result || saved;
       }
+      await checkOwnership?.();
       try {
         bound = await this.targetBinding!(path, identity);
         break;
