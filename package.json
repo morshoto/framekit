@@ -31,7 +31,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "build:package": "tsc -p tsconfig.package.json && tsc-alias -p tsconfig.package.json && node scripts/build/copy-package-runtime-assets.mjs && tsx scripts/write-package-build-identity.ts",
+    "build:package": "tsc -p tsconfig.package.json && tsc-alias -p tsconfig.package.json && tsx scripts/write-package-build-identity.ts && node scripts/build/copy-package-runtime-assets.mjs",
     "test": "node scripts/run-tests-with-isolated-home.mjs",
     "test:fast": "node scripts/run-tests-with-isolated-home.mjs fast",
     "test:unit": "node scripts/run-tests-with-isolated-home.mjs unit",
