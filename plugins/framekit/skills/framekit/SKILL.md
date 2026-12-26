@@ -163,7 +163,13 @@ For `nextAction=status`, report the blocker and stop.
 For `nextAction=inspect`, call `editor.native.recovery.evidence.inspect`
 with `{}`, retain the reservation and stop. Never retry an import with a
 retained reservation. Restarting does not transfer verification ownership.
-Only for `verification-pending` with `nextAction=confirm-verification`,
+For `awaiting-user` with `assistance.step=save-reviewed-library`, ask the user
+to choose Save in the existing panel only if the reviewed folder and filename
+still match. Never reopen the XML. Stop on cancellation, timeout or a changed
+selection. Record this as assisted delivery, even after verified readback.
+Pass the original `resume` to readiness. Only after Save and separate approval
+to open and verify the project, also set `confirmAssistedSave: true`.
+Only for this same-session continuation or `verification-pending` with `nextAction=confirm-verification`,
 obtain separate user authorization for headed
 semantic readback of that exact job, target, and artifact digest before calling
 `artifact.publish.execute` with the returned `jobId` and `resume`, `confirm: true` and

@@ -3431,6 +3431,7 @@
     ],
     "tests/integration/canonical-native-mcp.test.ts": [
       "`delivered named trim handles ${scenario}`",
+      "`assisted save verifies one guarded dispatch after ${outcome}`",
       "`publish guidance survives restart after ${scenario}`",
       "`delivery contract retains one dispatch after ${scenario}`",
       "\"unguarded native Undo errors prohibit replay and require fresh approval\"",

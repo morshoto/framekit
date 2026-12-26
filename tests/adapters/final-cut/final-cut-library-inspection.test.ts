@@ -449,6 +449,18 @@ test("opening preflight propagates denied permissions and unexpected dialogs wit
   await opener.open({ libraryPath: "/tmp/Library.fcpbundle", libraryId: "library-1", eventId: "event-1",
     projectName: "Project", projectId: "project-1", sequenceId: "sequence-1" });
   assert.deepEqual(calls.at(-1), ["open", "Library", "Event", "Project"]);
+  const before = calls.length;
+  let owned = true;
+  const resolve = provider.resolveOpeningNames.bind(provider);
+  provider.resolveOpeningNames = async target => {
+    const names = await resolve(target);
+    owned = false;
+    return names;
+  };
+  await assert.rejects(opener.open({ libraryPath: "/tmp/Library.fcpbundle", libraryId: "library-1", eventId: "event-1",
+    projectName: "Project", projectId: "project-1", sequenceId: "sequence-1" },
+    async () => { if (!owned) throw new Error("ownership lost during name resolution"); }), /ownership lost/);
+  assert.equal(calls.length, before);
 });
 
 test("a matching project in the wrong event cannot satisfy the approved import", async () => {
@@ -495,12 +507,19 @@ func title(_ e: Element) -> String {
 }
 func texts(_ e: Element) -> [String] {
     let name = scenario == "other" ? "other.fcpxml" : scenario == "partial" ? "prefix-token.fcpxml" : "token.fcpxml"
+    if scenario == "conflict" { return [name, "other.fcpxml"] }
+    if scenario == "quoted" { return ["Not importing “" + name + "”"] }
     return ["Which library do you want to import " + name + " into?"]
 }
 func controls(_ e: Element, _ role: String, _ names: [String]) -> [Element] {
     if scenario == "unrelated" && e == "save" { return [] }
     if scenario == "duplicate" { return ["New","New"] }
     return [names[0]]
+}
+func enabled(_ e: Element) -> Bool { scenario != "disabled" }
+func saveActions(_ e: Element) -> [String]? {
+    if scenario == "unknown-actions" { return nil }
+    return ["assisted","disabled"].contains(scenario) ? ["AXShowMenu"] : ["AXShowMenu", "AXPress"]
 }
 func press(_ e: Element) { print(e); step += 1 }
 func folder(_ e: Element) -> String? { ["folder","unrelated"].contains(scenario) ? "/wrong" : "/tmp" }
@@ -520,12 +539,12 @@ func pauseUI() {}
     await writeFile(source, fixture + dialogPolicy);
     await execFile("/usr/bin/xcrun", ["swiftc", source, "-o", binary]);
     for (const [scenario, actions] of Object.entries({
-      success: ["New", "Fresh", "Save", "saved"], silent: ["idle"],
-      other: [], partial: [], locale: [], repeat: [], duplicate: [], cancel: ["New"], replace: ["New"], unrelated: ["New"],
-      collision: ["New", "Fresh"], rename: ["New", "Fresh"], folder: ["New", "navigate"],
+      assisted: ["New", "Fresh", "awaiting-user"], success: ["New", "Fresh", "Save", "saved"], silent: ["idle"],
+      conflict: [], quoted: [], other: [], partial: [], locale: [], repeat: [], duplicate: [], cancel: ["New"], replace: ["New"], unrelated: ["New"],
+      disabled: ["New", "Fresh"], "unknown-actions": ["New", "Fresh"], collision: ["New", "Fresh"], rename: ["New", "Fresh"], folder: ["New", "navigate"],
     })) {
       const lines = (await execFile(binary, [scenario])).stdout.trim().split("\n");
-      if (!["success", "silent"].includes(scenario)) assert.match(lines.pop()!, /^blocked /, scenario);
+      if (!["success", "silent", "assisted"].includes(scenario)) assert.match(lines.pop()!, /^blocked /, scenario);
       assert.deepEqual(lines, actions, scenario);
     }
   } finally {

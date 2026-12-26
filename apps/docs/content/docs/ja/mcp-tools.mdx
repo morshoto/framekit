@@ -1,5 +1,5 @@
 {/* 出荷される MCP ツールスキーマと CLI コマンド定義から自動生成されています。更新するには `pnpm run docs:generate-reference` を実行してください。 */}
-{/* English SHA-256: 52471a2fe755f32c3d38ab198e5f99e13c858313348cca684dff2ba4c4fa7248 */}
+{/* English SHA-256: 8d26d7646ef750ee5b464f87be99935150d700810bcf82406c629ae0893e30bf */}
 
 ## 利用可能な機能を調べる
 
@@ -215,7 +215,7 @@ Experimental direct import; explicitly confirm both creation and headed readback
 
 ### `artifact.publish.execute`
 
-Dispatch a prepared native handoff with confirm=true. Dispatch does not prove project creation. With a retained reservation, never retry import. Only nextAction=confirm-verification permits separate headed readback with confirmVerification=true.
+Dispatch a prepared native handoff with confirm=true. Dispatch does not prove project creation. With a retained reservation, never retry import. For awaiting-user, check the reviewed Save panel and record assistance separately. Only nextAction=confirm-verification permits same-job opening and headed readback with separate approval and confirmVerification=true.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
@@ -223,6 +223,7 @@ Dispatch a prepared native handoff with confirm=true. Dispatch does not prove pr
 | `confirm` | `true` | はい | — |
 | `confirmVerification` | `boolean` | いいえ | — |
 | `resume` | `object` | いいえ | Copy resume from the approved headless artifact.publish.preview. Inspect this exact job without connecting or importing. |
+| `confirmAssistedSave` | `true` | いいえ | Only after the reviewed Save and separate approval for opening and readback. Requires confirmVerification and, for headless projects, the original resume. |
 
 ```json
 {
@@ -234,7 +235,7 @@ Dispatch a prepared native handoff with confirm=true. Dispatch does not prove pr
 }
 ```
 
-配信時の応答メタデータの例です。再試行には前提条件の再確認と新たな承認が必要です。送信が不明または受理済みの場合は再インポートせず、状態を確認してください。confirm-verification の場合のみ、別途承認を得て同じジョブの読み戻しを行えます。
+配信時の応答メタデータの例です。再試行には前提条件の再確認と新たな承認が必要です。送信が不明または受理済みの場合は再インポートせず、状態を確認してください。confirm-verification の場合のみ、別途承認を得て同じジョブの読み戻しを行えます。same-job-open-and-verify では、保存後に対象プロジェクトを開く承認も必要です。例2は有効な保存依頼です。例3は期限切れのため確認のみ可能です。
 
 ```json
 [
@@ -247,6 +248,30 @@ Dispatch a prepared native handoff with confirm=true. Dispatch does not prove pr
         "nextAction": "correct-and-reapprove",
         "retryScope": "same-job-after-gates",
         "verificationRequired": false
+      }
+    }
+  },
+  {
+    "_meta": {
+      "framekit/delivery": {
+        "jobId": "publish-job-example",
+        "phase": "dialog",
+        "dispatchCertainty": "acknowledged",
+        "nextAction": "confirm-verification",
+        "retryScope": "same-job-open-and-verify",
+        "verificationRequired": true
+      }
+    }
+  },
+  {
+    "_meta": {
+      "framekit/delivery": {
+        "jobId": "publish-job-example",
+        "phase": "opening",
+        "dispatchCertainty": "acknowledged",
+        "nextAction": "inspect",
+        "retryScope": "observation-only",
+        "verificationRequired": true
       }
     }
   },

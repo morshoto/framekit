@@ -106,6 +106,7 @@ export interface FinalCutHeadlessPublishSourceProof {
 export type FinalCutProjectPublishJobState =
   | "awaiting-confirmation"
   | "awaiting-final-cut"
+  | "awaiting-user"
   | "verification-pending"
   | "verified"
   | "failed";
@@ -115,6 +116,12 @@ export type FinalCutProjectPublishJobAction = "confirm" | "confirm-verification"
 export interface FinalCutProjectPublishJob {
   jobId: string;
   state: FinalCutProjectPublishJobState;
+  assisted?: true;
+  assistance?: {
+    step: "save-reviewed-library";
+    destination: NonNullable<FinalCutProjectPublishJob["handoff"]["newLibrary"]>;
+    expiresAt: number;
+  };
   nextAction: FinalCutProjectPublishJobAction;
   retryable: boolean;
   executionMode: "headed-only" | "background-capable";
@@ -182,8 +189,8 @@ export function parseFinalCutProjectPublishRoute(
 export interface ImportedProjectOpener {
   preflight(): Promise<void>;
   activate(): Promise<void>;
-  completeImport?(artifactPath: string, destination: string, observeOnly: boolean): Promise<boolean>;
-  open(request: FinalCutProjectPublishTargetBinding & { projectName: string }): Promise<void>;
+  completeImport?(artifactPath: string, destination: string, observeOnly: boolean): Promise<boolean | "awaiting-user">;
+  open(request: FinalCutProjectPublishTargetBinding & { projectName: string }, checkOwnership?: () => Promise<void>): Promise<void>;
 }
 
 export interface FinalCutProjectPublisherOptions {
@@ -259,6 +266,30 @@ export interface PersistedPublishJob {
   runtime?: PublishJobRuntime;
 }
 
+class ManualSaveRequired extends Error {
+  constructor() { super("FINAL_CUT_IMPORT_BLOCKED: cannot establish ownership of the Save panel"); }
+}
+
+interface DispatchCorrelation {
+  dispatchId: string;
+  nativeReservationId: string;
+  ownsReservation?: () => Promise<boolean>;
+}
+
+/** Never persist a session's authority to act on a live Save panel. */
+export function durablePublishJob(job: FinalCutProjectPublishJob): FinalCutProjectPublishJob {
+  const snapshot = structuredClone(job);
+  if (snapshot.state === "awaiting-user") {
+    snapshot.state = "verification-pending";
+    snapshot.nextAction = "status";
+    delete snapshot.assistance;
+  }
+  // Older executors use the observed target as permission for pending readback.
+  // Keep that binding in the live one-shot continuation until verification commits.
+  if (snapshot.assisted && snapshot.state === "verification-pending") delete snapshot.observedTarget;
+  return snapshot;
+}
+
 /** Imports a validated FCPXML artifact as a new Final Cut project. */
 export class FinalCutProjectPublisher {
   private readonly inspectPermissions?: FinalCutProjectPublisherOptions["inspectPermissions"];
@@ -267,7 +298,7 @@ export class FinalCutProjectPublisher {
   private readonly executing = new Set<string>();
   private readonly dispatchContext = new AsyncLocalStorage<{
     onDispatch: () => void;
-    correlation?: { dispatchId: string; nativeReservationId: string };
+    correlation?: DispatchCorrelation;
   }>();
   private readonly enabled: boolean;
   private readonly requireEmptySession: boolean;
@@ -309,7 +340,7 @@ export class FinalCutProjectPublisher {
   }
 
   public async trackNativeDispatch<T>(operation: () => Promise<T>, onDispatch: () => void,
-    correlation?: { dispatchId: string; nativeReservationId: string }): Promise<T> {
+    correlation?: DispatchCorrelation): Promise<T> {
     return this.dispatchContext.run({ onDispatch, correlation }, operation);
   }
 
@@ -449,7 +480,16 @@ export class FinalCutProjectPublisher {
 
   public async loadPublishJob(jobId: string): Promise<FinalCutProjectPublishJob> {
     const current = this.publishJobs.get(jobId);
-    if (current) return clonePublishJob(current);
+    if (current) {
+      const snapshot = clonePublishJob(current);
+      if (snapshot.state === "awaiting-user" && (!snapshot.assistance || Date.now() >= snapshot.assistance.expiresAt
+        || !await this.ownsSaveTarget(snapshot))) {
+        snapshot.state = "verification-pending";
+        snapshot.nextAction = "status";
+        delete snapshot.assistance;
+      }
+      return snapshot;
+    }
     if (!this.publishJobDirectory) {
       throw new Error(`PUBLISH_JOB_NOT_FOUND: unknown publish job ${jobId}`);
     }
@@ -525,6 +565,19 @@ export class FinalCutProjectPublisher {
     return this.executePublishJobInternal(jobId, true, true, true);
   }
 
+  /** A separate approval permits opening after Save, never a new import. */
+  public async verifyAssistedSave(jobId: string, correlation: DispatchCorrelation): Promise<FinalCutProjectPublishJob> {
+    const job = this.getPublishJob(jobId);
+    if (job.state !== "awaiting-user" || this.executing.has(jobId)) throw new Error("PUBLISH_ASSISTANCE_UNAVAILABLE");
+    this.executing.add(jobId);
+    try {
+      return await this.trackNativeDispatch(() => this.continueAssistedSave(job),
+        () => { throw new Error("PUBLISH_DISPATCH_FORBIDDEN"); }, correlation);
+    } finally {
+      this.executing.delete(jobId);
+    }
+  }
+
   private async executePublishJobInternal(
     jobId: string,
     confirm: boolean,
@@ -547,13 +600,17 @@ export class FinalCutProjectPublisher {
     if (verificationOnly && job.state !== "verification-pending") {
       throw new Error("PUBLISH_VERIFICATION_ONLY_UNAVAILABLE: job is not awaiting verification; no import was attempted");
     }
+    if (job.state === "awaiting-user") {
+      throw new Error("PUBLISH_ASSISTANCE_REQUIRED: separate opening approval is required");
+    }
     if (job.state === "failed" && !job.retryable) return clonePublishJob(job);
     if (!confirm) throw new Error("PUBLISH_CONFIRMATION_REQUIRED: set confirm=true to create a new Final Cut project");
 
     // Once a dispatch may have occurred, unavailable providers must never
     // transition the job back to a state that can dispatch again.
     if (job.state === "verification-pending") {
-      if (job.handoff.automaticOpening && job.delivery && !job.observedTarget) {
+      if (job.assisted || (job.handoff.automaticOpening && job.delivery && !job.observedTarget)) {
+        // Assisted readback belongs exclusively to the original one-shot continuation.
         // An acknowledged delivery alone cannot establish what was opened.
         job.nextAction = "status";
         job.retryable = false;
@@ -687,6 +744,17 @@ export class FinalCutProjectPublisher {
         return this.markAwaitingFinalCut(job, normalized.code, normalized.message);
       }
       job.state = "verification-pending";
+      if (error instanceof ManualSaveRequired && job.handoff.newLibrary && runtime.delivery
+        && runtime.dispatch?.nativeReservationId && runtime.dispatch.senderSettled
+        && await this.ownsSaveTarget(job) && await this.dispatchContext.getStore()?.correlation?.ownsReservation?.()) {
+        job.assisted = true;
+        job.state = "awaiting-user";
+        job.assistance = { step: "save-reviewed-library", destination: job.handoff.newLibrary, expiresAt: Date.now() + 300_000 };
+        job.nextAction = "confirm-verification";
+        job.retryable = false;
+        this.persistPublishJob(job);
+        return clonePublishJob(job);
+      }
       // Once delivery is acknowledged, opening errors never authorize another import.
       job.nextAction = runtime.delivery ? "status" : "retry";
       job.retryable = !runtime.delivery;
@@ -819,15 +887,23 @@ export class FinalCutProjectPublisher {
   private async openDeliveredProject(
     path: string, identity: { projectName: string; sequenceName: string },
     before: PublishBaseline, opener: ImportedProjectOpener, artifact: string, approvedPath?: string,
+    checkOwnership?: () => Promise<void>,
   ): Promise<FinalCutProjectPublishTargetBinding> {
     if (!opener.completeImport) await opener.activate();
-    let saved = false;
+    let saved = Boolean(checkOwnership);
     const deadline = Date.now() + this.verificationTimeoutMs;
     let bound: FinalCutProjectPublishTargetBinding;
     for (;;) {
       if (opener.completeImport && approvedPath) {
-        saved = await opener.completeImport(artifact, approvedPath, saved) || saved;
+        await checkOwnership?.();
+        const result = await opener.completeImport(artifact, approvedPath, saved);
+        if (result === "awaiting-user") {
+          if (saved) throw new Error("FINAL_CUT_IMPORT_BLOCKED: unexpected dialog during observation");
+          throw new ManualSaveRequired();
+        }
+        saved = result || saved;
       }
+      await checkOwnership?.();
       try {
         bound = await this.targetBinding!(path, identity);
         break;
@@ -844,13 +920,15 @@ export class FinalCutProjectPublisher {
     }
     let opened = false;
     for (;;) {
+      await checkOwnership?.();
       const live = await readPublishBaseline(this.liveState!, path, false);
       if (live.project && live.sequence && isImportedProject(live, identity, before, bound)) return bound;
       if (live.project?.id !== before.project?.id || live.sequence?.id !== before.sequence?.id) {
         throw new Error("FINAL_CUT_PUBLISH_TARGET_MISMATCH: unexpected active timeline during opening");
       }
       if (!opened) {
-        await opener.open({ ...bound, projectName: identity.projectName });
+        await checkOwnership?.();
+        await opener.open({ ...bound, projectName: identity.projectName }, checkOwnership);
         opened = true;
         continue;
       }
@@ -1025,7 +1103,67 @@ export class FinalCutProjectPublisher {
     }
   }
 
-  private async resumePublishVerification(job: FinalCutProjectPublishJob): Promise<FinalCutProjectPublishJob> {
+  private async ownsSaveTarget(job: FinalCutProjectPublishJob): Promise<boolean> {
+    const runtime = this.publishJobRuntime.get(job.jobId);
+    const dispatch = runtime?.dispatch;
+    const approval = job.handoff.newLibrary;
+    if (!runtime?.reservationPath || !runtime.importedPath || !runtime.targetLibraryPath
+      || !dispatch?.targetReservationId || !approval) return false;
+    try {
+      const handle = await open(runtime.reservationPath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      try {
+        const info = await handle.stat();
+        if (!info.isFile() || info.size > 16384) return false;
+        const lock = JSON.parse(await handle.readFile("utf8"));
+        return lock.phase === "dispatch-attempted" && lock.jobId === job.jobId
+          && lock.dispatchId === dispatch.dispatchId && lock.reservationId === dispatch.targetReservationId
+          && lock.targetLibraryPath === approval.path
+          && join(await realpath(dirname(runtime.targetLibraryPath)), basename(runtime.targetLibraryPath)) === approval.path
+          && hash(await readFile(runtime.importedPath, "utf8")) === job.artifactDigest;
+      } finally { await handle.close(); }
+    } catch { return false; }
+  }
+
+  private async continueAssistedSave(job: FinalCutProjectPublishJob): Promise<FinalCutProjectPublishJob> {
+    const runtime = this.publishJobRuntime.get(job.jobId);
+    const dispatch = runtime?.dispatch;
+    const correlation = this.dispatchContext.getStore()?.correlation;
+    const approval = job.handoff.newLibrary;
+    const assistance = job.assistance;
+    if (!this.enabled || !this.projectOpener?.completeImport || !this.liveState || !this.targetBinding
+      || !this.readCanonicalSnapshot || !runtime?.delivery || !runtime.importAttempted || !runtime.expectedSnapshot
+      || !runtime.sourceMediaDigests || !runtime.targetLibraryPath || !runtime.importedPath || !runtime.reservationPath
+      || !dispatch?.senderSettled || !approval || !assistance || !isDeepStrictEqual(assistance.destination, approval)
+      || !correlation?.ownsReservation || correlation.dispatchId !== dispatch.dispatchId
+      || correlation.nativeReservationId !== dispatch.nativeReservationId || dispatch.jobId !== job.jobId) {
+      throw new Error("FINAL_CUT_IMPORT_BLOCKED: cannot prove assisted import ownership");
+    }
+    const staged = runtime.importedPath;
+    const checkOwnership = async () => {
+      if (!await this.ownsSaveTarget(job) || !await correlation.ownsReservation!() || Date.now() >= assistance.expiresAt) {
+        throw new Error("FINAL_CUT_IMPORT_BLOCKED: assisted import expired or ownership changed");
+      }
+    };
+    await checkOwnership();
+    // Refused callers cannot spend another session's one-shot authority.
+    delete job.assistance;
+    job.state = "verification-pending";
+    job.nextAction = "status";
+    try {
+      this.persistPublishJob(job);
+      await assertSourceMediaUnchanged(runtime.sourceMediaDigests);
+      job.observedTarget = await this.openDeliveredProject(runtime.targetLibraryPath, runtime.identity, runtime.beforeLive,
+        this.projectOpener, staged, approval.path, checkOwnership);
+      await checkOwnership();
+      this.persistPublishJob(job);
+    } catch (error) {
+      job.error = publishError(error);
+      return this.retainAssistedFailure(job);
+    }
+    return this.resumePublishVerification(job, checkOwnership);
+  }
+
+  private async resumePublishVerification(job: FinalCutProjectPublishJob, checkOwnership?: () => Promise<void>): Promise<FinalCutProjectPublishJob> {
     const runtime = this.publishJobRuntime.get(job.jobId);
     if (!runtime || !this.liveState) {
       return this.markAwaitingFinalCut(
@@ -1049,7 +1187,9 @@ export class FinalCutProjectPublisher {
         runtime.beforeLive,
         this.verificationTimeoutMs,
         this.pollIntervalMs,
+        checkOwnership,
       );
+      await checkOwnership?.();
       const opened = job.observedTarget;
       const current = verifiedTarget.targetBinding;
       if (job.handoff.automaticOpening && (!opened || !opened.libraryPath || !current.libraryPath
@@ -1069,7 +1209,9 @@ export class FinalCutProjectPublisher {
         runtime.sourceMediaDigests,
         verifiedTarget.targetBinding,
         runtime.identity,
+        checkOwnership,
       );
+      await checkOwnership?.();
       const result = publishResult(
         {
           sourceTransactionId: job.sourceTransactionId,
@@ -1094,12 +1236,28 @@ export class FinalCutProjectPublisher {
       return verified;
     } catch (error) {
       job.state = "verification-pending";
+      job.error = publishError(error);
+      if (checkOwnership) return this.retainAssistedFailure(job);
       job.nextAction = "retry";
       job.retryable = true;
-      job.error = publishError(error);
       this.persistPublishJob(job);
       return clonePublishJob(job);
     }
+  }
+
+  private retainAssistedFailure(job: FinalCutProjectPublishJob): FinalCutProjectPublishJob {
+    delete job.observedTarget;
+    job.nextAction = "status";
+    job.retryable = false;
+    try {
+      this.persistPublishJob(job);
+    } catch (error) {
+      // Keep the live owner fail-closed even if a concurrent writer prevents cleanup.
+      job.error = { code: "FINAL_CUT_PUBLISH_JOB_PERSISTENCE_FAILED",
+        message: error instanceof Error ? error.message : String(error) };
+      this.publishJobs.set(job.jobId, clonePublishJob(job));
+    }
+    return clonePublishJob(job);
   }
 
   private async markVerified(job: FinalCutProjectPublishJob, result: FinalCutProjectPublishResult): Promise<FinalCutProjectPublishJob> {
@@ -1125,6 +1283,7 @@ export class FinalCutProjectPublisher {
         code: "FINAL_CUT_PUBLISH_JOB_PERSISTENCE_FAILED",
         message: error instanceof Error ? error.message : String(error),
       };
+      if (job.assisted) return this.retainAssistedFailure(job);
     }
     this.publishJobs.set(job.jobId, job);
     return clonePublishJob(job);
@@ -1158,11 +1317,13 @@ export class FinalCutProjectPublisher {
     expectedMediaDigests: FinalCutPublishSourceMediaDigest[],
     targetBinding: FinalCutProjectPublishTargetBinding,
     identity: { projectName: string; sequenceName: string },
+    checkOwnership?: () => Promise<void>,
   ): Promise<FinalCutPublishReadbackEvidence> {
     if (!this.liveState || !this.readCanonicalSnapshot) {
       throw new Error("FINAL_CUT_PUBLISH_READBACK_UNAVAILABLE: headed canonical timeline readback is not configured");
     }
     const assertActiveTarget = async (phase: string): Promise<void> => {
+      await checkOwnership?.();
       const live = await readLiveState(this.liveState!, phase);
       if (live.project?.id !== targetBinding.projectId
         || live.sequence?.id !== targetBinding.sequenceId
@@ -1172,6 +1333,7 @@ export class FinalCutProjectPublisher {
       }
     };
     await assertActiveTarget("before canonical export");
+    await checkOwnership?.();
     const actual = await this.readCanonicalSnapshot(targetBinding, identity);
     await assertActiveTarget("after canonical export");
     const actualMediaDigests = await captureSourceMediaDigests(actual);
@@ -1292,7 +1454,7 @@ export class FinalCutProjectPublisher {
     const record: PersistedPublishJob = {
       // Version 1 executors rewrite XML and cannot honor reviewed dialog consent.
       version: job.handoff.newLibrary ? 2 : 1,
-      job: structuredClone(job),
+      job: durablePublishJob(job),
       ...(this.publishJobRuntime.has(job.jobId)
         ? { runtime: structuredClone(this.publishJobRuntime.get(job.jobId)!) }
         : {}),
@@ -1433,18 +1595,21 @@ async function waitForImportedProject(
   before: PublishBaseline,
   timeoutMs: number,
   pollIntervalMs: number,
+  checkOwnership?: () => Promise<void>,
 ): Promise<{ live: EditorLiveState; targetBinding: FinalCutProjectPublishTargetBinding }> {
   const deadline = Date.now() + timeoutMs;
   let latest: EditorLiveState | undefined;
   let lastError: unknown;
   let latestBinding: FinalCutProjectPublishTargetBinding | undefined;
   do {
+    await checkOwnership?.();
     try {
       latest = await readLiveState(liveState, "after import");
       lastError = undefined;
     } catch (error) {
       lastError = error;
     }
+    await checkOwnership?.();
     try {
       latestBinding = await resolveTargetBinding(targetLibraryPath, identity);
       if (!latestBinding.projectId.trim() || !latestBinding.sequenceId.trim()) {

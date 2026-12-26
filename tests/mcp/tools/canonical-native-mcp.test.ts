@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { realpath, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -14,6 +14,7 @@ import {
   FinalCutNativeAutomationAdapter,
   FileCanonicalRecoveryGuard,
   FinalCutProjectPublisher,
+  readPersistedPublishRecord,
   FINAL_CUT_PUBLISH_READBACK_CHECKS,
   NativeFinalCutMediaImportError,
   type NativeFinalCutEditor,
@@ -3046,6 +3047,227 @@ test("publish restart correlates the guarded attempt without authorizing recover
     await client.close(); await server.close(); await rm(directory, { recursive: true, force: true });
   }
 });
+
+for (const outcome of ["receipt-failure", "cleanup-failure", "resumed", "embedded", "lost-on-binding", "lost-during-export", "delayed", "wrong-library", "cancel", "lost-lock", "expired", "lost-while-polling", "changed-before-save", "unexpected"]) {
+  test(`assisted save verifies one guarded dispatch after ${outcome}`, async t => {
+    const directory = await mkdtemp(join(tmpdir(), "framekit-assisted-"));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const sourcePath = join(directory, "product.fcpxml");
+    const targetLibraryPath = join(directory, "Reviewed.fcpbundle");
+    let duringExport: { state: string; assisted?: boolean; observedTarget?: unknown } | undefined;
+    const receiptFailure = outcome === "receipt-failure" || outcome === "cleanup-failure";
+    const resumed = outcome === "resumed";
+    let locked = false;
+    const media = join(directory, "clip.mp4");
+    await writeFile(media, "clip");
+    const source = resumed ? `<fcpxml version="1.11"><resources><asset id="r1" name="clip.mp4" src="file://${media}" duration="1s" hasVideo="1" /></resources><library><event name="Event"><project uid="p" name="Project"><sequence uid="s" name="Main" duration="1s"><spine><asset-clip id="clip" ref="r1" name="clip.mp4" offset="0s" duration="1s" /></spine></sequence></project></event></library></fcpxml>` : '<fcpxml version="1.11"><library><event name="Event"><project uid="p" name="Project"><sequence uid="s" name="Main" /></project></event></library></fcpxml>';
+    await writeFile(sourcePath, source);
+    const proof = { sourceTransactionId: resumed ? "headless-rough-cut:assisted" : "assisted-test",
+      artifactPath: sourcePath, artifactDigest: createHash("sha256").update(source).digest("hex"),
+      projectId: "local", sequenceId: "cut", canonicalRevision: { id: "r", sequence: 1, timestamp: new Date(0).toISOString() },
+      sourceMediaDigests: [{ source: media, sha256: createHash("sha256").update("clip").digest("hex") }], targetLibraryUid: "library" };
+    let imports = 0, opens = 0, observations = 0, dialogs = 0, exports = 0;
+    const loseLock = () => rm(join(directory, readdirSync(directory).find(name => name.endsWith(".lock"))!));
+    async function start() {
+      const publisher = new FinalCutProjectPublisher({
+        enabled: true, sourcePath, headlessSourceVerifier: async () => proof, publishJobsDirectory: join(directory, "jobs"),
+        ...(receiptFailure ? { publishJobDirectory: sourcePath } : {}),
+        verificationTimeoutMs: ["delayed", "lost-while-polling"].includes(outcome) ? 1000 : 0, pollIntervalMs: 1,
+        projectOpener: {
+          preflight: async () => {}, activate: async () => assert.fail("unexpected activation"),
+          completeImport: async (artifact, destination, observeOnly) => {
+            assert.equal(await readFile(artifact, "utf8"), source);
+            assert.equal(destination, await realpath(directory) + "/Reviewed.fcpbundle");
+            if (observeOnly) { observations++; return false; }
+            dialogs++;
+            if (outcome === "changed-before-save") await rm(join(directory, readdirSync(directory).find(name => name.endsWith(".lock"))!));
+            if (outcome === "unexpected") throw new Error("FINAL_CUT_IMPORT_BLOCKED: unrelated sheet");
+            return "awaiting-user" as const;
+          },
+          open: async target => { assert.equal(target.libraryPath, targetLibraryPath); opens++; },
+        },
+        liveState: async () => ({
+          project: { id: opens ? "new" : "before", name: opens ? "Project" : "Existing" },
+          sequence: { id: opens ? "new-sequence" : "before", name: opens ? "Main" : "Existing",
+            startTime: { value: "0", timescale: "1" }, duration: { value: "10", timescale: "1" },
+            frameDuration: { value: "1", timescale: "24" } },
+          revision: { id: "r", sequence: 1, timestamp: new Date(0).toISOString() },
+        }),
+        targetBinding: async (_, identity) => {
+          assert.equal(identity.eventName, "Event");
+          if (opens && outcome === "lost-on-binding") await loseLock();
+          if (outcome === "lost-while-polling" && observations === 1) {
+            await rm(join(directory, readdirSync(directory).find(name => name.endsWith(".lock"))!));
+            throw new Error("FINAL_CUT_PUBLISH_TARGET_PENDING: delayed");
+          }
+          if (outcome === "cancel" || observations < 2 && outcome === "delayed") throw new Error("FINAL_CUT_PUBLISH_TARGET_PENDING: absent");
+          return { projectId: "new", sequenceId: "new-sequence", eventId: "event", libraryId: "library",
+            libraryPath: outcome === "wrong-library" ? join(directory, "Other.fcpbundle") : targetLibraryPath };
+        },
+        readCanonicalSnapshot: async () => {
+          exports++;
+          duringExport = JSON.parse(await readFile(join(directory, "jobs", jobId + ".json"), "utf8")).job;
+          if (outcome === "lost-during-export") await loseLock();
+          if (outcome === "cleanup-failure") await writeFile(join(directory, "jobs", jobId + ".json.writing"), "busy");
+          return new FcpxmlDocumentAdapter(sourcePath, undefined, { allowMissingImmutableIdsForReadback: true }).readProject();
+        },
+        documentDelivery: { deliverFcpxml: async () => {
+          imports++;
+          return { status: "dispatched", route: "background-document-open", attempted: true, imported: false,
+            requestedActivates: false, activation: "preserved", ui: "unknown",
+            target: { requestedLibraryLocation: targetLibraryPath, guarantee: "requested-unverified" } };
+        } },
+      });
+      publisher.executionMode = () => "background-capable";
+      const runtime = createRuntime([]);
+      const fingerprint = { version: "0.3.4", commit: "a".repeat(40) };
+      const inspectEditor = runtime.inspectEditor.bind(runtime);
+      runtime.inspectEditor = async args => {
+        const result = await inspectEditor(args);
+        return { ...result, identity: { ...result.identity, buildFingerprint: fingerprint } };
+      };
+      const { client, server } = await connect(runtime, {
+        processMode: "headed", buildFingerprint: fingerprint,
+        inspectConsole: async () => locked ? "locked" as const : "unlocked" as const,
+        inspectPublishRecord: outcome === "embedded" ? undefined : (id: string) => readPersistedPublishRecord(join(directory, "jobs"), id),
+        headlessProjects: { verifyPublishableRoughCutTransaction: async () => proof } as unknown as import("@framekit/headless-application").HeadlessProjectWorkflow,
+        canonicalRecovery: new FileCanonicalRecoveryGuard(join(directory, "pending.json")), projectPublisher: publisher,
+      });
+      t.after(async () => { await client.close(); await server.close(); });
+      return { client, publisher };
+    }
+    const { client, publisher } = await start();
+    const { jobId, handoff } = await publisher.preparePublish({ sourceTransactionId: proof.sourceTransactionId, artifactPath: sourcePath,
+      artifactDigest: createHash("sha256").update(source).digest("hex"), targetLibraryPath });
+    const execute = (session: Client, confirmVerification = false) => session.callTool({
+      name: "artifact.publish.execute", arguments: { jobId, confirm: true, confirmVerification },
+    });
+    const response = await execute(client);
+    const first = JSON.parse(textFrom(response));
+    assert.equal(imports, 1, JSON.stringify(first));
+    if (outcome === "unexpected" || outcome === "changed-before-save") {
+      assert.equal(first.nextAction, "inspect");
+      assert.equal(first.assistance, undefined);
+      assert.equal(opens, 0);
+      return;
+    }
+    if (outcome === "embedded") {
+      await execute(client, true);
+      assert.equal(opens, 0);
+      assert.equal(first.nextAction, "inspect");
+      assert.equal(first.assistance, undefined);
+      return;
+    }
+    assert.equal(first.state, "awaiting-user");
+    assert.deepEqual(first.assistance.destination, handoff.newLibrary);
+    assert.equal(first.assistance.step, "save-reviewed-library");
+    if (resumed) {
+      const { canonicalRevision, sourceMediaDigests, targetLibraryUid, ...intent } = proof;
+      const resume = { ...intent, jobId, targetLibraryPath, expectedRevision: canonicalRevision };
+      const check = async (c: Client) => JSON.parse(textFrom(await c.callTool({ name: "editor.native.handoff.readiness", arguments: { resume } })));
+      const offer = await check(client);
+      assert.equal(offer.status, "awaiting-user");
+      assert.equal(offer.deliveryGuidance.retryScope, "same-job-open-and-verify");
+      assert.deepEqual(offer.next.arguments, { jobId, resume });
+      const verify = (args: object) => client.callTool({ name: "artifact.publish.execute", arguments: {
+        jobId, resume, confirm: true, confirmVerification: true, ...args } });
+      await verify({});
+      await execute(client, true);
+      const other = (await start()).client;
+      assert.equal((await check(other)).deliveryGuidance.nextAction, "inspect");
+      const consent = { confirmAssistedSave: true };
+      await verify({ ...consent, resume: { ...resume, projectId: "another" } });
+      locked = true;
+      await verify(consent);
+      locked = false;
+      assert.equal(observations, 0);
+      assert.equal(opens, 0);
+      const results = await Promise.all([verify(consent), verify(consent)]);
+      assert.equal(results.filter(r => JSON.parse(textFrom(r)).state === "verified").length, 1);
+      for (const session of [client, (await start()).client]) {
+        const historical = await check(session);
+        assert.equal(historical.status, "historical");
+        assert.equal(historical.receipt.assisted, true);
+        assert.equal(historical.currentTargetVerified, false);
+        assert.equal(historical.assistance, undefined);
+        assert.equal(historical.next, undefined);
+      }
+      await verify(consent);
+      assert.deepEqual([imports, dialogs, opens, observations], [1, 1, 1, 1]);
+      return;
+    }
+    assert.equal(first.next.arguments.jobId, jobId);
+    assert.match(first.next.instruction, /Never reopen/);
+    const inspect = async () => JSON.parse(textFrom(await client.callTool({ name: "artifact.publish.status", arguments: { jobId } })));
+    assert.equal((await inspect()).state, "awaiting-user");
+    assert.equal(first.nextAction, "confirm-verification");
+    assert.equal(deliveryMetadata(response).phase, "dialog");
+    if (outcome === "delayed") {
+      await assert.rejects(publisher.verifyPublishJob(jobId), /PUBLISH_VERIFICATION_ONLY_UNAVAILABLE/);
+      await assert.rejects(publisher.executePublishJob(jobId, true, true), /PUBLISH_ASSISTANCE/);
+      await assert.rejects(publisher.verifyAssistedSave(jobId, { dispatchId: "wrong", nativeReservationId: "wrong",
+        ownsReservation: async () => false }), /cannot prove assisted import ownership/);
+      assert.equal((await inspect()).state, "awaiting-user");
+    }
+    assert.equal(deliveryMetadata(response).retryScope, "same-job-open-and-verify");
+    assert.equal(opens, 0);
+    const restarted = (await start()).client;
+    const status = JSON.parse(textFrom(await restarted.callTool({ name: "artifact.publish.status", arguments: { jobId } })));
+    assert.equal(status.nextAction, "inspect");
+    assert.equal(status.assistance, undefined);
+    const save = (c: Client) => c.callTool({ name: "artifact.publish.execute", arguments: {
+      jobId, confirm: true, confirmVerification: true, confirmAssistedSave: true } });
+    for (const attempt of [await save(restarted), await execute(client), await execute(client, true)]) {
+      assert.equal(deliveryMetadata(attempt).nextAction, "inspect");
+    }
+    assert.equal(opens, 0);
+    assert.equal(observations, 0);
+    if (outcome === "expired") {
+      t.mock.method(Date, "now", () => first.assistance.expiresAt + 1);
+      assert.equal((await inspect()).nextAction, "inspect");
+    }
+    if (outcome === "lost-lock") await rm(join(directory, readdirSync(directory).find(name => name.endsWith(".lock"))!));
+    if (outcome === "lost-lock") {
+      const stale = await inspect();
+      assert.equal(stale.nextAction, "inspect");
+      assert.equal(stale.assistance, undefined);
+    }
+    const result = JSON.parse(textFrom(await save(client)));
+    if (outcome === "lost-lock" || outcome === "expired") {
+      assert.equal(result.deliveryGuidance.nextAction, "inspect");
+      assert.deepEqual([observations, opens, exports, imports], [0, 0, 0, 1]);
+      return;
+    }
+    assert.equal(result.assisted, true);
+    assert.equal(result.assistance, undefined);
+    assert.equal(result.state, outcome === "delayed" ? "verified" : "verification-pending", JSON.stringify(result));
+    if (outcome !== "delayed") {
+      assert.equal(result.nextAction, "inspect");
+      await execute(client, true);
+    }
+    if (outcome === "lost-while-polling") assert.equal(observations, 1);
+    if (receiptFailure) {
+      const pending = publisher.getPublishJob(jobId);
+      assert.equal(pending.error?.code, "FINAL_CUT_PUBLISH_JOB_PERSISTENCE_FAILED");
+      assert.deepEqual([pending.nextAction, pending.retryable, pending.observedTarget], ["status", false, undefined]);
+      await rm(join(directory, readdirSync(directory).find(name => name.endsWith(".lock"))!));
+      const retry = await publisher.verifyPublishJob(jobId);
+      assert.equal(retry.nextAction, "status");
+      assert.deepEqual([opens, exports, imports, dialogs], [1, 1, 1, 1]);
+      return;
+    }
+    if (outcome === "lost-on-binding") assert.equal(exports, 0);
+    if (outcome === "lost-during-export") {
+      assert.equal(exports, 1);
+      assert.equal(duringExport?.state, "verification-pending");
+      assert.equal(duringExport?.assisted, true);
+      assert.equal(duringExport?.observedTarget, undefined);
+    }
+    assert.equal(opens, ["delayed", "lost-on-binding", "lost-during-export"].includes(outcome) ? 1 : 0);
+    assert.equal(imports, 1);
+    assert.equal(dialogs, 1);
+  });
+}
 
 for (const scenario of ["unavailable", "delivered", "unopened"]) {
   const acknowledged = scenario !== "unavailable";
