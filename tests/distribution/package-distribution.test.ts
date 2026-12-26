@@ -3,7 +3,7 @@ import { createServer } from "node:net";
 import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, copyFile, cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import test, { after } from "node:test";
@@ -33,6 +33,26 @@ function packageArtifact() {
   })();
 }
 after(async () => { const built = await artifact?.catch(() => undefined); if (built) await rm(built.directory, { recursive: true, force: true }); });
+
+test("package builds without excluded release tooling", async t => {
+  const cwd = await mkdtemp(join(os.tmpdir(), "framekit-covered-build-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  for (const name of ["apps", "adapters", "packages", "examples", "node_modules"]) {
+    await symlink(join(repository, name), join(cwd, name), "dir");
+  }
+  await mkdir(join(cwd, "scripts"));
+  for (const name of ["package.json", "tsconfig.json", "tsconfig.base.json", "tsconfig.package.json",
+    "scripts/write-package-build-identity.ts", "scripts/build"]) {
+    await cp(join(repository, name), join(cwd, name), { recursive: true });
+  }
+  const git = async (...args: string[]) => (await exec("git", args, { cwd: repository })).stdout.trim();
+  const sha = await git("rev-parse", "HEAD");
+  await exec("npm", ["run", "build:package"], {
+    cwd, env: { ...process.env, GIT_DIR: await git("rev-parse", "--absolute-git-dir"), GIT_WORK_TREE: cwd },
+  });
+  assert.equal(await readFile(join(cwd, "dist-package/SOURCE.txt"), "utf8"),
+    `https://github.com/morshoto/framekit/tree/${sha}\npnpm install --frozen-lockfile\npnpm run build:package\n`);
+});
 
 test("development checkout launcher prefers source over a stale dist package", async t => {
   const root = await mkdtemp(join(os.tmpdir(), 'framekit-launcher-contract-'));
@@ -72,6 +92,9 @@ test("development checkout launcher prefers source over a stale dist package", a
 test("the npm archive preserves the scoped grant and upstream license verbatim", async () => {
   const { archive } = await packageArtifact();
   const entry = async (path: string) => (await exec("tar", ["-xOf", archive, "package/" + path])).stdout;
+  const sha = (await exec("git", ["rev-parse", "HEAD"], { cwd: repository })).stdout.trim();
+  assert.equal(await entry("dist-package/SOURCE.txt"),
+    `https://github.com/morshoto/framekit/tree/${sha}\npnpm install --frozen-lockfile\npnpm run build:package\n`);
   const inventory = JSON.parse(await entry("dist-package/runtime-files.json"));
   assert.ok(inventory.files.includes("apps/mcp-server/src/build-identity.json"),
     "even a clean package must inventory its source identity");

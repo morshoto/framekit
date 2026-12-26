@@ -398,3 +398,23 @@ test("document entrypoint preserves existing compiler and parser exports without
   assert.equal("FinalCutConnectionManager" in documents, false);
   assert.equal("FinalCutLiveAdapter" in documents, false);
 });
+
+test("the standalone SDK cannot import private runtime types", async t => {
+  const { FRAMEKIT_PACKAGES, FRAMEKIT_BOUNDARY_POLICY } = await import("../../../scripts/boundary-policy.mjs");
+  const sdk = FRAMEKIT_PACKAGES.find(pkg => pkg.root === "packages/sdk");
+  assert.ok(sdk);
+  assert.deepEqual(FRAMEKIT_BOUNDARY_POLICY.allowedDependencies.sdk, []);
+  const fixture = await createFixture({
+    "packages/sdk/package.json": packageManifest("@morshoto/framekit-sdk", {}),
+    "packages/sdk/src/index.ts": 'export type { TimelineIr } from "../../runtime/src/index.js";',
+  });
+  t.after(() => rm(fixture.rootDir, { recursive: true, force: true }));
+  const result = await analyzeWorkspaceBoundaries({
+    ...fixture, packages: [...packages, sdk],
+    policy: { ...policy, allowedDependencies: {
+      ...policy.allowedDependencies, sdk: FRAMEKIT_BOUNDARY_POLICY.allowedDependencies.sdk,
+    } },
+  });
+  assert.deepEqual(result.violations.filter(item => item.code === "forbidden-dependency")
+    .map(item => item.source), ["packages/sdk/src/index.ts"]);
+});

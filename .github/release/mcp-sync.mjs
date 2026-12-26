@@ -34,7 +34,7 @@ export async function syncRegistry(target, publish, io) {
     try { doc = await io.npm(); } catch { return; }
     if (!doc) return;
     try {
-      const state = registryState(target, doc);
+      const state = registryState(target, doc, io.manifest(target.sha));
       const order = compare(doc['dist-tags'].latest, version);
       if (order > 0) return 'stale';
       if (order < 0 || state === 'absent') return;

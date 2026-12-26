@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { cp, mkdtemp, rm, writeFile, readFile } from "node:fs/promises";
 import { dirname, relative, resolve, sep } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -298,7 +299,14 @@ test("the installed workflow stops when required MCP tools are missing", async (
   assert.match(skill, /required tool is missing.*connect.*MCP.*retry/i);
 });
 
-test("full CI checks both clients' installed files against the canonical plugin", async () => {
+test("full CI checks both clients' installed files against the canonical plugin", async t => {
+  const { verifyInstalledPlugin } = await import("../../../scripts/verify-installed-plugin.mjs" as string);
+  const installed = await mkdtemp(resolve(tmpdir(), "framekit-plugin-source-"));
+  t.after(() => rm(installed, { recursive: true, force: true }));
+  await cp(resolve(repository, "plugins/framekit"), installed, { recursive: true });
+  await verifyInstalledPlugin(installed);
+  await writeFile(resolve(installed, ".codex-plugin/plugin.json"), "{}");
+  await assert.rejects(verifyInstalledPlugin(installed), /plugin.json.*commit/);
   const workflow = await readFile(resolve(repository, ".github/action/test/action.yml"), "utf8");
   assert.match(workflow, /if: \$\{\{ inputs\.validation-level == 'full' \}\}\s+shell: bash\s+run: .*claude-plugin-smoke\.mjs/);
   for (const client of ["codex", "claude"]) {

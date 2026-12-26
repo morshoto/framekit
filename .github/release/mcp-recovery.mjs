@@ -50,7 +50,7 @@ const advice = {
   INVALID_TARGET: 'Check main, public release tag and exact SHA.',
   APPROVAL_REQUIRED: 'Obtain separate maintainer approval for this tag and SHA.',
   NPM_TIMEOUT: 'Wait for npm visibility and retry registry-dry-run.',
-  NPM_CONFLICT: 'Inspect npm ownership, provenance, binary and gitHead.',
+  NPM_CONFLICT: 'Inspect npm ownership, provenance, binary, license, dependencies and gitHead.',
   LISTING_CONFLICT: 'Inspect the existing identity and invocation before retrying.',
   READBACK_TIMEOUT: 'Check OIDC, publisher checksum and pending public readback before registry-only recovery.',
   LOOKUP_FAILED: 'Check public registry availability and retry registry-dry-run.',
@@ -61,6 +61,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     const outcome = await recover(process.env, {
       resolve: resolveRelease, sleep, publish,
+      manifest: sha => JSON.parse(execFileSync('git', ['show', sha + ':package.json'], { encoding: 'utf8' })),
       npm: () => read('https://registry.npmjs.org/@morshoto%2fframekit'),
       lookup: (name, version) => read('https://registry.modelcontextprotocol.io/v0.1/servers/' +
         encodeURIComponent(name) + '/versions/' + version),
