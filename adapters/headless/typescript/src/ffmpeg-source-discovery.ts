@@ -61,7 +61,11 @@ function packetTiming(csv: string, origin: number, streamDuration?: number) {
   if (!starts.length || duration === undefined || duration <= last - origin) {
     throw new Error("MEDIA_PROBE_FAILED: unknown final video packet duration");
   }
-  return { starts: starts.sort((a, b) => a - b), duration };
+  starts.sort((a, b) => a - b);
+  // Encoder delay in an earlier audio stream can move the container origin
+  // before the first displayed video packet. Normalize both ends together.
+  const lead = starts[0]!;
+  return { starts: starts.map(pts => pts - lead), duration: duration - lead, startPts: origin + lead };
 }
 
 function metadataFor(streams: Stream[], video: Stream | undefined, seconds: number) {
@@ -146,7 +150,13 @@ function samples(bytes: Buffer, log: string, video: Stream, duration: number, si
 function summarize(samples: Sample[], sourceDigest: string, duration: number) {
   const ranges: Range[] = [];
   const groups: Sample[][] = [];
-  const observed = new Map(samples.map(s => [s.start, s]));
+  const observed = new Map<number, Sample>();
+  for (const sample of samples) {
+    // A seek can land on a frame already measured with its predecessor.
+    // The first frame after a seek has no motion baseline.
+    const existing = observed.get(sample.start);
+    if (!existing || sample.motion > existing.motion) observed.set(sample.start, sample);
+  }
   for (const sample of [...observed.values()].sort((a, b) => a.start - b.start)) {
     const range = ranges.at(-1);
     const group = groups.at(-1);
@@ -225,6 +235,7 @@ export async function discoverSourceIntervals(source: MediaSourceIdentity, optio
     // Matroska can report the entire A/V duration on the video stream.
     const streamDuration = format?.format_name?.split(",").includes("matroska") ? undefined : video.duration_ts;
     const timing = packetTiming(packets.stdout, video.start_pts ?? 0, streamDuration);
+    video.start_pts = timing.startPts;
     video.duration_ts = timing.duration;
     starts = timing.starts;
   }
