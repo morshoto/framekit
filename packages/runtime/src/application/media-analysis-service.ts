@@ -251,7 +251,7 @@ export class MediaAnalysisService {
         if (!this.options.audioAnalyzer) return undefined;
         const result = await this.analyzeAudioForProject(project, media);
         if (result.valid === false) {
-          throw new Error(`ANALYSIS_INVALID: ${result.invalidReason?.trim() || "audio provider rejected the measurement"}`);
+          throw new Error("ANALYSIS_INVALID: audio measurement rejected");
         }
         return result;
       }),
