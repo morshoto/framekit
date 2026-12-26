@@ -1099,6 +1099,7 @@ export interface NativeHandoffReadiness {
 }
 
 export interface McpServerOptions {
+  inspectConsole?: () => Promise<"locked" | "unlocked" | "unknown">;
   processMode?: CapabilityProcessMode;
   connectionStatus?: () => McpConnectionStatus | undefined | Promise<McpConnectionStatus | undefined>;
   nativeEditor?: NativeFinalCutEditor;
@@ -1406,13 +1407,15 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       : inspectNativeHandoffReadiness(runtime, options, input.publishJobId);
 
     // Never call ensureConnected, inspect the bridge or rebind a job while recovery is pending.
-    const inspected = !retained && options.canonicalRecovery && options.processMode === "headed"
+    const canInspect = !retained && options.canonicalRecovery && options.processMode === "headed";
+    const consoleState = canInspect ? await options.inspectConsole?.().catch(() => "unknown" as const) : undefined;
+    const inspected = canInspect && consoleState === "unlocked"
       ? await inspectMcpEditor(runtime, { ...options, requireBuildAlignment: false }).catch(() => undefined)
       : undefined;
     const alignment = inspected?.preflight.buildAlignment
       ?? assessBuildAlignment(options.buildFingerprint ?? FRAMEKIT_BUILD_FINGERPRINT, undefined, options.validationCommit);
     const readiness = fresh
-      ? await freshProjectReadiness(options, retained, alignment, input.targetLibraryPath)
+      ? await freshProjectReadiness(options, retained, alignment, input.targetLibraryPath, consoleState, inspected?.capabilities.families.native)
       : await createNativeHandoffReadiness(options.projectPublisher, alignment, input.publishJobId, retained);
     if (!connection) return readiness;
     return {
