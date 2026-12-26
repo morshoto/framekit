@@ -1001,6 +1001,8 @@ test("fresh project readiness explains each gate without disclosing paths or dis
   await writeFile(join(directory, "existing.fcpbundle"), "");
   for (const [scenario, status, gate, evidence] of [
     ["active", "ready", "baseline", "active"],
+    ["untested", "ready", "baseline", "active"],
+    ["unfocused", "ready", "baseline", "active"],
     ["empty", "ready", "baseline", "empty"],
     ["missing", "unknown", "baseline", "unknown"],
     ["incomplete", "unknown", "baseline", "unknown"],
@@ -1062,13 +1064,14 @@ test("fresh project readiness explains each gate without disclosing paths or dis
         const summary = result.workflowCapabilities;
         assert.equal(summary.advisory, true);
         assert.equal(summary.operations.import.status, status);
-        assert.equal(summary.operations.nativeEditing.status, "blocked");
+        assert.equal(summary.operations.nativeEditing.status,
+          scenario === "active" ? "ready" : scenario === "untested" ? "unknown" : "blocked");
         assert.equal(summary.operations.recoveryInspection.status, "ready");
         for (const step of Object.values<any>(summary.operations)) {
           assert.ok(step.nextAction);
           if (step.status !== "ready") assert.ok(step.reason);
         }
-        if (scenario === "locked") assert.equal(probes, 0);
+        if (scenario === "locked") assert.equal(probes, 2, "only the two console checks are permitted");
         if (scenario === "pending") {
           await read("connection.status");
           const job = await read("editor.native.handoff.readiness", { publishJobId: "some-job" });
@@ -1086,7 +1089,15 @@ test("fresh project readiness explains each gate without disclosing paths or dis
         }
         if (scenario === "stale") assert.match(result.nextAction, /restart/i);
       }, { processMode: "headed", projectPublisher, canonicalRecovery: guard,
-        inspectConsole: async () => { assert.notEqual(scenario, "pending"); return scenario === "locked" ? "locked" : "unlocked"; },
+        inspectConsole: async () => { probes++; return scenario === "locked" ? "locked" : "unlocked"; },
+        nativeEditor: ["active", "empty", "untested", "unfocused", "pending", "locked"].includes(scenario) ? {
+          capabilities: () => { probes++; return { selectionEdit: true }; },
+          inspect: async () => {
+            probes++;
+            if (scenario === "untested") throw new Error(directory);
+            return { available: scenario === "active", readiness: { state: scenario === "active" ? "ready" : "unavailable" } };
+          },
+        } as unknown as NativeFinalCutEditor : undefined,
       });
     } finally {
       await reservation?.release();
