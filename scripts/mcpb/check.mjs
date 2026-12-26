@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { buildBundle, inspectText } from "./build.mjs";
+import { buildBundle, inspectText, verifyDependencyNotices } from "./build.mjs";
 
 const read = path => JSON.parse(readFileSync(path, "utf8"));
 const { version, engines } = read("package.json");
@@ -18,8 +18,8 @@ try {
     "-----BEGIN PRIVATE KEY-----", "AWS_SECRET_ACCESS_KEY=example", "\0ELF"]) {
     assert.throws(() => inspectText(forbidden), /Unsafe/);
   }
-  const archive = await buildBundle(resolve(process.argv[2] ?? "artifacts/mcpb"));
-  const repeat = await buildBundle(home);
+  const { archive, inputs } = await buildBundle(resolve(process.argv[2] ?? "artifacts/mcpb"));
+  const { archive: repeat } = await buildBundle(home);
   const digest = file => createHash("sha256").update(readFileSync(file)).digest("hex");
   assert.equal(digest(archive), digest(repeat));
   assert.equal(readFileSync(archive + ".sha256", "utf8"), digest(archive) + "  " + basename(archive) + "\n");
@@ -29,6 +29,7 @@ try {
   execFileSync("python3", ["-m", "zipfile", "-e", archive, install]);
   for (const name of names) inspectText(readFileSync(join(install, name), "utf8"));
   for (const name of ["LICENSE", "NOTICE"]) assert.equal(digest(join(install, name)), digest(name));
+  verifyDependencyNotices(inputs, readFileSync(join(install, "THIRD-PARTY-NOTICES.txt"), "utf8"));
   const manifest = read(join(install, "manifest.json"));
   assert.equal(manifest.manifest_version, "0.3");
   assert.equal(manifest.version, version);
