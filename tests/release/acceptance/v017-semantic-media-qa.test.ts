@@ -123,7 +123,9 @@ test("v0.1.17 semantic media workflow runs from local MP4 to verified MP4 and ed
       arguments: { query: "highlight", range: { start: 1.2, end: 1.7 }, maxShots: 1 },
     }));
     assert.equal(plan.shots.length, 1);
-    assert.deepEqual(plan.shots[0].range, { start: 1.1, end: 1.8 });
+    const unbounded = payload(await client.callTool({ name: "rough-cut.plan", arguments: { query: "highlight", maxShots: 1 } }));
+    assert.deepEqual(unbounded.shots[0].range, { start: 1.1, end: 1.8 });
+    assert.deepEqual(plan.shots[0].range, { start: 1.2, end: 1.7 });
     assert.equal(plan.shots[0].evidence.kind, "speech");
     assert.match(plan.shots[0].rationale, /highlight moment/);
 
