@@ -1,0 +1,68 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { planVisualReview } from "@framekit/runtime";
+import { cases, excluded, inputsFor, revision, tolerance } from "./visual-review-fixtures.js";
+
+for (const scenario of cases) {
+  test(scenario.brief, () => {
+    const run = (inputs: ReturnType<typeof inputsFor>) => {
+      const { plan, missingActions } = planVisualReview(inputs, revision, scenario.actions, undefined,
+        { targetSeconds: scenario.target, optionalActions: scenario.optional, excludedLabels: excluded });
+      assert.deepEqual(missingActions, scenario.missing ?? []);
+      assert.deepEqual(plan.shots.flatMap(s => s.matchedProperties), scenario.actions.filter(a => !missingActions.includes(a)));
+      const seconds = plan.shots.reduce((sum, shot) => sum + shot.range.end - shot.range.start, 0);
+      if (scenario.missing) assert.match(plan.warnings.join(" "), /duration/i);
+      else assert.ok(Math.abs(seconds - scenario.target) <= tolerance, String(seconds));
+      return plan.shots.map(s => [s.sourceIdentity.sourceDigest, s.range]);
+    };
+    const original = run(inputsFor(scenario));
+    assert.deepEqual(run(inputsFor(scenario).reverse()), original);
+    assert.deepEqual(run(inputsFor(scenario, true)), original);
+  });
+}
+
+test("automatic review avoids replay across labels, explicit selections can repeat", () => {
+  const inputs = inputsFor(cases[5]!);
+  const { plan, candidates } = planVisualReview(inputs, revision, ["open", "close"]);
+  assert.deepEqual(plan.shots.map(s => s.range.start), [0, 4]);
+  const choice = candidates[0]!;
+  assert.equal(planVisualReview(inputs, revision, ["close"], [choice, choice]).plan.shots.length, 2);
+  assert.throws(() => planVisualReview(inputs, revision, ["close"], [{ ...choice, sourceDigest: "wrong" }]));
+});
+
+test("preserve required takes even over budget, report uncertain action edges", () => {
+  const inputs = inputsFor(cases[3]!);
+  inputs[0]!.understanding.visual!.scenes.splice(1, 1);
+  const { plan } = planVisualReview(inputs, revision, ["fasten", "release"], undefined, { targetSeconds: 1 });
+  assert.equal(plan.shots.length, 2);
+  assert.match(plan.warnings.join(" "), /duration/i);
+  assert.match(plan.warnings.join(" "), /frame/i);
+  assert.deepEqual(plan.shots[0]!.range.durationTime, { value: "1", timescale: "24" });
+});
+
+test("decline stale or out-of-coverage observations and preserve fractional frame clocks", () => {
+  const inputs = inputsFor(cases[9]!);
+  const input = inputs[0]!;
+  input.metadata.streams[0]!.frameRate = { value: "30000", timescale: "1001" };
+  const run = () => planVisualReview(inputs, revision, ["catch"]);
+  const range = run().plan.shots[0]!.range;
+  assert.ok(range.start >= 96 && range.end <= 98);
+  assert.deepEqual(range.startTime, { value: String(Math.ceil(96 * 30000 / 1001) * 1001), timescale: "30000" });
+  const provenance = input.understanding.analysis[0]!.provenance!;
+  provenance.ranges = [{ start: 0, end: 90 }];
+  assert.deepEqual(run().missingActions, ["catch"]);
+  provenance.ranges = [{ start: 0, end: 100 }];
+  provenance.source = { ...provenance.source, sourceDigest: "other" };
+  assert.deepEqual(run().missingActions, ["catch"]);
+});
+
+test("report a conflict separately from absent evidence, preserve intentional repeat with distinct takes", () => {
+  const inputs = inputsFor(cases[5]!).slice(0, 1);
+  const repeated = planVisualReview(inputs, revision, ["close", "close"]);
+  assert.deepEqual(repeated.plan.shots.map(s => s.range.start), [0, 4]);
+  inputs[0]!.understanding.visual!.scenes.pop();
+  const { plan, missingActions } = planVisualReview(inputs, revision, ["open", "close"]);
+  assert.deepEqual(missingActions, []);
+  assert.equal(plan.shots.length, 1);
+  assert.match(plan.warnings.join(" "), /distinct interval/);
+});

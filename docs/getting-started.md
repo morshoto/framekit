@@ -807,8 +807,12 @@ Use IDs returned by registration. The configured visual analyzer must provide
 timed scene or subject labels matching the requested actions, ignoring case.
 Check `sources` for audio availability and source-wide motion, and
 `missingActions` for gaps. A missing match does not prove the action was never
-filmed. The proposed `plan` takes the highest-confidence match per action in
-request order. Overlapping detections of the same action on identical source
+filmed. The proposed `plan` compares combinations of takes in request order.
+It prioritizes action coverage, avoids replaying overlapping ranges from the
+same source bytes and favors timed takes over single-frame or unknown-confidence
+matches. Check `plan.warnings` for actions left out of the sequence and inspect
+adjacent frames before assuming an action is complete. Use explicit selections
+for intentional repeats. Overlapping detections of the same action on identical source
 bytes are suppressed when the overlap covers at least 90% of the longer range.
 
 Pass the returned `plan` to `headless.rough-cut.preview` to inspect the frames.
