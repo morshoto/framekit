@@ -291,10 +291,12 @@ export class MediaAnalysisService {
     const sources = new Map(project.media.map(media => [media.mediaId, sourceIdentityOf(media)]));
     const current = this.projectIndexEntries(project, query);
     const stored = await this.options.semanticMediaIndexStore?.list() ?? [];
+    const matchedIds = new Set(current.map(entry => entry.sourceIdentity.mediaId));
     let stale = 0;
     const persisted = stored.flatMap(record => {
       const source = sources.get(record.sourceIdentity.mediaId);
       if (!source || !matchesMediaIndexQuery(record, query)) return [];
+      matchedIds.add(source.mediaId);
       if (!record.sourceIdentity.sourceDigest?.trim() || !sameMediaSourceIdentity(source, record.sourceIdentity)
         || !sourceAudioIsReusable(record) || !sourceSpeechIsReusable(record, record.analysisRevision, project)) {
         stale++;
@@ -308,7 +310,7 @@ export class MediaAnalysisService {
     stale += current.length - validCurrent.length + persisted.length - validPersisted.length;
     const filtered = mergeIndexEntries(validPersisted, validCurrent);
     return planRoughCut(filtered, project.revision, request, {
-      inputCount: project.media.length, indexedCount: sources.size, stale,
+      inputCount: project.media.length, indexedCount: sources.size, stale, noMatch: sources.size - matchedIds.size,
     });
   }
 

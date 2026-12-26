@@ -17,7 +17,7 @@ export function planRoughCut(
   entries: MediaIndexEntry[],
   revision: ContextRevision,
   request: RoughCutPlanRequest,
-  counts = { inputCount: entries.length, indexedCount: entries.length, stale: 0 },
+  counts = { inputCount: entries.length, indexedCount: entries.length, stale: 0, noMatch: 0 },
 ): RoughCutPlan {
   const maxShots = request.maxShots ?? DEFAULT_MAX_SHOTS;
   if (!Number.isInteger(maxShots) || maxShots <= 0) {
@@ -25,7 +25,7 @@ export function planRoughCut(
   }
 
   const rejected = { audioOnly: entries.filter(e => e.sourceIdentity.mediaKind === "audio").length,
-    retrievalOnly: 0, noRange: 0, duplicate: 0, noMatch: counts.indexedCount - entries.length, stale: counts.stale };
+    retrievalOnly: 0, noRange: 0, duplicate: 0, noMatch: counts.noMatch, stale: counts.stale };
   const candidates = entries
     .filter((entry) => entry.sourceIdentity.mediaKind !== "audio")
     .flatMap((entry) => candidatesForEntry(entry, request, rejected))
@@ -138,7 +138,9 @@ function visualCandidates(entry: MediaIndexEntry, request: RoughCutPlanRequest, 
     : undefined;
   const bounds = mergeRanges(entry.semantic.usableRanges.flatMap(bound => provenance.ranges.length
     ? provenance.ranges.flatMap(coverage => intersect(bound, coverage) ?? []) : [bound]));
-  const authorized = scenes ? bounds.flatMap(bound => scenes.flatMap(item => intersect(item, bound) ?? [])) : bounds;
+  const authorized = scenes
+    ? mergeRanges(bounds.flatMap(bound => scenes.flatMap(item => intersect(item, bound) ?? [])), { preserveAdjacent: true })
+    : bounds;
   const observations = [
     ...entry.visual.scenes.map(item => ({ kind: "scene" as const, item })),
     ...entry.visual.subjects.map(item => ({ kind: "subject" as const, item })),
