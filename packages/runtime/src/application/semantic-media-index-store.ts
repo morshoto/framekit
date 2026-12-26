@@ -1,6 +1,6 @@
-import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rmdir, unlink, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import type { MediaSourceIdentity, MediaUnderstanding } from "../domain/media.js";
 import { sameMediaSourceIdentity } from "../domain/media.js";
@@ -78,17 +78,7 @@ export class JsonSemanticMediaIndexStore implements SemanticMediaIndexStore {
   private async publish(entry: MediaUnderstanding, expected?: { mediaId: string; before?: MediaUnderstanding }) {
     await mkdir(dirname(this.path), { recursive: true });
     const lock = `${this.path}.lock`;
-    const deadline = Date.now() + 2000;
-    for (;;) {
-      try {
-        await writeFile(lock, String(process.pid), { flag: "wx" });
-        break;
-      } catch (error) {
-        if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
-        if (Date.now() >= deadline) throw new Error("SEMANTIC_INDEX_BUSY: concurrent publication");
-        await delay(5);
-      }
-    }
+    const release = await acquirePublicationLock(lock);
     try {
       const document = await this.readDocument();
       const current = document.entries.find(item => item.mediaId === entry.mediaId);
@@ -97,7 +87,7 @@ export class JsonSemanticMediaIndexStore implements SemanticMediaIndexStore {
       }
       await this.writeDocument(document, entry);
     } finally {
-      await unlink(lock);
+      await release();
     }
   }
 
@@ -144,4 +134,55 @@ export class JsonSemanticMediaIndexStore implements SemanticMediaIndexStore {
 
 function isMissingFile(error: unknown): boolean {
   return Boolean(error && typeof error === "object" && "code" in error && (error as { code?: unknown }).code === "ENOENT");
+}
+
+// Publish an already populated directory. A contender can only rename over an
+// empty directory, never over a live owner's unique marker.
+async function acquirePublicationLock(lock: string) {
+  const marker = `${process.pid}-${randomUUID()}`;
+  const staging = `${lock}.${marker}`;
+  await mkdir(staging);
+  const deadline = Date.now() + 2000;
+  try {
+    await writeFile(join(staging, marker), "", { flag: "wx" });
+    for (;;) {
+      try {
+        await rename(staging, lock);
+        return () => releaseMarker(lock, marker);
+      } catch (error) {
+        if (!hasCode(error, "EEXIST", "ENOTEMPTY")) throw error;
+        if (Date.now() >= deadline) throw new Error("SEMANTIC_INDEX_BUSY: concurrent publication");
+        await recoverDeadOwner(lock);
+        await delay(5);
+      }
+    }
+  } catch (error) {
+    await releaseMarker(staging, marker);
+    throw error;
+  }
+}
+
+async function recoverDeadOwner(lock: string) {
+  let names: string[];
+  try { names = await readdir(lock); }
+  catch (error) { if (isMissingFile(error)) return; throw error; }
+  const marker = names[0];
+  if (names.length !== 1 || !marker || !/^[1-9]\d{0,9}-[0-9a-f-]{36}$/.test(marker)) return;
+  try { process.kill(Number(marker.split("-")[0]), 0); }
+  catch (error) {
+    // PID reuse, permission failures and unknown markers fail closed.
+    if (hasCode(error, "ESRCH")) await releaseMarker(lock, marker);
+  }
+}
+
+async function releaseMarker(lock: string, marker: string) {
+  try { await unlink(join(lock, marker)); }
+  catch (error) { if (!isMissingFile(error)) throw error; }
+  // Another writer may already have atomically installed a populated directory.
+  try { await rmdir(lock); }
+  catch (error) { if (!hasCode(error, "ENOENT", "ENOTEMPTY", "EEXIST")) throw error; }
+}
+
+function hasCode(error: unknown, ...codes: string[]) {
+  return error instanceof Error && "code" in error && codes.includes(String(error.code));
 }
