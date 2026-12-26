@@ -740,6 +740,7 @@ test('offline release checks bind the plan, target, package and public readback 
 	await writeFile(join(directory, 'git'), `#!/bin/sh
 case "$*" in
   rev-parse*) echo "$GITHUB_SHA" ;;
+  ls-tree*manifest.json) exit 0 ;;
   merge-base*) exit 0 ;;
   show*package.json) cat package.json ;;
   show*plugin.json) echo '{"name":"framekit","version":"0.3.3"}' ;;
@@ -915,4 +916,42 @@ test('Claude bundles require explicit full release authorization and public read
 	}
 	assert.ok(workflow.indexOf('artifacts.mjs mcpb-attach') > workflow.indexOf('Attach checked native assets'));
 	assert.ok(workflow.indexOf('artifacts.mjs mcpb-public') > workflow.indexOf('Publish GitHub release'));
+});
+
+test('npm distribution binds source instructions, dependencies and CC0 sample to the checkout', async t => {
+	const { assertArtifactPackage } = await import('../../../.github/release/scope.mjs' as string);
+	const root = await mkdtemp(join(tmpdir(), 'framekit-notices-'));
+	t.after(() => rm(root, { recursive: true, force: true }));
+	const sha = spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
+	const manifest = JSON.parse(await readFile('package.json', 'utf8'));
+	const sample = await readFile('apps/docs/public/images/first-video-cc0-output.mp4');
+	const notice = await readFile('examples/first-edit/manifest.json');
+	const files: Record<string, string | Buffer> = {
+		'package.json': JSON.stringify({ ...manifest, gitHead: sha }),
+		'bin/framekit.mjs': '',
+		'dist-package/apps/mcp-server/src/main.js': '',
+		'dist-package/apps/mcp-server/src/build-identity.json': JSON.stringify({ schemaVersion: 1, version: manifest.version, commit: sha }),
+		'dist-package/first-edit/sample.mp4': sample,
+		'dist-package/first-edit/manifest.json': notice,
+		'dist-package/SOURCE.txt': `https://github.com/morshoto/framekit/tree/${sha}\npnpm install --frozen-lockfile\npnpm run build:package\n`,
+	};
+	async function check(changes: Record<string, string | null>) {
+		const archive = join(root, 'candidate.tgz');
+		for (const [name, data] of Object.entries({ ...files, ...changes })) {
+			const path = join(root, 'package', name);
+			await mkdir(dirname(path), { recursive: true });
+			if (data === null) await rm(path, { force: true });
+			else await writeFile(path, data);
+		}
+		const names = Object.keys(files).filter(name => changes[name] !== null).map(name => 'package/' + name);
+		assert.equal(spawnSync('tar', ['-czf', archive, ...names], { cwd: root }).status, 0);
+		assertArtifactPackage(archive, 'v' + manifest.version, sha);
+	}
+	await check({});
+	await assert.rejects(check({ 'dist-package/SOURCE.txt': 'main' }), /npm.*SOURCE/);
+	await assert.rejects(check({ 'dist-package/first-edit/manifest.json': null }), /npm.*CC0/);
+	await assert.rejects(check({ 'dist-package/first-edit/manifest.json': '{}' }), /npm.*CC0/);
+	await assert.rejects(check({ 'dist-package/first-edit/sample.mp4': 'other' }), /npm.*sample/);
+	await assert.rejects(check({ 'package.json': JSON.stringify({ ...manifest, gitHead: sha, dependencies: {} }) }), /npm.*dependencies/);
+	await assert.rejects(check({ 'package.json': JSON.stringify({ ...manifest, gitHead: sha, license: 'MIT' }) }), /npm.*license/);
 });
