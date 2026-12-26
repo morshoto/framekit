@@ -31,6 +31,10 @@ export function deliveryGuidance(job: Job, code = job.error?.code): DeliveryGuid
     nextAction: "none", retryScope: "none", verificationRequired: false };
   const outcome = job.reconciliation?.outcome;
   const acknowledged = job.delivery?.status === "dispatched" || outcome === "acknowledged";
+  if (job.state === "awaiting-user" && acknowledged && job.assistance && job.nextAction === "confirm-verification") {
+    return { ...reference, phase: "dialog", dispatchCertainty: "acknowledged", nextAction: "confirm-verification",
+      retryScope: "observation-only", verificationRequired: true };
+  }
   const rejected = outcome === "pre-dispatch-rejected" && !acknowledged && !job.dispatchError
     && !job.recoveryReservation && job.nextAction !== "inspect"
     && (job.state === "awaiting-final-cut" || job.state === "failed");

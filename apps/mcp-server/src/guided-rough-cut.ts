@@ -145,6 +145,11 @@ export function publishProgress(job: Omit<FinalCutProjectPublishJob, "nextAction
     || job.state === "verification-pending")) {
     job = { ...job, nextAction: "inspect", retryable: false };
   }
+  if (job.state === "awaiting-user" && job.assistance && guidance.nextAction === "confirm-verification") {
+    return { ...job, nativeVerified: false, progress: "Awaiting user selection in the existing Save panel.",
+      next: { tool: "artifact.publish.execute", arguments: { jobId: job.jobId },
+        instruction: "Choose Save only if the existing panel still matches the reviewed destination. Stop on changes or cancellation. Never reopen the XML. After separate approval for opening and headed readback, add confirm=true and confirmVerification=true to verify this same job." } };
+  }
   if (!job.sourceTransactionId?.startsWith("headless-rough-cut:")) return job;
   const result = job.result;
   const readback = result?.semanticReadback;

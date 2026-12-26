@@ -4121,8 +4121,14 @@ function retainedPublishGuidance(job: object, reservationId: string | undefined,
     const message = result.error.message.replace(/; (?:retry this job|bring Final Cut Pro to the front and retry this job|retain this job and resume verification).*$/i, "");
     result.error = { ...result.error, message };
   }
+  if (result.state === "awaiting-user" && (!canVerify || !result.assistance
+    || result.assistance.expiresAt <= Date.now() || !reservationId || result.reconciliation?.nativeReservationId !== reservationId)) {
+    delete result.assistance;
+    result.state = "verification-pending";
+  }
   const unopened = result.handoff?.automaticOpening && result.delivery && !result.observedTarget;
   const nextAction = result.state === "verified" ? "none"
+    : result.state === "awaiting-user" ? "confirm-verification"
     : result.state === "verification-pending" && canVerify && !unopened ? "confirm-verification" : "inspect";
   return {
     ...result, nextAction, retryable: false,
@@ -4181,7 +4187,7 @@ function withPublishRecoveryGuard<T extends object>(
             }
             const getJob = Reflect.get(target, "getPublishJob", target) as (id: string) => { jobId?: unknown; state?: string } | undefined;
             const job = getJob.call(target, jobId);
-            if (job?.state !== "verification-pending" || (job.jobId !== undefined && job.jobId !== jobId)) {
+            if ((job?.state !== "verification-pending" && job?.state !== "awaiting-user") || (job.jobId !== undefined && job.jobId !== jobId)) {
               throw new Error("FINAL_CUT_CANONICAL_RECOVERY_REQUIRED: publish job changed before verification");
             }
           } catch (error) {
@@ -4206,7 +4212,7 @@ function withPublishRecoveryGuard<T extends object>(
               throw new Error("FINAL_CUT_CANONICAL_RECOVERY_REQUIRED: publish job changed during preflight");
             }
           }
-          const pending = job?.state === "verification-pending";
+          const pending = job?.state === "verification-pending" || job?.state === "awaiting-user";
           const operation = jobId
             ? `native.publish.${createHash("sha256").update(jobId).digest("hex")}`
             : "native.publish.direct";
@@ -4361,6 +4367,7 @@ function withPublishRecoveryGuard<T extends object>(
             ? await Reflect.apply(track, target, [invoke, () => { entry!.dispatched = true; },
                 ...(trustedShape && entry.dispatchId ? [{
                   dispatchId: entry.dispatchId, nativeReservationId: entry.reservation.reservationId,
+                  ownsReservation: async () => (await recovery.inspectNativeReservation())?.reservationId === entry!.reservation.reservationId,
                 }] : [])])
             : await invoke();
           if (entry.dispatched && result && typeof result === "object" && !Array.isArray(result)) {

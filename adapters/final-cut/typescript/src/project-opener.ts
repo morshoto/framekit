@@ -35,6 +35,7 @@ export function createImportedProjectOpener(
     async activate() { await perform(["activate"]); },
     async completeImport(artifactPath, destination, observeOnly) {
       const result = await perform([observeOnly ? "observe" : "import", artifactPath, destination]);
+      if (!observeOnly && result === "awaiting-user") return result;
       if (result !== "saved" && result !== "idle") throw new Error("FINAL_CUT_IMPORT_BLOCKED: missing dialog result");
       return result === "saved";
     },
@@ -93,6 +94,12 @@ guard prompt() == save, folder(save) == parent, fieldValue(field) == name,
       unique(save,"AXTextField",["saveAsNameTextField","Save As:","Save As"]) == field
 else { stop("Save folder or filename changed") }
 fresh()
+if needsManualSave(submit) {
+    guard prompt() == save, folder(save) == parent, fieldValue(field) == name,
+          unique(save,"AXButton",["Save"]) == submit else { stop("Save selection changed") }
+    print("awaiting-user")
+    exit(0)
+}
 press(submit)
 for _ in 0..<40 {
     pauseUI()
@@ -196,6 +203,13 @@ if mode == "import" || mode == "observe" {
                 names.contains(value(item,$0) as? String ?? "")
             }
         }
+    }
+    func needsManualSave(_ button: Element) -> Bool {
+        var actions: CFArray?
+        guard value(button,"AXEnabled") as? Bool == true,
+              AXUIElementCopyActionNames(button,&actions) == .success,
+              let names = actions as? [String] else { stop("cannot verify Save actions") }
+        return !names.contains("AXPress")
     }
     func press(_ e: Element) {
         guard let current = prompt(), nodes(current).contains(e), value(e,"AXEnabled") as? Bool == true,
