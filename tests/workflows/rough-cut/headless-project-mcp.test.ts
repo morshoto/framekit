@@ -897,6 +897,44 @@ test("artifact-first production MCP edits, restores, exports and renders fractio
 });
 
 
+test("guided media routing keeps colliding Browser handles separate", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-routing-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const service = new HeadlessProjectService({ directory: join(directory, "state", "projects"), storyboard: new FfmpegStoryboardRenderer(), mediaProbe: new FfmpegMediaMetadataProbe() });
+  const initial = await service.create(emptyTimeline());
+  const projectId = initial.timeline.project.id;
+  const source = join(directory, "same.mp4");
+  await generateSegmentedSource(source, [{ color: "red", duration: 1 }], 440);
+  const registered = await service.registerMedia(projectId, source, initial.timeline.revision);
+  const calls: string[] = [];
+  const search = service.searchMedia.bind(service);
+  service.searchMedia = async (id, query) => { calls.push("project"); return search(id, query); };
+  const adapter = new InMemoryEditorAdapter({ projectId, projectName: "Fixture", timelineId: "sequence", timelineName: "Master", clips: [] });
+  const runtime = new AgentVideoRuntime(adapter);
+  const nativeEditor = {
+    capabilities: () => ({}),
+    focusTimeline: () => calls.push("focus"),
+    searchMedia: async (query: string) => { calls.push("browser"); return [{ name: query, handle: "live-only" }]; },
+  } as unknown as NonNullable<Parameters<typeof createMcpServer>[1]>["nativeEditor"];
+  const server = createMcpServer(runtime, { headlessProjects: service, nativeEditor, connectionStatus: () => { calls.push("connection"); return undefined; } });
+  const client = new Client({ name: "routing", version: "1" });
+  const [local, remote] = InMemoryTransport.createLinkedPair();
+  await server.connect(remote);
+  await client.connect(local);
+  t.after(async () => { await client.close(); await server.close(); });
+  const query = "same.mp4";
+  const result = await client.callTool({ name: "headless.rough-cut.preview", arguments: { guided: {
+    brief: "Red", name: "Local", sources: { projectId, expectedRevision: registered.project.timeline.revision, queries: [query] },
+    width: 320, height: 180, fps: 30, videoPath: join(directory, "cut.mp4"), xmlPath: join(directory, "cut.fcpxml"),
+  } } });
+  assert.equal(result.isError, undefined, toolErrorText(result));
+  assert.equal(payload(result).plan.shots[0].sourceIdentity.mediaId, registered.resource.id);
+  assert.deepEqual(calls, ["project"]);
+  const live = payload(await client.callTool({ name: "editor.native.media.search", arguments: { query } }));
+  assert.deepEqual(live, [{ name: query, handle: "live-only" }]);
+  assert.deepEqual(calls, ["project", "browser"]);
+});
+
 test("headless media search returns both registered same-name sources through production MCP", async () => {
   const directory = await mkdtemp(join(tmpdir(), "framekit-headless-media-search-"));
   const here = dirname(fileURLToPath(import.meta.url));
@@ -922,6 +960,12 @@ test("headless media search returns both registered same-name sources through pr
     await generateSegmentedSource(paths[0]!, [{ color: "red", duration: 1 }], 440);
     await generateSegmentedSource(paths[1]!, [{ color: "blue", duration: 1 }], 660);
     ({ client, transport } = await connectProductionClient(here, environment));
+    for (const guidance of [client.getInstructions() ?? "", await readFile("plugins/framekit/skills/framekit/SKILL.md", "utf8")]) {
+      assert.match(guidance, /headless\.media\.search/);
+      assert.match(guidance, /guided\.sources/);
+      assert.match(guidance, /editor\.native\.media\.search/);
+      assert.match(guidance, /live Browser/i);
+    }
     const created = payload(await client.callTool({ name: "headless.project.create", arguments: { timeline: emptyTimeline() } }));
     const projectId = created.timeline.project.id;
     const first = payload(await client.callTool({ name: "headless.media.register", arguments: { projectId, sourcePath: paths[0], expectedRevision: created.timeline.revision } }));
@@ -934,6 +978,28 @@ test("headless media search returns both registered same-name sources through pr
     assert.deepEqual(exact.media.map((item: any) => item.id), [first.resource.id]);
     const absent = payload(await client.callTool({ name: "headless.media.search", arguments: { projectId, query: "not-present" } }));
     assert.deepEqual(absent.media, []);
+    const expectedRevision = found.revision;
+    const preview = async (query: string, revision = expectedRevision) => payload(await client!.callTool({
+      name: "headless.rough-cut.preview", arguments: { guided: {
+        brief: "Use only the selected clip", name: "Selection", sources: { projectId, expectedRevision: revision, queries: [query] },
+        width: 320, height: 180, fps: 30, videoPath: join(directory, "cut.mp4"), xmlPath: join(directory, "cut.fcpxml"),
+      } },
+    }));
+    const ambiguous = await preview("same.mp4");
+    assert.equal(ambiguous.next.action, "choose-media-id");
+    assert.deepEqual(ambiguous.discovery.matches.map((m: any) => m.mediaId).sort(), [first.resource.id, second.resource.id].sort());
+    assert.equal(ambiguous.planDigest, undefined);
+    assert.equal((await preview("missing")).next.action, "confirm-or-register");
+    assert.equal((await preview(first.resource.id, first.project.timeline.revision)).next.action, "refresh-revision");
+    const review = await preview(first.resource.id);
+    assert.equal(review.discovery.scope, "headless.media.search");
+    assert.equal(review.discovery.projectId, projectId);
+    assert.deepEqual(review.discovery.revision, expectedRevision);
+    assert.deepEqual(review.plan.shots.map((s: any) => s.sourceIdentity.mediaId), [first.resource.id]);
+    assert.equal(review.plan.shots[0].sourceIdentity.sourceDigest, first.resource.sourceDigest);
+    await unlink(first.resource.source);
+    assert.equal((await preview(first.resource.id)).next.action, "confirm-or-register");
+    assert.equal((await client.callTool({ name: "editor.native.media.search", arguments: { query: "same.mp4" } })).isError, true);
     assert.equal(await readFile(reservationPath, "utf8"), reservation);
   } finally {
     await client?.close();

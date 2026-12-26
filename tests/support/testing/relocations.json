@@ -3303,7 +3303,8 @@
       "\"artifact-first production MCP edits, restores, exports and renders fractional-frame media\"",
       "\"storyboard rejects stale media and cleans up after cancellation\"",
       "\"guided rough-cut carries a brief through review, cancellation, stale inputs and local delivery\"",
-      "\"guided rough-cut discovers footage, follows brief order and binds optional native preview\""
+      "\"guided rough-cut discovers footage, follows brief order and binds optional native preview\"",
+      "\"guided media routing keeps colliding Browser handles separate\""
     ],
     "tests/integration/project-status-sync.test.ts": [
       "'PR workflow fails visibly when the project token is missing'",
