@@ -502,6 +502,7 @@ func controls(_ e: Element, _ role: String, _ names: [String]) -> [Element] {
     if scenario == "duplicate" { return ["New","New"] }
     return [names[0]]
 }
+func needsManualSave(_ e: Element) -> Bool { scenario == "assisted" }
 func press(_ e: Element) { print(e); step += 1 }
 func folder(_ e: Element) -> String? { ["folder","unrelated"].contains(scenario) ? "/wrong" : "/tmp" }
 func navigate(_ e: Element, _ path: String) { print("navigate") }
@@ -520,12 +521,12 @@ func pauseUI() {}
     await writeFile(source, fixture + dialogPolicy);
     await execFile("/usr/bin/xcrun", ["swiftc", source, "-o", binary]);
     for (const [scenario, actions] of Object.entries({
-      success: ["New", "Fresh", "Save", "saved"], silent: ["idle"],
+      assisted: ["New", "Fresh", "awaiting-user"], success: ["New", "Fresh", "Save", "saved"], silent: ["idle"],
       other: [], partial: [], locale: [], repeat: [], duplicate: [], cancel: ["New"], replace: ["New"], unrelated: ["New"],
       collision: ["New", "Fresh"], rename: ["New", "Fresh"], folder: ["New", "navigate"],
     })) {
       const lines = (await execFile(binary, [scenario])).stdout.trim().split("\n");
-      if (!["success", "silent"].includes(scenario)) assert.match(lines.pop()!, /^blocked /, scenario);
+      if (!["success", "silent", "assisted"].includes(scenario)) assert.match(lines.pop()!, /^blocked /, scenario);
       assert.deepEqual(lines, actions, scenario);
     }
   } finally {

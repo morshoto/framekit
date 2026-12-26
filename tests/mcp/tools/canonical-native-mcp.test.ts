@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { realpath, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -3046,6 +3046,102 @@ test("publish restart correlates the guarded attempt without authorizing recover
     await client.close(); await server.close(); await rm(directory, { recursive: true, force: true });
   }
 });
+
+for (const outcome of ["delayed", "wrong-library", "cancel", "lost-lock", "unexpected"]) {
+  test(`assisted save verifies one guarded dispatch after ${outcome}`, async t => {
+    const directory = await mkdtemp(join(tmpdir(), "framekit-assisted-"));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const sourcePath = join(directory, "product.fcpxml");
+    const targetLibraryPath = join(directory, "Reviewed.fcpbundle");
+    const source = '<fcpxml version="1.11"><library><event name="Event"><project uid="p" name="Project"><sequence uid="s" name="Main" /></project></event></library></fcpxml>';
+    await writeFile(sourcePath, source);
+    let imports = 0, opens = 0, observations = 0, dialogs = 0;
+    async function start() {
+      const publisher = new FinalCutProjectPublisher({
+        enabled: true, sourcePath, publishJobsDirectory: join(directory, "jobs"),
+        verificationTimeoutMs: outcome === "delayed" ? 1000 : 0, pollIntervalMs: 1,
+        projectOpener: {
+          preflight: async () => {}, activate: async () => assert.fail("unexpected activation"),
+          completeImport: async (artifact, destination, observeOnly) => {
+            assert.equal(await readFile(artifact, "utf8"), source);
+            assert.equal(destination, await realpath(directory) + "/Reviewed.fcpbundle");
+            if (observeOnly) { observations++; return false; }
+            dialogs++;
+            if (outcome === "unexpected") throw new Error("FINAL_CUT_IMPORT_BLOCKED: unrelated sheet");
+            return "awaiting-user" as const;
+          },
+          open: async target => { assert.equal(target.libraryPath, targetLibraryPath); opens++; },
+        },
+        liveState: async () => ({
+          project: { id: opens ? "new" : "before", name: opens ? "Project" : "Existing" },
+          sequence: { id: opens ? "new-sequence" : "before", name: opens ? "Main" : "Existing",
+            startTime: { value: "0", timescale: "1" }, duration: { value: "10", timescale: "1" },
+            frameDuration: { value: "1", timescale: "24" } },
+          revision: { id: "r", sequence: 1, timestamp: new Date(0).toISOString() },
+        }),
+        targetBinding: async (_, identity) => {
+          assert.equal(identity.eventName, "Event");
+          if (outcome === "cancel" || observations < 2 && outcome === "delayed") throw new Error("FINAL_CUT_PUBLISH_TARGET_PENDING: absent");
+          return { projectId: "new", sequenceId: "new-sequence", eventId: "event", libraryId: "library",
+            libraryPath: outcome === "wrong-library" ? join(directory, "Other.fcpbundle") : targetLibraryPath };
+        },
+        readCanonicalSnapshot: () => new FcpxmlDocumentAdapter(sourcePath, undefined, { allowMissingImmutableIdsForReadback: true }).readProject(),
+        documentDelivery: { deliverFcpxml: async () => {
+          imports++;
+          return { status: "dispatched", route: "background-document-open", attempted: true, imported: false,
+            requestedActivates: false, activation: "preserved", ui: "unknown",
+            target: { requestedLibraryLocation: targetLibraryPath, guarantee: "requested-unverified" } };
+        } },
+      });
+      publisher.executionMode = () => "background-capable";
+      const { client, server } = await connect(createRuntime([]), {
+        canonicalRecovery: new FileCanonicalRecoveryGuard(join(directory, "pending.json")), projectPublisher: publisher,
+      });
+      t.after(async () => { await client.close(); await server.close(); });
+      return { client, publisher };
+    }
+    const { client, publisher } = await start();
+    const { jobId, handoff } = await publisher.preparePublish({ sourceTransactionId: "assisted-test", artifactPath: sourcePath,
+      artifactDigest: createHash("sha256").update(source).digest("hex"), targetLibraryPath });
+    const execute = (session: Client, confirmVerification = false) => session.callTool({
+      name: "artifact.publish.execute", arguments: { jobId, confirm: true, confirmVerification },
+    });
+    const response = await execute(client);
+    const first = JSON.parse(textFrom(response));
+    assert.equal(imports, 1, JSON.stringify(first));
+    if (outcome === "unexpected") {
+      assert.equal(first.nextAction, "inspect");
+      assert.equal(first.assistance, undefined);
+      assert.equal(opens, 0);
+      return;
+    }
+    assert.equal(first.state, "awaiting-user");
+    assert.deepEqual(first.assistance.destination, handoff.newLibrary);
+    assert.equal(first.assistance.step, "save-reviewed-library");
+    assert.equal(first.nextAction, "confirm-verification");
+    assert.equal(deliveryMetadata(response).phase, "dialog");
+    assert.equal(deliveryMetadata(response).retryScope, "observation-only");
+    assert.equal(opens, 0);
+    const restarted = (await start()).client;
+    const status = JSON.parse(textFrom(await restarted.callTool({ name: "artifact.publish.status", arguments: { jobId } })));
+    assert.equal(status.nextAction, "inspect");
+    assert.equal(status.assistance, undefined);
+    assert.equal((await execute(restarted, true)).isError, true);
+    assert.equal((await execute(client)).isError, true);
+    if (outcome === "lost-lock") await rm(join(directory, readdirSync(directory).find(name => name.endsWith(".lock"))!));
+    const result = JSON.parse(textFrom(await execute(client, true)));
+    assert.equal(result.assisted, true);
+    assert.equal(result.assistance, undefined);
+    assert.equal(result.state, outcome === "delayed" ? "verified" : "verification-pending", JSON.stringify(result));
+    if (outcome !== "delayed") {
+      assert.equal(result.nextAction, "inspect");
+      await execute(client, true);
+    }
+    assert.equal(opens, outcome === "delayed" ? 1 : 0);
+    assert.equal(imports, 1);
+    assert.equal(dialogs, 1);
+  });
+}
 
 for (const scenario of ["unavailable", "delivered", "unopened"]) {
   const acknowledged = scenario !== "unavailable";
