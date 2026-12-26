@@ -73,6 +73,38 @@ pnpm run check:docs
 
 For an in-memory fixture MCP server, run `pnpm run mcp`; see [Getting started](./docs/getting-started.md) for client and live-backend configuration.
 
+### Preview a title from an external TypeScript plugin
+
+After the frozen install above, run this from the repository root. It packs
+[`@morshoto/framekit-sdk`](./packages/sdk/src/index.ts) locally (unpublished,
+[Apache-2.0](./packages/sdk/LICENSE)) and compiles the [MIT example](./examples/sdk-preview/LICENSE)
+in a temporary directory. The host uses the upstream MCP client.
+
+```sh
+root="$PWD"
+demo="$(mktemp -d)"
+npm pack ./packages/sdk --pack-destination "$demo"
+cp examples/sdk-preview/* "$demo/"
+(
+  cd "$demo" || exit 1
+  printf '%s\n' '{"private":true,"type":"module"}' > package.json
+  npm install --ignore-scripts ./*.tgz @modelcontextprotocol/sdk@1.32.2
+  "$root/node_modules/.bin/tsc" --strict --skipLibCheck --module nodenext --target es2022 plugin.ts
+  node run.mjs "$root/bin/framekit.mjs" 1
+)
+```
+
+The [plugin](./examples/sdk-preview/plugin.ts) declares API v1 and requires
+`headless.edit.preview` on a stable Framekit server from 0.3.4 up to but
+excluding 0.4.0. The host creates a disposable project after negotiation,
+previews a title against its inspected revision and checks that the stored
+timeline stays unchanged. Change the last argument to `2` to see
+`UNSUPPORTED_VERSION` before project creation. For `MISSING_CAPABILITY`,
+check the server’s advertised tools and input schema. For `TOOL_ERROR`,
+inspect the project again and check the target and revision. Preview grants
+no approval token. Confirmation, execution, verification and undo stay in
+Framekit’s separate workflow. No Final Cut connection is needed.
+
 ## Further Docs
 
 - [English Docs source](./apps/docs/content/docs/en/introduction.mdx) and [Japanese Docs source](./apps/docs/content/docs/ja/introduction.mdx) (site deployment status is tracked separately)
@@ -114,3 +146,10 @@ and the exceptions. The following examples apply to that code.
 Official packaged MCP servers expose the source link in initialization
 instructions and `serverInfo.websiteUrl`. See NOTICE for the exact checkout
 and build commands. A modified service must point users to its own version.
+
+In the npm package, open `dist-package/SOURCE.txt` for the exact source revision
+and build commands. In the desktop bundle, follow the manifest homepage and
+the build steps in NOTICE. For a local Codex installation, record the checkout
+with `git rev-parse HEAD` and run `pnpm run test:codex-plugin` after installing
+dependencies. The plugin loads the npm server separately. Check the running
+server’s source link for its revision.

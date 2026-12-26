@@ -15,5 +15,7 @@ it.each([
   expect(links.getByRole('link', { name: installation })).toHaveAttribute('href', `/${locale}/docs/installation`);
   expect(links.getByRole('link', { name: quickStart })).toHaveAttribute('href', `/${locale}/docs/quick-start`);
   expect(links.getByRole('link', { name: 'Releases' })).toHaveAttribute('href', 'https://github.com/morshoto/framekit/releases');
+  expect(screen.getByRole('link', { name: `${locale === 'ja' ? 'コアコード' : 'Core code'} · ${packageInfo.license}` }))
+    .toHaveAttribute('href', 'https://github.com/morshoto/framekit/blob/main/NOTICE');
   expect(screen.getByText(`Framekit v${packageInfo.version}`, { exact: false })).toBeVisible();
 });

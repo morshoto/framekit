@@ -1577,6 +1577,32 @@
       "network": "registry"
     },
     {
+      "path": "tests/distribution/sdk.test.ts",
+      "owner": "packages/sdk",
+      "tags": [
+        "fixture-e2e",
+        "integration",
+        "package"
+      ],
+      "requires": [
+        "npm",
+        "pnpm"
+      ],
+      "reviewed": true,
+      "evidence": "process",
+      "dependsOn": [
+        "packages/sdk",
+        "examples/sdk-preview",
+        "apps/cli",
+        "apps/mcp-server"
+      ],
+      "platforms": [
+        "darwin",
+        "linux"
+      ],
+      "network": "registry"
+    },
+    {
       "path": "tests/mcp/sessions/canonical-resync-mcp.test.ts",
       "owner": "apps/mcp-server",
       "tags": [
