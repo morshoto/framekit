@@ -42,8 +42,16 @@ export const firstLightScope = Object.freeze({
   parent: 'fixture-parent',
 });
 
+export const aliasScope = Object.freeze({ ...firstLightScope, job: 'replacement-job' });
+export const secondScope = Object.freeze({
+  ...firstLightScope, job: 'independent-job', destination: 'file:///fixtures/Second.fcpbundle',
+  xmlDigest: '8db2666e03ea6b93f5f86116b34e028ac0e7607993e6f69a0fdbede5368b0397',
+  manifestDigest: '77ba7e91810356ce2fc8dfc78d6725ffd27fe7ac9689080718a413c8c67378ca',
+});
+
 export function decideFirstLight(request, evidence, tick) {
-  return evaluate(firstLightScope, request, evidence, tick);
+  const expected = [firstLightScope, aliasScope, secondScope].find(scope => scope.job === request?.job);
+  return evaluate(expected ?? firstLightScope, request, evidence, tick);
 }
 
 function evaluate(scope, request, evidence, tick) {
