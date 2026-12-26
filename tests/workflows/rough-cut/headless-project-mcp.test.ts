@@ -15,7 +15,7 @@ import { AgentVideoRuntime } from "@framekit/runtime";
 import { InMemoryEditorAdapter } from "@framekit/testkit";
 import { createMcpServer } from "../../../apps/mcp-server/src/server.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { FileCanonicalRecoveryGuard, FcpxmlDocumentAdapter } from "@framekit/final-cut";
+import { FINAL_CUT_PUBLISH_READBACK_CHECKS, FileCanonicalRecoveryGuard, FcpxmlDocumentAdapter } from "@framekit/final-cut";
 import { compileTimelineIrToFcpxml } from "../../../adapters/final-cut/typescript/src/timeline-ir-fcpxml.js";
 import { HeadlessProjectService, externalEditOperations } from "@framekit/headless-application";
 import { createTimelineIrFromProjectSnapshot, FramekitProjectStore, timelineIrDigest, type FramekitProjectDocument, type TimelineIr } from "@framekit/runtime";
@@ -5928,8 +5928,57 @@ test("guided rough-cut discovers footage, follows brief order and binds optional
     assert.equal(prepared.nativeVerified, false);
     assert.deepEqual(prepared.next.arguments, { jobId: prepared.jobId });
     assert.equal((await client.callTool({ name: prepared.next.tool, arguments: prepared.next.arguments })).isError, true);
-    await writeFile(guided.xmlPath, "changed");
+    assert.equal(prepared.resume.projectId, prepared.sourceProof.projectId);
+    assert.deepEqual(prepared.resume.expectedRevision, prepared.sourceProof.canonicalRevision);
+    // A synthetic receipt exercises restart ordering without operating Final Cut.
+    const jobs = join(directory, "state", "publish-jobs");
+    const path = join(jobs, prepared.jobId + ".json");
+    const stored = JSON.parse(await readFile(path, "utf8"));
+    const target = { kind: "editor.project", libraryId: "l", eventId: "e", projectId: "p", sequenceId: "s",
+      projectName: "Fixture", libraryPath: prepared.targetLibraryPath };
+    const digest = "f".repeat(64);
+    const { sourceTransactionId, sourcePath, sourceTarget, targetLibraryPath } = stored.job;
+    Object.assign(stored.job, { state: "verified", nextAction: "none", createdTarget: target,
+      result: { verified: true, createdTarget: target, sourceTransactionId, sourcePath, sourceTarget, targetLibraryPath,
+        sourceMediaIntegrity: { unchanged: true, digests: [...prepared.sourceProof.sourceMediaDigests].reverse() },
+        semanticReadback: { verified: true, expectedDigest: digest, observedDigest: digest, checked: FINAL_CUT_PUBLISH_READBACK_CHECKS } } });
+    await writeFile(path, JSON.stringify(stored));
+    const restarted = await connectProductionClient(dirname(fileURLToPath(import.meta.url)), {
+      PATH: process.env.PATH!, HOME: directory, FRAMEKIT_EDITOR: "final-cut-live", FRAMEKIT_FINAL_CUT_HEADLESS: "1",
+      FRAMEKIT_AUTO_CONNECT: "0", FRAMEKIT_FINAL_CUT_NATIVE_WRITES: "0", FRAMEKIT_STATE_DIR: join(directory, "state"),
+      FRAMEKIT_FINAL_CUT_SOCKET: join(directory, "missing.sock"),
+    });
+    try {
+      const inspect = async () => payload(await restarted.client.callTool({ name: "editor.native.handoff.readiness",
+        arguments: { resume: prepared.resume } }));
+      assert.equal((await inspect()).status, "historical");
+      await writeFile(path + ".writing", "another writer");
+      assert.equal((await inspect()).deliveryGuidance.nextAction, "inspect");
+      await unlink(path + ".writing");
+      await writeFile(guided.xmlPath, "changed");
+      assert.equal((await inspect()).status, "blocked");
+      assert.equal(await readFile(path, "utf8"), JSON.stringify(stored));
+      assert.deepEqual(await readdir(jobs), [prepared.jobId + ".json"]);
+    } finally {
+      await restarted.client.close();
+      await restarted.transport.close();
+    }
     assert.equal((await prepare()).isError, true);
+    await writeFile(path, "{");
+    const conflicting = await connectProductionClient(dirname(fileURLToPath(import.meta.url)), {
+      PATH: process.env.PATH!, HOME: directory, FRAMEKIT_EDITOR: "final-cut-live", FRAMEKIT_FINAL_CUT_HEADLESS: "1",
+      FRAMEKIT_AUTO_CONNECT: "0", FRAMEKIT_FINAL_CUT_NATIVE_WRITES: "0", FRAMEKIT_STATE_DIR: join(directory, "state"),
+      FRAMEKIT_FCPXML_PATH: join(directory, "missing.fcpxml"), FRAMEKIT_FINAL_CUT_SOCKET: join(directory, "missing.sock"),
+    });
+    try {
+      const response = payload(await conflicting.client.callTool({ name: "editor.native.handoff.readiness",
+        arguments: { resume: prepared.resume } }));
+      assert.equal(response.deliveryGuidance.nextAction, "inspect");
+      assert.equal(await readFile(path, "utf8"), "{");
+    } finally {
+      await conflicting.client.close();
+      await conflicting.transport.close();
+    }
   } finally {
     await client.close(); await transport.close(); await rm(directory, { recursive: true, force: true });
   }

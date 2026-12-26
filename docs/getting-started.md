@@ -1288,7 +1288,18 @@ Before editing for a fresh Final Cut project, call `editor.native.handoff.readin
 with `operation: "createFreshProject"` and a new absolute `targetLibraryPath`
 ending in `.fcpbundle`. Pass the same inputs to `connection.status` for the
 same assessment under `nativeHandoffReadiness`. Without inputs the tools
-report general provider readiness. Use `publishJobId` alone to verify a job.
+report general provider readiness.
+
+For an existing headless handoff, start with the exact `resume` object saved
+from `artifact.publish.preview`. Pass it alone as `{ "resume": … }` to either
+readiness tool before connecting. A `historical` receipt describes the previous
+readback. It cannot establish what is open now. To explicitly check the live
+target, use `editor.native.handoff.readiness` with the matching `publishJobId`
+and `verifyCurrentTarget: true`. An ID alone permits passive inspection only.
+For `confirm-verification`, obtain separate readback approval and copy the
+returned arguments, including `resume`, into `artifact.publish.execute` with
+`confirm: true` and `confirmVerification: true`. For `inspect`, retain the
+reservation and stop. Never recreate a missing job or infer it from a name.
 
 Follow `nextAction` for a blocked or unknown check. A missing destination or
 unavailable timeline leaves eligibility unknown. An explicitly empty session
@@ -1301,7 +1312,7 @@ ready connection while `nativeHandoffReadiness.status` is `blocked`. A missing
 or mismatched extension fingerprint disables publishing.
 Check the loaded version and commit, install the matching extension, quit and
 reopen Final Cut Pro, then open Window → Extensions → Framekit. Check readiness
-again and inspect the original job with `artifact.publish.status`. Follow the
+only after inspecting the original job with `artifact.publish.status`. Follow the
 [recovery instructions](#when-a-native-operation-is-interrupted) if a reservation
 is pending. A locally rendered MP4 and FCPXML do not confirm native delivery.
 

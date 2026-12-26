@@ -502,8 +502,13 @@ catalog access alone does not make a project selectable.
 FCPXML editing is an explicit artifact operation. Publishing an artifact to a
 new `.fcpbundle` is a separate operation with an explicit destination and
 confirmation; a dispatch acknowledgment is not proof that Final Cut imported
-it. Verified publish jobs can be recovered after restart; handoff readiness
-revalidates the saved library, event, project, and sequence against the live
+it. Bridge auto-connect starts on demand. A headless handoff's `resume`
+reference binds a persisted job to the project, sequence, revision, transaction,
+artifact and destination. Passive inspection rechecks that proof against local
+state and returns historical evidence only. A pending readback requires the
+settled reservation owner, explicit approval and native checks. Restarting
+cannot acquire ownership. Only an explicit `verifyCurrentTarget` request
+with `publishJobId` revalidates the saved library, event, project, and sequence against the live
 target before reporting them as rebound. It requires the requested job ID,
 matching builds, an available publisher and binding provider, and four nonempty
 native IDs that agree across the saved job, verified result and fresh observation.
