@@ -1119,6 +1119,22 @@ test("production MCP rejects malformed audio while transcription stays available
 });
 
 test("media understanding does not publish provider-rejected audio as analyzed evidence", async () => {
+  for (const changed of [false, true]) {
+    const runtime = new AgentVideoRuntime(semanticFixture().adapter, {
+      audioAnalyzer: { async analyze() {
+        if (changed) throw new Error("ANALYZER_SOURCE_CHANGED: private-path");
+        return { integratedLufs: -18, truePeakDb: -1, silenceMs: 0, valid: false,
+          invalidReason: "ANALYZER_SOURCE_CHANGED: private-rejection" };
+      } },
+    });
+    const result = await runtime.understandMedia("media-semantic-1");
+    const plan = await runtime.planRoughCut({});
+    const outcome = changed ? "stale" : "invalid_output";
+    assert.equal(result.analysis.find(record => record.capability === "audio")?.outcome, outcome);
+    assert.equal(plan.diagnostics?.readiness.audio, outcome);
+    assert.equal(plan.diagnostics?.cause, changed ? "stale_evidence" : "no_ranges");
+    assert.doesNotMatch(JSON.stringify([result, plan.diagnostics]), /private-rejection|private-path/);
+  }
   const fixture = semanticFixture();
   const runtime = new AgentVideoRuntime(fixture.adapter, {
     speechAnalyzer: new FixtureSpeechAnalyzer(),
@@ -1396,6 +1412,18 @@ test("passive headless diagnostics retain failures and identify replaced sources
   snapshot.media[0]!.sourceDigest = "changed";
   const replaced = await runtime.planRoughCutInProject({}, snapshot);
   assert.equal(replaced.diagnostics?.cause, "stale_evidence");
+  const original = await adapter.readProject();
+  const visual = new AgentVideoRuntime(adapter, {
+    semanticMediaIndexStore: new InMemorySemanticMediaIndexStore(), visualAnalyzer: new FixtureVisualAnalyzer(),
+  });
+  await visual.understandMediaInProject("media-semantic-1", original);
+  const oldSubject = await visual.planRoughCutInProject({ subject: "person" }, snapshot);
+  assert.deepEqual(oldSubject.shots, []);
+  assert.equal(oldSubject.diagnostics?.cause, "stale_evidence");
+  assert.equal(oldSubject.candidateDiagnostics?.rejected.stale, 1);
+  const unrelated = await visual.planRoughCutInProject({ subject: "unrelated" }, snapshot);
+  assert.notEqual(unrelated.diagnostics?.cause, "stale_evidence");
+  assert.equal(unrelated.candidateDiagnostics?.rejected.stale, 0);
   assert.equal(runs, 1);
 });
 
