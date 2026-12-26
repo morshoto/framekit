@@ -132,6 +132,8 @@ test("issued frames resume through late action, retarget, replan and require a n
   } });
   assert.deepEqual(combined.shots.map((s: any) => s.observation.label), ["pour", "serve"]);
   assert.deepEqual(combined.missingActions, []);
+  assert.ok(Math.abs(combined.reviewedDurationSeconds - 0.2) < 1e-9);
+  assert.match(combined.warnings.join(" "), /duration/i);
   const replanned = await review({ replan: true });
   assert.deepEqual(replanned.shots, combined.shots);
   await assert.rejects(call("headless.rough-cut.execute", { approved: true, planDigest: combined.reviewProposal }));
