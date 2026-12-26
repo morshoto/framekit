@@ -1143,6 +1143,25 @@
       "network": "none"
     },
     {
+      "path": "tests/adapters/final-cut/single-use-delivery.test.ts",
+      "owner": "adapters/final-cut/typescript",
+      "tags": [
+        "fixture-e2e",
+        "integration"
+      ],
+      "requires": [],
+      "reviewed": true,
+      "evidence": "process",
+      "dependsOn": [
+        "adapters/final-cut/typescript",
+        "packages/runtime"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/adapters/final-cut/timeline-ir-fcpxml.test.ts",
       "owner": "adapters/final-cut/typescript",
       "tags": [
@@ -1776,6 +1795,24 @@
         "contract",
         "fixture-e2e",
         "integration"
+      ],
+      "requires": [],
+      "reviewed": true,
+      "evidence": "fixture",
+      "dependsOn": [
+        "apps/mcp-server"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/mcp/tools/recovery-diagnostics.test.ts",
+      "owner": "apps/mcp-server",
+      "tags": [
+        "contract",
+        "unit"
       ],
       "requires": [],
       "reviewed": true,

@@ -1486,3 +1486,37 @@ A new approval alone cannot make a pending operation safe. There is no
 supported release procedure for an uncertain reservation. You can continue
 independent headless edits, renders and artifact checks on separate outputs.
 Restoring a Framekit revision does not undo changes in Final Cut.
+
+### Reading a recovery diagnosis
+
+Start with the saved job's `artifact.publish.status` and the passive evidence
+above. Keep search and publish records separate, even when they concern the
+same workstation. Compare the original job, attempt and receipt through their
+trusted bindings. Similar names, times and absent files cannot establish a
+match. Share only redacted observations.
+
+The [offline examples](https://github.com/morshoto/framekit/issues/1264)
+describe a diagnostic mapper under development. Installed tools do not yet
+emit its metadata. When reviewing a diagnostic snapshot:
+
+1. Read each record's invocation and historical outcome separately. Retain both
+   reservations. A completed delivery counts only for that historical job.
+2. Use available local actions to continue editing, retrieve a saved artifact
+   or generate XML on a separate output. Skip unchanged native checks.
+3. Ask the operator for the listed evidence. A search needs an original
+   correlated trace covering focus and restored work. For publish, seek the
+   original dispatch journal or a bound receiver receipt and independent
+   target readback. An uncertain attempt stays inspection-only. Only the
+   existing owner with explicit same-job verification guidance and separate
+   approval may proceed to readback. Never import again to verify.
+4. Reassess a new operation only after the listed conditions change. Confirm
+   an unlocked console, matching loaded builds and a reviewed isolation
+   decision covering the exact records, destination, writers and current
+   enforcement window. Simulation and eligibility alone grant no permission.
+
+**First Light.** The local render completed and the original XML passed the
+format and cut checks. The saved publish invocation failed before document
+open, but a stale writer could have masked another attempt. The older search
+also leaves restored work unresolved. Import remains blocked. Review the
+render and XML locally and request independent evidence. Native playback and
+editability remain unverified.

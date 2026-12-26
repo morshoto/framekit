@@ -81,6 +81,7 @@ For an in-memory fixture MCP server, run `pnpm run mcp`; see [Getting started](.
 - [Architecture](./docs/architecture.md)
 - [Testing](./docs/testing.md)
 - [Release](./docs/release.md)
+- [Trademarks and attribution](./TRADEMARKS.md#english)
 
 ## Development
 
@@ -89,3 +90,27 @@ hook are documented in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 When changing public setup, commands, or capability descriptions, update both
 README language entry points together.
+
+## License and source
+
+The [NOTICE](./NOTICE) lists the code covered by [AGPL-3.0-only](./LICENSE)
+and the exceptions. The following examples apply to that code.
+
+- **Paid editing.** You can charge for editing. Ordinary MP4 and FCPXML exports
+  do not inherit the license just because Framekit produced them. Check rights
+  to the footage, music and any embedded material separately.
+- **Redistribution.** If you ship a modified binary, retain notices, include
+  the license, identify changes and dates, and provide Corresponding Source
+  under §§4–6, including the scripts needed to build and install it.
+- **Hosted edits.** If you modify Framekit and let users interact with it
+  over a network, §13 requires a prominent offer to all those users to download
+  that version’s Corresponding Source free of charge. A visible “Source” link
+  in the editing UI can serve those users. Public posting to everyone and
+  upstream pull requests are not required.
+- **Independent clients.** A separate client exchanging MCP messages does
+  not automatically inherit the server license. Review combined works or
+  clients that incorporate covered code separately.
+
+Official packaged MCP servers expose the source link in initialization
+instructions and `serverInfo.websiteUrl`. See NOTICE for the exact checkout
+and build commands. A modified service must point users to its own version.

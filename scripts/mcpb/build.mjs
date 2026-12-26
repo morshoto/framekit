@@ -75,6 +75,8 @@ export async function buildBundle(directory) {
     },
   };
   const entries = {
+    LICENSE: readFileSync("LICENSE", "utf8"),
+    NOTICE: readFileSync("NOTICE", "utf8"),
     "manifest.json": json(manifest),
     "server/main.mjs": result.outputFiles[0].text,
     "server/build-identity.json": json(identity),
