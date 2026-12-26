@@ -1,4 +1,4 @@
-import type { MediaIndexEntry, MediaSourceIdentity } from "../domain/media.js";
+import type { MediaIndexEntry, MediaSourceIdentity, VisualAnalysis } from "../domain/media.js";
 import type { ContextRevision } from "../domain/primitives.js";
 import type { VisualObservation } from "../domain/visual-observations.js";
 import { planRoughCut } from "./rough-cut.js";
@@ -9,15 +9,14 @@ export function planObservedActions(source: MediaSourceIdentity, revision: Conte
   const entries = observations.flatMap(observation => {
     if (observation.kind !== "interpretation" || !observation.confidence
       || (actions.length && !actions.includes(observation.label))) return [];
-    const { frameId: id, label, confidence, start, end, timebase, origin, provider } = observation;
+    const { frameId: id, label, confidence, start, end, timebase, origin } = observation;
     const time = (ticks: number) => ({ value: String(BigInt(ticks) * BigInt(timebase.value)), timescale: timebase.timescale });
     const seconds = (ticks: number) => Number(time(ticks).value) / Number(timebase.timescale);
     const range = { start: seconds(start), end: seconds(end), startTime: time(start), durationTime: time(end - start) };
-    const entry: MediaIndexEntry & { visual: { scenes: { id: string; label: string; confidence: number; start: number; end: number }[];
-      subjects: []; keyframes: [] } } = {
+    const entry: MediaIndexEntry & { visual: VisualAnalysis } = {
       sourceIdentity: source, analysisRevision: revision.id,
       analysis: [{ capability: "visual", status: "analyzed", provenance: {
-        source, ranges: [range], analyzer: { id: origin.reviewerId, provider: origin.kind, version: provider.version },
+        source, ranges: [range], analyzer: { id: "framekit.visual-observation", provider: origin.kind, version: "1" },
       } }],
       semantic: { scenes: [{ value: label, confidence }], subjects: [], environments: [], moods: [], timeOfDay: [], usableRanges: [range] },
       visual: { scenes: [{ id, label, confidence, ...range }], subjects: [], keyframes: [] },

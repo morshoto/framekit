@@ -23,8 +23,11 @@ const ttl = 15 * 60_000;
 function binding(target: VisualObservationTarget, discovery: VisualDiscovery) {
   const { projectId, revision, source, access } = target;
   const { provider, sourceDigest, metadata: { timebase, startPts, durationTicks } } = discovery;
-  return { schemaVersion: 1, projectId, revision, mediaId: source.mediaId, sourceDigest,
-    origin: access!, provider, timebase, startPts, durationTicks };
+  const { id, sequence, timestamp } = revision;
+  const { backend, version, policy, maxFrames } = provider;
+  return { schemaVersion: 1, projectId, revision: { id, sequence, timestamp }, mediaId: source.mediaId, sourceDigest,
+    origin: { kind: access!.kind, reviewerId: access!.reviewerId }, provider: { backend, version, policy, maxFrames },
+    timebase: { value: timebase.value, timescale: timebase.timescale }, startPts, durationTicks };
 }
 
 type Session = Awaited<ReturnType<typeof inspect>>;
@@ -42,13 +45,14 @@ async function inspect(options: VisualObservationOptions) {
   const frames = validateVisualDiscovery(source, discovery);
   const current = binding(target, discovery);
   const scope = observationDigest(current);
-  const manifest = observationDigest([scope, discovery.status, discovery.coverage, discovery.intervals]);
+  const coverage = { frames: discovery.coverage.frames, ranges: discovery.coverage.ranges.map(({ start, end }) => ({ start, end })) };
+  const manifest = observationDigest([scope, discovery.status, coverage, frames.map(item => item.interval)]);
   const recheck = async () => {
     await verifyLocalMediaSource(source);
     if (!isDeepStrictEqual(target, await options.load())) throw stale();
   };
-  return { current, source, frames, manifest, discovery, recheck,
-    slot: (frameId: string) => observationDigest(["observation", scope, frameId]) };
+  return { current, source, frames, manifest, coverage, discovery, recheck,
+    slot: (frameId: string) => observationDigest(["observation", manifest, frameId]) };
 }
 
 interface IssuedPage {
@@ -87,8 +91,9 @@ export class VisualObservationService {
       ...(current.origin.kind === "agent" ? { data: frame.data, localFile: undefined }
         : { localFile: await this.store.localImage(frame.data), data: undefined }),
     })));
+    if (current.origin.kind === "local-review") await session.recheck();
     return { ...current, pageId, expiresAt: page.expiresAt, frames,
-      total: session.frames.length, status: discovery.status, coverage: discovery.coverage };
+      total: session.frames.length, status: discovery.status, coverage: session.coverage };
   }
 
   private async bind(session: Session, input: VisualObservationInput, fresh: boolean) {

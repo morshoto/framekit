@@ -10,9 +10,9 @@ export interface VisualObservationTarget {
   access?: { kind: "agent" | "local-review"; reviewerId: string };
 }
 
-interface Ticks { start: number; end: number }
+export interface VisualFrameBounds { start: number; end: number }
 
-export interface VisualMeasurement extends Ticks {
+export interface VisualMeasurement extends VisualFrameBounds {
   frameId: string;
   motion: number;
   contrast: number;
@@ -21,23 +21,23 @@ export interface VisualMeasurement extends Ticks {
   frozen: boolean;
 }
 
-/** Minimal structural port shared with local discovery. Ticks are relative to first presentation. */
+/** Minimal structural port shared with local discovery. VisualFrameBounds are relative to first presentation. */
 export interface VisualDiscovery {
   sourceDigest: string;
   provider: { backend: string; version: string; policy: string; maxFrames: number };
   metadata: { hasVideo: boolean; timebase: RationalTime; startPts: number; durationTicks: number };
   status: "complete" | "partial" | "unavailable";
-  coverage: { frames: number; ranges: Ticks[] };
+  coverage: { frames: number; ranges: VisualFrameBounds[] };
   intervals: VisualMeasurement[];
-  frames: (Ticks & { id: string; mimeType: "image/png"; data: string })[];
+  frames: (VisualFrameBounds & { id: string; mimeType: "image/png"; data: string })[];
 }
 
-export function visualFrameId(sourceDigest: string, frame: Ticks, png: Uint8Array) {
+export function visualFrameId(sourceDigest: string, frame: VisualFrameBounds, png: Uint8Array) {
   return "sha256:" + createHash("sha256").update(JSON.stringify([sourceDigest, frame.start, frame.end]))
     .update(png).digest("hex");
 }
 
-export type VisualObservationInput = Ticks & {
+export type VisualObservationInput = VisualFrameBounds & {
   pageId: string;
   sourceDigest: string;
   frameId: string;
@@ -60,7 +60,7 @@ export type VisualObservation = VisualObservationInput & {
 const digest = /^sha256:[a-f0-9]{64}$/;
 const safeText = /^[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} .,'’()_-]{0,119}$/u;
 const score = (n: unknown) => typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= 1;
-const ticks = (range: Ticks, duration: number) => Number.isSafeInteger(range?.start)
+const ticks = (range: VisualFrameBounds, duration: number) => Number.isSafeInteger(range?.start)
   && Number.isSafeInteger(range.end) && range.start >= 0 && range.start < range.end && range.end <= duration;
 
 export function parseVisualObservation(value: unknown): VisualObservationInput {
@@ -100,6 +100,9 @@ export function validateVisualDiscovery(source: MediaSourceIdentity, discovery: 
     || !coverage.ranges.every((r, i) => ticks(r, durationTicks) && (!i || coverage.ranges[i - 1]!.end < r.start))) throw invalid;
   const complete = coverage.ranges.length === 1 && coverage.ranges[0]!.start === 0 && coverage.ranges[0]!.end === durationTicks;
   if (status !== (complete ? "complete" : "partial")) throw invalid;
+  if (source.duration !== undefined && (!Number.isFinite(source.duration) || source.duration <= 0
+    || Number(BigInt(durationTicks) * BigInt(timebase.value)) / Number(timebase.timescale) > source.duration)) throw invalid;
+  if (frames.some(frame => !frame) || intervals.some(interval => !interval)) throw invalid;
   const byId = new Map(frames.map(frame => [frame.id, frame]));
   if (byId.size !== frames.length) throw invalid;
   const seen = new Set<string>();
@@ -116,6 +119,7 @@ export function validateVisualDiscovery(source: MediaSourceIdentity, discovery: 
     if (bytes.toString("base64") !== frame.data || bytes.subarray(0, 8).toString("hex") !== "89504e470d0a1a0a"
       || visualFrameId(sourceDigest, frame, bytes) !== frame.id) throw invalid;
     seen.add(frame.id);
-    return { frame, interval };
+    const { start, end, frameId, motion, contrast, cut, black, frozen } = interval;
+    return { frame, interval: { start, end, frameId, motion, contrast, cut, black, frozen } };
   });
 }

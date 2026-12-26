@@ -74,7 +74,7 @@ function metadataFor(streams: Stream[], video: Stream | undefined, seconds: numb
   const frameRate = ratio(video?.avg_frame_rate) ? video!.avg_frame_rate! : video?.r_frame_rate;
   const rotation = video?.side_data_list?.find(s => s.rotation !== undefined)?.rotation ?? Number(video?.tags?.rotate ?? 0);
   const startPts = video?.start_pts ?? 0;
-  if (!ratio(base) || durationTicks === undefined || !Number.isSafeInteger(durationTicks) || durationTicks <= 0 ||
+  if (!value || !timescale || !ratio(base) || durationTicks === undefined || !Number.isSafeInteger(durationTicks) || durationTicks <= 0 ||
       !Number.isSafeInteger(startPts) || !Number.isFinite(rotation) || (video && !ratio(frameRate))) {
     throw new Error("MEDIA_PROBE_FAILED: invalid video timing or rotation");
   }
