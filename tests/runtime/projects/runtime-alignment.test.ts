@@ -1303,5 +1303,15 @@ test("passive references never bootstrap a bridge or prepare a replacement", asy
       arguments: { jobId: "missing", artifactPath: "cut", targetLibraryPath: "library", transactionId: "txn" } });
     assert.equal(preview.isError, true);
     assert.match(textFrom(preview), /INPUT_INVALID/);
+    assert.equal((preview._meta?.["framekit/delivery"] as any).nextAction, "inspect");
+    for (const name of ["connection.status", "editor.native.handoff.readiness"]) {
+      for (const args of [{ jobId: "missing" }, { resume: { jobId: "missing" } }, { workflow: { jobId: "missing" }, publishJobId: "other" }]) {
+        calls.length = 0;
+        const response = await client.callTool({ name, arguments: args });
+        assert.equal(response.isError, true);
+        assert.equal((response._meta?.["framekit/delivery"] as any).nextAction, "inspect");
+        assert.deepEqual(calls, []);
+      }
+    }
   }, { processMode: "headed", projectPublisher: publisher });
 });
