@@ -3153,6 +3153,9 @@
       "\"support report discovers configured media tools without running them\""
     ],
     "tests/documentation/check-docs.test.mjs": [
+      "\"Both READMEs and the docs index lead to the matching trademark guidance\"",
+      "\"Trademark guidance distinguishes forks and compatibility in both languages\"",
+      "\"Distribution references match the package and identify the pending Registry listing\"",
       "\"launch links reuse the reviewed sample, release and reporting guide\"",
       "\"each outreach log entry points to bilingual, disclosed copy\"",
       "`${file} shows the source, result and approval prompt before setup`",
