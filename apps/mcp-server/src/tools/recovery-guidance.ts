@@ -65,7 +65,8 @@ function guidance(tool: string, code: unknown, data?: Record<string, unknown>, i
     case "INPUT_INVALID":
       return {
         outcome: "input-rejected", retry: "after-correction",
-        requiresFreshApproval: /(?:^|[.-])(?:execute|undo|submit|publish)(?:[.-]|$)/.test(tool) || directWriteTools.has(tool),
+        requiresFreshApproval: tool !== "artifact.publish.status"
+          && (/(?:^|[.-])(?:execute|undo|submit|publish)(?:[.-]|$)/.test(tool) || directWriteTools.has(tool)),
       };
     case "CAPABILITY_UNAVAILABLE":
     case "HEADLESS_PROJECT_UNAVAILABLE":
@@ -147,7 +148,7 @@ export function addRecoveryGuidance(tool: string, result: CallToolResult, input?
   const code = data?.code ?? /^([A-Z][A-Z0-9_]+):/.exec(text.text)?.[1];
   const recovery = guidance(tool, code, data, input);
   const delivery = result.isError ? deliveryFailure(tool, input, code) : undefined;
-  const legacy = delivery?.dispatchCertainty === "unknown" && recovery?.retry === "after-correction"
+  const legacy = recovery?.requiresFreshApproval && delivery?.dispatchCertainty === "unknown" && recovery.retry === "after-correction"
     ? { ...recovery, retry: "never" as const } : recovery;
   return withDelivery(legacy ? withGuidance(result, legacy) : result, delivery);
 }

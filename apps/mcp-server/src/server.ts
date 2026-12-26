@@ -2498,7 +2498,10 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
 
   function publishResponse(job: FinalCutProjectPublishJob, jobId: string) {
     const progress = publishProgress(job, jobId);
-    return withDelivery(jsonResult(progress), deliveryGuidance(progress));
+    const prepared = progress.state === "awaiting-confirmation" && progress.nextAction === "confirm"
+      && !progress.delivery && !progress.dispatchError && !progress.reconciliation && !progress.error
+      && !("recoveryReservation" in progress);
+    return withDelivery(jsonResult(progress), prepared ? undefined : deliveryGuidance(progress));
   }
 
   registerValidatedTool(server, "artifact.publish.execute", {
