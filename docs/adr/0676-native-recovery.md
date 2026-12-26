@@ -171,11 +171,11 @@ recovery procedure. Availability after uncertain external execution remains
 an unsolved product requirement.
 
 **Only proposed relaxation** (requires maintainer acceptance): replace
-universal legacy exclusion for *admission of a distinct new operation only*
+universal legacy exclusion for *admission and sealing of a distinct new operation only*
 with complete exclusion of **conflicting effects**, including indirect
 effects. Permit a retained record alongside it only after proving this
 separation. A writer with no causal path to a protected resource need not
-be retired. No reduction in proof for release, restoration or replay.
+be retired. No reduction in proof for historical release, restoration or replay.
 This can spare a user a permanent block over an unrelated operation.
 Today it buys independent offline progress only. Unknown reach counts as
 conflict. A different name, directory, user promise or new generation
@@ -266,7 +266,7 @@ another build. PR evidence below is scoped to its tested surface.
 | A Stale or widened consent | Critical · all effects · MCP + coordinator | Scope comparison #1275 · local model | Unauthorized action · fresh bound single use · time-of-use race | Retain, recheck at effect |
 | A Torn or rolled back evidence | High · guarded writes · storage owner | #670 checkpoint, #1274 journal · partial | False retry · durable ordered transitions and independent rollback detection · lost storage | Retain, quarantine |
 | A Replay after uncertainty | Critical · all dispatch · sender | Marker before provider #670 · local | Duplicate · inspect same ID only · delegate may still run | Retain |
-| B Old reservation coupled to new work | High · admission · policy | Shared guard #703 · local | Stranded work · prove disjoint effects · incomplete graph | Modify admission only |
+| B Old reservation coupled to new work | High · admission · policy | Shared guard #703 · local | Stranded work · prove disjoint effects · incomplete graph | Modify new admission and sealing only |
 | F Accepted work outlives sender | Critical · OS/UI · executor | Timeout, #902 negative controls · missing | Late Save/open · terminal journal or mandatory denial · untracked delegate | Retain, defer enablement |
 | F Legacy writer bypass | Critical · native · platform | Advisory lock experiment above · missing | Concurrent corruption · exclude all conflicting authority · paused writer | Replace global scope only as proposed |
 | E Focus-dependent keys or blind Undo | Critical · UI · adapter | AX checks and #1275 Return · partial | Wrong dialog/project · target-bound command · focus race | Exclude from creation |
@@ -315,7 +315,7 @@ whether a document-only route eliminates the need to protect the session.
 
 | Implementation at inspected revision | Transferable lesson and limit |
 | --- | --- |
-| [FCP MCP](https://github.com/DareDev256/fcp-mcp-server/blob/5adeda5d81ab70313476a4d71df60a47236c9be8/server.py#L2107-L2116) | Explicit target and project-name polling improve feedback. A preexisting namesake passes a name test. |
+| [FCP MCP](https://github.com/DareDev256/fcp-mcp-server/blob/5adeda5d81ab70313476a4d71df60a47236c9be8/fcpxml/live.py#L612-L635) | Explicit target and project-name polling improve feedback. Known namesakes prevent verification. A concurrent same-name creation after baseline still lacks causal identity and terminality. |
 | [CommandPost](https://github.com/CommandPost/CommandPost/blob/51ad831b74ea416a687c848df54f4c33a5c10653/src/extensions/cp/apple/finalcutpro/init.lua#L1004-L1015) | Activate and open via AppleScript returns a Boolean. No independent import proof in this method. |
 | [Resolve MCP](https://github.com/samuelgursky/davinci-resolve-mcp/blob/075e1cbc86a39b0735262b7474bed676a449a52a/src/granular/timeline.py#L143-L151) | Refuse duplicate names and compare resulting identity. Requires host support, still a point observation. |
 | [Blender MCP](https://github.com/ahujasid/blender-mcp/blob/ed60f22a78d1a30e57178622092dcb6bda0fa9e6/addon.py#L1608-L1616) | In-host timer drains work separately from network handling. A disconnected sender cannot infer queue state. |
@@ -398,7 +398,7 @@ journal. Model a path as mutable until the actual consumer has finished.
 | Focus-sensitive input | Shared desktop and any modal recipient. Unsupported for this route. |
 | Undo | Mutable stack and active target. Never compensate automatically. Separate approved operation under original rules only. |
 
-1. Inspect saved IDs before preparing anything new. Preserve both fingerprints
+1. Inspect saved IDs before preparing new native intent. Preserve both fingerprints
    and all jobs. Unknown, missing required evidence, malformed generations,
    changed storage or conflicting histories stop the affected route. Never
    treat a missing record after migration as proof of clearance.
@@ -420,7 +420,7 @@ journal. Model a path as mutable until the actual consumer has finished.
    once. A crash may sacrifice delivery. Do not promise exactly once.
 4. Require continuous enforcement through native consumption, independent
    verification and handback. Expiry denies new authority without dropping
-   protection. Unexpected prompt, user action, lock, drift, lost reply or
+   protection. Unexpected prompt, unapproved user action, lock, drift, lost reply or
    cancellation stops further commands. Never send Return, dismiss, retry,
    adopt or Undo. Preserve protection and report uncertainty. If protection
    actually fails, record an integrity incident and invalidate success.
@@ -433,7 +433,13 @@ journal. Model a path as mutable until the actual consumer has finished.
 6. Before returning control drain or irrevocably deny outstanding conflicting
    capabilities, including queued work after restart. Recheck receipt,
    exclusion and observation revision under protection. Durably record
-   proof before idempotent release of the **new** claim. Interrupted sealing
+   proof and idempotently seal the **new** logical claim to a permanent
+   spent record in the same authoritative guard domain. Only its temporary
+   exclusivity ends. Never overwrite or release either historical checkpoint
+   or enable general native access. This proposed transition requires migration
+   or mandatory exclusion of every conflicting writer, including any writer
+   able to alter the guard. Only proven disjoint writers are exempt from global
+   migration. The current single checkpoint cannot implement this. Interrupted sealing
    retains protection and resumes proof inspection only. A historical
    quarantine must survive handback. Never reopen an old epoch. Subsequent
    independent user actions lie outside the completed transaction.
@@ -498,7 +504,7 @@ conflicting effect vetoes execution. No row qualifies for native use today.
 F's UX score concerns obtaining the package only. For **assisted** handoff
 require the same eligibility and preservation controls, independently
 bound single consumption even for a double-click, one expressly authorized
-user action and separate verification. If exclusivity or correlation is
+user action that consumes the handoff and separate verification. If exclusivity or correlation is
 missing, do not invite import. For **automatic** delivery require protected
 document consumption without dialog automation and separately authorized
 project opening. Neither path may silently switch modes. Later adoption
@@ -517,7 +523,7 @@ claims, old evidence and enforcement for outstanding work. A rollback that
 re-enables a writer is unsafe. Preserve public MCP contracts and locale
 parity. Never promote a test flag, client field or injected Boolean to proof.
 
-**Team E may integrate offline only** against these reviewed source shapes
+**Team E may integrate offline only** against these inspected source shapes
 (recheck revisions before wiring):
 
 * A (#1275) `decide(request, evidence, tick)` is test-only. Preserve
@@ -554,7 +560,7 @@ operation, interaction and readback authorization after eligibility.
 | P0 v0.3.5 · F, L · #703 | Independent review and maintainer disposition of this proposal | Produce a closed actor/resource inventory or explicit missing edges for both cases. Run all negative controls. Stop on any escape. |
 | P0 conditional · platform owner, XL · #703 | Accepted policy plus documented receiver boundary | Demonstrate protected create-only consumption, terminality, durable retirement, migration and independent preservation. Test restart, downgrade, restored delegates and loss at every boundary before authorized disposable QA. |
 | P0 conditional · editor QA, L · #1205 #1207 | #1203 + qualified #703 and separate approvals | Empty and occupied sessions, duplicate names, lost reply, changed focus, unexpected modal and missing media. Verify exact active project. Separate assisted and automatic evidence. |
-| P0 v0.3.5 target · QA, L · #1217 | Above plus #1210 build compatibility | Installed benchmark below. No automatic issue closure. |
+| P0 v0.3.5 target · QA, L · #1217 | Above plus #1210 brief orchestration | Installed benchmark below. No automatic issue closure. |
 | Release gate · QA, XL · #1045 | Exact candidate and separate consent | Preserve A integrity, B one-way delivery and C round-trip, samples and revision restoration per claim. |
 | Parked · research · #902 | Only new documented effect authority after L2 | Monotonic recovery across interruption without redispatch. No autonomous recovery rollout. |
 
@@ -593,4 +599,3 @@ elapsed time, calls, errors, interventions, duplicates and sanitized native
 evidence. Blocked is unmeasured. Assisted, direct UI and renders never count
 toward automatic acceptance. Reopen the design on any uncovered actor,
 platform change, late effect or evidence rollback.
-
