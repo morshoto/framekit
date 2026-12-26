@@ -23,7 +23,7 @@ export interface VisualReviewPolicy {
 }
 
 interface Sequence {
-  shots: Candidate[];
+  shots: (Candidate & { position: number })[];
   required: number;
   uncertain: number;
   duration: number;
@@ -48,22 +48,28 @@ function chooseTakes(actions: string[], candidates: Candidate[], policy: VisualR
     || deviation(a) - deviation(b)
     || b.shots.length - a.shots.length
     || b.confidence - a.confidence;
+  const width = 64;
   let beam: Sequence[] = [{ shots: [], required: 0, uncertain: 0, duration: 0, confidence: 0 }];
-  for (const action of actions) {
-    const required = !policy.optionalActions?.includes(action);
-    const options = candidates.filter(c => c.action === action);
+  // Reserve required takes before considering cutaways. Start with the fewest
+  // alternatives so pruning cannot discard a rare action for an abundant one.
+  const groups = actions.map((action, position) => ({ position, required: !policy.optionalActions?.includes(action),
+    options: candidates.filter(c => c.action === action) }));
+  groups.sort((a, b) => Number(b.required) - Number(a.required) || a.options.length - b.options.length);
+  for (const { position, required, options } of groups) {
     const next = [...beam];
     for (const prior of beam) {
       for (const take of options) {
+        // Periodic pruning bounds temporary storage even for dense observations.
+        if (next.length >= width * 4) next.sort(compare).length = width;
         if (prior.shots.some(other => overlaps(other, take))) continue;
-        next.push({ shots: [...prior.shots, take], required: prior.required + Number(required),
+        next.push({ shots: [...prior.shots, { ...take, position }], required: prior.required + Number(required),
           uncertain: prior.uncertain + Number(uncertain(take)), duration: prior.duration + seconds(take),
           confidence: prior.confidence + (take.confidence ?? 0) });
       }
     }
-    beam = next.sort(compare).slice(0, 64);
+    beam = next.sort(compare).slice(0, width);
   }
-  return beam[0]!.shots;
+  return beam[0]!.shots.sort((a, b) => a.position - b.position);
 }
 
 function frameTime(frame: number, rate: RationalTime): RationalTime {
@@ -82,6 +88,7 @@ export function planVisualReview(
     throw new Error("INVALID_VISUAL_REVIEW: expected a positive target duration");
   }
   const ranked: Candidate[] = [];
+  const blocked: Candidate[] = [];
   const excluded = new Set(policy.excludedLabels?.map(label => label.trim().toLowerCase()));
   const sources = inputs.map(({ understanding, metadata }) => {
     const { mediaId, sourceIdentity, visual, semantic } = understanding;
@@ -92,24 +99,30 @@ export function planVisualReview(
     const analyzed = understanding.analysis.find(a => a.capability === "visual" && a.status === "analyzed")?.provenance;
     const current = analyzed && sameMediaSourceIdentity(analyzed.source, sourceIdentity)
       && sourceIdentity.mediaId === mediaId && understanding.analysisRevision.id === revision.id
-      && understanding.analysisRevision.sequence === revision.sequence;
+      && understanding.analysisRevision.sequence === revision.sequence
+      && understanding.analysisRevision.timestamp === revision.timestamp;
     const status = !rate || !fps || fps <= 0 || !Number.isFinite(fps) || metadata.stillImage
       ? "unsupported-frame-rate" : !visual || !current ? "unavailable" : "analyzed";
     if (status === "analyzed" && visual && analyzed && rate && fps && sourceIdentity.sourceDigest) {
       const observations = [...visual.scenes, ...visual.subjects];
-      const blocked = observations.filter(item => item.start !== undefined && item.end !== undefined
-        && item.end > item.start && excluded.has(item.label?.trim().toLowerCase() ?? ""));
       for (const item of observations) {
         const action = actions.find(value => value.toLowerCase() === item.label?.trim().toLowerCase());
-        if (!action || item.start === undefined || item.end === undefined || !Number.isFinite(item.start)
+        if (item.start === undefined || item.end === undefined || item.end <= item.start || !Number.isFinite(item.start)
           || !Number.isFinite(item.end) || item.start < 0 || item.end > (sourceIdentity.duration ?? 0)
           || (item.confidence !== undefined && (!Number.isFinite(item.confidence) || item.confidence < 0 || item.confidence > 1))) continue;
+        if (analyzed.ranges.length && !analyzed.ranges.some(r => r.start <= item.start! && item.end! <= r.end)) continue;
+        const label = item.label?.trim().toLowerCase();
+        if (label && excluded.has(label)) {
+          // Protect every touched frame, across all registrations of these bytes.
+          blocked.push({ mediaId, sourceDigest: sourceIdentity.sourceDigest, action: label,
+            startFrame: Math.floor(item.start * fps + 1e-8), endFrame: Math.ceil(item.end * fps - 1e-8),
+            frameRate: rate, confidence: item.confidence ?? null });
+        }
+        if (!action) continue;
         // Round inward so a proposed cut never extends past the analyzed interval.
         const startFrame = Math.max(0, Math.ceil(item.start * fps - 1e-8));
         const endFrame = Math.floor(item.end * fps + 1e-8);
         if (endFrame <= startFrame || !Number.isSafeInteger(endFrame)) continue;
-        if (analyzed.ranges.length && !analyzed.ranges.some(r => r.start <= item.start! && item.end! <= r.end)) continue;
-        if (blocked.some(b => b.start! * fps < endFrame && b.end! * fps > startFrame)) continue;
         ranked.push({ mediaId, sourceDigest: sourceIdentity.sourceDigest, action, startFrame, endFrame,
           frameRate: rate, confidence: item.confidence ?? null });
       }
@@ -121,6 +134,7 @@ export function planVisualReview(
     || a.mediaId.localeCompare(b.mediaId));
   const candidates: Candidate[] = [];
   for (const shot of ranked) {
+    if (blocked.some(span => overlaps(span, shot))) continue;
     if (candidates.some(other => digest(other) === digest(shot) && other.action === shot.action
       && Math.min(other.endFrame, shot.endFrame) - Math.max(other.startFrame, shot.startFrame)
         >= 0.9 * Math.max(other.endFrame - other.startFrame, shot.endFrame - shot.startFrame))) continue;

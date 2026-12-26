@@ -54,9 +54,11 @@ export function inputsFor(s: Scenario, rename = false): Parameters<typeof planVi
           analyzer: { id: "synthetic", version: "1", provider: "fixture" }, ranges: [{ start: 0, end: 100 }] } }],
         semantic: { scenes: [], environments: [], timeOfDay: [], subjects: [], moods: [],
           usableRanges: [{ start: 0, end: 100 }], transcript: s.speech },
-        visual: { scenes, subjects: [], keyframes: [] } },
+        ...(s.speech ? { speech: { words: [{ text: s.speech, start: 0, end: 1, confidence: .98 }] } } : {}),
+        visual: { scenes, subjects: [], keyframes: [],
+          ...(s.actions.includes("sculpture") ? { motion: { score: 0, label: "static" as const } } : {}) } },
       metadata: { durationTime: { value: "100", timescale: "1" },
-        streams: [{ kind: "video", frameRate: { value: "24", timescale: "1" } }] },
+        streams: [{ kind: "video", frameRate: { value: "24", timescale: "1" } }, ...(s.speech ? [{ kind: "audio" as const }] : [])] },
     };
   });
 }

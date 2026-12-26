@@ -66,3 +66,47 @@ test("report a conflict separately from absent evidence, preserve intentional re
   assert.equal(plan.shots.length, 1);
   assert.match(plan.warnings.join(" "), /distinct interval/);
 });
+
+test("many optional takes cannot crowd out the only required interval", () => {
+  const inputs = inputsFor(cases[9]!);
+  inputs[0]!.understanding.visual!.scenes = [
+    ...Array.from({ length: 64 }, (_, i) => ({ id: String(i), label: "cutaway", start: i, end: i + 1, confidence: .9 })),
+    { id: "whole", label: "demonstration", start: 0, end: 64, confidence: .8 },
+  ];
+  const { plan } = planVisualReview(inputs, revision, ["cutaway", "demonstration"], undefined,
+    { targetSeconds: 64, optionalActions: ["cutaway"] });
+  assert.deepEqual(plan.shots.flatMap(s => s.matchedProperties), ["demonstration"]);
+});
+
+test("an excluded title starting at a fractional frame boundary leaves the adjacent take intact", () => {
+  const inputs = inputsFor(cases[9]!);
+  inputs[0]!.metadata.streams[0]!.frameRate = { value: "30000", timescale: "1001" };
+  inputs[0]!.understanding.visual!.scenes = [
+    { id: "a", label: "display", start: 0, end: .5005 },
+    { id: "b", label: "title", start: .5005, end: 2 },
+  ];
+  const result = planVisualReview(inputs, revision, ["display"], undefined, { excludedLabels: ["title"] });
+  assert.equal(result.candidates[0]?.endFrame, 15);
+});
+
+test("exclusions follow the bytes across names, including explicit trims", () => {
+  const inputs = inputsFor(cases[5]!);
+  const copy = inputs[1]!;
+  copy.understanding.sourceIdentity.sourceDigest = "sha256:" + copy.understanding.sourceIdentity.sourceDigest;
+  inputs[0]!.understanding.visual!.scenes.push({ id: "card", label: "title", start: 1, end: 2 });
+  const policy = { excludedLabels: ["title"] };
+  const review = planVisualReview(inputs, revision, ["open"], undefined, policy);
+  assert.deepEqual(review.missingActions, ["open"]);
+  assert.throws(() => planVisualReview(inputs, revision, ["open"], [{
+    mediaId: copy.understanding.mediaId, sourceDigest: copy.understanding.sourceIdentity.sourceDigest!,
+    action: "open", startFrame: 0, endFrame: 48,
+  }], policy), /INVALID_VISUAL_SELECTION/);
+});
+
+test("spoken instructions do not confirm a visual event or suppress a timed take", () => {
+  const inputs = inputsFor(cases[4]!);
+  const { missingActions, plan } = planVisualReview(inputs, revision, ["reset", "connect"]);
+  assert.deepEqual(missingActions, ["reset"]);
+  assert.deepEqual(plan.shots.flatMap(s => s.matchedProperties), ["connect"]);
+  assert.equal(plan.shots[0]?.evidence, undefined);
+});
