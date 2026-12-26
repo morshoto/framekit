@@ -191,3 +191,25 @@ test("duration-less showinfo retains exact-budget frames and one-frame windows",
   const sparse = await discoverSourceIntervals(source, { ffmpegPath, maxFrames: 2 });
   assert.deepEqual(sparse.coverage, { frames: 2, ranges: [{ start: 0, end: 100 }, { start: 1900, end: 2000 }] });
 });
+
+test("overlapping VFR bursts preserve a cut measured inside the earlier burst", async (t) => {
+  const source = await fixture(t, "color=black:s=96x64:r=30:d=60", "-vf",
+    "drawbox=color=white:t=fill:enable='gte(t,6)',select='gte(t,55)+not(mod(n,30))'",
+    "-fps_mode", "vfr", "-bf", "0");
+  const result = await discoverSourceIntervals(source, { maxFrames: 120 });
+  const { timebase } = result.metadata;
+  assert.deepEqual(result.intervals.filter(i => i.cut).map(i => i.start * Number(timebase.value) / Number(timebase.timescale)), [6]);
+});
+
+test("first video presentation sets the origin when stream timing includes audio lead-in", async (t) => {
+  const source = await matroska(t, "-f", "lavfi", "-i", "anullsrc=r=8000:cl=mono:d=3",
+    "-vf", "setpts=PTS+1", "-c:a", "pcm_s16le");
+  const ffprobePath = source.source + ".probe";
+  await writeFile(ffprobePath, `#!/bin/sh
+"${process.env.FFPROBE_BIN || "ffprobe"}" "$@" | sed -E 's/"start_pts": *[0-9]+/"start_pts": 0/g'
+`, { mode: 0o700 });
+  const result = await discoverSourceIntervals(source, { ffprobePath });
+  assert.equal(result.metadata.startPts, 100);
+  assert.equal(result.metadata.durationTicks, 2000);
+  assert.deepEqual(result.coverage, { frames: 20, ranges: [{ start: 0, end: 2000 }] });
+});
