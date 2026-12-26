@@ -281,3 +281,20 @@ test("planned source coordinates include video delay and cancel a common contain
     assert.equal(observation.containerStartMicros, delayed ? 0 : 1_900_000);
   }
 });
+
+test("BT.709 color metadata survives discovery and review page validation", async t => {
+  const { VisualObservationService } = await import("@framekit/runtime");
+  const file = await fixture(t, "testsrc2=size=320x180:duration=1:rate=24", "-c:v", "libx264",
+    "-x264-params", "colorprim=bt709:transfer=bt709:colormatrix=bt709", "-an");
+  const discovery = await discoverSourceIntervals(file, { visualCommand: "" });
+  assert.equal(discovery.status, "complete");
+  const service = new VisualObservationService({
+    directory: file.source + ".reviews", discover: async () => discovery,
+    load: async () => ({ projectId: "p", revision: { id: "r", sequence: 1, timestamp: "2026-01-01T00:00:00Z" },
+      source: { ...file, mediaKind: "video", duration: 1 }, access: { kind: "agent", reviewerId: "test" } }),
+  });
+  const page = await service.issuePage();
+  assert.equal(page.total, discovery.frames.length);
+  assert.equal(page.frames[0]?.data, discovery.frames[0]?.data);
+  assert.equal(page.frames[0]?.id, discovery.frames[0]?.id);
+});
