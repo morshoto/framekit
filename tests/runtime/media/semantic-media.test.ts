@@ -1478,6 +1478,11 @@ test("visual restart distinguishes sampling policies and retains independent met
   const warm = await open(labeledVisual("unexpected")).understandMedia(visualId);
   assert.equal(warm.visual?.scenes[0]?.label, "pour");
   const next = open(labeledVisual("grind", "sparse"));
+  const expired = await next.planRoughCut({ scene: "pour" });
+  assert.deepEqual(expired.shots, []);
+  assert.equal(expired.diagnostics?.cause, "stale_evidence");
+  assert.equal(expired.diagnostics?.readiness.visual, "stale");
+  assert.equal((await next.planRoughCut({ scene: "unrelated" })).diagnostics?.cause, "no_query_matches");
   assert.equal((await next.understandMedia(visualId)).visual?.scenes[0]?.label, "grind");
   assert.equal(calls, 1);
   assert.ok(reasons.includes("identity-mismatch"));
@@ -1494,6 +1499,14 @@ test("visual cache rejects legacy, partial, mixed and unverifiable records", asy
     semanticMediaIndexStore: store, visualAnalyzer: labeledVisual(label),
   });
   const original = await open("old").understandMedia(visualId);
+  const restarted = new AgentVideoRuntime(adapter, {
+    semanticMediaIndexStore: store, visualAnalyzer: labeledVisual("new", "changed"),
+  });
+  const stale = await restarted.planRoughCut({ scene: "old" });
+  assert.deepEqual(stale.shots, []);
+  assert.equal(stale.diagnostics?.cause, "stale_evidence");
+  assert.equal(stale.diagnostics?.readiness.visual, "stale");
+  assert.notEqual((await restarted.planRoughCut({ scene: "other" })).diagnostics?.cause, "stale_evidence");
   for (const change of ["legacy", "partial", "mixed", "empty", "revision", "schema", "source"]) {
     const entry = structuredClone(original);
     const record = entry.analysis.find(item => item.capability === "visual")!;
@@ -1582,6 +1595,7 @@ test("attached visual evidence cannot survive provider drift or incomplete cover
   await runtime.understandMedia(visualId);
   visualAnalyzer.descriptor.model = "new";
   assert.equal((await runtime.inspectMedia(visualId)).semantic?.scenes[0]?.value, undefined);
+  assert.equal((await runtime.planRoughCut({ scene: "old" })).diagnostics?.cause, "stale_evidence");
   assert.equal((await runtime.planRoughCut({ scene: "old" })).shots.length, 0);
   assert.equal((await runtime.planRoughCut({})).diagnostics?.cause, "stale_evidence");
   const partial = new AgentVideoRuntime(adapter, { visualAnalyzer: {
