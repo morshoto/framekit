@@ -546,6 +546,8 @@ test("consumer doctor reports task requirements and discovers providers without 
       env: { HOME: home, PATH: home, FRAMEKIT_VISUAL_ANALYZER: command, FRAMEKIT_AUDIO_ANALYZER: "secret-token" },
     });
     const report = JSON.parse(result.stdout);
+    const { analysisRequirements } = await import("@framekit/runtime");
+    assert.deepEqual(report.requirements, analysisRequirements);
     assert.deepEqual(report.requirements.silentVisual, ["visual"]);
     assert.equal(report.readiness.visual, "configured");
     assert.equal(report.readiness.audio, "dependency_missing");

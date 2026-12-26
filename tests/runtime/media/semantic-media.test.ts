@@ -1341,6 +1341,15 @@ test("passive headless diagnostics retain failures and identify replaced sources
   const failed = await runtime.planRoughCutInProject({}, snapshot);
   assert.equal(failed.diagnostics?.readiness.visual, "timeout");
   assert.equal(failed.diagnostics?.nextAction, "repair_provider");
+  const recorded = structuredClone(snapshot);
+  recorded.media[0]!.analysis = [{ capability: "visual", status: "unavailable",
+    outcome: "private-command" as never, reason: "private-token" }];
+  recorded.media[0]!.analysisRevision = recorded.revision.id;
+  const safe = await runtime.planRoughCutInProject({}, recorded);
+  assert.doesNotMatch(JSON.stringify(safe.diagnostics), /private/);
+  const configured = new AgentVideoRuntime(adapter, { visualAnalyzer: new FixtureVisualAnalyzer() });
+  recorded.media[0]!.analysis = [{ capability: "visual", status: "unavailable", outcome: "unconfigured" }];
+  assert.equal((await configured.planRoughCutInProject({}, recorded)).diagnostics?.nextAction, "analyze_source");
   snapshot.media[0]!.sourceDigest = "changed";
   const replaced = await runtime.planRoughCutInProject({}, snapshot);
   assert.equal(replaced.diagnostics?.cause, "stale_evidence");
