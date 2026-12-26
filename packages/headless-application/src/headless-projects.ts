@@ -87,10 +87,12 @@ export interface RenderedFrameExtractor {
 }
 
 export interface StoryboardRenderer {
-  render(timeline: TimelineIr, dimensions: { width: number; height: number }, signal?: AbortSignal): Promise<StoryboardImage>;
+  render(timeline: TimelineIr, dimensions: { width: number; height: number }, signal?: AbortSignal, offset?: number): Promise<StoryboardImage>;
 }
 
 export interface StoryboardImage {
+  total?: number;
+  offset?: number;
   data: string;
   mimeType: "image/png";
   samples: Array<{ kind: "shot" | "title"; id: string; occurrenceId: string; mediaId: string; sourceDigest: string; timelineSeconds: number; sourceSeconds: number }>;
@@ -170,7 +172,7 @@ export interface HeadlessProjectWorkflow {
   executeApprovedEdit(projectId: string, sequenceId: string, previewToken: string, lockedProject?: ProjectStore): Promise<ProjectEditResult & { undoId: string; seriesUndoId?: string; warnings: string[] }>;
   undoEdit(projectId: string, sequenceId: string, undoId: string, expectedRevision: ContextRevision): Promise<HeadlessUndoResult>;
   exportFcpxml(projectId: string, sequenceId: string, expectedRevision: ContextRevision, outputPath: string, target: TimelineIrToFcpxmlTarget): Promise<{ artifact: { path: string; digest: string; bytes: number; verified: true }; provenance: TimelineIrToFcpxmlResult["provenance"]; coverage: TimelineIrToFcpxmlResult["coverage"] }>;
-  previewRoughCut(request: HeadlessRoughCutRequest, signal?: AbortSignal, requireStoryboard?: boolean): Promise<HeadlessRoughCutPreview>;
+  previewRoughCut(request: HeadlessRoughCutRequest, signal?: AbortSignal, requireStoryboard?: boolean, page?: { planDigest: string; offset: number }): Promise<HeadlessRoughCutPreview>;
   executeRoughCut(request: HeadlessRoughCutExecutionRequest, signal?: AbortSignal): Promise<HeadlessRoughCutExecution>;
   verifyPublishableRoughCut(
     executionId: string,
@@ -782,11 +784,11 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
     return { artifact, provenance: compiled.provenance, coverage: compiled.coverage };
   }
 
-  public async previewRoughCut(request: HeadlessRoughCutRequest, signal?: AbortSignal, requireStoryboard = false): Promise<HeadlessRoughCutPreview> {
+  public async previewRoughCut(request: HeadlessRoughCutRequest, signal?: AbortSignal, requireStoryboard = false, page?: { planDigest: string; offset: number }): Promise<HeadlessRoughCutPreview> {
     signal?.throwIfAborted();
     if (requireStoryboard && !this.storyboard) throw new Error("HEADLESS_STORYBOARD_UNAVAILABLE: storyboard renderer is not configured");
     const prepared = await this.prepareRoughCut(request);
-    const timestamp = this.clock();
+    const timestamp = page ? (await this.readRoughCutApproval(page.planDigest)).canonicalRevision.timestamp : this.clock();
     let { preview, fcpxml } = await this.previewPreparedRoughCut(request, prepared, timestamp);
     let titleFont: HeadlessRoughCutPreview["titleFont"];
     if (preview.after.timeline.sequence.titles?.length) {
@@ -820,10 +822,11 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
       ...(titleFont ? { titleFont } : {}),
       outputIntent: prepared.outputIntent,
     });
+    if (page && page.planDigest !== approval.planDigest) throw new Error("HEADLESS_STORYBOARD_STALE: preview the current plan again");
     let storyboard: StoryboardImage | undefined;
     let storyboardUnavailable: string | undefined;
     try {
-      const sampled = await this.storyboard?.render(preview.after.timeline, request.render, signal);
+      const sampled = await this.storyboard?.render(preview.after.timeline, request.render, signal, page?.offset);
       if (sampled && titleFont && sampled.titleFontDigest !== titleFont.digest) {
         throw new Error("HEADLESS_STORYBOARD_UNSUPPORTED: storyboard font does not match the approved title font");
       }
@@ -839,7 +842,7 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
       throw new Error("HEADLESS_ROUGH_CUT_STALE_REVISION: project changed during storyboard generation");
     }
     signal?.throwIfAborted();
-    await this.saveRoughCutApproval(approval);
+    if (!page) await this.saveRoughCutApproval(approval);
     return {
       ...preview,
       plan: structuredClone(request.plan),

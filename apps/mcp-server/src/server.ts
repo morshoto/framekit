@@ -2008,19 +2008,35 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     }
   });
 
+  const storyboardPages = new Map<string, {
+    request: HeadlessRoughCutRequest; planDigest: string; offset: number; expiresAt: number;
+  }>();
   const reviews = new Map<string, { request: HeadlessRoughCutRequest; targetLibraryPath?: string }>();
   registerValidatedTool(server, "headless.rough-cut.preview", {
     description: "Start with guided for a brief and authorized footage. Use sources={projectId,expectedRevision,queries} for indexed project footage or an array of authorized local paths. Creates a fresh local project after source selection. Review shots, warnings, storyboard and outputs before approval. Or preview an existing digest-bound plan without changing its timeline.",
-    inputSchema: z.union([z.object({ guided: guidedSchema }).strict(), headlessRoughCutRequestSchema]),
+    inputSchema: z.union([z.object({ guided: guidedSchema }).strict(), headlessRoughCutRequestSchema,
+      z.object({ storyboardCursor: z.uuid().describe("Resume the next 12 shots and titles using storyboard.nextCursor in this session within 15 minutes.") }).strict()]),
   }, async (input, extra) => {
     try {
       const projects = requireHeadlessProjects();
+      const page = "storyboardCursor" in input ? storyboardPages.get(input.storyboardCursor) : undefined;
+      if ("storyboardCursor" in input && (!page || page.expiresAt <= Date.now())) {
+        throw new Error("HEADLESS_STORYBOARD_EXPIRED: preview the plan again in this session");
+      }
       const prepared = "guided" in input
         ? await prepareGuidedCut(input.guided, projects, runtime, extra.mcpReq.signal)
-        : { request: input as unknown as HeadlessRoughCutRequest };
+        : { request: page?.request ?? input as unknown as HeadlessRoughCutRequest };
       if ("next" in prepared) return jsonResult(prepared);
       const { request } = prepared;
-      const preview = await projects.previewRoughCut(request, extra.mcpReq.signal, true);
+      const preview = await projects.previewRoughCut(request, extra.mcpReq.signal, true, page);
+      const sheet = preview.storyboard;
+      if (sheet?.total && sheet.offset !== undefined && sheet.offset + sheet.samples.length < sheet.total) {
+        const nextCursor = randomUUID();
+        if (storyboardPages.size >= 128) storyboardPages.delete(storyboardPages.keys().next().value!);
+        storyboardPages.set(nextCursor, { request, planDigest: preview.planDigest,
+          offset: sheet.offset + sheet.samples.length, expiresAt: page?.expiresAt ?? Date.now() + 900_000 });
+        Object.assign(sheet, { nextCursor });
+      }
       if ("guided" in input) {
         extra.mcpReq.signal.throwIfAborted();
         if (reviews.size >= 32) reviews.delete(reviews.keys().next().value!);
@@ -2056,6 +2072,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     if (!("projectId" in input) && !review) throw new Error("GUIDED_REVIEW_UNAVAILABLE: preview again in this session");
     if (review) {
       reviews.delete(input.planDigest);
+      for (const [key, page] of storyboardPages) if (page.planDigest === input.planDigest) storyboardPages.delete(key);
       if (!input.approved) return { status: "cancelled", progress: "Review discarded. No edits applied.", next: null };
       for (const shot of review.request.plan.shots) await verifyLocalMediaSource(shot.sourceIdentity, extra.mcpReq.signal);
     }
