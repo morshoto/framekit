@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { validateRecoveryInputs } from './recovery-inputs.mjs';
-import { inspectCandidate } from './scope.mjs';
+import { assertDistributionMetadata, inspectCandidate } from './scope.mjs';
 
 function requireState(value, code) {
   if (!value) throw new Error('RECOVERY_' + code);
@@ -25,7 +25,7 @@ export function inspect(input, ref, io) {
 
 // Read metadata only. A matching record cannot certify the actual tarball
 // or its signatures. Those checks belong to the original Release workflow.
-export function registryState({tag,sha}, packument) {
+export function registryState({tag,sha}, packument, original) {
   const name = '@morshoto/framekit';
   const version = tag.slice(1);
   const latest = packument?.['dist-tags']?.latest;
@@ -37,6 +37,7 @@ export function registryState({tag,sha}, packument) {
   requireState(found?.name === name && found.version === version && found.gitHead === sha
     && /^sha512-[A-Za-z0-9+/]{86}==$/.test(found.dist?.integrity)
     && found.dist?.attestations?.provenance?.predicateType === 'https://slsa.dev/provenance/v1', 'CONFLICT');
+  assertDistributionMetadata(found, original, sha);
   return 'published';
 }
 
@@ -117,7 +118,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         failure = 'NPM_UNAVAILABLE';
         const { jsonRequest } = await import('./publication.mjs');
         const record = await jsonRequest('https://registry.npmjs.org/@morshoto%2Fframekit');
-        const npm = registryState(target,record);
+        const original = JSON.parse(execFileSync('git', ['show', target.sha + ':package.json'], { encoding: 'utf8' }));
+        const npm = registryState(target,record,original);
         output({npm});
         if (target.mode === 'verify-only' && npm !== 'published') throw new Error('RECOVERY_ABSENT');
       }

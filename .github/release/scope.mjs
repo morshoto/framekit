@@ -92,6 +92,12 @@ export function sourceInstructions(sha) {
   return `https://github.com/morshoto/framekit/tree/${sha}\npnpm install --frozen-lockfile\npnpm run build:package\n`;
 }
 
+export function assertDistributionMetadata(manifest, original, sha) {
+  for (const key of ['license', 'dependencies', 'optionalDependencies', 'peerDependencies']) {
+    if (!isDeepStrictEqual(manifest[key], original[key])) throw new Error(`npm: ${key} differs from ${sha}`);
+  }
+}
+
 export function assertArtifactPackage(archive, tag, sha, scope = 'artifact-only') {
   const tar = (...args) => execFileSync('tar', args, { encoding: 'utf8' });
   const files = tar('-tzf', archive).trimEnd().split('\n');
@@ -106,9 +112,7 @@ export function assertArtifactPackage(archive, tag, sha, scope = 'artifact-only'
   }
   const git = (...args) => execFileSync('git', args, { encoding: 'utf8' });
   const original = JSON.parse(git('show', sha + ':package.json'));
-  for (const key of ['license', 'dependencies', 'optionalDependencies', 'peerDependencies']) {
-    if (!isDeepStrictEqual(manifest[key], original[key])) throw new Error(`npm: ${key} differs from ${sha}`);
-  }
+  assertDistributionMetadata(manifest, original, sha);
   // Earlier release commits predate the packaged first edit and source notice.
   const sample = 'package/dist-package/first-edit/sample.mp4';
   const notice = 'package/dist-package/first-edit/manifest.json';
