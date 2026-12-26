@@ -1425,3 +1425,17 @@ test("overlapping supporting scenes share footage but adjacent cuts stay separat
   const plan = await runtime.planRoughCut({ scene: "prep", subject: "pour" });
   assert.deepEqual(plan.shots.map(s => s.range), [{ start: 1, end: 6 }, { start: 6, end: 8 }]);
 });
+
+test("visual clipping preserves source ticks and rejects contradictory clocks", async () => {
+  const { adapter, options, understanding } = await visualPlanFixture();
+  const tick = (value: number) => ({ value: String(value), timescale: "1000" });
+  const scenes = understanding.visual!.scenes;
+  Object.assign(scenes[0]!, { startTime: tick(0), durationTime: tick(2000) });
+  Object.assign(scenes[1]!, { startTime: tick(5000), durationTime: tick(2000) });
+  Object.assign(scenes[2]!, { startTime: tick(4000), durationTime: tick(2400) });
+  await options.semanticMediaIndexStore.save(understanding);
+  const plan = await new AgentVideoRuntime(adapter, options).planRoughCut({ range: { start: 0.011, end: 6 } });
+  assert.deepEqual(plan.shots.map(s => s.range), [
+    { start: 0.011, end: 2, startTime: tick(11), durationTime: tick(1989) },
+  ]);
+});
