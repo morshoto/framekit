@@ -1,3 +1,4 @@
+import { FfmpegMediaMetadataProbe } from "@framekit/headless-renderer";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
@@ -149,4 +150,79 @@ test("local review never sends images or authorizes a claimed agent origin", asy
   assert.deepEqual(plan.missingActions, ["pour", "serve"]);
   assert.ok(plan.nextAction);
   assert.equal(plan.reviewProposal, undefined);
+});
+
+test("frame pages pin sampling and expire without gaps, repeated extraction or native calls", async t => {
+  const { FrameReviews } = await import("../../../apps/mcp-server/src/frame-review.js");
+  const { HeadlessProjectService } = await import("@framekit/headless-application");
+  const { visualObservationFixture } = await import("@framekit/testkit");
+  const { visualFrameId } = await import("@framekit/runtime");
+  const { projectId, dir, base } = await fresh(t);
+  const projects = new HeadlessProjectService({ mediaProbe: new FfmpegMediaMetadataProbe(), directory: join(dir, "state", "projects") });
+  let now = Date.now();
+  let version = 1;
+  for (const count of [0, 1, 12, 13, 41]) {
+    let calls = 0;
+    const frames = new FrameReviews(projects, {
+      directory: join(dir, "fake"), sharing: "agent", now: () => now, identity: async () => String(version),
+      async discover(source, { signal }) {
+        signal.throwIfAborted();
+        calls++;
+        const evidence = visualObservationFixture(source.sourceDigest);
+        const { data, mimeType } = evidence.frames[0]!;
+        evidence.frames = Array.from({ length: count }, (_, start) => {
+          const bounds = { start, end: start + 1 };
+          return { ...bounds, data, mimeType, id: visualFrameId(evidence.sourceDigest, bounds, Buffer.from(data, "base64")) };
+        });
+        evidence.intervals = evidence.frames.map(({ id, start, end }) => ({ ...evidence.intervals[0]!, frameId: id, start, end }));
+        evidence.provider.maxFrames = 48;
+        evidence.provider.version = String(version);
+        evidence.coverage = { frames: count, ranges: count ? [{ start: 0, end: count }] : [] };
+        if (!count) evidence.status = "unavailable";
+        return { ...evidence, limitations: ["Test coverage only"] };
+      },
+    });
+    const read = async (cursor?: string, signal = new AbortController().signal) =>
+      (await frames.review(projectId, { ...base, cursor }, signal)).metadata;
+    const ids = new Set<string>();
+    let next: string | undefined;
+    let first: string | undefined;
+    do {
+      const page = await read(next);
+      assert.ok("frames" in page);
+      assert.equal(page.total, count);
+      assert.equal(page.frames.length, Math.min(12, count - ids.size));
+      for (const frame of page.frames) {
+        assert.ok(!ids.has(frame.id));
+        ids.add(frame.id);
+      }
+      next = "nextCursor" in page ? page.nextCursor : undefined;
+      first ??= next;
+    } while (next);
+    assert.equal(ids.size, count);
+    assert.equal(calls, 1);
+    await assert.rejects(read(undefined, AbortSignal.abort()), { name: "AbortError" });
+    if (first) {
+      version++;
+      await assert.rejects(read(first), /VISUAL_STALE/);
+      assert.equal(calls, 2);
+      now += 900_000;
+      await assert.rejects(read(first), /VISUAL_EXPIRED/);
+    }
+  }
+});
+
+test("timeouts cannot issue fabricated evidence or become cached successful coverage", async t => {
+  const { FrameReviews } = await import("../../../apps/mcp-server/src/frame-review.js");
+  const { HeadlessProjectService } = await import("@framekit/headless-application");
+  const { projectId, dir, base } = await fresh(t);
+  const projects = new HeadlessProjectService({ mediaProbe: new FfmpegMediaMetadataProbe(), directory: join(dir, "state", "projects") });
+  let calls = 0;
+  const frames = new FrameReviews(projects, { directory: dir, sharing: "agent",
+    async discover() { calls++; throw new DOMException("private-path", "TimeoutError"); } });
+  for (let i = 0; i < 2; i++) {
+    await assert.rejects(frames.review(projectId, base, new AbortController().signal),
+      error => error instanceof Error && /^VISUAL_TIMEOUT:/.test(error.message) && !/private/.test(error.message));
+  }
+  assert.equal(calls, 2);
 });
