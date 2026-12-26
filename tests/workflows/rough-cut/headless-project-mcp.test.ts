@@ -960,6 +960,12 @@ test("headless media search returns both registered same-name sources through pr
     await generateSegmentedSource(paths[0]!, [{ color: "red", duration: 1 }], 440);
     await generateSegmentedSource(paths[1]!, [{ color: "blue", duration: 1 }], 660);
     ({ client, transport } = await connectProductionClient(here, environment));
+    for (const guidance of [client.getInstructions() ?? "", await readFile("plugins/framekit/skills/framekit/SKILL.md", "utf8")]) {
+      assert.match(guidance, /headless\.media\.search/);
+      assert.match(guidance, /guided\.sources/);
+      assert.match(guidance, /editor\.native\.media\.search/);
+      assert.match(guidance, /live Browser/i);
+    }
     const created = payload(await client.callTool({ name: "headless.project.create", arguments: { timeline: emptyTimeline() } }));
     const projectId = created.timeline.project.id;
     const first = payload(await client.callTool({ name: "headless.media.register", arguments: { projectId, sourcePath: paths[0], expectedRevision: created.timeline.revision } }));
