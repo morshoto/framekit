@@ -3361,6 +3361,30 @@ test("inferred rough-cut ranges align duration to the sequence frame grid", asyn
     assert.deepEqual(preview.after.timeline.sequence.occurrences[0]?.durationTime, { value: "23", timescale: "30" });
     assert.deepEqual(preview.provenance[0]?.sourceRange.durationTime, { value: "23", timescale: "30" });
 
+    // 24 fps source starts can snap earlier or later on the 30 fps export grid.
+    const visualRequest = (start: number, end: number, exact = false) => {
+      const request = makeRequest({ start, end });
+      if (exact) Object.assign(request.plan.shots[0]!.range, {
+        startTime: { value: String(Math.round(start * 1000)), timescale: "1000" },
+        durationTime: { value: String(Math.round((end - start) * 1000)), timescale: "1000" },
+      });
+      Object.assign(request.plan.shots[0]!, { visualEvidence: {
+        kind: "scene", id: "measured", analyzer: { id: "fixture", provider: "fixture" }, confidence: 0.9,
+      } });
+      return request;
+    };
+    for (const [start, end] of [[0.04, 0.22], [0.08, 0.19]] as const) {
+      for (const exact of [false, true]) {
+        const result = await service.previewRoughCut(visualRequest(start, end, exact));
+        const shot = result.provenance[0]!.sourceRange;
+        const exportedStart = Math.round(shot.start * 30) / 30;
+        const duration = rationalSeconds(shot.durationTime!);
+        assert.ok(shot.start >= start && shot.end <= end && duration > 0);
+        assert.ok(exportedStart >= start && exportedStart + duration <= end + 1e-10);
+      }
+    }
+    await assert.rejects(service.previewRoughCut(visualRequest(0.08, 0.12)), /HEADLESS_ROUGH_CUT_RANGE_INVALID/);
+
     // 24 fps and 24000/1001 fps share a frame only every 41.7 seconds.
     // A short valid range must not be rounded to that common interval.
     const fractionalTimeline = emptyTimeline();
