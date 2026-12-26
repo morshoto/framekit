@@ -3373,6 +3373,9 @@
       "\"source-only post-write analysis cannot verify an occurrence gain edit\""
     ],
     "tests/integration/semantic-media.test.ts": [
+      "\"unverified project labels cannot reach rough cuts through inactive records\"",
+      "\"failed speech retries independently while visual configuration changes\"",
+      "\"index publication recovers a dead owner without stealing a live lock\"",
       "\"visual restart distinguishes sampling policies and retains independent metadata\"",
       "\"visual cache rejects legacy, partial, mixed and unverifiable records\"",
       "\"failed, empty and short visual refreshes never become warm hits\"",

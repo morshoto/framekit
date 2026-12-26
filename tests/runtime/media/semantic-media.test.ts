@@ -1435,3 +1435,62 @@ test("contradictory visual observations cannot be replayed as complete", async (
     assert.equal(result.visual?.scenes[0]?.label, "fresh");
   }
 });
+
+test("unverified project labels cannot reach rough cuts through inactive records", async () => {
+  const { adapter } = semanticFixture();
+  const entry = await new AgentVideoRuntime(adapter, { visualAnalyzer: labeledVisual("stale") }).understandMedia(visualId);
+  for (const status of [undefined, "available", "unavailable"] as const) {
+    adapter.replaceMedia({ visual: entry.visual, semantic: entry.semantic,
+      analysis: status ? [{ capability: "visual", status }] : undefined });
+    const runtime = new AgentVideoRuntime(adapter);
+    assert.equal((await runtime.indexMedia({ scene: "stale" })).length, 0);
+    assert.equal((await runtime.planRoughCut({ scene: "stale" })).shots.length, 0);
+  }
+});
+
+test("failed speech retries independently while visual configuration changes", async () => {
+  const { adapter } = semanticFixture();
+  const store = new InMemorySemanticMediaIndexStore();
+  const metadata = new FixtureMetadataAnalyzer();
+  let speechCalls = 0, metadataCalls = 0;
+  const open = (policy: string) => new AgentVideoRuntime(adapter, {
+    semanticMediaIndexStore: store, visualAnalyzer: labeledVisual(policy, policy),
+    speechAnalyzer: { async analyze() { speechCalls++; throw new Error("offline"); } },
+    metadataAnalyzer: { descriptor: metadata.descriptor, async analyze(input) {
+      if (++metadataCalls > 1) throw new Error("unavailable");
+      return metadata.analyze(input);
+    } },
+  });
+  await open("first").understandMedia(visualId);
+  const refreshed = await open("second").understandMedia(visualId);
+  assert.equal(speechCalls, 2);
+  assert.equal(metadataCalls, 1);
+  assert.equal(refreshed.semantic.environments[0]?.value, "studio");
+  assert.equal(refreshed.semantic.scenes[0]?.value, "second");
+});
+
+test("index publication recovers a dead owner without stealing a live lock", async (t) => {
+  const { mkdir, writeFile, readFile, unlink } = await import("node:fs/promises");
+  const { spawnSync } = await import("node:child_process");
+  const directory = await mkdtemp(join(tmpdir(), "visual-owner-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, "index.json");
+  const lock = path + ".lock";
+  await mkdir(lock);
+  const owner = (pid: number) => join(lock, pid + "-e448189a-48fd-4469-b720-35b297697222");
+  const child = spawnSync(process.execPath, ["-e", ""]);
+  assert.equal(child.status, 0);
+  await writeFile(owner(child.pid), "");
+  const store = new JsonSemanticMediaIndexStore(path);
+  const entry = await new AgentVideoRuntime(semanticFixture().adapter).understandMedia(visualId);
+  await store.save(entry);
+  await mkdir(lock);
+  await writeFile(owner(process.pid), "");
+  const original = await readFile(path, "utf8");
+  const pending = store.save({ ...entry, mediaId: "another" });
+  await new Promise(resolve => setTimeout(resolve, 60));
+  assert.equal(await readFile(path, "utf8"), original);
+  await unlink(owner(process.pid));
+  await pending;
+  assert.equal((await store.list()).length, 2);
+});
