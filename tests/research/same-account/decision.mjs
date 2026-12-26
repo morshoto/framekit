@@ -33,6 +33,7 @@ export function decide(request, evidence, tick) {
 // Independently pinned First Light fixture. Changing compiler output requires review.
 export const firstLightScope = Object.freeze({
   ...scope,
+  builds: JSON.stringify(['fixture-mcp', 'extension', 'editor']),
   searchV2Fingerprint: '81c301cfba9ac521589710a7c8ee9c9c9846ff823f295b371c953fc7b3ad8207',
   publishV3Fingerprint: 'a866a1010cb2c3387aa9a0f8dbcdf062e70e022b444a3b818fcdcf1f11d66731',
   xmlDigest: 'a4024313a325259bd64fe22dc9334bb6a066daaa5f0169abe56c027315b5b676',

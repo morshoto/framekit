@@ -13,12 +13,12 @@ import { firstLightScope, proof } from './decision.mjs';
 import { makeReceiver } from './receiver.mjs';
 import { effectGate } from './experiment.mjs';
 
-const request = Object.freeze({
+export const request = Object.freeze({
   job: 'fixture-job', operation: 'fixture-operation', attemptId: 'fixture-attempt', simulate: true,
   destination: 'file:///fixtures/Review.fcpbundle', event: 'Morning Ritual', project: 'First Light',
 });
 
-function fakeReceiver(root, fault) {
+export function fakeReceiver(root, fault) {
   const { destination, xmlDigest } = firstLightScope;
   const receiver = makeReceiver(destination, xmlDigest);
   const escaped = [];
@@ -53,7 +53,7 @@ function fakeReceiver(root, fault) {
   };
 }
 
-function start(root, receiver, fault) {
+export function start(root, receiver, fault, modify = () => {}) {
   const snapshot = structuredClone(observation);
   const consent = { scope: firstLightScope, operation: 'fixture-operation', attemptId: 'fixture-attempt',
     expiresAt: Date.now() + 60000 };
@@ -63,6 +63,7 @@ function start(root, receiver, fault) {
     evidence: fault === 'missing' ? undefined : { ...proof, scope: firstLightScope, continuous: fault !== 'both' },
     tick: () => fault === 'expired' ? proof.until : proof.from, consent: fault === 'no-consent' ? undefined : consent,
   };
+  modify(environment, snapshot);
   const client = session(root, { ...request, simulate: fault !== 'local',
     destination: fault === 'request' ? 'file:///fixtures/Other.fcpbundle' : request.destination }, environment);
   if (fault === 'xml') appendFileSync(join(root, 'review.fcpxml'), ' ');
@@ -159,7 +160,9 @@ export async function benchmark(fault) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [, , root, fault] = process.argv;
-  if (fault === 'status') {
+  if (fault === 'approve') {
+    start(root, fakeReceiver(root), fault, e => { e.consent.expiresAt = Number(process.argv[4]); });
+  } else if (fault === 'status') {
     const { trace, attempt, diagnostics } = session(root, JSON.parse(readFileSync(0, 'utf8')));
     process.stdout.write(JSON.stringify({ trace, phase: attempt.phase, next: attempt.nextAction, diagnostics }));
   } else {

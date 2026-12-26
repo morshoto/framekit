@@ -42,3 +42,86 @@ for (const [scenario, expected] of Object.entries(scenarios)) {
   });
 }
 test('unknown scenarios cannot simulate', () => assert.rejects(benchmark('unknown'), /UNKNOWN_SCENARIO/));
+
+import { fork } from 'node:child_process';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { start, fakeReceiver } from '../../research/same-account/benchmark.mjs';
+
+function store(t) {
+  const root = mkdtempSync(join(tmpdir(), 'resume-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  writeFileSync(join(root, 'search'), JSON.stringify({ version: 2, query: 'private-query' }));
+  writeFileSync(join(root, 'publish'), JSON.stringify({ version: 3, token: 'private-token' }));
+  return root;
+}
+function noDispatch(root, receiver) {
+  assert.equal(receiver.observe().opens, 0);
+  assert.ok(!readdirSync(root).some(name => readFileSync(join(root, name),'utf8').includes('dispatch-claimed')));
+}
+for (const change of [{ mcpBuild: 'fixture', extensionBuild: 'mcp-extension' },
+  { editorBuild: undefined }, { extensionBuild: ['extension'] }]) {
+  test('reject changed or malformed builds ' + JSON.stringify(change), async t => {
+    const root = store(t);
+    const receiver = fakeReceiver(root);
+    const c = start(root, receiver, 'eligible', e => Object.assign(e.builds, change));
+    if (c.delivery) await c.delivery.execute(c.binding, c.attemptId);
+    noDispatch(root, receiver);
+    assert.ok(c.diagnostics.newOperation.reasons.includes('build-mismatch'));
+  });
+}
+for (const mode of ['local','no-consent']) {
+  test('approve after ' + mode, async t => {
+    const root = store(t);
+    const receiver = fakeReceiver(root);
+    start(root, receiver, mode);
+    const c = start(root, receiver);
+    assert.equal((await c.delivery.execute(c.binding, c.attemptId)).phase, 'acknowledged');
+    assert.equal(receiver.observe().opens, 1);
+  });
+}
+
+for (const fault of ['xml','corrupt','media','parent','occupied','symlink','approval','manifest']) {
+  test('resume rejects ' + fault + ' without replacement', t => {
+    const root = store(t);
+    const receiver = fakeReceiver(root);
+    start(root, receiver, 'local');
+    const stage = join(root, 'review.fcpxml');
+    if (fault === 'xml') writeFileSync(stage, readFileSync(stage, 'utf8').replaceAll('First Light','Second'));
+    if (fault === 'corrupt') writeFileSync(stage, Buffer.from([255]));
+    if (fault === 'symlink') {
+      const copy = join(root,'copy');
+      writeFileSync(copy, readFileSync(stage));
+      rmSync(stage);
+      symlinkSync(copy, stage);
+    }
+    if (fault === 'approval') writeFileSync(join(root,'approval'), JSON.stringify({ binding: { jobId: 'other' } }));
+    if (fault === 'manifest') writeFileSync(join(root,'preparation'), 'other');
+    const before = () => readdirSync(root).sort().map(name => [name, readFileSync(join(root,name))]);
+    const saved = before();
+    assert.throws(() => start(root, receiver, 'eligible', (_, snapshot) => {
+      if (fault === 'media') snapshot.media[0].identity = 'different';
+      if (fault === 'parent') snapshot.parentIdentity = 'replaced';
+      if (fault === 'occupied') snapshot.destinationState = 'occupied';
+    }));
+    assert.deepEqual(before(), saved);
+    noDispatch(root, receiver);
+  });
+}
+
+test('restart after preparation and concurrent identical approval', async t => {
+  const root = store(t);
+  start(root, fakeReceiver(root), 'no-consent');
+  const expires = String(Date.now() + 60000);
+  const run = () => new Promise((resolve, reject) => {
+    const child = fork(fileURLToPath(new URL('../../research/same-account/benchmark.mjs', import.meta.url)),
+      [root, 'approve', expires], { execArgv: ['--import','tsx'] });
+    child.on('error', reject);
+    child.on('exit', code => code === 0 ? resolve() : reject(Error('exit ' + code)));
+  });
+  await Promise.all([run(), run(), run()]);
+  assert.equal(start(root, fakeReceiver(root)).attempt.phase, 'approved');
+  noDispatch(root, fakeReceiver(root));
+});

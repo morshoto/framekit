@@ -1,4 +1,11 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { lstatSync } from 'node:fs';
+import { publish, readRegular } from './staged.mjs';
+
+const existsSync = path => !!lstatSync(path, { throwIfNoEntry: false });
+function buildKey(builds) {
+  const tuple = [builds?.mcpBuild, builds?.extensionBuild, builds?.editorBuild];
+  return tuple.every(value => typeof value === 'string' && value.trim()) ? JSON.stringify(tuple) : '';
+}
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { destinationTimelineDigest, validateDestinationFcpxml } from '@framekit/final-cut/fcpxml';
@@ -10,7 +17,7 @@ import { diagnoseRecovery } from '../../../apps/mcp-server/src/tools/recovery-di
 import { decideFirstLight, firstLightScope } from './decision.mjs';
 
 function history(root) {
-  const fingerprint = name => digest(readFileSync(join(root, name)));
+  const fingerprint = name => digest(readRegular(join(root, name)));
   return {
     search: existsSync(join(root, 'search')) ? { fingerprint: fingerprint('search'), observation: 'unknown' } : undefined,
     publish: existsSync(join(root, 'publish')) ? { fingerprint: fingerprint('publish'), job: 'ambiguous' } : undefined,
@@ -22,7 +29,7 @@ function scoped(binding) {
     searchV2Fingerprint: binding.searchFingerprint, publishV3Fingerprint: binding.publishFingerprint,
     job: binding.jobId, xmlDigest: binding.xmlDigest, manifestDigest: binding.manifestDigest,
     destination: binding.destinationUrl, parent: binding.parentIdentity, event: binding.event, project: binding.project,
-    builds: [binding.mcpBuild, binding.extensionBuild, binding.editorBuild].join('-'),
+    builds: buildKey(binding),
     focus: binding.focusChanges.join(), readback: binding.readbackScope.join(), epoch: binding.enforcementEpoch,
   };
 }
@@ -32,8 +39,11 @@ export function session(root, request, environment) {
   const trace = ['status'];
   const file = name => join(root, name);
   if (existsSync(file('approval'))) {
-    const { binding, attemptId } = JSON.parse(readFileSync(file('approval'), 'utf8'));
-    if (binding.jobId !== request.job) throw Error('DELIVERY_JOB_MISMATCH');
+    const { binding, attemptId } = JSON.parse(readRegular(file('approval')).toString());
+    if (binding.jobId !== request.job || [
+      [request.operation, binding.operationId], [request.attemptId, attemptId], [request.destination, binding.destinationUrl],
+      [request.event, binding.event], [request.project, binding.project],
+    ].some(([given, saved]) => given !== undefined && given !== saved)) throw Error('DELIVERY_JOB_MISMATCH');
     const passive = new SingleUseDelivery(root, { readbackAuthority: () => ({ eligible: false }) });
     const attempt = passive.status(binding, attemptId);
     trace.push('history');
@@ -49,7 +59,7 @@ export function session(root, request, environment) {
   const timeline = firstLight();
   const initial = observe();
   const { manifest, manifestSha256, xml } = reference(initial);
-  const build = [builds.mcpBuild, builds.extensionBuild, builds.editorBuild].join('-') === firstLightScope.builds
+  const build = buildKey(builds) === firstLightScope.builds
     ? 'aligned' : 'mismatch';
   if (request.destination !== manifest.destinationUrl || request.event !== manifest.event.name ||
       request.project !== manifest.project.name) {
@@ -67,12 +77,14 @@ export function session(root, request, environment) {
     return result.status === 'validated';
   };
   validate(Buffer.from(xml), initial, false);
-  writeFileSync(stage, xml, { flag: 'wx' });
+  publish(file('preparation'), JSON.stringify([request.job, request.operation, request.attemptId, manifestSha256]));
+  validate(publish(stage, xml), initial, false);
   const { attemptId } = request;
   const binding = {
     jobId: request.job, operationId: request.operation, generation: 1,
     searchFingerprint: records.search?.fingerprint, publishFingerprint: records.publish?.fingerprint,
-    ...builds, enforcementEpoch: environment.epoch,
+    mcpBuild: builds?.mcpBuild, extensionBuild: builds?.extensionBuild, editorBuild: builds?.editorBuild,
+    enforcementEpoch: environment.epoch,
     xmlDigest: manifest.xmlSha256, manifestDigest: manifestSha256,
     mediaDigests: manifest.media.map(media => media.sha256), destinationUrl: manifest.destinationUrl,
     parentIdentity: manifest.parentIdentity, event: manifest.event.name, project: manifest.project.name,
@@ -82,7 +94,7 @@ export function session(root, request, environment) {
   const eligibility = decideFirstLight(scope, evidence, tick());
   const diagnostics = attempt => diagnoseRecovery({
     ...records, scope, eligibility, now: tick(), build,
-    console: 'unlocked', local: { retrieve: digest(readFileSync(stage)) === binding.xmlDigest ? 'ready' : 'blocked',
+    console: 'unlocked', local: { retrieve: digest(readRegular(stage)) === binding.xmlDigest ? 'ready' : 'blocked',
       xmlGeneration: 'ready' }, // proven by compilation and independent comparison above
     ...attempt && { attempt, attemptId, operationId: binding.operationId, jobId: binding.jobId, owner: 'current' },
   });
@@ -95,15 +107,16 @@ export function session(root, request, environment) {
   const authority = () => {
     const latest = history(root);
     const snapshot = observe();
-    const current = { ...binding, ...builds, searchFingerprint: latest.search?.fingerprint,
+    const current = { ...binding, mcpBuild: environment.builds?.mcpBuild, editorBuild: environment.builds?.editorBuild,
+      extensionBuild: environment.builds?.extensionBuild, enforcementEpoch: environment.epoch, searchFingerprint: latest.search?.fingerprint,
       publishFingerprint: latest.publish?.fingerprint, destinationUrl: snapshot.destinationUrl,
       parentIdentity: snapshot.parentIdentity, mediaDigests: snapshot.media.map(m => m.sha256) };
-    return { binding: current, eligible: decideFirstLight(scoped(current), evidence, tick()).eligibility === 'simulation-only' };
+    return { binding: current, eligible: decideFirstLight(scoped(current), environment.evidence, tick()).eligibility === 'simulation-only' };
   };
   receiver.activate(() => authority().eligible);
   const sender = () => new SingleUseDelivery(root, {
     async preflight() {
-      const bytes = readFileSync(stage);
+      const bytes = readRegular(stage);
       validate(bytes, observe(), receiver.controlled());
       return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
     },
@@ -120,8 +133,9 @@ export function session(root, request, environment) {
     },
   });
   const delivery = sender();
-  writeFileSync(file('approval'), JSON.stringify({ binding, attemptId }), { flag: 'wx' });
+  if (!Number.isSafeInteger(binding.expiresAt) || binding.expiresAt <= Date.now()) throw Error('DELIVERY_APPROVAL_EXPIRED');
   delivery.prepare(binding, attemptId);
+  publish(file('approval'), JSON.stringify({ binding, attemptId }));
   delivery.approve(binding, attemptId);
   return { trace, diagnostics, delivery, sender, binding, attemptId };
 }
