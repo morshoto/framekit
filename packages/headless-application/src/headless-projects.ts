@@ -1632,7 +1632,7 @@ function alignInferredRoughCutRange(
   sequenceFrameDuration: TimelineIr["sequence"]["frameDuration"],
   visual: boolean,
 ): RoughCutPlan["shots"][number]["range"] {
-  if (range.startTime !== undefined || range.durationTime !== undefined
+  if ((!visual && (range.startTime !== undefined || range.durationTime !== undefined))
     || !Number.isFinite(range.start) || !Number.isFinite(range.end) || range.end <= range.start) {
     return structuredClone(range);
   }
@@ -1642,23 +1642,30 @@ function alignInferredRoughCutRange(
     return structuredClone(range);
   }
   const sourceFrameDuration = { value: frameRate.timescale, timescale: frameRate.value };
-  let startTime = nearestFrameTime(secondsToRational(range.start), sourceFrameDuration);
-  // A nearest-frame cut can include footage outside a timed visual observation.
+  const lower = range.startTime ?? secondsToRational(range.start);
+  let startTime = nearestFrameTime(lower, sourceFrameDuration);
+  // Both the canonical source start and the FCPXML sequence-grid start must be inside the observation.
   if (visual && rationalSeconds(startTime) < range.start) startTime = addRationalTimes(startTime, sourceFrameDuration);
-  const sourceEndTime = nearestFrameTime(secondsToRational(range.end), sourceFrameDuration);
-  let durationTime = nearestFrameTime(subtractRationalTimes(sourceEndTime, startTime), sequenceFrameDuration);
-  if (visual) {
-    const available = subtractRationalTimes(secondsToRational(range.end), startTime);
-    durationTime = nearestFrameTime(available, sequenceFrameDuration);
-    if (rationalSeconds(addRationalTimes(startTime, durationTime)) > range.end) {
-      durationTime = subtractRationalTimes(durationTime, sequenceFrameDuration);
+  let exportedStartTime = nearestFrameTime(startTime, sequenceFrameDuration);
+  if (visual && rationalSeconds(exportedStartTime) < range.start) {
+    const nextExport = addRationalTimes(exportedStartTime, sequenceFrameDuration);
+    startTime = nearestFrameTime(nextExport, sourceFrameDuration);
+    if (rationalSeconds(startTime) < range.start
+      || compareRationalTimes(nearestFrameTime(startTime, sequenceFrameDuration), nextExport) < 0) {
+      startTime = addRationalTimes(startTime, sourceFrameDuration);
     }
+    exportedStartTime = nearestFrameTime(startTime, sequenceFrameDuration);
+  }
+  const latestStartTime = compareRationalTimes(startTime, exportedStartTime) >= 0 ? startTime : exportedStartTime;
+  const upper = range.startTime && range.durationTime
+    ? addRationalTimes(range.startTime, range.durationTime) : secondsToRational(range.end);
+  const sourceEndTime = visual ? upper : nearestFrameTime(upper, sourceFrameDuration);
+  const available = subtractRationalTimes(sourceEndTime, visual ? latestStartTime : startTime);
+  let durationTime = nearestFrameTime(available, sequenceFrameDuration);
+  if (visual && rationalSeconds(addRationalTimes(latestStartTime, durationTime)) > range.end) {
+    durationTime = subtractRationalTimes(durationTime, sequenceFrameDuration);
   }
   if (resource.metadata?.durationTime !== undefined) {
-    // The FCPXML compiler rounds source starts to the sequence grid. Bound
-    // both the canonical and exported ranges when that rounding moves later.
-    const exportedStartTime = nearestFrameTime(startTime, sequenceFrameDuration);
-    const latestStartTime = compareRationalTimes(startTime, exportedStartTime) >= 0 ? startTime : exportedStartTime;
     const available = subtractRationalTimes(resource.metadata.durationTime, latestStartTime);
     const maxDuration = floorFrameTime(available, sequenceFrameDuration);
     if (compareRationalTimes(durationTime, maxDuration) > 0) durationTime = maxDuration;
