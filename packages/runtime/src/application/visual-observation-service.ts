@@ -44,15 +44,17 @@ async function inspect(options: VisualObservationOptions) {
   const discovery = structuredClone(await options.discover(structuredClone(source)));
   const frames = validateVisualDiscovery(source, discovery);
   const current = binding(target, discovery);
-  const scope = observationDigest(current);
+  const { origin, ...evidence } = current;
   const coverage = { frames: discovery.coverage.frames, ranges: discovery.coverage.ranges.map(({ start, end }) => ({ start, end })) };
-  const manifest = observationDigest([scope, discovery.status, coverage, frames.map(item => item.interval)]);
+  // Reviewer identity authorizes a page, but must never create another slot for the same evidence.
+  const sampling = observationDigest([evidence, discovery.status, coverage, frames.map(item => item.interval)]);
+  const manifest = observationDigest([sampling, origin]);
   const recheck = async () => {
     await verifyLocalMediaSource(source);
     if (!isDeepStrictEqual(target, await options.load())) throw stale();
   };
   return { current, source, frames, manifest, coverage, discovery, recheck,
-    slot: (frameId: string) => observationDigest(["observation", manifest, frameId]) };
+    slot: (frameId: string) => observationDigest(["observation", sampling, frameId]) };
 }
 
 interface IssuedPage {
@@ -96,8 +98,8 @@ export class VisualObservationService {
       total: session.frames.length, status: discovery.status, coverage: session.coverage };
   }
 
-  private async bind(session: Session, input: VisualObservationInput, fresh: boolean) {
-    const page = await this.store.read(input.pageId) as IssuedPage | undefined;
+  private async bind(session: Session, input: VisualObservationInput, fresh: boolean, issuedPage?: IssuedPage) {
+    const page = issuedPage ?? await this.store.read(input.pageId) as IssuedPage | undefined;
     if (!page || observationDigest(page) !== input.pageId || page.manifest !== session.manifest
       || !page.frameIds.includes(input.frameId) || input.sourceDigest !== session.current.sourceDigest) throw stale();
     const issued = session.frames.find(item => item.frame.id === input.frameId);
@@ -130,6 +132,7 @@ export class VisualObservationService {
     return observation;
   }
 
+  /** Host only. The editor needs local source paths. Use planForReview at the sharing boundary. */
   async plan(actions: readonly string[]) {
     const session = await inspect(this.options);
     const observations: VisualObservation[] = [];
@@ -138,10 +141,20 @@ export class VisualObservationService {
       if (raw === undefined) continue;
       const input = parseVisualObservation(raw);
       if (input.frameId !== frame.id) throw stale();
+      const page = await this.store.read(input.pageId) as IssuedPage | undefined;
+      if (!page || observationDigest(page) !== input.pageId) throw stale();
+      if (page.manifest !== session.manifest) continue;
       // Expiry limits submissions. Accepted interpretations remain tied to the same current evidence.
-      observations.push((await this.bind(session, input, false)).observation);
+      observations.push((await this.bind(session, input, false, page)).observation);
     }
     await session.recheck();
     return planObservedActions(session.source, session.current.revision, observations, actions);
+  }
+
+  /** Allowlist fields for review. Do not forward editor source identities or analysis paths. */
+  async planForReview(actions: readonly string[]) {
+    const { revision, observations, missingActions, shots, warnings } = await this.plan(actions);
+    return { revision, observations, missingActions, warnings,
+      shots: shots.map(({ range, confidence, observation }) => ({ range, confidence, observation })) };
   }
 }
