@@ -41,6 +41,44 @@ Framekit v0.3.4 では Workflow Extension を配布していません。Final Cu
 
 プレビューを確認してから承認します。承認後に書き出しが止まった場合は、再試行する前に保存済みのリビジョンと出力を確認してください。
 
+## FFmpeg を新しい Mac で使う
+
+現行ソースからビルドした場合は、FFmpeg と ffprobe の数値バージョンをパッチまで揃えてください（8.x または 9.x）。Mac のサポート対象は Apple シリコンのネイティブ環境（`arm64`）です。macOS 26.5.1 と FFmpeg 9.1 で、新規の npm インストールと隔離したプロセス環境を使って確認しました。Linux `x64` の CI では 8.0.1 を使用しています。Intel Mac（`x64`）、Rosetta、Windows での実行は未検証です。下記の公開版 0.3.4 にはバージョンの照合機能がありません。
+
+[Homebrew](https://formulae.brew.sh/formula/ffmpeg) を使う場合は、必要に応じて自分で `brew install ffmpeg` を実行します。信頼できるツールが揃っている場合は、その bin ディレクトリを指定してください。npm でインストールしたディレクトリで、両方のツールとクライアントに渡すパスを確認します。
+
+```sh
+tools="$(brew --prefix ffmpeg)/bin"
+"$tools/ffmpeg" -version
+"$tools/ffprobe" -version
+env FFMPEG_BIN="$tools/ffmpeg" FFPROBE_BIN="$tools/ffprobe" \
+  ./node_modules/.bin/framekit doctor runtime --json
+```
+
+ヘッドレス実行時はツールごとに環境変数の指定を優先し、未設定の場合だけクライアントの `PATH` を使います。無効な指定も優先されます。GUI アプリはシェル設定を読み込まないことがあります。両方の**絶対パス**を起動環境に渡して再起動し、同じ環境で診断してください。GUI の入力欄ではシェル式が展開されない場合があります。Framekit が Homebrew の場所を推測したり、ツールをインストールしたり、プロファイルを書き換えたりすることはありません。
+
+- ターミナルでだけ成功する場合は、各ツールの `lookup` と `version` を比較します。`MEDIA_TOOL_VERSION_MISMATCH` が出たら、同じ配布物のペアを選びます。バージョンが不明または対象外なら、サポート対象のリリース版に切り替えて再診断します。
+- `FFMPEG_PERMISSION_DENIED` または `FFPROBE_PERMISSION_DENIED` が出たら、ファイルと親ディレクトリの実行権限を確認します。macOS の保護機能を維持したまま、信頼できる配布元から再インストールするか管理者に相談してください。
+- `MEDIA_TOOL_PAIR_OK` はバージョン表示の確認結果です。長い処理の前に短い無音動画で試してください。ローカルの映像解析には signalstats、metadata、showinfo フィルターと PNG エンコーダーが必要です。MP4 の例では libx264 と AAC も使います。
+
+**システム側のツールを使う理由**は、npm パッケージに動画処理用のバイナリを追加せずに済むためです。ビルド、ライセンス情報、更新は各配布元が提供します。再現用にバージョンとチェックサムを記録してください。同梱すればビルドは固定できますが、環境ごとにバイナリとライブラリが増え、出所と[ライセンスの確認](https://ffmpeg.org/legal.html)が必要になり、セキュリティ更新ごとに再配布が必要です。検証した Nix 版 9.1 は共有ライブラリを含む依存関係全体で約 226 MiB でした。容量はビルドにより異なります。
+
+### 任意のローカル解析
+
+無音動画のフレームを調べるだけなら解析用の環境変数は未設定のままで構いません。モデルも API キーも不要です。被写体などの意味を付けるには別のプロバイダーが必要です。次の例は同梱スクリプトを 1 プロセスだけで使います。必要な機能だけ選んでください。ヘッドレス側でパスを明示した場合も、プロバイダーの `PATH` に Python 3 と動画処理ツールを含めます。
+
+```sh
+runtime="$(npm root)/@morshoto/framekit/dist-package/apps/mcp-server/runtime"
+env PATH="$tools:$PATH" FRAMEKIT_AUDIO_ANALYZER="$runtime/ffmpeg-audio-backend.py" \
+  ./node_modules/.bin/framekit mcp --headless
+```
+
+- **音声**では素材のラウドネスと無音区間を測定します。一時ファイルは 1 チャンネルの 1 サンプルあたり 4 バイトで、48 kHz ステレオなら 1 分あたり約 23 MB です。正常終了時に一時ディレクトリを削除します。
+- **文字起こし**には MLX Whisper または OpenAI Whisper を入れた専用の Python 環境とローカルモデルを用意します。`FRAMEKIT_SPEECH_ANALYZER` に `$runtime/speech-analyzer-wrapper.mjs`、`FRAMEKIT_SPEECH_BACKEND` に `$runtime/whisper-speech-backend.py`、`FRAMEKIT_WHISPER_MODEL` にモデルの絶対パスを指定します。モデル用のディスク容量とメモリ、推論時間が必要です。モデル名を指定するとダウンロードが発生する場合があります。[バージョン指定と任意の VAD 設定](https://github.com/morshoto/framekit/blob/main/docs/getting-started.md)を参照してください。
+- **映像の意味解析**には、信頼できる[JSON コマンド](/ja/docs/configuration/)を別途用意します。`FRAMEKIT_VISUAL_ANALYZER` に実行ファイル、`FRAMEKIT_VISUAL_ANALYZER_VERSION` にそのリビジョン、`FRAMEKIT_VISUAL_ANALYZER_MODEL_ID` にモデルのリビジョンを指定します。明示したコマンドがローカルのフレーム抽出より優先されます。必要なストレージ、CPU、GPU、メモリはプロバイダーによって異なります。
+
+コマンドには素材の情報が渡ります。素材の読み取り、環境変数の継承、外部との通信が可能なため、実行前に確認してください。不要になったらプロセスを停止し、クライアントから該当の環境変数を外して再起動します。使わなくなった専用環境やモデルキャッシュだけを削除してください。プロジェクトの解析結果はディスク上に残る場合があります。
+
 ## 公開済みのサーバーでサンプルを試す
 
 macOS で Node.js 22、npm、curl、FFmpeg（libx264 と AAC）、ffprobe、ffplay を用意し、書き込み可能なフォルダで始めます。Framekit 0.3.4 にはサンプルが同梱されていないため、次のコマンドで特定のリビジョンから CC0 素材の抜粋とクライアントを新しいインストール先に取得します。クライアントはプレビューの前に素材をマニフェストと照合します。

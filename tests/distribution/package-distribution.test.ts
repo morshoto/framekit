@@ -183,6 +183,70 @@ test("published package contains the runnable Framekit CLI and MCP sources", asy
   assert.match(identity.commit ?? "", /^[0-9a-f]{40}$/);
 });
 
+test("isolated npm consumer qualifies GUI overrides and discovers silent video without optional providers",
+  { timeout: 180_000, skip: process.platform === "win32" }, async t => {
+    const directory = await mkdtemp(join(os.tmpdir(), "framekit-media-consumer-"));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const { archive, files } = await packageArtifact();
+    assert.ok(files.some(f => f.path === "dist-package/adapters/headless/typescript/src/ffmpeg-source-discovery.js"));
+    assert.ok(!files.some(f => /\/(ffmpeg|ffprobe)(\.exe)?$/.test(f.path)));
+    await exec("npm", ["install", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund", archive], { cwd: directory });
+    const root = join(directory, "node_modules/@morshoto/framekit");
+    const home = join(directory, "clean");
+    await mkdir(home);
+    const env = { HOME: home, PATH: home };
+    const doctor = async (overrides: Record<string, string>, exit: number) => {
+      const result = await exec(process.execPath, [join(root, "bin/framekit.mjs"), "doctor", "runtime", "--json"],
+        { cwd: directory, env: { ...env, ...overrides }, timeout: 8000 })
+        .then(({ stdout }) => ({ stdout, code: 0 }), error => ({ stdout: error.stdout, code: error.code }));
+      assert.equal(result.code, exit, result.stdout);
+      assert.ok(!result.stdout.includes(directory));
+      const report = JSON.parse(result.stdout);
+      assert.equal(report.ready, exit === 0);
+      return Object.fromEntries(report.checks.map((item: { id: string }) => [item.id, item]));
+    };
+    const unavailable = await doctor({}, 1);
+    assert.equal(unavailable["media-tool-pair"].code, "MEDIA_TOOL_PAIR_UNAVAILABLE");
+    assert.equal(unavailable.ffprobe.code, "FFPROBE_UNAVAILABLE");
+    const lookup = async (tool: string) => (await exec("/bin/sh", ["-c", 'command -v "$1"', "sh", tool])).stdout.trim();
+    const tools = { FFMPEG_BIN: await lookup("ffmpeg"), FFPROBE_BIN: await lookup("ffprobe") };
+    const configured = await doctor(tools, 0);
+    assert.equal(configured.ffmpeg.lookup, "override");
+    assert.equal(configured.ffmpeg.version, configured.ffprobe.version);
+    assert.equal(configured["media-tool-pair"].code, "MEDIA_TOOL_PAIR_OK");
+    const fake = join(directory, "other-probe");
+    await writeFile(fake, '#!/bin/sh\necho "ffprobe version 8.99.9"\n', { mode: 0o755 });
+    assert.equal((await doctor({ ...tools, FFPROBE_BIN: fake }, 1))["media-tool-pair"].code, "MEDIA_TOOL_VERSION_MISMATCH");
+    const analyzer = join(directory, "unused-analyzer");
+    await writeFile(analyzer, '#!/bin/sh\necho called > "$HOME/called"\nexit 1\n', { mode: 0o755 });
+    const optional = { FRAMEKIT_AUDIO_ANALYZER: analyzer, FRAMEKIT_SPEECH_ANALYZER: analyzer };
+    const selected = await doctor({ ...tools, ...optional, FRAMEKIT_VISUAL_ANALYZER: analyzer }, 0);
+    for (const id of ["visual", "audio", "speech"]) assert.equal(selected[id + "-analyzer"].required, false);
+
+    const source = join(directory, "silent.mp4");
+    await exec(tools.FFMPEG_BIN, ["-v", "error", "-f", "lavfi", "-i", "color=red:s=96x64:r=10:d=1",
+      "-threads", "1", source], { env });
+    const script = join(directory, "consumer.mjs");
+    await writeFile(script, `
+      import assert from "node:assert/strict";
+      import { discoverSourceIntervals } from "./node_modules/@morshoto/framekit/dist-package/adapters/headless/typescript/src/index.js";
+      const source = { mediaId: "silent", source: process.argv[2], sourceDigest: process.argv[3] };
+      if (process.env.FRAMEKIT_VISUAL_ANALYZER) {
+        await assert.rejects(discoverSourceIntervals(source), /EXTERNAL_PROVIDER_SELECTED/);
+      } else {
+        const result = await discoverSourceIntervals(source);
+        assert.equal(result.metadata.hasAudio, false);
+        assert.equal(result.coverage.frames, 10);
+        assert.ok(result.frames[0].data.startsWith("iVBOR"));
+      }
+    `);
+    const digest = createHash("sha256").update(await readFile(source)).digest("hex");
+    for (const providers of [{}, optional, { FRAMEKIT_VISUAL_ANALYZER: analyzer }]) {
+      await exec(process.execPath, [script, source, digest], { cwd: directory, env: { ...env, ...tools, ...providers } });
+    }
+    assert.deepEqual(await readdir(home), []);
+  });
+
 test("clean package analyzes registered headless media with configured providers", { timeout: 180_000 }, async () => {
   const directory = await mkdtemp(join(os.tmpdir(), "framekit-package-analysis-"));
   let client: Client | undefined; let transport: StdioClientTransport | undefined;
