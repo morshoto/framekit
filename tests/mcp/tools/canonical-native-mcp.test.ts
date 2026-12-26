@@ -1547,6 +1547,7 @@ test("publish reservation excludes edits and permits verification of only the sa
     assert.ok(verified);
     assert.equal(verified.isError ?? false, false, textFrom(verified));
     const result = JSON.parse(textFrom(verified));
+    assert.equal(deliveryMetadata(verified)?.verificationRequired, false);
     assert.equal(result.nextAction, "none");
     assert.equal(result.retryable, false);
     assert.equal(result.recoveryReservation.reason, "native-quiescence-unproven");
@@ -2920,12 +2921,19 @@ test("approved publish preflight runs before reservation and respects retained o
   });
   try {
     const execute = () => client.callTool({ name: "artifact.publish.execute", arguments: { jobId: job.jobId, confirm: true } });
-    assert.match(textFrom(await execute()), /FINAL_CUT_PUBLISH_STATE_UNAVAILABLE/);
+    const refusal = await execute();
+    assert.match(textFrom(refusal), /FINAL_CUT_PUBLISH_STATE_UNAVAILABLE/);
+    assert.deepEqual(refusal._meta?.["framekit/delivery"], {
+      phase: "preflight", dispatchCertainty: "not-sent", nextAction: "correct-and-reapprove",
+      retryScope: "same-job-after-gates", verificationRequired: false, jobId: job.jobId,
+    });
     assert.equal(checks, 1);
     await guard.assertClear();
     assert.equal(publisher.getPublishJob(job.jobId).state, "awaiting-confirmation");
     const held = await guard.beginNative("native.publish.direct");
-    assert.match(textFrom(await execute()), /FINAL_CUT_CANONICAL_RECOVERY_REQUIRED/);
+    const retained = await execute();
+    assert.match(textFrom(retained), /FINAL_CUT_CANONICAL_RECOVERY_REQUIRED/);
+    assert.equal(deliveryMetadata(retained)?.nextAction, "inspect");
     assert.equal(checks, 1);
     await held.release();
   } finally {
@@ -3099,5 +3107,88 @@ for (const scenario of ["unavailable", "delivered", "unopened"]) {
       if (!owner) assert.equal((await execute(session, true)).isError, true);
       assert.equal(deliveries, acknowledged ? 1 : 0);
     }
+  });
+}
+
+function deliveryMetadata(response: Awaited<ReturnType<Client["callTool"]>>) {
+  const value = response._meta?.["framekit/delivery"];
+  assert.ok(value && typeof value === "object", "missing delivery guidance");
+  return value as Record<string, unknown>;
+}
+
+function latch() {
+  let resolve!: () => void;
+  const promise = new Promise<void>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+for (const scenario of ["disconnect", "cancel", "delayed", "dialog", "opening", "missing"] as const) {
+  test(`delivery contract retains one dispatch after ${scenario}`, async t => {
+    const dir = await mkdtemp(join(tmpdir(), "delivery-"));
+    const jobId = "publish-job-delivery";
+    let dispatches = 0;
+    const started = latch();
+    const release = latch();
+    const settled = latch();
+    const job = { jobId, state: "verification-pending", nextAction: "retry", retryable: true,
+      sourceTransactionId: "headless-rough-cut:fixture",
+      error: { code: scenario === "dialog" ? "FINAL_CUT_IMPORT_BLOCKED" : "DISCONNECTED", message: "Inspect target" } };
+    const projectPublisher = {
+      isAvailable: () => false,
+      getPublishJob: () => ({ jobId, state: dispatches ? job.state : "awaiting-confirmation" }),
+      loadPublishJob: async () => {
+        if (scenario === "missing") throw new Error("PUBLISH_JOB_NOT_FOUND: no checkpoint");
+        return job;
+      },
+      executePublishJob: async () => {
+        dispatches++;
+        started.resolve();
+        await release.promise;
+        settled.resolve();
+        if (scenario === "disconnect") throw new Error("DISCONNECTED: sender lost");
+        if (scenario === "delayed" || scenario === "opening") Object.assign(job, {
+          delivery: { status: "dispatched" }, handoff: { automaticOpening: scenario === "opening" },
+          error: scenario === "opening" ? { code: "FINAL_CUT_PUBLISH_OPEN_TIMEOUT", message: "Inspect target" } : undefined,
+        });
+        return job;
+      },
+    } as unknown as FinalCutProjectPublisher;
+    const { client, server } = await connect(createRuntime([]), {
+      projectPublisher, canonicalRecovery: new FileCanonicalRecoveryGuard(join(dir, "guard.json")),
+    });
+    t.after(async () => { release.resolve(); await client.close(); await server.close(); await rm(dir, { recursive: true, force: true }); });
+    const controller = new AbortController();
+    const request = { name: "artifact.publish.execute", arguments: { jobId, confirm: true } };
+    const pending = client.callTool(request, undefined, { signal: controller.signal });
+    await started.promise;
+    const status = () => client.callTool({ name: "artifact.publish.status", arguments: { jobId } });
+    if (scenario === "cancel") {
+      controller.abort();
+      await assert.rejects(pending);
+    }
+    const early = await status();
+    release.resolve();
+    await settled.promise;
+    const response = scenario === "cancel" ? undefined : await pending;
+    assert.equal(deliveryMetadata(early)?.retryScope, "observation-only");
+    const observed = await status();
+    const guidance = deliveryMetadata(observed);
+    assert.equal(guidance.jobId, jobId);
+    assert.equal(guidance.dispatchCertainty, ["opening", "delayed"].includes(scenario) ? "acknowledged" : "unknown");
+    assert.equal(guidance.phase, scenario === "dialog" ? "dialog" : scenario === "opening" ? "opening"
+      : scenario === "delayed" ? "verification" : "dispatch");
+    assert.equal(guidance.retryScope, "observation-only");
+    if (scenario === "missing") assert.match(textFrom(observed), /PUBLISH_JOB_NOT_FOUND/);
+    else {
+      // Text-only v1 client ignores metadata and follows the original job fields.
+      const { nextAction, retryable, next } = JSON.parse(textFrom(observed));
+      assert.equal(retryable, false);
+      assert.equal(nextAction, guidance.nextAction);
+      if (scenario === "opening") assert.equal(next.tool, "editor.native.recovery.evidence.inspect");
+      if (scenario === "delayed") assert.equal(nextAction, "confirm-verification");
+    }
+    if (response && scenario !== "missing") assert.equal(deliveryMetadata(response)?.retryScope, "observation-only");
+    assert.equal((await client.callTool(request)).isError, true);
+    assert.equal(dispatches, 1);
   });
 }
