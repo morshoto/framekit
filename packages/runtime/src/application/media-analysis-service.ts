@@ -34,6 +34,7 @@ import { ContextEngine } from "../context/context-engine.js";
 import { ProjectService } from "./project-service.js";
 import type { RuntimeOptions } from "./runtime-options.js";
 import { CapabilityUnavailableError } from "../domain/capabilities.js";
+import { mergeRanges } from "../planning/usable-ranges.js";
 import { planRoughCut } from "../planning/rough-cut.js";
 import { bindSpeechAnalysis } from "../speech/analysis.js";
 import { mapSpeechAnalysisToOccurrence } from "../speech/mapping.js";
@@ -312,30 +313,59 @@ export class MediaAnalysisService {
   public async indexMedia(query: MediaIndexQuery = {}): Promise<MediaIndexEntry[]> {
     const checkProvider = this.guardVisualProvider();
     const project = await this.project.inspectProject();
-    const current = await this.indexFromProject(project, query);
+    const current = await this.validIndexEntries(this.projectIndexEntries(project, query), project);
     const persisted = await this.persistedIndexEntries(query, project);
     checkProvider();
-    return mergeIndexEntries(persisted, current);
+    return mergeIndexEntries(persisted, current).map(({ visual: _visual, ...entry }) => entry);
   }
 
   public async planRoughCut(request: RoughCutPlanRequest): Promise<RoughCutPlan> {
     const checkProvider = this.guardVisualProvider();
-    const project = await this.project.inspectProject();
-    const plan = await this.planRoughCutInProject(request, project);
+    const staleIds = new Set<string>();
+    const project = await this.project.inspectProject((entry, snapshot) => {
+      const accepted = this.forCurrentProviders(entry, snapshot);
+      if (entry.visual && !accepted.visual && matchesMediaIndexQuery(entry, request)) staleIds.add(entry.mediaId);
+      return accepted;
+    });
+    const plan = await this.planRoughCutInProject(request, project, staleIds);
     checkProvider();
     return plan;
   }
 
-  public async planRoughCutInProject(request: RoughCutPlanRequest, project: ProjectSnapshot): Promise<RoughCutPlan> {
+  public async planRoughCutInProject(request: RoughCutPlanRequest, project: ProjectSnapshot, staleIds = new Set<string>()): Promise<RoughCutPlan> {
     const checkProvider = this.guardVisualProvider();
     const { maxShots: _maxShots, ...query } = request;
-    const current = await this.indexFromProject(project, query);
-    const persisted = await this.persistedIndexEntries(query, project);
+    const sources = new Map(project.media.map(media => [media.mediaId, sourceIdentityOf(media)]));
+    const current = this.projectIndexEntries(project, query);
+    const stored = await this.options.semanticMediaIndexStore?.list() ?? [];
+    const matchedIds = new Set(current.map(entry => entry.sourceIdentity.mediaId));
+    for (const id of staleIds) matchedIds.add(id);
+    const persisted = stored.flatMap(record => {
+      const source = sources.get(record.sourceIdentity.mediaId);
+      if (!source || !matchesMediaIndexQuery(record, query)) return [];
+      matchedIds.add(source.mediaId);
+      if (!record.sourceIdentity.sourceDigest?.trim() || !sameMediaSourceIdentity(source, record.sourceIdentity)
+        || !sourceAudioIsReusable(record) || !sourceSpeechIsReusable(record, record.analysisRevision, project)) {
+        staleIds.add(source.mediaId);
+        return [];
+      }
+      const accepted = this.forCurrentProviders(record, project);
+      if (record.visual && !accepted.visual) staleIds.add(source.mediaId);
+      if (!accepted.analysis.some(item => item.status === "analyzed") || !matchesMediaIndexQuery(accepted, query)) return [];
+      return [understandingToIndexEntry(accepted)];
+    });
+    // Provider validation may hash source files and models. Only validate eligible records.
+    const validCurrent = await this.validIndexEntries(current, project);
+    const validPersisted = await this.validIndexEntries(persisted, project);
     checkProvider();
-    const projectMedia = project.media.map(sourceIdentityOf);
-    const matchingPersisted = persisted.filter((entry) => projectMedia.some((source) =>
-      sameMediaSourceIdentity(source, entry.sourceIdentity)));
-    return planRoughCut(mergeIndexEntries(matchingPersisted, current), project.revision, request);
+    const validated = new Set([...validCurrent, ...validPersisted]);
+    for (const entry of [...current, ...persisted]) {
+      if (!validated.has(entry)) staleIds.add(entry.sourceIdentity.mediaId);
+    }
+    const filtered = mergeIndexEntries(validPersisted, validCurrent);
+    return planRoughCut(filtered, project.revision, request, {
+      inputCount: project.media.length, indexedCount: sources.size, stale: staleIds.size, noMatch: sources.size - matchedIds.size,
+    });
   }
 
   public async inspectTimelineSemanticContext(
@@ -555,8 +585,8 @@ export class MediaAnalysisService {
     return valid;
   }
 
-  private async indexFromProject(project: ProjectSnapshot, query: MediaIndexQuery): Promise<MediaIndexEntry[]> {
-    const entries = project.media
+  private projectIndexEntries(project: ProjectSnapshot, query: MediaIndexQuery): MediaIndexEntry[] {
+    return project.media
       .map(media => {
         const semantic = media.semantic;
         const derived = semantic?.scenes.length || semantic?.subjects.length || semantic?.motion
@@ -571,7 +601,7 @@ export class MediaAnalysisService {
         }
         const entry = this.forCurrentProviders(evidence, project);
         if (!media.analysis && semantic?.transcript) entry.semantic.transcript = semantic.transcript;
-        return { ...media, semantic: entry.semantic, analysis: entry.analysis };
+        return { ...media, visual: entry.visual, semantic: entry.semantic, analysis: entry.analysis };
       })
       .map((media) => ({
         sourceIdentity: sourceIdentityOf(media),
@@ -583,6 +613,8 @@ export class MediaAnalysisService {
           analysisStatus("visual", this.options.visualAnalyzer, sourceIdentityOf(media), false),
           analysisStatus("metadata", this.options.metadataAnalyzer, sourceIdentityOf(media), false),
         ],
+        ...(media.analysis?.some(record => record.capability === "visual" && record.status === "analyzed") && media.visual
+          ? { visual: { scenes: media.visual.scenes, subjects: media.visual.subjects } } : {}),
         ...(media.analysis?.some((record) => record.capability === "speech" && record.status === "analyzed") && media.speech
           ? { speech: structuredClone(media.speech) }
           : {}),
@@ -592,7 +624,6 @@ export class MediaAnalysisService {
         ...(media.analysisRevision ? { analysisRevision: media.analysisRevision } : {}),
       }))
       .filter((entry) => matchesMediaIndexQuery(entry, query));
-    return this.validIndexEntries(entries, project);
   }
 
   public async reanalyzeAffectedRanges(
@@ -878,23 +909,6 @@ function encompassingRange(ranges: TimeRange[]): TimeRange {
   };
 }
 
-function mergeRanges(ranges: TimeRange[]): TimeRange[] {
-  const merged: TimeRange[] = [];
-  for (const range of [...ranges].sort((left, right) => left.start - right.start || left.end - right.end)) {
-    const previous = merged[merged.length - 1];
-    if (!previous || range.start > previous.end) {
-      merged.push(structuredClone(range));
-      continue;
-    }
-    if (range.end > previous.end) {
-      previous.end = range.end;
-      delete previous.startTime;
-      delete previous.durationTime;
-    }
-  }
-  return merged;
-}
-
 function sameDescriptor(left: AnalyzerDescriptor, right: AnalyzerDescriptor): boolean {
   return sameAnalyzerDescriptor(left, right);
 }
@@ -913,7 +927,10 @@ function semanticFromAnalyses(
 ): MediaSemanticDescription {
   const usableRanges = mergeRanges([
     ...(metadata?.usableRanges ?? []),
-    ...(visual?.scenes ?? []).map((scene) => ({ start: scene.start, end: scene.end })),
+    ...(visual?.scenes ?? []).map(({ start, end, startTime, durationTime }) =>
+      ({ start, end, ...(startTime && durationTime ? { startTime, durationTime } : {}) })),
+    ...(visual?.subjects ?? []).flatMap(({ start, end }) =>
+      start !== undefined && end !== undefined && end > start ? [{ start, end }] : []),
     ...(speech?.vadSegments ?? []).filter((segment) => segment.kind === "speech").map((segment) => ({ start: segment.start, end: segment.end })),
   ]);
   return {
@@ -1114,6 +1131,7 @@ function understandingToIndexEntry(understanding: MediaUnderstanding): MediaInde
     sourceIdentity: structuredClone(understanding.sourceIdentity),
     semantic: structuredClone(understanding.semantic),
     analysis: structuredClone(understanding.analysis),
+    ...(understanding.visual ? { visual: { scenes: understanding.visual.scenes, subjects: understanding.visual.subjects } } : {}),
     ...(understanding.speech ? { speech: structuredClone(understanding.speech) } : {}),
     ...(understanding.audio ? { audio: structuredClone(understanding.audio) } : {}),
     analysisRevision: understanding.analysisRevision.id,
@@ -1266,7 +1284,7 @@ function emptySemanticDescription(): MediaSemanticDescription {
   };
 }
 
-function matchesMediaIndexQuery(entry: MediaIndexEntry, query: MediaIndexQuery): boolean {
+function matchesMediaIndexQuery(entry: Pick<MediaIndexEntry, "sourceIdentity" | "semantic" | "speech" | "analysis">, query: MediaIndexQuery): boolean {
   const terms = query.query?.trim().toLowerCase().split(/\s+/u).filter(Boolean) ?? [];
   const values = [
     entry.sourceIdentity.mediaId,
@@ -1292,7 +1310,7 @@ function matchesMediaIndexQuery(entry: MediaIndexEntry, query: MediaIndexQuery):
   return true;
 }
 
-function indexEntryRanges(entry: MediaIndexEntry): TimeRange[] {
+function indexEntryRanges(entry: Pick<MediaIndexEntry, "semantic" | "speech">): TimeRange[] {
   const speechRanges = entry.speech?.vadSegments
     ?.filter((segment) => segment.kind === "speech")
     .map(({ start, end }) => ({ start, end }))

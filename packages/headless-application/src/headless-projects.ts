@@ -267,6 +267,7 @@ export interface HeadlessRoughCutShotProvenance {
   confidence: number;
   matchedProperties: string[];
   rationale: string;
+  visualEvidence?: RoughCutPlan["shots"][number]["visualEvidence"];
   evidence?: HeadlessRoughCutSpeechEvidence;
 }
 
@@ -1446,7 +1447,7 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
       if (!resource) throw new Error(`HEADLESS_ROUGH_CUT_SOURCE_NOT_FOUND: ${shot.sourceIdentity.mediaId}`);
       assertSourceIdentity(resource, shot.sourceIdentity);
       assertSourceRange(resource, shot.range);
-      const sourceRange = alignInferredRoughCutRange(resource, shot.range, project.timeline.sequence.frameDuration);
+      const sourceRange = alignInferredRoughCutRange(resource, shot.range, project.timeline.sequence.frameDuration, !!shot.visualEvidence);
       assertSourceRange(resource, sourceRange);
       const sourceStartTime = sourceRange.startTime ?? secondsToRational(sourceRange.start);
       const durationTime = sourceRange.durationTime ?? secondsToRational(sourceRange.end - sourceRange.start);
@@ -1475,6 +1476,7 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
         confidence: shot.confidence,
         matchedProperties: [...shot.matchedProperties],
         rationale: shot.rationale,
+        ...(shot.visualEvidence ? { visualEvidence: structuredClone(shot.visualEvidence) } : {}),
         ...(shotWithEvidence.evidence ? { evidence: structuredClone(shotWithEvidence.evidence) } : {}),
       });
     }
@@ -1628,8 +1630,9 @@ function alignInferredRoughCutRange(
   resource: TimelineIr["resources"][number],
   range: RoughCutPlan["shots"][number]["range"],
   sequenceFrameDuration: TimelineIr["sequence"]["frameDuration"],
+  visual: boolean,
 ): RoughCutPlan["shots"][number]["range"] {
-  if (range.startTime !== undefined || range.durationTime !== undefined
+  if ((!visual && (range.startTime !== undefined || range.durationTime !== undefined))
     || !Number.isFinite(range.start) || !Number.isFinite(range.end) || range.end <= range.start) {
     return structuredClone(range);
   }
@@ -1639,14 +1642,30 @@ function alignInferredRoughCutRange(
     return structuredClone(range);
   }
   const sourceFrameDuration = { value: frameRate.timescale, timescale: frameRate.value };
-  const startTime = nearestFrameTime(secondsToRational(range.start), sourceFrameDuration);
-  const sourceEndTime = nearestFrameTime(secondsToRational(range.end), sourceFrameDuration);
-  let durationTime = nearestFrameTime(subtractRationalTimes(sourceEndTime, startTime), sequenceFrameDuration);
+  const lower = range.startTime ?? secondsToRational(range.start);
+  let startTime = nearestFrameTime(lower, sourceFrameDuration);
+  // Both the canonical source start and the FCPXML sequence-grid start must be inside the observation.
+  if (visual && rationalSeconds(startTime) < range.start) startTime = addRationalTimes(startTime, sourceFrameDuration);
+  let exportedStartTime = nearestFrameTime(startTime, sequenceFrameDuration);
+  if (visual && rationalSeconds(exportedStartTime) < range.start) {
+    const nextExport = addRationalTimes(exportedStartTime, sequenceFrameDuration);
+    startTime = nearestFrameTime(nextExport, sourceFrameDuration);
+    if (rationalSeconds(startTime) < range.start
+      || compareRationalTimes(nearestFrameTime(startTime, sequenceFrameDuration), nextExport) < 0) {
+      startTime = addRationalTimes(startTime, sourceFrameDuration);
+    }
+    exportedStartTime = nearestFrameTime(startTime, sequenceFrameDuration);
+  }
+  const latestStartTime = compareRationalTimes(startTime, exportedStartTime) >= 0 ? startTime : exportedStartTime;
+  const upper = range.startTime && range.durationTime
+    ? addRationalTimes(range.startTime, range.durationTime) : secondsToRational(range.end);
+  const sourceEndTime = visual ? upper : nearestFrameTime(upper, sourceFrameDuration);
+  const available = subtractRationalTimes(sourceEndTime, visual ? latestStartTime : startTime);
+  let durationTime = nearestFrameTime(available, sequenceFrameDuration);
+  if (visual && rationalSeconds(addRationalTimes(latestStartTime, durationTime)) > range.end) {
+    durationTime = subtractRationalTimes(durationTime, sequenceFrameDuration);
+  }
   if (resource.metadata?.durationTime !== undefined) {
-    // The FCPXML compiler rounds source starts to the sequence grid. Bound
-    // both the canonical and exported ranges when that rounding moves later.
-    const exportedStartTime = nearestFrameTime(startTime, sequenceFrameDuration);
-    const latestStartTime = compareRationalTimes(startTime, exportedStartTime) >= 0 ? startTime : exportedStartTime;
     const available = subtractRationalTimes(resource.metadata.durationTime, latestStartTime);
     const maxDuration = floorFrameTime(available, sequenceFrameDuration);
     if (compareRationalTimes(durationTime, maxDuration) > 0) durationTime = maxDuration;

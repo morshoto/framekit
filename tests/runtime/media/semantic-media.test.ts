@@ -14,6 +14,7 @@ import {
   InMemoryEditorAdapter,
 } from "@framekit/testkit";
 import { AgentVideoRuntime, DIALOGUE_NORMALIZATION_DEFAULTS, InMemorySemanticMediaIndexStore, JsonSemanticMediaIndexStore, type MediaContext, type AudioAnalysis } from "@framekit/runtime";
+import { planRoughCut } from "../../../packages/runtime/src/planning/rough-cut.js";
 import { createMcpServer } from "../../../apps/mcp-server/src/server.js";
 
 function textFrom(result: unknown): string {
@@ -1246,6 +1247,250 @@ test("MCP rejects unbound native sources before inspection while named snapshots
     await client.close();
     await server.close();
   }
+});
+
+async function visualPlanFixture(mixed = false) {
+  const { adapter } = semanticFixture();
+  const scenes = Array.from({ length: 5 }, (_, i) => ({
+    id: `cut-${i}`, start: i * 2, end: i * 2 + 2, label: i === 3 ? "pour" : "hold", confidence: 0.6,
+  }));
+  adapter.replaceMedia({
+    visual: { scenes, subjects: [], keyframes: [], motion: { label: "static", score: 0 } },
+    speech: { words: [{ text: "talk", start: 1, end: 2, confidence: 0.99 }] },
+  });
+  const store = new InMemorySemanticMediaIndexStore();
+  const options = { visualAnalyzer: new FixtureVisualAnalyzer(), semanticMediaIndexStore: store,
+    ...(mixed ? { speechAnalyzer: new FixtureSpeechAnalyzer() } : {}) };
+  const runtime = new AgentVideoRuntime(adapter, options);
+  const understanding = await runtime.understandMedia("media-semantic-1");
+  return { runtime, adapter, options, understanding };
+}
+
+test("five adjacent static scenes survive merged coverage and persisted reload", async () => {
+  const { runtime, adapter, options, understanding } = await visualPlanFixture();
+  assert.deepEqual(understanding.semantic.usableRanges, [{ start: 0, end: 10 }]);
+  for (const reader of [runtime, new AgentVideoRuntime(adapter, options)]) {
+    const plan = await reader.planRoughCut({ query: "  " });
+    assert.deepEqual(plan.shots.map(s => [s.range.start, s.range.end, s.visualEvidence?.id, s.confidence]),
+      Array.from({ length: 5 }, (_, i) => [2 * i, 2 * i + 2, `cut-${i}`, 0.6]));
+    assert.deepEqual(plan.shots[0]?.visualEvidence?.analyzer, options.visualAnalyzer.descriptor);
+    assert.deepEqual(plan.shots[0]?.matchedProperties, []);
+    assert.equal(plan.candidateDiagnostics?.candidateCount, 5);
+  }
+});
+
+test("visual intent overrides conflicting speech while ordinary dialogue stays speech-first", async () => {
+  const { runtime } = await visualPlanFixture(true);
+  assert.equal((await runtime.planRoughCut({})).shots[0]?.evidence?.transcript, "talk");
+  for (const request of [{ scene: "pour" }, { query: "pour" }, { motion: "static" as const, query: "pour" }]) {
+    const plan = await runtime.planRoughCut({ ...request, range: { start: 6.25, end: 7.5 } });
+    assert.deepEqual(plan.shots.map(s => s.range), [{ start: 6.25, end: 7.5 }]);
+    assert.equal(plan.shots[0]?.confidence, 0.6);
+  }
+  assert.equal((await runtime.planRoughCut({ capabilities: ["visual"] })).shots.length, 5);
+});
+
+test("retrieval cues and untimed fallback cannot confirm an action", async () => {
+  const { runtime } = await visualPlanFixture();
+  assert.equal((await runtime.indexMedia({ query: "interview" })).length, 1);
+  const plan = await runtime.planRoughCut({ query: "interview" });
+  assert.deepEqual(plan.shots, []);
+  assert.equal(plan.candidateDiagnostics?.rejected.retrievalOnly, 1);
+  assert.deepEqual(plan.candidateDiagnostics?.missingActions, ["interview"]);
+  const { adapter } = semanticFixture();
+  adapter.replaceMedia({ metadata: { usableRanges: [{ start: 0, end: 12 }], scenes: [{ value: "pour", confidence: 1 }] } });
+  const fallback = new AgentVideoRuntime(adapter, { metadataAnalyzer: new FixtureMetadataAnalyzer() });
+  await fallback.understandMedia("media-semantic-1");
+  const result = await fallback.planRoughCut({ query: "pour" });
+  assert.equal(result.shots[0]?.confidence, 0);
+  assert.deepEqual(result.shots[0]?.matchedProperties, []);
+  assert.deepEqual(result.candidateDiagnostics?.missingActions, ["pour"]);
+});
+
+test("overlapping actions retain distinct boundaries and strongest exact repeat", async () => {
+  const { adapter } = semanticFixture();
+  const long = { start: 0, end: 12, label: "hold", id: "long" };
+  adapter.replaceMedia({ visual: { scenes: [long], subjects: [
+    { id: "weak", label: "pour", start: 2, end: 5, confidence: 0.2 },
+    { id: "strong", label: "pour", start: 2, end: 5, confidence: 0.9 },
+    { id: "other", label: "pour", start: 3, end: 6, confidence: 0.8 },
+  ], keyframes: [] } });
+  const runtime = new AgentVideoRuntime(adapter, { visualAnalyzer: new FixtureVisualAnalyzer() });
+  await runtime.understandMedia("media-semantic-1");
+  const plan = await runtime.planRoughCut({ subject: "pour" });
+  assert.deepEqual(plan.shots.map(s => s.visualEvidence?.id), ["strong", "other"]);
+  assert.equal(plan.candidateDiagnostics?.rejected.duplicate, 1);
+  const take = await runtime.planRoughCut({ scene: "hold" });
+  assert.deepEqual(take.shots.map(s => s.range), [{ start: 0, end: 12 }]);
+  assert.equal(take.shots[0]?.visualEvidence?.confidence, null);
+});
+
+test("replaced source cannot supply persisted shots", async () => {
+  const { adapter, options } = await visualPlanFixture();
+  adapter.replaceMedia({ sourceDigest: "sha256:changed" });
+  const plan = await new AgentVideoRuntime(adapter, options).planRoughCut({ scene: "pour" });
+  assert.deepEqual(plan.shots, []);
+  assert.deepEqual(plan.candidateDiagnostics?.missingActions, ["pour"]);
+});
+
+test("combined scene and subject require overlapping support inside provider coverage", async () => {
+  const { adapter } = semanticFixture();
+  adapter.replaceMedia({ visual: {
+    scenes: [{ id: "prep", label: "prep", start: 0, end: 5 }],
+    subjects: [{ id: "pour", label: "pour", confidence: 0.7, start: 2, end: 8 }],
+    keyframes: [],
+  } });
+  const runtime = new AgentVideoRuntime(adapter, { visualAnalyzer: new FixtureVisualAnalyzer() });
+  await runtime.understandMedia("media-semantic-1");
+  const plan = await runtime.planRoughCut({ scene: "prep", subject: "pour" });
+  assert.deepEqual(plan.shots.map(s => s.range), [{ start: 2, end: 5 }]);
+  assert.deepEqual(plan.candidateDiagnostics?.missingActions, []);
+  assert.equal((await runtime.planRoughCut({ scene: "prep", subject: "pour", range: { start: 6, end: 7 } })).shots.length, 0);
+});
+
+test("source-relative rational intervals respect measured coverage without merging adjacent cuts", async () => {
+  const { adapter, options, understanding } = await visualPlanFixture();
+  const visual = understanding.analysis.find(record => record.capability === "visual")!;
+  const exact = { start: 2, end: 4, startTime: { value: "2000", timescale: "1000" },
+    durationTime: { value: "2000", timescale: "1000" } };
+  Object.assign(understanding.visual!.scenes[1]!, exact);
+  visual.provenance!.ranges = [{ start: 1, end: 5 }];
+  // Mutated coverage cannot be replayed from the cache. Exercise interval math on the handcrafted input directly.
+  await options.semanticMediaIndexStore.save(understanding);
+  const cached = await new AgentVideoRuntime(adapter, options).planRoughCut({});
+  assert.deepEqual(cached.shots, []);
+  const plan = planRoughCut([{ ...understanding, analysisRevision: understanding.analysisRevision.id }],
+    understanding.analysisRevision, {});
+  assert.deepEqual(plan.shots.map(s => s.range), [{ start: 1, end: 2 }, exact, { start: 4, end: 5 }]);
+});
+
+test("overlapping provider coverage never repeats a shot", async () => {
+  const { adapter, options, understanding } = await visualPlanFixture();
+  const record = understanding.analysis.find(r => r.capability === "visual")!;
+  record.provenance!.ranges = [{ start: 5, end: 10 }, { start: 0, end: 7 }];
+  // Mutated coverage cannot be replayed from the cache. Exercise interval math on the handcrafted input directly.
+  await options.semanticMediaIndexStore.save(understanding);
+  const cached = await new AgentVideoRuntime(adapter, options).planRoughCut({});
+  assert.deepEqual(cached.shots, []);
+  const result = planRoughCut([{ ...understanding, analysisRevision: understanding.analysisRevision.id }],
+    understanding.analysisRevision, {});
+  assert.deepEqual(result.shots.map(s => [s.range.start, s.range.end]), [[0, 2], [2, 4], [4, 6], [6, 8], [8, 10]]);
+});
+
+test("invalid scenes cannot support combined visual matches", async () => {
+  const { adapter } = semanticFixture();
+  adapter.replaceMedia({ visual: { scenes: [{ id: "bad", start: 0, end: 5, label: "prep", confidence: 2 }],
+    subjects: [{ id: "action", label: "pour", confidence: 0.8, start: 2, end: 4 }], keyframes: [] } });
+  const runtime = new AgentVideoRuntime(adapter, { visualAnalyzer: new FixtureVisualAnalyzer() });
+  await runtime.understandMedia("media-semantic-1");
+  assert.deepEqual((await runtime.planRoughCut({ scene: "prep", subject: "pour" })).shots, []);
+});
+
+test("targeted planning validates matching project sources only", async () => {
+  const { adapter, options, understanding } = await visualPlanFixture();
+  const unrelated = structuredClone(understanding);
+  unrelated.sourceIdentity.mediaId = unrelated.mediaId = "outside-project";
+  unrelated.sourceIdentity.sourceDigest = "sha256:other";
+  await options.semanticMediaIndexStore.save(unrelated);
+  const calls: string[] = [];
+  const speechAnalyzer = Object.assign(new FixtureSpeechAnalyzer(), {
+    async validateSource({ media }: { media: MediaContext }) { calls.push(media.mediaId); },
+  });
+  const runtime = new AgentVideoRuntime(adapter, { ...options, speechAnalyzer });
+  await runtime.planRoughCut({ scene: "missing" });
+  assert.deepEqual(calls, []);
+  await runtime.planRoughCut({ scene: "pour" });
+  assert.deepEqual(calls, ["media-semantic-1"]);
+
+  for (const store of [undefined, new InMemorySemanticMediaIndexStore()]) {
+    let validations = 0;
+    const visualAnalyzer = Object.assign(new FixtureVisualAnalyzer(), {
+      async validateSource() { validations++; },
+    });
+    const live = new AgentVideoRuntime(adapter, { visualAnalyzer, semanticMediaIndexStore: store });
+    await live.understandMedia("media-semantic-1");
+    validations = 0;
+    await live.planRoughCut({ scene: "missing" });
+    assert.equal(validations, 0);
+    assert.equal((await live.planRoughCut({ scene: "pour" })).shots.length, 1);
+    assert.ok(validations > 0);
+    validations = 0;
+    await live.inspectProject();
+    assert.equal(validations, 1);
+  }
+});
+
+test("rejected providers and failed source validation report stale matches", async () => {
+  for (const store of [undefined, new InMemorySemanticMediaIndexStore()]) {
+    const { adapter } = await visualPlanFixture();
+    const visualAnalyzer = new FixtureVisualAnalyzer();
+    const live = new AgentVideoRuntime(adapter, { visualAnalyzer, semanticMediaIndexStore: store });
+    await live.understandMedia("media-semantic-1");
+    visualAnalyzer.descriptor.version = "changed";
+    const plan = await live.planRoughCut({ scene: "pour" });
+    assert.deepEqual(plan.shots, []);
+    assert.equal(plan.candidateDiagnostics?.rejected.stale, 1);
+    assert.equal(plan.candidateDiagnostics?.rejected.noMatch, 0);
+  }
+  const { adapter, options } = await visualPlanFixture();
+  const changed = new FixtureVisualAnalyzer();
+  changed.descriptor.version = "2";
+  const failing = Object.assign(new FixtureSpeechAnalyzer(), {
+    async validateSource() { throw new Error("offline"); },
+  });
+  for (const override of [{ visualAnalyzer: changed }, { speechAnalyzer: failing }]) {
+    const runtime = new AgentVideoRuntime(adapter, { ...options, ...override });
+    const plan = await runtime.planRoughCut({ scene: "pour" });
+    assert.deepEqual(plan.shots, []);
+    assert.equal(plan.candidateDiagnostics?.rejected.stale, 1);
+    assert.equal(plan.candidateDiagnostics?.rejected.noMatch, 0);
+  }
+});
+
+test("overlapping supporting scenes share footage but adjacent cuts stay separate", async () => {
+  const { adapter } = semanticFixture();
+  adapter.replaceMedia({ visual: {
+    scenes: [[0, 5], [2, 6], [6, 8]].map(([start, end], i) => ({ id: String(i), start: start!, end: end!, label: "prep" })),
+    subjects: [{ id: "action", label: "pour", confidence: 0.8, start: 1, end: 8 }], keyframes: [],
+  } });
+  const runtime = new AgentVideoRuntime(adapter, { visualAnalyzer: new FixtureVisualAnalyzer() });
+  await runtime.understandMedia("media-semantic-1");
+  const plan = await runtime.planRoughCut({ scene: "prep", subject: "pour" });
+  assert.deepEqual(plan.shots.map(s => s.range), [{ start: 1, end: 6 }, { start: 6, end: 8 }]);
+});
+
+test("visual clipping preserves source ticks and rejects contradictory clocks", async () => {
+  const { adapter, options, understanding } = await visualPlanFixture();
+  const tick = (value: number) => ({ value: String(value), timescale: "1000" });
+  const scenes = understanding.visual!.scenes;
+  Object.assign(scenes[0]!, { startTime: tick(0), durationTime: tick(2000) });
+  Object.assign(scenes[1]!, { startTime: tick(5000), durationTime: tick(2000) });
+  Object.assign(scenes[2]!, { startTime: tick(4000), durationTime: tick(2400) });
+  // Mutated coverage cannot be replayed from the cache. Exercise interval math on the handcrafted input directly.
+  await options.semanticMediaIndexStore.save(understanding);
+  const cached = await new AgentVideoRuntime(adapter, options).planRoughCut({});
+  assert.deepEqual(cached.shots, []);
+  const plan = planRoughCut([{ ...understanding, analysisRevision: understanding.analysisRevision.id }],
+    understanding.analysisRevision, { range: { start: 0.011, end: 6 } });
+  assert.deepEqual(plan.shots.map(s => s.range), [
+    { start: 0.011, end: 2, startTime: tick(11), durationTime: tick(1989) },
+  ]);
+});
+
+test("mixed sources clamp speech before collecting words and never escape visual requests", async () => {
+  const { runtime } = await visualPlanFixture(true);
+  assert.deepEqual((await runtime.planRoughCut({ query: "pour", range: { start: 3, end: 5 } })).shots, []);
+  assert.deepEqual((await runtime.planRoughCut({ query: "pour", range: { start: 1, end: 2 } })).shots, []);
+  const { adapter } = semanticFixture();
+  adapter.replaceMedia({ speech: {
+    words: [{ text: "before", start: 1, end: 2, confidence: 1 }, { text: "talk", start: 2, end: 3, confidence: 0.7 }],
+    vadSegments: [{ kind: "speech", start: 1, end: 3 }],
+  } });
+  const reader = new AgentVideoRuntime(adapter, { visualAnalyzer: new FixtureVisualAnalyzer(), speechAnalyzer: new FixtureSpeechAnalyzer() });
+  await reader.understandMedia("media-semantic-1");
+  const bounded = await reader.planRoughCut({ query: "talk", range: { start: 2.25, end: 3.5 } });
+  assert.deepEqual(bounded.shots.map(s => [s.range, s.evidence?.transcript, s.confidence]), [[{ start: 2.25, end: 3 }, "talk", 0.7]]);
+  assert.deepEqual((await reader.planRoughCut({})).shots.map(s => s.range), [{ start: 1, end: 3 }]);
 });
 
 const visualId = "media-semantic-1";
