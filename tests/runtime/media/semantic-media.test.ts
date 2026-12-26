@@ -1251,3 +1251,120 @@ test("MCP rejects unbound native sources before inspection while named snapshots
     await server.close();
   }
 });
+
+const visualId = "media-semantic-1";
+function labeledVisual(label: string, samplingPolicy = "dense") {
+  return {
+    descriptor: { id: "fake", provider: "local", version: "1", model: "model",
+      configurationDigest: "config", samplingPolicy, schemaVersion: 1 },
+    async analyze() {
+      return { scenes: [{ id: "s", label, start: 1, end: 4 }], subjects: [], keyframes: [],
+        observedRange: { start: 0, end: 12 } };
+    },
+  };
+}
+
+test("visual restart distinguishes sampling policies and retains independent metadata", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "visual-cache-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const { adapter } = semanticFixture();
+  const metadata = new FixtureMetadataAnalyzer();
+  let calls = 0;
+  const reasons: string[] = [];
+  const open = (visualAnalyzer?: ReturnType<typeof labeledVisual>) => new AgentVideoRuntime(adapter, {
+    semanticMediaIndexStore: new JsonSemanticMediaIndexStore(join(directory, "index.json")),
+    visualAnalyzer, onVisualCacheMiss: (reason: string) => reasons.push(reason),
+    metadataAnalyzer: { descriptor: metadata.descriptor, analyze: async (...args: Parameters<typeof metadata.analyze>) => {
+      calls++;
+      return metadata.analyze(...args);
+    } },
+  });
+  await open(labeledVisual("pour")).understandMedia(visualId);
+  const warm = await open(labeledVisual("unexpected")).understandMedia(visualId);
+  assert.equal(warm.visual?.scenes[0]?.label, "pour");
+  const next = open(labeledVisual("grind", "sparse"));
+  assert.equal((await next.understandMedia(visualId)).visual?.scenes[0]?.label, "grind");
+  assert.equal(calls, 1);
+  assert.ok(reasons.includes("identity-mismatch"));
+  assert.equal((await open().planRoughCut({ scene: "grind" })).shots.length, 0);
+  assert.equal((await open().indexMedia({ environment: "studio" })).length, 1);
+  adapter.replaceMedia({ sourceDigest: "new" });
+  assert.equal((await next.indexMedia({ scene: "grind" })).length, 0);
+});
+
+test("visual cache rejects legacy, partial, mixed and unverifiable records", async () => {
+  const { adapter } = semanticFixture();
+  const store = new InMemorySemanticMediaIndexStore();
+  const open = (label: string) => new AgentVideoRuntime(adapter, {
+    semanticMediaIndexStore: store, visualAnalyzer: labeledVisual(label),
+  });
+  const original = await open("old").understandMedia(visualId);
+  for (const change of ["legacy", "partial", "mixed", "empty", "revision", "schema", "source"]) {
+    const entry = structuredClone(original);
+    const record = entry.analysis.find(item => item.capability === "visual")!;
+    if (change === "legacy") delete record.provenance!.visualDigest;
+    if (change === "partial") record.provenance!.ranges = [{ start: 0, end: 3 }];
+    if (change === "mixed") entry.analysis.push({ ...structuredClone(record), status: "unavailable" });
+    if (change === "empty") entry.visual!.scenes = [];
+    if (change === "revision") entry.analysisRevision.id = "other";
+    if (change === "schema") Object.assign(record.provenance!.analyzer, { schemaVersion: 2 });
+    if (change === "source") record.provenance!.source = { ...entry.sourceIdentity, sourceDigest: "other" };
+    await store.save(entry);
+    assert.equal((await open("new").indexMedia({ scene: "old" })).length, 0, change);
+    assert.equal((await open("new").understandMedia(visualId)).visual?.scenes[0]?.label, "new", change);
+  }
+});
+
+test("failed, empty and short visual refreshes never become warm hits", async () => {
+  const { adapter } = semanticFixture();
+  for (const mode of ["failed", "empty", "partial", "unknown"]) {
+    const store = new InMemorySemanticMediaIndexStore();
+    const open = (visualAnalyzer: import("@framekit/runtime").VisualAnalyzer) =>
+      new AgentVideoRuntime(adapter, { semanticMediaIndexStore: store, visualAnalyzer });
+    await open(labeledVisual("old", "previous")).understandMedia(visualId);
+    const fake = labeledVisual("bad");
+    const result = await open({ ...fake, async analyze() {
+      if (mode === "failed") throw new Error("sensitive command details");
+      const output = await fake.analyze();
+      if (mode === "empty") output.scenes = [];
+      return { ...output, observedRange: mode === "unknown" ? undefined : { start: 0, end: 5 } };
+    } }).understandMedia(visualId);
+    assert.equal(JSON.stringify(result).includes("sensitive command"), false);
+    assert.equal((await open(fake).indexMedia({ scene: "bad" })).length, 0);
+    assert.equal((await open(labeledVisual("fresh")).understandMedia(visualId)).visual?.scenes[0]?.label, "fresh");
+  }
+});
+
+test("a late provider cannot overwrite a newer visual completion", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "visual-race-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const { adapter } = semanticFixture();
+  const store = () => new JsonSemanticMediaIndexStore(join(directory, "index.json"));
+  let release!: () => void, started!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  const ready = new Promise<void>(resolve => { started = resolve; });
+  const slow = labeledVisual("slow");
+  const first = new AgentVideoRuntime(adapter, { semanticMediaIndexStore: store(),
+    visualAnalyzer: { ...slow, async analyze() { started(); await wait; return slow.analyze(); } } });
+  const pending = first.understandMedia(visualId);
+  await ready;
+  await new AgentVideoRuntime(adapter, { semanticMediaIndexStore: store(),
+    visualAnalyzer: labeledVisual("fast", "other") }).understandMedia(visualId);
+  release();
+  await assert.rejects(pending, /STALE_CONTEXT/);
+  assert.equal((await store().list())[0]?.visual?.scenes[0]?.label, "fast");
+  assert.equal((await first.indexMedia({ scene: "slow" })).length, 0);
+});
+
+test("command visual identity binds effective configuration without exposing it", () => {
+  const descriptor = (command: string, model: string, value: string) => createCommandAnalyzers({
+    visualCommand: command, visualModelIdentity: model, visualProviderVersion: "1",
+    visualEnvironment: { SETTING: value },
+  }).visualAnalyzer!.descriptor;
+  const original = descriptor("private-command", "a", "secret");
+  assert.deepEqual(original, descriptor("private-command", "a", "secret"));
+  assert.doesNotMatch(JSON.stringify(original), /private-command|secret/);
+  assert.notDeepEqual(original, descriptor("other", "a", "secret"));
+  assert.notDeepEqual(original, descriptor("private-command", "b", "secret"));
+  assert.notDeepEqual(original, descriptor("private-command", "a", "changed"));
+});
