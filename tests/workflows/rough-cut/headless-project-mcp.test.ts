@@ -6028,6 +6028,11 @@ test("visual shot review ranks repeated scenes and preserves selected frames thr
     const { plan } = payload(await select(36));
     const request = { projectId, sequenceId: created.timeline.sequence.id, plan,
       render: { outputPath: join(directory, "edit.mp4"), format: "mp4", width: 320, height: 180, frameRate: { value: "30", timescale: "1" } } };
+    const ordinary = payload(await call("rough-cut.plan", { projectId, scene: "pour" }));
+    assert.deepEqual(ordinary.shots.map((shot: any) => shot.visualEvidence.id), ["best", "early"]);
+    assert.equal(ordinary.diagnostics.rejected.duplicate, 1);
+    const ordinaryPreview = payload(await call("headless.rough-cut.preview", { ...request, plan: ordinary }));
+    assert.equal(ordinaryPreview.storyboard.samples.length, 2);
     const previewResult = await call("headless.rough-cut.preview", request);
     const preview = payload(previewResult);
     const sample = preview.storyboard.samples[0];
