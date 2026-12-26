@@ -437,7 +437,7 @@ test("native handoff readiness withholds targets until a publish job is verified
   await withClient(metadataOnlyRuntime(), async (client) => {
     const pending = JSON.parse(textFrom(await client.callTool({
       name: "editor.native.handoff.readiness",
-      arguments: { publishJobId: "pending" },
+      arguments: { verifyCurrentTarget: true, publishJobId: "pending" },
     })));
     assert.equal(pending.status, "blocked");
     assert.equal(pending.publish.state, "verification-pending");
@@ -446,7 +446,7 @@ test("native handoff readiness withholds targets until a publish job is verified
 
     const verified = JSON.parse(textFrom(await client.callTool({
       name: "editor.native.handoff.readiness",
-      arguments: { publishJobId: "verified" },
+      arguments: { verifyCurrentTarget: true, publishJobId: "verified" },
     })));
     assert.equal(verified.status, "verified");
     assert.equal(verified.publish.state, "verified");
@@ -478,7 +478,7 @@ test("native handoff readiness fails closed without live target revalidation", a
   await withClient(metadataOnlyRuntime(), async (client) => {
     const readiness = JSON.parse(textFrom(await client.callTool({
       name: "editor.native.handoff.readiness",
-      arguments: { publishJobId: "verified" },
+      arguments: { verifyCurrentTarget: true, publishJobId: "verified" },
     })));
     assert.equal(readiness.status, "blocked");
     assert.equal("createdTarget" in readiness, false);
@@ -522,7 +522,7 @@ test("native handoff readiness blocks contradictory library or event identity", 
     for (const jobId of ["wrong-library", "wrong-event"]) {
       const readiness = JSON.parse(textFrom(await client.callTool({
         name: "editor.native.handoff.readiness",
-        arguments: { publishJobId: jobId },
+        arguments: { verifyCurrentTarget: true, publishJobId: jobId },
       })));
 
       assert.equal(readiness.status, "blocked", `${jobId} must fail closed`);
@@ -611,7 +611,7 @@ test("serves a verified native target after the publisher restarts", async () =>
 
       const readiness = JSON.parse(textFrom(await client.callTool({
         name: "editor.native.handoff.readiness",
-        arguments: { publishJobId: verified.jobId },
+        arguments: { verifyCurrentTarget: true, publishJobId: verified.jobId },
       })));
       assert.equal(readiness.status, "verified");
       assert.deepEqual(readiness.createdTarget, {
@@ -628,7 +628,7 @@ test("serves a verified native target after the publisher restarts", async () =>
       targetBindingMismatch = true;
       const mismatchedReadiness = JSON.parse(textFrom(await client.callTool({
         name: "editor.native.handoff.readiness",
-        arguments: { publishJobId: verified.jobId },
+        arguments: { verifyCurrentTarget: true, publishJobId: verified.jobId },
       })));
       assert.equal(mismatchedReadiness.status, "blocked");
       assert.equal("createdTarget" in mismatchedReadiness, false);
@@ -639,7 +639,7 @@ test("serves a verified native target after the publisher restarts", async () =>
       activeTargetMismatch = true;
       const inactiveReadiness = JSON.parse(textFrom(await client.callTool({
         name: "editor.native.handoff.readiness",
-        arguments: { publishJobId: verified.jobId },
+        arguments: { verifyCurrentTarget: true, publishJobId: verified.jobId },
       })));
       assert.equal(inactiveReadiness.status, "blocked");
       assert.equal("createdTarget" in inactiveReadiness, false);
@@ -783,7 +783,7 @@ test("publish status remains readable while native handoff rebind stays alignmen
 
     const readiness = JSON.parse(textFrom(await client.callTool({
       name: "editor.native.handoff.readiness",
-      arguments: { publishJobId: job.jobId },
+      arguments: { verifyCurrentTarget: true, publishJobId: job.jobId },
     })));
     assert.equal(readiness.status, "blocked");
     assert.ok(readiness.reasons.some((reason: { code: string }) =>
@@ -949,7 +949,7 @@ test("handoff readiness rejects incomplete, substituted or mutable native identi
     } as unknown as FinalCutProjectPublisher;
     await withClient(metadataOnlyRuntime(), async client => {
       const result = JSON.parse(textFrom(await client.callTool({
-        name: "editor.native.handoff.readiness", arguments: { publishJobId: "requested" },
+        name: "editor.native.handoff.readiness", arguments: { verifyCurrentTarget: true, publishJobId: "requested" },
       })));
       assert.equal(result.status, "blocked", fault);
       assert.equal("createdTarget" in result, false);
@@ -1229,6 +1229,61 @@ test("resume checks durable intent before any native operation", async t => {
     assert.deepEqual(await readFile(path), bytes);
     assert.ok(calls.every(call => call === "status" || call === "proof"));
   }, options);
+
+  // Only the owner of a settled dispatch can enter verification, even when two clients race.
+  const ownerPath = join(directory, "owner.json");
+  const owner = new FileCanonicalRecoveryGuard(ownerPath);
+  const pending = { ...source, jobId: job.jobId, artifactDigest: digest, handoff: job.handoff,
+    state: "verification-pending", nextAction: "confirm-verification" };
+  const prepared = { ...pending, state: "awaiting-confirmation", nextAction: "confirm" };
+  let dispatches = 0;
+  let verifications = 0;
+  let locked = false;
+  let current: any = prepared;
+  let finish!: () => void;
+  const held = new Promise<void>(resolve => { finish = resolve; });
+  let entered!: () => void;
+  const started = new Promise<void>(resolve => { entered = resolve; });
+  const ownerPublisher = {
+    ...handoffPublisher(), isAvailable: () => true, executionMode: () => "background-capable",
+    getPublishJob: () => current, loadPublishJob: async () => current,
+    executePublishJob: async () => { dispatches++; current = pending; return pending; },
+    verifyPublishJob: async () => { verifications++; entered(); await held; current = job; return job; },
+  } as unknown as FinalCutProjectPublisher;
+  const ownerOptions = { ...options, canonicalRecovery: owner, projectPublisher: ownerPublisher,
+    inspectConsole: async () => locked ? "locked" as const : "unlocked" as const,
+    inspectPublishRecord: async () => structuredClone(current) };
+  await withClient(metadataOnlyRuntime(), async client => {
+    const execute = (input: object) => client.callTool({ name: "artifact.publish.execute", arguments: { jobId: job.jobId, confirm: true, ...input } });
+    const verify = () => execute({ resume, confirmVerification: true });
+    const inspect = async (c: Client) => JSON.parse(textFrom(await c.callTool({ name: "editor.native.handoff.readiness", arguments: { resume } })));
+    await verify();
+    assert.equal(dispatches, 0, "readback must never spend a prepared job");
+    await execute({});
+    assert.equal(dispatches, 1);
+    const before = await readFile(ownerPath);
+    assert.equal((await inspect(client)).deliveryGuidance.nextAction, "confirm-verification");
+    await withClient(metadataOnlyRuntime(), async restarted => {
+      assert.equal((await inspect(restarted)).deliveryGuidance.nextAction, "inspect");
+    }, { ...ownerOptions, canonicalRecovery: new FileCanonicalRecoveryGuard(ownerPath) });
+    locked = true;
+    await verify();
+    locked = false;
+    await execute({ resume: { ...resume, projectId: "other" }, confirmVerification: true });
+    assert.equal(verifications, 0);
+    const first = verify();
+    try {
+      await Promise.race([started, first.then(() => assert.fail("owner was denied verification"))]);
+      await verify();
+      assert.equal(verifications, 1);
+    } finally { finish(); }
+    assert.equal(JSON.parse(textFrom(await first)).state, "verified");
+    assert.equal((await inspect(client)).status, "historical");
+    await verify();
+    assert.equal(dispatches, 1);
+    assert.equal(verifications, 1);
+    assert.deepEqual(await readFile(ownerPath), before);
+  }, ownerOptions);
 });
 
 test("passive references never bootstrap a bridge or prepare a replacement", async () => {
