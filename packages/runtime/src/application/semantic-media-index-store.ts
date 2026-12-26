@@ -1,4 +1,5 @@
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
 import type { MediaSourceIdentity, MediaUnderstanding } from "../domain/media.js";
@@ -16,6 +17,8 @@ export interface SemanticMediaIndexStore {
   load(source: MediaSourceIdentity): Promise<MediaUnderstanding | undefined>;
   list(): Promise<MediaUnderstanding[]>;
   save(understanding: MediaUnderstanding): Promise<void>;
+  /** Compare the media slot again at publication, including replacements at the same ID. */
+  beginRefresh?(mediaId: string): Promise<(entry: MediaUnderstanding) => Promise<void>>;
 }
 
 /** Deterministic store for runtime and integration tests. */
@@ -29,6 +32,16 @@ export class InMemorySemanticMediaIndexStore implements SemanticMediaIndexStore 
 
   public async list(): Promise<MediaUnderstanding[]> {
     return structuredClone(this.entries);
+  }
+
+  public async beginRefresh(mediaId: string) {
+    const before = this.entries.find(entry => entry.mediaId === mediaId);
+    return async (entry: MediaUnderstanding) => {
+      if (entry.mediaId !== mediaId || before !== this.entries.find(item => item.mediaId === mediaId)) {
+        throw new Error("STALE_CONTEXT: semantic evidence changed during analysis");
+      }
+      await this.save(entry);
+    };
   }
 
   public async save(understanding: MediaUnderstanding): Promise<void> {
@@ -53,13 +66,46 @@ export class JsonSemanticMediaIndexStore implements SemanticMediaIndexStore {
     return structuredClone((await this.readDocument()).entries);
   }
 
+  public async beginRefresh(mediaId: string) {
+    const before = (await this.readDocument()).entries.find(entry => entry.mediaId === mediaId);
+    return (entry: MediaUnderstanding) => this.publish(entry, { mediaId, before });
+  }
+
   public async save(understanding: MediaUnderstanding): Promise<void> {
-    const document = await this.readDocument();
+    await this.publish(understanding);
+  }
+
+  private async publish(entry: MediaUnderstanding, expected?: { mediaId: string; before?: MediaUnderstanding }) {
+    await mkdir(dirname(this.path), { recursive: true });
+    const lock = `${this.path}.lock`;
+    const deadline = Date.now() + 2000;
+    for (;;) {
+      try {
+        await writeFile(lock, String(process.pid), { flag: "wx" });
+        break;
+      } catch (error) {
+        if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
+        if (Date.now() >= deadline) throw new Error("SEMANTIC_INDEX_BUSY: concurrent publication");
+        await delay(5);
+      }
+    }
+    try {
+      const document = await this.readDocument();
+      const current = document.entries.find(item => item.mediaId === entry.mediaId);
+      if (expected && (expected.mediaId !== entry.mediaId || JSON.stringify(current) !== JSON.stringify(expected.before))) {
+        throw new Error("STALE_CONTEXT: semantic evidence changed during analysis");
+      }
+      await this.writeDocument(document, entry);
+    } finally {
+      await unlink(lock);
+    }
+  }
+
+  private async writeDocument(document: SemanticMediaIndexDocument, understanding: MediaUnderstanding) {
     document.entries = [
       ...document.entries.filter((candidate) => candidate.mediaId !== understanding.mediaId),
       structuredClone(understanding),
     ].sort((left, right) => left.mediaId.localeCompare(right.mediaId));
-    await mkdir(dirname(this.path), { recursive: true });
     const temporary = `${this.path}.${randomUUID()}.tmp`;
     try {
       await writeFile(temporary, `${JSON.stringify(document)}\n`, { encoding: "utf8", flag: "wx" });
@@ -85,7 +131,7 @@ export class JsonSemanticMediaIndexStore implements SemanticMediaIndexStore {
     try {
       value = JSON.parse(raw);
     } catch (error) {
-      throw new Error(`SEMANTIC_INDEX_CORRUPT: index JSON is malformed (${String(error)})`);
+      throw new Error("SEMANTIC_INDEX_CORRUPT: index JSON is malformed");
     }
     if (!value || typeof value !== "object"
       || (value as { schemaVersion?: unknown }).schemaVersion !== SEMANTIC_MEDIA_INDEX_SCHEMA_VERSION
