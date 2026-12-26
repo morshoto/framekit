@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -118,6 +119,9 @@ test("even digest-consistent malformed documents fail independent structural val
     xml.replace(option, option + option), xml.replace(option, option + option.replace("Review", "Other")),
     xml.replace("value=", 'value="other" value='), xml.replace("Review", "Other"),
     xml.replace("<library>", '<library location="file:///other.fcpbundle">'),
+    xml.replace("</fcpxml>", '<event uid="x" name="rogue"/></fcpxml>'),
+    xml.replace("</event>", '<library location="file:///other.fcpbundle"/></event>'),
+    xml.replace("</project>", '<media-rep kind="original-media" src="file:///other.mp4"/></project>'),
     xml.replace("1.11", "1.12"), xml.replace("Morning Ritual", "Other"), xml.replace("First Light", "Other"),
     xml.replace(url, url + ".other"), xml.replace("<spine>", "<spine>" + options),
   ]) {
@@ -184,4 +188,21 @@ test("destination variant rejects unsupported versions, reuse and drift from pin
   const timeline = firstLight();
   timeline.resources[0].sourceDigest = "sha256:" + "0".repeat(64);
   assert.throws(() => compileDestinationFcpxml(timeline, { target }, observation), /MEDIA_DIGEST/);
+});
+
+test("destination XML and approval are identical across host collation locales", () => {
+  const fixture = new URL("../../../scripts/benchmarks/first-light-destination.ts", import.meta.url);
+  const script = `
+    import { firstLight, observation } from ${JSON.stringify(fixture.href)};
+    import { compileDestinationFcpxml } from "@framekit/final-cut/fcpxml";
+    const timeline = firstLight();
+    timeline.resources.push({ ...timeline.resources[0], id: "ä", source: "/media/Second.mp4" });
+    const media = [...observation.media, { ...observation.media[0], url: "file:///media/Second.mp4", identity: "second" }];
+    const target = { provider: "final-cut", libraryUid: "new", eventUid: "event", eventName: "Morning Ritual",
+      projectUid: "project", sequenceUid: "sequence" };
+    console.log(JSON.stringify(compileDestinationFcpxml(timeline, { target }, { ...observation, media })));
+  `;
+  const run = (locale: string) => execFileSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script],
+    { encoding: "utf8", env: { ...process.env, LANG: locale, LC_ALL: locale } });
+  assert.equal(run("en_US.UTF-8"), run("sv_SE.UTF-8"));
 });

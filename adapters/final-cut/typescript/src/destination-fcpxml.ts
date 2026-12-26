@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { XMLParser, XMLValidator } from "fast-xml-parser";
+import type { TimelineIr } from "@framekit/runtime";
 import type { TimelineIrToFcpxmlResult } from "./timeline-ir-fcpxml.js";
 
 type Revision = Readonly<TimelineIrToFcpxmlResult["provenance"]["revision"]>;
@@ -56,6 +57,11 @@ function canonical(value: unknown): string {
     ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item);
 }
 
+/** Same revision separation as the legacy digest, with locale-independent key ordering. */
+export function destinationTimelineDigest({ revision: _revision, ...content }: TimelineIr) {
+  return sha256(canonical(content));
+}
+
 export function canonicalFilePath(url: string, library = false) {
   const path = fileURLToPath(url);
   requireMatch(pathToFileURL(path).href === url && !/[\\:\x00-\x1f\x7f]|%[a-f\d]{2}/i.test(path)
@@ -84,8 +90,14 @@ function checkDocument(bytes: Uint8Array, manifest: DestinationManifest) {
   requireMatch(sha256(bytes) === manifest.xmlSha256, "XML digest");
   const xml = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   requireMatch(!xml.replace("<!DOCTYPE fcpxml>", "").includes("<!") && XMLValidator.validate(xml) === true, "XML");
+  const counts = new Map<string, number>();
   const root = new XMLParser({ ignoreAttributes: false, trimValues: false, attributeNamePrefix: "@",
-    parseAttributeValue: false }).parse(xml).fcpxml;
+    parseAttributeValue: false,
+    updateTag(name) {
+      counts.set(name, (counts.get(name) ?? 0) + 1);
+      return name;
+    },
+  }).parse(xml).fcpxml;
   requireMatch(root?.["@version"] === "1.11" && manifest.version === "1.11"
     && manifest.format === "fcpxml" && manifest.schemaVersion === 1, "version");
   const options = root["import-options"];
@@ -93,14 +105,17 @@ function checkDocument(bytes: Uint8Array, manifest: DestinationManifest) {
   requireMatch(option?.["@key"] === "library location" && option["@value"] === manifest.destinationUrl
     && Object.keys(option).length === 2 && Object.keys(options).length === 1
     && Object.keys(root.library ?? {}).filter(key => key !== "#text").join() === "event"
-    && xml.match(/<import-options\b/g)?.length === 1 && xml.match(/<option\b/g)?.length === 1, "library location");
+    && ["fcpxml", "import-options", "option", "resources", "library", "event", "project", "sequence", "spine"]
+      .every(name => counts.get(name) === 1), "library location");
   const event = root.library.event;
   const project = event?.project;
   requireMatch(event?.["@uid"] === manifest.event.uid && event["@name"] === manifest.event.name
     && project?.["@uid"] === manifest.project.uid && project["@name"] === manifest.project.name
     && project.sequence?.spine !== undefined, "event or project");
   const urls = new Set<string>();
-  for (const asset of [root.resources?.asset ?? []].flat()) {
+  const assets = [root.resources?.asset ?? []].flat();
+  requireMatch((counts.get("asset") ?? 0) === assets.length && (counts.get("media-rep") ?? 0) === assets.length, "media URLs");
+  for (const asset of assets) {
     const rep = asset["media-rep"];
     requireMatch(rep?.["@kind"] === "original-media" && typeof rep["@src"] === "string", "media reference");
     urls.add(rep["@src"]);

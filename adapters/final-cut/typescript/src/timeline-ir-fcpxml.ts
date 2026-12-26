@@ -1,4 +1,4 @@
-import { bindDestination, type DestinationObservation } from "./destination-fcpxml.js";
+import { bindDestination, destinationTimelineDigest, type DestinationObservation } from "./destination-fcpxml.js";
 import { planFcpxmlDissolve } from "./fcpxml-transition-plan.js";
 import { createHash } from "node:crypto";
 import { isAbsolute } from "node:path";
@@ -182,12 +182,17 @@ function compileDocument(
     || !Number.isSafeInteger(dimensions.height) || dimensions.height <= 0)) {
     throw new Error("FCPXML_INVALID_SEQUENCE_DIMENSIONS: expected positive integer width and height");
   }
-  const destination = resolveDestination(timeline, options.target, explicitTitleFont, dimensions);
+  const timelineDigest = destinationUrl ? destinationTimelineDigest(timeline) : timelineIrDigest(timeline);
+  const destination = resolveDestination(timeline, options.target, timelineDigest, explicitTitleFont, dimensions);
   const dissolve = timeline.sequence.transitions?.length ? planFcpxmlDissolve(timeline) : undefined;
 
-  const resourceIds = createResourceIds(timeline);
-  const resourceNames = uniqueResourceNames(timeline);
-  const resources = [...timeline.resources].sort((left, right) => left.id.localeCompare(right.id));
+  // Preserve legacy collation, but approved bytes must be portable across hosts.
+  const compareIds = destinationUrl
+    ? (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0
+    : (a: string, b: string) => a.localeCompare(b);
+  const resources = [...timeline.resources].sort((left, right) => compareIds(left.id, right.id));
+  const resourceIds = createResourceIds(resources);
+  const resourceNames = uniqueResourceNames(resources);
   const elements = alignRenderableElements(
     renderableElements(timeline, resourceIds),
     timeline.sequence.frameDuration,
@@ -298,7 +303,7 @@ function compileDocument(
     `      <project uid="${xmlEscape(destination.projectUid)}" name="${xmlEscape(destination.projectName)}">`,
     `        <sequence format="${formatId}" duration="${formatRational(timeline.sequence.durationTime, "sequence.durationTime")}"${timeline.sequence.timecodeStart ? ` tcStart="${formatRational(timeline.sequence.timecodeStart, "sequence.timecodeStart")}"` : ""}>`,
     "          <spine>",
-    ...renderElements(elements, explicitTitleFont, projectVideo?.width && projectVideo.height ? { width: projectVideo.width, height: projectVideo.height } : undefined),
+    ...renderElements(elements, compareIds, explicitTitleFont, projectVideo?.width && projectVideo.height ? { width: projectVideo.width, height: projectVideo.height } : undefined),
     "          </spine>",
     "        </sequence>",
     "      </project>",
@@ -308,7 +313,6 @@ function compileDocument(
     "",
   ];
   const xml = lines.join("\n");
-  const timelineDigest = timelineIrDigest(timeline);
   return {
     format: "fcpxml",
     version: FRAMEKIT_FCPXML_VERSION,
@@ -316,7 +320,7 @@ function compileDocument(
     digest: createHash("sha256").update(xml).digest("hex"),
     target: structuredClone(options.target),
     destination,
-    resourceIds: Object.fromEntries([...resourceIds.entries()].sort(([left], [right]) => left.localeCompare(right))),
+    resourceIds: Object.fromEntries([...resourceIds.entries()].sort(([left], [right]) => compareIds(left, right))),
     coverage: materializationCoverage(timeline, destination.mode, elements, explicitTitleFont !== undefined),
     provenance: {
       source: "framekit-timeline-ir",
@@ -498,6 +502,7 @@ function validateTarget(target: TimelineIrToFcpxmlTarget): void {
 function resolveDestination(
   timeline: TimelineIr,
   target: TimelineIrToFcpxmlTarget,
+  timelineDigest: string,
   titleFont?: TimelineIrToFcpxmlOptions["basicTitleFont"],
   dimensions?: TimelineIrToFcpxmlOptions["sequenceDimensions"],
 ): TimelineIrToFcpxmlResult["destination"] {
@@ -515,7 +520,7 @@ function resolveDestination(
     ? `:title-font:${JSON.stringify([titleFont.family, titleFont.style, titleFont.postscriptName, titleFont.digest])}:basic-title-defaults:63:center`
     : "";
   const formatBinding = dimensions ? `:raster:${dimensions.width}x${dimensions.height}` : "";
-  const revisionKey = shortHash(`${timeline.project.id}:${timeline.sequence.id}:${timeline.revision.id}:${timeline.revision.sequence}:${timeline.revision.timestamp}:${timelineIrDigest(timeline)}${fontBinding}${formatBinding}`);
+  const revisionKey = shortHash(`${timeline.project.id}:${timeline.sequence.id}:${timeline.revision.id}:${timeline.revision.sequence}:${timeline.revision.timestamp}:${timelineDigest}${fontBinding}${formatBinding}`);
   const projectName = timeline.project.name;
   return {
     mode: "versioned",
@@ -526,10 +531,10 @@ function resolveDestination(
   };
 }
 
-function createResourceIds(timeline: TimelineIr): Map<string, string> {
+function createResourceIds(resources: TimelineIr["resources"]): Map<string, string> {
   const ids = new Map<string, string>();
   const used = new Set<string>();
-  for (const resource of [...timeline.resources].sort((left, right) => left.id.localeCompare(right.id))) {
+  for (const resource of resources) {
     if (resource.mediaKind !== "video" && resource.mediaKind !== "image" && resource.mediaKind !== "audio") {
       throw new Error(`FCPXML_UNSUPPORTED_RESOURCE_KIND: ${resource.mediaKind}`);
     }
@@ -549,10 +554,10 @@ function createResourceIds(timeline: TimelineIr): Map<string, string> {
   return ids;
 }
 
-function uniqueResourceNames(timeline: TimelineIr): Map<string, string> {
+function uniqueResourceNames(resources: TimelineIr["resources"]): Map<string, string> {
   const counts = new Map<string, number>();
   const names = new Map<string, string>();
-  for (const resource of [...timeline.resources].sort((left, right) => left.id.localeCompare(right.id))) {
+  for (const resource of resources) {
     const count = (counts.get(resource.name) ?? 0) + 1;
     counts.set(resource.name, count);
     names.set(resource.id, count === 1 ? resource.name : `${resource.name} (${count})`);
@@ -754,7 +759,7 @@ function musicAttachmentTarget(occurrence: TimelineIrOccurrence, timeline: Timel
   return parent.id;
 }
 
-function renderElements(elements: RenderableElement[], titleFont?: TimelineIrToFcpxmlOptions["basicTitleFont"], dimensions?: { width: number; height: number }): string[] {
+function renderElements(elements: RenderableElement[], compareIds: (a: string, b: string) => number, titleFont?: TimelineIrToFcpxmlOptions["basicTitleFont"], dimensions?: { width: number; height: number }): string[] {
   const byParent = new Map<string | undefined, RenderableElement[]>();
   const byId = new Map<string, RenderableElement>();
   for (const element of elements) {
@@ -771,7 +776,7 @@ function renderElements(elements: RenderableElement[], titleFont?: TimelineIrToF
       }
       if (left.kind === "marker" && right.kind !== "marker") return 1;
       if (right.kind === "marker" && left.kind !== "marker") return -1;
-      return compareTimedItems(left, right);
+      return compareTimedItems(left, right) || compareIds(left.id, right.id);
     });
   }
   const rendered = new Set<string>();
@@ -896,7 +901,7 @@ function compareTimedItems(left: { id: string; startTime: { value: string; times
   const difference = compareExactTimes(left.startTime, right.startTime);
   if (difference !== 0) return difference;
   if ((left.lane ?? 0) !== (right.lane ?? 0)) return (left.lane ?? 0) - (right.lane ?? 0);
-  return left.id.localeCompare(right.id);
+  return 0;
 }
 
 function addExactTimes(
