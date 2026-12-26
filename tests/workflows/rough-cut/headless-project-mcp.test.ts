@@ -2113,9 +2113,17 @@ test("production rough-cut MCP workflow previews and commits B-A-C video, title,
     assert.notEqual(unsampledResult.isError, true);
     const unsampled = payload(unsampledResult);
     assert.match(unsampled.planDigest, /^[a-f0-9]{64}$/);
-    assert.equal(unsampled.storyboard, undefined);
-    assert.match(unsampled.storyboardUnavailable, /HEADLESS_STORYBOARD_LIMIT/);
-    assert.equal((unsampledResult.content as Array<{ type: string }>).some((item) => item.type === "image"), false);
+    assert.equal(unsampled.storyboard.total, 13);
+    assert.equal(unsampled.storyboard.samples.length, 12);
+    assert.equal((unsampledResult.content as any[])[1].type, "image");
+    const resume = (storyboardCursor: string) => client!.callTool({ name: "headless.rough-cut.preview", arguments: { storyboardCursor } });
+    const last = payload(await resume(unsampled.storyboard.nextCursor));
+    assert.equal(last.planDigest, unsampled.planDigest);
+    assert.equal(last.storyboard.samples.length, 1);
+    assert.equal(last.storyboard.nextCursor, undefined);
+    assert.equal(new Set([...unsampled.storyboard.samples, ...last.storyboard.samples].map(s => s.id)).size, 13);
+    assert.deepEqual(payload(await resume(unsampled.storyboard.nextCursor)).storyboard.samples, last.storyboard.samples);
+    assert.equal((await resume("00000000-0000-4000-8000-000000000000")).isError, true);
     const previewResult = await client.callTool({ name: "headless.rough-cut.preview", arguments: request });
     let preview = payload(previewResult);
     const storyboardImage = (previewResult.content as Array<{ type: string; data?: string; mimeType?: string }>).find((item) => item.type === "image");
@@ -3261,7 +3269,28 @@ test("storyboard rejects stale media and cleans up after cancellation", async ()
     }
     const oversized = structuredClone(timeline);
     oversized.sequence.occurrences = Array.from({ length: 13 }, (_, index) => ({ ...occurrence(`shot-${index}`, "media"), startTime: { value: String(index), timescale: "1" } }));
-    await assert.rejects(renderer.render(oversized, { width: 320, height: 180 }), /HEADLESS_STORYBOARD_LIMIT/);
+    await assert.rejects(renderer.render(emptyTimeline(), { width: 320, height: 180 }), /HEADLESS_STORYBOARD_LIMIT/);
+    for (const total of [1, 12, 13, 41]) {
+      const count = total === 41 ? 40 : total;
+      oversized.sequence.occurrences = Array.from({ length: count }, (_, index) => ({
+        ...occurrence(`shot-${index}`, "media"), startTime: { value: String(index), timescale: "1" },
+      }));
+      oversized.sequence.durationTime = { value: String(count), timescale: "1" };
+      oversized.sequence.titles = total === 41 ? [{ id: "boundary", text: "A", startTime: { value: "11", timescale: "1" },
+        durationTime: { value: "1", timescale: "1" }, lane: 1 }] : [];
+      const seen: string[] = [];
+      for (let offset = 0; offset < total; offset += 12) {
+        const page = await renderer.render(oversized, { width: 320, height: 180 }, undefined, offset);
+        assert.equal(page.total, total);
+        assert.equal(page.samples.length, Math.min(12, total - offset));
+        assert.ok(Buffer.from(page.data, "base64").length > 100);
+        seen.push(...page.samples.map(sample => sample.id));
+      }
+      const expected = oversized.sequence.occurrences.map(clip => clip.id);
+      if (total === 41) expected.splice(12, 0, "boundary");
+      assert.deepEqual(seen, expected);
+      await assert.rejects(renderer.render(oversized, { width: 320, height: 180 }, undefined, total), /STORYBOARD_LIMIT/);
+    }
     await assert.rejects(new FfmpegStoryboardRenderer({ temporaryDirectory: directory, ffmpegPath: join(directory, "missing-ffmpeg") }).render(timeline, { width: 320, height: 180 }), (error: unknown) => error instanceof Error && /^DEPENDENCY_MISSING:.*ffmpeg/.test(error.message) && !/ENOENT|spawn/.test(error.message));
     const failing = join(directory, "failing-ffmpeg");
     await writeFile(failing, "#!/usr/bin/env node\nprocess.exit(2);\n");
