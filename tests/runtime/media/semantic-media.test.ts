@@ -1410,5 +1410,18 @@ test("rejected providers and failed source validation report stale matches", asy
     const plan = await runtime.planRoughCut({ scene: "pour" });
     assert.deepEqual(plan.shots, []);
     assert.equal(plan.candidateDiagnostics?.rejected.stale, 1);
+    assert.equal(plan.candidateDiagnostics?.rejected.noMatch, 0);
   }
+});
+
+test("overlapping supporting scenes share footage but adjacent cuts stay separate", async () => {
+  const { adapter } = semanticFixture();
+  adapter.replaceMedia({ visual: {
+    scenes: [[0, 5], [2, 6], [6, 8]].map(([start, end], i) => ({ id: String(i), start: start!, end: end!, label: "prep" })),
+    subjects: [{ id: "action", label: "pour", confidence: 0.8, start: 1, end: 8 }], keyframes: [],
+  } });
+  const runtime = new AgentVideoRuntime(adapter, { visualAnalyzer: new FixtureVisualAnalyzer() });
+  await runtime.understandMedia("media-semantic-1");
+  const plan = await runtime.planRoughCut({ scene: "prep", subject: "pour" });
+  assert.deepEqual(plan.shots.map(s => s.range), [{ start: 1, end: 6 }, { start: 6, end: 8 }]);
 });
