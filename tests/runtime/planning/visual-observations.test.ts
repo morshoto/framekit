@@ -148,3 +148,31 @@ test("sharing is opt-in and local review never returns image bytes", async t => 
   const record = await service.submit({ ...input, pageId: local.pageId });
   assert.equal(record.origin.kind, "local-review");
 });
+
+test("planning fixture passes through the submission validator", async t => {
+  const { validatedVisualObservationFixture } = await import("@framekit/testkit");
+  const { directory } = await setup(t);
+  const { observation, plan } = await validatedVisualObservationFixture(directory);
+  assert.deepEqual(plan.shots[0]?.observation, observation);
+  assert.equal(observation.kind, "interpretation");
+  assert.equal(observation.label, "pour");
+});
+
+test("page respects registered duration and excludes private metadata", async t => {
+  const { service, target, discovery } = await setup(t);
+  for (const obj of [target.access, target.revision, discovery.provider, discovery.metadata.timebase,
+    discovery.coverage, discovery.coverage.ranges[0], discovery.intervals[0]]) Object.assign(obj!, { secret: "private" });
+  assert.ok(!JSON.stringify(await service.issuePage()).includes("private"));
+  target.source.duration = 0.1;
+  await assert.rejects(service.issuePage(), /VISUAL_INVALID/);
+});
+
+test("changed sampling invalidates earlier pages and allows a fresh review", async t => {
+  const { service, discovery, input } = await setup(t);
+  await service.submit(input);
+  discovery.intervals[0]!.contrast = 0.2;
+  await assert.rejects(service.submit(input), /VISUAL_STALE/);
+  assert.deepEqual((await service.plan(["pour"])).shots, []);
+  const page = await service.issuePage();
+  await service.submit({ ...input, pageId: page.pageId });
+});

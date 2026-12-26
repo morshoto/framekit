@@ -213,3 +213,34 @@ test("first video presentation sets the origin when stream timing includes audio
   assert.equal(result.metadata.durationTicks, 2000);
   assert.deepEqual(result.coverage, { frames: 20, ranges: [{ start: 0, end: 2000 }] });
 });
+
+test("registered local video supplies one observed frame and invalidates on replacement", async t => {
+  const { createLocalVisualObservationService } = await import("../../../adapters/headless/typescript/src/index.js");
+  const source = await fixture(t, hold);
+  const resource = { id: source.mediaId, name: "hold", mediaKind: "video" as const, sourceKind: "local-file" as const,
+    source: source.source, sourceDigest: source.sourceDigest,
+    metadata: { durationTime: { value: "2", timescale: "1" }, streams: [{ kind: "video" as const }] } };
+  const timeline = { project: { id: "example", name: "example" }, resources: [resource],
+    revision: { id: "one", sequence: 1, timestamp: "2026-01-01T00:00:00Z" } };
+  const service = createLocalVisualObservationService({
+    directory: source.source + ".reviews", mediaId: source.mediaId, loadTimeline: async () => timeline,
+    access: () => ({ kind: "agent", reviewerId: "test" }), discovery: { visualCommand: "" },
+  });
+  const page = await service.issuePage();
+  assert.ok(!JSON.stringify(page).includes(source.source));
+  const { id: frameId, start, end } = page.frames[0]!;
+  const input = { pageId: page.pageId, sourceDigest: source.sourceDigest, frameId, start, end,
+    kind: "interpretation", label: "hold", confidence: 0.8 };
+  const observation = await service.submit(input);
+  const plan = await service.plan(["hold"]);
+  assert.deepEqual(plan.shots[0]?.observation, observation);
+  const duration = plan.shots[0]!.range.durationTime!;
+  assert.equal(BigInt(duration.value) * 10n, BigInt(duration.timescale));
+  timeline.revision.sequence++;
+  await assert.rejects(service.submit(input), /VISUAL_STALE/);
+  timeline.resources.push(resource);
+  await assert.rejects(service.issuePage(), /VISUAL_INVALID/);
+  timeline.resources.pop();
+  await writeFile(source.source, "replaced");
+  await assert.rejects(service.plan(["hold"]), /MEDIA_CHANGED/);
+});
