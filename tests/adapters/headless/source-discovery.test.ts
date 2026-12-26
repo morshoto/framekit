@@ -62,13 +62,17 @@ test("budgeted discovery measures late action without claiming gaps or cuts acro
 });
 
 test("variable-rate timestamps and display rotation survive probing", async (t) => {
-  const source = await fixture(t, hold, "-vf", "select='lt(n,10)+not(mod(n,2))'", "-fps_mode", "vfr");
+  // Keep packet and display order aligned. Reordered H.264 packets can
+  // carry a different duration from the displayed frame on FFmpeg 8.
+  const source = await fixture(t, hold, "-bf", "0", "-vf", "select='lt(n,10)+not(mod(n,2))'", "-fps_mode", "vfr");
   const rotated = source.source + ".mov";
   await promisify(execFile)(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-display_rotation", "90", "-i", source.source,
     "-c", "copy", rotated]);
   const result = await discoverSourceIntervals(await identity(rotated));
   assert.equal(Math.abs(result.metadata.rotation), 90);
   assert.equal(result.coverage.frames, 15);
+  const { timebase, durationTicks } = result.metadata;
+  assert.equal(durationTicks * Number(timebase.value) * 10, 19 * Number(timebase.timescale));
   assert.equal(result.intervals.length, 1);
   assert.equal(result.intervals[0]?.end, result.metadata.durationTicks);
   assert.equal(result.status, "complete");
