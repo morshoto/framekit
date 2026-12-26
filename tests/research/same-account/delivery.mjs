@@ -35,10 +35,13 @@ export function session(root, request, environment) {
   const attempt = job.inspect(request);
   if (attempt) {
     trace.push('history');
-    if (attempt === 'incomplete-history') {
-      return { trace, reason: attempt, diagnostics: diagnoseRecovery(history(root)) };
+    let records = {};
+    let reason;
+    try { records = history(root); } catch { reason = 'history-unavailable'; }
+    if (attempt.reason === 'incomplete-history') {
+      return { trace, ...attempt, diagnostics: diagnoseRecovery(records) };
     }
-    return { trace, ...passiveDeliveryReport(attempt, history(root)) };
+    return { trace, reason, ...passiveDeliveryReport(attempt, records) };
   }
 
   trace.push('history');

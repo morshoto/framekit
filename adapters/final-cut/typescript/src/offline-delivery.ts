@@ -1,8 +1,8 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { TimelineIr } from "@framekit/runtime";
-import { digest, publishExclusive } from "./delivery-journal.js";
+import { deliveryRoot, DeliveryJournal, digest, publishExclusive } from "./delivery-journal.js";
 import { SingleUseDelivery, type DeliveryBinding, type DeliveryPorts } from "./single-use-delivery.js";
 import { destinationTimelineDigest, validateDestinationFcpxml, type DestinationManifest,
   type DestinationObservation } from "./destination-fcpxml.js";
@@ -29,7 +29,8 @@ export function readRegular(path: string) {
 // Job-local review files share the coordinator's single trusted directory.
 // No receiver, eligibility probe, consent generation or dispatch fallback.
 export function offlineJob(root: string, job: string) {
-  if (!isAbsolute(root) || !lstatSync(root).isDirectory() || typeof job !== "string" || !job.trim()) {
+  root = deliveryRoot(root);
+  if (typeof job !== "string" || !job.trim()) {
     throw Error("DELIVERY_STORE_INVALID");
   }
   const name = (kind: string) => "job-" + digest(job) + "-" + kind;
@@ -47,8 +48,19 @@ export function offlineJob(root: string, job: string) {
   function inspect(request: Partial<Request>) {
     const hasApproval = () => lstatSync(path("approval"), { throwIfNoEntry: false });
     if (!hasApproval()) {
-      if (!readdirSync(root).some(entry => entry.startsWith(digest(job) + "."))) return;
-      if (!hasApproval()) return "incomplete-history" as const;
+      const key = digest(job);
+      const chain = readdirSync(root).filter(entry => entry.startsWith(key + "."));
+      if (!chain.length) return;
+      if (!hasApproval()) {
+        let checkpoint;
+        try {
+          const first = JSON.parse(readRegular(join(root, key + ".1")).toString());
+          if (/^[a-f0-9]{64}$/.test(first.identity)) {
+            checkpoint = DeliveryJournal.inspect(root, key, first.identity, chain).phase;
+          }
+        } catch { /* No trustworthy checkpoint. Never infer a dispatch outcome. */ }
+        return { reason: "incomplete-history", checkpoint } as const;
+      }
     }
     const { binding, attemptId }: Approval = JSON.parse(read("approval").toString());
     if (binding.jobId !== job || [

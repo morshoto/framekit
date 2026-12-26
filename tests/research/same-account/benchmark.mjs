@@ -169,8 +169,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   } else if (fault === 'approve') {
     start(root, fakeReceiver(root), fault, e => { e.consent.expiresAt = Number(process.argv[4]); });
   } else if (fault === 'status') {
-    const { trace, attempt, diagnostics } = session(root, JSON.parse(readFileSync(0, 'utf8')));
-    process.stdout.write(JSON.stringify({ trace, phase: attempt.phase, next: attempt.nextAction, diagnostics }));
+    const { trace, attempt, diagnostics, checkpoint, reason } = session(root, JSON.parse(readFileSync(0, 'utf8')));
+    process.stdout.write(JSON.stringify({ trace, reason, phase: attempt?.phase ?? checkpoint ?? "unknown", next: attempt?.nextAction ?? "inspect", diagnostics }));
   } else {
     if (!['before', 'after'].includes(fault)) throw Error('Expected crash fixture');
     await exercise(start(root, fakeReceiver(root, fault), fault), fault, root);
