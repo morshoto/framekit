@@ -95,3 +95,34 @@ test("external selection, missing dependencies and cancellation remain explicit"
   await assert.rejects(discoverSourceIntervals(source, { signal: AbortSignal.abort() }), { name: "AbortError" });
   await assert.rejects(discoverSourceIntervals(source, { maxFrames: Infinity }), /INVALID_BUDGET/);
 });
+
+test("half-rate movement with silent audio is neither a freeze nor a cut", async (t) => {
+  const source = await fixture(t, "testsrc2=s=160x120:r=5:d=2", "-f", "lavfi", "-i",
+    "anullsrc=r=48000:cl=mono:d=2", "-vf", "fps=10");
+  const result = await discoverSourceIntervals(source);
+  assert.equal(result.metadata.hasAudio, true);
+  assert.equal(result.status, "complete");
+  assert.equal(result.coverage.frames, 20);
+  assert.ok(result.intervals.some(i => i.motion > 0));
+  assert.ok(result.intervals.every(i => !i.frozen && !i.cut));
+  assert.notEqual(result.provider.version, "unknown");
+  assert.deepEqual((await discoverSourceIntervals(source)).frames.map(f => f.id), result.frames.map(f => f.id));
+});
+
+test("a failed window retains other observations and reports incomplete coverage", async (t) => {
+  const source = await fixture(t, hold);
+  const ffmpegPath = source.source + ".sh";
+  await writeFile(ffmpegPath, '#!/bin/sh\ncase " $* " in *" -ss 0 "*) exit 1;; esac\nexec "${FFMPEG_BIN:-ffmpeg}" "$@"\n', { mode: 0o700 });
+  const result = await discoverSourceIntervals(source, { ffmpegPath, maxFrames: 10 });
+  assert.equal(result.status, "partial");
+  assert.equal(result.coverage.frames, 5);
+  assert.ok(result.coverage.ranges[0]!.start > 0);
+  assert.ok(result.limitations.some(s => s.includes("FFmpeg")));
+});
+
+test("source identity cannot be borrowed by a playlist referencing other local bytes", async (t) => {
+  const source = await fixture(t, hold);
+  const list = source.source + ".ffconcat";
+  await writeFile(list, "ffconcat version 1.0\nfile source.mp4\nduration 2\n");
+  await assert.rejects(discoverSourceIntervals(await identity(list)), /MEDIA_PROBE_FAILED/);
+});
