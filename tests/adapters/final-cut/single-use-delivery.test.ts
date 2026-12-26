@@ -186,7 +186,7 @@ test("readback requires current authority before observation and through complet
 
 test("empty readback approval never permits verification", async t => {
   const root = store(t);
-  const b = { ...binding, jobId: "empty", readbackScope: [] };
+  const b = { ...binding, jobId: "empty", operationId: "empty-scope", readbackScope: [] };
   const delivery = fixture(root, {
     validate: () => ({ binding: b, eligible: true, controlledThroughCreation: true }),
     readbackAuthority: () => ({ binding: b, eligible: true }),
@@ -246,3 +246,116 @@ test("editor and manifest drift veto sending and readback independently", async 
     assert.equal(opens(sent), 1);
   }
 });
+
+function alias(root: string, changes: Partial<typeof binding> = {}) {
+  const b = { ...binding, jobId: "replacement", ...changes };
+  const sender = fixture(root, {
+    validate: () => ({ binding: b, eligible: true, controlledThroughCreation: true }),
+  });
+  sender.prepare(b, "replacement-attempt");
+  sender.approve(b, "replacement-attempt");
+  return sender.execute(b, "replacement-attempt");
+}
+
+test("lost acknowledgment cannot be bypassed with a replacement job", async t => {
+  const root = store(t);
+  await fixture(root, { open: async () => {
+    writeFileSync(join(root, "opens"), "1");
+    throw Error("lost");
+  } }).execute(binding, attemptId);
+  await alias(root);
+  assert.equal(opens(root), 1);
+});
+
+test("operation is immutable across aliases, epochs and approved revisions", async t => {
+  for (const changes of [{ generation: 2 }, { enforcementEpoch: "epoch-2" }, { manifestDigest: "0".repeat(64) },
+    { mediaDigests: ["0".repeat(64)] }, { parentIdentity: "other" }, { destinationUrl: "file:///another.fcpbundle" }]) {
+    const root = store(t);
+    assert.throws(() => alias(root, changes), /INTENT_CONFLICT/);
+    assert.equal(opens(root), 0);
+  }
+});
+
+test("new consent needs a distinct new-library target, never a global content lock", async t => {
+  for (const destinationUrl of ["file:///synthetic/NEW.fcpbundle", "file:///renamed/new.fcpbundle",
+    "file:///synthetic/new.fcpbundle", "file:///synthetic/other.fcpbundle"]) {
+    const root = store(t);
+    await fixture(root).execute(binding, attemptId);
+    const independent = destinationUrl.includes("other");
+    await alias(root, { operationId: "explicit-copy", destinationUrl, manifestDigest: "1".repeat(64),
+      ...(destinationUrl === binding.destinationUrl && { parentIdentity: "replaced" }) });
+    assert.equal(opens(root), independent ? 2 : 1);
+  }
+});
+
+for (const fault of ["interrupt-destination", "interrupt-owner", "after-link", "after-open"]) {
+  test("no alias takes over after " + fault, async t => {
+    const root = store(t);
+    await worker(root, fault, true).done;
+    assert.equal((await alias(root)).phase, "rejected-before-dispatch");
+    assert.equal(opens(root), fault === "after-open" ? 1 : 0);
+  });
+}
+
+test("unindexed legacy dispatch remains inspectable and blocks new claims", async t => {
+  const root = store(t);
+  await fixture(root).execute(binding, attemptId);
+  for (const name of readdirSync(root)) if (/^(owner|destination)-/.test(name)) rmSync(join(root, name));
+  assert.equal(fixture(root).status(binding, attemptId).phase, "acknowledged");
+  await assert.rejects(alias(root), /ENOENT|INDEX_INVALID/);
+  assert.equal(opens(root), 1);
+});
+
+test("100 seeded independent-process races conserve dispatch evidence", async t => {
+  const seed = 1267035;
+  let state = seed;
+  const random = () => (state = (Math.imul(state, 1664525) + 1013904223) >>> 0);
+  const children = [0, 1].map(slot => fork(new URL("./single-use-worker.ts", import.meta.url),
+    ["unused", "race", String(slot)], { execArgv: ["--import", "tsx"] }));
+  t.after(() => { for (const child of children) if (child.connected) child.disconnect(); });
+  const parent = mkdtempSync(join(tmpdir(), "races-"));
+  t.after(() => rmSync(parent, { recursive: true, force: true }));
+  let acknowledged = 0;
+  for (let round = 0; round < 100; round++) {
+    const dir = mkdtempSync(join(parent, "round-"));
+    const lost = (random() >>> 30) === 0;
+    const delays = children.map(() => random() >>> 28);
+    const context = JSON.stringify({ seed, round, delays, lost });
+    const phases = await Promise.all(children.map(async (child, slot) => {
+      const controller = new AbortController();
+      const options = { signal: controller.signal };
+      const done = Promise.race([once(child, "message", options), once(child, "exit", options).then(() => { throw Error(context); })]);
+      child.send({ dir, delay: delays[slot], lost });
+      try { return (await done)[0]; } finally { controller.abort(); }
+    }));
+    assert.deepEqual(phases.sort(), [lost ? "possibly-dispatched" : "verified", "rejected-before-dispatch"].sort(), context);
+    const records = readdirSync(dir).filter(name => /\.\d$/.test(name)).map(name => JSON.parse(readFileSync(join(dir, name), "utf8")).phase);
+    const count = (phase: string) => records.filter(p => p === phase).length;
+    const observations = join(dir, "observations");
+    assert.deepEqual([count("dispatch-claimed"), opens(dir), count("acknowledged"),
+      existsSync(observations) ? readFileSync(observations).length : 0], [1, 1, +!lost, +!lost], context);
+    acknowledged += +!lost;
+  }
+  t.diagnostic(JSON.stringify({ seed, claims: 100, opens: 100, acknowledged, verifications: acknowledged }));
+});
+
+test("lost or substituted intent cannot rebind a spent operation", async t => {
+  for (const missing of [true, false]) {
+    const root = store(t);
+    await fixture(root).execute(binding, attemptId);
+    const path = join(root, readdirSync(root).find(name => name.startsWith("intent-"))!);
+    if (missing) rmSync(path);
+    else writeFileSync(path, "substituted");
+    assert.throws(() => alias(root, { destinationUrl: "file:///other.fcpbundle", manifestDigest: "1".repeat(64) }));
+    assert.equal(opens(root), 1);
+  }
+});
+
+for (const record of ["owner", "intent", "destination"]) {
+  test("missing " + record + " at claim barrier prevents open", async t => {
+    const root = store(t);
+    await worker(root, "remove-" + record).done;
+    assert.equal(fixture(root).status(binding, attemptId).phase, "possibly-dispatched");
+    assert.equal(opens(root), 0);
+  });
+}
