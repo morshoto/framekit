@@ -3120,7 +3120,8 @@
     "tests/integration/runtime-alignment.test.ts": [
       "\"headed handoff reports a stale bridge before reservation and resumes the same job\"",
       "\"handoff readiness rejects incomplete, substituted or mutable native identity before exposing a target\"",
-      "\"fresh project readiness explains each gate without disclosing paths or dispatching\""
+      "\"fresh project readiness explains each gate without disclosing paths or dispatching\"",
+      "\"workflow job inspection checks only cached status under retained v2 search\""
     ],
     "tests/integration/native-recovery-readonly.test.ts": [
       "\"pre-dispatch release retains changed intent even when owner and version match\"",
@@ -3303,7 +3304,8 @@
       "\"artifact-first production MCP edits, restores, exports and renders fractional-frame media\"",
       "\"storyboard rejects stale media and cleans up after cancellation\"",
       "\"guided rough-cut carries a brief through review, cancellation, stale inputs and local delivery\"",
-      "\"guided rough-cut discovers footage, follows brief order and binds optional native preview\""
+      "\"guided rough-cut discovers footage, follows brief order and binds optional native preview\"",
+      "\"workflow discovery checks project inputs and render dependencies during retained search\""
     ],
     "tests/integration/project-status-sync.test.ts": [
       "'PR workflow fails visibly when the project token is missing'",

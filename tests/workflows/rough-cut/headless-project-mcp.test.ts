@@ -6002,6 +6002,15 @@ test("workflow discovery checks project inputs and render dependencies during re
   assert.equal((await inspect(missing, workflow)).render.status, "blocked");
   assert.equal(existsSync(workflow.render.outputPath), false);
   assert.equal(existsSync(workflow.fcpxml.outputPath), false);
+  const untested = new HeadlessProjectService({ ...options, renderer: new FfmpegTimelineRenderer(),
+    verifier: { verify: async () => { throw new Error("must not execute"); } } });
+  assert.equal((await inspect(untested, workflow)).render.status, "unknown");
+  const stale = await inspect(service, { ...workflow, expectedRevision: timeline.revision });
+  assert.equal(stale.render.status, "blocked");
+  assert.equal(stale.xmlGeneration.status, "blocked");
+  const malformed = join(directory, "truncated.fcpxml");
+  await writeFile(malformed, (await readFile(artifactPath, "utf8")).split("</fcpxml>")[0]!);
+  assert.equal((await inspect(service, { artifactPath: malformed })).xmlValidation.status, "blocked");
   await unlink(source);
   const offline = await inspect(service, workflow);
   for (const name of ["search", "planning", "render", "xmlGeneration"]) assert.equal(offline[name].status, "blocked");

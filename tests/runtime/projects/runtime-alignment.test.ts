@@ -1104,3 +1104,30 @@ test("fresh project readiness explains each gate without disclosing paths or dis
     }
   });
 });
+
+test("workflow job inspection checks only cached status under retained v2 search", async t => {
+  const directory = await mkdtemp(join(os.tmpdir(), "framekit-status-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, "reservation.json");
+  const guard = new FileCanonicalRecoveryGuard(path);
+  await guard.beginNative("native.searchmedia");
+  const before = await readFile(path);
+  assert.equal(JSON.parse(before.toString()).version, 2);
+  let loads = 0;
+  const publisher = handoffPublisher({ cached: { jobId: "cached", state: "awaiting-confirmation" } });
+  publisher.loadPublishJob = async () => { loads++; throw new Error("unexpected job load"); };
+  const runtime = metadataOnlyRuntime();
+  runtime.inspectEditor = async () => { loads++; throw new Error("unexpected live probe"); };
+  await withClient(runtime, async client => {
+    for (const [jobId, status] of [["cached", "ready"], ["persisted", "unknown"], [undefined, "unknown"]]) {
+      const args = { workflow: { jobId } };
+      const read = async (name: string) => JSON.parse(textFrom(await client.callTool({ name, arguments: args })));
+      const result = await read("editor.native.handoff.readiness");
+      assert.deepEqual((await read("connection.status")).nativeHandoffReadiness, result);
+      assert.equal(result.workflowCapabilities.operations.jobInspection.status, status);
+      assert.equal(result.workflowCapabilities.operations.import.status, "blocked");
+    }
+  }, { canonicalRecovery: guard, projectPublisher: publisher, processMode: "headed" });
+  assert.equal(loads, 0);
+  assert.deepEqual(await readFile(path), before);
+});
