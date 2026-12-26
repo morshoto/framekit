@@ -75,6 +75,9 @@ test("the npm archive preserves the scoped grant and upstream license verbatim",
   const sha = (await exec("git", ["rev-parse", "HEAD"], { cwd: repository })).stdout.trim();
   assert.equal(await entry("dist-package/SOURCE.txt"),
     `https://github.com/morshoto/framekit/tree/${sha}\npnpm install --frozen-lockfile\npnpm run build:package\n`);
+  const inventory = JSON.parse(await entry("dist-package/runtime-files.json"));
+  assert.ok(inventory.files.includes("apps/mcp-server/src/build-identity.json"),
+    "even a clean package must inventory its source identity");
   const license = await entry("LICENSE");
   assert.equal(createHash("sha256").update(license).digest("hex"),
     "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0");
