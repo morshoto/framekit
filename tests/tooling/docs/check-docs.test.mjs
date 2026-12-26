@@ -215,6 +215,28 @@ for (const file of ["README.md", "README.ja.md"]) {
   });
 }
 
+test("awesome-mcp-servers patch adds one local server in repository order", async () => {
+  const patch = await readFile("scripts/release/awesome-mcp-servers.patch", "utf8");
+  const lines = patch.trimEnd().split("\n");
+  assert.deepEqual(lines.filter(line => line.startsWith("diff --git ")), [
+    "diff --git a/README.md b/README.md",
+  ]);
+  const entries = lines.slice(lines.findIndex(line => line.startsWith("@@ ")) + 1)
+    .filter(line => /^[+-]/.test(line));
+  assert.equal(entries.length, 1);
+  const [entry] = entries;
+  const { repository } = JSON.parse(await readFile("package.json", "utf8"));
+  const url = repository.url.replace(/^git\+|\.git$/g, "");
+  const name = new URL(url).pathname.slice(1);
+  assert.ok(entry.startsWith(`+- [${name}](${url}) 📇 🏠 - `));
+  const listing = `https://glama.ai/mcp/servers/${name}`;
+  assert.ok(entry.endsWith(`[![${name} MCP server](${listing}/badges/score.svg)](${listing})`));
+  const index = lines.indexOf(entry);
+  const neighbor = offset => lines[index + offset].match(/^ - \[([^\]]+)\]/)[1];
+  assert.ok(neighbor(-1).localeCompare(name) < 0);
+  assert.ok(neighbor(1).localeCompare(name) > 0);
+});
+
 const launchKit = ".github/growth/launch.md";
 
 test("launch links reuse the reviewed sample, release and reporting guide", async () => {
