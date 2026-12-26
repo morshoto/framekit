@@ -27,7 +27,6 @@ interface Stream {
   duration_ts?: number;
   avg_frame_rate?: string;
   r_frame_rate?: string;
-  nb_frames?: string;
   side_data_list?: { rotation?: number }[];
   tags?: { rotate?: string };
 }
@@ -45,20 +44,24 @@ function ratio(text?: string) {
   return Number.isSafeInteger(n) && Number.isSafeInteger(d) && n > 0 && d > 0 ? n / d : 0;
 }
 
-function packetDuration(csv: string, origin: number) {
+function packetTiming(csv: string, origin: number, streamDuration?: number) {
+  const starts: number[] = [];
   let last = -Infinity;
   let length = 0;
   for (const row of csv.matchAll(/^(-?\d+),([^,\r\n]+)/gm)) {
     const pts = Number(row[1]);
+    if (!Number.isSafeInteger(pts) || pts < origin) continue;
+    starts.push(pts - origin);
     if (pts > last) {
       last = pts;
       length = Number(row[2]);
     }
   }
-  if (!Number.isSafeInteger(last) || !Number.isSafeInteger(length) || length <= 0) {
+  const duration = Number.isSafeInteger(length) && length > 0 ? last + length - origin : streamDuration;
+  if (!starts.length || duration === undefined || duration <= last - origin) {
     throw new Error("MEDIA_PROBE_FAILED: unknown final video packet duration");
   }
-  return last + length - origin;
+  return { starts: starts.sort((a, b) => a - b), duration };
 }
 
 function metadataFor(streams: Stream[], video: Stream | undefined, seconds: number) {
@@ -78,11 +81,11 @@ function metadataFor(streams: Stream[], video: Stream | undefined, seconds: numb
 
 // Seek to distributed bursts so adjacent frames can still reveal short actions.
 // Visit the tail second, even if later windows exhaust the deadline.
-function schedule(duration: number, rate: number, count: number, budget: number) {
-  if ((count > 0 ? count : Math.ceil(duration * rate)) <= budget) return [{ offset: 0, size: budget }];
+function schedule(starts: number[], tick: number, budget: number) {
+  if (starts.length <= budget) return [{ offset: 0, size: budget }];
   const windows = Math.min(12, Math.max(2, Math.floor(budget / 8)));
   const size = Math.floor(budget / windows);
-  const last = Math.max(0, duration - size / rate);
+  const last = starts[starts.length - size]! * tick;
   const order = [0, windows - 1, ...Array.from({ length: windows - 2 }, (_, i) => i + 1)];
   return order.map(i => ({ offset: i * last / (windows - 1), size }));
 }
@@ -110,7 +113,7 @@ function images(bytes: Buffer, limit: number) {
   return result;
 }
 
-function samples(bytes: Buffer, log: string, video: Stream, duration: number, size: number, offset: number) {
+function samples(bytes: Buffer, log: string, video: Stream, duration: number, size: number, starts: number[]) {
   const pngs = images(bytes, size);
   const rows = log.split(/^\[Parsed_metadata_\d+ @ [^\]]+\] frame:/m).slice(1);
   if (!pngs.length || pngs.length !== rows.length || !log.includes("config in time_base: " + video.time_base + ",")) {
@@ -124,11 +127,10 @@ function samples(bytes: Buffer, log: string, video: Stream, duration: number, si
   return rows.flatMap((row, index): Sample[] => {
     const { start, length } = timing[index]!;
     const next = timing[index + 1]?.start;
-    // Older showinfo lacks duration. Only use the stream end at confirmed EOF.
-    const eof = pngs.length < size || (offset === 0 && Number(video.nb_frames) === size);
-    // Within one decoded burst, presentation order defines display lifetime.
-    // A packet duration can be shorter after frame reordering.
-    const end = next ?? (length > 0 ? start + length : eof ? duration : start);
+    // For a burst boundary, look up the next presentation timestamp without
+    // decoding an extra image. Older showinfo may not report frame duration.
+    const packet = next === undefined ? starts.indexOf(start) : -1;
+    const end = next ?? (packet >= 0 ? starts[packet + 1] ?? duration : start + length);
     if (!Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(end) || end <= start) return [];
     function metric(key: string) {
       const value = Number(row.split("lavfi.signalstats." + key + "=")[1]?.split(/\s/)[0]);
@@ -198,7 +200,7 @@ export async function discoverSourceIntervals(source: MediaSourceIdentity, optio
     "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpegts,mpeg,flv,ogg,mxf,asf,wav,mp3,flac,aac"];
   const probe = await Promise.resolve().then(() => run(options.ffprobePath ?? (process.env.FFPROBE_BIN || "ffprobe"), [
     "-v", "error", ...input, "-show_entries",
-    "stream=index,codec_type,time_base,start_pts,duration_ts,avg_frame_rate,r_frame_rate,nb_frames:stream_disposition=attached_pic:stream_side_data=rotation:stream_tags=rotate:format=duration,start_time,format_name",
+    "stream=index,codec_type,time_base,start_pts,duration_ts,avg_frame_rate,r_frame_rate:stream_disposition=attached_pic:stream_side_data=rotation:stream_tags=rotate:format=duration,start_time,format_name",
     "-of", "json", path,
   ], { signal, maxBuffer: 1024 * 1024, killSignal: "SIGKILL" })).catch((error: NodeJS.ErrnoException) => {
     signal.throwIfAborted();
@@ -209,10 +211,10 @@ export async function discoverSourceIntervals(source: MediaSourceIdentity, optio
     streams?: Stream[]; format?: { duration?: string; start_time?: string; format_name?: string };
   };
   const video = streams.find(s => s.codec_type === "video" && !s.disposition?.attached_pic);
-  // Matroska may report the entire A/V duration even on its video stream.
-  // Bound the packet-only fallback separately from image decoding and fail
-  // explicitly if we cannot establish the selected stream's end.
-  if (video && (video.duration_ts === undefined || format?.format_name?.split(",").includes("matroska"))) {
+  // Presentation timestamps anchor the final burst even when the frame rate
+  // changes abruptly. Bound the packet index independently of image decoding.
+  let starts: number[] = [];
+  if (video) {
     const packets = await run(options.ffprobePath ?? (process.env.FFPROBE_BIN || "ffprobe"), [
       "-v", "error", ...input, "-select_streams", String(video.index), "-show_entries", "packet=pts,duration",
       "-of", "csv=p=0", path,
@@ -220,7 +222,11 @@ export async function discoverSourceIntervals(source: MediaSourceIdentity, optio
       signal.throwIfAborted();
       throw new Error("MEDIA_PROBE_FAILED: video duration unavailable within packet budget");
     });
-    video.duration_ts = packetDuration(packets.stdout, video.start_pts ?? 0);
+    // Matroska can report the entire A/V duration on the video stream.
+    const streamDuration = format?.format_name?.split(",").includes("matroska") ? undefined : video.duration_ts;
+    const timing = packetTiming(packets.stdout, video.start_pts ?? 0, streamDuration);
+    video.duration_ts = timing.duration;
+    starts = timing.starts;
   }
   const metadata = metadataFor(streams, video, Number(format?.duration));
   const provider = { backend: "ffmpeg", version: "unknown", policy: "local-visual-v1", maxFrames };
@@ -233,7 +239,7 @@ export async function discoverSourceIntervals(source: MediaSourceIdentity, optio
   if (!video) limitations.push("No video stream available.");
   else {
     const tick = ratio(video.time_base);
-    const windows = schedule(metadata.durationTicks * tick, ratio(metadata.frameRate), Number(video.nb_frames), maxFrames);
+    const windows = schedule(starts, tick, maxFrames);
     for (const { offset, size } of windows) {
       options.signal?.throwIfAborted();
       if (deadline.aborted) break;
@@ -247,7 +253,7 @@ export async function discoverSourceIntervals(source: MediaSourceIdentity, optio
         ], { encoding: "buffer", signal, killSignal: "SIGKILL", maxBuffer: size * 128 * 1024 + 65536 });
         const log = output.stderr.toString();
         provider.version = /^ffmpeg version ([\w.+-]+)/m.exec(log)?.[1] ?? "unknown";
-        decoded.push(...samples(output.stdout, log, video, metadata.durationTicks, size, offset));
+        decoded.push(...samples(output.stdout, log, video, metadata.durationTicks, size, starts));
       } catch (error) {
         options.signal?.throwIfAborted();
         if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) throw new Error("DEPENDENCY_MISSING: install ffmpeg on PATH");
