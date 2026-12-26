@@ -1,0 +1,97 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test, { type TestContext } from "node:test";
+import { promisify } from "node:util";
+import { discoverSourceIntervals } from "../../../adapters/headless/typescript/src/index.js";
+
+async function fixture(t: TestContext, input: string, ...filters: string[]) {
+  const directory = await mkdtemp(join(tmpdir(), "source-discovery-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, "source.mp4");
+  await promisify(execFile)(process.env.FFMPEG_BIN || "ffmpeg", [
+    "-v", "error", "-f", "lavfi", "-i", input, ...filters, "-threads", "1", path,
+  ]);
+  return identity(path);
+}
+
+async function identity(source: string) {
+  return { mediaId: "fixture", source, sourceDigest: createHash("sha256").update(await readFile(source)).digest("hex") };
+}
+
+const hold = "color=black:s=96x64:r=10:d=2";
+test("silent holds, a hard cut and one-frame action retain reviewable evidence", async (t) => {
+  const source = await fixture(t, hold, "-vf",
+    "drawbox=color=white:t=fill:enable='gte(n,10)',drawbox=w=32:h=32:color=black:t=fill:enable='eq(n,17)'");
+  const result = await discoverSourceIntervals(source, { visualCommand: "" });
+  assert.equal(result.status, "complete");
+  assert.equal(result.sourceDigest, source.sourceDigest);
+  assert.equal(result.provider.backend, "ffmpeg");
+  assert.equal(result.metadata.hasAudio, false);
+  assert.equal(result.metadata.frameRate, "10/1");
+  const ticks = result.metadata.durationTicks / 20;
+  assert.deepEqual(result.coverage, { frames: 20, ranges: [{ start: 0, end: 20 * ticks }] });
+  assert.deepEqual(result.intervals.filter(i => i.cut).map(i => i.start), [10 * ticks]);
+  assert.ok(result.intervals[0]?.black && result.intervals[0].frozen);
+  const action = result.intervals.find(i => i.start === 17 * ticks);
+  assert.ok(action && action.motion > 0 && action.contrast > 0);
+  for (const interval of result.intervals) {
+    const frame = result.frames.find(f => f.id === interval.frameId);
+    assert.ok(frame && frame.start >= interval.start && frame.end <= interval.end);
+    assert.equal(Buffer.from(frame.data, "base64").subarray(1, 4).toString(), "PNG");
+  }
+  assert.ok(result.limitations.length);
+  assert.ok(!("subjects" in result));
+});
+
+test("budgeted discovery measures late action without claiming gaps or cuts across seeks", async (t) => {
+  const source = await fixture(t, "color=black:s=96x64:r=10:d=60", "-vf",
+    "drawbox=color=white:t=fill:enable='gte(t,30)',drawbox=w=32:h=32:color=black:t=fill:enable='eq(n,598)'");
+  const start = performance.now();
+  const result = await discoverSourceIntervals(source, { maxFrames: 120 });
+  assert.equal(result.status, "partial");
+  assert.ok(result.coverage.frames <= 120 && result.coverage.ranges.length > 1);
+  assert.equal(result.coverage.ranges[0]?.start, 0);
+  assert.equal(result.coverage.ranges.at(-1)?.end, result.metadata.durationTicks);
+  assert.ok(result.frames.some(f => f.start === result.metadata.durationTicks * 598 / 600));
+  assert.ok(result.intervals.every(i => !i.cut));
+  t.diagnostic(JSON.stringify({ ms: performance.now() - start, ...result.coverage, durationTicks: result.metadata.durationTicks }));
+});
+
+test("variable-rate timestamps and display rotation survive probing", async (t) => {
+  const source = await fixture(t, hold, "-vf", "select='lt(n,10)+not(mod(n,2))'", "-fps_mode", "vfr");
+  const rotated = source.source + ".mov";
+  await promisify(execFile)(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-i", source.source,
+    "-c", "copy", "-metadata:s:v:0", "rotate=90", rotated]);
+  const result = await discoverSourceIntervals(await identity(rotated));
+  assert.equal(Math.abs(result.metadata.rotation), 90);
+  assert.equal(result.coverage.frames, 15);
+  assert.equal(result.intervals.length, 1);
+  assert.equal(result.intervals[0]?.end, result.metadata.durationTicks);
+  assert.equal(result.status, "complete");
+});
+
+test("audio-only, damaged and changed inputs cannot invent visual evidence", async (t) => {
+  const source = await fixture(t, "sine=d=1");
+  const result = await discoverSourceIntervals(source);
+  assert.equal(result.status, "unavailable");
+  assert.equal(result.metadata.hasAudio, true);
+  assert.equal(result.metadata.hasVideo, false);
+  assert.deepEqual(result.frames, []);
+  await writeFile(source.source, "damaged");
+  await assert.rejects(discoverSourceIntervals(source), /MEDIA_CHANGED/);
+  await assert.rejects(discoverSourceIntervals(await identity(source.source)), /MEDIA_PROBE_FAILED/);
+});
+
+test("external selection, missing dependencies and cancellation remain explicit", async (t) => {
+  const source = await fixture(t, hold);
+  const missing = join(source.source, "missing");
+  await assert.rejects(discoverSourceIntervals(source, { visualCommand: "private-command", ffprobePath: missing }), /EXTERNAL_PROVIDER_SELECTED/);
+  await assert.rejects(discoverSourceIntervals(source, { ffprobePath: missing }), /DEPENDENCY_MISSING.*ffprobe/);
+  await assert.rejects(discoverSourceIntervals(source, { ffmpegPath: missing }), /DEPENDENCY_MISSING.*ffmpeg/);
+  await assert.rejects(discoverSourceIntervals(source, { signal: AbortSignal.abort() }), { name: "AbortError" });
+  await assert.rejects(discoverSourceIntervals(source, { maxFrames: Infinity }), /INVALID_BUDGET/);
+});
