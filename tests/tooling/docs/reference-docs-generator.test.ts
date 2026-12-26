@@ -243,6 +243,7 @@ it("generates redacted delivery guidance in both locales", async () => {
     assert.match(page, /framekit\/delivery/);
     assert.match(page, /"retryScope": "observation-only"/);
     assert.match(page, /"retryScope": "same-job-after-gates"/);
+    assert.ok(page.includes('"retryScope": "same-job-open-and-verify"'));
   }
 });
 
