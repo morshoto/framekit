@@ -11,6 +11,7 @@ import type {
   NativeOperationSession,
 } from "@framekit/final-cut";
 import {
+  FINAL_CUT_PUBLISH_READBACK_CHECKS,
   FcpxmlDocumentAdapter,
   FileCanonicalRecoveryGuard,
   FinalCutLiveAdapter,
@@ -183,6 +184,8 @@ async function withClient(
     requireBuildAlignment?: boolean;
     validationCommit?: string;
     inspectConsole?: () => Promise<"locked" | "unlocked" | "unknown">;
+    inspectPublishRecord?: (jobId: string) => Promise<import("@framekit/final-cut").FinalCutProjectPublishJob>;
+    headlessProjects?: import("@framekit/headless-application").HeadlessProjectWorkflow;
     includeConnectionCapabilities?: boolean;
     processMode?: "headless" | "headed";
     canonicalRecovery?: FileCanonicalRecoveryGuard;
@@ -194,6 +197,8 @@ async function withClient(
   } = {},
 ): Promise<void> {
   const server = createMcpServer(runtime, {
+    inspectPublishRecord: overrides.inspectPublishRecord,
+    headlessProjects: overrides.headlessProjects,
     inspectConsole: overrides.inspectConsole,
     processMode: overrides.processMode ?? "headless",
     canonicalRecovery: overrides.canonicalRecovery,
@@ -1145,4 +1150,103 @@ test("workflow job inspection checks only cached status under retained v2 search
   }, { canonicalRecovery: guard, projectPublisher: publisher, processMode: "headed" });
   assert.equal(loads, 0);
   assert.deepEqual(await readFile(path), before);
+});
+
+test("resume checks durable intent before any native operation", async t => {
+  const directory = await mkdtemp(join(os.tmpdir(), "framekit-resume-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, "pending.json");
+  const guard = new FileCanonicalRecoveryGuard(path);
+  const digest = "a".repeat(64);
+  const revision = { id: "r", sequence: 2, timestamp: new Date(0).toISOString() };
+  const resume = { jobId: "publish-job-11111111-1111-4111-8111-111111111111", projectId: "local", sequenceId: "cut",
+    expectedRevision: revision, sourceTransactionId: "headless-rough-cut:one", artifactDigest: digest,
+    artifactPath: join(directory, "cut.fcpxml"), targetLibraryPath: join(directory, "fresh.fcpbundle") };
+  const createdTarget = { kind: "editor.project", projectId: "p", sequenceId: "s", libraryId: "l", eventId: "e",
+    libraryPath: resume.targetLibraryPath, projectName: "Coffee" };
+  const source = { sourceTransactionId: resume.sourceTransactionId, sourcePath: resume.artifactPath,
+    sourceTarget: { kind: "artifact", artifactPath: resume.artifactPath }, targetLibraryPath: resume.targetLibraryPath };
+  const media = [{ source: "clip", sha256: digest }];
+  const job = { ...source, jobId: resume.jobId, artifactDigest: digest, state: "verified", nextAction: "none",
+    handoff: { route: "background-document-open" }, createdTarget, result: { ...source, verified: true, createdTarget,
+      sourceMediaIntegrity: { unchanged: true, digests: media },
+      semanticReadback: { verified: true, expectedDigest: digest, observedDigest: digest, checked: FINAL_CUT_PUBLISH_READBACK_CHECKS } } };
+  const calls: string[] = [];
+  const runtime = metadataOnlyRuntime();
+  runtime.inspectEditor = async () => { calls.push("live"); throw new Error("unexpected live call"); };
+  const publisher = handoffPublisher({ [resume.jobId]: job });
+  publisher.verifyCreatedTarget = async () => { calls.push("rebind"); throw new Error(); };
+  publisher.preparePublish = async () => { calls.push("prepare"); throw new Error(); };
+  publisher.executePublishJob = async () => { calls.push("dispatch"); throw new Error(); };
+  const headlessProjects = { verifyPublishableRoughCutTransaction: async () => {
+    calls.push("proof");
+    return { ...resume, canonicalRevision: revision, sourceMediaDigests: media };
+  } } as unknown as import("@framekit/headless-application").HeadlessProjectWorkflow;
+  let record: unknown = job;
+  const options = { processMode: "headed" as const, projectPublisher: publisher, canonicalRecovery: guard, headlessProjects,
+    inspectConsole: async () => { calls.push("console"); return "unlocked" as const; },
+    inspectPublishRecord: async (id: string) => {
+      calls.push("status");
+      if (id !== job.jobId) throw new Error("missing");
+      return structuredClone(record) as import("@framekit/final-cut").FinalCutProjectPublishJob;
+    } };
+  await withClient(runtime, async client => {
+    const read = async (input: object, name = "editor.native.handoff.readiness") => {
+      const response = await client.callTool({ name, arguments: { ...input } });
+      const data = JSON.parse(textFrom(response));
+      const result = data.nativeHandoffReadiness ?? data;
+      assert.deepEqual(response._meta?.["framekit/delivery"], result.deliveryGuidance);
+      return result;
+    };
+    for (const name of ["editor.native.handoff.readiness", "connection.status"]) {
+      calls.length = 0;
+      const result = await read({ resume }, name);
+      assert.equal(calls[0], "status");
+      assert.ok(calls.includes("proof"));
+      assert.equal(result.status, "historical");
+      assert.equal(result.receipt.createdTarget.projectId, "p");
+      assert.equal(result.createdTarget, undefined);
+      assert.equal(result.currentTargetVerified, false);
+      assert.equal(result.deliveryGuidance.nextAction, "none");
+    }
+    for (const change of [{ jobId: "missing" }, { projectId: "Coffee" }, { sequenceId: "different" },
+      { expectedRevision: { ...revision, sequence: 3 } }, { artifactDigest: "b".repeat(64) },
+      { sourceTransactionId: "headless-rough-cut:other" }, { artifactPath: "/other.fcpxml" }, { targetLibraryPath: "/other.fcpbundle" }]) {
+      const result = await read({ resume: { ...resume, ...change } });
+      assert.equal(result.status, "blocked");
+      assert.equal(result.receipt, undefined);
+      assert.equal(result.deliveryGuidance.nextAction, "inspect");
+      assert.equal(result.deliveryGuidance.retryScope, "observation-only");
+    }
+    await guard.beginNative("native.searchmedia");
+    const bytes = await readFile(path);
+    assert.equal((await read({ resume })).status, "historical");
+    record = { ...job, result: { ...job.result, createdTarget: { ...createdTarget, sequenceId: "other" } } };
+    assert.equal((await read({ resume })).status, "blocked");
+    record = { ...source, jobId: job.jobId, artifactDigest: digest, state: "verification-pending", nextAction: "confirm-verification" };
+    const pending = await Promise.all([read({ resume }), read({ resume })]);
+    assert.ok(pending.every(result => result.deliveryGuidance.nextAction === "inspect"));
+    assert.deepEqual(await readFile(path), bytes);
+    assert.ok(calls.every(call => call === "status" || call === "proof"));
+  }, options);
+});
+
+test("passive references never bootstrap a bridge or prepare a replacement", async () => {
+  const runtime = metadataOnlyRuntime();
+  const calls: string[] = [];
+  runtime.inspectEditor = async () => { calls.push("live"); throw new Error(); };
+  const publisher = handoffPublisher();
+  publisher.loadPublishJob = async () => { calls.push("status"); throw new Error("missing"); };
+  await withClient(runtime, async client => {
+    for (const input of [{ publishJobId: "missing" }, { workflow: { jobId: "missing" } }]) {
+      calls.length = 0;
+      const response = await client.callTool({ name: "editor.native.handoff.readiness", arguments: input });
+      assert.deepEqual(calls, ["status"]);
+      assert.equal((response._meta?.["framekit/delivery"] as any).nextAction, "inspect");
+    }
+    const preview = await client.callTool({ name: "artifact.publish.preview",
+      arguments: { jobId: "missing", artifactPath: "cut", targetLibraryPath: "library", transactionId: "txn" } });
+    assert.equal(preview.isError, true);
+    assert.match(textFrom(preview), /INPUT_INVALID/);
+  }, { processMode: "headed", projectPublisher: publisher });
 });

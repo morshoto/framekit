@@ -3121,7 +3121,9 @@
       "\"headed handoff reports a stale bridge before reservation and resumes the same job\"",
       "\"handoff readiness rejects incomplete, substituted or mutable native identity before exposing a target\"",
       "\"fresh project readiness explains each gate without disclosing paths or dispatching\"",
-      "\"workflow job inspection checks only cached status under retained v2 search\""
+      "\"workflow job inspection checks only cached status under retained v2 search\"",
+      "\"resume checks durable intent before any native operation\"",
+      "\"passive references never bootstrap a bridge or prepare a replacement\""
     ],
     "tests/integration/native-recovery-readonly.test.ts": [
       "\"pre-dispatch release retains changed intent even when owner and version match\"",
