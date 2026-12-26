@@ -25,6 +25,13 @@ interface Checkpoint {
   checksum: string;
 }
 
+export function deliveryRoot(root: string) {
+  if (!isAbsolute(root) || root.split("/").some(part => part === "." || part === "..")) throw Error("DELIVERY_STORE_INVALID");
+  const checked = root.replace(/\/+$/, "") || "/";
+  if (!lstatSync(checked).isDirectory()) throw Error("DELIVERY_STORE_INVALID");
+  return checked;
+}
+
 /**
  * One trusted, pre-provisioned local directory shared by all cooperating processes.
  * A job owns one immutable chain, even if callers change operation or attempt IDs.
@@ -34,7 +41,7 @@ interface Checkpoint {
 export class DeliveryJournal {
   private readonly prefix: string;
   constructor(private readonly root: string, jobId: string, private readonly identity: string) {
-    if (!isAbsolute(root) || !lstatSync(root).isDirectory()) throw Error("DELIVERY_STORE_INVALID");
+    this.root = deliveryRoot(root);
     this.prefix = digest(jobId) + ".";
   }
 
@@ -44,13 +51,23 @@ export class DeliveryJournal {
   }
 
   read(): Checkpoint {
+    return this.readChain(this.prefix);
+  }
+
+  // Audit an existing chain without recovering private job identifiers.
+  static inspect(root: string, jobHash: string, identity: string, entries: string[]) {
+    if (!/^[a-f0-9]{64}$/.test(jobHash)) throw Error("DELIVERY_STORE_INVALID");
+    return new DeliveryJournal(root, "", identity).readChain(jobHash + ".", entries);
+  }
+
+  private readChain(prefix: string, snapshot?: string[]): Checkpoint {
     let state: Checkpoint = { phase: "initial", index: 0, checksum: "" };
-    const entries = readdirSync(this.root).filter(name => name.startsWith(this.prefix)).sort();
+    const entries = (snapshot ?? readdirSync(this.root).filter(name => name.startsWith(prefix))).sort();
     // The acyclic graph has at most seven entries. A hole or stray suffix is corruption.
     for (const name of entries) {
       const path = join(this.root, name);
       const stat = lstatSync(path);
-      if (name !== this.prefix + (state.index + 1) || !stat.isFile() || stat.size > 1024) throw Error("DELIVERY_STORE_INVALID");
+      if (name !== prefix + (state.index + 1) || !stat.isFile() || stat.size > 1024) throw Error("DELIVERY_STORE_INVALID");
       const bytes = readFileSync(path, "utf8");
       const choices: readonly Phase[] = transitions[state.phase];
       const phase: Phase | undefined = choices.find(candidate => bytes === this.encode(state, candidate));
@@ -64,22 +81,26 @@ export class DeliveryJournal {
   append(previous: Checkpoint, phase: Phase): boolean {
     const choices: readonly Phase[] = transitions[previous.phase];
     if (!choices.includes(phase)) throw Error("DELIVERY_TRANSITION_INVALID");
-    const temp = join(this.root, ".staging-" + randomUUID());
-    const fd = openSync(temp, "wx", 0o600);
-    try {
-      try {
-        writeFileSync(fd, this.encode(previous, phase));
-        fsyncSync(fd);
-      } finally { closeSync(fd); }
-      try {
-        linkSync(temp, join(this.root, this.prefix + (previous.index + 1)));
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
-        throw error;
-      }
-      const directory = openSync(this.root, "r");
-      try { fsyncSync(directory); } finally { closeSync(directory); }
-      return true;
-    } finally { unlinkSync(temp); }
+    return publishExclusive(this.root, this.prefix + (previous.index + 1), this.encode(previous, phase));
   }
+}
+
+export function publishExclusive(root: string, name: string, bytes: string): boolean {
+  const temp = join(root, ".staging-" + randomUUID());
+  const fd = openSync(temp, "wx", 0o600);
+  try {
+    try {
+      writeFileSync(fd, bytes);
+      fsyncSync(fd);
+    } finally { closeSync(fd); }
+    try {
+      linkSync(temp, join(root, name));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+      throw error;
+    }
+    const directory = openSync(root, "r");
+    try { fsyncSync(directory); } finally { closeSync(directory); }
+    return true;
+  } finally { unlinkSync(temp); }
 }

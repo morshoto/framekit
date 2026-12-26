@@ -9,6 +9,7 @@ const NODE_BUILTINS = new Set(builtinModules.flatMap((name) => [name, `node:${na
 const SOURCE_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"];
 
 export const FRAMEKIT_PACKAGES = [
+  { id: "sdk", name: "@morshoto/framekit-sdk", root: "packages/sdk", manifest: "packages/sdk/package.json" },
   { id: "runtime", name: "@framekit/runtime", root: "packages/runtime", manifest: "packages/runtime/package.json" },
   { id: "headless-application", name: "@framekit/headless-application", root: "packages/headless-application", manifest: "packages/headless-application/package.json" },
   { id: "testkit", name: "@framekit/testkit", root: "packages/testkit", manifest: "packages/testkit/package.json" },
@@ -20,6 +21,7 @@ export const FRAMEKIT_PACKAGES = [
 
 export const FRAMEKIT_BOUNDARY_POLICY = {
   allowedDependencies: {
+    sdk: [],
     runtime: [],
     "headless-application": ["runtime", "final-cut"],
     testkit: ["runtime"],
@@ -29,6 +31,7 @@ export const FRAMEKIT_BOUNDARY_POLICY = {
     cli: ["final-cut", "headless-application", "headless-renderer"],
   },
   allowedExternalDependencies: {
+    sdk: [],
     runtime: [],
     "headless-application": [],
     testkit: [],
