@@ -69,6 +69,29 @@ test("development checkout launcher prefers source over a stale dist package", a
   await assert.rejects(run(), (error: any) => error.code !== 0 && /ERR_MODULE_NOT_FOUND/.test(error.stderr));
 });
 
+test("the npm archive preserves the scoped grant and upstream license verbatim", async () => {
+  const { archive } = await packageArtifact();
+  const entry = async (path: string) => (await exec("tar", ["-xOf", archive, "package/" + path])).stdout;
+  const license = await entry("LICENSE");
+  assert.equal(createHash("sha256").update(license).digest("hex"),
+    "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0");
+  const notice = await entry("NOTICE");
+  assert.equal(notice, await readFile(resolve(repository, "NOTICE"), "utf8"));
+  for (const term of ["AGPL-3.0-only", "packages/runtime", "apps/mcp-server", "CC0", "OFL", "swift-bridge"]) {
+    assert.ok(notice.includes(term), term);
+  }
+  assert.equal(JSON.parse(await entry("package.json")).license, "AGPL-3.0-only");
+});
+
+test("English and Japanese examples distinguish source offers and editing outputs", async () => {
+  for (const path of ["README.md", "README.ja.md"]) {
+    const guide = (await readFile(resolve(repository, path), "utf8")).split("AGPL-3.0-only").slice(1).join("");
+    for (const term of ["MP4", "FCPXML", "§13", "NOTICE", "serverInfo.websiteUrl"]) {
+      assert.ok(guide.includes(term), path + " missing " + term);
+    }
+  }
+});
+
 test("published package contains the runnable Framekit CLI and MCP sources", async () => {
   const manifest = JSON.parse(await readFile(resolve(repository, "package.json"), "utf8")) as {
     name?: string;
@@ -92,7 +115,7 @@ test("published package contains the runnable Framekit CLI and MCP sources", asy
     },
   });
   assert.equal(manifest.dependencies?.tsx, undefined, "published CLI must not depend on the development loader");
-  assert.deepEqual(manifest.files, ["bin", "dist-package"]);
+  assert.deepEqual(manifest.files, ["bin", "dist-package", "NOTICE"]);
   assert.equal(manifest.scripts?.prepack, "pnpm run build:package");
   assert.match(manifest.scripts?.["build:package"] ?? "", /write-package-build-identity\.ts/);
 
@@ -425,12 +448,16 @@ test("clean local and global installs expose the supported CLI and MCP entrypoin
       command: executable,
       args: ["mcp", "--editor", "final-cut-live", "--headless"],
       cwd: directory,
-      env: { ...process.env, FRAMEKIT_STATE_DIR: join(directory, "framekit-state"), FRAMEKIT_FINAL_CUT_NATIVE_WRITES: "0" },
+      env: { ...process.env, FRAMEKIT_BUILD_COMMIT: "a".repeat(40), FRAMEKIT_STATE_DIR: join(directory, "framekit-state"), FRAMEKIT_FINAL_CUT_NATIVE_WRITES: "0" },
       stderr: "pipe",
     });
     client = new Client({ name: "framekit-package-smoke", version: "0.1.0" });
     await client.connect(transport);
     assert.equal(client.getServerVersion()?.version, installedManifest.version);
+    const commit = (await exec("git", ["rev-parse", "HEAD"], { cwd: repository })).stdout.trim();
+    const source = "https://github.com/morshoto/framekit/tree/" + commit;
+    assert.equal(client.getServerVersion()?.websiteUrl, source);
+    assert.ok(client.getInstructions()?.includes(source));
     const tools = await client.listTools();
     assert.ok(tools.tools.some((tool) => tool.name === "connection.status"));
     assert.ok(tools.tools.some((tool) => tool.name === "editor.live.inspect"));
