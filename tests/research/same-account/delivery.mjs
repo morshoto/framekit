@@ -1,4 +1,4 @@
-import { lstatSync } from 'node:fs';
+import { lstatSync, readdirSync } from 'node:fs';
 import { publish, readRegular } from './staged.mjs';
 
 const existsSync = path => !!lstatSync(path, { throwIfNoEntry: false });
@@ -39,6 +39,11 @@ export function session(root, request, environment) {
   if (!isAbsolute(root) || !lstatSync(root).isDirectory()) throw Error("DELIVERY_STORE_INVALID");
   const trace = ['status'];
   const file = name => join(root, name);
+  if (!existsSync(file('approval')) && readdirSync(root).some(name => /^[a-f0-9]{64}\./.test(name))
+      && !existsSync(file('approval'))) {
+    trace.push('history');
+    return { trace, reason: 'incomplete-history', diagnostics: diagnoseRecovery(history(root)) };
+  }
   if (existsSync(file('approval'))) {
     const { binding, attemptId } = JSON.parse(readRegular(file('approval')).toString());
     if (binding.jobId !== request.job || [
@@ -108,7 +113,7 @@ export function session(root, request, environment) {
   trace.push('approval');
   const approval = JSON.stringify({ binding, attemptId });
   const authority = () => {
-    if (!readRegular(file('approval')).equals(Buffer.from(approval)) ||
+    if (!readRegular(stage).equals(Buffer.from(xml)) || !readRegular(file('approval')).equals(Buffer.from(approval)) ||
         !readRegular(file('preparation')).equals(Buffer.from(preparation))) throw Error('DELIVERY_RECORD_CONFLICT');
     const latest = history(root);
     const snapshot = observe();

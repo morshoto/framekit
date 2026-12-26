@@ -144,3 +144,30 @@ test('reject a redirected store before preparing', t => {
   assert.throws(() => start(link, fakeReceiver(root)), /STORE_INVALID/);
   assert.deepEqual(readdirSync(root).sort(), ['publish','redirect','search']);
 });
+
+test('incomplete approval history cannot recreate a sender after restart', t => {
+  const root = store(t);
+  const receiver = fakeReceiver(root);
+  const c = start(root, receiver);
+  const approval = join(root, 'approval');
+  rmSync(approval);
+  const before = readdirSync(root).sort();
+  const saved = start(root, receiver, 'eligible', e => {
+    e.consent.expiresAt = c.binding.expiresAt;
+    e.observe = () => assert.fail('unexpected capability probe');
+  });
+  assert.equal(saved.reason, 'incomplete-history');
+  assert.equal(saved.delivery, undefined);
+  assert.deepEqual(readdirSync(root).sort(), before);
+  noDispatch(root, receiver);
+});
+
+test('staged bytes must remain approved during asynchronous preflight', async t => {
+  const root = store(t);
+  const receiver = fakeReceiver(root);
+  const c = start(root, receiver);
+  const pending = c.delivery.execute(c.binding, c.attemptId);
+  writeFileSync(join(root, 'review.fcpxml'), 'replaced');
+  assert.equal((await pending).phase, 'rejected-before-dispatch');
+  noDispatch(root, receiver);
+});
