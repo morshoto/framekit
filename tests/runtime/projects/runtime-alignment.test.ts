@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -182,6 +182,7 @@ async function withClient(
     buildFingerprint?: { version: string; commit: string };
     requireBuildAlignment?: boolean;
     validationCommit?: string;
+    inspectConsole?: () => Promise<"locked" | "unlocked" | "unknown">;
     includeConnectionCapabilities?: boolean;
     processMode?: "headless" | "headed";
     canonicalRecovery?: FileCanonicalRecoveryGuard;
@@ -193,6 +194,7 @@ async function withClient(
   } = {},
 ): Promise<void> {
   const server = createMcpServer(runtime, {
+    inspectConsole: overrides.inspectConsole,
     processMode: overrides.processMode ?? "headless",
     canonicalRecovery: overrides.canonicalRecovery,
     buildFingerprint: overrides.buildFingerprint ?? { version: "0.1.7", commit: "test-commit" },
@@ -1013,12 +1015,14 @@ test("fresh project readiness explains each gate without disclosing paths or dis
     ["offline", "blocked", "liveProvider", "blocked"],
     ["catalog", "blocked", "catalog", "blocked"],
     ["pending", "blocked", "retainedOperation", "blocked"],
+    ["locked", "blocked", "console", "blocked"],
   ] as const) await t.test(scenario, async () => {
     let probes = 0;
     const runtime = metadataOnlyRuntime(scenario === "no-build" ? null : scenario === "stale" ? { ...extensionFingerprint, commit: "old" } : extensionFingerprint);
     const inspect = runtime.inspectEditor.bind(runtime);
     runtime.inspectEditor = async (...args) => { probes++; return inspect(...args); };
-    const reservation = scenario === "pending" ? await guard.beginNative("artifact.publish.execute") : undefined;
+    const reservation = scenario === "pending" ? await guard.beginNative("native.searchmedia") : undefined;
+    const bytes = reservation && await readFile(join(directory, "pending.json"));
     const projectPublisher = new FinalCutProjectPublisher({
       enabled: scenario !== "disabled",
       liveState: scenario === "offline" ? undefined : async () => {
@@ -1055,11 +1059,22 @@ test("fresh project readiness explains each gate without disclosing paths or dis
         assert.equal(JSON.stringify(result).includes(directory), false);
         const connection = await read("connection.status", args);
         assert.deepEqual(connection.nativeHandoffReadiness, result);
+        const summary = result.workflowCapabilities;
+        assert.equal(summary.advisory, true);
+        assert.equal(summary.operations.import.status, status);
+        assert.equal(summary.operations.nativeEditing.status, "blocked");
+        assert.equal(summary.operations.recoveryInspection.status, "ready");
+        for (const step of Object.values<any>(summary.operations)) {
+          assert.ok(step.nextAction);
+          if (step.status !== "ready") assert.ok(step.reason);
+        }
+        if (scenario === "locked") assert.equal(probes, 0);
         if (scenario === "pending") {
           await read("connection.status");
           const job = await read("editor.native.handoff.readiness", { publishJobId: "some-job" });
           assert.equal(job.status, "blocked");
           assert.equal(job.operation, undefined);
+          assert.deepEqual(await readFile(join(directory, "pending.json")), bytes);
           assert.equal(job.targetBinding.available, true);
           assert.equal(job.reasons[0].code, "FINAL_CUT_CANONICAL_RECOVERY_REQUIRED");
           assert.equal(probes, 0);
@@ -1070,7 +1085,9 @@ test("fresh project readiness explains each gate without disclosing paths or dis
           assert.equal(result.checks.liveProvider, "ready");
         }
         if (scenario === "stale") assert.match(result.nextAction, /restart/i);
-      }, { processMode: "headed", projectPublisher, canonicalRecovery: guard });
+      }, { processMode: "headed", projectPublisher, canonicalRecovery: guard,
+        inspectConsole: async () => { assert.notEqual(scenario, "pending"); return scenario === "locked" ? "locked" : "unlocked"; },
+      });
     } finally {
       await reservation?.release();
     }
