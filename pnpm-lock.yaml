@@ -450,6 +450,12 @@ importers:
         specifier: 7.0.2
         version: 7.0.2
 
+  packages/sdk:
+    devDependencies:
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
+
   packages/testkit:
     dependencies:
       '@framekit/runtime':

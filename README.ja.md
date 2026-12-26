@@ -62,6 +62,37 @@ pnpm run check:docs
 
 インメモリのフィクスチャ MCP サーバーは `pnpm run mcp` で起動します。クライアントやライブ接続の設定は [Getting started](./docs/getting-started.md) を参照してください。
 
+### 外部 TypeScript プラグインでタイトルをプレビューする
+
+上記の依存関係をインストールした後、リポジトリのルートで次のコマンドを実行します。
+未公開の [`@morshoto/framekit-sdk`](./packages/sdk/src/index.ts)（[Apache-2.0](./packages/sdk/LICENSE)）
+をローカルでパッケージ化し、一時ディレクトリで [MIT のサンプル](./examples/sdk-preview/LICENSE)
+をコンパイルします。ホストは公式の MCP クライアントを使います。
+
+```sh
+root="$PWD"
+demo="$(mktemp -d)"
+npm pack ./packages/sdk --pack-destination "$demo"
+cp examples/sdk-preview/* "$demo/"
+(
+  cd "$demo" || exit 1
+  printf '%s\n' '{"private":true,"type":"module"}' > package.json
+  npm install --ignore-scripts ./*.tgz @modelcontextprotocol/sdk@1.32.2
+  "$root/node_modules/.bin/tsc" --strict --skipLibCheck --module nodenext --target es2022 plugin.ts
+  node run.mjs "$root/bin/framekit.mjs" 1
+)
+```
+
+[プラグイン](./examples/sdk-preview/plugin.ts)は API v1 を宣言し、Framekit 0.3.4 以上
+0.4.0 未満の安定版で `headless.edit.preview` を要求します。互換性を確認した後、
+ホストは一時プロジェクトを作成し、取得したリビジョンでタイトルをプレビューして、
+保存済みのタイムラインが変わっていないことを確認します。最後の引数を `2` にすると
+プロジェクト作成前に `UNSUPPORTED_VERSION` で停止します。`MISSING_CAPABILITY` の場合は
+サーバーのツール一覧と入力スキーマを確認してください。`TOOL_ERROR` の場合は
+プロジェクトを再取得し、対象とリビジョンを確認してください。プレビューは承認トークンを
+発行しません。承認、実行、検証、取り消しは Framekit の別の手順で行います。
+Final Cut への接続は不要です。
+
 ## ドキュメント
 
 - [日本語 Docs ソース](./apps/docs/content/docs/ja/introduction.mdx) / [英語 Docs ソース](./apps/docs/content/docs/en/introduction.mdx)（サイトの公開状況は別途管理）
