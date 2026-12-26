@@ -50,7 +50,9 @@ export function verificationScope(tag) {
 
 export function artifactNotesFor(tag) {
   if (verificationScope(tag) !== 'artifact-only') return undefined;
-  return `Framekit ${tag} ships the headless npm package only. Preview and approve edits, render video locally and export versioned FCPXML. Review supported external changes and restore saved Framekit revisions. No Native Workflow Extension or production telemetry is included. Live Final Cut import, editing, Undo and round trips remain unverified.`;
+  const source = ['v0.3.2', 'v0.3.3', 'v0.3.4'].includes(tag) ? '' :
+    ' See NOTICE for license scope and exceptions, LICENSE for the core terms, and dist-package/SOURCE.txt for the exact source and build commands.';
+  return `Framekit ${tag} ships the headless npm package only. Preview and approve edits, render video locally and export versioned FCPXML. Review supported external changes and restore saved Framekit revisions. No Native Workflow Extension or production telemetry is included. Live Final Cut import, editing, Undo and round trips remain unverified.${source}`;
 }
 
 function checkCommit(sha) {
@@ -78,7 +80,7 @@ export function inspectCandidate(tag, sha) {
 }
 
 export function assertPackageFiles(files) {
-  const allowed = /^package\/(?:package\.json|README(?:\.ja)?\.md|bin\/[\w-]+\.mjs|dist-package\/(?:[\w-]+\/)*[\w-]+\.(?:js|d\.ts|mjs|py|json))$/;
+  const allowed = /^package\/(?:LICENSE|NOTICE|package\.json|README(?:\.ja)?\.md|bin\/[\w-]+\.mjs|dist-package\/(?:[\w-]+\/)*[\w-]+\.(?:js|d\.ts|mjs|py|json))$/;
   if (new Set(files).size !== files.length || !files.includes('package/package.json') || !files.includes('package/bin/framekit.mjs')
       || !files.includes('package/dist-package/apps/mcp-server/src/main.js')
       || files.some((file) => !allowed.test(file) && file !== 'package/dist-package/SOURCE.txt'
@@ -93,6 +95,7 @@ export function sourceInstructions(sha) {
 export function assertArtifactPackage(archive, tag, sha, scope = 'artifact-only') {
   const tar = (...args) => execFileSync('tar', args, { encoding: 'utf8' });
   const files = tar('-tzf', archive).trimEnd().split('\n');
+  if (new Set(files).size !== files.length) throw new Error('npm: duplicate archive entries');
   if (scope === 'artifact-only') assertPackageFiles(files);
   const manifest = JSON.parse(tar('-xOzf', archive, 'package/package.json'));
   const build = JSON.parse(tar('-xOzf', archive, 'package/dist-package/apps/mcp-server/src/build-identity.json'));
@@ -111,8 +114,14 @@ export function assertArtifactPackage(archive, tag, sha, scope = 'artifact-only'
   const notice = 'package/dist-package/first-edit/manifest.json';
   const source = 'package/dist-package/SOURCE.txt';
   if (!git('ls-tree', sha, '--', 'examples/first-edit/manifest.json')) {
-    if ([sample, notice, source].some(file => files.includes(file))) throw new Error('npm: unexpected sample or source notice');
+    if (['package/LICENSE', 'package/NOTICE', sample, notice, source].some(file => files.includes(file))) throw new Error('npm: unexpected sample or source notice');
     return;
+  }
+  for (const name of ['LICENSE', 'NOTICE']) {
+    const path = 'package/' + name;
+    if (!files.includes(path) || tar('-xOzf', archive, path) !== git('show', sha + ':' + name)) {
+      throw new Error(`npm: missing or mismatched ${name} for ${sha}`);
+    }
   }
   if (!files.includes(source) || tar('-xOzf', archive, source) !== sourceInstructions(sha)) {
     throw new Error(`npm: missing or mismatched SOURCE.txt for ${sha}`);
