@@ -97,6 +97,24 @@ async function transport<T>(send: () => Promise<T>) {
   try { return await send(); } catch (cause) { throw new SdkError("TRANSPORT_ERROR", cause); }
 }
 
+// Match the required wire fields advertised by tools/list, including the
+// revision object. Optional extensions do not affect the v1 request.
+function matchesObject(schema: unknown, fields: Record<string, string>) {
+  if (!record(schema) || schema.type !== "object") return false;
+  const { properties, required } = schema;
+  return record(properties) && Array.isArray(required) && required.length === Object.keys(fields).length
+    && Object.entries(fields).every(([key, type]) => {
+      const field = properties[key];
+      return required.includes(key) && record(field) && field.type === type;
+    });
+}
+
+function supportsPreview(schema: unknown) {
+  return matchesObject(schema, { projectId: "string", sequenceId: "string", expectedRevision: "object", operations: "array" })
+    && record(schema) && record(schema.properties)
+    && matchesObject(schema.properties.expectedRevision, { id: "string", sequence: "integer", timestamp: "string" });
+}
+
 /** Negotiate a JSON manifest before exposing the sole supported read-only operation. */
 export async function discover(client: McpClient, manifest: unknown) {
   const server = client.getServerVersion();
@@ -110,10 +128,7 @@ export async function discover(client: McpClient, manifest: unknown) {
   do {
     const page = await transport(() => client.listTools({ cursor }));
     const schema = page.tools.find(entry => entry.name === tool)?.inputSchema;
-    const required = schema?.required;
-    const fields = ["projectId", "sequenceId", "expectedRevision", "operations"];
-    if (schema?.type === "object" && Array.isArray(required) && required.length === fields.length
-      && fields.every(key => required.includes(key))) {
+    if (supportsPreview(schema)) {
       return {
         serverVersion: server.version,
         capabilities: [tool] as const,
