@@ -161,7 +161,9 @@ export class FrameReviews {
     }
     shots.sort((a, b) => actions.indexOf(a.observation.label!) - actions.indexOf(b.observation.label!));
     const missingActions = actions.filter(action => !shots.some(shot => shot.observation.label === action));
-    const warnings = ["Labels are interpretations of individual frames. Review timing and explicitly approve a separate preview before editing."];
+    const reviewedDurationSeconds = shots.reduce((sum, { range }) => sum + (range.end - range.start), 0);
+    const warnings = ["Labels are interpretations of individual frames. Review timing and explicitly approve a separate preview before editing.",
+      "Reviewed duration covers only the selected frames. Matching all actions does not establish the requested cut length."];
     const { timeline } = await this.projects.open(projectId);
     signal.throwIfAborted();
     if (!isDeepStrictEqual(timeline.revision, revision)) throw new Error("VISUAL_STALE: project changed during planning");
@@ -173,7 +175,7 @@ export class FrameReviews {
       if (this.proposals.size >= 32) this.proposals.delete(this.proposals.keys().next().value!);
       this.proposals.set(reviewProposal, { projectId, sequenceId: timeline.sequence.id, plan, expires: (this.host.now?.() ?? Date.now()) + 900_000 });
     }
-    return { revision, observations, missingActions, warnings, reviewProposal,
+    return { revision, observations, missingActions, warnings, reviewedDurationSeconds, reviewProposal,
       shots: shots.map(({ range, confidence, observation }) => ({ range, confidence, observation })),
       nextAction: reviewProposal ? "Preview reviewProposal with render parameters. No edit is approved."
         : "No confident matching frame. Review further pages, resample targetSeconds or change actions." };
