@@ -841,7 +841,9 @@ Use `kind: "interpretation"` with a label and confidence from 0 to 1, or
 `kind: "unknown"` with null confidence and no label.
 
 Use `frameReview.replan: true` without a cursor or observation. Review the
-missing actions and the proposed single-frame ranges. Send `reviewProposal`
+missing actions and the proposed single-frame ranges. Compare
+`reviewedDurationSeconds` with the requested length. Six matching frames at
+24 fps cover only a quarter of a second. Send `reviewProposal`
 and `render` with optional `fcpxml` to `headless.rough-cut.preview`. Review
 all pages and request explicit approval before executing. A restart requires
 new cursors and a fresh preview. Reopen the same source and sampling targets

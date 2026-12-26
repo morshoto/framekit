@@ -66,7 +66,8 @@ coverage and limitations. For each source follow its `analysis[].review` call to
 `cursor` until exhausted. Use `targetSeconds` without a cursor to resample gaps.
 Respect local-only review. Never upload frames or guess what an unseen image shows.
 Submit an `observation` using the issued page, source digest, frame ID and
-exact frame ticks. Mark uncertainty as unknown. Use `replan: true` and send
+exact frame ticks. Mark uncertainty as unknown. Use `replan: true`. Compare
+`reviewedDurationSeconds` with the requested length before sending
 `reviewProposal` with render settings to `headless.rough-cut.preview`.
 Follow `storyboard.nextCursor` as `storyboardCursor` to review remaining shots
 and titles. Only a separate explicit approval authorizes execution.
