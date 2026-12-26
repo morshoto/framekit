@@ -1,5 +1,72 @@
 # Changelog
 
+## [v0.3.5](https://github.com/morshoto/framekit/compare/v0.3.4...v0.3.5) - 2026-12-26
+
+### New Features
+- feat: evaluate agent editing trials reproducibly by @morshoto in https://github.com/morshoto/framekit/pull/1194
+- design: refine documentation components and navigation by @morshoto in https://github.com/morshoto/framekit/pull/1032
+- feat: reconcile interrupted Final Cut publish jobs by @morshoto in https://github.com/morshoto/framekit/pull/1219
+- feat: connect visual discovery to storyboard review by @morshoto in https://github.com/morshoto/framekit/pull/1223
+- feat: automatically open approved Final Cut projects by @morshoto in https://github.com/morshoto/framekit/pull/1206
+- feat: complete reviewed Final Cut import dialogs by @morshoto in https://github.com/morshoto/framekit/pull/1226
+- feat: report fresh Final Cut project readiness by @morshoto in https://github.com/morshoto/framekit/pull/1224
+- feat: install the shared Framekit skill in Claude Code by @morshoto in https://github.com/morshoto/framekit/pull/1243
+- feat: preview and verify delivered Final Cut shot trims by @morshoto in https://github.com/morshoto/framekit/pull/1220
+- feat: package Framekit for Claude Desktop by @morshoto in https://github.com/morshoto/framekit/pull/1240
+- feat: guide video edits from brief through delivery by @morshoto in https://github.com/morshoto/framekit/pull/1221
+- feat: export portable Framekit project folders by @morshoto in https://github.com/morshoto/framekit/pull/1218
+- feat: package a reproducible first edit by @morshoto in https://github.com/morshoto/framekit/pull/1241
+- feat: prepare the first Framekit MCP Registry listing by @morshoto in https://github.com/morshoto/framekit/pull/1242
+- feat: sync MCP Registry after verified releases by @morshoto in https://github.com/morshoto/framekit/pull/1245
+- feat: prefer project media for guided cuts by @morshoto in https://github.com/morshoto/framekit/pull/1260
+- feat: report editing and delivery readiness by operation by @morshoto in https://github.com/morshoto/framekit/pull/1262
+- feat: unify MCP delivery recovery guidance by @morshoto in https://github.com/morshoto/framekit/pull/1261
+- feat: license Framekit core and expose corresponding source by @morshoto in https://github.com/morshoto/framekit/pull/1270
+- test: model same-account Final Cut isolation by @morshoto in https://github.com/morshoto/framekit/pull/1275
+- feat: enforce single-use Final Cut delivery claims by @morshoto in https://github.com/morshoto/framekit/pull/1274
+- feat: bind new library before FCPXML approval by @morshoto in https://github.com/morshoto/framekit/pull/1272
+- feat: explain retained recovery evidence without native probes by @morshoto in https://github.com/morshoto/framekit/pull/1273
+- test: integrate offline First Light delivery and recovery by @morshoto in https://github.com/morshoto/framekit/pull/1277
+- feat: add standalone TypeScript SDK for headless previews by @morshoto in https://github.com/morshoto/framekit/pull/1279
+- feat: reserve single-use delivery across jobs by @morshoto in https://github.com/morshoto/framekit/pull/1278
+- feat: share offline delivery and passive inspection by @morshoto in https://github.com/morshoto/framekit/pull/1280
+- feat: discover local visual intervals with FFmpeg by @morshoto in https://github.com/morshoto/framekit/pull/1293
+- feat: qualify FFmpeg and ffprobe for headless editing by @morshoto in https://github.com/morshoto/framekit/pull/1299
+- feat: explain empty rough cuts and analyzer readiness by @morshoto in https://github.com/morshoto/framekit/pull/1291
+- feat: verify installed release capabilities and provenance by @morshoto in https://github.com/morshoto/framekit/pull/1297
+- feat: validate source-bound visual observations by @morshoto in https://github.com/morshoto/framekit/pull/1298
+### Bug Fixes
+- fix: approve artifact-only distribution for v0.3.4 by @morshoto in https://github.com/morshoto/framekit/pull/1197
+- fix: accept omitted mode on automatic release dispatch by @morshoto in https://github.com/morshoto/framekit/pull/1200
+- fix: default stable releases to artifact-only distribution by @morshoto in https://github.com/morshoto/framekit/pull/1202
+- fix: align publish guidance with recovery ownership by @morshoto in https://github.com/morshoto/framekit/pull/1227
+- fix: preflight Final Cut builds and support empty sessions by @morshoto in https://github.com/morshoto/framekit/pull/1204
+- fix: preserve approved Final Cut display names by @morshoto in https://github.com/morshoto/framekit/pull/1228
+- fix: inspect saved handoffs before native readiness by @morshoto in https://github.com/morshoto/framekit/pull/1265
+- fix: invalidate stale visual evidence across providers by @morshoto in https://github.com/morshoto/framekit/pull/1292
+- fix: preserve video samples at nonzero FFmpeg origins by @morshoto in https://github.com/morshoto/framekit/pull/1296
+- fix: preserve individual visual shots in rough cuts by @morshoto in https://github.com/morshoto/framekit/pull/1294
+### Documentation
+- perf: measure local MCP task outcomes and resources by @morshoto in https://github.com/morshoto/framekit/pull/1195
+- docs: establish SSOT and deterministic documentation policy (#1049) by @morshoto in https://github.com/morshoto/framekit/pull/1050
+- docs: guide video delivery from the installed plugin by @morshoto in https://github.com/morshoto/framekit/pull/1225
+- docs: reconcile MCP directory installation metadata by @morshoto in https://github.com/morshoto/framekit/pull/1244
+- docs: show a verified edit in both READMEs by @morshoto in https://github.com/morshoto/framekit/pull/1246
+- docs: feature First Light in bilingual launch kit by @morshoto in https://github.com/morshoto/framekit/pull/1250
+- docs: clarify contribution rights and permission review by @morshoto in https://github.com/morshoto/framekit/pull/1269
+- docs: explain Framekit attribution and official channels by @morshoto in https://github.com/morshoto/framekit/pull/1268
+- docs: prepare awesome MCP servers submission by @morshoto in https://github.com/morshoto/framekit/pull/1249
+- fix: verify release licenses and source access by @morshoto in https://github.com/morshoto/framekit/pull/1271
+- design: propose same-account native recovery and safe handback by @morshoto in https://github.com/morshoto/framekit/pull/1276
+### Chores
+- test: establish cross-model MCP editing baseline by @morshoto in https://github.com/morshoto/framekit/pull/1193
+- chore(deps): lock file maintenance by @renovate[bot] in https://github.com/morshoto/framekit/pull/1186
+### Other changes
+- docs: verify a five-minute first edit by @morshoto in https://github.com/morshoto/framekit/pull/1247
+- docs: guide bilingual edits through Final Cut by @morshoto in https://github.com/morshoto/framekit/pull/1248
+- test: verify First Light delivery against pinned footage by @morshoto in https://github.com/morshoto/framekit/pull/1222
+- chore: audit historical MCP package reachability by @morshoto in https://github.com/morshoto/framekit/pull/1295
+
 ## [v0.3.4](https://github.com/morshoto/framekit/compare/v0.3.3...v0.3.4) - 2026-12-24
 
 ### Bug Fixes
