@@ -3,7 +3,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { access, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { collectDevDoctorReport } from "../../apps/cli/src/dev-doctor.js";
@@ -554,6 +554,16 @@ test("consumer doctor reports task requirements and discovers providers without 
     assert.equal(report.readiness.noise, "implementation_unavailable");
     assert.equal(report.readiness.speech, "unconfigured");
     assert.doesNotMatch(result.stdout, /private-|secret-token/);
+    const bounded = spawnSync(process.execPath, ["bin/framekit.mjs", "doctor", "runtime", "--json"], {
+      cwd: repositoryRoot, encoding: "utf8", timeout: 8000,
+      env: { HOME: home, PATH: [...Array(128).fill(join(home, "absent")), home].join(delimiter),
+        FRAMEKIT_VISUAL_ANALYZER: "private-command", FFMPEG_BIN: join(home, "missing"), FFPROBE_BIN: join(home, "missing") },
+    });
+    const limited = JSON.parse(bounded.stdout);
+    assert.equal(limited.readiness.visual, "discovery_limit");
+    assert.ok(limited.checks.some((item: { code: string; remedy?: string }) =>
+      item.code === "ANALYZER_DISCOVERY_LIMIT" && item.remedy?.includes("absolute")));
+    assert.doesNotMatch(bounded.stdout, /private-command|private-doctor/);
     assert.deepEqual(await readdir(home), ["private-command"]);
   } finally {
     await rm(home, { recursive: true, force: true });

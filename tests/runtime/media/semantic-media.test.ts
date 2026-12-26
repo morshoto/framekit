@@ -1341,6 +1341,24 @@ test("passive headless diagnostics retain failures and identify replaced sources
   const failed = await runtime.planRoughCutInProject({}, snapshot);
   assert.equal(failed.diagnostics?.readiness.visual, "timeout");
   assert.equal(failed.diagnostics?.nextAction, "repair_provider");
+  const multiple = structuredClone(snapshot);
+  const first = multiple.media[0]!;
+  first.mediaId = "first";
+  first.analysis = [{ capability: "visual", status: "unavailable", outcome: "timeout" }];
+  multiple.media.push({ ...first, mediaId: "second", analysis: [
+    { capability: "visual", status: "unavailable", outcome: "dependency_missing" },
+  ] });
+  const failures = await runtime.planRoughCutInProject({}, multiple);
+  assert.equal(failures.diagnostics?.readiness.visual, "failed");
+  assert.equal(failures.diagnostics?.nextAction, "repair_provider");
+  assert.equal(failures.diagnostics?.counts.indexed, 0);
+  first.analysis = [{ capability: "visual", status: "analyzed", outcome: "successful_empty",
+    provenance: { source: { mediaId: first.mediaId, source: first.source },
+      analyzer: { id: "framekit.visual", provider: "unknown" }, ranges: [] } }];
+  const partial = await runtime.planRoughCutInProject({}, multiple);
+  assert.equal(partial.diagnostics?.readiness.visual, "partial");
+  assert.equal(partial.diagnostics?.counts.indexed, 1);
+  assert.equal(partial.diagnostics?.nextAction, "review_footage");
   const recorded = structuredClone(snapshot);
   recorded.media[0]!.analysis = [{ capability: "visual", status: "unavailable",
     outcome: "private-command" as never, reason: "private-token" }];
