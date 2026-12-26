@@ -215,6 +215,28 @@ for (const file of ["README.md", "README.ja.md"]) {
   });
 }
 
+test("awesome-mcp-servers patch adds one local server in repository order", async () => {
+  const patch = await readFile("scripts/release/awesome-mcp-servers.patch", "utf8");
+  const lines = patch.trimEnd().split("\n");
+  assert.deepEqual(lines.filter(line => line.startsWith("diff --git ")), [
+    "diff --git a/README.md b/README.md",
+  ]);
+  const entries = lines.slice(lines.findIndex(line => line.startsWith("@@ ")) + 1)
+    .filter(line => /^[+-]/.test(line));
+  assert.equal(entries.length, 1);
+  const [entry] = entries;
+  const { repository } = JSON.parse(await readFile("package.json", "utf8"));
+  const url = repository.url.replace(/^git\+|\.git$/g, "");
+  const name = new URL(url).pathname.slice(1);
+  assert.ok(entry.startsWith(`+- [${name}](${url}) 📇 🏠 - `));
+  const listing = `https://glama.ai/mcp/servers/${name}`;
+  assert.ok(entry.endsWith(`[![${name} MCP server](${listing}/badges/score.svg)](${listing})`));
+  const index = lines.indexOf(entry);
+  const neighbor = offset => lines[index + offset].match(/^ - \[([^\]]+)\]/)[1];
+  assert.ok(neighbor(-1).localeCompare(name) < 0);
+  assert.ok(neighbor(1).localeCompare(name) > 0);
+});
+
 const launchKit = ".github/growth/launch.md";
 
 test("launch links reuse the reviewed sample, release and reporting guide", async () => {
@@ -269,4 +291,38 @@ test("each outreach log entry points to bilingual, disclosed copy", async () => 
     assert.match(draft, /^EN: .*maintain Framekit/m);
     assert.match(draft, /^JA: .*Framekit.*開発/m);
   }
+});
+
+test("Both READMEs and the docs index lead to the matching trademark guidance", async () => {
+  for (const [file, target] of [
+    ["README.md", "./TRADEMARKS.md#english"],
+    ["README.ja.md", "./TRADEMARKS.md#日本語"],
+    ["docs/README.md", "../TRADEMARKS.md"],
+  ]) {
+    assert.ok((await readFile(file, "utf8")).includes(`](${target})`), file);
+  }
+});
+
+test("Trademark guidance distinguishes forks and compatibility in both languages", async () => {
+  const policy = await readFile("TRADEMARKS.md", "utf8");
+  const [english, japanese] = policy.split("## 日本語");
+  assert.match(english, /^## English$/m);
+  assert.match(english, /compatible with Framekit/);
+  assert.match(english, /unofficial fork/);
+  assert.match(japanese, /Framekit と互換性/);
+  assert.match(japanese, /非公式フォーク/);
+  for (const label of ["open an issue", "新しい Issue"]) {
+    assert.ok(policy.includes(`[${label}](https://github.com/morshoto/framekit/issues/new/choose)`));
+  }
+});
+
+test("Distribution references match the package and identify the pending Registry listing", async () => {
+  const policy = await readFile("TRADEMARKS.md", "utf8");
+  const { name, mcpName, repository } = JSON.parse(await readFile("package.json", "utf8"));
+  const upstream = repository.url.replace(/\.git$/, "");
+  assert.ok(policy.includes(`](${upstream}/releases)`));
+  assert.ok(policy.includes(`](https://www.npmjs.com/package/${name})`));
+  const listing = policy.split("\n").find(line => line.includes(mcpName));
+  assert.match(listing, /pending/i);
+  assert.match(listing, /未掲載/);
 });
