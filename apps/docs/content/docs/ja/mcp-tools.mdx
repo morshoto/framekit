@@ -1,5 +1,5 @@
 {/* 出荷される MCP ツールスキーマと CLI コマンド定義から自動生成されています。更新するには `pnpm run docs:generate-reference` を実行してください。 */}
-{/* English SHA-256: 9011c9d114157689ed1ac12f957073cb797de161c70d187ed16e821c76ad8602 */}
+{/* English SHA-256: ed6a382e6646f67a01f2c87393ebcb433ef563db6b12cdfc7786fc7e1e581aa1 */}
 
 ## 利用可能な機能を調べる
 
@@ -231,6 +231,61 @@ Dispatch a prepared native handoff with confirm=true. Dispatch does not prove pr
     "confirm": true
   }
 }
+```
+
+配信時の応答メタデータの例です。再試行には前提条件の再確認と新たな承認が必要です。送信が不明または受理済みの場合は再インポートせず、状態を確認してください。confirm-verification の場合のみ、別途承認を得て同じジョブの読み戻しを行えます。
+
+```json
+[
+  {
+    "_meta": {
+      "framekit/delivery": {
+        "jobId": "publish-job-example",
+        "phase": "preflight",
+        "dispatchCertainty": "not-sent",
+        "nextAction": "correct-and-reapprove",
+        "retryScope": "same-job-after-gates",
+        "verificationRequired": false
+      }
+    }
+  },
+  {
+    "_meta": {
+      "framekit/delivery": {
+        "jobId": "publish-job-example",
+        "phase": "dialog",
+        "dispatchCertainty": "unknown",
+        "nextAction": "inspect",
+        "retryScope": "observation-only",
+        "verificationRequired": true
+      }
+    }
+  },
+  {
+    "_meta": {
+      "framekit/delivery": {
+        "jobId": "publish-job-example",
+        "phase": "opening",
+        "dispatchCertainty": "acknowledged",
+        "nextAction": "inspect",
+        "retryScope": "observation-only",
+        "verificationRequired": true
+      }
+    }
+  },
+  {
+    "_meta": {
+      "framekit/delivery": {
+        "jobId": "publish-job-example",
+        "phase": "verification",
+        "dispatchCertainty": "acknowledged",
+        "nextAction": "confirm-verification",
+        "retryScope": "observation-only",
+        "verificationRequired": true
+      }
+    }
+  }
+]
 ```
 
 ### `artifact.publish.preview`

@@ -47,7 +47,7 @@ cycle checks follow runtime edges.
 | `packages/headless-application` | Runtime and FCPXML document entrypoint | Node built-ins only. |
 | `packages/testkit` | `packages/runtime` | Node built-ins only. |
 | TypeScript adapters | `packages/runtime` | `adapters/final-cut/typescript`: `fast-xml-parser`; headless adapter: Node built-ins only. |
-| `apps/mcp-server` | Runtime, headless application, and both TypeScript adapters | `@modelcontextprotocol/sdk`, `zod`, and Node built-ins. |
+| `apps/mcp-server` | Runtime, headless application, and both TypeScript adapters | `@modelcontextprotocol/server`, `zod`, and Node built-ins. |
 | `apps/cli` | Final Cut adapter, headless application and headless renderer | Node built-ins only. |
 
 The MCP bootstrap's fixture fallback is the sole `apps/mcp-server` import of

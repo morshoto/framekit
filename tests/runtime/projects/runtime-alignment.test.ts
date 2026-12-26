@@ -521,6 +521,9 @@ test("native handoff readiness blocks contradictory library or event identity", 
       })));
 
       assert.equal(readiness.status, "blocked", `${jobId} must fail closed`);
+      assert.equal(readiness.deliveryGuidance.nextAction, "inspect");
+      assert.equal(readiness.deliveryGuidance.verificationRequired, true);
+      assert.equal(readiness.deliveryGuidance.retryScope, "observation-only");
       assert.equal("createdTarget" in readiness, false);
       assert.ok(
         readiness.reasons.some((reason: { code: string }) => reason.code === "FINAL_CUT_PUBLISH_TARGET_UNVERIFIED"),
@@ -1053,7 +1056,13 @@ test("fresh project readiness explains each gate without disclosing paths or dis
     try {
       await withClient(runtime, async (client) => {
         const read = async (name: string, input = {}) => JSON.parse(textFrom(await client.callTool({ name, arguments: input })));
-        const result = await read("editor.native.handoff.readiness", args);
+        const response = await client.callTool({ name: "editor.native.handoff.readiness", arguments: args });
+        const result = JSON.parse(textFrom(response));
+        assert.deepEqual(response._meta?.["framekit/delivery"], result.deliveryGuidance);
+        if (status !== "ready") {
+          assert.equal(result.deliveryGuidance.dispatchCertainty, scenario === "pending" ? "unknown" : "not-sent");
+          assert.equal(result.deliveryGuidance.retryScope, "observation-only");
+        }
         assert.equal(result.status, status);
         assert.equal(result.checks[gate], evidence);
         assert.ok(result.nextAction.length > 10);
@@ -1077,6 +1086,12 @@ test("fresh project readiness explains each gate without disclosing paths or dis
           const job = await read("editor.native.handoff.readiness", { publishJobId: "some-job" });
           assert.equal(job.status, "blocked");
           assert.equal(job.operation, undefined);
+          assert.equal(job.deliveryGuidance.jobId, "some-job");
+          assert.equal(job.deliveryGuidance.nextAction, "inspect");
+          const mixed = await client.callTool({ name: "editor.native.handoff.readiness",
+            arguments: { publishJobId: "some-job", operation: "createFreshProject" } });
+          assert.equal(mixed.isError, true);
+          assert.deepEqual(mixed._meta?.["framekit/delivery"], job.deliveryGuidance);
           assert.deepEqual(await readFile(join(directory, "pending.json")), bytes);
           assert.equal(job.targetBinding.available, true);
           assert.equal(job.reasons[0].code, "FINAL_CUT_CANONICAL_RECOVERY_REQUIRED");

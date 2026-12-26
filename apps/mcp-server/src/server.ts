@@ -1,3 +1,4 @@
+import { deliveryGuidance, PublishPreflightError, readinessGuidance, withDelivery, type DeliveryGuidance } from "./tools/delivery-guidance.js";
 import { localCapabilities } from "./workflow-capabilities.js";
 import { freshProjectReadiness, recoveryBlocked } from "./fresh-project-readiness.js";
 import { revisionValueSchema } from "./revision-schema.js";
@@ -1078,6 +1079,7 @@ export interface McpCapabilityPreflight extends CapabilityPreflight {
 }
 
 export interface NativeHandoffReadiness {
+  deliveryGuidance?: DeliveryGuidance;
   status: "ready" | "blocked" | "verified";
   reasons: Array<{ code: string; message: string }>;
   targetBinding: { available: boolean; guarantee: "native-readback" | "none" };
@@ -1454,15 +1456,21 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       } : {}),
     };
   }
+  async function readinessResponse(input: Parameters<typeof inspectRequest>[0], connection: boolean) {
+    const result = await inspectRequest(input, connection);
+    const readiness = "nativeHandoffReadiness" in result ? result.nativeHandoffReadiness : result;
+    return withDelivery(jsonResult(result), readiness && "deliveryGuidance" in readiness
+      ? readiness.deliveryGuidance : undefined);
+  }
   registerValidatedTool(server, "connection.status", {
     description: "Read Framekit's Final Cut connection state and optionally check fresh project delivery.",
     inputSchema: freshProjectInput,
-  }, async input => jsonResult(await inspectRequest(input, true)));
+  }, async input => readinessResponse(input, true));
 
   registerValidatedTool(server, "editor.native.handoff.readiness", {
     description: "Check createFreshProject for ready, blocked or unknown prerequisites and a next action. Omit inputs for provider readiness or pass publishJobId alone for target verification. Does not launch, activate, import or mutate Final Cut.",
     inputSchema: { ...freshProjectInput, publishJobId: z.string().trim().min(1).optional() },
-  }, async input => jsonResult(await inspectRequest(input, false)));
+  }, async input => readinessResponse(input, false));
 
   registerValidatedTool(server, "editor.native.recovery.evidence.inspect", {
     description: "Read point-in-time native reservation and sender evidence without changing state or proving receiver quiescence. Recovery eligibility is unavailable.",
@@ -2503,6 +2511,14 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     return jsonResult({ ...publishProgress(job, job.jobId), ...(sourceProof ? { sourceProof } : {}) });
   });
 
+  function publishResponse(job: FinalCutProjectPublishJob, jobId: string) {
+    const progress = publishProgress(job, jobId);
+    const prepared = progress.state === "awaiting-confirmation" && progress.nextAction === "confirm"
+      && !progress.delivery && !progress.dispatchError && !progress.reconciliation && !progress.error
+      && !("recoveryReservation" in progress);
+    return withDelivery(jsonResult(progress), prepared ? undefined : deliveryGuidance(progress));
+  }
+
   registerValidatedTool(server, "artifact.publish.execute", {
     description: "Dispatch a prepared native handoff with confirm=true. Dispatch does not prove project creation. With a retained reservation, never retry import. Only nextAction=confirm-verification permits separate headed readback with confirmVerification=true.",
     inputSchema: {
@@ -2515,7 +2531,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     if (!publishRouteIsGuarded && options.projectPublisher.isAvailable() && requiresHeadedPublishingRoute(options.projectPublisher)) {
       await requireEditingRoute(runtime, options, "timeline.publish.new-project");
     }
-    return jsonResult(publishProgress(await options.projectPublisher.executePublishJob(jobId, confirm, confirmVerification), jobId));
+    return publishResponse(await options.projectPublisher.executePublishJob(jobId, confirm, confirmVerification), jobId);
   });
 
   registerValidatedTool(server, "artifact.publish.status", {
@@ -2523,7 +2539,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     inputSchema: { jobId: z.string().trim().min(1) },
   }, async ({ jobId }) => {
     if (!options.projectPublisher) throw new Error("CAPABILITY_UNAVAILABLE: Final Cut project publishing requires FRAMEKIT_FCPXML_PATH and native writes");
-    return jsonResult(publishProgress(await options.projectPublisher.loadPublishJob(jobId), jobId));
+    return publishResponse(await options.projectPublisher.loadPublishJob(jobId), jobId);
   });
 
   registerValidatedTool(server, "artifact.publish", {
@@ -3950,6 +3966,7 @@ async function createNativeHandoffReadiness(
     });
   }
 
+  let guidance = readinessGuidance(retained, publishJobId);
   let publish: NativeHandoffReadiness["publish"];
   let verifiedTarget: NativeHandoffReadiness["createdTarget"];
   if (publishJobId && !retained) {
@@ -3964,6 +3981,10 @@ async function createNativeHandoffReadiness(
           ? await publisher.loadPublishJob(publishJobId)
           : publisher.getPublishJob(publishJobId);
         if (job.jobId !== publishJobId) throw new Error("publisher returned a different job");
+        // Historical verification cannot establish current target identity.
+        guidance = job.state === "verified"
+          ? deliveryGuidance({ jobId: publishJobId }, "FINAL_CUT_PUBLISH_READBACK_UNAVAILABLE")
+          : deliveryGuidance(job);
         publish = { jobId: job.jobId, state: job.state };
         const resultTarget = structuredClone(job.result?.createdTarget);
         const targetMatches = job.createdTarget
@@ -4015,6 +4036,7 @@ async function createNativeHandoffReadiness(
   const ready = reasons.length === 0;
   return {
     status: ready ? (publishJobId ? "verified" : "ready") : "blocked",
+    ...(!ready ? { deliveryGuidance: guidance } : {}),
     reasons,
     targetBinding: {
       available: publisherReadiness.targetBindingAvailable,
@@ -4172,8 +4194,14 @@ function withPublishRecoveryGuard<T extends object>(
           if (job && job.jobId !== jobId) throw new Error("FINAL_CUT_CANONICAL_RECOVERY_REQUIRED: publish job identity mismatch");
           if (jobId && preflight && (job?.state === "awaiting-confirmation" || job?.state === "awaiting-final-cut")) {
             await recovery.assertClear();
-            await preflight(jobId);
-            await validateRoute(target, "executePublishJob");
+            try {
+              await preflight(jobId);
+              await validateRoute(target, "executePublishJob");
+            } catch (error) {
+              if (current || !isDeepStrictEqual(inertBuiltInPublishJob(target, jobId), job)) throw error;
+              await recovery.assertClear();
+              throw new PublishPreflightError(error instanceof Error ? error.message : String(error), { cause: error });
+            }
             if (current || !isDeepStrictEqual(inertBuiltInPublishJob(target, jobId), job)) {
               throw new Error("FINAL_CUT_CANONICAL_RECOVERY_REQUIRED: publish job changed during preflight");
             }

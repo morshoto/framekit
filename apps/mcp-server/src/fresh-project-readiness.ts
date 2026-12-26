@@ -1,3 +1,4 @@
+import { readinessGuidance } from "./tools/delivery-guidance.js";
 import { inspectFreshLibraryDestination } from "@framekit/final-cut";
 import type { BuildAlignmentReport } from "./build-alignment.js";
 import type { McpServerOptions } from "./server.js";
@@ -116,6 +117,7 @@ export function summarizeReadiness(
     } },
     operation: "createFreshProject",
     status, checks, reasons, nextAction,
+    ...(reasons.length ? { deliveryGuidance: readinessGuidance(checks.retainedOperation === "blocked") } : {}),
   };
 }
 

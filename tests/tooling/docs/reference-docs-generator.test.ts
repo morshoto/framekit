@@ -236,6 +236,16 @@ it("documents guided rough-cut examples and shared approval requirements", async
   assert.deepEqual(extractInputParameters(execute.inputSchema).filter(p => p.required).map(p => p.name).sort(), ["approved", "planDigest"]);
 });
 
+it("generates redacted delivery guidance in both locales", async () => {
+  const tools = await extractMcpToolDefinitions();
+  for (const locale of ["en", "ja"] as const) {
+    const page = renderMcpToolsMdx(tools, locale);
+    assert.match(page, /framekit\/delivery/);
+    assert.match(page, /"retryScope": "observation-only"/);
+    assert.match(page, /"retryScope": "same-job-after-gates"/);
+  }
+});
+
 it("publishes matching advisory workflow examples for disconnected, partial and ready clients", async () => {
   const tools = await extractMcpToolDefinitions();
   for (const locale of ["en", "ja"] as const) {
