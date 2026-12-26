@@ -367,7 +367,16 @@ export class MediaAnalysisService {
     const diagnosticMatches = mergeIndexEntries(persisted, current.filter(entry =>
       entry.analysisRevision || !persisted.some(saved => sameMediaSourceIdentity(saved.sourceIdentity, entry.sourceIdentity))));
     const indexed = mergeIndexEntries([...cached, ...attached].filter(entry => !matches(entry)), diagnosticMatches);
-    const stale = selected.length > current.length || selectedCache.length > persisted.length
+    // A provider change strips the very labels that matched the query. Consult the previous
+    // description only for the diagnosis, never to validate bytes or generate candidates.
+    const expired = (entry: MediaIndexEntry) => entry.analysis.some(record =>
+      record.capability === "visual" && record.outcome === "stale");
+    const previouslyMatched = (entry: MediaUnderstanding) => matches(understandingToIndexEntry(entry));
+    const staleVisual = cached.some(entry => expired(entry) && stored.some(saved =>
+      sameMediaSourceIdentity(saved.sourceIdentity, entry.sourceIdentity) && previouslyMatched(saved)))
+      || attached.some((entry, index) => expired(entry) && (matches(entry)
+        || this.context.matchesAttachedUnderstanding(project.media[index]!, project.revision, previouslyMatched)));
+    const stale = staleVisual || selected.length > current.length || selectedCache.length > persisted.length
       || relevant.some(entry => entry.sourceIdentity.sourceDigest?.trim() && !stored.includes(entry)
         && selected.some(item => item.sourceIdentity.mediaId === entry.mediaId))
       || stored.some(entry => entry.sourceIdentity.sourceDigest?.trim() && matches(understandingToIndexEntry(entry))
@@ -377,6 +386,7 @@ export class MediaAnalysisService {
       speech: Boolean(this.options.speechAnalyzer), audio: Boolean(this.options.audioAnalyzer),
       noise: Boolean(this.options.noiseAnalyzer),
     });
+    if (staleVisual) plan.diagnostics.readiness.visual = "stale";
     return plan;
   }
 

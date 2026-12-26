@@ -17,7 +17,7 @@ export function explainEmptyPlan(
 ): EmptyPlanDiagnostics {
   function readinessFor(capability: MediaAnalysisCapability): AnalysisOutcome {
     const outcomes = new Set<AnalysisOutcome>();
-    for (const entry of matched.length ? matched : indexed) {
+    for (const entry of matched) {
       const record = entry.analysis.find(item => item.capability === capability);
       // Stored JSON may predate the contract or describe a previous setup.
       if (record?.status !== "analyzed" && (!configured[capability]
