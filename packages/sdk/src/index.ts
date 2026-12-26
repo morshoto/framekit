@@ -97,32 +97,48 @@ async function transport<T>(send: () => Promise<T>) {
   try { return await send(); } catch (cause) { throw new SdkError("TRANSPORT_ERROR", cause); }
 }
 
-// Match the required wire fields advertised by tools/list, including the
-// revision object. Optional extensions do not affect the v1 request.
-function matchesObject(schema: unknown, fields: Record<string, string>) {
-  if (!record(schema) || schema.type !== "object") return false;
-  const { properties, required } = schema;
-  return record(properties) && Array.isArray(required) && required.length === Object.keys(fields).length
-    && Object.entries(fields).every(([key, type]) => {
-      const field = properties[key];
-      return required.includes(key) && record(field) && field.type === type;
-    });
+// Accept only constraints satisfied by every v1 request. New validation
+// keywords require explicit support, including on nested revision fields.
+function keywords(schema: Record<string, unknown>, ...allowed: string[]) {
+  return Object.keys(schema).every(key => ["type", "title", "description", ...allowed].includes(key));
 }
 
-// The public MCP schema currently exposes an unconstrained array (items: {}).
-// Fail closed on new validation keywords until their semantics are supported.
+function supportsString(schema: unknown) {
+  return record(schema) && schema.type === "string" && keywords(schema, "minLength")
+    && (schema.minLength === undefined || schema.minLength === 0 || schema.minLength === 1);
+}
+
+function supportsSequence(schema: unknown) {
+  return record(schema) && schema.type === "integer" && keywords(schema, "minimum", "maximum")
+    && (schema.minimum === undefined || schema.minimum === 0)
+    && (schema.maximum === undefined || schema.maximum === Number.MAX_SAFE_INTEGER);
+}
+
 function supportsOperations(schema: unknown) {
-  if (!record(schema) || schema.type !== "array") return false;
+  if (!record(schema) || schema.type !== "array" || !keywords(schema, "items")) return false;
   const { items } = schema;
-  return Object.keys(schema).every(key => ["type", "items", "title", "description"].includes(key))
-    && (items === undefined || items === true || (record(items) && Object.keys(items).length === 0));
+  return items === undefined || items === true || (record(items) && Object.keys(items).length === 0);
+}
+
+function supportsObject(schema: unknown, fields: Record<string, (field: unknown) => boolean>) {
+  if (!record(schema) || schema.type !== "object"
+    || !keywords(schema, "$schema", "properties", "required", "additionalProperties")) return false;
+  const { properties, required, additionalProperties, $schema } = schema;
+  return ($schema === undefined || $schema === "https://json-schema.org/draft/2020-12/schema")
+    && (additionalProperties === undefined || typeof additionalProperties === "boolean")
+    && record(properties) && Array.isArray(required) && required.length === Object.keys(fields).length
+    && Object.entries(fields).every(([key, check]) => required.includes(key) && check(properties[key]));
 }
 
 function supportsPreview(schema: unknown) {
-  return matchesObject(schema, { projectId: "string", sequenceId: "string", expectedRevision: "object", operations: "array" })
-    && record(schema) && record(schema.properties)
-    && supportsOperations(schema.properties.operations)
-    && matchesObject(schema.properties.expectedRevision, { id: "string", sequence: "integer", timestamp: "string" });
+  return supportsObject(schema, {
+    projectId: supportsString,
+    sequenceId: supportsString,
+    expectedRevision: field => supportsObject(field, {
+      id: supportsString, sequence: supportsSequence, timestamp: supportsString,
+    }),
+    operations: supportsOperations,
+  });
 }
 
 /** Negotiate a JSON manifest before exposing the sole supported read-only operation. */
