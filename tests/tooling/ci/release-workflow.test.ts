@@ -520,6 +520,7 @@ test('stable releases default to artifact-only and reject scope escalation', asy
 		const tag = 'v' + version;
 		assert.equal(releaseScope(tag, sha, version), 'artifact-only');
 		assert.equal(verificationScope(tag), 'artifact-only');
+		assert.equal(artifactNotesFor(tag).includes('dist-package/SOURCE.txt'), !['0.3.2', '0.3.3', '0.3.4'].includes(version));
 		assert.ok(artifactNotesFor(tag).startsWith('Framekit ' + tag + ' ships the headless npm package only.'));
 		for (const scope of ['', 'full', 'unknown']) assert.throws(() => releaseScope(tag, sha, version, scope));
 		for (const invalid of ['', '0'.repeat(40), sha.slice(1), 'z'.repeat(40), [sha]]) {
@@ -938,10 +939,21 @@ test('npm distribution binds source instructions, dependencies and CC0 sample to
 	t.after(() => rm(root, { recursive: true, force: true }));
 	const sha = spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
 	const manifest = JSON.parse(await readFile('package.json', 'utf8'));
+	assert.equal(manifest.license, 'AGPL-3.0-only');
+	for (const path of ['apps/cli', 'apps/mcp-server', 'packages/runtime', 'packages/testkit',
+		'packages/headless-application', 'adapters/headless/typescript', 'adapters/final-cut/typescript']) {
+		assert.equal(JSON.parse(await readFile(path + '/package.json', 'utf8')).license, manifest.license, path);
+	}
+	for (const path of ['README.md', 'README.ja.md']) {
+		const guide = await readFile(path, 'utf8');
+		assert.ok(guide.includes(manifest.license) && guide.includes('dist-package/SOURCE.txt'), path);
+	}
 	const sample = await readFile('apps/docs/public/images/first-video-cc0-output.mp4');
 	const notice = await readFile('examples/first-edit/manifest.json');
 	const files: Record<string, string | Buffer> = {
 		'package.json': JSON.stringify({ ...manifest, gitHead: sha }),
+		LICENSE: await readFile('LICENSE'),
+		NOTICE: await readFile('NOTICE'),
 		'bin/framekit.mjs': '',
 		'dist-package/apps/mcp-server/src/main.js': '',
 		'dist-package/apps/mcp-server/src/build-identity.json': JSON.stringify({ schemaVersion: 1, version: manifest.version, commit: sha }),
@@ -962,6 +974,9 @@ test('npm distribution binds source instructions, dependencies and CC0 sample to
 		assertArtifactPackage(archive, 'v' + manifest.version, sha);
 	}
 	await check({});
+	for (const name of ['LICENSE', 'NOTICE']) {
+		for (const value of [null, 'stale']) await assert.rejects(check({ [name]: value }), new RegExp('npm.*' + name));
+	}
 	await assert.rejects(check({ 'dist-package/SOURCE.txt': 'main' }), /npm.*SOURCE/);
 	await assert.rejects(check({ 'dist-package/first-edit/manifest.json': null }), /npm.*CC0/);
 	await assert.rejects(check({ 'dist-package/first-edit/manifest.json': '{}' }), /npm.*CC0/);
