@@ -254,3 +254,30 @@ test("registered local video supplies one observed frame and invalidates on repl
   await writeFile(source.source, "replaced");
   await assert.rejects(service.plan(["hold"]), /MEDIA_CHANGED/);
 });
+
+test("planned source coordinates include video delay and cancel a common container origin", async t => {
+  const { createLocalVisualObservationService } = await import("../../../adapters/headless/typescript/src/index.js");
+  for (const delayed of [true, false]) {
+    const file = delayed ? await matroska(t, "-f", "lavfi", "-i", "anullsrc=r=8000:cl=mono:d=3",
+      "-vf", "setpts=PTS+5", "-c:a", "pcm_s16le") : await matroska(t, "-output_ts_offset", "1.9");
+    const service = createLocalVisualObservationService({
+      directory: file.source + ".reviews", mediaId: file.mediaId, discovery: { visualCommand: "" },
+      access: () => ({ kind: "agent", reviewerId: "reviewer" }),
+      loadTimeline: async () => ({ project: { id: "p", name: "p" },
+        revision: { id: "r", sequence: 1, timestamp: "2026-01-01T00:00:00Z" },
+        resources: [{ ...file, id: file.mediaId, name: "hold", mediaKind: "video", sourceKind: "local-file",
+          metadata: { durationTime: { value: "3", timescale: "1" }, streams: [{ kind: "video" }] } }] }),
+    });
+    const page = await service.issuePage();
+    const { id: frameId, start, end } = page.frames[0]!;
+    await service.submit({ pageId: page.pageId, sourceDigest: file.sourceDigest, frameId, start, end,
+      kind: "interpretation", label: "hold", confidence: 1 });
+    const { range, observation } = (await service.plan([])).shots[0]!;
+    const delay = delayed ? 500 : 0;
+    assert.equal(range.start, (start + delay) / 1000);
+    assert.equal(range.end, (end + delay) / 1000);
+    assert.equal(BigInt(range.startTime!.value) * 1000n, BigInt(start + delay) * BigInt(range.startTime!.timescale));
+    assert.equal(observation.start, start);
+    assert.equal(observation.containerStartMicros, delayed ? 0 : 1_900_000);
+  }
+});

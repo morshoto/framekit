@@ -4,7 +4,7 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { VisualObservationService, type VisualObservationTarget } from "@framekit/runtime";
+import { visualFrameId, VisualObservationService, type VisualObservationTarget } from "@framekit/runtime";
 import { visualObservationFixture } from "@framekit/testkit";
 
 async function setup(t: TestContext) {
@@ -197,4 +197,27 @@ test("shared review plans omit host source paths", async t => {
   assert.equal(shared.shots[0]?.observation.frameId, input.frameId);
   assert.ok(!JSON.stringify(shared).includes(source));
   assert.ok(!("sourceIdentity" in shared.shots[0]!));
+});
+
+test("matching frame hashes cannot certify corrupt or incomplete images", async t => {
+  const { discovery, service } = await setup(t);
+  const frame = discovery.frames[0]!;
+  const original = Buffer.from(frame.data, "base64");
+  const corrupted = Buffer.from(original);
+  corrupted[corrupted.length - 18]! ^= 1;
+  for (const bytes of [original.subarray(0, 8), original.subarray(0, -12), corrupted, Buffer.concat([original, original])]) {
+    frame.data = bytes.toString("base64");
+    frame.id = visualFrameId(discovery.sourceDigest, frame, bytes);
+    discovery.intervals[0]!.frameId = frame.id;
+    await assert.rejects(service.issuePage(), /VISUAL_INVALID/);
+  }
+});
+
+test("changing the container origin invalidates a page even when video PTS stays fixed", async t => {
+  const { discovery, service, input, target } = await setup(t);
+  target.source.duration = 4;
+  discovery.metadata.containerStartMicros = 1_400_000;
+  await assert.rejects(service.submit(input), /VISUAL_STALE/);
+  target.source.duration = 3;
+  await assert.rejects(service.issuePage(), /VISUAL_INVALID/);
 });
