@@ -7,6 +7,7 @@ import type {
   SpeechSegment,
   SpeechWord,
 } from "../domain/media.js";
+import { parseRational } from "../timeline/rational-time.js";
 import { mergeRanges } from "./usable-ranges.js";
 import { sameMediaSourceIdentity } from "../domain/media.js";
 import type { ContextRevision, TimeRange } from "../domain/primitives.js";
@@ -112,13 +113,42 @@ function intersect(item: TimeRange, bound: TimeRange, duration?: number, request
   const start = Math.max(0, item.start, bound.start, requested?.start ?? 0);
   const end = Math.min(item.end, bound.end, duration ?? Infinity, requested?.end ?? Infinity);
   if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return;
-  const exact = [item, bound, requested].find(r => r?.start === start && r.end === end && r.startTime && r.durationTime);
-  return { start, end, ...(exact ? { startTime: exact.startTime, durationTime: exact.durationTime } : {}) };
+  for (const clock of [item, bound, requested]) {
+    if (!clock?.startTime || !clock.durationTime) continue;
+    if (!consistentClock(clock)) return;
+    if (clock.start === start && clock.end === end) {
+      return { start, end, startTime: clock.startTime, durationTime: clock.durationTime };
+    }
+    // Keep the original source clock when both cut points fall on its ticks.
+    const timescale = clock.startTime.timescale;
+    const scale = Number(timescale);
+    const first = Math.round(start * scale);
+    const last = Math.round(end * scale);
+    if (Number.isSafeInteger(first) && Number.isSafeInteger(last) && first / scale === start && last / scale === end) {
+      return { start, end, startTime: { value: String(first), timescale },
+        durationTime: { value: String(last - first), timescale } };
+    }
+  }
+  return { start, end };
+}
+
+function consistentClock(range: Partial<TimeRange>): boolean {
+  if (range.startTime === undefined && range.durationTime === undefined) return true;
+  if (!range.startTime || !range.durationTime || range.start === undefined || range.end === undefined) return false;
+  try {
+    const start = parseRational(range.startTime, "INVALID_VISUAL_CLOCK");
+    const duration = parseRational(range.durationTime, "INVALID_VISUAL_CLOCK");
+    return start.value >= 0n && duration.value > 0n
+      && Math.abs(Number(start.value) / Number(start.timescale) - range.start) < 1e-9
+      && Math.abs(Number(duration.value) / Number(duration.timescale) - (range.end - range.start)) < 1e-9;
+  } catch {
+    return false;
+  }
 }
 
 function validObservation(item: Partial<TimeRange> & { confidence?: number }): boolean {
   return item.start !== undefined && item.end !== undefined && item.end > item.start
-    && Number.isFinite(item.start) && Number.isFinite(item.end)
+    && Number.isFinite(item.start) && Number.isFinite(item.end) && consistentClock(item)
     && (item.confidence === undefined || (Number.isFinite(item.confidence) && item.confidence >= 0 && item.confidence <= 1));
 }
 

@@ -1447,7 +1447,7 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
       if (!resource) throw new Error(`HEADLESS_ROUGH_CUT_SOURCE_NOT_FOUND: ${shot.sourceIdentity.mediaId}`);
       assertSourceIdentity(resource, shot.sourceIdentity);
       assertSourceRange(resource, shot.range);
-      const sourceRange = alignInferredRoughCutRange(resource, shot.range, project.timeline.sequence.frameDuration);
+      const sourceRange = alignInferredRoughCutRange(resource, shot.range, project.timeline.sequence.frameDuration, !!shot.visualEvidence);
       assertSourceRange(resource, sourceRange);
       const sourceStartTime = sourceRange.startTime ?? secondsToRational(sourceRange.start);
       const durationTime = sourceRange.durationTime ?? secondsToRational(sourceRange.end - sourceRange.start);
@@ -1630,6 +1630,7 @@ function alignInferredRoughCutRange(
   resource: TimelineIr["resources"][number],
   range: RoughCutPlan["shots"][number]["range"],
   sequenceFrameDuration: TimelineIr["sequence"]["frameDuration"],
+  visual: boolean,
 ): RoughCutPlan["shots"][number]["range"] {
   if (range.startTime !== undefined || range.durationTime !== undefined
     || !Number.isFinite(range.start) || !Number.isFinite(range.end) || range.end <= range.start) {
@@ -1641,9 +1642,18 @@ function alignInferredRoughCutRange(
     return structuredClone(range);
   }
   const sourceFrameDuration = { value: frameRate.timescale, timescale: frameRate.value };
-  const startTime = nearestFrameTime(secondsToRational(range.start), sourceFrameDuration);
+  let startTime = nearestFrameTime(secondsToRational(range.start), sourceFrameDuration);
+  // A nearest-frame cut can include footage outside a timed visual observation.
+  if (visual && rationalSeconds(startTime) < range.start) startTime = addRationalTimes(startTime, sourceFrameDuration);
   const sourceEndTime = nearestFrameTime(secondsToRational(range.end), sourceFrameDuration);
   let durationTime = nearestFrameTime(subtractRationalTimes(sourceEndTime, startTime), sequenceFrameDuration);
+  if (visual) {
+    const available = subtractRationalTimes(secondsToRational(range.end), startTime);
+    durationTime = nearestFrameTime(available, sequenceFrameDuration);
+    if (rationalSeconds(addRationalTimes(startTime, durationTime)) > range.end) {
+      durationTime = subtractRationalTimes(durationTime, sequenceFrameDuration);
+    }
+  }
   if (resource.metadata?.durationTime !== undefined) {
     // The FCPXML compiler rounds source starts to the sequence grid. Bound
     // both the canonical and exported ranges when that rounding moves later.
