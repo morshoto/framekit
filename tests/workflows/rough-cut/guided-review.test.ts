@@ -9,7 +9,7 @@ import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
-async function fresh(t: TestContext, sharing = "agent", external = false) {
+async function fresh(t: TestContext, sharing = "agent", external = false, brief = "pour") {
   const dir = await mkdtemp(join(tmpdir(), "guided-review-"));
   t.after(() => rm(dir, { force: true, recursive: true }));
   const source = join(dir, "unrelated.mp4");
@@ -41,7 +41,7 @@ echo '{"observedRange":{"start":0,"end":60},"scenes":[{"id":"late","start":58,"e
     if (result.isError) throw new Error(first?.text);
     return { ...JSON.parse(first!.text!), images };
   };
-  const guided = { name: "Silent", brief: "pour", sources: [source], fps: 10, width: 96, height: 64,
+  const guided = { name: "Silent", brief, sources: [source], fps: 10, width: 96, height: 64,
     videoPath: join(dir, "cut.mp4"), xmlPath: join(dir, "cut.fcpxml") };
   const preview = await call("headless.rough-cut.preview", { guided });
   const { projectId, plan } = preview;
@@ -71,6 +71,14 @@ test("fresh silent footage exposes partial coverage and unverified suggestions",
   assert.match(preview.plan.shots[0].rationale, /unverified/i);
   assert.equal(preview.analysis[0].review.tool, "rough-cut.plan");
   assert.ok(!(await readdir(dir)).includes("cut.mp4"));
+});
+
+test("long briefs yield replayable review arguments including late actions", async t => {
+  const { preview, call } = await fresh(t, "agent", false, "grind ".repeat(40) + "pour");
+  const { tool, arguments: args } = preview.analysis[0].review;
+  const page = await call(tool, args);
+  assert.deepEqual(page.missingActions, ["grind", "pour"]);
+  assert.ok(page.frames.length);
 });
 
 test("issued frames resume through late action, retarget, replan and require a new preview", async t => {
