@@ -559,6 +559,7 @@ test("rough-cut planning excludes audio-only media from shots", async () => {
   const plan = await runtime.planRoughCut({ subject: "person" });
 
   assert.deepEqual(plan.shots, []);
+  assert.equal(plan.diagnostics?.cause, "unsupported_media");
   assert.deepEqual(plan.warnings, [
     "Excluded audio-only media from rough-cut shot candidates: media-semantic-1",
   ]);
@@ -585,6 +586,7 @@ test("MCP rough-cut planning reports excluded audio-only media", async () => {
     })));
 
     assert.deepEqual(plan.shots, []);
+    assert.equal(plan.diagnostics.cause, "unsupported_media");
     assert.deepEqual(plan.warnings, [
       "Excluded audio-only media from rough-cut shot candidates: media-semantic-1",
     ]);
@@ -1250,4 +1252,79 @@ test("MCP rejects unbound native sources before inspection while named snapshots
     await client.close();
     await server.close();
   }
+});
+
+test("empty plan diagnostics separate missing context, stale evidence, filters and ranges", async () => {
+  const { adapter } = semanticFixture();
+  const snapshot = await adapter.readProject();
+  const runtime = new AgentVideoRuntime(adapter, { metadataAnalyzer: new FixtureMetadataAnalyzer() });
+  const empty = await runtime.planRoughCutInProject({}, { ...snapshot, media: [] });
+  assert.equal(empty.diagnostics?.cause, "wrong_context");
+  const initial = await runtime.planRoughCut({});
+  assert.equal(initial.diagnostics?.nextAction, "analyze_source");
+  assert.deepEqual(initial.diagnostics?.counts, { input: 1, indexed: 0, filtered: 0, candidates: 0 });
+  await runtime.understandMedia("media-semantic-1");
+  const filtered = await runtime.planRoughCut({ subject: "private-query" });
+  assert.equal(filtered.diagnostics?.cause, "no_query_matches");
+  assert.deepEqual(filtered.diagnostics?.counts, { input: 1, indexed: 1, filtered: 1, candidates: 0 });
+  assert.doesNotMatch(JSON.stringify(filtered.diagnostics), /private-query|interview|fixtures/);
+  assert.equal((await runtime.planRoughCut({})).shots.length, 1);
+  const stale = new AgentVideoRuntime(adapter, {
+    metadataAnalyzer: { descriptor: { id: "changed", provider: "test" }, analyze: async () => ({}) },
+  });
+  assert.equal((await stale.planRoughCutInProject({}, await runtime.inspectProject())).diagnostics?.cause, "stale_evidence");
+});
+
+test("MCP explains five unavailable analyzers without leaking media or requiring audio", async () => {
+  const runtime = new AgentVideoRuntime(semanticFixture().adapter);
+  await runtime.understandMedia("media-semantic-1");
+  const server = createMcpServer(runtime);
+  const client = new Client({ name: "empty-plan", version: "1" });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  try {
+    await server.connect(b);
+    await client.connect(a);
+    const plan = JSON.parse(textFrom(await client.callTool({ name: "rough-cut.plan", arguments: {} })));
+    assert.deepEqual(plan.shots, []);
+    assert.equal(plan.diagnostics.cause, "no_ranges");
+    assert.equal(plan.diagnostics.nextAction, "configure_provider");
+    assert.deepEqual(plan.diagnostics.missingEvidence, ["usable_ranges"]);
+    assert.deepEqual(plan.diagnostics.requirements.silentVisual, ["visual"]);
+    assert.deepEqual(plan.diagnostics.readiness, {
+      visual: "unconfigured", metadata: "unconfigured", speech: "unconfigured",
+      audio: "unconfigured", noise: "implementation_unavailable",
+    });
+    assert.doesNotMatch(JSON.stringify(plan.diagnostics), /fixtures|interview|media-semantic/);
+  } finally {
+    await client.close();
+    await server.close();
+  }
+});
+
+test("analysis outcomes isolate provider errors, empty evidence and partial coverage", async () => {
+  for (const [message, expected] of [
+    ["ANALYZER_TIMEOUT", "timeout"], ["ANALYZER_INVALID_OUTPUT", "invalid_output"],
+    ["spawn ENOENT", "dependency_missing"], ["NO_AUDIO_STREAM", "no_relevant_stream"],
+    ["unexpected", "failed"],
+  ]) {
+    const runtime = new AgentVideoRuntime(semanticFixture().adapter, {
+      audioAnalyzer: { analyze: async () => { throw new Error(message + ": /private/token --secret"); } },
+      visualAnalyzer: { analyze: async () => ({ scenes: [], subjects: [], keyframes: [] }) },
+    });
+    const result = await runtime.understandMedia("media-semantic-1");
+    assert.equal(result.analysis.find(r => r.capability === "audio")?.outcome, expected);
+    assert.equal(result.analysis.find(r => r.capability === "visual")?.outcome, "successful_empty");
+    assert.doesNotMatch(JSON.stringify(result.analysis), /private|token|secret/);
+    assert.equal((await runtime.planRoughCut({})).diagnostics?.nextAction, "review_footage");
+  }
+});
+
+test("incomplete speech coverage remains distinct from complete analysis", async () => {
+  const runtime = new AgentVideoRuntime(semanticFixture().adapter, {
+    speechAnalyzer: { analyze: async () => ({ words: [], observedRange: { start: 0, end: 2 } }) },
+    metadataAnalyzer: new FixtureMetadataAnalyzer(),
+  });
+  const { analysis } = await runtime.understandMedia("media-semantic-1");
+  assert.equal(analysis.find(r => r.capability === "speech")?.outcome, "partial");
+  assert.equal(analysis.find(r => r.capability === "metadata")?.outcome, "analyzed");
 });

@@ -534,3 +534,26 @@ test("support report discovers configured media tools without running them", pos
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test("consumer doctor reports task requirements and discovers providers without running them", async () => {
+  const home = await mkdtemp(join(tmpdir(), "private-doctor-"));
+  try {
+    const { writeFile } = await import("node:fs/promises");
+    const command = join(home, "private-command");
+    await writeFile(command, '#!/bin/sh\necho ran > "$HOME/ran"\n', { mode: 0o755 });
+    const result = spawnSync(process.execPath, ["bin/framekit.mjs", "doctor", "runtime", "--json"], {
+      cwd: repositoryRoot, encoding: "utf8", timeout: 8000,
+      env: { HOME: home, PATH: home, FRAMEKIT_VISUAL_ANALYZER: command, FRAMEKIT_AUDIO_ANALYZER: "secret-token" },
+    });
+    const report = JSON.parse(result.stdout);
+    assert.deepEqual(report.requirements.silentVisual, ["visual"]);
+    assert.equal(report.readiness.visual, "configured");
+    assert.equal(report.readiness.audio, "dependency_missing");
+    assert.equal(report.readiness.noise, "implementation_unavailable");
+    assert.equal(report.readiness.speech, "unconfigured");
+    assert.doesNotMatch(result.stdout, /private-|secret-token/);
+    assert.deepEqual(await readdir(home), ["private-command"]);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
