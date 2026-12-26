@@ -414,8 +414,8 @@ export function renderMcpToolsMdx(tools: readonly McpToolDocDefinition[], locale
           deliveryGuidance({ jobId, delivery: { status: "dispatched" }, state: "verification-pending", nextAction: "confirm-verification" }),
         ];
         lines.push("", isJa
-          ? "配信時の応答メタデータの例です。再試行には前提条件の再確認と新たな承認が必要です。送信が不明または受理済みの場合は再インポートせず、状態を確認してください。confirm-verification の場合のみ、別途承認を得て同じジョブの読み戻しを行えます。same-job-open-and-verify では、保存後に対象プロジェクトを開く承認も必要です。次の例は期限切れのため確認のみ可能です。"
-          : "Redacted delivery metadata examples. Recheck all prerequisites and obtain fresh approval before a corrected retry. If dispatch is unknown or acknowledged, inspect status without importing again. Only confirm-verification permits separately approved readback of the same job. For same-job-open-and-verify, also approve opening the reviewed project after Save. The following example shows inspection only after expiry.",
+          ? "配信時の応答メタデータの例です。再試行には前提条件の再確認と新たな承認が必要です。送信が不明または受理済みの場合は再インポートせず、状態を確認してください。confirm-verification の場合のみ、別途承認を得て同じジョブの読み戻しを行えます。same-job-open-and-verify では、保存後に対象プロジェクトを開く承認も必要です。例2は有効な保存依頼です。例3は期限切れのため確認のみ可能です。"
+          : "Redacted delivery metadata examples. Recheck all prerequisites and obtain fresh approval before a corrected retry. If dispatch is unknown or acknowledged, inspect status without importing again. Only confirm-verification permits separately approved readback of the same job. For same-job-open-and-verify, also approve opening the reviewed project after Save. Example 2 shows an active Save request. Example 3 shows inspection only after expiry.",
           "", "```json", JSON.stringify(examples.map(value => ({ _meta: { "framekit/delivery": value } })), null, 2), "```");
       }
       if (tool.name === "editor.native.handoff.readiness") {

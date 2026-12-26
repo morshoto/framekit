@@ -3054,6 +3054,7 @@ for (const outcome of ["receipt-failure", "cleanup-failure", "resumed", "embedde
     t.after(() => rm(directory, { recursive: true, force: true }));
     const sourcePath = join(directory, "product.fcpxml");
     const targetLibraryPath = join(directory, "Reviewed.fcpbundle");
+    let duringExport: { state: string; assisted?: boolean; observedTarget?: unknown } | undefined;
     const receiptFailure = outcome === "receipt-failure" || outcome === "cleanup-failure";
     const resumed = outcome === "resumed";
     let locked = false;
@@ -3105,6 +3106,7 @@ for (const outcome of ["receipt-failure", "cleanup-failure", "resumed", "embedde
         },
         readCanonicalSnapshot: async () => {
           exports++;
+          duringExport = JSON.parse(await readFile(join(directory, "jobs", jobId + ".json"), "utf8")).job;
           if (outcome === "lost-during-export") await loseLock();
           if (outcome === "cleanup-failure") await writeFile(join(directory, "jobs", jobId + ".json.writing"), "busy");
           return new FcpxmlDocumentAdapter(sourcePath, undefined, { allowMissingImmutableIdsForReadback: true }).readProject();
@@ -3182,7 +3184,14 @@ for (const outcome of ["receipt-failure", "cleanup-failure", "resumed", "embedde
       assert.equal(opens, 0);
       const results = await Promise.all([verify(consent), verify(consent)]);
       assert.equal(results.filter(r => JSON.parse(textFrom(r)).state === "verified").length, 1);
-      assert.equal((await check(client)).status, "historical");
+      for (const session of [client, (await start()).client]) {
+        const historical = await check(session);
+        assert.equal(historical.status, "historical");
+        assert.equal(historical.receipt.assisted, true);
+        assert.equal(historical.currentTargetVerified, false);
+        assert.equal(historical.assistance, undefined);
+        assert.equal(historical.next, undefined);
+      }
       await verify(consent);
       assert.deepEqual([imports, dialogs, opens, observations], [1, 1, 1, 1]);
       return;
@@ -3248,7 +3257,12 @@ for (const outcome of ["receipt-failure", "cleanup-failure", "resumed", "embedde
       return;
     }
     if (outcome === "lost-on-binding") assert.equal(exports, 0);
-    if (outcome === "lost-during-export") assert.equal(exports, 1);
+    if (outcome === "lost-during-export") {
+      assert.equal(exports, 1);
+      assert.equal(duringExport?.state, "verification-pending");
+      assert.equal(duringExport?.assisted, true);
+      assert.equal(duringExport?.observedTarget, undefined);
+    }
     assert.equal(opens, ["delayed", "lost-on-binding", "lost-during-export"].includes(outcome) ? 1 : 0);
     assert.equal(imports, 1);
     assert.equal(dialogs, 1);

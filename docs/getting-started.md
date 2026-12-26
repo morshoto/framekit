@@ -1293,7 +1293,9 @@ report general provider readiness.
 For an existing headless handoff, start with the exact `resume` object saved
 from `artifact.publish.preview`. Pass it alone as `{ "resume": … }` to either
 readiness tool before connecting. A `historical` receipt describes the previous
-readback. It cannot establish what is open now. To explicitly check the live
+readback. For a verified assisted Save, `receipt.assisted: true` remains visible
+after restart. The receipt cannot restore permission to open the project or
+establish what is open now. To explicitly check the live
 target, use `editor.native.handoff.readiness` with the matching `publishJobId`
 and `verifyCurrentTarget: true`. An ID alone permits passive inspection only.
 For `confirm-verification`, obtain separate readback approval and copy the

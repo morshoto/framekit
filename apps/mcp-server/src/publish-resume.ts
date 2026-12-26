@@ -94,7 +94,8 @@ export async function inspectResume(options: McpServerOptions, resume: Resume, o
       assertSourceMediaMatchesApproval(job.result.sourceMediaIntegrity.digests, proof.sourceMediaDigests);
       return {
         status: "historical" as const, currentTargetVerified: false, reasons: [],
-        receipt: { ...resume, createdTarget: target, semanticReadback: job.result!.semanticReadback },
+        receipt: { ...resume, createdTarget: target, semanticReadback: job.result!.semanticReadback,
+          ...(job.assisted === true ? { assisted: true } : {}) },
         deliveryGuidance: deliveryGuidance(job),
       };
     }
@@ -127,6 +128,7 @@ export async function inspectResume(options: McpServerOptions, resume: Resume, o
           instruction: "After the reviewed Save, obtain separate approval to open and verify. Add confirm, confirmVerification and confirmAssistedSave set to true. Never reopen the XML." },
       };
     }
+    if (job.assisted) return blocked;
     if (local.jobId !== jobId || local.state !== job.state || local.sourceTransactionId !== sourceTransactionId
       || local.artifactDigest !== artifactDigest || local.targetLibraryPath !== targetLibraryPath || local.sourcePath !== artifactPath
       || !("recoveryReservation" in local) || deliveryGuidance(local).nextAction !== "confirm-verification") return blocked;

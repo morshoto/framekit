@@ -97,7 +97,7 @@ guard prompt() == save, folder(save) == parent, fieldValue(field) == name,
       unique(save,"AXTextField",["saveAsNameTextField","Save As:","Save As"]) == field
 else { stop("Save folder or filename changed") }
 fresh()
-guard let actions = saveActions(submit) else { stop("cannot verify Save actions") }
+guard enabled(submit), let actions = saveActions(submit) else { stop("cannot verify Save actions") }
 if !actions.contains("AXPress") {
     guard prompt() == save, folder(save) == parent, fieldValue(field) == name,
           unique(save,"AXButton",["Save"]) == submit else { stop("Save selection changed") }
@@ -208,10 +208,10 @@ if mode == "import" || mode == "observe" {
             }
         }
     }
+    func enabled(_ button: Element) -> Bool { value(button,"AXEnabled") as? Bool == true }
     func saveActions(_ button: Element) -> [String]? {
         var actions: CFArray?
-        guard value(button,"AXEnabled") as? Bool == true,
-              AXUIElementCopyActionNames(button,&actions) == .success,
+        guard AXUIElementCopyActionNames(button,&actions) == .success,
               let names = actions as? [String] else { return nil }
         return names
     }

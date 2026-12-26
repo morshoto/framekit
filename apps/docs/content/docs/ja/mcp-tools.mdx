@@ -1,5 +1,5 @@
 {/* 出荷される MCP ツールスキーマと CLI コマンド定義から自動生成されています。更新するには `pnpm run docs:generate-reference` を実行してください。 */}
-{/* English SHA-256: 0dc39a1cc69a0d4ba967dc80e420ae97c43893b7ae1ce0d3dae405700eb6f7fb */}
+{/* English SHA-256: 9d7c08c7f0c36b5813688c5a61301f74b6363c8640bc1e52c6f5ccd425c7b0fd */}
 
 ## 利用可能な機能を調べる
 
@@ -235,7 +235,7 @@ Dispatch a prepared native handoff with confirm=true. Dispatch does not prove pr
 }
 ```
 
-配信時の応答メタデータの例です。再試行には前提条件の再確認と新たな承認が必要です。送信が不明または受理済みの場合は再インポートせず、状態を確認してください。confirm-verification の場合のみ、別途承認を得て同じジョブの読み戻しを行えます。same-job-open-and-verify では、保存後に対象プロジェクトを開く承認も必要です。次の例は期限切れのため確認のみ可能です。
+配信時の応答メタデータの例です。再試行には前提条件の再確認と新たな承認が必要です。送信が不明または受理済みの場合は再インポートせず、状態を確認してください。confirm-verification の場合のみ、別途承認を得て同じジョブの読み戻しを行えます。same-job-open-and-verify では、保存後に対象プロジェクトを開く承認も必要です。例2は有効な保存依頼です。例3は期限切れのため確認のみ可能です。
 
 ```json
 [

@@ -284,6 +284,9 @@ export function durablePublishJob(job: FinalCutProjectPublishJob): FinalCutProje
     snapshot.nextAction = "status";
     delete snapshot.assistance;
   }
+  // Older executors use the observed target as permission for pending readback.
+  // Keep that binding in the live one-shot continuation until verification commits.
+  if (snapshot.assisted && snapshot.state === "verification-pending") delete snapshot.observedTarget;
   return snapshot;
 }
 

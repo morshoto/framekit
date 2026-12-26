@@ -516,9 +516,10 @@ func controls(_ e: Element, _ role: String, _ names: [String]) -> [Element] {
     if scenario == "duplicate" { return ["New","New"] }
     return [names[0]]
 }
+func enabled(_ e: Element) -> Bool { scenario != "disabled" }
 func saveActions(_ e: Element) -> [String]? {
     if scenario == "unknown-actions" { return nil }
-    return scenario == "assisted" ? ["AXShowMenu"] : ["AXShowMenu", "AXPress"]
+    return ["assisted","disabled"].contains(scenario) ? ["AXShowMenu"] : ["AXShowMenu", "AXPress"]
 }
 func press(_ e: Element) { print(e); step += 1 }
 func folder(_ e: Element) -> String? { ["folder","unrelated"].contains(scenario) ? "/wrong" : "/tmp" }
@@ -540,7 +541,7 @@ func pauseUI() {}
     for (const [scenario, actions] of Object.entries({
       assisted: ["New", "Fresh", "awaiting-user"], success: ["New", "Fresh", "Save", "saved"], silent: ["idle"],
       conflict: [], quoted: [], other: [], partial: [], locale: [], repeat: [], duplicate: [], cancel: ["New"], replace: ["New"], unrelated: ["New"],
-      "unknown-actions": ["New", "Fresh"], collision: ["New", "Fresh"], rename: ["New", "Fresh"], folder: ["New", "navigate"],
+      disabled: ["New", "Fresh"], "unknown-actions": ["New", "Fresh"], collision: ["New", "Fresh"], rename: ["New", "Fresh"], folder: ["New", "navigate"],
     })) {
       const lines = (await execFile(binary, [scenario])).stdout.trim().split("\n");
       if (!["success", "silent", "assisted"].includes(scenario)) assert.match(lines.pop()!, /^blocked /, scenario);
