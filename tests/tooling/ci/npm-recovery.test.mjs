@@ -90,7 +90,7 @@ test('manual inspection verifies the pinned candidate before permitting a mode',
   const metadata = { license: 'AGPL-3.0-only', dependencies: { example: '1.2.3' } };
   const published = { ...doc, versions: { '0.3.3': { ...version, ...metadata } } };
   assert.equal(registryState(target,published,metadata),'published');
-  assert.throws(() => registryState(target,doc,metadata), /npm.*license/);
+  assert.throws(() => registryState(target,doc,metadata), { code: 'NPM_CONFLICT', message: /npm.*license/ });
   assert.throws(() => registryState(target,published,{...metadata, dependencies:{}}), /npm.*dependencies/);
   assert.equal(registryState({...target,tag:'v0.3.2'},doc),'absent');
   assert.throws(() => registryState({...target,sha:'f'.repeat(40)},doc),/RECOVERY_CONFLICT/);
