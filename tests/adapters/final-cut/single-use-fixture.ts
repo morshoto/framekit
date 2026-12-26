@@ -22,6 +22,7 @@ export function fixture(root: string, overrides: Partial<DeliveryPorts> = {}) {
       appendFileSync(join(root, "opens"), "1");
       return "acknowledged";
     },
+    readbackAuthority: () => ({ binding, eligible: true }),
     observe: async () => ({ binding, attemptId, independentlyVerified: true }),
     ...overrides,
   });
