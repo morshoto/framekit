@@ -1530,6 +1530,18 @@ test("retrieval cues and untimed fallback cannot confirm an action", async () =>
   assert.equal(plan.diagnostics?.cause, "no_query_matches");
   assert.equal(plan.diagnostics?.counts.candidates, plan.candidateDiagnostics?.candidateCount);
   const { adapter } = semanticFixture();
+  const tagged = new AgentVideoRuntime(adapter, {
+    visualAnalyzer: new FixtureVisualAnalyzer(),
+    metadataAnalyzer: { async analyze() { return { subjects: [{ value: "tea", confidence: 0.9 }] }; } },
+  });
+  await tagged.understandMedia("media-semantic-1");
+  const miss = await tagged.planRoughCut({ query: "tea" });
+  assert.deepEqual(miss.shots, []);
+  assert.equal(miss.candidateDiagnostics?.rejected.noMatch, 2);
+  assert.equal(miss.candidateDiagnostics?.rejected.retrievalOnly, 0);
+  assert.equal(miss.diagnostics?.cause, "no_query_matches");
+  assert.equal(miss.diagnostics?.nextAction, "change_query");
+
   adapter.replaceMedia({ metadata: { usableRanges: [{ start: 0, end: 12 }], scenes: [{ value: "pour", confidence: 1 }] } });
   const fallback = new AgentVideoRuntime(adapter, { metadataAnalyzer: new FixtureMetadataAnalyzer() });
   await fallback.understandMedia("media-semantic-1");

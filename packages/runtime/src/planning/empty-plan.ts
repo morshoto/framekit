@@ -64,8 +64,14 @@ export function explainEmptyPlan(
   if (!sources.length) return result("wrong_context", "project_media", "check_project");
   if (sources.every(source => source.mediaKind === "audio")) return result("unsupported_media", "video", "import_video");
   if (planner.rejected.stale || Object.values(readiness).includes("stale")) return result("stale_evidence", "current_analysis", "analyze_source");
+  // noMatch also counts unrelated sources. Only timed observations from a selected
+  // video can turn a metadata match into a rejected visual query.
+  const visualMiss = planner.rejected.noMatch && matched.some(entry => entry.sourceIdentity.mediaKind !== "audio"
+    && (entry.visual?.scenes.length || entry.visual?.subjects.some(item => item.start !== undefined && item.end !== undefined)));
   if ((counts.filtered && !matched.length)
-    || (planner.rejected.retrievalOnly && !planner.rejected.noRange && matched.some(hasEvidence))) return result("no_query_matches", "matching_entries", "change_query");
+    || (!planner.rejected.noRange && (visualMiss || (planner.rejected.retrievalOnly && matched.some(hasEvidence))))) {
+    return result("no_query_matches", "matching_entries", "change_query");
+  }
   if (matched.length && matched.every(entry => entry.sourceIdentity.mediaKind === "audio")) {
     return result("unsupported_media", "video", "import_video");
   }
