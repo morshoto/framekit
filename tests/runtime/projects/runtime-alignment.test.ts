@@ -1257,6 +1257,10 @@ test("resume checks durable intent before any native operation", async t => {
     const execute = (input: object) => client.callTool({ name: "artifact.publish.execute", arguments: { jobId: job.jobId, confirm: true, ...input } });
     const verify = () => execute({ resume, confirmVerification: true });
     const inspect = async (c: Client) => JSON.parse(textFrom(await c.callTool({ name: "editor.native.handoff.readiness", arguments: { resume } })));
+    const unspent = await inspect(client);
+    assert.equal(unspent.status, "awaiting-confirmation");
+    assert.equal(unspent.next.arguments.operation, "createFreshProject");
+    assert.equal(unspent.deliveryGuidance.nextAction, "check-readiness");
     await execute({ confirmVerification: true });
     assert.equal(dispatches, 0, "verification alone cannot spend a prepared job");
     await verify();
