@@ -227,3 +227,22 @@ test("a paused sender retains ownership across duplicate requests", async t => {
   assert.equal((await first).phase, "acknowledged");
   assert.equal(opens(root), 1);
 });
+
+test("editor and manifest drift veto sending and readback independently", async t => {
+  for (const change of [{ editorBuild: "editor-2" }, { manifestDigest: "e".repeat(64) }]) {
+    const root = store(t);
+    const current = { ...binding, ...change };
+    const overrides = {
+      validate: () => ({ binding: current, eligible: true, controlledThroughCreation: true }),
+      readbackAuthority: () => ({ binding: current, eligible: true }),
+    };
+    assert.equal((await fixture(root, overrides).execute(binding, attemptId)).phase, "rejected-before-dispatch");
+    assert.equal(opens(root), 0);
+    const sent = store(t);
+    await fixture(sent).execute(binding, attemptId);
+    assert.equal((await fixture(sent, overrides).verify(binding, attemptId)).phase, "acknowledged");
+    const changed = fixture(sent, { observe: async () => ({ binding: current, attemptId, independentlyVerified: true }) });
+    assert.equal((await changed.verify(binding, attemptId)).phase, "verification-pending");
+    assert.equal(opens(sent), 1);
+  }
+});

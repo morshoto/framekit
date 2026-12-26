@@ -7,7 +7,7 @@ export const xml = "<fcpxml/>";
 export const binding = {
   jobId: "job-1", operationId: "operation-1", generation: 1,
   publishFingerprint: "a".repeat(64), searchFingerprint: "b".repeat(64),
-  enforcementEpoch: "epoch-1", mcpBuild: "mcp-1", extensionBuild: "extension-1",
+  enforcementEpoch: "epoch-1", mcpBuild: "mcp-1", extensionBuild: "extension-1", editorBuild: "editor-1", manifestDigest: "f".repeat(64),
   xmlDigest: createHash("sha256").update(xml).digest("hex"), mediaDigests: ["c".repeat(64)],
   destinationUrl: "file:///synthetic/new.fcpbundle", parentIdentity: "parent-1",
   event: "event-1", project: "project-1", focusChanges: ["activate"], readbackScope: ["export"],

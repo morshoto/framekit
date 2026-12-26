@@ -10,6 +10,8 @@ export interface DeliveryBinding {
   enforcementEpoch: string;
   mcpBuild: string;
   extensionBuild: string;
+  editorBuild: string;
+  manifestDigest: string;
   xmlDigest: string;
   mediaDigests: string[];
   destinationUrl: string;
@@ -37,9 +39,9 @@ function identity(input: DeliveryBinding, attemptId: string) {
   const b = structuredClone(input);
   const text = (s: string) => typeof s === "string" && s.trim().length > 0;
   const sha = (s: string) => typeof s === "string" && /^[a-f0-9]{64}$/.test(s);
-  const fields = [attemptId, b.jobId, b.operationId, b.enforcementEpoch, b.mcpBuild, b.extensionBuild,
+  const fields = [attemptId, b.jobId, b.operationId, b.enforcementEpoch, b.mcpBuild, b.extensionBuild, b.editorBuild,
     b.destinationUrl, b.parentIdentity, b.event, b.project];
-  const hashes = [b.publishFingerprint, b.searchFingerprint, b.xmlDigest];
+  const hashes = [b.publishFingerprint, b.searchFingerprint, b.manifestDigest, b.xmlDigest];
   if (!fields.every(text) || !hashes.every(sha) || !Array.isArray(b.mediaDigests) || !b.mediaDigests.length
     || ![...b.mediaDigests].every(sha) || ![b.focusChanges, b.readbackScope].every(a => Array.isArray(a) && [...a].every(text))
     || !Number.isSafeInteger(b.generation) || b.generation < 1 || !Number.isSafeInteger(b.expiresAt)) {
