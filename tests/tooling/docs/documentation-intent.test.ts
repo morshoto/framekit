@@ -256,3 +256,24 @@ function jsonResponse(value: unknown): Response {
 		headers: { 'content-type': 'application/json' },
 	});
 }
+
+test('rights checklist links both review guides and keeps evidence private', async () => {
+	const [template, guide] = await Promise.all([
+		readFile(resolve(repositoryRoot, '.github/pull_request_template.md'), 'utf8'),
+		readFile(resolve(repositoryRoot, 'CONTRIBUTING.md'), 'utf8'),
+	]);
+	for (const [anchor, heading] of [
+		['contribution-rights', 'Contribution rights'],
+		['contribution-rights-ja', 'Contribution rights (JA)'],
+	]) {
+		assert.ok(template.includes('/blob/main/CONTRIBUTING.md#' + anchor));
+		const section = guide.split('## ' + heading + '\n')[1]?.split('\n## ')[0];
+		assert.ok(section, heading);
+		for (const reference of ['/issues/1251', '/issues/1256', 'CC0', 'DCO', 'CLA']) {
+			assert.ok(section.includes(reference), heading + ' requires ' + reference);
+		}
+	}
+	assert.match(template, /- \[ \] .*permission/);
+	assert.match(template, /- \[ \] .*attribution/);
+	assert.match(template, /Do not post private evidence/);
+});
