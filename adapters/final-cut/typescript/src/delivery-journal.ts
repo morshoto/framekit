@@ -25,6 +25,13 @@ interface Checkpoint {
   checksum: string;
 }
 
+export function deliveryRoot(root: string) {
+  if (!isAbsolute(root) || root.split("/").some(part => part === "." || part === "..")) throw Error("DELIVERY_STORE_INVALID");
+  const checked = root.replace(/\/+$/, "") || "/";
+  if (!lstatSync(checked).isDirectory()) throw Error("DELIVERY_STORE_INVALID");
+  return checked;
+}
+
 /**
  * One trusted, pre-provisioned local directory shared by all cooperating processes.
  * A job owns one immutable chain, even if callers change operation or attempt IDs.
@@ -34,7 +41,7 @@ interface Checkpoint {
 export class DeliveryJournal {
   private readonly prefix: string;
   constructor(private readonly root: string, jobId: string, private readonly identity: string) {
-    if (!isAbsolute(root) || !lstatSync(root).isDirectory()) throw Error("DELIVERY_STORE_INVALID");
+    this.root = deliveryRoot(root);
     this.prefix = digest(jobId) + ".";
   }
 
