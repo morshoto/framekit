@@ -293,8 +293,9 @@ export class MediaAnalysisService {
   public async planRoughCutInProject(request: RoughCutPlanRequest, project: ProjectSnapshot): Promise<RoughCutPlan> {
     const { maxShots: _maxShots, ...query } = request;
     const sources = project.media.map(sourceIdentityOf);
-    const stored = (await this.options.semanticMediaIndexStore?.list() ?? [])
-      .filter(entry => sources.some(source => sameMediaSourceIdentity(source, entry.sourceIdentity)));
+    const relevant = (await this.options.semanticMediaIndexStore?.list() ?? [])
+      .filter(entry => sources.some(source => source.mediaId === entry.sourceIdentity.mediaId));
+    const stored = relevant.filter(entry => sources.some(source => sameMediaSourceIdentity(source, entry.sourceIdentity)));
     const current = await this.indexFromProject(project, {});
     const persisted = await this.persistedIndexEntries({}, project, stored);
     // Match before merging so a richer, nonmatching record cannot hide a match.
@@ -303,8 +304,11 @@ export class MediaAnalysisService {
     const plan = planRoughCut(matched, project.revision, request);
     if (plan.shots.length) return plan;
 
-    const indexed = mergeIndexEntries(persisted, current);
-    const stale = stored.length > persisted.length || current.length < sources.length;
+    // A bare headless snapshot has no analysis. Preserve a recorded failure on a
+    // score tie without changing the evidence used to select shots.
+    const indexed = mergeIndexEntries(persisted, current.filter(entry =>
+      entry.analysisRevision || !persisted.some(saved => sameMediaSourceIdentity(saved.sourceIdentity, entry.sourceIdentity))));
+    const stale = relevant.length > persisted.length || current.length < sources.length;
     plan.diagnostics = explainEmptyPlan(sources, indexed, matched, stale, {
       visual: Boolean(this.options.visualAnalyzer), metadata: Boolean(this.options.metadataAnalyzer),
       speech: Boolean(this.options.speechAnalyzer), audio: Boolean(this.options.audioAnalyzer),
