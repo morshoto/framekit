@@ -175,3 +175,23 @@ test('both locales use the same pinned sample with the published server', async 
   }));
   assert.equal(commands[0], commands[1]);
 });
+
+test('installation guides share the runtime media policy and optional provider recipes', async () => {
+  const { supportedMediaMajors } = await import('../../../bin/runtime-diagnostics.mjs');
+  const commands = await Promise.all(['en', 'ja'].map(async locale => {
+    const guide = await read(`../content/docs/${locale}/installation.mdx`);
+    const setup = guide.split('<!-- media-setup -->')[1];
+    assert.ok(setup, locale);
+    for (const major of supportedMediaMajors) assert.ok(setup.includes(`${major}.x`));
+    for (const token of ['arm64', 'x64', 'FFMPEG_BIN', 'FFPROBE_BIN', 'MEDIA_TOOL_VERSION_MISMATCH',
+      'FFMPEG_PERMISSION_DENIED', 'FFPROBE_PERMISSION_DENIED', 'FRAMEKIT_AUDIO_ANALYZER', 'FRAMEKIT_SPEECH_ANALYZER',
+      'FRAMEKIT_VISUAL_ANALYZER', 'FRAMEKIT_WHISPER_MODEL', 'FRAMEKIT_VISUAL_ANALYZER_MODEL_ID',
+      'speech-analyzer-wrapper.mjs', 'whisper-speech-backend.py', 'ffmpeg-audio-backend.py', 'brew install ffmpeg']) {
+      assert.ok(setup.includes(token), locale + ': ' + token);
+    }
+    const snippets = [...setup.matchAll(/```sh\n([\s\S]*?)```/g)].map(match => match[1]);
+    assert.ok(snippets.length >= 2);
+    return snippets;
+  }));
+  assert.deepEqual(commands[0], commands[1]);
+});
