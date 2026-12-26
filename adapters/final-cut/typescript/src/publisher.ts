@@ -266,7 +266,9 @@ export interface PersistedPublishJob {
   runtime?: PublishJobRuntime;
 }
 
-class ManualSaveRequired extends Error {}
+class ManualSaveRequired extends Error {
+  constructor() { super("FINAL_CUT_IMPORT_BLOCKED: cannot establish ownership of the Save panel"); }
+}
 
 interface DispatchCorrelation {
   dispatchId: string;
@@ -464,7 +466,16 @@ export class FinalCutProjectPublisher {
 
   public async loadPublishJob(jobId: string): Promise<FinalCutProjectPublishJob> {
     const current = this.publishJobs.get(jobId);
-    if (current) return clonePublishJob(current);
+    if (current) {
+      const snapshot = clonePublishJob(current);
+      if (snapshot.state === "awaiting-user" && (!snapshot.assistance || Date.now() >= snapshot.assistance.expiresAt
+        || !await this.ownsSaveTarget(snapshot))) {
+        snapshot.state = "verification-pending";
+        snapshot.nextAction = "status";
+        delete snapshot.assistance;
+      }
+      return snapshot;
+    }
     if (!this.publishJobDirectory) {
       throw new Error(`PUBLISH_JOB_NOT_FOUND: unknown publish job ${jobId}`);
     }
@@ -707,7 +718,8 @@ export class FinalCutProjectPublisher {
       }
       job.state = "verification-pending";
       if (error instanceof ManualSaveRequired && job.handoff.newLibrary && runtime.delivery
-        && runtime.dispatch?.nativeReservationId && runtime.dispatch.senderSettled) {
+        && runtime.dispatch?.nativeReservationId && runtime.dispatch.senderSettled
+        && await this.ownsSaveTarget(job) && await this.dispatchContext.getStore()?.correlation?.ownsReservation?.()) {
         job.assisted = true;
         job.state = "awaiting-user";
         job.assistance = { step: "save-reviewed-library", destination: job.handoff.newLibrary, expiresAt: Date.now() + 300_000 };
@@ -1061,6 +1073,27 @@ export class FinalCutProjectPublisher {
     }
   }
 
+  private async ownsSaveTarget(job: FinalCutProjectPublishJob): Promise<boolean> {
+    const runtime = this.publishJobRuntime.get(job.jobId);
+    const dispatch = runtime?.dispatch;
+    const approval = job.handoff.newLibrary;
+    if (!runtime?.reservationPath || !runtime.importedPath || !runtime.targetLibraryPath
+      || !dispatch?.targetReservationId || !approval) return false;
+    try {
+      const handle = await open(runtime.reservationPath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      try {
+        const info = await handle.stat();
+        if (!info.isFile() || info.size > 16384) return false;
+        const lock = JSON.parse(await handle.readFile("utf8"));
+        return lock.phase === "dispatch-attempted" && lock.jobId === job.jobId
+          && lock.dispatchId === dispatch.dispatchId && lock.reservationId === dispatch.targetReservationId
+          && lock.targetLibraryPath === approval.path
+          && join(await realpath(dirname(runtime.targetLibraryPath)), basename(runtime.targetLibraryPath)) === approval.path
+          && hash(await readFile(runtime.importedPath, "utf8")) === job.artifactDigest;
+      } finally { await handle.close(); }
+    } catch { return false; }
+  }
+
   private async continueAssistedSave(job: FinalCutProjectPublishJob): Promise<FinalCutProjectPublishJob> {
     const runtime = this.publishJobRuntime.get(job.jobId);
     const dispatch = runtime?.dispatch;
@@ -1081,20 +1114,11 @@ export class FinalCutProjectPublisher {
         || correlation.nativeReservationId !== dispatch.nativeReservationId || dispatch.jobId !== job.jobId) {
         throw new Error("FINAL_CUT_IMPORT_BLOCKED: cannot prove assisted import ownership");
       }
-      const lockPath = runtime.reservationPath;
       const staged = runtime.importedPath;
       const checkOwnership = async () => {
-        const handle = await open(lockPath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-        try {
-          const info = await handle.stat();
-          const lock = info.isFile() && info.size < 16384 ? JSON.parse(await handle.readFile("utf8")) : null;
-          if (!lock || lock.phase !== "dispatch-attempted" || lock.jobId !== job.jobId
-            || lock.dispatchId !== dispatch.dispatchId || lock.reservationId !== dispatch.targetReservationId
-            || lock.targetLibraryPath !== approval.path || hash(await readFile(staged, "utf8")) !== job.artifactDigest
-            || !await correlation.ownsReservation!() || Date.now() >= assistance.expiresAt) {
-            throw new Error("FINAL_CUT_IMPORT_BLOCKED: assisted import expired or ownership changed");
-          }
-        } finally { await handle.close(); }
+        if (!await this.ownsSaveTarget(job) || !await correlation.ownsReservation!() || Date.now() >= assistance.expiresAt) {
+          throw new Error("FINAL_CUT_IMPORT_BLOCKED: assisted import expired or ownership changed");
+        }
       };
       await checkOwnership();
       await assertSourceMediaUnchanged(runtime.sourceMediaDigests);
