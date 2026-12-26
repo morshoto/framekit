@@ -3076,6 +3076,7 @@
   "recordedAtCommit": "37a92fa1",
   "addedTestNames": {
     "tests/integration/package-distribution.test.ts": [
+      "\"isolated npm consumer qualifies GUI overrides and discovers silent video without optional providers\"",
       "\"clean npm first edit verifies media, approval and handoff\"",
       "\"package builds without excluded release tooling\"",
       "\"the npm archive preserves the scoped grant and upstream license verbatim\"",
@@ -3142,6 +3143,7 @@
     ],
     "tests/integration/cli-dev-doctor.test.ts": [
       "\"consumer doctor reports task requirements and discovers providers without running them\"",
+      "\"consumer doctor qualifies matched media releases without disclosing version banners\"",
       "\"Windows runtime diagnostics discovers media tools without spawning them\"",
       "\"interrupting the consumer doctor stops its version probes\"",
       "\"consumer doctor rejects dangling state links and accepts directory links\"",
