@@ -6,6 +6,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { AgentVideoRuntime } from "@framekit/runtime";
 import { InMemoryEditorAdapter } from "@framekit/testkit";
+import { jobCapability, summarizeReadiness } from "../apps/mcp-server/src/fresh-project-readiness.js";
+import { localSteps } from "../apps/mcp-server/src/workflow-capabilities.js";
 import { createMcpServer } from "../apps/mcp-server/src/server.js";
 import { CLI_CODEX_REGISTRATION, CLI_COMMANDS, type CliCommandDefinition } from "../apps/cli/src/main.js";
 
@@ -294,6 +296,30 @@ export async function extractMcpToolDefinitions(): Promise<McpToolDocDefinition[
   }
 }
 
+// Controlled evidence only. Documentation generation must never inspect a workstation.
+function workflowExamples() {
+  return (["disconnected", "partial", "ready"] as const).map(scenario => {
+    const connected = scenario !== "disconnected";
+    const ready = scenario === "ready";
+    const local = connected ? {
+      search: localSteps.projectSearch, planning: localSteps.usableShots,
+      render: localSteps.renderPreflight, xmlGeneration: localSteps.compiled, xmlValidation: localSteps.localXmlReadback,
+    } : {
+      search: localSteps.projectRequired, planning: localSteps.projectRequired,
+      render: localSteps.projectRequired, xmlGeneration: localSteps.projectRequired, xmlValidation: localSteps.artifactRequired,
+    };
+    const observed = connected ? "ready" : "unknown";
+    const { workflowCapabilities } = summarizeReadiness({
+      retainedOperation: "ready", console: observed, nativeWrites: connected ? "ready" : "blocked",
+      liveProvider: connected ? "ready" : "blocked", loadedBuild: observed, targetBinding: connected ? "ready" : "blocked",
+      destination: ready ? "ready" : "unknown", automation: observed, accessibility: observed, catalog: observed,
+      baseline: connected ? "active" : "unknown",
+    }, local, { editor: connected, editProbe: observed, recovery: true,
+      jobInspection: jobCapability(!connected ? "unavailable" : ready ? "cached" : "unspecified") });
+    return { scenario, workflowCapabilities };
+  });
+}
+
 export function renderMcpToolsMdx(tools: readonly McpToolDocDefinition[], locale: DocsLocale): string {
   const groups = groupMcpTools(tools);
   const isJa = locale === "ja";
@@ -373,6 +399,12 @@ export function renderMcpToolsMdx(tools: readonly McpToolDocDefinition[], locale
       lines.push("```json");
       lines.push(JSON.stringify(example, null, 2));
       lines.push("```");
+      if (tool.name === "editor.native.handoff.readiness") {
+        lines.push("", isJa
+          ? "両方のツールに `workflow: {}` を渡すと、操作ごとの見通しを確認できます。`connection.status` では `nativeHandoffReadiness` の中に結果が入ります。以下は接続なし、一部の条件が未確認、準備完了の応答例です。import は新規プロジェクトの前提条件のみを示します。XML はローカルで読み戻します。実行には別途承認が必要です。"
+          : "Pass `workflow: {}` to either readiness tool to discover prerequisites. In `connection.status`, look inside `nativeHandoffReadiness`. These response excerpts show disconnected, partial and ready fixtures. Import covers fresh-project prerequisites. XML validation checks local readback. Approval and execution checks remain separate.");
+        for (const example of workflowExamples()) lines.push("", "```json", JSON.stringify(example, null, 2), "```");
+      }
     }
   }
 

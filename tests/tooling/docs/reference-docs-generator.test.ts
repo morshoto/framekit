@@ -235,3 +235,19 @@ it("documents guided rough-cut examples and shared approval requirements", async
   assert.deepEqual(Object.keys(buildExampleCall(execute).arguments).sort(), ["approved", "planDigest"]);
   assert.deepEqual(extractInputParameters(execute.inputSchema).filter(p => p.required).map(p => p.name).sort(), ["approved", "planDigest"]);
 });
+
+it("publishes matching advisory workflow examples for disconnected, partial and ready clients", async () => {
+  const tools = await extractMcpToolDefinitions();
+  for (const locale of ["en", "ja"] as const) {
+    const content = renderMcpToolsMdx(tools, locale);
+    const examples = [...content.matchAll(/```json\n([\s\S]*?)\n```/g)]
+      .map(match => JSON.parse(match[1]!)).filter(example => example.workflowCapabilities);
+    assert.deepEqual(examples.map(example => example.scenario), ["disconnected", "partial", "ready"]);
+    assert.deepEqual(examples.map(example => example.workflowCapabilities.operations.import.status), ["blocked", "unknown", "ready"]);
+    for (const example of examples) {
+      assert.equal(example.workflowCapabilities.advisory, true);
+      assert.deepEqual(Object.keys(example.workflowCapabilities.operations).sort(),
+        ["import", "jobInspection", "nativeEditing", "planning", "recoveryInspection", "render", "search", "xmlGeneration", "xmlValidation"]);
+    }
+  }
+});

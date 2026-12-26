@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -182,6 +182,7 @@ async function withClient(
     buildFingerprint?: { version: string; commit: string };
     requireBuildAlignment?: boolean;
     validationCommit?: string;
+    inspectConsole?: () => Promise<"locked" | "unlocked" | "unknown">;
     includeConnectionCapabilities?: boolean;
     processMode?: "headless" | "headed";
     canonicalRecovery?: FileCanonicalRecoveryGuard;
@@ -193,6 +194,7 @@ async function withClient(
   } = {},
 ): Promise<void> {
   const server = createMcpServer(runtime, {
+    inspectConsole: overrides.inspectConsole,
     processMode: overrides.processMode ?? "headless",
     canonicalRecovery: overrides.canonicalRecovery,
     buildFingerprint: overrides.buildFingerprint ?? { version: "0.1.7", commit: "test-commit" },
@@ -999,6 +1001,8 @@ test("fresh project readiness explains each gate without disclosing paths or dis
   await writeFile(join(directory, "existing.fcpbundle"), "");
   for (const [scenario, status, gate, evidence] of [
     ["active", "ready", "baseline", "active"],
+    ["untested", "ready", "baseline", "active"],
+    ["unfocused", "ready", "baseline", "active"],
     ["empty", "ready", "baseline", "empty"],
     ["missing", "unknown", "baseline", "unknown"],
     ["incomplete", "unknown", "baseline", "unknown"],
@@ -1013,12 +1017,14 @@ test("fresh project readiness explains each gate without disclosing paths or dis
     ["offline", "blocked", "liveProvider", "blocked"],
     ["catalog", "blocked", "catalog", "blocked"],
     ["pending", "blocked", "retainedOperation", "blocked"],
+    ["locked", "blocked", "console", "blocked"],
   ] as const) await t.test(scenario, async () => {
     let probes = 0;
     const runtime = metadataOnlyRuntime(scenario === "no-build" ? null : scenario === "stale" ? { ...extensionFingerprint, commit: "old" } : extensionFingerprint);
     const inspect = runtime.inspectEditor.bind(runtime);
     runtime.inspectEditor = async (...args) => { probes++; return inspect(...args); };
-    const reservation = scenario === "pending" ? await guard.beginNative("artifact.publish.execute") : undefined;
+    const reservation = scenario === "pending" ? await guard.beginNative("native.searchmedia") : undefined;
+    const bytes = reservation && await readFile(join(directory, "pending.json"));
     const projectPublisher = new FinalCutProjectPublisher({
       enabled: scenario !== "disabled",
       liveState: scenario === "offline" ? undefined : async () => {
@@ -1055,11 +1061,23 @@ test("fresh project readiness explains each gate without disclosing paths or dis
         assert.equal(JSON.stringify(result).includes(directory), false);
         const connection = await read("connection.status", args);
         assert.deepEqual(connection.nativeHandoffReadiness, result);
+        const summary = result.workflowCapabilities;
+        assert.equal(summary.advisory, true);
+        assert.equal(summary.operations.import.status, status);
+        assert.equal(summary.operations.nativeEditing.status,
+          scenario === "active" ? "ready" : scenario === "untested" ? "unknown" : "blocked");
+        assert.equal(summary.operations.recoveryInspection.status, "ready");
+        for (const step of Object.values<any>(summary.operations)) {
+          assert.ok(step.nextAction);
+          if (step.status !== "ready") assert.ok(step.reason);
+        }
+        if (scenario === "locked") assert.equal(probes, 2, "only the two console checks are permitted");
         if (scenario === "pending") {
           await read("connection.status");
           const job = await read("editor.native.handoff.readiness", { publishJobId: "some-job" });
           assert.equal(job.status, "blocked");
           assert.equal(job.operation, undefined);
+          assert.deepEqual(await readFile(join(directory, "pending.json")), bytes);
           assert.equal(job.targetBinding.available, true);
           assert.equal(job.reasons[0].code, "FINAL_CUT_CANONICAL_RECOVERY_REQUIRED");
           assert.equal(probes, 0);
@@ -1070,9 +1088,46 @@ test("fresh project readiness explains each gate without disclosing paths or dis
           assert.equal(result.checks.liveProvider, "ready");
         }
         if (scenario === "stale") assert.match(result.nextAction, /restart/i);
-      }, { processMode: "headed", projectPublisher, canonicalRecovery: guard });
+      }, { processMode: "headed", projectPublisher, canonicalRecovery: guard,
+        inspectConsole: async () => { probes++; return scenario === "locked" ? "locked" : "unlocked"; },
+        nativeEditor: ["active", "empty", "untested", "unfocused", "pending", "locked"].includes(scenario) ? {
+          capabilities: () => { probes++; return { selectionEdit: true }; },
+          inspect: async () => {
+            probes++;
+            if (scenario === "untested") throw new Error(directory);
+            return { available: scenario === "active", readiness: { state: scenario === "active" ? "ready" : "unavailable" } };
+          },
+        } as unknown as NativeFinalCutEditor : undefined,
+      });
     } finally {
       await reservation?.release();
     }
   });
+});
+
+test("workflow job inspection checks only cached status under retained v2 search", async t => {
+  const directory = await mkdtemp(join(os.tmpdir(), "framekit-status-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, "reservation.json");
+  const guard = new FileCanonicalRecoveryGuard(path);
+  await guard.beginNative("native.searchmedia");
+  const before = await readFile(path);
+  assert.equal(JSON.parse(before.toString()).version, 2);
+  let loads = 0;
+  const publisher = handoffPublisher({ cached: { jobId: "cached", state: "awaiting-confirmation" } });
+  publisher.loadPublishJob = async () => { loads++; throw new Error("unexpected job load"); };
+  const runtime = metadataOnlyRuntime();
+  runtime.inspectEditor = async () => { loads++; throw new Error("unexpected live probe"); };
+  await withClient(runtime, async client => {
+    for (const [jobId, status] of [["cached", "ready"], ["persisted", "unknown"], [undefined, "unknown"]]) {
+      const args = { workflow: { jobId } };
+      const read = async (name: string) => JSON.parse(textFrom(await client.callTool({ name, arguments: args })));
+      const result = await read("editor.native.handoff.readiness");
+      assert.deepEqual((await read("connection.status")).nativeHandoffReadiness, result);
+      assert.equal(result.workflowCapabilities.operations.jobInspection.status, status);
+      assert.equal(result.workflowCapabilities.operations.import.status, "blocked");
+    }
+  }, { canonicalRecovery: guard, projectPublisher: publisher, processMode: "headed" });
+  assert.equal(loads, 0);
+  assert.deepEqual(await readFile(path), before);
 });

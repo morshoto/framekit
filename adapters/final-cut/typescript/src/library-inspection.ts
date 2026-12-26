@@ -616,3 +616,28 @@ function requiredFieldIssue(path: string, label: string): FinalCutLibraryInspect
 function asRecord(value: unknown): JsonRecord | undefined {
   return value && typeof value === "object" && !Array.isArray(value) ? value as JsonRecord : undefined;
 }
+
+export async function inspectFinalCutConsole(): Promise<{
+  state: "locked" | "unlocked" | "unknown"; source: string; retryable: boolean;
+}> {
+  let probe;
+  try {
+    probe = (await promisify(execFileCallback)("/usr/sbin/ioreg", ["-n", "Root", "-d1"], { timeout: 3000 })).stdout;
+  } catch {
+    return { state: "unknown", source: "probe", retryable: true };
+  }
+  const current = readLockSignal(probe, "IOConsoleLocked");
+  const legacy = readLockSignal(probe, "CGSSessionScreenIsLocked");
+  if (current && legacy && current !== legacy) return { state: "unknown", source: "conflict", retryable: true };
+  const value = current ?? legacy;
+  if (!value) return { state: "unknown", source: "none", retryable: true };
+  return {
+    state: value === "No" ? "unlocked" : value === "Yes" ? "locked" : "unknown",
+    source: current ? "IOConsoleLocked" : "CGSSessionScreenIsLocked",
+    retryable: value !== "No" && value !== "Yes",
+  };
+}
+
+function readLockSignal(probe: string, key: string) {
+  return probe.match(new RegExp(`"${key}"\\s*=\\s*([^,}\\s]+)`))?.[1];
+}
