@@ -159,9 +159,7 @@ export function reconcilePublishJob(job: FinalCutProjectPublishJob, runtime: Per
   }
   const verified = job.state === "verified";
   const acknowledged = job.delivery?.status === "dispatched" && job.delivery.route === job.handoff.route;
-  const missingEvidence = ["receiver-terminal-quiescence"];
-  if (!verified) missingEvidence.push("independent-target-outcome");
-  missingEvidence.push("legacy-writer-exclusion");
+  const missingEvidence = missingPublishEvidence(verified);
   job.reconciliation = {
     outcome: verified ? "verified-delivery" : rejected ? "pre-dispatch-rejected"
       : acknowledged ? "acknowledged" : "ambiguous-dispatch",
@@ -175,4 +173,11 @@ export function reconcilePublishJob(job: FinalCutProjectPublishJob, runtime: Per
     missingEvidence,
     safeNextActions: ["inspect", "retain-reservation"],
   };
+}
+
+export function missingPublishEvidence(verified: boolean): string[] {
+  const missingEvidence = ["receiver-terminal-quiescence"];
+  if (!verified) missingEvidence.push("independent-target-outcome");
+  missingEvidence.push("legacy-writer-exclusion");
+  return missingEvidence;
 }
