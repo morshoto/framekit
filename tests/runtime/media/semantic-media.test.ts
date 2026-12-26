@@ -1373,3 +1373,51 @@ test("passive headless diagnostics retain failures and identify replaced sources
   assert.equal(replaced.diagnostics?.cause, "stale_evidence");
   assert.equal(runs, 1);
 });
+
+test("rough-cut validation and recovery follow the selected source", async () => {
+  const { adapter } = semanticFixture();
+  const snapshot = await adapter.readProject();
+  const seen: string[] = [];
+  const runtime = new AgentVideoRuntime(adapter, {
+    visualAnalyzer: new FixtureVisualAnalyzer(),
+    audioAnalyzer: {
+      async validateSource({ media }) { seen.push(media.mediaId); },
+      async analyze() { throw new Error("unexpected analysis"); },
+    },
+  });
+  const semantic = { subjects: [], scenes: [], environments: [], timeOfDay: [], moods: [], usableRanges: [{ start: 0, end: 1 }] };
+  snapshot.media = [
+    { mediaId: "a", source: "a.mov", mediaKind: "video", semantic },
+    { mediaId: "b", source: "b.mov", mediaKind: "video",
+      analysis: [{ capability: "visual", status: "unavailable", outcome: "timeout" }] },
+  ];
+  const ready = await runtime.planRoughCutInProject({ query: "a.mov" }, snapshot);
+  assert.equal(ready.shots.length, 1);
+  assert.deepEqual(seen, ["a"]);
+  const failed = await runtime.planRoughCutInProject({ query: "b.mov" }, snapshot);
+  assert.equal(failed.diagnostics?.cause, "no_ranges");
+  assert.equal(failed.diagnostics?.readiness.visual, "timeout");
+  assert.equal(failed.diagnostics?.nextAction, "repair_provider");
+  assert.equal((await runtime.planRoughCutInProject({ query: "c.mov" }, snapshot)).diagnostics?.nextAction, "change_query");
+});
+
+test("digestless records do not imply replacement and invalid noise stays private", async () => {
+  const { adapter } = semanticFixture();
+  const snapshot = await adapter.readProject();
+  delete snapshot.media[0]!.sourceDigest;
+  const store = new InMemorySemanticMediaIndexStore();
+  const runtime = new AgentVideoRuntime(adapter, { semanticMediaIndexStore: store });
+  await runtime.understandMediaInProject("media-semantic-1", snapshot);
+  const plan = await runtime.planRoughCutInProject({}, snapshot);
+  assert.equal(plan.diagnostics?.cause, "no_ranges");
+  assert.equal(plan.diagnostics?.nextAction, "configure_provider");
+  const withNoise = new AgentVideoRuntime(adapter, {
+    semanticMediaIndexStore: store,
+    noiseAnalyzer: { analyze: async () => ({ valid: false, invalidReason: "private-noise",
+      noiseFloorDb: -60, recommendedReductionDb: 3, confidence: 0, affectedRanges: [] }) },
+  });
+  const result = await withNoise.understandMedia("media-semantic-1");
+  assert.equal(result.analysis.find(r => r.capability === "noise")?.outcome, "invalid_output");
+  assert.equal(result.noise, undefined);
+  assert.doesNotMatch(JSON.stringify([result, await store.list(), await withNoise.inspectProject()]), /private-noise/);
+});

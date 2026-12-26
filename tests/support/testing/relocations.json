@@ -3374,6 +3374,8 @@
       "\"source-only post-write analysis cannot verify an occurrence gain edit\""
     ],
     "tests/integration/semantic-media.test.ts": [
+      "\"rough-cut validation and recovery follow the selected source\"",
+      "\"digestless records do not imply replacement and invalid noise stays private\"",
       "\"empty plan diagnostics separate missing context, stale evidence, filters and ranges\"",
       "\"MCP explains five unavailable analyzers without leaking media or requiring audio\"",
       "\"analysis outcomes isolate provider errors, empty evidence and partial coverage\"",

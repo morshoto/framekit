@@ -539,11 +539,12 @@ test("consumer doctor reports task requirements and discovers providers without 
   const home = await mkdtemp(join(tmpdir(), "private-doctor-"));
   try {
     const { writeFile } = await import("node:fs/promises");
-    const command = join(home, "private-command");
+    const file = process.platform === "win32" ? "private-command.exe" : "private-command";
+    const command = join(home, file);
     await writeFile(command, '#!/bin/sh\necho ran > "$HOME/ran"\n', { mode: 0o755 });
     const result = spawnSync(process.execPath, ["bin/framekit.mjs", "doctor", "runtime", "--json"], {
       cwd: repositoryRoot, encoding: "utf8", timeout: 8000,
-      env: { HOME: home, PATH: home, FRAMEKIT_VISUAL_ANALYZER: command, FRAMEKIT_AUDIO_ANALYZER: "secret-token" },
+      env: { HOME: home, PATH: home, FRAMEKIT_VISUAL_ANALYZER: command, FRAMEKIT_AUDIO_ANALYZER: "secret-token", FRAMEKIT_METADATA_ANALYZER: command + " " },
     });
     const report = JSON.parse(result.stdout);
     const { analysisRequirements } = await import("@framekit/runtime");
@@ -551,6 +552,7 @@ test("consumer doctor reports task requirements and discovers providers without 
     assert.deepEqual(report.requirements.silentVisual, ["visual"]);
     assert.equal(report.readiness.visual, "configured");
     assert.equal(report.readiness.audio, "dependency_missing");
+    assert.equal(report.readiness.metadata, "dependency_missing");
     assert.equal(report.readiness.noise, "implementation_unavailable");
     assert.equal(report.readiness.speech, "unconfigured");
     assert.doesNotMatch(result.stdout, /private-|secret-token/);
@@ -564,7 +566,7 @@ test("consumer doctor reports task requirements and discovers providers without 
     assert.ok(limited.checks.some((item: { code: string; remedy?: string }) =>
       item.code === "ANALYZER_DISCOVERY_LIMIT" && item.remedy?.includes("absolute")));
     assert.doesNotMatch(bounded.stdout, /private-command|private-doctor/);
-    assert.deepEqual(await readdir(home), ["private-command"]);
+    assert.deepEqual(await readdir(home), [file]);
   } finally {
     await rm(home, { recursive: true, force: true });
   }
