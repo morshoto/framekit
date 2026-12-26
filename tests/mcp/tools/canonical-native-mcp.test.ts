@@ -3047,7 +3047,7 @@ test("publish restart correlates the guarded attempt without authorizing recover
   }
 });
 
-for (const outcome of ["delayed", "wrong-library", "cancel", "lost-lock", "unexpected"]) {
+for (const outcome of ["delayed", "wrong-library", "cancel", "lost-lock", "changed-before-save", "unexpected"]) {
   test(`assisted save verifies one guarded dispatch after ${outcome}`, async t => {
     const directory = await mkdtemp(join(tmpdir(), "framekit-assisted-"));
     t.after(() => rm(directory, { recursive: true, force: true }));
@@ -3067,6 +3067,7 @@ for (const outcome of ["delayed", "wrong-library", "cancel", "lost-lock", "unexp
             assert.equal(destination, await realpath(directory) + "/Reviewed.fcpbundle");
             if (observeOnly) { observations++; return false; }
             dialogs++;
+            if (outcome === "changed-before-save") await rm(join(directory, readdirSync(directory).find(name => name.endsWith(".lock"))!));
             if (outcome === "unexpected") throw new Error("FINAL_CUT_IMPORT_BLOCKED: unrelated sheet");
             return "awaiting-user" as const;
           },
@@ -3109,7 +3110,7 @@ for (const outcome of ["delayed", "wrong-library", "cancel", "lost-lock", "unexp
     const response = await execute(client);
     const first = JSON.parse(textFrom(response));
     assert.equal(imports, 1, JSON.stringify(first));
-    if (outcome === "unexpected") {
+    if (outcome === "unexpected" || outcome === "changed-before-save") {
       assert.equal(first.nextAction, "inspect");
       assert.equal(first.assistance, undefined);
       assert.equal(opens, 0);
@@ -3118,6 +3119,10 @@ for (const outcome of ["delayed", "wrong-library", "cancel", "lost-lock", "unexp
     assert.equal(first.state, "awaiting-user");
     assert.deepEqual(first.assistance.destination, handoff.newLibrary);
     assert.equal(first.assistance.step, "save-reviewed-library");
+    assert.equal(first.next.arguments.jobId, jobId);
+    assert.match(first.next.instruction, /Never reopen/);
+    const inspect = async () => JSON.parse(textFrom(await client.callTool({ name: "artifact.publish.status", arguments: { jobId } })));
+    assert.equal((await inspect()).state, "awaiting-user");
     assert.equal(first.nextAction, "confirm-verification");
     assert.equal(deliveryMetadata(response).phase, "dialog");
     assert.equal(deliveryMetadata(response).retryScope, "observation-only");
@@ -3129,6 +3134,11 @@ for (const outcome of ["delayed", "wrong-library", "cancel", "lost-lock", "unexp
     assert.equal((await execute(restarted, true)).isError, true);
     assert.equal((await execute(client)).isError, true);
     if (outcome === "lost-lock") await rm(join(directory, readdirSync(directory).find(name => name.endsWith(".lock"))!));
+    if (outcome === "lost-lock") {
+      const stale = await inspect();
+      assert.equal(stale.nextAction, "inspect");
+      assert.equal(stale.assistance, undefined);
+    }
     const result = JSON.parse(textFrom(await execute(client, true)));
     assert.equal(result.assisted, true);
     assert.equal(result.assistance, undefined);

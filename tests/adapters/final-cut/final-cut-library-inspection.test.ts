@@ -495,6 +495,8 @@ func title(_ e: Element) -> String {
 }
 func texts(_ e: Element) -> [String] {
     let name = scenario == "other" ? "other.fcpxml" : scenario == "partial" ? "prefix-token.fcpxml" : "token.fcpxml"
+    if scenario == "conflict" { return [name, "other.fcpxml"] }
+    if scenario == "quoted" { return ["Not importing “" + name + "”"] }
     return ["Which library do you want to import " + name + " into?"]
 }
 func controls(_ e: Element, _ role: String, _ names: [String]) -> [Element] {
@@ -522,7 +524,7 @@ func pauseUI() {}
     await execFile("/usr/bin/xcrun", ["swiftc", source, "-o", binary]);
     for (const [scenario, actions] of Object.entries({
       assisted: ["New", "Fresh", "awaiting-user"], success: ["New", "Fresh", "Save", "saved"], silent: ["idle"],
-      other: [], partial: [], locale: [], repeat: [], duplicate: [], cancel: ["New"], replace: ["New"], unrelated: ["New"],
+      conflict: [], quoted: [], other: [], partial: [], locale: [], repeat: [], duplicate: [], cancel: ["New"], replace: ["New"], unrelated: ["New"],
       collision: ["New", "Fresh"], rename: ["New", "Fresh"], folder: ["New", "navigate"],
     })) {
       const lines = (await execFile(binary, [scenario])).stdout.trim().split("\n");
