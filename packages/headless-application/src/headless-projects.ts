@@ -10,6 +10,7 @@ import {
   LocalMediaRegistrar,
   ProjectTransactionService,
   createFramekitRenderRequest,
+  createFramekitRenderPlan,
   renderAndVerifyFramekitProject,
   reverifyBriefArtifactObservation,
   type ContextRevision,
@@ -140,6 +141,8 @@ export class HeadlessEditUncertainError extends Error {
 }
 
 export interface HeadlessProjectWorkflow {
+  inspectRenderReadiness?: HeadlessProjectService["inspectRenderReadiness"];
+  inspectXmlReadiness?: HeadlessProjectService["inspectXmlReadiness"];
   create(timeline: TimelineIr): Promise<FramekitProjectDocument>;
   list(): Promise<HeadlessProjectSummary[]>;
   open(projectId: string): Promise<FramekitProjectDocument>;
@@ -740,7 +743,7 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
     return { project: observed, verification: { verified: true, expectedDigest: record.beforeDigest, observedDigest } };
   }
 
-  public async exportFcpxml(projectId: string, sequenceId: string, expectedRevision: ContextRevision, outputPath: string, target: TimelineIrToFcpxmlTarget) {
+  private async prepareFcpxml(projectId: string, sequenceId: string, expectedRevision: ContextRevision, outputPath: string, target: TimelineIrToFcpxmlTarget) {
     const project = await this.open(projectId);
     if (project.timeline.sequence.id !== sequenceId || !sameRevision(project.timeline.revision, expectedRevision)) {
       throw new Error("HEADLESS_FCPXML_STALE: project target or revision does not match the requested export");
@@ -760,7 +763,20 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
     }
     await this.verifyConnectedMediaMetadata(projectId, project.timeline);
     await this.verifyDissolveMetadata(project.timeline);
-    const compiled = compileTimelineIrToFcpxml(project.timeline, { target });
+    return compileTimelineIrToFcpxml(project.timeline, { target });
+  }
+
+  public async inspectXmlReadiness(...args: Parameters<HeadlessProjectService["exportFcpxml"]>) {
+    await this.prepareFcpxml(...args);
+    const exists = await lstat(args[3]).then(() => true, error => {
+      if (error.code === "ENOENT") return false;
+      throw error;
+    });
+    if (exists) throw new Error("FCPXML_OUTPUT_EXISTS");
+  }
+
+  public async exportFcpxml(projectId: string, sequenceId: string, expectedRevision: ContextRevision, outputPath: string, target: TimelineIrToFcpxmlTarget) {
+    const compiled = await this.prepareFcpxml(projectId, sequenceId, expectedRevision, outputPath, target);
     const artifact = await writeVerifiedFcpxml(resolve(outputPath), compiled.xml, compiled.digest, false);
     return { artifact, provenance: compiled.provenance, coverage: compiled.coverage };
   }
@@ -1191,13 +1207,12 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
     );
   }
 
-  public async render(
+  private async prepareRender(
     projectId: string,
     sequenceId: string,
     parameters: FramekitRenderParameters,
     expectedRevision?: ContextRevision,
-  ): Promise<HeadlessRenderRecord> {
-    if (!this.renderer || !this.verifier) throw new Error("HEADLESS_RENDER_UNAVAILABLE: renderer and verifier are not configured");
+  ) {
     const project = await this.open(projectId);
     await this.assertOutputSeparation(project, [parameters.outputPath]);
     const request = createFramekitRenderRequest({
@@ -1210,6 +1225,27 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
       throw new Error("HEADLESS_TITLE_FONT_UNBOUND: every title must bind an approved font before rendering");
     }
     await this.verifyConnectedMediaMetadata(projectId, project.timeline);
+    return request;
+  }
+
+  public async inspectRenderReadiness(...args: Parameters<HeadlessProjectService["render"]>) {
+    if (!this.renderer || !this.verifier) return "blocked";
+    if (!this.renderer.inspectReadiness || !this.verifier.inspectReadiness) return "unknown";
+    const request = await this.prepareRender(...args);
+    const plan = createFramekitRenderPlan(request, this.renderer.capabilities(request));
+    await this.renderer.inspectReadiness(plan);
+    await this.verifier.inspectReadiness(plan);
+    return "ready";
+  }
+
+  public async render(
+    projectId: string,
+    sequenceId: string,
+    parameters: FramekitRenderParameters,
+    expectedRevision?: ContextRevision,
+  ): Promise<HeadlessRenderRecord> {
+    if (!this.renderer || !this.verifier) throw new Error("HEADLESS_RENDER_UNAVAILABLE: renderer and verifier are not configured");
+    const request = await this.prepareRender(projectId, sequenceId, parameters, expectedRevision);
     const outcome = await renderAndVerifyFramekitProject(request, this.renderer, this.verifier);
     const renderId = `render-${randomUUID()}`;
     const record: HeadlessRenderRecord = {

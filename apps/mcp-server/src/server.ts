@@ -1,3 +1,4 @@
+import { localCapabilities } from "./workflow-capabilities.js";
 import { freshProjectReadiness, recoveryBlocked } from "./fresh-project-readiness.js";
 import { guidedSchema, prepareGuidedCut, publishProgress } from "./guided-rough-cut.js";
 import { prepareCaptionOperations } from "./caption-conflict.js";
@@ -1394,12 +1395,40 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     inputSchema: { jobId: z.string().min(1), sessionId: z.string().min(1) },
   }, async ({ jobId, sessionId }) => sessionResult(async () => requireMaterializations().resync(jobId, sessionId)));
 
+  const headlessRenderParametersSchema = z.object({
+    outputPath: z.string().min(1),
+    format: z.enum(["mp4", "mov"]),
+    width: z.number().int().positive(),
+    height: z.number().int().positive(),
+    frameRate: rationalTimeSchema.describe("Output frames per second, e.g. value 30 and timescale 1 as strings. Do not pass the frame duration."),
+    overwrite: z.boolean().optional(),
+  }).strict();
+  const headlessFcpxmlTargetSchema = z.object({
+    provider: z.literal("final-cut"),
+    libraryUid: z.string().min(1),
+    eventUid: z.string().min(1),
+    projectUid: z.string().min(1),
+    sequenceUid: z.string().min(1),
+    eventName: z.string().min(1).optional(),
+    materialization: z.enum(["versioned", "reuse-existing"]).optional(),
+  }).strict();
+  const workflowInput = z.object({
+    projectId: z.string().min(1).optional(),
+    sequenceId: z.string().min(1).optional(),
+    expectedRevision: revisionValueSchema.optional(),
+    query: z.string().optional(),
+    render: headlessRenderParametersSchema.optional(),
+    fcpxml: z.object({ outputPath: z.string().min(1), target: headlessFcpxmlTargetSchema }).strict().optional(),
+    artifactPath: z.string().min(1).optional(),
+    jobId: z.string().trim().min(1).optional(),
+  }).strict();
   const freshProjectInput = {
+    workflow: workflowInput.optional().describe("Request advisory workflowCapabilities. Pass {} for discovery or supply project, revision, render, FCPXML, and passive job inputs. Never grants approval."),
     operation: z.literal("createFreshProject").optional().describe("Check fresh project delivery before preparing an artifact."),
     targetLibraryPath: z.string().optional().describe("New absolute .fcpbundle destination for createFreshProject. Omit for unknown eligibility."),
   };
-  async function inspectRequest(input: { operation?: string; targetLibraryPath?: string; publishJobId?: string }, connection: boolean) {
-    const fresh = input.operation !== undefined || input.targetLibraryPath !== undefined;
+  async function inspectRequest(input: { operation?: string; targetLibraryPath?: string; publishJobId?: string; workflow?: z.infer<typeof workflowInput> }, connection: boolean) {
+    const fresh = input.workflow !== undefined || input.operation !== undefined || input.targetLibraryPath !== undefined;
     if (fresh && input.publishJobId) throw new Error("Choose fresh project readiness or publishJobId verification separately");
     const retained = await recoveryBlocked(options);
     if (!fresh && !retained) return connection
@@ -1415,7 +1444,8 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     const alignment = inspected?.preflight.buildAlignment
       ?? assessBuildAlignment(options.buildFingerprint ?? FRAMEKIT_BUILD_FINGERPRINT, undefined, options.validationCommit);
     const readiness = fresh
-      ? await freshProjectReadiness(options, retained, alignment, input.targetLibraryPath, consoleState, inspected?.capabilities.families.native)
+      ? await freshProjectReadiness(options, retained, alignment, input.targetLibraryPath, consoleState,
+        inspected?.capabilities.families.native, await localCapabilities(runtime, options.headlessProjects, input.workflow), input.workflow?.jobId)
       : await createNativeHandoffReadiness(options.projectPublisher, alignment, input.publishJobId, retained);
     if (!connection) return readiness;
     return {
@@ -1840,14 +1870,6 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       expectedRevision: revisionValueSchema.describe('Copy the entire current revision with id, sequence and timestamp unchanged. If the client uses a named binding, keep "expectedRevision":"@expectedRevision" as one value. The client expands it before MCP validation.') },
   }, async ({ projectId, sequenceId, undoId, expectedRevision }) => sessionResult(() => requireHeadlessProjects().undoEdit(projectId, sequenceId, undoId, expectedRevision)));
 
-  const headlessRenderParametersSchema = z.object({
-    outputPath: z.string().min(1),
-    format: z.enum(["mp4", "mov"]),
-    width: z.number().int().positive(),
-    height: z.number().int().positive(),
-    frameRate: rationalTimeSchema.describe("Output frames per second, e.g. value 30 and timescale 1 as strings. Do not pass the frame duration."),
-    overwrite: z.boolean().optional(),
-  }).strict();
 
   const roughCutExecutionPlanSchema = z.object({
     planner: z.object({ id: z.string().min(1), version: z.number().int().nonnegative() }).strict(),
@@ -1888,15 +1910,6 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       }).strict().optional(),
     }).strict()),
     warnings: z.array(z.string()),
-  }).strict();
-  const headlessFcpxmlTargetSchema = z.object({
-    provider: z.literal("final-cut"),
-    libraryUid: z.string().min(1),
-    eventUid: z.string().min(1),
-    projectUid: z.string().min(1),
-    sequenceUid: z.string().min(1),
-    eventName: z.string().min(1).optional(),
-    materialization: z.enum(["versioned", "reuse-existing"]).optional(),
   }).strict();
   registerValidatedTool(server, "headless.fcpxml.export", {
     description: "Export the inspected headless revision to a new FCPXML file for an explicit target. Check artifact.verified. This does not open Final Cut or create a native project.",
