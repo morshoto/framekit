@@ -64,8 +64,8 @@ test("budgeted discovery measures late action without claiming gaps or cuts acro
 test("variable-rate timestamps and display rotation survive probing", async (t) => {
   const source = await fixture(t, hold, "-vf", "select='lt(n,10)+not(mod(n,2))'", "-fps_mode", "vfr");
   const rotated = source.source + ".mov";
-  await promisify(execFile)(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-i", source.source,
-    "-c", "copy", "-metadata:s:v:0", "rotate=90", rotated]);
+  await promisify(execFile)(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-display_rotation", "90", "-i", source.source,
+    "-c", "copy", rotated]);
   const result = await discoverSourceIntervals(await identity(rotated));
   assert.equal(Math.abs(result.metadata.rotation), 90);
   assert.equal(result.coverage.frames, 15);
@@ -88,7 +88,7 @@ test("audio-only, damaged and changed inputs cannot invent visual evidence", asy
 
 test("external selection, missing dependencies and cancellation remain explicit", async (t) => {
   const source = await fixture(t, hold);
-  const missing = join(source.source, "missing");
+  const missing = source.source + ".missing";
   await assert.rejects(discoverSourceIntervals(source, { visualCommand: "private-command", ffprobePath: missing }), /EXTERNAL_PROVIDER_SELECTED/);
   await assert.rejects(discoverSourceIntervals(source, { ffprobePath: missing }), /DEPENDENCY_MISSING.*ffprobe/);
   await assert.rejects(discoverSourceIntervals(source, { ffmpegPath: missing }), /DEPENDENCY_MISSING.*ffmpeg/);
