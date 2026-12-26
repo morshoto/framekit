@@ -60,3 +60,4 @@ export * from "./application/speech-review-store.js";
 export type { ReviewedSpeech } from "./planning/speech-evidence.js";
 export * from "./planning/visual-review.js";
 export * from "./domain/visual-observations.js";
+export * from "./application/visual-observation-service.js";
