@@ -3365,6 +3365,7 @@
       "'artifact deploy still requires Swift policy, checked package and explicit native exclusion'"
     ],
     "tests/integration/boundary-policy.test.ts": [
+      "\"the standalone SDK cannot import private runtime types\"",
       "\"document entrypoint preserves existing compiler and parser exports without native controls\"",
       "`document import restrictions reject transitive native reachability: ${statement}`"
     ],
