@@ -450,9 +450,16 @@ test("opening preflight propagates denied permissions and unexpected dialogs wit
     projectName: "Project", projectId: "project-1", sequenceId: "sequence-1" });
   assert.deepEqual(calls.at(-1), ["open", "Library", "Event", "Project"]);
   const before = calls.length;
+  let owned = true;
+  const resolve = provider.resolveOpeningNames.bind(provider);
+  provider.resolveOpeningNames = async target => {
+    const names = await resolve(target);
+    owned = false;
+    return names;
+  };
   await assert.rejects(opener.open({ libraryPath: "/tmp/Library.fcpbundle", libraryId: "library-1", eventId: "event-1",
     projectName: "Project", projectId: "project-1", sequenceId: "sequence-1" },
-    async () => { throw new Error("ownership lost during name resolution"); }), /ownership lost/);
+    async () => { if (!owned) throw new Error("ownership lost during name resolution"); }), /ownership lost/);
   assert.equal(calls.length, before);
 });
 

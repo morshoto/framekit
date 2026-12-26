@@ -606,7 +606,8 @@ export class FinalCutProjectPublisher {
     // Once a dispatch may have occurred, unavailable providers must never
     // transition the job back to a state that can dispatch again.
     if (job.state === "verification-pending") {
-      if (job.handoff.automaticOpening && job.delivery && !job.observedTarget) {
+      if (job.assisted || (job.handoff.automaticOpening && job.delivery && !job.observedTarget)) {
+        // Assisted readback belongs exclusively to the original one-shot continuation.
         // An acknowledged delivery alone cannot establish what was opened.
         job.nextAction = "status";
         job.retryable = false;
@@ -1145,18 +1146,16 @@ export class FinalCutProjectPublisher {
     delete job.assistance;
     job.state = "verification-pending";
     job.nextAction = "status";
-    this.persistPublishJob(job);
     try {
+      this.persistPublishJob(job);
       await assertSourceMediaUnchanged(runtime.sourceMediaDigests);
       job.observedTarget = await this.openDeliveredProject(runtime.targetLibraryPath, runtime.identity, runtime.beforeLive,
         this.projectOpener, staged, approval.path, checkOwnership);
       await checkOwnership();
       this.persistPublishJob(job);
     } catch (error) {
-      delete job.observedTarget;
       job.error = publishError(error);
-      this.persistPublishJob(job);
-      return clonePublishJob(job);
+      return this.retainAssistedFailure(job);
     }
     return this.resumePublishVerification(job, checkOwnership);
   }
@@ -1234,13 +1233,28 @@ export class FinalCutProjectPublisher {
       return verified;
     } catch (error) {
       job.state = "verification-pending";
-      if (checkOwnership) delete job.observedTarget;
-      job.nextAction = checkOwnership ? "status" : "retry";
-      job.retryable = !checkOwnership;
       job.error = publishError(error);
+      if (checkOwnership) return this.retainAssistedFailure(job);
+      job.nextAction = "retry";
+      job.retryable = true;
       this.persistPublishJob(job);
       return clonePublishJob(job);
     }
+  }
+
+  private retainAssistedFailure(job: FinalCutProjectPublishJob): FinalCutProjectPublishJob {
+    delete job.observedTarget;
+    job.nextAction = "status";
+    job.retryable = false;
+    try {
+      this.persistPublishJob(job);
+    } catch (error) {
+      // Keep the live owner fail-closed even if a concurrent writer prevents cleanup.
+      job.error = { code: "FINAL_CUT_PUBLISH_JOB_PERSISTENCE_FAILED",
+        message: error instanceof Error ? error.message : String(error) };
+      this.publishJobs.set(job.jobId, clonePublishJob(job));
+    }
+    return clonePublishJob(job);
   }
 
   private async markVerified(job: FinalCutProjectPublishJob, result: FinalCutProjectPublishResult): Promise<FinalCutProjectPublishJob> {
@@ -1266,6 +1280,7 @@ export class FinalCutProjectPublisher {
         code: "FINAL_CUT_PUBLISH_JOB_PERSISTENCE_FAILED",
         message: error instanceof Error ? error.message : String(error),
       };
+      if (job.assisted) return this.retainAssistedFailure(job);
     }
     this.publishJobs.set(job.jobId, job);
     return clonePublishJob(job);

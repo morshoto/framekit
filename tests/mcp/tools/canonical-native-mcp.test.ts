@@ -3048,12 +3048,13 @@ test("publish restart correlates the guarded attempt without authorizing recover
   }
 });
 
-for (const outcome of ["resumed", "embedded", "lost-on-binding", "lost-during-export", "delayed", "wrong-library", "cancel", "lost-lock", "expired", "lost-while-polling", "changed-before-save", "unexpected"]) {
+for (const outcome of ["receipt-failure", "cleanup-failure", "resumed", "embedded", "lost-on-binding", "lost-during-export", "delayed", "wrong-library", "cancel", "lost-lock", "expired", "lost-while-polling", "changed-before-save", "unexpected"]) {
   test(`assisted save verifies one guarded dispatch after ${outcome}`, async t => {
     const directory = await mkdtemp(join(tmpdir(), "framekit-assisted-"));
     t.after(() => rm(directory, { recursive: true, force: true }));
     const sourcePath = join(directory, "product.fcpxml");
     const targetLibraryPath = join(directory, "Reviewed.fcpbundle");
+    const receiptFailure = outcome === "receipt-failure" || outcome === "cleanup-failure";
     const resumed = outcome === "resumed";
     let locked = false;
     const media = join(directory, "clip.mp4");
@@ -3069,6 +3070,7 @@ for (const outcome of ["resumed", "embedded", "lost-on-binding", "lost-during-ex
     async function start() {
       const publisher = new FinalCutProjectPublisher({
         enabled: true, sourcePath, headlessSourceVerifier: async () => proof, publishJobsDirectory: join(directory, "jobs"),
+        ...(receiptFailure ? { publishJobDirectory: sourcePath } : {}),
         verificationTimeoutMs: ["delayed", "lost-while-polling"].includes(outcome) ? 1000 : 0, pollIntervalMs: 1,
         projectOpener: {
           preflight: async () => {}, activate: async () => assert.fail("unexpected activation"),
@@ -3104,6 +3106,7 @@ for (const outcome of ["resumed", "embedded", "lost-on-binding", "lost-during-ex
         readCanonicalSnapshot: async () => {
           exports++;
           if (outcome === "lost-during-export") await loseLock();
+          if (outcome === "cleanup-failure") await writeFile(join(directory, "jobs", jobId + ".json.writing"), "busy");
           return new FcpxmlDocumentAdapter(sourcePath, undefined, { allowMissingImmutableIdsForReadback: true }).readProject();
         },
         documentDelivery: { deliverFcpxml: async () => {
@@ -3234,6 +3237,16 @@ for (const outcome of ["resumed", "embedded", "lost-on-binding", "lost-during-ex
       await execute(client, true);
     }
     if (outcome === "lost-while-polling") assert.equal(observations, 1);
+    if (receiptFailure) {
+      const pending = publisher.getPublishJob(jobId);
+      assert.equal(pending.error?.code, "FINAL_CUT_PUBLISH_JOB_PERSISTENCE_FAILED");
+      assert.deepEqual([pending.nextAction, pending.retryable, pending.observedTarget], ["status", false, undefined]);
+      await rm(join(directory, readdirSync(directory).find(name => name.endsWith(".lock"))!));
+      const retry = await publisher.verifyPublishJob(jobId);
+      assert.equal(retry.nextAction, "status");
+      assert.deepEqual([opens, exports, imports, dialogs], [1, 1, 1, 1]);
+      return;
+    }
     if (outcome === "lost-on-binding") assert.equal(exports, 0);
     if (outcome === "lost-during-export") assert.equal(exports, 1);
     assert.equal(opens, ["delayed", "lost-on-binding", "lost-during-export"].includes(outcome) ? 1 : 0);
