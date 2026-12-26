@@ -15,6 +15,84 @@ If the check reports shared Git corruption, run `pnpm run hooks:install`. If Git
 cannot enter the checkout, use the explicit `git config --file` repair commands
 printed by the guard before retrying.
 
+## Contribution rights
+
+**Proposal pending maintainer approval.** Check the [license map tracking
+issue](https://github.com/morshoto/framekit/issues/1251) before submitting.
+There is no approved map yet. Leave affected changes in draft until the
+maintainer confirms the terms for every path. A proposed license grants no rights.
+
+Under this proposal you offer your new work under the same terms Framekit
+uses to distribute that path. Copyright stays with its owner. Confirm that
+you can make that offer, including employer or client permission where
+needed. Each coauthor confirms their own part. Prior contributions and
+historical consent stay with #1251. No retroactive sign-off is requested.
+
+We propose manual review without mandatory [DCO](https://developercertificate.org/)
+sign-off or a CLA. This avoids per-commit paperwork but requires reviewers to
+check origin on every PR. A DCO records origin and authority to submit. It
+does not grant extra relicensing rights. A CLA could negotiate additional
+rights but would require separate approval and agreement management.
+
+| Example | What to check before review |
+| --- | --- |
+| Original timeline fix in `packages/runtime` | Confirm authorship and the core entry in #1251. Check MCP and adapter paths separately, especially vendor code. |
+| New [SDK](https://github.com/morshoto/framekit/issues/1256) helper | Ask the SDK maintainer to confirm independent authorship and the SDK entry. Keep copied runtime code out. Check standalone examples separately. |
+| Documentation or translation | Check the docs entry and the source text, snippets and screenshots individually. |
+| External clip | For the [CC0 sample](https://commons.wikimedia.org/wiki/File:Sample_Flash_Animation.webm), retain the source and CC0 designation. For each new asset list creator, public source, terms, edits and required credit. Check audio separately. |
+
+For third-party material preserve notices and verify permission to modify
+and redistribute it. Public availability alone is insufficient.
+
+**Maintainer review.** Apply the same checklist to forks. For a bot update,
+a human maintainer checks the upstream diff, terms and notices on the bot's
+behalf. Match each path to the map and check packaged notices with
+[#1254](https://github.com/morshoto/framekit/issues/1254). The repository
+owner reviews exceptions with the affected maintainer, including the SDK
+maintainer for SDK changes.
+
+If permission is missing or conflicts, block merge. Name only the affected
+path and missing right publicly. For example, “Redistribution permission
+for the soundtrack is unclear.” Ask the owner to arrange private review if
+needed. Never upload contracts, correspondence or private media to GitHub.
+Remove or replace the material, or obtain clearance privately. Recheck the
+updated diff and credits, then record only the decision and scope in the PR.
+
+## Contribution rights (JA)
+
+**貢献時の権利確認（メンテナー承認前の案）**。
+提出前に[ライセンス対応表の進捗](https://github.com/morshoto/framekit/issues/1251)を確認してください。
+承認済みの対応表はまだありません。全パスの条件が確定するまで該当 PR はドラフトのままにしてください。
+候補のライセンスだけでは利用許諾は成立しません。
+
+本案では、新規の貢献を対象パスの配布条件と同じ条件で提供します。著作権は権利者に残ります。
+必要に応じて勤務先や委託元の許可を得て、共著者も各自の担当分を確認してください。
+過去の貢献への同意は #1251 で扱い、遡って署名を求めません。
+
+[DCO](https://developercertificate.org/) による署名や CLA を必須とせず、手動で確認する案です。
+コミットごとの手間は減りますが、レビュー担当者は毎回出所を確認します。
+DCO は出所と提出権限の証明で、追加の再ライセンス権を与えるものではありません。
+CLA で追加の権利を取り決める場合は、別途承認と契約管理が必要です。
+
+| 例 | レビュー前の確認事項 |
+| --- | --- |
+| `packages/runtime` のタイムライン修正 | 自作であることと #1251 のコアの条件を確認します。MCP、アダプター、特にベンダーのコードは個別に確認します。 |
+| [SDK](https://github.com/morshoto/framekit/issues/1256) の関数追加 | ランタイムから転載せず、独自実装であることと SDK の条件を SDK 担当者に確認します。単体のサンプルは別に扱います。 |
+| ドキュメントや翻訳 | 文書の条件に加え、原文、コード例、画面画像を個別に確認します。 |
+| 外部映像 | [CC0 のサンプル](https://commons.wikimedia.org/wiki/File:Sample_Flash_Animation.webm)には出典と CC0 表示を残します。新しい素材ごとに作者、公開元、条件、変更点、必要なクレジットを明記し、音声も別途確認します。 |
+
+第三者の素材は権利表示を残し、改変と再配布の許可を確認してください。公開されているだけでは不十分です。
+
+**メンテナーの手順**。フォークにも同じチェックリストを適用します。ボットの場合は人間のメンテナーが
+上流の差分、条件、権利表示を確認します。各パスを対応表と照合し、配布物の表示は
+[#1254](https://github.com/morshoto/framekit/issues/1254) で確認します。
+例外はリポジトリ所有者が対象領域の担当者（SDK なら SDK 担当者）と審査します。
+
+許可の不足や矛盾があればマージを止めます。公開するのは「音源の再配布許可が未確認」など、
+対象パスと不足する権利だけです。必要なら所有者に非公開での確認を依頼し、契約書、私信、
+非公開素材は GitHub に載せません。削除、差し替え、または非公開での許諾取得後に差分と
+クレジットを再確認し、判断結果と対象範囲だけを PR に記録します。
+
 ## Development setup
 
 Requirements:
