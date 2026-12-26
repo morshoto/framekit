@@ -1368,3 +1368,70 @@ test("command visual identity binds effective configuration without exposing it"
   assert.notDeepEqual(original, descriptor("private-command", "b", "secret"));
   assert.notDeepEqual(original, descriptor("private-command", "a", "changed"));
 });
+
+test("attached visual evidence cannot survive provider drift or incomplete coverage", async () => {
+  const { adapter } = semanticFixture();
+  const visualAnalyzer = labeledVisual("old");
+  const runtime = new AgentVideoRuntime(adapter, { visualAnalyzer });
+  await runtime.understandMedia(visualId);
+  visualAnalyzer.descriptor.model = "new";
+  assert.equal((await runtime.inspectMedia(visualId)).semantic?.scenes[0]?.value, undefined);
+  assert.equal((await runtime.planRoughCut({ scene: "old" })).shots.length, 0);
+  const partial = new AgentVideoRuntime(adapter, { visualAnalyzer: {
+    ...visualAnalyzer, async analyze() {
+      return { ...await visualAnalyzer.analyze(), observedRange: { start: 0, end: 3 } };
+    },
+  } });
+  await partial.understandMedia(visualId);
+  assert.equal((await partial.planRoughCut({ scene: "old" })).shots.length, 0);
+});
+
+test("one command across restarts binds model, environment and physical source bytes", async (t) => {
+  const { writeFile, readFile } = await import("node:fs/promises");
+  const { createHash } = await import("node:crypto");
+  const directory = await mkdtemp(join(tmpdir(), "visual-command-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const source = join(directory, "media");
+  const command = join(directory, "analyzer");
+  const calls = join(directory, "calls");
+  const path = join(directory, "index.json");
+  await writeFile(source, "original");
+  await writeFile(command, `#!/bin/sh
+cat >/dev/null
+echo called >> "$CALLS"
+printf '{"scenes":[{"id":"s","start":1,"end":2,"label":"%s"}],"subjects":[],"keyframes":[],"observedRange":{"start":0,"end":12}}' "$LABEL"
+`, { mode: 0o755 });
+  const { adapter } = semanticFixture();
+  adapter.replaceMedia({ source, sourceDigest: createHash("sha256").update("original").digest("hex") });
+  const open = (model: string, label: string) => new AgentVideoRuntime(adapter, {
+    ...createCommandAnalyzers({ visualCommand: command, visualModelIdentity: model, visualProviderVersion: "1",
+      visualEnvironment: { LABEL: label, CALLS: calls, TOKEN: "secret-value" } }),
+    semanticMediaIndexStore: new JsonSemanticMediaIndexStore(path),
+  });
+  for (const [model, label] of [["a", "pour"], ["a", "pour"], ["b", "pour"], ["b", "grind"]] as const) {
+    assert.equal((await open(model, label).understandMedia(visualId)).visual?.scenes[0]?.label, label);
+  }
+  assert.equal((await readFile(calls, "utf8")).trim().split("\n").length, 3);
+  assert.doesNotMatch(await readFile(path, "utf8"), /secret-value|\/analyzer"/);
+  await writeFile(source, "replacement");
+  assert.equal((await open("b", "grind").planRoughCut({ scene: "grind" })).shots.length, 0);
+  assert.equal((await open("b", "grind").understandMedia(visualId)).visual, undefined);
+});
+
+test("contradictory visual observations cannot be replayed as complete", async () => {
+  const { adapter } = semanticFixture();
+  for (const invalid of [{ end: 13 }, { start: -1 }, { start: 4 }, { confidence: 2 }]) {
+    const store = new InMemorySemanticMediaIndexStore();
+    const fake = labeledVisual("invalid");
+    const open = (visualAnalyzer: import("@framekit/runtime").VisualAnalyzer) =>
+      new AgentVideoRuntime(adapter, { semanticMediaIndexStore: store, visualAnalyzer });
+    await open({ ...fake, async analyze() {
+      const output = await fake.analyze();
+      Object.assign(output.scenes[0]!, invalid);
+      return output;
+    } }).understandMedia(visualId);
+    assert.equal((await open(fake).indexMedia({ scene: "invalid" })).length, 0);
+    const result = await open(labeledVisual("fresh")).understandMedia(visualId);
+    assert.equal(result.visual?.scenes[0]?.label, "fresh");
+  }
+});
