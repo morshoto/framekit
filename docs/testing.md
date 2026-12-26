@@ -762,6 +762,35 @@ plans, and ephemeral run logs do not belong in the maintained `docs/` tree.
 
 ## Focused validation commands
 
+### First Light offline delivery
+
+Run the delivery matrix and its independent isolation controls from the repository root.
+
+```sh
+pnpm test --file tests/tooling/benchmarks/offline-delivery.test.mjs
+node --test tests/research/same-account/*.test.mjs
+```
+
+Each delivery case uses an isolated temporary store and synthetic source metadata.
+The test prints the expected phase, claim count, document opens, verification
+attempts and next action in that order, followed by the observed fields and
+integrity checks. The XML comparator checks the cut independently of the
+destination validator. The pinned XML and manifest hashes in the research
+fixture require separate review if the compiler changes. DTD conformance is
+a separate check using a locally available Final Cut 1.11 DTD.
+
+The test application inspects saved status before evaluating a new request.
+It can finish locally when isolation is unavailable. Only the fake receiver
+can consume a simulated approval. Its journal protects cooperating writers
+sharing one trusted directory. A crash after claim can leave zero opens and
+an unknown outcome. Inspect that attempt without repeating the import.
+The unprotected control demonstrates that a legacy writer or accepted
+delegate can still act outside the journal. The protected model assumes
+continuous mediation of document and focus effects.
+
+This benchmark cannot clear historical reservations, establish macOS
+enforcement or prove installed MCP delivery, playback or editability.
+
 ### Analysis provider preflight
 
 Generate the non-private synthetic speech fixtures, configure the existing
