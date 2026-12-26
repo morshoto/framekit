@@ -1,4 +1,5 @@
 import { freshProjectReadiness, recoveryBlocked } from "./fresh-project-readiness.js";
+import { revisionValueSchema } from "./revision-schema.js";
 import { guidedSchema, prepareGuidedCut, publishProgress } from "./guided-rough-cut.js";
 import { prepareCaptionOperations } from "./caption-conflict.js";
 import { HeadlessSessionEvidenceLedger } from "./headless-session-evidence.js";
@@ -129,11 +130,6 @@ const nativeImportTargetSchema = z.object({
   revision: nativeImportTargetIdentity,
 });
 
-const revisionValueSchema = z.object({
-  id: z.string(),
-  sequence: z.number().int().nonnegative(),
-  timestamp: z.string(),
-});
 const briefChoiceSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("specified"), value: z.string().min(1) }).strict(),
   z.object({ kind: z.literal("no-preference") }).strict(),
@@ -1934,14 +1930,16 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
 
   const reviews = new Map<string, { request: HeadlessRoughCutRequest; targetLibraryPath?: string }>();
   registerValidatedTool(server, "headless.rough-cut.preview", {
-    description: "Start with guided for a brief and authorized footage. Creates a fresh local project and registers sources. Review shots, warnings, storyboard and outputs before approval. Or preview an existing digest-bound plan without changing its timeline.",
+    description: "Start with guided for a brief and authorized footage. Use sources={projectId,expectedRevision,queries} for indexed project footage or an array of authorized local paths. Creates a fresh local project after source selection. Review shots, warnings, storyboard and outputs before approval. Or preview an existing digest-bound plan without changing its timeline.",
     inputSchema: z.union([z.object({ guided: guidedSchema }).strict(), headlessRoughCutRequestSchema]),
   }, async (input, extra) => {
     try {
       const projects = requireHeadlessProjects();
-      const request = "guided" in input
+      const prepared = "guided" in input
         ? await prepareGuidedCut(input.guided, projects, runtime, extra.mcpReq.signal)
-        : input as unknown as HeadlessRoughCutRequest;
+        : { request: input as unknown as HeadlessRoughCutRequest };
+      if ("next" in prepared) return jsonResult(prepared);
+      const { request } = prepared;
       const preview = await projects.previewRoughCut(request, extra.mcpReq.signal, true);
       if ("guided" in input) {
         extra.mcpReq.signal.throwIfAborted();
@@ -1949,6 +1947,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
         reviews.set(preview.planDigest, { request, targetLibraryPath: input.guided.targetLibraryPath });
         Object.assign(preview, {
           projectId: request.projectId, sequenceId: request.sequenceId,
+          ...("discovery" in prepared ? { discovery: prepared.discovery } : {}),
           progress: `Review ${preview.plan.shots.length} shots and both outputs. No edits applied.`,
           next: { tool: "headless.rough-cut.execute", arguments: { planDigest: preview.planDigest },
             instruction: "In this server session add approved=true only after explicit edit approval, or approved=false to cancel." },

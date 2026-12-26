@@ -45,7 +45,20 @@ connection alone cannot clear a blocker. For `FRAMEKIT_BUILD_ALIGNMENT_MISMATCH`
 **Select the media.** Confirm the exact local paths if ambiguous. For an existing
 project use `headless.project.open` then `headless.project.inspect` with
 `projectId`. Use `headless.media.search` with `projectId` and `query` to reuse
-matching registered sources. For a new reel call `headless.project.create`
+matching registered sources. For a new cut from that footage, pass
+`guided.sources` to `headless.rough-cut.preview` as
+`{projectId, expectedRevision, queries}`. Use the full search revision and
+one confirmed media ID per video. Check the returned discovery scope and shot
+provenance. If the response gives `next.action`, stop for clarification.
+Refresh stale revisions, ask which duplicate ID to use, and confirm missing
+or inaccessible files before registering any newly authorized paths.
+Never widen the search or connect to Final Cut for project footage.
+
+Use `editor.native.media.search` only when the user explicitly needs live Browser
+identity and the native gates pass. Project IDs and filenames cannot replace
+live handles or establish timeline occurrence identity.
+
+For a new reel from unregistered files call `headless.project.create`
 with fresh IDs and a current timestamp, for example:
 
 ```json
