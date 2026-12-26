@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { sep } from 'node:path';
 
@@ -34,6 +35,18 @@ export async function probeVisual(call, projectId, mediaId, sourceDigest) {
     && analysis.sourceIdentity.duration === 2 && revision?.id && Number.isSafeInteger(revision.sequence)
     && proof?.visualDigest && !/fixture|mock|testkit/i.test(proof.analyzer?.provider)
     && proof.visualDigest === visualDigest(analysis) && analysis.visual.scenes.some(bounded));
+  function supported(shot) {
+    const evidence = shot?.visualEvidence;
+    const observations = evidence?.kind === 'scene' ? analysis.visual.scenes
+      : evidence?.kind === 'subject' ? analysis.visual.subjects : [];
+    return shot?.sourceIdentity && sameMediaSourceIdentity(shot.sourceIdentity, analysis.sourceIdentity)
+      && bounded(shot.range) && Number.isFinite(shot.confidence) && shot.confidence > 0 && shot.confidence <= 1
+      && typeof evidence?.id === 'string' && evidence.id.trim().length > 0
+      && evidence.confidence === shot.confidence && isDeepStrictEqual(evidence.analyzer, proof.analyzer)
+      && observations.some(item => item.id === evidence.id && item.label === evidence.label
+        && item.confidence === evidence.confidence && bounded(item)
+        && item.start <= shot.range.start && shot.range.end <= item.end);
+  }
   return {
     analysis: verified,
     visualReview: source?.mediaId === mediaId && source.audio === 'absent' && source.visual === 'analyzed'
@@ -41,10 +54,6 @@ export async function probeVisual(call, projectId, mediaId, sourceDigest) {
       && Array.isArray(review.candidates) && !review.candidates.length
       && Array.isArray(review.plan?.shots) && !review.plan.shots.length,
     planning: verified && Array.isArray(ordinary?.shots) && ordinary.shots.length > 0
-      && ordinary.shots.every(shot => shot?.sourceIdentity
-        && sameMediaSourceIdentity(shot.sourceIdentity, analysis.sourceIdentity)
-        && Number.isFinite(shot.confidence) && shot.confidence > 0 && shot.confidence <= 1
-        && bounded(shot.range) && analysis.visual.scenes.some(scene =>
-          bounded(scene) && scene.start <= shot.range.start && shot.range.end <= scene.end)),
+      && ordinary.shots.every(supported),
   };
 }
