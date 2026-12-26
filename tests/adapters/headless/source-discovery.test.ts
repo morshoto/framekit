@@ -130,3 +130,40 @@ test("source identity cannot be borrowed by a playlist referencing other local b
   await writeFile(list, "ffconcat version 1.0\nfile source.mp4\nduration 2\n");
   await assert.rejects(discoverSourceIntervals(await identity(list)), /MEDIA_PROBE_FAILED/);
 });
+
+async function matroska(t: TestContext, ...args: string[]) {
+  const directory = await mkdtemp(join(tmpdir(), "visual-timing-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, "timing.mkv");
+  await promisify(execFile)(process.env.FFMPEG_BIN || "ffmpeg", [
+    "-v", "error", "-f", "lavfi", "-i", hold, ...args, "-c:v", "libx264", "-threads", "1", path,
+  ]);
+  return identity(path);
+}
+
+test("long audio cannot extend a two-second Matroska video", async (t) => {
+  const source = await matroska(t, "-f", "lavfi", "-i", "anullsrc=r=8000:cl=mono:d=60");
+  const result = await discoverSourceIntervals(source, { maxFrames: 20 });
+  assert.equal(result.metadata.durationTicks, 2000);
+  assert.equal(result.status, "complete");
+  assert.equal(result.coverage.frames, 20);
+});
+
+test("reordered VFR frames span to the next PTS and retain cuts", async (t) => {
+  const source = await matroska(t, "-vf",
+    "drawbox=color=white:t=fill:enable='gte(n,14)',select='lt(n,10)+not(mod(n,2))'", "-fps_mode", "vfr", "-bf", "2");
+  const result = await discoverSourceIntervals(source);
+  assert.deepEqual(result.coverage, { frames: 15, ranges: [{ start: 0, end: 1900 }] });
+  assert.deepEqual(result.intervals.filter(i => i.cut).map(i => i.start), [1400]);
+});
+
+test("a small one-frame excursion gets its own image between quiet holds", async (t) => {
+  const source = await fixture(t, "color=white:s=96x64:r=10:d=2", "-vf",
+    "drawbox=w=8:h=8:color=black:t=fill:enable='eq(n,15)'");
+  const result = await discoverSourceIntervals(source);
+  const ticks = result.metadata.durationTicks / 20;
+  const action = result.intervals.find(i => i.start === 15 * ticks);
+  assert.ok(action && action.motion > 0.002 && action.motion < 0.015 && !action.cut);
+  assert.ok(result.frames.some(f => f.id === action.frameId && f.start === 15 * ticks));
+  assert.ok(result.intervals[0]?.frozen && result.intervals.at(-1)?.frozen);
+});
