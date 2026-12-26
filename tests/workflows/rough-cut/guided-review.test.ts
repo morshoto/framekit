@@ -77,7 +77,7 @@ test("long briefs yield replayable review arguments including late actions", asy
   const { preview, call } = await fresh(t, "agent", false, "grind ".repeat(40) + "pour");
   const { tool, arguments: args } = preview.analysis[0].review;
   const page = await call(tool, args);
-  assert.deepEqual(page.missingActions, ["grind", "pour"]);
+  assert.deepEqual(args.frameReview.actions, ["grind", "pour"]);
   assert.ok(page.frames.length);
 });
 

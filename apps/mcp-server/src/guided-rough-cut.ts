@@ -1,4 +1,4 @@
-import { registeredVideo, type FrameReviews } from "./frame-review.js";
+import { frameReviewSchema, registeredVideo, type FrameReviews } from "./frame-review.js";
 import { deliveryGuidance } from "./tools/delivery-guidance.js";
 import { isDeepStrictEqual } from "node:util";
 import { FINAL_CUT_PUBLISH_READBACK_CHECKS, type FinalCutProjectPublishJob } from "@framekit/final-cut";
@@ -14,7 +14,7 @@ import { projectSnapshotFromTimelineIr } from "./headless-project-snapshot.js";
 const path = z.string().min(1).refine(isAbsolute, "Use an absolute local path");
 export const guidedSchema = z.object({
   brief: z.string().trim().min(1),
-  actions: z.array(z.string().trim().min(1).max(120)).min(1).max(100).optional(),
+  actions: frameReviewSchema.shape.actions.optional(),
   name: z.string().trim().min(1),
   sources: z.union([
     z.array(path).min(1).max(100).describe("Authorized local video files or folders. Only direct video children are discovered."),
@@ -109,7 +109,8 @@ export async function prepareGuidedCut(input: z.output<typeof guidedSchema>, pro
     project = registration.project;
   }
   const snapshot = projectSnapshotFromTimelineIr(project.timeline);
-  const actions = input.actions ?? [input.brief];
+  const actions = input.actions ?? [...new Set(input.brief.toLowerCase().split(/\s+/u))];
+  const reviewActions = frameReviewSchema.shape.actions.safeParse(actions);
   const analysis = [];
   for (const media of snapshot.media) {
     const target = { projectId, expectedRevision: snapshot.revision, mediaId: media.mediaId };
@@ -126,8 +127,9 @@ export async function prepareGuidedCut(input: z.output<typeof guidedSchema>, pro
         const evidence = await frames.evidence(target, signal);
         const { status, coverage, limitations, metadata: { timebase } } = evidence;
         analysis.push({ mediaId: media.mediaId, provider: "ffmpeg", outcomes, status, coverage, timebase, limitations,
-          candidates: evidence.frames.length, review: { tool: "rough-cut.plan", arguments: { projectId,
-            frameReview: { expectedRevision: snapshot.revision, mediaId: media.mediaId, actions } } } });
+          candidates: evidence.frames.length, ...(reviewActions.success ? { review: { tool: "rough-cut.plan", arguments: { projectId,
+            frameReview: { expectedRevision: snapshot.revision, mediaId: media.mediaId, actions: reviewActions.data } } } }
+            : { nextAction: "Specify guided.actions with up to 100 action labels of at most 120 characters each to request frame review." }) });
       } catch (error) {
         signal.throwIfAborted();
         const code = error instanceof Error ? error.message.split(":")[0] : "";
