@@ -9,6 +9,8 @@ const timeLimit = 30_000;
 const stillThreshold = 0.002;
 
 interface DiscoveryOptions {
+  /** First-video-relative seconds. Issue only the displayed frame containing this instant. */
+  targetSeconds?: number;
   maxFrames?: number;
   timeoutMs?: number;
   signal?: AbortSignal;
@@ -249,7 +251,17 @@ export async function discoverSourceIntervals(source: MediaSourceIdentity, optio
   if (!video) limitations.push("No video stream available.");
   else {
     const tick = ratio(video.time_base);
-    const windows = schedule(starts, tick, maxFrames);
+    const target = options.targetSeconds;
+    if (target !== undefined && (!Number.isFinite(target) || target < 0 || target >= metadata.durationTicks * tick)) {
+      throw new Error("INVALID_TARGET: choose a time within the video stream");
+    }
+    let targetIndex = -1;
+    if (target !== undefined) while (targetIndex + 1 < starts.length && starts[targetIndex + 1]! * tick <= target) targetIndex++;
+    const targetTick = starts[targetIndex];
+    if (target !== undefined && targetTick === undefined) throw new Error("INVALID_TARGET: no displayed frame");
+    if (targetTick !== undefined) provider.policy = `local-target-v1-${targetTick}`;
+    const windows = targetTick === undefined ? schedule(starts, tick, maxFrames)
+      : [{ offset: starts[Math.max(0, targetIndex - 1)]! * tick, size: 2 }];
     for (const { offset, size } of windows) {
       options.signal?.throwIfAborted();
       if (deadline.aborted) break;
@@ -266,7 +278,8 @@ export async function discoverSourceIntervals(source: MediaSourceIdentity, optio
         ], { encoding: "buffer", signal, killSignal: "SIGKILL", maxBuffer: size * 128 * 1024 + 65536 });
         const log = output.stderr.toString();
         provider.version = /^ffmpeg version ([\w.+-]+)/m.exec(log)?.[1] ?? "unknown";
-        decoded.push(...samples(output.stdout, log, video, metadata.durationTicks, size, starts));
+        const measured = samples(output.stdout, log, video, metadata.durationTicks, size, starts);
+        decoded.push(...measured.filter(frame => targetTick === undefined || frame.start === targetTick));
       } catch (error) {
         options.signal?.throwIfAborted();
         if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) throw new Error("DEPENDENCY_MISSING: install ffmpeg on PATH");
