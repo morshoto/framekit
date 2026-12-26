@@ -3075,7 +3075,9 @@
   "recordedAtCommit": "37a92fa1",
   "addedTestNames": {
     "tests/integration/package-distribution.test.ts": [
-      "\"clean npm first edit verifies media, approval and handoff\""
+      "\"clean npm first edit verifies media, approval and handoff\"",
+      "\"the npm archive preserves the scoped grant and upstream license verbatim\"",
+      "\"English and Japanese examples distinguish source offers and editing outputs\""
     ],
     "tests/integration/connection.test.ts": [
       "\"background reconnect checks recovery before probing the bridge\""

@@ -1,0 +1,40 @@
+Framekit
+Copyright (C) 2026 Shoto (morshoto)
+
+The original Framekit code listed below is free software under the GNU
+Affero General Public License, version 3 only (AGPL-3.0-only). See LICENSE.
+It is distributed in the hope that it will be useful, WITHOUT ANY WARRANTY,
+including the implied warranties of MERCHANTABILITY or FITNESS FOR A
+PARTICULAR PURPOSE.
+
+Scope by repository path (including compiled forms)
+  packages/runtime/ (including timeline), packages/headless-application/,
+  packages/testkit/, apps/cli/, apps/mcp-server/ (including runtime wrappers),
+  bin/, adapters/headless/typescript/, adapters/final-cut/typescript/
+  (including the fcpxml export), examples/first-edit/*.mjs, scripts/build/,
+  scripts/write-package-build-identity.ts, scripts/mcpb/, root package.json,
+  tsconfig*.json, pnpm-workspace.yaml, pnpm-lock.yaml and original test code
+  under tests/ and scripts/test-suites.mjs.
+
+Exceptions take priority
+  * examples/first-edit/manifest.json records provenance for the CC0 sample
+    (apps/docs/public/images/first-video-cc0-output.mp4, packaged as
+    first-edit/sample.mp4). See https://creativecommons.org/publicdomain/zero/1.0/
+  * tests/fixtures/fonts/ retains its Adobe attribution and SIL OFL 1.1
+    (README.md and OFL.txt). Other third-party materials, dependencies and
+    their notices retain their own terms, including bundled MCP SDK code
+    (see THIRD-PARTY-NOTICES.txt in the MCPB).
+  * No grant here for other paths, including adapters/final-cut/swift-bridge/,
+    Apple SDKs, external tools, plugins/, documentation, artwork, logos,
+    benchmark data or other sample media. No trademark license is granted.
+    Prior releases and grants are unchanged.
+
+Source for official builds
+  Read commit from dist-package/apps/mcp-server/src/build-identity.json
+  (MCPB: server/build-identity.json). Replace COMMIT in
+  https://github.com/morshoto/framekit/tree/COMMIT with that full revision.
+  Clone https://github.com/morshoto/framekit.git and run git checkout --detach
+  COMMIT. Use the Node version in .node-version and pnpm in package.json.
+  Run pnpm install --frozen-lockfile then pnpm run build:package.
+  For the desktop bundle also run node scripts/mcpb/check.mjs.
+  Modified deployments must supply their own matching source where required.

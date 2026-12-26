@@ -4,6 +4,7 @@
   "version": "0.3.4",
   "packageManager": "pnpm@12.18.0",
   "private": false,
+  "license": "AGPL-3.0-only",
   "type": "module",
   "description": "Agentic video editing runtime and MCP server for Final Cut Pro",
   "repository": {
@@ -12,7 +13,8 @@
   },
   "files": [
     "bin",
-    "dist-package"
+    "dist-package",
+    "NOTICE"
   ],
   "bin": {
     "framekit": "./bin/framekit.mjs"
