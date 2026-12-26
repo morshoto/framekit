@@ -790,6 +790,18 @@ images sample the actual output, but do not show motion, audio, all frames or
 native Final Cut behavior. Extraction verifies the presentation timestamp of
 the frame containing each requested time and fails if it cannot be established.
 
+Ordinary `rough-cut.plan` uses indexed evidence. It prefers dialogue when
+available. Use `capabilities: ["visual"]`, a scene, subject or motion filter,
+or a query matching a timed visual label to find visual shots. Adjacent
+observations stay separate even when their usable coverage merges. Visual
+and speech ranges are source-relative and clipped to the requested interval. Inspect
+`shots[].visualEvidence` for the observation ID, analyzer and confidence
+(`null` when unknown). A filename can retrieve media in `media.index` but
+cannot confirm an action. A full-source fallback has zero confidence and
+no matched properties. Check `candidateDiagnostics` for rejection counts,
+the candidate count before `maxShots` and actions lacking timed support.
+
+
 When ordinary `rough-cut.plan` returns no shots, check `diagnostics.cause`,
 `missingEvidence` and `nextAction`. Check the project and registered video
 first. If a filter removed the indexed footage, broaden the query. For stale

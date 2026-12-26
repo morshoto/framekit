@@ -145,6 +145,7 @@ export interface MediaSemanticDescription {
 }
 
 export interface MediaIndexEntry {
+  visual?: Pick<VisualAnalysis, "scenes" | "subjects">;
   sourceIdentity: MediaSourceIdentity;
   semantic: MediaSemanticDescription;
   analysis: MediaAnalysisStatus[];
@@ -177,6 +178,13 @@ export interface RoughCutShot {
   matchedProperties: string[];
   rationale: string;
   evidence?: RoughCutSpeechEvidence;
+  visualEvidence?: {
+    kind: "scene" | "subject";
+    id: string;
+    label?: string;
+    confidence: number | null;
+    analyzer: AnalyzerDescriptor & Partial<VisualAnalyzerIdentity>;
+  };
 }
 
 export interface RoughCutSpeechEvidence {
@@ -212,6 +220,14 @@ export interface EmptyPlanDiagnostics {
 
 export interface RoughCutPlan {
   diagnostics?: EmptyPlanDiagnostics;
+  candidateDiagnostics?: {
+    inputCount: number;
+    indexedCount: number;
+    filteredCount: number;
+    candidateCount: number;
+    rejected: { audioOnly: number; retrievalOnly: number; noRange: number; duplicate: number; noMatch: number; stale: number };
+    missingActions: string[];
+  };
   planner: {
     id: string;
     version: number;
@@ -412,20 +428,16 @@ export interface AudioMeasurement {
   invalidReason?: string;
 }
 
-export interface VisualScene {
+export interface VisualScene extends TimeRange {
   id: string;
-  start: number;
-  end: number;
   label?: string;
   confidence?: number;
 }
 
-export interface VisualSubject {
+export interface VisualSubject extends Partial<TimeRange> {
   id: string;
   label: string;
   confidence: number;
-  start?: number;
-  end?: number;
 }
 
 export interface VisualKeyframe {
