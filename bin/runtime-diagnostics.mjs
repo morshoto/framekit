@@ -249,7 +249,13 @@ export async function runRuntimeDoctor(args) {
       return check(`${key}-analyzer`, false, "unavailable", "ANALYZER_NOT_CONFIGURED", `Set ${variable} if you need this optional provider.`);
     }
     // Discovery only. A configured executable does not prove model or stream availability.
-    if (await discoverExecutable(command) === "UNAVAILABLE") {
+    const discovery = await discoverExecutable(command);
+    if (discovery === "DISCOVERY_LIMIT") {
+      readiness[key] = "discovery_limit";
+      return check(`${key}-analyzer`, false, "unavailable", "ANALYZER_DISCOVERY_LIMIT",
+        `Set ${variable} to an absolute executable path or move its directory earlier on PATH.`);
+    }
+    if (discovery !== "FOUND") {
       readiness[key] = "dependency_missing";
       return check(`${key}-analyzer`, false, "unavailable", "ANALYZER_DEPENDENCY_MISSING", `Check the executable configured by ${variable}.`);
     }

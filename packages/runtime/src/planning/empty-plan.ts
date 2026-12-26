@@ -29,7 +29,11 @@ export function explainEmptyPlan(
       else if (configured[capability] && record) outcomes.add("failed");
       else outcomes.add(defaultState(capability));
     }
-    return outcomes.size > 1 ? "partial" : [...outcomes][0] ?? defaultState(capability);
+    if (outcomes.size < 2) return [...outcomes][0] ?? defaultState(capability);
+    if (outcomes.has("stale")) return "stale";
+    if (outcomes.has("analyzed") || outcomes.has("successful_empty") || outcomes.has("partial")) return "partial";
+    if (outcomes.has("configured")) return "configured";
+    return "failed";
   }
 
   function defaultState(capability: MediaAnalysisCapability): AnalysisOutcome {
