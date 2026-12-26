@@ -244,3 +244,14 @@ function allowsReadback(result: CallToolResult, jobId?: string) {
 export function withRecoveryDiagnostics(result: CallToolResult, snapshot: RecoverySnapshot): CallToolResult {
   return { ...result, _meta: { ...result._meta, "framekit/recoveryDiagnostics": diagnoseRecovery(snapshot, result) } };
 }
+
+// A saved offline job can be inspected without loading a receiver or
+// transferring verification ownership to a new MCP client.
+export function passiveDeliveryReport(attempt: NonNullable<RecoverySnapshot["attempt"]>,
+  records: Pick<RecoverySnapshot, "search" | "publish">) {
+  const { jobId, operationId, attemptId } = attempt;
+  const diagnostics = diagnoseRecovery({
+    search: records.search, publish: records.publish, attempt, jobId, operationId, attemptId, owner: "previous-process",
+  });
+  return { attempt, diagnostics, capabilities: { inspect: "ready", nativeDelivery: "blocked" } } as const;
+}
