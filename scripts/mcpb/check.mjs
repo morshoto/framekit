@@ -9,7 +9,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { buildBundle, inspectText, verifyDependencyNotices } from "./build.mjs";
 
 const read = path => JSON.parse(readFileSync(path, "utf8"));
-const { version, engines } = read("package.json");
+const { version, engines, license } = read("package.json");
 const home = mkdtempSync(join(tmpdir(), "framekit mcpb "));
 const install = join(home, "extension");
 const media = join(home, "untouched.mov");
@@ -33,6 +33,10 @@ try {
   const manifest = read(join(install, "manifest.json"));
   assert.equal(manifest.manifest_version, "0.3");
   assert.equal(manifest.version, version);
+  assert.ok(license && manifest.license === license, "MCPB: missing or stale manifest license");
+  assert.equal(read(join(install, "server/package.json")).license, license, "MCPB: server license");
+  const source = read(join(install, "server/build-identity.json")).commit;
+  assert.equal(manifest.homepage, "https://github.com/morshoto/framekit/tree/" + source, "MCPB: source revision");
   assert.deepEqual(manifest.compatibility, { platforms: ["darwin"], runtimes: engines });
   assert.match(manifest.description, /local files/);
   assert.equal(manifest.tools_generated, true);
