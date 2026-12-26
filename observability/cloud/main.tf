@@ -76,10 +76,24 @@ resource "google_logging_project_exclusion" "telemetry" {
   depends_on  = [google_project_service.telemetry]
 }
 
+# This permission boundary is the dedicated project and its metrics scope.
+resource "google_project_iam_custom_role" "reader" {
+  count   = var.environment == "staging" ? 1 : 0
+  project = local.project_id
+  role_id = "framekitAggregateReader"
+  title   = "Framekit staging dashboard reader"
+  permissions = [
+    "monitoring.dashboards.get", "monitoring.dashboards.list", "monitoring.timeSeries.list",
+    "monitoring.metricDescriptors.get", "monitoring.metricDescriptors.list",
+    "monitoring.monitoredResourceDescriptors.get", "monitoring.monitoredResourceDescriptors.list"
+  ]
+  depends_on = [google_project_service.telemetry]
+}
+
 resource "google_project_iam_member" "monitoring_viewer" {
   for_each   = var.viewer_members
   project    = local.project_id
-  role       = "roles/monitoring.viewer"
+  role       = google_project_iam_custom_role.reader[0].name
   member     = each.value
   depends_on = [google_project_service.telemetry]
 }

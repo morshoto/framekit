@@ -23,7 +23,6 @@ variables {
   billing_account = "000000-000000-000000"
   region          = "us-central1"
   budget_units    = 10
-  viewer_members  = ["group:telemetry-readers@example.org"]
 }
 
 run "mock_deploy" {
