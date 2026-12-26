@@ -1,7 +1,25 @@
+import { createHash, randomUUID } from "node:crypto";
+import { z } from "zod/v4";
+import { revisionValueSchema } from "./revision-schema.js";
 import { isDeepStrictEqual } from "node:util";
-import { verifyLocalMediaSource, type MediaSourceIdentity, type VisualDiscovery } from "@framekit/runtime";
+import { VisualObservationService, verifyLocalMediaSource, type RoughCutPlan, type MediaSourceIdentity, type VisualDiscovery } from "@framekit/runtime";
 import type { HeadlessProjectWorkflow } from "@framekit/headless-application";
 import { projectSnapshotFromTimelineIr } from "./headless-project-snapshot.js";
+
+const bounds = { pageId: z.string().min(1), sourceDigest: z.string().min(1), frameId: z.string().min(1),
+  start: z.number().int().nonnegative(), end: z.number().int().positive() };
+export const frameReviewSchema = z.object({
+  expectedRevision: revisionValueSchema, mediaId: z.string().min(1),
+  actions: z.array(z.string().trim().min(1).max(120)).min(1).max(100),
+  cursor: z.uuid().optional().describe("Repeat the same request with nextCursor to continue the issued sampling within 15 minutes."),
+  targetSeconds: z.number().finite().nonnegative().optional().describe("Resample the displayed frame at this first-video-relative time."),
+  observation: z.union([
+    z.object({ ...bounds, kind: z.literal("interpretation"), label: z.string().trim().min(1).max(120), confidence: z.number().min(0).max(1) }).strict(),
+    z.object({ ...bounds, kind: z.literal("unknown"), confidence: z.null() }).strict(),
+  ]).optional().describe("Submit one issued frame with its exact half-open ticks, never the containing measurement interval."),
+  replan: z.literal(true).optional().describe("Review submitted labels without issuing images or editing. Pass reviewProposal to headless.rough-cut.preview."),
+}).strict();
+type FrameRequest = z.output<typeof frameReviewSchema>;
 
 type Evidence = VisualDiscovery & { limitations: string[] };
 export interface ReviewHost {
@@ -61,5 +79,100 @@ export class FrameReviews {
       }
     }
     return evidence;
+  }
+  private readonly pages = new Map<string, { key: string; offset: number; expires: number }>();
+  private readonly proposals = new Map<string, { projectId: string; sequenceId: string; plan: RoughCutPlan; expires: number }>();
+  private readonly reviewed = new Map<string, ReviewTarget[]>();
+
+  private service(target: ReviewTarget, signal: AbortSignal) {
+    const { directory, sharing, now } = this.host;
+    return new VisualObservationService({
+      directory, now,
+      load: async () => ({ projectId: target.projectId, revision: target.expectedRevision,
+        source: await registeredVideo(this.projects, target, signal), access: { kind: sharing, reviewerId: "framekit-mcp" } }),
+      discover: () => this.evidence(target, signal),
+    });
+  }
+
+  async review(projectId: string, input: FrameRequest, signal: AbortSignal) {
+    const { mediaId, expectedRevision, actions, targetSeconds, cursor, observation, replan } = input;
+    const target = { projectId, mediaId, expectedRevision, targetSeconds };
+    if ([cursor, observation, replan].filter(Boolean).length > 1) throw new Error("VISUAL_INVALID: choose page, submission or replan");
+    const now = this.host.now?.() ?? Date.now();
+    const prior = cursor ? this.pages.get(cursor) : undefined;
+    if (cursor && (!prior || prior.expires <= now)) throw new Error("VISUAL_EXPIRED: request a fresh first page");
+    const service = this.service(target, signal);
+    const scope = JSON.stringify([projectId, expectedRevision]);
+    if (observation || replan) {
+      const targets = [...(this.reviewed.get(scope) ?? [])];
+      if (!targets.some(item => isDeepStrictEqual(item, target))) targets.push(target);
+      if (targets.length > 128) throw new Error("VISUAL_LIMIT: use a smaller review set");
+      if (observation) await service.submit(observation);
+      if (!this.reviewed.has(scope) && this.reviewed.size >= 32) this.reviewed.delete(this.reviewed.keys().next().value!);
+      this.reviewed.set(scope, targets);
+      return { metadata: await this.plan(targets, actions, signal), images: [] };
+    }
+    const evidence = await this.evidence(target, signal);
+    const key = createHash("sha256").update(JSON.stringify([target, actions, this.host.sharing, evidence.sourceDigest,
+      evidence.provider, evidence.metadata, evidence.coverage, evidence.intervals])).digest("hex");
+    if (prior && prior.key !== key) throw new Error("VISUAL_STALE: review parameters or evidence changed");
+    if (!evidence.frames.length) return { metadata: { status: "unavailable", total: 0, frames: [],
+      coverage: evidence.coverage, limitations: evidence.limitations, missingActions: actions,
+      nextAction: "Check the video stream and FFmpeg, then request a specific targetSeconds." }, images: [] };
+    const offset = prior?.offset ?? 0;
+    const page = await service.issuePage(offset, 12);
+    signal.throwIfAborted();
+    const images = page.frames.flatMap(frame => frame.data ? [{ type: "image" as const, data: frame.data, mimeType: frame.mimeType }] : []);
+    const next = offset + page.frames.length;
+    const nextCursor = next < page.total ? randomUUID() : undefined;
+    if (nextCursor) {
+      if (this.pages.size >= 512) this.pages.delete(this.pages.keys().next().value!);
+      this.pages.set(nextCursor, { key, offset: next, expires: page.expiresAt });
+    }
+    return { metadata: { ...page, offset, nextCursor, limitations: evidence.limitations,
+      frames: page.frames.map(({ data: _data, ...frame }) => frame),
+      nextAction: images.length ? "Review these images in frame order or request targetSeconds. Submit exact frame bounds."
+        : "Inspect localFile under the state directory's visual-reviews folder. Record unknown when unsure." }, images };
+  }
+
+  private async plan(targets: ReviewTarget[], actions: string[], signal: AbortSignal) {
+    const { projectId, expectedRevision: revision } = targets[0]!;
+    const seen = new Set<string>();
+    const shots: Awaited<ReturnType<VisualObservationService["plan"]>>["shots"] = [];
+    const observations = [];
+    for (const target of targets) {
+      const result = await this.service(target, signal).plan(actions);
+      observations.push(...result.observations);
+      for (const shot of result.shots) {
+        const key = JSON.stringify([target.mediaId, shot.observation.frameId]);
+        if (!seen.has(key)) shots.push(shot);
+        seen.add(key);
+      }
+    }
+    shots.sort((a, b) => actions.indexOf(a.observation.label!) - actions.indexOf(b.observation.label!));
+    const missingActions = actions.filter(action => !shots.some(shot => shot.observation.label === action));
+    const warnings = ["Labels are interpretations of individual frames. Review timing and explicitly approve a separate preview before editing."];
+    const { timeline } = await this.projects.open(projectId);
+    signal.throwIfAborted();
+    if (!isDeepStrictEqual(timeline.revision, revision)) throw new Error("VISUAL_STALE: project changed during planning");
+    const reviewProposal = shots.length ? randomUUID() : undefined;
+    if (reviewProposal) {
+      const plan: RoughCutPlan = { planner: { id: "framekit.rough-cut", version: 1 }, revision,
+        query: { capabilities: ["visual"] }, warnings,
+        shots: shots.map(({ observation: _observation, ...shot }, index) => ({ ...shot, order: index + 1 })) };
+      if (this.proposals.size >= 32) this.proposals.delete(this.proposals.keys().next().value!);
+      this.proposals.set(reviewProposal, { projectId, sequenceId: timeline.sequence.id, plan, expires: (this.host.now?.() ?? Date.now()) + 900_000 });
+    }
+    return { revision, observations, missingActions, warnings, reviewProposal,
+      shots: shots.map(({ range, confidence, observation }) => ({ range, confidence, observation })),
+      nextAction: reviewProposal ? "Preview reviewProposal with render parameters. No edit is approved."
+        : "No confident matching frame. Review further pages, resample targetSeconds or change actions." };
+  }
+
+  proposal(id: string) {
+    const proposal = this.proposals.get(id);
+    if (!proposal || proposal.expires <= (this.host.now?.() ?? Date.now())) throw new Error("VISUAL_EXPIRED: replan reviewed frames");
+    const { projectId, sequenceId, plan } = proposal;
+    return { projectId, sequenceId, plan };
   }
 }

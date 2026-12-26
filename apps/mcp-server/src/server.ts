@@ -3,7 +3,7 @@ import { deliveryGuidance, PublishPreflightError, readinessGuidance, withDeliver
 import { localCapabilities } from "./workflow-capabilities.js";
 import { freshProjectReadiness, passiveWorkflow, recoveryBlocked } from "./fresh-project-readiness.js";
 import { revisionValueSchema } from "./revision-schema.js";
-import { FrameReviews, type ReviewHost } from "./frame-review.js";
+import { frameReviewSchema, FrameReviews, type ReviewHost } from "./frame-review.js";
 import { guidedSchema, prepareGuidedCut, publishProgress } from "./guided-rough-cut.js";
 import { prepareCaptionOperations } from "./caption-conflict.js";
 import { HeadlessSessionEvidenceLedger } from "./headless-session-evidence.js";
@@ -313,6 +313,7 @@ const timelineSemanticContextQuerySchema = z.object({
   expectedTarget: contextTargetSchema.optional(),
 }).strict();
 const roughCutPlanSchema = mediaIndexQuerySchema.extend({
+  frameReview: frameReviewSchema.optional().describe("With projectId, page registered video frames, submit interpretations or replan without editing."),
   visualReview: z.object({
     mediaIds: z.array(z.string().min(1)).min(1).max(12),
     actions: z.array(z.string().trim().min(1)).min(1).max(12),
@@ -2018,6 +2019,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   registerValidatedTool(server, "headless.rough-cut.preview", {
     description: "Start with guided for a brief and authorized footage. Use sources={projectId,expectedRevision,queries} for indexed project footage or an array of authorized local paths. Creates a fresh local project after source selection. Review shots, warnings, storyboard and outputs before approval. Or preview an existing digest-bound plan without changing its timeline.",
     inputSchema: z.union([z.object({ guided: guidedSchema }).strict(), headlessRoughCutRequestSchema,
+      headlessRoughCutRequestSchema.pick({ render: true, fcpxml: true }).extend({ reviewProposal: z.uuid() }).strict(),
       z.object({ storyboardCursor: z.uuid().describe("Resume the next 12 shots and titles using storyboard.nextCursor in this session within 15 minutes.") }).strict()]),
   }, async (input, extra) => {
     try {
@@ -2026,9 +2028,13 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       if ("storyboardCursor" in input && (!page || page.expiresAt <= Date.now())) {
         throw new Error("HEADLESS_STORYBOARD_EXPIRED: preview the plan again in this session");
       }
+      const proposal = "reviewProposal" in input ? frames?.proposal(input.reviewProposal) : undefined;
+      if ("reviewProposal" in input && !proposal) throw new Error("VISUAL_UNAVAILABLE: review frames first");
       const prepared = "guided" in input
         ? await prepareGuidedCut(input.guided, projects, runtime, extra.mcpReq.signal, frames)
-        : { request: page?.request ?? input as unknown as HeadlessRoughCutRequest };
+        : "reviewProposal" in input && proposal
+          ? { request: { ...proposal, render: input.render, fcpxml: input.fcpxml } as HeadlessRoughCutRequest }
+          : { request: page?.request ?? input as unknown as HeadlessRoughCutRequest };
       if ("next" in prepared) return jsonResult(prepared);
       const { request } = prepared;
       const preview = await projects.previewRoughCut(request, extra.mcpReq.signal, true, page);
@@ -2040,10 +2046,10 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
           offset: sheet.offset + sheet.samples.length, expiresAt: page?.expiresAt ?? Date.now() + 900_000 });
         Object.assign(sheet, { nextCursor });
       }
-      if ("guided" in input) {
+      if ("guided" in input || "reviewProposal" in input) {
         extra.mcpReq.signal.throwIfAborted();
         if (reviews.size >= 32) reviews.delete(reviews.keys().next().value!);
-        reviews.set(preview.planDigest, { request, targetLibraryPath: input.guided.targetLibraryPath });
+        reviews.set(preview.planDigest, { request, targetLibraryPath: "guided" in input ? input.guided.targetLibraryPath : undefined });
         Object.assign(preview, {
           projectId: request.projectId, sequenceId: request.sequenceId,
           ...("analysis" in prepared ? { analysis: prepared.analysis, verifiedContent: prepared.verifiedContent, missingActions: prepared.missingActions } : {}),
@@ -3319,8 +3325,19 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   registerValidatedTool(server, "rough-cut.plan", {
     description: "Create a deterministic, explainable, read-only shot plan from analyzed editor or named headless project media; does not mutate the timeline.",
     inputSchema: roughCutPlanSchema.shape,
-  }, async (request) => {
-    const { projectId, visualReview, ...planRequest } = request;
+  }, async (request, extra) => {
+    const { projectId, visualReview, frameReview, ...planRequest } = request;
+    if (frameReview) {
+      try {
+        if (!projectId || visualReview || Object.keys(planRequest).length) throw new Error("VISUAL_INVALID: use only projectId and frameReview");
+        if (!frames) throw new Error("VISUAL_UNAVAILABLE: configure the headless frame review provider");
+        const { metadata, images } = await frames.review(projectId, frameReview, extra.mcpReq.signal);
+        return { content: [{ type: "text" as const, text: JSON.stringify(metadata) }, ...images] };
+      } catch (error) {
+        extra.mcpReq.signal.throwIfAborted();
+        return sessionResult(async () => { throw error; });
+      }
+    }
     if (visualReview) return sessionResult(async () => {
       if (!projectId || Object.keys(planRequest).length) throw new Error("INVALID_VISUAL_REVIEW: use only projectId and visualReview");
       const projects = requireHeadlessProjects();
