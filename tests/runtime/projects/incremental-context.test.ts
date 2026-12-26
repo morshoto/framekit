@@ -12,6 +12,8 @@ function phase2Fixture() {
   const media: MediaContext = {
     mediaId: "media-1",
     source: "interview.mov",
+    sourceDigest: "sha256:interview",
+    duration: 10,
     speech: { words: [{ text: "hello", start: 0, end: 1, confidence: 0.99 }] },
     audio: { integratedLufs: -18, truePeakDb: -3, silenceMs: 120 },
     visual: {

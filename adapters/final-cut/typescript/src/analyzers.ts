@@ -61,6 +61,9 @@ export function createCommandAnalyzers(options: {
   audioCommand?: string;
   audioProviderVersion?: string;
   visualCommand?: string;
+  visualProviderVersion?: string;
+  visualModelIdentity?: string;
+  visualEnvironment?: Record<string, string | undefined>;
   metadataCommand?: string;
   timeoutMs?: number;
 }): {
@@ -91,7 +94,10 @@ export function createCommandAnalyzers(options: {
       }),
     } : {}),
     ...(options.audioCommand ? { audioAnalyzer: new CommandAudioAnalyzer({ command: options.audioCommand, timeoutMs: options.timeoutMs, providerVersion: options.audioProviderVersion }) } : {}),
-    ...(options.visualCommand ? { visualAnalyzer: new CommandVisualAnalyzer({ command: options.visualCommand, timeoutMs: options.timeoutMs }) } : {}),
+    ...(options.visualCommand ? { visualAnalyzer: new CommandVisualAnalyzer({
+      command: options.visualCommand, timeoutMs: options.timeoutMs, environment: options.visualEnvironment,
+      providerVersion: options.visualProviderVersion, modelIdentity: options.visualModelIdentity,
+    }) } : {}),
     ...(options.metadataCommand ? { metadataAnalyzer: new CommandMetadataAnalyzer({ command: options.metadataCommand, timeoutMs: options.timeoutMs }) } : {}),
   };
 }
@@ -169,9 +175,17 @@ export class CommandAudioAnalyzer implements AudioAnalyzer {
 }
 
 export class CommandVisualAnalyzer implements VisualAnalyzer {
-  public readonly descriptor = { id: "command.visual", provider: "command" };
+  public readonly descriptor;
 
-  public constructor(private readonly options: CommandAnalyzerOptions) {}
+  public constructor(private readonly options: CommandAnalyzerOptions) {
+    this.options = captureCommandOptions(options);
+    // Opaque commands without a pinned model and version can run but cannot prove reuse.
+    this.descriptor = { ...commandDescriptor(this.options, "visual"), samplingPolicy: "command-default", schemaVersion: 1 };
+  }
+
+  public async validateSource(input: AnalysisInput): Promise<void> {
+    await verifyAnalyzerSource(input.media, "visual", this.options.timeoutMs ?? 120_000);
+  }
 
   public async analyze(input: AnalysisInput, range?: TimeRange): Promise<VisualAnalysis> {
     return runCommand<VisualAnalysis>(this.options, { ...input, range }, "visual");
