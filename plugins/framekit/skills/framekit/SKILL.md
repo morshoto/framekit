@@ -59,6 +59,18 @@ Refresh stale revisions, ask which duplicate ID to use, and confirm missing
 or inaccessible files before registering any newly authorized paths.
 Never widen the search or connect to Final Cut for project footage.
 
+**Review silent footage.** Guided previews analyze registered videos first.
+Treat filename and whole-clip suggestions as unverified. Check missing actions,
+coverage and limitations. For each source follow its `analysis[].review` call to
+`rough-cut.plan` with `projectId` and `frameReview`. Repeat with `nextCursor` as
+`cursor` until exhausted. Use `targetSeconds` without a cursor to resample gaps.
+Respect local-only review. Never upload frames or guess what an unseen image shows.
+Submit an `observation` using the issued page, source digest, frame ID and
+exact frame ticks. Mark uncertainty as unknown. Use `replan: true` and send
+`reviewProposal` with render settings to `headless.rough-cut.preview`.
+Follow `storyboard.nextCursor` as `storyboardCursor` to review remaining shots
+and titles. Only a separate explicit approval authorizes execution.
+
 Use `editor.native.media.search` only when the user explicitly needs live Browser
 identity and the native gates pass. Project IDs and filenames cannot replace
 live handles or establish timeline occurrence identity.
@@ -86,8 +98,7 @@ with fresh IDs and a current timestamp, for example:
    actions call `rough-cut.plan` with `projectId` and `query: "grind pour"`.
    The planner matches individual query terms and ranks speech by hits.
    Check every intended source appears. Show source ranges, confidence,
-   rationale and speech/VAD evidence. If the pour is silent or missing, ask
-   for supported footage or revised intent. Never invent ranges or evidence.
+   rationale and speech/VAD evidence. For silent footage use frame review. Ask for revised intent if evidence is missing. Never invent ranges or evidence.
 3. Preserve shot identities and evidence when applying the requested order.
    Include requested title/music `operations` and set
    `sourceAudioPolicy: "preserve-and-mix"` when requested.

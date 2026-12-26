@@ -313,7 +313,7 @@ const timelineSemanticContextQuerySchema = z.object({
   expectedTarget: contextTargetSchema.optional(),
 }).strict();
 const roughCutPlanSchema = mediaIndexQuerySchema.extend({
-  frameReview: frameReviewSchema.optional().describe("With projectId, page registered video frames, submit interpretations or replan without editing."),
+  frameReview: frameReviewSchema.optional().describe("With projectId, follow nextCursor as cursor or resample targetSeconds. Use observation with issued frame bounds, then replan. Preview reviewProposal separately before approval."),
   visualReview: z.object({
     mediaIds: z.array(z.string().min(1)).min(1).max(12),
     actions: z.array(z.string().trim().min(1)).min(1).max(12),
@@ -2017,7 +2017,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   }>();
   const reviews = new Map<string, { request: HeadlessRoughCutRequest; targetLibraryPath?: string }>();
   registerValidatedTool(server, "headless.rough-cut.preview", {
-    description: "Start with guided for a brief and authorized footage. Use sources={projectId,expectedRevision,queries} for indexed project footage or an array of authorized local paths. Creates a fresh local project after source selection. Review shots, warnings, storyboard and outputs before approval. Or preview an existing digest-bound plan without changing its timeline.",
+    description: "Start with guided for a brief and authorized footage. Use sources={projectId,expectedRevision,queries} for indexed project footage or an array of authorized local paths. Creates a fresh local project after source selection. Check analysis and missingActions. Review all shots, warnings, storyboard pages and outputs before approval. Or preview an existing digest-bound plan without changing its timeline.",
     inputSchema: z.union([z.object({ guided: guidedSchema }).strict(), headlessRoughCutRequestSchema,
       headlessRoughCutRequestSchema.pick({ render: true, fcpxml: true }).extend({ reviewProposal: z.uuid() }).strict(),
       z.object({ storyboardCursor: z.uuid().describe("Resume the next 12 shots and titles using storyboard.nextCursor in this session within 15 minutes.") }).strict()]),
@@ -3323,8 +3323,11 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   });
 
   registerValidatedTool(server, "rough-cut.plan", {
-    description: "Create a deterministic, explainable, read-only shot plan from analyzed editor or named headless project media; does not mutate the timeline.",
-    inputSchema: roughCutPlanSchema.shape,
+    description: "Plan from analyzed editor or named headless project media. Use frameReview to inspect source images, submit one observation or replan without timeline edits.",
+    inputSchema: roughCutPlanSchema.meta({ examples: [roughCutPlanSchema.parse({
+      projectId: "coffee", frameReview: { mediaId: "camera-1", actions: ["grind", "pour"],
+        expectedRevision: { id: "registered", sequence: 1, timestamp: "2026-01-01T00:00:00Z" } },
+    })] }),
   }, async (request, extra) => {
     const { projectId, visualReview, frameReview, ...planRequest } = request;
     if (frameReview) {
