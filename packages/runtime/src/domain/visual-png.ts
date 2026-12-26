@@ -12,13 +12,18 @@ function checksum(bytes: Buffer) {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
+// Fixed-size ancillary chunks written by FFmpeg for color-tagged and HDR inputs.
+const metadataSizes = new Map<string, number>([
+  ["pHYs", 9], ["cICP", 4], ["cHRM", 32], ["gAMA", 4], ["sRGB", 1], ["mDCv", 24], ["cLLi", 8],
+]);
+
 /** Accept the bounded, non-interlaced 8-bit truecolor profile emitted by local discovery. */
 export function validVisualPng(bytes: Buffer): boolean {
   if (bytes.subarray(0, 8).toString("hex") !== "89504e470d0a1a0a") return false;
   const parts: Buffer[] = [];
   let stride = 0;
   let height = 0;
-  let density = false;
+  const metadata = new Set<string>();
   for (let pos = 8; pos + 12 <= bytes.length;) {
     const length = bytes.readUInt32BE(pos);
     const end = pos + 8 + length;
@@ -32,8 +37,10 @@ export function validVisualPng(bytes: Buffer): boolean {
       height = data.readUInt32BE(4);
       if (!width || !height || width > 240 || height > 160) return false;
       stride = 1 + width * (data[9] === 2 ? 3 : 4);
-    } else if (kind === "pHYs" && !density && !parts.length && length === 9 && data[8]! <= 1) {
-      density = true;
+    } else if (!parts.length && metadataSizes.get(kind) === length && !metadata.has(kind)) {
+      if ((kind === "pHYs" && data[8]! > 1) || (kind === "sRGB" && data[0]! > 3)
+        || (kind === "gAMA" && !data.readUInt32BE(0)) || (kind === "cICP" && data[3]! > 1)) return false;
+      metadata.add(kind);
     } else if (kind === "IDAT") {
       parts.push(data);
     } else if (kind === "IEND" && !length && end + 4 === bytes.length && parts.length) {
