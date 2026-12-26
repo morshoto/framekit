@@ -66,6 +66,7 @@ pnpm run check:docs
 
 - [日本語 Docs ソース](./apps/docs/content/docs/ja/introduction.mdx) / [英語 Docs ソース](./apps/docs/content/docs/en/introduction.mdx)（サイトの公開状況は別途管理）
 - [ドキュメント一覧](./docs/README.md)、[Getting started](./docs/getting-started.md)、[Architecture](./docs/architecture.md)、[Testing](./docs/testing.md)、[Release](./docs/release.md)
+- [名称・ロゴと出典の表示](./TRADEMARKS.md#日本語)
 
 公開向けの設定、コマンド、機能説明を変更する際は、両言語の README を併せて更新してください。
 
