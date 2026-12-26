@@ -1,3 +1,4 @@
+import { deliveryGuidance } from "./tools/delivery-guidance.js";
 import { isDeepStrictEqual } from "node:util";
 import { FINAL_CUT_PUBLISH_READBACK_CHECKS, type FinalCutProjectPublishJob } from "@framekit/final-cut";
 import { randomUUID } from "node:crypto";
@@ -86,6 +87,12 @@ export async function prepareGuidedCut(input: z.output<typeof guidedSchema>, pro
 export function publishProgress(job: Omit<FinalCutProjectPublishJob, "nextAction"> & {
   nextAction: FinalCutProjectPublishJob["nextAction"] | "inspect";
 }, expectedJobId: string) {
+  if (job.jobId && job.jobId !== expectedJobId) throw new Error("FINAL_CUT_PUBLISH_PROOF_INVALID: job identity mismatch. Do not redispatch.");
+  const guidance = deliveryGuidance(job);
+  if (guidance.nextAction === "inspect" && (job.nextAction === "retry" || job.nextAction === "confirm-verification"
+    || job.state === "verification-pending")) {
+    job = { ...job, nextAction: "inspect", retryable: false };
+  }
   if (!job.sourceTransactionId?.startsWith("headless-rough-cut:")) return job;
   const result = job.result;
   const readback = result?.semanticReadback;

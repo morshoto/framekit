@@ -1,3 +1,4 @@
+import { deliveryGuidance } from "../apps/mcp-server/src/tools/delivery-guidance.js";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -373,6 +374,20 @@ export function renderMcpToolsMdx(tools: readonly McpToolDocDefinition[], locale
       lines.push("```json");
       lines.push(JSON.stringify(example, null, 2));
       lines.push("```");
+      if (tool.name === "artifact.publish.execute") {
+        const jobId = "publish-job-example";
+        const examples = [
+          deliveryGuidance({ jobId, state: "awaiting-final-cut", nextAction: "retry", retryable: true,
+            reconciliation: { outcome: "pre-dispatch-rejected" } }),
+          deliveryGuidance({ jobId, state: "verification-pending", nextAction: "inspect" }, "FINAL_CUT_IMPORT_BLOCKED"),
+          deliveryGuidance({ jobId, delivery: { status: "dispatched" }, nextAction: "inspect" }, "FINAL_CUT_PUBLISH_OPEN_TIMEOUT"),
+          deliveryGuidance({ jobId, delivery: { status: "dispatched" }, state: "verification-pending", nextAction: "confirm-verification" }),
+        ];
+        lines.push("", isJa
+          ? "配信時の応答メタデータの例です。再試行には前提条件の再確認と新たな承認が必要です。送信が不明または受理済みの場合は再インポートせず、状態を確認してください。confirm-verification の場合のみ、別途承認を得て同じジョブの読み戻しを行えます。"
+          : "Redacted delivery metadata examples. Recheck all prerequisites and obtain fresh approval before a corrected retry. If dispatch is unknown or acknowledged, inspect status without importing again. Only confirm-verification permits separately approved readback of the same job.",
+          "", "```json", JSON.stringify(examples.map(value => ({ _meta: { "framekit/delivery": value } })), null, 2), "```");
+      }
     }
   }
 

@@ -1542,12 +1542,14 @@ test("publish reservation excludes edits and permits verification of only the sa
       await verification;
       return observed;
     };
-    const status = JSON.parse(textFrom(await client.callTool({ name: "artifact.publish.status", arguments: { jobId: "publish-job-1" } })));
+    const statusResponse = await client.callTool({ name: "artifact.publish.status", arguments: { jobId: "publish-job-1" } });
+    const status = JSON.parse(textFrom(statusResponse));
     const verified = await verification;
     assert.ok(verified);
     assert.equal(verified.isError ?? false, false, textFrom(verified));
     const result = JSON.parse(textFrom(verified));
-    assert.equal(deliveryMetadata(verified)?.verificationRequired, false);
+    assert.equal(deliveryMetadata(verified).verificationRequired, false);
+    assert.deepEqual(deliveryMetadata(verified), deliveryMetadata(statusResponse));
     assert.equal(result.nextAction, "none");
     assert.equal(result.retryable, false);
     assert.equal(result.recoveryReservation.reason, "native-quiescence-unproven");
@@ -1662,6 +1664,7 @@ test("disabled built-in publisher returns a safe pre-dispatch retry", async () =
     assert.equal(result.nextAction, "retry");
     assert.equal(result.retryable, true);
     const status = await client.callTool({ name: "artifact.publish.status", arguments: { jobId: job.jobId } });
+    assert.equal(deliveryMetadata(status).retryScope, "same-job-after-gates");
     assert.deepEqual(JSON.parse(textFrom(status)), result);
     assert.equal(result.recoveryReservation, undefined);
     await guard.assertClear();
@@ -2550,6 +2553,7 @@ test("built-in publisher without live state returns a safe pre-dispatch retry", 
     assert.equal(result.nextAction, "retry");
     assert.equal(result.retryable, true);
     const status = await client.callTool({ name: "artifact.publish.status", arguments: { jobId: job.jobId } });
+    assert.equal(deliveryMetadata(status).retryScope, "same-job-after-gates");
     assert.deepEqual(JSON.parse(textFrom(status)), result);
     assert.equal(result.error.code, "FINAL_CUT_PUBLISH_VERIFICATION_UNAVAILABLE");
     assert.equal(result.recoveryReservation, undefined);
@@ -2961,7 +2965,7 @@ test("guided native progress requires matching semantic readback and never repea
       assert.equal(id, job.jobId);
       assert.equal(confirm, true);
       if (++attempts === 1) return { jobId: id, sourceTransactionId, state: "awaiting-final-cut",
-        nextAction: "retry", retryable: true, error: { message: "Start Final Cut Pro" } };
+        nextAction: "retry", retryable: true, reconciliation: { outcome: "pre-dispatch-rejected" }, error: { message: "Start Final Cut Pro" } };
       if (!verify) imports++;
       return job;
     },
@@ -3095,7 +3099,10 @@ for (const scenario of ["unavailable", "delivered", "unopened"]) {
     assert.equal(result.retryable, false);
     for (const owner of [true, false]) {
       const session = owner ? client : (await start()).client;
-      const status = JSON.parse(textFrom(await session.callTool({ name: "artifact.publish.status", arguments: { jobId } })));
+      const observation = await session.callTool({ name: "artifact.publish.status", arguments: { jobId } });
+      const status = JSON.parse(textFrom(observation));
+      assert.equal(deliveryMetadata(observation).nextAction, owner ? action : "inspect");
+      assert.equal(deliveryMetadata(observation).retryScope, "observation-only");
       const evidence = JSON.parse(textFrom(await session.callTool({ name: "editor.native.recovery.evidence.inspect", arguments: {} })));
       assert.deepEqual(evidence.safeNextActions, ["inspect", "retain-reservation"]);
       assert.equal(evidence.dispatchState, "possibly-dispatched");
@@ -3166,6 +3173,10 @@ for (const scenario of ["disconnect", "cancel", "delayed", "dialog", "opening", 
       controller.abort();
       await assert.rejects(pending);
     }
+    const invalid = await client.callTool({ name: request.name, arguments: { jobId, confirm: false } });
+    assert.equal(deliveryMetadata(invalid).jobId, jobId);
+    assert.equal(deliveryMetadata(invalid).retryScope, "observation-only");
+    assert.equal((invalid._meta?.["framekit/recovery"] as { retry: string }).retry, "never");
     const early = await status();
     release.resolve();
     await settled.promise;

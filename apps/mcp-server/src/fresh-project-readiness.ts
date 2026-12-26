@@ -1,3 +1,4 @@
+import { readinessGuidance } from "./tools/delivery-guidance.js";
 import { inspectFreshLibraryDestination } from "@framekit/final-cut";
 import type { BuildAlignmentReport } from "./build-alignment.js";
 import type { McpServerOptions } from "./server.js";
@@ -64,6 +65,7 @@ export async function freshProjectReadiness(
     operation: "createFreshProject",
     status: blocker ? "blocked" : reasons.length ? "unknown" : "ready",
     checks, buildAlignment, reasons,
+    ...(reasons.length ? { deliveryGuidance: readinessGuidance(retained) } : {}),
     nextAction: (blocker ?? reasons[0])?.message ?? "Prepare the approved artifact and review the publish preview before confirmation.",
     requiresPreparedArtifact: ["artifactDigest", "sourceTransactionId", "sourceMediaDigests", "targetLibraryUid"],
   };
