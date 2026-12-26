@@ -1494,3 +1494,45 @@ test("index publication recovers a dead owner without stealing a live lock", asy
   await pending;
   assert.equal((await store.list()).length, 2);
 });
+
+test("fresh unpinned analysis rejects observations outside declared coverage", async () => {
+  const { adapter } = semanticFixture();
+  for (const start of [0, 2, 5]) {
+    const runtime = new AgentVideoRuntime(adapter, { visualAnalyzer: { async analyze() {
+      return { ...await labeledVisual("pour").analyze(), observedRange: { start, end: start + 4 } };
+    } } });
+    const result = await runtime.understandMedia(visualId);
+    assert.equal(result.visual?.scenes[0]?.label, start === 0 ? "pour" : undefined);
+    assert.equal(result.analysis.find(item => item.capability === "visual")?.status, start === 0 ? "analyzed" : "unavailable");
+  }
+});
+
+test("provider drift during source validation aborts current and persisted reads", async () => {
+  for (const persisted of [true, false]) {
+    for (const plan of [true, false]) {
+      const { adapter } = semanticFixture();
+      const fake = labeledVisual("old");
+      const options = {
+        semanticMediaIndexStore: persisted ? new InMemorySemanticMediaIndexStore() : undefined,
+        visualAnalyzer: { ...fake, async validateSource() { fake.descriptor.model = "new"; } },
+      };
+      const runtime = new AgentVideoRuntime(adapter, options);
+      await runtime.understandMedia(visualId);
+      const reader = persisted ? new AgentVideoRuntime(adapter, options) : runtime;
+      const query = { scene: "old" };
+      await assert.rejects(plan ? reader.planRoughCut(query) : reader.indexMedia(query), /STALE_CONTEXT/);
+    }
+  }
+});
+
+test("orphaned semantic labels cannot supply shot ranges", async () => {
+  const { adapter } = semanticFixture();
+  const entry = await new AgentVideoRuntime(adapter, { visualAnalyzer: labeledVisual("old") }).understandMedia(visualId);
+  adapter.replaceMedia({ visual: undefined, metadata: undefined, analysis: undefined,
+    semantic: { ...entry.semantic, transcript: "retained words" } });
+  const runtime = new AgentVideoRuntime(adapter);
+  assert.equal((await runtime.planRoughCut({ scene: "old" })).shots.length, 0);
+  const [item] = await runtime.indexMedia({ query: "retained" });
+  assert.equal(item?.semantic.transcript, "retained words");
+  assert.deepEqual(item?.semantic.usableRanges, []);
+});
