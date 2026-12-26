@@ -212,7 +212,7 @@ test('release deployment starts only by dispatch from main', async () => {
 test('checked Linux and native artifacts gate deployment in the same run', async () => {
 	const workflow = await readFile(resolve(repository, '.github/workflows/release.yml'), 'utf8');
 	assert.match(workflow, /build-native:[\s\S]*?needs: \[resolve, swift-release-gate\]/);
-	assert.match(workflow, /deploy:[\s\S]*?needs: \[resolve, check-package, build-native, swift-release-gate\]/);
+	assert.match(workflow, /deploy:[\s\S]*?needs: \[resolve, check-package, build-native, swift-release-gate, attest-archives\]/);
 	assert.match(workflow, /check-package:[\s\S]*?needs: \[resolve, build-package\]/);
 	assert.match(workflow, /scan_sha: \$\{\{ needs\.resolve\.outputs\.sha \}\}/);
 	assert.match(workflow, /ref: \$\{\{ needs\.resolve\.outputs\.sha \}\}/);
@@ -925,7 +925,7 @@ test('Claude bundles require explicit full release authorization and public read
 	assert.match(consumer, /run: node scripts\/mcpb\/check.mjs/);
 	assert.match(workflow, /attach_mcpb:\s+description: [^\n]+\s+type: boolean\s+default: false/);
 	const steps = workflow.split(/\n +- (?:name|uses):/).filter(step => step.includes('candidate-mcpb-') || step.includes('mcpb/check') || step.includes('artifacts.mjs mcpb-'));
-	assert.equal(steps.length, 5);
+	assert.equal(steps.length, 6);
 	for (const step of steps) {
 		assert.match(step, /if: inputs.attach_mcpb && inputs.release_tag == needs.resolve.outputs.tag && needs.resolve.outputs.scope == 'full' && inputs.mode != 'publish-npm'/);
 	}

@@ -4046,6 +4046,24 @@
       "network": "none"
     },
     {
+      "path": "tests/tooling/ci/feature-parity.test.mjs",
+      "owner": "scripts",
+      "reviewed": true,
+      "tags": [
+        "unit",
+        "documentation"
+      ],
+      "evidence": "unit",
+      "dependsOn": [
+        "scripts"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/tooling/ci/filler-removal-ci.test.ts",
       "owner": "scripts",
       "tags": [
