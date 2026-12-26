@@ -223,3 +223,78 @@ test("a nonzero container start preserves the first and last video samples", asy
   const sparse = await discoverSourceIntervals(source, { maxFrames: 2 });
   assert.deepEqual(sparse.coverage, { frames: 2, ranges: [{ start: 0, end: 100 }, { start: 1900, end: 2000 }] });
 });
+
+test("registered local video supplies one observed frame and invalidates on replacement", async t => {
+  const { createLocalVisualObservationService } = await import("../../../adapters/headless/typescript/src/index.js");
+  const source = await fixture(t, hold);
+  const resource = { id: source.mediaId, name: "hold", mediaKind: "video" as const, sourceKind: "local-file" as const,
+    source: source.source, sourceDigest: source.sourceDigest,
+    metadata: { durationTime: { value: "2", timescale: "1" }, streams: [{ kind: "video" as const }] } };
+  const timeline = { project: { id: "example", name: "example" }, resources: [resource],
+    revision: { id: "one", sequence: 1, timestamp: "2026-01-01T00:00:00Z" } };
+  const service = createLocalVisualObservationService({
+    directory: source.source + ".reviews", mediaId: source.mediaId, loadTimeline: async () => timeline,
+    access: () => ({ kind: "agent", reviewerId: "test" }), discovery: { visualCommand: "" },
+  });
+  const page = await service.issuePage();
+  assert.ok(!JSON.stringify(page).includes(source.source));
+  const { id: frameId, start, end } = page.frames[0]!;
+  const input = { pageId: page.pageId, sourceDigest: source.sourceDigest, frameId, start, end,
+    kind: "interpretation", label: "hold", confidence: 0.8 };
+  const observation = await service.submit(input);
+  const plan = await service.plan(["hold"]);
+  assert.deepEqual(plan.shots[0]?.observation, observation);
+  const duration = plan.shots[0]!.range.durationTime!;
+  assert.equal(BigInt(duration.value) * 10n, BigInt(duration.timescale));
+  timeline.revision.sequence++;
+  await assert.rejects(service.submit(input), /VISUAL_STALE/);
+  timeline.resources.push(resource);
+  await assert.rejects(service.issuePage(), /VISUAL_INVALID/);
+  timeline.resources.pop();
+  await writeFile(source.source, "replaced");
+  await assert.rejects(service.plan(["hold"]), /MEDIA_CHANGED/);
+});
+
+test("planned source coordinates include video delay and cancel a common container origin", async t => {
+  const { createLocalVisualObservationService } = await import("../../../adapters/headless/typescript/src/index.js");
+  for (const delayed of [true, false]) {
+    const file = delayed ? await matroska(t, "-f", "lavfi", "-i", "anullsrc=r=8000:cl=mono:d=3",
+      "-vf", "setpts=PTS+5", "-c:a", "pcm_s16le") : await matroska(t, "-output_ts_offset", "1.9");
+    const service = createLocalVisualObservationService({
+      directory: file.source + ".reviews", mediaId: file.mediaId, discovery: { visualCommand: "" },
+      access: () => ({ kind: "agent", reviewerId: "reviewer" }),
+      loadTimeline: async () => ({ project: { id: "p", name: "p" },
+        revision: { id: "r", sequence: 1, timestamp: "2026-01-01T00:00:00Z" },
+        resources: [{ ...file, id: file.mediaId, name: "hold", mediaKind: "video", sourceKind: "local-file",
+          metadata: { durationTime: { value: "3", timescale: "1" }, streams: [{ kind: "video" }] } }] }),
+    });
+    const page = await service.issuePage();
+    const { id: frameId, start, end } = page.frames[0]!;
+    await service.submit({ pageId: page.pageId, sourceDigest: file.sourceDigest, frameId, start, end,
+      kind: "interpretation", label: "hold", confidence: 1 });
+    const { range, observation } = (await service.plan([])).shots[0]!;
+    const delay = delayed ? 500 : 0;
+    assert.equal(range.start, (start + delay) / 1000);
+    assert.equal(range.end, (end + delay) / 1000);
+    assert.equal(BigInt(range.startTime!.value) * 1000n, BigInt(start + delay) * BigInt(range.startTime!.timescale));
+    assert.equal(observation.start, start);
+    assert.equal(observation.containerStartMicros, delayed ? 0 : 1_900_000);
+  }
+});
+
+test("BT.709 color metadata survives discovery and review page validation", async t => {
+  const { VisualObservationService } = await import("@framekit/runtime");
+  const file = await fixture(t, "testsrc2=size=320x180:duration=1:rate=24", "-c:v", "libx264",
+    "-x264-params", "colorprim=bt709:transfer=bt709:colormatrix=bt709", "-an");
+  const discovery = await discoverSourceIntervals(file, { visualCommand: "" });
+  assert.equal(discovery.status, "complete");
+  const service = new VisualObservationService({
+    directory: file.source + ".reviews", discover: async () => discovery,
+    load: async () => ({ projectId: "p", revision: { id: "r", sequence: 1, timestamp: "2026-01-01T00:00:00Z" },
+      source: { ...file, mediaKind: "video", duration: 1 }, access: { kind: "agent", reviewerId: "test" } }),
+  });
+  const page = await service.issuePage();
+  assert.equal(page.total, discovery.frames.length);
+  assert.equal(page.frames[0]?.data, discovery.frames[0]?.data);
+  assert.equal(page.frames[0]?.id, discovery.frames[0]?.id);
+});
