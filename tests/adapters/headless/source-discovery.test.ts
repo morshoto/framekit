@@ -167,3 +167,27 @@ test("a small one-frame excursion gets its own image between quiet holds", async
   assert.ok(result.frames.some(f => f.id === action.frameId && f.start === 15 * ticks));
   assert.ok(result.intervals[0]?.frozen && result.intervals.at(-1)?.frozen);
 });
+
+test("a dense VFR tail retains the action six frames from EOF", async (t) => {
+  const source = await fixture(t, "color=black:s=96x64:r=30:d=60", "-vf",
+    "drawbox=color=white:t=fill:enable='eq(n,1794)',select='gte(t,55)+not(mod(n,30))'",
+    "-fps_mode", "vfr", "-bf", "0");
+  const result = await discoverSourceIntervals(source, { maxFrames: 120 });
+  const { timebase, durationTicks } = result.metadata;
+  assert.equal(result.status, "partial");
+  assert.ok(result.coverage.frames <= 120);
+  assert.equal(result.coverage.ranges.at(-1)?.end, durationTicks);
+  assert.ok(result.frames.some(f => f.start * Number(timebase.value) * 10 === 598 * Number(timebase.timescale)));
+});
+
+test("duration-less showinfo retains exact-budget frames and one-frame windows", async (t) => {
+  const source = await matroska(t);
+  const ffmpegPath = source.source + ".sh";
+  await writeFile(ffmpegPath, `#!/bin/sh
+{ "${process.env.FFMPEG_BIN || "ffmpeg"}" "$@" 2>&1 1>&3 | sed -E 's/ duration: *[0-9]+ duration_time:[^ ]+//g' >&2; } 3>&1
+`, { mode: 0o700 });
+  const full = await discoverSourceIntervals(source, { ffmpegPath, maxFrames: 20 });
+  assert.deepEqual(full.coverage, { frames: 20, ranges: [{ start: 0, end: 2000 }] });
+  const sparse = await discoverSourceIntervals(source, { ffmpegPath, maxFrames: 2 });
+  assert.deepEqual(sparse.coverage, { frames: 2, ranges: [{ start: 0, end: 100 }, { start: 1900, end: 2000 }] });
+});
