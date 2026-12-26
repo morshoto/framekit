@@ -1,6 +1,7 @@
+import { inspectRecord, inspectResume, inspectionOnly, resumeReference, resumeSchema, sameStoredJob } from "./publish-resume.js";
 import { deliveryGuidance, PublishPreflightError, readinessGuidance, withDelivery, type DeliveryGuidance } from "./tools/delivery-guidance.js";
 import { localCapabilities } from "./workflow-capabilities.js";
-import { freshProjectReadiness, recoveryBlocked } from "./fresh-project-readiness.js";
+import { freshProjectReadiness, passiveWorkflow, recoveryBlocked } from "./fresh-project-readiness.js";
 import { revisionValueSchema } from "./revision-schema.js";
 import { guidedSchema, prepareGuidedCut, publishProgress } from "./guided-rough-cut.js";
 import { prepareCaptionOperations } from "./caption-conflict.js";
@@ -58,6 +59,7 @@ import {
   type FinalCutProjectPublishJobState,
   type FinalCutProjectPublishJob,
   type FinalCutProjectPublishReadiness,
+  durablePublishJob,
   FinalCutProjectPublisher,
   FinalCutNativeAutomationAdapter,
   disabledNativeFocusContext,
@@ -1098,6 +1100,7 @@ export interface NativeHandoffReadiness {
 }
 
 export interface McpServerOptions {
+  inspectPublishRecord?: (jobId: string) => Promise<FinalCutProjectPublishJob>;
   inspectConsole?: () => Promise<"locked" | "unlocked" | "unknown">;
   processMode?: CapabilityProcessMode;
   connectionStatus?: () => McpConnectionStatus | undefined | Promise<McpConnectionStatus | undefined>;
@@ -1151,6 +1154,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
         : {}),
     };
   }
+  let verifyOwned: ReturnType<typeof withPublishRecoveryGuard<FinalCutProjectPublisher>>["verifyOwned"] | undefined;
   const publishRouteIsGuarded = Boolean(options.canonicalRecovery && options.projectPublisher);
   if (options.canonicalRecovery) {
     const recovery = options.canonicalRecovery;
@@ -1173,17 +1177,18 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       ...(options.nativeOperationSession
         ? { nativeOperationSession: withRecoveryCheckpointGuard(options.nativeOperationSession, recovery, ["status", "cancel"]) }
         : {}),
-      ...(options.projectPublisher
-        ? { projectPublisher: withPublishRecoveryGuard(options.projectPublisher, recovery, async (publisher, property) => {
-            if (property === "executePublishJob") {
-              if (publisher.isAvailable() && requiresHeadedPublishingRoute(publisher)) await requireEditingRoute(runtime, options, "timeline.publish.new-project");
-            } else {
-              if (!publisher.isAvailable()) throw new Error("CAPABILITY_UNAVAILABLE: Final Cut project publishing requires FRAMEKIT_FCPXML_PATH, native writes, live project verification, and a target-binding provider");
-              if (requiresHeadedPublishingRoute(publisher)) await requireEditingRoute(runtime, options, "timeline.publish.new-project");
-            }
-          }, options.publishPreflight) }
-        : {}),
     };
+    if (options.projectPublisher) {
+      const guarded = withPublishRecoveryGuard(options.projectPublisher, recovery, async (publisher, property) => {
+        const available = publisher.isAvailable();
+        if (property === "publishNewProject" && !available) {
+          throw new Error("CAPABILITY_UNAVAILABLE: Final Cut project publishing requires FRAMEKIT_FCPXML_PATH, native writes, live project verification, and a target-binding provider");
+        }
+        if (available && requiresHeadedPublishingRoute(publisher)) await requireEditingRoute(runtime, options, "timeline.publish.new-project");
+      }, options.publishPreflight);
+      options = { ...options, projectPublisher: guarded.publisher };
+      verifyOwned = guarded.verifyOwned;
+    }
   }
   // Check the loaded bridge before acquiring a native dispatch reservation.
   // A stale extension must leave the approved job resumable after a restart.
@@ -1421,20 +1426,54 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     jobId: z.string().trim().min(1).optional(),
   }).strict();
   const freshProjectInput = {
+    resume: resumeSchema.optional(),
     workflow: workflowInput.optional().describe("Request advisory workflowCapabilities. Pass {} for discovery or supply project, revision, render, FCPXML, and passive job inputs. Never grants approval."),
     operation: z.literal("createFreshProject").optional().describe("Check fresh project delivery before preparing an artifact."),
     targetLibraryPath: z.string().optional().describe("New absolute .fcpbundle destination for createFreshProject. Omit for unknown eligibility."),
   };
-  async function inspectRequest(input: { operation?: string; targetLibraryPath?: string; publishJobId?: string; workflow?: z.infer<typeof workflowInput> }, connection: boolean) {
+  async function inspectRequest(input: { resume?: z.infer<typeof resumeSchema>; verifyCurrentTarget?: boolean; operation?: string; targetLibraryPath?: string; publishJobId?: string; workflow?: z.infer<typeof workflowInput> }, connection: boolean) {
     const fresh = input.workflow !== undefined || input.operation !== undefined || input.targetLibraryPath !== undefined;
     if (fresh && input.publishJobId) throw new Error("Choose fresh project readiness or publishJobId verification separately");
+    if (input.resume) {
+      if (fresh || input.publishJobId || input.verifyCurrentTarget) throw new Error("Choose resume alone");
+      const result = await inspectResume(options, input.resume);
+      return connection ? { state: "unavailable" as const, nativeHandoffReadiness: result } : result;
+    }
+    if (input.verifyCurrentTarget && !input.publishJobId) throw new Error("Current target verification requires publishJobId");
+    const reference = input.publishJobId ?? input.workflow?.jobId;
+    const saved = reference && (input.publishJobId || options.inspectPublishRecord || !options.canonicalRecovery)
+      ? await inspectRecord(options, reference) : undefined;
     const retained = await recoveryBlocked(options);
+    if (input.workflow?.jobId) {
+      // An injected publisher without a durable reader can only report cached status during recovery.
+      let known = !!saved;
+      if (!options.inspectPublishRecord && options.canonicalRecovery) {
+        try { known = options.projectPublisher?.getPublishJob(input.workflow.jobId).jobId === input.workflow.jobId; }
+        catch { known = false; }
+      }
+      const result = { ...inspectionOnly(input.workflow.jobId),
+        workflowCapabilities: passiveWorkflow(options, retained, known, await localCapabilities(runtime, options.headlessProjects, input.workflow)) };
+      return connection ? { state: "unavailable" as const, nativeHandoffReadiness: result } : result;
+    }
+    if (input.publishJobId && !retained) {
+      if (input.verifyCurrentTarget && saved?.state === "verified" && saved.result?.verified && saved.createdTarget
+        && saved.result.createdTarget && nativeTargetIdentityMatches(saved.createdTarget, saved.result.createdTarget)) {
+        return inspectNativeHandoffReadiness(runtime, options, input.publishJobId);
+      }
+      const blocked = inspectionOnly(input.publishJobId);
+      return {
+        ...blocked,
+        ...(saved ? { publish: { jobId: saved.jobId, state: saved.state } } : {}),
+        reasons: [{ code: saved ? "FINAL_CUT_PUBLISH_TARGET_UNVERIFIED" : "FINAL_CUT_PUBLISH_JOB_UNAVAILABLE",
+          message: blocked.reasons[0]!.message }],
+      };
+    }
     if (!fresh && !retained) return connection
       ? effectiveConnectionStatus(runtime, options)
-      : inspectNativeHandoffReadiness(runtime, options, input.publishJobId);
+      : inspectNativeHandoffReadiness(runtime, options);
 
     // Never call ensureConnected, inspect the bridge or rebind a job while recovery is pending.
-    const canInspect = !retained && options.canonicalRecovery && options.processMode === "headed";
+    const canInspect = !reference && !retained && options.canonicalRecovery && options.processMode === "headed";
     const consoleState = canInspect ? await options.inspectConsole?.().catch(() => "unknown" as const) : undefined;
     const inspected = canInspect && consoleState === "unlocked"
       ? await inspectMcpEditor(runtime, { ...options, requireBuildAlignment: false }).catch(() => undefined)
@@ -1443,7 +1482,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       ?? assessBuildAlignment(options.buildFingerprint ?? FRAMEKIT_BUILD_FINGERPRINT, undefined, options.validationCommit);
     const readiness = fresh
       ? await freshProjectReadiness(options, retained, alignment, input.targetLibraryPath, consoleState,
-        inspected?.capabilities.families.native, await localCapabilities(runtime, options.headlessProjects, input.workflow), input.workflow?.jobId)
+        inspected?.capabilities.families.native, await localCapabilities(runtime, options.headlessProjects, input.workflow))
       : await createNativeHandoffReadiness(options.projectPublisher, alignment, input.publishJobId, retained);
     if (!connection) return readiness;
     return {
@@ -1464,12 +1503,12 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   }
   registerValidatedTool(server, "connection.status", {
     description: "Read Framekit's Final Cut connection state and optionally check fresh project delivery.",
-    inputSchema: freshProjectInput,
+    inputSchema: z.object(freshProjectInput).strict(),
   }, async input => readinessResponse(input, true));
 
   registerValidatedTool(server, "editor.native.handoff.readiness", {
-    description: "Check createFreshProject for ready, blocked or unknown prerequisites and a next action. Omit inputs for provider readiness or pass publishJobId alone for target verification. Does not launch, activate, import or mutate Final Cut.",
-    inputSchema: { ...freshProjectInput, publishJobId: z.string().trim().min(1).optional() },
+    description: "Check createFreshProject for ready, blocked or unknown prerequisites and a next action. Omit inputs for provider readiness or pass resume for passive history. Only verifyCurrentTarget with publishJobId requests live revalidation. Does not launch, activate, import or mutate Final Cut.",
+    inputSchema: z.object({ ...freshProjectInput, verifyCurrentTarget: z.literal(true).optional(), publishJobId: z.string().trim().min(1).optional() }).strict(),
   }, async input => readinessResponse(input, false));
 
   registerValidatedTool(server, "editor.native.recovery.evidence.inspect", {
@@ -2470,12 +2509,12 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
 
   registerValidatedTool(server, "artifact.publish.preview", {
     description: "Prepare an experimental, opt-in native handoff from a verified artifact without opening Final Cut.",
-    inputSchema: {
+    inputSchema: z.object({
       artifactPath: z.string().trim().min(1),
       targetLibraryPath: z.string().trim().min(1),
       transactionId: z.string().min(1).optional(),
       headlessExecutionId: z.string().min(1).optional(),
-    },
+    }).strict(),
   }, async ({ artifactPath, targetLibraryPath, transactionId, headlessExecutionId }) => {
     if (!options.projectPublisher) throw new Error("CAPABILITY_UNAVAILABLE: Final Cut project publishing requires FRAMEKIT_FCPXML_PATH and native writes");
     if (Boolean(transactionId) === Boolean(headlessExecutionId)) {
@@ -2508,11 +2547,16 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       artifactDigest,
       targetLibraryPath,
     });
-    return jsonResult({ ...publishProgress(job, job.jobId), ...(sourceProof ? { sourceProof } : {}) });
+    return jsonResult({ ...publishProgress(job, job.jobId), ...(sourceProof ? { sourceProof, resume: resumeReference(job, sourceProof) } : {}) });
   });
 
   function publishResponse(job: FinalCutProjectPublishJob, jobId: string) {
     const progress = publishProgress(job, jobId);
+    if (options.inspectPublishRecord && job.sourceTransactionId?.startsWith("headless-rough-cut:")
+      && (job.state === "verification-pending" || job.state === "awaiting-user") && deliveryGuidance(job).nextAction === "confirm-verification") {
+      return withDelivery(jsonResult({ ...progress, next: { tool: "editor.native.handoff.readiness",
+        instruction: "Pass the original preview resume alone before requesting readback approval. Never redispatch." } }), deliveryGuidance(job));
+    }
     const prepared = progress.state === "awaiting-confirmation" && progress.nextAction === "confirm"
       && !progress.delivery && !progress.dispatchError && !progress.reconciliation && !progress.error
       && !("recoveryReservation" in progress);
@@ -2521,12 +2565,45 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
 
   registerValidatedTool(server, "artifact.publish.execute", {
     description: "Dispatch a prepared native handoff with confirm=true. Dispatch does not prove project creation. With a retained reservation, never retry import. For awaiting-user, check the reviewed Save panel and record assistance separately. Only nextAction=confirm-verification permits same-job opening and headed readback with separate approval and confirmVerification=true.",
-    inputSchema: {
+    inputSchema: z.object({
       jobId: z.string().trim().min(1),
       confirm: z.literal(true),
       confirmVerification: z.boolean().optional(),
-    },
-  }, async ({ jobId, confirm, confirmVerification }) => {
+      resume: resumeSchema.optional(),
+      confirmAssistedSave: z.literal(true).optional().describe("Only after the reviewed Save and separate approval for opening and readback. Requires the original resume and confirmVerification."),
+    }).strict(),
+  }, async ({ jobId, confirm, confirmVerification, resume, confirmAssistedSave }) => {
+    if (resume || confirmAssistedSave) {
+      const blocked = inspectionOnly(jobId);
+      const stop = () => withDelivery(jsonResult(blocked), blocked.deliveryGuidance);
+      if (!resume || !verifyOwned || jobId !== resume.jobId || !confirmVerification) return stop();
+      let expected: FinalCutProjectPublishJob | undefined;
+      const assessment = await inspectResume(options, resume, job => { expected = job; });
+      if (!expected) return withDelivery(jsonResult(assessment), assessment.deliveryGuidance);
+      if ((assessment.status === "awaiting-user") !== !!confirmAssistedSave) return stop();
+      const pending = expected;
+      try {
+        const verified = await verifyOwned(pending, async () => {
+          const readiness = options.projectPublisher?.inspectReadiness();
+          if (options.processMode !== "headed" || await options.inspectConsole?.() !== "unlocked"
+            || !options.projectPublisher?.isAvailable() || !readiness?.available || !readiness.targetBindingAvailable) throw new Error("PUBLISH_VERIFICATION_UNAVAILABLE");
+          await assertRequiredBuildAlignment(runtime, options);
+          if (!sameStoredJob(await inspectRecord(options, jobId), durablePublishJob(pending))) throw new Error("PUBLISH_JOB_CHANGED");
+        });
+        if (verified.state === "verified" && (!sameStoredJob(await inspectRecord(options, jobId), verified)
+          || (await inspectResume(options, resume)).status !== "historical")) return stop();
+        return publishResponse(verified, jobId);
+      } catch { return stop(); }
+    }
+    if (options.inspectPublishRecord) {
+      const saved = await inspectRecord(options, jobId);
+      if (!saved || (confirmVerification && saved.state !== "verification-pending")
+        || (saved.state === "verification-pending" && (!confirmVerification || saved.sourceTransactionId.startsWith("headless-rough-cut:")))
+        || saved.state === "verified" || saved.state === "failed") {
+        const blocked = inspectionOnly(jobId);
+        return withDelivery(jsonResult(blocked), blocked.deliveryGuidance);
+      }
+    }
     if (!options.projectPublisher) throw new Error("CAPABILITY_UNAVAILABLE: Final Cut project publishing requires FRAMEKIT_FCPXML_PATH and native writes");
     if (!publishRouteIsGuarded && options.projectPublisher.isAvailable() && requiresHeadedPublishingRoute(options.projectPublisher)) {
       await requireEditingRoute(runtime, options, "timeline.publish.new-project");
@@ -4136,15 +4213,15 @@ function retainedPublishGuidance(job: object, reservationId: string | undefined,
   };
 }
 
-function withPublishRecoveryGuard<T extends object>(
+function withPublishRecoveryGuard<T extends FinalCutProjectPublisher>(
   provider: T,
   recovery: Pick<FileCanonicalRecoveryGuard, "assertClear" | "beginNative" | "inspectNativeReservation">,
   validateRoute: (provider: T, property: "executePublishJob" | "publishNewProject") => Promise<void>,
   preflight?: (jobId: string) => Promise<void>,
-): T {
+) {
   const allowed = new Set<PropertyKey>(["isAvailable", "inspectReadiness", "executionMode", "getPublishJob", "preparePublish"]);
   let current: { jobId?: string; reservation: Awaited<ReturnType<FileCanonicalRecoveryGuard["beginNative"]>>; active: boolean; dispatched: boolean; needsBinding: boolean; dispatchId?: string; requestedIntent?: { libraryPath: string; artifactDigest: string; state: string }; requestedConfiguration?: Array<PropertyDescriptor | undefined> } | undefined;
-  return new Proxy(provider, {
+  const publisher = new Proxy(provider, {
     get(target, property) {
       if (property !== "executePublishJob" && property !== "publishNewProject") {
         const value = Reflect.get(target, property, target) as unknown;
@@ -4385,6 +4462,39 @@ function withPublishRecoveryGuard<T extends object>(
       };
     },
   });
+
+  // A readback request can never acquire a new operation or enter the dispatch path.
+  async function verifyOwned(expected: FinalCutProjectPublishJob, preflight: () => Promise<void>) {
+    const entry = current;
+    if (!entry || entry.active || !entry.dispatched || entry.jobId !== expected.jobId || (expected.state !== "verification-pending" && expected.state !== "awaiting-user")) {
+      throw new Error("FINAL_CUT_CANONICAL_RECOVERY_REQUIRED: no settled verification owner");
+    }
+    entry.active = true;
+    try {
+      const checkOwner = async () => {
+        const observed = await recovery.inspectNativeReservation();
+        if (observed?.reservationId !== entry.reservation.reservationId
+          || !sameStoredJob(provider.getPublishJob(expected.jobId), expected)) {
+          throw new Error("FINAL_CUT_CANONICAL_RECOVERY_REQUIRED: publish evidence changed");
+        }
+      };
+      await checkOwner();
+      await preflight();
+      await checkOwner();
+      if (expected.state === "awaiting-user") {
+        if (!entry.dispatchId || entry.dispatchId !== expected.reconciliation?.dispatchId
+          || expected.reconciliation.nativeReservationId !== entry.reservation.reservationId) throw new Error("PUBLISH_ASSISTANCE_UNAVAILABLE");
+        return await provider.verifyAssistedSave(expected.jobId, {
+          dispatchId: entry.dispatchId, nativeReservationId: entry.reservation.reservationId,
+          ownsReservation: async () => (await recovery.inspectNativeReservation())?.reservationId === entry.reservation.reservationId,
+        });
+      }
+      return await provider.verifyPublishJob(expected.jobId);
+    } finally {
+      entry.active = false;
+    }
+  }
+  return { publisher, verifyOwned };
 }
 
 function inertBuiltInPublishJob(target: object, jobId: string): FinalCutProjectPublishJob | undefined {

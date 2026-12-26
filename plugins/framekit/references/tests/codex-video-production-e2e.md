@@ -175,7 +175,9 @@ In the headed session:
    same-session continuation or `verification-pending` with `nextAction=confirm-verification`,
    obtain separate authorization for headed semantic readback of the exact job,
    artifact digest, and target. Then call `artifact.publish.execute` for the same
-   job with `confirm: true` and `confirmVerification: true`.
+   job with the original preview `resume`, `confirm: true` and `confirmVerification: true`.
+   For assisted Save only, also require separate approval to open the project
+   and set `confirmAssistedSave: true` after inspection of that same `resume`.
 5. Report successful delivery only when status is `verified` and includes a
    target-matching live readback.
 

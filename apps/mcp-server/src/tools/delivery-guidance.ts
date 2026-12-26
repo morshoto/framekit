@@ -73,8 +73,9 @@ export function deliveryFailure(tool: string, input: unknown, code: unknown, err
   }
   if (["artifact.publish.preview", "editor.native.handoff.readiness", "connection.status",
     "headless.rough-cut.preview", "headless.rough-cut.execute"].includes(tool)) {
-    const publishJobId = tool === "editor.native.handoff.readiness" && input && typeof input === "object"
-      && "publishJobId" in input && typeof input.publishJobId === "string" ? input.publishJobId : undefined;
-    return readinessGuidance(code === "FINAL_CUT_CANONICAL_RECOVERY_REQUIRED", publishJobId);
+    const args = input as { publishJobId?: unknown; resume?: { jobId?: unknown }; workflow?: { jobId?: unknown } } | undefined;
+    const reference = args?.resume?.jobId ?? args?.workflow?.jobId ?? args?.publishJobId ?? jobId;
+    return readinessGuidance(code === "FINAL_CUT_CANONICAL_RECOVERY_REQUIRED" || args?.resume !== undefined || reference !== undefined,
+      typeof reference === "string" ? reference : undefined);
   }
 }

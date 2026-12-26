@@ -1288,7 +1288,20 @@ Before editing for a fresh Final Cut project, call `editor.native.handoff.readin
 with `operation: "createFreshProject"` and a new absolute `targetLibraryPath`
 ending in `.fcpbundle`. Pass the same inputs to `connection.status` for the
 same assessment under `nativeHandoffReadiness`. Without inputs the tools
-report general provider readiness. Use `publishJobId` alone to verify a job.
+report general provider readiness.
+
+For an existing headless handoff, start with the exact `resume` object saved
+from `artifact.publish.preview`. Pass it alone as `{ "resume": … }` to either
+readiness tool before connecting. A `historical` receipt describes the previous
+readback. It cannot establish what is open now. To explicitly check the live
+target, use `editor.native.handoff.readiness` with the matching `publishJobId`
+and `verifyCurrentTarget: true`. An ID alone permits passive inspection only.
+For `confirm-verification`, obtain separate readback approval and copy the
+returned arguments, including `resume`, into `artifact.publish.execute` with
+`confirm: true` and `confirmVerification: true`. For `awaiting-user`, check the original Save panel and destination.
+Only after the user saves and separately approves opening and readback,
+include `confirmAssistedSave: true` with those same arguments. A restart
+cannot recover this permission. For `inspect`, retain the reservation and stop. Never recreate a missing job or infer it from a name.
 
 Follow `nextAction` for a blocked or unknown check. A missing destination or
 unavailable timeline leaves eligibility unknown. An explicitly empty session
@@ -1301,7 +1314,7 @@ ready connection while `nativeHandoffReadiness.status` is `blocked`. A missing
 or mismatched extension fingerprint disables publishing.
 Check the loaded version and commit, install the matching extension, quit and
 reopen Final Cut Pro, then open Window → Extensions → Framekit. Check readiness
-again and inspect the original job with `artifact.publish.status`. Follow the
+only after inspecting the original job with `artifact.publish.status`. Follow the
 [recovery instructions](#when-a-native-operation-is-interrupted) if a reservation
 is pending. A locally rendered MP4 and FCPXML do not confirm native delivery.
 
@@ -1408,16 +1421,31 @@ automation. Accessibility and Automation permissions are required only for an
 explicit headed native-write workflow. Start a new client session after
 changing its server registration.
 
-For a development extension, build it from the checkout:
+For a development pair, use one clean checkout with the pinned pnpm toolchain,
+Xcode, XcodeGen and the Final Cut Pro host framework. Prepare both builds
+without connecting:
 
 ```sh
+pnpm install --frozen-lockfile
+pnpm run build:package
 pnpm run xcode:check
 bash adapters/final-cut/swift-bridge/FinalCutWorkflowExtension/build.sh
-pnpm run framekit -- connect finalcut --development
+app=/tmp/framekit-finalcut-derived/Build/Products/Debug/FramekitFinalCutWorkflow.app
+plist="$app/Contents/PlugIns/FramekitFinalCutWorkflowExtension.appex/Contents/Info.plist"
+codesign --verify --deep --strict "$app"
+cat dist-package/apps/mcp-server/src/build-identity.json
+plutil -extract FramekitBuildVersion raw "$plist"
+plutil -extract FramekitBuildCommit raw "$plist"
+git rev-parse HEAD
 ```
 
-The explicit development connect command may gracefully reload Final Cut so
-it loads the selected extension. Native editing remains a separate, explicitly
+Match the package and extension versions and their full commits to the
+checkout. Do not install or connect while recovery is pending. Once eligible,
+save work and obtain permission for installation and host restart. From that
+same checkout, `pnpm run framekit -- connect finalcut --development` rebuilds
+and installs the container under `~/Applications` by default and may reload
+Final Cut. Reopen the Framekit extension and start a fresh client. An installed
+bundle or registration alone cannot identify the build loaded by the host. Native editing remains a separate, explicitly
 headed workflow with target binding, preview, readback, and Undo requirements.
 See [Architecture](./architecture.md#headless-and-native-editing) before using
 native capabilities.

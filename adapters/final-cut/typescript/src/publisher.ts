@@ -14,7 +14,7 @@ import { verifyFinalCutPublishReadback, type FinalCutPublishReadbackEvidence } f
 import { NoActiveSequenceError, type FinalCutFcpxmlDelivery } from "./live.js";
 
 import { isVerifiedPublishJob, normalizePersistedPublishJob, reconcilePublishJob } from "./publisher-status.js";
-export { readPersistedFinalCutPublishJobStatus } from "./publisher-status.js";
+export { readPersistedFinalCutPublishJobStatus, readPersistedPublishRecord } from "./publisher-status.js";
 
 const execFile = promisify(execFileCallback);
 
@@ -274,6 +274,17 @@ interface DispatchCorrelation {
   dispatchId: string;
   nativeReservationId: string;
   ownsReservation?: () => Promise<boolean>;
+}
+
+/** Never persist a session's authority to act on a live Save panel. */
+export function durablePublishJob(job: FinalCutProjectPublishJob): FinalCutProjectPublishJob {
+  const snapshot = structuredClone(job);
+  if (snapshot.state === "awaiting-user") {
+    snapshot.state = "verification-pending";
+    snapshot.nextAction = "status";
+    delete snapshot.assistance;
+  }
+  return snapshot;
 }
 
 /** Imports a validated FCPXML artifact as a new Final Cut project. */
@@ -549,6 +560,19 @@ export class FinalCutProjectPublisher {
   /** Resume readback only; a prepared or retryable job must never be dispatched here. */
   public async verifyPublishJob(jobId: string): Promise<FinalCutProjectPublishJob> {
     return this.executePublishJobInternal(jobId, true, true, true);
+  }
+
+  /** A separate approval permits opening after Save, never a new import. */
+  public async verifyAssistedSave(jobId: string, correlation: DispatchCorrelation): Promise<FinalCutProjectPublishJob> {
+    const job = this.getPublishJob(jobId);
+    if (job.state !== "awaiting-user" || this.executing.has(jobId)) throw new Error("PUBLISH_ASSISTANCE_UNAVAILABLE");
+    this.executing.add(jobId);
+    try {
+      return await this.trackNativeDispatch(() => this.continueAssistedSave(job),
+        () => { throw new Error("PUBLISH_DISPATCH_FORBIDDEN"); }, correlation);
+    } finally {
+      this.executing.delete(jobId);
+    }
   }
 
   private async executePublishJobInternal(
@@ -1404,17 +1428,11 @@ export class FinalCutProjectPublisher {
     const record: PersistedPublishJob = {
       // Version 1 executors rewrite XML and cannot honor reviewed dialog consent.
       version: job.handoff.newLibrary ? 2 : 1,
-      job: structuredClone(job),
+      job: durablePublishJob(job),
       ...(this.publishJobRuntime.has(job.jobId)
         ? { runtime: structuredClone(this.publishJobRuntime.get(job.jobId)!) }
         : {}),
     };
-    // A restart cannot inherit the live dialog or permission to continue opening.
-    if (record.job.state === "awaiting-user") {
-      record.job.state = "verification-pending";
-      record.job.nextAction = "status";
-      delete record.job.assistance;
-    }
     // Serialize compare-and-replace across publishers. A crash while holding
     // this guard fails closed. Never steal a writer's claim based on age.
     const name = basename(path);
@@ -2006,7 +2024,7 @@ function validateApprovedSourceMediaDigests(digests: FinalCutPublishSourceMediaD
   }
 }
 
-function assertSourceMediaMatchesApproval(
+export function assertSourceMediaMatchesApproval(
   observed: FinalCutPublishSourceMediaDigest[],
   approved: FinalCutPublishSourceMediaDigest[],
 ): void {

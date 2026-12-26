@@ -14,6 +14,7 @@ import {
   FinalCutNativeAutomationAdapter,
   FileCanonicalRecoveryGuard,
   FinalCutProjectPublisher,
+  readPersistedPublishRecord,
   FINAL_CUT_PUBLISH_READBACK_CHECKS,
   NativeFinalCutMediaImportError,
   type NativeFinalCutEditor,
@@ -3047,18 +3048,26 @@ test("publish restart correlates the guarded attempt without authorizing recover
   }
 });
 
-for (const outcome of ["delayed", "wrong-library", "cancel", "lost-lock", "expired", "lost-while-polling", "changed-before-save", "unexpected"]) {
+for (const outcome of ["resumed", "delayed", "wrong-library", "cancel", "lost-lock", "expired", "lost-while-polling", "changed-before-save", "unexpected"]) {
   test(`assisted save verifies one guarded dispatch after ${outcome}`, async t => {
     const directory = await mkdtemp(join(tmpdir(), "framekit-assisted-"));
     t.after(() => rm(directory, { recursive: true, force: true }));
     const sourcePath = join(directory, "product.fcpxml");
     const targetLibraryPath = join(directory, "Reviewed.fcpbundle");
-    const source = '<fcpxml version="1.11"><library><event name="Event"><project uid="p" name="Project"><sequence uid="s" name="Main" /></project></event></library></fcpxml>';
+    const resumed = outcome === "resumed";
+    let locked = false;
+    const media = join(directory, "clip.mp4");
+    await writeFile(media, "clip");
+    const source = resumed ? `<fcpxml version="1.11"><resources><asset id="r1" name="clip.mp4" src="file://${media}" duration="1s" hasVideo="1" /></resources><library><event name="Event"><project uid="p" name="Project"><sequence uid="s" name="Main" duration="1s"><spine><asset-clip id="clip" ref="r1" name="clip.mp4" offset="0s" duration="1s" /></spine></sequence></project></event></library></fcpxml>` : '<fcpxml version="1.11"><library><event name="Event"><project uid="p" name="Project"><sequence uid="s" name="Main" /></project></event></library></fcpxml>';
     await writeFile(sourcePath, source);
+    const proof = { sourceTransactionId: resumed ? "headless-rough-cut:assisted" : "assisted-test",
+      artifactPath: sourcePath, artifactDigest: createHash("sha256").update(source).digest("hex"),
+      projectId: "local", sequenceId: "cut", canonicalRevision: { id: "r", sequence: 1, timestamp: new Date(0).toISOString() },
+      sourceMediaDigests: [{ source: media, sha256: createHash("sha256").update("clip").digest("hex") }], targetLibraryUid: "library" };
     let imports = 0, opens = 0, observations = 0, dialogs = 0;
     async function start() {
       const publisher = new FinalCutProjectPublisher({
-        enabled: true, sourcePath, publishJobsDirectory: join(directory, "jobs"),
+        enabled: true, sourcePath, headlessSourceVerifier: async () => proof, publishJobsDirectory: join(directory, "jobs"),
         verificationTimeoutMs: ["delayed", "lost-while-polling"].includes(outcome) ? 1000 : 0, pollIntervalMs: 1,
         projectOpener: {
           preflight: async () => {}, activate: async () => assert.fail("unexpected activation"),
@@ -3099,14 +3108,28 @@ for (const outcome of ["delayed", "wrong-library", "cancel", "lost-lock", "expir
         } },
       });
       publisher.executionMode = () => "background-capable";
-      const { client, server } = await connect(createRuntime([]), {
+      const runtime = createRuntime([]);
+      const fingerprint = { version: "0.3.4", commit: "a".repeat(40) };
+      if (resumed) {
+        const inspect = runtime.inspectEditor.bind(runtime);
+        runtime.inspectEditor = async args => {
+          const result = await inspect(args);
+          return { ...result, identity: { ...result.identity, buildFingerprint: fingerprint } };
+        };
+      }
+      const { client, server } = await connect(runtime, {
+        ...(resumed ? { processMode: "headed" as const, buildFingerprint: fingerprint,
+          inspectConsole: async () => locked ? "locked" as const : "unlocked" as const,
+          inspectPublishRecord: (id: string) => readPersistedPublishRecord(join(directory, "jobs"), id),
+          headlessProjects: { verifyPublishableRoughCutTransaction: async () => proof } as unknown as import("@framekit/headless-application").HeadlessProjectWorkflow,
+        } : {}),
         canonicalRecovery: new FileCanonicalRecoveryGuard(join(directory, "pending.json")), projectPublisher: publisher,
       });
       t.after(async () => { await client.close(); await server.close(); });
       return { client, publisher };
     }
     const { client, publisher } = await start();
-    const { jobId, handoff } = await publisher.preparePublish({ sourceTransactionId: "assisted-test", artifactPath: sourcePath,
+    const { jobId, handoff } = await publisher.preparePublish({ sourceTransactionId: proof.sourceTransactionId, artifactPath: sourcePath,
       artifactDigest: createHash("sha256").update(source).digest("hex"), targetLibraryPath });
     const execute = (session: Client, confirmVerification = false) => session.callTool({
       name: "artifact.publish.execute", arguments: { jobId, confirm: true, confirmVerification },
@@ -3123,6 +3146,34 @@ for (const outcome of ["delayed", "wrong-library", "cancel", "lost-lock", "expir
     assert.equal(first.state, "awaiting-user");
     assert.deepEqual(first.assistance.destination, handoff.newLibrary);
     assert.equal(first.assistance.step, "save-reviewed-library");
+    if (resumed) {
+      const { canonicalRevision, sourceMediaDigests, targetLibraryUid, ...intent } = proof;
+      const resume = { ...intent, jobId, targetLibraryPath, expectedRevision: canonicalRevision };
+      const check = async (c: Client) => JSON.parse(textFrom(await c.callTool({ name: "editor.native.handoff.readiness", arguments: { resume } })));
+      const offer = await check(client);
+      assert.equal(offer.status, "awaiting-user");
+      assert.equal(offer.deliveryGuidance.retryScope, "same-job-open-and-verify");
+      assert.deepEqual(offer.next.arguments, { jobId, resume });
+      const verify = (args: object) => client.callTool({ name: "artifact.publish.execute", arguments: {
+        jobId, resume, confirm: true, confirmVerification: true, ...args } });
+      await verify({});
+      await execute(client, true);
+      const other = (await start()).client;
+      assert.equal((await check(other)).deliveryGuidance.nextAction, "inspect");
+      const consent = { confirmAssistedSave: true };
+      await verify({ ...consent, resume: { ...resume, projectId: "another" } });
+      locked = true;
+      await verify(consent);
+      locked = false;
+      assert.equal(observations, 0);
+      assert.equal(opens, 0);
+      const results = await Promise.all([verify(consent), verify(consent)]);
+      assert.equal(results.filter(r => JSON.parse(textFrom(r)).state === "verified").length, 1);
+      assert.equal((await check(client)).status, "historical");
+      await verify(consent);
+      assert.deepEqual([imports, dialogs, opens, observations], [1, 1, 1, 1]);
+      return;
+    }
     assert.equal(first.next.arguments.jobId, jobId);
     assert.match(first.next.instruction, /Never reopen/);
     const inspect = async () => JSON.parse(textFrom(await client.callTool({ name: "artifact.publish.status", arguments: { jobId } })));
