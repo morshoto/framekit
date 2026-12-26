@@ -1493,6 +1493,131 @@ No input parameters.
 }
 ```
 
+Offline diagnostics under development. Installed tools do not emit this metadata yet. These examples show retained history and a separate job eligible for approved readback only. Neither authorizes import.
+
+```json
+{
+  "_meta": {
+    "framekit/recoveryDiagnostics": {
+      "records": [
+        {
+          "reservation": "retain",
+          "clearance": "unavailable",
+          "nextAction": "inspect",
+          "record": "search-v2",
+          "kind": "native.searchmedia",
+          "version": 2,
+          "source": "reservation-and-boot-chronology",
+          "observation": "The reservation predates boot and contains no executable query. Original volatile work cannot survive continuously across boot. Restored requests and prior focus or Return effects remain unknown.",
+          "recordedInvocation": "unknown",
+          "historicalOutcome": "unknown",
+          "missingEvidence": [
+            "original-request-and-focus-trace",
+            "receiver-terminality",
+            "restored-writer-exclusion",
+            "independent-target-outcome"
+          ]
+        },
+        {
+          "reservation": "retain",
+          "clearance": "unavailable",
+          "nextAction": "inspect",
+          "record": "publish-v3",
+          "kind": "native.publish",
+          "version": 3,
+          "source": "saved-execute-matched-source-and-simulation",
+          "code": "matched-active-sequence-failure",
+          "observation": "Saved execute response and matched source indicate ACTIVE_SEQUENCE_UNAVAILABLE before delivery. Historical simulation observed zero document opens. A stale writer could overwrite a later attempt. No overwrite was established here.",
+          "recordedInvocation": "failed-before-document-open",
+          "historicalOutcome": "ambiguous-dispatch",
+          "missingEvidence": [
+            "authenticated-dispatch-history",
+            "independent-target-outcome",
+            "receiver-terminality",
+            "legacy-writer-exclusion"
+          ]
+        }
+      ],
+      "newOperation": {
+        "status": "blocked",
+        "reasons": [
+          "console-locked",
+          "decision-missing"
+        ]
+      },
+      "attempt": {
+        "outcome": "not-supplied"
+      },
+      "availableActions": [
+        "inspect",
+        "edit",
+        "retrieve",
+        "xmlGeneration",
+        "request-operator"
+      ],
+      "blockedActions": [
+        "dispatch",
+        "repeat-import",
+        "release-reservation",
+        "confirm-verification"
+      ],
+      "recommendedNextAction": "inspect",
+      "guidance": "Inspect saved evidence and retain reservations. Use available local actions. Skip unchanged native checks.",
+      "recheckWhen": [
+        {
+          "code": "console-locked",
+          "change": "The operator must unlock the active console."
+        },
+        {
+          "code": "decision-missing",
+          "change": "Obtain a reviewed isolation decision for this exact destination and retained records."
+        }
+      ]
+    }
+  }
+}
+```
+
+```json
+{
+  "_meta": {
+    "framekit/recoveryDiagnostics": {
+      "records": [],
+      "newOperation": {
+        "status": "blocked",
+        "reasons": [
+          "decision-missing"
+        ]
+      },
+      "attempt": {
+        "outcome": "acknowledged"
+      },
+      "availableActions": [
+        "inspect",
+        "request-operator",
+        "confirm-verification"
+      ],
+      "blockedActions": [
+        "dispatch",
+        "repeat-import",
+        "release-reservation",
+        "edit",
+        "retrieve",
+        "xmlGeneration"
+      ],
+      "recommendedNextAction": "confirm-verification",
+      "guidance": "Seek approval for same-job readback only.",
+      "recheckWhen": [
+        {
+          "code": "decision-missing",
+          "change": "Obtain a reviewed isolation decision for this exact destination and retained records."
+        }
+      ]
+    }
+  }
+}
+```
+
 ### `editor.native.recovery.inspect`
 
 Inspect recovery checkpoint evidence in the configured state directory without contacting Final Cut or clearing the checkpoint.
