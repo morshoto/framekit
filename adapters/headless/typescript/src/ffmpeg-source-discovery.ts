@@ -7,6 +7,7 @@ import { verifyLocalMediaSource, type MediaSourceIdentity } from "@framekit/runt
 const run = promisify(execFile);
 const frameLimit = 480;
 const timeLimit = 30_000;
+const stillThreshold = 0.002;
 
 interface DiscoveryOptions {
   maxFrames?: number;
@@ -44,14 +45,30 @@ function ratio(text?: string) {
   return Number.isSafeInteger(n) && Number.isSafeInteger(d) && n > 0 && d > 0 ? n / d : 0;
 }
 
+function packetDuration(csv: string, origin: number) {
+  let last = -Infinity;
+  let length = 0;
+  for (const row of csv.matchAll(/^(-?\d+),([^,\r\n]+)/gm)) {
+    const pts = Number(row[1]);
+    if (pts > last) {
+      last = pts;
+      length = Number(row[2]);
+    }
+  }
+  if (!Number.isSafeInteger(last) || !Number.isSafeInteger(length) || length <= 0) {
+    throw new Error("MEDIA_PROBE_FAILED: unknown final video packet duration");
+  }
+  return last + length - origin;
+}
+
 function metadataFor(streams: Stream[], video: Stream | undefined, seconds: number) {
   const base = video?.time_base ?? "1/1000000";
   const [value, timescale] = base.split("/");
-  const durationTicks = video?.duration_ts ?? Math.round(seconds / ratio(base));
+  const durationTicks = video ? video.duration_ts : Math.round(seconds / ratio(base));
   const frameRate = ratio(video?.avg_frame_rate) ? video!.avg_frame_rate! : video?.r_frame_rate;
   const rotation = video?.side_data_list?.find(s => s.rotation !== undefined)?.rotation ?? Number(video?.tags?.rotate ?? 0);
   const startPts = video?.start_pts ?? 0;
-  if (!ratio(base) || !Number.isSafeInteger(durationTicks) || durationTicks <= 0 ||
+  if (!ratio(base) || durationTicks === undefined || !Number.isSafeInteger(durationTicks) || durationTicks <= 0 ||
       !Number.isSafeInteger(startPts) || !Number.isFinite(rotation) || (video && !ratio(frameRate))) {
     throw new Error("MEDIA_PROBE_FAILED: invalid video timing or rotation");
   }
@@ -109,7 +126,9 @@ function samples(bytes: Buffer, log: string, video: Stream, duration: number, si
     const next = timing[index + 1]?.start;
     // Older showinfo lacks duration. Only use the stream end at confirmed EOF.
     const eof = pngs.length < size || (offset === 0 && Number(video.nb_frames) === size);
-    const end = Math.min(next ?? Infinity, length > 0 ? start + length : next ?? (eof ? duration : start));
+    // Within one decoded burst, presentation order defines display lifetime.
+    // A packet duration can be shorter after frame reordering.
+    const end = next ?? (length > 0 ? start + length : eof ? duration : start);
     if (!Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(end) || end <= start) return [];
     function metric(key: string) {
       const value = Number(row.split("lavfi.signalstats." + key + "=")[1]?.split(/\s/)[0]);
@@ -134,7 +153,7 @@ function summarize(samples: Sample[], sourceDigest: string, duration: number) {
       sample.motion = 0;
     } else {
       range.end = sample.end;
-      if (group && sample.motion < 0.015 && sample.black === group[0]!.black) {
+      if (group && sample.motion < stillThreshold && sample.black === group[0]!.black) {
         group.push(sample);
         continue;
       }
@@ -151,7 +170,7 @@ function summarize(samples: Sample[], sourceDigest: string, duration: number) {
     const first = group[0]!;
     return { start: first.start, end: group.at(-1)!.end, frameId: frames[index]!.id,
       cut: first.motion >= 0.35, motion: first.motion, black: first.black,
-      frozen: group.length >= 3 && group.slice(1).every(s => s.motion < 0.002),
+      frozen: group.length >= 3 && group.slice(1).every(s => s.motion < stillThreshold),
       contrast: group[Math.floor(group.length / 2)]!.contrast };
   });
   const complete = ranges.length === 1 && ranges[0]!.start === 0 && ranges[0]!.end === duration;
@@ -179,7 +198,7 @@ export async function discoverSourceIntervals(source: MediaSourceIdentity, optio
     "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpegts,mpeg,flv,ogg,mxf,asf,wav,mp3,flac,aac"];
   const probe = await Promise.resolve().then(() => run(options.ffprobePath ?? (process.env.FFPROBE_BIN || "ffprobe"), [
     "-v", "error", ...input, "-show_entries",
-    "stream=index,codec_type,time_base,start_pts,duration_ts,avg_frame_rate,r_frame_rate,nb_frames:stream_disposition=attached_pic:stream_side_data=rotation:stream_tags=rotate:format=duration,start_time",
+    "stream=index,codec_type,time_base,start_pts,duration_ts,avg_frame_rate,r_frame_rate,nb_frames:stream_disposition=attached_pic:stream_side_data=rotation:stream_tags=rotate:format=duration,start_time,format_name",
     "-of", "json", path,
   ], { signal, maxBuffer: 1024 * 1024, killSignal: "SIGKILL" })).catch((error: NodeJS.ErrnoException) => {
     signal.throwIfAborted();
@@ -187,9 +206,22 @@ export async function discoverSourceIntervals(source: MediaSourceIdentity, optio
     throw new Error("MEDIA_PROBE_FAILED: check the source and ffprobe installation");
   });
   const { streams = [], format } = JSON.parse(probe.stdout) as {
-    streams?: Stream[]; format?: { duration?: string; start_time?: string };
+    streams?: Stream[]; format?: { duration?: string; start_time?: string; format_name?: string };
   };
   const video = streams.find(s => s.codec_type === "video" && !s.disposition?.attached_pic);
+  // Matroska may report the entire A/V duration even on its video stream.
+  // Bound the packet-only fallback separately from image decoding and fail
+  // explicitly if we cannot establish the selected stream's end.
+  if (video && (video.duration_ts === undefined || format?.format_name?.split(",").includes("matroska"))) {
+    const packets = await run(options.ffprobePath ?? (process.env.FFPROBE_BIN || "ffprobe"), [
+      "-v", "error", ...input, "-select_streams", String(video.index), "-show_entries", "packet=pts,duration",
+      "-of", "csv=p=0", path,
+    ], { signal, maxBuffer: 8 * 1024 * 1024, killSignal: "SIGKILL" }).catch(() => {
+      signal.throwIfAborted();
+      throw new Error("MEDIA_PROBE_FAILED: video duration unavailable within packet budget");
+    });
+    video.duration_ts = packetDuration(packets.stdout, video.start_pts ?? 0);
+  }
   const metadata = metadataFor(streams, video, Number(format?.duration));
   const provider = { backend: "ffmpeg", version: "unknown", policy: "local-visual-v1", maxFrames };
   const limitations = [
