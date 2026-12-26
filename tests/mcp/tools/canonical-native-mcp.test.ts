@@ -3048,7 +3048,7 @@ test("publish restart correlates the guarded attempt without authorizing recover
   }
 });
 
-for (const outcome of ["resumed", "delayed", "wrong-library", "cancel", "lost-lock", "expired", "lost-while-polling", "changed-before-save", "unexpected"]) {
+for (const outcome of ["resumed", "embedded", "lost-on-binding", "lost-during-export", "delayed", "wrong-library", "cancel", "lost-lock", "expired", "lost-while-polling", "changed-before-save", "unexpected"]) {
   test(`assisted save verifies one guarded dispatch after ${outcome}`, async t => {
     const directory = await mkdtemp(join(tmpdir(), "framekit-assisted-"));
     t.after(() => rm(directory, { recursive: true, force: true }));
@@ -3064,7 +3064,8 @@ for (const outcome of ["resumed", "delayed", "wrong-library", "cancel", "lost-lo
       artifactPath: sourcePath, artifactDigest: createHash("sha256").update(source).digest("hex"),
       projectId: "local", sequenceId: "cut", canonicalRevision: { id: "r", sequence: 1, timestamp: new Date(0).toISOString() },
       sourceMediaDigests: [{ source: media, sha256: createHash("sha256").update("clip").digest("hex") }], targetLibraryUid: "library" };
-    let imports = 0, opens = 0, observations = 0, dialogs = 0;
+    let imports = 0, opens = 0, observations = 0, dialogs = 0, exports = 0;
+    const loseLock = () => rm(join(directory, readdirSync(directory).find(name => name.endsWith(".lock"))!));
     async function start() {
       const publisher = new FinalCutProjectPublisher({
         enabled: true, sourcePath, headlessSourceVerifier: async () => proof, publishJobsDirectory: join(directory, "jobs"),
@@ -3091,6 +3092,7 @@ for (const outcome of ["resumed", "delayed", "wrong-library", "cancel", "lost-lo
         }),
         targetBinding: async (_, identity) => {
           assert.equal(identity.eventName, "Event");
+          if (opens && outcome === "lost-on-binding") await loseLock();
           if (outcome === "lost-while-polling" && observations === 1) {
             await rm(join(directory, readdirSync(directory).find(name => name.endsWith(".lock"))!));
             throw new Error("FINAL_CUT_PUBLISH_TARGET_PENDING: delayed");
@@ -3099,7 +3101,11 @@ for (const outcome of ["resumed", "delayed", "wrong-library", "cancel", "lost-lo
           return { projectId: "new", sequenceId: "new-sequence", eventId: "event", libraryId: "library",
             libraryPath: outcome === "wrong-library" ? join(directory, "Other.fcpbundle") : targetLibraryPath };
         },
-        readCanonicalSnapshot: () => new FcpxmlDocumentAdapter(sourcePath, undefined, { allowMissingImmutableIdsForReadback: true }).readProject(),
+        readCanonicalSnapshot: async () => {
+          exports++;
+          if (outcome === "lost-during-export") await loseLock();
+          return new FcpxmlDocumentAdapter(sourcePath, undefined, { allowMissingImmutableIdsForReadback: true }).readProject();
+        },
         documentDelivery: { deliverFcpxml: async () => {
           imports++;
           return { status: "dispatched", route: "background-document-open", attempted: true, imported: false,
@@ -3110,7 +3116,7 @@ for (const outcome of ["resumed", "delayed", "wrong-library", "cancel", "lost-lo
       publisher.executionMode = () => "background-capable";
       const runtime = createRuntime([]);
       const fingerprint = { version: "0.3.4", commit: "a".repeat(40) };
-      if (resumed) {
+      {
         const inspect = runtime.inspectEditor.bind(runtime);
         runtime.inspectEditor = async args => {
           const result = await inspect(args);
@@ -3118,11 +3124,10 @@ for (const outcome of ["resumed", "delayed", "wrong-library", "cancel", "lost-lo
         };
       }
       const { client, server } = await connect(runtime, {
-        ...(resumed ? { processMode: "headed" as const, buildFingerprint: fingerprint,
+        processMode: "headed", buildFingerprint: fingerprint,
           inspectConsole: async () => locked ? "locked" as const : "unlocked" as const,
-          inspectPublishRecord: (id: string) => readPersistedPublishRecord(join(directory, "jobs"), id),
+          inspectPublishRecord: outcome === "embedded" ? undefined : (id: string) => readPersistedPublishRecord(join(directory, "jobs"), id),
           headlessProjects: { verifyPublishableRoughCutTransaction: async () => proof } as unknown as import("@framekit/headless-application").HeadlessProjectWorkflow,
-        } : {}),
         canonicalRecovery: new FileCanonicalRecoveryGuard(join(directory, "pending.json")), projectPublisher: publisher,
       });
       t.after(async () => { await client.close(); await server.close(); });
@@ -3141,6 +3146,13 @@ for (const outcome of ["resumed", "delayed", "wrong-library", "cancel", "lost-lo
       assert.equal(first.nextAction, "inspect");
       assert.equal(first.assistance, undefined);
       assert.equal(opens, 0);
+      return;
+    }
+    if (outcome === "embedded") {
+      await execute(client, true);
+      assert.equal(opens, 0);
+      assert.equal(first.nextAction, "inspect");
+      assert.equal(first.assistance, undefined);
       return;
     }
     assert.equal(first.state, "awaiting-user");
@@ -3182,6 +3194,9 @@ for (const outcome of ["resumed", "delayed", "wrong-library", "cancel", "lost-lo
     assert.equal(deliveryMetadata(response).phase, "dialog");
     if (outcome === "delayed") {
       await assert.rejects(publisher.verifyPublishJob(jobId), /PUBLISH_VERIFICATION_ONLY_UNAVAILABLE/);
+      await assert.rejects(publisher.executePublishJob(jobId, true, true), /PUBLISH_ASSISTANCE/);
+      await assert.rejects(publisher.verifyAssistedSave(jobId, { dispatchId: "wrong", nativeReservationId: "wrong",
+        ownsReservation: async () => false }), /cannot prove assisted import ownership/);
       assert.equal((await inspect()).state, "awaiting-user");
     }
     assert.equal(deliveryMetadata(response).retryScope, "same-job-open-and-verify");
@@ -3190,8 +3205,13 @@ for (const outcome of ["resumed", "delayed", "wrong-library", "cancel", "lost-lo
     const status = JSON.parse(textFrom(await restarted.callTool({ name: "artifact.publish.status", arguments: { jobId } })));
     assert.equal(status.nextAction, "inspect");
     assert.equal(status.assistance, undefined);
-    assert.equal((await execute(restarted, true)).isError, true);
-    assert.equal((await execute(client)).isError, true);
+    const save = (c: Client) => c.callTool({ name: "artifact.publish.execute", arguments: {
+      jobId, confirm: true, confirmVerification: true, confirmAssistedSave: true } });
+    for (const attempt of [await save(restarted), await execute(client), await execute(client, true)]) {
+      assert.equal(deliveryMetadata(attempt).nextAction, "inspect");
+    }
+    assert.equal(opens, 0);
+    assert.equal(observations, 0);
     if (outcome === "expired") {
       t.mock.method(Date, "now", () => first.assistance.expiresAt + 1);
       assert.equal((await inspect()).nextAction, "inspect");
@@ -3202,7 +3222,12 @@ for (const outcome of ["resumed", "delayed", "wrong-library", "cancel", "lost-lo
       assert.equal(stale.nextAction, "inspect");
       assert.equal(stale.assistance, undefined);
     }
-    const result = JSON.parse(textFrom(await execute(client, true)));
+    const result = JSON.parse(textFrom(await save(client)));
+    if (outcome === "lost-lock" || outcome === "expired") {
+      assert.equal(result.deliveryGuidance.nextAction, "inspect");
+      assert.deepEqual([observations, opens, exports, imports], [0, 0, 0, 1]);
+      return;
+    }
     assert.equal(result.assisted, true);
     assert.equal(result.assistance, undefined);
     assert.equal(result.state, outcome === "delayed" ? "verified" : "verification-pending", JSON.stringify(result));
@@ -3211,8 +3236,9 @@ for (const outcome of ["resumed", "delayed", "wrong-library", "cancel", "lost-lo
       await execute(client, true);
     }
     if (outcome === "lost-while-polling") assert.equal(observations, 1);
-    if (outcome === "expired") assert.equal(observations, 0);
-    assert.equal(opens, outcome === "delayed" ? 1 : 0);
+    if (outcome === "lost-on-binding") assert.equal(exports, 0);
+    if (outcome === "lost-during-export") assert.equal(exports, 1);
+    assert.equal(opens, ["delayed", "lost-on-binding", "lost-during-export"].includes(outcome) ? 1 : 0);
     assert.equal(imports, 1);
     assert.equal(dialogs, 1);
   });
