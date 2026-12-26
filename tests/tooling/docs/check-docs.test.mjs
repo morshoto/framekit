@@ -236,3 +236,59 @@ test("awesome-mcp-servers patch adds one local server in repository order", asyn
   assert.ok(neighbor(-1).localeCompare(name) < 0);
   assert.ok(neighbor(1).localeCompare(name) > 0);
 });
+
+const launchKit = ".github/growth/launch.md";
+
+test("launch links reuse the reviewed sample, release and reporting guide", async () => {
+  const kit = await readFile(launchKit, "utf8");
+  const destinations = new Set(Array.from(kit.matchAll(/\]\(([^)\s]+)\)/g), match => match[1]));
+  for (const link of [
+    "https://commons.wikimedia.org/wiki/File:Brewing_Coffee_with_Moka_Alessi_and_Peugeot_Bresil_Mill_-_ASMR_Coffee_Making.webm",
+    "https://creativecommons.org/licenses/by/3.0/",
+    "https://github.com/morshoto/framekit/releases/tag/v0.3.4",
+    "https://morshoto.github.io/framekit/en/docs/troubleshooting/",
+    "./reporting.md",
+  ]) {
+    assert.ok(destinations.has(link), link);
+  }
+  assert.match(kit, /Shokuiku Cuisine/);
+  assert.match(kit, /Framekit-V3-1-Motion-Test\.mp4/);
+  assert.doesNotMatch(kit, /stick figure|棒人間|first-video-cc0|Sample_Flash_Animation/i);
+  for (const language of ["en", "ja"]) {
+    const file = `first-light.${language}.vtt`;
+    assert.ok(destinations.has(`./${file}`));
+    const captions = await readFile(`.github/growth/${file}`, "utf8");
+    const [header, ...cues] = captions.trim().split(/\n\n/);
+    assert.equal(header, "WEBVTT");
+    const cuts = ["00.000", "02.750", "05.000", "08.250", "12.000"];
+    assert.equal(cues.length, cuts.length - 1);
+    for (const [index, cue] of cues.entries()) {
+      const [timing, ...lines] = cue.split("\n");
+      assert.equal(timing, `00:00:${cuts[index]} --> 00:00:${cuts[index + 1]}`);
+      assert.match(lines.join(""), language === "ja" ? /[一-龯ぁ-んァ-ン]/ : /[a-z]/i);
+    }
+  }
+});
+
+test("each outreach log entry points to bilingual, disclosed copy", async () => {
+  const kit = await readFile(launchKit, "utf8");
+  const rows = kit.split("\n").filter(line => line.startsWith("| ["));
+  const sections = kit.split(/^### /m);
+  for (const venue of ["X", "r/mcp", "Show HN", "r/finalcutpro"]) {
+    const row = rows.find(line => line.startsWith(`| [${venue}](#`));
+    assert.ok(row, venue);
+    const cells = row.split("|").slice(1, -1);
+    assert.equal(cells.length, 8);
+    assert.match(cells[6], /Day 7|\d{4}-\d{2}-\d{2}/);
+    assert.match(cells[7], /Day 30|\d{4}-\d{2}-\d{2}/);
+    assert.ok(cells.every(cell => cell.trim()), venue);
+    const anchor = cells[0].match(/\(#([\w-]+)\)/)?.[1];
+    const draft = sections.find(section =>
+      section.split("\n")[0].toLowerCase().replaceAll(" ", "-") === anchor);
+    assert.ok(draft, anchor);
+    assert.match(draft, /^EN: .*?(?:coffee|pour)/im);
+    assert.match(draft, /^JA: .*?コーヒー/m);
+    assert.match(draft, /^EN: .*maintain Framekit/m);
+    assert.match(draft, /^JA: .*Framekit.*開発/m);
+  }
+});

@@ -2912,7 +2912,8 @@
       "'fails closed when GitHub does not provide the PR diff'",
       "'lets code-only PRs use the template without filling a docs declaration'",
       "'does not accept declarations left inside an unfinished HTML comment'",
-      "'contributor guidance limits docs changes to the four stated triggers'"
+      "'contributor guidance limits docs changes to the four stated triggers'",
+      "'rights checklist links both review guides and keeps evidence private'"
     ],
     "tests/release-gate/mcp-skill.test.ts": [
       "\"generic Skill tools execute filler removal and dialogue normalization\""
@@ -3120,7 +3121,10 @@
     "tests/integration/runtime-alignment.test.ts": [
       "\"headed handoff reports a stale bridge before reservation and resumes the same job\"",
       "\"handoff readiness rejects incomplete, substituted or mutable native identity before exposing a target\"",
-      "\"fresh project readiness explains each gate without disclosing paths or dispatching\""
+      "\"fresh project readiness explains each gate without disclosing paths or dispatching\"",
+      "\"workflow job inspection checks only cached status under retained v2 search\"",
+      "\"resume checks durable intent before any native operation\"",
+      "\"passive references never bootstrap a bridge or prepare a replacement\""
     ],
     "tests/integration/native-recovery-readonly.test.ts": [
       "\"pre-dispatch release retains changed intent even when owner and version match\"",
@@ -3147,6 +3151,8 @@
       "\"support report discovers configured media tools without running them\""
     ],
     "tests/documentation/check-docs.test.mjs": [
+      "\"launch links reuse the reviewed sample, release and reporting guide\"",
+      "\"each outreach log entry points to bilingual, disclosed copy\"",
       "\"awesome-mcp-servers patch adds one local server in repository order\"",
       "`${file} shows the source, result and approval prompt before setup`",
       "`${file} links release evidence for its pinned headless server`",
@@ -3302,7 +3308,9 @@
       "\"artifact-first production MCP edits, restores, exports and renders fractional-frame media\"",
       "\"storyboard rejects stale media and cleans up after cancellation\"",
       "\"guided rough-cut carries a brief through review, cancellation, stale inputs and local delivery\"",
-      "\"guided rough-cut discovers footage, follows brief order and binds optional native preview\""
+      "\"guided rough-cut discovers footage, follows brief order and binds optional native preview\"",
+      "\"guided media routing keeps colliding Browser handles separate\"",
+      "\"workflow discovery checks project inputs and render dependencies during retained search\""
     ],
     "tests/integration/project-status-sync.test.ts": [
       "'PR workflow fails visibly when the project token is missing'",
@@ -3419,6 +3427,7 @@
     "tests/integration/canonical-native-mcp.test.ts": [
       "`delivered named trim handles ${scenario}`",
       "`publish guidance survives restart after ${scenario}`",
+      "`delivery contract retains one dispatch after ${scenario}`",
       "\"unguarded native Undo errors prohibit replay and require fresh approval\"",
       "\"confirmed rollback only requires recovery inspection while a reservation remains\"",
       "\"serialized partial native imports preserve uncertain recovery guidance\"",

@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import {
+  inspectFinalCutConsole,
   FcpxmlDocumentAdapter,
   FinalCutProjectPublisher,
   classifyFinalCutFcpxmlExperiment,
@@ -43,7 +44,7 @@ try {
     },
     process: await finalCutProcessState(),
     frontmost: await frontmostState(),
-    console: await consoleState(),
+    console: await inspectFinalCutConsole(),
     library: await libraryEvidence(),
     log: await logEvidence(),
   };
@@ -158,29 +159,6 @@ async function frontmostState() {
   } catch {
     return "unknown";
   }
-}
-
-async function consoleState() {
-  let probe;
-  try {
-    probe = (await execFile("ioreg", ["-n", "Root", "-d1"])).stdout;
-  } catch {
-    return { state: "unknown", source: "probe", retryable: true };
-  }
-  const current = readLockSignal(probe, "IOConsoleLocked");
-  const legacy = readLockSignal(probe, "CGSSessionScreenIsLocked");
-  if (current && legacy && current !== legacy) return { state: "unknown", source: "conflict", retryable: true };
-  const value = current ?? legacy;
-  if (!value) return { state: "unknown", source: "none", retryable: true };
-  return {
-    state: value === "No" ? "unlocked" : value === "Yes" ? "locked" : "unknown",
-    source: current ? "IOConsoleLocked" : "CGSSessionScreenIsLocked",
-    retryable: value !== "No" && value !== "Yes",
-  };
-}
-
-function readLockSignal(probe, key) {
-  return probe.match(new RegExp(`"${key}"\\s*=\\s*([^,}\\s]+)`))?.[1];
 }
 
 async function libraryEvidence() {

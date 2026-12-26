@@ -33,8 +33,13 @@ when available and distinguish a mockup from a rendered timeline.
 > Show me the shots first. Save a review MP4 and editable FCPXML.
 
 **Choose the destination first.** For local files, proceed offline. Use
-`connection.status` for diagnostics. For “put it in Final Cut”, first call
-`editor.native.handoff.readiness` with `{}` on the intended headed server.
+`connection.status` for diagnostics. For an existing job, first pass the saved
+`resume` from `artifact.publish.preview` alone to `editor.native.handoff.readiness`
+before any connection or fresh check. Never infer a job from a name or prompt.
+If the reference is incomplete, inspect the original job and stop.
+For a new Final Cut project, first call `editor.native.handoff.readiness` with
+`operation: "createFreshProject"` and the new absolute `targetLibraryPath`
+on the intended headed server.
 The installed plugin runs `--headless`. If blocked, quote the reasons and
 confirm whether local files alone are useful before proceeding. A ready
 connection alone cannot clear a blocker. For `FRAMEKIT_BUILD_ALIGNMENT_MISMATCH`:
@@ -45,7 +50,20 @@ connection alone cannot clear a blocker. For `FRAMEKIT_BUILD_ALIGNMENT_MISMATCH`
 **Select the media.** Confirm the exact local paths if ambiguous. For an existing
 project use `headless.project.open` then `headless.project.inspect` with
 `projectId`. Use `headless.media.search` with `projectId` and `query` to reuse
-matching registered sources. For a new reel call `headless.project.create`
+matching registered sources. For a new cut from that footage, pass
+`guided.sources` to `headless.rough-cut.preview` as
+`{projectId, expectedRevision, queries}`. Use the full search revision and
+one confirmed media ID per video. Check the returned discovery scope and shot
+provenance. If the response gives `next.action`, stop for clarification.
+Refresh stale revisions, ask which duplicate ID to use, and confirm missing
+or inaccessible files before registering any newly authorized paths.
+Never widen the search or connect to Final Cut for project footage.
+
+Use `editor.native.media.search` only when the user explicitly needs live Browser
+identity and the native gates pass. Project IDs and filenames cannot replace
+live handles or establish timeline occurrence identity.
+
+For a new reel from unregistered files call `headless.project.create`
 with fresh IDs and a current timestamp, for example:
 
 ```json
@@ -131,10 +149,10 @@ readback. Follow the native setup in the runbook. If readiness or capability is
 missing, report the specific blocker and keep the verified local artifacts
 available.
 
-For a new handoff only, recheck readiness with `{}` and require `ready`.
+For a new handoff only, repeat the fresh check and require `ready`.
 Call `artifact.publish.preview` with the exact FCPXML `artifactPath`,
 `headlessExecutionId` from `executionId`, and a new absolute `.fcpbundle` `targetLibraryPath`
-whose parent directory exists. Show the user its source proof, artifact digest,
+whose parent directory exists. Save the returned `resume` unchanged. Show the user its source proof, artifact digest,
 target project/sequence, and new library path. If `handoff.newLibrary` is present,
 show the reviewed event, project and canonical path. Explain that Final Cut
 will come to the foreground, Framekit may choose New and Save to create the
@@ -148,18 +166,20 @@ retained reservation. Restarting does not transfer verification ownership.
 Only for `verification-pending` with `nextAction=confirm-verification`,
 obtain separate user authorization for headed
 semantic readback of that exact job, target, and artifact digest before calling
-`artifact.publish.execute` again with `confirm: true` and
+`artifact.publish.execute` with the returned `jobId` and `resume`, `confirm: true` and
 `confirmVerification: true`.
 
-After interruption or dispatch, call `artifact.publish.status` with the original
-`jobId` before any action. Never repeat an uncertain import.
+After interruption or dispatch, repeat passive inspection with `resume`, then
+check `artifact.publish.status` with the original `jobId`. If guidance says
+`inspect`, stop after recovery inspection. Never repeat an uncertain import.
 
 - `awaiting-confirmation` needs import approval. For `awaiting-final-cut`,
   wait for readiness and inspect again. Resume only if explicitly retryable
   and authorized. When readback is permitted, say “Import was dispatched.
   Verification is pending. May I read back this same job in Final Cut?”
-- For `verified`, call `editor.native.handoff.readiness` with `publishJobId`
-  set to that job ID. Require `verified` and a matching live `createdTarget`.
+- A `historical` receipt cannot prove the project is open. For an authorized
+  live check of a `verified` job, call `editor.native.handoff.readiness` with
+  `publishJobId` set to that job ID and `verifyCurrentTarget: true`. Require `verified` and a matching live `createdTarget`.
   Compare the active project and sequence and semantic readback against the
   approved cut, including media, order and timing. Only then say “I verified
   the editable Coffee timeline in Final Cut against the approved cut.”

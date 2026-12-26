@@ -17,11 +17,13 @@ import {
   FileCanonicalRecoveryGuard,
   FinalCutCanonicalSnapshotSource,
   FinalCutLibraryInspectionProvider,
+  inspectFinalCutConsole,
   FinalCutNativeAutomationAdapter,
   createFinalCutNativeTargetResolver,
   DisposableNativeEditWorkflow,
   FinalCutBackgroundMaterializationPublisher,
   FinalCutProjectPublisher,
+  readPersistedPublishRecord,
   createImportedProjectOpener,
   parseFinalCutProjectPublishRoute,
   FinalCutVideoExporter,
@@ -116,7 +118,7 @@ const canonicalRecovery = liveMode
   ? new FileCanonicalRecoveryGuard(join(framekitStateDirectory, "canonical-recovery", "pending.json"))
   : undefined;
 const startAutoConnect = () => connection?.startAutoConnect(() => canonicalRecovery!.assertClear());
-if (autoConnect) startAutoConnect();
+// Delay connection until a live request. A restarted client may only need a saved receipt.
 // Capability discovery also reads the live adapter without the connection manager.
 const liveAdapter = offlineHeadless
   ? new FinalCutLiveAdapter({
@@ -275,12 +277,20 @@ const nativeOperationSession = disposableNative && nativeEditor
   ? createDisposableNativeOperationSession({ workflow: disposableNative, native: nativeEditor, recoveryGuard: canonicalRecovery })
   : undefined;
 const publishEnabled = !headlessFinalCut && process.env.FRAMEKIT_FINAL_CUT_NATIVE_WRITES === "1";
+function configurePublisher(create: () => FinalCutProjectPublisher) {
+  try { return create(); }
+  catch (error) {
+    // Keep passive inspection available, with dispatch disabled for an inconsistent store.
+    if (error instanceof Error && error.message.startsWith("PUBLISH_JOB_STORE_INVALID")) return undefined;
+    throw error;
+  }
+}
 const projectPublisher = shouldConfigureFinalCutProjectPublisher({
   liveMode,
   fcpxmlPath,
   canonicalNativeProviderEnabled,
 })
-  ? new FinalCutProjectPublisher({
+  ? configurePublisher(() => new FinalCutProjectPublisher({
       inspectPermissions: () => backgroundLibraryProvider!.inspectPermissions(),
       inspectCatalog: () => backgroundLibraryProvider!.inspectRunningCatalog(),
       projectOpener: publishEnabled && backgroundLibraryProvider ? createImportedProjectOpener(backgroundLibraryProvider) : undefined,
@@ -315,7 +325,7 @@ const projectPublisher = shouldConfigureFinalCutProjectPublisher({
           sourceMediaDigests: proof.sourceMediaDigests,
         };
       },
-    })
+    }))
   : undefined;
 const backgroundMaterializationCommand = liveMode
   ? process.env.FRAMEKIT_FINAL_CUT_BACKGROUND_MATERIALIZATION_COMMAND
@@ -360,10 +370,15 @@ const telemetryEditorMode = resolveTelemetryEditorMode({
 });
 
 const server = createMcpServer(runtime, {
+  inspectConsole: async () => (await inspectFinalCutConsole()).state,
   telemetry,
   editorMode: telemetryEditorMode,
   processMode: liveMode && !headlessFinalCut ? "headed" : "headless",
-  connectionStatus: () => offlineHeadless ? connection?.getStatus() : connection?.ensureConnected(),
+  inspectPublishRecord: jobId => readPersistedPublishRecord(join(framekitStateDirectory, "publish-jobs"), jobId),
+  connectionStatus: () => {
+    if (autoConnect) startAutoConnect();
+    return offlineHeadless ? connection?.getStatus() : connection?.ensureConnected();
+  },
   nativeEditor,
   disposableNative,
   nativeOperationSession,

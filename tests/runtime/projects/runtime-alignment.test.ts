@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -11,6 +11,7 @@ import type {
   NativeOperationSession,
 } from "@framekit/final-cut";
 import {
+  FINAL_CUT_PUBLISH_READBACK_CHECKS,
   FcpxmlDocumentAdapter,
   FileCanonicalRecoveryGuard,
   FinalCutLiveAdapter,
@@ -182,6 +183,9 @@ async function withClient(
     buildFingerprint?: { version: string; commit: string };
     requireBuildAlignment?: boolean;
     validationCommit?: string;
+    inspectConsole?: () => Promise<"locked" | "unlocked" | "unknown">;
+    inspectPublishRecord?: (jobId: string) => Promise<import("@framekit/final-cut").FinalCutProjectPublishJob>;
+    headlessProjects?: import("@framekit/headless-application").HeadlessProjectWorkflow;
     includeConnectionCapabilities?: boolean;
     processMode?: "headless" | "headed";
     canonicalRecovery?: FileCanonicalRecoveryGuard;
@@ -193,6 +197,9 @@ async function withClient(
   } = {},
 ): Promise<void> {
   const server = createMcpServer(runtime, {
+    inspectPublishRecord: overrides.inspectPublishRecord,
+    headlessProjects: overrides.headlessProjects,
+    inspectConsole: overrides.inspectConsole,
     processMode: overrides.processMode ?? "headless",
     canonicalRecovery: overrides.canonicalRecovery,
     buildFingerprint: overrides.buildFingerprint ?? { version: "0.1.7", commit: "test-commit" },
@@ -430,7 +437,7 @@ test("native handoff readiness withholds targets until a publish job is verified
   await withClient(metadataOnlyRuntime(), async (client) => {
     const pending = JSON.parse(textFrom(await client.callTool({
       name: "editor.native.handoff.readiness",
-      arguments: { publishJobId: "pending" },
+      arguments: { verifyCurrentTarget: true, publishJobId: "pending" },
     })));
     assert.equal(pending.status, "blocked");
     assert.equal(pending.publish.state, "verification-pending");
@@ -439,7 +446,7 @@ test("native handoff readiness withholds targets until a publish job is verified
 
     const verified = JSON.parse(textFrom(await client.callTool({
       name: "editor.native.handoff.readiness",
-      arguments: { publishJobId: "verified" },
+      arguments: { verifyCurrentTarget: true, publishJobId: "verified" },
     })));
     assert.equal(verified.status, "verified");
     assert.equal(verified.publish.state, "verified");
@@ -471,7 +478,7 @@ test("native handoff readiness fails closed without live target revalidation", a
   await withClient(metadataOnlyRuntime(), async (client) => {
     const readiness = JSON.parse(textFrom(await client.callTool({
       name: "editor.native.handoff.readiness",
-      arguments: { publishJobId: "verified" },
+      arguments: { verifyCurrentTarget: true, publishJobId: "verified" },
     })));
     assert.equal(readiness.status, "blocked");
     assert.equal("createdTarget" in readiness, false);
@@ -515,10 +522,13 @@ test("native handoff readiness blocks contradictory library or event identity", 
     for (const jobId of ["wrong-library", "wrong-event"]) {
       const readiness = JSON.parse(textFrom(await client.callTool({
         name: "editor.native.handoff.readiness",
-        arguments: { publishJobId: jobId },
+        arguments: { verifyCurrentTarget: true, publishJobId: jobId },
       })));
 
       assert.equal(readiness.status, "blocked", `${jobId} must fail closed`);
+      assert.equal(readiness.deliveryGuidance.nextAction, "inspect");
+      assert.equal(readiness.deliveryGuidance.verificationRequired, true);
+      assert.equal(readiness.deliveryGuidance.retryScope, "observation-only");
       assert.equal("createdTarget" in readiness, false);
       assert.ok(
         readiness.reasons.some((reason: { code: string }) => reason.code === "FINAL_CUT_PUBLISH_TARGET_UNVERIFIED"),
@@ -601,7 +611,7 @@ test("serves a verified native target after the publisher restarts", async () =>
 
       const readiness = JSON.parse(textFrom(await client.callTool({
         name: "editor.native.handoff.readiness",
-        arguments: { publishJobId: verified.jobId },
+        arguments: { verifyCurrentTarget: true, publishJobId: verified.jobId },
       })));
       assert.equal(readiness.status, "verified");
       assert.deepEqual(readiness.createdTarget, {
@@ -618,7 +628,7 @@ test("serves a verified native target after the publisher restarts", async () =>
       targetBindingMismatch = true;
       const mismatchedReadiness = JSON.parse(textFrom(await client.callTool({
         name: "editor.native.handoff.readiness",
-        arguments: { publishJobId: verified.jobId },
+        arguments: { verifyCurrentTarget: true, publishJobId: verified.jobId },
       })));
       assert.equal(mismatchedReadiness.status, "blocked");
       assert.equal("createdTarget" in mismatchedReadiness, false);
@@ -629,7 +639,7 @@ test("serves a verified native target after the publisher restarts", async () =>
       activeTargetMismatch = true;
       const inactiveReadiness = JSON.parse(textFrom(await client.callTool({
         name: "editor.native.handoff.readiness",
-        arguments: { publishJobId: verified.jobId },
+        arguments: { verifyCurrentTarget: true, publishJobId: verified.jobId },
       })));
       assert.equal(inactiveReadiness.status, "blocked");
       assert.equal("createdTarget" in inactiveReadiness, false);
@@ -773,7 +783,7 @@ test("publish status remains readable while native handoff rebind stays alignmen
 
     const readiness = JSON.parse(textFrom(await client.callTool({
       name: "editor.native.handoff.readiness",
-      arguments: { publishJobId: job.jobId },
+      arguments: { verifyCurrentTarget: true, publishJobId: job.jobId },
     })));
     assert.equal(readiness.status, "blocked");
     assert.ok(readiness.reasons.some((reason: { code: string }) =>
@@ -939,7 +949,7 @@ test("handoff readiness rejects incomplete, substituted or mutable native identi
     } as unknown as FinalCutProjectPublisher;
     await withClient(metadataOnlyRuntime(), async client => {
       const result = JSON.parse(textFrom(await client.callTool({
-        name: "editor.native.handoff.readiness", arguments: { publishJobId: "requested" },
+        name: "editor.native.handoff.readiness", arguments: { verifyCurrentTarget: true, publishJobId: "requested" },
       })));
       assert.equal(result.status, "blocked", fault);
       assert.equal("createdTarget" in result, false);
@@ -999,6 +1009,8 @@ test("fresh project readiness explains each gate without disclosing paths or dis
   await writeFile(join(directory, "existing.fcpbundle"), "");
   for (const [scenario, status, gate, evidence] of [
     ["active", "ready", "baseline", "active"],
+    ["untested", "ready", "baseline", "active"],
+    ["unfocused", "ready", "baseline", "active"],
     ["empty", "ready", "baseline", "empty"],
     ["missing", "unknown", "baseline", "unknown"],
     ["incomplete", "unknown", "baseline", "unknown"],
@@ -1013,12 +1025,14 @@ test("fresh project readiness explains each gate without disclosing paths or dis
     ["offline", "blocked", "liveProvider", "blocked"],
     ["catalog", "blocked", "catalog", "blocked"],
     ["pending", "blocked", "retainedOperation", "blocked"],
+    ["locked", "blocked", "console", "blocked"],
   ] as const) await t.test(scenario, async () => {
     let probes = 0;
     const runtime = metadataOnlyRuntime(scenario === "no-build" ? null : scenario === "stale" ? { ...extensionFingerprint, commit: "old" } : extensionFingerprint);
     const inspect = runtime.inspectEditor.bind(runtime);
     runtime.inspectEditor = async (...args) => { probes++; return inspect(...args); };
-    const reservation = scenario === "pending" ? await guard.beginNative("artifact.publish.execute") : undefined;
+    const reservation = scenario === "pending" ? await guard.beginNative("native.searchmedia") : undefined;
+    const bytes = reservation && await readFile(join(directory, "pending.json"));
     const projectPublisher = new FinalCutProjectPublisher({
       enabled: scenario !== "disabled",
       liveState: scenario === "offline" ? undefined : async () => {
@@ -1047,7 +1061,13 @@ test("fresh project readiness explains each gate without disclosing paths or dis
     try {
       await withClient(runtime, async (client) => {
         const read = async (name: string, input = {}) => JSON.parse(textFrom(await client.callTool({ name, arguments: input })));
-        const result = await read("editor.native.handoff.readiness", args);
+        const response = await client.callTool({ name: "editor.native.handoff.readiness", arguments: args });
+        const result = JSON.parse(textFrom(response));
+        assert.deepEqual(response._meta?.["framekit/delivery"], result.deliveryGuidance);
+        if (status !== "ready") {
+          assert.equal(result.deliveryGuidance.dispatchCertainty, scenario === "pending" ? "unknown" : "not-sent");
+          assert.equal(result.deliveryGuidance.retryScope, "observation-only");
+        }
         assert.equal(result.status, status);
         assert.equal(result.checks[gate], evidence);
         assert.ok(result.nextAction.length > 10);
@@ -1055,11 +1075,29 @@ test("fresh project readiness explains each gate without disclosing paths or dis
         assert.equal(JSON.stringify(result).includes(directory), false);
         const connection = await read("connection.status", args);
         assert.deepEqual(connection.nativeHandoffReadiness, result);
+        const summary = result.workflowCapabilities;
+        assert.equal(summary.advisory, true);
+        assert.equal(summary.operations.import.status, status);
+        assert.equal(summary.operations.nativeEditing.status,
+          scenario === "active" ? "ready" : scenario === "untested" ? "unknown" : "blocked");
+        assert.equal(summary.operations.recoveryInspection.status, "ready");
+        for (const step of Object.values<any>(summary.operations)) {
+          assert.ok(step.nextAction);
+          if (step.status !== "ready") assert.ok(step.reason);
+        }
+        if (scenario === "locked") assert.equal(probes, 2, "only the two console checks are permitted");
         if (scenario === "pending") {
           await read("connection.status");
           const job = await read("editor.native.handoff.readiness", { publishJobId: "some-job" });
           assert.equal(job.status, "blocked");
           assert.equal(job.operation, undefined);
+          assert.equal(job.deliveryGuidance.jobId, "some-job");
+          assert.equal(job.deliveryGuidance.nextAction, "inspect");
+          const mixed = await client.callTool({ name: "editor.native.handoff.readiness",
+            arguments: { publishJobId: "some-job", operation: "createFreshProject" } });
+          assert.equal(mixed.isError, true);
+          assert.deepEqual(mixed._meta?.["framekit/delivery"], job.deliveryGuidance);
+          assert.deepEqual(await readFile(join(directory, "pending.json")), bytes);
           assert.equal(job.targetBinding.available, true);
           assert.equal(job.reasons[0].code, "FINAL_CUT_CANONICAL_RECOVERY_REQUIRED");
           assert.equal(probes, 0);
@@ -1070,9 +1108,216 @@ test("fresh project readiness explains each gate without disclosing paths or dis
           assert.equal(result.checks.liveProvider, "ready");
         }
         if (scenario === "stale") assert.match(result.nextAction, /restart/i);
-      }, { processMode: "headed", projectPublisher, canonicalRecovery: guard });
+      }, { processMode: "headed", projectPublisher, canonicalRecovery: guard,
+        inspectConsole: async () => { probes++; return scenario === "locked" ? "locked" : "unlocked"; },
+        nativeEditor: ["active", "empty", "untested", "unfocused", "pending", "locked"].includes(scenario) ? {
+          capabilities: () => { probes++; return { selectionEdit: true }; },
+          inspect: async () => {
+            probes++;
+            if (scenario === "untested") throw new Error(directory);
+            return { available: scenario === "active", readiness: { state: scenario === "active" ? "ready" : "unavailable" } };
+          },
+        } as unknown as NativeFinalCutEditor : undefined,
+      });
     } finally {
       await reservation?.release();
     }
   });
+});
+
+test("workflow job inspection checks only cached status under retained v2 search", async t => {
+  const directory = await mkdtemp(join(os.tmpdir(), "framekit-status-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, "reservation.json");
+  const guard = new FileCanonicalRecoveryGuard(path);
+  await guard.beginNative("native.searchmedia");
+  const before = await readFile(path);
+  assert.equal(JSON.parse(before.toString()).version, 2);
+  let loads = 0;
+  const publisher = handoffPublisher({ cached: { jobId: "cached", state: "awaiting-confirmation" } });
+  publisher.loadPublishJob = async () => { loads++; throw new Error("unexpected job load"); };
+  const runtime = metadataOnlyRuntime();
+  runtime.inspectEditor = async () => { loads++; throw new Error("unexpected live probe"); };
+  await withClient(runtime, async client => {
+    for (const [jobId, status] of [["cached", "ready"], ["persisted", "unknown"], [undefined, "unknown"]]) {
+      const args = { workflow: { jobId } };
+      const read = async (name: string) => JSON.parse(textFrom(await client.callTool({ name, arguments: args })));
+      const result = await read("editor.native.handoff.readiness");
+      assert.deepEqual((await read("connection.status")).nativeHandoffReadiness, result);
+      assert.equal(result.workflowCapabilities.operations.jobInspection.status, status);
+      assert.equal(result.workflowCapabilities.operations.import.status, "blocked");
+    }
+  }, { canonicalRecovery: guard, projectPublisher: publisher, processMode: "headed" });
+  assert.equal(loads, 0);
+  assert.deepEqual(await readFile(path), before);
+});
+
+test("resume checks durable intent before any native operation", async t => {
+  const directory = await mkdtemp(join(os.tmpdir(), "framekit-resume-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, "pending.json");
+  const guard = new FileCanonicalRecoveryGuard(path);
+  const digest = "a".repeat(64);
+  const revision = { id: "r", sequence: 2, timestamp: new Date(0).toISOString() };
+  const resume = { jobId: "publish-job-11111111-1111-4111-8111-111111111111", projectId: "local", sequenceId: "cut",
+    expectedRevision: revision, sourceTransactionId: "headless-rough-cut:one", artifactDigest: digest,
+    artifactPath: join(directory, "cut.fcpxml"), targetLibraryPath: join(directory, "fresh.fcpbundle") };
+  const createdTarget = { kind: "editor.project", projectId: "p", sequenceId: "s", libraryId: "l", eventId: "e",
+    libraryPath: resume.targetLibraryPath, projectName: "Coffee" };
+  const source = { sourceTransactionId: resume.sourceTransactionId, sourcePath: resume.artifactPath,
+    sourceTarget: { kind: "artifact", artifactPath: resume.artifactPath }, targetLibraryPath: resume.targetLibraryPath };
+  const media = [{ source: "clip", sha256: digest }];
+  const job = { ...source, jobId: resume.jobId, artifactDigest: digest, state: "verified", nextAction: "none",
+    handoff: { route: "background-document-open" }, createdTarget, result: { ...source, verified: true, createdTarget,
+      sourceMediaIntegrity: { unchanged: true, digests: media },
+      semanticReadback: { verified: true, expectedDigest: digest, observedDigest: digest, checked: FINAL_CUT_PUBLISH_READBACK_CHECKS } } };
+  const calls: string[] = [];
+  const runtime = metadataOnlyRuntime();
+  runtime.inspectEditor = async () => { calls.push("live"); throw new Error("unexpected live call"); };
+  const publisher = handoffPublisher({ [resume.jobId]: job });
+  publisher.verifyCreatedTarget = async () => { calls.push("rebind"); throw new Error(); };
+  publisher.preparePublish = async () => { calls.push("prepare"); throw new Error(); };
+  publisher.executePublishJob = async () => { calls.push("dispatch"); throw new Error(); };
+  const headlessProjects = { verifyPublishableRoughCutTransaction: async () => {
+    calls.push("proof");
+    return { ...resume, canonicalRevision: revision, sourceMediaDigests: media };
+  } } as unknown as import("@framekit/headless-application").HeadlessProjectWorkflow;
+  let record: unknown = job;
+  const options = { processMode: "headed" as const, projectPublisher: publisher, canonicalRecovery: guard, headlessProjects,
+    inspectConsole: async () => { calls.push("console"); return "unlocked" as const; },
+    inspectPublishRecord: async (id: string) => {
+      calls.push("status");
+      if (id !== job.jobId) throw new Error("missing");
+      return structuredClone(record) as import("@framekit/final-cut").FinalCutProjectPublishJob;
+    } };
+  await withClient(runtime, async client => {
+    const read = async (input: object, name = "editor.native.handoff.readiness") => {
+      const response = await client.callTool({ name, arguments: { ...input } });
+      const data = JSON.parse(textFrom(response));
+      const result = data.nativeHandoffReadiness ?? data;
+      assert.deepEqual(response._meta?.["framekit/delivery"], result.deliveryGuidance);
+      return result;
+    };
+    for (const name of ["editor.native.handoff.readiness", "connection.status"]) {
+      calls.length = 0;
+      const result = await read({ resume }, name);
+      assert.equal(calls[0], "status");
+      assert.ok(calls.includes("proof"));
+      assert.equal(result.status, "historical");
+      assert.equal(result.receipt.createdTarget.projectId, "p");
+      assert.equal(result.createdTarget, undefined);
+      assert.equal(result.currentTargetVerified, false);
+      assert.equal(result.deliveryGuidance.nextAction, "none");
+    }
+    for (const change of [{ jobId: "missing" }, { projectId: "Coffee" }, { sequenceId: "different" },
+      { expectedRevision: { ...revision, sequence: 3 } }, { artifactDigest: "b".repeat(64) },
+      { sourceTransactionId: "headless-rough-cut:other" }, { artifactPath: "/other.fcpxml" }, { targetLibraryPath: "/other.fcpbundle" }]) {
+      const result = await read({ resume: { ...resume, ...change } });
+      assert.equal(result.status, "blocked");
+      assert.equal(result.receipt, undefined);
+      assert.equal(result.deliveryGuidance.nextAction, "inspect");
+      assert.equal(result.deliveryGuidance.retryScope, "observation-only");
+    }
+    await guard.beginNative("native.searchmedia");
+    const bytes = await readFile(path);
+    assert.equal((await read({ resume })).status, "historical");
+    record = { ...job, result: { ...job.result, createdTarget: { ...createdTarget, sequenceId: "other" } } };
+    assert.equal((await read({ resume })).status, "blocked");
+    record = { ...source, jobId: job.jobId, artifactDigest: digest, state: "verification-pending", nextAction: "confirm-verification" };
+    const pending = await Promise.all([read({ resume }), read({ resume })]);
+    assert.ok(pending.every(result => result.deliveryGuidance.nextAction === "inspect"));
+    assert.deepEqual(await readFile(path), bytes);
+    assert.ok(calls.every(call => call === "status" || call === "proof"));
+  }, options);
+
+  // Only the owner of a settled dispatch can enter verification, even when two clients race.
+  const ownerPath = join(directory, "owner.json");
+  const owner = new FileCanonicalRecoveryGuard(ownerPath);
+  const pending = { ...source, jobId: job.jobId, artifactDigest: digest, handoff: job.handoff,
+    state: "verification-pending", nextAction: "confirm-verification" };
+  const prepared = { ...pending, state: "awaiting-confirmation", nextAction: "confirm" };
+  let dispatches = 0;
+  let verifications = 0;
+  let locked = false;
+  let current: any = prepared;
+  let finish!: () => void;
+  const held = new Promise<void>(resolve => { finish = resolve; });
+  let entered!: () => void;
+  const started = new Promise<void>(resolve => { entered = resolve; });
+  const ownerPublisher = {
+    ...handoffPublisher(), isAvailable: () => true, executionMode: () => "background-capable",
+    getPublishJob: () => current, loadPublishJob: async () => current,
+    executePublishJob: async () => { dispatches++; current = pending; return pending; },
+    verifyPublishJob: async () => { verifications++; entered(); await held; current = job; return job; },
+  } as unknown as FinalCutProjectPublisher;
+  const ownerOptions = { ...options, canonicalRecovery: owner, projectPublisher: ownerPublisher,
+    inspectConsole: async () => locked ? "locked" as const : "unlocked" as const,
+    inspectPublishRecord: async () => structuredClone(current) };
+  await withClient(metadataOnlyRuntime(), async client => {
+    const execute = (input: object) => client.callTool({ name: "artifact.publish.execute", arguments: { jobId: job.jobId, confirm: true, ...input } });
+    const verify = () => execute({ resume, confirmVerification: true });
+    const inspect = async (c: Client) => JSON.parse(textFrom(await c.callTool({ name: "editor.native.handoff.readiness", arguments: { resume } })));
+    const unspent = await inspect(client);
+    assert.equal(unspent.status, "awaiting-confirmation");
+    assert.equal(unspent.next.arguments.operation, "createFreshProject");
+    assert.equal(unspent.deliveryGuidance.nextAction, "check-readiness");
+    await execute({ confirmVerification: true });
+    assert.equal(dispatches, 0, "verification alone cannot spend a prepared job");
+    await verify();
+    assert.equal(dispatches, 0, "readback must never spend a prepared job");
+    await execute({});
+    assert.equal(dispatches, 1);
+    const before = await readFile(ownerPath);
+    assert.equal((await inspect(client)).deliveryGuidance.nextAction, "confirm-verification");
+    await withClient(metadataOnlyRuntime(), async restarted => {
+      assert.equal((await inspect(restarted)).deliveryGuidance.nextAction, "inspect");
+    }, { ...ownerOptions, canonicalRecovery: new FileCanonicalRecoveryGuard(ownerPath) });
+    locked = true;
+    await verify();
+    locked = false;
+    await execute({ resume: { ...resume, projectId: "other" }, confirmVerification: true });
+    assert.equal(verifications, 0);
+    const first = verify();
+    try {
+      await Promise.race([started, first.then(() => assert.fail("owner was denied verification"))]);
+      await verify();
+      assert.equal(verifications, 1);
+    } finally { finish(); }
+    assert.equal(JSON.parse(textFrom(await first)).state, "verified");
+    assert.equal((await inspect(client)).status, "historical");
+    await verify();
+    assert.equal(dispatches, 1);
+    assert.equal(verifications, 1);
+    assert.deepEqual(await readFile(ownerPath), before);
+  }, ownerOptions);
+});
+
+test("passive references never bootstrap a bridge or prepare a replacement", async () => {
+  const runtime = metadataOnlyRuntime();
+  const calls: string[] = [];
+  runtime.inspectEditor = async () => { calls.push("live"); throw new Error(); };
+  const publisher = handoffPublisher();
+  publisher.loadPublishJob = async () => { calls.push("status"); throw new Error("missing"); };
+  await withClient(runtime, async client => {
+    for (const input of [{ publishJobId: "missing" }, { workflow: { jobId: "missing" } }]) {
+      calls.length = 0;
+      const response = await client.callTool({ name: "editor.native.handoff.readiness", arguments: input });
+      assert.deepEqual(calls, ["status"]);
+      assert.equal((response._meta?.["framekit/delivery"] as any).nextAction, "inspect");
+    }
+    const preview = await client.callTool({ name: "artifact.publish.preview",
+      arguments: { jobId: "missing", artifactPath: "cut", targetLibraryPath: "library", transactionId: "txn" } });
+    assert.equal(preview.isError, true);
+    assert.match(textFrom(preview), /INPUT_INVALID/);
+    assert.equal((preview._meta?.["framekit/delivery"] as any).nextAction, "inspect");
+    for (const name of ["connection.status", "editor.native.handoff.readiness"]) {
+      for (const args of [{ jobId: "missing" }, { resume: { jobId: "missing" } }, { workflow: { jobId: "missing" }, publishJobId: "other" }]) {
+        calls.length = 0;
+        const response = await client.callTool({ name, arguments: args });
+        assert.equal(response.isError, true);
+        assert.equal((response._meta?.["framekit/delivery"] as any).nextAction, "inspect");
+        assert.deepEqual(calls, []);
+      }
+    }
+  }, { processMode: "headed", projectPublisher: publisher });
 });

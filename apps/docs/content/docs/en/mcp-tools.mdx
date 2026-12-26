@@ -221,6 +221,7 @@ Dispatch a prepared native handoff with confirm=true. Dispatch does not prove pr
 | `jobId` | `string` | yes | — |
 | `confirm` | `true` | yes | — |
 | `confirmVerification` | `boolean` | no | — |
+| `resume` | `object` | no | Copy resume from the approved headless artifact.publish.preview. Inspect this exact job without connecting or importing. |
 
 ```json
 {
@@ -230,6 +231,61 @@ Dispatch a prepared native handoff with confirm=true. Dispatch does not prove pr
     "confirm": true
   }
 }
+```
+
+Redacted delivery metadata examples. Recheck all prerequisites and obtain fresh approval before a corrected retry. If dispatch is unknown or acknowledged, inspect status without importing again. Only confirm-verification permits separately approved readback of the same job.
+
+```json
+[
+  {
+    "_meta": {
+      "framekit/delivery": {
+        "jobId": "publish-job-example",
+        "phase": "preflight",
+        "dispatchCertainty": "not-sent",
+        "nextAction": "correct-and-reapprove",
+        "retryScope": "same-job-after-gates",
+        "verificationRequired": false
+      }
+    }
+  },
+  {
+    "_meta": {
+      "framekit/delivery": {
+        "jobId": "publish-job-example",
+        "phase": "dialog",
+        "dispatchCertainty": "unknown",
+        "nextAction": "inspect",
+        "retryScope": "observation-only",
+        "verificationRequired": true
+      }
+    }
+  },
+  {
+    "_meta": {
+      "framekit/delivery": {
+        "jobId": "publish-job-example",
+        "phase": "opening",
+        "dispatchCertainty": "acknowledged",
+        "nextAction": "inspect",
+        "retryScope": "observation-only",
+        "verificationRequired": true
+      }
+    }
+  },
+  {
+    "_meta": {
+      "framekit/delivery": {
+        "jobId": "publish-job-example",
+        "phase": "verification",
+        "dispatchCertainty": "acknowledged",
+        "nextAction": "confirm-verification",
+        "retryScope": "observation-only",
+        "verificationRequired": true
+      }
+    }
+  }
+]
 ```
 
 ### `artifact.publish.preview`
@@ -413,6 +469,8 @@ Read Framekit's Final Cut connection state and optionally check fresh project de
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
+| `resume` | `object` | no | Copy resume from the approved headless artifact.publish.preview. Inspect this exact job without connecting or importing. |
+| `workflow` | `object` | no | Request advisory workflowCapabilities. Pass \{\} for discovery or supply project, revision, render, FCPXML, and passive job inputs. Never grants approval. |
 | `operation` | `"createFreshProject"` | no | Check fresh project delivery before preparing an artifact. |
 | `targetLibraryPath` | `string` | no | New absolute .fcpbundle destination for createFreshProject. Omit for unknown eligibility. |
 
@@ -808,18 +866,191 @@ No input parameters.
 
 ### `editor.native.handoff.readiness`
 
-Check createFreshProject for ready, blocked or unknown prerequisites and a next action. Omit inputs for provider readiness or pass publishJobId alone for target verification. Does not launch, activate, import or mutate Final Cut.
+Check createFreshProject for ready, blocked or unknown prerequisites and a next action. Omit inputs for provider readiness or pass resume for passive history. Only verifyCurrentTarget with publishJobId requests live revalidation. Does not launch, activate, import or mutate Final Cut.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
+| `resume` | `object` | no | Copy resume from the approved headless artifact.publish.preview. Inspect this exact job without connecting or importing. |
+| `workflow` | `object` | no | Request advisory workflowCapabilities. Pass \{\} for discovery or supply project, revision, render, FCPXML, and passive job inputs. Never grants approval. |
 | `operation` | `"createFreshProject"` | no | Check fresh project delivery before preparing an artifact. |
 | `targetLibraryPath` | `string` | no | New absolute .fcpbundle destination for createFreshProject. Omit for unknown eligibility. |
+| `verifyCurrentTarget` | `true` | no | — |
 | `publishJobId` | `string` | no | — |
 
 ```json
 {
   "tool": "editor.native.handoff.readiness",
   "arguments": {}
+}
+```
+
+Pass `workflow: {}` to either readiness tool to discover prerequisites. In `connection.status`, look inside `nativeHandoffReadiness`. These response excerpts show disconnected, partial and ready fixtures. Import covers fresh-project prerequisites. XML validation checks local readback. Approval and execution checks remain separate.
+
+```json
+{
+  "scenario": "disconnected",
+  "workflowCapabilities": {
+    "advisory": true,
+    "operations": {
+      "search": {
+        "status": "unknown",
+        "reason": "projectRequired",
+        "nextAction": "Choose a projectId from headless.project.list."
+      },
+      "planning": {
+        "status": "unknown",
+        "reason": "projectRequired",
+        "nextAction": "Choose a projectId from headless.project.list."
+      },
+      "render": {
+        "status": "unknown",
+        "reason": "projectRequired",
+        "nextAction": "Choose a projectId from headless.project.list."
+      },
+      "xmlGeneration": {
+        "status": "unknown",
+        "reason": "projectRequired",
+        "nextAction": "Choose a projectId from headless.project.list."
+      },
+      "xmlValidation": {
+        "status": "unknown",
+        "reason": "artifactRequired",
+        "nextAction": "Supply an existing .fcpxml artifactPath for local readback."
+      },
+      "import": {
+        "status": "blocked",
+        "reason": "nativeWrites",
+        "nextAction": "Use a headed server with FRAMEKIT_FINAL_CUT_NATIVE_WRITES=1 after authorization, or continue headless editing."
+      },
+      "nativeEditing": {
+        "status": "blocked",
+        "reason": "nativeWrites",
+        "nextAction": "Use a headed server with FRAMEKIT_FINAL_CUT_NATIVE_WRITES=1 after authorization, or continue headless editing."
+      },
+      "recoveryInspection": {
+        "status": "ready",
+        "reason": "passiveEvidence",
+        "nextAction": "Use editor.native.recovery.evidence.inspect."
+      },
+      "jobInspection": {
+        "status": "blocked",
+        "reason": "publisherUnavailable",
+        "nextAction": "Configure a publisher with passive job status."
+      }
+    }
+  }
+}
+```
+
+```json
+{
+  "scenario": "partial",
+  "workflowCapabilities": {
+    "advisory": true,
+    "operations": {
+      "search": {
+        "status": "ready",
+        "reason": "projectSearch",
+        "nextAction": "Use headless.media.search with this projectId and query."
+      },
+      "planning": {
+        "status": "ready",
+        "reason": "usableShots",
+        "nextAction": "Review rough-cut.plan for this project and query."
+      },
+      "render": {
+        "status": "ready",
+        "reason": "renderPreflight",
+        "nextAction": "Review the output path before headless.render."
+      },
+      "xmlGeneration": {
+        "status": "ready",
+        "reason": "compiled",
+        "nextAction": "Review the target before headless.fcpxml.export."
+      },
+      "xmlValidation": {
+        "status": "ready",
+        "reason": "localXmlReadback",
+        "nextAction": "Review the parsed artifact separately from native import."
+      },
+      "import": {
+        "status": "unknown",
+        "reason": "destination",
+        "nextAction": "Provide a new absolute .fcpbundle targetLibraryPath under an existing writable directory."
+      },
+      "nativeEditing": {
+        "status": "ready",
+        "reason": "activeSequence",
+        "nextAction": "Check editing.route for the specific edit and review its preview."
+      },
+      "recoveryInspection": {
+        "status": "ready",
+        "reason": "passiveEvidence",
+        "nextAction": "Use editor.native.recovery.evidence.inspect."
+      },
+      "jobInspection": {
+        "status": "unknown",
+        "reason": "jobIdRequired",
+        "nextAction": "Use artifact.publish.status with the existing jobId."
+      }
+    }
+  }
+}
+```
+
+```json
+{
+  "scenario": "ready",
+  "workflowCapabilities": {
+    "advisory": true,
+    "operations": {
+      "search": {
+        "status": "ready",
+        "reason": "projectSearch",
+        "nextAction": "Use headless.media.search with this projectId and query."
+      },
+      "planning": {
+        "status": "ready",
+        "reason": "usableShots",
+        "nextAction": "Review rough-cut.plan for this project and query."
+      },
+      "render": {
+        "status": "ready",
+        "reason": "renderPreflight",
+        "nextAction": "Review the output path before headless.render."
+      },
+      "xmlGeneration": {
+        "status": "ready",
+        "reason": "compiled",
+        "nextAction": "Review the target before headless.fcpxml.export."
+      },
+      "xmlValidation": {
+        "status": "ready",
+        "reason": "localXmlReadback",
+        "nextAction": "Review the parsed artifact separately from native import."
+      },
+      "import": {
+        "status": "ready",
+        "reason": "freshProjectEligible",
+        "nextAction": "Prepare the approved artifact and review the publish preview before confirmation."
+      },
+      "nativeEditing": {
+        "status": "ready",
+        "reason": "activeSequence",
+        "nextAction": "Check editing.route for the specific edit and review its preview."
+      },
+      "recoveryInspection": {
+        "status": "ready",
+        "reason": "passiveEvidence",
+        "nextAction": "Use editor.native.recovery.evidence.inspect."
+      },
+      "jobInspection": {
+        "status": "ready",
+        "reason": "knownJob",
+        "nextAction": "Read artifact.publish.status without retrying dispatch."
+      }
+    }
+  }
 }
 ```
 
@@ -2880,7 +3111,7 @@ Execute a reviewed rough cut. For guided previews send only planDigest and appro
 
 ### `headless.rough-cut.preview`
 
-Start with guided for a brief and authorized footage. Creates a fresh local project and registers sources. Review shots, warnings, storyboard and outputs before approval. Or preview an existing digest-bound plan without changing its timeline.
+Start with guided for a brief and authorized footage. Use sources=\{projectId,expectedRevision,queries\} for indexed project footage or an array of authorized local paths. Creates a fresh local project after source selection. Review shots, warnings, storyboard and outputs before approval. Or preview an existing digest-bound plan without changing its timeline.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |

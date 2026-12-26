@@ -1,3 +1,13 @@
+## First rough cut
+
+With a [headless MCP client](/en/docs/installation/), FFmpeg and ffprobe, save the [CC0 sample](/images/first-video-cc0-output.mp4) as `sample.mp4` in a fresh folder. This is the two-second excerpt from [Your First Video](/en/docs/your-first-video/). Use the same cut as the [first edit example](/en/docs/examples/). The published v0.3.4 server can run it with the downloaded clip.
+
+> Create a new headless project at 12 fps and register sample.mp4. Place 1–2 seconds (second-half) before 0–1 seconds (first-half). Show both source ranges and wait for approval. After approval, apply only that preview and render edit.mp4 at 400 × 290. Leave Final Cut closed.
+
+Check the [approval preview](/en/docs/mcp-tools/#headlesseditapproved-preview) before saying yes. The opening frame should come from one second into the source. At frame 12, counting from zero, the animation should return to its beginning. Reject a reversed order and request a fresh preview. Declining leaves the project and registration in place.
+
+Play the silent 24-frame result. Keep the project, sequence and committed revision for an [approved revision](/en/docs/revisions-and-safety/). If rendering stops, inspect that revision before retrying the render. Reapplying the insertions could duplicate the cut.
+
 ## Framekit-owned projects
 
 The headless path works without a running Final Cut Pro session. Framekit owns the project and timeline state; a connected editor or exported artifact does not silently replace it.

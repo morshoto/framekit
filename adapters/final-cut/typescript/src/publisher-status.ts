@@ -52,11 +52,24 @@ export function normalizePersistedPublishJob(value: unknown, filename: string): 
 
 /** Read a stored job status without constructing a publisher or changing the store. */
 export async function readPersistedFinalCutPublishJobStatus(directory: string, jobId: string, signal?: AbortSignal): Promise<{ jobId: string; state: FinalCutProjectPublishJobState; artifactDigest: string }> {
+  const { state, artifactDigest } = await readPersistedPublishRecord(directory, jobId, signal);
+  return { jobId, state, artifactDigest };
+}
+
+/** Read the authoritative job without populating a publisher cache or taking ownership. */
+export async function readPersistedPublishRecord(directory: string, jobId: string, signal?: AbortSignal): Promise<FinalCutProjectPublishJob> {
   if (!isAbsolute(directory) || typeof jobId !== "string" || !/^publish-job-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(jobId)) throw new Error("PUBLISH_JOB_STORE_INVALID");
   const root = await lstat(directory);
   if (!root.isDirectory() || root.isSymbolicLink()) throw new Error("PUBLISH_JOB_STORE_INVALID");
   const modern = `${jobId}.json`;
   const legacy = `${createHash("sha256").update(jobId).digest("hex")}.json`;
+  const assertNoWriter = async () => {
+    await lstat(join(directory, modern + ".writing")).then(
+      () => { throw new Error("PUBLISH_JOB_STORE_INVALID: concurrent writer"); },
+      (error: NodeJS.ErrnoException) => { if (error.code !== "ENOENT") throw error; },
+    );
+  };
+  await assertNoWriter();
   let filename = modern;
   let initial;
   try { initial = await lstat(join(directory, filename), { bigint: true }); }
@@ -87,6 +100,7 @@ export async function readPersistedFinalCutPublishJobStatus(directory: string, j
     if (BigInt(total) !== before.size || [after, current].some(item => !item.isFile() || item.isSymbolicLink() || item.dev !== before.dev || item.ino !== before.ino || item.size !== before.size || item.mtimeNs !== before.mtimeNs || item.ctimeNs !== before.ctimeNs) || signal?.aborted) throw new Error("PUBLISH_JOB_STORE_INVALID");
     text = Buffer.concat(chunks).toString("utf8");
   } finally { await file.close(); }
+  await assertNoWriter();
   const value: unknown = JSON.parse(text);
   if (filename === legacy) {
     // A newer dispatch record may have appeared while reading the legacy proof.
@@ -95,11 +109,11 @@ export async function readPersistedFinalCutPublishJobStatus(directory: string, j
       (error: NodeJS.ErrnoException) => { if (error.code !== "ENOENT") throw error; },
     );
     if (!isVerifiedPublishJob(value, jobId) || typeof value.artifactDigest !== "string" || !/^[a-f0-9]{64}$/.test(value.artifactDigest)) throw new Error("PUBLISH_JOB_STORE_INVALID");
-    return { jobId, state: value.state, artifactDigest: value.artifactDigest };
+    return value;
   }
   const record = normalizePersistedPublishJob(value, filename);
   if (typeof record.job.artifactDigest !== "string" || !/^[a-f0-9]{64}$/.test(record.job.artifactDigest)) throw new Error("PUBLISH_JOB_STORE_INVALID");
-  return { jobId: record.job.jobId, state: record.job.state, artifactDigest: record.job.artifactDigest };
+  return record.job;
 }
 
 export function isVerifiedPublishJob(value: unknown, jobId: string): value is FinalCutProjectPublishJob {

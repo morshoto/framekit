@@ -1,3 +1,4 @@
+import { deliveryGuidance } from "../apps/mcp-server/src/tools/delivery-guidance.js";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -6,6 +7,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { AgentVideoRuntime } from "@framekit/runtime";
 import { InMemoryEditorAdapter } from "@framekit/testkit";
+import { jobCapability, summarizeReadiness } from "../apps/mcp-server/src/fresh-project-readiness.js";
+import { localSteps } from "../apps/mcp-server/src/workflow-capabilities.js";
 import { createMcpServer } from "../apps/mcp-server/src/server.js";
 import { CLI_CODEX_REGISTRATION, CLI_COMMANDS, type CliCommandDefinition } from "../apps/cli/src/main.js";
 
@@ -294,6 +297,30 @@ export async function extractMcpToolDefinitions(): Promise<McpToolDocDefinition[
   }
 }
 
+// Controlled evidence only. Documentation generation must never inspect a workstation.
+function workflowExamples() {
+  return (["disconnected", "partial", "ready"] as const).map(scenario => {
+    const connected = scenario !== "disconnected";
+    const ready = scenario === "ready";
+    const local = connected ? {
+      search: localSteps.projectSearch, planning: localSteps.usableShots,
+      render: localSteps.renderPreflight, xmlGeneration: localSteps.compiled, xmlValidation: localSteps.localXmlReadback,
+    } : {
+      search: localSteps.projectRequired, planning: localSteps.projectRequired,
+      render: localSteps.projectRequired, xmlGeneration: localSteps.projectRequired, xmlValidation: localSteps.artifactRequired,
+    };
+    const observed = connected ? "ready" : "unknown";
+    const { workflowCapabilities } = summarizeReadiness({
+      retainedOperation: "ready", console: observed, nativeWrites: connected ? "ready" : "blocked",
+      liveProvider: connected ? "ready" : "blocked", loadedBuild: observed, targetBinding: connected ? "ready" : "blocked",
+      destination: ready ? "ready" : "unknown", automation: observed, accessibility: observed, catalog: observed,
+      baseline: connected ? "active" : "unknown",
+    }, local, { editor: connected, editProbe: observed, recovery: true,
+      jobInspection: jobCapability(!connected ? "unavailable" : ready ? "cached" : "unspecified") });
+    return { scenario, workflowCapabilities };
+  });
+}
+
 export function renderMcpToolsMdx(tools: readonly McpToolDocDefinition[], locale: DocsLocale): string {
   const groups = groupMcpTools(tools);
   const isJa = locale === "ja";
@@ -373,6 +400,26 @@ export function renderMcpToolsMdx(tools: readonly McpToolDocDefinition[], locale
       lines.push("```json");
       lines.push(JSON.stringify(example, null, 2));
       lines.push("```");
+      if (tool.name === "artifact.publish.execute") {
+        const jobId = "publish-job-example";
+        const examples = [
+          deliveryGuidance({ jobId, state: "awaiting-final-cut", nextAction: "retry", retryable: true,
+            reconciliation: { outcome: "pre-dispatch-rejected" } }),
+          deliveryGuidance({ jobId, state: "verification-pending", nextAction: "inspect" }, "FINAL_CUT_IMPORT_BLOCKED"),
+          deliveryGuidance({ jobId, delivery: { status: "dispatched" }, nextAction: "inspect" }, "FINAL_CUT_PUBLISH_OPEN_TIMEOUT"),
+          deliveryGuidance({ jobId, delivery: { status: "dispatched" }, state: "verification-pending", nextAction: "confirm-verification" }),
+        ];
+        lines.push("", isJa
+          ? "配信時の応答メタデータの例です。再試行には前提条件の再確認と新たな承認が必要です。送信が不明または受理済みの場合は再インポートせず、状態を確認してください。confirm-verification の場合のみ、別途承認を得て同じジョブの読み戻しを行えます。"
+          : "Redacted delivery metadata examples. Recheck all prerequisites and obtain fresh approval before a corrected retry. If dispatch is unknown or acknowledged, inspect status without importing again. Only confirm-verification permits separately approved readback of the same job.",
+          "", "```json", JSON.stringify(examples.map(value => ({ _meta: { "framekit/delivery": value } })), null, 2), "```");
+      }
+      if (tool.name === "editor.native.handoff.readiness") {
+        lines.push("", isJa
+          ? "両方のツールに `workflow: {}` を渡すと、操作ごとの見通しを確認できます。`connection.status` では `nativeHandoffReadiness` の中に結果が入ります。以下は接続なし、一部の条件が未確認、準備完了の応答例です。import は新規プロジェクトの前提条件のみを示します。XML はローカルで読み戻します。実行には別途承認が必要です。"
+          : "Pass `workflow: {}` to either readiness tool to discover prerequisites. In `connection.status`, look inside `nativeHandoffReadiness`. These response excerpts show disconnected, partial and ready fixtures. Import covers fresh-project prerequisites. XML validation checks local readback. Approval and execution checks remain separate.");
+        for (const example of workflowExamples()) lines.push("", "```json", JSON.stringify(example, null, 2), "```");
+      }
     }
   }
 
