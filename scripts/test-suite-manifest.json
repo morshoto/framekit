@@ -1260,6 +1260,29 @@
       "network": "none"
     },
     {
+      "path": "tests/adapters/headless/source-discovery.test.ts",
+      "owner": "packages/runtime",
+      "tags": [
+        "fixture-e2e",
+        "headless",
+        "integration"
+      ],
+      "requires": [
+        "ffmpeg",
+        "ffprobe"
+      ],
+      "reviewed": true,
+      "evidence": "process",
+      "dependsOn": [
+        "packages/runtime",
+        "scripts"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/cli/cli-dev-doctor.test.ts",
       "owner": "apps/cli",
       "tags": [
