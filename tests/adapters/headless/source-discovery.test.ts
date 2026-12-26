@@ -5,6 +5,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { discoverSourceIntervals } from "../../../adapters/headless/typescript/src/index.js";
 
@@ -375,10 +376,21 @@ exec "${process.env.FFMPEG_BIN || "ffmpeg"}" "$@"
   assert.equal(result.status, "partial");
   assert.ok(result.limitations.some(s => s.includes("Adaptive sampling unavailable")));
   assert.equal(result.coverage.ranges.at(-1)?.end, result.metadata.durationTicks);
-  await writeFile(ffmpegPath, "#!/bin/sh\nexec sleep 10\n");
+  await writeFile(ffmpegPath, '#!/bin/sh\necho started >> "$0.calls"\nexec sleep 20\n');
   const controller = new AbortController();
   const pending = discoverSourceIntervals(source, { ffmpegPath, signal: controller.signal });
-  const timer = setTimeout(() => controller.abort(), 250);
-  t.after(() => clearTimeout(timer));
+  const outcome = pending.catch(error => error);
+  try {
+    const deadline = performance.now() + 10_000;
+    while (performance.now() < deadline) {
+      if (await readFile(ffmpegPath + ".calls", "utf8").catch(() => "")) break;
+      await delay(20);
+    }
+    assert.equal(await readFile(ffmpegPath + ".calls", "utf8"), "started\n");
+  } finally {
+    controller.abort();
+    await outcome;
+  }
   await assert.rejects(pending, { name: "AbortError" });
+  assert.equal(await readFile(ffmpegPath + ".calls", "utf8"), "started\n");
 });
