@@ -1,4 +1,5 @@
 import type {
+  AnalysisOutcome,
   AudioAnalysis,
   AudioMeasurement,
   AnalyzerDescriptor,
@@ -33,6 +34,7 @@ import { ContextEngine } from "../context/context-engine.js";
 import { ProjectService } from "./project-service.js";
 import type { RuntimeOptions } from "./runtime-options.js";
 import { CapabilityUnavailableError } from "../domain/capabilities.js";
+import { explainEmptyPlan } from "../planning/empty-plan.js";
 import { planRoughCut } from "../planning/rough-cut.js";
 import { bindSpeechAnalysis } from "../speech/analysis.js";
 import { mapSpeechAnalysisToOccurrence } from "../speech/mapping.js";
@@ -250,11 +252,14 @@ export class MediaAnalysisService {
       ...(visual ? { visual } : {}),
       semantic: semanticFromAnalyses(speech, audio, visual, metadata),
       analysis: [
-        analysisStatus("speech", this.options.speechAnalyzer, sourceIdentity, Boolean(speech), speech?.observedRange ? [speech.observedRange] : [], failureReason(speechResult)),
+        analysisStatus("speech", this.options.speechAnalyzer, sourceIdentity, Boolean(speech), speech?.observedRange ? [speech.observedRange] : [], failureReason(speechResult),
+          !speech?.words.length && !speech?.vadSegments?.some(segment => segment.kind === "speech")),
         analysisStatus("audio", this.options.audioAnalyzer, sourceIdentity, Boolean(audio), audio?.measuredRange ? [audio.measuredRange] : [], failureReason(audioResult)),
         analysisStatus("noise", this.options.noiseAnalyzer, sourceIdentity, Boolean(noise), noise?.affectedRanges, failureReason(noiseResult)),
-        analysisStatus("visual", this.options.visualAnalyzer, sourceIdentity, Boolean(visual), [], failureReason(visualResult)),
-        analysisStatus("metadata", this.options.metadataAnalyzer, sourceIdentity, Boolean(metadata), metadata?.usableRanges, failureReason(metadataResult)),
+        analysisStatus("visual", this.options.visualAnalyzer, sourceIdentity, Boolean(visual), [], failureReason(visualResult),
+          !visual?.scenes.length && !visual?.subjects.length && !visual?.keyframes.length && !visual?.motion),
+        analysisStatus("metadata", this.options.metadataAnalyzer, sourceIdentity, Boolean(metadata), metadata?.usableRanges, failureReason(metadataResult),
+          !Object.values(metadata ?? {}).some(value => Array.isArray(value) && value.length > 0)),
       ],
       analysisRevision: project.revision,
     };
@@ -287,12 +292,25 @@ export class MediaAnalysisService {
 
   public async planRoughCutInProject(request: RoughCutPlanRequest, project: ProjectSnapshot): Promise<RoughCutPlan> {
     const { maxShots: _maxShots, ...query } = request;
-    const current = await this.indexFromProject(project, query);
-    const persisted = await this.persistedIndexEntries(query, project);
-    const projectMedia = project.media.map(sourceIdentityOf);
-    const matchingPersisted = persisted.filter((entry) => projectMedia.some((source) =>
-      sameMediaSourceIdentity(source, entry.sourceIdentity)));
-    return planRoughCut(mergeIndexEntries(matchingPersisted, current), project.revision, request);
+    const sources = project.media.map(sourceIdentityOf);
+    const stored = (await this.options.semanticMediaIndexStore?.list() ?? [])
+      .filter(entry => sources.some(source => sameMediaSourceIdentity(source, entry.sourceIdentity)));
+    const current = await this.indexFromProject(project, {});
+    const persisted = await this.persistedIndexEntries({}, project, stored);
+    // Match before merging so a richer, nonmatching record cannot hide a match.
+    const matches = (entry: MediaIndexEntry) => matchesMediaIndexQuery(entry, query);
+    const matched = mergeIndexEntries(persisted.filter(matches), current.filter(matches));
+    const plan = planRoughCut(matched, project.revision, request);
+    if (plan.shots.length) return plan;
+
+    const indexed = mergeIndexEntries(persisted, current);
+    const stale = stored.length > persisted.length || current.length < sources.length;
+    plan.diagnostics = explainEmptyPlan(sources, indexed, matched, stale, {
+      visual: Boolean(this.options.visualAnalyzer), metadata: Boolean(this.options.metadataAnalyzer),
+      speech: Boolean(this.options.speechAnalyzer), audio: Boolean(this.options.audioAnalyzer),
+      noise: Boolean(this.options.noiseAnalyzer),
+    });
+    return plan;
   }
 
   public async inspectTimelineSemanticContext(
@@ -441,8 +459,8 @@ export class MediaAnalysisService {
     return rebound;
   }
 
-  private async persistedIndexEntries(query: MediaIndexQuery, project: ProjectSnapshot): Promise<MediaIndexEntry[]> {
-    const entries = await this.options.semanticMediaIndexStore?.list() ?? [];
+  private async persistedIndexEntries(query: MediaIndexQuery, project: ProjectSnapshot, stored?: MediaUnderstanding[]): Promise<MediaIndexEntry[]> {
+    const entries = stored ?? await this.options.semanticMediaIndexStore?.list() ?? [];
     return this.validIndexEntries(entries
       .filter((entry) => entry.sourceIdentity.sourceDigest?.trim() && sourceAudioIsReusable(entry)
         && sourceSpeechIsReusable(entry, entry.analysisRevision, project))
@@ -1198,18 +1216,23 @@ function analysisStatus(
   source: MediaSourceIdentity,
   analyzed: boolean,
   ranges: import("../domain/primitives.js").TimeRange[] = [],
-  failureReason?: string,
+  failureReason?: Pick<MediaAnalysisStatus, "reason" | "outcome">,
+  empty = false,
 ): MediaAnalysisStatus {
   if (!analyzer) {
-    return { capability, status: "unavailable", reason: `${capability} analyzer is not configured` };
+    return capability === "noise"
+      ? { capability, status: "unavailable", outcome: "implementation_unavailable", reason: "No noise analyzer implementation is installed" }
+      : { capability, status: "unavailable", outcome: "unconfigured", reason: `${capability} analyzer is not configured` };
   }
-  if (failureReason) return { capability, status: "unavailable", reason: failureReason };
+  if (failureReason) return { capability, status: "unavailable", ...failureReason };
   if (!analyzed) {
-    return { capability, status: "available", reason: `${capability} analysis is not attached` };
+    return { capability, status: "available", outcome: "configured", reason: `${capability} analysis is not attached` };
   }
   return {
     capability,
     status: "analyzed",
+    outcome: (capability === "speech" || capability === "audio") && source.duration !== undefined
+      && !coversWholeSource(ranges[0], source.duration) ? "partial" : empty ? "successful_empty" : "analyzed",
     provenance: {
       analyzer: analyzer.descriptor ?? { id: `framekit.${capability}`, provider: "unknown" },
       source,
@@ -1234,8 +1257,24 @@ function fulfilledValue<T>(result: PromiseSettledResult<T> | undefined): T | und
   return result?.status === "fulfilled" ? result.value : undefined;
 }
 
-function failureReason<T>(result: PromiseSettledResult<T> | undefined): string | undefined {
-  return result?.status === "rejected" ? String(result.reason) : undefined;
+// Provider errors may contain arbitrary stderr, command arguments and source paths.
+// Only fixed descriptions and codes may cross the analysis boundary.
+function failureReason<T>(result: PromiseSettledResult<T> | undefined) {
+  if (result?.status !== "rejected") return undefined;
+  const message = String(result.reason);
+  const failures: [RegExp, AnalysisOutcome, string][] = [
+    [/ANALYZER_SOURCE_CHANGED/, "stale", "ANALYZER_SOURCE_CHANGED"],
+    [/ANALYSIS_STALE: audio analysis revision/, "stale", "ANALYSIS_STALE: audio analysis revision mismatch"],
+    [/ANALYSIS_STALE|ANALYZER_MODEL_CHANGED/, "stale", "ANALYSIS_STALE"],
+    [/ANALYZER_TIMEOUT|ETIMEDOUT/, "timeout", "ANALYZER_TIMEOUT"],
+    [/no audio fixture/i, "no_relevant_stream", "ANALYSIS_FAILED: no audio fixture"],
+    [/NO_(AUDIO|VIDEO|RELEVANT)_STREAM|no (audio|video) stream/i, "no_relevant_stream", "NO_RELEVANT_STREAM"],
+    [/ENOENT|DEPENDENCY_MISSING|MODULE_NOT_FOUND|FileNotFoundError/, "dependency_missing", "DEPENDENCY_MISSING"],
+    [/ANALYZER_INVALID_OUTPUT/, "invalid_output", "ANALYZER_INVALID_OUTPUT"],
+    [/ANALYSIS_INVALID|TARGET_MISMATCH/, "invalid_output", "ANALYSIS_INVALID: provider could not measure or validate the requested signal"],
+  ];
+  const match = failures.find(([pattern]) => pattern.test(message));
+  return { outcome: match?.[1] ?? "failed" as const, reason: match?.[2] ?? "ANALYSIS_FAILED" };
 }
 
 function findAnalysisMedia(project: ProjectSnapshot, mediaId: string): MediaContext {

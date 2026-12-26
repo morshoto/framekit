@@ -1,0 +1,67 @@
+import {
+  analysisRequirements,
+  type AnalysisOutcome,
+  type EmptyPlanDiagnostics,
+  type MediaAnalysisCapability,
+  type MediaIndexEntry,
+  type MediaSourceIdentity,
+} from "../domain/media.js";
+
+export function explainEmptyPlan(
+  sources: MediaSourceIdentity[],
+  indexed: MediaIndexEntry[],
+  matched: MediaIndexEntry[],
+  stale: boolean,
+  configured: Record<MediaAnalysisCapability, boolean>,
+): EmptyPlanDiagnostics {
+  function readinessFor(capability: MediaAnalysisCapability): AnalysisOutcome {
+    const outcomes = new Set<AnalysisOutcome>();
+    for (const entry of indexed) {
+      const record = entry.analysis.find(item => item.capability === capability);
+      if (record?.outcome) outcomes.add(record.outcome);
+      else if (record?.status === "analyzed") outcomes.add("analyzed");
+      else if (record?.status === "available") outcomes.add("configured");
+      else if (configured[capability] && record) outcomes.add("failed");
+      else outcomes.add(defaultState(capability));
+    }
+    return outcomes.size > 1 ? "partial" : [...outcomes][0] ?? defaultState(capability);
+  }
+
+  function defaultState(capability: MediaAnalysisCapability): AnalysisOutcome {
+    if (configured[capability]) return "configured";
+    return capability === "noise" ? "implementation_unavailable" : "unconfigured";
+  }
+
+  const readiness = {
+    visual: readinessFor("visual"), metadata: readinessFor("metadata"), audio: readinessFor("audio"),
+    speech: readinessFor("speech"), noise: readinessFor("noise"),
+  };
+  const hasEvidence = (entry: MediaIndexEntry) => entry.analysis.some(record => record.status === "analyzed")
+    || entry.semantic.usableRanges.length > 0;
+  const counts = {
+    input: sources.length,
+    indexed: indexed.filter(hasEvidence).length,
+    filtered: indexed.filter(entry => hasEvidence(entry) && !matched.some(match =>
+      match.sourceIdentity.mediaId === entry.sourceIdentity.mediaId)).length,
+    candidates: 0,
+  };
+  function result(cause: EmptyPlanDiagnostics["cause"], missing: EmptyPlanDiagnostics["missingEvidence"][number],
+    nextAction: EmptyPlanDiagnostics["nextAction"]): EmptyPlanDiagnostics {
+    return { counts, cause, missingEvidence: [missing], nextAction, readiness, requirements: structuredClone(analysisRequirements) };
+  }
+
+  if (!sources.length) return result("wrong_context", "project_media", "check_project");
+  if (sources.every(source => source.mediaKind === "audio")) return result("unsupported_media", "video", "import_video");
+  if (stale || Object.values(readiness).includes("stale")) return result("stale_evidence", "current_analysis", "analyze_source");
+  if (counts.filtered && !matched.some(hasEvidence)) return result("no_query_matches", "matching_entries", "change_query");
+  if (matched.length && matched.every(entry => entry.sourceIdentity.mediaKind === "audio")) {
+    return result("unsupported_media", "video", "import_video");
+  }
+  const providers = [readiness.visual, readiness.metadata, readiness.speech];
+  if (providers.includes("configured")) return result("no_ranges", "usable_ranges", "analyze_source");
+  if (providers.some(state => ["analyzed", "successful_empty", "partial"].includes(state))) {
+    return result("no_ranges", "usable_ranges", "review_footage");
+  }
+  return result("no_ranges", "usable_ranges", providers.some(state =>
+    ["dependency_missing", "timeout", "invalid_output", "failed"].includes(state)) ? "repair_provider" : "configure_provider");
+}

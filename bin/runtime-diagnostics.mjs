@@ -239,6 +239,23 @@ export async function runRuntimeDoctor(args) {
     process.off("SIGINT", interrupt);
   });
   if (signal.aborted) return signal.reason;
+  const readiness = { noise: "implementation_unavailable" };
+  const providerChecks = await Promise.all(analyzers.map(async kind => {
+    const key = kind.toLowerCase();
+    const variable = `FRAMEKIT_${kind}_ANALYZER`;
+    const command = process.env[variable]?.trim();
+    if (!command) {
+      readiness[key] = "unconfigured";
+      return check(`${key}-analyzer`, false, "unavailable", "ANALYZER_NOT_CONFIGURED", `Set ${variable} if you need this optional provider.`);
+    }
+    // Discovery only. A configured executable does not prove model or stream availability.
+    if (await discoverExecutable(command) === "UNAVAILABLE") {
+      readiness[key] = "dependency_missing";
+      return check(`${key}-analyzer`, false, "unavailable", "ANALYZER_DEPENDENCY_MISSING", `Check the executable configured by ${variable}.`);
+    }
+    readiness[key] = "configured";
+    return check(`${key}-analyzer`, false, "unavailable", "ANALYZER_READINESS_UNCHECKED", "Check provider readiness separately using the analyzer setup guide.");
+  }));
   const checks = [
     runtime ? check("runtime", true, "pass", "RUNTIME_OK")
       : check("runtime", true, "fail", "RUNTIME_INCOMPLETE", "Reinstall the Framekit npm package with its runtime dependencies."),
@@ -253,21 +270,21 @@ export async function runRuntimeDoctor(args) {
         `${name.toUpperCase()}_${outcome}`, passed ? undefined : remedy);
     }),
     editor,
-    ...analyzers.map((kind) => {
-      const variable = `FRAMEKIT_${kind}_ANALYZER`;
-      return process.env[variable]?.trim()
-        ? check(`${kind.toLowerCase()}-analyzer`, false, "unavailable", "ANALYZER_READINESS_UNCHECKED", "Check provider readiness separately using the analyzer setup guide.")
-        : check(`${kind.toLowerCase()}-analyzer`, false, "unavailable", "ANALYZER_NOT_CONFIGURED", `Set ${variable} if you need this optional provider.`);
-    }),
+    ...providerChecks,
+    check("noise-analyzer", false, "unavailable", "ANALYZER_IMPLEMENTATION_UNAVAILABLE", "No production noise analyzer is installed."),
   ];
   const ready = checks.every(({ required, status }) => !required || status === "pass");
-  const report = { schemaVersion: 1, ready, checks, troubleshooting };
+  const requirements = {
+    silentVisual: ["visual"], transcription: ["speech"], loudness: ["audio"],
+    noiseReduction: ["noise"], semanticTags: ["metadata"],
+  };
+  const report = { schemaVersion: 1, ready, checks, troubleshooting, requirements, readiness };
   if (args[0] === "--json") {
     process.stdout.write(`${JSON.stringify(report)}\n`);
   } else {
     const lines = checks.map(({ id, required, status, code, remedy }) =>
       `${id} (${required ? "required" : "optional"}): ${status} [${code}]${remedy ? ` ${remedy}` : ""}`);
-    process.stdout.write([`Framekit runtime: ${ready ? "ready" : "needs attention"}`, ...lines, troubleshooting, ""].join("\n"));
+    process.stdout.write([`Framekit runtime: ${ready ? "ready" : "needs attention"}`, ...lines, ...Object.entries(requirements).map(([task, needs]) => `${task} requires ${needs.join(", ")}`), troubleshooting, ""].join("\n"));
   }
   return ready ? 0 : 1;
 }
