@@ -102,16 +102,48 @@ test('silent smoke requires timed analysis and source-bound public results', asy
   const { probeVisual } = await import('../../../scripts/release/visual-smoke.mjs');
   const sourceDigest = '1'.repeat(64);
   const mediaId = 'registered';
-  const sourceIdentity = { mediaId, sourceDigest };
-  const shot = { sourceIdentity, range: { start: 0, end: 1 } };
+  const { visualDigest } = await import('../../../packages/runtime/src/application/visual-cache.ts');
+  const sourceIdentity = { mediaId, sourceDigest, duration: 2, source: 'registered.mp4', mediaKind: 'video' };
+  const shot = { sourceIdentity, range: { start: 0, end: 1 }, confidence: 0.8 };
+  const analyzer = { id: 'local', provider: 'cpu', version: '1', model: 'scene', configurationDigest: 'b'.repeat(64),
+    samplingPolicy: 'dense', schemaVersion: 1 };
+  const provenance = { source: { ...sourceIdentity }, analyzer, ranges: [{ start: 0, end: 2 }] };
+  const status = { capability: 'visual', status: 'analyzed', provenance };
+  const entry = { mediaId, sourceIdentity, analysis: [status], analysisRevision: { id: 'revision', sequence: 1 },
+    visual: { observedRange: { start: 0, end: 2 }, scenes: [{ start: 0, end: 1 }], subjects: [], keyframes: [] } };
+  provenance.visualDigest = visualDigest(entry);
   const replies = {
-    'media.understand': { sourceIdentity, visual: { scenes: [{ start: 0, end: 1 }] } },
+    'media.understand': entry,
     'rough-cut.plan': { shots: [shot] },
     review: { sources: [{ mediaId, audio: 'absent', visual: 'analyzed' }], missingActions: ['nonexistent'],
       candidates: [], plan: { shots: [] } },
   };
   const run = () => probeVisual(async (name, args) => replies[args.visualReview ? 'review' : name], 'test', mediaId, sourceDigest);
   assert.deepEqual(await run(), { analysis: true, visualReview: true, planning: true });
+  status.status = 'unavailable';
+  assert.equal((await run()).analysis, false);
+  status.status = 'analyzed';
+  provenance.source.mediaId = 'other';
+  assert.equal((await run()).analysis, false);
+  provenance.source.mediaId = mediaId;
+  const digest = provenance.visualDigest;
+  provenance.visualDigest = '0'.repeat(64);
+  assert.equal((await run()).analysis, false);
+  provenance.visualDigest = digest;
+  analyzer.provider = 'fixture';
+  provenance.visualDigest = visualDigest(entry);
+  assert.equal((await run()).analysis, false);
+  analyzer.provider = 'cpu';
+  provenance.visualDigest = digest;
+  shot.range = { start: 1, end: 2 };
+  assert.equal((await run()).planning, false);
+  shot.range = { start: 0, end: 2 };
+  assert.equal((await run()).planning, false);
+  shot.range.end = 1;
+  shot.confidence = 0;
+  assert.equal((await run()).planning, false);
+  shot.confidence = 0.8;
+  assert.equal((await run()).planning, true);
   replies['media.understand'].sourceIdentity = { mediaId: 'fixture', sourceDigest };
   replies.review.plan.shots.push(shot);
   shot.range.end = 20;
