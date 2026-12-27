@@ -9,6 +9,19 @@ import { promisify } from 'node:util';
 const run = promisify(execFile);
 const here = new URL('./sdef-runtime/', import.meta.url).pathname;
 
+function skipTimeout(t, error, reason) {
+  assert.match(error.stderr ?? '', /errAETimeout/);
+  t.skip(reason);
+}
+
+test('ping transport timeout records a skip and unrelated errors fail', () => {
+  const reasons = [];
+  const context = { skip: reason => reasons.push(reason) };
+  skipTimeout(context, { stderr: 'errAETimeout' }, 'no callback');
+  assert.deepEqual(reasons, ['no callback']);
+  assert.throws(() => skipTimeout(context, { stderr: 'unexpected' }, 'no callback'));
+});
+
 async function exercise(t, writableName = false, useDelegate = false, fileDelegate = false) {
   const dir = await mkdtemp(join(tmpdir(), 'framekit-sdef-runtime-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -46,8 +59,7 @@ async function exercise(t, writableName = false, useDelegate = false, fileDelega
     let ping;
     try { ping = await run(binary, ['send', String(child.pid), 'ping'], { timeout: 5000 }); }
     catch (error) {
-      assert.match(error.stderr ?? '', /errAETimeout/);
-      t.diagnostic('inconclusive: test-app ping timed out before make');
+      skipTimeout(t, error, 'inconclusive: test-app ping timed out before make');
       return;
     }
     assert.equal(ping.stdout.trim(), `pong:loaded:MockMakeCommand:${Buffer.from('prdt').readUInt32BE()}`);
@@ -62,11 +74,11 @@ async function exercise(t, writableName = false, useDelegate = false, fileDelega
         assert.match(afterMake, fileDelegate ? /MOCK FILE DELEGATE OPEN INVOKED/ : /MOCK DELEGATE OPEN INVOKED/);
         assert.match(afterMake, /MOCK DELEGATE HAS CURRENT REPLY/);
         assert.match(afterMake, /MOCK DELEGATE FILE EXISTS/);
-        t.diagnostic('delegate invoked but synthetic open reply timed out; result inconclusive');
+        t.skip('delegate invoked but synthetic open reply timed out; result inconclusive');
         return;
       }
       assert.doesNotMatch(error.stderr ?? '', /make-response-received/);
-      t.diagnostic('inconclusive: make timed out');
+      t.skip('inconclusive: make timed out');
       return;
     }
     assert.match(make.stderr, /location-coercion:fields-retained:empty-accepted/);
@@ -157,7 +169,7 @@ async function exercise(t, writableName = false, useDelegate = false, fileDelega
             }
           } catch (error) {
             if (/errAETimeout/.test(error.stderr ?? '')) {
-              t.diagnostic('inconclusive: restarted test app transport timed out');
+              t.skip('inconclusive: restarted test app transport timed out');
               return;
             }
             throw error;
