@@ -196,10 +196,24 @@ type ProgressJob = Omit<FinalCutProjectPublishJob, "nextAction"> & {
   nextAction: FinalCutProjectPublishJob["nextAction"] | "inspect";
 };
 
+function observedHandoff(job: ProgressJob) {
+  const guidance = deliveryGuidance(job);
+  const nativeVerified = job.state === "verified";
+  const observed = job.observedTarget;
+  const opened = guidance.dispatchCertainty === "acknowledged" && observed?.projectId?.trim() && observed.sequenceId?.trim()
+    && observed.libraryId?.trim() && observed.eventId?.trim()
+    && observed.libraryPath && (observed.libraryPath === job.targetLibraryPath || observed.libraryPath === job.handoff?.newLibrary?.path);
+  const stale = opened && ["PUBLISH_OBSERVED_TARGET_CHANGED", "FINAL_CUT_PUBLISH_TARGET_MISMATCH",
+    "FINAL_CUT_PUBLISH_READBACK_TARGET_MISMATCH"].includes(job.error?.code ?? "");
+  return {
+    import: nativeVerified ? "verified" : opened && !stale ? "observed" : guidance.dispatchCertainty === "acknowledged" ? "dispatched" : "unverified",
+    open: stale ? "stale" : nativeVerified || opened ? "observed" : "unverified",
+    readback: nativeVerified ? "verified" : "unverified",
+  };
+}
+
 export function deliveryProgress(job: ProgressJob, proof?: HeadlessRoughCutPublishProof) {
-  const target = job.observedTarget;
-  const opened = target?.projectId && target.sequenceId && target.libraryId && target.eventId
-    && target.libraryPath && (target.libraryPath === job.targetLibraryPath || target.libraryPath === job.handoff?.newLibrary?.path);
+  const opened = observedHandoff(job).open === "observed";
   const verified = job.state === "verified";
   // The opener can time out only after binding the new catalog entry. Acknowledgement alone is insufficient.
   const imported = job.delivery?.status === "dispatched" && job.handoff?.automaticOpening
@@ -248,17 +262,7 @@ export function publishProgress(job: ProgressJob, expectedJobId: string, proof?:
     assertSourceMediaMatchesApproval(result!.sourceMediaIntegrity.digests, proof.sourceMediaDigests);
   }
   const evidence = deliveryProgress(job, proof);
-  const observed = job.observedTarget;
-  const opened = guidance.dispatchCertainty === "acknowledged" && observed?.projectId?.trim() && observed.sequenceId?.trim()
-    && observed.libraryId?.trim() && observed.eventId?.trim()
-    && observed.libraryPath && (observed.libraryPath === job.targetLibraryPath || observed.libraryPath === job.handoff?.newLibrary?.path);
-  const stale = opened && ["PUBLISH_OBSERVED_TARGET_CHANGED", "FINAL_CUT_PUBLISH_TARGET_MISMATCH",
-    "FINAL_CUT_PUBLISH_READBACK_TARGET_MISMATCH"].includes(job.error?.code ?? "");
-  const handoffEvidence = {
-    import: nativeVerified ? "verified" : opened && !stale ? "observed" : guidance.dispatchCertainty === "acknowledged" ? "dispatched" : "unverified",
-    open: stale ? "stale" : nativeVerified || opened ? "observed" : "unverified",
-    readback: nativeVerified ? "verified" : "unverified",
-  };
+  const handoffEvidence = observedHandoff(job);
   if (job.nextAction === "inspect" && !nativeVerified) {
     return { ...job, handoffEvidence, deliveryProgress: evidence, nativeVerified, progress: "Native delivery unverified. Recovery inspection required.",
       next: { tool: "editor.native.recovery.evidence.inspect", arguments: {},
