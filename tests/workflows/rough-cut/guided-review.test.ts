@@ -567,11 +567,16 @@ test("delivery stages distinguish dispatch, observed import, opening and matchin
     const unverified = status(extra);
     assert.equal(unverified.deliveryProgress.lastVerifiedStage, "mp4-fcpxml");
     assert.notEqual(unverified.handoffEvidence.open, "observed");
+    assert.equal(unverified.deliveryProgress.state, "blocked");
+    assert.equal(unverified.nextAction, "inspect");
+    assert.notEqual(unverified.next.tool, "artifact.publish.execute");
   }
   const opened = status({ ...dispatch, observedTarget });
   assert.equal(opened.deliveryProgress.lastVerifiedStage, "project-opened");
   assert.equal(opened.deliveryProgress.nativeVerified, false);
   assert.equal(opened.next.arguments.jobId, "one");
+  assert.equal(opened.nextAction, "confirm-verification");
+  assert.equal(opened.next.tool, "artifact.publish.execute");
   assert.throws(() => status({ ...dispatch, state: "verified", result: { verified: true } }), /PROOF_INVALID/);
 });
 
