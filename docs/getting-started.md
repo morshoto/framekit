@@ -776,6 +776,32 @@ and its `planDigest` to commit and render without an FCPXML artifact. To export,
 include `fcpxml` with a path and explicit target in both calls; adding or removing
 the target requires a new preview because the digest binds the output intent.
 
+To check motion around an action or a cut, choose one of these read-only calls.
+Both use `centerSeconds` relative to the first video presentation and a positive
+`radiusSeconds` of at most 1. For example, start with a radius of 0.25 around
+the action, then recenter on a returned sample's `seconds` to inspect it more closely.
+
+- Send `rough-cut.plan` only `projectId` and `sourceMotion`. Include the registered
+  `mediaId`, full `expectedRevision`, center and radius in `sourceMotion`.
+- Send `headless.render.frames` only `renderId` and `motion`. In `motion`, include
+  the cut center and radius, plus `expectedRevision` and `artifactDigest` from
+  `headless.render.reverify`'s `observation.revision` and `observation.fileDigest`.
+  The server rechecks the artifact and revision before and after decoding.
+
+Compare `requested`, endpoint-`clamped` and frame-aligned `decoded` bounds in
+seconds. Each sample includes its actual PTS, time in seconds and side by
+presentation start. The frame starting on the boundary belongs to `after`.
+Check `missingSides`, `cadenceTicks` in the returned timebase and `gaps` in the
+sampled evidence. Ordered stills cannot establish what happened between them.
+
+When `playback.status` is `local`, open `playback.localFile` under the state
+directory's `visual-reviews` folder. This silent MP4 is limited to two seconds,
+640 × 360 and 4 MiB. Discontinuous timing or unavailable encoding can leave
+only the ordered sequence of up to 12 PNGs at 240 × 160. These use local files
+unless `FRAMEKIT_VISUAL_REVIEW=agent` authorizes MCP image blocks in sample order.
+The clip always stays local. Narrow the window if it exceeds 240 presentations
+or the 30-second decode budget. Neither call creates an edit or approval.
+
 To visually review a completed headless render, call `headless.render.frames`
 with its `renderId` and either `times` (1–12 seconds values) or `titleOffset`
 (start with `0`) to sample each title in pages of up to 12. With `titleOffset`,

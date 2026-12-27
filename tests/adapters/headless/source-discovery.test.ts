@@ -407,3 +407,79 @@ exec "${process.env.FFMPEG_BIN || "ffmpeg"}" "$@"
   await assert.rejects(pending, { name: "AbortError" });
   assert.equal(await readFile(ffmpegPath + ".calls", "utf8"), "started\n");
 });
+
+test("motion windows span all eight nine-shot cuts without losing repeated frames", async t => {
+  const { decodeMotion } = await import("../../../adapters/headless/typescript/src/index.js");
+  const source = await fixture(t, "color=black:s=96x64:r=10:d=9", "-vf",
+    "drawbox=color=white:t=fill:enable='mod(floor(n/10),2)'");
+  for (let cut = 1; cut <= 8; cut++) {
+    const result = await decodeMotion(source.source, { centerSeconds: cut, radiusSeconds: 0.2 }, new AbortController().signal);
+    assert.deepEqual(result.samples.map(item => item.side), ["before", "before", "after", "after"]);
+    assert.deepEqual(result.samples.map(item => item.seconds), [cut - 0.2, cut - 0.1, cut, cut + 0.1]);
+    assert.equal(result.samples[0]!.data, result.samples[1]!.data);
+    assert.notEqual(result.samples[1]!.data, result.samples[2]!.data);
+    assert.deepEqual(result.gaps, []);
+    assert.equal(result.playback?.subarray(4, 8).toString(), "ftyp");
+    if (cut === 1) {
+      const file = join(source.source, "..", "excerpt.mp4");
+      await writeFile(file, result.playback!);
+      const probe = await promisify(execFile)(process.env.FFPROBE_BIN || "ffprobe", [
+        "-v", "error", "-count_frames", "-show_entries", "stream=codec_type,nb_read_frames", "-of", "json", file]);
+      assert.deepEqual(JSON.parse(probe.stdout).streams, [{ codec_type: "video", nb_read_frames: "4" }]);
+    }
+  }
+});
+
+test("motion windows clamp endpoints, retain a flash and report skipped frames", async t => {
+  const { decodeMotion } = await import("../../../adapters/headless/typescript/src/index.js");
+  const source = await fixture(t, hold, "-vf", "drawbox=color=white:t=fill:enable='eq(n,10)'");
+  const read = (centerSeconds: number, radiusSeconds = 0.3) =>
+    decodeMotion(source.source, { centerSeconds, radiusSeconds }, new AbortController().signal);
+  const first = await read(0);
+  assert.deepEqual(first.missingSides, ["before"]);
+  assert.equal(first.requested.start, -0.3);
+  assert.equal(first.decoded.start, 0);
+  const last = await read(2);
+  assert.deepEqual(last.missingSides, ["after"]);
+  assert.equal(last.decoded.end, 2);
+  const full = await read(1, 1);
+  assert.equal(full.samples.length, 12);
+  assert.ok(full.gaps.length > 0);
+  const flash = full.samples.find(item => item.seconds === 1)!;
+  assert.notEqual(flash.data, full.samples[0]!.data);
+  assert.equal(flash.side, "after");
+  await assert.rejects(read(1, 5), /MOTION_INVALID/);
+  await assert.rejects(decodeMotion(source.source, { centerSeconds: 1, radiusSeconds: 1 }, AbortSignal.abort()), { name: "AbortError" });
+});
+
+test("motion reports irregular presentation cadence and a nonzero origin", async t => {
+  const { decodeMotion } = await import("../../../adapters/headless/typescript/src/index.js");
+  const source = await matroska(t, "-vf", "select='lt(n,10)+not(mod(n,2))'", "-fps_mode", "vfr", "-output_ts_offset", "1.9");
+  const result = await decodeMotion(source.source, { centerSeconds: 1, radiusSeconds: 0.4 }, new AbortController().signal);
+  assert.equal(result.startPts, 1900);
+  assert.deepEqual(result.samples.map(item => item.seconds), [0.6, 0.7, 0.8, 0.9, 1, 1.2]);
+  assert.deepEqual(result.cadenceTicks, [100, 100, 100, 100, 200]);
+});
+
+test("motion keeps ordered moving samples when the local encoder is unavailable", async t => {
+  const { decodeMotion } = await import("../../../adapters/headless/typescript/src/index.js");
+  const source = await fixture(t, "testsrc2=s=96x64:r=10:d=2");
+  const executable = join(source.source, "..", "decode-only");
+  await writeFile(executable, `#!/bin/sh
+case " $* " in *" libx264 "*) exit 1;; esac
+exec "${process.env.FFMPEG_BIN || "ffmpeg"}" "$@"
+`, { mode: 0o700 });
+  const result = await decodeMotion(source.source, { centerSeconds: 1, radiusSeconds: 0.3 },
+    new AbortController().signal, { ffmpegPath: executable });
+  assert.equal(result.playback, undefined);
+  assert.equal(result.samples.length, 6);
+  assert.equal(new Set(result.samples.map(item => item.data)).size, 6);
+});
+
+test("motion identifies uncovered presentation time without extending a still", async t => {
+  const { decodeMotion } = await import("../../../adapters/headless/typescript/src/index.js");
+  const source = await matroska(t, "-vf", "select='lt(n,8)+gte(n,12)'", "-fps_mode", "vfr");
+  const result = await decodeMotion(source.source, { centerSeconds: 1, radiusSeconds: 0.4 }, new AbortController().signal);
+  assert.deepEqual(result.gaps, [{ start: 0.8, end: 1.2 }]);
+  assert.equal(result.playback, undefined);
+});
