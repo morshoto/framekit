@@ -58,12 +58,17 @@ export interface ReviewedWindow {
 export function selectObservedTakes(actions: string[], shots: ReturnType<typeof planObservedActions>["shots"],
   observations: VisualObservation[], policy: VisualReviewPolicy, windows: ReviewedWindow[]) {
   const excluded = new Set(policy.excludedLabels?.map(label => label.toLowerCase()));
-  const blocked = observations.filter(row => row.kind === "interpretation" && excluded.has(row.label.toLowerCase()));
+  const byFrame = new Map(windows.map(window => [window.frameId, window]));
+  const blocked = observations.flatMap(row => {
+    if (row.kind !== "interpretation" || !excluded.has(row.label.toLowerCase())) return [];
+    const { start, end } = byFrame.get(row.frameId) ?? row;
+    return [{ sourceDigest: row.sourceDigest, start, end }];
+  });
   const candidates = shots.flatMap(shot => {
     const row = shot.observation;
     const action = actions.find(label => label.toLowerCase() === row.label.toLowerCase());
     if (!action) return [];
-    const window = windows.find(item => item.frameId === row.frameId);
+    const window = byFrame.get(row.frameId);
     const { start, end } = window ?? row;
     if (blocked.some(other => other.sourceDigest === row.sourceDigest && start < other.end && other.start < end)) return [];
     return [{ mediaId: row.mediaId, sourceDigest: row.sourceDigest, action, startFrame: start, endFrame: end,
@@ -84,5 +89,9 @@ export function selectObservedTakes(actions: string[], shots: ReturnType<typeof 
       end: Number(endTime.value) / Number(endTime.timescale) },
       rationale: "Reviewer confirmed continuous source playback around " + observation.frameId + " for " + take.action };
   });
-  return { shots: selected, report };
+  // Discovery bounds are presentation ticks, not frame numbers (especially for VFR).
+  const alternatives = report.alternatives.map(({ startFrame, endFrame, frameRate, ...take }) => ({
+    ...take, start: startFrame, end: endFrame, timebase: { value: frameRate.timescale, timescale: frameRate.value },
+  }));
+  return { shots: selected, report: { ...report, alternatives } };
 }
