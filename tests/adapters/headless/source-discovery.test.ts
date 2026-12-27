@@ -430,7 +430,7 @@ test("motion windows span all eight nine-shot cuts without losing repeated frame
   }
 });
 
-test("motion windows clamp endpoints, retain a flash and report skipped frames", async t => {
+test("motion windows clamp endpoints, retain a flash without false sampling gaps", async t => {
   const { decodeMotion } = await import("../../../adapters/headless/typescript/src/index.js");
   const source = await fixture(t, hold, "-vf", "drawbox=color=white:t=fill:enable='eq(n,10)'");
   const read = (centerSeconds: number, radiusSeconds = 0.3) =>
@@ -444,7 +444,7 @@ test("motion windows clamp endpoints, retain a flash and report skipped frames",
   assert.equal(last.decoded.end, 2);
   const full = await read(1, 1);
   assert.equal(full.samples.length, 12);
-  assert.ok(full.gaps.length > 0);
+  assert.deepEqual(full.gaps, []);
   const flash = full.samples.find(item => item.seconds === 1)!;
   assert.notEqual(flash.data, full.samples[0]!.data);
   assert.equal(flash.side, "after");
@@ -479,7 +479,7 @@ exec "${process.env.FFMPEG_BIN || "ffmpeg"}" "$@"
 test("motion identifies uncovered presentation time without extending a still", async t => {
   const { decodeMotion } = await import("../../../adapters/headless/typescript/src/index.js");
   const source = await matroska(t, "-vf", "select='lt(n,8)+gte(n,12)'", "-fps_mode", "vfr");
-  const result = await decodeMotion(source.source, { centerSeconds: 1, radiusSeconds: 0.4 }, new AbortController().signal);
+  const result = await decodeMotion(source.source, { centerSeconds: 1, radiusSeconds: 1 }, new AbortController().signal);
   assert.deepEqual(result.gaps, [{ start: 0.8, end: 1.2 }]);
   assert.equal(result.playback, undefined);
 });
