@@ -3048,15 +3048,17 @@ test("publish restart correlates the guarded attempt without authorizing recover
   }
 });
 
-for (const outcome of ["receipt-failure", "cleanup-failure", "resumed", "embedded", "lost-on-binding", "lost-during-export", "delayed", "wrong-library", "cancel", "lost-lock", "expired", "lost-while-polling", "changed-before-save", "unexpected"]) {
-  test(`assisted save verifies one guarded dispatch after ${outcome}`, async t => {
+const automaticImports = ["silent", "automatic-save", "still-frontmost", "lost-at-catalog", "lost-after-open", "changed-xml", "lost-native"];
+for (const outcome of [...automaticImports, "receipt-failure", "cleanup-failure", "resumed", "embedded", "lost-on-binding", "lost-during-export", "delayed", "wrong-library", "cancel", "lost-lock", "expired", "lost-while-polling", "changed-before-save", "unexpected"]) {
+  const automatic = automaticImports.includes(outcome);
+  test(`${automatic ? "automatic import" : "assisted save"} verifies one guarded dispatch after ${outcome}`, async t => {
     const directory = await mkdtemp(join(tmpdir(), "framekit-assisted-"));
     t.after(() => rm(directory, { recursive: true, force: true }));
     const sourcePath = join(directory, "product.fcpxml");
     const targetLibraryPath = join(directory, "Reviewed.fcpbundle");
     let duringExport: { state: string; assisted?: boolean; observedTarget?: unknown } | undefined;
     const receiptFailure = outcome === "receipt-failure" || outcome === "cleanup-failure";
-    const resumed = outcome === "resumed";
+    const resumed = automatic || outcome === "resumed";
     let locked = false;
     const media = join(directory, "clip.mp4");
     await writeFile(media, "clip");
@@ -3067,6 +3069,8 @@ for (const outcome of ["receipt-failure", "cleanup-failure", "resumed", "embedde
       projectId: "local", sequenceId: "cut", canonicalRevision: { id: "r", sequence: 1, timestamp: new Date(0).toISOString() },
       sourceMediaDigests: [{ source: media, sha256: createHash("sha256").update("clip").digest("hex") }], targetLibraryUid: "library" };
     let imports = 0, opens = 0, observations = 0, dialogs = 0, exports = 0;
+    const openedTargets: string[] = [];
+    const previousActive = () => !opens || outcome === "still-frontmost";
     const loseLock = () => rm(join(directory, readdirSync(directory).find(name => name.endsWith(".lock"))!));
     async function start() {
       const publisher = new FinalCutProjectPublisher({
@@ -3080,21 +3084,33 @@ for (const outcome of ["receipt-failure", "cleanup-failure", "resumed", "embedde
             assert.equal(destination, await realpath(directory) + "/Reviewed.fcpbundle");
             if (observeOnly) { observations++; return false; }
             dialogs++;
+            if (automatic) {
+              if (outcome === "changed-xml") await writeFile(artifact, source + " ");
+              return outcome !== "silent";
+            }
             if (outcome === "changed-before-save") await rm(join(directory, readdirSync(directory).find(name => name.endsWith(".lock"))!));
             if (outcome === "unexpected") throw new Error("FINAL_CUT_IMPORT_BLOCKED: unrelated sheet");
             return "awaiting-user" as const;
           },
-          open: async target => { assert.equal(target.libraryPath, targetLibraryPath); opens++; },
+          open: async target => {
+            openedTargets.push(target.projectId);
+            assert.equal(target.libraryPath, targetLibraryPath);
+            assert.equal(target.sequenceId, "new-sequence");
+            opens++;
+            if (outcome === "lost-after-open") await loseLock();
+          },
         },
         liveState: async () => ({
-          project: { id: opens ? "new" : "before", name: opens ? "Project" : "Existing" },
-          sequence: { id: opens ? "new-sequence" : "before", name: opens ? "Main" : "Existing",
+          project: { id: previousActive() ? "before" : "new", name: previousActive() ? "Existing" : "Project" },
+          sequence: { id: previousActive() ? "before" : "new-sequence", name: previousActive() ? "Existing" : "Main",
             startTime: { value: "0", timescale: "1" }, duration: { value: "10", timescale: "1" },
             frameDuration: { value: "1", timescale: "24" } },
           revision: { id: "r", sequence: 1, timestamp: new Date(0).toISOString() },
         }),
         targetBinding: async (_, identity) => {
           assert.equal(identity.eventName, "Event");
+          if (outcome === "lost-at-catalog") await loseLock();
+          if (outcome === "lost-native") await rm(join(directory, "pending.json"));
           if (opens && outcome === "lost-on-binding") await loseLock();
           if (outcome === "lost-while-polling" && observations === 1) {
             await rm(join(directory, readdirSync(directory).find(name => name.endsWith(".lock"))!));
@@ -3145,6 +3161,34 @@ for (const outcome of ["receipt-failure", "cleanup-failure", "resumed", "embedde
     const response = await execute(client);
     const first = JSON.parse(textFrom(response));
     assert.equal(imports, 1, JSON.stringify(first));
+    if (automatic) {
+      const success = outcome === "silent" || outcome === "automatic-save";
+      assert.equal(first.jobId, jobId);
+      assert.equal(first.assisted, undefined);
+      assert.equal(first.state, "verification-pending");
+      assert.equal(first.nextAction, success ? "confirm-verification" : "inspect", JSON.stringify(first));
+      assert.equal(first.createdTarget, undefined);
+      assert.equal(first.result, undefined);
+      assert.deepEqual(openedTargets, success || outcome === "still-frontmost" || outcome === "lost-after-open" ? ["new"] : []);
+      assert.equal(exports, 0);
+      const { canonicalRevision, sourceMediaDigests, targetLibraryUid, ...intent } = proof;
+      const resume = { ...intent, jobId, targetLibraryPath, expectedRevision: canonicalRevision };
+      const verify = () => client.callTool({ name: "artifact.publish.execute", arguments: {
+        jobId, resume, confirm: true, confirmVerification: true } });
+      const result = JSON.parse(textFrom(await verify()));
+      if (success) {
+        assert.equal(result.state, "verified", JSON.stringify(result));
+        assert.equal(result.createdTarget.projectId, "new");
+        assert.equal(result.createdTarget.sequenceId, "new-sequence");
+        assert.equal(result.assisted, undefined);
+      } else {
+        assert.notEqual(result.state, "verified");
+      }
+      await execute(client);
+      assert.deepEqual([imports, dialogs, exports], [1, 1, success ? 1 : 0]);
+      assert.equal(openedTargets.includes("before"), false);
+      return;
+    }
     if (outcome === "unexpected" || outcome === "changed-before-save") {
       assert.equal(first.nextAction, "inspect");
       assert.equal(first.assistance, undefined);
