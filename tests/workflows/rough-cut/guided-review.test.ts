@@ -437,6 +437,10 @@ test("guided delivery freezes preferences and separates MP4, manual and automati
   assert.equal(blocked.delivery.mode, "automatic");
   assert.notEqual(blocked.next.action, "manual-handoff");
   assert.ok(blocked.next.instruction);
+  assert.equal(blocked.delivery.readinessCheck.tool, "connection.status");
+  assert.deepEqual(blocked.delivery.readinessCheck.arguments, { operation: "createFreshProject", targetLibraryPath });
+  assert.match(blocked.delivery.readinessCheck.instruction, /approval/);
+  assert.equal(blocked.delivery.readinessCheck.arguments.confirmLaunch, undefined);
 });
 
 test("delivery stages distinguish dispatch, observed import, opening and matching readback", async () => {
