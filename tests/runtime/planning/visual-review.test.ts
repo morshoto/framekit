@@ -110,3 +110,15 @@ test("spoken instructions do not confirm a visual event or suppress a timed take
   assert.deepEqual(plan.shots.flatMap(s => s.matchedProperties), ["connect"]);
   assert.equal(plan.shots[0]?.evidence, undefined);
 });
+
+test("reserve the shot budget for required actions and explain omissions", () => {
+  const inputs = inputsFor(cases[2]!);
+  const policy = { maxShots: 1, targetSeconds: 2, optionalActions: ["STATION"], excludedLabels: ["train"] };
+  const result = planVisualReview(inputs, revision, ["station", "train", "summit"], undefined, policy);
+  assert.deepEqual(result.plan.shots.map(shot => shot.matchedProperties), [["summit"]]);
+  assert.deepEqual(result.omittedActions, ["station", "train"]);
+  assert.deepEqual(result.excludedActions, ["train"]);
+  assert.equal(result.durationMet, true);
+  assert.equal(result.alternatives.length, 2);
+  assert.throws(() => planVisualReview(inputs, revision, ["station"], result.candidates.slice(0, 2), policy), /maxShots/);
+});
