@@ -236,3 +236,40 @@ test("timeouts cannot issue fabricated evidence or become cached successful cove
   }
   assert.equal(calls, 2);
 });
+
+test("guided action coverage requires distinct exact visual labels even when speech matches", async t => {
+  const { prepareGuidedCut } = await import("../../../apps/mcp-server/src/guided-rough-cut.js");
+  const { HeadlessProjectService } = await import("@framekit/headless-application");
+  const { source, dir } = await fresh(t);
+  const projects = new HeadlessProjectService({ mediaProbe: new FfmpegMediaMetadataProbe(), directory: join(dir, "projects") });
+  const runtime = {
+    understandMediaInProject: async () => ({ analysis: [] }),
+    planRoughCutInProject: async () => ({ shots: [
+      { range: { start: 1, end: 2 }, visualEvidence: { label: " Stir " }, evidence: { transcript: "downpour pour" } },
+      { range: { start: 3, end: 4 }, visualEvidence: { label: "pouring" } },
+    ] }),
+  } as unknown as Parameters<typeof prepareGuidedCut>[2];
+  const result = await prepareGuidedCut({ name: "Coverage", brief: "pour", actions: ["pour", "STIR", "stir"],
+    sources: [source], fps: 10, width: 96, height: 64, videoPath: join(dir, "out.mp4"), xmlPath: join(dir, "out.fcpxml") },
+    projects, runtime, new AbortController().signal);
+  assert.ok("missingActions" in result);
+  assert.deepEqual(result.missingActions, ["pour", "stir"]);
+});
+
+test("repeated actions require distinct issued frames in requested order", async t => {
+  const { review } = await fresh(t);
+  const actions = ["open", "close", "open"];
+  const page = await review({ actions });
+  const submit = (index: number, label: string) => {
+    const { id: frameId, start, end } = page.frames[index];
+    return review({ actions, observation: { pageId: page.pageId, sourceDigest: page.sourceDigest,
+      frameId, start, end, kind: "interpretation", label, confidence: 0.8 } });
+  };
+  await submit(0, "open");
+  const partial = await submit(1, "close");
+  const complete = await submit(2, "open");
+  assert.deepEqual(partial.missingActions, ["open"]);
+  assert.deepEqual(complete.missingActions, []);
+  assert.deepEqual(complete.shots.map((shot: any) => shot.observation.label), actions);
+  assert.equal(new Set(complete.shots.map((shot: any) => shot.observation.frameId)).size, 3);
+});
