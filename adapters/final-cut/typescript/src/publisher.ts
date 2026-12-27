@@ -888,9 +888,10 @@ export class FinalCutProjectPublisher {
     path: string, identity: { projectName: string; sequenceName: string },
     before: PublishBaseline, opener: ImportedProjectOpener, artifact: string, approvedPath?: string,
     checkOwnership?: () => Promise<void>,
+    alreadySaved = false,
   ): Promise<FinalCutProjectPublishTargetBinding> {
     if (!opener.completeImport) await opener.activate();
-    let saved = Boolean(checkOwnership);
+    let saved = alreadySaved;
     const deadline = Date.now() + this.verificationTimeoutMs;
     let bound: FinalCutProjectPublishTargetBinding;
     for (;;) {
@@ -1052,9 +1053,18 @@ export class FinalCutProjectPublisher {
       if (publishJob) publishJob.delivery = structuredClone(delivery);
       this.persistRuntimeForJob(publishJob, runtime);
       if (publishJob?.handoff.automaticOpening && this.projectOpener && targetLibraryPath) {
-        publishJob.observedTarget = structuredClone(
-          await this.openDeliveredProject(targetLibraryPath, identity, beforeLive, this.projectOpener, importedPath, reviewed?.path),
-        );
+        const correlation = this.dispatchContext.getStore()?.correlation;
+        const checkOwnership = reviewed ? async () => {
+          if (!await this.ownsSaveTarget(publishJob)
+            || (correlation && !await correlation.ownsReservation?.())) {
+            throw new Error("FINAL_CUT_IMPORT_BLOCKED: automatic import ownership or staged artifact changed");
+          }
+        } : undefined;
+        const opened = await this.openDeliveredProject(targetLibraryPath, identity, beforeLive,
+          this.projectOpener, importedPath, reviewed?.path, checkOwnership);
+        // A catalog match or a successful open request cannot establish continuing ownership.
+        await checkOwnership?.();
+        publishJob.observedTarget = structuredClone(opened);
       }
       if (!request.confirmVerification) return undefined;
       const verifiedTarget = await waitForImportedProject(
@@ -1153,7 +1163,7 @@ export class FinalCutProjectPublisher {
       this.persistPublishJob(job);
       await assertSourceMediaUnchanged(runtime.sourceMediaDigests);
       job.observedTarget = await this.openDeliveredProject(runtime.targetLibraryPath, runtime.identity, runtime.beforeLive,
-        this.projectOpener, staged, approval.path, checkOwnership);
+        this.projectOpener, staged, approval.path, checkOwnership, true);
       await checkOwnership();
       this.persistPublishJob(job);
     } catch (error) {
