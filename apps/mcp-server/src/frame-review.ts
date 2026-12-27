@@ -27,6 +27,14 @@ const conflicts = [
   ["indexOnly", "targetSeconds"], ["indexOnly", "observation"], ["indexOnly", "replan"],
   ["positions", "indexOnly"], ["positions", "cursor"], ["positions", "targetSeconds"],
   ["positions", "observation"], ["positions", "replan"],
+  ["observations", "observation"], ["observations", "cursor"], ["observations", "targetSeconds"],
+  ["observations", "indexOnly"], ["observations", "positions"], ["observations", "replan"],
+  ["observations", "batchId"], ["batchId", "targetSeconds"],
+] as const;
+const requirements = [
+  ["supportsImages", ["positions"]],
+  ["batchId", ["replan"]],
+  ["maxShots", ["observations", "batchId"]],
 ] as const;
 export const frameReviewSchema = z.object({
   expectedRevision: revisionValueSchema, mediaId: z.string().min(1),
@@ -53,12 +61,17 @@ export const frameReviewSchema = z.object({
       context.addIssue({ code: "custom", path: [first], message: `omit ${second} or send it separately` });
     }
   }
-  if (input.supportsImages === false && !input.positions) {
-    context.addIssue({ code: "custom", path: ["supportsImages"], message: "requires positions" });
+  for (const [field, alternatives] of requirements) {
+    if (input[field] !== undefined && !alternatives.some(key => input[key] !== undefined)) {
+      context.addIssue({ code: "custom", path: [field], message: `requires ${alternatives.join(" or ")}` });
+    }
   }
 }).meta({
   not: { anyOf: conflicts.map(pair => ({ required: [...pair] })) },
-  if: { required: ["supportsImages"] }, then: { required: ["positions"] },
+  allOf: requirements.map(([field, alternatives]) => ({
+    if: { required: [field] },
+    then: { anyOf: alternatives.map(key => ({ required: [key] })) },
+  })),
 });
 type FrameRequest = z.output<typeof frameReviewSchema>;
 
