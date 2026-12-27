@@ -326,11 +326,18 @@ test('same-account Swift worker survives client loss without granting recovery',
       assert.equal(row.unrelatedIntact, fault !== 'legacy');
       assert.equal(row.observation, stage);
       assert.equal(row.retry, 'blocked');
+      assert.equal(row.foreignObservation, 'blocked');
+      assert.equal(row.focusSensitiveActions, route === 'ax' ? observed : 0);
+      assert.equal(row.warnings.includes('external-writer'), fault === 'legacy');
+      assert.deepEqual(row.trace.slice(0, 2), ['approved', 'claimed']);
       assert.equal(row.nativeEligible, false);
       assert.equal(row.handback, 'blocked');
     }
     const client = await recoveryTrial(worker, route, 'disconnect', 'in-process');
     assert.deepEqual([client.sends, client.observation], [0, 'unknown']);
+    const journaled = await recoveryTrial(worker, route, 'disconnect', 'journaled-client');
+    t.diagnostic(JSON.stringify({ client, journaled }));
+    assert.deepEqual([journaled.sends, journaled.observation, journaled.retry], [0, 'claimed', 'blocked']);
     for (const key of Object.keys(firstLightII(route))) {
       const changed = await recoveryTrial(worker, route, 'mismatch', 'service', key);
       assert.deepEqual([changed.stage, changed.sends, changed.observation], ['blocked', 0, 'blocked'], key);
