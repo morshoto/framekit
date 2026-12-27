@@ -224,3 +224,54 @@ test("changing the container origin invalidates a page even when video PTS stays
   target.source.duration = 3;
   await assert.rejects(service.issuePage(), /VISUAL_INVALID/);
 });
+
+for (const initial of ["local-visual-v2", "local-visual-v1"]) {
+  test(`re-discovery from ${initial} requires review only for previously accepted actions`, async t => {
+    const { service, open, target, discovery, input, advance } = await setup(t);
+    const adaptive = structuredClone(discovery);
+    adaptive.provider.policy = "local-visual-v2";
+    adaptive.frames.shift();
+    adaptive.intervals.shift();
+    adaptive.coverage = { frames: 10, ranges: [{ start: 200, end: 300 }] };
+    const fallback = structuredClone(discovery);
+    const [original, replacement] = initial === adaptive.provider.policy ? [adaptive, fallback] : [fallback, adaptive];
+    Object.assign(discovery, original);
+    const review = async () => {
+      const page = await open().issuePage();
+      const { id: frameId, start, end } = page.frames[0]!;
+      return { ...input, pageId: page.pageId, frameId, start, end };
+    };
+    const issued = await review();
+    Object.assign(discovery, replacement);
+    await assert.rejects(open().submit(issued), /VISUAL_STALE/);
+    assert.equal((await service.plan(["pour"])).reviewRequired, false);
+    Object.assign(discovery, original);
+    const accepted = await service.submit(issued);
+    Object.assign(discovery, replacement);
+    advance();
+    const changed = await open().planForReview(["pour", "serve"]);
+    assert.deepEqual(changed.shots, []);
+    assert.deepEqual(changed.observations, []);
+    assert.equal(changed.reviewRequired, true);
+    assert.match(changed.warnings.join(" "), /evidence changed.*fresh page/i);
+    assert.equal((await open().plan([])).reviewRequired, true);
+    assert.equal((await open().plan(["serve"])).reviewRequired, false);
+    const access = target.access!;
+    delete target.access;
+    await assert.rejects(open().plan(["pour"]), /VISUAL_ACCESS/);
+    target.access = { ...access, reviewerId: "other" };
+    assert.equal((await open().plan(["pour"])).reviewRequired, false);
+    target.access = access;
+    target.revision.sequence++;
+    assert.equal((await open().plan(["pour"])).reviewRequired, false);
+    target.revision.sequence--;
+    Object.assign(discovery, original);
+    await assert.rejects(open().submit(issued), /VISUAL_STALE/);
+    assert.deepEqual((await open().plan(["pour"])).shots[0]?.observation, accepted);
+    Object.assign(discovery, replacement);
+    const fresh = await open().submit(await review());
+    const restored = await open().plan(["pour"]);
+    assert.equal(restored.reviewRequired, false);
+    assert.deepEqual(restored.shots[0]?.observation, fresh);
+  });
+}
