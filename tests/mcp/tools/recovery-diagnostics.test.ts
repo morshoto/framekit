@@ -154,3 +154,21 @@ test("legacy status, errors and environment veto contradictory verification advi
     assert.doesNotMatch(JSON.stringify(diagnose({ ...snapshot, ...changes })), /"verificationOnly":true/);
   }
 });
+
+test("historical claims require distinct, nonempty record identities matching any supplied scope", () => {
+  const verified = { ...publish, job: "independently-verified" } as const;
+  for (const fingerprint of ["", "  ", search.fingerprint, "other-private-record"]) {
+    const result = diagnose({ publish: { ...verified, fingerprint }, eligibility });
+    assert.equal(result.records[1].historicalOutcome, "ambiguous-dispatch");
+    assert.equal(result.records[1].recordedInvocation, "unknown");
+    assert.equal(result.newOperation.status, "blocked");
+    assert.equal(JSON.stringify(result).includes("private"), false);
+  }
+  const mismatch = diagnose({ search: { ...search, fingerprint: "other" }, publish: verified });
+  assert.equal(mismatch.records[0].source, "reservation");
+  assert.equal(mismatch.records[1].historicalOutcome, "verified");
+  const collision = diagnoseRecovery({ search, publish: { ...publish, fingerprint: search.fingerprint } });
+  assert.equal(collision.records[0].source, "reservation");
+  assert.equal(collision.records[1].recordedInvocation, "unknown");
+  assert.deepEqual(diagnoseRecovery({ publish: verified }).records, [mismatch.records[1]]);
+});
