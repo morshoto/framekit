@@ -67,11 +67,21 @@ export const frameReviewSchema = z.object({
       context.addIssue({ code: "custom", path: [first], message: `omit ${second} or send it separately` });
     }
   }
+  if (input.timing && (!input.batchId || !input.replan)) {
+    context.addIssue({ code: "custom", path: ["timing"], message: "requires batchId and replan" });
+  }
+  if (input.policy?.maxShots !== undefined && input.maxShots !== undefined) {
+    context.addIssue({ code: "custom", path: ["maxShots"], message: "specify maxShots once" });
+  }
   if (input.supportsImages === false && !input.positions) {
     context.addIssue({ code: "custom", path: ["supportsImages"], message: "requires positions" });
   }
 }).meta({
-  not: { anyOf: conflicts.map(pair => ({ required: [...pair] })) },
+  not: { anyOf: [
+    ...conflicts.map(pair => ({ required: [...pair] })),
+    { required: ["maxShots", "policy"], properties: { policy: { required: ["maxShots"] } } },
+  ] },
+  allOf: [{ if: { required: ["timing"] }, then: { required: ["batchId", "replan"] } }],
   if: { required: ["supportsImages"] }, then: { required: ["positions"] },
 });
 type FrameRequest = z.output<typeof frameReviewSchema>;
@@ -280,8 +290,6 @@ export class FrameReviews {
   async review(projectId: string, input: FrameRequest, signal: AbortSignal) {
     const { mediaId, expectedRevision, actions, targetSeconds, cursor, observation, replan } = input;
     const target = { projectId, mediaId, expectedRevision, targetSeconds };
-    if (input.timing && !input.batchId) throw new Error("VISUAL_INVALID: confirm timing on batch replay");
-    if (input.policy?.maxShots !== undefined && input.maxShots !== undefined) throw new Error("VISUAL_INVALID: specify maxShots once");
     if (input.observations || input.batchId) {
       if (cursor || observation || input.positions || input.indexOnly || input.supportsImages !== undefined
         || targetSeconds !== undefined || Boolean(input.batchId) !== Boolean(replan) || (input.observations && replan)) {
