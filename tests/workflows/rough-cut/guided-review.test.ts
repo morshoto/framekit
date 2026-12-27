@@ -61,7 +61,10 @@ test("fresh guided analysis uses configured evidence before proposing a cut", as
 });
 
 test("fresh silent footage exposes partial coverage and unverified suggestions", async t => {
-  const { preview, dir } = await fresh(t);
+  const { preview, dir, call, projectId } = await fresh(t);
+  const empty = await call("rough-cut.plan", { projectId, query: "pour" });
+  assert.equal(empty.next.tool, "rough-cut.plan");
+  assert.ok((await call(empty.next.tool, empty.next.arguments)).frames.length);
   assert.equal(preview.analysis[0].status, "partial");
   assert.ok(preview.analysis[0].coverage.ranges.length > 1);
   assert.equal(preview.analysis[0].provider, "ffmpeg");
@@ -126,6 +129,11 @@ test("issued frames resume through late action, retarget, replan and require a n
   assert.equal(target.frames.length, 1);
   const frame = target.frames[0];
   assert.equal(frame.start * +target.timebase.value / +target.timebase.timescale, 30);
+  assert.equal(target.targetSeconds, 30.05);
+  await assert.rejects(review({ observation: {
+    pageId: target.pageId, sourceDigest: target.sourceDigest, frameId: frame.id, start: frame.start, end: frame.end,
+    kind: "interpretation", label: "serve", confidence: 0.6,
+  } }), /VISUAL_STALE.*targetSeconds.*30.05/);
   const combined = await review({ targetSeconds: 30.05, observation: {
     pageId: target.pageId, sourceDigest: target.sourceDigest, frameId: frame.id, start: frame.start, end: frame.end,
     kind: "interpretation", label: "serve", confidence: 0.6,
@@ -137,6 +145,12 @@ test("issued frames resume through late action, retarget, replan and require a n
   const replanned = await review({ replan: true });
   assert.deepEqual(replanned.shots, combined.shots);
   await assert.rejects(call("headless.rough-cut.execute", { approved: true, planDigest: combined.reviewProposal }));
+  assert.equal(replanned.next.tool, "headless.rough-cut.preview");
+  const carried = await call(replanned.next.tool, replanned.next.arguments);
+  assert.equal(carried.delivery.destination, "mp4-fcpxml");
+  assert.equal(carried.delivery.outputs.mp4.path, join(dir, "cut.mp4"));
+  assert.equal(carried.delivery.outputs.fcpxml.path, join(dir, "cut.fcpxml"));
+  assert.equal(carried.plan.shots.length, 2);
   const preview = await call("headless.rough-cut.preview", { reviewProposal: replanned.reviewProposal,
     render: { outputPath: join(dir, "review.mp4"), format: "mp4", width: 96, height: 64, frameRate: { value: "10", timescale: "1" } } });
   assert.equal(preview.storyboard.samples.length, 2);
