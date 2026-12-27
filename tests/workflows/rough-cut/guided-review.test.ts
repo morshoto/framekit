@@ -496,3 +496,53 @@ test("oversized footage paginates all sampled candidates and retains coverage ga
   assert.equal(ids.length, first.total);
   assert.equal(new Set(ids).size, first.total);
 });
+
+test("batch observations from index and exact seeks explain every decision without editing", async t => {
+  const { review, call, base, projectId, source, dir } = await fresh(t);
+  const index = await review({ indexOnly: true });
+  const positions = [{ candidateId: index.candidates[0].id, indexId: index.indexId },
+    { targetSeconds: 30.05 }, { targetSeconds: 40.05 }];
+  const { results, sourceDigest } = await review({ positions });
+  const item = (i: number) => {
+    const { pageId, id: frameId, start, end, seek } = results[i];
+    return { pageId, frameId, start, end, sourceDigest, targetSeconds: seek.targetSeconds };
+  };
+  const pour = { ...item(0), kind: "interpretation", label: "pour", confidence: 0.75 };
+  const serve = { ...item(1), kind: "interpretation", label: "serve", confidence: 0.9 };
+  const unknown = { ...item(2), kind: "unknown", confidence: null };
+  const observations = [pour, pour, { ...pour, label: "grind" }, { ...pour, mediaId: "other" },
+    { ...serve, targetSeconds: 30 }, unknown, { ...serve, end: serve.end + 1 }, serve];
+  const result = await review({ observations });
+  assert.deepEqual(result.decisions.map((item: any) => item.decision), [
+    "selected", "redundant", "contradiction", "wrong_media", "seek_mismatch", "insufficient_context", "invalid", "selected",
+  ]);
+  assert.deepEqual(result.decisions[7].relatedCandidateIds, [serve.frameId]);
+  assert.equal(result.decisions[7].targetSeconds, 30.05);
+  assert.equal(result.surroundingReview[0].arguments.sourceMotion.centerSeconds, 40.05);
+  assert.equal(result.shots.length, 2);
+  assert.ok(Math.abs(result.reviewedDurationSeconds - 0.2) < 1e-8);
+  assert.deepEqual((await review({ observations })).decisions, result.decisions);
+  await review({ targetSeconds: 12 });
+  const resume = { replan: true, batchId: result.batchId };
+  const resumed = await review(resume);
+  assert.deepEqual(resumed.decisions, result.decisions);
+  assert.equal((await review({ ...resume, maxShots: 1 })).decisions[7].decision, "budget");
+  const none = await review({ ...resume, actions: ["grind"] });
+  assert.equal(none.reviewProposal, undefined);
+  assert.equal(none.decisions.length, 8);
+  assert.equal(none.decisions[0].decision, "excluded");
+  assert.equal(result.planDigest, undefined);
+  await assert.rejects(review({ observations, cursor: results[0].pageId }), /INVALID/);
+  await assert.rejects(review({ observations: Array(13).fill(pour) }), /INPUT_INVALID/);
+  await assert.rejects(review({ observations: [{ ...pour, approved: true }] }), /INPUT_INVALID/);
+  const render = { outputPath: join(dir, "batch.mp4"), format: "mp4", width: 96, height: 64,
+    frameRate: { value: "10", timescale: "1" } };
+  const preview = await call("headless.rough-cut.preview", { reviewProposal: resumed.reviewProposal, render });
+  assert.deepEqual(preview.plan.observationDiagnostics.decisions, result.decisions);
+  const replay = await call("headless.rough-cut.preview", { projectId, sequenceId: preview.sequenceId, plan: preview.plan, render });
+  assert.deepEqual(replay.plan, preview.plan);
+  assert.deepEqual((await call("headless.project.inspect", { projectId })).timeline.revision, base.expectedRevision);
+  assert.ok(!(await readdir(dir)).includes("batch.mp4"));
+  await writeFile(source, "replacement");
+  await assert.rejects(review(resume), /MEDIA_CHANGED|VISUAL_STALE/);
+});
