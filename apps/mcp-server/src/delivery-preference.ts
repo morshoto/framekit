@@ -83,12 +83,13 @@ const choices = [
   { destination: "mp4", requestedOutputs: ["mp4"] },
 ];
 
-async function inspectEditor(editor: Editor, options: McpServerOptions) {
+async function inspectEditor(editor: Editor, options: McpServerOptions, checkBuild: boolean) {
   let compatible: boolean | null = null;
   async function check() {
     if (editor.id !== "final-cut") return step("blocked", "unsupportedAdapter", "Choose a supported destination.");
     if (!editor.installed) return step("blocked", "notInstalled", "Install Final Cut Pro or explicitly change destination.");
     if (!editor.running) return step("blocked", "notRunning", "Obtain permission to open Final Cut Pro, then inspect again.");
+    if (!checkBuild) return step("unknown", "notProbed", "Inspect connection.delivery with Final Cut selected to check the extension.");
     if (await recoveryBlocked(options)) return step("blocked", "retainedOperation", "Inspect native recovery evidence before any live probe.");
     if (options.processMode !== "headed") return step("blocked", "headedRequired", "Configure a headed Final Cut server.");
     const consoleState = await options.inspectConsole?.().catch(() => "unknown");
@@ -126,10 +127,11 @@ export function deliveryResolver(options: McpServerOptions) {
     const requested = "destination" in input ? input.destination : undefined;
     const project = "projectDestination" in input ? input.projectDestination : undefined;
     const origin = requested ? "explicit" : project ? "project" : session ? "session" : saved !== undefined ? "saved" : "detected";
-    const detected = await (options.probeEditors ?? probeEditors)().catch(() => null);
-    const editors = await Promise.all((detected ?? []).map(editor => inspectEditor(editor, options)));
-    const finalCut = editors.find(editor => editor.id === "final-cut");
     const selection = requested ?? project ?? session ?? saved;
+    const checkBuild = selection === "final-cut" && (input.action === undefined || input.action === "inspect");
+    const detected = await (options.probeEditors ?? probeEditors)().catch(() => null);
+    const editors = await Promise.all((detected ?? []).map(editor => inspectEditor(editor, options, checkBuild)));
+    const finalCut = editors.find(editor => editor.id === "final-cut");
     const invalid = origin === "saved" && saved === null;
     const ask = !selection && !invalid && finalCut?.installed;
     const destination = selection ?? (ask || invalid || !detected ? null : "mp4");
