@@ -36,7 +36,7 @@ function preserveObjectConstraints(value: unknown, isToolRoot = false): void {
 export function registerValidatedTool<Schema extends ToolSchema>(
   server: McpServer,
   name: string,
-  config: { inputSchema: Schema; description?: string; reuseDefinitions?: boolean },
+  config: { inputSchema: Schema; description?: string; reuseDefinitions?: boolean; modeKeys?: string[] },
   callback: (input: ToolInput<Schema>, context: ServerContext) => Promise<CallToolResult>,
 ): void {
   const schema = config.inputSchema instanceof z.ZodType ? config.inputSchema : z.object(config.inputSchema);
@@ -75,7 +75,14 @@ export function registerValidatedTool<Schema extends ToolSchema>(
     const result = await schema.safeParseAsync(input);
     context.mcpReq.signal.throwIfAborted();
     if (!result.success) {
-      const message = formatInputError(result.error.issues, input);
+      // An all-optional search branch can hide a missing field in a review request.
+      // Keep validation authoritative and narrow only the recovery message.
+      const mode = config.modeKeys?.find(key => input && typeof input === "object" && Object.hasOwn(input, key));
+      const selected = mode && schema instanceof z.ZodUnion
+        ? schema.options.find(branch => branch instanceof z.ZodObject && Object.hasOwn(branch.shape, mode))
+        : undefined;
+      const detail = selected instanceof z.ZodObject ? await selected.safeParseAsync(input) : undefined;
+      const message = formatInputError(detail?.error?.issues ?? result.error.issues, input);
       return addRecoveryGuidance(name, { isError: true, content: [{ type: "text", text: JSON.stringify({ code: "INPUT_INVALID", message }) }] }, input);
     }
     try {

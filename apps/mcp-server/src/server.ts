@@ -1,8 +1,10 @@
+import { deliveryInput, deliveryResolver, type DeliveryOptions } from "./delivery-preference.js";
 import { inspectRecord, inspectResume, inspectionOnly, resumeReference, resumeSchema, sameStoredJob } from "./publish-resume.js";
 import { deliveryGuidance, PublishPreflightError, readinessGuidance, withDelivery, type DeliveryGuidance } from "./tools/delivery-guidance.js";
 import { localCapabilities } from "./workflow-capabilities.js";
-import { freshProjectReadiness, passiveWorkflow, recoveryBlocked } from "./fresh-project-readiness.js";
+import { inspectHandoffHost, freshProjectReadiness, passiveWorkflow, recoveryBlocked } from "./fresh-project-readiness.js";
 import { revisionValueSchema } from "./revision-schema.js";
+import { renderMotionSchema, reviewMotion, sourceMotionSchema } from "./motion-review.js";
 import { observationDiagnosticsSchema, frameReviewSchema, FrameReviews, type ReviewHost } from "./frame-review.js";
 import { guidedSchema, prepareGuidedCut, publishProgress } from "./guided-rough-cut.js";
 import { prepareCaptionOperations } from "./caption-conflict.js";
@@ -43,6 +45,8 @@ import {
   type EditTarget,
   type FramekitTelemetry,
   type RuntimeCapabilities,
+  analysisOutcomes,
+  analysisRequirements,
   type RoughCutPlan,
   type TelemetryEditorMode,
   type TimelineFrameCapture,
@@ -85,6 +89,7 @@ import { assessBuildAlignment, type BuildAlignmentReport } from "./build-alignme
 import {
   FRAMEKIT_BUILD_FINGERPRINT,
   FRAMEKIT_VERSION,
+  FRAMEKIT_PACKAGE_COMMIT,
   FRAMEKIT_SOURCE_URL,
   type FramekitBuildFingerprint,
 } from "./version.js";
@@ -312,19 +317,29 @@ const timelineSemanticContextQuerySchema = z.object({
   confirmHeadedRead: z.boolean().optional(),
   expectedTarget: contextTargetSchema.optional(),
 }).strict();
-const roughCutPlanSchema = mediaIndexQuerySchema.extend({
-  frameReview: frameReviewSchema.optional().describe("With projectId, use indexOnly for metadata, then positions with candidateId and indexId or targetSeconds for images. Follow nextCursor as cursor or resample targetSeconds. Use observation or observations with issued frame bounds and original seeks. Resume a batch with batchId and replan. Preview reviewProposal separately before approval."),
-  visualReview: z.object({
-    mediaIds: z.array(z.string().min(1)).min(1).max(12),
-    actions: z.array(z.string().trim().min(1)).min(1).max(12),
-    selections: z.array(z.object({
-      mediaId: z.string().min(1), sourceDigest: z.string().min(1), action: z.string().min(1),
-      startFrame: z.number().int().nonnegative(), endFrame: z.number().int().positive(),
-    }).strict()).min(1).max(12).optional(),
-  }).strict().optional().describe("With projectId, rank timed visual labels on registered video. Pass the returned plan to headless.rough-cut.preview for frames. Select source frames with an exclusive endFrame."),
-  maxShots: z.number().int().positive().optional(),
-  projectId: z.string().min(1).optional(),
-});
+const reviewProject = z.string().min(1);
+const roughCutPlanSchema = z.union([
+  z.strictObject({
+    projectId: reviewProject,
+    sourceMotion: sourceMotionSchema.describe("With projectId, review a registered mediaId at centerSeconds from first video PTS, radiusSeconds up to 1 and expectedRevision. Returns ordered stills and separate local playback availability."),
+  }),
+  z.strictObject({
+    projectId: reviewProject,
+    frameReview: frameReviewSchema.describe("Use indexOnly for metadata, then positions with candidateId and indexId or targetSeconds for images. Follow nextCursor as cursor or resample targetSeconds. Use observation or observations with issued frame bounds and original seeks. Resume a batch with batchId and replan. Preview reviewProposal separately before approval."),
+  }),
+  z.strictObject({
+    projectId: reviewProject,
+    visualReview: z.object({
+      mediaIds: z.array(z.string().min(1)).min(1).max(12),
+      actions: z.array(z.string().trim().min(1)).min(1).max(12),
+      selections: z.array(z.object({
+        mediaId: z.string().min(1), sourceDigest: z.string().min(1), action: z.string().min(1),
+        startFrame: z.number().int().nonnegative(), endFrame: z.number().int().positive(),
+      }).strict()).min(1).max(12).optional(),
+    }).strict().describe("With projectId, rank timed visual labels on registered video. Pass the returned plan to headless.rough-cut.preview for frames. Select source frames with an exclusive endFrame."),
+  }),
+  mediaIndexQuerySchema.extend({ maxShots: z.number().int().positive().optional(), projectId: reviewProject.optional() }).strict(),
+]);
 const durationRangeSchema = z.object({
   startSeconds: z.number().finite().nonnegative(),
   endSeconds: z.number().finite().positive(),
@@ -1101,8 +1116,10 @@ export interface NativeHandoffReadiness {
   };
 }
 
-export interface McpServerOptions {
+export interface McpServerOptions extends DeliveryOptions {
   inspectPublishRecord?: (jobId: string) => Promise<FinalCutProjectPublishJob>;
+  inspectHost?: () => Promise<"running" | "stopped" | "unknown">;
+  launchHost?: () => Promise<void>;
   inspectConsole?: () => Promise<"locked" | "unlocked" | "unknown">;
   processMode?: CapabilityProcessMode;
   connectionStatus?: () => McpConnectionStatus | undefined | Promise<McpConnectionStatus | undefined>;
@@ -1124,7 +1141,13 @@ export interface McpServerOptions {
   materializationDirectory?: string;
   sessionMaterializationPublisher?: SessionMaterializationPublisher;
   headlessProjects?: HeadlessProjectWorkflow;
+  runtimeInfo?: {
+    renderer: { id: string; version: string };
+    localSampling: "configured" | "unavailable";
+    providers: Record<string, { status: string; version: string }>;
+  };
   frameReview?: ReviewHost;
+  decodeMotion?: Parameters<typeof reviewMotion>[2];
   headlessBriefs?: HeadlessCreativeBriefService;
   headlessDecisionPlans?: HeadlessDecisionPlanService;
   analysisEvidence?: { index: SemanticMediaIndexStore; artifacts: AnalysisArtifactStore;
@@ -1437,7 +1460,10 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     operation: z.literal("createFreshProject").optional().describe("Check fresh project delivery before preparing an artifact."),
     targetLibraryPath: z.string().optional().describe("New absolute .fcpbundle destination for createFreshProject. Omit for unknown eligibility."),
   };
-  async function inspectRequest(input: { resume?: z.infer<typeof resumeSchema>; verifyCurrentTarget?: boolean; operation?: string; targetLibraryPath?: string; publishJobId?: string; workflow?: z.infer<typeof workflowInput> }, connection: boolean) {
+  async function inspectRequest(input: { confirmLaunch?: true; resume?: z.infer<typeof resumeSchema>; verifyCurrentTarget?: boolean; operation?: string; targetLibraryPath?: string; publishJobId?: string; workflow?: z.infer<typeof workflowInput> }, connection: boolean) {
+    if (input.confirmLaunch && (!connection || !input.operation || input.resume || input.workflow || !input.targetLibraryPath)) {
+      throw new Error("Launch approval requires createFreshProject and a fresh destination alone");
+    }
     const fresh = input.workflow !== undefined || input.operation !== undefined || input.targetLibraryPath !== undefined;
     if (fresh && input.publishJobId) throw new Error("Choose fresh project readiness or publishJobId verification separately");
     if (input.resume) {
@@ -1480,15 +1506,18 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
 
     // Never call ensureConnected, inspect the bridge or rebind a job while recovery is pending.
     const canInspect = !reference && !retained && options.canonicalRecovery && options.processMode === "headed";
-    const consoleState = canInspect ? await options.inspectConsole?.().catch(() => "unknown" as const) : undefined;
-    const inspected = canInspect && consoleState === "unlocked"
+    const { consoleState, host, retained: newlyRetained } = canInspect
+      ? await inspectHandoffHost(options, input.confirmLaunch, input.targetLibraryPath) : {};
+    const session = consoleState === "unlocked" && (!host || host === "running")
       ? await inspectMcpEditor(runtime, { ...options, requireBuildAlignment: false }).catch(() => undefined)
       : undefined;
+    // Composite sessions can still expose filesystem assets with the live bridge offline.
+    const inspected = host === "running" && !session?.capabilities.editor.liveStateRead ? undefined : session;
     const alignment = inspected?.preflight.buildAlignment
       ?? assessBuildAlignment(options.buildFingerprint ?? FRAMEKIT_BUILD_FINGERPRINT, undefined, options.validationCommit);
     const readiness = fresh
-      ? await freshProjectReadiness(options, retained, alignment, input.targetLibraryPath, consoleState,
-        inspected?.capabilities.families.native, await localCapabilities(runtime, options.headlessProjects, input.workflow))
+      ? await freshProjectReadiness(options, retained || !!newlyRetained, alignment, input.targetLibraryPath, consoleState,
+        inspected?.capabilities.families.native, await localCapabilities(runtime, options.headlessProjects, input.workflow), host, !!inspected)
       : await createNativeHandoffReadiness(options.projectPublisher, alignment, input.publishJobId, retained);
     if (!connection) return readiness;
     return {
@@ -1507,10 +1536,32 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     return withDelivery(jsonResult(result), readiness && "deliveryGuidance" in readiness
       ? readiness.deliveryGuidance : undefined);
   }
+  const resolveDelivery = deliveryResolver(options);
+  registerValidatedTool(server, "connection.delivery", {
+    description: "Inspect delivery with {} before connecting. Offer automatic Final Cut opening and verification, local MP4 with FCPXML, or MP4 alone when asked to choose. Change or reset the preference only on request. Never launches, imports, grants approval or changes focus.",
+    inputSchema: deliveryInput,
+  }, async input => jsonResult(await resolveDelivery(input)));
+
   registerValidatedTool(server, "connection.status", {
-    description: "Read Framekit's Final Cut connection state and optionally check fresh project delivery.",
-    inputSchema: z.object(freshProjectInput).strict(),
-  }, async input => readinessResponse(input, true));
+    description: "Use runtimeOnly:true alone for server build, renderer, signal analysis, image sharing and semantic providers without connecting. Configured services may fail on individual media. For local MP4 and optional FCPXML pass workflow:{}. For Final Cut check operation=createFreshProject and targetLibraryPath before separate approval. Pass resume alone for saved jobs.",
+    modeKeys: ["runtimeOnly", "resume"],
+    inputSchema: z.union([
+      z.strictObject({ runtimeOnly: z.literal(true) }),
+      z.strictObject(freshProjectInput).omit({ resume: true }).extend({
+        confirmLaunch: z.literal(true).optional().describe("Only after explicit approval to open stopped Final Cut Pro. Pass createFreshProject and targetLibraryPath alone with this flag. Never authorizes import."),
+      }),
+      z.strictObject({ resume: resumeSchema }),
+    ]).meta({ examples: [{ runtimeOnly: true }, { workflow: {} },
+      { operation: "createFreshProject", targetLibraryPath: "/output/Edit.fcpbundle" }] }),
+  }, async input => "runtimeOnly" in input ? jsonResult({
+    server: { version: FRAMEKIT_VERSION, commit: FRAMEKIT_PACKAGE_COMMIT ?? FRAMEKIT_BUILD_FINGERPRINT.commit },
+    pluginVersion: "unknown",
+    renderer: options.runtimeInfo?.renderer ?? { id: "unknown", version: "unknown" },
+    signalAnalysis: options.runtimeInfo?.localSampling ?? "unknown",
+    imageRetrieval: frames ? options.runtimeInfo?.localSampling ?? "unknown" : "unavailable",
+    imageSharing: options.frameReview?.sharing ?? "unavailable",
+    providers: options.runtimeInfo?.providers ?? "unknown",
+  }) : readinessResponse(input, true));
 
   registerValidatedTool(server, "editor.native.handoff.readiness", {
     description: "Check createFreshProject for ready, blocked or unknown prerequisites and a next action. Omit inputs for provider readiness or pass resume for passive history. Only verifyCurrentTarget with publishJobId requests live revalidation. Does not launch, activate, import or mutate Final Cut.",
@@ -1921,8 +1972,24 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
 
 
   const count = z.number().int().nonnegative();
+  const outcome = z.enum(analysisOutcomes);
   const roughCutExecutionPlanSchema = z.object({
     observationDiagnostics: observationDiagnosticsSchema.optional(),
+    diagnostics: z.object({
+      counts: z.object({ input: count, indexed: count, filtered: count, candidates: count }).strict(),
+      cause: z.enum(["wrong_context", "unsupported_media", "stale_evidence", "no_query_matches", "no_ranges"]),
+      missingEvidence: z.array(z.enum(["project_media", "video", "current_analysis", "matching_entries", "usable_ranges"])),
+      nextAction: z.enum(["check_project", "import_video", "analyze_source", "change_query", "configure_provider",
+        "repair_provider", "review_footage"]),
+      requirements: z.object({
+        silentVisual: z.array(z.literal(analysisRequirements.silentVisual[0])).length(1),
+        transcription: z.array(z.literal(analysisRequirements.transcription[0])).length(1),
+        loudness: z.array(z.literal(analysisRequirements.loudness[0])).length(1),
+        noiseReduction: z.array(z.literal(analysisRequirements.noiseReduction[0])).length(1),
+        semanticTags: z.array(z.literal(analysisRequirements.semanticTags[0])).length(1),
+      }).strict(),
+      readiness: z.object({ metadata: outcome, speech: outcome, audio: outcome, noise: outcome, visual: outcome }).strict(),
+    }).strict().optional(),
     candidateDiagnostics: z.object({
       inputCount: count, indexedCount: count, filteredCount: count, candidateCount: count,
       rejected: z.object({ audioOnly: count, retrievalOnly: count, noRange: count, duplicate: count,
@@ -1983,10 +2050,10 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   const headlessRoughCutRequestSchema = z.object({
     projectId: z.string().min(1),
     sequenceId: z.string().min(1),
-    plan: roughCutExecutionPlanSchema,
+    plan: roughCutExecutionPlanSchema.describe("Copy the entire plan including diagnostics. Omit planDigest and approval from preview."),
     operations: z.array(z.unknown()).optional().describe("Ordered Timeline IR edit operations included in the preview and bound into planDigest."),
     sourceAudioPolicy: z.literal("preserve-and-mix").optional().describe("Retain source audio and mix registered audio/music occurrences using their configured gain."),
-    render: headlessRenderParametersSchema,
+    render: headlessRenderParametersSchema.describe("Copy outputIntent.render for replay. Use outputIntent.fcpxml for optional editable XML."),
     fcpxml: z.object({
       path: z.string().min(1),
       target: headlessFcpxmlTargetSchema,
@@ -2018,10 +2085,16 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   }>();
   const reviews = new Map<string, { request: HeadlessRoughCutRequest; targetLibraryPath?: string }>();
   registerValidatedTool(server, "headless.rough-cut.preview", {
-    description: "Start with guided for a brief and authorized footage. Use sources={projectId,expectedRevision,queries} for indexed project footage or an array of authorized local paths. Creates a fresh local project after source selection. Check analysis and missingActions. Review all shots, warnings, storyboard pages and outputs before approval. Or preview an existing digest-bound plan without changing its timeline.",
+    description: "Start with guided for a brief and authorized footage. Use sources={projectId,expectedRevision,queries} for indexed project footage or an array of authorized local paths. Creates a fresh local project after source selection. Check analysis and missingActions. Review all shots, warnings, storyboard pages and outputs before approval. Choose exactly one mode. Send guided, storyboardCursor alone, reviewProposal with render, or projectId, sequenceId, the complete returned plan and render. Omit fcpxml for video alone. Changes require fresh preview and approval.",
+    modeKeys: ["guided", "storyboardCursor", "reviewProposal", "plan"],
     inputSchema: z.union([z.object({ guided: guidedSchema }).strict(), headlessRoughCutRequestSchema,
       headlessRoughCutRequestSchema.pick({ render: true, fcpxml: true }).extend({ reviewProposal: z.uuid() }).strict(),
-      z.object({ storyboardCursor: z.uuid().describe("Resume the next 12 shots and titles using storyboard.nextCursor in this session within 15 minutes.") }).strict()]),
+      z.object({ storyboardCursor: z.uuid().describe("Resume the next 12 shots and titles using storyboard.nextCursor in this session within 15 minutes.") }).strict()]).meta({ examples: [
+        { guided: { name: "Coffee", brief: "Show the pour", sources: ["/media/pour.mov"],
+          videoPath: "/output/edit.mp4", xmlPath: "/output/edit.fcpxml" } },
+        { reviewProposal: "00000000-0000-4000-8000-000000000001", render: { outputPath: "/output/edit.mp4",
+          format: "mp4", width: 1920, height: 1080, frameRate: { value: "24", timescale: "1" } } },
+      ] }),
   }, async (input, extra) => {
     try {
       const projects = requireHeadlessProjects();
@@ -2125,10 +2198,16 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   }, async ({ renderId }) => sessionResult(() => requireHeadlessProjects().reverifyRender(renderId)));
 
   registerValidatedTool(server, "headless.render.frames", {
-    description: "Return actual frames from a reverified headless render for visual review; this does not edit or render a video.",
-    inputSchema: { renderId: z.string().min(1), times: z.array(z.number().finite().nonnegative()).min(1).max(12).optional(), titleOffset: z.number().int().nonnegative().optional(), titlePhase: z.enum(["early", "middle", "late"]).optional() },
-  }, async ({ renderId, times, titleOffset, titlePhase }, extra) => {
+    description: "Review actual frames or a short local motion excerpt from a reverified headless render without editing the project.",
+    inputSchema: { renderId: z.string().min(1),
+      motion: renderMotionSchema.optional().describe("Review a cut at centerSeconds with radiusSeconds up to 1, expectedRevision and artifactDigest from reverify observation.revision and observation.fileDigest. Returns ordered stills and separate local playback availability."),
+      times: z.array(z.number().finite().nonnegative()).min(1).max(12).optional(), titleOffset: z.number().int().nonnegative().optional(), titlePhase: z.enum(["early", "middle", "late"]).optional() },
+  }, async ({ renderId, motion, times, titleOffset, titlePhase }, extra) => {
     try {
+      if (motion) {
+        if (times || titleOffset !== undefined || titlePhase) throw new Error("MOTION_INVALID: use motion alone with renderId");
+        return await reviewMotion(requireHeadlessProjects(), options.frameReview, options.decodeMotion, { renderId, ...motion }, extra.mcpReq.signal);
+      }
       const { images, ...metadata } = await requireHeadlessProjects().renderFrames(renderId, { times, titleOffset, titlePhase }, extra.mcpReq.signal);
       return { content: [{ type: "text" as const, text: JSON.stringify(metadata) }, ...images.map((image) => ({ type: "image" as const, ...image }))] };
     } catch (error) { return sessionResult(async () => { throw error; }); }
@@ -3324,16 +3403,28 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   });
 
   registerValidatedTool(server, "rough-cut.plan", {
-    description: "Plan from analyzed editor or named headless project media. Use frameReview to inspect source images, submit observation batches or replan without timeline edits.",
-    inputSchema: roughCutPlanSchema.meta({ examples: [roughCutPlanSchema.parse({
-      projectId: "coffee", frameReview: { mediaId: "camera-1", actions: ["grind", "pour"], indexOnly: true,
-        expectedRevision: { id: "registered", sequence: 1, timestamp: "2026-01-01T00:00:00Z" } },
-    })] }),
+    description: "Choose indexed search, projectId with visualReview for semantic labels, or projectId with frameReview for source images and observation batches. Signal analysis does not establish semantic labels. Repeat the original targetSeconds when submitting an observation. Replan and preview reviewProposal before approval.",
+    modeKeys: ["frameReview", "visualReview"],
+    inputSchema: roughCutPlanSchema.meta({ examples: [
+      { projectId: "coffee", frameReview: { mediaId: "camera-1", actions: ["grind", "pour"],
+        expectedRevision: { id: "registered", sequence: 1, timestamp: "2026-01-01T00:00:00Z" }, indexOnly: true } },
+      { projectId: "coffee", frameReview: { mediaId: "camera-1", actions: ["grind", "pour"],
+        expectedRevision: { id: "registered", sequence: 1, timestamp: "2026-01-01T00:00:00Z" }, targetSeconds: 2.5 } },
+      { projectId: "coffee", visualReview: { mediaIds: ["camera-1"], actions: ["pour"] } },
+    ] }),
   }, async (request, extra) => {
-    const { projectId, visualReview, frameReview, ...planRequest } = request;
-    if (frameReview) {
+    if ("sourceMotion" in request) {
+      const { projectId, sourceMotion } = request;
       try {
-        if (!projectId || visualReview || Object.keys(planRequest).length) throw new Error("VISUAL_INVALID: use only projectId and frameReview");
+        return await reviewMotion(requireHeadlessProjects(), options.frameReview, options.decodeMotion, { projectId, ...sourceMotion }, extra.mcpReq.signal);
+      } catch (error) {
+        extra.mcpReq.signal.throwIfAborted();
+        return sessionResult(async () => { throw error; });
+      }
+    }
+    if ("frameReview" in request) {
+      const { projectId, frameReview } = request;
+      try {
         if (!frames) throw new Error("VISUAL_UNAVAILABLE: configure the headless frame review provider");
         const { metadata, images } = await frames.review(projectId, frameReview, extra.mcpReq.signal);
         return { content: [{ type: "text" as const, text: JSON.stringify(metadata) }, ...images] };
@@ -3342,8 +3433,8 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
         return sessionResult(async () => { throw error; });
       }
     }
-    if (visualReview) return sessionResult(async () => {
-      if (!projectId || Object.keys(planRequest).length) throw new Error("INVALID_VISUAL_REVIEW: use only projectId and visualReview");
+    if ("visualReview" in request) return sessionResult(async () => {
+      const { projectId, visualReview } = request;
       const projects = requireHeadlessProjects();
       const { timeline } = await projects.open(projectId);
       const snapshot = projectSnapshotFromTimelineIr(timeline);
@@ -3363,6 +3454,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       if (JSON.stringify(current.timeline.revision) !== JSON.stringify(timeline.revision)) throw new Error("STALE_CONTEXT: project changed during visual review");
       return planVisualReview(inputs, timeline.revision, visualReview.actions, visualReview.selections);
     });
+    const { projectId, ...planRequest } = request;
     if (!projectId) return jsonResult(await runtime.planRoughCut(planRequest));
     return sessionResult(async () => {
       const project = await requireHeadlessProjects().open(projectId);

@@ -1,4 +1,5 @@
 import { FfmpegMediaMetadataProbe } from "@framekit/headless-renderer";
+import { Ajv2020 } from "ajv/dist/2020.js";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
@@ -59,8 +60,90 @@ exec "${process.env.FFMPEG_BIN || "ffmpeg"}" "$@"
   const base = { expectedRevision: plan.revision, mediaId: plan.shots[0].sourceIdentity.mediaId, actions: ["pour", "serve"] };
   const review = (fields: Record<string, unknown> = {}) =>
     call("rough-cut.plan", { projectId, frameReview: { ...base, ...fields } });
-  return { preview, review, source, dir, call, projectId, base, restart };
+  return { preview, review, source, dir, call, projectId, base, client, restart };
 }
+
+test("installed discovery separates the running build, images, signals and semantic providers", async t => {
+  const { client, call, dir } = await fresh(t, "local-review", true);
+  const info = await call("connection.status", { runtimeOnly: true });
+  assert.equal(info.server.version, client.getServerVersion()?.version);
+  assert.match(info.server.commit, /^[a-f0-9]{40}$/);
+  assert.equal(info.pluginVersion, "unknown");
+  assert.equal(info.renderer.id, "ffmpeg-headless");
+  assert.match(info.renderer.version, /^\d+\./);
+  assert.equal(info.imageRetrieval, "unavailable");
+  assert.equal(info.signalAnalysis, "unavailable");
+  assert.equal(info.imageSharing, "local-review");
+  assert.deepEqual(info.providers.visual, { status: "configured", version: "1" });
+  assert.deepEqual(info.providers.speech, { status: "unconfigured", version: "unknown" });
+  assert.ok(!JSON.stringify(info).includes(dir));
+});
+
+test("installed discovery validates exclusive preview, review and destination modes before dispatch", async t => {
+  const { client, preview, projectId, base, dir, call } = await fresh(t);
+  const { AjvJsonSchemaValidator } = await import("@modelcontextprotocol/sdk/validation/ajv");
+  const validator = new AjvJsonSchemaValidator();
+  const { tools } = await client.listTools();
+  const schema = (name: string) => tools.find(tool => tool.name === name)!.inputSchema;
+  const cut = "headless.rough-cut.preview";
+  const plan = "rough-cut.plan";
+  const status = "connection.status";
+  const delivery = "connection.delivery";
+  const valid = (name: string) => validator.getValidator(schema(name));
+  assert.deepEqual((schema(cut).anyOf as { required: string[] }[]).map(mode => mode.required), [
+    ["guided"], ["projectId", "sequenceId", "plan", "render"], ["render", "reviewProposal"], ["storyboardCursor"],
+  ]);
+  const before = await call("headless.project.list", {});
+  const guided = { name: "Edit", brief: "pour", sources: [join(dir, "unrelated.mp4")],
+    videoPath: join(dir, "new.mp4"), xmlPath: join(dir, "new.fcpxml") };
+  const invalid: [string, Record<string, unknown>, RegExp][] = [
+    [cut, { guided: { ...guided, xmlPath: undefined } }, /guided xmlPath/],
+    [cut, { guided: { ...guided, videoPath: "relative.mp4" } }, /guided videoPath/],
+    [cut, { guided, projectId }, /projectId/],
+    [plan, { projectId, visualReview: { actions: ["pour"] } }, /mediaIds/],
+    [plan, { projectId, frameReview: { ...base, targetSeconds: -1 } }, /targetSeconds/],
+    [plan, { frameReview: base }, /projectId/],
+    [plan, { projectId, frameReview: base, query: "pour" }, /query/],
+    [plan, { projectId, frameReview: { ...base, cursor: crypto.randomUUID(), replan: true } }, /cursor/],
+    [plan, { projectId, frameReview: { ...base, indexOnly: true, positions: [{ targetSeconds: 0 }] } }, /positions/],
+    [plan, { projectId, frameReview: { ...base, indexOnly: true, targetSeconds: 0 } }, /indexOnly/],
+    [plan, { projectId, frameReview: { ...base, positions: [{ targetSeconds: 0 }], cursor: crypto.randomUUID() } }, /positions/],
+    [plan, { projectId, frameReview: { ...base, supportsImages: false } }, /supportsImages/],
+    [delivery, { action: "reset", destination: "mp4" }, /destination/],
+    [delivery, { action: "inspect", remember: true }, /remember/],
+    [delivery, { action: "change", destination: "unknown", remember: true }, /destination/],
+    [status, { resume: { jobId: "missing" }, workflow: {} }, /sourceTransactionId/],
+    [status, { runtimeOnly: true, operation: "createFreshProject" }, /operation/],
+  ];
+  for (const [name, args, field] of invalid) {
+    assert.equal(valid(name)(args).valid, false, String(field));
+    await assert.rejects(call(name, args), field);
+  }
+  assert.deepEqual(await call("headless.project.list", {}), before);
+  const choice = await call(delivery, { destination: "mp4" });
+  assert.equal(choice.advisory, true);
+  assert.equal(choice.destination, "mp4");
+  assert.equal(choice.savedDestination, undefined);
+  for (const name of [cut, plan, status, delivery]) {
+    const examples = schema(name).examples as Record<string, unknown>[];
+    assert.ok(examples?.length, name);
+    for (const example of examples) assert.ok(valid(name)(example).valid, name);
+  }
+  const local = await call(status, { runtimeOnly: true });
+  assert.equal(local.providers.visual.status, "unconfigured");
+  assert.equal(local.imageRetrieval, "configured");
+  assert.equal(local.signalAnalysis, "configured");
+  assert.equal(local.imageSharing, "agent");
+  const full = { projectId, sequenceId: preview.sequenceId, plan: preview.plan, ...preview.outputIntent };
+  const result = valid(cut)(full);
+  assert.ok(result.valid, result.errorMessage);
+  assert.deepEqual((await call(cut, full)).plan, preview.plan);
+  const forged = { ...full, plan: { ...full.plan, approved: true } };
+  assert.equal(valid(cut)(forged).valid, false);
+  await assert.rejects(call(cut, forged), /plan contains unsupported fields: approved/);
+  assert.deepEqual((await call("headless.project.inspect", { projectId })).timeline.revision, base.expectedRevision);
+  assert.ok(!(await readdir(dir)).includes("new.mp4"));
+});
 
 test("fresh guided analysis uses configured evidence before proposing a cut", async t => {
   const { preview, dir, call, projectId, base } = await fresh(t, "agent", true);
@@ -134,13 +217,17 @@ test("issued frames resume through late action, retarget, replan and require a n
   assert.doesNotMatch(JSON.stringify(planned), /unrelated.mp4|guided-review-/);
   await assert.rejects(review({ observation: late }), /VISUAL_DUPLICATE/);
   const target = await review({ targetSeconds: 30.05 });
+  assert.equal(target.targetSeconds, 30.05);
+  assert.match(target.nextAction, /targetSeconds/);
   assert.equal(target.frames.length, 1);
   const frame = target.frames[0];
   assert.equal(frame.start * +target.timebase.value / +target.timebase.timescale, 30);
-  const combined = await review({ targetSeconds: 30.05, observation: {
+  const targetedObservation = {
     pageId: target.pageId, sourceDigest: target.sourceDigest, frameId: frame.id, start: frame.start, end: frame.end,
     kind: "interpretation", label: "serve", confidence: 0.6,
-  } });
+  };
+  await assert.rejects(review({ observation: targetedObservation }), /VISUAL_STALE.*targetSeconds/);
+  const combined = await review({ targetSeconds: target.targetSeconds, observation: targetedObservation });
   assert.deepEqual(combined.shots.map((s: any) => s.observation.label), ["pour", "serve"]);
   assert.deepEqual(combined.missingActions, []);
   assert.ok(Math.abs(combined.reviewedDurationSeconds - 0.2) < 1e-9);
@@ -152,6 +239,9 @@ test("issued frames resume through late action, retarget, replan and require a n
     render: { outputPath: join(dir, "review.mp4"), format: "mp4", width: 96, height: 64, frameRate: { value: "10", timescale: "1" } } });
   assert.equal(preview.storyboard.samples.length, 2);
   assert.equal(preview.plan.shots[0].range.start, 59.8);
+  const replay = await call("headless.rough-cut.preview", { projectId, sequenceId: preview.sequenceId,
+    plan: preview.plan, render: preview.outputIntent.render });
+  assert.deepEqual(replay.plan, preview.plan);
   assert.equal((await call("headless.rough-cut.execute", { planDigest: preview.planDigest, approved: false })).status, "cancelled");
   assert.deepEqual((await call("headless.project.inspect", { projectId })).timeline.revision, base.expectedRevision);
   assert.ok(!(await readdir(dir)).includes("review.mp4"));
@@ -502,6 +592,27 @@ test("oversized footage paginates all sampled candidates and retains coverage ga
   assert.equal(new Set(ids).size, first.total);
 });
 
+test("batch discovery separates submission, replay and image retrieval", async t => {
+  const { client, review, base, projectId } = await fresh(t);
+  const schema = (await client.listTools()).tools.find(tool => tool.name === "rough-cut.plan")!.inputSchema;
+  const validate = new Ajv2020({ strict: false, validateFormats: false }).compile(schema);
+  const valid = (fields: Record<string, unknown>) => validate({ projectId, frameReview: { ...base, ...fields } });
+  const digest = "a".repeat(64);
+  const batchId = "sha256:" + digest;
+  const observations = [{ pageId: batchId, frameId: batchId, sourceDigest: digest,
+    start: 0, end: 1, kind: "unknown", confidence: null }];
+  assert.ok(valid({ observations, maxShots: 1 }));
+  assert.ok(valid({ batchId, replan: true, maxShots: 1 }));
+  assert.ok(valid({ replan: true }));
+  for (const fields of [{ batchId }, { maxShots: 1 }, { observations, replan: true },
+    { observations, batchId }, { observations, indexOnly: true }, { observations, targetSeconds: 0 },
+    { observations, positions: [{ targetSeconds: 0 }] }, { batchId, replan: true, targetSeconds: 0 },
+    { observations, observation: observations[0] }, { observations, cursor: crypto.randomUUID() }]) {
+    assert.equal(valid(fields), false, Object.keys(fields).join(", "));
+    await assert.rejects(review(fields), /INPUT_INVALID/);
+  }
+});
+
 test("batch observations from index and exact seeks explain every decision without editing", async t => {
   const { review, call, base, projectId, source, dir, restart } = await fresh(t);
   const index = await review({ indexOnly: true });
@@ -527,6 +638,13 @@ test("batch observations from index and exact seeks explain every decision witho
   assert.equal(result.sourceDigest, sourceDigest);
   assert.equal(result.surroundingReview.find((row: any) => row.id === result.decisions[5].id).arguments.sourceMotion.centerSeconds, 40.05);
   assert.equal(result.surroundingReview.find((row: any) => row.id === result.decisions[7].id).arguments.sourceMotion.centerSeconds, 30.05);
+  assert.equal(result.surroundingReview.length, 3);
+  for (const followUp of result.surroundingReview) {
+    const motion = await call(followUp.tool, followUp.arguments);
+    assert.equal(motion.mediaId, base.mediaId);
+    assert.deepEqual(motion.revision, base.expectedRevision);
+    assert.ok(motion.samples.length > 0);
+  }
   await assert.rejects(review({ observations: [{ ...pour, frameId: "not-an-issued-id" }] }), /INPUT_INVALID/);
   assert.equal(result.shots.length, 2);
   assert.ok(Math.abs(result.reviewedDurationSeconds - 0.2) < 1e-8);
@@ -559,4 +677,93 @@ test("batch observations from index and exact seeks explain every decision witho
   assert.ok(!(await readdir(dir)).includes("batch.mp4"));
   await writeFile(source, "replacement");
   await assert.rejects(review(resume), /MEDIA_CHANGED|VISUAL_STALE/);
+});
+
+test("source motion follows moving footage without edits or automatic sharing", async t => {
+  const { dir, projectId, base, call } = await fresh(t, "local-review");
+  const open = () => call("headless.project.open", { projectId });
+  const before = await open();
+  const { mediaId, expectedRevision } = base;
+  const sourceMotion = { mediaId, expectedRevision, centerSeconds: 59.8, radiusSeconds: 0.3 };
+  const result = await call("rough-cut.plan", { projectId, sourceMotion });
+  assert.equal(result.mediaId, mediaId);
+  assert.deepEqual(result.revision, expectedRevision);
+  assert.ok(result.sourceDigest);
+  assert.equal(result.sequence, "sampled-stills");
+  assert.equal(result.playback.status, "local");
+  assert.deepEqual(result.images, []);
+  assert.ok(result.samples.some((item: any) => item.side === "after"));
+  for (const item of [...result.samples, result.playback]) {
+    assert.ok((await readFile(join(dir, "state", "visual-reviews", item.localFile))).length);
+  }
+  assert.equal(result.planDigest, undefined);
+  assert.deepEqual(await open(), before);
+  await assert.rejects(call("rough-cut.plan", { projectId, sourceMotion: { ...sourceMotion,
+    expectedRevision: { ...expectedRevision, sequence: expectedRevision.sequence + 1 } } }), /VISUAL_STALE/);
+});
+
+test("authorized motion follow-up returns PNGs in PTS order and rejects replaced media", async t => {
+  const { projectId, base, call, source } = await fresh(t);
+  const { mediaId, expectedRevision } = base;
+  const read = (centerSeconds: number) => call("rough-cut.plan", { projectId,
+    sourceMotion: { mediaId, expectedRevision, centerSeconds, radiusSeconds: 0.2 } });
+  const first = await read(1);
+  assert.equal(first.images.length, first.samples.length);
+  assert.equal(first.images.length, 4);
+  for (const [index, sample] of first.samples.entries()) {
+    assert.equal(sample.imageIndex, index);
+    assert.equal(first.images[index].type, "image");
+    assert.equal(first.images[index].mimeType, "image/png");
+    assert.equal(sample.localFile, undefined);
+  }
+  const followUp = await read(first.samples[1].seconds);
+  assert.equal(followUp.samples[2].pts, first.samples[1].pts);
+  assert.equal(followUp.images[2].data, first.images[1].data);
+  await writeFile(source, "changed");
+  await assert.rejects(read(1), /MEDIA_CHANGED/);
+});
+
+test("guided diagnostics survive full preview and revised cuts need fresh approval", async t => {
+  const { preview, call, dir, source, client } = await fresh(t);
+  const { projectId, sequenceId, plan } = preview;
+  assert.ok(plan.diagnostics && plan.candidateDiagnostics);
+  const request = { projectId, sequenceId, plan,
+    render: { outputPath: join(dir, "review.mp4"), format: "mp4", width: 96, height: 64, frameRate: { value: "10", timescale: "1" } } };
+  const replay = (fields: Record<string, unknown>) =>
+    call("headless.rough-cut.preview", { ...request, plan: { ...plan, ...fields } });
+  const tools = (await client.listTools()).tools;
+  const { AjvJsonSchemaValidator } = await import("@modelcontextprotocol/sdk/validation/ajv");
+  const sdk = new AjvJsonSchemaValidator();
+  const validator = new Ajv2020({ strict: false, validateFormats: false });
+  for (const name of ["headless.rough-cut.preview", "headless.rough-cut.execute"]) {
+    const schema = tools.find(tool => tool.name === name)!.inputSchema;
+    const validate = validator.compile(schema);
+    const input = name.endsWith("execute") ? { ...request, approved: false, planDigest: preview.planDigest } : request;
+    assert.ok(validate(input), JSON.stringify(validate.errors));
+    const validateSdk = sdk.getValidator(schema);
+    const result = validateSdk(input);
+    assert.ok(result.valid, result.errorMessage);
+    for (const silentVisual of [[], ["forged"], ["visual", "visual"]]) {
+      const invalid = { ...input, plan: { ...plan, diagnostics: { ...plan.diagnostics,
+        requirements: { ...plan.diagnostics.requirements, silentVisual } } } };
+      assert.equal(validateSdk(invalid).valid, false);
+      assert.equal(validate(invalid), false);
+      await assert.rejects(replay(invalid.plan), /INPUT_INVALID/);
+    }
+    assert.equal(validate({ ...input, plan: { ...plan, diagnostics: { ...plan.diagnostics, approved: true } } }), false);
+  }
+  const unchanged = await replay({});
+  assert.deepEqual(unchanged.plan, plan);
+  const shots = [{ ...plan.shots[0], range: { start: 3, end: 4 } }];
+  const revised = await replay({ shots });
+  assert.notEqual(revised.planDigest, unchanged.planDigest);
+  await assert.rejects(call("headless.rough-cut.execute", { ...request, plan: revised.plan,
+    approved: true, planDigest: unchanged.planDigest }), /MISMATCH/);
+  await assert.rejects(replay({ approved: true }), /INPUT_INVALID/);
+  await assert.rejects(replay({ diagnostics: { ...plan.diagnostics, approved: true } }), /INPUT_INVALID/);
+  await assert.rejects(replay({ diagnostics: { ...plan.diagnostics, counts: { ...plan.diagnostics.counts, input: -1 } } }), /INPUT_INVALID/);
+  await assert.rejects(replay({ revision: { ...plan.revision, id: "stale" } }), /REVISION|STALE/);
+  await writeFile(source, "replaced");
+  await assert.rejects(replay({}), /SOURCE|MEDIA/);
+  assert.ok(!(await readdir(dir)).includes("review.mp4"));
 });

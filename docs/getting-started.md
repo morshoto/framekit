@@ -776,6 +776,35 @@ and its `planDigest` to commit and render without an FCPXML artifact. To export,
 include `fcpxml` with a path and explicit target in both calls; adding or removing
 the target requires a new preview because the digest binds the output intent.
 
+To check motion around an action or a cut, choose one of these read-only calls.
+Both use `centerSeconds` relative to the first video presentation and a positive
+`radiusSeconds` of at most 1. For example, start with a radius of 0.25 around
+the action, then recenter on a returned sample's `seconds` to inspect it more closely.
+
+- Send `rough-cut.plan` only `projectId` and `sourceMotion`. Include the registered
+  `mediaId`, full `expectedRevision`, center and radius in `sourceMotion`.
+- Send `headless.render.frames` only `renderId` and `motion`. In `motion`, include
+  the cut center and radius, plus `expectedRevision` and `artifactDigest` from
+  `headless.render.reverify`'s `observation.revision` and `observation.fileDigest`.
+  The server rechecks the artifact and revision before and after decoding.
+
+Compare `requested`, endpoint-`clamped` and frame-aligned `decoded` bounds in
+seconds. Each sample includes its actual PTS, time in seconds and side by
+presentation start. The frame starting on the boundary belongs to `after`.
+Check `missingSides` for a side without samples. `cadenceTicks` measures spacing
+between returned stills in the video timebase. `gaps` reports time in seconds
+uncovered by the full presentation timeline, including at the window edges.
+Skipping a still during sampling creates no gap. Ordered stills cannot establish
+what happened between them.
+
+When `playback.status` is `local`, open `playback.localFile` under the state
+directory's `visual-reviews` folder. This silent MP4 is limited to two seconds,
+640 × 360 and 4 MiB. Discontinuous timing or unavailable encoding can leave
+only the ordered sequence of up to 12 PNGs at 240 × 160. These use local files
+unless `FRAMEKIT_VISUAL_REVIEW=agent` authorizes MCP image blocks in sample order.
+The clip always stays local. Narrow the window if it exceeds 240 presentations
+or the 30-second decode budget. Neither call creates an edit or approval.
+
 To visually review a completed headless render, call `headless.render.frames`
 with its `renderId` and either `times` (1–12 seconds values) or `titleOffset`
 (start with `0`) to sample each title in pages of up to 12. With `titleOffset`,
@@ -1407,6 +1436,15 @@ with `operation: "createFreshProject"` and a new absolute `targetLibraryPath`
 ending in `.fcpbundle`. Pass the same inputs to `connection.status` for the
 same assessment under `nativeHandoffReadiness`. Without inputs the tools
 report general provider readiness.
+
+If the import reason is `appStopped`, ask for approval to open Final Cut Pro.
+Only after approval, repeat the fresh-project inputs on `connection.status`
+with `confirmLaunch: true`. Launch does not authorize import. Reconnect waits
+for the extension to respond without setting it up. If the destination is
+blocked, correct it first even when `host` reports `stopped`. For
+`extensionUnavailable`, open the Workflow Extension and repeat readiness
+without the launch flag. For `hostUnknown`, check the installation and host
+state. Confirm the loaded build and baseline before proceeding.
 
 For an existing headless handoff, start with the exact `resume` object saved
 from `artifact.publish.preview`. Pass it alone as `{ "resume": … }` to either

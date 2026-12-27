@@ -181,6 +181,7 @@ test("Phase 0 exposes read/write/diff through MCP stdio", async () => {
         "skill.inspect",
         "skill.list",
         "skill.preview",
+        "connection.delivery",
         "connection.status",
         "editor.native.handoff.readiness",
         "editor.native.recovery.evidence.inspect",
