@@ -5990,6 +5990,14 @@ test("guided rough-cut discovers footage, follows brief order and binds optional
     assert.deepEqual(prepared.deliveryProgress.revision, local.delivery.revision);
     const status = payload(await client.callTool({ name: "artifact.publish.status", arguments: { jobId: prepared.jobId } }));
     assert.deepEqual(status.deliveryProgress, prepared.deliveryProgress);
+    const originalXml = await readFile(guided.xmlPath);
+    await writeFile(guided.xmlPath, "changed after approval");
+    const stale = payload(await client.callTool({ name: "artifact.publish.status", arguments: { jobId: prepared.jobId } }));
+    assert.equal(stale.jobId, prepared.jobId);
+    assert.equal(stale.nextAction, "inspect");
+    assert.equal(stale.nativeVerified, false);
+    assert.notEqual(stale.next?.tool, "artifact.publish.execute");
+    await writeFile(guided.xmlPath, originalXml);
     assert.equal(prepared.sourceProof.planDigest, review.planDigest);
     assert.equal(prepared.sourceProof.renderId, local.render.renderId);
     assert.equal(prepared.nativeVerified, false);
