@@ -3049,9 +3049,10 @@ test("publish restart correlates the guarded attempt without authorizing recover
 });
 
 const automaticImports = ["silent", "automatic-save", "still-frontmost", "lost-at-catalog", "lost-after-open", "changed-xml", "lost-native",
-  "lost-at-readback", "lost-native-during-export"];
-for (const outcome of [...automaticImports, "receipt-failure", "cleanup-failure", "resumed", "embedded", "lost-on-binding", "lost-during-export", "delayed", "wrong-library", "cancel", "lost-lock", "expired", "lost-while-polling", "changed-before-save", "unexpected"]) {
+  "lost-at-readback", "lost-native-during-export", "automatic-library-switch"];
+for (const outcome of [...automaticImports, "assisted-library-switch", "receipt-failure", "cleanup-failure", "resumed", "embedded", "lost-on-binding", "lost-during-export", "delayed", "wrong-library", "cancel", "lost-lock", "expired", "lost-while-polling", "changed-before-save", "unexpected"]) {
   const automatic = automaticImports.includes(outcome);
+  const librarySwitch = outcome.endsWith("-library-switch");
   test(`${automatic ? "automatic import" : "assisted save"} verifies one guarded dispatch after ${outcome}`, async t => {
     const directory = await mkdtemp(join(tmpdir(), "framekit-assisted-"));
     t.after(() => rm(directory, { recursive: true, force: true }));
@@ -3071,13 +3072,14 @@ for (const outcome of [...automaticImports, "receipt-failure", "cleanup-failure"
       sourceMediaDigests: [{ source: media, sha256: createHash("sha256").update("clip").digest("hex") }], targetLibraryUid: "library" };
     let imports = 0, opens = 0, observations = 0, dialogs = 0, exports = 0;
     const openedTargets: string[] = [];
+    let readbackBindings = 0;
     const previousActive = () => !opens || outcome === "still-frontmost";
     const loseLock = () => rm(join(directory, readdirSync(directory).find(name => name.endsWith(".lock"))!));
     async function start() {
       const publisher = new FinalCutProjectPublisher({
         enabled: true, sourcePath, headlessSourceVerifier: async () => proof, publishJobsDirectory: join(directory, "jobs"),
         ...(receiptFailure ? { publishJobDirectory: sourcePath } : {}),
-        verificationTimeoutMs: ["delayed", "lost-while-polling"].includes(outcome) ? 1000 : 0, pollIntervalMs: 1,
+        verificationTimeoutMs: librarySwitch || ["delayed", "lost-while-polling"].includes(outcome) ? 1000 : 0, pollIntervalMs: 1,
         projectOpener: {
           preflight: async () => {}, activate: async () => assert.fail("unexpected activation"),
           completeImport: async (artifact, destination, observeOnly) => {
@@ -3119,7 +3121,8 @@ for (const outcome of [...automaticImports, "receipt-failure", "cleanup-failure"
           }
           if (outcome === "cancel" || observations < 2 && outcome === "delayed") throw new Error("FINAL_CUT_PUBLISH_TARGET_PENDING: absent");
           return { projectId: "new", sequenceId: "new-sequence", eventId: "event", libraryId: "library",
-            libraryPath: outcome === "wrong-library" ? join(directory, "Other.fcpbundle") : targetLibraryPath };
+            libraryPath: outcome === "wrong-library" || (librarySwitch && opens && ++readbackBindings === 1)
+              ? join(directory, "Other.fcpbundle") : targetLibraryPath };
         },
         readCanonicalSnapshot: async () => {
           exports++;
@@ -3165,7 +3168,7 @@ for (const outcome of [...automaticImports, "receipt-failure", "cleanup-failure"
     assert.equal(imports, 1, JSON.stringify(first));
     if (automatic) {
       const success = outcome === "silent" || outcome === "automatic-save";
-      const opened = success || outcome === "lost-at-readback" || outcome === "lost-native-during-export";
+      const opened = success || librarySwitch || outcome === "lost-at-readback" || outcome === "lost-native-during-export";
       assert.equal(first.jobId, jobId);
       assert.equal(first.assisted, undefined);
       assert.equal(first.state, "verification-pending");
@@ -3190,6 +3193,7 @@ for (const outcome of [...automaticImports, "receipt-failure", "cleanup-failure"
       }
       await execute(client);
       assert.deepEqual([imports, dialogs, exports], [1, 1, success || outcome === "lost-native-during-export" ? 1 : 0]);
+      if (librarySwitch) assert.deepEqual([readbackBindings, exports], [1, 0]);
       assert.equal(openedTargets.includes("before"), false);
       return;
     }
@@ -3313,7 +3317,8 @@ for (const outcome of [...automaticImports, "receipt-failure", "cleanup-failure"
       assert.equal(duringExport?.assisted, true);
       assert.equal(duringExport?.observedTarget, undefined);
     }
-    assert.equal(opens, ["delayed", "lost-on-binding", "lost-during-export"].includes(outcome) ? 1 : 0);
+    if (librarySwitch) assert.deepEqual([readbackBindings, exports], [1, 0]);
+    assert.equal(opens, librarySwitch || ["delayed", "lost-on-binding", "lost-during-export"].includes(outcome) ? 1 : 0);
     assert.equal(imports, 1);
     assert.equal(dialogs, 1);
   });
