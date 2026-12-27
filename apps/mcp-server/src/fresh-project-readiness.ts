@@ -32,6 +32,14 @@ export async function recoveryBlocked(options: McpServerOptions): Promise<boolea
 type Host = Awaited<ReturnType<NonNullable<McpServerOptions["inspectHost"]>>>;
 
 export async function inspectHandoffHost(options: McpServerOptions, approved?: boolean, path?: string) {
+  const result = await inspectOrLaunch(options, approved, path);
+  if (!result.host || result.consoleState !== "unlocked") return result;
+  if (await recoveryBlocked(options)) return { retained: true };
+  const consoleState = await options.inspectConsole?.().catch(() => "unknown" as const);
+  return consoleState === "unlocked" ? result : { consoleState };
+}
+
+async function inspectOrLaunch(options: McpServerOptions, approved?: boolean, path?: string) {
   const consoleStatus = () => options.inspectConsole?.().catch(() => "unknown" as const);
   const inspect = () => options.inspectHost?.().catch(() => "unknown" as const);
   const consoleState = await consoleStatus();
@@ -65,7 +73,7 @@ export async function freshProjectReadiness(
   native: Record<string, { available: boolean }> | undefined,
   local: Awaited<ReturnType<typeof localCapabilities>>,
   host?: Host,
-  inspected?: boolean,
+  bridgeAvailable?: boolean,
 ) {
   const publisher = options.projectPublisher;
   const configured = publisher?.inspectReadiness?.();
@@ -103,7 +111,7 @@ export async function freshProjectReadiness(
   return {
     ...summarizeReadiness(checks, local, {
       hostProblem: host === "stopped" ? "appStopped" : host === "unknown" ? "hostUnknown"
-        : host === "running" && !inspected ? "extensionUnavailable" : undefined,
+        : host === "running" && !bridgeAvailable ? "extensionUnavailable" : undefined,
       editor: !!options.nativeEditor && (!native || supportsEdit),
       editProbe,
       recovery: !!options.canonicalRecovery?.inspectNativeRecoveryEvidence,
@@ -122,7 +130,10 @@ export function summarizeReadiness(
   const keys = Object.keys(actions) as Array<keyof typeof actions>;
   const reasons: { code: string; status: string; message: string }[] = keys.filter(key => checks[key] === "blocked" || checks[key] === "unknown")
     .map(key => ({ code: key, status: checks[key], message: actions[key] }));
-  if (evidence.hostProblem) reasons.unshift({
+  if (evidence.hostProblem === "appStopped" && checks.destination !== "ready") {
+    const destination = reasons.findIndex(reason => reason.code === "destination");
+    reasons.unshift(...reasons.splice(destination, 1));
+  } else if (evidence.hostProblem) reasons.unshift({
     code: evidence.hostProblem, status: evidence.hostProblem === "hostUnknown" ? "unknown" : "blocked",
     message: hostActions[evidence.hostProblem],
   });

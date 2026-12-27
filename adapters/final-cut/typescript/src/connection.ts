@@ -474,10 +474,15 @@ function defaultProbe(socketPath: string): () => Promise<{ identity: EditorIdent
 async function defaultDetectFinalCut(appPath: string): Promise<boolean> {
   try {
     await access(appPath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+  try {
     const result = await execFile("pgrep", ["-f", `${appPath}/Contents/MacOS/Final Cut Pro`]);
     return result.stdout.trim().length > 0;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT" || (error as { code?: number }).code === 1) return false;
+    if ((error as { code?: number }).code === 1) return false;
     throw error;
   }
 }

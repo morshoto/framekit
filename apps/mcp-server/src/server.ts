@@ -1502,9 +1502,11 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     const canInspect = !reference && !retained && options.canonicalRecovery && options.processMode === "headed";
     const { consoleState, host, retained: newlyRetained } = canInspect
       ? await inspectHandoffHost(options, input.confirmLaunch, input.targetLibraryPath) : {};
-    const inspected = consoleState === "unlocked" && (!host || host === "running")
+    const session = consoleState === "unlocked" && (!host || host === "running")
       ? await inspectMcpEditor(runtime, { ...options, requireBuildAlignment: false }).catch(() => undefined)
       : undefined;
+    // Composite sessions can still expose filesystem assets with the live bridge offline.
+    const inspected = host === "running" && !session?.capabilities.editor.liveStateRead ? undefined : session;
     const alignment = inspected?.preflight.buildAlignment
       ?? assessBuildAlignment(options.buildFingerprint ?? FRAMEKIT_BUILD_FINGERPRINT, undefined, options.validationCommit);
     const readiness = fresh
