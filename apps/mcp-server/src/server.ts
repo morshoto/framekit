@@ -325,7 +325,7 @@ const roughCutPlanSchema = z.union([
   }),
   z.strictObject({
     projectId: reviewProject,
-    frameReview: frameReviewSchema.describe("Follow nextCursor as cursor or resample targetSeconds. Use observation with issued frame bounds, then replan. Preview reviewProposal separately before approval."),
+    frameReview: frameReviewSchema.describe("Use indexOnly for metadata, then positions with candidateId and indexId or targetSeconds for images. Follow nextCursor as cursor or resample targetSeconds. Use observation with issued frame bounds, then replan. Preview reviewProposal separately before approval."),
   }),
   z.strictObject({
     projectId: reviewProject,
@@ -3405,6 +3405,8 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     description: "Choose indexed search, projectId with visualReview for semantic labels, or projectId with frameReview for source images. Signal analysis does not establish semantic labels. Repeat the original targetSeconds when submitting an observation. Replan and preview reviewProposal before approval.",
     modeKeys: ["frameReview", "visualReview"],
     inputSchema: roughCutPlanSchema.meta({ examples: [
+      { projectId: "coffee", frameReview: { mediaId: "camera-1", actions: ["grind", "pour"],
+        expectedRevision: { id: "registered", sequence: 1, timestamp: "2026-01-01T00:00:00Z" }, indexOnly: true } },
       { projectId: "coffee", frameReview: { mediaId: "camera-1", actions: ["grind", "pour"],
         expectedRevision: { id: "registered", sequence: 1, timestamp: "2026-01-01T00:00:00Z" }, targetSeconds: 2.5 } },
       { projectId: "coffee", visualReview: { mediaIds: ["camera-1"], actions: ["pour"] } },

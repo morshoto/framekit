@@ -1,5 +1,5 @@
 {/* 出荷される MCP ツールスキーマと CLI コマンド定義から自動生成されています。更新するには `pnpm run docs:generate-reference` を実行してください。 */}
-{/* English SHA-256: 95bc8341e1e472b46514ae777920777ddc0a4740e1327a8f77c1475b4700691e */}
+{/* English SHA-256: c17eac6ecc557b8dad03ca9583b7a1bfa0b7696365998839d0eb290a14df2d31 */}
 
 ## 利用可能な機能を調べる
 
@@ -3614,7 +3614,7 @@ Choose indexed search, projectId with visualReview for semantic labels, or proje
 | --- | --- | --- | --- |
 | `projectId` | `string` | いいえ | — |
 | `sourceMotion` | `object` | いいえ | With projectId, review a registered mediaId at centerSeconds from first video PTS, radiusSeconds up to 1 and expectedRevision. Returns ordered stills and separate local playback availability. |
-| `frameReview` | `object` | いいえ | Follow nextCursor as cursor or resample targetSeconds. Use observation with issued frame bounds, then replan. Preview reviewProposal separately before approval. |
+| `frameReview` | `object` | いいえ | Use indexOnly for metadata, then positions with candidateId and indexId or targetSeconds for images. Follow nextCursor as cursor or resample targetSeconds. Use observation with issued frame bounds, then replan. Preview reviewProposal separately before approval. |
 | `visualReview` | `object` | いいえ | With projectId, rank timed visual labels on registered video. Pass the returned plan to headless.rough-cut.preview for frames. Select source frames with an exclusive endFrame. |
 | `query` | `string` | いいえ | — |
 | `subject` | `string` | いいえ | — |
@@ -3643,7 +3643,7 @@ Choose indexed search, projectId with visualReview for semantic labels, or proje
         "sequence": 1,
         "timestamp": "2026-01-01T00:00:00Z"
       },
-      "targetSeconds": 2.5
+      "indexOnly": true
     }
   }
 }

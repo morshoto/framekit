@@ -859,6 +859,30 @@ the Framekit state directory. Only if image sharing is authorized, start the
 server with `FRAMEKIT_VISUAL_REVIEW=agent` to receive PNGs in frame order.
 No image interpretation is performed by local sampling.
 
+To browse without images, add `"indexOnly": true` to that `frameReview`.
+Each page contains up to 240 candidates in 128 KiB of UTF-8 JSON and no
+pixels. The local discovery budget is 480 sampled frames per source.
+Candidate counts can be lower when adjacent similar frames share a measurement.
+Pagination covers that sample. Check coverage before drawing conclusions
+about longer sources.
+
+To see specific frames without making an edit, keep the project, revision,
+media and actions unchanged. Replace `indexOnly` and any cursor with, for example,
+`"positions": [{"candidateId":"<candidate.id>","indexId":"<index.indexId>"},{"targetSeconds":1.25}]`.
+Use the actual IDs from the index. A time-only request needs no index.
+Up to 12 positions return ordered `results` with the original `seek`, resolved
+first-video-relative seconds and frame ticks, or a failure reason. Use the
+zero-based `imageIndex` among PNGs after the text block. Each image is at most
+240 × 160 pixels and 196,608 base64 characters. Delivery status describes
+the requested positions. Each result's coverage describes sampling.
+
+A client without vision can add `"supportsImages": false` for local files
+(`vision-unsupported`). Host policy takes precedence (`policy-denied`).
+Neither case uploads images. If no position resolves, inspect the reasons
+and check the media and FFmpeg. For partial results retry missing positions.
+Refresh a stale index before reusing candidate IDs. To submit a review use
+the result's page ID and exact bounds with the response's source digest.
+
 Follow `nextCursor` as `frameReview.cursor` with the same inputs in this server
 session within 15 minutes. Check `coverage.ranges` and `limitations` on each page.
 To check a gap, omit the cursor and set `targetSeconds` relative to the first
