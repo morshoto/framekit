@@ -1397,3 +1397,19 @@ test("delivery discovery offers first-use choices without connecting and remembe
   });
   assert.equal(connections, 0);
 });
+
+test("delivery probe skips non-Macs and separates installed from running", async () => {
+  const { probeEditors } = await import("../../../apps/mcp-server/src/delivery-preference.js");
+  const commands: string[] = [];
+  const read = async (command: string) => {
+    commands.push(command);
+    return command.endsWith("mdfind") ? "/Applications/Moved.app\n" : "";
+  };
+  assert.deepEqual(await probeEditors("linux", read, async () => false), []);
+  assert.deepEqual(commands, []);
+  assert.deepEqual(await probeEditors("darwin", read, async () => false),
+    [{ id: "final-cut", installed: false, running: false }]);
+  assert.deepEqual(await probeEditors("darwin", read, async path => path.includes("Moved.app")),
+    [{ id: "final-cut", installed: true, running: false }]);
+  assert.deepEqual([...new Set(commands)], ["/usr/bin/mdfind", "/usr/bin/pgrep"]);
+});
