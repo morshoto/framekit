@@ -3048,7 +3048,8 @@ test("publish restart correlates the guarded attempt without authorizing recover
   }
 });
 
-const automaticImports = ["silent", "automatic-save", "still-frontmost", "lost-at-catalog", "lost-after-open", "changed-xml", "lost-native"];
+const automaticImports = ["silent", "automatic-save", "still-frontmost", "lost-at-catalog", "lost-after-open", "changed-xml", "lost-native",
+  "lost-at-readback", "lost-native-during-export"];
 for (const outcome of [...automaticImports, "receipt-failure", "cleanup-failure", "resumed", "embedded", "lost-on-binding", "lost-during-export", "delayed", "wrong-library", "cancel", "lost-lock", "expired", "lost-while-polling", "changed-before-save", "unexpected"]) {
   const automatic = automaticImports.includes(outcome);
   test(`${automatic ? "automatic import" : "assisted save"} verifies one guarded dispatch after ${outcome}`, async t => {
@@ -3111,7 +3112,7 @@ for (const outcome of [...automaticImports, "receipt-failure", "cleanup-failure"
           assert.equal(identity.eventName, "Event");
           if (outcome === "lost-at-catalog") await loseLock();
           if (outcome === "lost-native") await rm(join(directory, "pending.json"));
-          if (opens && outcome === "lost-on-binding") await loseLock();
+          if (opens && (outcome === "lost-on-binding" || outcome === "lost-at-readback")) await loseLock();
           if (outcome === "lost-while-polling" && observations === 1) {
             await rm(join(directory, readdirSync(directory).find(name => name.endsWith(".lock"))!));
             throw new Error("FINAL_CUT_PUBLISH_TARGET_PENDING: delayed");
@@ -3124,6 +3125,7 @@ for (const outcome of [...automaticImports, "receipt-failure", "cleanup-failure"
           exports++;
           duringExport = JSON.parse(await readFile(join(directory, "jobs", jobId + ".json"), "utf8")).job;
           if (outcome === "lost-during-export") await loseLock();
+          if (outcome === "lost-native-during-export") await rm(join(directory, "pending.json"));
           if (outcome === "cleanup-failure") await writeFile(join(directory, "jobs", jobId + ".json.writing"), "busy");
           return new FcpxmlDocumentAdapter(sourcePath, undefined, { allowMissingImmutableIdsForReadback: true }).readProject();
         },
@@ -3163,13 +3165,14 @@ for (const outcome of [...automaticImports, "receipt-failure", "cleanup-failure"
     assert.equal(imports, 1, JSON.stringify(first));
     if (automatic) {
       const success = outcome === "silent" || outcome === "automatic-save";
+      const opened = success || outcome === "lost-at-readback" || outcome === "lost-native-during-export";
       assert.equal(first.jobId, jobId);
       assert.equal(first.assisted, undefined);
       assert.equal(first.state, "verification-pending");
-      assert.equal(first.nextAction, success ? "confirm-verification" : "inspect", JSON.stringify(first));
+      assert.equal(first.nextAction, opened ? "confirm-verification" : "inspect", JSON.stringify(first));
       assert.equal(first.createdTarget, undefined);
       assert.equal(first.result, undefined);
-      assert.deepEqual(openedTargets, success || outcome === "still-frontmost" || outcome === "lost-after-open" ? ["new"] : []);
+      assert.deepEqual(openedTargets, opened || outcome === "still-frontmost" || outcome === "lost-after-open" ? ["new"] : []);
       assert.equal(exports, 0);
       const { canonicalRevision, sourceMediaDigests, targetLibraryUid, ...intent } = proof;
       const resume = { ...intent, jobId, targetLibraryPath, expectedRevision: canonicalRevision };
@@ -3183,9 +3186,10 @@ for (const outcome of [...automaticImports, "receipt-failure", "cleanup-failure"
         assert.equal(result.assisted, undefined);
       } else {
         assert.notEqual(result.state, "verified");
+        if (opened) assert.equal(result.nextAction, "inspect", JSON.stringify(result));
       }
       await execute(client);
-      assert.deepEqual([imports, dialogs, exports], [1, 1, success ? 1 : 0]);
+      assert.deepEqual([imports, dialogs, exports], [1, 1, success || outcome === "lost-native-during-export" ? 1 : 0]);
       assert.equal(openedTargets.includes("before"), false);
       return;
     }
