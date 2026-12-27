@@ -2826,7 +2826,7 @@ test("failure to commit verified delivery cannot advertise verified status", asy
   assert.equal(pending.reconciliation?.outcome, "acknowledged");
   assert.equal(f.deliveryCalls(), 1);
 });
-for (const scenario of ["active", "empty", "changed-baseline", "stale-build", "stale-catalog", "wrong-sequence", "lost-focus", "split-observation", "delayed"]) {
+for (const scenario of ["active", "empty", "changed-baseline", "changed-during-foreground", "focus-after-open", "stale-build", "stale-catalog", "wrong-sequence", "lost-focus", "split-observation", "delayed"]) {
   test(`visible handoff rechecks activation and readback for ${scenario}`, async t => {
     const directory = await mkdtemp(join(os.tmpdir(), "framekit-visible-"));
     t.after(() => rm(directory, { recursive: true, force: true }));
@@ -2849,6 +2849,9 @@ for (const scenario of ["active", "empty", "changed-baseline", "stale-build", "s
         async activate() { activated = true; calls.push("activate"); },
         async assertForeground() {
           calls.push("foreground");
+          if (opens && !waiting && !exports && scenario === "focus-after-open" && calls.filter(call => call === "foreground").length === 2) {
+            throw new Error("FINAL_CUT_PUBLISH_OPEN_BLOCKED: lost focus after open");
+          }
           if (exports && scenario === "lost-focus") throw new Error("FINAL_CUT_PUBLISH_OPEN_BLOCKED: lost focus");
         },
         async completeImport() { return false; },
@@ -2856,7 +2859,7 @@ for (const scenario of ["active", "empty", "changed-baseline", "stale-build", "s
       },
       liveState: async () => {
         if (!opens && scenario === "empty") return bridgeFailure("NO_ACTIVE_SEQUENCE");
-        if (!opens) return activated && scenario === "changed-baseline"
+        if (!opens) return (activated && scenario === "changed-baseline") || (scenario === "changed-during-foreground" && calls.includes("foreground"))
           ? { ...activeBaseline, revision, sequence: { ...activeBaseline.sequence, id: "replaced" } } : { ...activeBaseline, revision };
         if (scenario === "split-observation" && waiting) {
           poll++;
@@ -2886,7 +2889,7 @@ for (const scenario of ["active", "empty", "changed-baseline", "stale-build", "s
     await publisher.preflightPublishJob(jobId);
     assert.deepEqual(calls, ["preflight"]);
     const pending = await publisher.executePublishJob(jobId, true);
-    if (scenario === "changed-baseline" || scenario === "stale-build") {
+    if (scenario === "changed-baseline" || scenario === "changed-during-foreground" || scenario === "stale-build") {
       assert.equal(deliveries, 0);
       assert.equal(pending.error?.code, scenario === "stale-build" ? "FRAMEKIT_BUILD_ALIGNMENT_MISMATCH" : "PUBLISH_BASELINE_MISMATCH");
       return;
@@ -2894,6 +2897,12 @@ for (const scenario of ["active", "empty", "changed-baseline", "stale-build", "s
     assert.deepEqual(calls.slice(0, 5), ["preflight", "activate", "preflight", "foreground", "dispatch"]);
     assert.deepEqual(pending.observedTarget, target);
     assert.equal(pending.result, undefined);
+    if (scenario === "focus-after-open") {
+      assert.equal(pending.error?.code, "FINAL_CUT_PUBLISH_OPEN_BLOCKED");
+      const passive = await publisher.executePublishJob(jobId, true);
+      assert.equal(passive.nextAction, "confirm-verification");
+      assert.deepEqual([deliveries, opens, exports], [1, 1, 0]);
+    }
     waiting = scenario === "delayed" || scenario === "split-observation";
     const result = await publisher.executePublishJob(jobId, true, true);
     if (scenario === "split-observation") {
@@ -2901,7 +2910,7 @@ for (const scenario of ["active", "empty", "changed-baseline", "stale-build", "s
       assert.deepEqual([deliveries, opens, exports], [1, 1, 0]);
       return;
     }
-    const verified = ["active", "empty", "delayed"].includes(scenario);
+    const verified = ["active", "empty", "delayed", "focus-after-open"].includes(scenario);
     assert.equal(result.state, verified ? "verified" : "verification-pending", JSON.stringify(result.error));
     assert.equal(result.result?.verified, verified ? true : undefined);
     assert.equal(waiting, false);

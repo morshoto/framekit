@@ -1325,13 +1325,15 @@ test("resume checks durable intent before any native operation", async t => {
   } } as unknown as import("@framekit/headless-application").HeadlessProjectWorkflow;
   const dispatched = { ...source, jobId: resume.jobId, state: "verification-pending", nextAction: "status",
     delivery: { status: "dispatched" }, handoff: { automaticOpening: true } };
-  for (const [observedTarget, stage] of [[undefined, "dispatched"], [createdTarget, "observed"],
+  for (const [observedTarget, stage, code] of [[undefined, "dispatched"], [createdTarget, "observed"],
+    [createdTarget, "dispatched", "PUBLISH_OBSERVED_TARGET_CHANGED"],
+    [createdTarget, "dispatched", "FINAL_CUT_PUBLISH_TARGET_MISMATCH"],
     [{ ...createdTarget, libraryPath: "/different.fcpbundle" }, "dispatched"]] as const) {
     await withClient(runtime, async client => {
       const result = JSON.parse(textFrom(await client.callTool({ name: "artifact.publish.status", arguments: { jobId: resume.jobId } })));
-      assert.deepEqual(result.handoffEvidence, { import: stage, open: stage === "observed" ? "observed" : "unverified", readback: "unverified" });
+      assert.deepEqual(result.handoffEvidence, { import: stage, open: code ? "stale" : stage === "observed" ? "observed" : "unverified", readback: "unverified" });
       assert.equal(result.nativeVerified, false);
-    }, { projectPublisher: handoffPublisher({ [resume.jobId]: { ...dispatched, observedTarget } }) });
+    }, { projectPublisher: handoffPublisher({ [resume.jobId]: { ...dispatched, observedTarget, ...(code && { error: { code, message: "changed" } }) } }) });
   }
   let record: unknown = job;
   const options = { processMode: "headed" as const, projectPublisher: publisher, canonicalRecovery: guard, headlessProjects,
