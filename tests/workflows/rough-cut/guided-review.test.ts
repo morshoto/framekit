@@ -366,3 +366,61 @@ exec "${process.env.FFMPEG_BIN || "ffmpeg"}" "$@"
     assert.deepEqual(restored.shots, accepted.shots);
   }
 });
+
+test("guided delivery freezes preferences and separates MP4, manual and automatic approval", async t => {
+  const { call, source, dir } = await fresh(t);
+  const select = (destination: string) => call("connection.delivery", { action: "change", destination, remember: true });
+  const start = (name: string, extra = {}) => call("headless.rough-cut.preview", { guided: {
+    name, brief: "pour", sources: [source], fps: 10, width: 96, height: 64,
+    videoPath: join(dir, name + ".mp4"), ...extra,
+  } });
+  const finish = (review: any, approved = true) => call(review.next.tool, { ...review.next.arguments, approved });
+  await select("final-cut");
+  const missing = await start("missing", { sources: [join(dir, "absent.mov")] });
+  assert.equal(missing.delivery.destination, "final-cut");
+  assert.equal(missing.next.action, "provide-destination");
+  assert.equal(missing.projectId, undefined);
+  const targetLibraryPath = join(dir, "Morning.fcpbundle");
+  const target = { targetLibraryPath, eventName: "Morning Ritual", xmlPath: join(dir, "native.fcpxml") };
+  const native = await start("First Light", target);
+  assert.equal(native.delivery.origin, "saved");
+  assert.equal(native.delivery.lastVerifiedStage, "preview");
+  assert.equal(native.delivery.activate, true);
+  assert.equal(native.delivery.verify, true);
+  assert.equal(native.delivery.eventName, target.eventName);
+  assert.equal(native.delivery.projectName, native.fcpxml.destination.projectName);
+  assert.equal(native.outputIntent.delivery.targetLibraryPath, targetLibraryPath);
+  await select("mp4");
+  const cancelled = await finish(native, false);
+  assert.equal(cancelled.delivery.destination, "final-cut");
+  assert.equal(cancelled.delivery.lastVerifiedStage, "preview");
+  assert.equal(cancelled.status, "cancelled");
+  const video = await start("only");
+  assert.equal(video.delivery.destination, "mp4");
+  assert.equal(video.delivery.activate, false);
+  await select("final-cut");
+  const local = await finish(video);
+  assert.equal(local.delivery.lastVerifiedStage, "mp4");
+  assert.equal(local.delivery.destination, "mp4");
+  assert.equal(local.fcpxmlArtifact.status, "not-requested");
+  assert.equal(local.next, null);
+  assert.match(local.delivery.outputs.mp4.digest, /^[a-f0-9]{64}$/);
+  const manual = await start("assisted", { ...target, assistance: "manual" });
+  assert.equal(manual.delivery.activate, false);
+  const result = await finish(manual);
+  assert.equal(result.delivery.lastVerifiedStage, "package-ready");
+  assert.equal(result.delivery.destination, "final-cut");
+  assert.equal(result.delivery.nativeVerified, false);
+  assert.equal(result.delivery.mode, "manual");
+  assert.equal(result.delivery.outputs.fcpxml.digest, result.fcpxmlArtifact.digest);
+  assert.equal(result.next.action, "manual-handoff");
+  assert.equal(result.next.tool, undefined);
+  const declined = await start("declined", { ...target, xmlPath: join(dir, "declined.fcpxml"), assistance: "declined" });
+  const blocked = await finish(declined);
+  assert.equal(blocked.delivery.lastVerifiedStage, "mp4-fcpxml");
+  assert.equal(blocked.delivery.nativeVerified, false);
+  assert.equal(blocked.delivery.state, "blocked");
+  assert.equal(blocked.delivery.mode, "automatic");
+  assert.notEqual(blocked.next.action, "manual-handoff");
+  assert.ok(blocked.next.instruction);
+});
