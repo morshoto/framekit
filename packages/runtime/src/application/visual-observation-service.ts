@@ -253,7 +253,8 @@ export class VisualObservationService {
         decisions.push(decision("excluded", true));
       } else decisions.push(decision("redundant", true));
     }
-    const candidates = planObservedActions(target.source, target.revision, observations, actions).shots;
+    const takes = planObservedActions(target.source, target.revision, observations, actions).shots;
+    const candidates = [...takes];
     const shots: typeof candidates = [];
     const missingActions: string[] = [];
     for (const action of actions) {
@@ -268,7 +269,7 @@ export class VisualObservationService {
     }
     await recheck();
     return { batchId, revision: target.revision, mediaId: target.source.mediaId,
-      sourceDigest: target.source.sourceDigest!.replace(/^sha256:/, ""), decisions, shots, observations, missingActions };
+      sourceDigest: target.source.sourceDigest!.replace(/^sha256:/, ""), decisions, shots, observations, missingActions, takes };
   }
 
   /** Host only. The editor needs local source paths. Use planForReview at the sharing boundary. */

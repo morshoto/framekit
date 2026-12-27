@@ -119,6 +119,6 @@ test("reserve the shot budget for required actions and explain omissions", () =>
   assert.deepEqual(result.omittedActions, ["station", "train"]);
   assert.deepEqual(result.excludedActions, ["train"]);
   assert.equal(result.durationMet, true);
-  assert.equal(result.alternatives.length, 2);
+  assert.deepEqual(result.alternatives.map(take => take.mediaId), [inputs[1]!.understanding.mediaId]);
   assert.throws(() => planVisualReview(inputs, revision, ["station"], result.candidates.slice(0, 2), policy), /maxShots/);
 });
