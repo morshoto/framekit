@@ -95,3 +95,13 @@ test("declared evidence order cannot reverse playback inside one shot", () => {
   })) };
   assert.equal(scoreEdit(key, ledger, cut, { ...vote, digest: planDigest(cut) }).unaided, true);
 });
+
+test("missing actions require a list of exact labels", () => {
+  const key = { ...rubric, absent: ["A", "B"] };
+  for (const missing of ["AB", null, ["B", "A"]]) {
+    const proposal = { ...plan, missing };
+    const vote = { ...review, digest: planDigest(proposal) };
+    const result = scoreEdit(key, frames, proposal, vote);
+    assert.deepEqual(result.failures, Array.isArray(missing) ? [] : ["missing-actions"]);
+  }
+});
