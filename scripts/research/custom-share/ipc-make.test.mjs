@@ -38,7 +38,7 @@ test('characterizes a synthetic make exchange between test-owned processes', { s
       // Record this as inconclusive; never infer that the request was handled.
       assert.match(error.stderr ?? '', /errAETimeout/);
       assert.doesNotMatch(receiverError, /make received/);
-      t.diagnostic('inconclusive: make timed out without observed handler entry');
+      t.skip('inconclusive: make timed out without observed handler entry');
     }
     if (response) {
       assert.match(response.stdout.trim(), /^specifier:aset:ID  :test-asset-[0-9a-f-]{36}:location:aslc:unknown-rejected$/);

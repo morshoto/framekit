@@ -114,6 +114,8 @@ async function exercise(t, writableName = false, useDelegate = false, fileDelega
         await exited;
         await writeFile(join(shareDir, 'Synthetic.fcpxml'), '<fcpxml/>');
         const restarted = spawn(binary, ['listen'], { stdio: ['ignore', 'pipe', 'pipe'], env: testEnv });
+        let restartTrace = '';
+        restarted.stderr.on('data', chunk => { restartTrace += chunk.toString(); });
         const restartedExit = once(restarted, 'exit');
         try {
           let restartTimer;
@@ -131,9 +133,12 @@ async function exercise(t, writableName = false, useDelegate = false, fileDelega
             assert.match(recreated.stdout, /^properties:asset-2:/);
             const stale = await run(binary, ['send', String(restarted.pid), 'open-named'], { timeout: 5000, env: testEnv });
             assert.equal(stale.stdout.trim(), 'open-named:accepted');
-            t.diagnostic('restarted test app accepted an indistinguishable prior-generation callback');
+
             restarted.kill('SIGTERM');
             await restartedExit;
+            assert.match(restartTrace, /MOCK MAKE COMMAND INVOKED/);
+            assert.match(restartTrace, /MOCK OPEN HANDLER INVOKED/);
+            t.diagnostic('restarted test app accepted an indistinguishable prior-generation callback');
             const interrupted = spawn(binary, ['listen'], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...testEnv, FRAMEKIT_TEST_PAUSE_AFTER_CLAIM: '1' } });
             const interruptedExit = once(interrupted, 'exit');
             try {
