@@ -203,9 +203,11 @@ export function publishProgress(job: Omit<FinalCutProjectPublishJob, "nextAction
   const opened = guidance.dispatchCertainty === "acknowledged" && observed?.projectId?.trim() && observed.sequenceId?.trim()
     && observed.libraryId?.trim() && observed.eventId?.trim()
     && observed.libraryPath && (observed.libraryPath === job.targetLibraryPath || observed.libraryPath === job.handoff?.newLibrary?.path);
+  const stale = opened && ["PUBLISH_OBSERVED_TARGET_CHANGED", "FINAL_CUT_PUBLISH_TARGET_MISMATCH",
+    "FINAL_CUT_PUBLISH_READBACK_TARGET_MISMATCH"].includes(job.error?.code ?? "");
   const handoffEvidence = {
-    import: nativeVerified ? "verified" : opened ? "observed" : guidance.dispatchCertainty === "acknowledged" ? "dispatched" : "unverified",
-    open: nativeVerified || opened ? "observed" : "unverified",
+    import: nativeVerified ? "verified" : opened && !stale ? "observed" : guidance.dispatchCertainty === "acknowledged" ? "dispatched" : "unverified",
+    open: stale ? "stale" : nativeVerified || opened ? "observed" : "unverified",
     readback: nativeVerified ? "verified" : "unverified",
   };
   if (job.nextAction === "inspect" && !nativeVerified) {

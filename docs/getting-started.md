@@ -1435,7 +1435,10 @@ For a reviewed new library, Framekit brings Final Cut forward and checks the
 running build, permissions and active or empty baseline again before import.
 Headless publish responses report `handoffEvidence` for import, opening and
 XML readback separately. A dispatched request can still leave the old project
-active. Only verified readback confirms the approved edit. Status and receipt
+active. A conflicting catalog or timeline marks the earlier opening as `stale`.
+If focus changes after the matching timeline opens, restore focus and follow
+the same job’s verification guidance. Do not resend the import.
+Only verified readback confirms the approved edit. Status and receipt
 observations describe past events and cannot establish current foreground focus.
 
 For an existing headless handoff, start with the exact `resume` object saved

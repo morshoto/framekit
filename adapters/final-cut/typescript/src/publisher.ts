@@ -847,7 +847,6 @@ export class FinalCutProjectPublisher {
     for (;;) {
       const live = await readPublishBaseline(this.liveState!, path, false);
       if (live.project && live.sequence && isImportedProject(live, identity, before, bound)) {
-        await opener.assertForeground?.();
         return bound;
       }
       if (live.project?.id !== before.project?.id || live.sequence?.id !== before.sequence?.id) {
@@ -921,15 +920,17 @@ export class FinalCutProjectPublisher {
         await opener.preflight();
         if (opener.assertForeground) {
           await assertSourceMediaUnchanged(sourceMediaDigests);
-          const current = await readPublishBaseline(this.liveState, targetLibraryPath, false);
-          if (current.project?.id !== beforeLive.project?.id || current.sequence?.id !== beforeLive.sequence?.id) {
-            throw new Error("PUBLISH_BASELINE_MISMATCH: active timeline changed during activation");
-          }
           await opener.assertForeground();
         }
         await validateTargetLibraryPath(reviewed.path, true);
         if (hash(await readFile(importedPath, "utf8")) !== request.artifactDigest) {
           throw new Error("PUBLISH_SOURCE_CHANGED: staged XML differs from the approved artifact");
+        }
+        if (opener.assertForeground) {
+          const current = await readPublishBaseline(this.liveState, targetLibraryPath, false);
+          if (current.project?.id !== beforeLive.project?.id || current.sequence?.id !== beforeLive.sequence?.id) {
+            throw new Error("PUBLISH_BASELINE_MISMATCH: active timeline changed during activation");
+          }
         }
       }
       if (route === "headed-apple-event") {
@@ -991,6 +992,9 @@ export class FinalCutProjectPublisher {
         publishJob.observedTarget = structuredClone(
           await this.openDeliveredProject(targetLibraryPath, identity, beforeLive, this.projectOpener, importedPath, reviewed?.path),
         );
+        // A later focus loss must not erase the uniquely matched active timeline.
+        this.persistPublishJob(publishJob);
+        await this.projectOpener.assertForeground?.();
       }
       if (!request.confirmVerification) return undefined;
       const verifiedTarget = await waitForImportedProject(

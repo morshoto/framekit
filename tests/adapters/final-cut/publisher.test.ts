@@ -2834,6 +2834,7 @@ for (const scenario of ["active", "empty", "changed-baseline", "changed-during-f
     const targetLibraryPath = join(directory, "Fresh.fcpbundle");
     const source = '<fcpxml version="1.11"><library><event name="Rushes"><project uid="p" name="Cut"><sequence uid="s" name="Main" /></project></event></library></fcpxml>';
     await writeFile(sourcePath, source);
+    let focusRestored = false;
     let poll = 0;
     const target = { projectId: "new", sequenceId: "timeline", eventId: "event", libraryId: "library", libraryPath: targetLibraryPath };
     const calls: string[] = [];
@@ -2849,7 +2850,7 @@ for (const scenario of ["active", "empty", "changed-baseline", "changed-during-f
         async activate() { activated = true; calls.push("activate"); },
         async assertForeground() {
           calls.push("foreground");
-          if (opens && !waiting && !exports && scenario === "focus-after-open" && calls.filter(call => call === "foreground").length === 2) {
+          if (opens && scenario === "focus-after-open" && !focusRestored) {
             throw new Error("FINAL_CUT_PUBLISH_OPEN_BLOCKED: lost focus after open");
           }
           if (exports && scenario === "lost-focus") throw new Error("FINAL_CUT_PUBLISH_OPEN_BLOCKED: lost focus");
@@ -2901,6 +2902,7 @@ for (const scenario of ["active", "empty", "changed-baseline", "changed-during-f
       assert.equal(pending.error?.code, "FINAL_CUT_PUBLISH_OPEN_BLOCKED");
       const passive = await publisher.executePublishJob(jobId, true);
       assert.equal(passive.nextAction, "confirm-verification");
+      focusRestored = true;
       assert.deepEqual([deliveries, opens, exports], [1, 1, 0]);
     }
     waiting = scenario === "delayed" || scenario === "split-observation";
