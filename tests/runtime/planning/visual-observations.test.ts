@@ -315,3 +315,31 @@ test("eight observations retain decisions and exact seeks across retry and resum
   target.revision.sequence++;
   await assert.rejects(open().planBatch(result.batchId, ["pour"]), /VISUAL_STALE/);
 });
+
+test("resumed batches cannot adopt a replacement provider's review of identical pixels", async t => {
+  const { service, open, input, discovery } = await setup(t);
+  const [one, two] = await Promise.all([service.submitBatch([input]), open().submitBatch([input])]);
+  assert.deepEqual(one, two);
+  discovery.provider.version = "fixture-2";
+  const page = await open().issuePage();
+  await open().submit({ ...input, pageId: page.pageId, label: "serve" });
+  const old = await open().planBatch(one.batchId, ["serve"]);
+  assert.deepEqual(old.shots, []);
+  assert.equal(old.decisions[0]?.decision, "stale");
+});
+
+test("two seeks resolving to the same frame never count twice or change its label", async t => {
+  const { directory, target, input, discovery } = await setup(t);
+  const open = (targetSeconds?: number) => new VisualObservationService({
+    directory, load: async () => target, discover: async () => discovery, targetSeconds,
+  });
+  const first = await open(0.21).issuePage();
+  const second = await open(0.22).issuePage();
+  const service = open();
+  const batch = await service.submitBatch([{ ...input, pageId: first.pageId, targetSeconds: 0.21 },
+    { ...input, pageId: second.pageId, targetSeconds: 0.22 }]);
+  const plan = await service.planBatch(batch.batchId, ["pour", "pour"]);
+  assert.deepEqual(plan.decisions.map(item => item.decision), ["selected", "redundant"]);
+  assert.equal(plan.shots.length, 1);
+  assert.deepEqual(plan.missingActions, ["pour"]);
+});
