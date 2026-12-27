@@ -372,6 +372,8 @@ const telemetryEditorMode = resolveTelemetryEditorMode({
 });
 
 const server = createMcpServer(runtime, {
+  inspectHost: connection && (() => connection.inspectHost()),
+  launchHost: connection && (() => connection.launchHost()),
   inspectConsole: async () => (await inspectFinalCutConsole()).state,
   telemetry,
   editorMode: telemetryEditorMode,
@@ -379,7 +381,7 @@ const server = createMcpServer(runtime, {
   inspectPublishRecord: jobId => readPersistedPublishRecord(join(framekitStateDirectory, "publish-jobs"), jobId),
   connectionStatus: () => {
     if (autoConnect) startAutoConnect();
-    return offlineHeadless ? connection?.getStatus() : connection?.ensureConnected();
+    return offlineHeadless ? connection?.getStatus() : connection?.ensureConnected({ allowEditorLaunch: false });
   },
   nativeEditor,
   disposableNative,

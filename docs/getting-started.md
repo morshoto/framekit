@@ -1367,6 +1367,13 @@ ending in `.fcpbundle`. Pass the same inputs to `connection.status` for the
 same assessment under `nativeHandoffReadiness`. Without inputs the tools
 report general provider readiness.
 
+If the import reason is `appStopped`, ask for approval to open Final Cut Pro.
+Only after approval, repeat the fresh-project inputs on `connection.status`
+with `confirmLaunch: true`. Launch does not authorize import. For
+`extensionUnavailable`, open the Workflow Extension and repeat readiness
+without the launch flag. For `hostUnknown`, check the installation and host
+state. Confirm the loaded build and baseline before proceeding.
+
 For an existing headless handoff, start with the exact `resume` object saved
 from `artifact.publish.preview`. Pass it alone as `{ "resume": … }` to either
 readiness tool before connecting. A `historical` receipt describes the previous

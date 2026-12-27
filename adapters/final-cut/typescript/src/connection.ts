@@ -172,6 +172,21 @@ export class FinalCutConnectionManager {
     };
   }
 
+  public async inspectHost(): Promise<"running" | "stopped" | "unknown"> {
+    try {
+      await access(this.finalCutApp);
+      if (await this.detectFinalCut()) return "running";
+      return this.headless || this.existingSocketOnly || this.canonicalProviderRequired ? "unknown" : "stopped";
+    } catch {
+      return "unknown";
+    }
+  }
+
+  // Approval covers opening the host only. Never install, activate or restart the extension here.
+  public async launchHost(): Promise<void> {
+    if (await this.inspectHost() === "stopped") await this.launchFinalCut();
+  }
+
   public getStatus(): FinalCutConnectionStatus {
     return structuredClone(this.status);
   }
@@ -461,8 +476,9 @@ async function defaultDetectFinalCut(appPath: string): Promise<boolean> {
     await access(appPath);
     const result = await execFile("pgrep", ["-f", `${appPath}/Contents/MacOS/Final Cut Pro`]);
     return result.stdout.trim().length > 0;
-  } catch {
-    return false;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT" || (error as { code?: number }).code === 1) return false;
+    throw error;
   }
 }
 

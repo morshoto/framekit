@@ -473,6 +473,7 @@ Read Framekit's Final Cut connection state and optionally check fresh project de
 | `workflow` | `object` | no | Request advisory workflowCapabilities. Pass \{\} for discovery or supply project, revision, render, FCPXML, and passive job inputs. Never grants approval. |
 | `operation` | `"createFreshProject"` | no | Check fresh project delivery before preparing an artifact. |
 | `targetLibraryPath` | `string` | no | New absolute .fcpbundle destination for createFreshProject. Omit for unknown eligibility. |
+| `confirmLaunch` | `true` | no | Only after explicit approval to open stopped Final Cut Pro. Pass createFreshProject and targetLibraryPath alone with this flag. Never authorizes import. |
 
 ```json
 {

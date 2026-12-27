@@ -1054,7 +1054,8 @@ test("fresh handoff waits for approved launch and checks the loaded build before
     const empty = await read();
     assert.equal(empty.status, "ready");
     assert.equal(empty.checks.baseline, "empty");
-    assert.deepEqual(calls, ["host", "bridge", "baseline"]);
+    // The publisher independently rechecks alignment immediately before baseline readback.
+    assert.deepEqual(calls, ["host", "bridge", "bridge", "baseline"]);
   }, { processMode: "headed", projectPublisher, canonicalRecovery: guard,
     inspectConsole: async () => "unlocked",
     inspectHost: async () => { calls.push("host"); return running ? "running" : "stopped"; },

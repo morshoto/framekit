@@ -1,7 +1,7 @@
 import { inspectRecord, inspectResume, inspectionOnly, resumeReference, resumeSchema, sameStoredJob } from "./publish-resume.js";
 import { deliveryGuidance, PublishPreflightError, readinessGuidance, withDelivery, type DeliveryGuidance } from "./tools/delivery-guidance.js";
 import { localCapabilities } from "./workflow-capabilities.js";
-import { freshProjectReadiness, passiveWorkflow, recoveryBlocked } from "./fresh-project-readiness.js";
+import { inspectHandoffHost, freshProjectReadiness, passiveWorkflow, recoveryBlocked } from "./fresh-project-readiness.js";
 import { revisionValueSchema } from "./revision-schema.js";
 import { frameReviewSchema, FrameReviews, type ReviewHost } from "./frame-review.js";
 import { guidedSchema, prepareGuidedCut, publishProgress } from "./guided-rough-cut.js";
@@ -1103,6 +1103,8 @@ export interface NativeHandoffReadiness {
 
 export interface McpServerOptions {
   inspectPublishRecord?: (jobId: string) => Promise<FinalCutProjectPublishJob>;
+  inspectHost?: () => Promise<"running" | "stopped" | "unknown">;
+  launchHost?: () => Promise<void>;
   inspectConsole?: () => Promise<"locked" | "unlocked" | "unknown">;
   processMode?: CapabilityProcessMode;
   connectionStatus?: () => McpConnectionStatus | undefined | Promise<McpConnectionStatus | undefined>;
@@ -1437,7 +1439,10 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     operation: z.literal("createFreshProject").optional().describe("Check fresh project delivery before preparing an artifact."),
     targetLibraryPath: z.string().optional().describe("New absolute .fcpbundle destination for createFreshProject. Omit for unknown eligibility."),
   };
-  async function inspectRequest(input: { resume?: z.infer<typeof resumeSchema>; verifyCurrentTarget?: boolean; operation?: string; targetLibraryPath?: string; publishJobId?: string; workflow?: z.infer<typeof workflowInput> }, connection: boolean) {
+  async function inspectRequest(input: { confirmLaunch?: true; resume?: z.infer<typeof resumeSchema>; verifyCurrentTarget?: boolean; operation?: string; targetLibraryPath?: string; publishJobId?: string; workflow?: z.infer<typeof workflowInput> }, connection: boolean) {
+    if (input.confirmLaunch && (!connection || !input.operation || input.resume || input.workflow || !input.targetLibraryPath)) {
+      throw new Error("Launch approval requires createFreshProject and a fresh destination alone");
+    }
     const fresh = input.workflow !== undefined || input.operation !== undefined || input.targetLibraryPath !== undefined;
     if (fresh && input.publishJobId) throw new Error("Choose fresh project readiness or publishJobId verification separately");
     if (input.resume) {
@@ -1480,15 +1485,16 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
 
     // Never call ensureConnected, inspect the bridge or rebind a job while recovery is pending.
     const canInspect = !reference && !retained && options.canonicalRecovery && options.processMode === "headed";
-    const consoleState = canInspect ? await options.inspectConsole?.().catch(() => "unknown" as const) : undefined;
-    const inspected = canInspect && consoleState === "unlocked"
+    const { consoleState, host, retained: newlyRetained } = canInspect
+      ? await inspectHandoffHost(options, input.confirmLaunch, input.targetLibraryPath) : {};
+    const inspected = consoleState === "unlocked" && (!host || host === "running")
       ? await inspectMcpEditor(runtime, { ...options, requireBuildAlignment: false }).catch(() => undefined)
       : undefined;
     const alignment = inspected?.preflight.buildAlignment
       ?? assessBuildAlignment(options.buildFingerprint ?? FRAMEKIT_BUILD_FINGERPRINT, undefined, options.validationCommit);
     const readiness = fresh
-      ? await freshProjectReadiness(options, retained, alignment, input.targetLibraryPath, consoleState,
-        inspected?.capabilities.families.native, await localCapabilities(runtime, options.headlessProjects, input.workflow))
+      ? await freshProjectReadiness(options, retained || !!newlyRetained, alignment, input.targetLibraryPath, consoleState,
+        inspected?.capabilities.families.native, await localCapabilities(runtime, options.headlessProjects, input.workflow), host, !!inspected)
       : await createNativeHandoffReadiness(options.projectPublisher, alignment, input.publishJobId, retained);
     if (!connection) return readiness;
     return {
@@ -1509,7 +1515,9 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   }
   registerValidatedTool(server, "connection.status", {
     description: "Read Framekit's Final Cut connection state and optionally check fresh project delivery.",
-    inputSchema: z.object(freshProjectInput).strict(),
+    inputSchema: z.object({ ...freshProjectInput,
+      confirmLaunch: z.literal(true).optional().describe("Only after explicit approval to open stopped Final Cut Pro. Pass createFreshProject and targetLibraryPath alone with this flag. Never authorizes import."),
+    }).strict(),
   }, async input => readinessResponse(input, true));
 
   registerValidatedTool(server, "editor.native.handoff.readiness", {
