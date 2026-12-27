@@ -16,6 +16,7 @@ export const FRAMEKIT_VERSION = readFramekitVersion();
 // Only the embedded package identity can identify an official source tree.
 // Local Git state and alignment overrides may refer to unpublished revisions.
 const packaged = readPackageBuildIdentity();
+export const FRAMEKIT_PACKAGE_COMMIT = packaged?.commit;
 export const FRAMEKIT_SOURCE_URL = packaged
   ? `https://github.com/morshoto/framekit/tree/${packaged.commit}`
   : undefined;
