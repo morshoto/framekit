@@ -1,7 +1,8 @@
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { assessParity, included, requireOrigin } from '../../../scripts/release/feature-parity.mjs';
@@ -220,4 +221,64 @@ test('verified archive claim cannot be reused across releases, files or digests'
     assert.equal(boundArchive(results, { ...target, [key]: 'other' }, identity.sha256), false);
   }
   assert.equal(boundArchive(results, target, 'f'.repeat(64)), false);
+});
+
+for (const scenario of ['digest drift', 'unknown commit', 'missing QA', 'malformed QA', 'unsafe version']) {
+  test('candidate evidence survives ' + scenario, t => {
+    const cwd = mkdtempSync(join(tmpdir(), 'parity-report-'));
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    const git = ref => execFileSync('git', ['rev-parse', ref], { encoding: 'utf8' }).trim();
+    const commit = scenario === 'unknown commit' ? '0'.repeat(40) : git('HEAD');
+    const version = scenario === 'unsafe version' ? 'redacted-secret' : identity.version;
+    const manifest = join(cwd, 'manifest.json');
+    const archive = join(cwd, 'candidate.tgz');
+    const report = join(cwd, 'qa.json');
+    writeFileSync(manifest, JSON.stringify({ ...expected, commit: git('HEAD'), tree: git('HEAD^{tree}') }));
+    mkdirSync(join(cwd, 'package'));
+    writeFileSync(join(cwd, 'package/package.json'), JSON.stringify({ name: '@morshoto/framekit', version, gitHead: commit }));
+    execFileSync('tar', ['-czf', archive, '-C', cwd, 'package']);
+    const digest = createHash('sha256').update(readFileSync(archive)).digest('hex');
+    if (scenario === 'malformed QA') writeFileSync(report, 'redacted-secret');
+    const qaPath = scenario.endsWith('QA') ? report : '-';
+    const result = spawnSync(process.execPath, ['--import', 'tsx', 'scripts/release/check-feature-parity.mjs',
+      manifest, archive, qaPath], { encoding: 'utf8' });
+    assert.equal(result.status, 1);
+    assert.doesNotMatch(result.stdout + result.stderr, /private|secret/);
+    const output = JSON.parse(result.stdout);
+    assert.equal(output.candidate?.status, 'BLOCKED');
+    assert.equal(output.identity.sha256, digest);
+    assert.equal(output.identity.commit, commit);
+    assert.equal(output.identity.tree, scenario === 'unknown commit' ? 'missing or invalid' : git('HEAD^{tree}'));
+    assert.equal(output.identity.version, scenario === 'unsafe version' ? 'missing or invalid' : identity.version);
+    assert.ok(output.candidate.differences.some(d => d.field === 'candidate.sha256' && d.observed === digest));
+    assert.ok(output.candidate.differences.some(d => d.field === 'qa.issue'));
+    assert.deepEqual(output.smoke, {});
+  });
+}
+
+test('squash replay preserves intervening edits and rejects extra or missing content', t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'parity-squash-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=QA', '-c', 'user.email=qa@example.org',
+    '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], { cwd, encoding: 'utf8' }).trim();
+  git('init', '-q');
+  const commit = (first, last) => {
+    writeFileSync(join(cwd, 'feature'), [first, ...Array.from({ length: 12 }, (_, i) => i), last].join('\n'));
+    git('add', 'feature');
+    git('commit', '-qm', first + last);
+    return git('rev-parse', 'HEAD');
+  };
+  const base = commit('before', 'original');
+  const head = commit('reviewed', 'original');
+  git('checkout', '-q', '--detach', base);
+  const parent = commit('before', 'concurrent');
+  const merge = commit('reviewed', 'concurrent');
+  assert.equal(included(cwd, merge, { base, head, merge }), true);
+  assert.equal(included(cwd, merge, { base: head, head, merge }), false);
+  git('checkout', '-q', '--detach', parent);
+  const extra = commit('reviewed', 'unreviewed');
+  assert.equal(included(cwd, extra, { base, head, merge: extra }), false);
+  git('checkout', '-q', '--detach', parent);
+  const missing = commit('before', 'other');
+  assert.equal(included(cwd, missing, { base, head, merge: missing }), false);
 });

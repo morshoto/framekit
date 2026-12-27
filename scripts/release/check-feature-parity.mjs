@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { auditPackage } from '../audit-installed-package.ts';
-import { assessParity, included } from './feature-parity.mjs';
+import { assessParity, included, observedIdentity } from './feature-parity.mjs';
 import { probeVisual, registered } from './visual-smoke.mjs';
 import { authenticate } from './public-origin.mjs';
 
@@ -29,8 +29,11 @@ async function inspect(root, archive, expected) {
   const manifest = JSON.parse(run('tar', ['-xOzf', pinned, 'package/package.json'], { cwd, env }));
   if (manifest.name !== name || !/^[a-f0-9]{40}$/.test(manifest.gitHead)) throw new Error('package');
   const commit = manifest.gitHead;
+  let tree;
+  try { tree = git('rev-parse', '--verify', commit + '^{tree}'); }
+  catch { /* Keep the archive identity even when its Git object is unavailable. */ }
   const record = {
-    version: manifest.version, commit, tree: git('rev-parse', '--verify', commit + '^{tree}'),
+    version: manifest.version, commit, tree,
     sha256, platform: process.platform + '-' + process.arch,
     included: expected.changes.map(change => included(process.cwd(), commit, change)),
     files: [], smoke: {},
@@ -107,20 +110,20 @@ try {
   root = mkdtempSync(join(tmpdir(), 'framekit-parity-'));
   reason = 'candidate';
   const observed = await inspect(root, resolve(file), expected);
-  reason = 'qa';
-  const qa = report && report !== '-' ? read(report) : undefined;
+  let qa;
+  if (report && report !== '-') {
+    try { qa = read(report); }
+    catch { /* Absent or unreadable evidence cannot qualify the candidate. */ }
+  }
   const candidate = assessParity({ expected, observed, qa });
-  const output = { candidate, smoke: observed.smoke, identity: {
-    version: expected.version, commit: expected.commit, tree: expected.tree, sha256: expected.sha256,
-    platform: process.platform + '-' + process.arch,
-  } };
+  const output = { candidate, smoke: observed.smoke, identity: observedIdentity(observed) };
   if (mode) {
     try {
       const archive = await authenticate(root, expected);
       const published = await inspect(root, archive, expected);
       published.authenticated = true;
       output.published = { ...assessParity({ expected, observed, qa, published }), smoke: published.smoke,
-        sha256: published.sha256, authenticated: true };
+        identity: observedIdentity(published), sha256: published.sha256, authenticated: true };
     } catch {
       output.published = { status: 'BLOCKED', reason: 'published origin or installation', authenticated: false };
     }
