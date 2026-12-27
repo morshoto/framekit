@@ -460,3 +460,26 @@ test("motion reports irregular presentation cadence and a nonzero origin", async
   assert.deepEqual(result.samples.map(item => item.seconds), [0.6, 0.7, 0.8, 0.9, 1, 1.2]);
   assert.deepEqual(result.cadenceTicks, [100, 100, 100, 100, 200]);
 });
+
+test("motion keeps ordered moving samples when the local encoder is unavailable", async t => {
+  const { decodeMotion } = await import("../../../adapters/headless/typescript/src/index.js");
+  const source = await fixture(t, "testsrc2=s=96x64:r=10:d=2");
+  const executable = join(source.source, "..", "decode-only");
+  await writeFile(executable, `#!/bin/sh
+case " $* " in *" libx264 "*) exit 1;; esac
+exec "${process.env.FFMPEG_BIN || "ffmpeg"}" "$@"
+`, { mode: 0o700 });
+  const result = await decodeMotion(source.source, { centerSeconds: 1, radiusSeconds: 0.3 },
+    new AbortController().signal, { ffmpegPath: executable });
+  assert.equal(result.playback, undefined);
+  assert.equal(result.samples.length, 6);
+  assert.equal(new Set(result.samples.map(item => item.data)).size, 6);
+});
+
+test("motion identifies uncovered presentation time without extending a still", async t => {
+  const { decodeMotion } = await import("../../../adapters/headless/typescript/src/index.js");
+  const source = await matroska(t, "-vf", "select='lt(n,8)+gte(n,12)'", "-fps_mode", "vfr");
+  const result = await decodeMotion(source.source, { centerSeconds: 1, radiusSeconds: 0.4 }, new AbortController().signal);
+  assert.deepEqual(result.gaps, [{ start: 0.8, end: 1.2 }]);
+  assert.equal(result.playback, undefined);
+});
