@@ -70,11 +70,11 @@ export async function inspectResume(options: McpServerOptions, resume: Resume, o
     if (!isDeepStrictEqual(job, await inspectRecord(options, jobId))) return blocked;
     if (proof.delivery && (proof.delivery.mode !== "automatic" || proof.delivery.targetLibraryPath !== targetLibraryPath)) return blocked;
     if (job.state === "verified") {
-      publishProgress(job, jobId, proof);
+      const progress = publishProgress(job, jobId, proof);
       const target = job.createdTarget!;
       return {
         deliveryProgress: deliveryProgress(job, proof), status: "historical" as const, currentTargetVerified: false, reasons: [],
-        receipt: { ...resume, createdTarget: target, semanticReadback: job.result!.semanticReadback },
+        receipt: { ...resume, handoffEvidence: "handoffEvidence" in progress ? progress.handoffEvidence : undefined, createdTarget: target, semanticReadback: job.result!.semanticReadback },
         deliveryGuidance: deliveryGuidance(job),
       };
     }

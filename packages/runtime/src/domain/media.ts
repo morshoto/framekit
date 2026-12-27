@@ -219,6 +219,7 @@ export interface EmptyPlanDiagnostics {
 }
 
 export interface RoughCutPlan {
+  observationDiagnostics?: import("./visual-observations.js").ObservationDiagnostics;
   diagnostics?: EmptyPlanDiagnostics;
   candidateDiagnostics?: {
     inputCount: number;

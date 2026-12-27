@@ -1,4 +1,4 @@
-import { frameReviewSchema, matchVisualActions, registeredVideo, type FrameReviews } from "./frame-review.js";
+import { editorialPolicy, policyFrom, frameReviewSchema, matchVisualActions, registeredVideo, type FrameReviews } from "./frame-review.js";
 import { deliveryGuidance } from "./tools/delivery-guidance.js";
 import { isDeepStrictEqual } from "node:util";
 import { assertSourceMediaMatchesApproval, FINAL_CUT_PUBLISH_READBACK_CHECKS, type FinalCutProjectPublishJob } from "@framekit/final-cut";
@@ -7,12 +7,13 @@ import { lstat, readdir } from "node:fs/promises";
 import { basename, extname, isAbsolute, join } from "node:path";
 import { z } from "zod/v4";
 import { revisionValueSchema } from "./revision-schema.js";
-import { LocalMediaError, type AgentVideoRuntime } from "@framekit/runtime";
+import { planVisualReview, LocalMediaError, type AgentVideoRuntime } from "@framekit/runtime";
 import type { HeadlessProjectWorkflow, HeadlessRoughCutPublishProof, HeadlessRoughCutRequest } from "@framekit/headless-application";
 import { projectSnapshotFromTimelineIr } from "./headless-project-snapshot.js";
 
 const path = z.string().min(1).regex(/^\//, "Use an absolute local path");
 export const guidedSchema = z.object({
+  ...editorialPolicy.shape,
   brief: z.string().trim().min(1),
   actions: frameReviewSchema.shape.actions.optional(),
   name: z.string().trim().min(1),
@@ -114,6 +115,9 @@ export async function prepareGuidedCut(input: z.output<typeof guidedSchema>, pro
   const snapshot = projectSnapshotFromTimelineIr(project.timeline);
   const actions = input.actions ?? [...new Set(input.brief.toLowerCase().split(/\s+/u))];
   const reviewActions = frameReviewSchema.shape.actions.safeParse(actions);
+  const policy = policyFrom(input);
+  const constrained = Object.values(policy).some(value => value !== undefined);
+  const inputs = [];
   const analysis = [];
   for (const media of snapshot.media) {
     const target = { projectId, expectedRevision: snapshot.revision, mediaId: media.mediaId };
@@ -123,6 +127,8 @@ export async function prepareGuidedCut(input: z.output<typeof guidedSchema>, pro
     await verify();
     const result = await runtime.understandMediaInProject(media.mediaId, snapshot, verify);
     signal.throwIfAborted();
+    const resource = project.timeline.resources.find(row => row.id === media.mediaId);
+    if (constrained && resource?.metadata) inputs.push({ understanding: result, metadata: resource.metadata });
     const visual = result.analysis.find(item => item.capability === "visual");
     const outcomes = result.analysis.map(({ capability, outcome }) => ({ capability, outcome }));
     if (frames && visual?.outcome === "unconfigured") {
@@ -131,7 +137,7 @@ export async function prepareGuidedCut(input: z.output<typeof guidedSchema>, pro
         const { status, coverage, limitations, metadata: { timebase } } = evidence;
         analysis.push({ mediaId: media.mediaId, provider: "ffmpeg", outcomes, status, coverage, timebase, limitations,
           candidates: evidence.frames.length, ...(reviewActions.success ? { review: { tool: "rough-cut.plan", arguments: { projectId,
-            frameReview: { expectedRevision: snapshot.revision, mediaId: media.mediaId, actions: reviewActions.data } } } }
+            frameReview: { expectedRevision: snapshot.revision, mediaId: media.mediaId, actions: reviewActions.data, ...(constrained ? { policy } : {}) } } } }
             : { nextAction: "Specify guided.actions with up to 100 action labels of at most 120 characters each to request frame review." }) });
       } catch (error) {
         signal.throwIfAborted();
@@ -145,12 +151,20 @@ export async function prepareGuidedCut(input: z.output<typeof guidedSchema>, pro
     }
     await verify();
   }
-  const plan = await runtime.planRoughCutInProject({ query: input.actions?.join(" ") ?? input.brief, maxShots: 480 }, snapshot);
+  const reviewed = constrained ? planVisualReview(inputs, snapshot.revision, actions, undefined, policy) : undefined;
+  const plan = reviewed?.plan ?? await runtime.planRoughCutInProject({ query: input.actions?.join(" ") ?? input.brief, maxShots: 480 }, snapshot);
   signal.throwIfAborted();
-  const verifiedContent = plan.shots.length > 0 && plan.shots.every(shot => shot.visualEvidence || shot.evidence);
-  const missingActions = input.actions
+  const verifiedContent = plan.shots.length > 0 && (!!reviewed || plan.shots.every(shot => shot.visualEvidence || shot.evidence));
+  const missingActions = reviewed ? reviewed.missingActions : input.actions
     ? matchVisualActions(actions, plan.shots, shot => shot.visualEvidence?.label).missingActions
     : plan.candidateDiagnostics?.missingActions ?? [];
+  const selection = reviewed && { policy, durationMet: reviewed.durationMet, reviewedDurationSeconds: reviewed.reviewedDurationSeconds,
+    omittedActions: reviewed.omittedActions, excludedActions: reviewed.excludedActions, alternatives: reviewed.alternatives,
+    rationale: reviewed.rationale };
+  if (reviewed && !plan.shots.length) {
+    return { projectId, sequenceId, plan, analysis, verifiedContent, missingActions, ...selection,
+      next: { instruction: "No supported take. Review source timing or adjust the requested actions before preview." } };
+  }
   if (!plan.shots.length) {
     plan.warnings.push("No analyzed match. Review whole clips ordered by filename cues, then source order. Content is unverified.");
     const cues = input.brief.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
@@ -175,7 +189,7 @@ export async function prepareGuidedCut(input: z.output<typeof guidedSchema>, pro
     fcpxml: input.xmlPath ? { path: input.xmlPath, target: { provider: "final-cut", libraryUid: randomUUID(), eventUid: randomUUID(),
       projectUid: projectId, sequenceUid: sequenceId, ...(input.eventName ? { eventName: input.eventName } : {}) } } : undefined,
   };
-  return { request, analysis, verifiedContent, missingActions, ...("discovery" in resolved ? { discovery: resolved.discovery } : {}) };
+  return { request, analysis, verifiedContent, missingActions, selection, ...("discovery" in resolved ? { discovery: resolved.discovery } : {}) };
 }
 
 type ProgressJob = Omit<FinalCutProjectPublishJob, "nextAction"> & {
@@ -234,25 +248,36 @@ export function publishProgress(job: ProgressJob, expectedJobId: string, proof?:
     assertSourceMediaMatchesApproval(result!.sourceMediaIntegrity.digests, proof.sourceMediaDigests);
   }
   const evidence = deliveryProgress(job, proof);
+  const observed = job.observedTarget;
+  const opened = guidance.dispatchCertainty === "acknowledged" && observed?.projectId?.trim() && observed.sequenceId?.trim()
+    && observed.libraryId?.trim() && observed.eventId?.trim()
+    && observed.libraryPath && (observed.libraryPath === job.targetLibraryPath || observed.libraryPath === job.handoff?.newLibrary?.path);
+  const stale = opened && ["PUBLISH_OBSERVED_TARGET_CHANGED", "FINAL_CUT_PUBLISH_TARGET_MISMATCH",
+    "FINAL_CUT_PUBLISH_READBACK_TARGET_MISMATCH"].includes(job.error?.code ?? "");
+  const handoffEvidence = {
+    import: nativeVerified ? "verified" : opened && !stale ? "observed" : guidance.dispatchCertainty === "acknowledged" ? "dispatched" : "unverified",
+    open: stale ? "stale" : nativeVerified || opened ? "observed" : "unverified",
+    readback: nativeVerified ? "verified" : "unverified",
+  };
   if (job.nextAction === "inspect" && !nativeVerified) {
-    return { ...job, deliveryProgress: evidence, nativeVerified, progress: "Native delivery unverified. Recovery inspection required.",
+    return { ...job, handoffEvidence, deliveryProgress: evidence, nativeVerified, progress: "Native delivery unverified. Recovery inspection required.",
       next: { tool: "editor.native.recovery.evidence.inspect", arguments: {},
         instruction: "Retain the reservation. Do not retry import or request headed readback." } };
   }
   const args = { jobId: job.jobId };
   if (!nativeVerified && job.delivery && job.handoff?.automaticOpening && !job.observedTarget) {
-    return { ...job, deliveryProgress: evidence, nativeVerified, progress: "Waiting for the reviewed timeline. Do not repeat import.",
+    return { ...job, handoffEvidence, deliveryProgress: evidence, nativeVerified, progress: "Waiting for the reviewed timeline. Do not repeat import.",
       next: { tool: "artifact.publish.status", arguments: args,
         instruction: "Inspect this job and the same import dialog only. Do not import again or switch routes." } };
   }
   if (job.state === "awaiting-final-cut" && job.nextAction === "retry") {
-    return { ...job, deliveryProgress: evidence, nativeVerified, progress: "Native handoff blocked before dispatch.",
+    return { ...job, handoffEvidence, deliveryProgress: evidence, nativeVerified, progress: "Native handoff blocked before dispatch.",
       next: { tool: "artifact.publish.execute", arguments: args,
         instruction: "Resolve the reported prerequisite and ensure Final Cut Pro is ready. Only after fresh explicit approval retry this same job with confirm=true." } };
   }
   if (job.state === "verification-pending" && !job.delivery && !job.observedTarget && !job.reconciliation
     && job.handoff?.automaticOpening) {
-    return { ...job, deliveryProgress: evidence, nativeVerified, progress: "Dispatch uncertain. Do not repeat import.",
+    return { ...job, handoffEvidence, deliveryProgress: evidence, nativeVerified, progress: "Dispatch uncertain. Do not repeat import.",
       next: { tool: "artifact.publish.status", arguments: args } };
   }
   const next = job.state === "awaiting-confirmation" && job.nextAction === "confirm"
@@ -260,5 +285,5 @@ export function publishProgress(job: ProgressJob, expectedJobId: string, proof?:
     : job.state === "verification-pending" && job.nextAction === "confirm-verification"
       ? { tool: "artifact.publish.execute", arguments: args, instruction: "Only after separate headed readback approval add confirm=true and confirmVerification=true. Never redispatch." }
       : nativeVerified || job.state === "failed" ? null : { tool: "artifact.publish.status", arguments: args };
-  return { ...job, deliveryProgress: evidence, nativeVerified, progress: nativeVerified ? "Native readback matched." : `Native delivery unverified (${job.state}).`, next };
+  return { ...job, handoffEvidence, deliveryProgress: evidence, nativeVerified, progress: nativeVerified ? "Native readback matched." : `Native delivery unverified (${job.state}).`, next };
 }

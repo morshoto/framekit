@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { MediaSourceIdentity } from "../domain/media.js";
 import {
-  parseVisualObservation, validateVisualDiscovery,
+  observationActions, type BatchItem, type BatchObservation, type ObservationDecision, parseVisualObservation, validateVisualDiscovery,
   type VisualDiscovery, type VisualObservation, type VisualObservationInput, type VisualObservationTarget,
 } from "../domain/visual-observations.js";
 import { planObservedActions } from "../planning/observed-actions.js";
@@ -13,7 +13,7 @@ export interface VisualObservationOptions {
   directory: string;
   /** Reopen the registered target and its sharing policy. Never use a client-supplied page as authority. */
   load(): Promise<VisualObservationTarget>;
-  discover(source: MediaSourceIdentity): Promise<VisualDiscovery>;
+  discover(source: MediaSourceIdentity, targetSeconds?: number): Promise<VisualDiscovery>;
   /** Separate deliberate resampling from replacement of the same review. */
   targetSeconds?: number;
   now?: () => number;
@@ -43,14 +43,15 @@ async function inspect(options: VisualObservationOptions) {
   if (!target.projectId?.trim() || !source?.mediaId?.trim() || source.mediaKind !== "video"
     || !revision?.id?.trim() || !Number.isSafeInteger(revision.sequence) || revision.sequence < 0
     || !Number.isFinite(Date.parse(revision.timestamp))) throw stale();
-  const discovery = structuredClone(await options.discover(structuredClone(source)));
+  const discovery = structuredClone(await options.discover(structuredClone(source), options.targetSeconds));
   const frames = validateVisualDiscovery(source, discovery);
   const current = binding(target, discovery);
   const { origin, ...evidence } = current;
   const coverage = { frames: discovery.coverage.frames, ranges: discovery.coverage.ranges.map(({ start, end }) => ({ start, end })) };
   // Reviewer identity authorizes a page, but must never create another slot for the same evidence.
   const sampling = observationDigest([evidence, discovery.status, coverage, frames.map(item => item.interval)]);
-  const manifest = observationDigest([sampling, origin]);
+  const manifest = observationDigest(options.targetSeconds === undefined ? [sampling, origin]
+    : [sampling, origin, options.targetSeconds]);
   const recheck = async () => {
     await verifyLocalMediaSource(source);
     if (!isDeepStrictEqual(target, await options.load())) throw stale();
@@ -62,7 +63,12 @@ async function inspect(options: VisualObservationOptions) {
     slot: (frameId: string) => observationDigest(["observation", sampling, frameId]) };
 }
 
+interface BatchReceipt {
+  batchId: string; scope: string; mediaId: string; revision: VisualObservationTarget["revision"]; items: (BatchItem & { manifest?: string })[];
+}
+
 interface IssuedPage {
+  targetSeconds?: number;
   manifest: string;
   nonce: string;
   issuedAt: number;
@@ -89,7 +95,7 @@ export class VisualObservationService {
     const selected = session.frames.slice(offset, offset + limit);
     if (!selected.length) throw new Error("VISUAL_INVALID: empty page");
     const issuedAt = this.now();
-    const page: IssuedPage = { manifest, nonce: randomUUID(), issuedAt, expiresAt: issuedAt + ttl,
+    const page: IssuedPage = { manifest, targetSeconds: this.options.targetSeconds, nonce: randomUUID(), issuedAt, expiresAt: issuedAt + ttl,
       frameIds: selected.map(({ frame }) => frame.id) };
     const pageId = observationDigest(page);
     if (!await this.store.publish(pageId, page, session.recheck)) throw stale();
@@ -142,6 +148,128 @@ export class VisualObservationService {
       }
     }
     return observation;
+  }
+
+  private async batchContext() {
+    const target = structuredClone(await this.options.load());
+    if (!target.access) throw new Error("VISUAL_ACCESS: review access required");
+    await verifyLocalMediaSource(target.source);
+    const { projectId, revision: { id, sequence, timestamp }, source, access } = target;
+    const scope = observationDigest(["batch-v1", projectId, id, sequence, timestamp, source.mediaId,
+      source.sourceDigest, access.kind, access.reviewerId]);
+    const recheck = async () => {
+      await verifyLocalMediaSource(source);
+      if (!isDeepStrictEqual(target, await this.options.load())) throw stale();
+    };
+    return { scope, target, recheck };
+  }
+
+  /** Immutable receipts describe validation only. Planning must still reopen the issued evidence. */
+  async submitBatch(values: readonly BatchObservation[]) {
+    if (!values.length || values.length > 12) throw new Error("VISUAL_LIMIT: submit 1–12 observations");
+    const { scope, target, recheck } = await this.batchContext();
+    const batchId = observationDigest([scope, values]);
+    const existing = await this.store.read(batchId) as BatchReceipt | undefined;
+    if (existing) {
+      await recheck();
+      if (existing.scope !== scope) throw stale();
+      return existing;
+    }
+    const items: BatchReceipt["items"] = [];
+    for (const [index, value] of values.entries()) {
+      const { targetSeconds, mediaId, ...input } = value;
+      const item = { id: observationDigest([batchId, index]), frameId: input.frameId,
+        ...(targetSeconds === undefined ? {} : { targetSeconds }) };
+      let validation: BatchItem["validation"];
+      let manifest: string | undefined;
+      try {
+        parseVisualObservation(input);
+        const page = await this.store.read(input.pageId) as IssuedPage | undefined;
+        if (mediaId !== undefined && mediaId !== target.source.mediaId) validation = "wrong_media";
+        else if (!page || observationDigest(page) !== input.pageId) validation = "stale";
+        else if (page.targetSeconds !== targetSeconds) validation = "seek_mismatch";
+        else {
+          manifest = page.manifest;
+          await new VisualObservationService({ ...this.options, targetSeconds }).submit(input);
+          validation = "accepted";
+        }
+      } catch (error) {
+        const code = error instanceof Error ? error.message.split(":")[0] : "";
+        if (code === "VISUAL_DUPLICATE") validation = "duplicate";
+        else if (code === "VISUAL_CONFLICT") validation = "contradiction";
+        else if (code === "VISUAL_INVALID") validation = "invalid";
+        else if (code === "VISUAL_STALE") validation = "stale";
+        else throw error;
+      }
+      items.push({ ...item, validation, ...(manifest ? { manifest } : {}) });
+    }
+    const receipt = { scope, batchId, revision: target.revision, mediaId: target.source.mediaId, items };
+    if (await this.store.publish(batchId, receipt, recheck)) return receipt;
+    // A concurrent retry may have observed duplicates. Return the winning receipt to both callers.
+    return (await this.store.read(batchId)) as BatchReceipt;
+  }
+
+  async planBatch(batchId: string, actions: readonly string[], maxShots = 12) {
+    if (!Number.isInteger(maxShots) || maxShots < 1 || maxShots > 12) throw new Error("VISUAL_LIMIT: invalid shot budget");
+    const { scope, target, recheck } = await this.batchContext();
+    const receipt = await this.store.read(batchId) as BatchReceipt | undefined;
+    if (!receipt || receipt.scope !== scope || receipt.batchId !== batchId) throw stale();
+    const sessions = new Map<number | undefined, Session>();
+    for (const { validation, targetSeconds } of receipt.items) {
+      if ((validation !== "accepted" && validation !== "duplicate") || sessions.has(targetSeconds)) continue;
+      sessions.set(targetSeconds, await inspect({ ...this.options, targetSeconds }));
+    }
+    const observations: VisualObservation[] = [];
+    const decisions = [];
+    for (const { manifest, ...item } of receipt.items) {
+      const { frameId, validation, targetSeconds } = item;
+      const session = sessions.get(targetSeconds);
+      const decision = (reason: ObservationDecision, candidate = false) => ({
+        ...item, decision: reason, nextAction: observationActions[reason],
+        relatedCandidateIds: candidate ? [frameId] : [],
+      });
+      if (validation !== "accepted" && validation !== "duplicate") {
+        decisions.push(decision(validation, validation === "contradiction"));
+        continue;
+      }
+      if (!session || manifest !== session.manifest) {
+        decisions.push(decision("stale"));
+        continue;
+      }
+      if (observations.some(row => row.frameId === frameId)) {
+        decisions.push(decision("redundant", true));
+        continue;
+      }
+      const raw = await this.store.read(session.slot(frameId));
+      if (!raw) { decisions.push(decision("stale")); continue; }
+      const input = parseVisualObservation(raw);
+      if (input.frameId !== frameId) throw stale();
+      const page = await this.store.read(input.pageId) as IssuedPage | undefined;
+      if (page?.manifest !== manifest) { decisions.push(decision("stale")); continue; }
+      const { observation } = await this.bind(session, input, false, page);
+      observations.push(observation);
+      if (observation.kind === "unknown" || !observation.confidence) decisions.push(decision("insufficient_context", true));
+      else if (!actions.some(action => action.trim().toLowerCase() === observation.label.toLowerCase())) {
+        decisions.push(decision("excluded", true));
+      } else decisions.push(decision("redundant", true));
+    }
+    const takes = planObservedActions(target.source, target.revision, observations, actions).shots;
+    const candidates = [...takes];
+    const shots: typeof candidates = [];
+    const missingActions: string[] = [];
+    for (const action of actions) {
+      const index = candidates.findIndex(shot => shot.observation.label.toLowerCase() === action.trim().toLowerCase());
+      if (index < 0) { missingActions.push(action); continue; }
+      const shot = candidates.splice(index, 1)[0]!;
+      const row = decisions.find(item => item.frameId === shot.observation.frameId && item.decision === "redundant")!;
+      row.decision = shots.length >= maxShots ? "budget" : "selected";
+      row.nextAction = observationActions[row.decision];
+      if (row.decision === "selected") shots.push(shot);
+      else missingActions.push(action);
+    }
+    await recheck();
+    return { batchId, revision: target.revision, mediaId: target.source.mediaId,
+      sourceDigest: target.source.sourceDigest!.replace(/^sha256:/, ""), decisions, shots, observations, missingActions, takes };
   }
 
   /** Host only. The editor needs local source paths. Use planForReview at the sharing boundary. */

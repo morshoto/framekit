@@ -893,6 +893,52 @@ for targeted frames. The enclosing `measurement` describes a different interval.
 Use `kind: "interpretation"` with a label and confidence from 0 to 1, or
 `kind: "unknown"` with null confidence and no label.
 
+For a batch, send `frameReview.observations` with up to 12 such items from
+one registered video. For each direct seek, include that item's original
+`seek.targetSeconds` as `targetSeconds`. For indexed frames omit it. Keep
+`mediaId`, `expectedRevision` and `actions` on the enclosing `frameReview`.
+Do not mix a batch with a cursor, positions, a top-level seek or a single
+observation. Malformed requests fail before submission. Inspect each decision
+in input order for validation, related candidate IDs and a corrective action.
+An exact retry returns the same batch identity without adding evidence.
+
+To resume across pages or a restart, replace `observations` with the returned
+`batchId` and `replan: true` on the same project, revision and media. You can
+change actions or set `maxShots` to limit a batch. Check excluded, redundant
+and over-budget frames even when nothing was selected. For sparse frames,
+use the suggested `surroundingReview` arguments if tool discovery advertises
+`sourceMotion`. Otherwise inspect nearby positions. These are review requests,
+and the single frame alone establishes no longer interval.
+
+For a five-second cut, include these fields directly in `guided` or
+`rough-cut.plan.visualReview` alongside the source or media IDs.
+
+```json
+{
+  "actions": ["grind", "pour", "serve"],
+  "targetSeconds": 5,
+  "maxShots": 2,
+  "optionalActions": ["serve"],
+  "excludedLabels": ["reset"]
+}
+```
+
+Use explicit action labels. The selector reserves required actions before
+optional ones and skips takes overlapping an observed reset. Compare
+`policy`, `omittedActions`, `excludedActions`, `alternatives` and
+`durationMet` before preview. A missed target leaves supported ranges intact.
+With these constraints and no timed match, guided planning returns review
+instructions and an empty plan. No whole clip is substituted.
+
+For frame review, keep `actions` beside `mediaId` and repeat the four
+constraints inside `frameReview.policy`. Outer `frameReview.targetSeconds`
+still seeks a frame. Watch the local `sourceMotion` playback before extending
+a batch observation. Only when its label holds throughout the decoded window,
+replay the batch with `timing: [{ frameId, playbackId, confirmed: true }]`
+using the anchor frame ID and `playback.id` from the same server within
+15 minutes. Stills alone cannot support this step. Request a narrower
+window if necessary. Preview the resulting proposal separately.
+
 Use `frameReview.replan: true` without a cursor or observation. Review the
 missing actions and the proposed single-frame ranges. Compare
 `reviewedDurationSeconds` with the requested length. Six matching frames at
@@ -1428,6 +1474,18 @@ blocked, correct it first even when `host` reports `stopped`. For
 `extensionUnavailable`, open the Workflow Extension and repeat readiness
 without the launch flag. For `hostUnknown`, check the installation and host
 state. Confirm the loaded build and baseline before proceeding.
+
+Fresh readiness reports `launch` as `already-running`, `requested-running` or
+`unconfirmed` when observed. A launch request alone cannot establish delivery.
+For a reviewed new library, Framekit brings Final Cut forward and checks the
+running build, permissions and active or empty baseline again before import.
+Headless publish responses report `handoffEvidence` for import, opening and
+XML readback separately. A dispatched request can still leave the old project
+active. A conflicting catalog or timeline marks the earlier opening as `stale`.
+If focus changes after the matching timeline opens, restore focus and follow
+the same job’s verification guidance. Do not resend the import.
+Only verified readback confirms the approved edit. Status and receipt
+observations describe past events and cannot establish current foreground focus.
 
 For an existing headless handoff, start with the exact `resume` object saved
 from `artifact.publish.preview`. Pass it alone as `{ "resume": … }` to either
