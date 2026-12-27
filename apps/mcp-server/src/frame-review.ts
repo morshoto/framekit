@@ -8,6 +8,7 @@ import { projectSnapshotFromTimelineIr } from "./headless-project-snapshot.js";
 
 const bounds = { pageId: z.string().min(1), sourceDigest: z.string().min(1), frameId: z.string().min(1),
   start: z.number().int().nonnegative(), end: z.number().int().positive() };
+const conflicts = [["cursor", "observation"], ["cursor", "replan"], ["observation", "replan"]] as const;
 export const frameReviewSchema = z.object({
   expectedRevision: revisionValueSchema, mediaId: z.string().min(1),
   actions: z.array(z.string().trim().min(1).max(120)).min(1).max(100),
@@ -18,13 +19,19 @@ export const frameReviewSchema = z.object({
     z.object({ targetSeconds: z.number().finite().nonnegative() }).strict(),
   ])).min(1).max(12).optional().describe("Retrieve ordered source images by indexOnly candidate or first-video-relative seconds. No semantic analyzer or edit required."),
   cursor: z.uuid().optional().describe("Repeat the same request with nextCursor to continue the issued sampling within 15 minutes."),
-  targetSeconds: z.number().finite().nonnegative().optional().describe("Resample the displayed frame at this first-video-relative time."),
+  targetSeconds: z.number().finite().nonnegative().optional().describe("Seek in seconds relative to the first video frame. Repeat this exact value with cursor or observation, even when the decoded frame starts earlier."),
   observation: z.union([
     z.object({ ...bounds, kind: z.literal("interpretation"), label: z.string().trim().min(1).max(120), confidence: z.number().min(0).max(1) }).strict(),
     z.object({ ...bounds, kind: z.literal("unknown"), confidence: z.null() }).strict(),
   ]).optional().describe("Submit one issued frame with its exact half-open ticks, never the containing measurement interval."),
   replan: z.literal(true).optional().describe("Review submitted labels without issuing images or editing. Pass reviewProposal to headless.rough-cut.preview."),
-}).strict();
+}).strict().superRefine((input, context) => {
+  for (const [first, second] of conflicts) {
+    if (input[first] !== undefined && input[second] !== undefined) {
+      context.addIssue({ code: "custom", path: [first], message: `omit ${second} or send it separately` });
+    }
+  }
+}).meta({ not: { anyOf: conflicts.map(pair => ({ required: [...pair] })) } });
 type FrameRequest = z.output<typeof frameReviewSchema>;
 
 type Evidence = VisualDiscovery & { limitations: string[] };
@@ -232,7 +239,16 @@ export class FrameReviews {
       const targets = [...(this.reviewed.get(scope) ?? [])];
       if (!targets.some(item => isDeepStrictEqual(item, target))) targets.push(target);
       if (targets.length > 128) throw new Error("VISUAL_LIMIT: use a smaller review set");
-      if (observation) await this.service(target, signal).submit(observation);
+      if (observation) {
+        try {
+          await this.service(target, signal).submit(observation);
+        } catch (error) {
+          if (error instanceof Error && error.message.startsWith("VISUAL_STALE:")) {
+            throw new Error("VISUAL_STALE: check the original page's targetSeconds, project revision and source. Request a fresh page if evidence changed.");
+          }
+          throw error;
+        }
+      }
       if (!this.reviewed.has(scope) && this.reviewed.size >= 32) this.reviewed.delete(this.reviewed.keys().next().value!);
       this.reviewed.set(scope, targets);
       return { metadata: await this.plan(targets, actions, signal), images: [] };
@@ -257,10 +273,11 @@ export class FrameReviews {
     const images = page.frames.flatMap(frame => frame.data ? [{ type: "image" as const, data: frame.data, mimeType: frame.mimeType }] : []);
     const next = offset + page.frames.length;
     const nextCursor = this.continuation(key, next, page.total, page.expiresAt);
-    return { metadata: { ...page, offset, nextCursor, limitations: evidence.limitations,
+    return { metadata: { ...page, offset, nextCursor, targetSeconds, limitations: evidence.limitations,
       frames: page.frames.map(({ data: _data, ...frame }) => frame),
-      nextAction: images.length ? "Review these images in frame order or request targetSeconds. Submit exact frame bounds."
-        : "Inspect localFile under the state directory's visual-reviews folder. Record unknown when unsure." }, images };
+      nextAction: (images.length ? "Review these images in frame order or request targetSeconds. Submit exact frame bounds."
+        : "Inspect localFile under the state directory's visual-reviews folder. Record unknown when unsure.")
+        + (targetSeconds === undefined ? "" : " Repeat the original targetSeconds with observation or cursor. If stale, request a fresh page.") }, images };
   }
 
   private async plan(targets: ReviewTarget[], actions: string[], signal: AbortSignal) {
