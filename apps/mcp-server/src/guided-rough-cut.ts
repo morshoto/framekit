@@ -1,4 +1,4 @@
-import { frameReviewSchema, matchVisualActions, registeredVideo, type FrameReviews } from "./frame-review.js";
+import { editorialPolicy, policyFrom, frameReviewSchema, matchVisualActions, registeredVideo, type FrameReviews } from "./frame-review.js";
 import { deliveryGuidance } from "./tools/delivery-guidance.js";
 import { isDeepStrictEqual } from "node:util";
 import { FINAL_CUT_PUBLISH_READBACK_CHECKS, type FinalCutProjectPublishJob } from "@framekit/final-cut";
@@ -7,12 +7,13 @@ import { lstat, readdir } from "node:fs/promises";
 import { basename, extname, isAbsolute, join } from "node:path";
 import { z } from "zod/v4";
 import { revisionValueSchema } from "./revision-schema.js";
-import { LocalMediaError, type AgentVideoRuntime } from "@framekit/runtime";
+import { planVisualReview, LocalMediaError, type AgentVideoRuntime } from "@framekit/runtime";
 import type { HeadlessProjectWorkflow, HeadlessRoughCutRequest } from "@framekit/headless-application";
 import { projectSnapshotFromTimelineIr } from "./headless-project-snapshot.js";
 
 const path = z.string().min(1).regex(/^\//, "Use an absolute local path");
 export const guidedSchema = z.object({
+  ...editorialPolicy.shape,
   brief: z.string().trim().min(1),
   actions: frameReviewSchema.shape.actions.optional(),
   name: z.string().trim().min(1),
@@ -111,6 +112,9 @@ export async function prepareGuidedCut(input: z.output<typeof guidedSchema>, pro
   const snapshot = projectSnapshotFromTimelineIr(project.timeline);
   const actions = input.actions ?? [...new Set(input.brief.toLowerCase().split(/\s+/u))];
   const reviewActions = frameReviewSchema.shape.actions.safeParse(actions);
+  const policy = policyFrom(input);
+  const constrained = Object.values(policy).some(value => value !== undefined);
+  const inputs = [];
   const analysis = [];
   for (const media of snapshot.media) {
     const target = { projectId, expectedRevision: snapshot.revision, mediaId: media.mediaId };
@@ -120,6 +124,8 @@ export async function prepareGuidedCut(input: z.output<typeof guidedSchema>, pro
     await verify();
     const result = await runtime.understandMediaInProject(media.mediaId, snapshot, verify);
     signal.throwIfAborted();
+    const resource = project.timeline.resources.find(row => row.id === media.mediaId);
+    if (constrained && resource?.metadata) inputs.push({ understanding: result, metadata: resource.metadata });
     const visual = result.analysis.find(item => item.capability === "visual");
     const outcomes = result.analysis.map(({ capability, outcome }) => ({ capability, outcome }));
     if (frames && visual?.outcome === "unconfigured") {
@@ -128,7 +134,7 @@ export async function prepareGuidedCut(input: z.output<typeof guidedSchema>, pro
         const { status, coverage, limitations, metadata: { timebase } } = evidence;
         analysis.push({ mediaId: media.mediaId, provider: "ffmpeg", outcomes, status, coverage, timebase, limitations,
           candidates: evidence.frames.length, ...(reviewActions.success ? { review: { tool: "rough-cut.plan", arguments: { projectId,
-            frameReview: { expectedRevision: snapshot.revision, mediaId: media.mediaId, actions: reviewActions.data } } } }
+            frameReview: { expectedRevision: snapshot.revision, mediaId: media.mediaId, actions: reviewActions.data, ...(constrained ? { policy } : {}) } } } }
             : { nextAction: "Specify guided.actions with up to 100 action labels of at most 120 characters each to request frame review." }) });
       } catch (error) {
         signal.throwIfAborted();
@@ -142,12 +148,20 @@ export async function prepareGuidedCut(input: z.output<typeof guidedSchema>, pro
     }
     await verify();
   }
-  const plan = await runtime.planRoughCutInProject({ query: input.actions?.join(" ") ?? input.brief, maxShots: 480 }, snapshot);
+  const reviewed = constrained ? planVisualReview(inputs, snapshot.revision, actions, undefined, policy) : undefined;
+  const plan = reviewed?.plan ?? await runtime.planRoughCutInProject({ query: input.actions?.join(" ") ?? input.brief, maxShots: 480 }, snapshot);
   signal.throwIfAborted();
-  const verifiedContent = plan.shots.length > 0 && plan.shots.every(shot => shot.visualEvidence || shot.evidence);
-  const missingActions = input.actions
+  const verifiedContent = plan.shots.length > 0 && (!!reviewed || plan.shots.every(shot => shot.visualEvidence || shot.evidence));
+  const missingActions = reviewed ? reviewed.missingActions : input.actions
     ? matchVisualActions(actions, plan.shots, shot => shot.visualEvidence?.label).missingActions
     : plan.candidateDiagnostics?.missingActions ?? [];
+  const selection = reviewed && { policy, durationMet: reviewed.durationMet, reviewedDurationSeconds: reviewed.reviewedDurationSeconds,
+    omittedActions: reviewed.omittedActions, excludedActions: reviewed.excludedActions, alternatives: reviewed.alternatives,
+    rationale: reviewed.rationale };
+  if (reviewed && !plan.shots.length) {
+    return { projectId, sequenceId, plan, analysis, verifiedContent, missingActions, ...selection,
+      next: { instruction: "No supported take. Review source timing or adjust the requested actions before preview." } };
+  }
   if (!plan.shots.length) {
     plan.warnings.push("No analyzed match. Review whole clips ordered by filename cues, then source order. Content is unverified.");
     const cues = input.brief.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
@@ -172,7 +186,7 @@ export async function prepareGuidedCut(input: z.output<typeof guidedSchema>, pro
     fcpxml: { path: input.xmlPath, target: { provider: "final-cut", libraryUid: randomUUID(), eventUid: randomUUID(),
       projectUid: projectId, sequenceUid: sequenceId, ...(input.eventName ? { eventName: input.eventName } : {}) } },
   };
-  return { request, analysis, verifiedContent, missingActions, ...("discovery" in resolved ? { discovery: resolved.discovery } : {}) };
+  return { request, analysis, verifiedContent, missingActions, selection, ...("discovery" in resolved ? { discovery: resolved.discovery } : {}) };
 }
 
 /** Keep the publisher's job authoritative. Never infer delivery from a dispatch. */
