@@ -105,3 +105,17 @@ test("missing actions require a list of exact labels", () => {
     assert.deepEqual(result.failures, Array.isArray(missing) ? [] : ["missing-actions"]);
   }
 });
+
+test("coverage requires at least 80% even within boundary tolerance", () => {
+  const key = {
+    ...rubric, duration: [7, 10],
+    required: [{ action: "move", ...span(15, 25) }],
+  };
+  for (const start of [15, 16]) {
+    const shot = { ...span(start, 23), evidence: plan.selections[0].evidence };
+    const proposal = { ...plan, selections: [shot] };
+    const vote = { ...review, digest: planDigest(proposal) };
+    const result = scoreEdit(key, frames, proposal, vote);
+    assert.deepEqual(result.failures, start === 15 ? [] : ["coverage"]);
+  }
+});
