@@ -3399,6 +3399,8 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     modeKeys: ["frameReview", "visualReview", "sourceMotion"],
     inputSchema: roughCutPlanSchema.meta({ examples: [
       { projectId: "coffee", frameReview: { mediaId: "camera-1", actions: ["grind", "pour"],
+        expectedRevision: { id: "registered", sequence: 1, timestamp: "2026-01-01T00:00:00Z" }, indexOnly: true } },
+      { projectId: "coffee", frameReview: { mediaId: "camera-1", actions: ["grind", "pour"],
         expectedRevision: { id: "registered", sequence: 1, timestamp: "2026-01-01T00:00:00Z" }, targetSeconds: 2.5 } },
       { projectId: "coffee", visualReview: { mediaIds: ["camera-1"], actions: ["pour"], targetSeconds: 5, maxShots: 1, excludedLabels: ["reset"] } },
     ] }),

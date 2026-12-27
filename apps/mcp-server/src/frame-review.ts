@@ -22,7 +22,12 @@ export const observationDiagnosticsSchema = z.object({
     nextAction: z.enum(Object.values(observationActions)), relatedCandidateIds: z.array(digest).max(1),
   }).strict()).min(1).max(12),
 }).strict();
-const conflicts = [["cursor", "observation"], ["cursor", "replan"], ["observation", "replan"]] as const;
+const conflicts = [
+  ["cursor", "observation"], ["cursor", "replan"], ["observation", "replan"],
+  ["indexOnly", "targetSeconds"], ["indexOnly", "observation"], ["indexOnly", "replan"],
+  ["positions", "indexOnly"], ["positions", "cursor"], ["positions", "targetSeconds"],
+  ["positions", "observation"], ["positions", "replan"],
+] as const;
 const labels = z.array(z.string().trim().min(1).max(120)).max(100);
 export const editorialPolicy = z.strictObject({
   targetSeconds: z.number().finite().positive().optional().describe("Requested total cut duration. Never extends evidence."),
@@ -62,7 +67,13 @@ export const frameReviewSchema = z.object({
       context.addIssue({ code: "custom", path: [first], message: `omit ${second} or send it separately` });
     }
   }
-}).meta({ not: { anyOf: conflicts.map(pair => ({ required: [...pair] })) } });
+  if (input.supportsImages === false && !input.positions) {
+    context.addIssue({ code: "custom", path: ["supportsImages"], message: "requires positions" });
+  }
+}).meta({
+  not: { anyOf: conflicts.map(pair => ({ required: [...pair] })) },
+  if: { required: ["supportsImages"] }, then: { required: ["positions"] },
+});
 type FrameRequest = z.output<typeof frameReviewSchema>;
 
 type Evidence = VisualDiscovery & { limitations: string[] };
