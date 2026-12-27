@@ -797,3 +797,20 @@ test("sparse observations require independent playback confirmation for timing",
   const replay = await call("headless.rough-cut.preview", { projectId, sequenceId: preview.sequenceId, plan: preview.plan, render });
   assert.deepEqual(replay.plan, preview.plan);
 });
+
+test("timing discovery requires batch replay and one shot limit", async t => {
+  const { client, review, base, projectId } = await fresh(t);
+  const schema = (await client.listTools()).tools.find(tool => tool.name === "rough-cut.plan")!.inputSchema;
+  const validate = new Ajv2020({ strict: false, validateFormats: false }).compile(schema);
+  const valid = (fields: Record<string, unknown>) => validate({ projectId, frameReview: { ...base, ...fields } });
+  const batchId = "sha256:" + "a".repeat(64);
+  const timing = [{ frameId: batchId, playbackId: crypto.randomUUID(), confirmed: true }];
+  const policy = { targetSeconds: 5, maxShots: 2 };
+  assert.ok(valid({ batchId, replan: true, timing, policy }));
+  assert.ok(valid({ targetSeconds: 1, policy }));
+  assert.ok(valid({ batchId, replan: true, maxShots: 2, policy: { targetSeconds: 5 } }));
+  for (const fields of [{ timing }, { timing, replan: true }, { batchId, replan: true, maxShots: 1, policy }]) {
+    assert.equal(valid(fields), false, Object.keys(fields).join(", "));
+    await assert.rejects(review(fields), /INPUT_INVALID/);
+  }
+});
