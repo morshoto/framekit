@@ -538,7 +538,9 @@ test("clean local and global installs expose the supported CLI and MCP entrypoin
       command: executable,
       args: ["mcp", "--editor", "final-cut-live", "--headless"],
       cwd: directory,
-      env: { ...process.env, FRAMEKIT_BUILD_COMMIT: "a".repeat(40), FRAMEKIT_STATE_DIR: join(directory, "framekit-state"), FRAMEKIT_FINAL_CUT_NATIVE_WRITES: "0" },
+      env: { ...process.env, FRAMEKIT_BUILD_COMMIT: "a".repeat(40),
+        FRAMEKIT_FINAL_CUT_SOCKET: socketPath, FRAMEKIT_VISUAL_ANALYZER: join(directory, "private"),
+        FRAMEKIT_VISUAL_ANALYZER_VERSION: join(directory, "secret"), FRAMEKIT_STATE_DIR: join(directory, "framekit-state"), FRAMEKIT_FINAL_CUT_NATIVE_WRITES: "0" },
       stderr: "pipe",
     });
     client = new Client({ name: "framekit-package-smoke", version: "0.1.0" });
@@ -548,6 +550,13 @@ test("clean local and global installs expose the supported CLI and MCP entrypoin
     const source = "https://github.com/morshoto/framekit/tree/" + commit;
     assert.equal(client.getServerVersion()?.websiteUrl, source);
     assert.ok(client.getInstructions()?.includes(source));
+    const identity = await client.callTool({ name: "connection.status", arguments: { runtimeOnly: true } });
+    const reported = JSON.parse((identity.content as Array<{ text: string }>)[0]!.text);
+    assert.deepEqual(reported.server, { version: installedManifest.version, commit });
+    assert.equal(reported.pluginVersion, "unknown");
+    assert.equal(reported.providers.visual.version, "unknown");
+    assert.ok(!JSON.stringify(reported).includes(directory));
+    assert.equal(probes, 0);
     const tools = await client.listTools();
     assert.ok(tools.tools.some((tool) => tool.name === "connection.status"));
     assert.ok(tools.tools.some((tool) => tool.name === "editor.live.inspect"));
