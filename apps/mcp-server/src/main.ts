@@ -372,6 +372,8 @@ const telemetryEditorMode = resolveTelemetryEditorMode({
 });
 
 const server = createMcpServer(runtime, {
+  deliveryPreferencePath: join(framekitStateDirectory, "delivery-preference.json"),
+  inspectDeliveryBuild: async () => (await liveAdapter?.inspect())?.identity.buildFingerprint,
   inspectConsole: async () => (await inspectFinalCutConsole()).state,
   telemetry,
   editorMode: telemetryEditorMode,
