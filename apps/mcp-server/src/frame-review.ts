@@ -32,6 +32,7 @@ const conflicts = [
   ["observations", "batchId"], ["batchId", "targetSeconds"],
 ] as const;
 const requirements = [
+  ["additionalMediaIds", ["indexOnly"]],
   ["supportsImages", ["positions"]],
   ["batchId", ["replan"]],
   ["timing", ["batchId"]],
@@ -54,6 +55,8 @@ export const frameReviewSchema = z.object({
   policy: editorialPolicy.optional().describe("Repeat this cut policy when submitting or replanning. Outer targetSeconds remains a seek."),
   timing: z.array(z.strictObject({ frameId: digest, playbackId: z.uuid(), confirmed: z.literal(true) })).min(1).max(12).optional()
     .describe("On batch replay only, confirm the label holds for the whole sourceMotion local playback after watching it. Sampled stills are insufficient."),
+  additionalMediaIds: z.array(z.string().min(1).max(256)).min(1).max(11).optional()
+    .describe("With indexOnly, include these distinct registered videos after mediaId. Repeat the ordered list with cursor. Use each sources entry separately for positions."),
   indexOnly: z.literal(true).optional().describe("List up to 240 candidate measurements without images. Resume with cursor."),
   supportsImages: z.literal(false).optional().describe("With positions, request local files when the client cannot inspect images."),
   positions: z.array(z.union([
@@ -225,10 +228,10 @@ export class FrameReviews {
     return cursor;
   }
 
-  private async index(target: ReviewTarget, evidence: Evidence, key: string, offset: number, signal: AbortSignal) {
+  private async index(target: ReviewTarget, evidence: Evidence, key: string, offset: number, signal: AbortSignal, limit = 240, budget = 128 * 1024) {
     const source = await registeredVideo(this.projects, target, signal);
     const rows = evidence.frames.length ? validateVisualDiscovery(source, evidence) : [];
-    const candidates = rows.slice(offset, offset + 240).map(({ frame, interval }) => {
+    const candidates = rows.slice(offset, offset + limit).map(({ frame, interval }) => {
       const { frameId: id, ...measurement } = interval;
       return { id, start: frame.start, end: frame.end, measurement };
     });
@@ -237,13 +240,46 @@ export class FrameReviews {
       limitations: evidence.limitations, offset, total: rows.length, candidates, sharing: this.host.sharing,
       nextAction: rows.length ? "Use positions with candidateId and indexId or targetSeconds. Local sampling needs no semantic analyzer."
         : "No frames available. Check FFmpeg and the registered video or try targetSeconds." };
-    // Reserve room for the UUID and property name even on a full page.
-    while (Buffer.byteLength(JSON.stringify(metadata)) + 64 > 128 * 1024) {
-      if (candidates.length <= 1) throw new Error("VISUAL_LIMIT: index exceeds metadata budget");
+    while (Buffer.byteLength(JSON.stringify(metadata)) + 64 > budget) {
+      if (candidates.length <= 1) return undefined;
       candidates.pop();
     }
-    const nextCursor = this.continuation(key, offset + candidates.length, rows.length, (this.host.now?.() ?? Date.now()) + 900_000);
-    return { metadata: { ...metadata, nextCursor }, images: [] };
+    return metadata;
+  }
+
+  private async multiIndex(target: ReviewTarget, ids: string[], actions: string[], provider: string | undefined,
+    prior: { key: string; offset: number } | undefined, signal: AbortSignal) {
+    const media = [target.mediaId, ...ids];
+    if (new Set(media).size !== media.length) throw new Error("VISUAL_INVALID: use distinct media IDs");
+    const entries = [];
+    for (const mediaId of media) {
+      const item = { ...target, mediaId };
+      const evidence = await this.evidence(item, signal);
+      entries.push({ item, evidence, id: this.indexId(item, provider, actions, evidence, true) });
+    }
+    const key = createHash("sha256").update(JSON.stringify(entries.map(entry => entry.id))).digest("hex");
+    if (prior && prior.key !== key) throw new Error("VISUAL_STALE: source order or evidence changed");
+    // An empty source still occupies a slot so its limitations appear exactly once.
+    const total = entries.reduce((sum, { evidence }) => sum + Math.max(1, evidence.frames.length), 0);
+    let skip = prior?.offset ?? 0, consumed = 0, remaining = 240;
+    const sources = [];
+    for (const { item, evidence, id } of entries) {
+      const slots = Math.max(1, evidence.frames.length);
+      if (skip >= slots) { skip -= slots; continue; }
+      const budget = 128 * 1024 - Buffer.byteLength(JSON.stringify({ sources })) - 1;
+      const page = await this.index(item, evidence, id, skip, signal, remaining, budget);
+      if (!page) break;
+      sources.push(page);
+      consumed += Math.max(1, page.candidates.length);
+      remaining -= page.candidates.length;
+      if (!remaining || skip + page.candidates.length < page.total) break;
+      skip = 0;
+    }
+    if (!sources.length) throw new Error("VISUAL_LIMIT: index exceeds metadata budget");
+    if (provider !== await this.host.identity?.()) throw new Error("VISUAL_STALE: provider changed during index");
+    signal.throwIfAborted();
+    const nextCursor = this.continuation(key, (prior?.offset ?? 0) + consumed, total, (this.host.now?.() ?? Date.now()) + 900_000);
+    return { metadata: { sources, nextCursor }, images: [] };
   }
 
   private async retrieve(target: ReviewTarget, actions: string[], positions: NonNullable<FrameRequest["positions"]>, signal: AbortSignal, supportsImages = true) {
@@ -341,14 +377,20 @@ export class FrameReviews {
       return { metadata: await this.plan(targets, input, signal), images: [] };
     }
     const provider = await this.host.identity?.();
+    if (input.additionalMediaIds) {
+      return this.multiIndex(target, input.additionalMediaIds, actions, provider, prior, signal);
+    }
     const evidence = await this.evidence(target, signal);
     const key = this.indexId(target, provider, actions, evidence, !!input.indexOnly);
     if (prior && prior.key !== key) throw new Error("VISUAL_STALE: review parameters or evidence changed");
     if (input.indexOnly) {
-      const result = await this.index(target, evidence, key, prior?.offset ?? 0, signal);
+      const metadata = await this.index(target, evidence, key, prior?.offset ?? 0, signal);
+      if (!metadata) throw new Error("VISUAL_LIMIT: index exceeds metadata budget");
       if (provider !== await this.host.identity?.()) throw new Error("VISUAL_STALE: provider changed during index");
       signal.throwIfAborted();
-      return result;
+      const nextCursor = this.continuation(key, metadata.offset + metadata.candidates.length, metadata.total,
+        (this.host.now?.() ?? Date.now()) + 900_000);
+      return { metadata: { ...metadata, nextCursor }, images: [] };
     }
     if (!evidence.frames.length) return { metadata: { status: "unavailable", total: 0, frames: [],
       coverage: evidence.coverage, limitations: evidence.limitations, missingActions: actions,

@@ -325,7 +325,7 @@ const roughCutPlanSchema = z.union([
   }),
   z.strictObject({
     projectId: reviewProject,
-    frameReview: frameReviewSchema.describe("Use indexOnly for metadata, then positions with candidateId and indexId or targetSeconds for images. Follow nextCursor as cursor or resample targetSeconds. Submit observation or observations with issued bounds and original seeks. Resume with batchId and replan. Repeat cut constraints in policy. Confirm timing only after watching matching sourceMotion playback. Preview reviewProposal separately before approval."),
+    frameReview: frameReviewSchema.describe("Use indexOnly for metadata (add additionalMediaIds for multiple sources), then positions with candidateId and indexId or targetSeconds for images. Follow nextCursor as cursor or resample targetSeconds. Submit observation or observations with issued bounds and original seeks. Resume with batchId and replan. Repeat cut constraints in policy. Confirm timing only after watching matching sourceMotion playback. Preview reviewProposal separately before approval."),
   }),
   z.strictObject({
     projectId: reviewProject,
