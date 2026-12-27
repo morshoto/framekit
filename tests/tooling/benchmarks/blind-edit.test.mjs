@@ -119,3 +119,44 @@ test("coverage requires at least 80% even within boundary tolerance", () => {
     assert.deepEqual(result.failures, start === 15 ? [] : ["coverage"]);
   }
 });
+
+const measure = async calls => {
+  const { measureBlindRun } = await import("../../../scripts/benchmarks/ai-editing/blind-run.mjs");
+  return measureBlindRun(calls);
+};
+function call(t, frameReview, result = {}, images = 0) {
+  const content = [{ type: "text", text: JSON.stringify(result) }];
+  for (let i = 0; i < images; i++) content.push({ type: "image", data: "YWJj" });
+  return { name: "rough-cut.plan", args: { frameReview }, t, ms: 10, r: { content } };
+}
+
+test("blind trace counts failed attempts, page calls and first returned image", async () => {
+  const failed = call(100, { indexOnly: true }, { message: "失敗" });
+  failed.r.isError = true;
+  const calls = [failed, call(200, { indexOnly: true, cursor: "next" }),
+    call(300, { positions: [{}] }, {}, 2)];
+  const result = await measure(calls);
+  assert.equal(result.firstImageMs, 210);
+  assert.equal(result.indexCalls, 2);
+  assert.equal(result.calls, 3);
+  assert.equal(result.errors, 1);
+  assert.equal(result.images, 2);
+  assert.equal(result.requestBytes, calls.reduce((n, { name, args }) =>
+    n + Buffer.byteLength(JSON.stringify({ name, arguments: args })), 0));
+  assert.equal(result.responseBytes, calls.reduce((n, c) => n + Buffer.byteLength(JSON.stringify(c.r)), 0));
+  assert.equal(result.explainedFraction, null);
+  assert.equal((await measure([failed])).firstImageMs, null);
+  await assert.rejects(measure([]), /empty/i);
+});
+
+test("each observation needs its own matching decision in its submission", async () => {
+  const observations = [{ frameId: "a" }, { frameId: "b" }];
+  const a = { frameId: "a", decision: "selected", nextAction: "review" };
+  const b = { ...a, frameId: "b", decision: "redundant" };
+  const submit = decisions => call(0, { observations }, { decisions });
+  assert.equal((await measure([submit([a, b])])).explainedFraction, 1);
+  assert.equal((await measure([submit([a, a])])).explainedFraction, 0.5);
+  assert.equal((await measure([submit([a, { ...b, decision: "" }])])).explainedFraction, 0.5);
+  assert.equal((await measure([submit([a, b, b])])).explainedFraction, 0);
+  assert.equal((await measure([submit([]), call(20, { replan: true }, { decisions: [a, b] })])).explainedFraction, 0);
+});
