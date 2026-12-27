@@ -1485,7 +1485,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
 
     // Never call ensureConnected, inspect the bridge or rebind a job while recovery is pending.
     const canInspect = !reference && !retained && options.canonicalRecovery && options.processMode === "headed";
-    const { consoleState, host, retained: newlyRetained } = canInspect
+    const { consoleState, host, launch, retained: newlyRetained } = canInspect
       ? await inspectHandoffHost(options, input.confirmLaunch, input.targetLibraryPath) : {};
     const inspected = consoleState === "unlocked" && (!host || host === "running")
       ? await inspectMcpEditor(runtime, { ...options, requireBuildAlignment: false }).catch(() => undefined)
@@ -1494,7 +1494,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       ?? assessBuildAlignment(options.buildFingerprint ?? FRAMEKIT_BUILD_FINGERPRINT, undefined, options.validationCommit);
     const readiness = fresh
       ? await freshProjectReadiness(options, retained || !!newlyRetained, alignment, input.targetLibraryPath, consoleState,
-        inspected?.capabilities.families.native, await localCapabilities(runtime, options.headlessProjects, input.workflow), host, !!inspected)
+        inspected?.capabilities.families.native, await localCapabilities(runtime, options.headlessProjects, input.workflow), host, !!inspected, launch)
       : await createNativeHandoffReadiness(options.projectPublisher, alignment, input.publishJobId, retained);
     if (!connection) return readiness;
     return {
@@ -4240,7 +4240,7 @@ function inspectProjectPublisherReadiness(
   };
 }
 
-async function assertRequiredBuildAlignment(runtime: AgentVideoRuntime, options: McpServerOptions): Promise<void> {
+export async function assertRequiredBuildAlignment(runtime: AgentVideoRuntime, options: McpServerOptions): Promise<void> {
   const inspected = await runtime.inspectEditor({ probeCanonicalSnapshot: false });
   const fingerprint = options.buildFingerprint ?? FRAMEKIT_BUILD_FINGERPRINT;
   const alignment = assessBuildAlignment(

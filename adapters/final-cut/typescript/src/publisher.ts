@@ -182,6 +182,7 @@ export function parseFinalCutProjectPublishRoute(
 export interface ImportedProjectOpener {
   preflight(): Promise<void>;
   activate(): Promise<void>;
+  assertForeground?(): Promise<void>;
   completeImport?(artifactPath: string, destination: string, observeOnly: boolean): Promise<boolean>;
   open(request: FinalCutProjectPublishTargetBinding & { projectName: string }): Promise<void>;
 }
@@ -845,7 +846,10 @@ export class FinalCutProjectPublisher {
     let opened = false;
     for (;;) {
       const live = await readPublishBaseline(this.liveState!, path, false);
-      if (live.project && live.sequence && isImportedProject(live, identity, before, bound)) return bound;
+      if (live.project && live.sequence && isImportedProject(live, identity, before, bound)) {
+        await opener.assertForeground?.();
+        return bound;
+      }
       if (live.project?.id !== before.project?.id || live.sequence?.id !== before.sequence?.id) {
         throw new Error("FINAL_CUT_PUBLISH_TARGET_MISMATCH: unexpected active timeline during opening");
       }
@@ -912,7 +916,17 @@ export class FinalCutProjectPublisher {
       await validateTargetLibraryPath(targetLibraryPath, Boolean(this.documentDelivery));
       if (reviewed && publishJob) {
         await this.checkImportReview(publishJob, source);
-        await this.projectOpener!.preflight();
+        const opener = this.projectOpener!;
+        if (opener.assertForeground) await opener.activate();
+        await opener.preflight();
+        if (opener.assertForeground) {
+          await assertSourceMediaUnchanged(sourceMediaDigests);
+          const current = await readPublishBaseline(this.liveState, targetLibraryPath, false);
+          if (current.project?.id !== beforeLive.project?.id || current.sequence?.id !== beforeLive.sequence?.id) {
+            throw new Error("PUBLISH_BASELINE_MISMATCH: active timeline changed during activation");
+          }
+          await opener.assertForeground();
+        }
         await validateTargetLibraryPath(reviewed.path, true);
         if (hash(await readFile(importedPath, "utf8")) !== request.artifactDigest) {
           throw new Error("PUBLISH_SOURCE_CHANGED: staged XML differs from the approved artifact");
@@ -1163,6 +1177,13 @@ export class FinalCutProjectPublisher {
       throw new Error("FINAL_CUT_PUBLISH_READBACK_UNAVAILABLE: headed canonical timeline readback is not configured");
     }
     const assertActiveTarget = async (phase: string): Promise<void> => {
+      if (this.projectOpener?.assertForeground) {
+        const current = await this.targetBinding!(targetBinding.libraryPath, identity);
+        if (!isDeepStrictEqual(current, targetBinding)) {
+          throw new Error(`FINAL_CUT_PUBLISH_TARGET_MISMATCH: catalog binding changed ${phase}`);
+        }
+        await this.projectOpener.assertForeground();
+      }
       const live = await readLiveState(this.liveState!, phase);
       if (live.project?.id !== targetBinding.projectId
         || live.sequence?.id !== targetBinding.sequenceId
@@ -1439,6 +1460,9 @@ async function waitForImportedProject(
   let lastError: unknown;
   let latestBinding: FinalCutProjectPublishTargetBinding | undefined;
   do {
+    // A catalog observation cannot validate an active sequence from an earlier poll.
+    latest = undefined;
+    latestBinding = undefined;
     try {
       latest = await readLiveState(liveState, "after import");
       lastError = undefined;

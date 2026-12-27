@@ -35,7 +35,7 @@ import {
 import { FixtureAudioAnalyzer, FixtureMetadataAnalyzer, FixtureSpeechAnalyzer, FixtureVisualAnalyzer } from "@framekit/testkit";
 import { AgentVideoRuntime, createTelemetryFromEnv, FileAnalysisArtifactStore, JsonSpeechReviewStore, JsonCreativeBriefStore, JsonSemanticMediaIndexStore, verifyLocalMediaSource } from "@framekit/runtime";
 import { assertCreativeBriefProjectBinding, HeadlessCreativeBriefService, HeadlessProjectService } from "@framekit/headless-application";
-import { createMcpServer } from "./server.js";
+import { assertRequiredBuildAlignment, createMcpServer } from "./server.js";
 import { HeadlessDecisionPlanService } from "./headless-decision-plan.js";
 import { projectSnapshotFromTimelineIr } from "./headless-project-snapshot.js";
 import { createCanonicalSessionChangeSource } from "./headless-sessions.js";
@@ -287,6 +287,18 @@ function configurePublisher(create: () => FinalCutProjectPublisher) {
     throw error;
   }
 }
+const validationCommit = process.env.FRAMEKIT_VALIDATION_COMMIT?.trim() || undefined;
+async function assertHandoffEligible() {
+  if ((await inspectFinalCutConsole()).state !== "unlocked" || await connection?.inspectHost() !== "running") {
+    throw new Error("FINAL_CUT_PUBLISH_OPEN_BLOCKED: require an unlocked console and running host");
+  }
+  await assertRequiredBuildAlignment(runtime, { validationCommit });
+  const permissions = await backgroundLibraryProvider?.inspectPermissions();
+  if (!permissions?.automation || !permissions.accessibility) {
+    throw new Error("FINAL_CUT_PUBLISH_OPEN_BLOCKED: Automation and Accessibility must be available");
+  }
+}
+
 const projectPublisher = shouldConfigureFinalCutProjectPublisher({
   liveMode,
   fcpxmlPath,
@@ -295,7 +307,7 @@ const projectPublisher = shouldConfigureFinalCutProjectPublisher({
   ? configurePublisher(() => new FinalCutProjectPublisher({
       inspectPermissions: () => backgroundLibraryProvider!.inspectPermissions(),
       inspectCatalog: () => backgroundLibraryProvider!.inspectRunningCatalog(),
-      projectOpener: publishEnabled && backgroundLibraryProvider ? createImportedProjectOpener(backgroundLibraryProvider) : undefined,
+      projectOpener: publishEnabled && backgroundLibraryProvider ? createImportedProjectOpener(backgroundLibraryProvider, undefined, assertHandoffEligible) : undefined,
       requireEmptySession: process.env.FRAMEKIT_FINAL_CUT_E2E_EMPTY_SESSION === "1",
       enabled: publishEnabled,
       sourcePath: fcpxmlPath,
@@ -392,9 +404,7 @@ const server = createMcpServer(runtime, {
   ...(sessionMaterializationPublisher?.isAvailable() ? { sessionMaterializationPublisher } : {}),
   videoExporter,
   requireBuildAlignment: process.env.FRAMEKIT_REQUIRE_BUILD_ALIGNMENT === "1",
-  ...(process.env.FRAMEKIT_VALIDATION_COMMIT?.trim()
-    ? { validationCommit: process.env.FRAMEKIT_VALIDATION_COMMIT.trim() }
-    : {}),
+  validationCommit,
   sessionDirectory: join(framekitStateDirectory, "sessions"),
   sessionChangeSource: createCanonicalSessionChangeSource(() => runtime.inspectProject()),
   materializationDirectory: join(framekitStateDirectory, "materializations"),

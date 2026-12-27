@@ -1289,6 +1289,10 @@ test("resume checks durable intent before any native operation", async t => {
       assert.deepEqual(response._meta?.["framekit/delivery"], result.deliveryGuidance);
       return result;
     };
+    for (let i = 0; i < 2; i++) {
+      const status = JSON.parse(textFrom(await client.callTool({ name: "artifact.publish.status", arguments: { jobId: job.jobId } })));
+      assert.deepEqual(status.handoffEvidence, { import: "verified", open: "observed", readback: "verified" });
+    }
     for (const name of ["editor.native.handoff.readiness", "connection.status"]) {
       calls.length = 0;
       const result = await read({ resume }, name);

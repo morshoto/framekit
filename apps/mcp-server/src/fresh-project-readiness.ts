@@ -37,6 +37,7 @@ export async function inspectHandoffHost(options: McpServerOptions, approved?: b
   const consoleState = await consoleStatus();
   if (consoleState !== "unlocked") return { consoleState };
   const host = await inspect();
+  if (host === "running") return { consoleState, host, launch: "already-running" as const };
   if (host !== "stopped" || !approved || !options.launchHost
     || await inspectFreshLibraryDestination(path) !== "ready") return { consoleState, host };
 
@@ -47,7 +48,8 @@ export async function inspectHandoffHost(options: McpServerOptions, approved?: b
   if (await recoveryBlocked(options)) return { retained: true };
   const afterLaunch = await consoleStatus();
   if (afterLaunch !== "unlocked") return { consoleState: afterLaunch };
-  return { consoleState: afterLaunch, host: launched ? await inspect() : "unknown" as const };
+  const current = launched ? await inspect() : "unknown";
+  return { consoleState: afterLaunch, host: current, launch: current === "running" ? "requested-running" as const : "unconfirmed" as const };
 }
 
 const hostActions = {
@@ -66,6 +68,7 @@ export async function freshProjectReadiness(
   local: Awaited<ReturnType<typeof localCapabilities>>,
   host?: Host,
   inspected?: boolean,
+  launch?: "already-running" | "requested-running" | "unconfirmed",
 ) {
   const publisher = options.projectPublisher;
   const configured = publisher?.inspectReadiness?.();
@@ -109,6 +112,7 @@ export async function freshProjectReadiness(
       recovery: !!options.canonicalRecovery?.inspectNativeRecoveryEvidence,
       jobInspection: jobCapability(publisher?.loadPublishJob ? "unspecified" : "unavailable"),
     }),
+    ...(launch ? { launch } : {}),
     buildAlignment,
     requiresPreparedArtifact: ["artifactDigest", "sourceTransactionId", "sourceMediaDigests", "targetLibraryUid"],
   };

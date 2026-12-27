@@ -1374,6 +1374,15 @@ with `confirmLaunch: true`. Launch does not authorize import. For
 without the launch flag. For `hostUnknown`, check the installation and host
 state. Confirm the loaded build and baseline before proceeding.
 
+Fresh readiness reports `launch` as `already-running`, `requested-running` or
+`unconfirmed` when observed. A launch request alone cannot establish delivery.
+For a reviewed new library, Framekit brings Final Cut forward and checks the
+running build, permissions and active or empty baseline again before import.
+Headless publish responses report `handoffEvidence` for import, opening and
+XML readback separately. A dispatched request can still leave the old project
+active. Only verified readback confirms the approved edit. Status and receipt
+observations describe past events and cannot establish current foreground focus.
+
 For an existing headless handoff, start with the exact `resume` object saved
 from `artifact.publish.preview`. Pass it alone as `{ "resume": … }` to either
 readiness tool before connecting. A `historical` receipt describes the previous
