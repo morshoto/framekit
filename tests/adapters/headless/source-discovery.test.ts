@@ -445,6 +445,7 @@ test("motion windows clamp endpoints, retain a flash without false sampling gaps
   const full = await read(1, 1);
   assert.equal(full.samples.length, 12);
   assert.deepEqual(full.gaps, []);
+  assert.ok(full.playback);
   const flash = full.samples.find(item => item.seconds === 1)!;
   assert.notEqual(flash.data, full.samples[0]!.data);
   assert.equal(flash.side, "after");

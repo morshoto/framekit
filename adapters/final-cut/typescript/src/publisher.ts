@@ -189,6 +189,7 @@ export function parseFinalCutProjectPublishRoute(
 export interface ImportedProjectOpener {
   preflight(): Promise<void>;
   activate(): Promise<void>;
+  assertForeground?(): Promise<void>;
   completeImport?(artifactPath: string, destination: string, observeOnly: boolean): Promise<boolean | "awaiting-user">;
   open(request: FinalCutProjectPublishTargetBinding & { projectName: string }, checkOwnership?: () => Promise<void>): Promise<void>;
 }
@@ -931,7 +932,9 @@ export class FinalCutProjectPublisher {
     for (;;) {
       await checkOwnership?.();
       const live = await readPublishBaseline(this.liveState!, path, false);
-      if (live.project && live.sequence && isImportedProject(live, identity, before, bound)) return bound;
+      if (live.project && live.sequence && isImportedProject(live, identity, before, bound)) {
+        return bound;
+      }
       if (live.project?.id !== before.project?.id || live.sequence?.id !== before.sequence?.id) {
         throw new Error("FINAL_CUT_PUBLISH_TARGET_MISMATCH: unexpected active timeline during opening");
       }
@@ -999,10 +1002,22 @@ export class FinalCutProjectPublisher {
       await validateTargetLibraryPath(targetLibraryPath, Boolean(this.documentDelivery));
       if (reviewed && publishJob) {
         await this.checkImportReview(publishJob, source);
-        await this.projectOpener!.preflight();
+        const opener = this.projectOpener!;
+        if (opener.assertForeground) await opener.activate();
+        await opener.preflight();
+        if (opener.assertForeground) {
+          await assertSourceMediaUnchanged(sourceMediaDigests);
+          await opener.assertForeground();
+        }
         await validateTargetLibraryPath(reviewed.path, true);
         if (hash(await readFile(importedPath, "utf8")) !== request.artifactDigest) {
           throw new Error("PUBLISH_SOURCE_CHANGED: staged XML differs from the approved artifact");
+        }
+        if (opener.assertForeground) {
+          const current = await readPublishBaseline(this.liveState, targetLibraryPath, false);
+          if (current.project?.id !== beforeLive.project?.id || current.sequence?.id !== beforeLive.sequence?.id) {
+            throw new Error("PUBLISH_BASELINE_MISMATCH: active timeline changed during activation");
+          }
         }
       }
       if (route === "headed-apple-event") {
@@ -1067,6 +1082,9 @@ export class FinalCutProjectPublisher {
         // A catalog match or a successful open request cannot establish continuing ownership.
         await checkOwnership?.();
         publishJob.observedTarget = structuredClone(opened);
+        // A later focus loss must not erase the uniquely matched active timeline.
+        this.persistPublishJob(publishJob);
+        await this.projectOpener.assertForeground?.();
       }
       if (!request.confirmVerification) return undefined;
       const verifiedTarget = await waitForImportedProject(
@@ -1350,6 +1368,13 @@ export class FinalCutProjectPublisher {
     }
     const assertActiveTarget = async (phase: string): Promise<void> => {
       await checkOwnership?.();
+      if (this.projectOpener?.assertForeground) {
+        const current = await this.targetBinding!(targetBinding.libraryPath, identity);
+        if (!isDeepStrictEqual(current, targetBinding)) {
+          throw new Error(`FINAL_CUT_PUBLISH_TARGET_MISMATCH: catalog binding changed ${phase}`);
+        }
+        await this.projectOpener.assertForeground();
+      }
       const live = await readLiveState(this.liveState!, phase);
       if (live.project?.id !== targetBinding.projectId
         || live.sequence?.id !== targetBinding.sequenceId
@@ -1629,6 +1654,9 @@ async function waitForImportedProject(
   let latestBinding: FinalCutProjectPublishTargetBinding | undefined;
   do {
     await checkOwnership?.();
+    // A catalog observation cannot validate an active sequence from an earlier poll.
+    latest = undefined;
+    latestBinding = undefined;
     try {
       latest = await readLiveState(liveState, "after import");
       lastError = undefined;

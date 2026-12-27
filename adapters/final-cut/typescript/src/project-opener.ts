@@ -23,24 +23,36 @@ async function run(args: string[]): Promise<string> {
 export function createImportedProjectOpener(
   catalog: Pick<FinalCutLibraryInspectionProvider, "resolveOpeningNames" | "inspect">,
   perform: (args: string[]) => Promise<void | string> = run,
+  assertEligible?: () => Promise<void>,
 ): ImportedProjectOpener {
   return {
     async preflight() {
+      await assertEligible?.();
       const result = await catalog.inspect();
       if (result.status === "error" || result.status === "unavailable") {
         throw new Error(result.error.code + ": check Final Cut Automation permission. " + result.error.message);
       }
       await perform(["preflight"]);
     },
-    async activate() { await perform(["activate"]); },
+    async activate() {
+      await assertEligible?.();
+      await perform(["activate"]);
+    },
+    async assertForeground() {
+      await assertEligible?.();
+      await perform(["foreground"]);
+    },
     async completeImport(artifactPath, destination, observeOnly) {
+      await assertEligible?.();
       const result = await perform([observeOnly ? "observe" : "import", artifactPath, destination]);
       if (!observeOnly && result === "awaiting-user") return result;
       if (result !== "saved" && result !== "idle") throw new Error("FINAL_CUT_IMPORT_BLOCKED: missing dialog result");
       return result === "saved";
     },
     async open(target, checkOwnership) {
+      await assertEligible?.();
       const { library, event, project } = await catalog.resolveOpeningNames(target);
+      await assertEligible?.();
       await checkOwnership?.();
       await perform(["open", library, event, project]);
     },
@@ -163,6 +175,13 @@ func checkWindows() -> [AXUIElement] {
         }
     }
     return windows
+}
+if mode == "foreground" {
+    guard app.isActive, !app.isHidden, let focused = value(root,"AXFocusedWindow"),
+          CFGetTypeID(focused) == AXUIElementGetTypeID(),
+          value(focused as! AXUIElement,"AXMinimized") as? Bool == false else { stop("missing visible foreground window") }
+    _ = checkWindows()
+    exit(0)
 }
 if mode == "preflight" { _ = checkWindows(); exit(0) }
 if mode == "import" || mode == "observe" {

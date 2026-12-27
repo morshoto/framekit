@@ -247,7 +247,7 @@ it("documents guided rough-cut examples and shared approval requirements", async
   assert.deepEqual(frameReviewSchema.parse(example.arguments.frameReview).actions, ["grind", "pour"]);
   for (const locale of ["en", "ja"] as const) {
     const page = renderMcpToolsMdx([preview, planner], locale);
-    for (const token of ["indexOnly", "positions", "candidateId", "indexId", "storyboardCursor", "targetSeconds", "observation", "reviewProposal", "frameReview", "nextCursor"]) {
+    for (const token of ["optionalActions", "excludedLabels", "maxShots", "durationMet", "sourceMotion", "indexOnly", "positions", "candidateId", "indexId", "storyboardCursor", "targetSeconds", "observation", "observations", "batchId", "reviewProposal", "frameReview", "nextCursor"]) {
       assert.ok(page.includes(token), token);
     }
   }

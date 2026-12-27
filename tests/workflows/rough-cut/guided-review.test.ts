@@ -10,7 +10,7 @@ import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
-async function fresh(t: TestContext, sharing = "agent", external = false, brief = "pour", count?: number | "vfr") {
+async function fresh(t: TestContext, sharing = "agent", external = false, brief = "pour", count?: number | "vfr", multiple = false) {
   const dir = await mkdtemp(join(tmpdir(), "guided-review-"));
   t.after(() => rm(dir, { force: true, recursive: true }));
   const source = join(dir, count === "vfr" ? "unrelated.mkv" : "unrelated.mp4");
@@ -18,7 +18,7 @@ async function fresh(t: TestContext, sharing = "agent", external = false, brief 
   await writeFile(provider, `#!/bin/sh
 cat >/dev/null
 echo run >> "$HOME/calls"
-echo '{"observedRange":{"start":0,"end":60},"scenes":[{"id":"late","start":58,"end":59,"label":"pour","confidence":0.8}],"subjects":[],"keyframes":[]}'
+echo '{"observedRange":{"start":0,"end":60},"scenes":[{"id":"late","start":58,"end":59,"label":"pour","confidence":0.8}${multiple ? ',{"id":"long","start":10,"end":15,"label":"pour","confidence":0.7},{"id":"bad","start":20,"end":21,"label":"reset","confidence":0.9}' : ''}],"subjects":[],"keyframes":[]}'
 `, { mode: 0o755 });
   await promisify(execFile)(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-f", "lavfi", "-i",
     `color=black:s=96x64:r=10:d=${typeof count === "number" && count ? count / 10 : 60}`, "-vf", count === "vfr" ? "select='lt(n,10)+not(mod(n,2))'" : count ? "drawbox=color=white:t=fill:enable=mod(n\\,2)" : "drawbox=color=white:t=fill:enable='mod(n,2)*lt(n,40)+eq(n,598)'",
@@ -29,7 +29,7 @@ echo '{"observedRange":{"start":0,"end":60},"scenes":[{"id":"late","start":58,"e
 case " $* " in *" image2pipe "*|*" rawvideo "*) exit 1;; esac
 exec "${process.env.FFMPEG_BIN || "ffmpeg"}" "$@"
 `, { mode: 0o700 });
-  const transport = new StdioClientTransport({
+  const transportForReview = () => new StdioClientTransport({
     command: process.execPath, args: process.env.FRAMEKIT_TEST_MCP_ENTRYPOINT
       ? [process.env.FRAMEKIT_TEST_MCP_ENTRYPOINT] : ["--import", "tsx", "apps/mcp-server/src/main.ts"],
     env: { PATH: process.env.PATH!, HOME: dir, FRAMEKIT_STATE_DIR: join(dir, "state"),
@@ -39,9 +39,14 @@ exec "${process.env.FFMPEG_BIN || "ffmpeg"}" "$@"
         FRAMEKIT_VISUAL_ANALYZER_VERSION: "1", FRAMEKIT_VISUAL_ANALYZER_MODEL_ID: "fixture" } : {}) },
     stderr: "pipe",
   });
-  const client = new Client({ name: "guided-review", version: "1" });
-  await client.connect(transport);
-  t.after(async () => { await client.close(); await transport.close(); });
+  const connect = async () => {
+    const client = new Client({ name: "guided-review", version: "1" });
+    await client.connect(transportForReview());
+    return client;
+  };
+  let client = await connect();
+  const restart = async () => { await client.close(); client = await connect(); };
+  t.after(() => client.close());
   const call = async (name: string, args: Record<string, unknown>) => {
     const result = await client.callTool({ name, arguments: args });
     const [first, ...images] = result.content as Array<{ text?: string; type: string; data?: string }>;
@@ -55,7 +60,7 @@ exec "${process.env.FFMPEG_BIN || "ffmpeg"}" "$@"
   const base = { expectedRevision: plan.revision, mediaId: plan.shots[0].sourceIdentity.mediaId, actions: ["pour", "serve"] };
   const review = (fields: Record<string, unknown> = {}) =>
     call("rough-cut.plan", { projectId, frameReview: { ...base, ...fields } });
-  return { preview, review, source, dir, call, projectId, base, client };
+  return { preview, review, source, dir, call, projectId, base, client, restart };
 }
 
 test("installed discovery separates the running build, images, signals and semantic providers", async t => {
@@ -587,6 +592,93 @@ test("oversized footage paginates all sampled candidates and retains coverage ga
   assert.equal(new Set(ids).size, first.total);
 });
 
+test("batch discovery separates submission, replay and image retrieval", async t => {
+  const { client, review, base, projectId } = await fresh(t);
+  const schema = (await client.listTools()).tools.find(tool => tool.name === "rough-cut.plan")!.inputSchema;
+  const validate = new Ajv2020({ strict: false, validateFormats: false }).compile(schema);
+  const valid = (fields: Record<string, unknown>) => validate({ projectId, frameReview: { ...base, ...fields } });
+  const digest = "a".repeat(64);
+  const batchId = "sha256:" + digest;
+  const observations = [{ pageId: batchId, frameId: batchId, sourceDigest: digest,
+    start: 0, end: 1, kind: "unknown", confidence: null }];
+  assert.ok(valid({ observations, maxShots: 1 }));
+  assert.ok(valid({ batchId, replan: true, maxShots: 1 }));
+  assert.ok(valid({ replan: true }));
+  for (const fields of [{ batchId }, { maxShots: 1 }, { observations, replan: true },
+    { observations, batchId }, { observations, indexOnly: true }, { observations, targetSeconds: 0 },
+    { observations, positions: [{ targetSeconds: 0 }] }, { batchId, replan: true, targetSeconds: 0 },
+    { observations, observation: observations[0] }, { observations, cursor: crypto.randomUUID() }]) {
+    assert.equal(valid(fields), false, Object.keys(fields).join(", "));
+    await assert.rejects(review(fields), /INPUT_INVALID/);
+  }
+});
+
+test("batch observations from index and exact seeks explain every decision without editing", async t => {
+  const { review, call, base, projectId, source, dir, restart } = await fresh(t);
+  const index = await review({ indexOnly: true });
+  const positions = [{ candidateId: index.candidates[0].id, indexId: index.indexId },
+    { targetSeconds: 30.05 }, { targetSeconds: 40.05 }];
+  const { results, sourceDigest } = await review({ positions });
+  const item = (i: number) => {
+    const { pageId, id: frameId, start, end, seek } = results[i];
+    return { pageId, frameId, start, end, sourceDigest, targetSeconds: seek.targetSeconds };
+  };
+  const pour = { ...item(0), kind: "interpretation", label: "pour", confidence: 0.75 };
+  const serve = { ...item(1), kind: "interpretation", label: "serve", confidence: 0.9 };
+  const unknown = { ...item(2), kind: "unknown", confidence: null };
+  const observations = [pour, pour, { ...pour, label: "grind" }, { ...pour, mediaId: "other" },
+    { ...serve, targetSeconds: 30 }, unknown, { ...serve, end: serve.end + 1 }, serve];
+  const result = await review({ observations });
+  assert.deepEqual(result.decisions.map((item: any) => item.decision), [
+    "selected", "redundant", "contradiction", "wrong_media", "seek_mismatch", "insufficient_context", "invalid", "selected",
+  ]);
+  assert.deepEqual(result.decisions[7].relatedCandidateIds, [serve.frameId]);
+  assert.equal(result.decisions[7].targetSeconds, 30.05);
+  assert.equal(result.mediaId, base.mediaId);
+  assert.equal(result.sourceDigest, sourceDigest);
+  assert.equal(result.surroundingReview.find((row: any) => row.id === result.decisions[5].id).arguments.sourceMotion.centerSeconds, 40.05);
+  assert.equal(result.surroundingReview.find((row: any) => row.id === result.decisions[7].id).arguments.sourceMotion.centerSeconds, 30.05);
+  assert.equal(result.surroundingReview.length, 3);
+  for (const followUp of result.surroundingReview) {
+    const motion = await call(followUp.tool, followUp.arguments);
+    assert.equal(motion.mediaId, base.mediaId);
+    assert.deepEqual(motion.revision, base.expectedRevision);
+    assert.ok(motion.samples.length > 0);
+  }
+  await assert.rejects(review({ observations: [{ ...pour, frameId: "not-an-issued-id" }] }), /INPUT_INVALID/);
+  assert.equal(result.shots.length, 2);
+  assert.ok(Math.abs(result.reviewedDurationSeconds - 0.2) < 1e-8);
+  assert.deepEqual((await review({ observations })).decisions, result.decisions);
+  await review({ targetSeconds: 12 });
+  const resume = { replan: true, batchId: result.batchId };
+  await restart();
+  const resumed = await review(resume);
+  assert.deepEqual(resumed.decisions, result.decisions);
+  assert.equal((await review({ ...resume, maxShots: 1 })).decisions[7].decision, "budget");
+  const none = await review({ ...resume, actions: ["grind"] });
+  assert.equal(none.reviewProposal, undefined);
+  assert.equal(none.decisions.length, 8);
+  assert.equal(none.decisions[0].decision, "excluded");
+  assert.equal(result.planDigest, undefined);
+  assert.deepEqual(result.revision, base.expectedRevision);
+  assert.doesNotMatch(JSON.stringify(result), /unrelated.mp4|guided-review-/);
+  await assert.rejects(review({ observations, indexOnly: true }), /VISUAL_INVALID|INPUT_INVALID/);
+  await assert.rejects(review({ observations, targetSeconds: 30.05 }), /VISUAL_INVALID|INPUT_INVALID/);
+  await assert.rejects(review({ observations, cursor: index.nextCursor ?? "1c67b677-4658-4832-bf04-9d83871819fe" }), /INVALID/);
+  await assert.rejects(review({ observations: Array(13).fill(pour) }), /INPUT_INVALID/);
+  await assert.rejects(review({ observations: [{ ...pour, approved: true }] }), /INPUT_INVALID/);
+  const render = { outputPath: join(dir, "batch.mp4"), format: "mp4", width: 96, height: 64,
+    frameRate: { value: "10", timescale: "1" } };
+  const preview = await call("headless.rough-cut.preview", { reviewProposal: resumed.reviewProposal, render });
+  assert.deepEqual(preview.plan.observationDiagnostics.decisions, result.decisions);
+  const replay = await call("headless.rough-cut.preview", { projectId, sequenceId: preview.sequenceId, plan: preview.plan, render });
+  assert.deepEqual(replay.plan, preview.plan);
+  assert.deepEqual((await call("headless.project.inspect", { projectId })).timeline.revision, base.expectedRevision);
+  assert.ok(!(await readdir(dir)).includes("batch.mp4"));
+  await writeFile(source, "replacement");
+  await assert.rejects(review(resume), /MEDIA_CHANGED|VISUAL_STALE/);
+});
+
 test("source motion follows moving footage without edits or automatic sharing", async t => {
   const { dir, projectId, base, call } = await fresh(t, "local-review");
   const open = () => call("headless.project.open", { projectId });
@@ -674,4 +766,79 @@ test("guided diagnostics survive full preview and revised cuts need fresh approv
   await writeFile(source, "replaced");
   await assert.rejects(replay({}), /SOURCE|MEDIA/);
   assert.ok(!(await readdir(dir)).includes("review.mp4"));
+});
+
+test("five-second policy selects supported takes and replays the complete plan", async t => {
+  const { call, dir, source, projectId, preview, base } = await fresh(t, "agent", true, "pour", undefined, true);
+  const policy = { targetSeconds: 5, maxShots: 1, excludedLabels: ["reset"], optionalActions: ["serve"] };
+  const actions = ["serve", "pour", "reset"];
+  const result = await call("rough-cut.plan", { projectId, visualReview: { mediaIds: [base.mediaId], actions, ...policy } });
+  assert.deepEqual(result.policy, policy);
+  assert.equal(result.durationMet, true);
+  assert.deepEqual(result.excludedActions, ["reset"]);
+  assert.deepEqual(result.missingActions, ["serve", "reset"]);
+  assert.equal(result.plan.shots[0].range.start, 10);
+  assert.equal(result.alternatives.length, 1);
+  const render = { outputPath: join(dir, "again.mp4"), format: "mp4", width: 96, height: 64, frameRate: { value: "10", timescale: "1" } };
+  const replay = await call("headless.rough-cut.preview", { projectId, sequenceId: preview.sequenceId, plan: result.plan, render });
+  assert.deepEqual(replay.plan, result.plan);
+  const guided = await call("headless.rough-cut.preview", { guided: { name: "Policy", brief: "pour", sources: [source],
+    fps: 10, width: 96, height: 64, actions, ...policy, videoPath: join(dir, "other.mp4"), xmlPath: join(dir, "other.fcpxml") } });
+  assert.deepEqual(guided.policy, policy);
+  assert.equal(guided.plan.shots.length, 1);
+  assert.equal(guided.plan.shots[0].range.start, 10);
+  assert.equal(guided.durationMet, true);
+});
+
+test("sparse observations require independent playback confirmation for timing", async t => {
+  const { call, review, base, projectId, dir, source } = await fresh(t);
+  const policy = { targetSeconds: 5, maxShots: 1, optionalActions: ["serve"], excludedLabels: ["reset"] };
+  const actions = ["serve", "pour", "reset"];
+  const guided = await call("headless.rough-cut.preview", { guided: { name: "Sparse", brief: "pour", sources: [source],
+    fps: 10, width: 96, height: 64, actions, ...policy, videoPath: join(dir, "other.mp4"), xmlPath: join(dir, "other.fcpxml") } });
+  assert.equal(guided.durationMet, false);
+  assert.equal(guided.plan.shots.length, 0);
+  assert.deepEqual(guided.analysis[0].review.arguments.frameReview.policy, policy);
+  const { results, sourceDigest } = await review({ positions: [1, 3, 5, 7].map(targetSeconds => ({ targetSeconds })) });
+  const observations = results.map(({ pageId, id, start, end, seek }: any, index: number) => ({
+    pageId, frameId: id, start, end, targetSeconds: seek.targetSeconds, sourceDigest,
+    kind: "interpretation", label: ["serve", "pour", "reset", "pour"][index], confidence: 0.9,
+  }));
+  const sparse = await review({ observations, actions, policy });
+  assert.deepEqual(sparse.decisions.map((row: any) => row.decision), ["budget", "selected", "excluded", "redundant"]);
+  assert.ok(Math.abs(sparse.reviewedDurationSeconds - 0.1) < 1e-8);
+  assert.equal(sparse.durationMet, false);
+  assert.match(sparse.warnings.join(" "), /requested 5s/);
+  const motion = await call("rough-cut.plan", { projectId, sourceMotion: { mediaId: base.mediaId,
+    expectedRevision: base.expectedRevision, centerSeconds: 7, radiusSeconds: 1 } });
+  const resume = { actions, policy, batchId: sparse.batchId, replan: true };
+  const timing = { playbackId: motion.playback.id, frameId: observations[3].frameId, confirmed: true };
+  await assert.rejects(review({ ...resume, timing: [{ ...timing, frameId: observations[1].frameId }] }), /VISUAL_INVALID/);
+  const timed = await review({ ...resume, timing: [timing] });
+  assert.equal(timed.reviewedDurationSeconds, 2);
+  assert.equal(timed.durationMet, false);
+  assert.equal(timed.decisions[3].decision, "selected");
+  assert.equal(timed.shots[0].range.start, 6);
+  assert.equal(timed.shots[0].range.end, 8);
+  const render = { outputPath: join(dir, "timed.mp4"), format: "mp4", width: 96, height: 64, frameRate: { value: "10", timescale: "1" } };
+  const preview = await call("headless.rough-cut.preview", { reviewProposal: timed.reviewProposal, render });
+  const replay = await call("headless.rough-cut.preview", { projectId, sequenceId: preview.sequenceId, plan: preview.plan, render });
+  assert.deepEqual(replay.plan, preview.plan);
+});
+
+test("timing discovery requires batch replay and one shot limit", async t => {
+  const { client, review, base, projectId } = await fresh(t);
+  const schema = (await client.listTools()).tools.find(tool => tool.name === "rough-cut.plan")!.inputSchema;
+  const validate = new Ajv2020({ strict: false, validateFormats: false }).compile(schema);
+  const valid = (fields: Record<string, unknown>) => validate({ projectId, frameReview: { ...base, ...fields } });
+  const batchId = "sha256:" + "a".repeat(64);
+  const timing = [{ frameId: batchId, playbackId: crypto.randomUUID(), confirmed: true }];
+  const policy = { targetSeconds: 5, maxShots: 2 };
+  assert.ok(valid({ batchId, replan: true, timing, policy }));
+  assert.ok(valid({ targetSeconds: 1, policy }));
+  assert.ok(valid({ batchId, replan: true, maxShots: 2, policy: { targetSeconds: 5 } }));
+  for (const fields of [{ timing }, { timing, replan: true }, { batchId, replan: true, maxShots: 1, policy }]) {
+    assert.equal(valid(fields), false, Object.keys(fields).join(", "));
+    await assert.rejects(review(fields), /INPUT_INVALID/);
+  }
 });
