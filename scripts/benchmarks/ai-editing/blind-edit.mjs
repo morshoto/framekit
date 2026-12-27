@@ -44,6 +44,8 @@ export function scoreEdit(key, frames, plan, review) {
     if (selections.slice(0, index).some(span => overlaps(span, shot))) failures.add("replay");
     duration += end - start;
     if (!evidence.length) failures.add("unlabeled");
+    // Editing can reorder shots, but playback within a shot runs forward.
+    let previousFrame = -1;
     for (const [i, item] of evidence.entries()) {
       const target = key.required[next++];
       const frame = ledger.get(item.id);
@@ -52,6 +54,8 @@ export function scoreEdit(key, frames, plan, review) {
         failures.add("action-evidence");
         continue;
       }
+      if (frame.frame < previousFrame) failures.add("playback-order");
+      previousFrame = frame.frame;
       const covered = Math.min(end, target.end) - Math.max(start, target.start);
       if (covered < 0.8 * (target.end - target.start)) failures.add("coverage");
       if ((i === 0 && Math.abs(start - target.start) > 2) ||
