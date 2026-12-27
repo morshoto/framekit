@@ -39,6 +39,7 @@ export function compileWorker(t) {
 export async function recoveryTrial(worker, route, fault, mode = 'service', change) {
   const root = mkdtempSync(join(tmpdir(), 'reconnect-'));
   const original = firstLightII(route);
+  const durable = mode !== 'in-process';
   const key = value => digest(JSON.stringify(value));
   const approved = key(original);
   const requested = change ? key({ ...original, [change]: 'changed' }) : approved;
@@ -48,7 +49,7 @@ export async function recoveryTrial(worker, route, fault, mode = 'service', chan
     { cwd: root, stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', timeout: 10000 }).trim();
   try {
     writeFileSync(queue, '');
-    if (mode === 'service') assert.equal(command('approve', approved), 'approved');
+    if (durable) assert.equal(command('approve', approved), 'approved');
     const child = spawn(worker, [mode, 'run', requested, fault], { cwd: root, timeout: 15000 });
     const done = once(child, 'close');
     const [first] = await once(child.stdout, 'data');
@@ -58,7 +59,7 @@ export async function recoveryTrial(worker, route, fault, mode = 'service', chan
     child.stdin.end(fault === 'disconnect' || change ? undefined : 'continue\n');
     const [code, signal] = await done;
     assert.equal(signal, null);
-    assert.equal(code, mode === 'in-process' && fault === 'disconnect' ? 71 :
+    assert.equal(code, mode !== 'service' && fault === 'disconnect' ? 71 :
       fault === 'before' ? 72 : fault === 'after' ? 73 : 0);
 
     const receiver = makeReceiver(original.destination, original.revision);
@@ -74,18 +75,27 @@ export async function recoveryTrial(worker, route, fault, mode = 'service', chan
     const beforeReconnect = effects();
     if (fault === 'corrupt') writeFileSync(join(root, 'attempt.db'), 'invalid');
     const observation = command('inspect');
-    const retry = mode === 'service' ? command('run') : 'unavailable';
+    const foreignObservation = command('inspect', key({ ...original, observer: 'another-client' }));
+    const retry = durable ? command('run') : 'unavailable';
     if (fault === 'delayed') deliver();
     if (fault === 'legacy') {
       receiver.focusSave();
       receiver.apply('return', 'legacy');
     }
     const stage = command('inspect');
+    const evidence = receiver.observe().trace;
+    const warnings = ['simulation-only'];
+    if (receiver.observe().prior.length) warnings.push('external-writer');
+    if (stage !== 'acknowledged') warnings.push('outcome-uncertain');
+    if (beforeReconnect !== effects()) warnings.push('late-effect');
     return {
       route, mode, fault, job: original.job, attempt: original.attempt, build: original.build,
       target: original.destination, binding: approved, stage, observation, retry, beforeReconnect,
       sends: events().length, effects: effects(), unrelatedIntact: receiver.observe().unrelatedIntact,
-      evidence: receiver.observe().trace, elapsedMs: Math.round(performance.now() - started),
+      evidence, foreignObservation, warnings, interventions: 0,
+      trace: ['approved', claim, ...events().map(() => 'provider-queued'), 'reconnect', observation, retry],
+      focusSensitiveActions: evidence.filter(e => e.kind === 'insert-selection').length,
+      elapsedMs: Math.round(performance.now() - started),
       handback: 'blocked', nativeEligible: false, unknowns: ['receiver terminality', 'writer exclusion', 'timeline readback'],
     };
   } finally { rmSync(root, { recursive: true, force: true }); }

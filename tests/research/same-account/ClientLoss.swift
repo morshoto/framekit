@@ -51,9 +51,9 @@ else { stop("blocked") }
 // The conditional update has committed before this barrier. A client closes
 // its pipe here. Only the separate service can finish already approved work.
 FileHandle.standardOutput.write(Data("claimed\n".utf8))
-if readLine() == nil && ephemeral { _exit(71) }
+if readLine() == nil && mode != "service" { _exit(71) }
 if fault == "before" { _exit(72) }
-let queue = FileHandle(forWritingAtPath: "provider.queue")!
+guard let queue = FileHandle(forWritingAtPath: "provider.queue") else { stop("blocked") }
 queue.seekToEndOfFile()
 queue.write(Data((binding + "\n").utf8))
 queue.closeFile()
