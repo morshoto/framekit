@@ -3892,6 +3892,23 @@
       "network": "none"
     },
     {
+      "path": "tests/tooling/benchmarks/blind-edit.test.mjs",
+      "owner": "scripts/benchmarks",
+      "reviewed": true,
+      "tags": [
+        "unit"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "scripts/benchmarks"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/tooling/benchmarks/first-light.test.ts",
       "owner": "scripts/benchmarks",
       "reviewed": true,
