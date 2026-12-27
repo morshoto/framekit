@@ -6,9 +6,11 @@ import { planRoughCut } from "./rough-cut.js";
 /** Keep frames separate. A representative image cannot establish the duration of a hold. */
 export function planObservedActions(source: MediaSourceIdentity, revision: ContextRevision,
   observations: VisualObservation[], actions: readonly string[]) {
+  const normalize = (label: string) => label.trim().toLowerCase();
+  const requested = new Set(actions.map(normalize));
   const entries = observations.flatMap(observation => {
     if (observation.kind !== "interpretation" || !observation.confidence
-      || (actions.length && !actions.includes(observation.label))) return [];
+      || (requested.size && !requested.has(normalize(observation.label)))) return [];
     const { frameId: id, label, confidence, start, end, timebase, origin } = observation;
     const time = (ticks: number) => ({ value: String(BigInt(ticks) * BigInt(timebase.value)), timescale: timebase.timescale });
     const seconds = (ticks: number) => {
@@ -33,6 +35,13 @@ export function planObservedActions(source: MediaSourceIdentity, revision: Conte
     return { ...shot, observation: match.observation, matchedProperties: [match.observation.label],
       rationale: `Reviewer interpretation of one frame: ${match.observation.label}` };
   });
-  return { ...plan, shots, observations, missingActions: actions.filter(action => !shots.some(s => s.observation.label === action)),
+  const available = shots.map(shot => normalize(shot.observation.label));
+  const missingActions = actions.filter(action => {
+    const index = available.indexOf(normalize(action));
+    if (index < 0) return true;
+    available.splice(index, 1);
+    return false;
+  });
+  return { ...plan, shots, observations, missingActions,
     warnings: [...plan.warnings, "Interpretations require review. Source binding does not verify the label or approve an edit."] };
 }
