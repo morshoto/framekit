@@ -424,3 +424,26 @@ test("guided delivery freezes preferences and separates MP4, manual and automati
   assert.notEqual(blocked.next.action, "manual-handoff");
   assert.ok(blocked.next.instruction);
 });
+
+test("delivery stages distinguish dispatch, observed import, opening and matching readback", async () => {
+  const { publishProgress } = await import("../../../apps/mcp-server/src/guided-rough-cut.js");
+  const job = { jobId: "one", sourceTransactionId: "headless-rough-cut:one", state: "verification-pending",
+    nextAction: "confirm-verification", handoff: { automaticOpening: true }, targetLibraryPath: "fresh.fcpbundle",
+    sourcePath: "cut.fcpxml", artifactDigest: "a".repeat(64) };
+  const status = (extra: object) => publishProgress({ ...job, ...extra } as any, "one") as any;
+  const dispatch = { delivery: { status: "dispatched" } };
+  const observedTarget = { libraryPath: job.targetLibraryPath, libraryId: "l", eventId: "e", projectId: "p", sequenceId: "s" };
+  for (const extra of [{}, dispatch, { dispatchError: { code: "unknown" } }]) {
+    const result = status(extra);
+    assert.equal(result.deliveryProgress.lastVerifiedStage, "mp4-fcpxml");
+    assert.equal(result.deliveryProgress.nativeVerified, false);
+    assert.notEqual(result.next?.tool, "artifact.publish.execute");
+  }
+  const imported = status({ ...dispatch, error: { code: "FINAL_CUT_PUBLISH_OPEN_TIMEOUT" } });
+  assert.equal(imported.deliveryProgress.lastVerifiedStage, "import-observed");
+  const opened = status({ ...dispatch, observedTarget });
+  assert.equal(opened.deliveryProgress.lastVerifiedStage, "project-opened");
+  assert.equal(opened.deliveryProgress.nativeVerified, false);
+  assert.equal(opened.next.arguments.jobId, "one");
+  assert.throws(() => status({ ...dispatch, state: "verified", result: { verified: true } }), /PROOF_INVALID/);
+});

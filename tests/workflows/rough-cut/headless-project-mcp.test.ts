@@ -5978,7 +5978,17 @@ test("guided rough-cut discovers footage, follows brief order and binds optional
     assert.equal(local.status, "local-complete");
     assert.equal(local.next.tool, "artifact.publish.preview");
     const prepare = () => client.callTool({ name: local.next.tool, arguments: local.next.arguments });
+    const wrong = await client.callTool({ name: local.next.tool, arguments: {
+      ...local.next.arguments, targetLibraryPath: join(directory, "Other.fcpbundle"),
+    } });
+    assert.equal(wrong.isError, true);
     const prepared = payload(await prepare());
+    assert.equal(prepared.deliveryProgress.lastVerifiedStage, "mp4-fcpxml");
+    assert.equal(prepared.deliveryProgress.jobId, prepared.jobId);
+    assert.deepEqual(prepared.deliveryProgress.outputs, local.delivery.outputs);
+    assert.deepEqual(prepared.deliveryProgress.revision, local.delivery.revision);
+    const status = payload(await client.callTool({ name: "artifact.publish.status", arguments: { jobId: prepared.jobId } }));
+    assert.deepEqual(status.deliveryProgress, prepared.deliveryProgress);
     assert.equal(prepared.sourceProof.planDigest, review.planDigest);
     assert.equal(prepared.sourceProof.renderId, local.render.renderId);
     assert.equal(prepared.nativeVerified, false);
@@ -6007,7 +6017,13 @@ test("guided rough-cut discovers footage, follows brief order and binds optional
     try {
       const inspect = async () => payload(await restarted.client.callTool({ name: "editor.native.handoff.readiness",
         arguments: { resume: prepared.resume } }));
-      assert.equal((await inspect()).status, "historical");
+      const historical = await inspect();
+      assert.equal(historical.status, "historical");
+      assert.equal(historical.deliveryProgress.lastVerifiedStage, "verified");
+      assert.equal(historical.currentTargetVerified, false);
+      assert.deepEqual(historical.deliveryProgress.outputs, local.delivery.outputs);
+      assert.equal(historical.deliveryProgress.destination, "final-cut");
+      assert.equal(historical.deliveryProgress.jobId, prepared.jobId);
       await writeFile(path + ".writing", "another writer");
       assert.equal((await inspect()).deliveryGuidance.nextAction, "inspect");
       await unlink(path + ".writing");
