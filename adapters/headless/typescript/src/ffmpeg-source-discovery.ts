@@ -54,7 +54,7 @@ function ratio(text?: string) {
   return Number.isSafeInteger(n) && Number.isSafeInteger(d) && n > 0 && d > 0 ? n / d : 0;
 }
 
-function packetTiming(csv: string, origin: number, streamDuration?: number) {
+function packetTiming(csv: string, origin: number, streamDuration?: number, durations?: Map<number, number>) {
   const starts: number[] = [];
   let last = -Infinity;
   let length = 0;
@@ -62,6 +62,8 @@ function packetTiming(csv: string, origin: number, streamDuration?: number) {
     const pts = Number(row[1]);
     if (!Number.isSafeInteger(pts) || pts < origin) continue;
     starts.push(pts - origin);
+    const duration = Number(row[2]);
+    if (Number.isSafeInteger(duration) && duration > 0) durations?.set(pts, duration);
     if (pts > last) {
       last = pts;
       length = Number(row[2]);
@@ -106,7 +108,7 @@ function schedule(starts: number[], tick: number, budget: number) {
 
 // PNG payloads can contain arbitrary bytes. Follow chunk lengths, never scan
 // compressed data for a delimiter.
-function images(bytes: Buffer, limit: number) {
+export function images(bytes: Buffer, limit: number) {
   const result: Buffer[] = [];
   let offset = 0;
   while (offset < bytes.length) {
@@ -206,22 +208,7 @@ function summarize(samples: Sample[], sourceDigest: string, duration: number) {
   return { status, coverage: { frames: observed.size, ranges }, intervals, frames };
 }
 
-/** Headless local evidence only. Half-open ticks relative to the first video PTS. */
-export async function discoverSourceIntervals(source: MediaSourceIdentity, options: DiscoveryOptions = {}) {
-  if (options.visualCommand ?? process.env.FRAMEKIT_VISUAL_ANALYZER) {
-    throw new Error("EXTERNAL_PROVIDER_SELECTED: use the configured visual analyzer");
-  }
-  const maxFrames = options.maxFrames ?? frameLimit;
-  const timeout = options.timeoutMs ?? timeLimit;
-  if (!Number.isInteger(maxFrames) || maxFrames < 2 || maxFrames > frameLimit ||
-      !Number.isInteger(timeout) || timeout < 1 || timeout > timeLimit) throw new Error("INVALID_BUDGET");
-  const started = performance.now();
-  const deadline = AbortSignal.timeout(timeout);
-  const signal = options.signal ? AbortSignal.any([deadline, options.signal]) : deadline;
-  signal.throwIfAborted();
-  await verifyLocalMediaSource(source, signal);
-  const sourceDigest = source.sourceDigest!.replace(/^sha256:/, "");
-  const path = resolve(source.source);
+export async function probeVisualStream(path: string, options: DiscoveryOptions, signal: AbortSignal, durations?: Map<number, number>) {
   // A playlist would bind the digest of a manifest to images from other files.
   const input = ["-protocol_whitelist", "file", "-max_alloc", "67108864", "-format_whitelist",
     "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpegts,mpeg,flv,ogg,mxf,asf,wav,mp3,flac,aac"];
@@ -251,13 +238,33 @@ export async function discoverSourceIntervals(source: MediaSourceIdentity, optio
     });
     // Matroska can report the entire A/V duration on the video stream.
     const streamDuration = format?.format_name?.split(",").includes("matroska") ? undefined : video.duration_ts;
-    const timing = packetTiming(packets.stdout, video.start_pts ?? 0, streamDuration);
+    const timing = packetTiming(packets.stdout, video.start_pts ?? 0, streamDuration, durations);
     video.start_pts = timing.startPts;
     video.duration_ts = timing.duration;
     starts = timing.starts;
   }
   const metadata = { ...metadataFor(streams, video, Number(format?.duration)),
     containerStartMicros: Math.round(Number(format?.start_time ?? 0) * 1_000_000) };
+  return { input, video, starts, metadata, format };
+}
+
+/** Headless local evidence only. Half-open ticks relative to the first video PTS. */
+export async function discoverSourceIntervals(source: MediaSourceIdentity, options: DiscoveryOptions = {}) {
+  if (options.visualCommand ?? process.env.FRAMEKIT_VISUAL_ANALYZER) {
+    throw new Error("EXTERNAL_PROVIDER_SELECTED: use the configured visual analyzer");
+  }
+  const maxFrames = options.maxFrames ?? frameLimit;
+  const timeout = options.timeoutMs ?? timeLimit;
+  if (!Number.isInteger(maxFrames) || maxFrames < 2 || maxFrames > frameLimit ||
+      !Number.isInteger(timeout) || timeout < 1 || timeout > timeLimit) throw new Error("INVALID_BUDGET");
+  const started = performance.now();
+  const deadline = AbortSignal.timeout(timeout);
+  const signal = options.signal ? AbortSignal.any([deadline, options.signal]) : deadline;
+  signal.throwIfAborted();
+  await verifyLocalMediaSource(source, signal);
+  const sourceDigest = source.sourceDigest!.replace(/^sha256:/, "");
+  const path = resolve(source.source);
+  const { input, video, starts, metadata, format } = await probeVisualStream(path, options, signal);
   const provider = { backend: "ffmpeg", version: "unknown", policy: "local-visual-v1", maxFrames };
   const limitations = [
     "Motion is the largest normalized mean Y/U/V difference at interval entry. Flashes can resemble cuts.",

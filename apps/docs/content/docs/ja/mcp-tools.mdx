@@ -1,5 +1,5 @@
 {/* 出荷される MCP ツールスキーマと CLI コマンド定義から自動生成されています。更新するには `pnpm run docs:generate-reference` を実行してください。 */}
-{/* English SHA-256: 8011482c52fccd4b901e58c0f849e6390b89c7b56e845c1aabfaf116bb9bd18e */}
+{/* English SHA-256: 7a8ba6a0563aa9a7d6fac2187a7d45ecb92c68b444e55ae38e2f979a2ef68217 */}
 
 ## 利用可能な機能を調べる
 
@@ -3235,11 +3235,12 @@ Write and verify an MP4 or MOV from a placed headless timeline. Pin the inspecte
 
 ### `headless.render.frames`
 
-Return actual frames from a reverified headless render for visual review; this does not edit or render a video.
+Review actual frames or a short local motion excerpt from a reverified headless render without editing the project.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
 | `renderId` | `string` | はい | — |
+| `motion` | `object` | いいえ | Review a cut at centerSeconds with radiusSeconds up to 1, expectedRevision and artifactDigest from reverify observation.revision and observation.fileDigest. Returns ordered stills and separate local playback availability. |
 | `times` | `number[]` | いいえ | — |
 | `titleOffset` | `integer` | いいえ | — |
 | `titlePhase` | `"early" \| "middle" \| "late"` | いいえ | — |
@@ -3636,6 +3637,7 @@ Choose indexed search, projectId with visualReview for semantic labels, or proje
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
 | `projectId` | `string` | いいえ | — |
+| `sourceMotion` | `object` | いいえ | With projectId, review a registered mediaId at centerSeconds from first video PTS, radiusSeconds up to 1 and expectedRevision. Returns ordered stills and separate local playback availability. |
 | `frameReview` | `object` | いいえ | Follow nextCursor as cursor or resample targetSeconds. Use observation with issued frame bounds, then replan. Preview reviewProposal separately before approval. |
 | `visualReview` | `object` | いいえ | With projectId, rank timed visual labels on registered video. Pass the returned plan to headless.rough-cut.preview for frames. Select source frames with an exclusive endFrame. |
 | `query` | `string` | いいえ | — |
