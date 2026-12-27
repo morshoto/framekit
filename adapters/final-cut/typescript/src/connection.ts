@@ -126,6 +126,8 @@ export class FinalCutConnectionManager {
   private readonly sleep: (milliseconds: number) => Promise<void>;
   private status: FinalCutConnectionStatus;
   private attempt?: Promise<FinalCutConnectionStatus>;
+  private hostLaunch?: Promise<void>;
+  private awaitingManualExtension = false;
   private interval?: NodeJS.Timeout;
 
   public constructor(options: FinalCutConnectionOptions = {}) {
@@ -184,7 +186,18 @@ export class FinalCutConnectionManager {
 
   // Approval covers opening the host only. Never install, activate or restart the extension here.
   public async launchHost(): Promise<void> {
-    if (await this.inspectHost() === "stopped") await this.launchFinalCut();
+    this.hostLaunch ??= this.inspectHost().then(async host => {
+      if (host !== "stopped") return;
+      this.awaitingManualExtension = true;
+      try {
+        await this.launchFinalCut();
+      } catch (error) {
+        // The launcher can reject after handing off to macOS.
+        if (await this.inspectHost() === "stopped") this.awaitingManualExtension = false;
+        throw error;
+      }
+    }).finally(() => { this.hostLaunch = undefined; });
+    return this.hostLaunch;
   }
 
   public getStatus(): FinalCutConnectionStatus {
@@ -224,6 +237,11 @@ export class FinalCutConnectionManager {
       this.update({ state: "detecting", lastError: undefined });
       const existing = await this.tryProbe();
       this.update({ extensionInstalled: await pathExists(this.extensionInstallPath) });
+      if (this.awaitingManualExtension) {
+        if (!existing.result) return this.manualExtensionRequired();
+        this.awaitingManualExtension = false;
+        return this.ready(existing.result);
+      }
       if (existing.result && (this.existingSocketOnly || !this.installBeforeProbe)) return this.ready(existing.result);
       if (this.existingSocketOnly) {
         return this.fail("FINAL_CUT_EXISTING_SOCKET_UNAVAILABLE", `No existing Workflow Extension responds at ${this.socketPath}; automatic setup is disabled`, "needs-user-action");
@@ -246,6 +264,8 @@ export class FinalCutConnectionManager {
       }
 
       const editorDetected = await this.detectFinalCut();
+      // A background poll may have started before the approved host launch.
+      if (this.awaitingManualExtension) return this.manualExtensionRequired();
       this.update({ editorDetected });
       if (!editorDetected) {
         if (!allowEditorLaunch) {
@@ -269,6 +289,7 @@ export class FinalCutConnectionManager {
       }
 
       const installed = await pathExists(this.extensionInstallPath);
+      if (this.awaitingManualExtension) return this.manualExtensionRequired();
       this.update({ extensionInstalled: installed });
       const shouldInstall = !installed
         || (this.extensionSourcePath && resolve(this.extensionSourcePath) !== resolve(this.extensionInstallPath));
@@ -279,6 +300,7 @@ export class FinalCutConnectionManager {
       }
 
       const installedAfterSetup = await pathExists(this.extensionInstallPath);
+      if (this.awaitingManualExtension) return this.manualExtensionRequired();
       this.update({ extensionInstalled: installedAfterSetup });
       if (!installedAfterSetup) {
         return this.fail(
@@ -288,23 +310,28 @@ export class FinalCutConnectionManager {
         );
       }
       if (extensionChanged) await this.registerExtension();
+      if (this.awaitingManualExtension) return this.manualExtensionRequired();
 
       if (this.restartAfterInstall && extensionChanged && editorDetected) {
         this.update({ state: "restarting" });
         await this.restartFinalCut();
+        if (this.awaitingManualExtension) return this.manualExtensionRequired();
         this.update({ editorDetected: true });
       }
 
       this.update({ state: "launching" });
       await this.launchExtension();
+      if (this.awaitingManualExtension) return this.manualExtensionRequired();
       this.update({ state: "activating" });
       const deadline = Date.now() + this.startupTimeoutMs;
       await this.activateUntil(deadline);
+      if (this.awaitingManualExtension) return this.manualExtensionRequired();
       this.update({ state: "waiting-for-socket" });
 
       let nextActivationAt = Date.now() + this.activationRetryIntervalMs;
       while (Date.now() < deadline) {
         const result = await this.tryProbe();
+        if (this.awaitingManualExtension) return this.manualExtensionRequired();
         if (result.result) return this.ready(result.result);
         if (Date.now() >= nextActivationAt) {
           try {
@@ -353,6 +380,11 @@ export class FinalCutConnectionManager {
     return attempt;
   }
 
+  private manualExtensionRequired(): FinalCutConnectionStatus {
+    return this.fail("FINAL_CUT_EXISTING_SOCKET_UNAVAILABLE",
+      "Open the Workflow Extension in Final Cut Pro and repeat readiness", "needs-user-action");
+  }
+
   private ready(result: { identity: EditorIdentity; capabilities: RuntimeCapabilities }): FinalCutConnectionStatus {
     const capabilities = withCanonicalTimelineMode(withCapabilityFamilies(result.capabilities, {
       backend: result.identity.backend,
@@ -396,6 +428,7 @@ export class FinalCutConnectionManager {
   private async activateUntil(deadline: number): Promise<void> {
     let lastError: unknown;
     while (Date.now() < deadline) {
+      if (this.awaitingManualExtension) return;
       try {
         await this.activateWithDeadline(deadline);
         return;

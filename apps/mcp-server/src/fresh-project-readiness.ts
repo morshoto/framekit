@@ -120,6 +120,7 @@ export async function freshProjectReadiness(
       recovery: !!options.canonicalRecovery?.inspectNativeRecoveryEvidence,
       jobInspection: jobCapability(publisher?.loadPublishJob ? "unspecified" : "unavailable"),
     }),
+    ...(host && { host }),
     ...(launch ? { launch } : {}),
     buildAlignment,
     requiresPreparedArtifact: ["artifactDigest", "sourceTransactionId", "sourceMediaDigests", "targetLibraryUid"],

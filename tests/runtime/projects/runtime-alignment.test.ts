@@ -1038,6 +1038,8 @@ test("fresh handoff waits for approved launch and checks the loaded build before
     await writeFile(occupied, "");
     const invalid = await read({ targetLibraryPath: occupied, confirmLaunch: true });
     assert.equal(invalid.workflowCapabilities.operations.import.reason, "destination");
+    assert.equal(invalid.host, "stopped");
+    assert.doesNotMatch(JSON.stringify(invalid), /confirmLaunch/);
     assert.deepEqual(calls.splice(0), ["host"]);
     const stopped = await read();
     assert.deepEqual(calls.splice(0), ["host"]);

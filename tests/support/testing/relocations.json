@@ -3083,6 +3083,9 @@
       "\"English and Japanese examples distinguish source offers and editing outputs\""
     ],
     "tests/integration/connection.test.ts": [
+      "\"failed host launch clears suppression only when confirmed stopped\"",
+      "\"host launch during installation prevents subsequent extension setup\"",
+      "\"approved host launch keeps pending and later reconnects passive\"",
       "\"handoff launch only opens an installed stopped host and skips extension setup\"",
       "\"background reconnect checks recovery before probing the bridge\""
     ],
