@@ -3126,6 +3126,8 @@
     "tests/integration/runtime-alignment.test.ts": [
       "\"fresh handoff waits for approved launch and checks the loaded build before baseline\"",
       "\"launch reports a newly locked console or retained operation before probing the bridge\"",
+      "\"delivery discovery offers first-use choices without connecting and remembers only explicit selections\"",
+      "\"delivery probe skips non-Macs and separates installed from running\"",
       "\"headed handoff reports a stale bridge before reservation and resumes the same job\"",
       "\"handoff readiness rejects incomplete, substituted or mutable native identity before exposing a target\"",
       "\"fresh project readiness explains each gate without disclosing paths or dispatching\"",
