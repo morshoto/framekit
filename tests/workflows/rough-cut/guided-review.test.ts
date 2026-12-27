@@ -1,4 +1,5 @@
 import { FfmpegMediaMetadataProbe } from "@framekit/headless-renderer";
+import { Ajv2020 } from "ajv/dist/2020.js";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
@@ -48,7 +49,7 @@ echo '{"observedRange":{"start":0,"end":60},"scenes":[{"id":"late","start":58,"e
   const base = { expectedRevision: plan.revision, mediaId: plan.shots[0].sourceIdentity.mediaId, actions: ["pour", "serve"] };
   const review = (fields: Record<string, unknown> = {}) =>
     call("rough-cut.plan", { projectId, frameReview: { ...base, ...fields } });
-  return { preview, review, source, dir, call, projectId, base };
+  return { preview, review, source, dir, call, projectId, base, client };
 }
 
 test("fresh guided analysis uses configured evidence before proposing a cut", async t => {
@@ -141,6 +142,9 @@ test("issued frames resume through late action, retarget, replan and require a n
     render: { outputPath: join(dir, "review.mp4"), format: "mp4", width: 96, height: 64, frameRate: { value: "10", timescale: "1" } } });
   assert.equal(preview.storyboard.samples.length, 2);
   assert.equal(preview.plan.shots[0].range.start, 59.8);
+  const replay = await call("headless.rough-cut.preview", { projectId, sequenceId: preview.sequenceId,
+    plan: preview.plan, render: preview.outputIntent.render });
+  assert.deepEqual(replay.plan, preview.plan);
   assert.equal((await call("headless.rough-cut.execute", { planDigest: preview.planDigest, approved: false })).status, "cancelled");
   assert.deepEqual((await call("headless.project.inspect", { projectId })).timeline.revision, base.expectedRevision);
   assert.ok(!(await readdir(dir)).includes("review.mp4"));
@@ -368,13 +372,22 @@ exec "${process.env.FFMPEG_BIN || "ffmpeg"}" "$@"
 });
 
 test("guided diagnostics survive full preview and revised cuts need fresh approval", async t => {
-  const { preview, call, dir, source } = await fresh(t);
+  const { preview, call, dir, source, client } = await fresh(t);
   const { projectId, sequenceId, plan } = preview;
   assert.ok(plan.diagnostics && plan.candidateDiagnostics);
   const request = { projectId, sequenceId, plan,
     render: { outputPath: join(dir, "review.mp4"), format: "mp4", width: 96, height: 64, frameRate: { value: "10", timescale: "1" } } };
   const replay = (fields: Record<string, unknown>) =>
     call("headless.rough-cut.preview", { ...request, plan: { ...plan, ...fields } });
+  const tools = (await client.listTools()).tools;
+  const validator = new Ajv2020({ strict: false, validateFormats: false });
+  for (const name of ["headless.rough-cut.preview", "headless.rough-cut.execute"]) {
+    const schema = tools.find(tool => tool.name === name)!.inputSchema;
+    const validate = validator.compile(schema);
+    const input = name.endsWith("execute") ? { ...request, approved: false, planDigest: preview.planDigest } : request;
+    assert.ok(validate(input), JSON.stringify(validate.errors));
+    assert.equal(validate({ ...input, plan: { ...plan, diagnostics: { ...plan.diagnostics, approved: true } } }), false);
+  }
   const unchanged = await replay({});
   assert.deepEqual(unchanged.plan, plan);
   const shots = [{ ...plan.shots[0], range: { start: 3, end: 4 } }];
