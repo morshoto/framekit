@@ -80,7 +80,9 @@ export async function completedDelivery(executed: HeadlessRoughCutExecution, int
     }
   }
   const available = !!options.projectPublisher;
-  return { delivery: { ...delivery, state: available && choice.resolved ? "waiting-for-input" : "blocked",
+  const readinessCheck = { tool: "connection.status", arguments: { operation: "createFreshProject", targetLibraryPath },
+    instruction: "For a new job only, check readiness before dispatch. If stopped, obtain separate launch approval and follow the host guidance only when the installed schema supports confirmLaunch. Recheck the loaded build before import." };
+  return { delivery: { ...delivery, readinessCheck, state: available && choice.resolved ? "waiting-for-input" : "blocked",
     reason: available ? choice.reason : "publisherUnavailable" },
     next: { tool: available ? "artifact.publish.preview" : "editor.native.handoff.readiness",
       arguments: available ? { headlessExecutionId: executed.executionId, artifactPath: xml.path, targetLibraryPath }

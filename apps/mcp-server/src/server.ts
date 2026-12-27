@@ -2025,7 +2025,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   }>();
   const reviews = new Map<string, { request: HeadlessRoughCutRequest; choice?: Awaited<ReturnType<typeof resolveDelivery>> }>();
   registerValidatedTool(server, "headless.rough-cut.preview", {
-    description: "Start with guided for a brief and authorized footage. Use sources={projectId,expectedRevision,queries} for indexed project footage or an array of authorized local paths. Creates a fresh local project after source selection. Check analysis and missingActions. Review all shots, warnings, storyboard pages and outputs before approval. Or preview an existing digest-bound plan without changing its timeline.",
+    description: "Start with guided for a brief and authorized footage. Resolve connection.delivery before planning. Set destination to mp4, mp4-fcpxml or final-cut. Only assistance=manual requests linked files before dispatch. Review delivery.lastVerifiedStage and the exact target. Use sources={projectId,expectedRevision,queries} for indexed project footage or an array of authorized local paths. Creates a fresh local project after source selection. Check analysis and missingActions. Review all shots, warnings, storyboard pages and outputs before approval. Or preview an existing digest-bound plan without changing its timeline.",
     inputSchema: z.union([z.object({ guided: guidedSchema }).strict(), headlessRoughCutRequestSchema,
       headlessRoughCutRequestSchema.pick({ render: true, fcpxml: true }).extend({ reviewProposal: z.uuid() }).strict(),
       z.object({ reviewProposal: z.uuid(), guidedPlanDigest: z.string().regex(/^[a-f0-9]{64}$/)
@@ -2052,7 +2052,12 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
         if (selected.choice.resolved) {
           const readiness = await inspectRequest({ operation: "createFreshProject",
             targetLibraryPath: selected.intent.targetLibraryPath }, false);
-          if ("workflowCapabilities" in readiness) preflight = readiness.workflowCapabilities;
+          if ("workflowCapabilities" in readiness) {
+            preflight = readiness.workflowCapabilities;
+            const gate = preflight.operations.import;
+            selected.choice = { ...selected.choice, resolved: gate.status === "ready", readiness: gate.status,
+              reason: gate.reason, nextAction: gate.nextAction };
+          }
         } else {
           // A stopped or incompatible editor must not bootstrap a live readiness probe.
           const { reason, readiness, nextAction } = selected.choice;
@@ -2107,7 +2112,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   });
 
   registerValidatedTool(server, "headless.rough-cut.execute", {
-    description: "Execute a reviewed rough cut. For guided previews send only planDigest and approved in the same session. False cancels. True commits after verifying the render and any requested XML. Full plan replay remains available. Execution history does not enter the headless.evidence ledger. Native handoff requires separate approval.",
+    description: "Execute a reviewed rough cut. For guided previews send only planDigest and approved in the same session. Keep delivery.outputs and follow next. Local completion never proves native success. False cancels. True commits after verifying the render and any requested XML. Full plan replay remains available. Execution history does not enter the headless.evidence ledger. Native handoff requires separate approval.",
     inputSchema: z.union([
       z.object({ approved: z.boolean(), planDigest: z.string().regex(/^[a-f0-9]{64}$/) }).strict(),
       headlessRoughCutRequestSchema.extend({ approved: z.boolean(), planDigest: z.string().regex(/^[a-f0-9]{64}$/) }),
@@ -2586,7 +2591,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   });
 
   registerValidatedTool(server, "artifact.publish.preview", {
-    description: "Prepare an experimental, opt-in native handoff from a verified artifact without opening Final Cut.",
+    description: "Prepare an experimental, opt-in native handoff from a verified artifact without opening Final Cut. Keep resume and deliveryProgress with this one job. Verify prerequisites before separate native approval.",
     inputSchema: z.object({
       artifactPath: z.string().trim().min(1),
       targetLibraryPath: z.string().trim().min(1),
@@ -2697,7 +2702,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   });
 
   registerValidatedTool(server, "artifact.publish.status", {
-    description: "Read publish state without opening Final Cut or retrying. For nextAction=inspect, use editor.native.recovery.evidence.inspect and retain the reservation. Restart does not transfer verification ownership.",
+    description: "Read publish state without opening Final Cut or retrying. For guided jobs compare deliveryProgress.lastVerifiedStage with the destination. For nextAction=inspect, use editor.native.recovery.evidence.inspect and retain the reservation. Restart does not transfer verification ownership.",
     inputSchema: { jobId: z.string().trim().min(1) },
   }, async ({ jobId }) => {
     if (!options.projectPublisher) throw new Error("CAPABILITY_UNAVAILABLE: Final Cut project publishing requires FRAMEKIT_FCPXML_PATH and native writes");
