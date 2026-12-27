@@ -2,7 +2,7 @@ import { realpath } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod/v4";
-import type { FinalCutProjectPublishJob } from "@framekit/final-cut";
+import { durablePublishJob, type FinalCutProjectPublishJob } from "@framekit/final-cut";
 import type { HeadlessRoughCutPublishProof } from "@framekit/headless-application";
 import { deliveryProgress, publishProgress } from "./guided-rough-cut.js";
 import { revisionValueSchema } from "./revision-schema.js";
@@ -22,7 +22,7 @@ export const resumeSchema = z.object({
 
 type Resume = z.infer<typeof resumeSchema>;
 
-export function resumeReference(job: FinalCutProjectPublishJob, proof: HeadlessRoughCutPublishProof) {
+export function resumeReference(job: Pick<FinalCutProjectPublishJob, "jobId" | "targetLibraryPath">, proof: HeadlessRoughCutPublishProof) {
   return resumeSchema.parse({
     jobId: job.jobId, sourceTransactionId: proof.sourceTransactionId,
     projectId: proof.projectId, sequenceId: proof.sequenceId, expectedRevision: proof.canonicalRevision,
@@ -54,6 +54,22 @@ export function inspectionOnly(jobId: string) {
   };
 }
 
+/** Ordinary transactions have no headless preview proof. Only the live owner's
+ * exact durable record can authorize their separately approved Save step. */
+export async function inspectManagedSave(options: McpServerOptions, jobId: string) {
+  if (!options.inspectPublishRecord || !options.canonicalRecovery || !options.projectPublisher) return;
+  const saved = await inspectRecord(options, jobId);
+  if (!saved?.assisted || saved.state !== "verification-pending" || !saved.sourceTransactionId
+    || saved.sourceTransactionId.startsWith("headless-rough-cut:") || saved.reconciliation?.sender !== "sender-settled") return;
+  const active = options.projectPublisher.getPublishJob(jobId);
+  if (active.state !== "awaiting-user" || !active.assistance || !active.handoff.newLibrary
+    || !isDeepStrictEqual(active.assistance.destination, active.handoff.newLibrary)
+    || !sameStoredJob(durablePublishJob(active), saved)) return;
+  const local = await options.projectPublisher.loadPublishJob(jobId);
+  if (local.jobId === jobId && "recoveryReservation" in local
+    && deliveryGuidance(local).retryScope === "same-job-open-and-verify") return active;
+}
+
 export async function inspectResume(options: McpServerOptions, resume: Resume, onPending?: (job: FinalCutProjectPublishJob) => void) {
   const { jobId, sourceTransactionId, artifactPath, artifactDigest, targetLibraryPath } = resume;
   const blocked = inspectionOnly(jobId);
@@ -74,7 +90,8 @@ export async function inspectResume(options: McpServerOptions, resume: Resume, o
       const target = job.createdTarget!;
       return {
         deliveryProgress: deliveryProgress(job, proof), status: "historical" as const, currentTargetVerified: false, reasons: [],
-        receipt: { ...resume, handoffEvidence: "handoffEvidence" in progress ? progress.handoffEvidence : undefined, createdTarget: target, semanticReadback: job.result!.semanticReadback },
+        receipt: { ...resume, handoffEvidence: "handoffEvidence" in progress ? progress.handoffEvidence : undefined, createdTarget: target, semanticReadback: job.result!.semanticReadback,
+          ...(job.assisted === true ? { assisted: true } : {}) },
         deliveryGuidance: deliveryGuidance(job),
       };
     }
@@ -97,8 +114,22 @@ export async function inspectResume(options: McpServerOptions, resume: Resume, o
     }
     if (job.state !== "verification-pending" || job.reconciliation?.sender === "active-or-interrupted"
       || job.error?.code === "PUBLISH_EVIDENCE_UNAVAILABLE" || !options.canonicalRecovery || !options.projectPublisher) return pendingInspection;
-    if (!sameStoredJob(options.projectPublisher.getPublishJob(jobId), job)) return pendingInspection;
+    const active = options.projectPublisher.getPublishJob(jobId);
+    if (!sameStoredJob(durablePublishJob(active), job)) return pendingInspection;
     const local = await options.projectPublisher.loadPublishJob(jobId);
+    if (active.state === "awaiting-user") {
+      if (!job.assisted || !reviewed || !active.assistance || !isDeepStrictEqual(active.assistance.destination, reviewed)
+        || job.reconciliation?.sender !== "sender-settled" || local.state !== "awaiting-user"
+        || !("recoveryReservation" in local) || deliveryGuidance(local).retryScope !== "same-job-open-and-verify") return blocked;
+      onPending?.(active);
+      return {
+        deliveryProgress: deliveryProgress(active, proof), status: "awaiting-user" as const, currentTargetVerified: false, reasons: [],
+        assistance: active.assistance, deliveryGuidance: deliveryGuidance(local),
+        next: { tool: "artifact.publish.execute", arguments: { jobId, resume },
+          instruction: "After the reviewed Save, obtain separate approval to open and verify. Add confirm, confirmVerification and confirmAssistedSave set to true. Never reopen the XML." },
+      };
+    }
+    if (job.assisted) return blocked;
     if (local.jobId !== jobId || local.state !== job.state || local.sourceTransactionId !== sourceTransactionId
       || local.artifactDigest !== artifactDigest || local.targetLibraryPath !== targetLibraryPath || local.sourcePath !== artifactPath
       || !("recoveryReservation" in local) || deliveryGuidance(local).nextAction !== "confirm-verification") return pendingInspection;
