@@ -4,10 +4,10 @@ const width = 64, height = 36;
 const area = width * height;
 export const scoutScale = `${width}:${height}`;
 export const scoutBytes = area * 3 / 2; // planar yuv420p
-export const scoutLimit = 12_000; // less than 40 MiB before execFile copies
+const candidateLimit = 12_000;
 
-function changes(pixels: Buffer, index: number) {
-  const offset = index * scoutBytes;
+function changes(pixels: Buffer) {
+  const offset = scoutBytes;
   const histogram = new Int16Array(16);
   const tiles = new Uint16Array(48);
   let sum = 0, broad = 0;
@@ -34,35 +34,72 @@ function distribute(indices: number[], count: number) {
   return Array.from({ length: count }, (_, i) => indices[Math.floor((i + 0.5) * indices.length / count)]!);
 }
 
-export function selectRepresentatives(pixels: Buffer, starts: number[], duration: number, budget: number) {
-  if (pixels.length !== starts.length * scoutBytes) throw new Error("incomplete scout");
-  const scores = starts.map((_, i) => i ? changes(pixels, i) : { redistribution: 0, mean: 0, broad: 0, local: 0 });
-  const cuts = new Set<number>();
-  const selected = new Set([0, starts.length - 1]);
+// Read arbitrary pipe chunks into a two-frame window. The next difference
+// disambiguates cuts from flashes, including across chunk boundaries.
+export async function selectRepresentatives(chunks: AsyncIterable<Buffer>, starts: number[], duration: number, budget: number) {
+  const pixels = Buffer.alloc(2 * scoutBytes);
+  const quiet = { redistribution: 0, mean: 0, broad: 0, local: 0 };
+  let previous = quiet, current = quiet;
+  let count = 0, filled = 0;
   const bins = Math.floor(budget / 2);
   const anchors = new Map<number, number>();
-  const peaks = new Map<number, number>();
-  const strength = (i: number) => scores[i]!.mean + scores[i]!.local / 4;
-  for (const [i, start] of starts.entries()) {
+  type Candidate = { index: number; strength: number; cut: boolean };
+  const candidates = new Map<number, Candidate[]>();
+  const perBin = Math.floor(candidateLimit / bins);
+  function record(i: number, next: typeof quiet) {
+    const start = starts[i]!;
     const bin = Math.floor(start / duration * bins);
     const center = (bin + 0.5) * duration / bins;
     const anchor = anchors.get(bin);
     if (anchor === undefined || Math.abs(start - center) < Math.abs(starts[anchor]! - center)) anchors.set(bin, i);
-    const { mean, broad, local, redistribution } = scores[i]!;
-    // An isolated, broad change is more indicative of a cut than a
-    // sustained pan, a flash followed by its reversal, or repeated shake.
-    if (mean >= 30 && broad > 0.45 && redistribution > 0.1 && mean > 2 * scores[i - 1]!.mean &&
-        mean > 2 * (scores[i + 1]?.mean ?? 0)) cuts.add(i);
-    const peak = peaks.get(bin);
-    if (local > 2 && (peak === undefined || strength(i) > strength(peak))) peaks.set(bin, i);
+    const { mean, broad, local, redistribution } = current;
+    if (local <= 2) return;
+    const cut = mean >= 30 && broad > 0.45 && redistribution > 0.1 &&
+      mean > 2 * previous.mean && mean > 2 * next.mean;
+    const bucket = candidates.get(bin) ?? [];
+    const candidate = { index: i, strength: mean + local / 4, cut };
+    // Bound long, continuously moving sources without letting an early
+    // burst evict later evidence. Prefer cuts, then stronger local changes.
+    if (starts.length > candidateLimit) {
+      const at = bucket.findIndex(other => cut !== other.cut ? cut : candidate.strength > other.strength);
+      bucket.splice(at < 0 ? bucket.length : at, 0, candidate);
+      if (bucket.length > perBin) bucket.pop();
+    } else bucket.push(candidate);
+    candidates.set(bin, bucket);
   }
+  for await (const chunk of chunks) {
+    let offset = 0;
+    while (offset < chunk.length) {
+      if (count >= starts.length) throw new Error("excess scout data");
+      const copied = chunk.copy(pixels, scoutBytes + filled, offset);
+      offset += copied;
+      filled += copied;
+      if (filled < scoutBytes) break;
+      if (count) {
+        const next = changes(pixels);
+        record(count - 1, next);
+        previous = current;
+        current = next;
+      }
+      pixels.copy(pixels, 0, scoutBytes);
+      filled = 0;
+      count++;
+    }
+  }
+  if (filled || count !== starts.length) throw new Error("incomplete scout");
+  record(count - 1, quiet);
+  const selected = new Set([0, starts.length - 1]);
+  const retained = [...candidates.values()].flat().sort((a, b) => a.index - b.index);
+  const cuts = new Set(retained.filter(c => c.cut).map(c => c.index));
+  const peaks = [...candidates.values()].map(bucket =>
+    bucket.reduce((best, c) => c.strength > best.strength ? c : best).index);
   for (const i of anchors.values()) selected.add(i);
   // Preserve both sides for real adjacent-frame motion. Reserve a pass for
   // the strongest change in each time bin before spending spare capacity.
-  const ranked = starts.map((_, i) => i).filter(i => scores[i]!.local > 2).sort((a, b) => strength(b) - strength(a));
+  const ranked = retained.sort((a, b) => b.strength - a.strength).map(c => c.index);
   const pairs = () => Math.floor((budget - selected.size) / 2);
   const boundaries = distribute([...cuts], pairs());
-  const details = distribute([...peaks.values()].filter(i => !cuts.has(i)), pairs() - boundaries.length);
+  const details = distribute(peaks.filter(i => !cuts.has(i)), pairs() - boundaries.length);
   for (const i of [...boundaries, ...details, ...ranked]) {
     if (selected.size + Number(!selected.has(i - 1)) + Number(!selected.has(i)) > budget) continue;
     selected.add(i - 1);

@@ -513,3 +513,25 @@ for (const [count, shift] of [[12000, 0], [12001, 0], [36000, 317]] as const) {
     for (const frame of result.frames) assert.equal(frame.end, ends.get(frame.start));
   });
 }
+
+test("streaming scout bounds dense changes and rejects incomplete or excess pixels", async () => {
+  const { scoutBytes, selectRepresentatives } = await import("../../../adapters/headless/typescript/src/visual-sampling.js");
+  const starts = Array.from({ length: 24_000 }, (_, i) => i);
+  const dark = Buffer.alloc(scoutBytes, 16), light = Buffer.alloc(scoutBytes, 220);
+  async function* splitFrames() {
+    for (const i of starts) {
+      const frame = i % 2 ? dark : light;
+      yield frame.subarray(0, 17);
+      yield frame.subarray(17);
+    }
+  }
+  const selection = await selectRepresentatives(splitFrames(), starts, starts.length, 480);
+  assert.equal(selection.changes.size, 12_000);
+  assert.equal(selection.cuts.size, 0);
+  assert.ok(selection.indices.length <= 480);
+  assert.equal(selection.indices[0], 0);
+  assert.equal(selection.indices.at(-1), starts.length - 1);
+  async function* bytes(size: number) { yield Buffer.alloc(size); }
+  await assert.rejects(selectRepresentatives(bytes(2 * scoutBytes - 1), [0, 1], 2, 480), /incomplete scout/);
+  await assert.rejects(selectRepresentatives(bytes(2 * scoutBytes + 1), [0, 1], 2, 480), /excess scout/);
+});
