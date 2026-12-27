@@ -106,3 +106,13 @@ test('matching generation and target alone permit duplicate client execution', a
   assert.deepEqual(results, ['executed', 'executed']);
   assert.equal(await readFile(paths.output, 'utf8'), 'target-check\ntarget-check\n');
 });
+
+test('matching invalid generations cannot authorize a queued write', async t => {
+  const paths = await setup(t);
+  for (const generationId of ['partial', '', '0', '01', '1\n', '9007199254740992']) {
+    await writeFile(paths.generation, generationId);
+    const child = await startReceiver({ ...paths, generationId, mode: 'receiver-check' });
+    assert.equal(await child.execute(), 'rejected-stale');
+    await assert.rejects(readFile(paths.output), { code: 'ENOENT' });
+  }
+});
