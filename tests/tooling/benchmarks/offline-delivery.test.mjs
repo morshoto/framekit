@@ -346,3 +346,8 @@ test('same-account Swift worker survives client loss without granting recovery',
     assert.deepEqual([corrupt.observation, corrupt.retry, corrupt.sends], ['blocked', 'blocked', 1]);
   }
 });
+
+test('a worker exiting before the claim rejects the trial', { timeout: 5000 }, async () => {
+  await assert.rejects(recoveryTrial(process.execPath, 'cli', 'disconnect', 'in-process'),
+    /Worker closed before claim/);
+});
