@@ -64,7 +64,7 @@ async function inspect(options: VisualObservationOptions) {
 }
 
 interface BatchReceipt {
-  batchId: string; scope: string; mediaId: string; revision: VisualObservationTarget["revision"]; items: BatchItem[];
+  batchId: string; scope: string; mediaId: string; revision: VisualObservationTarget["revision"]; items: (BatchItem & { manifest?: string })[];
 }
 
 interface IssuedPage {
@@ -175,12 +175,13 @@ export class VisualObservationService {
       if (existing.scope !== scope) throw stale();
       return existing;
     }
-    const items: BatchItem[] = [];
+    const items: BatchReceipt["items"] = [];
     for (const [index, value] of values.entries()) {
       const { targetSeconds, mediaId, ...input } = value;
       const item = { id: observationDigest([batchId, index]), frameId: input.frameId,
         ...(targetSeconds === undefined ? {} : { targetSeconds }) };
       let validation: BatchItem["validation"];
+      let manifest: string | undefined;
       try {
         parseVisualObservation(input);
         const page = await this.store.read(input.pageId) as IssuedPage | undefined;
@@ -188,6 +189,7 @@ export class VisualObservationService {
         else if (!page || observationDigest(page) !== input.pageId) validation = "stale";
         else if (page.targetSeconds !== targetSeconds) validation = "seek_mismatch";
         else {
+          manifest = page.manifest;
           await new VisualObservationService({ ...this.options, targetSeconds }).submit(input);
           validation = "accepted";
         }
@@ -199,7 +201,7 @@ export class VisualObservationService {
         else if (code === "VISUAL_STALE") validation = "stale";
         else throw error;
       }
-      items.push({ ...item, validation });
+      items.push({ ...item, validation, ...(manifest ? { manifest } : {}) });
     }
     const receipt = { scope, batchId, revision: target.revision, mediaId: target.source.mediaId, items };
     if (await this.store.publish(batchId, receipt, recheck)) return receipt;
@@ -212,28 +214,45 @@ export class VisualObservationService {
     const { scope, target, recheck } = await this.batchContext();
     const receipt = await this.store.read(batchId) as BatchReceipt | undefined;
     if (!receipt || receipt.scope !== scope || receipt.batchId !== batchId) throw stale();
-    const sessions = new Map<number | undefined, Awaited<ReturnType<VisualObservationService["plan"]>>>();
+    const sessions = new Map<number | undefined, Session>();
     for (const { validation, targetSeconds } of receipt.items) {
-      if (validation !== "accepted" && validation !== "duplicate" || sessions.has(targetSeconds)) continue;
-      const service = new VisualObservationService({ ...this.options, targetSeconds });
-      sessions.set(targetSeconds, await service.plan([]));
+      if ((validation !== "accepted" && validation !== "duplicate") || sessions.has(targetSeconds)) continue;
+      sessions.set(targetSeconds, await inspect({ ...this.options, targetSeconds }));
     }
     const observations: VisualObservation[] = [];
-    const decisions = receipt.items.map(item => {
+    const decisions = [];
+    for (const { manifest, ...item } of receipt.items) {
       const { frameId, validation, targetSeconds } = item;
-      const observation = sessions.get(targetSeconds)?.observations.find(row => row.frameId === frameId);
+      const session = sessions.get(targetSeconds);
       const decision = (reason: ObservationDecision, candidate = false) => ({
         ...item, decision: reason, nextAction: observationActions[reason],
         relatedCandidateIds: candidate ? [frameId] : [],
       });
-      if (validation !== "accepted" && validation !== "duplicate") return decision(validation, validation === "contradiction");
-      if (!observation) return decision("stale");
-      if (observations.some(row => row.frameId === frameId)) return decision("redundant", true);
+      if (validation !== "accepted" && validation !== "duplicate") {
+        decisions.push(decision(validation, validation === "contradiction"));
+        continue;
+      }
+      if (!session || manifest !== session.manifest) {
+        decisions.push(decision("stale"));
+        continue;
+      }
+      if (observations.some(row => row.frameId === frameId)) {
+        decisions.push(decision("redundant", true));
+        continue;
+      }
+      const raw = await this.store.read(session.slot(frameId));
+      if (!raw) { decisions.push(decision("stale")); continue; }
+      const input = parseVisualObservation(raw);
+      if (input.frameId !== frameId) throw stale();
+      const page = await this.store.read(input.pageId) as IssuedPage | undefined;
+      if (page?.manifest !== manifest) { decisions.push(decision("stale")); continue; }
+      const { observation } = await this.bind(session, input, false, page);
       observations.push(observation);
-      if (observation.kind === "unknown" || !observation.confidence) return decision("insufficient_context", true);
-      if (!actions.some(action => action.trim().toLowerCase() === observation.label.toLowerCase())) return decision("excluded", true);
-      return decision("redundant", true);
-    });
+      if (observation.kind === "unknown" || !observation.confidence) decisions.push(decision("insufficient_context", true));
+      else if (!actions.some(action => action.trim().toLowerCase() === observation.label.toLowerCase())) {
+        decisions.push(decision("excluded", true));
+      } else decisions.push(decision("redundant", true));
+    }
     const candidates = planObservedActions(target.source, target.revision, observations, actions).shots;
     const shots: typeof candidates = [];
     const missingActions: string[] = [];
