@@ -69,7 +69,7 @@ export async function inspectResume(options: McpServerOptions, resume: Resume, o
     // Proof verification can outlive a concurrent writer. Never act on an earlier snapshot.
     if (!isDeepStrictEqual(job, await inspectRecord(options, jobId))) return blocked;
     if (job.state === "verified") {
-      publishProgress(job, jobId);
+      const progress = publishProgress(job, jobId);
       const target = job.createdTarget;
       if (!target || target.kind !== "editor.project" || ![target.libraryId, target.eventId, target.projectId, target.sequenceId].every(id => id?.trim())
         || (target.libraryPath && target.libraryPath !== targetLibraryPath && target.libraryPath !== reviewed?.path)
@@ -78,7 +78,7 @@ export async function inspectResume(options: McpServerOptions, resume: Resume, o
       assertSourceMediaMatchesApproval(job.result.sourceMediaIntegrity.digests, proof.sourceMediaDigests);
       return {
         status: "historical" as const, currentTargetVerified: false, reasons: [],
-        receipt: { ...resume, createdTarget: target, semanticReadback: job.result!.semanticReadback },
+        receipt: { ...resume, handoffEvidence: "handoffEvidence" in progress ? progress.handoffEvidence : undefined, createdTarget: target, semanticReadback: job.result!.semanticReadback },
         deliveryGuidance: deliveryGuidance(job),
       };
     }

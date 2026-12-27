@@ -776,6 +776,35 @@ and its `planDigest` to commit and render without an FCPXML artifact. To export,
 include `fcpxml` with a path and explicit target in both calls; adding or removing
 the target requires a new preview because the digest binds the output intent.
 
+To check motion around an action or a cut, choose one of these read-only calls.
+Both use `centerSeconds` relative to the first video presentation and a positive
+`radiusSeconds` of at most 1. For example, start with a radius of 0.25 around
+the action, then recenter on a returned sample's `seconds` to inspect it more closely.
+
+- Send `rough-cut.plan` only `projectId` and `sourceMotion`. Include the registered
+  `mediaId`, full `expectedRevision`, center and radius in `sourceMotion`.
+- Send `headless.render.frames` only `renderId` and `motion`. In `motion`, include
+  the cut center and radius, plus `expectedRevision` and `artifactDigest` from
+  `headless.render.reverify`'s `observation.revision` and `observation.fileDigest`.
+  The server rechecks the artifact and revision before and after decoding.
+
+Compare `requested`, endpoint-`clamped` and frame-aligned `decoded` bounds in
+seconds. Each sample includes its actual PTS, time in seconds and side by
+presentation start. The frame starting on the boundary belongs to `after`.
+Check `missingSides` for a side without samples. `cadenceTicks` measures spacing
+between returned stills in the video timebase. `gaps` reports time in seconds
+uncovered by the full presentation timeline, including at the window edges.
+Skipping a still during sampling creates no gap. Ordered stills cannot establish
+what happened between them.
+
+When `playback.status` is `local`, open `playback.localFile` under the state
+directory's `visual-reviews` folder. This silent MP4 is limited to two seconds,
+640 × 360 and 4 MiB. Discontinuous timing or unavailable encoding can leave
+only the ordered sequence of up to 12 PNGs at 240 × 160. These use local files
+unless `FRAMEKIT_VISUAL_REVIEW=agent` authorizes MCP image blocks in sample order.
+The clip always stays local. Narrow the window if it exceeds 240 presentations
+or the 30-second decode budget. Neither call creates an edit or approval.
+
 To visually review a completed headless render, call `headless.render.frames`
 with its `renderId` and either `times` (1–12 seconds values) or `titleOffset`
 (start with `0`) to sample each title in pages of up to 12. With `titleOffset`,
@@ -830,6 +859,30 @@ the Framekit state directory. Only if image sharing is authorized, start the
 server with `FRAMEKIT_VISUAL_REVIEW=agent` to receive PNGs in frame order.
 No image interpretation is performed by local sampling.
 
+To browse without images, add `"indexOnly": true` to that `frameReview`.
+Each page contains up to 240 candidates in 128 KiB of UTF-8 JSON and no
+pixels. The local discovery budget is 480 sampled frames per source.
+Candidate counts can be lower when adjacent similar frames share a measurement.
+Pagination covers that sample. Check coverage before drawing conclusions
+about longer sources.
+
+To see specific frames without making an edit, keep the project, revision,
+media and actions unchanged. Replace `indexOnly` and any cursor with, for example,
+`"positions": [{"candidateId":"<candidate.id>","indexId":"<index.indexId>"},{"targetSeconds":1.25}]`.
+Use the actual IDs from the index. A time-only request needs no index.
+Up to 12 positions return ordered `results` with the original `seek`, resolved
+first-video-relative seconds and frame ticks, or a failure reason. Use the
+zero-based `imageIndex` among PNGs after the text block. Each image is at most
+240 × 160 pixels and 196,608 base64 characters. Delivery status describes
+the requested positions. Each result's coverage describes sampling.
+
+A client without vision can add `"supportsImages": false` for local files
+(`vision-unsupported`). Host policy takes precedence (`policy-denied`).
+Neither case uploads images. If no position resolves, inspect the reasons
+and check the media and FFmpeg. For partial results retry missing positions.
+Refresh a stale index before reusing candidate IDs. To submit a review use
+the result's page ID and exact bounds with the response's source digest.
+
 Follow `nextCursor` as `frameReview.cursor` with the same inputs in this server
 session within 15 minutes. Check `coverage.ranges` and `limitations` on each page.
 To check a gap, omit the cursor and set `targetSeconds` relative to the first
@@ -839,6 +892,52 @@ and the issued frame's half-open `start` and `end` ticks. Keep `targetSeconds`
 for targeted frames. The enclosing `measurement` describes a different interval.
 Use `kind: "interpretation"` with a label and confidence from 0 to 1, or
 `kind: "unknown"` with null confidence and no label.
+
+For a batch, send `frameReview.observations` with up to 12 such items from
+one registered video. For each direct seek, include that item's original
+`seek.targetSeconds` as `targetSeconds`. For indexed frames omit it. Keep
+`mediaId`, `expectedRevision` and `actions` on the enclosing `frameReview`.
+Do not mix a batch with a cursor, positions, a top-level seek or a single
+observation. Malformed requests fail before submission. Inspect each decision
+in input order for validation, related candidate IDs and a corrective action.
+An exact retry returns the same batch identity without adding evidence.
+
+To resume across pages or a restart, replace `observations` with the returned
+`batchId` and `replan: true` on the same project, revision and media. You can
+change actions or set `maxShots` to limit a batch. Check excluded, redundant
+and over-budget frames even when nothing was selected. For sparse frames,
+use the suggested `surroundingReview` arguments if tool discovery advertises
+`sourceMotion`. Otherwise inspect nearby positions. These are review requests,
+and the single frame alone establishes no longer interval.
+
+For a five-second cut, include these fields directly in `guided` or
+`rough-cut.plan.visualReview` alongside the source or media IDs.
+
+```json
+{
+  "actions": ["grind", "pour", "serve"],
+  "targetSeconds": 5,
+  "maxShots": 2,
+  "optionalActions": ["serve"],
+  "excludedLabels": ["reset"]
+}
+```
+
+Use explicit action labels. The selector reserves required actions before
+optional ones and skips takes overlapping an observed reset. Compare
+`policy`, `omittedActions`, `excludedActions`, `alternatives` and
+`durationMet` before preview. A missed target leaves supported ranges intact.
+With these constraints and no timed match, guided planning returns review
+instructions and an empty plan. No whole clip is substituted.
+
+For frame review, keep `actions` beside `mediaId` and repeat the four
+constraints inside `frameReview.policy`. Outer `frameReview.targetSeconds`
+still seeks a frame. Watch the local `sourceMotion` playback before extending
+a batch observation. Only when its label holds throughout the decoded window,
+replay the batch with `timing: [{ frameId, playbackId, confirmed: true }]`
+using the anchor frame ID and `playback.id` from the same server within
+15 minutes. Stills alone cannot support this step. Request a narrower
+window if necessary. Preview the resulting proposal separately.
 
 Use `frameReview.replan: true` without a cursor or observation. Review the
 missing actions and the proposed single-frame ranges. Compare
@@ -1366,6 +1465,27 @@ with `operation: "createFreshProject"` and a new absolute `targetLibraryPath`
 ending in `.fcpbundle`. Pass the same inputs to `connection.status` for the
 same assessment under `nativeHandoffReadiness`. Without inputs the tools
 report general provider readiness.
+
+If the import reason is `appStopped`, ask for approval to open Final Cut Pro.
+Only after approval, repeat the fresh-project inputs on `connection.status`
+with `confirmLaunch: true`. Launch does not authorize import. Reconnect waits
+for the extension to respond without setting it up. If the destination is
+blocked, correct it first even when `host` reports `stopped`. For
+`extensionUnavailable`, open the Workflow Extension and repeat readiness
+without the launch flag. For `hostUnknown`, check the installation and host
+state. Confirm the loaded build and baseline before proceeding.
+
+Fresh readiness reports `launch` as `already-running`, `requested-running` or
+`unconfirmed` when observed. A launch request alone cannot establish delivery.
+For a reviewed new library, Framekit brings Final Cut forward and checks the
+running build, permissions and active or empty baseline again before import.
+Headless publish responses report `handoffEvidence` for import, opening and
+XML readback separately. A dispatched request can still leave the old project
+active. A conflicting catalog or timeline marks the earlier opening as `stale`.
+If focus changes after the matching timeline opens, restore focus and follow
+the same job’s verification guidance. Do not resend the import.
+Only verified readback confirms the approved edit. Status and receipt
+observations describe past events and cannot establish current foreground focus.
 
 For an existing headless handoff, start with the exact `resume` object saved
 from `artifact.publish.preview`. Pass it alone as `{ "resume": … }` to either

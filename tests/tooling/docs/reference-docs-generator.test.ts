@@ -232,6 +232,14 @@ it("documents guided rough-cut examples and shared approval requirements", async
   const preview = tools.find(tool => tool.name === "headless.rough-cut.preview")!;
   const execute = tools.find(tool => tool.name === "headless.rough-cut.execute")!;
   assert.deepEqual(Object.keys(buildExampleCall(preview).arguments), ["guided"]);
+  const status = tools.find(tool => tool.name === "connection.status")!;
+  assert.deepEqual(buildExampleCall(status).arguments, { runtimeOnly: true });
+  for (const locale of ["en", "ja"] as const) {
+    const rendered = renderMcpToolsMdx([preview, status], locale);
+    for (const token of ["runtimeOnly", "outputIntent.render", "targetLibraryPath", "planDigest", "storyboardCursor"]) {
+      assert.ok(rendered.includes(token), token);
+    }
+  }
   const planner = tools.find(tool => tool.name === "rough-cut.plan")!;
   const example = buildExampleCall(planner);
   assert.ok(example.arguments.projectId);
@@ -239,7 +247,7 @@ it("documents guided rough-cut examples and shared approval requirements", async
   assert.deepEqual(frameReviewSchema.parse(example.arguments.frameReview).actions, ["grind", "pour"]);
   for (const locale of ["en", "ja"] as const) {
     const page = renderMcpToolsMdx([preview, planner], locale);
-    for (const token of ["storyboardCursor", "targetSeconds", "observation", "reviewProposal", "frameReview", "nextCursor"]) {
+    for (const token of ["optionalActions", "excludedLabels", "maxShots", "durationMet", "sourceMotion", "indexOnly", "positions", "candidateId", "indexId", "storyboardCursor", "targetSeconds", "observation", "observations", "batchId", "reviewProposal", "frameReview", "nextCursor"]) {
       assert.ok(page.includes(token), token);
     }
   }
@@ -270,5 +278,18 @@ it("publishes matching advisory workflow examples for disconnected, partial and 
       assert.deepEqual(Object.keys(example.workflowCapabilities.operations).sort(),
         ["import", "jobInspection", "nativeEditing", "planning", "recoveryInspection", "render", "search", "xmlGeneration", "xmlValidation"]);
     }
+  }
+});
+
+it("documents installed delivery calls in both locales", async () => {
+  const tools = await extractMcpToolDefinitions();
+  for (const locale of ["en", "ja"] as const) {
+    const content = renderMcpToolsMdx(tools, locale);
+    const calls = [...content.matchAll(/```json\n([\s\S]*?)\n```/g)]
+      .map(match => JSON.parse(match[1]!)).filter(example => example.tool === "connection.delivery");
+    assert.deepEqual(calls.map(call => call.arguments), [
+      {}, { action: "change", destination: "final-cut", remember: true },
+      { destination: "mp4", projectDestination: "mp4-fcpxml" }, { action: "reset" },
+    ]);
   }
 });

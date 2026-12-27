@@ -29,6 +29,43 @@ export async function recoveryBlocked(options: McpServerOptions): Promise<boolea
   }
 }
 
+type Host = Awaited<ReturnType<NonNullable<McpServerOptions["inspectHost"]>>>;
+
+export async function inspectHandoffHost(options: McpServerOptions, approved?: boolean, path?: string) {
+  const result = await inspectOrLaunch(options, approved, path);
+  if (!result.host || result.consoleState !== "unlocked") return result;
+  if (await recoveryBlocked(options)) return { retained: true };
+  const consoleState = await options.inspectConsole?.().catch(() => "unknown" as const);
+  return consoleState === "unlocked" ? result : { consoleState };
+}
+
+async function inspectOrLaunch(options: McpServerOptions, approved?: boolean, path?: string) {
+  const consoleStatus = () => options.inspectConsole?.().catch(() => "unknown" as const);
+  const inspect = () => options.inspectHost?.().catch(() => "unknown" as const);
+  const consoleState = await consoleStatus();
+  if (consoleState !== "unlocked") return { consoleState };
+  const host = await inspect();
+  if (host === "running") return { consoleState, host, launch: "already-running" as const };
+  if (host !== "stopped" || !approved || !options.launchHost
+    || await inspectFreshLibraryDestination(path) !== "ready") return { consoleState, host };
+
+  if (await recoveryBlocked(options)) return { retained: true };
+  const beforeLaunch = await consoleStatus();
+  if (beforeLaunch !== "unlocked") return { consoleState: beforeLaunch };
+  const launched = await options.launchHost().then(() => true, () => false);
+  if (await recoveryBlocked(options)) return { retained: true };
+  const afterLaunch = await consoleStatus();
+  if (afterLaunch !== "unlocked") return { consoleState: afterLaunch };
+  const current = launched ? await inspect() : "unknown";
+  return { consoleState: afterLaunch, host: current, launch: current === "running" ? "requested-running" as const : "unconfirmed" as const };
+}
+
+const hostActions = {
+  appStopped: "Ask for launch approval, then call connection.status with confirmLaunch=true and the same fresh project operation and destination.",
+  hostUnknown: "Check the Final Cut Pro installation and running state before continuing.",
+  extensionUnavailable: "Open the Workflow Extension in running Final Cut Pro and repeat readiness.",
+};
+
 export async function freshProjectReadiness(
   options: McpServerOptions,
   retained: boolean,
@@ -37,6 +74,9 @@ export async function freshProjectReadiness(
   consoleState: "locked" | "unlocked" | "unknown" | undefined,
   native: Record<string, { available: boolean }> | undefined,
   local: Awaited<ReturnType<typeof localCapabilities>>,
+  host?: Host,
+  bridgeAvailable?: boolean,
+  launch?: "already-running" | "requested-running" | "unconfirmed",
 ) {
   const publisher = options.projectPublisher;
   const configured = publisher?.inspectReadiness?.();
@@ -73,11 +113,15 @@ export async function freshProjectReadiness(
   }
   return {
     ...summarizeReadiness(checks, local, {
+      hostProblem: host === "stopped" ? "appStopped" : host === "unknown" ? "hostUnknown"
+        : host === "running" && !bridgeAvailable ? "extensionUnavailable" : undefined,
       editor: !!options.nativeEditor && (!native || supportsEdit),
       editProbe,
       recovery: !!options.canonicalRecovery?.inspectNativeRecoveryEvidence,
       jobInspection: jobCapability(publisher?.loadPublishJob ? "unspecified" : "unavailable"),
     }),
+    ...(host && { host }),
+    ...(launch ? { launch } : {}),
     buildAlignment,
     requiresPreparedArtifact: ["artifactDigest", "sourceTransactionId", "sourceMediaDigests", "targetLibraryUid"],
   };
@@ -86,15 +130,22 @@ export async function freshProjectReadiness(
 export function summarizeReadiness(
   checks: Record<keyof typeof actions, Gate | "active" | "empty">,
   local: Awaited<ReturnType<typeof localCapabilities>>,
-  evidence: { editor: boolean; editProbe: Gate; recovery: boolean; jobInspection: ReturnType<typeof step> },
+  evidence: { hostProblem?: keyof typeof hostActions; editor: boolean; editProbe: Gate; recovery: boolean; jobInspection: ReturnType<typeof step> },
 ) {
   const keys = Object.keys(actions) as Array<keyof typeof actions>;
-  const reasons = keys.filter(key => checks[key] === "blocked" || checks[key] === "unknown")
+  const reasons: { code: string; status: string; message: string }[] = keys.filter(key => checks[key] === "blocked" || checks[key] === "unknown")
     .map(key => ({ code: key, status: checks[key], message: actions[key] }));
+  if (evidence.hostProblem === "appStopped" && checks.destination !== "ready") {
+    const destination = reasons.findIndex(reason => reason.code === "destination");
+    reasons.unshift(...reasons.splice(destination, 1));
+  } else if (evidence.hostProblem) reasons.unshift({
+    code: evidence.hostProblem, status: evidence.hostProblem === "hostUnknown" ? "unknown" : "blocked",
+    message: hostActions[evidence.hostProblem],
+  });
   const blocker = reasons.find(reason => reason.status === "blocked");
   const status: Gate = blocker ? "blocked" : reasons.length ? "unknown" : "ready";
   const nextAction = (blocker ?? reasons[0])?.message ?? "Prepare the approved artifact and review the publish preview before confirmation.";
-  const editingGates = ["retainedOperation", "console", "nativeWrites", "loadedBuild", "automation", "accessibility", "baseline"];
+  const editingGates = [...Object.keys(hostActions), "retainedOperation", "console", "nativeWrites", "loadedBuild", "automation", "accessibility", "baseline"];
   const editingReasons = reasons.filter(reason => editingGates.includes(reason.code));
   const editingBlock = editingReasons.find(reason => reason.status === "blocked");
   const nativeEditing = editingBlock ? step("blocked", editingBlock.code, editingBlock.message)

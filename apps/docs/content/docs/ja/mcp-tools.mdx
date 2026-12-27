@@ -1,9 +1,9 @@
 {/* 出荷される MCP ツールスキーマと CLI コマンド定義から自動生成されています。更新するには `pnpm run docs:generate-reference` を実行してください。 */}
-{/* English SHA-256: 4359cae4b6fa4587621ed2220581a9a34243c3b0544e8e5cdcfb8af4fb2a04bb */}
+{/* English SHA-256: 50a2919b41f09d3c83ea5f300be14d955f1d7b1d12cb65ac32e6914da98849ab */}
 
 ## 利用可能な機能を調べる
 
-現在の Framekit MCP サーバーは **162 tools**（18 グループ）を公開しています。まず `connection.status` で接続を診断し、`editor.inspect` でバックエンドの機能を調べ、`editing.route` で目的の操作に使える経路を確認してください。`CAPABILITY_UNAVAILABLE` は選択した操作が利用できないことを示します。
+現在の Framekit MCP サーバーは **163 tools**（18 グループ）を公開しています。まず `connection.status` で接続を診断し、`editor.inspect` でバックエンドの機能を調べ、`editing.route` で目的の操作に使える経路を確認してください。`CAPABILITY_UNAVAILABLE` は選択した操作が利用できないことを示します。
 
 操作を選ぶ前に[ヘッドレス編集](/ja/docs/headless-editing/)と [Final Cut Pro](/ja/docs/final-cut-pro/) を参照してください。
 
@@ -14,7 +14,7 @@
 | アーティファクト (artifact) | 11 | [`artifact.edit`](#artifactedit), [`artifact.edit.diff`](#artifacteditdiff), [`artifact.edit.execute`](#artifacteditexecute), [`artifact.edit.preview`](#artifacteditpreview), [`artifact.edit.undo`](#artifacteditundo), [`artifact.edit.verify`](#artifacteditverify), [`artifact.inspect`](#artifactinspect), [`artifact.publish`](#artifactpublish), [`artifact.publish.execute`](#artifactpublishexecute), [`artifact.publish.preview`](#artifactpublishpreview), [`artifact.publish.status`](#artifactpublishstatus) |
 | オーディオ (audio) | 4 | [`audio.analyze`](#audioanalyze), [`audio.noise.analyze`](#audionoiseanalyze), [`audio.noise.reduce.execute`](#audionoisereduceexecute), [`audio.noise.reduce.preview`](#audionoisereducepreview) |
 | カラー (color) | 2 | [`color.correction.execute`](#colorcorrectionexecute), [`color.correction.preview`](#colorcorrectionpreview) |
-| 接続 (connection) | 1 | [`connection.status`](#connectionstatus) |
+| 接続 (connection) | 2 | [`connection.delivery`](#connectiondelivery), [`connection.status`](#connectionstatus) |
 | コンテキスト (context) | 2 | [`context.changes`](#contextchanges), [`context.inspect`](#contextinspect) |
 | 編集 (edit) | 3 | [`edit.diff`](#editdiff), [`edit.undo`](#editundo), [`edit.verify`](#editverify) |
 | 編集ルート (editing) | 3 | [`editing.duration.plan`](#editingdurationplan), [`editing.intent.resolve`](#editingintentresolve), [`editing.route`](#editingroute) |
@@ -464,21 +464,75 @@ Preview a clip-scoped basic color correction with before/after values without mu
 
 ## 接続 (connection)
 
-### `connection.status`
+### `connection.delivery`
 
-Read Framekit's Final Cut connection state and optionally check fresh project delivery.
+Inspect delivery with \{\} before connecting. Offer automatic Final Cut opening and verification, local MP4 with FCPXML, or MP4 alone when asked to choose. Change or reset the preference only on request. Never launches, imports, grants approval or changes focus.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
-| `resume` | `object` | いいえ | Copy resume from the approved headless artifact.publish.preview. Inspect this exact job without connecting or importing. |
+| `action` | `"inspect" \| "change" \| "reset"` | いいえ | — |
+| `destination` | `string \| "final-cut" \| "mp4-fcpxml" \| "mp4"` | いいえ | — |
+| `projectDestination` | `string` | いいえ | Pass the current project's destination setting when present. |
+| `remember` | `boolean` | いいえ | Persist only when explicitly requested. Otherwise change this session only. |
+
+```json
+{
+  "tool": "connection.delivery",
+  "arguments": {}
+}
+```
+
+新規の納品先を接続前に確認します。明示した指定、プロジェクト設定、セッション中の選択、保存済みの設定、検出結果の順に優先します。以下は保存、一時的な変更、リセットの各例です。起動や読み込みには別途承認が必要です。
+
+```json
+{
+  "tool": "connection.delivery",
+  "arguments": {
+    "action": "change",
+    "destination": "final-cut",
+    "remember": true
+  }
+}
+```
+
+```json
+{
+  "tool": "connection.delivery",
+  "arguments": {
+    "destination": "mp4",
+    "projectDestination": "mp4-fcpxml"
+  }
+}
+```
+
+```json
+{
+  "tool": "connection.delivery",
+  "arguments": {
+    "action": "reset"
+  }
+}
+```
+
+### `connection.status`
+
+Use runtimeOnly:true alone for server build, renderer, signal analysis, image sharing and semantic providers without connecting. Configured services may fail on individual media. For local MP4 and optional FCPXML pass workflow:\{\}. For Final Cut check operation=createFreshProject and targetLibraryPath before separate approval. Pass resume alone for saved jobs.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `runtimeOnly` | `true` | いいえ | — |
 | `workflow` | `object` | いいえ | Request advisory workflowCapabilities. Pass \{\} for discovery or supply project, revision, render, FCPXML, and passive job inputs. Never grants approval. |
 | `operation` | `"createFreshProject"` | いいえ | Check fresh project delivery before preparing an artifact. |
 | `targetLibraryPath` | `string` | いいえ | New absolute .fcpbundle destination for createFreshProject. Omit for unknown eligibility. |
+| `confirmLaunch` | `true` | いいえ | Only after explicit approval to open stopped Final Cut Pro. Pass createFreshProject and targetLibraryPath alone with this flag. Never authorizes import. |
+| `resume` | `object` | いいえ | Copy resume from the approved headless artifact.publish.preview. Inspect this exact job without connecting or importing. |
 
 ```json
 {
   "tool": "connection.status",
-  "arguments": {}
+  "arguments": {
+    "runtimeOnly": true
+  }
 }
 ```
 
@@ -3157,11 +3211,12 @@ Write and verify an MP4 or MOV from a placed headless timeline. Pin the inspecte
 
 ### `headless.render.frames`
 
-Return actual frames from a reverified headless render for visual review; this does not edit or render a video.
+Review actual frames or a short local motion excerpt from a reverified headless render without editing the project.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
 | `renderId` | `string` | はい | — |
+| `motion` | `object` | いいえ | Review a cut at centerSeconds with radiusSeconds up to 1, expectedRevision and artifactDigest from reverify observation.revision and observation.fileDigest. Returns ordered stills and separate local playback availability. |
 | `times` | `number[]` | いいえ | — |
 | `titleOffset` | `integer` | いいえ | — |
 | `titlePhase` | `"early" \| "middle" \| "late"` | いいえ | — |
@@ -3219,10 +3274,10 @@ Execute a reviewed rough cut. For guided previews send only planDigest and appro
 | `planDigest` | `string` | はい | — |
 | `projectId` | `string` | いいえ | — |
 | `sequenceId` | `string` | いいえ | — |
-| `plan` | `object` | いいえ | — |
+| `plan` | `object` | いいえ | Copy the entire plan including diagnostics. Omit planDigest and approval from preview. |
 | `operations` | `unknown[]` | いいえ | Ordered Timeline IR edit operations included in the preview and bound into planDigest. |
 | `sourceAudioPolicy` | `"preserve-and-mix"` | いいえ | Retain source audio and mix registered audio/music occurrences using their configured gain. |
-| `render` | `object` | いいえ | — |
+| `render` | `object` | いいえ | Copy outputIntent.render for replay. Use outputIntent.fcpxml for optional editable XML. |
 | `fcpxml` | `object` | いいえ | — |
 
 ```json
@@ -3237,17 +3292,17 @@ Execute a reviewed rough cut. For guided previews send only planDigest and appro
 
 ### `headless.rough-cut.preview`
 
-Start with guided for a brief and authorized footage. Use sources=\{projectId,expectedRevision,queries\} for indexed project footage or an array of authorized local paths. Creates a fresh local project after source selection. Check analysis and missingActions. Review all shots, warnings, storyboard pages and outputs before approval. Or preview an existing digest-bound plan without changing its timeline.
+Start with guided for a brief and authorized footage. Use sources=\{projectId,expectedRevision,queries\} for indexed project footage or an array of authorized local paths. Creates a fresh local project after source selection. Check analysis and missingActions. Review all shots, warnings, storyboard pages and outputs before approval. Choose exactly one mode. Send guided, storyboardCursor alone, reviewProposal with render, or projectId, sequenceId, the complete returned plan and render. Omit fcpxml for video alone. Changes require fresh preview and approval.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
-| `guided` | `object` | いいえ | — |
+| `guided` | `object` | いいえ | Use explicit actions with targetSeconds, maxShots, optionalActions and excludedLabels to select supported visual ranges. Review durationMet and omittedActions before approval. |
 | `projectId` | `string` | いいえ | — |
 | `sequenceId` | `string` | いいえ | — |
-| `plan` | `object` | いいえ | — |
+| `plan` | `object` | いいえ | Copy the entire plan including diagnostics. Omit planDigest and approval from preview. |
 | `operations` | `unknown[]` | いいえ | Ordered Timeline IR edit operations included in the preview and bound into planDigest. |
 | `sourceAudioPolicy` | `"preserve-and-mix"` | いいえ | Retain source audio and mix registered audio/music occurrences using their configured gain. |
-| `render` | `object` | いいえ | — |
+| `render` | `object` | いいえ | Copy outputIntent.render for replay. Use outputIntent.fcpxml for optional editable XML. |
 | `fcpxml` | `object` | いいえ | — |
 | `reviewProposal` | `string` | いいえ | — |
 | `storyboardCursor` | `string` | いいえ | Resume the next 12 shots and titles using storyboard.nextCursor in this session within 15 minutes. |
@@ -3257,13 +3312,13 @@ Start with guided for a brief and authorized footage. Use sources=\{projectId,ex
   "tool": "headless.rough-cut.preview",
   "arguments": {
     "guided": {
-      "brief": "<brief>",
-      "name": "<name>",
+      "name": "Coffee",
+      "brief": "Show the pour",
       "sources": [
-        "<sourcesItem>"
+        "/media/pour.mov"
       ],
-      "videoPath": "<videoPath>",
-      "xmlPath": "<xmlPath>"
+      "videoPath": "/output/edit.mp4",
+      "xmlPath": "/output/edit.fcpxml"
     }
   }
 }
@@ -3553,10 +3608,14 @@ Preview a deterministic rough cut with capability and revision checks before exe
 
 ### `rough-cut.plan`
 
-Plan from analyzed editor or named headless project media. Use frameReview to inspect source images, submit one observation or replan without timeline edits.
+Choose indexed search, projectId with visualReview for semantic labels, or projectId with frameReview for source images and observation batches. Signal analysis does not establish semantic labels. Repeat the original targetSeconds when submitting an observation. Replan and preview reviewProposal before approval.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
+| `projectId` | `string` | いいえ | — |
+| `sourceMotion` | `object` | いいえ | With projectId, review a registered mediaId at centerSeconds from first video PTS, radiusSeconds up to 1 and expectedRevision. Returns ordered stills and separate local playback availability. |
+| `frameReview` | `object` | いいえ | Use indexOnly for metadata, then positions with candidateId and indexId or targetSeconds for images. Follow nextCursor as cursor or resample targetSeconds. Submit observation or observations with issued bounds and original seeks. Resume with batchId and replan. Repeat cut constraints in policy. Confirm timing only after watching matching sourceMotion playback. Preview reviewProposal separately before approval. |
+| `visualReview` | `object` | いいえ | With projectId, rank timed visual labels on registered video using targetSeconds, optionalActions, excludedLabels and maxShots. Pass the returned plan to headless.rough-cut.preview for frames. Select source frames with an exclusive endFrame. |
 | `query` | `string` | いいえ | — |
 | `subject` | `string` | いいえ | — |
 | `scene` | `string` | いいえ | — |
@@ -3566,28 +3625,26 @@ Plan from analyzed editor or named headless project media. Use frameReview to in
 | `motion` | `"static" \| "low" \| "medium" \| "high"` | いいえ | — |
 | `range` | `object` | いいえ | — |
 | `capabilities` | `("metadata" \| "speech" \| "audio" \| "noise" \| "visual")[]` | いいえ | — |
-| `frameReview` | `object` | いいえ | With projectId, follow nextCursor as cursor or resample targetSeconds. Use observation with issued frame bounds, then replan. Preview reviewProposal separately before approval. |
-| `visualReview` | `object` | いいえ | With projectId, rank timed visual labels on registered video. Pass the returned plan to headless.rough-cut.preview for frames. Select source frames with an exclusive endFrame. |
 | `maxShots` | `integer` | いいえ | — |
-| `projectId` | `string` | いいえ | — |
 
 ```json
 {
   "tool": "rough-cut.plan",
   "arguments": {
+    "projectId": "coffee",
     "frameReview": {
+      "mediaId": "camera-1",
+      "actions": [
+        "grind",
+        "pour"
+      ],
       "expectedRevision": {
         "id": "registered",
         "sequence": 1,
         "timestamp": "2026-01-01T00:00:00Z"
       },
-      "mediaId": "camera-1",
-      "actions": [
-        "grind",
-        "pour"
-      ]
-    },
-    "projectId": "coffee"
+      "indexOnly": true
+    }
   }
 }
 ```

@@ -35,12 +35,12 @@ import {
 import { FixtureAudioAnalyzer, FixtureMetadataAnalyzer, FixtureSpeechAnalyzer, FixtureVisualAnalyzer } from "@framekit/testkit";
 import { AgentVideoRuntime, createTelemetryFromEnv, FileAnalysisArtifactStore, JsonSpeechReviewStore, JsonCreativeBriefStore, JsonSemanticMediaIndexStore, verifyLocalMediaSource } from "@framekit/runtime";
 import { assertCreativeBriefProjectBinding, HeadlessCreativeBriefService, HeadlessProjectService } from "@framekit/headless-application";
-import { createMcpServer } from "./server.js";
+import { assertRequiredBuildAlignment, createMcpServer } from "./server.js";
 import { HeadlessDecisionPlanService } from "./headless-decision-plan.js";
 import { projectSnapshotFromTimelineIr } from "./headless-project-snapshot.js";
 import { createCanonicalSessionChangeSource } from "./headless-sessions.js";
 import { createCanonicalNativeSnapshotReader } from "./canonical-native-snapshot.js";
-import { discoveryIdentity, discoverSourceIntervals, FfmpegMediaMetadataProbe, FfmpegRenderVerifier, FfmpegTimelineRenderer, FfmpegStoryboardRenderer, FfmpegRenderFrameExtractor, inspectSourceSignal, readMusicLevels } from "@framekit/headless-renderer";
+import { decodeMotion, discoveryIdentity, discoverSourceIntervals, FfmpegMediaMetadataProbe, FfmpegRenderVerifier, FfmpegTimelineRenderer, FfmpegStoryboardRenderer, FfmpegRenderFrameExtractor, inspectSourceSignal, readMusicLevels } from "@framekit/headless-renderer";
 import { shouldConfigureFinalCutProjectPublisher } from "./final-cut-runtime-config.js";
 import { resolveTelemetryEditorMode, resolveTelemetryInstallChannel } from "./telemetry.js";
 import { FRAMEKIT_VERSION } from "./version.js";
@@ -253,11 +253,20 @@ const runtime = new AgentVideoRuntime(editor, {
   ...analyzers,
   semanticMediaIndexStore,
 });
+const renderer = new FfmpegTimelineRenderer();
+function describeProvider(analyzer?: { descriptor?: { version?: string } }) {
+  // Configured command metadata may include paths, model IDs or credentials.
+  const version = analyzer?.descriptor?.version;
+  return {
+    status: analyzer ? "configured" : "unconfigured",
+    version: version && /^v?\d{1,8}(?:\.\d{1,8}){0,3}$/.test(version) ? version : "unknown",
+  };
+}
 const headlessProjects = new HeadlessProjectService({
   directory: join(framekitStateDirectory, "projects"),
   protectedStateDirectory: framekitStateDirectory,
   mediaProbe: new FfmpegMediaMetadataProbe(),
-  renderer: new FfmpegTimelineRenderer(),
+  renderer,
   storyboard: new FfmpegStoryboardRenderer(),
   renderFrames: new FfmpegRenderFrameExtractor(),
   verifier: new FfmpegRenderVerifier(),
@@ -287,6 +296,18 @@ function configurePublisher(create: () => FinalCutProjectPublisher) {
     throw error;
   }
 }
+const validationCommit = process.env.FRAMEKIT_VALIDATION_COMMIT?.trim() || undefined;
+async function assertHandoffEligible() {
+  if ((await inspectFinalCutConsole()).state !== "unlocked" || await connection?.inspectHost() !== "running") {
+    throw new Error("FINAL_CUT_PUBLISH_OPEN_BLOCKED: require an unlocked console and running host");
+  }
+  await assertRequiredBuildAlignment(runtime, { validationCommit });
+  const permissions = await backgroundLibraryProvider?.inspectPermissions();
+  if (!permissions?.automation || !permissions.accessibility) {
+    throw new Error("FINAL_CUT_PUBLISH_OPEN_BLOCKED: Automation and Accessibility must be available");
+  }
+}
+
 const projectPublisher = shouldConfigureFinalCutProjectPublisher({
   liveMode,
   fcpxmlPath,
@@ -295,7 +316,7 @@ const projectPublisher = shouldConfigureFinalCutProjectPublisher({
   ? configurePublisher(() => new FinalCutProjectPublisher({
       inspectPermissions: () => backgroundLibraryProvider!.inspectPermissions(),
       inspectCatalog: () => backgroundLibraryProvider!.inspectRunningCatalog(),
-      projectOpener: publishEnabled && backgroundLibraryProvider ? createImportedProjectOpener(backgroundLibraryProvider) : undefined,
+      projectOpener: publishEnabled && backgroundLibraryProvider ? createImportedProjectOpener(backgroundLibraryProvider, undefined, assertHandoffEligible) : undefined,
       requireEmptySession: process.env.FRAMEKIT_FINAL_CUT_E2E_EMPTY_SESSION === "1",
       enabled: publishEnabled,
       sourcePath: fcpxmlPath,
@@ -372,6 +393,10 @@ const telemetryEditorMode = resolveTelemetryEditorMode({
 });
 
 const server = createMcpServer(runtime, {
+  inspectHost: connection && (() => connection.inspectHost()),
+  launchHost: connection && (() => connection.launchHost()),
+  deliveryPreferencePath: join(framekitStateDirectory, "delivery-preference.json"),
+  inspectDeliveryBuild: async () => (await liveAdapter?.inspect())?.identity.buildFingerprint,
   inspectConsole: async () => (await inspectFinalCutConsole()).state,
   telemetry,
   editorMode: telemetryEditorMode,
@@ -379,7 +404,7 @@ const server = createMcpServer(runtime, {
   inspectPublishRecord: jobId => readPersistedPublishRecord(join(framekitStateDirectory, "publish-jobs"), jobId),
   connectionStatus: () => {
     if (autoConnect) startAutoConnect();
-    return offlineHeadless ? connection?.getStatus() : connection?.ensureConnected();
+    return offlineHeadless ? connection?.getStatus() : connection?.ensureConnected({ allowEditorLaunch: false });
   },
   nativeEditor,
   disposableNative,
@@ -390,13 +415,23 @@ const server = createMcpServer(runtime, {
   ...(sessionMaterializationPublisher?.isAvailable() ? { sessionMaterializationPublisher } : {}),
   videoExporter,
   requireBuildAlignment: process.env.FRAMEKIT_REQUIRE_BUILD_ALIGNMENT === "1",
-  ...(process.env.FRAMEKIT_VALIDATION_COMMIT?.trim()
-    ? { validationCommit: process.env.FRAMEKIT_VALIDATION_COMMIT.trim() }
-    : {}),
+  validationCommit,
   sessionDirectory: join(framekitStateDirectory, "sessions"),
   sessionChangeSource: createCanonicalSessionChangeSource(() => runtime.inspectProject()),
   materializationDirectory: join(framekitStateDirectory, "materializations"),
   headlessProjects,
+  decodeMotion,
+  runtimeInfo: {
+    renderer: { id: renderer.id, version: renderer.version },
+    // Local source discovery declines sampling when a command provider is selected.
+    localSampling: process.env.FRAMEKIT_VISUAL_ANALYZER ? "unavailable" : "configured",
+    providers: {
+      visual: describeProvider(analyzers.visualAnalyzer),
+      speech: describeProvider(analyzers.speechAnalyzer),
+      audio: describeProvider(analyzers.audioAnalyzer),
+      metadata: describeProvider(analyzers.metadataAnalyzer),
+    },
+  },
   frameReview: {
     directory: join(framekitStateDirectory, "visual-reviews"),
     sharing: process.env.FRAMEKIT_VISUAL_REVIEW === "agent" ? "agent" : "local-review",
