@@ -461,12 +461,24 @@ test("guided diagnostics survive full preview and revised cuts need fresh approv
   const replay = (fields: Record<string, unknown>) =>
     call("headless.rough-cut.preview", { ...request, plan: { ...plan, ...fields } });
   const tools = (await client.listTools()).tools;
+  const { AjvJsonSchemaValidator } = await import("@modelcontextprotocol/sdk/validation/ajv");
+  const sdk = new AjvJsonSchemaValidator();
   const validator = new Ajv2020({ strict: false, validateFormats: false });
   for (const name of ["headless.rough-cut.preview", "headless.rough-cut.execute"]) {
     const schema = tools.find(tool => tool.name === name)!.inputSchema;
     const validate = validator.compile(schema);
     const input = name.endsWith("execute") ? { ...request, approved: false, planDigest: preview.planDigest } : request;
     assert.ok(validate(input), JSON.stringify(validate.errors));
+    const validateSdk = sdk.getValidator(schema);
+    const result = validateSdk(input);
+    assert.ok(result.valid, result.errorMessage);
+    for (const silentVisual of [[], ["forged"], ["visual", "visual"]]) {
+      const invalid = { ...input, plan: { ...plan, diagnostics: { ...plan.diagnostics,
+        requirements: { ...plan.diagnostics.requirements, silentVisual } } } };
+      assert.equal(validateSdk(invalid).valid, false);
+      assert.equal(validate(invalid), false);
+      await assert.rejects(replay(invalid.plan), /INPUT_INVALID/);
+    }
     assert.equal(validate({ ...input, plan: { ...plan, diagnostics: { ...plan.diagnostics, approved: true } } }), false);
   }
   const unchanged = await replay({});
