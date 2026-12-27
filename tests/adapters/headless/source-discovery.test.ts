@@ -484,3 +484,32 @@ test("motion identifies uncovered presentation time without extending a still", 
   assert.deepEqual(result.gaps, [{ start: 0.8, end: 1.2 }]);
   assert.equal(result.playback, undefined);
 });
+
+for (const [count, shift] of [[12000, 0], [12001, 0], [36000, 317]] as const) {
+  test(`distributed discovery retains isolated evidence across ${count} frames`, async t => {
+    const actions = [17 + shift, Math.floor(count / 2) + 71 + shift, count - 14 - shift];
+    const cuts = [189 + shift, 232 + shift];
+    const source = await fixture(t, "color=0x303030:s=96x64:r=24", "-frames:v", String(count),
+      "-vf", [
+        `drawbox=color=0x909090:t=fill:enable='between(n,${cuts[0]},${cuts[1]! - 1})'`,
+        `drawbox=w=16:h=16:color=white:t=fill:enable='${actions.map(n => `eq(n,${n})`).join("+")}'`,
+        ...(shift ? ["setpts=PTS+floor(N/7)"] : []),
+      ].join(","), "-fps_mode", "passthrough", "-c:v", "libx264", "-bf", "3",
+      "-output_ts_offset", "3.8", "-f", "matroska");
+    const result = await discoverSourceIntervals(source, { visualCommand: "" });
+    const pts = (n: number) => Math.round((n + (shift ? Math.floor(n / 7) : 0)) * 1000 / 24);
+    assert.equal(result.metadata.startPts, 3800);
+    assert.equal(result.status, "partial");
+    const { frames, ranges } = result.coverage;
+    assert.ok(frames <= 480);
+    assert.equal(ranges[0]?.start, 0);
+    assert.equal(ranges.at(-1)?.end, result.metadata.durationTicks);
+    for (const n of actions) {
+      assert.equal(result.frames.find(f => f.start === pts(n))?.end, pts(n + 1), `action at ${n}`);
+    }
+    assert.deepEqual(result.intervals.filter(i => i.cut).map(i => i.start), cuts.map(pts));
+    assert.ok(ranges.every((r, i) => !i || r.start - ranges[i - 1]!.end < result.metadata.durationTicks / 200));
+    const ends = new Map(Array.from({ length: count }, (_, n) => [pts(n), n === count - 1 ? result.metadata.durationTicks : pts(n + 1)]));
+    for (const frame of result.frames) assert.equal(frame.end, ends.get(frame.start));
+  });
+}
