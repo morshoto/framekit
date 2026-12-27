@@ -46,7 +46,8 @@ export interface RecoverySnapshot {
   attempt?: Attempt;
 }
 
-const jobObservations: Record<JobObservation, string> = {
+const jobObservations: Record<JobObservation | "identity-unbound", string> = {
+  "identity-unbound": "The publish record lacks a distinct identity matching the supplied evidence.",
   "matched-active-sequence-failure": "Saved execute response and matched source indicate ACTIVE_SEQUENCE_UNAVAILABLE before delivery. Historical simulation observed zero document opens. A stale writer could overwrite a later attempt. No overwrite was established here.",
   "independently-verified": "Independent, operation-bound readback verified historical delivery only.",
   missing: "No saved job is available.",
@@ -57,10 +58,16 @@ const jobObservations: Record<JobObservation, string> = {
   ambiguous: "The dispatch history is incomplete.",
 };
 
-function historicalRecords({ search, publish }: RecoverySnapshot) {
+function historicalRecords({ search, publish, scope }: RecoverySnapshot) {
   const retained = { reservation: "retain", clearance: "unavailable", nextAction: "inspect" } as const;
-  const preboot = search?.observation === "preboot-no-query";
-  const job = publish && typeof publish.job === "string" && Object.hasOwn(jobObservations, publish.job) ? publish.job : "ambiguous";
+  const distinct = search?.fingerprint !== publish?.fingerprint;
+  const searchBound = distinct && present(search?.fingerprint)
+    && (!scope || scope.searchV2Fingerprint === search?.fingerprint);
+  const publishBound = distinct && present(publish?.fingerprint)
+    && (!scope || scope.publishV3Fingerprint === publish?.fingerprint);
+  const preboot = searchBound && search?.observation === "preboot-no-query";
+  const job = !publishBound ? "identity-unbound"
+    : publish && typeof publish.job === "string" && Object.hasOwn(jobObservations, publish.job) ? publish.job : "ambiguous";
   const verified = job === "independently-verified";
   const matched = job === "matched-active-sequence-failure";
   return [
@@ -71,7 +78,8 @@ function historicalRecords({ search, publish }: RecoverySnapshot) {
         ? "The reservation predates boot and contains no executable query. Original volatile work cannot survive continuously across boot. Restored requests and prior focus or Return effects remain unknown."
         : "Original search stage and effects are unknown.",
       recordedInvocation: "unknown", historicalOutcome: "unknown",
-      missingEvidence: ["original-request-and-focus-trace", "receiver-terminality", "restored-writer-exclusion", "independent-target-outcome"],
+      missingEvidence: [...searchBound ? [] : ["search-record-identity"],
+        "original-request-and-focus-trace", "receiver-terminality", "restored-writer-exclusion", "independent-target-outcome"],
     } as const] : [],
     ...publish ? [{
       ...retained, record: "publish-v3", kind: "native.publish", version: 3,
@@ -79,7 +87,8 @@ function historicalRecords({ search, publish }: RecoverySnapshot) {
       code: job, observation: jobObservations[job],
       recordedInvocation: matched ? "failed-before-document-open" : "unknown",
       historicalOutcome: verified ? "verified" : "ambiguous-dispatch",
-      missingEvidence: [...verified ? [] : ["authenticated-dispatch-history", "independent-target-outcome"],
+      missingEvidence: [...publishBound ? [] : ["publish-record-identity"],
+        ...verified ? [] : ["authenticated-dispatch-history", "independent-target-outcome"],
         "receiver-terminality", "legacy-writer-exclusion"],
     } as const] : [],
   ];
