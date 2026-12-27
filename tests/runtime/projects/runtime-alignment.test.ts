@@ -1052,12 +1052,14 @@ test("fresh handoff waits for approved launch and checks the loaded build before
     assert.deepEqual(calls, []);
     for (const expected of [["host", "launch"], ["host", "launch", "host"]]) {
       const failed = await read({ confirmLaunch: true });
+      assert.equal(failed.host, expected.length === 2 ? "unknown" : "stopped");
       assert.equal(failed.launch, "unconfirmed");
       assert.notEqual(failed.status, "ready");
       assert.deepEqual(calls.splice(0), expected);
     }
     const disconnected = await read({ confirmLaunch: true });
     assert.deepEqual(calls.splice(0), ["host", "launch", "host", "bridge"]);
+    assert.equal(disconnected.host, "running");
     assert.equal(disconnected.launch, "requested-running");
     assert.equal(disconnected.workflowCapabilities.operations.import.reason, "extensionUnavailable");
     connected = true;
@@ -1067,6 +1069,7 @@ test("fresh handoff waits for approved launch and checks the loaded build before
     const empty = await read();
     assert.equal(empty.status, "ready");
     assert.equal(empty.checks.baseline, "empty");
+    assert.equal(empty.host, "running");
     assert.equal(empty.launch, "already-running");
     // The publisher independently rechecks alignment immediately before baseline readback.
     assert.deepEqual(calls, ["host", "bridge", "bridge", "baseline"]);
