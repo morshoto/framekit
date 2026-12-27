@@ -629,3 +629,27 @@ test("background reconnect checks recovery before probing the bridge", async () 
     manager.stopAutoConnect();
   }
 });
+
+test("handoff launch only opens an installed stopped host and skips extension setup", async () => {
+  const calls: string[] = [];
+  let running = false;
+  const options = {
+    finalCutApp: os.tmpdir(), headless: false, canonicalProviderRequired: false,
+    detectFinalCut: async () => running,
+    launchFinalCut: async () => { calls.push("launch"); running = true; },
+    installExtension: async () => { calls.push("install"); },
+    activateExtension: async () => { calls.push("activate"); },
+  };
+  const manager = new FinalCutConnectionManager(options);
+  assert.equal(await manager.inspectHost(), "stopped");
+  for (const restricted of [{ headless: true }, { existingSocketOnly: true }, { canonicalProviderRequired: true },
+    { finalCutApp: join(os.tmpdir(), "missing-framekit-host.app") }, { detectFinalCut: async () => { throw new Error(); } }]) {
+    const unavailable = new FinalCutConnectionManager({ ...options, ...restricted });
+    await unavailable.launchHost();
+    assert.deepEqual(calls, []);
+  }
+  await manager.launchHost();
+  assert.equal(await manager.inspectHost(), "running");
+  await manager.launchHost();
+  assert.deepEqual(calls, ["launch"]);
+});
