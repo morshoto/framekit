@@ -267,6 +267,8 @@ export interface PersistedPublishJob {
   runtime?: PublishJobRuntime;
 }
 
+class ImportLibraryMismatch extends Error {}
+
 class ImportOwnershipLost extends Error {
   constructor() { super("FINAL_CUT_IMPORT_BLOCKED: automatic import ownership or staged artifact changed"); }
 }
@@ -1281,7 +1283,9 @@ export class FinalCutProjectPublisher {
     } catch (error) {
       job.state = "verification-pending";
       job.error = publishError(error);
-      if (job.assisted || error instanceof ImportOwnershipLost) return this.retainInspectionOnly(job);
+      if (job.assisted || error instanceof ImportOwnershipLost || (job.handoff.newLibrary && error instanceof ImportLibraryMismatch)) {
+        return this.retainInspectionOnly(job);
+      }
       job.nextAction = "retry";
       job.retryable = true;
       this.persistPublishJob(job);
@@ -1671,7 +1675,7 @@ async function waitForImportedProject(
       }
       if (targetLibraryPath) {
         if (!latestBinding.libraryPath || normalizeLibraryPath(latestBinding.libraryPath) !== normalizeLibraryPath(targetLibraryPath)) {
-          throw new Error(`FINAL_CUT_PUBLISH_TARGET_MISMATCH: expected library ${targetLibraryPath}, observed ${latestBinding.libraryPath ?? "unavailable"}`);
+          throw new ImportLibraryMismatch(`FINAL_CUT_PUBLISH_TARGET_MISMATCH: expected library ${targetLibraryPath}, observed ${latestBinding.libraryPath ?? "unavailable"}`);
         }
         if (latest && isImportedProject(latest, identity, before, latestBinding)) {
           return { live: latest, targetBinding: latestBinding };
@@ -1680,6 +1684,8 @@ async function waitForImportedProject(
         return { live: latest, targetBinding: latestBinding };
       }
     } catch (error) {
+      // A different library is positive evidence of a mismatch, even if a later poll would match.
+      if (error instanceof ImportLibraryMismatch) throw error;
       lastError = error;
     }
     if (Date.now() >= deadline) break;
