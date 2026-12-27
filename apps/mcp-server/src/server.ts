@@ -4612,13 +4612,16 @@ function withPublishRecoveryGuard<T extends FinalCutProjectPublisher>(
       await checkOwner();
       await preflight();
       await checkOwner();
-      if (expected.state === "awaiting-user") {
+      if (expected.state === "awaiting-user" || expected.handoff.newLibrary) {
         if (!entry.dispatchId || entry.dispatchId !== expected.reconciliation?.dispatchId
           || expected.reconciliation.nativeReservationId !== entry.reservation.reservationId) throw new Error("PUBLISH_ASSISTANCE_UNAVAILABLE");
-        return await provider.verifyAssistedSave(expected.jobId, {
+        const correlation = {
           dispatchId: entry.dispatchId, nativeReservationId: entry.reservation.reservationId,
           ownsReservation: async () => (await recovery.inspectNativeReservation())?.reservationId === entry.reservation.reservationId,
-        });
+        };
+        return expected.state === "awaiting-user"
+          ? await provider.verifyAssistedSave(expected.jobId, correlation)
+          : await provider.verifyPublishJob(expected.jobId, correlation);
       }
       return await provider.verifyPublishJob(expected.jobId);
     } finally {

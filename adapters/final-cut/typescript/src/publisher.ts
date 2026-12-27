@@ -266,6 +266,10 @@ export interface PersistedPublishJob {
   runtime?: PublishJobRuntime;
 }
 
+class ImportOwnershipLost extends Error {
+  constructor() { super("FINAL_CUT_IMPORT_BLOCKED: automatic import ownership or staged artifact changed"); }
+}
+
 class ManualSaveRequired extends Error {
   constructor() { super("FINAL_CUT_IMPORT_BLOCKED: cannot establish ownership of the Save panel"); }
 }
@@ -561,7 +565,11 @@ export class FinalCutProjectPublisher {
   }
 
   /** Resume readback only; a prepared or retryable job must never be dispatched here. */
-  public async verifyPublishJob(jobId: string): Promise<FinalCutProjectPublishJob> {
+  public async verifyPublishJob(jobId: string, correlation?: DispatchCorrelation): Promise<FinalCutProjectPublishJob> {
+    if (correlation) {
+      return this.trackNativeDispatch(() => this.executePublishJobInternal(jobId, true, true, true),
+        () => { throw new Error("PUBLISH_DISPATCH_FORBIDDEN"); }, correlation);
+    }
     return this.executePublishJobInternal(jobId, true, true, true);
   }
 
@@ -639,7 +647,7 @@ export class FinalCutProjectPublisher {
         this.persistPublishJob(job);
         return clonePublishJob(job);
       }
-      return this.resumePublishVerification(job);
+      return this.resumePublishVerification(job, this.automaticOwnershipCheck(job));
     }
 
     if (!this.enabled) {
@@ -1053,13 +1061,7 @@ export class FinalCutProjectPublisher {
       if (publishJob) publishJob.delivery = structuredClone(delivery);
       this.persistRuntimeForJob(publishJob, runtime);
       if (publishJob?.handoff.automaticOpening && this.projectOpener && targetLibraryPath) {
-        const correlation = this.dispatchContext.getStore()?.correlation;
-        const checkOwnership = reviewed ? async () => {
-          if (!await this.ownsSaveTarget(publishJob)
-            || (correlation && !await correlation.ownsReservation?.())) {
-            throw new Error("FINAL_CUT_IMPORT_BLOCKED: automatic import ownership or staged artifact changed");
-          }
-        } : undefined;
+        const checkOwnership = this.automaticOwnershipCheck(publishJob);
         const opened = await this.openDeliveredProject(targetLibraryPath, identity, beforeLive,
           this.projectOpener, importedPath, reviewed?.path, checkOwnership);
         // A catalog match or a successful open request cannot establish continuing ownership.
@@ -1111,6 +1113,20 @@ export class FinalCutProjectPublisher {
     } finally {
       if (completed || !runtime?.importAttempted) await rm(directory, { recursive: true, force: true });
     }
+  }
+
+  private automaticOwnershipCheck(job: FinalCutProjectPublishJob) {
+    if (!job.handoff.newLibrary) return;
+    const correlation = this.dispatchContext.getStore()?.correlation;
+    return async () => {
+      const dispatch = this.publishJobRuntime.get(job.jobId)?.dispatch;
+      if (!dispatch || dispatch.jobId !== job.jobId || !await this.ownsSaveTarget(job)
+        || dispatch.nativeReservationId !== correlation?.nativeReservationId
+        || (correlation && (dispatch.dispatchId !== correlation.dispatchId
+          || !await correlation.ownsReservation?.().catch(() => false)))) {
+        throw new ImportOwnershipLost();
+      }
+    };
   }
 
   private async ownsSaveTarget(job: FinalCutProjectPublishJob): Promise<boolean> {
@@ -1168,7 +1184,7 @@ export class FinalCutProjectPublisher {
       this.persistPublishJob(job);
     } catch (error) {
       job.error = publishError(error);
-      return this.retainAssistedFailure(job);
+      return this.retainInspectionOnly(job);
     }
     return this.resumePublishVerification(job, checkOwnership);
   }
@@ -1247,7 +1263,7 @@ export class FinalCutProjectPublisher {
     } catch (error) {
       job.state = "verification-pending";
       job.error = publishError(error);
-      if (checkOwnership) return this.retainAssistedFailure(job);
+      if (job.assisted || error instanceof ImportOwnershipLost) return this.retainInspectionOnly(job);
       job.nextAction = "retry";
       job.retryable = true;
       this.persistPublishJob(job);
@@ -1255,7 +1271,7 @@ export class FinalCutProjectPublisher {
     }
   }
 
-  private retainAssistedFailure(job: FinalCutProjectPublishJob): FinalCutProjectPublishJob {
+  private retainInspectionOnly(job: FinalCutProjectPublishJob): FinalCutProjectPublishJob {
     delete job.observedTarget;
     job.nextAction = "status";
     job.retryable = false;
@@ -1293,7 +1309,7 @@ export class FinalCutProjectPublisher {
         code: "FINAL_CUT_PUBLISH_JOB_PERSISTENCE_FAILED",
         message: error instanceof Error ? error.message : String(error),
       };
-      if (job.assisted) return this.retainAssistedFailure(job);
+      if (job.assisted) return this.retainInspectionOnly(job);
     }
     this.publishJobs.set(job.jobId, job);
     return clonePublishJob(job);
