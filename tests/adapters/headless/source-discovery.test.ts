@@ -444,7 +444,8 @@ test("motion windows clamp endpoints, retain a flash and report skipped frames",
   assert.equal(last.decoded.end, 2);
   const full = await read(1, 1);
   assert.equal(full.samples.length, 12);
-  assert.ok(full.gaps.length > 0);
+  assert.deepEqual(full.gaps, []);
+  assert.ok(full.playback);
   const flash = full.samples.find(item => item.seconds === 1)!;
   assert.notEqual(flash.data, full.samples[0]!.data);
   assert.equal(flash.side, "after");
