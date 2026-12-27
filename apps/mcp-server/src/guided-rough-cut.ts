@@ -1,4 +1,4 @@
-import { frameReviewSchema, registeredVideo, type FrameReviews } from "./frame-review.js";
+import { frameReviewSchema, matchVisualActions, registeredVideo, type FrameReviews } from "./frame-review.js";
 import { deliveryGuidance } from "./tools/delivery-guidance.js";
 import { isDeepStrictEqual } from "node:util";
 import { FINAL_CUT_PUBLISH_READBACK_CHECKS, type FinalCutProjectPublishJob } from "@framekit/final-cut";
@@ -145,8 +145,8 @@ export async function prepareGuidedCut(input: z.output<typeof guidedSchema>, pro
   const plan = await runtime.planRoughCutInProject({ query: input.actions?.join(" ") ?? input.brief, maxShots: 480 }, snapshot);
   signal.throwIfAborted();
   const verifiedContent = plan.shots.length > 0 && plan.shots.every(shot => shot.visualEvidence || shot.evidence);
-  const missingActions = input.actions ? actions.filter(action => !plan.shots.some(shot =>
-    [shot.visualEvidence?.label, shot.evidence?.transcript].some(value => value?.toLowerCase().includes(action.toLowerCase()))))
+  const missingActions = input.actions
+    ? matchVisualActions(actions, plan.shots, shot => shot.visualEvidence?.label).missingActions
     : plan.candidateDiagnostics?.missingActions ?? [];
   if (!plan.shots.length) {
     plan.warnings.push("No analyzed match. Review whole clips ordered by filename cues, then source order. Content is unverified.");

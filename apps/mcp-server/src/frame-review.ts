@@ -30,6 +30,26 @@ export interface ReviewHost {
   now?: () => number;
 }
 
+/** Consume each visual observation at most once, in brief order. */
+export function matchVisualActions<T>(actions: string[], candidates: T[], label: (item: T) => string | undefined) {
+  const groups = new Map<string, T[]>();
+  for (const candidate of candidates) {
+    const key = label(candidate)?.trim().toLowerCase();
+    if (!key) continue;
+    const group = groups.get(key) ?? [];
+    group.push(candidate);
+    groups.set(key, group);
+  }
+  const shots: T[] = [];
+  const missingActions: string[] = [];
+  for (const action of actions) {
+    const match = groups.get(action.trim().toLowerCase())?.shift();
+    if (match === undefined) missingActions.push(action);
+    else shots.push(match);
+  }
+  return { shots, missingActions };
+}
+
 export type ReviewTarget = {
   projectId: string;
   mediaId: string;
@@ -148,19 +168,18 @@ export class FrameReviews {
   private async plan(targets: ReviewTarget[], actions: string[], signal: AbortSignal) {
     const { projectId, expectedRevision: revision } = targets[0]!;
     const seen = new Set<string>();
-    const shots: Awaited<ReturnType<VisualObservationService["plan"]>>["shots"] = [];
+    const candidates: Awaited<ReturnType<VisualObservationService["plan"]>>["shots"] = [];
     const observations = [];
     for (const target of targets) {
       const result = await this.service(target, signal).plan(actions);
       observations.push(...result.observations);
       for (const shot of result.shots) {
         const key = JSON.stringify([target.mediaId, shot.observation.frameId]);
-        if (!seen.has(key)) shots.push(shot);
+        if (!seen.has(key)) candidates.push(shot);
         seen.add(key);
       }
     }
-    shots.sort((a, b) => actions.indexOf(a.observation.label!) - actions.indexOf(b.observation.label!));
-    const missingActions = actions.filter(action => !shots.some(shot => shot.observation.label === action));
+    const { shots, missingActions } = matchVisualActions(actions, candidates, shot => shot.observation.label);
     const reviewedDurationSeconds = shots.reduce((sum, { range }) => sum + (range.end - range.start), 0);
     const warnings = ["Labels are interpretations of individual frames. Review timing and explicitly approve a separate preview before editing.",
       "Reviewed duration covers only the selected frames. Matching all actions does not establish the requested cut length."];
