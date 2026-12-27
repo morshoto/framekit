@@ -273,3 +273,96 @@ test("repeated actions require distinct issued frames in requested order", async
   assert.deepEqual(complete.shots.map((shot: any) => shot.observation.label), ["Open", "close", "open"]);
   assert.equal(new Set(complete.shots.map((shot: any) => shot.observation.frameId)).size, 3);
 });
+
+test("review cache expiry, eviction and restart explain lost evidence without transferring labels", async t => {
+  const { FrameReviews } = await import("../../../apps/mcp-server/src/frame-review.js");
+  const { HeadlessProjectService } = await import("@framekit/headless-application");
+  const { visualObservationFixture } = await import("@framekit/testkit");
+  const { projectId, dir, base } = await fresh(t);
+  const projects = new HeadlessProjectService({ mediaProbe: new FfmpegMediaMetadataProbe(), directory: join(dir, "state", "projects") });
+  let now = Date.now();
+  let policy = "local-visual-v2";
+  let calls = 0;
+  const open = () => new FrameReviews(projects, {
+    directory: join(dir, "reviews"), sharing: "agent", now: () => now,
+    async discover(source) {
+      calls++;
+      const evidence = visualObservationFixture(source.sourceDigest);
+      evidence.provider.policy = policy;
+      return { ...evidence, limitations: [] };
+    },
+  });
+  const host = open();
+  const signal = new AbortController().signal;
+  const page = (await host.review(projectId, base, signal)).metadata;
+  assert.ok("pageId" in page);
+  const { id: frameId, start, end } = page.frames[0]!;
+  const observation = { pageId: page.pageId, sourceDigest: page.sourceDigest, frameId, start, end,
+    kind: "interpretation" as const, label: "pour", confidence: 0.8 };
+  policy = "local-visual-v1";
+  const pinned = (await host.review(projectId, { ...base, observation }, signal)).metadata;
+  assert.ok("shots" in pinned && pinned.shots.length === 1);
+  assert.equal(calls, 1);
+  const replan = async (server: InstanceType<typeof FrameReviews>) => {
+    const result = (await server.review(projectId, { ...base, replan: true }, signal)).metadata;
+    assert.ok("shots" in result);
+    return result;
+  };
+  const check = async (server: InstanceType<typeof FrameReviews>) => {
+    const result = await replan(server);
+    assert.equal(result.shots.length, 0);
+    assert.equal(result.reviewProposal, undefined);
+    assert.match(result.nextAction, /evidence changed.*fresh page/i);
+    assert.doesNotMatch(JSON.stringify(result), /guided-review-|unrelated.mp4|base64/);
+  };
+  await check(open());
+  for (let targetSeconds = 0; targetSeconds < 50; targetSeconds += 0.5) {
+    await host.evidence({ projectId, ...base, targetSeconds }, signal);
+  }
+  await check(host);
+  policy = "local-visual-v2";
+  now += 900_000;
+  assert.equal((await replan(host)).shots.length, 1);
+  policy = "local-visual-v1";
+  now += 900_000;
+  await check(host);
+});
+
+test("FFmpeg scout failure and recovery retain mixed-case review history", async t => {
+  const { discoverSourceIntervals } = await import("../../../adapters/headless/typescript/src/index.js");
+  const { FrameReviews, registeredVideo } = await import("../../../apps/mcp-server/src/frame-review.js");
+  const { HeadlessProjectService } = await import("@framekit/headless-application");
+  const { projectId, dir, base } = await fresh(t);
+  const projects = new HeadlessProjectService({ mediaProbe: new FfmpegMediaMetadataProbe(), directory: join(dir, "state", "projects") });
+  const signal = new AbortController().signal;
+  const source = await registeredVideo(projects, { projectId, ...base }, signal);
+  const ffmpegPath = join(dir, "fail-scout");
+  await writeFile(ffmpegPath, `#!/bin/sh
+case " $* " in *" rawvideo "*) exit 1;; esac
+exec "${process.env.FFMPEG_BIN || "ffmpeg"}" "$@"
+`, { mode: 0o700 });
+  const adaptive = await discoverSourceIntervals(source, { visualCommand: "" });
+  const fallback = await discoverSourceIntervals(source, { visualCommand: "", ffmpegPath });
+  assert.equal(adaptive.provider.policy, "local-visual-v2");
+  assert.equal(fallback.provider.policy, "local-visual-v1");
+  assert.notDeepEqual(adaptive.coverage, fallback.coverage);
+  for (const [original, replacement] of [[adaptive, fallback], [fallback, adaptive]] as const) {
+    const open = (evidence: typeof adaptive) => new FrameReviews(projects, {
+      directory: join(dir, original.provider.policy), sharing: "agent", discover: async () => evidence,
+    });
+    const page = (await open(original).review(projectId, base, signal)).metadata;
+    assert.ok("pageId" in page);
+    const { id: frameId, start, end } = page.frames[0]!;
+    const observation = { pageId: page.pageId, sourceDigest: page.sourceDigest, frameId, start, end,
+      kind: "interpretation" as const, label: "Pour", confidence: 0.8 };
+    await assert.rejects(open(replacement).review(projectId, { ...base, observation }, signal), /VISUAL_STALE/);
+    const accepted = (await open(original).review(projectId, { ...base, observation }, signal)).metadata;
+    assert.ok("shots" in accepted && accepted.shots[0]?.observation.label === "Pour");
+    const changed = (await open(replacement).review(projectId, { ...base, replan: true }, signal)).metadata;
+    assert.ok("shots" in changed && !changed.shots.length);
+    assert.match(changed.nextAction, /evidence changed.*fresh page/i);
+    const restored = (await open(original).review(projectId, { ...base, replan: true }, signal)).metadata;
+    assert.ok("shots" in restored);
+    assert.deepEqual(restored.shots, accepted.shots);
+  }
+});

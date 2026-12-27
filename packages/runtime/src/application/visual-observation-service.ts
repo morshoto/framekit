@@ -14,6 +14,8 @@ export interface VisualObservationOptions {
   /** Reopen the registered target and its sharing policy. Never use a client-supplied page as authority. */
   load(): Promise<VisualObservationTarget>;
   discover(source: MediaSourceIdentity): Promise<VisualDiscovery>;
+  /** Separate deliberate resampling from replacement of the same review. */
+  targetSeconds?: number;
   now?: () => number;
 }
 
@@ -53,7 +55,10 @@ async function inspect(options: VisualObservationOptions) {
     await verifyLocalMediaSource(source);
     if (!isDeepStrictEqual(target, await options.load())) throw stale();
   };
-  return { current, source, frames, manifest, coverage, discovery, recheck,
+  // This lookup can only signal a lost review. Only the exact sampling slot can supply a label.
+  const reviewKey = (action?: string) => observationDigest(["review-history", current.projectId, current.revision,
+    current.mediaId, current.sourceDigest, origin, options.targetSeconds, action?.trim().toLowerCase()]);
+  return { current, source, frames, manifest, coverage, discovery, recheck, reviewKey,
     slot: (frameId: string) => observationDigest(["observation", sampling, frameId]) };
 }
 
@@ -129,6 +134,13 @@ export class VisualObservationService {
       if (isDeepStrictEqual({ ...prior, pageId: input.pageId }, input)) throw new Error("VISUAL_DUPLICATE: frame already reviewed");
       throw new Error("VISUAL_CONFLICT: incompatible review for this frame");
     }
+    if (input.kind === "interpretation" && input.confidence > 0) {
+      // Index only the committed result. These digest-only markers cannot authorize
+      // a submission, so avoid reopening and hashing the entire video twice more.
+      for (const action of [input.label, undefined]) {
+        await this.store.publish(session.reviewKey(action), session.manifest, async () => {});
+      }
+    }
     return observation;
   }
 
@@ -147,14 +159,25 @@ export class VisualObservationService {
       // Expiry limits submissions. Accepted interpretations remain tied to the same current evidence.
       observations.push((await this.bind(session, input, false, page)).observation);
     }
+    const plan = planObservedActions(session.source, session.current.revision, observations, actions);
+    const missing = actions.length ? new Set(plan.missingActions) : plan.shots.length ? [] : [undefined];
+    let reviewRequired = false;
+    for (const action of missing) {
+      const previous = await this.store.read(session.reviewKey(action));
+      if (previous && previous !== session.manifest) {
+        reviewRequired = true;
+        plan.warnings.push("Review evidence changed. Request a fresh page and review the new frames before resubmitting.");
+        break;
+      }
+    }
     await session.recheck();
-    return planObservedActions(session.source, session.current.revision, observations, actions);
+    return { ...plan, reviewRequired };
   }
 
   /** Allowlist fields for review. Do not forward editor source identities or analysis paths. */
   async planForReview(actions: readonly string[]) {
-    const { revision, observations, missingActions, shots, warnings } = await this.plan(actions);
-    return { revision, observations, missingActions, warnings,
+    const { revision, observations, missingActions, shots, warnings, reviewRequired } = await this.plan(actions);
+    return { revision, observations, missingActions, warnings, reviewRequired,
       shots: shots.map(({ range, confidence, observation }) => ({ range, confidence, observation })) };
   }
 }

@@ -847,7 +847,10 @@ missing actions and the proposed single-frame ranges. Compare
 and `render` with optional `fcpxml` to `headless.rough-cut.preview`. Review
 all pages and request explicit approval before executing. A restart requires
 new cursors and a fresh preview. Reopen the same source and sampling targets
-to retrieve still-valid observations.
+to retrieve still-valid observations. If replanning reports that review evidence
+changed, request a fresh page without a cursor for the same source and sampling
+target. Review the new frames and submit their exact bounds. Earlier labels
+remain tied to the original evidence.
 
 To review visual candidates, call `rough-cut.plan` with a headless `projectId`
 and `visualReview` such as `{"mediaIds":["video-1"],"actions":["grind","pour","serve"]}`.
