@@ -792,7 +792,7 @@ Compare `requested`, endpoint-`clamped` and frame-aligned `decoded` bounds in
 seconds. Each sample includes its actual PTS, time in seconds and side by
 presentation start. The frame starting on the boundary belongs to `after`.
 Check `missingSides`, `cadenceTicks` in the returned timebase and `gaps` in the
-sampled evidence. Ordered stills cannot establish what happened between them.
+source presentation timeline. Ordered stills cannot establish what happened between them.
 
 When `playback.status` is `local`, open `playback.localFile` under the state
 directory's `visual-reviews` folder. This silent MP4 is limited to two seconds,
