@@ -595,3 +595,22 @@ test("guided diagnostics survive full preview and revised cuts need fresh approv
   await assert.rejects(replay({}), /SOURCE|MEDIA/);
   assert.ok(!(await readdir(dir)).includes("review.mp4"));
 });
+
+test("guided status binds verified readback to the approved library and media", async () => {
+  const { publishProgress } = await import("../../../apps/mcp-server/src/guided-rough-cut.js");
+  const { FINAL_CUT_PUBLISH_READBACK_CHECKS } = await import("@framekit/final-cut");
+  const digest = "a".repeat(64);
+  const media = [{ source: "/clip.mov", sha256: digest }];
+  const source = { sourceTransactionId: "headless-rough-cut:one", sourcePath: "/cut.fcpxml",
+    sourceTarget: { kind: "artifact", artifactPath: "/cut.fcpxml" }, targetLibraryPath: "/fresh.fcpbundle" };
+  const status = (libraryPath: string, digests = media) => {
+    const createdTarget = { kind: "editor.project", libraryId: "l", eventId: "e", projectId: "p", sequenceId: "s", libraryPath };
+    return publishProgress({ ...source, jobId: "one", state: "verified", createdTarget, nextAction: "none",
+      result: { ...source, verified: true, createdTarget, sourceMediaIntegrity: { unchanged: true, digests },
+        semanticReadback: { verified: true, expectedDigest: digest, observedDigest: digest, checked: FINAL_CUT_PUBLISH_READBACK_CHECKS } },
+    } as any, "one", { sourceMediaDigests: media } as any);
+  };
+  assert.equal((status(source.targetLibraryPath) as any).nativeVerified, true);
+  assert.throws(() => status("/other.fcpbundle"), /PROOF_INVALID/);
+  assert.throws(() => status(source.targetLibraryPath, []), /SOURCE_MEDIA_CHANGED/);
+});
