@@ -189,7 +189,13 @@ export class FinalCutConnectionManager {
     this.hostLaunch ??= this.inspectHost().then(async host => {
       if (host !== "stopped") return;
       this.awaitingManualExtension = true;
-      await this.launchFinalCut();
+      try {
+        await this.launchFinalCut();
+      } catch (error) {
+        // The launcher can reject after handing off to macOS.
+        if (await this.inspectHost() === "stopped") this.awaitingManualExtension = false;
+        throw error;
+      }
     }).finally(() => { this.hostLaunch = undefined; });
     return this.hostLaunch;
   }
@@ -294,6 +300,7 @@ export class FinalCutConnectionManager {
       }
 
       const installedAfterSetup = await pathExists(this.extensionInstallPath);
+      if (this.awaitingManualExtension) return this.manualExtensionRequired();
       this.update({ extensionInstalled: installedAfterSetup });
       if (!installedAfterSetup) {
         return this.fail(
@@ -303,23 +310,28 @@ export class FinalCutConnectionManager {
         );
       }
       if (extensionChanged) await this.registerExtension();
+      if (this.awaitingManualExtension) return this.manualExtensionRequired();
 
       if (this.restartAfterInstall && extensionChanged && editorDetected) {
         this.update({ state: "restarting" });
         await this.restartFinalCut();
+        if (this.awaitingManualExtension) return this.manualExtensionRequired();
         this.update({ editorDetected: true });
       }
 
       this.update({ state: "launching" });
       await this.launchExtension();
+      if (this.awaitingManualExtension) return this.manualExtensionRequired();
       this.update({ state: "activating" });
       const deadline = Date.now() + this.startupTimeoutMs;
       await this.activateUntil(deadline);
+      if (this.awaitingManualExtension) return this.manualExtensionRequired();
       this.update({ state: "waiting-for-socket" });
 
       let nextActivationAt = Date.now() + this.activationRetryIntervalMs;
       while (Date.now() < deadline) {
         const result = await this.tryProbe();
+        if (this.awaitingManualExtension) return this.manualExtensionRequired();
         if (result.result) return this.ready(result.result);
         if (Date.now() >= nextActivationAt) {
           try {
@@ -416,6 +428,7 @@ export class FinalCutConnectionManager {
   private async activateUntil(deadline: number): Promise<void> {
     let lastError: unknown;
     while (Date.now() < deadline) {
+      if (this.awaitingManualExtension) return;
       try {
         await this.activateWithDeadline(deadline);
         return;

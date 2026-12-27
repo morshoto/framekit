@@ -1369,7 +1369,9 @@ report general provider readiness.
 
 If the import reason is `appStopped`, ask for approval to open Final Cut Pro.
 Only after approval, repeat the fresh-project inputs on `connection.status`
-with `confirmLaunch: true`. Launch does not authorize import. For
+with `confirmLaunch: true`. Launch does not authorize import. Reconnect waits
+for the extension to respond without setting it up. If the destination is
+blocked, correct it first even when `host` reports `stopped`. For
 `extensionUnavailable`, open the Workflow Extension and repeat readiness
 without the launch flag. For `hostUnknown`, check the installation and host
 state. Confirm the loaded build and baseline before proceeding.
