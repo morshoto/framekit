@@ -108,6 +108,7 @@ test("installed discovery validates exclusive preview, review and destination mo
     [plan, { projectId, frameReview: { ...base, indexOnly: true, positions: [{ targetSeconds: 0 }] } }, /positions/],
     [plan, { projectId, frameReview: { ...base, indexOnly: true, targetSeconds: 0 } }, /indexOnly/],
     [plan, { projectId, frameReview: { ...base, positions: [{ targetSeconds: 0 }], cursor: crypto.randomUUID() } }, /positions/],
+    [plan, { projectId, frameReview: { ...base, additionalMediaIds: ["other"] } }, /indexOnly/],
     [plan, { projectId, frameReview: { ...base, supportsImages: false } }, /supportsImages/],
     [delivery, { action: "reset", destination: "mp4" }, /destination/],
     [delivery, { action: "inspect", remember: true }, /remember/],
@@ -300,7 +301,7 @@ test("frame pages pin sampling and expire without gaps, repeated extraction or n
     let first: string | undefined;
     do {
       const page = await read(next);
-      assert.ok("frames" in page);
+      assert.ok("frames" in page && page.frames);
       assert.equal(page.total, count);
       assert.equal(page.frames.length, Math.min(12, count - ids.size));
       for (const frame of page.frames) {
@@ -841,4 +842,42 @@ test("timing discovery requires batch replay and one shot limit", async t => {
     assert.equal(valid(fields), false, Object.keys(fields).join(", "));
     await assert.rejects(review(fields), /INPUT_INVALID/);
   }
+});
+
+test("one compact index covers five registered sources with independent position bindings", async t => {
+  const { source, dir, call } = await fresh(t, "agent", false, "pour", 50);
+  const sources = [source];
+  for (let i = 1; i < 5; i++) {
+    const file = join(dir, i + ".mp4");
+    await promisify(execFile)("ffmpeg", ["-v", "error", "-i", source, "-c", "copy", "-metadata", "title=" + i, file]);
+    sources.push(file);
+  }
+  const { projectId, analysis, plan } = await call("headless.rough-cut.preview", { guided: {
+    name: "Five", brief: "pour", sources, fps: 10, width: 96, height: 64,
+    videoPath: join(dir, "five.mp4"), xmlPath: join(dir, "five.fcpxml"),
+  } });
+  const ids = analysis.map((row: { review: { arguments: { frameReview: { mediaId: string } } } }) => row.review.arguments.frameReview.mediaId);
+  assert.equal(new Set(ids).size, 5);
+  const review = (input: Record<string, unknown>) => call("rough-cut.plan", { projectId,
+    frameReview: { expectedRevision: plan.revision, actions: ["pour"], mediaId: ids[0], ...input } });
+  const additionalMediaIds = ids.slice(1);
+  const result = await review({ indexOnly: true, additionalMediaIds });
+  assert.deepEqual(result.images, []);
+  assert.ok(Buffer.byteLength(JSON.stringify(result)) <= 128 * 1024);
+  assert.deepEqual(result.sources.map((row: { mediaId: string }) => row.mediaId), ids);
+  assert.deepEqual(result.sources.map((row: { candidates: unknown[] }) => row.candidates.length), [50, 50, 50, 50, 40]);
+  const cursor = result.nextCursor;
+  await assert.rejects(review({ indexOnly: true, additionalMediaIds: [...additionalMediaIds].reverse(), cursor }), /VISUAL_STALE/);
+  const tail = await review({ indexOnly: true, additionalMediaIds, cursor });
+  assert.equal(tail.nextCursor, undefined);
+  assert.equal(tail.sources.length, 1);
+  const last = tail.sources[0];
+  assert.equal(last.offset, 40);
+  assert.equal(last.indexId, result.sources.at(-1).indexId);
+  assert.equal(last.candidates.length, 10);
+  const positions = [{ indexId: last.indexId, candidateId: last.candidates[0].id }];
+  assert.equal((await review({ mediaId: last.mediaId, positions })).images.length, 1);
+  await assert.rejects(review({ positions }), /VISUAL_STALE/);
+  await assert.rejects(review({ additionalMediaIds }), /indexOnly/);
+  await assert.rejects(review({ indexOnly: true, additionalMediaIds: ids }), /distinct/);
 });
