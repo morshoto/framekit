@@ -235,6 +235,10 @@ export function extractInputParameters(inputSchema: Record<string, unknown>): In
 
 export function buildExampleCall(tool: McpToolDocDefinition): { tool: string; arguments: Record<string, unknown> } {
   const schema = documentedInput(tool.inputSchema);
+  const example = Array.isArray(schema.examples) ? schema.examples[0] : undefined;
+  if (example && typeof example === "object" && !Array.isArray(example)) {
+    return { tool: tool.name, arguments: structuredClone(example) };
+  }
   const preferred = (schema.anyOf as Record<string, unknown>[] | undefined)?.[0];
   const properties = (preferred?.properties ?? schema.properties ?? {}) as Record<string, Record<string, unknown>>;
   const fields = preferred?.required ?? schema.required;

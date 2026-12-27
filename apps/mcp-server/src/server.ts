@@ -3,6 +3,7 @@ import { deliveryGuidance, PublishPreflightError, readinessGuidance, withDeliver
 import { localCapabilities } from "./workflow-capabilities.js";
 import { freshProjectReadiness, passiveWorkflow, recoveryBlocked } from "./fresh-project-readiness.js";
 import { revisionValueSchema } from "./revision-schema.js";
+import { frameReviewSchema, FrameReviews, type ReviewHost } from "./frame-review.js";
 import { guidedSchema, prepareGuidedCut, publishProgress } from "./guided-rough-cut.js";
 import { prepareCaptionOperations } from "./caption-conflict.js";
 import { HeadlessSessionEvidenceLedger } from "./headless-session-evidence.js";
@@ -312,6 +313,7 @@ const timelineSemanticContextQuerySchema = z.object({
   expectedTarget: contextTargetSchema.optional(),
 }).strict();
 const roughCutPlanSchema = mediaIndexQuerySchema.extend({
+  frameReview: frameReviewSchema.optional().describe("With projectId, follow nextCursor as cursor or resample targetSeconds. Use observation with issued frame bounds, then replan. Preview reviewProposal separately before approval."),
   visualReview: z.object({
     mediaIds: z.array(z.string().min(1)).min(1).max(12),
     actions: z.array(z.string().trim().min(1)).min(1).max(12),
@@ -1122,6 +1124,7 @@ export interface McpServerOptions {
   materializationDirectory?: string;
   sessionMaterializationPublisher?: SessionMaterializationPublisher;
   headlessProjects?: HeadlessProjectWorkflow;
+  frameReview?: ReviewHost;
   headlessBriefs?: HeadlessCreativeBriefService;
   headlessDecisionPlans?: HeadlessDecisionPlanService;
   analysisEvidence?: { index: SemanticMediaIndexStore; artifacts: AnalysisArtifactStore;
@@ -2008,25 +2011,48 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     }
   });
 
+  const frames = options.frameReview && options.headlessProjects ? new FrameReviews(options.headlessProjects, options.frameReview) : undefined;
+  const storyboardPages = new Map<string, {
+    request: HeadlessRoughCutRequest; planDigest: string; offset: number; expiresAt: number;
+  }>();
   const reviews = new Map<string, { request: HeadlessRoughCutRequest; targetLibraryPath?: string }>();
   registerValidatedTool(server, "headless.rough-cut.preview", {
-    description: "Start with guided for a brief and authorized footage. Use sources={projectId,expectedRevision,queries} for indexed project footage or an array of authorized local paths. Creates a fresh local project after source selection. Review shots, warnings, storyboard and outputs before approval. Or preview an existing digest-bound plan without changing its timeline.",
-    inputSchema: z.union([z.object({ guided: guidedSchema }).strict(), headlessRoughCutRequestSchema]),
+    description: "Start with guided for a brief and authorized footage. Use sources={projectId,expectedRevision,queries} for indexed project footage or an array of authorized local paths. Creates a fresh local project after source selection. Check analysis and missingActions. Review all shots, warnings, storyboard pages and outputs before approval. Or preview an existing digest-bound plan without changing its timeline.",
+    inputSchema: z.union([z.object({ guided: guidedSchema }).strict(), headlessRoughCutRequestSchema,
+      headlessRoughCutRequestSchema.pick({ render: true, fcpxml: true }).extend({ reviewProposal: z.uuid() }).strict(),
+      z.object({ storyboardCursor: z.uuid().describe("Resume the next 12 shots and titles using storyboard.nextCursor in this session within 15 minutes.") }).strict()]),
   }, async (input, extra) => {
     try {
       const projects = requireHeadlessProjects();
+      const page = "storyboardCursor" in input ? storyboardPages.get(input.storyboardCursor) : undefined;
+      if ("storyboardCursor" in input && (!page || page.expiresAt <= Date.now())) {
+        throw new Error("HEADLESS_STORYBOARD_EXPIRED: preview the plan again in this session");
+      }
+      const proposal = "reviewProposal" in input ? frames?.proposal(input.reviewProposal) : undefined;
+      if ("reviewProposal" in input && !proposal) throw new Error("VISUAL_UNAVAILABLE: review frames first");
       const prepared = "guided" in input
-        ? await prepareGuidedCut(input.guided, projects, runtime, extra.mcpReq.signal)
-        : { request: input as unknown as HeadlessRoughCutRequest };
+        ? await prepareGuidedCut(input.guided, projects, runtime, extra.mcpReq.signal, frames)
+        : "reviewProposal" in input && proposal
+          ? { request: { ...proposal, render: input.render, fcpxml: input.fcpxml } as HeadlessRoughCutRequest }
+          : { request: page?.request ?? input as unknown as HeadlessRoughCutRequest };
       if ("next" in prepared) return jsonResult(prepared);
       const { request } = prepared;
-      const preview = await projects.previewRoughCut(request, extra.mcpReq.signal, true);
-      if ("guided" in input) {
+      const preview = await projects.previewRoughCut(request, extra.mcpReq.signal, true, page);
+      const sheet = preview.storyboard;
+      if (sheet?.total && sheet.offset !== undefined && sheet.offset + sheet.samples.length < sheet.total) {
+        const nextCursor = randomUUID();
+        if (storyboardPages.size >= 128) storyboardPages.delete(storyboardPages.keys().next().value!);
+        storyboardPages.set(nextCursor, { request, planDigest: preview.planDigest,
+          offset: sheet.offset + sheet.samples.length, expiresAt: page?.expiresAt ?? Date.now() + 900_000 });
+        Object.assign(sheet, { nextCursor });
+      }
+      if ("guided" in input || "reviewProposal" in input) {
         extra.mcpReq.signal.throwIfAborted();
         if (reviews.size >= 32) reviews.delete(reviews.keys().next().value!);
-        reviews.set(preview.planDigest, { request, targetLibraryPath: input.guided.targetLibraryPath });
+        reviews.set(preview.planDigest, { request, targetLibraryPath: "guided" in input ? input.guided.targetLibraryPath : undefined });
         Object.assign(preview, {
           projectId: request.projectId, sequenceId: request.sequenceId,
+          ...("analysis" in prepared ? { analysis: prepared.analysis, verifiedContent: prepared.verifiedContent, missingActions: prepared.missingActions } : {}),
           ...("discovery" in prepared ? { discovery: prepared.discovery } : {}),
           progress: `Review ${preview.plan.shots.length} shots and both outputs. No edits applied.`,
           next: { tool: "headless.rough-cut.execute", arguments: { planDigest: preview.planDigest },
@@ -2056,6 +2082,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     if (!("projectId" in input) && !review) throw new Error("GUIDED_REVIEW_UNAVAILABLE: preview again in this session");
     if (review) {
       reviews.delete(input.planDigest);
+      for (const [key, page] of storyboardPages) if (page.planDigest === input.planDigest) storyboardPages.delete(key);
       if (!input.approved) return { status: "cancelled", progress: "Review discarded. No edits applied.", next: null };
       for (const shot of review.request.plan.shots) await verifyLocalMediaSource(shot.sourceIdentity, extra.mcpReq.signal);
     }
@@ -3296,10 +3323,24 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   });
 
   registerValidatedTool(server, "rough-cut.plan", {
-    description: "Create a deterministic, explainable, read-only shot plan from analyzed editor or named headless project media; does not mutate the timeline.",
-    inputSchema: roughCutPlanSchema.shape,
-  }, async (request) => {
-    const { projectId, visualReview, ...planRequest } = request;
+    description: "Plan from analyzed editor or named headless project media. Use frameReview to inspect source images, submit one observation or replan without timeline edits.",
+    inputSchema: roughCutPlanSchema.meta({ examples: [roughCutPlanSchema.parse({
+      projectId: "coffee", frameReview: { mediaId: "camera-1", actions: ["grind", "pour"],
+        expectedRevision: { id: "registered", sequence: 1, timestamp: "2026-01-01T00:00:00Z" } },
+    })] }),
+  }, async (request, extra) => {
+    const { projectId, visualReview, frameReview, ...planRequest } = request;
+    if (frameReview) {
+      try {
+        if (!projectId || visualReview || Object.keys(planRequest).length) throw new Error("VISUAL_INVALID: use only projectId and frameReview");
+        if (!frames) throw new Error("VISUAL_UNAVAILABLE: configure the headless frame review provider");
+        const { metadata, images } = await frames.review(projectId, frameReview, extra.mcpReq.signal);
+        return { content: [{ type: "text" as const, text: JSON.stringify(metadata) }, ...images] };
+      } catch (error) {
+        extra.mcpReq.signal.throwIfAborted();
+        return sessionResult(async () => { throw error; });
+      }
+    }
     if (visualReview) return sessionResult(async () => {
       if (!projectId || Object.keys(planRequest).length) throw new Error("INVALID_VISUAL_REVIEW: use only projectId and visualReview");
       const projects = requireHeadlessProjects();
