@@ -13,7 +13,7 @@ export interface VisualObservationOptions {
   directory: string;
   /** Reopen the registered target and its sharing policy. Never use a client-supplied page as authority. */
   load(): Promise<VisualObservationTarget>;
-  discover(source: MediaSourceIdentity): Promise<VisualDiscovery>;
+  discover(source: MediaSourceIdentity, targetSeconds?: number): Promise<VisualDiscovery>;
   /** Separate deliberate resampling from replacement of the same review. */
   targetSeconds?: number;
   now?: () => number;
@@ -43,14 +43,15 @@ async function inspect(options: VisualObservationOptions) {
   if (!target.projectId?.trim() || !source?.mediaId?.trim() || source.mediaKind !== "video"
     || !revision?.id?.trim() || !Number.isSafeInteger(revision.sequence) || revision.sequence < 0
     || !Number.isFinite(Date.parse(revision.timestamp))) throw stale();
-  const discovery = structuredClone(await options.discover(structuredClone(source)));
+  const discovery = structuredClone(await options.discover(structuredClone(source), options.targetSeconds));
   const frames = validateVisualDiscovery(source, discovery);
   const current = binding(target, discovery);
   const { origin, ...evidence } = current;
   const coverage = { frames: discovery.coverage.frames, ranges: discovery.coverage.ranges.map(({ start, end }) => ({ start, end })) };
   // Reviewer identity authorizes a page, but must never create another slot for the same evidence.
   const sampling = observationDigest([evidence, discovery.status, coverage, frames.map(item => item.interval)]);
-  const manifest = observationDigest([sampling, origin]);
+  const manifest = observationDigest(options.targetSeconds === undefined ? [sampling, origin]
+    : [sampling, origin, options.targetSeconds]);
   const recheck = async () => {
     await verifyLocalMediaSource(source);
     if (!isDeepStrictEqual(target, await options.load())) throw stale();
@@ -62,7 +63,30 @@ async function inspect(options: VisualObservationOptions) {
     slot: (frameId: string) => observationDigest(["observation", sampling, frameId]) };
 }
 
+export const observationActions = {
+  selected: "Review the exact frame before preview. Inspect surrounding motion before extending it.",
+  redundant: "Use a distinct frame or request another take.",
+  excluded: "Check the requested action labels.",
+  budget: "Review the shot limit or reprioritize the requested actions.",
+  insufficient_context: "Review surrounding source motion before interpreting this frame.",
+  contradiction: "Resolve the conflicting interpretation against the original review.",
+  wrong_media: "Use the mediaId that issued this page.",
+  seek_mismatch: "Repeat the original targetSeconds, not the resolved frame time.",
+  stale: "Request fresh evidence for the original media and seek.",
+  invalid: "Copy the exact issued frame identity and half-open ticks.",
+} as const;
+type ObservationDecision = keyof typeof observationActions;
+type BatchObservation = VisualObservationInput & { mediaId?: string; targetSeconds?: number };
+interface BatchItem {
+  id: string; frameId: string; targetSeconds?: number;
+  validation: "accepted" | "duplicate" | "wrong_media" | "seek_mismatch" | "contradiction" | "invalid" | "stale";
+}
+interface BatchReceipt {
+  batchId: string; scope: string; mediaId: string; revision: VisualObservationTarget["revision"]; items: BatchItem[];
+}
+
 interface IssuedPage {
+  targetSeconds?: number;
   manifest: string;
   nonce: string;
   issuedAt: number;
@@ -89,7 +113,7 @@ export class VisualObservationService {
     const selected = session.frames.slice(offset, offset + limit);
     if (!selected.length) throw new Error("VISUAL_INVALID: empty page");
     const issuedAt = this.now();
-    const page: IssuedPage = { manifest, nonce: randomUUID(), issuedAt, expiresAt: issuedAt + ttl,
+    const page: IssuedPage = { manifest, targetSeconds: this.options.targetSeconds, nonce: randomUUID(), issuedAt, expiresAt: issuedAt + ttl,
       frameIds: selected.map(({ frame }) => frame.id) };
     const pageId = observationDigest(page);
     if (!await this.store.publish(pageId, page, session.recheck)) throw stale();
@@ -142,6 +166,107 @@ export class VisualObservationService {
       }
     }
     return observation;
+  }
+
+  private async batchContext() {
+    const target = structuredClone(await this.options.load());
+    if (!target.access) throw new Error("VISUAL_ACCESS: review access required");
+    await verifyLocalMediaSource(target.source);
+    const { projectId, revision: { id, sequence, timestamp }, source, access } = target;
+    const scope = observationDigest(["batch-v1", projectId, id, sequence, timestamp, source.mediaId,
+      source.sourceDigest, access.kind, access.reviewerId]);
+    const recheck = async () => {
+      await verifyLocalMediaSource(source);
+      if (!isDeepStrictEqual(target, await this.options.load())) throw stale();
+    };
+    return { scope, target, recheck };
+  }
+
+  /** Immutable receipts describe validation only. Planning must still reopen the issued evidence. */
+  async submitBatch(values: readonly BatchObservation[]) {
+    if (!values.length || values.length > 12) throw new Error("VISUAL_LIMIT: submit 1–12 observations");
+    const { scope, target, recheck } = await this.batchContext();
+    const batchId = observationDigest([scope, values]);
+    const existing = await this.store.read(batchId) as BatchReceipt | undefined;
+    if (existing) {
+      await recheck();
+      if (existing.scope !== scope) throw stale();
+      return existing;
+    }
+    const items: BatchItem[] = [];
+    for (const [index, value] of values.entries()) {
+      const { targetSeconds, mediaId, ...input } = value;
+      const item = { id: observationDigest([batchId, index]), frameId: input.frameId,
+        ...(targetSeconds === undefined ? {} : { targetSeconds }) };
+      let validation: BatchItem["validation"];
+      try {
+        parseVisualObservation(input);
+        const page = await this.store.read(input.pageId) as IssuedPage | undefined;
+        if (mediaId !== undefined && mediaId !== target.source.mediaId) validation = "wrong_media";
+        else if (!page || observationDigest(page) !== input.pageId) validation = "stale";
+        else if (page.targetSeconds !== targetSeconds) validation = "seek_mismatch";
+        else {
+          await new VisualObservationService({ ...this.options, targetSeconds }).submit(input);
+          validation = "accepted";
+        }
+      } catch (error) {
+        const code = error instanceof Error ? error.message.split(":")[0] : "";
+        if (code === "VISUAL_DUPLICATE") validation = "duplicate";
+        else if (code === "VISUAL_CONFLICT") validation = "contradiction";
+        else if (code === "VISUAL_INVALID") validation = "invalid";
+        else if (code === "VISUAL_STALE") validation = "stale";
+        else throw error;
+      }
+      items.push({ ...item, validation });
+    }
+    const receipt = { scope, batchId, revision: target.revision, mediaId: target.source.mediaId, items };
+    if (await this.store.publish(batchId, receipt, recheck)) return receipt;
+    // A concurrent retry may have observed duplicates. Return the winning receipt to both callers.
+    return (await this.store.read(batchId)) as BatchReceipt;
+  }
+
+  async planBatch(batchId: string, actions: readonly string[], maxShots = 12) {
+    if (!Number.isInteger(maxShots) || maxShots < 1 || maxShots > 12) throw new Error("VISUAL_LIMIT: invalid shot budget");
+    const { scope, target, recheck } = await this.batchContext();
+    const receipt = await this.store.read(batchId) as BatchReceipt | undefined;
+    if (!receipt || receipt.scope !== scope || receipt.batchId !== batchId) throw stale();
+    const sessions = new Map<number | undefined, Awaited<ReturnType<VisualObservationService["plan"]>>>();
+    for (const { validation, targetSeconds } of receipt.items) {
+      if (validation !== "accepted" && validation !== "duplicate" || sessions.has(targetSeconds)) continue;
+      const service = new VisualObservationService({ ...this.options, targetSeconds });
+      sessions.set(targetSeconds, await service.plan([]));
+    }
+    const observations: VisualObservation[] = [];
+    const decisions = receipt.items.map(item => {
+      const { frameId, validation, targetSeconds } = item;
+      const observation = sessions.get(targetSeconds)?.observations.find(row => row.frameId === frameId);
+      const decision = (reason: ObservationDecision, candidate = false) => ({
+        ...item, decision: reason, nextAction: observationActions[reason],
+        relatedCandidateIds: candidate ? [frameId] : [],
+      });
+      if (validation !== "accepted" && validation !== "duplicate") return decision(validation, validation === "contradiction");
+      if (!observation) return decision("stale");
+      if (observations.some(row => row.frameId === frameId)) return decision("redundant", true);
+      observations.push(observation);
+      if (observation.kind === "unknown" || !observation.confidence) return decision("insufficient_context", true);
+      if (!actions.some(action => action.trim().toLowerCase() === observation.label.toLowerCase())) return decision("excluded", true);
+      return decision("redundant", true);
+    });
+    const candidates = planObservedActions(target.source, target.revision, observations, actions).shots;
+    const shots: typeof candidates = [];
+    const missingActions: string[] = [];
+    for (const action of actions) {
+      const index = candidates.findIndex(shot => shot.observation.label.toLowerCase() === action.trim().toLowerCase());
+      if (index < 0) { missingActions.push(action); continue; }
+      const shot = candidates.splice(index, 1)[0]!;
+      const row = decisions.find(item => item.frameId === shot.observation.frameId && item.decision === "redundant")!;
+      row.decision = shots.length >= maxShots ? "budget" : "selected";
+      row.nextAction = observationActions[row.decision];
+      if (row.decision === "selected") shots.push(shot);
+      else missingActions.push(action);
+    }
+    await recheck();
+    return { batchId, revision: target.revision, decisions, shots, observations, missingActions };
   }
 
   /** Host only. The editor needs local source paths. Use planForReview at the sharing boundary. */
