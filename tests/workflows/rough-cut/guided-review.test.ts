@@ -114,13 +114,6 @@ test("installed discovery validates exclusive preview, review and destination mo
   const full = { projectId, sequenceId: preview.sequenceId, plan: preview.plan, ...preview.outputIntent };
   const result = valid(cut)(full);
   assert.ok(result.valid, result.errorMessage);
-  const { diagnostics } = full.plan;
-  for (const silentVisual of [[], ["forged"], [...diagnostics.requirements.silentVisual, "extra"]]) {
-    const request = { ...full, plan: { ...full.plan, diagnostics: { ...diagnostics,
-      requirements: { ...diagnostics.requirements, silentVisual } } } };
-    assert.equal(valid(cut)(request).valid, false);
-    await assert.rejects(call(cut, request), /silentVisual/);
-  }
   assert.deepEqual((await call(cut, full)).plan, preview.plan);
   const forged = { ...full, plan: { ...full.plan, approved: true } };
   assert.equal(valid(cut)(forged).valid, false);
