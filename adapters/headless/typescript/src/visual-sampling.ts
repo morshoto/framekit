@@ -45,6 +45,10 @@ export async function selectRepresentatives(chunks: AsyncIterable<Buffer>, start
   const anchors = new Map<number, number>();
   type Candidate = { index: number; strength: number; cut: boolean };
   const candidates = new Map<number, Candidate[]>();
+  // Anchors and neighbors can survive ranking eviction. One byte per
+  // indexed packet (bounded by the 8 MiB CSV probe) preserves their hints.
+  const hints = new Uint8Array(starts.length);
+  const localized = 1, boundary = 2;
   const perBin = Math.floor(candidateLimit / bins);
   function record(i: number, next: typeof quiet) {
     const start = starts[i]!;
@@ -56,6 +60,7 @@ export async function selectRepresentatives(chunks: AsyncIterable<Buffer>, start
     if (local <= 2) return;
     const cut = mean >= 30 && broad > 0.45 && redistribution > 0.1 &&
       mean > 2 * previous.mean && mean > 2 * next.mean;
+    hints[i] = cut ? boundary : localized;
     const bucket = candidates.get(bin) ?? [];
     const candidate = { index: i, strength: mean + local / 4, cut };
     // Bound long, continuously moving sources without letting an early
@@ -90,7 +95,7 @@ export async function selectRepresentatives(chunks: AsyncIterable<Buffer>, start
   record(count - 1, quiet);
   const selected = new Set([0, starts.length - 1]);
   const retained = [...candidates.values()].flat().sort((a, b) => a.index - b.index);
-  const cuts = new Set(retained.filter(c => c.cut).map(c => c.index));
+  const cuts = retained.filter(c => c.cut).map(c => c.index);
   const peaks = [...candidates.values()].map(bucket =>
     bucket.reduce((best, c) => c.strength > best.strength ? c : best).index);
   for (const i of anchors.values()) selected.add(i);
@@ -98,8 +103,8 @@ export async function selectRepresentatives(chunks: AsyncIterable<Buffer>, start
   // the strongest change in each time bin before spending spare capacity.
   const ranked = retained.sort((a, b) => b.strength - a.strength).map(c => c.index);
   const pairs = () => Math.floor((budget - selected.size) / 2);
-  const boundaries = distribute([...cuts], pairs());
-  const details = distribute(peaks.filter(i => !cuts.has(i)), pairs() - boundaries.length);
+  const boundaries = distribute(cuts, pairs());
+  const details = distribute(peaks.filter(i => hints[i] !== boundary), pairs() - boundaries.length);
   for (const i of [...boundaries, ...details, ...ranked]) {
     if (selected.size + Number(!selected.has(i - 1)) + Number(!selected.has(i)) > budget) continue;
     selected.add(i - 1);
@@ -114,7 +119,12 @@ export async function selectRepresentatives(chunks: AsyncIterable<Buffer>, start
       selected.add(i + 1);
     }
   }
-  return { indices: [...selected].sort((a, b) => a - b), cuts, changes: new Set(ranked) };
+  const indices = [...selected].sort((a, b) => a - b);
+  return {
+    indices,
+    cuts: new Set(indices.filter(i => hints[i] === boundary)),
+    changes: new Set(indices.filter(i => hints[i] !== 0)),
+  };
 }
 
 // A linear sum of hundreds of eq() terms can exceed FFmpeg's expression
