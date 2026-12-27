@@ -640,6 +640,17 @@ test("handoff launch only opens an installed stopped host and skips extension se
     installExtension: async () => { calls.push("install"); },
     activateExtension: async () => { calls.push("activate"); },
   };
+  const path = process.env.PATH;
+  try {
+    process.env.PATH = "";
+    const undetectable = new FinalCutConnectionManager({ ...options, detectFinalCut: undefined });
+    assert.equal(await undetectable.inspectHost(), "unknown");
+    await undetectable.launchHost();
+    assert.deepEqual(calls, []);
+  } finally {
+    if (path === undefined) delete process.env.PATH;
+    else process.env.PATH = path;
+  }
   const manager = new FinalCutConnectionManager(options);
   assert.equal(await manager.inspectHost(), "stopped");
   for (const restricted of [{ headless: true }, { existingSocketOnly: true }, { canonicalProviderRequired: true },
