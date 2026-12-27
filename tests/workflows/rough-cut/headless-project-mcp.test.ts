@@ -6231,6 +6231,12 @@ for (const [width, height, durations] of [
     const result = payload(await client.callTool({ name: "headless.rough-cut.execute",
       arguments: { planDigest: review.planDigest, approved: true } }));
     assert.equal(result.fcpxmlArtifact.verified, true);
+    assert.equal(result.fcpxmlArtifact.digest, review.fcpxml.digest);
+    const expected = review.after.timeline as TimelineIr;
+    const render = review.outputIntent.render;
+    assert.deepEqual([render.width, render.height, rationalSeconds(render.frameRate)], [width, height, 24]);
+    assert.equal(rationalSeconds(expected.sequence.frameDuration), 1 / 24);
+    assert.equal(rationalSeconds(expected.sequence.durationTime), 5);
     const probe = await execFileAsync(process.env.FFPROBE_BIN || "ffprobe", ["-v", "error", "-count_frames",
       "-show_entries", "stream=width,height,avg_frame_rate,nb_read_frames", "-of", "json", guided.videoPath]);
     assert.deepEqual(JSON.parse(probe.stdout).streams, [{ width, height, avg_frame_rate: "24/1", nb_read_frames: "120" }]);
@@ -6245,12 +6251,18 @@ for (const [width, height, durations] of [
     assert.equal(sequence.duration, "5s");
     const clips = sequence.spine["asset-clip"];
     assert.equal(clips.length, durations.length);
+    assert.equal(clips.length, expected.sequence.occurrences.length);
     let offset = 0;
     for (const [i, duration] of durations.entries()) {
       const clip = clips[i];
       const asset = resources.asset.find((item: { id: string }) => item.id === clip.ref);
       assert.deepEqual(format(asset.format), [320, 180, "1/30s"]);
-      assert.equal(fileURLToPath(asset["media-rep"].src), review.plan.shots[i].sourceIdentity.source);
+      const occurrence = expected.sequence.occurrences[i]!;
+      const resource = expected.resources.find(item => item.id === occurrence.mediaId)!;
+      assert.equal(fileURLToPath(asset["media-rep"].src), resource.source);
+      assert.equal(resource.source, review.plan.shots[i].sourceIdentity.source);
+      assert.deepEqual([rationalSeconds(occurrence.startTime), rationalSeconds(occurrence.sourceStartTime!),
+        rationalSeconds(occurrence.durationTime)], [offset, 0, duration]);
       assert.deepEqual([clip.offset, clip.start, clip.duration], [`${offset}s`, "0s", `${duration}s`]);
       offset += duration;
     }
