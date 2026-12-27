@@ -183,6 +183,8 @@ async function withClient(
     buildFingerprint?: { version: string; commit: string };
     requireBuildAlignment?: boolean;
     validationCommit?: string;
+    inspectHost?: () => Promise<"running" | "stopped" | "unknown">;
+    launchHost?: () => Promise<void>;
     inspectConsole?: () => Promise<"locked" | "unlocked" | "unknown">;
     inspectPublishRecord?: (jobId: string) => Promise<import("@framekit/final-cut").FinalCutProjectPublishJob>;
     headlessProjects?: import("@framekit/headless-application").HeadlessProjectWorkflow;
@@ -199,6 +201,8 @@ async function withClient(
   const server = createMcpServer(runtime, {
     inspectPublishRecord: overrides.inspectPublishRecord,
     headlessProjects: overrides.headlessProjects,
+    inspectHost: overrides.inspectHost,
+    launchHost: overrides.launchHost,
     inspectConsole: overrides.inspectConsole,
     processMode: overrides.processMode ?? "headless",
     canonicalRecovery: overrides.canonicalRecovery,
@@ -998,6 +1002,127 @@ test("headed handoff reports a stale bridge before reservation and resumes the s
     }, { processMode: "headed", projectPublisher, canonicalRecovery: guard });
   } finally {
     await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("fresh handoff waits for approved launch and checks the loaded build before baseline", async t => {
+  const directory = await mkdtemp(join(os.tmpdir(), "framekit-host-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const guard = new FileCanonicalRecoveryGuard(join(directory, "pending.json"));
+  const calls: string[] = [];
+  let running = false;
+  let connected = false;
+  const fingerprint = { ...extensionFingerprint, commit: "stale" };
+  const runtime = metadataOnlyRuntime(fingerprint);
+  const inspect = runtime.inspectEditor.bind(runtime);
+  runtime.inspectEditor = async (...args) => {
+    calls.push("bridge");
+    if (!connected) throw new Error(directory);
+    return inspect(...args);
+  };
+  const projectPublisher = new FinalCutProjectPublisher({
+    enabled: true,
+    liveState: async () => { calls.push("baseline"); throw new NoActiveSequenceError(directory); },
+    targetBinding: async () => { throw new Error(directory); },
+    readCanonicalSnapshot: async () => { throw new Error(directory); },
+    inspectPermissions: async () => ({ automation: true, accessibility: true }),
+    inspectCatalog: async () => true,
+  });
+  await withClient(runtime, async client => {
+    const args = { operation: "createFreshProject", targetLibraryPath: join(directory, "fresh.fcpbundle") };
+    const read = async (input = {}) => JSON.parse(textFrom(await client.callTool({
+      name: "connection.status", arguments: { ...args, ...input },
+    }))).nativeHandoffReadiness;
+    const occupied = join(directory, "taken.fcpbundle");
+    await writeFile(occupied, "");
+    const invalid = await read({ targetLibraryPath: occupied, confirmLaunch: true });
+    assert.equal(invalid.workflowCapabilities.operations.import.reason, "destination");
+    assert.equal(invalid.host, "stopped");
+    assert.doesNotMatch(JSON.stringify(invalid), /confirmLaunch/);
+    assert.deepEqual(calls.splice(0), ["host"]);
+    const stopped = await read();
+    assert.deepEqual(calls.splice(0), ["host"]);
+    assert.equal(stopped.workflowCapabilities.operations.import.reason, "appStopped");
+    assert.match(stopped.nextAction, /approval.*confirmLaunch/);
+    const reservation = await guard.beginNative("native.searchmedia");
+    assert.equal((await read({ confirmLaunch: true })).checks.retainedOperation, "blocked");
+    await reservation.release();
+    const mixed = await client.callTool({ name: "connection.status",
+      arguments: { ...args, workflow: { jobId: "saved" }, confirmLaunch: true } });
+    assert.equal(mixed.isError, true);
+    assert.deepEqual(calls, []);
+    const disconnected = await read({ confirmLaunch: true });
+    assert.deepEqual(calls.splice(0), ["host", "launch", "host", "bridge"]);
+    assert.equal(disconnected.workflowCapabilities.operations.import.reason, "extensionUnavailable");
+    connected = true;
+    assert.equal((await read()).checks.loadedBuild, "blocked");
+    assert.deepEqual(calls.splice(0), ["host", "bridge"]);
+    fingerprint.commit = extensionFingerprint.commit;
+    const empty = await read();
+    assert.equal(empty.status, "ready");
+    assert.equal(empty.checks.baseline, "empty");
+    // The publisher independently rechecks alignment immediately before baseline readback.
+    assert.deepEqual(calls, ["host", "bridge", "bridge", "baseline"]);
+  }, { processMode: "headed", projectPublisher, canonicalRecovery: guard,
+    inspectConsole: async () => "unlocked",
+    inspectHost: async () => { calls.push("host"); return running ? "running" : "stopped"; },
+    launchHost: async () => { calls.push("launch"); running = true; },
+  });
+});
+
+test("running host requires live capabilities and clear guards after inspection", async t => {
+  const directory = await mkdtemp(join(os.tmpdir(), "framekit-host-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  for (const scenario of ["offline", "retainedOperation", "console"]) await t.test(scenario, async () => {
+    let requests = 0, running = false, locked = false;
+    const live = new FinalCutLiveAdapter({ request: async () => { requests++; throw new Error("offline"); } });
+    const runtime = new AgentVideoRuntime(new FinalCutSessionAdapter({ live, assets: { listAssets: async () => [] } }));
+    const guard = new FileCanonicalRecoveryGuard(join(directory, scenario));
+    await withClient(runtime, async client => {
+      const result = JSON.parse(textFrom(await client.callTool({ name: "connection.status", arguments: {
+        operation: "createFreshProject", targetLibraryPath: join(directory, "new.fcpbundle"), confirmLaunch: true,
+      } })));
+      assert.equal(result.state, "unavailable");
+      const reason = result.nativeHandoffReadiness.workflowCapabilities.operations.import.reason;
+      assert.equal(reason, scenario === "offline" ? "extensionUnavailable" : scenario);
+      if (scenario === "offline") assert.ok(requests > 0);
+      else assert.equal(requests, 0);
+    }, { processMode: "headed", canonicalRecovery: guard, inspectConsole: async () => locked ? "locked" : "unlocked",
+      launchHost: async () => { running = true; },
+      inspectHost: async () => {
+        if (!running) return "stopped";
+        if (scenario === "retainedOperation") await guard.beginNative("native.searchmedia");
+        if (scenario === "console") locked = true;
+        return "running";
+      },
+    });
+  });
+});
+
+test("launch reports a newly locked console or retained operation before probing the bridge", async t => {
+  const directory = await mkdtemp(join(os.tmpdir(), "framekit-launch-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  for (const blocker of ["console", "retainedOperation"]) {
+    const guard = new FileCanonicalRecoveryGuard(join(directory, blocker));
+    const runtime = metadataOnlyRuntime();
+    const calls: string[] = [];
+    runtime.inspectEditor = async () => { calls.push("bridge"); throw new Error(); };
+    await withClient(runtime, async client => {
+      const response = await client.callTool({ name: "connection.status", arguments: {
+        operation: "createFreshProject", targetLibraryPath: join(directory, "new.fcpbundle"), confirmLaunch: true,
+      } });
+      const result = JSON.parse(textFrom(response)).nativeHandoffReadiness;
+      assert.deepEqual(calls, ["host", "launch"]);
+      assert.equal(result.checks[blocker], "blocked");
+      assert.equal(result.workflowCapabilities.operations.import.reason, blocker);
+    }, { processMode: "headed", canonicalRecovery: guard,
+      inspectConsole: async () => blocker === "console" && calls.includes("launch") ? "locked" : "unlocked",
+      inspectHost: async () => { calls.push("host"); return "stopped"; },
+      launchHost: async () => {
+        calls.push("launch");
+        if (blocker === "retainedOperation") await guard.beginNative("native.searchmedia");
+      },
+    });
   }
 });
 
