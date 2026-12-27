@@ -242,6 +242,16 @@ export interface HeadlessRenderReverification {
 }
 
 export interface HeadlessRoughCutRequest {
+  delivery?: {
+    destination: string;
+    origin: string;
+    mode: "local" | "automatic" | "manual";
+    targetLibraryPath?: string;
+    eventName?: string;
+    projectName: string;
+    activate: boolean;
+    verify: boolean;
+  };
   projectId: string;
   sequenceId: string;
   plan: RoughCutPlan;
@@ -301,6 +311,7 @@ export interface HeadlessRoughCutPreview extends ProjectEditPreview {
   storyboardUnavailable?: string;
   titleFont?: { renderer: { id: string; version: string }; digest: string; face: { family: string; style: string; postscriptName: string } };
   outputIntent: {
+    delivery?: HeadlessRoughCutRequest["delivery"];
     sourceAudioPolicy: "preserve-and-mix";
     render: FramekitRenderParameters;
     fcpxml?: { path: string; target: TimelineIrToFcpxmlTarget; overwrite: boolean };
@@ -326,6 +337,7 @@ export interface HeadlessRoughCutExecution extends HeadlessRoughCutPreview {
 }
 
 export interface HeadlessRoughCutPublishProof {
+  delivery?: HeadlessRoughCutRequest["delivery"];
   executionId: string;
   sourceTransactionId: string;
   projectId: string;
@@ -1175,6 +1187,7 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
 
     return {
       executionId,
+      ...(record.outputIntent.delivery ? { delivery: structuredClone(record.outputIntent.delivery) } : {}),
       sourceTransactionId: `headless-rough-cut:${executionId}`,
       projectId: record.projectId,
       sequenceId: record.sequenceId,
@@ -1422,6 +1435,7 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
     const operations = structuredClone(request.operations ?? []);
     const sourceAudioPolicy = request.sourceAudioPolicy ?? "preserve-and-mix";
     const outputIntent = {
+      ...(request.delivery ? { delivery: structuredClone(request.delivery) } : {}),
       sourceAudioPolicy,
       render: structuredClone(request.render),
       ...(request.fcpxml ? { fcpxml: {

@@ -25,7 +25,10 @@ export const guidedSchema = z.object({
     }).strict(),
   ]),
   videoPath: path.describe("New MP4 path"),
-  xmlPath: path.describe("New editable FCPXML path"),
+  xmlPath: path.optional().describe("New editable FCPXML path. Omit for MP4 alone."),
+  destination: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/).optional().describe("Override the project and saved choice for this edit: mp4, mp4-fcpxml or final-cut."),
+  projectDestination: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/).optional(),
+  assistance: z.enum(["manual", "declined"]).optional().describe("Only manual requests a pre-dispatch linked XML package instead of automatic Final Cut handoff."),
   width: z.number().int().positive().default(1920),
   height: z.number().int().positive().default(1080),
   fps: z.number().int().positive().default(24),
@@ -169,8 +172,8 @@ export async function prepareGuidedCut(input: z.output<typeof guidedSchema>, pro
   const request: HeadlessRoughCutRequest = { projectId, sequenceId, plan,
     render: { outputPath: input.videoPath, format: "mp4", width: input.width, height: input.height,
       frameRate: { value: rate, timescale: "1" } },
-    fcpxml: { path: input.xmlPath, target: { provider: "final-cut", libraryUid: randomUUID(), eventUid: randomUUID(),
-      projectUid: projectId, sequenceUid: sequenceId, ...(input.eventName ? { eventName: input.eventName } : {}) } },
+    fcpxml: input.xmlPath ? { path: input.xmlPath, target: { provider: "final-cut", libraryUid: randomUUID(), eventUid: randomUUID(),
+      projectUid: projectId, sequenceUid: sequenceId, ...(input.eventName ? { eventName: input.eventName } : {}) } } : undefined,
   };
   return { request, analysis, verifiedContent, missingActions, ...("discovery" in resolved ? { discovery: resolved.discovery } : {}) };
 }
