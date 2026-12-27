@@ -5,6 +5,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { discoverSourceIntervals } from "../../../adapters/headless/typescript/src/index.js";
 
@@ -297,4 +298,99 @@ test("BT.709 color metadata survives discovery and review page validation", asyn
   assert.equal(page.total, discovery.frames.length);
   assert.equal(page.frames[0]?.data, discovery.frames[0]?.data);
   assert.equal(page.frames[0]?.id, discovery.frames[0]?.id);
+});
+
+test("default sampling catches isolated actions and moderate cuts between bursts", async t => {
+  // The two identical tiny actions and both boundaries lie outside the old bursts.
+  const source = await fixture(t, "color=0x303030:s=192x108:r=10:d=120", "-vf", [
+    "drawbox=color=0x909090:t=fill:enable='between(n,153,704)'",
+    "drawbox=x=60:y=26:w=8:h=8:color=yellow:t=fill:enable='eq(n,93)+eq(n,1092)'",
+  ].join(","));
+  const ffmpegPath = source.source + ".counter";
+  await writeFile(ffmpegPath, `#!/bin/sh
+echo decode >> "$0.calls"
+exec "${process.env.FFMPEG_BIN || "ffmpeg"}" "$@"
+`, { mode: 0o700 });
+  const result = await discoverSourceIntervals(source, { ffmpegPath });
+  assert.equal(await readFile(ffmpegPath + ".calls", "utf8"), "decode\ndecode\n");
+  assert.equal(result.provider.policy, "local-visual-v2");
+  const step = result.metadata.durationTicks / 1200;
+  assert.equal(result.status, "partial");
+  assert.deepEqual(result.intervals.filter(i => i.cut).map(i => i.start / step), [153, 705]);
+  for (const n of [93, 1092]) {
+    const action = result.frames.find(f => f.start === n * step);
+    assert.equal(action?.end, (n + 1) * step);
+  }
+  const { ranges, frames } = result.coverage;
+  assert.ok(frames <= 480 && result.frames.length <= frames);
+  assert.equal(ranges[0]?.start, 0);
+  assert.equal(ranges.at(-1)?.end, result.metadata.durationTicks);
+  assert.equal(ranges.reduce((total, r) => total + r.end - r.start, 0), frames * step);
+  assert.ok(ranges.every((r, i) => !i || r.start - ranges[i - 1]!.end <= 10 * step));
+  assert.deepEqual((await discoverSourceIntervals(source)).frames.map(f => f.id), result.frames.map(f => f.id));
+});
+
+test("rapid alternating movement and a single flash are not sustained scene changes", async t => {
+  const source = await fixture(t, "color=0x303030:s=96x64:r=10:d=60", "-vf",
+    "drawbox=color=white:t=fill:enable='between(n,100,299)*mod(n,2)+eq(n,457)'");
+  const result = await discoverSourceIntervals(source);
+  assert.equal(result.status, "partial");
+  assert.ok(result.intervals.some(i => i.motion > 0.35));
+  assert.deepEqual(result.intervals.filter(i => i.cut), []);
+});
+
+test("sparse portrait VFR images end at the next source PTS, never the next sample", async t => {
+  const source = await fixture(t, "testsrc2=s=90x160:r=20:d=60", "-vf",
+    "select='gte(t,30)+not(mod(n,3))'", "-fps_mode", "vfr", "-bf", "0", "-output_ts_offset", "1.9");
+  const result = await discoverSourceIntervals(source);
+  const step = result.metadata.durationTicks / 1200;
+  assert.equal(result.provider.policy, "local-visual-v2");
+  assert.equal(result.metadata.startPts, 38 * step);
+  assert.equal(result.status, "partial");
+  assert.equal(result.coverage.ranges.at(-1)?.end, 1200 * step);
+  for (const f of result.frames) {
+    assert.equal(f.end - f.start, f.start < 600 * step ? 3 * step : step);
+    const png = Buffer.from(f.data, "base64");
+    assert.ok(png.readUInt32BE(16) < png.readUInt32BE(20));
+  }
+});
+
+test("a localized change survives grouping even below the global still threshold", async t => {
+  const source = await fixture(t, "color=0x303030:s=192x108:r=10:d=120", "-vf",
+    "drawbox=x=60:y=27:w=5:h=5:color=white:t=fill:enable='eq(n,1179)'");
+  const result = await discoverSourceIntervals(source);
+  const frame = result.intervals.find(i => i.start === result.metadata.durationTicks * 1179 / 1200);
+  assert.ok(frame && !frame.frozen && !frame.cut);
+  assert.ok(result.frames.some(f => f.id === frame.frameId && f.start === frame.start));
+});
+
+test("incomplete scouts fall back to real bursts and in-flight cancellation propagates", async t => {
+  const source = await fixture(t, "color=white:s=96x64:r=10:d=60");
+  const ffmpegPath = source.source + ".sh";
+  await writeFile(ffmpegPath, `#!/bin/sh
+case " $* " in *" rawvideo "*) printf short; exit 0;; esac
+exec "${process.env.FFMPEG_BIN || "ffmpeg"}" "$@"
+`, { mode: 0o700 });
+  const result = await discoverSourceIntervals(source, { ffmpegPath });
+  assert.equal(result.provider.policy, "local-visual-v1");
+  assert.equal(result.status, "partial");
+  assert.ok(result.limitations.some(s => s.includes("Adaptive sampling unavailable")));
+  assert.equal(result.coverage.ranges.at(-1)?.end, result.metadata.durationTicks);
+  await writeFile(ffmpegPath, '#!/bin/sh\necho started >> "$0.calls"\nexec sleep 20\n');
+  const controller = new AbortController();
+  const pending = discoverSourceIntervals(source, { ffmpegPath, signal: controller.signal });
+  const outcome = pending.catch(error => error);
+  try {
+    const deadline = performance.now() + 10_000;
+    while (performance.now() < deadline) {
+      if (await readFile(ffmpegPath + ".calls", "utf8").catch(() => "")) break;
+      await delay(20);
+    }
+    assert.equal(await readFile(ffmpegPath + ".calls", "utf8"), "started\n");
+  } finally {
+    controller.abort();
+    await outcome;
+  }
+  await assert.rejects(pending, { name: "AbortError" });
+  assert.equal(await readFile(ffmpegPath + ".calls", "utf8"), "started\n");
 });

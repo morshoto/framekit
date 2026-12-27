@@ -2,11 +2,13 @@ import { execFile } from "node:child_process";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
 import { verifyLocalMediaSource, visualFrameId, type MediaSourceIdentity } from "@framekit/runtime";
+import { scoutBytes, scoutLimit, scoutScale, selectExpression, selectRepresentatives } from "./visual-sampling.js";
 
 const run = promisify(execFile);
 const frameLimit = 480;
 const timeLimit = 30_000;
 const stillThreshold = 0.002;
+const imageFilters = "scale=240:160:force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuv420p,signalstats,metadata=mode=print,showinfo";
 
 interface DiscoveryOptions {
   maxFrames?: number;
@@ -19,6 +21,8 @@ interface DiscoveryOptions {
 
 interface Stream {
   index: number;
+  width?: number;
+  height?: number;
   codec_type: string;
   disposition?: { attached_pic?: number };
   time_base?: string;
@@ -33,6 +37,8 @@ interface Stream {
 interface Range { start: number; end: number }
 interface Sample extends Range {
   png: Buffer;
+  cut?: boolean;
+  localized?: boolean;
   motion: number;
   contrast: number;
   black: boolean;
@@ -116,7 +122,8 @@ function images(bytes: Buffer, limit: number) {
   return result;
 }
 
-function samples(bytes: Buffer, log: string, video: Stream, duration: number, size: number, starts: number[]) {
+function samples(bytes: Buffer, log: string, video: Stream, duration: number, size: number, starts: number[],
+  selection?: ReturnType<typeof selectRepresentatives>) {
   const pngs = images(bytes, size);
   const rows = log.split(/^\[Parsed_metadata_\d+ @ [^\]]+\] frame:/m).slice(1);
   if (!pngs.length || pngs.length !== rows.length || !log.includes("config in time_base: " + video.time_base + ",")) {
@@ -127,9 +134,12 @@ function samples(bytes: Buffer, log: string, video: Stream, duration: number, si
     if (!match || Number(match[1]) !== index) throw new Error("invalid presentation order");
     return { start: Number(match[2]) - (video.start_pts ?? 0), length: Number(match[3]) };
   });
+  if (selection && (rows.length !== selection.indices.length ||
+      timing.some((t, i) => t.start !== starts[selection.indices[i]!]))) throw new Error("unaligned scout");
   return rows.flatMap((row, index): Sample[] => {
     const { start, length } = timing[index]!;
-    const next = timing[index + 1]?.start;
+    const selected = selection?.indices[index];
+    const next = selected === undefined ? timing[index + 1]?.start : starts[selected + 1] ?? duration;
     // For a burst boundary, look up the next presentation timestamp without
     // decoding an extra image. Older showinfo may not report frame duration.
     const packet = next === undefined ? starts.indexOf(start) : -1;
@@ -141,7 +151,9 @@ function samples(bytes: Buffer, log: string, video: Stream, duration: number, si
       return value;
     }
     const motion = Math.max(metric("YDIF"), metric("UDIF"), metric("VDIF")) / 255;
-    return [{ start, end, motion, png: pngs[index]!, black: metric("YHIGH") <= 24,
+    return [{ start, end, motion,
+      ...(selection && { cut: selection.cuts.has(selected!), localized: selection.changes.has(selected!) }),
+      png: pngs[index]!, black: metric("YHIGH") <= 24,
       contrast: (metric("YMAX") - metric("YMIN")) / 255 }];
   });
 }
@@ -162,9 +174,10 @@ function summarize(samples: Sample[], sourceDigest: string, duration: number) {
     if (!range || sample.start !== range.end) {
       ranges.push({ start: sample.start, end: sample.end });
       sample.motion = 0;
+      sample.cut = false;
     } else {
       range.end = sample.end;
-      if (group && sample.motion < stillThreshold && sample.black === group[0]!.black) {
+      if (group && !sample.localized && sample.motion < stillThreshold && sample.black === group[0]!.black) {
         group.push(sample);
         continue;
       }
@@ -179,7 +192,7 @@ function summarize(samples: Sample[], sourceDigest: string, duration: number) {
   const intervals = groups.map((group, index) => {
     const first = group[0]!;
     return { start: first.start, end: group.at(-1)!.end, frameId: frames[index]!.id,
-      cut: first.motion >= 0.35, motion: first.motion, black: first.black,
+      cut: first.cut ?? first.motion >= 0.35, motion: first.motion, black: first.black,
       frozen: group.length >= 3 && group.slice(1).every(s => s.motion < stillThreshold),
       contrast: group[Math.floor(group.length / 2)]!.contrast };
   });
@@ -197,6 +210,7 @@ export async function discoverSourceIntervals(source: MediaSourceIdentity, optio
   const timeout = options.timeoutMs ?? timeLimit;
   if (!Number.isInteger(maxFrames) || maxFrames < 2 || maxFrames > frameLimit ||
       !Number.isInteger(timeout) || timeout < 1 || timeout > timeLimit) throw new Error("INVALID_BUDGET");
+  const started = performance.now();
   const deadline = AbortSignal.timeout(timeout);
   const signal = options.signal ? AbortSignal.any([deadline, options.signal]) : deadline;
   signal.throwIfAborted();
@@ -208,7 +222,7 @@ export async function discoverSourceIntervals(source: MediaSourceIdentity, optio
     "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpegts,mpeg,flv,ogg,mxf,asf,wav,mp3,flac,aac"];
   const probe = await Promise.resolve().then(() => run(options.ffprobePath ?? (process.env.FFPROBE_BIN || "ffprobe"), [
     "-v", "error", ...input, "-show_entries",
-    "stream=index,codec_type,time_base,start_pts,duration_ts,avg_frame_rate,r_frame_rate:stream_disposition=attached_pic:stream_side_data=rotation:stream_tags=rotate:format=duration,start_time,format_name",
+    "stream=index,codec_type,width,height,time_base,start_pts,duration_ts,avg_frame_rate,r_frame_rate:stream_disposition=attached_pic:stream_side_data=rotation:stream_tags=rotate:format=duration,start_time,format_name",
     "-of", "json", path,
   ], { signal, maxBuffer: 1024 * 1024, killSignal: "SIGKILL" })).catch((error: NodeJS.ErrnoException) => {
     signal.throwIfAborted();
@@ -249,7 +263,41 @@ export async function discoverSourceIntervals(source: MediaSourceIdentity, optio
   if (!video) limitations.push("No video stream available.");
   else {
     const tick = ratio(video.time_base);
-    const windows = schedule(starts, tick, maxFrames);
+    const ffmpeg = options.ffmpegPath ?? (process.env.FFMPEG_BIN || "ffmpeg");
+    const common = ["-nostdin", "-nostats", "-xerror", "-copyts", ...input];
+    const map = ["-i", path, "-map", "0:" + video.index];
+    // Bound both full decodes. Preserve the inexpensive seek path for
+    // explicit small budgets, very long sources and high-resolution media.
+    const adaptive = maxFrames === frameLimit && starts.length > maxFrames && starts.length <= scoutLimit &&
+      Number(video.width) * Number(video.height) <= 1920 * 1080;
+    const remaining = timeout - (performance.now() - started);
+    if (adaptive && remaining > 0) {
+      const scanSignal = AbortSignal.any([signal, AbortSignal.timeout(Math.ceil(remaining * 0.75))]);
+      const decode = ["-threads", "12", "-filter_threads", "3", ...map];
+      try {
+        const scout = await run(ffmpeg, [...common, "-loglevel", "error", ...decode,
+          "-vf", "scale=" + scoutScale + ":flags=fast_bilinear,format=yuv420p",
+          "-frames:v", String(starts.length + 1), "-fps_mode", "passthrough", "-threads", "1", "-f", "rawvideo", "pipe:1"],
+        { encoding: "buffer", signal: scanSignal, killSignal: "SIGKILL", maxBuffer: (starts.length + 1) * scoutBytes });
+        const selection = selectRepresentatives(scout.stdout, starts, metadata.durationTicks, maxFrames);
+        const select = selectExpression(selection.indices);
+        const output = await run(ffmpeg, [...common, "-loglevel", "info", ...decode,
+          "-vf", "select='" + select + "'," + imageFilters,
+          "-frames:v", String(selection.indices.length), "-fps_mode", "passthrough", "-threads", "3",
+          "-f", "image2pipe", "-vcodec", "png", "pipe:1"],
+        { encoding: "buffer", signal: scanSignal, killSignal: "SIGKILL", maxBuffer: maxFrames * 128 * 1024 + 65536 });
+        const log = output.stderr.toString();
+        decoded.push(...samples(output.stdout, log, video, metadata.durationTicks, maxFrames, starts, selection));
+        provider.version = /^ffmpeg version ([\w.+-]+)/m.exec(log)?.[1] ?? "unknown";
+        provider.policy = "local-visual-v2";
+        limitations.push("Low-resolution luma guides sampling and cut hints. Color-only changes can be missed. Coverage counts review samples only. Motion resets after gaps.");
+      } catch (error) {
+        options.signal?.throwIfAborted();
+        if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) throw new Error("DEPENDENCY_MISSING: install ffmpeg on PATH");
+        limitations.push("Adaptive sampling unavailable. Falling back to distributed bursts.");
+      }
+    }
+    const windows = decoded.length ? [] : schedule(starts, tick, maxFrames);
     for (const { offset, size } of windows) {
       options.signal?.throwIfAborted();
       if (deadline.aborted) break;
@@ -258,10 +306,10 @@ export async function discoverSourceIntervals(source: MediaSourceIdentity, optio
       // notation from rounding residue when the two origins coincide.
       const seekSeconds = seek < 0.000001 ? "0" : String(seek);
       try {
-        const output = await run(options.ffmpegPath ?? (process.env.FFMPEG_BIN || "ffmpeg"), [
-          "-nostdin", "-nostats", "-loglevel", "info", "-xerror", "-copyts", ...input,
-          "-threads", "1", "-filter_threads", "1", "-ss", seekSeconds, "-i", path, "-map", "0:" + video.index,
-          "-vf", "trim=end_frame=" + size + ",scale=240:160:force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuv420p,signalstats,metadata=mode=print,showinfo",
+        const output = await run(ffmpeg, [
+          ...common, "-loglevel", "info",
+          "-threads", "1", "-filter_threads", "1", "-ss", seekSeconds, ...map,
+          "-vf", "trim=end_frame=" + size + "," + imageFilters,
           "-frames:v", String(size), "-fps_mode", "passthrough", "-threads", "1", "-f", "image2pipe", "-vcodec", "png", "pipe:1",
         ], { encoding: "buffer", signal, killSignal: "SIGKILL", maxBuffer: size * 128 * 1024 + 65536 });
         const log = output.stderr.toString();
