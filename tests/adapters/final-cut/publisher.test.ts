@@ -2826,7 +2826,7 @@ test("failure to commit verified delivery cannot advertise verified status", asy
   assert.equal(pending.reconciliation?.outcome, "acknowledged");
   assert.equal(f.deliveryCalls(), 1);
 });
-for (const scenario of ["active", "empty", "changed-baseline", "stale-build", "stale-catalog", "wrong-sequence", "lost-focus", "delayed"]) {
+for (const scenario of ["active", "empty", "changed-baseline", "stale-build", "stale-catalog", "wrong-sequence", "lost-focus", "split-observation", "delayed"]) {
   test(`visible handoff rechecks activation and readback for ${scenario}`, async t => {
     const directory = await mkdtemp(join(os.tmpdir(), "framekit-visible-"));
     t.after(() => rm(directory, { recursive: true, force: true }));
@@ -2834,11 +2834,13 @@ for (const scenario of ["active", "empty", "changed-baseline", "stale-build", "s
     const targetLibraryPath = join(directory, "Fresh.fcpbundle");
     const source = '<fcpxml version="1.11"><library><event name="Rushes"><project uid="p" name="Cut"><sequence uid="s" name="Main" /></project></event></library></fcpxml>';
     await writeFile(sourcePath, source);
+    let poll = 0;
     const target = { projectId: "new", sequenceId: "timeline", eventId: "event", libraryId: "library", libraryPath: targetLibraryPath };
     const calls: string[] = [];
+    const revision = { id: "approved", sequence: 1, timestamp: new Date(0).toISOString() };
     let exports = 0, deliveries = 0, opens = 0, activated = false, waiting = false;
     const publisher = createPublisherForTest({
-      enabled: true, sourcePath, verificationTimeoutMs: scenario === "delayed" ? 1000 : 0, pollIntervalMs: 1,
+      enabled: true, sourcePath, verificationTimeoutMs: scenario === "delayed" ? 1000 : scenario === "split-observation" ? 100 : 0, pollIntervalMs: 1,
       projectOpener: {
         async preflight() {
           calls.push("preflight");
@@ -2855,12 +2857,18 @@ for (const scenario of ["active", "empty", "changed-baseline", "stale-build", "s
       liveState: async () => {
         if (!opens && scenario === "empty") return bridgeFailure("NO_ACTIVE_SEQUENCE");
         if (!opens) return activated && scenario === "changed-baseline"
-          ? { ...activeBaseline, sequence: { ...activeBaseline.sequence, id: "replaced" } } : activeBaseline;
-        if (waiting) { waiting = false; throw new Error("readback delayed"); }
-        return { project: { id: "new", name: "Cut" }, sequence: { ...activeBaseline.sequence,
+          ? { ...activeBaseline, revision, sequence: { ...activeBaseline.sequence, id: "replaced" } } : { ...activeBaseline, revision };
+        if (scenario === "split-observation" && waiting) {
+          poll++;
+          if (poll === 2) throw new Error("active sequence unavailable");
+        } else if (waiting) { waiting = false; throw new Error("readback delayed"); }
+        return { revision, project: { id: "new", name: "Cut" }, sequence: { ...activeBaseline.sequence,
           id: exports && scenario === "wrong-sequence" ? "wrong" : "timeline", name: "Main" } };
       },
-      targetBinding: async () => exports && scenario === "stale-catalog" ? { ...target, eventId: "other" } : target,
+      targetBinding: async () => {
+        if (scenario === "split-observation" && (poll === 1 || poll > 2)) throw new Error("catalog unavailable");
+        return exports && scenario === "stale-catalog" ? { ...target, eventId: "other" } : target;
+      },
       readCanonicalSnapshot: async () => {
         exports++;
         return new FcpxmlDocumentAdapter(sourcePath, undefined, { allowMissingImmutableIdsForReadback: true }).readProject();
@@ -2886,8 +2894,13 @@ for (const scenario of ["active", "empty", "changed-baseline", "stale-build", "s
     assert.deepEqual(calls.slice(0, 5), ["preflight", "activate", "preflight", "foreground", "dispatch"]);
     assert.deepEqual(pending.observedTarget, target);
     assert.equal(pending.result, undefined);
-    waiting = scenario === "delayed";
+    waiting = scenario === "delayed" || scenario === "split-observation";
     const result = await publisher.executePublishJob(jobId, true, true);
+    if (scenario === "split-observation") {
+      assert.equal(result.state, "verification-pending");
+      assert.deepEqual([deliveries, opens, exports], [1, 1, 0]);
+      return;
+    }
     const verified = ["active", "empty", "delayed"].includes(scenario);
     assert.equal(result.state, verified ? "verified" : "verification-pending", JSON.stringify(result.error));
     assert.equal(result.result?.verified, verified ? true : undefined);
