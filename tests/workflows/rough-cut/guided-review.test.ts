@@ -366,3 +366,26 @@ exec "${process.env.FFMPEG_BIN || "ffmpeg"}" "$@"
     assert.deepEqual(restored.shots, accepted.shots);
   }
 });
+
+test("source motion follows moving footage without edits or automatic sharing", async t => {
+  const { dir, projectId, base, call } = await fresh(t, "local-review");
+  const open = () => call("headless.project.open", { projectId });
+  const before = await open();
+  const { mediaId, expectedRevision } = base;
+  const sourceMotion = { mediaId, expectedRevision, centerSeconds: 59.8, radiusSeconds: 0.3 };
+  const result = await call("rough-cut.plan", { projectId, sourceMotion });
+  assert.equal(result.mediaId, mediaId);
+  assert.deepEqual(result.revision, expectedRevision);
+  assert.ok(result.sourceDigest);
+  assert.equal(result.sequence, "sampled-stills");
+  assert.equal(result.playback.status, "local");
+  assert.deepEqual(result.images, []);
+  assert.ok(result.samples.some((item: any) => item.side === "after"));
+  for (const item of [...result.samples, result.playback]) {
+    assert.ok((await readFile(join(dir, "state", "visual-reviews", item.localFile))).length);
+  }
+  assert.equal(result.planDigest, undefined);
+  assert.deepEqual(await open(), before);
+  await assert.rejects(call("rough-cut.plan", { projectId, sourceMotion: { ...sourceMotion,
+    expectedRevision: { ...expectedRevision, sequence: expectedRevision.sequence + 1 } } }), /VISUAL_STALE/);
+});
