@@ -5983,6 +5983,7 @@ test("guided rough-cut discovers footage, follows brief order and binds optional
     } });
     assert.equal(wrong.isError, true);
     const prepared = payload(await prepare());
+    assert.equal(review.delivery.preflight.operations.import.status, "blocked");
     assert.equal(prepared.deliveryProgress.lastVerifiedStage, "mp4-fcpxml");
     assert.equal(prepared.deliveryProgress.jobId, prepared.jobId);
     assert.deepEqual(prepared.deliveryProgress.outputs, local.delivery.outputs);
@@ -6017,6 +6018,21 @@ test("guided rough-cut discovers footage, follows brief order and binds optional
     try {
       const inspect = async () => payload(await restarted.client.callTool({ name: "editor.native.handoff.readiness",
         arguments: { resume: prepared.resume } }));
+      const verifiedJob = structuredClone(stored.job);
+      delete stored.job.result;
+      delete stored.job.createdTarget;
+      Object.assign(stored.job, { state: "verification-pending", nextAction: "status",
+        error: { code: "PUBLISH_EVIDENCE_UNAVAILABLE", message: "Unknown dispatch" } });
+      await writeFile(path, JSON.stringify(stored));
+      const uncertain = await inspect();
+      assert.equal(uncertain.status, "blocked");
+      assert.equal(uncertain.deliveryProgress.jobId, prepared.jobId);
+      assert.deepEqual(uncertain.deliveryProgress.outputs, local.delivery.outputs);
+      assert.equal(uncertain.deliveryProgress.nativeVerified, false);
+      assert.equal(uncertain.next.tool, "artifact.publish.status");
+      assert.deepEqual(uncertain.next.arguments, { jobId: prepared.jobId });
+      stored.job = verifiedJob;
+      await writeFile(path, JSON.stringify(stored));
       const historical = await inspect();
       assert.equal(historical.status, "historical");
       assert.equal(historical.deliveryProgress.lastVerifiedStage, "verified");
