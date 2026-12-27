@@ -38,3 +38,18 @@ test('rejects malformed version and dictionary collections', () => {
   malformedDictionary.supportedSurfaces.appleEvents.classes = null;
   assert.throws(() => compareReports(base, malformedDictionary), /invalid report/);
 });
+
+test('requires a build identity and a structured extension declaration on both sides', () => {
+  for (const corrupt of [
+    report => { delete report.finalCut.build; },
+    report => { report.finalCut.build = ''; },
+    report => { report.supportedSurfaces.workflowExtension = true; },
+    report => { report.supportedSurfaces.workflowExtension.host.interfaces = {}; },
+    report => { report.supportedSurfaces.workflowExtension.stateFields = [false]; },
+  ]) {
+    const invalid = structuredClone(base);
+    corrupt(invalid);
+    assert.throws(() => compareReports(invalid, base), /invalid report/);
+    assert.throws(() => compareReports(base, invalid), /invalid report/);
+  }
+});

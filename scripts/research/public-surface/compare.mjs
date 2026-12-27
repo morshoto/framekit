@@ -3,9 +3,19 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 
+function validExtension(value) {
+  const capabilities = value?.capabilities;
+  return value?.protocolVersion === 1
+    && Array.isArray(value.stateFields) && value.stateFields.every(field => typeof field === 'string')
+    && ['interfaces', 'observerCallbacks', 'mutationSelectors'].every(key => Array.isArray(value.host?.[key]))
+    && typeof capabilities?.canonicalTimelineMode === 'string'
+    && typeof capabilities.timelineWrite === 'boolean';
+}
+
 function validate(report) {
   if (!report || report.probeVersion !== 1 || !report.finalCut || !report.supportedSurfaces
-      || !report.supportedSurfaces.appleEvents || !report.supportedSurfaces.workflowExtension
+      || !report.supportedSurfaces.appleEvents || !validExtension(report.supportedSurfaces.workflowExtension)
+      || typeof report.finalCut.build !== 'string' || !report.finalCut.build.trim()
       || !report.classification || typeof report.classification.classification !== 'string'
       || !(report.finalCut.version === null || typeof report.finalCut.version === 'string')
       || !['accessGroups', 'commands', 'classes'].every(key => Array.isArray(report.supportedSurfaces.appleEvents[key]))) {
