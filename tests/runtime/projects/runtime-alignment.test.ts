@@ -1386,6 +1386,12 @@ test("delivery discovery offers first-use choices without connecting and remembe
     assert.deepEqual(local.requestedOutputs, ["mp4"]);
     assert.equal(local.readiness, "ready");
     installed = running = true;
+    await call({ destination: "mp4" });
+    await call({ projectDestination: "mp4-fcpxml" });
+    await call({ action: "reset" });
+    await call();
+    await call({ action: "change", destination: "final-cut", remember: true });
+    assert.equal(inspections, 0, "local, first-use and settings calls must not wait on the extension");
     const incompatible = await call();
     assert.equal(incompatible.editors[1].compatible, false);
     assert.equal(incompatible.reason, "loadedBuild");
