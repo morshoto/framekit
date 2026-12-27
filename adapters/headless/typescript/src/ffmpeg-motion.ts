@@ -71,11 +71,10 @@ export async function decodeMotion(file: string, window: { centerSeconds: number
   }
   const gaps: Array<{ start: number; end: number }> = [];
   if (decoded.start > clamped.start) gaps.push({ start: clamped.start, end: decoded.start });
-  // Playback covers all presentations, including those omitted from the stills.
   for (let i = 1; i < inside.length; i++) {
-    const end = endOf(inside[i - 1]!);
-    const next = inside[i]!;
-    if (end < next) gaps.push({ start: seconds(end), end: seconds(next) });
+    const previousEnd = endOf(inside[i - 1]!);
+    const tick = inside[i]!;
+    if (previousEnd < tick) gaps.push({ start: seconds(previousEnd), end: seconds(tick) });
   }
   const cadenceTicks: number[] = [];
   const samples = selected.map((tick, i) => {

@@ -408,6 +408,7 @@ const server = createMcpServer(runtime, {
   sessionChangeSource: createCanonicalSessionChangeSource(() => runtime.inspectProject()),
   materializationDirectory: join(framekitStateDirectory, "materializations"),
   headlessProjects,
+  decodeMotion,
   runtimeInfo: {
     renderer: { id: renderer.id, version: renderer.version },
     // Local source discovery declines sampling when a command provider is selected.
@@ -419,7 +420,6 @@ const server = createMcpServer(runtime, {
       metadata: describeProvider(analyzers.metadataAnalyzer),
     },
   },
-  decodeMotion,
   frameReview: {
     directory: join(framekitStateDirectory, "visual-reviews"),
     sharing: process.env.FRAMEKIT_VISUAL_REVIEW === "agent" ? "agent" : "local-review",

@@ -319,7 +319,10 @@ const timelineSemanticContextQuerySchema = z.object({
 }).strict();
 const reviewProject = z.string().min(1);
 const roughCutPlanSchema = z.union([
-  z.strictObject({ projectId: reviewProject, sourceMotion: sourceMotionSchema.describe("Review ordered stills and local playback around a source time in seconds.") }),
+  z.strictObject({
+    projectId: reviewProject,
+    sourceMotion: sourceMotionSchema.describe("With projectId, review a registered mediaId at centerSeconds from first video PTS, radiusSeconds up to 1 and expectedRevision. Returns ordered stills and separate local playback availability."),
+  }),
   z.strictObject({
     projectId: reviewProject,
     frameReview: frameReviewSchema.describe("Use indexOnly for metadata, then positions with candidateId and indexId or targetSeconds for images. Follow nextCursor as cursor. Submit observation or observations with issued bounds and original seeks. Resume with batchId and replan. Repeat cut constraints in policy. Confirm timing only after watching matching sourceMotion playback. Preview reviewProposal separately before approval."),
