@@ -52,6 +52,84 @@ echo '{"observedRange":{"start":0,"end":60},"scenes":[{"id":"late","start":58,"e
   return { preview, review, source, dir, call, projectId, base, client };
 }
 
+test("installed discovery separates the running build, images, signals and semantic providers", async t => {
+  const { client, call, dir } = await fresh(t, "local-review", true);
+  const info = await call("connection.status", { runtimeOnly: true });
+  assert.equal(info.server.version, client.getServerVersion()?.version);
+  assert.match(info.server.commit, /^[a-f0-9]{40}$/);
+  assert.equal(info.pluginVersion, "unknown");
+  assert.equal(info.renderer.id, "ffmpeg-headless");
+  assert.match(info.renderer.version, /^\d+\./);
+  assert.equal(info.imageRetrieval, "unavailable");
+  assert.equal(info.signalAnalysis, "unavailable");
+  assert.equal(info.imageSharing, "local-review");
+  assert.deepEqual(info.providers.visual, { status: "configured", version: "1" });
+  assert.deepEqual(info.providers.speech, { status: "unconfigured", version: "unknown" });
+  assert.ok(!JSON.stringify(info).includes(dir));
+});
+
+test("installed discovery validates exclusive preview, review and destination modes before dispatch", async t => {
+  const { client, preview, projectId, base, dir, call } = await fresh(t);
+  const { AjvJsonSchemaValidator } = await import("@modelcontextprotocol/sdk/validation/ajv");
+  const validator = new AjvJsonSchemaValidator();
+  const { tools } = await client.listTools();
+  const schema = (name: string) => tools.find(tool => tool.name === name)!.inputSchema;
+  const cut = "headless.rough-cut.preview";
+  const plan = "rough-cut.plan";
+  const status = "connection.status";
+  const delivery = "connection.delivery";
+  const valid = (name: string) => validator.getValidator(schema(name));
+  assert.deepEqual((schema(cut).anyOf as { required: string[] }[]).map(mode => mode.required), [
+    ["guided"], ["projectId", "sequenceId", "plan", "render"], ["render", "reviewProposal"], ["storyboardCursor"],
+  ]);
+  const before = await call("headless.project.list", {});
+  const guided = { name: "Edit", brief: "pour", sources: [join(dir, "unrelated.mp4")],
+    videoPath: join(dir, "new.mp4"), xmlPath: join(dir, "new.fcpxml") };
+  const invalid: [string, Record<string, unknown>, RegExp][] = [
+    [cut, { guided: { ...guided, xmlPath: undefined } }, /guided xmlPath/],
+    [cut, { guided: { ...guided, videoPath: "relative.mp4" } }, /guided videoPath/],
+    [cut, { guided, projectId }, /projectId/],
+    [plan, { projectId, visualReview: { actions: ["pour"] } }, /mediaIds/],
+    [plan, { projectId, frameReview: { ...base, targetSeconds: -1 } }, /targetSeconds/],
+    [plan, { frameReview: base }, /projectId/],
+    [plan, { projectId, frameReview: base, query: "pour" }, /query/],
+    [plan, { projectId, frameReview: { ...base, cursor: crypto.randomUUID(), replan: true } }, /cursor/],
+    [delivery, { action: "reset", destination: "mp4" }, /destination/],
+    [delivery, { action: "inspect", remember: true }, /remember/],
+    [delivery, { action: "change", destination: "unknown", remember: true }, /destination/],
+    [status, { resume: { jobId: "missing" }, workflow: {} }, /sourceTransactionId/],
+    [status, { runtimeOnly: true, operation: "createFreshProject" }, /operation/],
+  ];
+  for (const [name, args, field] of invalid) {
+    assert.equal(valid(name)(args).valid, false, String(field));
+    await assert.rejects(call(name, args), field);
+  }
+  assert.deepEqual(await call("headless.project.list", {}), before);
+  const choice = await call(delivery, { destination: "mp4" });
+  assert.equal(choice.advisory, true);
+  assert.equal(choice.destination, "mp4");
+  assert.equal(choice.savedDestination, undefined);
+  for (const name of [cut, plan, status, delivery]) {
+    const examples = schema(name).examples as Record<string, unknown>[];
+    assert.ok(examples?.length, name);
+    for (const example of examples) assert.ok(valid(name)(example).valid, name);
+  }
+  const local = await call(status, { runtimeOnly: true });
+  assert.equal(local.providers.visual.status, "unconfigured");
+  assert.equal(local.imageRetrieval, "configured");
+  assert.equal(local.signalAnalysis, "configured");
+  assert.equal(local.imageSharing, "agent");
+  const full = { projectId, sequenceId: preview.sequenceId, plan: preview.plan, ...preview.outputIntent };
+  const result = valid(cut)(full);
+  assert.ok(result.valid, result.errorMessage);
+  assert.deepEqual((await call(cut, full)).plan, preview.plan);
+  const forged = { ...full, plan: { ...full.plan, approved: true } };
+  assert.equal(valid(cut)(forged).valid, false);
+  await assert.rejects(call(cut, forged), /plan contains unsupported fields: approved/);
+  assert.deepEqual((await call("headless.project.inspect", { projectId })).timeline.revision, base.expectedRevision);
+  assert.ok(!(await readdir(dir)).includes("new.mp4"));
+});
+
 test("fresh guided analysis uses configured evidence before proposing a cut", async t => {
   const { preview, dir, call, projectId, base } = await fresh(t, "agent", true);
   assert.equal(preview.plan.shots[0].range.start, 58);
@@ -124,13 +202,17 @@ test("issued frames resume through late action, retarget, replan and require a n
   assert.doesNotMatch(JSON.stringify(planned), /unrelated.mp4|guided-review-/);
   await assert.rejects(review({ observation: late }), /VISUAL_DUPLICATE/);
   const target = await review({ targetSeconds: 30.05 });
+  assert.equal(target.targetSeconds, 30.05);
+  assert.match(target.nextAction, /targetSeconds/);
   assert.equal(target.frames.length, 1);
   const frame = target.frames[0];
   assert.equal(frame.start * +target.timebase.value / +target.timebase.timescale, 30);
-  const combined = await review({ targetSeconds: 30.05, observation: {
+  const targetedObservation = {
     pageId: target.pageId, sourceDigest: target.sourceDigest, frameId: frame.id, start: frame.start, end: frame.end,
     kind: "interpretation", label: "serve", confidence: 0.6,
-  } });
+  };
+  await assert.rejects(review({ observation: targetedObservation }), /VISUAL_STALE.*targetSeconds/);
+  const combined = await review({ targetSeconds: target.targetSeconds, observation: targetedObservation });
   assert.deepEqual(combined.shots.map((s: any) => s.observation.label), ["pour", "serve"]);
   assert.deepEqual(combined.missingActions, []);
   assert.ok(Math.abs(combined.reviewedDurationSeconds - 0.2) < 1e-9);
