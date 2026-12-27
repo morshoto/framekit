@@ -664,3 +664,47 @@ test("handoff launch only opens an installed stopped host and skips extension se
   await manager.launchHost();
   assert.deepEqual(calls, ["launch"]);
 });
+
+test("approved host launch keeps pending and later reconnects passive", async () => {
+  const calls: string[] = [];
+  let detected!: () => void;
+  let resume!: () => void;
+  const detecting = new Promise<void>(resolve => { detected = resolve; });
+  const resumed = new Promise<void>(resolve => { resume = resolve; });
+  let running = false;
+  let responding = false;
+  let first = true;
+  const manager = new FinalCutConnectionManager({
+    headless: false, canonicalProviderRequired: false, finalCutApp: os.tmpdir(),
+    extensionInstallPath: join(await mkdtemp(join(os.tmpdir(), "handoff-")), "extension.app"),
+    detectFinalCut: async () => {
+      if (first) {
+        first = false;
+        detected();
+        await resumed;
+      }
+      return running;
+    },
+    launchFinalCut: async () => { calls.push("launch"); running = true; },
+    installExtension: async () => { calls.push("install"); },
+    probe: async () => {
+      if (!responding) throw new Error("offline");
+      return { identity: { name: "Final Cut Pro", version: "test", backend: "workflow-extension-ipc" }, capabilities };
+    },
+  });
+  manager.startAutoConnect();
+  try {
+    await detecting;
+    const pending = manager.ensureConnected({ allowEditorLaunch: false });
+    await manager.launchHost();
+    resume();
+    assert.equal((await pending).state, "needs-user-action");
+    assert.equal((await manager.ensureConnected({ allowEditorLaunch: false })).state, "needs-user-action");
+    assert.deepEqual(calls, ["launch"]);
+    responding = true;
+    assert.equal((await manager.ensureConnected({ allowEditorLaunch: false })).state, "ready");
+  } finally {
+    resume();
+    manager.stopAutoConnect();
+  }
+});
