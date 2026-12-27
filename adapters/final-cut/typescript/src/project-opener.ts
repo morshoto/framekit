@@ -43,12 +43,15 @@ export function createImportedProjectOpener(
       await perform(["foreground"]);
     },
     async completeImport(artifactPath, destination, observeOnly) {
+      await assertEligible?.();
       const result = await perform([observeOnly ? "observe" : "import", artifactPath, destination]);
       if (result !== "saved" && result !== "idle") throw new Error("FINAL_CUT_IMPORT_BLOCKED: missing dialog result");
       return result === "saved";
     },
     async open(target) {
+      await assertEligible?.();
       const { library, event, project } = await catalog.resolveOpeningNames(target);
+      await assertEligible?.();
       await perform(["open", library, event, project]);
     },
   };
