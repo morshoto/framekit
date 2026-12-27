@@ -1,5 +1,5 @@
 {/* 出荷される MCP ツールスキーマと CLI コマンド定義から自動生成されています。更新するには `pnpm run docs:generate-reference` を実行してください。 */}
-{/* English SHA-256: 083cb41422fe4ea321ad495a20a8edcf651e33c59b4ef281dc758a4760b1f3f4 */}
+{/* English SHA-256: e14b6abc9bddac734700d3c0f8923eab96b9a88f22598af9aad6b62318add2f5 */}
 
 ## 利用可能な機能を調べる
 
@@ -524,6 +524,7 @@ Use runtimeOnly:true alone for server build, renderer, signal analysis, image sh
 | `workflow` | `object` | いいえ | Request advisory workflowCapabilities. Pass \{\} for discovery or supply project, revision, render, FCPXML, and passive job inputs. Never grants approval. |
 | `operation` | `"createFreshProject"` | いいえ | Check fresh project delivery before preparing an artifact. |
 | `targetLibraryPath` | `string` | いいえ | New absolute .fcpbundle destination for createFreshProject. Omit for unknown eligibility. |
+| `confirmLaunch` | `true` | いいえ | Only after explicit approval to open stopped Final Cut Pro. Pass createFreshProject and targetLibraryPath alone with this flag. Never authorizes import. |
 | `resume` | `object` | いいえ | Copy resume from the approved headless artifact.publish.preview. Inspect this exact job without connecting or importing. |
 
 ```json
