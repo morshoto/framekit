@@ -27,6 +27,15 @@ const conflicts = [
   ["indexOnly", "targetSeconds"], ["indexOnly", "observation"], ["indexOnly", "replan"],
   ["positions", "indexOnly"], ["positions", "cursor"], ["positions", "targetSeconds"],
   ["positions", "observation"], ["positions", "replan"],
+  ["observations", "observation"], ["observations", "cursor"], ["observations", "targetSeconds"],
+  ["observations", "indexOnly"], ["observations", "positions"], ["observations", "replan"],
+  ["observations", "batchId"], ["batchId", "targetSeconds"],
+] as const;
+const requirements = [
+  ["supportsImages", ["positions"]],
+  ["batchId", ["replan"]],
+  ["timing", ["batchId"]],
+  ["maxShots", ["observations", "batchId"]],
 ] as const;
 const labels = z.array(z.string().trim().min(1).max(120)).max(100);
 export const editorialPolicy = z.strictObject({
@@ -67,22 +76,23 @@ export const frameReviewSchema = z.object({
       context.addIssue({ code: "custom", path: [first], message: `omit ${second} or send it separately` });
     }
   }
-  if (input.timing && (!input.batchId || !input.replan)) {
-    context.addIssue({ code: "custom", path: ["timing"], message: "requires batchId and replan" });
+  for (const [field, alternatives] of requirements) {
+    if (input[field] !== undefined && !alternatives.some(key => input[key] !== undefined)) {
+      context.addIssue({ code: "custom", path: [field], message: `requires ${alternatives.join(" or ")}` });
+    }
   }
   if (input.policy?.maxShots !== undefined && input.maxShots !== undefined) {
     context.addIssue({ code: "custom", path: ["maxShots"], message: "specify maxShots once" });
-  }
-  if (input.supportsImages === false && !input.positions) {
-    context.addIssue({ code: "custom", path: ["supportsImages"], message: "requires positions" });
   }
 }).meta({
   not: { anyOf: [
     ...conflicts.map(pair => ({ required: [...pair] })),
     { required: ["maxShots", "policy"], properties: { policy: { required: ["maxShots"] } } },
   ] },
-  allOf: [{ if: { required: ["timing"] }, then: { required: ["batchId", "replan"] } }],
-  if: { required: ["supportsImages"] }, then: { required: ["positions"] },
+  allOf: requirements.map(([field, alternatives]) => ({
+    if: { required: [field] },
+    then: { anyOf: alternatives.map(key => ({ required: [key] })) },
+  })),
 });
 type FrameRequest = z.output<typeof frameReviewSchema>;
 

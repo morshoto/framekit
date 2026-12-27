@@ -325,7 +325,7 @@ const roughCutPlanSchema = z.union([
   }),
   z.strictObject({
     projectId: reviewProject,
-    frameReview: frameReviewSchema.describe("Use indexOnly for metadata, then positions with candidateId and indexId or targetSeconds for images. Follow nextCursor as cursor. Submit observation or observations with issued bounds and original seeks. Resume with batchId and replan. Repeat cut constraints in policy. Confirm timing only after watching matching sourceMotion playback. Preview reviewProposal separately before approval."),
+    frameReview: frameReviewSchema.describe("Use indexOnly for metadata, then positions with candidateId and indexId or targetSeconds for images. Follow nextCursor as cursor or resample targetSeconds. Submit observation or observations with issued bounds and original seeks. Resume with batchId and replan. Repeat cut constraints in policy. Confirm timing only after watching matching sourceMotion playback. Preview reviewProposal separately before approval."),
   }),
   z.strictObject({
     projectId: reviewProject,
@@ -3405,7 +3405,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   });
 
   registerValidatedTool(server, "rough-cut.plan", {
-    description: "Choose indexed search, projectId with visualReview for semantic labels, or projectId with frameReview for source images. Signal analysis does not establish semantic labels. Repeat the original targetSeconds when submitting an observation. Replan and preview reviewProposal before approval.",
+    description: "Choose indexed search, projectId with visualReview for semantic labels, or projectId with frameReview for source images and observation batches. Signal analysis does not establish semantic labels. Repeat the original targetSeconds when submitting an observation. Replan and preview reviewProposal before approval.",
     modeKeys: ["frameReview", "visualReview", "sourceMotion"],
     inputSchema: roughCutPlanSchema.meta({ examples: [
       { projectId: "coffee", frameReview: { mediaId: "camera-1", actions: ["grind", "pour"],

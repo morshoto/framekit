@@ -60,7 +60,7 @@ exec "${process.env.FFMPEG_BIN || "ffmpeg"}" "$@"
   const base = { expectedRevision: plan.revision, mediaId: plan.shots[0].sourceIdentity.mediaId, actions: ["pour", "serve"] };
   const review = (fields: Record<string, unknown> = {}) =>
     call("rough-cut.plan", { projectId, frameReview: { ...base, ...fields } });
-  return { preview, review, source, dir, call, projectId, base, restart, client };
+  return { preview, review, source, dir, call, projectId, base, client, restart };
 }
 
 test("installed discovery separates the running build, images, signals and semantic providers", async t => {
@@ -592,6 +592,27 @@ test("oversized footage paginates all sampled candidates and retains coverage ga
   assert.equal(new Set(ids).size, first.total);
 });
 
+test("batch discovery separates submission, replay and image retrieval", async t => {
+  const { client, review, base, projectId } = await fresh(t);
+  const schema = (await client.listTools()).tools.find(tool => tool.name === "rough-cut.plan")!.inputSchema;
+  const validate = new Ajv2020({ strict: false, validateFormats: false }).compile(schema);
+  const valid = (fields: Record<string, unknown>) => validate({ projectId, frameReview: { ...base, ...fields } });
+  const digest = "a".repeat(64);
+  const batchId = "sha256:" + digest;
+  const observations = [{ pageId: batchId, frameId: batchId, sourceDigest: digest,
+    start: 0, end: 1, kind: "unknown", confidence: null }];
+  assert.ok(valid({ observations, maxShots: 1 }));
+  assert.ok(valid({ batchId, replan: true, maxShots: 1 }));
+  assert.ok(valid({ replan: true }));
+  for (const fields of [{ batchId }, { maxShots: 1 }, { observations, replan: true },
+    { observations, batchId }, { observations, indexOnly: true }, { observations, targetSeconds: 0 },
+    { observations, positions: [{ targetSeconds: 0 }] }, { batchId, replan: true, targetSeconds: 0 },
+    { observations, observation: observations[0] }, { observations, cursor: crypto.randomUUID() }]) {
+    assert.equal(valid(fields), false, Object.keys(fields).join(", "));
+    await assert.rejects(review(fields), /INPUT_INVALID/);
+  }
+});
+
 test("batch observations from index and exact seeks explain every decision without editing", async t => {
   const { review, call, base, projectId, source, dir, restart } = await fresh(t);
   const index = await review({ indexOnly: true });
@@ -617,6 +638,13 @@ test("batch observations from index and exact seeks explain every decision witho
   assert.equal(result.sourceDigest, sourceDigest);
   assert.equal(result.surroundingReview.find((row: any) => row.id === result.decisions[5].id).arguments.sourceMotion.centerSeconds, 40.05);
   assert.equal(result.surroundingReview.find((row: any) => row.id === result.decisions[7].id).arguments.sourceMotion.centerSeconds, 30.05);
+  assert.equal(result.surroundingReview.length, 3);
+  for (const followUp of result.surroundingReview) {
+    const motion = await call(followUp.tool, followUp.arguments);
+    assert.equal(motion.mediaId, base.mediaId);
+    assert.deepEqual(motion.revision, base.expectedRevision);
+    assert.ok(motion.samples.length > 0);
+  }
   await assert.rejects(review({ observations: [{ ...pour, frameId: "not-an-issued-id" }] }), /INPUT_INVALID/);
   assert.equal(result.shots.length, 2);
   assert.ok(Math.abs(result.reviewedDurationSeconds - 0.2) < 1e-8);
@@ -649,6 +677,50 @@ test("batch observations from index and exact seeks explain every decision witho
   assert.ok(!(await readdir(dir)).includes("batch.mp4"));
   await writeFile(source, "replacement");
   await assert.rejects(review(resume), /MEDIA_CHANGED|VISUAL_STALE/);
+});
+
+test("source motion follows moving footage without edits or automatic sharing", async t => {
+  const { dir, projectId, base, call } = await fresh(t, "local-review");
+  const open = () => call("headless.project.open", { projectId });
+  const before = await open();
+  const { mediaId, expectedRevision } = base;
+  const sourceMotion = { mediaId, expectedRevision, centerSeconds: 59.8, radiusSeconds: 0.3 };
+  const result = await call("rough-cut.plan", { projectId, sourceMotion });
+  assert.equal(result.mediaId, mediaId);
+  assert.deepEqual(result.revision, expectedRevision);
+  assert.ok(result.sourceDigest);
+  assert.equal(result.sequence, "sampled-stills");
+  assert.equal(result.playback.status, "local");
+  assert.deepEqual(result.images, []);
+  assert.ok(result.samples.some((item: any) => item.side === "after"));
+  for (const item of [...result.samples, result.playback]) {
+    assert.ok((await readFile(join(dir, "state", "visual-reviews", item.localFile))).length);
+  }
+  assert.equal(result.planDigest, undefined);
+  assert.deepEqual(await open(), before);
+  await assert.rejects(call("rough-cut.plan", { projectId, sourceMotion: { ...sourceMotion,
+    expectedRevision: { ...expectedRevision, sequence: expectedRevision.sequence + 1 } } }), /VISUAL_STALE/);
+});
+
+test("authorized motion follow-up returns PNGs in PTS order and rejects replaced media", async t => {
+  const { projectId, base, call, source } = await fresh(t);
+  const { mediaId, expectedRevision } = base;
+  const read = (centerSeconds: number) => call("rough-cut.plan", { projectId,
+    sourceMotion: { mediaId, expectedRevision, centerSeconds, radiusSeconds: 0.2 } });
+  const first = await read(1);
+  assert.equal(first.images.length, first.samples.length);
+  assert.equal(first.images.length, 4);
+  for (const [index, sample] of first.samples.entries()) {
+    assert.equal(sample.imageIndex, index);
+    assert.equal(first.images[index].type, "image");
+    assert.equal(first.images[index].mimeType, "image/png");
+    assert.equal(sample.localFile, undefined);
+  }
+  const followUp = await read(first.samples[1].seconds);
+  assert.equal(followUp.samples[2].pts, first.samples[1].pts);
+  assert.equal(followUp.images[2].data, first.images[1].data);
+  await writeFile(source, "changed");
+  await assert.rejects(read(1), /MEDIA_CHANGED/);
 });
 
 test("guided diagnostics survive full preview and revised cuts need fresh approval", async t => {
@@ -694,50 +766,6 @@ test("guided diagnostics survive full preview and revised cuts need fresh approv
   await writeFile(source, "replaced");
   await assert.rejects(replay({}), /SOURCE|MEDIA/);
   assert.ok(!(await readdir(dir)).includes("review.mp4"));
-});
-
-test("source motion follows moving footage without edits or automatic sharing", async t => {
-  const { dir, projectId, base, call } = await fresh(t, "local-review");
-  const open = () => call("headless.project.open", { projectId });
-  const before = await open();
-  const { mediaId, expectedRevision } = base;
-  const sourceMotion = { mediaId, expectedRevision, centerSeconds: 59.8, radiusSeconds: 0.3 };
-  const result = await call("rough-cut.plan", { projectId, sourceMotion });
-  assert.equal(result.mediaId, mediaId);
-  assert.deepEqual(result.revision, expectedRevision);
-  assert.ok(result.sourceDigest);
-  assert.equal(result.sequence, "sampled-stills");
-  assert.equal(result.playback.status, "local");
-  assert.deepEqual(result.images, []);
-  assert.ok(result.samples.some((item: any) => item.side === "after"));
-  for (const item of [...result.samples, result.playback]) {
-    assert.ok((await readFile(join(dir, "state", "visual-reviews", item.localFile))).length);
-  }
-  assert.equal(result.planDigest, undefined);
-  assert.deepEqual(await open(), before);
-  await assert.rejects(call("rough-cut.plan", { projectId, sourceMotion: { ...sourceMotion,
-    expectedRevision: { ...expectedRevision, sequence: expectedRevision.sequence + 1 } } }), /VISUAL_STALE/);
-});
-
-test("authorized motion follow-up returns PNGs in PTS order and rejects replaced media", async t => {
-  const { projectId, base, call, source } = await fresh(t);
-  const { mediaId, expectedRevision } = base;
-  const read = (centerSeconds: number) => call("rough-cut.plan", { projectId,
-    sourceMotion: { mediaId, expectedRevision, centerSeconds, radiusSeconds: 0.2 } });
-  const first = await read(1);
-  assert.equal(first.images.length, first.samples.length);
-  assert.equal(first.images.length, 4);
-  for (const [index, sample] of first.samples.entries()) {
-    assert.equal(sample.imageIndex, index);
-    assert.equal(first.images[index].type, "image");
-    assert.equal(first.images[index].mimeType, "image/png");
-    assert.equal(sample.localFile, undefined);
-  }
-  const followUp = await read(first.samples[1].seconds);
-  assert.equal(followUp.samples[2].pts, first.samples[1].pts);
-  assert.equal(followUp.images[2].data, first.images[1].data);
-  await writeFile(source, "changed");
-  await assert.rejects(read(1), /MEDIA_CHANGED/);
 });
 
 test("five-second policy selects supported takes and replays the complete plan", async t => {
