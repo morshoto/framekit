@@ -28,3 +28,18 @@ test('independent manifest rejects changed cut placement, source and title effec
     assert.throws(verify, undefined, `manifest accepted ${from}`);
   }
 });
+
+test('optimized Python cannot certify changed timing or write a stale selection', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'optimized-verification-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const a = join(dir, 'a.fcpxml'), b = join(dir, 'b.fcpxml'), selection = join(dir, 'selection.json');
+  const xml = await readFile(new URL('./anchored-edit.fcpxml', import.meta.url), 'utf8');
+  await writeFile(a, xml.replace('name="Closing A" offset="1s"', 'name="Closing A" offset="0s"'));
+  await writeFile(selection, JSON.stringify({ digest: 'stale', ordinal: 1 }));
+  for (const args of [[verifier, a], [new URL('./uncut-selection.py', import.meta.url).pathname, a, selection, b]]) {
+    assert.throws(() => execFileSync('python3', args, {
+      env: { ...process.env, PYTHONOPTIMIZE: '1' }, stdio: 'pipe',
+    }), /requires enabled assertions/);
+  }
+  await assert.rejects(readFile(b), { code: 'ENOENT' });
+});

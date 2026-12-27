@@ -1,4 +1,7 @@
 """Pinned, test-only third-party conversion; never opens Final Cut or media."""
+if not __debug__:
+    raise SystemExit("Research verification requires enabled assertions")
+
 import hashlib
 import importlib.metadata
 import json

@@ -1,4 +1,7 @@
 """Independent fixture manifest, not a Final Cut editability check."""
+if not __debug__:
+    raise SystemExit("Research verification requires enabled assertions")
+
 import sys
 import xml.etree.ElementTree as ET
 from fractions import Fraction

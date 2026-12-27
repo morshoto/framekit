@@ -1,4 +1,7 @@
 """Independent-process fixture edit, not a human or Final Cut editor."""
+if not __debug__:
+    raise SystemExit("Research verification requires enabled assertions")
+
 import copy
 import sys
 import xml.etree.ElementTree as ET

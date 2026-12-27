@@ -1,4 +1,7 @@
 """Independent, fixture-specific B manifest verifier."""
+if not __debug__:
+    raise SystemExit("Research verification requires enabled assertions")
+
 import sys
 import xml.etree.ElementTree as ET
 before = ET.parse(sys.argv[1]).getroot()

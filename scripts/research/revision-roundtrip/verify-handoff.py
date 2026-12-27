@@ -1,4 +1,7 @@
 """Check the synthetic B manifest using an independent XML parser."""
+if not __debug__:
+    raise SystemExit("Research verification requires enabled assertions")
+
 import sys
 import xml.etree.ElementTree as ET
 

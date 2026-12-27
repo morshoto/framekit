@@ -1,4 +1,7 @@
 """Fixture-only explicit mapping, not a production identity or approval mechanism."""
+if not __debug__:
+    raise SystemExit("Research verification requires enabled assertions")
+
 import hashlib
 import json
 import posixpath
