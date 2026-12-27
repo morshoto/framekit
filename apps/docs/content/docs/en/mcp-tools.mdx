@@ -3156,11 +3156,12 @@ Write and verify an MP4 or MOV from a placed headless timeline. Pin the inspecte
 
 ### `headless.render.frames`
 
-Return actual frames from a reverified headless render for visual review; this does not edit or render a video.
+Review actual frames or a short local motion excerpt from a reverified headless render without editing the project.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `renderId` | `string` | yes | — |
+| `motion` | `object` | no | Review a cut at centerSeconds with radiusSeconds up to 1, expectedRevision and artifactDigest from reverify observation.revision and observation.fileDigest. Returns ordered stills and separate local playback availability. |
 | `times` | `number[]` | no | — |
 | `titleOffset` | `integer` | no | — |
 | `titlePhase` | `"early" \| "middle" \| "late"` | no | — |
@@ -3565,6 +3566,7 @@ Plan from analyzed editor or named headless project media. Use frameReview to in
 | `motion` | `"static" \| "low" \| "medium" \| "high"` | no | — |
 | `range` | `object` | no | — |
 | `capabilities` | `("metadata" \| "speech" \| "audio" \| "noise" \| "visual")[]` | no | — |
+| `sourceMotion` | `object` | no | With projectId, review a registered mediaId at centerSeconds from first video PTS, radiusSeconds up to 1 and expectedRevision. Returns ordered stills and separate local playback availability. |
 | `frameReview` | `object` | no | With projectId, follow nextCursor as cursor or resample targetSeconds. Use observation with issued frame bounds, then replan. Preview reviewProposal separately before approval. |
 | `visualReview` | `object` | no | With projectId, rank timed visual labels on registered video. Pass the returned plan to headless.rough-cut.preview for frames. Select source frames with an exclusive endFrame. |
 | `maxShots` | `integer` | no | — |

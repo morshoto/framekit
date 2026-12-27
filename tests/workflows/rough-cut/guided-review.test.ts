@@ -389,3 +389,24 @@ test("source motion follows moving footage without edits or automatic sharing", 
   await assert.rejects(call("rough-cut.plan", { projectId, sourceMotion: { ...sourceMotion,
     expectedRevision: { ...expectedRevision, sequence: expectedRevision.sequence + 1 } } }), /VISUAL_STALE/);
 });
+
+test("authorized motion follow-up returns PNGs in PTS order and rejects replaced media", async t => {
+  const { projectId, base, call, source } = await fresh(t);
+  const { mediaId, expectedRevision } = base;
+  const read = (centerSeconds: number) => call("rough-cut.plan", { projectId,
+    sourceMotion: { mediaId, expectedRevision, centerSeconds, radiusSeconds: 0.2 } });
+  const first = await read(1);
+  assert.equal(first.images.length, first.samples.length);
+  assert.equal(first.images.length, 4);
+  for (const [index, sample] of first.samples.entries()) {
+    assert.equal(sample.imageIndex, index);
+    assert.equal(first.images[index].type, "image");
+    assert.equal(first.images[index].mimeType, "image/png");
+    assert.equal(sample.localFile, undefined);
+  }
+  const followUp = await read(first.samples[1].seconds);
+  assert.equal(followUp.samples[2].pts, first.samples[1].pts);
+  assert.equal(followUp.images[2].data, first.images[1].data);
+  await writeFile(source, "changed");
+  await assert.rejects(read(1), /MEDIA_CHANGED/);
+});

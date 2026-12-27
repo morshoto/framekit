@@ -3,6 +3,7 @@ import { deliveryGuidance, PublishPreflightError, readinessGuidance, withDeliver
 import { localCapabilities } from "./workflow-capabilities.js";
 import { freshProjectReadiness, passiveWorkflow, recoveryBlocked } from "./fresh-project-readiness.js";
 import { revisionValueSchema } from "./revision-schema.js";
+import { renderMotionSchema, reviewMotion, sourceMotionSchema } from "./motion-review.js";
 import { frameReviewSchema, FrameReviews, type ReviewHost } from "./frame-review.js";
 import { guidedSchema, prepareGuidedCut, publishProgress } from "./guided-rough-cut.js";
 import { prepareCaptionOperations } from "./caption-conflict.js";
@@ -313,6 +314,7 @@ const timelineSemanticContextQuerySchema = z.object({
   expectedTarget: contextTargetSchema.optional(),
 }).strict();
 const roughCutPlanSchema = mediaIndexQuerySchema.extend({
+  sourceMotion: sourceMotionSchema.optional().describe("With projectId, review a registered mediaId at centerSeconds from first video PTS, radiusSeconds up to 1 and expectedRevision. Returns ordered stills and separate local playback availability."),
   frameReview: frameReviewSchema.optional().describe("With projectId, follow nextCursor as cursor or resample targetSeconds. Use observation with issued frame bounds, then replan. Preview reviewProposal separately before approval."),
   visualReview: z.object({
     mediaIds: z.array(z.string().min(1)).min(1).max(12),
@@ -1125,6 +1127,7 @@ export interface McpServerOptions {
   sessionMaterializationPublisher?: SessionMaterializationPublisher;
   headlessProjects?: HeadlessProjectWorkflow;
   frameReview?: ReviewHost;
+  decodeMotion?: Parameters<typeof reviewMotion>[2];
   headlessBriefs?: HeadlessCreativeBriefService;
   headlessDecisionPlans?: HeadlessDecisionPlanService;
   analysisEvidence?: { index: SemanticMediaIndexStore; artifacts: AnalysisArtifactStore;
@@ -2124,10 +2127,16 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   }, async ({ renderId }) => sessionResult(() => requireHeadlessProjects().reverifyRender(renderId)));
 
   registerValidatedTool(server, "headless.render.frames", {
-    description: "Return actual frames from a reverified headless render for visual review; this does not edit or render a video.",
-    inputSchema: { renderId: z.string().min(1), times: z.array(z.number().finite().nonnegative()).min(1).max(12).optional(), titleOffset: z.number().int().nonnegative().optional(), titlePhase: z.enum(["early", "middle", "late"]).optional() },
-  }, async ({ renderId, times, titleOffset, titlePhase }, extra) => {
+    description: "Review actual frames or a short local motion excerpt from a reverified headless render without editing the project.",
+    inputSchema: { renderId: z.string().min(1),
+      motion: renderMotionSchema.optional().describe("Review a cut at centerSeconds with radiusSeconds up to 1, expectedRevision and artifactDigest from reverify observation.revision and observation.fileDigest. Returns ordered stills and separate local playback availability."),
+      times: z.array(z.number().finite().nonnegative()).min(1).max(12).optional(), titleOffset: z.number().int().nonnegative().optional(), titlePhase: z.enum(["early", "middle", "late"]).optional() },
+  }, async ({ renderId, motion, times, titleOffset, titlePhase }, extra) => {
     try {
+      if (motion) {
+        if (times || titleOffset !== undefined || titlePhase) throw new Error("MOTION_INVALID: use motion alone with renderId");
+        return await reviewMotion(requireHeadlessProjects(), options.frameReview, options.decodeMotion, { renderId, ...motion }, extra.mcpReq.signal);
+      }
       const { images, ...metadata } = await requireHeadlessProjects().renderFrames(renderId, { times, titleOffset, titlePhase }, extra.mcpReq.signal);
       return { content: [{ type: "text" as const, text: JSON.stringify(metadata) }, ...images.map((image) => ({ type: "image" as const, ...image }))] };
     } catch (error) { return sessionResult(async () => { throw error; }); }
@@ -3329,7 +3338,16 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
         expectedRevision: { id: "registered", sequence: 1, timestamp: "2026-01-01T00:00:00Z" } },
     })] }),
   }, async (request, extra) => {
-    const { projectId, visualReview, frameReview, ...planRequest } = request;
+    const { projectId, visualReview, frameReview, sourceMotion, ...planRequest } = request;
+    if (sourceMotion) {
+      try {
+        if (!projectId || visualReview || frameReview || Object.keys(planRequest).length) throw new Error("MOTION_INVALID: use only projectId and sourceMotion");
+        return await reviewMotion(requireHeadlessProjects(), options.frameReview, options.decodeMotion, { projectId, ...sourceMotion }, extra.mcpReq.signal);
+      } catch (error) {
+        extra.mcpReq.signal.throwIfAborted();
+        return sessionResult(async () => { throw error; });
+      }
+    }
     if (frameReview) {
       try {
         if (!projectId || visualReview || Object.keys(planRequest).length) throw new Error("VISUAL_INVALID: use only projectId and frameReview");
