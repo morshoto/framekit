@@ -3565,7 +3565,7 @@ Plan from analyzed editor or named headless project media. Use frameReview to in
 | `motion` | `"static" \| "low" \| "medium" \| "high"` | no | — |
 | `range` | `object` | no | — |
 | `capabilities` | `("metadata" \| "speech" \| "audio" \| "noise" \| "visual")[]` | no | — |
-| `frameReview` | `object` | no | With projectId, follow nextCursor as cursor or resample targetSeconds. Use observation with issued frame bounds, then replan. Preview reviewProposal separately before approval. |
+| `frameReview` | `object` | no | With projectId, use indexOnly for metadata, then positions with candidateId and indexId or targetSeconds for images. Follow nextCursor as cursor or resample targetSeconds. Use observation with issued frame bounds, then replan. Preview reviewProposal separately before approval. |
 | `visualReview` | `object` | no | With projectId, rank timed visual labels on registered video. Pass the returned plan to headless.rough-cut.preview for frames. Select source frames with an exclusive endFrame. |
 | `maxShots` | `integer` | no | — |
 | `projectId` | `string` | no | — |
@@ -3584,7 +3584,8 @@ Plan from analyzed editor or named headless project media. Use frameReview to in
       "actions": [
         "grind",
         "pour"
-      ]
+      ],
+      "indexOnly": true
     },
     "projectId": "coffee"
   }

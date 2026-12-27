@@ -1,5 +1,5 @@
 {/* 出荷される MCP ツールスキーマと CLI コマンド定義から自動生成されています。更新するには `pnpm run docs:generate-reference` を実行してください。 */}
-{/* English SHA-256: 4359cae4b6fa4587621ed2220581a9a34243c3b0544e8e5cdcfb8af4fb2a04bb */}
+{/* English SHA-256: 7a367dfb887d5f79674a0fe3bed0326cde1b71ccd303e9f0e21f9aeb9d5db6a4 */}
 
 ## 利用可能な機能を調べる
 
@@ -3566,7 +3566,7 @@ Plan from analyzed editor or named headless project media. Use frameReview to in
 | `motion` | `"static" \| "low" \| "medium" \| "high"` | いいえ | — |
 | `range` | `object` | いいえ | — |
 | `capabilities` | `("metadata" \| "speech" \| "audio" \| "noise" \| "visual")[]` | いいえ | — |
-| `frameReview` | `object` | いいえ | With projectId, follow nextCursor as cursor or resample targetSeconds. Use observation with issued frame bounds, then replan. Preview reviewProposal separately before approval. |
+| `frameReview` | `object` | いいえ | With projectId, use indexOnly for metadata, then positions with candidateId and indexId or targetSeconds for images. Follow nextCursor as cursor or resample targetSeconds. Use observation with issued frame bounds, then replan. Preview reviewProposal separately before approval. |
 | `visualReview` | `object` | いいえ | With projectId, rank timed visual labels on registered video. Pass the returned plan to headless.rough-cut.preview for frames. Select source frames with an exclusive endFrame. |
 | `maxShots` | `integer` | いいえ | — |
 | `projectId` | `string` | いいえ | — |
@@ -3585,7 +3585,8 @@ Plan from analyzed editor or named headless project media. Use frameReview to in
       "actions": [
         "grind",
         "pour"
-      ]
+      ],
+      "indexOnly": true
     },
     "projectId": "coffee"
   }

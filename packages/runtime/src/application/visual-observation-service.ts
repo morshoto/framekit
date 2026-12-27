@@ -80,7 +80,7 @@ export class VisualObservationService {
     this.now = options.now ?? Date.now;
   }
 
-  async issuePage(offset = 0, limit = 12) {
+  async issuePage(offset = 0, limit = 12, localOnly = false) {
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isInteger(limit) || limit < 1 || limit > 12) {
       throw new Error("VISUAL_INVALID: invalid page bounds");
     }
@@ -95,10 +95,10 @@ export class VisualObservationService {
     if (!await this.store.publish(pageId, page, session.recheck)) throw stale();
     const frames = await Promise.all(selected.map(async ({ frame, interval }) => ({
       id: frame.id, start: frame.start, end: frame.end, mimeType: frame.mimeType, measurement: interval,
-      ...(current.origin.kind === "agent" ? { data: frame.data, localFile: undefined }
+      ...(current.origin.kind === "agent" && !localOnly ? { data: frame.data, localFile: undefined }
         : { localFile: await this.store.localImage(frame.data), data: undefined }),
     })));
-    if (current.origin.kind === "local-review") await session.recheck();
+    if (localOnly || current.origin.kind === "local-review") await session.recheck();
     return { ...current, pageId, expiresAt: page.expiresAt, frames,
       total: session.frames.length, status: discovery.status, coverage: session.coverage };
   }

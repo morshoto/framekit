@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod/v4";
 import { revisionValueSchema } from "./revision-schema.js";
 import { isDeepStrictEqual } from "node:util";
-import { VisualObservationService, verifyLocalMediaSource, type RoughCutPlan, type MediaSourceIdentity, type VisualDiscovery } from "@framekit/runtime";
+import { VisualObservationService, validateVisualDiscovery, verifyLocalMediaSource, type RoughCutPlan, type MediaSourceIdentity, type VisualDiscovery } from "@framekit/runtime";
 import type { HeadlessProjectWorkflow } from "@framekit/headless-application";
 import { projectSnapshotFromTimelineIr } from "./headless-project-snapshot.js";
 
@@ -11,6 +11,12 @@ const bounds = { pageId: z.string().min(1), sourceDigest: z.string().min(1), fra
 export const frameReviewSchema = z.object({
   expectedRevision: revisionValueSchema, mediaId: z.string().min(1),
   actions: z.array(z.string().trim().min(1).max(120)).min(1).max(100),
+  indexOnly: z.literal(true).optional().describe("List up to 240 candidate measurements without images. Resume with cursor."),
+  supportsImages: z.literal(false).optional().describe("With positions, request local files when the client cannot inspect images."),
+  positions: z.array(z.union([
+    z.object({ candidateId: z.string().min(1), indexId: z.string().length(64) }).strict(),
+    z.object({ targetSeconds: z.number().finite().nonnegative() }).strict(),
+  ])).min(1).max(12).optional().describe("Retrieve ordered source images by indexOnly candidate or first-video-relative seconds. No semantic analyzer or edit required."),
   cursor: z.uuid().optional().describe("Repeat the same request with nextCursor to continue the issued sampling within 15 minutes."),
   targetSeconds: z.number().finite().nonnegative().optional().describe("Resample the displayed frame at this first-video-relative time."),
   observation: z.union([
@@ -122,9 +128,100 @@ export class FrameReviews {
     });
   }
 
+  private indexId(target: ReviewTarget, provider: string | undefined, actions: string[], evidence: Evidence, compact: boolean) {
+    return createHash("sha256").update(JSON.stringify([target, provider, actions, this.host.sharing, compact,
+      evidence.sourceDigest, evidence.provider, evidence.metadata, evidence.coverage, evidence.intervals,
+      evidence.frames.map(({ id, start, end }) => [id, start, end])])).digest("hex");
+  }
+
+  private continuation(key: string, offset: number, total: number, expires: number) {
+    if (offset >= total) return;
+    const cursor = randomUUID();
+    if (this.pages.size >= 512) this.pages.delete(this.pages.keys().next().value!);
+    this.pages.set(cursor, { key, offset, expires });
+    return cursor;
+  }
+
+  private async index(target: ReviewTarget, evidence: Evidence, key: string, offset: number, signal: AbortSignal) {
+    const source = await registeredVideo(this.projects, target, signal);
+    const rows = evidence.frames.length ? validateVisualDiscovery(source, evidence) : [];
+    const candidates = rows.slice(offset, offset + 240).map(({ frame, interval }) => {
+      const { frameId: id, ...measurement } = interval;
+      return { id, start: frame.start, end: frame.end, measurement };
+    });
+    const metadata = { indexId: key, mediaId: target.mediaId, sourceDigest: evidence.sourceDigest,
+      ...evidence.metadata, provider: evidence.provider, coverage: evidence.coverage, status: evidence.status,
+      limitations: evidence.limitations, offset, total: rows.length, candidates, sharing: this.host.sharing,
+      nextAction: rows.length ? "Use positions with candidateId and indexId or targetSeconds. Local sampling needs no semantic analyzer."
+        : "No frames available. Check FFmpeg and the registered video or try targetSeconds." };
+    // Reserve room for the UUID and property name even on a full page.
+    while (Buffer.byteLength(JSON.stringify(metadata)) + 64 > 128 * 1024) {
+      if (candidates.length <= 1) throw new Error("VISUAL_LIMIT: index exceeds metadata budget");
+      candidates.pop();
+    }
+    const nextCursor = this.continuation(key, offset + candidates.length, rows.length, (this.host.now?.() ?? Date.now()) + 900_000);
+    return { metadata: { ...metadata, nextCursor }, images: [] };
+  }
+
+  private async retrieve(target: ReviewTarget, actions: string[], positions: NonNullable<FrameRequest["positions"]>, signal: AbortSignal, supportsImages = true) {
+    const provider = await this.host.identity?.();
+    const source = await registeredVideo(this.projects, target, signal);
+    const sharing = this.host.sharing;
+    const images: { type: "image"; data: string; mimeType: "image/png" }[] = [];
+    const results = [];
+    let index: Evidence | undefined;
+    let delivered = 0;
+    for (const seek of positions) {
+      signal.throwIfAborted();
+      const request = "targetSeconds" in seek ? { ...target, targetSeconds: seek.targetSeconds } : target;
+      try {
+        const evidence = "candidateId" in seek ? index ??= await this.evidence(target, signal) : await this.evidence(request, signal);
+        let offset = 0;
+        if ("candidateId" in seek) {
+          offset = evidence.intervals.findIndex(item => item.frameId === seek.candidateId);
+          if (offset < 0 || seek.indexId !== this.indexId(target, provider, actions, evidence, true)) {
+            throw new Error("VISUAL_STALE: refresh the candidate index");
+          }
+        }
+        if (!evidence.frames.length) {
+          results.push({ seek, reason: "VISUAL_UNAVAILABLE", coverage: evidence.coverage, limitations: evidence.limitations });
+          continue;
+        }
+        const page = await this.service(request, signal, evidence).issuePage(offset, 1, !supportsImages);
+        const { data, ...frame } = page.frames[0]!;
+        const { timebase, startPts, containerStartMicros, pageId, expiresAt, coverage, status } = page;
+        const resolvedSeconds = frame.start * Number(timebase.value) / Number(timebase.timescale);
+        const imageIndex = data ? images.push({ type: "image", data, mimeType: frame.mimeType }) - 1 : undefined;
+        results.push({ seek, ...frame, pageId, expiresAt, imageIndex, resolvedSeconds, timebase, startPts,
+          containerStartMicros, coverage, status, limitations: evidence.limitations });
+        delivered++;
+      } catch (error) {
+        signal.throwIfAborted();
+        const reason = error instanceof Error && /^(INVALID_TARGET|VISUAL_TIMEOUT|VISUAL_UNAVAILABLE):/.exec(error.message)?.[1];
+        if (!reason) throw error;
+        results.push({ seek, reason });
+      }
+    }
+    if (sharing !== this.host.sharing || provider !== await this.host.identity?.()
+      || !isDeepStrictEqual(source, await registeredVideo(this.projects, target, signal))) {
+      throw new Error("VISUAL_STALE: review context changed");
+    }
+    signal.throwIfAborted();
+    const delivery = sharing === "local-review" ? "policy-denied" : supportsImages ? "mcp-images" : "vision-unsupported";
+    return { metadata: { delivery, mediaId: target.mediaId, sourceDigest: source.sourceDigest!.replace(/^sha256:/, ""), sharing,
+      status: delivered === positions.length ? "complete" : delivered ? "partial" : "unavailable", results,
+      nextAction: delivery === "mcp-images" ? "Use imageIndex in the image list. If vision is unsupported, use a local reviewer or record unknown."
+        : "Inspect localFile under visual-reviews in the state directory." }, images };
+  }
+
   async review(projectId: string, input: FrameRequest, signal: AbortSignal) {
     const { mediaId, expectedRevision, actions, targetSeconds, cursor, observation, replan } = input;
     const target = { projectId, mediaId, expectedRevision, targetSeconds };
+    if ((input.positions || input.indexOnly) && (observation || replan || targetSeconds !== undefined || (input.positions && (cursor || input.indexOnly)))) {
+      throw new Error("VISUAL_INVALID: choose indexOnly with optional cursor or positions alone");
+    }
+    if (!input.positions && input.supportsImages === false) throw new Error("VISUAL_INVALID: supportsImages requires positions");
+    if (input.positions) return this.retrieve(target, actions, input.positions, signal, input.supportsImages);
     if ([cursor, observation, replan].filter(Boolean).length > 1) throw new Error("VISUAL_INVALID: choose page, submission or replan");
     const now = this.host.now?.() ?? Date.now();
     const prior = cursor ? this.pages.get(cursor) : undefined;
@@ -142,9 +239,14 @@ export class FrameReviews {
     }
     const provider = await this.host.identity?.();
     const evidence = await this.evidence(target, signal);
-    const key = createHash("sha256").update(JSON.stringify([target, provider, actions, this.host.sharing, evidence.sourceDigest,
-      evidence.provider, evidence.metadata, evidence.coverage, evidence.intervals])).digest("hex");
+    const key = this.indexId(target, provider, actions, evidence, !!input.indexOnly);
     if (prior && prior.key !== key) throw new Error("VISUAL_STALE: review parameters or evidence changed");
+    if (input.indexOnly) {
+      const result = await this.index(target, evidence, key, prior?.offset ?? 0, signal);
+      if (provider !== await this.host.identity?.()) throw new Error("VISUAL_STALE: provider changed during index");
+      signal.throwIfAborted();
+      return result;
+    }
     if (!evidence.frames.length) return { metadata: { status: "unavailable", total: 0, frames: [],
       coverage: evidence.coverage, limitations: evidence.limitations, missingActions: actions,
       nextAction: "Check the video stream and FFmpeg, then request a specific targetSeconds." }, images: [] };
@@ -154,11 +256,7 @@ export class FrameReviews {
     signal.throwIfAborted();
     const images = page.frames.flatMap(frame => frame.data ? [{ type: "image" as const, data: frame.data, mimeType: frame.mimeType }] : []);
     const next = offset + page.frames.length;
-    const nextCursor = next < page.total ? randomUUID() : undefined;
-    if (nextCursor) {
-      if (this.pages.size >= 512) this.pages.delete(this.pages.keys().next().value!);
-      this.pages.set(nextCursor, { key, offset: next, expires: page.expiresAt });
-    }
+    const nextCursor = this.continuation(key, next, page.total, page.expiresAt);
     return { metadata: { ...page, offset, nextCursor, limitations: evidence.limitations,
       frames: page.frames.map(({ data: _data, ...frame }) => frame),
       nextAction: images.length ? "Review these images in frame order or request targetSeconds. Submit exact frame bounds."
