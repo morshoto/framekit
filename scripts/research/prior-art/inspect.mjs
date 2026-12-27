@@ -32,8 +32,8 @@ export function inspectSources(sources) {
   };
 }
 
-function source(repo, commit, path) {
-  return execFileSync('git', ['-C', repo, 'show', `${commit}:${path}`], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
+export function source(repo, commit, path) {
+  return execFileSync('git', ['--no-replace-objects', '-C', repo, 'show', `${commit}:${path}`], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
 }
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
   if (process.argv.length !== 4) throw new Error('usage: node inspect.mjs <splicekit-repo> <commandpost-repo>');

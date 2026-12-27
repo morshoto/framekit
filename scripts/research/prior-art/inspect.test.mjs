@@ -51,3 +51,25 @@ test('flags bounded enumeration, swizzle scheduling and transient handles as sou
   assert.equal(report.anchors.handleMap, true);
   assert.equal(report.recoveryVerified, false);
 });
+
+test('reads the pinned object even when a local replacement exists', async t => {
+  const { source } = await import('./inspect.mjs');
+  const { execFileSync } = await import('node:child_process');
+  const { mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'pinned-source-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', ['-C', dir, '-c', 'user.name=Fixture',
+    '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgSign=false', ...args], { encoding: 'utf8' }).trim();
+  git('init', '-q');
+  for (const value of ['original', 'replacement']) {
+    writeFileSync(join(dir, 'sample'), value);
+    git('add', 'sample');
+    git('commit', '-qm', value);
+  }
+  const pinned = git('rev-parse', 'HEAD^');
+  git('replace', pinned, 'HEAD');
+  assert.equal(git('show', pinned + ':sample'), 'replacement');
+  assert.equal(source(dir, pinned, 'sample'), 'original');
+});
