@@ -2613,6 +2613,18 @@ test("production stdio MCP persists and reopens the headless project and render 
     const images = (frames.content as Array<any>).filter((item) => item.type === "image");
     assert.equal(images.length, 2);
     assert.ok(images.every((image) => image.mimeType === "image/png" && Buffer.from(image.data, "base64").subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]))));
+    const motion = { expectedRevision: frameMetadata.revision, artifactDigest: frameMetadata.artifactDigest,
+      centerSeconds: 0.5, radiusSeconds: 0.25 };
+    const around = (fields = {}) => client!.callTool({ name: "headless.render.frames",
+      arguments: { renderId: render.renderId, motion: { ...motion, ...fields } } });
+    const evidence = payload(await around());
+    assert.equal(evidence.artifactDigest, motion.artifactDigest);
+    assert.equal(evidence.sequence, "sampled-stills");
+    assert.deepEqual([...new Set(evidence.samples.map((item: any) => item.side))], ["before", "after"]);
+    assert.equal(evidence.playback.status, "local");
+    assert.equal(evidence.planDigest, undefined);
+    assert.equal((await around({ artifactDigest: "sha256:" + "0".repeat(64) })).isError, true);
+    assert.equal((await around({ expectedRevision: { ...motion.expectedRevision, id: "stale" } })).isError, true);
     const titleFrames = await client.callTool({ name: "headless.render.frames", arguments: { renderId: render.renderId, titleOffset: 0 } });
     const titleMetadata = payload(titleFrames);
     assert.equal(titleMetadata.totalTitles, 1);
@@ -2666,6 +2678,7 @@ test("production stdio MCP persists and reopens the headless project and render 
     await assert.rejects(racingFrames.renderFrames(render.renderId, { times: [0.25] }), /HEADLESS_RENDER_FRAMES_UNAVAILABLE/);
     await writeFile(outputPath, intactOutput);
     await writeFile(outputPath, Buffer.concat([intactOutput, Buffer.from([0])]));
+    assert.equal((await around()).isError, true);
     const changedFrames = await client.callTool({ name: "headless.render.frames", arguments: { renderId: render.renderId, times: [0.25] } });
     assert.equal(changedFrames.isError, true);
     assert.equal((changedFrames.content as Array<any>).some((item) => item.type === "image"), false);
