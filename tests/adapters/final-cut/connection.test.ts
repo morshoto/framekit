@@ -712,3 +712,51 @@ test("approved host launch keeps pending and later reconnects passive", async ()
     manager.stopAutoConnect();
   }
 });
+
+test("failed host launch clears suppression only when confirmed stopped", async () => {
+  for (const started of [false, true]) {
+    let running = false;
+    let attempts = 0;
+    const manager = new FinalCutConnectionManager({
+      headless: false, canonicalProviderRequired: false, finalCutApp: os.tmpdir(),
+      detectFinalCut: async () => running,
+      launchFinalCut: async () => {
+        if (++attempts === 1) { running = started; throw new Error("launch failed"); }
+        running = true;
+      },
+      probe: async () => { throw new Error("offline"); },
+      installExtension: async () => { throw new Error("unexpected setup"); },
+      extensionInstallPath: join(os.tmpdir(), "missing-handoff-extension.app"),
+    });
+    await assert.rejects(manager.launchHost(), /launch failed/);
+    const reconnect = () => manager.ensureConnected({ allowEditorLaunch: false });
+    assert.equal((await reconnect()).lastError?.code,
+      started ? "FINAL_CUT_EXISTING_SOCKET_UNAVAILABLE" : "FINAL_CUT_AUTO_LAUNCH_SUPPRESSED");
+    await manager.launchHost();
+    assert.equal(running, true);
+    assert.equal((await reconnect()).lastError?.code, "FINAL_CUT_EXISTING_SOCKET_UNAVAILABLE");
+  }
+});
+
+test("host launch during installation prevents subsequent extension setup", async () => {
+  let running = true;
+  const calls: string[] = [];
+  const extensionInstallPath = join(await mkdtemp(join(os.tmpdir(), "handoff-")), "extension.app");
+  const manager = new FinalCutConnectionManager({
+    headless: false, canonicalProviderRequired: false, finalCutApp: os.tmpdir(), extensionInstallPath,
+    detectFinalCut: async () => running,
+    launchFinalCut: async () => { running = true; calls.push("open"); },
+    probe: async () => { throw new Error("offline"); },
+    installExtension: async () => {
+      running = false;
+      await manager.launchHost();
+      await mkdir(extensionInstallPath);
+    },
+    registerExtension: async () => { calls.push("register"); throw new Error("unexpected setup"); },
+    launchExtension: async () => { calls.push("extension"); },
+    activateExtension: async () => { calls.push("activate"); },
+  });
+  const result = await manager.ensureConnected({ allowEditorLaunch: false });
+  assert.deepEqual(calls, ["open"]);
+  assert.equal(result.lastError?.code, "FINAL_CUT_EXISTING_SOCKET_UNAVAILABLE");
+});
