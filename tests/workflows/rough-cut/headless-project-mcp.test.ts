@@ -1,3 +1,4 @@
+import { XMLParser } from "fast-xml-parser";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
@@ -6259,3 +6260,66 @@ test("workflow discovery checks project inputs and render dependencies during re
   assert.equal(probes, 0);
   assert.deepEqual(await readFile(path), before);
 });
+
+for (const [width, height, durations] of [
+  [640, 360, [5]], [640, 360, [1, 1, 1, 2]], [320, 180, [5]], [1920, 1080, [5]],
+] as const) {
+  test(`approved canvas ${width}x${height} at 24 fps maps ${durations.length} sources to editable XML`, async t => {
+    const dir = await mkdtemp(join(tmpdir(), "rough-canvas-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const { client } = await connectProductionClient(dirname(fileURLToPath(import.meta.url)), {
+      HOME: dir, PATH: process.env.PATH!, FRAMEKIT_STATE_DIR: join(dir, "state"),
+      FRAMEKIT_EDITOR: "final-cut-live", FRAMEKIT_AUTO_CONNECT: "0", FRAMEKIT_FINAL_CUT_HEADLESS: "1",
+      FRAMEKIT_FINAL_CUT_NATIVE_WRITES: "0", FRAMEKIT_FINAL_CUT_SOCKET: join(dir, "absent.sock"),
+    });
+    t.after(() => client.close());
+    const sources = [];
+    for (const [i, duration] of durations.entries()) {
+      const path = join(dir, `take-${i}.mp4`);
+      await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-f", "lavfi", "-i",
+        `color=c=${["red", "green", "blue", "yellow"][i]}:s=320x180:r=30:d=${duration}`, "-an", path]);
+      sources.push(path);
+    }
+    const guided = { name: "Canvas", brief: "montage", sources, width, height, fps: 24,
+      videoPath: join(dir, "review.mp4"), xmlPath: join(dir, "edit.fcpxml") };
+    const review = payload(await client.callTool({ name: "headless.rough-cut.preview", arguments: { guided } }));
+    const result = payload(await client.callTool({ name: "headless.rough-cut.execute",
+      arguments: { planDigest: review.planDigest, approved: true } }));
+    assert.equal(result.fcpxmlArtifact.verified, true);
+    assert.equal(result.fcpxmlArtifact.digest, review.fcpxml.digest);
+    const expected = review.after.timeline as TimelineIr;
+    const render = review.outputIntent.render;
+    assert.deepEqual([render.width, render.height, rationalSeconds(render.frameRate)], [width, height, 24]);
+    assert.equal(rationalSeconds(expected.sequence.frameDuration), 1 / 24);
+    assert.equal(rationalSeconds(expected.sequence.durationTime), 5);
+    const probe = await execFileAsync(process.env.FFPROBE_BIN || "ffprobe", ["-v", "error", "-count_frames",
+      "-show_entries", "stream=width,height,avg_frame_rate,nb_read_frames", "-of", "json", guided.videoPath]);
+    assert.deepEqual(JSON.parse(probe.stdout).streams, [{ width, height, avg_frame_rate: "24/1", nb_read_frames: "120" }]);
+    const { resources, library } = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: "",
+      isArray: (name, _path, _leaf, attribute) => !attribute && ["format", "asset", "asset-clip"].includes(name) }).parse(await readFile(guided.xmlPath, "utf8")).fcpxml;
+    const sequence = library.event.project.sequence;
+    const format = (id: string) => {
+      const { width, height, frameDuration } = resources.format.find((item: { id: string }) => item.id === id);
+      return [Number(width), Number(height), frameDuration];
+    };
+    assert.deepEqual(format(sequence.format), [width, height, "1/24s"]);
+    assert.equal(sequence.duration, "5s");
+    const clips = sequence.spine["asset-clip"];
+    assert.equal(clips.length, durations.length);
+    assert.equal(clips.length, expected.sequence.occurrences.length);
+    let offset = 0;
+    for (const [i, duration] of durations.entries()) {
+      const clip = clips[i];
+      const asset = resources.asset.find((item: { id: string }) => item.id === clip.ref);
+      assert.deepEqual(format(asset.format), [320, 180, "1/30s"]);
+      const occurrence = expected.sequence.occurrences[i]!;
+      const resource = expected.resources.find(item => item.id === occurrence.mediaId)!;
+      assert.equal(fileURLToPath(asset["media-rep"].src), resource.source);
+      assert.equal(resource.source, review.plan.shots[i].sourceIdentity.source);
+      assert.deepEqual([rationalSeconds(occurrence.startTime), rationalSeconds(occurrence.sourceStartTime!),
+        rationalSeconds(occurrence.durationTime)], [offset, 0, duration]);
+      assert.deepEqual([clip.offset, clip.start, clip.duration], [`${offset}s`, "0s", `${duration}s`]);
+      offset += duration;
+    }
+  });
+}
