@@ -232,6 +232,14 @@ it("documents guided rough-cut examples and shared approval requirements", async
   const preview = tools.find(tool => tool.name === "headless.rough-cut.preview")!;
   const execute = tools.find(tool => tool.name === "headless.rough-cut.execute")!;
   assert.deepEqual(Object.keys(buildExampleCall(preview).arguments), ["guided"]);
+  const status = tools.find(tool => tool.name === "connection.status")!;
+  assert.deepEqual(buildExampleCall(status).arguments, { runtimeOnly: true });
+  for (const locale of ["en", "ja"] as const) {
+    const rendered = renderMcpToolsMdx([preview, status], locale);
+    for (const token of ["runtimeOnly", "outputIntent.render", "targetLibraryPath", "planDigest", "storyboardCursor"]) {
+      assert.ok(rendered.includes(token), token);
+    }
+  }
   const planner = tools.find(tool => tool.name === "rough-cut.plan")!;
   const example = buildExampleCall(planner);
   assert.ok(example.arguments.projectId);
