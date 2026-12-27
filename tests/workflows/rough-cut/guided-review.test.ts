@@ -265,11 +265,11 @@ test("repeated actions require distinct issued frames in requested order", async
     return review({ actions, observation: { pageId: page.pageId, sourceDigest: page.sourceDigest,
       frameId, start, end, kind: "interpretation", label, confidence: 0.8 } });
   };
-  await submit(0, "open");
+  await submit(0, "Open");
   const partial = await submit(1, "close");
   const complete = await submit(2, "open");
   assert.deepEqual(partial.missingActions, ["open"]);
   assert.deepEqual(complete.missingActions, []);
-  assert.deepEqual(complete.shots.map((shot: any) => shot.observation.label), actions);
+  assert.deepEqual(complete.shots.map((shot: any) => shot.observation.label), ["Open", "close", "open"]);
   assert.equal(new Set(complete.shots.map((shot: any) => shot.observation.frameId)).size, 3);
 });
