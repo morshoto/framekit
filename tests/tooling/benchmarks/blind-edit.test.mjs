@@ -162,3 +162,51 @@ test("each observation needs its own matching decision in its submission", async
   assert.equal((await measure([submit([a, b, b])])).explainedFraction, 0);
   assert.equal((await measure([submit([]), call(20, { replan: true }, { decisions: [a, b] })])).explainedFraction, 0);
 });
+
+test("image pagination does not consume the index budget", async () => {
+  const result = await measure([call(0, { cursor: "images" }, {}, 1),
+    call(20, { cursor: "index", indexOnly: true })]);
+  assert.equal(result.indexCalls, 1);
+});
+
+test("receipt replay counts as traffic but cannot dilute unexplained submissions", async () => {
+  const review = { observations: [{ frameId: "a" }] };
+  const decisions = [{ frameId: "a", decision: "selected", nextAction: "review" }];
+  const failed = call(0, review);
+  failed.r.isError = true;
+  const batch = (t, batchId) => call(t, review, { batchId, decisions });
+  const calls = [failed, batch(10, "one"), batch(20, "one")];
+  const result = await measure(calls);
+  assert.equal(result.calls, 3);
+  assert.equal(result.explainedFraction, 1 / 2);
+  assert.equal(result.replayedBatches, 1);
+  assert.equal((await measure([...calls, batch(30, "two")])).explainedFraction, 2 / 3);
+});
+
+test("follow-up targets distinguish exact boundaries and unavailable evidence", async () => {
+  const fast = await measure([call(0, { indexOnly: true }), call(29990, { indexOnly: true }, {}, 1)]);
+  assert.deepEqual(fast.targets, { firstImage: true, index: true, calls: true, explanations: null });
+  const late = await measure(Array.from({ length: 30 }, (_, i) =>
+    call(i * 1100, { indexOnly: true }, {}, i === 29 ? 1 : 0)));
+  assert.deepEqual(late.targets, { firstImage: false, index: false, calls: false, explanations: null });
+  assert.equal((await measure([call(0, {})])).targets.firstImage, false);
+});
+
+test("frozen review scores creative and UX axes independently for matching artifacts", async () => {
+  const { scoreBlindReview } = await import("../../../scripts/benchmarks/ai-editing/blind-run.mjs");
+  const artifact = { plan: "p", mp4: "m" };
+  const yes = [true, true, true, true, true];
+  const vote = { ...artifact, beats: yes.slice(1), order: true, missing: true, clean: true,
+    pacing: 4, continuity: 4, fit: 4, schema: yes, visual: [false, ...yes.slice(1)] };
+  const result = scoreBlindReview(artifact, vote);
+  assert.deepEqual(result.creative, { score: 100, pass: true });
+  assert.deepEqual(result.schema, { score: 10, pass: true });
+  assert.deepEqual(result.visual, { score: 8, pass: false });
+  assert.equal(result.planning, null);
+  assert.deepEqual(scoreBlindReview(artifact, { ...vote, pacing: 1 }).creative, { score: 85, pass: false });
+  assert.equal(scoreBlindReview(artifact, { ...vote, mp4: "other" }), null);
+  assert.equal(scoreBlindReview(artifact, { ...vote, plan: "other" }), null);
+  assert.equal(scoreBlindReview(artifact, { ...vote, fit: undefined }).creative, null);
+  assert.equal(scoreBlindReview(artifact, { ...vote, beats: Array(4) }).creative, null);
+  assert.equal(scoreBlindReview(artifact, { ...vote, pacing: 5 }).creative, null);
+});
