@@ -322,7 +322,7 @@ const roughCutPlanSchema = z.union([
   z.strictObject({ projectId: reviewProject, sourceMotion: sourceMotionSchema.describe("Review ordered stills and local playback around a source time in seconds.") }),
   z.strictObject({
     projectId: reviewProject,
-    frameReview: frameReviewSchema.describe("Follow nextCursor as cursor or resample targetSeconds. Use observation with issued frame bounds, then replan. Preview reviewProposal separately before approval."),
+    frameReview: frameReviewSchema.describe("Use indexOnly for metadata, then positions with candidateId and indexId or targetSeconds for images. Follow nextCursor as cursor. Submit observation or observations with issued bounds and original seeks. Resume with batchId and replan. Repeat cut constraints in policy. Confirm timing only after watching matching sourceMotion playback. Preview reviewProposal separately before approval."),
   }),
   z.strictObject({
     projectId: reviewProject,
@@ -334,7 +334,7 @@ const roughCutPlanSchema = z.union([
         mediaId: z.string().min(1), sourceDigest: z.string().min(1), action: z.string().min(1),
         startFrame: z.number().int().nonnegative(), endFrame: z.number().int().positive(),
       }).strict()).min(1).max(12).optional(),
-    }).strict().describe("With projectId, rank timed visual labels on registered video. Pass the returned plan to headless.rough-cut.preview for frames. Select source frames with an exclusive endFrame."),
+    }).strict().describe("With projectId, rank timed visual labels on registered video using targetSeconds, optionalActions, excludedLabels and maxShots. Pass the returned plan to headless.rough-cut.preview for frames. Select source frames with an exclusive endFrame."),
   }),
   mediaIndexQuerySchema.extend({ maxShots: z.number().int().positive().optional(), projectId: reviewProject.optional() }).strict(),
 ]);
@@ -2075,7 +2075,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   registerValidatedTool(server, "headless.rough-cut.preview", {
     description: "Start with guided for a brief and authorized footage. Use sources={projectId,expectedRevision,queries} for indexed project footage or an array of authorized local paths. Creates a fresh local project after source selection. Check analysis and missingActions. Review all shots, warnings, storyboard pages and outputs before approval. Choose exactly one mode. Send guided, storyboardCursor alone, reviewProposal with render, or projectId, sequenceId, the complete returned plan and render. Omit fcpxml for video alone. Changes require fresh preview and approval.",
     modeKeys: ["guided", "storyboardCursor", "reviewProposal", "plan"],
-    inputSchema: z.union([z.object({ guided: guidedSchema }).strict(), headlessRoughCutRequestSchema,
+    inputSchema: z.union([z.object({ guided: guidedSchema.describe("Use explicit actions with targetSeconds, maxShots, optionalActions and excludedLabels to select supported visual ranges. Review durationMet and omittedActions before approval.") }).strict(), headlessRoughCutRequestSchema,
       headlessRoughCutRequestSchema.pick({ render: true, fcpxml: true }).extend({ reviewProposal: z.uuid() }).strict(),
       z.object({ storyboardCursor: z.uuid().describe("Resume the next 12 shots and titles using storyboard.nextCursor in this session within 15 minutes.") }).strict()]).meta({ examples: [
         { guided: { name: "Coffee", brief: "Show the pour", sources: ["/media/pour.mov"],
