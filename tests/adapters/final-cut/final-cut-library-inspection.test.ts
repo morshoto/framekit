@@ -451,6 +451,11 @@ test("opening preflight propagates denied permissions and unexpected dialogs wit
   assert.deepEqual(calls.at(-1), ["open", "Library", "Event", "Project"]);
   await opener.assertForeground!();
   assert.deepEqual(calls.at(-1), ["foreground"]);
+  const denied = createImportedProjectOpener(provider, async () => assert.fail("unexpected AX operation"),
+    async () => { throw new Error("host no longer eligible"); });
+  await assert.rejects(denied.completeImport!("/tmp/token.fcpxml", "/tmp/Fresh.fcpbundle", false), /no longer eligible/);
+  await assert.rejects(denied.open({ libraryPath: "/tmp/Library.fcpbundle", libraryId: "library-1", eventId: "event-1",
+    projectName: "Project", projectId: "project-1", sequenceId: "sequence-1" }), /no longer eligible/);
 });
 
 test("a matching project in the wrong event cannot satisfy the approved import", async () => {

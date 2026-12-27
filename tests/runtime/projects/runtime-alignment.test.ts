@@ -1011,6 +1011,7 @@ test("fresh handoff waits for approved launch and checks the loaded build before
   const guard = new FileCanonicalRecoveryGuard(join(directory, "pending.json"));
   const calls: string[] = [];
   let running = false;
+  let launches = 0;
   let connected = false;
   const fingerprint = { ...extensionFingerprint, commit: "stale" };
   const runtime = metadataOnlyRuntime(fingerprint);
@@ -1044,6 +1045,12 @@ test("fresh handoff waits for approved launch and checks the loaded build before
       arguments: { ...args, workflow: { jobId: "saved" }, confirmLaunch: true } });
     assert.equal(mixed.isError, true);
     assert.deepEqual(calls, []);
+    for (const expected of [["host", "launch"], ["host", "launch", "host"]]) {
+      const failed = await read({ confirmLaunch: true });
+      assert.equal(failed.launch, "unconfirmed");
+      assert.notEqual(failed.status, "ready");
+      assert.deepEqual(calls.splice(0), expected);
+    }
     const disconnected = await read({ confirmLaunch: true });
     assert.deepEqual(calls.splice(0), ["host", "launch", "host", "bridge"]);
     assert.equal(disconnected.launch, "requested-running");
@@ -1061,7 +1068,11 @@ test("fresh handoff waits for approved launch and checks the loaded build before
   }, { processMode: "headed", projectPublisher, canonicalRecovery: guard,
     inspectConsole: async () => "unlocked",
     inspectHost: async () => { calls.push("host"); return running ? "running" : "stopped"; },
-    launchHost: async () => { calls.push("launch"); running = true; },
+    launchHost: async () => {
+      calls.push("launch");
+      if (++launches === 1) throw new Error("launch failed");
+      running = launches > 2;
+    },
   });
 });
 
@@ -1273,6 +1284,16 @@ test("resume checks durable intent before any native operation", async t => {
     calls.push("proof");
     return { ...resume, canonicalRevision: revision, sourceMediaDigests: media };
   } } as unknown as import("@framekit/headless-application").HeadlessProjectWorkflow;
+  const dispatched = { ...source, jobId: resume.jobId, state: "verification-pending", nextAction: "status",
+    delivery: { status: "dispatched" }, handoff: { automaticOpening: true } };
+  for (const [observedTarget, stage] of [[undefined, "dispatched"], [createdTarget, "observed"],
+    [{ ...createdTarget, libraryPath: "/different.fcpbundle" }, "dispatched"]] as const) {
+    await withClient(runtime, async client => {
+      const result = JSON.parse(textFrom(await client.callTool({ name: "artifact.publish.status", arguments: { jobId: resume.jobId } })));
+      assert.deepEqual(result.handoffEvidence, { import: stage, open: stage === "observed" ? "observed" : "unverified", readback: "unverified" });
+      assert.equal(result.nativeVerified, false);
+    }, { projectPublisher: handoffPublisher({ [resume.jobId]: { ...dispatched, observedTarget } }) });
+  }
   let record: unknown = job;
   const options = { processMode: "headed" as const, projectPublisher: publisher, canonicalRecovery: guard, headlessProjects,
     inspectConsole: async () => { calls.push("console"); return "unlocked" as const; },
