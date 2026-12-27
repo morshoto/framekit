@@ -28,7 +28,7 @@ echo '{"observedRange":{"start":0,"end":60},"scenes":[{"id":"late","start":58,"e
 case " $* " in *" image2pipe "*|*" rawvideo "*) exit 1;; esac
 exec "${process.env.FFMPEG_BIN || "ffmpeg"}" "$@"
 `, { mode: 0o700 });
-  const transport = new StdioClientTransport({
+  const transportForReview = () => new StdioClientTransport({
     command: process.execPath, args: process.env.FRAMEKIT_TEST_MCP_ENTRYPOINT
       ? [process.env.FRAMEKIT_TEST_MCP_ENTRYPOINT] : ["--import", "tsx", "apps/mcp-server/src/main.ts"],
     env: { PATH: process.env.PATH!, HOME: dir, FRAMEKIT_STATE_DIR: join(dir, "state"),
@@ -38,9 +38,14 @@ exec "${process.env.FFMPEG_BIN || "ffmpeg"}" "$@"
         FRAMEKIT_VISUAL_ANALYZER_VERSION: "1", FRAMEKIT_VISUAL_ANALYZER_MODEL_ID: "fixture" } : {}) },
     stderr: "pipe",
   });
-  const client = new Client({ name: "guided-review", version: "1" });
-  await client.connect(transport);
-  t.after(async () => { await client.close(); await transport.close(); });
+  const connect = async () => {
+    const client = new Client({ name: "guided-review", version: "1" });
+    await client.connect(transportForReview());
+    return client;
+  };
+  let client = await connect();
+  const restart = async () => { await client.close(); client = await connect(); };
+  t.after(() => client.close());
   const call = async (name: string, args: Record<string, unknown>) => {
     const result = await client.callTool({ name, arguments: args });
     const [first, ...images] = result.content as Array<{ text?: string; type: string; data?: string }>;
@@ -54,7 +59,7 @@ exec "${process.env.FFMPEG_BIN || "ffmpeg"}" "$@"
   const base = { expectedRevision: plan.revision, mediaId: plan.shots[0].sourceIdentity.mediaId, actions: ["pour", "serve"] };
   const review = (fields: Record<string, unknown> = {}) =>
     call("rough-cut.plan", { projectId, frameReview: { ...base, ...fields } });
-  return { preview, review, source, dir, call, projectId, base };
+  return { preview, review, source, dir, call, projectId, base, restart };
 }
 
 test("fresh guided analysis uses configured evidence before proposing a cut", async t => {
@@ -498,7 +503,7 @@ test("oversized footage paginates all sampled candidates and retains coverage ga
 });
 
 test("batch observations from index and exact seeks explain every decision without editing", async t => {
-  const { review, call, base, projectId, source, dir } = await fresh(t);
+  const { review, call, base, projectId, source, dir, restart } = await fresh(t);
   const index = await review({ indexOnly: true });
   const positions = [{ candidateId: index.candidates[0].id, indexId: index.indexId },
     { targetSeconds: 30.05 }, { targetSeconds: 40.05 }];
@@ -524,6 +529,7 @@ test("batch observations from index and exact seeks explain every decision witho
   assert.deepEqual((await review({ observations })).decisions, result.decisions);
   await review({ targetSeconds: 12 });
   const resume = { replan: true, batchId: result.batchId };
+  await restart();
   const resumed = await review(resume);
   assert.deepEqual(resumed.decisions, result.decisions);
   assert.equal((await review({ ...resume, maxShots: 1 })).decisions[7].decision, "budget");
@@ -532,7 +538,11 @@ test("batch observations from index and exact seeks explain every decision witho
   assert.equal(none.decisions.length, 8);
   assert.equal(none.decisions[0].decision, "excluded");
   assert.equal(result.planDigest, undefined);
-  await assert.rejects(review({ observations, cursor: results[0].pageId }), /INVALID/);
+  assert.deepEqual(result.revision, base.expectedRevision);
+  assert.doesNotMatch(JSON.stringify(result), /unrelated.mp4|guided-review-/);
+  await assert.rejects(review({ observations, indexOnly: true }), /VISUAL_INVALID|INPUT_INVALID/);
+  await assert.rejects(review({ observations, targetSeconds: 30.05 }), /VISUAL_INVALID|INPUT_INVALID/);
+  await assert.rejects(review({ observations, cursor: index.nextCursor ?? "1c67b677-4658-4832-bf04-9d83871819fe" }), /INVALID/);
   await assert.rejects(review({ observations: Array(13).fill(pour) }), /INPUT_INVALID/);
   await assert.rejects(review({ observations: [{ ...pour, approved: true }] }), /INPUT_INVALID/);
   const render = { outputPath: join(dir, "batch.mp4"), format: "mp4", width: 96, height: 64,
