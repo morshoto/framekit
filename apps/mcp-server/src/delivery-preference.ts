@@ -23,7 +23,12 @@ export const deliveryInput = z.union([
   z.object({ action: z.literal("change"), destination: supported,
     remember: z.boolean().optional().describe("Persist only when explicitly requested. Otherwise change this session only.") }).strict(),
   z.object({ action: z.literal("reset") }).strict(),
-]);
+]).meta({ examples: [
+  {},
+  { action: "change", destination: "final-cut", remember: true },
+  { destination: "mp4", projectDestination: "mp4-fcpxml" },
+  { action: "reset" },
+] });
 
 type Editor = { id: string; installed: boolean; running: boolean };
 export interface DeliveryOptions {

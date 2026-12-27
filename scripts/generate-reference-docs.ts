@@ -405,6 +405,14 @@ export function renderMcpToolsMdx(tools: readonly McpToolDocDefinition[], locale
       lines.push("```json");
       lines.push(JSON.stringify(example, null, 2));
       lines.push("```");
+      if (tool.name === "connection.delivery") {
+        lines.push("", isJa
+          ? "新規の納品先を接続前に確認します。明示した指定、プロジェクト設定、セッション中の選択、保存済みの設定、検出結果の順に優先します。以下は保存、一時的な変更、リセットの各例です。起動や読み込みには別途承認が必要です。"
+          : "Inspect before connecting for new deliveries. Explicit requests override the supplied project setting, then session, saved preference and detection. These calls remember a choice, override it once and reset it. Launch and import require separate approval.");
+        for (const args of (tool.inputSchema.examples as unknown[]).slice(1)) {
+          lines.push("", "```json", JSON.stringify({ tool: tool.name, arguments: args }, null, 2), "```");
+        }
+      }
       if (tool.name === "editor.native.recovery.evidence.inspect") {
         const historical = diagnoseRecovery({
           search: { fingerprint: "sample-search", observation: "preboot-no-query" },
