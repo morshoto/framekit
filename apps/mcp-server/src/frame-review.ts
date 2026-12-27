@@ -14,9 +14,9 @@ const observation = <T extends z.ZodRawShape>(fields: T) => z.union([
   ]);
 const digest = z.string().regex(/^sha256:[a-f0-9]{64}$/);
 export const observationDiagnosticsSchema = z.object({
-  batchId: digest,
+  batchId: digest, mediaId: z.string().min(1), sourceDigest: z.string().regex(/^[a-f0-9]{64}$/),
   decisions: z.array(z.object({
-    id: digest, frameId: z.string().min(1).max(128), targetSeconds: z.number().finite().nonnegative().optional(),
+    id: digest, frameId: digest, targetSeconds: z.number().finite().nonnegative().optional(),
     validation: z.enum(["accepted", "duplicate", "contradiction", "wrong_media", "seek_mismatch", "invalid", "stale"]),
     decision: z.enum(Object.keys(observationActions) as (keyof typeof observationActions)[]),
     nextAction: z.enum(Object.values(observationActions)), relatedCandidateIds: z.array(digest).max(1),
@@ -33,7 +33,8 @@ export const frameReviewSchema = z.object({
   ])).min(1).max(12).optional().describe("Retrieve ordered source images by indexOnly candidate or first-video-relative seconds. No semantic analyzer or edit required."),
   cursor: z.uuid().optional().describe("Repeat the same request with nextCursor to continue the issued sampling within 15 minutes."),
   targetSeconds: z.number().finite().nonnegative().optional().describe("Resample the displayed frame at this first-video-relative time."),
-  observations: z.array(observation({ ...bounds, mediaId: z.string().min(1).optional(),
+  observations: z.array(observation({ ...bounds, pageId: digest, frameId: digest, sourceDigest: z.string().regex(/^[a-f0-9]{64}$/),
+    mediaId: z.string().min(1).max(256).optional(),
     targetSeconds: z.number().finite().nonnegative().optional() })).min(1).max(12).optional()
     .describe("Submit 1–12 issued frames. Copy each original seek.targetSeconds for direct seeks. Returns batchId and one decision per item."),
   batchId: digest.optional().describe("With replan=true, resume this batch for the same media and revision, including after restart."),
@@ -316,12 +317,13 @@ export class FrameReviews {
     if (!isDeepStrictEqual(timeline.revision, revision)) throw new Error("VISUAL_STALE: project changed during planning");
     const recovery = "Review evidence changed. Request a fresh page for the same source and sampling target, then review and resubmit.";
     if (reviewRequired) warnings.push(recovery);
-    const diagnostics = batch && { batchId: batch.batchId, decisions: batch.decisions };
+    const diagnostics = batch && { batchId: batch.batchId, mediaId: batch.mediaId,
+      sourceDigest: batch.sourceDigest, decisions: batch.decisions };
     const surroundingReview = batch?.decisions.flatMap(item => {
-      if (item.decision !== "insufficient_context") return [];
+      if (item.decision !== "insufficient_context" && item.decision !== "selected") return [];
       const frame = observations.find(row => row.frameId === item.frameId)!;
       const centerSeconds = item.targetSeconds ?? frame.start * Number(frame.timebase.value) / Number(frame.timebase.timescale);
-      return [{ id: item.id, tool: "rough-cut.plan", arguments: { projectId, sourceMotion: {
+      return [{ id: item.id, requires: "rough-cut.plan.sourceMotion", tool: "rough-cut.plan", arguments: { projectId, sourceMotion: {
         expectedRevision: revision, mediaId: frame.mediaId, centerSeconds, radiusSeconds: 0.5,
       } } }];
     });

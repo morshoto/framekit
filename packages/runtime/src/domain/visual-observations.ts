@@ -158,6 +158,8 @@ export interface BatchItem {
 }
 export interface ObservationDiagnostics {
   batchId: string;
+  mediaId: string;
+  sourceDigest: string;
   decisions: (BatchItem & {
     decision: ObservationDecision;
     nextAction: typeof observationActions[ObservationDecision];

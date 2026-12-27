@@ -267,7 +267,8 @@ export class VisualObservationService {
       else missingActions.push(action);
     }
     await recheck();
-    return { batchId, revision: target.revision, decisions, shots, observations, missingActions };
+    return { batchId, revision: target.revision, mediaId: target.source.mediaId,
+      sourceDigest: target.source.sourceDigest!.replace(/^sha256:/, ""), decisions, shots, observations, missingActions };
   }
 
   /** Host only. The editor needs local source paths. Use planForReview at the sharing boundary. */
