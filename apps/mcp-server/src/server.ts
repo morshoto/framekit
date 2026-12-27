@@ -2,7 +2,7 @@ import { selectDelivery, reviewedDelivery, completedDelivery } from "./guided-de
 import { deliveryInput, deliveryResolver, type DeliveryOptions } from "./delivery-preference.js";
 import { inspectRecord, inspectResume, inspectionOnly, resumeReference, resumeSchema, sameStoredJob } from "./publish-resume.js";
 import { deliveryGuidance, PublishPreflightError, readinessGuidance, withDelivery, type DeliveryGuidance } from "./tools/delivery-guidance.js";
-import { localCapabilities } from "./workflow-capabilities.js";
+import { localCapabilities, step } from "./workflow-capabilities.js";
 import { freshProjectReadiness, passiveWorkflow, recoveryBlocked } from "./fresh-project-readiness.js";
 import { revisionValueSchema } from "./revision-schema.js";
 import { frameReviewSchema, FrameReviews, type ReviewHost } from "./frame-review.js";
@@ -2047,6 +2047,19 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       }
       const selected = "guided" in input ? await selectDelivery(input.guided, resolveDelivery) : undefined;
       if (selected?.pause) return jsonResult(selected.pause);
+      let preflight;
+      if (selected?.intent.mode === "automatic") {
+        if (selected.choice.resolved) {
+          const readiness = await inspectRequest({ operation: "createFreshProject",
+            targetLibraryPath: selected.intent.targetLibraryPath }, false);
+          if ("workflowCapabilities" in readiness) preflight = readiness.workflowCapabilities;
+        } else {
+          // A stopped or incompatible editor must not bootstrap a live readiness probe.
+          const { reason, readiness, nextAction } = selected.choice;
+          preflight = { advisory: true, operations: { ...await localCapabilities(runtime, projects),
+            import: step(readiness, reason, nextAction) } };
+        }
+      }
       const prepared = selected
         ? await prepareGuidedCut(selected.input, projects, runtime, extra.mcpReq.signal, frames)
         : "reviewProposal" in input && proposal
@@ -2079,7 +2092,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
         });
       }
       if (request.delivery) Object.assign(preview, {
-        delivery: reviewedDelivery(request, preview.planDigest, reviews.get(preview.planDigest)?.choice),
+        delivery: { ...reviewedDelivery(request, preview.planDigest, reviews.get(preview.planDigest)?.choice), preflight },
       });
       if (!preview.storyboard && preview.storyboardUnavailable) return jsonResult(preview);
       if (!preview.storyboard) throw new Error("HEADLESS_STORYBOARD_UNAVAILABLE: storyboard renderer returned no image");

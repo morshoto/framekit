@@ -6019,6 +6019,7 @@ test("guided rough-cut discovers footage, follows brief order and binds optional
       const inspect = async () => payload(await restarted.client.callTool({ name: "editor.native.handoff.readiness",
         arguments: { resume: prepared.resume } }));
       const verifiedJob = structuredClone(stored.job);
+      stored.runtime = { importAttempted: true, targetLibraryPath: stored.job.targetLibraryPath };
       delete stored.job.result;
       delete stored.job.createdTarget;
       Object.assign(stored.job, { state: "verification-pending", nextAction: "status",
@@ -6032,6 +6033,7 @@ test("guided rough-cut discovers footage, follows brief order and binds optional
       assert.equal(uncertain.next.tool, "artifact.publish.status");
       assert.deepEqual(uncertain.next.arguments, { jobId: prepared.jobId });
       stored.job = verifiedJob;
+      delete stored.runtime;
       await writeFile(path, JSON.stringify(stored));
       const historical = await inspect();
       assert.equal(historical.status, "historical");

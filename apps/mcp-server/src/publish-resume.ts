@@ -83,11 +83,16 @@ export async function inspectResume(options: McpServerOptions, resume: Resume, o
         deliveryGuidance: deliveryGuidance(job),
       };
     }
+    const pendingInspection = {
+      ...blocked, deliveryProgress: { ...deliveryProgress(job, proof), state: "blocked" },
+      next: { tool: "artifact.publish.status", arguments: { jobId },
+        instruction: "Inspect only the existing job. Do not prepare another import or switch routes." },
+    };
     if (job.state === "awaiting-confirmation" && job.nextAction === "confirm" && !job.delivery && !job.dispatchError
       && !job.reconciliation && !job.error && !job.result && !job.observedTarget && !job.createdTarget
       && options.canonicalRecovery && options.projectPublisher) {
       await options.canonicalRecovery.assertClear();
-      if (!sameStoredJob(options.projectPublisher.getPublishJob(jobId), job)) return blocked;
+      if (!sameStoredJob(options.projectPublisher.getPublishJob(jobId), job)) return pendingInspection;
       return {
         deliveryProgress: deliveryProgress(job, proof), status: "awaiting-confirmation" as const, jobId, currentTargetVerified: false, reasons: [],
         deliveryGuidance: { ...readinessGuidance(false), jobId },
@@ -96,12 +101,12 @@ export async function inspectResume(options: McpServerOptions, resume: Resume, o
       };
     }
     if (job.state !== "verification-pending" || job.reconciliation?.sender === "active-or-interrupted"
-      || job.error?.code === "PUBLISH_EVIDENCE_UNAVAILABLE" || !options.canonicalRecovery || !options.projectPublisher) return blocked;
-    if (!sameStoredJob(options.projectPublisher.getPublishJob(jobId), job)) return blocked;
+      || job.error?.code === "PUBLISH_EVIDENCE_UNAVAILABLE" || !options.canonicalRecovery || !options.projectPublisher) return pendingInspection;
+    if (!sameStoredJob(options.projectPublisher.getPublishJob(jobId), job)) return pendingInspection;
     const local = await options.projectPublisher.loadPublishJob(jobId);
     if (local.jobId !== jobId || local.state !== job.state || local.sourceTransactionId !== sourceTransactionId
       || local.artifactDigest !== artifactDigest || local.targetLibraryPath !== targetLibraryPath || local.sourcePath !== artifactPath
-      || !("recoveryReservation" in local) || deliveryGuidance(local).nextAction !== "confirm-verification") return blocked;
+      || !("recoveryReservation" in local) || deliveryGuidance(local).nextAction !== "confirm-verification") return pendingInspection;
     onPending?.(job);
     return {
       deliveryProgress: deliveryProgress(job, proof), status: "verification-pending" as const, currentTargetVerified: false,
