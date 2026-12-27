@@ -2028,6 +2028,8 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     description: "Start with guided for a brief and authorized footage. Use sources={projectId,expectedRevision,queries} for indexed project footage or an array of authorized local paths. Creates a fresh local project after source selection. Check analysis and missingActions. Review all shots, warnings, storyboard pages and outputs before approval. Or preview an existing digest-bound plan without changing its timeline.",
     inputSchema: z.union([z.object({ guided: guidedSchema }).strict(), headlessRoughCutRequestSchema,
       headlessRoughCutRequestSchema.pick({ render: true, fcpxml: true }).extend({ reviewProposal: z.uuid() }).strict(),
+      z.object({ reviewProposal: z.uuid(), guidedPlanDigest: z.string().regex(/^[a-f0-9]{64}$/)
+        .describe("Carry the original guided outputs into a new preview for this reviewed project.") }).strict(),
       z.object({ storyboardCursor: z.uuid().describe("Resume the next 12 shots and titles using storyboard.nextCursor in this session within 15 minutes.") }).strict()]),
   }, async (input, extra) => {
     try {
@@ -2038,12 +2040,18 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       }
       const proposal = "reviewProposal" in input ? frames?.proposal(input.reviewProposal) : undefined;
       if ("reviewProposal" in input && !proposal) throw new Error("VISUAL_UNAVAILABLE: review frames first");
+      const original = "guidedPlanDigest" in input ? reviews.get(input.guidedPlanDigest) : undefined;
+      if ("guidedPlanDigest" in input && (!original?.choice || original.request.projectId !== proposal?.projectId
+        || original.request.sequenceId !== proposal.sequenceId || !isDeepStrictEqual(original.request.plan.revision, proposal.plan.revision))) {
+        throw new Error("GUIDED_REVIEW_UNAVAILABLE: review the same project and revision before carrying outputs forward");
+      }
       const selected = "guided" in input ? await selectDelivery(input.guided, resolveDelivery) : undefined;
       if (selected?.pause) return jsonResult(selected.pause);
       const prepared = selected
         ? await prepareGuidedCut(selected.input, projects, runtime, extra.mcpReq.signal, frames)
         : "reviewProposal" in input && proposal
-          ? { request: { ...proposal, render: input.render, fcpxml: input.fcpxml } as HeadlessRoughCutRequest }
+          ? { request: "guidedPlanDigest" in input ? { ...original!.request, ...proposal }
+            : { ...proposal, render: input.render, fcpxml: input.fcpxml } as HeadlessRoughCutRequest }
           : { request: page?.request ?? input as unknown as HeadlessRoughCutRequest };
       if ("next" in prepared) return jsonResult({ ...prepared, delivery: selected?.intent });
       const { request } = prepared;
@@ -2060,7 +2068,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       if ("guided" in input || "reviewProposal" in input) {
         extra.mcpReq.signal.throwIfAborted();
         if (reviews.size >= 32) reviews.delete(reviews.keys().next().value!);
-        reviews.set(preview.planDigest, { request, choice: selected?.choice });
+        reviews.set(preview.planDigest, { request, choice: selected?.choice ?? original?.choice });
         Object.assign(preview, {
           projectId: request.projectId, sequenceId: request.sequenceId,
           ...("analysis" in prepared ? { analysis: prepared.analysis, verifiedContent: prepared.verifiedContent, missingActions: prepared.missingActions } : {}),
@@ -3357,6 +3365,12 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
         if (!projectId || visualReview || Object.keys(planRequest).length) throw new Error("VISUAL_INVALID: use only projectId and frameReview");
         if (!frames) throw new Error("VISUAL_UNAVAILABLE: configure the headless frame review provider");
         const { metadata, images } = await frames.review(projectId, frameReview, extra.mcpReq.signal);
+        if ("reviewProposal" in metadata && metadata.reviewProposal) {
+          const guided = [...reviews].find(([, item]) => item.choice && item.request.projectId === projectId
+            && isDeepStrictEqual(item.request.plan.revision, frameReview.expectedRevision));
+          if (guided) Object.assign(metadata, { next: { tool: "headless.rough-cut.preview",
+            arguments: { reviewProposal: metadata.reviewProposal, guidedPlanDigest: guided[0] } } });
+        }
         return { content: [{ type: "text" as const, text: JSON.stringify(metadata) }, ...images] };
       } catch (error) {
         extra.mcpReq.signal.throwIfAborted();
@@ -3387,7 +3401,16 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     if (!projectId) return jsonResult(await runtime.planRoughCut(planRequest));
     return sessionResult(async () => {
       const project = await requireHeadlessProjects().open(projectId);
-      return runtime.planRoughCutInProject(planRequest, projectSnapshotFromTimelineIr(project.timeline));
+      const snapshot = projectSnapshotFromTimelineIr(project.timeline);
+      const plan = await runtime.planRoughCutInProject(planRequest, snapshot);
+      const video = snapshot.media.find(item => item.mediaKind === "video" && item.sourceDigest);
+      if (!plan.shots.length && frames && video && plan.diagnostics?.cause === "no_ranges") {
+        const actions = frameReviewSchema.shape.actions.safeParse([...new Set(planRequest.query?.split(/\s+/u).filter(Boolean))]);
+        if (actions.success) return { ...plan, next: { tool: "rough-cut.plan", arguments: { projectId,
+          frameReview: { mediaId: video.mediaId, expectedRevision: snapshot.revision, actions: actions.data } },
+          instruction: "Try local frame review before configuring an external provider." } };
+      }
+      return plan;
     });
   });
 

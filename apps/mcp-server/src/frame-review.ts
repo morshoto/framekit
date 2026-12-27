@@ -108,6 +108,7 @@ export class FrameReviews {
     }
     return evidence;
   }
+  private readonly samplingTargets = new Map<string, number>();
   private readonly pages = new Map<string, { key: string; offset: number; expires: number }>();
   private readonly proposals = new Map<string, { projectId: string; sequenceId: string; plan: RoughCutPlan; expires: number }>();
   private readonly reviewed = new Map<string, ReviewTarget[]>();
@@ -135,7 +136,13 @@ export class FrameReviews {
       const targets = [...(this.reviewed.get(scope) ?? [])];
       if (!targets.some(item => isDeepStrictEqual(item, target))) targets.push(target);
       if (targets.length > 128) throw new Error("VISUAL_LIMIT: use a smaller review set");
-      if (observation) await this.service(target, signal).submit(observation);
+      if (observation) {
+        const issued = this.samplingTargets.get(observation.pageId);
+        if (issued !== undefined && issued !== targetSeconds) {
+          throw new Error(`VISUAL_STALE: repeat frameReview.targetSeconds=${issued} with the original observation bounds.`);
+        }
+        await this.service(target, signal).submit(observation);
+      }
       if (!this.reviewed.has(scope) && this.reviewed.size >= 32) this.reviewed.delete(this.reviewed.keys().next().value!);
       this.reviewed.set(scope, targets);
       return { metadata: await this.plan(targets, actions, signal), images: [] };
@@ -159,9 +166,13 @@ export class FrameReviews {
       if (this.pages.size >= 512) this.pages.delete(this.pages.keys().next().value!);
       this.pages.set(nextCursor, { key, offset: next, expires: page.expiresAt });
     }
-    return { metadata: { ...page, offset, nextCursor, limitations: evidence.limitations,
+    if (targetSeconds !== undefined) {
+      if (this.samplingTargets.size >= 512) this.samplingTargets.delete(this.samplingTargets.keys().next().value!);
+      this.samplingTargets.set(page.pageId, targetSeconds);
+    }
+    return { metadata: { ...page, targetSeconds, offset, nextCursor, limitations: evidence.limitations,
       frames: page.frames.map(({ data: _data, ...frame }) => frame),
-      nextAction: images.length ? "Review these images in frame order or request targetSeconds. Submit exact frame bounds."
+      nextAction: images.length ? "Review these images in frame order or request targetSeconds. Submit exact frame bounds and repeat targetSeconds when present."
         : "Inspect localFile under the state directory's visual-reviews folder. Record unknown when unsure." }, images };
   }
 
