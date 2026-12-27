@@ -71,3 +71,27 @@ test("revision and rescue never supply first-pass credit", () => {
   assert.throws(() => score({ ...plan, interventions: 1 }), /intervention/);
   assert.throws(() => scoreEdit(rubric, [...frames, frames[0]], plan), /frame/);
 });
+
+test("declared evidence order cannot reverse playback inside one shot", () => {
+  const actions = ["prepare", "cross", "hold", "card"];
+  const key = {
+    ...rubric, forbidden: [], duration: [40, 40],
+    required: [0, 20, 10, 30].map((start, i) => ({
+      action: actions[i], ...span(start, start + 10),
+    })),
+  };
+  const ledger = key.required.map(({ action, start }) => ({ id: action, source, frame: start + 4 }));
+  const proposal = {
+    ...plan,
+    selections: [{ ...span(0, 40), evidence: actions.map(action => ({ action, id: action })) }],
+  };
+  const vote = { ...review, digest: planDigest(proposal) };
+  const result = scoreEdit(key, ledger, proposal, vote);
+  assert.equal(result.creative, "rejected");
+  assert.ok(result.failures.includes("playback-order"));
+  // Cuts may intentionally present different source ranges in a new order.
+  const cut = { ...proposal, selections: key.required.map(({ action, start, end }) => ({
+    ...span(start, end), evidence: [{ action, id: action }],
+  })) };
+  assert.equal(scoreEdit(key, ledger, cut, { ...vote, digest: planDigest(cut) }).unaided, true);
+});
