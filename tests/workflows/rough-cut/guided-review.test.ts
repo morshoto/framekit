@@ -523,7 +523,11 @@ test("batch observations from index and exact seeks explain every decision witho
   ]);
   assert.deepEqual(result.decisions[7].relatedCandidateIds, [serve.frameId]);
   assert.equal(result.decisions[7].targetSeconds, 30.05);
-  assert.equal(result.surroundingReview[0].arguments.sourceMotion.centerSeconds, 40.05);
+  assert.equal(result.mediaId, base.mediaId);
+  assert.equal(result.sourceDigest, sourceDigest);
+  assert.equal(result.surroundingReview.find((row: any) => row.id === result.decisions[5].id).arguments.sourceMotion.centerSeconds, 40.05);
+  assert.equal(result.surroundingReview.find((row: any) => row.id === result.decisions[7].id).arguments.sourceMotion.centerSeconds, 30.05);
+  await assert.rejects(review({ observations: [{ ...pour, frameId: "not-an-issued-id" }] }), /INPUT_INVALID/);
   assert.equal(result.shots.length, 2);
   assert.ok(Math.abs(result.reviewedDurationSeconds - 0.2) < 1e-8);
   assert.deepEqual((await review({ observations })).decisions, result.decisions);
