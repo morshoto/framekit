@@ -498,6 +498,7 @@ for (const [count, shift] of [[12000, 0], [12001, 0], [36000, 317]] as const) {
       "-output_ts_offset", "3.8", "-f", "matroska");
     const result = await discoverSourceIntervals(source, { visualCommand: "" });
     const pts = (n: number) => Math.round((n + (shift ? Math.floor(n / 7) : 0)) * 1000 / 24);
+    assert.equal(result.provider.policy, "local-visual-v2", result.limitations.join(" "));
     assert.equal(result.metadata.startPts, 3800);
     assert.equal(result.status, "partial");
     const { frames, ranges } = result.coverage;
@@ -526,7 +527,10 @@ test("streaming scout bounds dense changes and rejects incomplete or excess pixe
     }
   }
   const selection = await selectRepresentatives(splitFrames(), starts, starts.length, 480);
-  assert.equal(selection.changes.size, 12_000);
+  // Frame 150 is an anchor outside the first 50 equal-strength candidates in its bin.
+  assert.ok(selection.indices.includes(150));
+  assert.ok(selection.changes.has(150), "evicted anchor retains its localized change");
+  assert.deepEqual([...selection.changes], selection.indices.slice(1));
   assert.equal(selection.cuts.size, 0);
   assert.ok(selection.indices.length <= 480);
   assert.equal(selection.indices[0], 0);
