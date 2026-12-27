@@ -273,3 +273,16 @@ it("publishes matching advisory workflow examples for disconnected, partial and 
     }
   }
 });
+
+it("documents installed delivery calls in both locales", async () => {
+  const tools = await extractMcpToolDefinitions();
+  for (const locale of ["en", "ja"] as const) {
+    const content = renderMcpToolsMdx(tools, locale);
+    const calls = [...content.matchAll(/```json\n([\s\S]*?)\n```/g)]
+      .map(match => JSON.parse(match[1]!)).filter(example => example.tool === "connection.delivery");
+    assert.deepEqual(calls.map(call => call.arguments), [
+      {}, { action: "change", destination: "final-cut", remember: true },
+      { destination: "mp4", projectDestination: "mp4-fcpxml" }, { action: "reset" },
+    ]);
+  }
+});

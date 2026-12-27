@@ -180,8 +180,11 @@ export const BACKGROUND_ARTIFACT_WORKFLOW = [
   "artifact.edit.undo",
 ];
 
+const deliveryInstructions = "For new delivery requests call connection.delivery before connecting. Pass destination and projectDestination when specified. Ask only on choiceRequired. Use change for the selection and remember only on request. A blocked editor stays selected. Preferences never authorize launch, focus or import.";
+
 export const EDITOR_FIRST_MCP_INSTRUCTIONS = [
   "Framekit uses an editor-first workflow for every editing request.",
+  deliveryInstructions,
   "1. Call connection.status to establish whether the expected editor is connected.",
   "2. Call editor.inspect to read the selected editor identity and capabilities.",
   "3. Inspect the active project with project.inspect before selecting an editing path.",
@@ -197,6 +200,7 @@ export const EDITOR_FIRST_MCP_INSTRUCTIONS = [
 export const HEADLESS_FIRST_MCP_INSTRUCTIONS = [
   "Framekit uses the headless Framekit-owned project as the default editing path.",
   'When a client supplies named bindings for entire inputs, copy each binding as the complete argument value. For example, preserve "expectedRevision":"@expectedRevision" without wrapping it in an object. Never invent nested fields. The client must resolve bindings before MCP validation. Otherwise provide full JSON values.',
+  deliveryInstructions,
   "For a Final Cut destination, check editor.native.handoff.readiness first on a headed server. For an existing job pass the saved preview resume alone before connecting. Historical evidence does not show the current target. If missing or uncertain inspect the same job and stop. Only new requests use operation=createFreshProject with targetLibraryPath. Report blockers before offering local output. A ready connection alone does not prove delivery.",
   "For authorized project footage use headless.media.search. For a new guided cut pass guided.sources with projectId, expectedRevision and queries (one confirmed media ID per video). Follow next.action on missing, ambiguous, stale or inaccessible media. Ask before indexing new files. Never widen scope or connect to Final Cut for project discovery.",
   "Use editor.native.media.search only for explicit live Browser identity requests after native gates pass. A project media ID cannot replace a live handle.",

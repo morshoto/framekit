@@ -1,3 +1,4 @@
+import { deliveryInput, deliveryResolver, type DeliveryOptions } from "./delivery-preference.js";
 import { inspectManagedSave, inspectRecord, inspectResume, inspectionOnly, resumeReference, resumeSchema, sameStoredJob } from "./publish-resume.js";
 import { deliveryGuidance, PublishPreflightError, readinessGuidance, withDelivery, type DeliveryGuidance } from "./tools/delivery-guidance.js";
 import { localCapabilities } from "./workflow-capabilities.js";
@@ -1102,7 +1103,7 @@ export interface NativeHandoffReadiness {
   };
 }
 
-export interface McpServerOptions {
+export interface McpServerOptions extends DeliveryOptions {
   inspectPublishRecord?: (jobId: string) => Promise<FinalCutProjectPublishJob>;
   inspectConsole?: () => Promise<"locked" | "unlocked" | "unknown">;
   processMode?: CapabilityProcessMode;
@@ -1508,6 +1509,12 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     return withDelivery(jsonResult(result), readiness && "deliveryGuidance" in readiness
       ? readiness.deliveryGuidance : undefined);
   }
+  const resolveDelivery = deliveryResolver(options);
+  registerValidatedTool(server, "connection.delivery", {
+    description: "Inspect delivery with {} before connecting. Offer automatic Final Cut opening and verification, local MP4 with FCPXML, or MP4 alone when asked to choose. Change or reset the preference only on request. Never launches, imports, grants approval or changes focus.",
+    inputSchema: deliveryInput,
+  }, async input => jsonResult(await resolveDelivery(input)));
+
   registerValidatedTool(server, "connection.status", {
     description: "Read Framekit's Final Cut connection state and optionally check fresh project delivery.",
     inputSchema: z.object(freshProjectInput).strict(),
