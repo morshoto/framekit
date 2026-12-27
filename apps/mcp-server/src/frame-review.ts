@@ -113,11 +113,11 @@ export class FrameReviews {
   private readonly reviewed = new Map<string, ReviewTarget[]>();
 
   private service(target: ReviewTarget, signal: AbortSignal, pinned?: Evidence) {
-    const { directory, sharing, now } = this.host;
+    const { directory, now } = this.host;
     return new VisualObservationService({
-      directory, now,
+      directory, now, targetSeconds: target.targetSeconds,
       load: async () => ({ projectId: target.projectId, revision: target.expectedRevision,
-        source: await registeredVideo(this.projects, target, signal), access: { kind: sharing, reviewerId: "framekit-mcp" } }),
+        source: await registeredVideo(this.projects, target, signal), access: { kind: this.host.sharing, reviewerId: "framekit-mcp" } }),
       discover: async () => pinned ?? this.evidence(target, signal),
     });
   }
@@ -170,8 +170,10 @@ export class FrameReviews {
     const seen = new Set<string>();
     const candidates: Awaited<ReturnType<VisualObservationService["plan"]>>["shots"] = [];
     const observations = [];
+    let reviewRequired = false;
     for (const target of targets) {
       const result = await this.service(target, signal).plan(actions);
+      reviewRequired ||= result.reviewRequired;
       observations.push(...result.observations);
       for (const shot of result.shots) {
         const key = JSON.stringify([target.mediaId, shot.observation.frameId]);
@@ -186,6 +188,8 @@ export class FrameReviews {
     const { timeline } = await this.projects.open(projectId);
     signal.throwIfAborted();
     if (!isDeepStrictEqual(timeline.revision, revision)) throw new Error("VISUAL_STALE: project changed during planning");
+    const recovery = "Review evidence changed. Request a fresh page for the same source and sampling target, then review and resubmit.";
+    if (reviewRequired) warnings.push(recovery);
     const reviewProposal = shots.length ? randomUUID() : undefined;
     if (reviewProposal) {
       const plan: RoughCutPlan = { planner: { id: "framekit.rough-cut", version: 1 }, revision,
@@ -196,7 +200,7 @@ export class FrameReviews {
     }
     return { revision, observations, missingActions, warnings, reviewedDurationSeconds, reviewProposal,
       shots: shots.map(({ range, confidence, observation }) => ({ range, confidence, observation })),
-      nextAction: reviewProposal ? "Preview reviewProposal with render parameters. No edit is approved."
+      nextAction: reviewRequired ? recovery : reviewProposal ? "Preview reviewProposal with render parameters. No edit is approved."
         : "No confident matching frame. Review further pages, resample targetSeconds or change actions." };
   }
 
