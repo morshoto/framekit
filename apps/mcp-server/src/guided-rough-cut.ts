@@ -205,7 +205,7 @@ export function deliveryProgress(job: ProgressJob, proof?: HeadlessRoughCutPubli
   const lastVerifiedStage = verified ? "verified" : opened ? "project-opened" : imported ? "import-observed" : "mp4-fcpxml";
   const waiting = job.state === "awaiting-confirmation" || deliveryGuidance(job).nextAction === "confirm-verification";
   return {
-    ...proof?.delivery, destination: "final-cut", mode: "automatic", jobId: job.jobId,
+    ...proof?.delivery, destination: "final-cut", mode: job.assisted ? "assisted" : "automatic", jobId: job.jobId,
     targetLibraryPath: job.targetLibraryPath, sourceTransactionId: job.sourceTransactionId,
     projectId: proof?.projectId, sequenceId: proof?.sequenceId, revision: proof?.canonicalRevision,
     planDigest: proof?.planDigest, executionId: proof?.executionId, lastVerifiedStage, nativeVerified: verified,
@@ -225,6 +225,7 @@ export function publishProgress(job: ProgressJob, expectedJobId: string, proof?:
   }
   if (job.state === "awaiting-user" && job.assistance && guidance.nextAction === "confirm-verification") {
     return { ...job, nativeVerified: false,
+      ...(job.sourceTransactionId?.startsWith("headless-rough-cut:") ? { deliveryProgress: deliveryProgress(job, proof) } : {}),
       handoffEvidence: { import: "dispatched", open: "unverified", readback: "unverified" },
       progress: "Awaiting user selection in the existing Save panel.",
       next: { tool: "artifact.publish.execute", arguments: { jobId: job.jobId },

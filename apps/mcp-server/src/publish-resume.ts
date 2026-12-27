@@ -120,7 +120,7 @@ export async function inspectResume(options: McpServerOptions, resume: Resume, o
     if (active.state === "awaiting-user") {
       if (!job.assisted || !reviewed || !active.assistance || !isDeepStrictEqual(active.assistance.destination, reviewed)
         || job.reconciliation?.sender !== "sender-settled" || local.state !== "awaiting-user"
-        || !("recoveryReservation" in local) || deliveryGuidance(local).retryScope !== "same-job-open-and-verify") return blocked;
+        || !("recoveryReservation" in local) || deliveryGuidance(local).retryScope !== "same-job-open-and-verify") return pendingInspection;
       onPending?.(active);
       return {
         deliveryProgress: deliveryProgress(active, proof), status: "awaiting-user" as const, currentTargetVerified: false, reasons: [],
@@ -129,7 +129,7 @@ export async function inspectResume(options: McpServerOptions, resume: Resume, o
           instruction: "After the reviewed Save, obtain separate approval to open and verify. Add confirm, confirmVerification and confirmAssistedSave set to true. Never reopen the XML." },
       };
     }
-    if (job.assisted) return blocked;
+    if (job.assisted) return pendingInspection;
     if (local.jobId !== jobId || local.state !== job.state || local.sourceTransactionId !== sourceTransactionId
       || local.artifactDigest !== artifactDigest || local.targetLibraryPath !== targetLibraryPath || local.sourcePath !== artifactPath
       || !("recoveryReservation" in local) || deliveryGuidance(local).nextAction !== "confirm-verification") return pendingInspection;
