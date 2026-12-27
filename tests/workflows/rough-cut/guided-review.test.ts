@@ -327,3 +327,42 @@ test("review cache expiry, eviction and restart explain lost evidence without tr
   now += 900_000;
   await check(host);
 });
+
+test("FFmpeg scout failure and recovery retain mixed-case review history", async t => {
+  const { discoverSourceIntervals } = await import("../../../adapters/headless/typescript/src/index.js");
+  const { FrameReviews, registeredVideo } = await import("../../../apps/mcp-server/src/frame-review.js");
+  const { HeadlessProjectService } = await import("@framekit/headless-application");
+  const { projectId, dir, base } = await fresh(t);
+  const projects = new HeadlessProjectService({ mediaProbe: new FfmpegMediaMetadataProbe(), directory: join(dir, "state", "projects") });
+  const signal = new AbortController().signal;
+  const source = await registeredVideo(projects, { projectId, ...base }, signal);
+  const ffmpegPath = join(dir, "fail-scout");
+  await writeFile(ffmpegPath, `#!/bin/sh
+case " $* " in *" rawvideo "*) exit 1;; esac
+exec "${process.env.FFMPEG_BIN || "ffmpeg"}" "$@"
+`, { mode: 0o700 });
+  const adaptive = await discoverSourceIntervals(source, { visualCommand: "" });
+  const fallback = await discoverSourceIntervals(source, { visualCommand: "", ffmpegPath });
+  assert.equal(adaptive.provider.policy, "local-visual-v2");
+  assert.equal(fallback.provider.policy, "local-visual-v1");
+  assert.notDeepEqual(adaptive.coverage, fallback.coverage);
+  for (const [original, replacement] of [[adaptive, fallback], [fallback, adaptive]] as const) {
+    const open = (evidence: typeof adaptive) => new FrameReviews(projects, {
+      directory: join(dir, original.provider.policy), sharing: "agent", discover: async () => evidence,
+    });
+    const page = (await open(original).review(projectId, base, signal)).metadata;
+    assert.ok("pageId" in page);
+    const { id: frameId, start, end } = page.frames[0]!;
+    const observation = { pageId: page.pageId, sourceDigest: page.sourceDigest, frameId, start, end,
+      kind: "interpretation" as const, label: "Pour", confidence: 0.8 };
+    await assert.rejects(open(replacement).review(projectId, { ...base, observation }, signal), /VISUAL_STALE/);
+    const accepted = (await open(original).review(projectId, { ...base, observation }, signal)).metadata;
+    assert.ok("shots" in accepted && accepted.shots[0]?.observation.label === "Pour");
+    const changed = (await open(replacement).review(projectId, { ...base, replan: true }, signal)).metadata;
+    assert.ok("shots" in changed && !changed.shots.length);
+    assert.match(changed.nextAction, /evidence changed.*fresh page/i);
+    const restored = (await open(original).review(projectId, { ...base, replan: true }, signal)).metadata;
+    assert.ok("shots" in restored);
+    assert.deepEqual(restored.shots, accepted.shots);
+  }
+});
