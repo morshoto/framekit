@@ -548,6 +548,7 @@ Use runtimeOnly:true alone for server build, renderer, signal analysis, image sh
 | `workflow` | `object` | no | Request advisory workflowCapabilities. Pass \{\} for discovery or supply project, revision, render, FCPXML, and passive job inputs. Never grants approval. |
 | `operation` | `"createFreshProject"` | no | Check fresh project delivery before preparing an artifact. |
 | `targetLibraryPath` | `string` | no | New absolute .fcpbundle destination for createFreshProject. Omit for unknown eligibility. |
+| `confirmLaunch` | `true` | no | Only after explicit approval to open stopped Final Cut Pro. Pass createFreshProject and targetLibraryPath alone with this flag. Never authorizes import. |
 | `resume` | `object` | no | Copy resume from the approved headless artifact.publish.preview. Inspect this exact job without connecting or importing. |
 
 ```json
