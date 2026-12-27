@@ -1,5 +1,5 @@
 {/* 出荷される MCP ツールスキーマと CLI コマンド定義から自動生成されています。更新するには `pnpm run docs:generate-reference` を実行してください。 */}
-{/* English SHA-256: 7a367dfb887d5f79674a0fe3bed0326cde1b71ccd303e9f0e21f9aeb9d5db6a4 */}
+{/* English SHA-256: b7089ccbd1e956df4835d10c3e9ab8c57d2379a9f7d4b0cbe8920ce82472e1fb */}
 
 ## 利用可能な機能を調べる
 
@@ -3553,7 +3553,7 @@ Preview a deterministic rough cut with capability and revision checks before exe
 
 ### `rough-cut.plan`
 
-Plan from analyzed editor or named headless project media. Use frameReview to inspect source images, submit one observation or replan without timeline edits.
+Plan from analyzed editor or named headless project media. Use frameReview to inspect source images, submit observation batches or replan without timeline edits.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
@@ -3566,7 +3566,7 @@ Plan from analyzed editor or named headless project media. Use frameReview to in
 | `motion` | `"static" \| "low" \| "medium" \| "high"` | いいえ | — |
 | `range` | `object` | いいえ | — |
 | `capabilities` | `("metadata" \| "speech" \| "audio" \| "noise" \| "visual")[]` | いいえ | — |
-| `frameReview` | `object` | いいえ | With projectId, use indexOnly for metadata, then positions with candidateId and indexId or targetSeconds for images. Follow nextCursor as cursor or resample targetSeconds. Use observation with issued frame bounds, then replan. Preview reviewProposal separately before approval. |
+| `frameReview` | `object` | いいえ | With projectId, use indexOnly for metadata, then positions with candidateId and indexId or targetSeconds for images. Follow nextCursor as cursor or resample targetSeconds. Use observation or observations with issued frame bounds and original seeks. Resume a batch with batchId and replan. Preview reviewProposal separately before approval. |
 | `visualReview` | `object` | いいえ | With projectId, rank timed visual labels on registered video. Pass the returned plan to headless.rough-cut.preview for frames. Select source frames with an exclusive endFrame. |
 | `maxShots` | `integer` | いいえ | — |
 | `projectId` | `string` | いいえ | — |
