@@ -57,7 +57,7 @@ async function inspect(options: VisualObservationOptions) {
   };
   // This lookup can only signal a lost review. Only the exact sampling slot can supply a label.
   const reviewKey = (action?: string) => observationDigest(["review-history", current.projectId, current.revision,
-    current.mediaId, current.sourceDigest, origin, options.targetSeconds, action]);
+    current.mediaId, current.sourceDigest, origin, options.targetSeconds, action?.trim().toLowerCase()]);
   return { current, source, frames, manifest, coverage, discovery, recheck, reviewKey,
     slot: (frameId: string) => observationDigest(["observation", sampling, frameId]) };
 }
