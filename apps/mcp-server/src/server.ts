@@ -44,6 +44,8 @@ import {
   type EditTarget,
   type FramekitTelemetry,
   type RuntimeCapabilities,
+  analysisOutcomes,
+  analysisRequirements,
   type RoughCutPlan,
   type TelemetryEditorMode,
   type TimelineFrameCapture,
@@ -1928,7 +1930,23 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
 
 
   const count = z.number().int().nonnegative();
+  const outcome = z.enum(analysisOutcomes);
   const roughCutExecutionPlanSchema = z.object({
+    diagnostics: z.object({
+      counts: z.object({ input: count, indexed: count, filtered: count, candidates: count }).strict(),
+      cause: z.enum(["wrong_context", "unsupported_media", "stale_evidence", "no_query_matches", "no_ranges"]),
+      missingEvidence: z.array(z.enum(["project_media", "video", "current_analysis", "matching_entries", "usable_ranges"])),
+      nextAction: z.enum(["check_project", "import_video", "analyze_source", "change_query", "configure_provider",
+        "repair_provider", "review_footage"]),
+      requirements: z.object({
+        silentVisual: z.array(z.literal(analysisRequirements.silentVisual[0])).length(1),
+        transcription: z.array(z.literal(analysisRequirements.transcription[0])).length(1),
+        loudness: z.array(z.literal(analysisRequirements.loudness[0])).length(1),
+        noiseReduction: z.array(z.literal(analysisRequirements.noiseReduction[0])).length(1),
+        semanticTags: z.array(z.literal(analysisRequirements.semanticTags[0])).length(1),
+      }).strict(),
+      readiness: z.object({ metadata: outcome, speech: outcome, audio: outcome, noise: outcome, visual: outcome }).strict(),
+    }).strict().optional(),
     candidateDiagnostics: z.object({
       inputCount: count, indexedCount: count, filteredCount: count, candidateCount: count,
       rejected: z.object({ audioOnly: count, retrievalOnly: count, noRange: count, duplicate: count,
