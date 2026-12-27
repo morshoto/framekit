@@ -11,7 +11,7 @@ import { LocalMediaError, type AgentVideoRuntime } from "@framekit/runtime";
 import type { HeadlessProjectWorkflow, HeadlessRoughCutRequest } from "@framekit/headless-application";
 import { projectSnapshotFromTimelineIr } from "./headless-project-snapshot.js";
 
-const path = z.string().min(1).refine(isAbsolute, "Use an absolute local path");
+const path = z.string().min(1).regex(/^\//, "Use an absolute local path");
 export const guidedSchema = z.object({
   brief: z.string().trim().min(1),
   actions: frameReviewSchema.shape.actions.optional(),
