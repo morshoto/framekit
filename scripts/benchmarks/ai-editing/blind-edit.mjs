@@ -31,7 +31,8 @@ export function scoreEdit(key, frames, plan, review) {
   }
 
   const failures = new Set();
-  if (missing.length !== key.absent.length || !key.absent.every(a => missing.includes(a))) {
+  if (!Array.isArray(missing) || missing.length !== key.absent.length ||
+      !key.absent.every(a => missing.includes(a))) {
     failures.add("missing-actions");
   }
   let duration = 0;
