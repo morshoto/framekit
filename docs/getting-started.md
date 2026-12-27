@@ -893,6 +893,23 @@ for targeted frames. The enclosing `measurement` describes a different interval.
 Use `kind: "interpretation"` with a label and confidence from 0 to 1, or
 `kind: "unknown"` with null confidence and no label.
 
+For a batch, send `frameReview.observations` with up to 12 such items from
+one registered video. For each direct seek, include that item's original
+`seek.targetSeconds` as `targetSeconds`. For indexed frames omit it. Keep
+`mediaId`, `expectedRevision` and `actions` on the enclosing `frameReview`.
+Do not mix a batch with a cursor, positions, a top-level seek or a single
+observation. Malformed requests fail before submission. Inspect each decision
+in input order for validation, related candidate IDs and a corrective action.
+An exact retry returns the same batch identity without adding evidence.
+
+To resume across pages or a restart, replace `observations` with the returned
+`batchId` and `replan: true` on the same project, revision and media. You can
+change actions or set `maxShots` to limit a batch. Check excluded, redundant
+and over-budget frames even when nothing was selected. For sparse frames,
+use the suggested `surroundingReview` arguments if tool discovery advertises
+`sourceMotion`. Otherwise inspect nearby positions. These are review requests,
+and the single frame alone establishes no longer interval.
+
 Use `frameReview.replan: true` without a cursor or observation. Review the
 missing actions and the proposed single-frame ranges. Compare
 `reviewedDurationSeconds` with the requested length. Six matching frames at
