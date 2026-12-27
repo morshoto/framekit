@@ -366,3 +366,27 @@ exec "${process.env.FFMPEG_BIN || "ffmpeg"}" "$@"
     assert.deepEqual(restored.shots, accepted.shots);
   }
 });
+
+test("guided diagnostics survive full preview and revised cuts need fresh approval", async t => {
+  const { preview, call, dir, source } = await fresh(t);
+  const { projectId, sequenceId, plan } = preview;
+  assert.ok(plan.diagnostics && plan.candidateDiagnostics);
+  const request = { projectId, sequenceId, plan,
+    render: { outputPath: join(dir, "review.mp4"), format: "mp4", width: 96, height: 64, frameRate: { value: "10", timescale: "1" } } };
+  const replay = (fields: Record<string, unknown>) =>
+    call("headless.rough-cut.preview", { ...request, plan: { ...plan, ...fields } });
+  const unchanged = await replay({});
+  assert.deepEqual(unchanged.plan, plan);
+  const shots = [{ ...plan.shots[0], range: { start: 3, end: 4 } }];
+  const revised = await replay({ shots });
+  assert.notEqual(revised.planDigest, unchanged.planDigest);
+  await assert.rejects(call("headless.rough-cut.execute", { ...request, plan: revised.plan,
+    approved: true, planDigest: unchanged.planDigest }), /MISMATCH/);
+  await assert.rejects(replay({ approved: true }), /INPUT_INVALID/);
+  await assert.rejects(replay({ diagnostics: { ...plan.diagnostics, approved: true } }), /INPUT_INVALID/);
+  await assert.rejects(replay({ diagnostics: { ...plan.diagnostics, counts: { ...plan.diagnostics.counts, input: -1 } } }), /INPUT_INVALID/);
+  await assert.rejects(replay({ revision: { ...plan.revision, id: "stale" } }), /REVISION|STALE/);
+  await writeFile(source, "replaced");
+  await assert.rejects(replay({}), /SOURCE|MEDIA/);
+  assert.ok(!(await readdir(dir)).includes("review.mp4"));
+});
