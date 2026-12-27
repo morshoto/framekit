@@ -1033,6 +1033,11 @@ test("fresh handoff waits for approved launch and checks the loaded build before
     const read = async (input = {}) => JSON.parse(textFrom(await client.callTool({
       name: "connection.status", arguments: { ...args, ...input },
     }))).nativeHandoffReadiness;
+    const occupied = join(directory, "taken.fcpbundle");
+    await writeFile(occupied, "");
+    const invalid = await read({ targetLibraryPath: occupied, confirmLaunch: true });
+    assert.equal(invalid.workflowCapabilities.operations.import.reason, "destination");
+    assert.deepEqual(calls.splice(0), ["host"]);
     const stopped = await read();
     assert.deepEqual(calls.splice(0), ["host"]);
     assert.equal(stopped.workflowCapabilities.operations.import.reason, "appStopped");
@@ -1060,6 +1065,35 @@ test("fresh handoff waits for approved launch and checks the loaded build before
     inspectConsole: async () => "unlocked",
     inspectHost: async () => { calls.push("host"); return running ? "running" : "stopped"; },
     launchHost: async () => { calls.push("launch"); running = true; },
+  });
+});
+
+test("running host requires live capabilities and clear guards after inspection", async t => {
+  const directory = await mkdtemp(join(os.tmpdir(), "framekit-host-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  for (const scenario of ["offline", "retainedOperation", "console"]) await t.test(scenario, async () => {
+    let requests = 0, running = false, locked = false;
+    const live = new FinalCutLiveAdapter({ request: async () => { requests++; throw new Error("offline"); } });
+    const runtime = new AgentVideoRuntime(new FinalCutSessionAdapter({ live, assets: { listAssets: async () => [] } }));
+    const guard = new FileCanonicalRecoveryGuard(join(directory, scenario));
+    await withClient(runtime, async client => {
+      const result = JSON.parse(textFrom(await client.callTool({ name: "connection.status", arguments: {
+        operation: "createFreshProject", targetLibraryPath: join(directory, "new.fcpbundle"), confirmLaunch: true,
+      } })));
+      assert.equal(result.state, "unavailable");
+      const reason = result.nativeHandoffReadiness.workflowCapabilities.operations.import.reason;
+      assert.equal(reason, scenario === "offline" ? "extensionUnavailable" : scenario);
+      if (scenario === "offline") assert.ok(requests > 0);
+      else assert.equal(requests, 0);
+    }, { processMode: "headed", canonicalRecovery: guard, inspectConsole: async () => locked ? "locked" : "unlocked",
+      launchHost: async () => { running = true; },
+      inspectHost: async () => {
+        if (!running) return "stopped";
+        if (scenario === "retainedOperation") await guard.beginNative("native.searchmedia");
+        if (scenario === "console") locked = true;
+        return "running";
+      },
+    });
   });
 });
 

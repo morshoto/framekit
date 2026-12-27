@@ -3125,6 +3125,7 @@
     ],
     "tests/integration/runtime-alignment.test.ts": [
       "\"fresh handoff waits for approved launch and checks the loaded build before baseline\"",
+      "\"running host requires live capabilities and clear guards after inspection\"",
       "\"launch reports a newly locked console or retained operation before probing the bridge\"",
       "\"delivery discovery offers first-use choices without connecting and remembers only explicit selections\"",
       "\"delivery probe skips non-Macs and separates installed from running\"",
