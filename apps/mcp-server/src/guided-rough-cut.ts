@@ -199,14 +199,25 @@ export function publishProgress(job: Omit<FinalCutProjectPublishJob, "nextAction
     || readback.expectedDigest !== readback.observedDigest
     || !FINAL_CUT_PUBLISH_READBACK_CHECKS.every(check => readback.checked?.includes(check))
   ))) throw new Error("FINAL_CUT_PUBLISH_PROOF_INVALID: job or native readback does not match. Do not redispatch.");
+  const observed = job.observedTarget;
+  const opened = guidance.dispatchCertainty === "acknowledged" && observed?.projectId?.trim() && observed.sequenceId?.trim()
+    && observed.libraryId?.trim() && observed.eventId?.trim()
+    && observed.libraryPath && (observed.libraryPath === job.targetLibraryPath || observed.libraryPath === job.handoff?.newLibrary?.path);
+  const stale = opened && ["PUBLISH_OBSERVED_TARGET_CHANGED", "FINAL_CUT_PUBLISH_TARGET_MISMATCH",
+    "FINAL_CUT_PUBLISH_READBACK_TARGET_MISMATCH"].includes(job.error?.code ?? "");
+  const handoffEvidence = {
+    import: nativeVerified ? "verified" : opened && !stale ? "observed" : guidance.dispatchCertainty === "acknowledged" ? "dispatched" : "unverified",
+    open: stale ? "stale" : nativeVerified || opened ? "observed" : "unverified",
+    readback: nativeVerified ? "verified" : "unverified",
+  };
   if (job.nextAction === "inspect" && !nativeVerified) {
-    return { ...job, nativeVerified, progress: "Native delivery unverified. Recovery inspection required.",
+    return { ...job, handoffEvidence, nativeVerified, progress: "Native delivery unverified. Recovery inspection required.",
       next: { tool: "editor.native.recovery.evidence.inspect", arguments: {},
         instruction: "Retain the reservation. Do not retry import or request headed readback." } };
   }
   const args = { jobId: job.jobId };
   if (job.state === "awaiting-final-cut" && job.nextAction === "retry") {
-    return { ...job, nativeVerified, progress: "Native handoff blocked before dispatch.",
+    return { ...job, handoffEvidence, nativeVerified, progress: "Native handoff blocked before dispatch.",
       next: { tool: "artifact.publish.execute", arguments: args,
         instruction: "Resolve the reported prerequisite and ensure Final Cut Pro is ready. Only after fresh explicit approval retry this same job with confirm=true." } };
   }
@@ -215,5 +226,5 @@ export function publishProgress(job: Omit<FinalCutProjectPublishJob, "nextAction
     : job.state === "verification-pending" && job.nextAction === "confirm-verification"
       ? { tool: "artifact.publish.execute", arguments: args, instruction: "Only after separate headed readback approval add confirm=true and confirmVerification=true. Never redispatch." }
       : nativeVerified || job.state === "failed" ? null : { tool: "artifact.publish.status", arguments: args };
-  return { ...job, nativeVerified, progress: nativeVerified ? "Native readback matched." : `Native delivery unverified (${job.state}).`, next };
+  return { ...job, handoffEvidence, nativeVerified, progress: nativeVerified ? "Native readback matched." : `Native delivery unverified (${job.state}).`, next };
 }

@@ -1011,6 +1011,7 @@ test("fresh handoff waits for approved launch and checks the loaded build before
   const guard = new FileCanonicalRecoveryGuard(join(directory, "pending.json"));
   const calls: string[] = [];
   let running = false;
+  let launches = 0;
   let connected = false;
   const fingerprint = { ...extensionFingerprint, commit: "stale" };
   const runtime = metadataOnlyRuntime(fingerprint);
@@ -1051,8 +1052,17 @@ test("fresh handoff waits for approved launch and checks the loaded build before
       arguments: { ...args, workflow: { jobId: "saved" }, confirmLaunch: true } });
     assert.equal(mixed.isError, true);
     assert.deepEqual(calls, []);
+    for (const expected of [["host", "launch"], ["host", "launch", "host"]]) {
+      const failed = await read({ confirmLaunch: true });
+      assert.equal(failed.host, expected.length === 2 ? "unknown" : "stopped");
+      assert.equal(failed.launch, "unconfirmed");
+      assert.notEqual(failed.status, "ready");
+      assert.deepEqual(calls.splice(0), expected);
+    }
     const disconnected = await read({ confirmLaunch: true });
     assert.deepEqual(calls.splice(0), ["host", "launch", "host", "bridge"]);
+    assert.equal(disconnected.host, "running");
+    assert.equal(disconnected.launch, "requested-running");
     assert.equal(disconnected.workflowCapabilities.operations.import.reason, "extensionUnavailable");
     connected = true;
     assert.equal((await read()).checks.loadedBuild, "blocked");
@@ -1061,12 +1071,18 @@ test("fresh handoff waits for approved launch and checks the loaded build before
     const empty = await read();
     assert.equal(empty.status, "ready");
     assert.equal(empty.checks.baseline, "empty");
+    assert.equal(empty.host, "running");
+    assert.equal(empty.launch, "already-running");
     // The publisher independently rechecks alignment immediately before baseline readback.
     assert.deepEqual(calls, ["host", "bridge", "bridge", "baseline"]);
   }, { processMode: "headed", projectPublisher, canonicalRecovery: guard,
     inspectConsole: async () => "unlocked",
     inspectHost: async () => { calls.push("host"); return running ? "running" : "stopped"; },
-    launchHost: async () => { calls.push("launch"); running = true; },
+    launchHost: async () => {
+      calls.push("launch");
+      if (++launches === 1) throw new Error("launch failed");
+      running = launches > 2;
+    },
   });
 });
 
@@ -1307,6 +1323,18 @@ test("resume checks durable intent before any native operation", async t => {
     calls.push("proof");
     return { ...resume, canonicalRevision: revision, sourceMediaDigests: media };
   } } as unknown as import("@framekit/headless-application").HeadlessProjectWorkflow;
+  const dispatched = { ...source, jobId: resume.jobId, state: "verification-pending", nextAction: "status",
+    delivery: { status: "dispatched" }, handoff: { automaticOpening: true } };
+  for (const [observedTarget, stage, code] of [[undefined, "dispatched"], [createdTarget, "observed"],
+    [createdTarget, "dispatched", "PUBLISH_OBSERVED_TARGET_CHANGED"],
+    [createdTarget, "dispatched", "FINAL_CUT_PUBLISH_TARGET_MISMATCH"],
+    [{ ...createdTarget, libraryPath: "/different.fcpbundle" }, "dispatched"]] as const) {
+    await withClient(runtime, async client => {
+      const result = JSON.parse(textFrom(await client.callTool({ name: "artifact.publish.status", arguments: { jobId: resume.jobId } })));
+      assert.deepEqual(result.handoffEvidence, { import: stage, open: code ? "stale" : stage === "observed" ? "observed" : "unverified", readback: "unverified" });
+      assert.equal(result.nativeVerified, false);
+    }, { projectPublisher: handoffPublisher({ [resume.jobId]: { ...dispatched, observedTarget, ...(code && { error: { code, message: "changed" } }) } }) });
+  }
   let record: unknown = job;
   const options = { processMode: "headed" as const, projectPublisher: publisher, canonicalRecovery: guard, headlessProjects,
     inspectConsole: async () => { calls.push("console"); return "unlocked" as const; },
@@ -1323,6 +1351,10 @@ test("resume checks durable intent before any native operation", async t => {
       assert.deepEqual(response._meta?.["framekit/delivery"], result.deliveryGuidance);
       return result;
     };
+    for (let i = 0; i < 2; i++) {
+      const status = JSON.parse(textFrom(await client.callTool({ name: "artifact.publish.status", arguments: { jobId: job.jobId } })));
+      assert.deepEqual(status.handoffEvidence, { import: "verified", open: "observed", readback: "verified" });
+    }
     for (const name of ["editor.native.handoff.readiness", "connection.status"]) {
       calls.length = 0;
       const result = await read({ resume }, name);
@@ -1330,6 +1362,7 @@ test("resume checks durable intent before any native operation", async t => {
       assert.ok(calls.includes("proof"));
       assert.equal(result.status, "historical");
       assert.equal(result.receipt.createdTarget.projectId, "p");
+      assert.deepEqual(result.receipt.handoffEvidence, { import: "verified", open: "observed", readback: "verified" });
       assert.equal(result.createdTarget, undefined);
       assert.equal(result.currentTargetVerified, false);
       assert.equal(result.deliveryGuidance.nextAction, "none");
