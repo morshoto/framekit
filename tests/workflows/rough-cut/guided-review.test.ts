@@ -10,10 +10,10 @@ import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
-async function fresh(t: TestContext, sharing = "agent", external = false, brief = "pour") {
+async function fresh(t: TestContext, sharing = "agent", external = false, brief = "pour", count?: number | "vfr") {
   const dir = await mkdtemp(join(tmpdir(), "guided-review-"));
   t.after(() => rm(dir, { force: true, recursive: true }));
-  const source = join(dir, "unrelated.mp4");
+  const source = join(dir, count === "vfr" ? "unrelated.mkv" : "unrelated.mp4");
   const provider = join(dir, "provider");
   await writeFile(provider, `#!/bin/sh
 cat >/dev/null
@@ -21,15 +21,21 @@ echo run >> "$HOME/calls"
 echo '{"observedRange":{"start":0,"end":60},"scenes":[{"id":"late","start":58,"end":59,"label":"pour","confidence":0.8}],"subjects":[],"keyframes":[]}'
 `, { mode: 0o755 });
   await promisify(execFile)(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-f", "lavfi", "-i",
-    "color=black:s=96x64:r=10:d=60", "-vf", "drawbox=color=white:t=fill:enable='mod(n,2)*lt(n,40)+eq(n,598)'",
+    `color=black:s=96x64:r=10:d=${typeof count === "number" && count ? count / 10 : 60}`, "-vf", count === "vfr" ? "select='lt(n,10)+not(mod(n,2))'" : count ? "drawbox=color=white:t=fill:enable=mod(n\\,2)" : "drawbox=color=white:t=fill:enable='mod(n,2)*lt(n,40)+eq(n,598)'",
+    ...(count === "vfr" ? ["-fps_mode", "vfr", "-output_ts_offset", "1.9"] : []),
     "-an", "-threads", "1", source]);
+  const unavailable = join(dir, "unavailable");
+  if (count === 0) await writeFile(unavailable, `#!/bin/sh
+case " $* " in *" image2pipe "*|*" rawvideo "*) exit 1;; esac
+exec "${process.env.FFMPEG_BIN || "ffmpeg"}" "$@"
+`, { mode: 0o700 });
   const transport = new StdioClientTransport({
     command: process.execPath, args: process.env.FRAMEKIT_TEST_MCP_ENTRYPOINT
       ? [process.env.FRAMEKIT_TEST_MCP_ENTRYPOINT] : ["--import", "tsx", "apps/mcp-server/src/main.ts"],
     env: { PATH: process.env.PATH!, HOME: dir, FRAMEKIT_STATE_DIR: join(dir, "state"),
       FRAMEKIT_EDITOR: "final-cut-live", FRAMEKIT_FINAL_CUT_HEADLESS: "1", FRAMEKIT_AUTO_CONNECT: "0",
       FRAMEKIT_FINAL_CUT_SOCKET: join(dir, "absent.sock"), FRAMEKIT_FINAL_CUT_NATIVE_WRITES: "0",
-      FRAMEKIT_VISUAL_REVIEW: sharing, ...(external ? { FRAMEKIT_VISUAL_ANALYZER: provider,
+      FRAMEKIT_VISUAL_REVIEW: sharing, ...(count === 0 ? { FFMPEG_BIN: unavailable } : {}), ...(external ? { FRAMEKIT_VISUAL_ANALYZER: provider,
         FRAMEKIT_VISUAL_ANALYZER_VERSION: "1", FRAMEKIT_VISUAL_ANALYZER_MODEL_ID: "fixture" } : {}) },
     stderr: "pipe",
   });
@@ -97,6 +103,10 @@ test("installed discovery validates exclusive preview, review and destination mo
     [plan, { frameReview: base }, /projectId/],
     [plan, { projectId, frameReview: base, query: "pour" }, /query/],
     [plan, { projectId, frameReview: { ...base, cursor: crypto.randomUUID(), replan: true } }, /cursor/],
+    [plan, { projectId, frameReview: { ...base, indexOnly: true, positions: [{ targetSeconds: 0 }] } }, /positions/],
+    [plan, { projectId, frameReview: { ...base, indexOnly: true, targetSeconds: 0 } }, /indexOnly/],
+    [plan, { projectId, frameReview: { ...base, positions: [{ targetSeconds: 0 }], cursor: crypto.randomUUID() } }, /positions/],
+    [plan, { projectId, frameReview: { ...base, supportsImages: false } }, /supportsImages/],
     [delivery, { action: "reset", destination: "mp4" }, /destination/],
     [delivery, { action: "inspect", remember: true }, /remember/],
     [delivery, { action: "change", destination: "unknown", remember: true }, /destination/],
@@ -311,6 +321,9 @@ test("frame pages pin sampling and expire without gaps, repeated extraction or n
     assert.equal(ids.size, count);
     assert.equal(calls, 1);
     await assert.rejects(read(undefined, AbortSignal.abort()), { name: "AbortError" });
+    for (const request of [{ indexOnly: true as const }, { positions: [{ targetSeconds: 0 }] }]) {
+      await assert.rejects(frames.review(projectId, { ...base, ...request }, AbortSignal.abort()), { name: "AbortError" });
+    }
     if (first) {
       version++;
       await assert.rejects(read(first), /VISUAL_STALE/);
@@ -549,6 +562,127 @@ test("delivery stages distinguish dispatch, observed import, opening and matchin
   assert.equal(opened.deliveryProgress.nativeVerified, false);
   assert.equal(opened.next.arguments.jobId, "one");
   assert.throws(() => status({ ...dispatch, state: "verified", result: { verified: true } }), /PROOF_INVALID/);
+});
+
+for (const count of [1, 12, 13, 478, 480]) {
+  test(`compact review returns ${count} unique candidates within two calls`, async t => {
+    const { review } = await fresh(t, "agent", false, "pour", count);
+    const started = performance.now();
+    const ids = new Set<string>();
+    let cursor, calls = 0, bytes = 0;
+    do {
+      const { images, ...page } = await review({ indexOnly: true, cursor });
+      const size = Buffer.byteLength(JSON.stringify(page));
+      bytes += size;
+      assert.ok(size <= 131072);
+      assert.deepEqual(images, []);
+      if (count === 478 && calls === 0) {
+        const result = await review({ positions: [{ indexId: page.indexId, candidateId: page.candidates[0].id }] });
+        assert.equal(result.images.length, 1);
+        t.diagnostic(`478 first image after ${performance.now() - started} ms`);
+      }
+      assert.equal(page.total, count);
+      assert.equal(page.offset, ids.size);
+      assert.equal(page.coverage.frames, count);
+      for (const candidate of page.candidates) {
+        assert.ok(!ids.has(candidate.id));
+        assert.equal(candidate.data, undefined);
+        assert.ok(candidate.start < candidate.end);
+        ids.add(candidate.id);
+      }
+      assert.ok(++calls <= 2);
+      cursor = page.nextCursor;
+      if (cursor) {
+        await assert.rejects(review({ cursor, indexOnly: true, actions: ["changed"] }), /VISUAL_STALE/);
+        await assert.rejects(review({ cursor }), /VISUAL_STALE/);
+      }
+    } while (cursor);
+    assert.equal(ids.size, count);
+    t.diagnostic(JSON.stringify({ count, calls, bytes }));
+  });
+}
+
+test("direct review preserves mixed seek order, original parameters and partial results", async t => {
+  const { review, source } = await fresh(t);
+  const start = performance.now();
+  const index = await review({ indexOnly: true });
+  const candidate = (i: number) => ({ candidateId: index.candidates.at(i).id, indexId: index.indexId });
+  const positions = [candidate(-1), { targetSeconds: 1.25 }, { targetSeconds: 1000 }, candidate(0)];
+  const result = await review({ positions });
+  t.diagnostic(`first images after ${performance.now() - start} ms`);
+  assert.equal(result.status, "partial");
+  assert.deepEqual(result.results.map((item: any) => item.seek), positions);
+  assert.deepEqual(result.results.map((item: any) => item.imageIndex), [0, 1, undefined, 2]);
+  assert.equal(result.results[0].id, candidate(-1).candidateId);
+  assert.equal(result.results[3].id, candidate(0).candidateId);
+  assert.equal(result.results[1].resolvedSeconds, 1.2);
+  assert.equal(result.results[2].reason, "INVALID_TARGET");
+  assert.equal(result.sourceDigest, index.sourceDigest);
+  assert.equal(result.images.length, 3);
+  assert.ok(result.images.every((image: any) => image.type === "image" && image.data.startsWith("iVBOR")));
+  await assert.rejects(review({ positions: [{ ...candidate(0), indexId: "0".repeat(64) }] }), /VISUAL_STALE/);
+  await assert.rejects(review({ positions: Array(13).fill(candidate(0)) }), /INPUT_INVALID.*positions/);
+  const replay = await review({ positions: [result.results[1].seek] });
+  assert.equal(replay.results[0].id, result.results[1].id);
+  const { id: frameId, pageId, start: firstTick, end } = result.results[0];
+  const plan = await review({ observation: { kind: "unknown", confidence: null, frameId, pageId,
+    start: firstTick, end, sourceDigest: result.sourceDigest } });
+  assert.equal(plan.observations[0].frameId, frameId);
+  const unsupported = await review({ positions: [candidate(0)], supportsImages: false });
+  assert.equal(unsupported.delivery, "vision-unsupported");
+  assert.deepEqual(unsupported.images, []);
+  assert.ok(unsupported.results[0].localFile);
+  await writeFile(source, "replaced");
+  await assert.rejects(review({ positions }), /changed|STALE|mismatch/i);
+});
+
+test("direct local review withholds MCP images and returns readable files", async t => {
+  const { review, dir } = await fresh(t, "local-review");
+  const result = await review({ positions: [{ targetSeconds: 0 }] });
+  assert.deepEqual(result.images, []);
+  assert.equal(result.sharing, "local-review");
+  assert.equal(result.delivery, "policy-denied");
+  assert.equal(result.results[0].imageIndex, undefined);
+  assert.ok((await readFile(join(dir, "state", "visual-reviews", result.results[0].localFile))).length);
+});
+
+test("compact review reports zero usable frames without inventing coverage", async t => {
+  const { review } = await fresh(t, "agent", false, "pour", 0);
+  const index = await review({ indexOnly: true });
+  assert.equal(index.status, "unavailable");
+  assert.equal(index.total, 0);
+  assert.deepEqual(index.candidates, []);
+  assert.equal(index.nextCursor, undefined);
+  assert.deepEqual(index.coverage, { frames: 0, ranges: [] });
+  const result = await review({ positions: [{ targetSeconds: 0 }] });
+  assert.equal(result.status, "unavailable");
+  assert.equal(result.results[0].reason, "VISUAL_UNAVAILABLE");
+  assert.deepEqual(result.images, []);
+});
+
+test("direct VFR review uses first-video ticks at nonzero origin", async t => {
+  const { review } = await fresh(t, "agent", false, "pour", "vfr");
+  const positions = [{ targetSeconds: 1.35 }, { targetSeconds: 0.05 }];
+  const result = await review({ positions });
+  assert.equal(result.images.length, 2);
+  assert.deepEqual(result.results.map((item: any) => item.resolvedSeconds), [1.2, 0]);
+  assert.equal(result.results[0].containerStartMicros, 1900000);
+  assert.ok(result.results[0].startPts > 0);
+  assert.deepEqual(result.results.map((item: any) => item.seek), positions);
+});
+
+test("oversized footage paginates all sampled candidates and retains coverage gaps", async t => {
+  const { review } = await fresh(t, "agent", false, "pour", 700);
+  const first = await review({ indexOnly: true });
+  assert.equal(first.status, "partial");
+  assert.ok(first.coverage.frames <= 480 && first.nextCursor);
+  const second = await review({ indexOnly: true, cursor: first.nextCursor });
+  assert.equal(second.nextCursor, undefined);
+  assert.deepEqual(second.coverage, first.coverage);
+  assert.equal(second.indexId, first.indexId);
+  const ids = [...first.candidates, ...second.candidates].map(item => item.id);
+  assert.equal(ids.length, first.total);
+  assert.equal(new Set(ids).size, first.total);
 });
 
 test("source motion follows moving footage without edits or automatic sharing", async t => {
