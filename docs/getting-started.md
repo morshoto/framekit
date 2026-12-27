@@ -910,6 +910,35 @@ use the suggested `surroundingReview` arguments if tool discovery advertises
 `sourceMotion`. Otherwise inspect nearby positions. These are review requests,
 and the single frame alone establishes no longer interval.
 
+For a five-second cut, include these fields directly in `guided` or
+`rough-cut.plan.visualReview` alongside the source or media IDs.
+
+```json
+{
+  "actions": ["grind", "pour", "serve"],
+  "targetSeconds": 5,
+  "maxShots": 2,
+  "optionalActions": ["serve"],
+  "excludedLabels": ["reset"]
+}
+```
+
+Use explicit action labels. The selector reserves required actions before
+optional ones and skips takes overlapping an observed reset. Compare
+`policy`, `omittedActions`, `excludedActions`, `alternatives` and
+`durationMet` before preview. A missed target leaves supported ranges intact.
+With these constraints and no timed match, guided planning returns review
+instructions and an empty plan. No whole clip is substituted.
+
+For frame review, keep `actions` beside `mediaId` and repeat the four
+constraints inside `frameReview.policy`. Outer `frameReview.targetSeconds`
+still seeks a frame. Watch the local `sourceMotion` playback before extending
+a batch observation. Only when its label holds throughout the decoded window,
+replay the batch with `timing: [{ frameId, playbackId, confirmed: true }]`
+using the anchor frame ID and `playback.id` from the same server within
+15 minutes. Stills alone cannot support this step. Request a narrower
+window if necessary. Preview the resulting proposal separately.
+
 Use `frameReview.replan: true` without a cursor or observation. Review the
 missing actions and the proposed single-frame ranges. Compare
 `reviewedDurationSeconds` with the requested length. Six matching frames at

@@ -10,37 +10,43 @@ interface Selection {
   endFrame: number;
 }
 
-interface Candidate extends Selection {
+export interface VisualTake extends Selection {
+  frameId?: string;
+  timing?: "frame" | "playback";
   confidence: number | null;
   frameRate: RationalTime;
 }
 
 /** Host-side options for an already interpreted brief. This does not parse user prose. */
 export interface VisualReviewPolicy {
+  maxShots?: number;
   targetSeconds?: number;
   optionalActions?: readonly string[];
   excludedLabels?: readonly string[];
 }
 
 interface Sequence {
-  shots: (Candidate & { position: number })[];
+  shots: (VisualTake & { position: number })[];
   required: number;
   uncertain: number;
   duration: number;
   confidence: number;
 }
 
-const seconds = (shot: Candidate) => (shot.endFrame - shot.startFrame)
+const seconds = (shot: VisualTake) => (shot.endFrame - shot.startFrame)
   * Number(shot.frameRate.timescale) / Number(shot.frameRate.value);
-const singleFrame = (shot: Candidate) => shot.endFrame - shot.startFrame === 1;
-const uncertain = (shot: Candidate) => singleFrame(shot) || !shot.confidence;
-const digest = (shot: Candidate) => shot.sourceDigest.replace(/^sha256:/, "");
-const overlaps = (a: Candidate, b: Candidate) => digest(a) === digest(b)
+const singleFrame = (shot: VisualTake) => shot.timing === "frame" || (!shot.timing && shot.endFrame - shot.startFrame === 1);
+const uncertain = (shot: VisualTake) => singleFrame(shot) || !shot.confidence;
+const digest = (shot: VisualTake) => shot.sourceDigest.replace(/^sha256:/, "");
+const overlaps = (a: VisualTake, b: VisualTake) => digest(a) === digest(b)
   && a.startFrame < b.endFrame && b.startFrame < a.endFrame;
 
 // Keep a bounded set of alternatives so a high-ranked early take cannot routinely
 // consume the only observation for a later action. Keep whole observed ranges.
-function chooseTakes(actions: string[], candidates: Candidate[], policy: VisualReviewPolicy) {
+export function chooseTakes(actions: string[], candidates: VisualTake[], policy: VisualReviewPolicy) {
+  if (policy.maxShots !== undefined && (!Number.isSafeInteger(policy.maxShots) || policy.maxShots < 1)) {
+    throw new Error("INVALID_VISUAL_REVIEW: expected a positive shot limit");
+  }
   const target = policy.targetSeconds;
   const deviation = (s: Sequence) => target === undefined ? 0 : Math.abs(s.duration - target);
   const compare = (a: Sequence, b: Sequence) => b.required - a.required
@@ -52,12 +58,13 @@ function chooseTakes(actions: string[], candidates: Candidate[], policy: VisualR
   let beam: Sequence[] = [{ shots: [], required: 0, uncertain: 0, duration: 0, confidence: 0 }];
   // Reserve required takes before considering cutaways. Start with the fewest
   // alternatives so pruning cannot discard a rare action for an abundant one.
-  const groups = actions.map((action, position) => ({ position, required: !policy.optionalActions?.includes(action),
+  const groups = actions.map((action, position) => ({ position, required: !policy.optionalActions?.some(label => label.toLowerCase() === action.toLowerCase()),
     options: candidates.filter(c => c.action === action) }));
   groups.sort((a, b) => Number(b.required) - Number(a.required) || a.options.length - b.options.length);
   for (const { position, required, options } of groups) {
     const next = [...beam];
     for (const prior of beam) {
+      if (prior.shots.length >= (policy.maxShots ?? Infinity)) continue;
       for (const take of options) {
         // Periodic pruning bounds temporary storage even for dense observations.
         if (next.length >= width * 4) next.sort(compare).length = width;
@@ -87,8 +94,11 @@ export function planVisualReview(
   if (policy.targetSeconds !== undefined && (!Number.isFinite(policy.targetSeconds) || policy.targetSeconds <= 0)) {
     throw new Error("INVALID_VISUAL_REVIEW: expected a positive target duration");
   }
-  const ranked: Candidate[] = [];
-  const blocked: Candidate[] = [];
+  if (selections && policy.maxShots !== undefined && selections.length > policy.maxShots) {
+    throw new Error("INVALID_VISUAL_SELECTION: selections exceed maxShots");
+  }
+  const ranked: VisualTake[] = [];
+  const blocked: VisualTake[] = [];
   const excluded = new Set(policy.excludedLabels?.map(label => label.trim().toLowerCase()));
   const sources = inputs.map(({ understanding, metadata }) => {
     const { mediaId, sourceIdentity, visual, semantic } = understanding;
@@ -132,7 +142,7 @@ export function planVisualReview(
   ranked.sort((a, b) => (b.confidence ?? -1) - (a.confidence ?? -1)
     || digest(a).localeCompare(digest(b)) || a.startFrame - b.startFrame || a.endFrame - b.endFrame
     || a.mediaId.localeCompare(b.mediaId));
-  const candidates: Candidate[] = [];
+  const candidates: VisualTake[] = [];
   for (const shot of ranked) {
     if (blocked.some(span => overlaps(span, shot))) continue;
     if (candidates.some(other => digest(other) === digest(shot) && other.action === shot.action
@@ -177,5 +187,26 @@ export function planVisualReview(
           startTime: frameTime(startFrame, frameRate), durationTime: frameTime(endFrame - startFrame, frameRate) } };
     }),
   };
-  return { candidates, sources, missingActions, plan };
+  const report = selectionReport(actions, candidates, chosen, policy);
+  if (report.excludedActions.length) warnings.push("Excluded actions: " + report.excludedActions.join(", "));
+  if (report.omittedActions.length && chosen.length === policy.maxShots) warnings.push("Shot limit reached. Review maxShots.");
+  return { candidates, sources, missingActions, plan, ...report };
+}
+
+export function selectionReport(actions: string[], candidates: VisualTake[], chosen: VisualTake[], policy: VisualReviewPolicy) {
+  const remaining = chosen.map(shot => shot.action);
+  const omittedActions = actions.filter(action => {
+    const index = remaining.indexOf(action);
+    if (index < 0) return true;
+    remaining.splice(index, 1);
+    return false;
+  });
+  const excludedActions = actions.filter(action => policy.excludedLabels?.some(label => label.toLowerCase() === action.toLowerCase()));
+  const reviewedDurationSeconds = chosen.reduce((sum, shot) => sum + seconds(shot), 0);
+  const alternatives = candidates.filter(candidate => !chosen.some(shot => shot.action === candidate.action
+    && shot.mediaId === candidate.mediaId && shot.startFrame === candidate.startFrame && shot.endFrame === candidate.endFrame))
+    .map(candidate => ({ ...candidate, conflict: chosen.some(shot => overlaps(shot, candidate)) }));
+  return { policy, omittedActions, excludedActions, alternatives, reviewedDurationSeconds,
+    durationMet: policy.targetSeconds === undefined ? null : Math.abs(reviewedDurationSeconds - policy.targetSeconds) <= 1e-8,
+    rationale: "Prefer required actions, reliable timing, then proximity to the target within the shot limit. Keep distinct ranges in action order." };
 }

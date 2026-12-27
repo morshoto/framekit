@@ -6,7 +6,7 @@ import type { HeadlessProjectWorkflow } from "@framekit/headless-application";
 import type { decodeMotion } from "@framekit/headless-renderer";
 import type { FramekitRenderAndVerifyResult } from "@framekit/runtime";
 import { z } from "zod/v4";
-import { registeredVideo, type ReviewHost } from "./frame-review.js";
+import { registeredVideo, type FrameReviews, type ReviewHost } from "./frame-review.js";
 import { revisionValueSchema } from "./revision-schema.js";
 
 const windowFields = {
@@ -39,7 +39,7 @@ async function resolveMotion(projects: HeadlessProjectWorkflow, target: MotionTa
 }
 
 export async function reviewMotion(projects: HeadlessProjectWorkflow, host: ReviewHost | undefined,
-  decode: typeof decodeMotion | undefined, target: MotionTarget, signal: AbortSignal) {
+  decode: typeof decodeMotion | undefined, target: MotionTarget, signal: AbortSignal, frames?: FrameReviews) {
   if (!host || !decode) throw new Error("MOTION_UNAVAILABLE: local motion review is not configured");
   const { sharing, directory } = host;
   const before = await resolveMotion(projects, target, signal);
@@ -75,6 +75,10 @@ export async function reviewMotion(projects: HeadlessProjectWorkflow, host: Revi
       throw new Error("MOTION_STALE: media changed during review");
     }
     signal.throwIfAborted();
+    if (frames && playback && "mediaId" in target && before.identity.sourceDigest) {
+      const id = frames.rememberPlayback(target, before.identity.sourceDigest, timing);
+      Object.assign(clip, { id });
+    }
     const metadata = { ...before.identity, ...timing, sharing, playback: clip, sequence: "sampled-stills", samples: sequence,
       notice: "Ordered stills only. Do not infer activity between samples. Inspect local files under visual-reviews in the state directory." };
     return { content: [{ type: "text" as const, text: JSON.stringify(metadata) }, ...images] };

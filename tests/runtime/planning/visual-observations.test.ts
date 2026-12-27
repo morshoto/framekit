@@ -343,3 +343,31 @@ test("two seeks resolving to the same frame never count twice or change its labe
   assert.equal(plan.shots.length, 1);
   assert.deepEqual(plan.missingActions, ["pour"]);
 });
+
+test("four sparse frames stay short and confirmed reset intervals block overlapping takes", async t => {
+  const { service, input } = await setup(t);
+  await service.submit(input);
+  const [anchor] = (await service.plan(["pour"])).shots;
+  const actions = ["open", "pour", "stir", "serve"];
+  const shots = actions.map((label, index) => {
+    const start = 15 + index * 30;
+    const observation = { ...anchor!.observation, label, frameId: String(index), start, end: start + 1,
+      timebase: { value: "1", timescale: "30" }, startPts: 0, containerStartMicros: 0 };
+    return { ...anchor!, observation, sourceIdentity: { ...anchor!.sourceIdentity, duration: 5 }, range: { start: start / 30, end: (start + 1) / 30 } };
+  });
+  const { selectObservedTakes } = await import("@framekit/runtime");
+  const observations = shots.map(shot => shot.observation);
+  const policy = { targetSeconds: 5, excludedLabels: ["reset"], maxShots: 4 };
+  const sparse = selectObservedTakes(actions, shots, observations, policy, []);
+  assert.equal(sparse.report.reviewedDurationSeconds, 4 / 30);
+  assert.equal(sparse.report.durationMet, false);
+  const windows = actions.map((_, i) => ({ frameId: String(i), start: i * 30, end: i === 3 ? 150 : (i + 1) * 30 }));
+  const full = selectObservedTakes(actions, shots, observations, policy, windows);
+  assert.equal(full.report.durationMet, true);
+  assert.deepEqual(full.shots.map(shot => shot.observation.label), actions);
+  const reset = { ...observations[0]!, label: "reset", frameId: "reset", start: 31, end: 32 };
+  const blocked = selectObservedTakes(actions, shots, [...observations, reset], policy,
+    [...windows, { frameId: "reset", start: 25, end: 35 }]);
+  assert.deepEqual(blocked.report.omittedActions, ["open", "pour"]);
+  assert.equal(blocked.report.durationMet, false);
+});
