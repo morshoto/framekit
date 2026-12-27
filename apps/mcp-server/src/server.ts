@@ -2582,6 +2582,10 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     let sourceProof: Awaited<ReturnType<HeadlessProjectWorkflow["verifyPublishableRoughCut"]>> | undefined;
     if (headlessExecutionId) {
       sourceProof = await requireHeadlessProjects().verifyPublishableRoughCut(headlessExecutionId, artifactPath);
+      if (sourceProof.delivery && (sourceProof.delivery.mode !== "automatic"
+        || sourceProof.delivery.targetLibraryPath !== targetLibraryPath)) {
+        throw new Error("PUBLISH_TARGET_MISMATCH: use the approved automatic destination. Do not switch handoff routes.");
+      }
       sourceTransactionId = sourceProof.sourceTransactionId;
       artifactDigest = sourceProof.artifactDigest;
     } else {
@@ -2604,14 +2608,19 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       artifactDigest,
       targetLibraryPath,
     });
-    return jsonResult({ ...publishProgress(job, job.jobId), ...(sourceProof ? { sourceProof, resume: resumeReference(job, sourceProof) } : {}) });
+    return jsonResult({ ...publishProgress(job, job.jobId, sourceProof), ...(sourceProof ? { sourceProof, resume: resumeReference(job, sourceProof) } : {}) });
   });
 
-  function publishResponse(job: FinalCutProjectPublishJob, jobId: string) {
-    const progress = publishProgress(job, jobId);
+  async function publishResponse(job: FinalCutProjectPublishJob, jobId: string) {
+    const proof = job.sourceTransactionId?.startsWith("headless-rough-cut:") && options.headlessProjects
+      ? await options.headlessProjects.verifyPublishableRoughCutTransaction({
+          sourceTransactionId: job.sourceTransactionId, artifactPath: job.sourcePath, artifactDigest: job.artifactDigest,
+        }).catch(() => undefined) : undefined;
+    const progress = publishProgress(job, jobId, proof);
     if (options.inspectPublishRecord && job.sourceTransactionId?.startsWith("headless-rough-cut:")
       && job.state === "verification-pending" && deliveryGuidance(job).nextAction === "confirm-verification") {
       return withDelivery(jsonResult({ ...progress, next: { tool: "editor.native.handoff.readiness",
+        ...(proof ? { arguments: { resume: resumeReference(job, proof) } } : {}),
         instruction: "Pass the original preview resume alone before requesting readback approval. Never redispatch." } }), deliveryGuidance(job));
     }
     const prepared = progress.state === "awaiting-confirmation" && progress.nextAction === "confirm"

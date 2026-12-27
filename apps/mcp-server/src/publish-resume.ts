@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod/v4";
 import { assertSourceMediaMatchesApproval, type FinalCutProjectPublishJob } from "@framekit/final-cut";
 import type { HeadlessRoughCutPublishProof } from "@framekit/headless-application";
-import { publishProgress } from "./guided-rough-cut.js";
+import { deliveryProgress, publishProgress } from "./guided-rough-cut.js";
 import { revisionValueSchema } from "./revision-schema.js";
 import type { McpServerOptions } from "./server.js";
 import { deliveryGuidance, readinessGuidance } from "./tools/delivery-guidance.js";
@@ -68,6 +68,7 @@ export async function inspectResume(options: McpServerOptions, resume: Resume, o
     if (!proof || !isDeepStrictEqual(resumeReference(job, proof), resume)) return blocked;
     // Proof verification can outlive a concurrent writer. Never act on an earlier snapshot.
     if (!isDeepStrictEqual(job, await inspectRecord(options, jobId))) return blocked;
+    if (proof.delivery && (proof.delivery.mode !== "automatic" || proof.delivery.targetLibraryPath !== targetLibraryPath)) return blocked;
     if (job.state === "verified") {
       publishProgress(job, jobId);
       const target = job.createdTarget;
@@ -77,7 +78,7 @@ export async function inspectResume(options: McpServerOptions, resume: Resume, o
         || !proof.sourceMediaDigests.length || !job.result?.sourceMediaIntegrity.unchanged) return blocked;
       assertSourceMediaMatchesApproval(job.result.sourceMediaIntegrity.digests, proof.sourceMediaDigests);
       return {
-        status: "historical" as const, currentTargetVerified: false, reasons: [],
+        deliveryProgress: deliveryProgress(job, proof), status: "historical" as const, currentTargetVerified: false, reasons: [],
         receipt: { ...resume, createdTarget: target, semanticReadback: job.result!.semanticReadback },
         deliveryGuidance: deliveryGuidance(job),
       };
@@ -88,7 +89,7 @@ export async function inspectResume(options: McpServerOptions, resume: Resume, o
       await options.canonicalRecovery.assertClear();
       if (!sameStoredJob(options.projectPublisher.getPublishJob(jobId), job)) return blocked;
       return {
-        status: "awaiting-confirmation" as const, jobId, currentTargetVerified: false, reasons: [],
+        deliveryProgress: deliveryProgress(job, proof), status: "awaiting-confirmation" as const, jobId, currentTargetVerified: false, reasons: [],
         deliveryGuidance: { ...readinessGuidance(false), jobId },
         next: { tool: "editor.native.handoff.readiness", arguments: { operation: "createFreshProject", targetLibraryPath },
           instruction: "Check prerequisites, then obtain explicit approval for this same job. Do not prepare another import." },
@@ -103,7 +104,7 @@ export async function inspectResume(options: McpServerOptions, resume: Resume, o
       || !("recoveryReservation" in local) || deliveryGuidance(local).nextAction !== "confirm-verification") return blocked;
     onPending?.(job);
     return {
-      status: "verification-pending" as const, currentTargetVerified: false,
+      deliveryProgress: deliveryProgress(job, proof), status: "verification-pending" as const, currentTargetVerified: false,
       reasons: [], deliveryGuidance: deliveryGuidance(local),
       next: { tool: "artifact.publish.execute", arguments: { jobId, resume },
         instruction: "Obtain explicit approval for readback only, then add confirm=true and confirmVerification=true." },

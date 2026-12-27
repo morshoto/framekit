@@ -8,7 +8,7 @@ import { basename, extname, isAbsolute, join } from "node:path";
 import { z } from "zod/v4";
 import { revisionValueSchema } from "./revision-schema.js";
 import { LocalMediaError, type AgentVideoRuntime } from "@framekit/runtime";
-import type { HeadlessProjectWorkflow, HeadlessRoughCutRequest } from "@framekit/headless-application";
+import type { HeadlessProjectWorkflow, HeadlessRoughCutPublishProof, HeadlessRoughCutRequest } from "@framekit/headless-application";
 import { projectSnapshotFromTimelineIr } from "./headless-project-snapshot.js";
 
 const path = z.string().min(1).refine(isAbsolute, "Use an absolute local path");
@@ -178,10 +178,33 @@ export async function prepareGuidedCut(input: z.output<typeof guidedSchema>, pro
   return { request, analysis, verifiedContent, missingActions, ...("discovery" in resolved ? { discovery: resolved.discovery } : {}) };
 }
 
-/** Keep the publisher's job authoritative. Never infer delivery from a dispatch. */
-export function publishProgress(job: Omit<FinalCutProjectPublishJob, "nextAction"> & {
+type ProgressJob = Omit<FinalCutProjectPublishJob, "nextAction"> & {
   nextAction: FinalCutProjectPublishJob["nextAction"] | "inspect";
-}, expectedJobId: string) {
+};
+
+export function deliveryProgress(job: ProgressJob, proof?: HeadlessRoughCutPublishProof) {
+  const target = job.observedTarget;
+  const opened = target?.projectId && target.sequenceId && target.libraryId && target.eventId
+    && target.libraryPath && (target.libraryPath === job.targetLibraryPath || target.libraryPath === job.handoff?.newLibrary?.path);
+  const verified = job.state === "verified";
+  // The opener can time out only after binding the new catalog entry. Acknowledgement alone is insufficient.
+  const imported = job.delivery?.status === "dispatched" && job.handoff?.automaticOpening
+    && job.error?.code === "FINAL_CUT_PUBLISH_OPEN_TIMEOUT";
+  const lastVerifiedStage = verified ? "verified" : opened ? "project-opened" : imported ? "import-observed" : "mp4-fcpxml";
+  const waiting = job.state === "awaiting-confirmation" || deliveryGuidance(job).nextAction === "confirm-verification";
+  return {
+    ...proof?.delivery, destination: "final-cut", mode: "automatic", jobId: job.jobId,
+    targetLibraryPath: job.targetLibraryPath, sourceTransactionId: job.sourceTransactionId,
+    projectId: proof?.projectId, sequenceId: proof?.sequenceId, revision: proof?.canonicalRevision,
+    planDigest: proof?.planDigest, executionId: proof?.executionId, lastVerifiedStage, nativeVerified: verified,
+    state: verified ? "complete" : waiting ? "waiting-for-input" : "blocked",
+    outputs: { ...(proof?.renderArtifact ? { mp4: { path: proof.renderArtifact.path, digest: proof.renderArtifact.digest, renderId: proof.renderId } } : {}),
+      fcpxml: { path: job.sourcePath, digest: job.artifactDigest } },
+  };
+}
+
+/** Keep the publisher's job authoritative. Never infer delivery from a dispatch. */
+export function publishProgress(job: ProgressJob, expectedJobId: string, proof?: HeadlessRoughCutPublishProof) {
   if (job.jobId && job.jobId !== expectedJobId) throw new Error("FINAL_CUT_PUBLISH_PROOF_INVALID: job identity mismatch. Do not redispatch.");
   const guidance = deliveryGuidance(job);
   if (guidance.nextAction === "inspect" && (job.nextAction === "retry" || job.nextAction === "confirm-verification"
@@ -202,21 +225,32 @@ export function publishProgress(job: Omit<FinalCutProjectPublishJob, "nextAction
     || readback.expectedDigest !== readback.observedDigest
     || !FINAL_CUT_PUBLISH_READBACK_CHECKS.every(check => readback.checked?.includes(check))
   ))) throw new Error("FINAL_CUT_PUBLISH_PROOF_INVALID: job or native readback does not match. Do not redispatch.");
+  const evidence = deliveryProgress(job, proof);
   if (job.nextAction === "inspect" && !nativeVerified) {
-    return { ...job, nativeVerified, progress: "Native delivery unverified. Recovery inspection required.",
+    return { ...job, deliveryProgress: evidence, nativeVerified, progress: "Native delivery unverified. Recovery inspection required.",
       next: { tool: "editor.native.recovery.evidence.inspect", arguments: {},
         instruction: "Retain the reservation. Do not retry import or request headed readback." } };
   }
   const args = { jobId: job.jobId };
+  if (!nativeVerified && job.delivery && job.handoff?.automaticOpening && !job.observedTarget) {
+    return { ...job, deliveryProgress: evidence, nativeVerified, progress: "Waiting for the reviewed timeline. Do not repeat import.",
+      next: { tool: "artifact.publish.status", arguments: args,
+        instruction: "Inspect this job and the same import dialog only. Do not import again or switch routes." } };
+  }
   if (job.state === "awaiting-final-cut" && job.nextAction === "retry") {
-    return { ...job, nativeVerified, progress: "Native handoff blocked before dispatch.",
+    return { ...job, deliveryProgress: evidence, nativeVerified, progress: "Native handoff blocked before dispatch.",
       next: { tool: "artifact.publish.execute", arguments: args,
         instruction: "Resolve the reported prerequisite and ensure Final Cut Pro is ready. Only after fresh explicit approval retry this same job with confirm=true." } };
+  }
+  if (job.state === "verification-pending" && !job.delivery && !job.observedTarget && !job.reconciliation
+    && job.handoff?.automaticOpening) {
+    return { ...job, deliveryProgress: evidence, nativeVerified, progress: "Dispatch uncertain. Do not repeat import.",
+      next: { tool: "artifact.publish.status", arguments: args } };
   }
   const next = job.state === "awaiting-confirmation" && job.nextAction === "confirm"
     ? { tool: "artifact.publish.execute", arguments: args, instruction: "Only after explicit approval of this native handoff add confirm=true." }
     : job.state === "verification-pending" && job.nextAction === "confirm-verification"
       ? { tool: "artifact.publish.execute", arguments: args, instruction: "Only after separate headed readback approval add confirm=true and confirmVerification=true. Never redispatch." }
       : nativeVerified || job.state === "failed" ? null : { tool: "artifact.publish.status", arguments: args };
-  return { ...job, nativeVerified, progress: nativeVerified ? "Native readback matched." : `Native delivery unverified (${job.state}).`, next };
+  return { ...job, deliveryProgress: evidence, nativeVerified, progress: nativeVerified ? "Native readback matched." : `Native delivery unverified (${job.state}).`, next };
 }
