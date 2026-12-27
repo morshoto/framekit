@@ -1330,6 +1330,7 @@ test("delivery discovery offers first-use choices without connecting and remembe
   let installed = true;
   let connections = 0;
   let inspections = 0;
+  let loaded = extensionFingerprint;
   const session = async (run: (call: (args?: Record<string, unknown>) => Promise<any>) => Promise<void>) => {
     const server = createMcpServer(metadataOnlyRuntime(), {
       deliveryPreferencePath: file,
@@ -1337,7 +1338,7 @@ test("delivery discovery offers first-use choices without connecting and remembe
         { id: "future", installed: true, running: true },
         { id: "final-cut", installed, running },
       ],
-      inspectDeliveryBuild: async () => { inspections++; return extensionFingerprint; },
+      inspectDeliveryBuild: async () => { inspections++; return loaded; },
       processMode: "headed", buildFingerprint: { ...extensionFingerprint, commit: "other" },
       canonicalRecovery: new FileCanonicalRecoveryGuard(join(directory, "pending.json")),
       inspectConsole: async () => "unlocked",
@@ -1391,6 +1392,19 @@ test("delivery discovery offers first-use choices without connecting and remembe
     assert.equal(incompatible.advisory, true);
     assert.ok(incompatible.nextAction);
     assert.equal((await call({ destination: "future" })).reason, "unsupportedAdapter");
+    loaded = { ...extensionFingerprint, commit: "other" };
+    const recovered = await call();
+    assert.equal(recovered.origin, "saved");
+    assert.equal(recovered.readiness, "ready");
+    assert.equal(recovered.editors[1].eligible, true);
+    assert.equal(recovered.editors[1].compatible, true);
+    assert.deepEqual(recovered.requestedOutputs, ["fcpxml", "openAutomatically", "verifyEditableTimeline"]);
+    const pending = join(directory, "pending.json");
+    await writeFile(pending, "unreadable recovery evidence");
+    const before = inspections;
+    assert.equal((await call()).reason, "retainedOperation");
+    assert.equal(inspections, before);
+    assert.equal(await readFile(pending, "utf8"), "unreadable recovery evidence");
     installed = running = false;
     assert.equal((await call({ action: "reset" })).destination, "mp4");
     await assert.rejects(readFile(file), { code: "ENOENT" });
