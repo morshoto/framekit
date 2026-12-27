@@ -3931,6 +3931,17 @@
       "platforms": [
         "any"
       ],
+      "expectedSkips": [
+        {
+          "name": "same-account Swift worker survives client loss without granting recovery",
+          "reason": "requires the macOS Swift and SQLite toolchain",
+          "platforms": [
+            "linux",
+            "win32"
+          ],
+          "kind": "platform"
+        }
+      ],
       "network": "none"
     },
     {
