@@ -1410,3 +1410,115 @@ test("passive references never bootstrap a bridge or prepare a replacement", asy
     }
   }, { processMode: "headed", projectPublisher: publisher });
 });
+
+test("delivery discovery offers first-use choices without connecting and remembers only explicit selections", async t => {
+  const directory = await mkdtemp(join(os.tmpdir(), "delivery-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, "preference.json");
+  let running = false;
+  let installed = true;
+  let connections = 0;
+  let inspections = 0;
+  let loaded = extensionFingerprint;
+  const session = async (run: (call: (args?: Record<string, unknown>) => Promise<any>) => Promise<void>) => {
+    const server = createMcpServer(metadataOnlyRuntime(), {
+      deliveryPreferencePath: file,
+      probeEditors: async () => [
+        { id: "future", installed: true, running: true },
+        { id: "final-cut", installed, running },
+      ],
+      inspectDeliveryBuild: async () => { inspections++; return loaded; },
+      processMode: "headed", buildFingerprint: { ...extensionFingerprint, commit: "other" },
+      canonicalRecovery: new FileCanonicalRecoveryGuard(join(directory, "pending.json")),
+      inspectConsole: async () => "unlocked",
+      connectionStatus: () => { connections++; throw Error("must not auto-connect"); },
+      projectPublisher: handoffPublisher(),
+      headlessProjects: {} as import("@framekit/headless-application").HeadlessProjectWorkflow,
+    });
+    const client = new Client({ name: "delivery", version: "1" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    try {
+      await Promise.all([server.connect(a), client.connect(b)]);
+      await run(async (args = {}) => {
+        const result = await client.callTool({ name: "connection.delivery", arguments: args });
+        if (result.isError) throw Error(textFrom(result));
+        return JSON.parse(textFrom(result));
+      });
+    } finally { await client.close(); await server.close(); }
+  };
+  await session(async call => {
+    const first = await call();
+    assert.equal(first.reason, "choiceRequired");
+    assert.deepEqual(first.choices.map((choice: any) => choice.destination), ["final-cut", "mp4-fcpxml", "mp4"]);
+    assert.equal(first.editors[0].eligible, false);
+    assert.equal(first.editors[1].running, false);
+    assert.equal(inspections, 0);
+    await call({ action: "change", destination: "mp4" });
+    assert.equal((await call()).origin, "session");
+    await assert.rejects(readFile(file), { code: "ENOENT" });
+    await assert.rejects(call({ action: "change", destination: "media/movie.mov", remember: true }));
+    await assert.rejects(call({ action: "change", destination: "mp4", remember: true, approvalToken: "secret" }));
+    await assert.rejects(call({ remember: true }));
+    await call({ action: "change", destination: "final-cut", remember: true });
+    assert.deepEqual(JSON.parse(await readFile(file, "utf8")), { destination: "final-cut" });
+  });
+  installed = false;
+  await session(async call => {
+    const stale = await call();
+    assert.equal(stale.origin, "saved");
+    assert.equal(stale.destination, "final-cut");
+    assert.equal(stale.readiness, "blocked");
+    assert.equal(stale.resolved, false);
+    assert.equal((await call({ projectDestination: "mp4-fcpxml" })).origin, "project");
+    const local = await call({ destination: "mp4", projectDestination: "final-cut" });
+    assert.equal(local.origin, "explicit");
+    assert.deepEqual(local.requestedOutputs, ["mp4"]);
+    assert.equal(local.readiness, "ready");
+    installed = running = true;
+    await call({ destination: "mp4" });
+    await call({ projectDestination: "mp4-fcpxml" });
+    await call({ action: "reset" });
+    await call();
+    await call({ action: "change", destination: "final-cut", remember: true });
+    assert.equal(inspections, 0, "local, first-use and settings calls must not wait on the extension");
+    const incompatible = await call();
+    assert.equal(incompatible.editors[1].compatible, false);
+    assert.equal(incompatible.reason, "loadedBuild");
+    assert.equal(incompatible.advisory, true);
+    assert.ok(incompatible.nextAction);
+    assert.equal((await call({ destination: "future" })).reason, "unsupportedAdapter");
+    loaded = { ...extensionFingerprint, commit: "other" };
+    const recovered = await call();
+    assert.equal(recovered.origin, "saved");
+    assert.equal(recovered.readiness, "ready");
+    assert.equal(recovered.editors[1].eligible, true);
+    assert.equal(recovered.editors[1].compatible, true);
+    assert.deepEqual(recovered.requestedOutputs, ["fcpxml", "openAutomatically", "verifyEditableTimeline"]);
+    const pending = join(directory, "pending.json");
+    await writeFile(pending, "unreadable recovery evidence");
+    const before = inspections;
+    assert.equal((await call()).reason, "retainedOperation");
+    assert.equal(inspections, before);
+    assert.equal(await readFile(pending, "utf8"), "unreadable recovery evidence");
+    installed = running = false;
+    assert.equal((await call({ action: "reset" })).destination, "mp4");
+    await assert.rejects(readFile(file), { code: "ENOENT" });
+  });
+  assert.equal(connections, 0);
+});
+
+test("delivery probe skips non-Macs and separates installed from running", async () => {
+  const { probeEditors } = await import("../../../apps/mcp-server/src/delivery-preference.js");
+  const commands: string[] = [];
+  const read = async (command: string) => {
+    commands.push(command);
+    return command.endsWith("mdfind") ? "/Applications/Moved.app\n" : "";
+  };
+  assert.deepEqual(await probeEditors("linux", read, async () => false), []);
+  assert.deepEqual(commands, []);
+  assert.deepEqual(await probeEditors("darwin", read, async () => false),
+    [{ id: "final-cut", installed: false, running: false }]);
+  assert.deepEqual(await probeEditors("darwin", read, async path => path.includes("Moved.app")),
+    [{ id: "final-cut", installed: true, running: false }]);
+  assert.deepEqual([...new Set(commands)], ["/usr/bin/mdfind", "/usr/bin/pgrep"]);
+});
