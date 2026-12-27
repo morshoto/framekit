@@ -32,26 +32,28 @@ test("blind editorial review is bound to the exact proposal and independent of r
   assert.equal(score(shortened, { ...review, digest: planDigest(shortened) }).unaided, true);
 });
 
-for (const [name, change] of Object.entries({
-  empty: p => { p.selections = []; },
-  invented: p => { p.selections[0].source = "b".repeat(64); },
-  overrun: p => { p.selections[1].end = 91; },
-  forbidden: p => { p.selections[0].start--; },
-  unsupported: p => { p.selections[1].evidence[0].id = "one"; },
-  missing: p => { p.missing = []; },
-  extra: p => { p.missing.push("move"); },
-  replay: p => { p.selections.push(p.selections[0]); },
-  order: p => { p.selections.reverse(); },
-  short: p => { p.selections[0].end -= 7; },
-  padding: p => { p.selections[1].end += 3; },
-  fractional: p => { p.selections[0].start += 0.5; },
-  unlabeled: p => { p.selections[0].evidence = []; },
-  fabricated: p => { p.selections[0].evidence.push({ action: "missing", id: "one" }); },
+for (const [name, [reason, change]] of Object.entries({
+  empty: ["required-actions", p => { p.selections = []; }],
+  invented: ["range", p => { p.selections[0].source = "b".repeat(64); }],
+  overrun: ["range", p => { p.selections[1].end = 91; }],
+  forbidden: ["forbidden", p => { p.selections[0].start--; }],
+  unsupported: ["action-evidence", p => { p.selections[1].evidence[0].id = "one"; }],
+  missing: ["missing-actions", p => { p.missing = []; }],
+  extra: ["missing-actions", p => { p.missing.push("move"); }],
+  replay: ["replay", p => { p.selections.push(p.selections[0]); }],
+  order: ["action-evidence", p => { p.selections.reverse(); }],
+  short: ["coverage", p => { p.selections[0].end -= 7; }],
+  padding: ["boundary", p => { p.selections[1].end += 3; }],
+  fractional: ["range", p => { p.selections[0].start += 0.5; }],
+  unlabeled: ["unlabeled", p => { p.selections[0].evidence = []; }],
+  fabricated: ["action-evidence", p => { p.selections[0].evidence.push({ action: "missing", id: "one" }); }],
 })) {
   test("blind rubric rejects " + name + " even with positive review", () => {
     const changed = structuredClone(plan);
     change(changed);
-    assert.equal(score(changed, { ...review, digest: planDigest(changed) }).creative, "rejected");
+    const result = score(changed, { ...review, digest: planDigest(changed) });
+    assert.equal(result.creative, "rejected");
+    assert.ok(result.failures.includes(reason), JSON.stringify(result.failures));
   });
 }
 
