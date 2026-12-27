@@ -35,11 +35,13 @@ export function createImportedProjectOpener(
     async activate() { await perform(["activate"]); },
     async completeImport(artifactPath, destination, observeOnly) {
       const result = await perform([observeOnly ? "observe" : "import", artifactPath, destination]);
+      if (!observeOnly && result === "awaiting-user") return result;
       if (result !== "saved" && result !== "idle") throw new Error("FINAL_CUT_IMPORT_BLOCKED: missing dialog result");
       return result === "saved";
     },
-    async open(target) {
+    async open(target, checkOwnership) {
       const { library, event, project } = await catalog.resolveOpeningNames(target);
+      await checkOwnership?.();
       await perform(["open", library, event, project]);
     },
   };
@@ -54,10 +56,12 @@ func unique(_ e: Element, _ role: String, _ names: [String]) -> Element {
 }
 guard let chooser = prompt() else { print("idle"); exit(0) }
 let filename = (artifact as NSString).lastPathComponent
-guard !observeOnly, title(chooser) == "Open Library",
-      texts(chooser).contains(where: { $0 == artifact || $0 == filename ||
-        $0 == "Which library do you want to import " + filename + " into?" ||
-        $0.contains("“" + filename + "”") || $0.contains("\"" + filename + "\"") })
+let identities = Set(texts(chooser).filter { $0.lowercased().contains(".fcpxml") })
+let supported = [artifact, filename, "Which library do you want to import " + filename + " into?",
+                 "Which library do you want to import “" + filename + "” into?",
+                 "Which library do you want to import \"" + filename + "\" into?"]
+guard !observeOnly, title(chooser) == "Open Library", identities.count == 1,
+      let identity = identities.first, supported.contains(identity)
 else { stop("unexpected dialog or XML identity mismatch") }
 let create = unique(chooser,"AXButton",["New","New…","New..."])
 fresh()
@@ -93,6 +97,13 @@ guard prompt() == save, folder(save) == parent, fieldValue(field) == name,
       unique(save,"AXTextField",["saveAsNameTextField","Save As:","Save As"]) == field
 else { stop("Save folder or filename changed") }
 fresh()
+guard enabled(submit), let actions = saveActions(submit) else { stop("cannot verify Save actions") }
+if !actions.contains("AXPress") {
+    guard prompt() == save, folder(save) == parent, fieldValue(field) == name,
+          unique(save,"AXButton",["Save"]) == submit else { stop("Save selection changed") }
+    print("awaiting-user")
+    exit(0)
+}
 press(submit)
 for _ in 0..<40 {
     pauseUI()
@@ -196,6 +207,13 @@ if mode == "import" || mode == "observe" {
                 names.contains(value(item,$0) as? String ?? "")
             }
         }
+    }
+    func enabled(_ button: Element) -> Bool { value(button,"AXEnabled") as? Bool == true }
+    func saveActions(_ button: Element) -> [String]? {
+        var actions: CFArray?
+        guard AXUIElementCopyActionNames(button,&actions) == .success,
+              let names = actions as? [String] else { return nil }
+        return names
     }
     func press(_ e: Element) {
         guard let current = prompt(), nodes(current).contains(e), value(e,"AXEnabled") as? Bool == true,
