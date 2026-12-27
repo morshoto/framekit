@@ -2642,6 +2642,14 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       ? await options.headlessProjects.verifyPublishableRoughCutTransaction({
           sourceTransactionId: job.sourceTransactionId, artifactPath: job.sourcePath, artifactDigest: job.artifactDigest,
         }).catch(() => undefined) : undefined;
+    if (job.sourceTransactionId?.startsWith("headless-rough-cut:") && options.headlessProjects && (!proof
+      || (proof.delivery && (proof.delivery.mode !== "automatic" || proof.delivery.targetLibraryPath !== job.targetLibraryPath)))) {
+      const blocked = inspectionOnly(jobId);
+      return withDelivery(jsonResult({ ...blocked, jobId, nativeVerified: false, retryable: false, nextAction: "inspect",
+        next: { tool: "editor.native.recovery.evidence.inspect", arguments: {},
+          instruction: "The approved execution or destination could not be revalidated. Retain this job. Do not dispatch." } }),
+        blocked.deliveryGuidance);
+    }
     const progress = publishProgress(job, jobId, proof);
     if (options.inspectPublishRecord && job.sourceTransactionId?.startsWith("headless-rough-cut:")
       && job.state === "verification-pending" && deliveryGuidance(job).nextAction === "confirm-verification") {
