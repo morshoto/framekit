@@ -1,9 +1,9 @@
 {/* 出荷される MCP ツールスキーマと CLI コマンド定義から自動生成されています。更新するには `pnpm run docs:generate-reference` を実行してください。 */}
-{/* English SHA-256: eaf625f5e725f1d740ce8653d50fdaf1334cf3a8244caa8d3da8a11b501e580f */}
+{/* English SHA-256: e7ce7311aadb8bb601573313ca6f649148ecaa78f8119f46ccb17abfb64d24d2 */}
 
 ## 利用可能な機能を調べる
 
-現在の Framekit MCP サーバーは **162 tools**（18 グループ）を公開しています。まず `connection.status` で接続を診断し、`editor.inspect` でバックエンドの機能を調べ、`editing.route` で目的の操作に使える経路を確認してください。`CAPABILITY_UNAVAILABLE` は選択した操作が利用できないことを示します。
+現在の Framekit MCP サーバーは **163 tools**（18 グループ）を公開しています。まず `connection.status` で接続を診断し、`editor.inspect` でバックエンドの機能を調べ、`editing.route` で目的の操作に使える経路を確認してください。`CAPABILITY_UNAVAILABLE` は選択した操作が利用できないことを示します。
 
 操作を選ぶ前に[ヘッドレス編集](/ja/docs/headless-editing/)と [Final Cut Pro](/ja/docs/final-cut-pro/) を参照してください。
 
@@ -14,7 +14,7 @@
 | アーティファクト (artifact) | 11 | [`artifact.edit`](#artifactedit), [`artifact.edit.diff`](#artifacteditdiff), [`artifact.edit.execute`](#artifacteditexecute), [`artifact.edit.preview`](#artifacteditpreview), [`artifact.edit.undo`](#artifacteditundo), [`artifact.edit.verify`](#artifacteditverify), [`artifact.inspect`](#artifactinspect), [`artifact.publish`](#artifactpublish), [`artifact.publish.execute`](#artifactpublishexecute), [`artifact.publish.preview`](#artifactpublishpreview), [`artifact.publish.status`](#artifactpublishstatus) |
 | オーディオ (audio) | 4 | [`audio.analyze`](#audioanalyze), [`audio.noise.analyze`](#audionoiseanalyze), [`audio.noise.reduce.execute`](#audionoisereduceexecute), [`audio.noise.reduce.preview`](#audionoisereducepreview) |
 | カラー (color) | 2 | [`color.correction.execute`](#colorcorrectionexecute), [`color.correction.preview`](#colorcorrectionpreview) |
-| 接続 (connection) | 1 | [`connection.status`](#connectionstatus) |
+| 接続 (connection) | 2 | [`connection.delivery`](#connectiondelivery), [`connection.status`](#connectionstatus) |
 | コンテキスト (context) | 2 | [`context.changes`](#contextchanges), [`context.inspect`](#contextinspect) |
 | 編集 (edit) | 3 | [`edit.diff`](#editdiff), [`edit.undo`](#editundo), [`edit.verify`](#editverify) |
 | 編集ルート (editing) | 3 | [`editing.duration.plan`](#editingdurationplan), [`editing.intent.resolve`](#editingintentresolve), [`editing.route`](#editingroute) |
@@ -463,6 +463,56 @@ Preview a clip-scoped basic color correction with before/after values without mu
 ```
 
 ## 接続 (connection)
+
+### `connection.delivery`
+
+Inspect delivery with \{\} before connecting. Offer automatic Final Cut opening and verification, local MP4 with FCPXML, or MP4 alone when asked to choose. Change or reset the preference only on request. Never launches, imports, grants approval or changes focus.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `action` | `"inspect" \| "change" \| "reset"` | いいえ | — |
+| `destination` | `string \| "final-cut" \| "mp4-fcpxml" \| "mp4"` | いいえ | — |
+| `projectDestination` | `string` | いいえ | Pass the current project's destination setting when present. |
+| `remember` | `boolean` | いいえ | Persist only when explicitly requested. Otherwise change this session only. |
+
+```json
+{
+  "tool": "connection.delivery",
+  "arguments": {}
+}
+```
+
+新規の納品先を接続前に確認します。明示した指定、プロジェクト設定、セッション中の選択、保存済みの設定、検出結果の順に優先します。以下は保存、一時的な変更、リセットの各例です。起動や読み込みには別途承認が必要です。
+
+```json
+{
+  "tool": "connection.delivery",
+  "arguments": {
+    "action": "change",
+    "destination": "final-cut",
+    "remember": true
+  }
+}
+```
+
+```json
+{
+  "tool": "connection.delivery",
+  "arguments": {
+    "destination": "mp4",
+    "projectDestination": "mp4-fcpxml"
+  }
+}
+```
+
+```json
+{
+  "tool": "connection.delivery",
+  "arguments": {
+    "action": "reset"
+  }
+}
+```
 
 ### `connection.status`
 

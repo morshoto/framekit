@@ -2,7 +2,7 @@
 
 ## Discover capabilities
 
-The shipped Framekit MCP server exposes **162 tools** across 18 groups. Start with `connection.status` for diagnostics, `editor.inspect` for backend capabilities, and `editing.route` for an operation-specific route. A `CAPABILITY_UNAVAILABLE` result means the selected operation is unavailable; it is not permission to infer an alternative capability.
+The shipped Framekit MCP server exposes **163 tools** across 18 groups. Start with `connection.status` for diagnostics, `editor.inspect` for backend capabilities, and `editing.route` for an operation-specific route. A `CAPABILITY_UNAVAILABLE` result means the selected operation is unavailable; it is not permission to infer an alternative capability.
 
 See [Headless Editing](/en/docs/headless-editing/), [Final Cut Pro](/en/docs/final-cut-pro/), and [Editing Capabilities](/en/docs/editing-capabilities/) before choosing an operation.
 
@@ -13,7 +13,7 @@ See [Headless Editing](/en/docs/headless-editing/), [Final Cut Pro](/en/docs/fin
 | Artifacts | 11 | [`artifact.edit`](#artifactedit), [`artifact.edit.diff`](#artifacteditdiff), [`artifact.edit.execute`](#artifacteditexecute), [`artifact.edit.preview`](#artifacteditpreview), [`artifact.edit.undo`](#artifacteditundo), [`artifact.edit.verify`](#artifacteditverify), [`artifact.inspect`](#artifactinspect), [`artifact.publish`](#artifactpublish), [`artifact.publish.execute`](#artifactpublishexecute), [`artifact.publish.preview`](#artifactpublishpreview), [`artifact.publish.status`](#artifactpublishstatus) |
 | Audio | 4 | [`audio.analyze`](#audioanalyze), [`audio.noise.analyze`](#audionoiseanalyze), [`audio.noise.reduce.execute`](#audionoisereduceexecute), [`audio.noise.reduce.preview`](#audionoisereducepreview) |
 | Color | 2 | [`color.correction.execute`](#colorcorrectionexecute), [`color.correction.preview`](#colorcorrectionpreview) |
-| Connection | 1 | [`connection.status`](#connectionstatus) |
+| Connection | 2 | [`connection.delivery`](#connectiondelivery), [`connection.status`](#connectionstatus) |
 | Context | 2 | [`context.changes`](#contextchanges), [`context.inspect`](#contextinspect) |
 | Edit | 3 | [`edit.diff`](#editdiff), [`edit.undo`](#editundo), [`edit.verify`](#editverify) |
 | Editing & Routing | 3 | [`editing.duration.plan`](#editingdurationplan), [`editing.intent.resolve`](#editingintentresolve), [`editing.route`](#editingroute) |
@@ -462,6 +462,56 @@ Preview a clip-scoped basic color correction with before/after values without mu
 ```
 
 ## Connection
+
+### `connection.delivery`
+
+Inspect delivery with \{\} before connecting. Offer automatic Final Cut opening and verification, local MP4 with FCPXML, or MP4 alone when asked to choose. Change or reset the preference only on request. Never launches, imports, grants approval or changes focus.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `action` | `"inspect" \| "change" \| "reset"` | no | — |
+| `destination` | `string \| "final-cut" \| "mp4-fcpxml" \| "mp4"` | no | — |
+| `projectDestination` | `string` | no | Pass the current project's destination setting when present. |
+| `remember` | `boolean` | no | Persist only when explicitly requested. Otherwise change this session only. |
+
+```json
+{
+  "tool": "connection.delivery",
+  "arguments": {}
+}
+```
+
+Inspect before connecting for new deliveries. Explicit requests override the supplied project setting, then session, saved preference and detection. These calls remember a choice, override it once and reset it. Launch and import require separate approval.
+
+```json
+{
+  "tool": "connection.delivery",
+  "arguments": {
+    "action": "change",
+    "destination": "final-cut",
+    "remember": true
+  }
+}
+```
+
+```json
+{
+  "tool": "connection.delivery",
+  "arguments": {
+    "destination": "mp4",
+    "projectDestination": "mp4-fcpxml"
+  }
+}
+```
+
+```json
+{
+  "tool": "connection.delivery",
+  "arguments": {
+    "action": "reset"
+  }
+}
+```
 
 ### `connection.status`
 
