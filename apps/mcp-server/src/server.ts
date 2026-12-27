@@ -3,7 +3,7 @@ import { deliveryGuidance, PublishPreflightError, readinessGuidance, withDeliver
 import { localCapabilities } from "./workflow-capabilities.js";
 import { freshProjectReadiness, passiveWorkflow, recoveryBlocked } from "./fresh-project-readiness.js";
 import { revisionValueSchema } from "./revision-schema.js";
-import { frameReviewSchema, FrameReviews, type ReviewHost } from "./frame-review.js";
+import { observationDiagnosticsSchema, frameReviewSchema, FrameReviews, type ReviewHost } from "./frame-review.js";
 import { guidedSchema, prepareGuidedCut, publishProgress } from "./guided-rough-cut.js";
 import { prepareCaptionOperations } from "./caption-conflict.js";
 import { HeadlessSessionEvidenceLedger } from "./headless-session-evidence.js";
@@ -313,7 +313,7 @@ const timelineSemanticContextQuerySchema = z.object({
   expectedTarget: contextTargetSchema.optional(),
 }).strict();
 const roughCutPlanSchema = mediaIndexQuerySchema.extend({
-  frameReview: frameReviewSchema.optional().describe("With projectId, use indexOnly for metadata, then positions with candidateId and indexId or targetSeconds for images. Follow nextCursor as cursor or resample targetSeconds. Use observation with issued frame bounds, then replan. Preview reviewProposal separately before approval."),
+  frameReview: frameReviewSchema.optional().describe("With projectId, use indexOnly for metadata, then positions with candidateId and indexId or targetSeconds for images. Follow nextCursor as cursor or resample targetSeconds. Use observation or observations with issued frame bounds and original seeks. Resume a batch with batchId and replan. Preview reviewProposal separately before approval."),
   visualReview: z.object({
     mediaIds: z.array(z.string().min(1)).min(1).max(12),
     actions: z.array(z.string().trim().min(1)).min(1).max(12),
@@ -1922,6 +1922,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
 
   const count = z.number().int().nonnegative();
   const roughCutExecutionPlanSchema = z.object({
+    observationDiagnostics: observationDiagnosticsSchema.optional(),
     candidateDiagnostics: z.object({
       inputCount: count, indexedCount: count, filteredCount: count, candidateCount: count,
       rejected: z.object({ audioOnly: count, retrievalOnly: count, noRange: count, duplicate: count,
@@ -3323,7 +3324,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   });
 
   registerValidatedTool(server, "rough-cut.plan", {
-    description: "Plan from analyzed editor or named headless project media. Use frameReview to inspect source images, submit one observation or replan without timeline edits.",
+    description: "Plan from analyzed editor or named headless project media. Use frameReview to inspect source images, submit observation batches or replan without timeline edits.",
     inputSchema: roughCutPlanSchema.meta({ examples: [roughCutPlanSchema.parse({
       projectId: "coffee", frameReview: { mediaId: "camera-1", actions: ["grind", "pour"], indexOnly: true,
         expectedRevision: { id: "registered", sequence: 1, timestamp: "2026-01-01T00:00:00Z" } },

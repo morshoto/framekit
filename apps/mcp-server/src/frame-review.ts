@@ -2,12 +2,26 @@ import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod/v4";
 import { revisionValueSchema } from "./revision-schema.js";
 import { isDeepStrictEqual } from "node:util";
-import { VisualObservationService, validateVisualDiscovery, verifyLocalMediaSource, type RoughCutPlan, type MediaSourceIdentity, type VisualDiscovery } from "@framekit/runtime";
+import { observationActions, VisualObservationService, validateVisualDiscovery, verifyLocalMediaSource, type RoughCutPlan, type MediaSourceIdentity, type VisualDiscovery } from "@framekit/runtime";
 import type { HeadlessProjectWorkflow } from "@framekit/headless-application";
 import { projectSnapshotFromTimelineIr } from "./headless-project-snapshot.js";
 
 const bounds = { pageId: z.string().min(1), sourceDigest: z.string().min(1), frameId: z.string().min(1),
   start: z.number().int().nonnegative(), end: z.number().int().positive() };
+const observation = <T extends z.ZodRawShape>(fields: T) => z.union([
+    z.object({ ...fields, kind: z.literal("interpretation"), label: z.string().trim().min(1).max(120), confidence: z.number().min(0).max(1) }).strict(),
+    z.object({ ...fields, kind: z.literal("unknown"), confidence: z.null() }).strict(),
+  ]);
+const digest = z.string().regex(/^sha256:[a-f0-9]{64}$/);
+export const observationDiagnosticsSchema = z.object({
+  batchId: digest,
+  decisions: z.array(z.object({
+    id: digest, frameId: z.string().min(1).max(128), targetSeconds: z.number().finite().nonnegative().optional(),
+    validation: z.enum(["accepted", "duplicate", "contradiction", "wrong_media", "seek_mismatch", "invalid", "stale"]),
+    decision: z.enum(Object.keys(observationActions) as (keyof typeof observationActions)[]),
+    nextAction: z.enum(Object.values(observationActions)), relatedCandidateIds: z.array(digest).max(1),
+  }).strict()).min(1).max(12),
+}).strict();
 export const frameReviewSchema = z.object({
   expectedRevision: revisionValueSchema, mediaId: z.string().min(1),
   actions: z.array(z.string().trim().min(1).max(120)).min(1).max(100),
@@ -19,10 +33,12 @@ export const frameReviewSchema = z.object({
   ])).min(1).max(12).optional().describe("Retrieve ordered source images by indexOnly candidate or first-video-relative seconds. No semantic analyzer or edit required."),
   cursor: z.uuid().optional().describe("Repeat the same request with nextCursor to continue the issued sampling within 15 minutes."),
   targetSeconds: z.number().finite().nonnegative().optional().describe("Resample the displayed frame at this first-video-relative time."),
-  observation: z.union([
-    z.object({ ...bounds, kind: z.literal("interpretation"), label: z.string().trim().min(1).max(120), confidence: z.number().min(0).max(1) }).strict(),
-    z.object({ ...bounds, kind: z.literal("unknown"), confidence: z.null() }).strict(),
-  ]).optional().describe("Submit one issued frame with its exact half-open ticks, never the containing measurement interval."),
+  observations: z.array(observation({ ...bounds, mediaId: z.string().min(1).optional(),
+    targetSeconds: z.number().finite().nonnegative().optional() })).min(1).max(12).optional()
+    .describe("Submit 1–12 issued frames. Copy each original seek.targetSeconds for direct seeks. Returns batchId and one decision per item."),
+  batchId: digest.optional().describe("With replan=true, resume this batch for the same media and revision, including after restart."),
+  maxShots: z.number().int().min(1).max(12).optional().describe("Optional shot limit for batch submission or replay."),
+  observation: observation(bounds).optional().describe("Submit one issued frame with its exact half-open ticks, never the containing measurement interval."),
   replan: z.literal(true).optional().describe("Review submitted labels without issuing images or editing. Pass reviewProposal to headless.rough-cut.preview."),
 }).strict();
 type FrameRequest = z.output<typeof frameReviewSchema>;
@@ -124,7 +140,7 @@ export class FrameReviews {
       directory, now, targetSeconds: target.targetSeconds,
       load: async () => ({ projectId: target.projectId, revision: target.expectedRevision,
         source: await registeredVideo(this.projects, target, signal), access: { kind: this.host.sharing, reviewerId: "framekit-mcp" } }),
-      discover: async () => pinned ?? this.evidence(target, signal),
+      discover: async (_source, targetSeconds) => pinned ?? this.evidence({ ...target, targetSeconds }, signal),
     });
   }
 
@@ -217,6 +233,17 @@ export class FrameReviews {
   async review(projectId: string, input: FrameRequest, signal: AbortSignal) {
     const { mediaId, expectedRevision, actions, targetSeconds, cursor, observation, replan } = input;
     const target = { projectId, mediaId, expectedRevision, targetSeconds };
+    if (input.observations || input.batchId) {
+      if (cursor || observation || input.positions || input.indexOnly || input.supportsImages !== undefined
+        || targetSeconds !== undefined || Boolean(input.batchId) !== Boolean(replan) || (input.observations && replan)) {
+        throw new Error("VISUAL_INVALID: submit observations alone or use batchId with replan");
+      }
+      const service = this.service(target, signal);
+      const batchId = input.batchId ?? (await service.submitBatch(input.observations!)).batchId;
+      const batch = await service.planBatch(batchId, actions, input.maxShots);
+      return { metadata: await this.plan([target], actions, signal, batch), images: [] };
+    }
+    if (input.maxShots !== undefined) throw new Error("VISUAL_INVALID: maxShots requires a batch");
     if ((input.positions || input.indexOnly) && (observation || replan || targetSeconds !== undefined || (input.positions && (cursor || input.indexOnly)))) {
       throw new Error("VISUAL_INVALID: choose indexOnly with optional cursor or positions alone");
     }
@@ -263,13 +290,14 @@ export class FrameReviews {
         : "Inspect localFile under the state directory's visual-reviews folder. Record unknown when unsure." }, images };
   }
 
-  private async plan(targets: ReviewTarget[], actions: string[], signal: AbortSignal) {
+  private async plan(targets: ReviewTarget[], actions: string[], signal: AbortSignal,
+    batch?: Awaited<ReturnType<VisualObservationService["planBatch"]>>) {
     const { projectId, expectedRevision: revision } = targets[0]!;
     const seen = new Set<string>();
     const candidates: Awaited<ReturnType<VisualObservationService["plan"]>>["shots"] = [];
-    const observations = [];
+    const observations = batch?.observations ?? [];
     let reviewRequired = false;
-    for (const target of targets) {
+    for (const target of batch ? [] : targets) {
       const result = await this.service(target, signal).plan(actions);
       reviewRequired ||= result.reviewRequired;
       observations.push(...result.observations);
@@ -279,7 +307,7 @@ export class FrameReviews {
         seen.add(key);
       }
     }
-    const { shots, missingActions } = matchVisualActions(actions, candidates, shot => shot.observation.label);
+    const { shots, missingActions } = batch ?? matchVisualActions(actions, candidates, shot => shot.observation.label);
     const reviewedDurationSeconds = shots.reduce((sum, { range }) => sum + (range.end - range.start), 0);
     const warnings = ["Labels are interpretations of individual frames. Review timing and explicitly approve a separate preview before editing.",
       "Reviewed duration covers only the selected frames. Matching all actions does not establish the requested cut length."];
@@ -288,15 +316,26 @@ export class FrameReviews {
     if (!isDeepStrictEqual(timeline.revision, revision)) throw new Error("VISUAL_STALE: project changed during planning");
     const recovery = "Review evidence changed. Request a fresh page for the same source and sampling target, then review and resubmit.";
     if (reviewRequired) warnings.push(recovery);
+    const diagnostics = batch && { batchId: batch.batchId, decisions: batch.decisions };
+    const surroundingReview = batch?.decisions.flatMap(item => {
+      if (item.decision !== "insufficient_context") return [];
+      const frame = observations.find(row => row.frameId === item.frameId)!;
+      const centerSeconds = item.targetSeconds ?? frame.start * Number(frame.timebase.value) / Number(frame.timebase.timescale);
+      return [{ id: item.id, tool: "rough-cut.plan", arguments: { projectId, sourceMotion: {
+        expectedRevision: revision, mediaId: frame.mediaId, centerSeconds, radiusSeconds: 0.5,
+      } } }];
+    });
     const reviewProposal = shots.length ? randomUUID() : undefined;
     if (reviewProposal) {
       const plan: RoughCutPlan = { planner: { id: "framekit.rough-cut", version: 1 }, revision,
         query: { capabilities: ["visual"] }, warnings,
+        ...(diagnostics ? { observationDiagnostics: diagnostics } : {}),
         shots: shots.map(({ observation: _observation, ...shot }, index) => ({ ...shot, order: index + 1 })) };
       if (this.proposals.size >= 32) this.proposals.delete(this.proposals.keys().next().value!);
       this.proposals.set(reviewProposal, { projectId, sequenceId: timeline.sequence.id, plan, expires: (this.host.now?.() ?? Date.now()) + 900_000 });
     }
     return { revision, observations, missingActions, warnings, reviewedDurationSeconds, reviewProposal,
+      ...diagnostics, surroundingReview,
       shots: shots.map(({ range, confidence, observation }) => ({ range, confidence, observation })),
       nextAction: reviewRequired ? recovery : reviewProposal ? "Preview reviewProposal with render parameters. No edit is approved."
         : "No confident matching frame. Review further pages, resample targetSeconds or change actions." };

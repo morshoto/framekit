@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { MediaSourceIdentity } from "../domain/media.js";
 import {
-  parseVisualObservation, validateVisualDiscovery,
+  observationActions, type BatchItem, type BatchObservation, type ObservationDecision, parseVisualObservation, validateVisualDiscovery,
   type VisualDiscovery, type VisualObservation, type VisualObservationInput, type VisualObservationTarget,
 } from "../domain/visual-observations.js";
 import { planObservedActions } from "../planning/observed-actions.js";
@@ -63,24 +63,6 @@ async function inspect(options: VisualObservationOptions) {
     slot: (frameId: string) => observationDigest(["observation", sampling, frameId]) };
 }
 
-export const observationActions = {
-  selected: "Review the exact frame before preview. Inspect surrounding motion before extending it.",
-  redundant: "Use a distinct frame or request another take.",
-  excluded: "Check the requested action labels.",
-  budget: "Review the shot limit or reprioritize the requested actions.",
-  insufficient_context: "Review surrounding source motion before interpreting this frame.",
-  contradiction: "Resolve the conflicting interpretation against the original review.",
-  wrong_media: "Use the mediaId that issued this page.",
-  seek_mismatch: "Repeat the original targetSeconds, not the resolved frame time.",
-  stale: "Request fresh evidence for the original media and seek.",
-  invalid: "Copy the exact issued frame identity and half-open ticks.",
-} as const;
-type ObservationDecision = keyof typeof observationActions;
-type BatchObservation = VisualObservationInput & { mediaId?: string; targetSeconds?: number };
-interface BatchItem {
-  id: string; frameId: string; targetSeconds?: number;
-  validation: "accepted" | "duplicate" | "wrong_media" | "seek_mismatch" | "contradiction" | "invalid" | "stale";
-}
 interface BatchReceipt {
   batchId: string; scope: string; mediaId: string; revision: VisualObservationTarget["revision"]; items: BatchItem[];
 }

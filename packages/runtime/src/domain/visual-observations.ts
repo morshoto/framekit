@@ -137,3 +137,30 @@ export function validateVisualDiscovery(source: MediaSourceIdentity, discovery: 
     return { frame, interval: { start, end, frameId, motion, contrast, cut, black, frozen } };
   });
 }
+
+export const observationActions = {
+  selected: "Review the exact frame before preview. Inspect surrounding motion before extending it.",
+  redundant: "Use a distinct frame or request another take.",
+  excluded: "Check the requested action labels.",
+  budget: "Review the shot limit or reprioritize the requested actions.",
+  insufficient_context: "Review surrounding source motion before interpreting this frame.",
+  contradiction: "Resolve the conflicting interpretation against the original review.",
+  wrong_media: "Use the mediaId that issued this page.",
+  seek_mismatch: "Repeat the original targetSeconds, not the resolved frame time.",
+  stale: "Request fresh evidence for the original media and seek.",
+  invalid: "Copy the exact issued frame identity and half-open ticks.",
+} as const;
+export type ObservationDecision = keyof typeof observationActions;
+export type BatchObservation = VisualObservationInput & { mediaId?: string; targetSeconds?: number };
+export interface BatchItem {
+  id: string; frameId: string; targetSeconds?: number;
+  validation: "accepted" | "duplicate" | "wrong_media" | "seek_mismatch" | "contradiction" | "invalid" | "stale";
+}
+export interface ObservationDiagnostics {
+  batchId: string;
+  decisions: (BatchItem & {
+    decision: ObservationDecision;
+    nextAction: typeof observationActions[ObservationDecision];
+    relatedCandidateIds: string[];
+  })[];
+}
