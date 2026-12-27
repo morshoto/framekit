@@ -2,7 +2,7 @@ import { realpath } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod/v4";
-import { assertSourceMediaMatchesApproval, type FinalCutProjectPublishJob } from "@framekit/final-cut";
+import type { FinalCutProjectPublishJob } from "@framekit/final-cut";
 import type { HeadlessRoughCutPublishProof } from "@framekit/headless-application";
 import { deliveryProgress, publishProgress } from "./guided-rough-cut.js";
 import { revisionValueSchema } from "./revision-schema.js";
@@ -70,13 +70,8 @@ export async function inspectResume(options: McpServerOptions, resume: Resume, o
     if (!isDeepStrictEqual(job, await inspectRecord(options, jobId))) return blocked;
     if (proof.delivery && (proof.delivery.mode !== "automatic" || proof.delivery.targetLibraryPath !== targetLibraryPath)) return blocked;
     if (job.state === "verified") {
-      publishProgress(job, jobId);
-      const target = job.createdTarget;
-      if (!target || target.kind !== "editor.project" || ![target.libraryId, target.eventId, target.projectId, target.sequenceId].every(id => id?.trim())
-        || (target.libraryPath && target.libraryPath !== targetLibraryPath && target.libraryPath !== reviewed?.path)
-        || !isDeepStrictEqual(job.result?.sourceTarget, job.sourceTarget)
-        || !proof.sourceMediaDigests.length || !job.result?.sourceMediaIntegrity.unchanged) return blocked;
-      assertSourceMediaMatchesApproval(job.result.sourceMediaIntegrity.digests, proof.sourceMediaDigests);
+      publishProgress(job, jobId, proof);
+      const target = job.createdTarget!;
       return {
         deliveryProgress: deliveryProgress(job, proof), status: "historical" as const, currentTargetVerified: false, reasons: [],
         receipt: { ...resume, createdTarget: target, semanticReadback: job.result!.semanticReadback },

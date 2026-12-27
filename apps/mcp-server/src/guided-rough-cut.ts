@@ -1,7 +1,7 @@
 import { frameReviewSchema, matchVisualActions, registeredVideo, type FrameReviews } from "./frame-review.js";
 import { deliveryGuidance } from "./tools/delivery-guidance.js";
 import { isDeepStrictEqual } from "node:util";
-import { FINAL_CUT_PUBLISH_READBACK_CHECKS, type FinalCutProjectPublishJob } from "@framekit/final-cut";
+import { assertSourceMediaMatchesApproval, FINAL_CUT_PUBLISH_READBACK_CHECKS, type FinalCutProjectPublishJob } from "@framekit/final-cut";
 import { randomUUID } from "node:crypto";
 import { lstat, readdir } from "node:fs/promises";
 import { basename, extname, isAbsolute, join } from "node:path";
@@ -214,10 +214,15 @@ export function publishProgress(job: ProgressJob, expectedJobId: string, proof?:
   if (!job.sourceTransactionId?.startsWith("headless-rough-cut:")) return job;
   const result = job.result;
   const readback = result?.semanticReadback;
+  const target = job.createdTarget;
   const nativeVerified = job.state === "verified";
   if (job.jobId !== expectedJobId || (nativeVerified && (
     !result?.verified || !result.sourceMediaIntegrity?.unchanged
-    || !job.createdTarget?.projectId || !job.createdTarget.sequenceId
+    || !target?.projectId?.trim() || !target.sequenceId?.trim()
+    || (proof && (target.kind !== "editor.project" || !target.libraryId?.trim() || !target.eventId?.trim()))
+    || (target.libraryPath && target.libraryPath !== job.targetLibraryPath && target.libraryPath !== job.handoff?.newLibrary?.path)
+    || !isDeepStrictEqual(result.sourceTarget, job.sourceTarget)
+    || (proof && !proof.sourceMediaDigests.length)
     || !isDeepStrictEqual(job.createdTarget, result.createdTarget)
     || result.sourceTransactionId !== job.sourceTransactionId || result.sourcePath !== job.sourcePath
     || result.targetLibraryPath !== job.targetLibraryPath
@@ -225,6 +230,9 @@ export function publishProgress(job: ProgressJob, expectedJobId: string, proof?:
     || readback.expectedDigest !== readback.observedDigest
     || !FINAL_CUT_PUBLISH_READBACK_CHECKS.every(check => readback.checked?.includes(check))
   ))) throw new Error("FINAL_CUT_PUBLISH_PROOF_INVALID: job or native readback does not match. Do not redispatch.");
+  if (nativeVerified && proof) {
+    assertSourceMediaMatchesApproval(result!.sourceMediaIntegrity.digests, proof.sourceMediaDigests);
+  }
   const evidence = deliveryProgress(job, proof);
   if (job.nextAction === "inspect" && !nativeVerified) {
     return { ...job, deliveryProgress: evidence, nativeVerified, progress: "Native delivery unverified. Recovery inspection required.",
