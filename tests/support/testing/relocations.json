@@ -3463,6 +3463,7 @@
     ],
     "tests/integration/publisher.test.ts": [
       "\"fresh library imports once from an explicitly empty Final Cut session\"",
+      "`visible handoff rechecks activation and readback for ${scenario}`",
       "\"approved opening selects the imported project once\"",
       "\"approved opening preserves the already active project\"",
       "\"approved opening rejects an unrelated active project\"",

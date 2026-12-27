@@ -1046,6 +1046,7 @@ test("fresh handoff waits for approved launch and checks the loaded build before
     assert.deepEqual(calls, []);
     const disconnected = await read({ confirmLaunch: true });
     assert.deepEqual(calls.splice(0), ["host", "launch", "host", "bridge"]);
+    assert.equal(disconnected.launch, "requested-running");
     assert.equal(disconnected.workflowCapabilities.operations.import.reason, "extensionUnavailable");
     connected = true;
     assert.equal((await read()).checks.loadedBuild, "blocked");
@@ -1054,6 +1055,7 @@ test("fresh handoff waits for approved launch and checks the loaded build before
     const empty = await read();
     assert.equal(empty.status, "ready");
     assert.equal(empty.checks.baseline, "empty");
+    assert.equal(empty.launch, "already-running");
     // The publisher independently rechecks alignment immediately before baseline readback.
     assert.deepEqual(calls, ["host", "bridge", "bridge", "baseline"]);
   }, { processMode: "headed", projectPublisher, canonicalRecovery: guard,
@@ -1294,6 +1296,7 @@ test("resume checks durable intent before any native operation", async t => {
       assert.ok(calls.includes("proof"));
       assert.equal(result.status, "historical");
       assert.equal(result.receipt.createdTarget.projectId, "p");
+      assert.deepEqual(result.receipt.handoffEvidence, { import: "verified", open: "observed", readback: "verified" });
       assert.equal(result.createdTarget, undefined);
       assert.equal(result.currentTargetVerified, false);
       assert.equal(result.deliveryGuidance.nextAction, "none");

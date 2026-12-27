@@ -449,6 +449,8 @@ test("opening preflight propagates denied permissions and unexpected dialogs wit
   await opener.open({ libraryPath: "/tmp/Library.fcpbundle", libraryId: "library-1", eventId: "event-1",
     projectName: "Project", projectId: "project-1", sequenceId: "sequence-1" });
   assert.deepEqual(calls.at(-1), ["open", "Library", "Event", "Project"]);
+  await opener.assertForeground!();
+  assert.deepEqual(calls.at(-1), ["foreground"]);
 });
 
 test("a matching project in the wrong event cannot satisfy the approved import", async () => {
