@@ -3,7 +3,7 @@ import type { CallToolResult } from "@modelcontextprotocol/server";
 
 type Job = Partial<Omit<FinalCutProjectPublishJob, "nextAction" | "handoff" | "reconciliation" | "delivery">> & {
   nextAction?: FinalCutProjectPublishJob["nextAction"] | "inspect";
-  handoff?: { automaticOpening?: boolean };
+  handoff?: { automaticOpening?: boolean; newLibrary?: { path: string } };
   reconciliation?: Pick<NonNullable<FinalCutProjectPublishJob["reconciliation"]>, "outcome">;
   delivery?: { status: string };
   recoveryReservation?: unknown;
@@ -25,19 +25,39 @@ export function withDelivery(result: CallToolResult, guidance?: DeliveryGuidance
 // Only the guarded, read-only preflight can establish this from a thrown error.
 export class PublishPreflightError extends Error {}
 
+function dispatchAcknowledged(job: Job) {
+  return job.delivery?.status === "dispatched" || job.reconciliation?.outcome === "acknowledged";
+}
+
+export function observedHandoff(job: Job) {
+  const acknowledged = dispatchAcknowledged(job);
+  const nativeVerified = job.state === "verified";
+  const observed = job.observedTarget;
+  const opened = acknowledged && observed?.projectId?.trim() && observed.sequenceId?.trim()
+    && observed.libraryId?.trim() && observed.eventId?.trim()
+    && observed.libraryPath && (observed.libraryPath === job.targetLibraryPath || observed.libraryPath === job.handoff?.newLibrary?.path);
+  const stale = opened && ["PUBLISH_OBSERVED_TARGET_CHANGED", "FINAL_CUT_PUBLISH_TARGET_MISMATCH",
+    "FINAL_CUT_PUBLISH_READBACK_TARGET_MISMATCH"].includes(job.error?.code ?? "");
+  return {
+    import: nativeVerified ? "verified" : opened && !stale ? "observed" : acknowledged ? "dispatched" : "unverified",
+    open: stale ? "stale" : nativeVerified || opened ? "observed" : "unverified",
+    readback: nativeVerified ? "verified" : "unverified",
+  };
+}
+
 export function deliveryGuidance(job: Job, code = job.error?.code): DeliveryGuidance {
   const reference = job.jobId ? { jobId: job.jobId } : {};
   if (job.state === "verified") return { ...reference, phase: "verification", dispatchCertainty: "verified",
     nextAction: "none", retryScope: "none", verificationRequired: false };
   const outcome = job.reconciliation?.outcome;
-  const acknowledged = job.delivery?.status === "dispatched" || outcome === "acknowledged";
+  const acknowledged = dispatchAcknowledged(job);
   const rejected = outcome === "pre-dispatch-rejected" && !acknowledged && !job.dispatchError
     && !job.recoveryReservation && job.nextAction !== "inspect"
     && (job.state === "awaiting-final-cut" || job.state === "failed");
   const retry = rejected && job.state === "awaiting-final-cut" && job.nextAction === "retry" && job.retryable;
-  const unopened = acknowledged && job.handoff?.automaticOpening && !job.observedTarget;
+  const unopened = job.handoff?.automaticOpening && observedHandoff(job).open !== "observed";
   const dialog = code === "FINAL_CUT_IMPORT_BLOCKED";
-  const opening = unopened || code?.startsWith("FINAL_CUT_PUBLISH_OPEN_");
+  const opening = (acknowledged && unopened) || code?.startsWith("FINAL_CUT_PUBLISH_OPEN_");
   const verify = job.state === "verification-pending" && job.nextAction === "confirm-verification"
     && !unopened && code !== "PUBLISH_EVIDENCE_UNAVAILABLE";
   return {

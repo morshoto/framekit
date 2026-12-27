@@ -1,5 +1,5 @@
 import { editorialPolicy, policyFrom, frameReviewSchema, matchVisualActions, registeredVideo, type FrameReviews } from "./frame-review.js";
-import { deliveryGuidance } from "./tools/delivery-guidance.js";
+import { deliveryGuidance, observedHandoff } from "./tools/delivery-guidance.js";
 import { isDeepStrictEqual } from "node:util";
 import { assertSourceMediaMatchesApproval, FINAL_CUT_PUBLISH_READBACK_CHECKS, type FinalCutProjectPublishJob } from "@framekit/final-cut";
 import { randomUUID } from "node:crypto";
@@ -195,22 +195,6 @@ export async function prepareGuidedCut(input: z.output<typeof guidedSchema>, pro
 type ProgressJob = Omit<FinalCutProjectPublishJob, "nextAction"> & {
   nextAction: FinalCutProjectPublishJob["nextAction"] | "inspect";
 };
-
-function observedHandoff(job: ProgressJob) {
-  const guidance = deliveryGuidance(job);
-  const nativeVerified = job.state === "verified";
-  const observed = job.observedTarget;
-  const opened = guidance.dispatchCertainty === "acknowledged" && observed?.projectId?.trim() && observed.sequenceId?.trim()
-    && observed.libraryId?.trim() && observed.eventId?.trim()
-    && observed.libraryPath && (observed.libraryPath === job.targetLibraryPath || observed.libraryPath === job.handoff?.newLibrary?.path);
-  const stale = opened && ["PUBLISH_OBSERVED_TARGET_CHANGED", "FINAL_CUT_PUBLISH_TARGET_MISMATCH",
-    "FINAL_CUT_PUBLISH_READBACK_TARGET_MISMATCH"].includes(job.error?.code ?? "");
-  return {
-    import: nativeVerified ? "verified" : opened && !stale ? "observed" : guidance.dispatchCertainty === "acknowledged" ? "dispatched" : "unverified",
-    open: stale ? "stale" : nativeVerified || opened ? "observed" : "unverified",
-    readback: nativeVerified ? "verified" : "unverified",
-  };
-}
 
 export function deliveryProgress(job: ProgressJob, proof?: HeadlessRoughCutPublishProof) {
   const opened = observedHandoff(job).open === "observed";

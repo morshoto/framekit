@@ -1,7 +1,7 @@
 import { selectDelivery, reviewedDelivery, completedDelivery } from "./guided-delivery.js";
 import { deliveryInput, deliveryResolver, type DeliveryOptions } from "./delivery-preference.js";
 import { inspectRecord, inspectResume, inspectionOnly, resumeReference, resumeSchema, sameStoredJob } from "./publish-resume.js";
-import { deliveryGuidance, PublishPreflightError, readinessGuidance, withDelivery, type DeliveryGuidance } from "./tools/delivery-guidance.js";
+import { deliveryGuidance, observedHandoff, PublishPreflightError, readinessGuidance, withDelivery, type DeliveryGuidance } from "./tools/delivery-guidance.js";
 import { localCapabilities, step } from "./workflow-capabilities.js";
 import { inspectHandoffHost, freshProjectReadiness, passiveWorkflow, recoveryBlocked } from "./fresh-project-readiness.js";
 import { revisionValueSchema } from "./revision-schema.js";
@@ -4413,7 +4413,7 @@ function retainedPublishGuidance(job: object, reservationId: string | undefined,
     const message = result.error.message.replace(/; (?:retry this job|bring Final Cut Pro to the front and retry this job|retain this job and resume verification).*$/i, "");
     result.error = { ...result.error, message };
   }
-  const unopened = result.handoff?.automaticOpening && result.delivery && !result.observedTarget;
+  const unopened = result.handoff?.automaticOpening && observedHandoff(result).open !== "observed";
   const nextAction = result.state === "verified" ? "none"
     : result.state === "verification-pending" && canVerify && !unopened ? "confirm-verification" : "inspect";
   return {
