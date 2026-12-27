@@ -809,6 +809,7 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
       titleFont = { renderer: capabilities.renderer, digest: capabilities.titleFontDigest!, face: capabilities.titleFontFace };
       if (request.fcpxml) fcpxml = compileTimelineIrToFcpxml(preview.after.timeline, {
         target: request.fcpxml.target,
+        sequenceDimensions: request.render,
         basicTitleFont: { ...titleFont.face, digest: titleFont.digest },
       });
     }
@@ -895,6 +896,7 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
       if (!approval.titleFont?.face) throw new Error("HEADLESS_ROUGH_CUT_PLAN_MISMATCH: title font is not bound to the preview");
       if (request.fcpxml) fcpxml = compileTimelineIrToFcpxml(preview.after.timeline, {
         target: request.fcpxml.target,
+        sequenceDimensions: request.render,
         basicTitleFont: { ...approval.titleFont.face, digest: approval.titleFont.digest },
       });
     }
@@ -1525,7 +1527,10 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
       after: { ...rawPreview.after, timeline: canonicalTimeline },
     };
     await this.verifyDissolveMetadata(canonicalTimeline);
-    const fcpxml = request.fcpxml ? compileTimelineIrToFcpxml(canonicalTimeline, { target: request.fcpxml.target }) : undefined;
+    const fcpxml = request.fcpxml ? compileTimelineIrToFcpxml(canonicalTimeline, {
+      target: request.fcpxml.target,
+      sequenceDimensions: request.render,
+    }) : undefined;
     return { preview, fcpxml };
   }
 
