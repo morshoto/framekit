@@ -3208,6 +3208,7 @@ for (const outcome of [...automaticImports, "receipt-failure", "cleanup-failure"
     }
     assert.equal(first.state, "awaiting-user");
     assert.deepEqual(first.assistance.destination, handoff.newLibrary);
+    if (resumed) assert.deepEqual(first.handoffEvidence, { import: "dispatched", open: "unverified", readback: "unverified" });
     assert.equal(first.assistance.step, "save-reviewed-library");
     if (resumed) {
       const { canonicalRevision, sourceMediaDigests, targetLibraryUid, ...intent } = proof;
@@ -3236,6 +3237,7 @@ for (const outcome of [...automaticImports, "receipt-failure", "cleanup-failure"
         const historical = await check(session);
         assert.equal(historical.status, "historical");
         assert.equal(historical.receipt.assisted, true);
+        assert.deepEqual(historical.receipt.handoffEvidence, { import: "verified", open: "observed", readback: "verified" });
         assert.equal(historical.currentTargetVerified, false);
         assert.equal(historical.assistance, undefined);
         assert.equal(historical.next, undefined);
