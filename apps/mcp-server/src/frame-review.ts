@@ -8,7 +8,12 @@ import { projectSnapshotFromTimelineIr } from "./headless-project-snapshot.js";
 
 const bounds = { pageId: z.string().min(1), sourceDigest: z.string().min(1), frameId: z.string().min(1),
   start: z.number().int().nonnegative(), end: z.number().int().positive() };
-const conflicts = [["cursor", "observation"], ["cursor", "replan"], ["observation", "replan"]] as const;
+const conflicts = [
+  ["cursor", "observation"], ["cursor", "replan"], ["observation", "replan"],
+  ["indexOnly", "targetSeconds"], ["indexOnly", "observation"], ["indexOnly", "replan"],
+  ["positions", "indexOnly"], ["positions", "cursor"], ["positions", "targetSeconds"],
+  ["positions", "observation"], ["positions", "replan"],
+] as const;
 export const frameReviewSchema = z.object({
   expectedRevision: revisionValueSchema, mediaId: z.string().min(1),
   actions: z.array(z.string().trim().min(1).max(120)).min(1).max(100),
@@ -31,7 +36,13 @@ export const frameReviewSchema = z.object({
       context.addIssue({ code: "custom", path: [first], message: `omit ${second} or send it separately` });
     }
   }
-}).meta({ not: { anyOf: conflicts.map(pair => ({ required: [...pair] })) } });
+  if (input.supportsImages === false && !input.positions) {
+    context.addIssue({ code: "custom", path: ["supportsImages"], message: "requires positions" });
+  }
+}).meta({
+  not: { anyOf: conflicts.map(pair => ({ required: [...pair] })) },
+  if: { required: ["supportsImages"] }, then: { required: ["positions"] },
+});
 type FrameRequest = z.output<typeof frameReviewSchema>;
 
 type Evidence = VisualDiscovery & { limitations: string[] };
