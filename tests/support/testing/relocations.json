@@ -3083,6 +3083,7 @@
       "\"English and Japanese examples distinguish source offers and editing outputs\""
     ],
     "tests/integration/connection.test.ts": [
+      "\"handoff launch only opens an installed stopped host and skips extension setup\"",
       "\"background reconnect checks recovery before probing the bridge\""
     ],
     "tests/integration/editor-first-routing.test.ts": [
@@ -3123,6 +3124,8 @@
       "\"publisher reports lost verification response without allowing redispatch\""
     ],
     "tests/integration/runtime-alignment.test.ts": [
+      "\"fresh handoff waits for approved launch and checks the loaded build before baseline\"",
+      "\"launch reports a newly locked console or retained operation before probing the bridge\"",
       "\"headed handoff reports a stale bridge before reservation and resumes the same job\"",
       "\"handoff readiness rejects incomplete, substituted or mutable native identity before exposing a target\"",
       "\"fresh project readiness explains each gate without disclosing paths or dispatching\"",

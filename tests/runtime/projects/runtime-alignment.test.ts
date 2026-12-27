@@ -1062,6 +1062,33 @@ test("fresh handoff waits for approved launch and checks the loaded build before
   });
 });
 
+test("launch reports a newly locked console or retained operation before probing the bridge", async t => {
+  const directory = await mkdtemp(join(os.tmpdir(), "framekit-launch-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  for (const blocker of ["console", "retainedOperation"]) {
+    const guard = new FileCanonicalRecoveryGuard(join(directory, blocker));
+    const runtime = metadataOnlyRuntime();
+    const calls: string[] = [];
+    runtime.inspectEditor = async () => { calls.push("bridge"); throw new Error(); };
+    await withClient(runtime, async client => {
+      const response = await client.callTool({ name: "connection.status", arguments: {
+        operation: "createFreshProject", targetLibraryPath: join(directory, "new.fcpbundle"), confirmLaunch: true,
+      } });
+      const result = JSON.parse(textFrom(response)).nativeHandoffReadiness;
+      assert.deepEqual(calls, ["host", "launch"]);
+      assert.equal(result.checks[blocker], "blocked");
+      assert.equal(result.workflowCapabilities.operations.import.reason, blocker);
+    }, { processMode: "headed", canonicalRecovery: guard,
+      inspectConsole: async () => blocker === "console" && calls.includes("launch") ? "locked" : "unlocked",
+      inspectHost: async () => { calls.push("host"); return "stopped"; },
+      launchHost: async () => {
+        calls.push("launch");
+        if (blocker === "retainedOperation") await guard.beginNative("native.searchmedia");
+      },
+    });
+  }
+});
+
 test("fresh project readiness explains each gate without disclosing paths or dispatching", async (t) => {
   const directory = await mkdtemp(join(os.tmpdir(), "framekit-private-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
