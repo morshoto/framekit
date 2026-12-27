@@ -1,5 +1,5 @@
 {/* 出荷される MCP ツールスキーマと CLI コマンド定義から自動生成されています。更新するには `pnpm run docs:generate-reference` を実行してください。 */}
-{/* English SHA-256: c17eac6ecc557b8dad03ca9583b7a1bfa0b7696365998839d0eb290a14df2d31 */}
+{/* English SHA-256: c93af70f11ab09a768a509746019d1ef8b505a7b3d0f0af3a18f86f503127c3e */}
 
 ## 利用可能な機能を調べる
 
@@ -3608,13 +3608,13 @@ Preview a deterministic rough cut with capability and revision checks before exe
 
 ### `rough-cut.plan`
 
-Choose indexed search, projectId with visualReview for semantic labels, or projectId with frameReview for source images. Signal analysis does not establish semantic labels. Repeat the original targetSeconds when submitting an observation. Replan and preview reviewProposal before approval.
+Choose indexed search, projectId with visualReview for semantic labels, or projectId with frameReview for source images and observation batches. Signal analysis does not establish semantic labels. Repeat the original targetSeconds when submitting an observation. Replan and preview reviewProposal before approval.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
 | `projectId` | `string` | いいえ | — |
 | `sourceMotion` | `object` | いいえ | With projectId, review a registered mediaId at centerSeconds from first video PTS, radiusSeconds up to 1 and expectedRevision. Returns ordered stills and separate local playback availability. |
-| `frameReview` | `object` | いいえ | Use indexOnly for metadata, then positions with candidateId and indexId or targetSeconds for images. Follow nextCursor as cursor or resample targetSeconds. Use observation with issued frame bounds, then replan. Preview reviewProposal separately before approval. |
+| `frameReview` | `object` | いいえ | Use indexOnly for metadata, then positions with candidateId and indexId or targetSeconds for images. Follow nextCursor as cursor or resample targetSeconds. Use observation or observations with issued frame bounds and original seeks. Resume a batch with batchId and replan. Preview reviewProposal separately before approval. |
 | `visualReview` | `object` | いいえ | With projectId, rank timed visual labels on registered video. Pass the returned plan to headless.rough-cut.preview for frames. Select source frames with an exclusive endFrame. |
 | `query` | `string` | いいえ | — |
 | `subject` | `string` | いいえ | — |

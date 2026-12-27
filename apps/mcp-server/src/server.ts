@@ -5,7 +5,7 @@ import { localCapabilities } from "./workflow-capabilities.js";
 import { inspectHandoffHost, freshProjectReadiness, passiveWorkflow, recoveryBlocked } from "./fresh-project-readiness.js";
 import { revisionValueSchema } from "./revision-schema.js";
 import { renderMotionSchema, reviewMotion, sourceMotionSchema } from "./motion-review.js";
-import { frameReviewSchema, FrameReviews, type ReviewHost } from "./frame-review.js";
+import { observationDiagnosticsSchema, frameReviewSchema, FrameReviews, type ReviewHost } from "./frame-review.js";
 import { guidedSchema, prepareGuidedCut, publishProgress } from "./guided-rough-cut.js";
 import { prepareCaptionOperations } from "./caption-conflict.js";
 import { HeadlessSessionEvidenceLedger } from "./headless-session-evidence.js";
@@ -325,7 +325,7 @@ const roughCutPlanSchema = z.union([
   }),
   z.strictObject({
     projectId: reviewProject,
-    frameReview: frameReviewSchema.describe("Use indexOnly for metadata, then positions with candidateId and indexId or targetSeconds for images. Follow nextCursor as cursor or resample targetSeconds. Use observation with issued frame bounds, then replan. Preview reviewProposal separately before approval."),
+    frameReview: frameReviewSchema.describe("Use indexOnly for metadata, then positions with candidateId and indexId or targetSeconds for images. Follow nextCursor as cursor or resample targetSeconds. Use observation or observations with issued frame bounds and original seeks. Resume a batch with batchId and replan. Preview reviewProposal separately before approval."),
   }),
   z.strictObject({
     projectId: reviewProject,
@@ -1974,6 +1974,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   const count = z.number().int().nonnegative();
   const outcome = z.enum(analysisOutcomes);
   const roughCutExecutionPlanSchema = z.object({
+    observationDiagnostics: observationDiagnosticsSchema.optional(),
     diagnostics: z.object({
       counts: z.object({ input: count, indexed: count, filtered: count, candidates: count }).strict(),
       cause: z.enum(["wrong_context", "unsupported_media", "stale_evidence", "no_query_matches", "no_ranges"]),
@@ -3402,7 +3403,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   });
 
   registerValidatedTool(server, "rough-cut.plan", {
-    description: "Choose indexed search, projectId with visualReview for semantic labels, or projectId with frameReview for source images. Signal analysis does not establish semantic labels. Repeat the original targetSeconds when submitting an observation. Replan and preview reviewProposal before approval.",
+    description: "Choose indexed search, projectId with visualReview for semantic labels, or projectId with frameReview for source images and observation batches. Signal analysis does not establish semantic labels. Repeat the original targetSeconds when submitting an observation. Replan and preview reviewProposal before approval.",
     modeKeys: ["frameReview", "visualReview"],
     inputSchema: roughCutPlanSchema.meta({ examples: [
       { projectId: "coffee", frameReview: { mediaId: "camera-1", actions: ["grind", "pour"],
