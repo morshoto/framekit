@@ -77,6 +77,7 @@ test("installed discovery validates exclusive preview, review and destination mo
   const cut = "headless.rough-cut.preview";
   const plan = "rough-cut.plan";
   const status = "connection.status";
+  const delivery = "connection.delivery";
   const valid = (name: string) => validator.getValidator(schema(name));
   assert.deepEqual((schema(cut).anyOf as { required: string[] }[]).map(mode => mode.required), [
     ["guided"], ["projectId", "sequenceId", "plan", "render"], ["render", "reviewProposal"], ["storyboardCursor"],
@@ -93,6 +94,9 @@ test("installed discovery validates exclusive preview, review and destination mo
     [plan, { frameReview: base }, /projectId/],
     [plan, { projectId, frameReview: base, query: "pour" }, /query/],
     [plan, { projectId, frameReview: { ...base, cursor: crypto.randomUUID(), replan: true } }, /cursor/],
+    [delivery, { action: "reset", destination: "mp4" }, /destination/],
+    [delivery, { action: "inspect", remember: true }, /remember/],
+    [delivery, { action: "change", destination: "unknown", remember: true }, /destination/],
     [status, { resume: { jobId: "missing" }, workflow: {} }, /sourceTransactionId/],
     [status, { runtimeOnly: true, operation: "createFreshProject" }, /operation/],
   ];
@@ -101,7 +105,11 @@ test("installed discovery validates exclusive preview, review and destination mo
     await assert.rejects(call(name, args), field);
   }
   assert.deepEqual(await call("headless.project.list", {}), before);
-  for (const name of [cut, plan, status]) {
+  const choice = await call(delivery, { destination: "mp4" });
+  assert.equal(choice.advisory, true);
+  assert.equal(choice.destination, "mp4");
+  assert.equal(choice.savedDestination, undefined);
+  for (const name of [cut, plan, status, delivery]) {
     const examples = schema(name).examples as Record<string, unknown>[];
     assert.ok(examples?.length, name);
     for (const example of examples) assert.ok(valid(name)(example).valid, name);
