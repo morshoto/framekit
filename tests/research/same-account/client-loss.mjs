@@ -52,15 +52,25 @@ export async function recoveryTrial(worker, route, fault, mode = 'service', chan
     if (durable) assert.equal(command('approve', approved), 'approved');
     const child = spawn(worker, [mode, 'run', requested, fault], { cwd: root, timeout: 15000 });
     const done = once(child, 'close');
-    const [first] = await once(child.stdout, 'data');
-    const claim = first.toString().trim();
-    assert.equal(claim, change ? 'blocked' : 'claimed');
-    if (fault === 'duplicate') assert.equal(command('run'), 'blocked');
-    child.stdin.end(fault === 'disconnect' || change ? undefined : 'continue\n');
-    const [code, signal] = await done;
-    assert.equal(signal, null);
-    assert.equal(code, mode !== 'service' && fault === 'disconnect' ? 71 :
-      fault === 'before' ? 72 : fault === 'after' ? 73 : 0);
+    let claim;
+    try {
+      const [first] = await Promise.race([
+        once(child.stdout, 'data'),
+        done.then(([code, signal]) => { throw Error('Worker closed before claim: ' + (signal ?? code)); }),
+      ]);
+      claim = first.toString().trim();
+      assert.equal(claim, change ? 'blocked' : 'claimed');
+      if (fault === 'duplicate') assert.equal(command('run'), 'blocked');
+      child.stdin.end(fault === 'disconnect' || change ? undefined : 'continue\n');
+      const [code, signal] = await done;
+      assert.equal(signal, null);
+      assert.equal(code, mode !== 'service' && fault === 'disconnect' ? 71 :
+        fault === 'before' ? 72 : fault === 'after' ? 73 : 0);
+    } finally {
+      // EOF would allow the service to continue. Stop only this trial's child.
+      if (child.exitCode === null && child.signalCode === null) child.kill();
+      await done;
+    }
 
     const receiver = makeReceiver(original.destination, original.revision);
     const events = () => readFileSync(queue, 'utf8').split('\n').filter(Boolean);
