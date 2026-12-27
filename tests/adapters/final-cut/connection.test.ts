@@ -659,6 +659,9 @@ test("handoff launch only opens an installed stopped host and skips extension se
     await unavailable.launchHost();
     assert.deepEqual(calls, []);
   }
+  const slow = new FinalCutConnectionManager({ ...options, launchFinalCut: async () => { calls.push("open"); } });
+  await Promise.all([slow.launchHost(), slow.launchHost()]);
+  assert.deepEqual(calls.splice(0), ["open"]);
   await manager.launchHost();
   assert.equal(await manager.inspectHost(), "running");
   await manager.launchHost();
