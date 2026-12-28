@@ -2,6 +2,8 @@
 
 This directory is isolated research, not a production receiver and not evidence that Final Cut sent a callback. Never install a custom destination, launch Final Cut, send it Apple Events, or alter its libraries or existing reservation as part of these tests.
 
+The synthetic XML inspector compares the original byte digest independently of strict UTF-8 syntax checks. It accepts a plain `<!DOCTYPE fcpxml>`. More complex declarations, including internal subsets and external DTDs, return `wellFormedFcpxml: null` and `unsupported: 'dtd'` without resolving entities. This check does not validate the Final Cut schema.
+
 From this worktree after dependency installation:
 
 ```sh
