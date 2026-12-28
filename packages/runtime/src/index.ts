@@ -63,3 +63,4 @@ export * from "./domain/visual-observations.js";
 export * from "./application/visual-observation-service.js";
 
 export { selectObservedTakes } from "./planning/observed-actions.js";
+export * from "./application/scenes.js";
