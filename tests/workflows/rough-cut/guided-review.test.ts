@@ -1242,3 +1242,33 @@ test("explicit guided actions use one ordered take each without a duration polic
   assert.deepEqual(result.plan.shots.map((shot: any) => shot.range.start), [58, 20]);
   assert.deepEqual(result.actionCoverage.map((row: any) => row.shotOrder), [1, 2]);
 });
+
+test("bounded context handoff carries the batch shot limit alongside the requested duration", async t => {
+  const { review, call } = await fresh(t);
+  const { pageId, sourceDigest, frames } = await review();
+  const { id: frameId, start, end } = frames[0];
+  const result = await review({ maxShots: 1, policy: { targetSeconds: 2 }, observations: [
+    { pageId, sourceDigest, frameId, start, end, kind: "unknown", confidence: null },
+  ] });
+  const { tool, arguments: args } = result.contextReview;
+  assert.deepEqual(args.frameReview.policy, { targetSeconds: 2, maxShots: 1 });
+  assert.ok((await call(tool, args)).candidates.length);
+});
+
+test("fallback cannot confirm two actions from overlapping source time", async t => {
+  const { prepareGuidedCut } = await import("../../../apps/mcp-server/src/guided-rough-cut.js");
+  const { HeadlessProjectService } = await import("@framekit/headless-application");
+  const { source, dir } = await freshSession(t);
+  const projects = new HeadlessProjectService({ mediaProbe: new FfmpegMediaMetadataProbe(), directory: join(dir, "projects") });
+  const runtime = {
+    understandMediaInProject: async () => ({ analysis: [] }),
+    planRoughCutInProject: async (_request: unknown, snapshot: any) => ({ shots: [0, 1].map(start => ({
+      sourceIdentity: snapshot.media[0], range: { start, end: start + 2 }, visualEvidence: { label: "mark", confidence: 0.9 },
+    })) }),
+  } as unknown as Parameters<typeof prepareGuidedCut>[2];
+  const result = await prepareGuidedCut({ name: "Fallback", brief: "mark twice", actions: ["mark", "mark"],
+    sources: [source], fps: 10, width: 96, height: 64, videoPath: join(dir, "out.mp4"), xmlPath: join(dir, "out.fcpxml") },
+    projects, runtime, new AbortController().signal);
+  assert.ok("selection" in result);
+  assert.deepEqual(result.selection.actionCoverage.map(row => row.status), ["supported", "ambiguous"]);
+});

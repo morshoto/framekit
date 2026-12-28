@@ -141,3 +141,21 @@ test("one matching take cannot support two requested occurrences", () => {
   assert.deepEqual(result.actionCoverage.map(row => row.status), ["supported", "ambiguous"]);
   assert.equal(result.actionCoverage[1]?.shotOrder, undefined);
 });
+
+test("omitted actions do not interrupt otherwise contiguous playback", () => {
+  const actions = ["open", "credit", "close"];
+  const inputs = inputsFor({ brief: "Skip credits", actions, target: 2, optional: [],
+    sources: [[["open", 0, 1], ["open", 4, 5], ["close", 5, 6]]] });
+  const result = planVisualReview(inputs, revision, actions, undefined, { excludedLabels: ["credit"] });
+  assert.deepEqual(result.plan.shots.map(shot => shot.range.start), [4, 5]);
+});
+
+test("mixed-case repeated plan labels replay against their original candidates", () => {
+  const actions = ["Mark", "mark"];
+  const inputs = inputsFor({ brief: "Repeat", actions, target: 2, optional: [],
+    sources: [[["mark", 0, 1], ["mark", 4, 5]]] });
+  const first = planVisualReview(inputs, revision, actions);
+  const selections = first.candidates.map((take, i) => ({ ...take, action: first.plan.shots[i]!.matchedProperties[0]! }));
+  const replay = planVisualReview(inputs, revision, actions, selections);
+  assert.deepEqual(replay.plan.shots.map(shot => shot.range), first.plan.shots.map(shot => shot.range));
+});
