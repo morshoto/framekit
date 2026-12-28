@@ -64,7 +64,7 @@ export const frameReviewSchema = z.object({
   positions: z.array(z.union([
     z.object({ candidateId: z.string().min(1), indexId: z.string().length(64) }).strict(),
     z.object({ targetSeconds: z.number().finite().nonnegative() }).strict(),
-  ])).min(1).max(12).optional().describe("Retrieve 1–12 distinct ordered source images by indexOnly candidate or first-video-relative seconds. No semantic analyzer or edit required."),
+  ])).min(1).max(12).meta({ uniqueItems: true }).optional().describe("Retrieve 1–12 distinct ordered source images by indexOnly candidate or first-video-relative seconds. No semantic analyzer or edit required."),
   cursor: z.uuid().optional().describe("Repeat the same request with nextCursor to continue the issued sampling within 15 minutes."),
   targetSeconds: z.number().finite().nonnegative().optional().describe("Seek in seconds relative to the first video frame. Repeat this exact value with cursor or observation, even when the decoded frame starts earlier."),
   observations: z.array(observation({ ...bounds, pageId: digest, frameId: digest, sourceDigest: z.string().regex(/^[a-f0-9]{64}$/),
