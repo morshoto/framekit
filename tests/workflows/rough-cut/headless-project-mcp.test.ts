@@ -7159,3 +7159,103 @@ test("narration B-roll previews delayed action and preserves decoded dialogue th
   const undone = await call("headless.edit.undo", { projectId, sequenceId, expectedRevision: applied.after.timeline.revision, undoId: applied.undoId });
   assert.deepEqual(undone.project.timeline.sequence, annotated.after.timeline.sequence);
 });
+
+test("reference treatments render only approved project frames and audio for slow and fast references", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-reference-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const state = join(directory, "state");
+  const connect = (sharing: string) => connectProductionClient(dirname(fileURLToPath(import.meta.url)), {
+    ...Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined)),
+    FRAMEKIT_EDITOR: "final-cut-live", FRAMEKIT_AUTO_CONNECT: "0", FRAMEKIT_FINAL_CUT_HEADLESS: "1",
+    FRAMEKIT_FINAL_CUT_NATIVE_WRITES: "0", FRAMEKIT_FINAL_CUT_SOCKET: join(directory, "missing.sock"),
+    FRAMEKIT_STATE_DIR: state, FRAMEKIT_VISUAL_REVIEW: sharing, FRAMEKIT_VISUAL_ANALYZER: "",
+  });
+  const { client } = await connect("agent");
+  t.after(() => client.close());
+  const call = async (name: string, args: Record<string, unknown>) => {
+    const response = await client.callTool({ name, arguments: args });
+    if (response.isError) throw new Error(toolErrorText(response));
+    return payload(response);
+  };
+  const ffmpeg = process.env.FFMPEG_BIN || "ffmpeg";
+  const make = async (file: string, color: string, filter: string, frequency: number) => {
+    const path = join(directory, file + ".mp4");
+    await execFileAsync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "color=" + color + ":s=160x90:r=30:d=8",
+      "-f", "lavfi", "-i", "sine=frequency=" + frequency + ":sample_rate=48000:duration=8",
+      "-vf", filter, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", path]);
+    return { path, sha256: createHash("sha256").update(await readFile(path)).digest("hex"), authorized: true };
+  };
+  const source = await make("project", "red", "drawbox=color=blue:t=fill:enable='gte(t,4)'", 440);
+  const ref = (seconds: number) => make("ref-" + seconds, "black",
+    `drawbox=color=white:t=fill:enable='lt(mod(t,${seconds * 2}),${seconds})'`, 1760);
+  const slow = await ref(2);
+  const fast = await ref(0.5);
+  for (const [index, reference] of [slow, slow, fast, fast].entries()) {
+    const timeline = emptyTimeline();
+    const projectId = timeline.project.id = "reference-" + index;
+    const sequenceId = timeline.sequence.id;
+    const created = await call("headless.project.create", { timeline });
+    const { project, resource } = await call("headless.media.register", { projectId, sourcePath: source.path, expectedRevision: created.timeline.revision });
+    const target = { projectId, sequenceId, expectedRevision: project.timeline.revision };
+    const none = { kind: "no-preference" };
+    const brief = { schemaVersion: 1, id: "coffee", version: 1, purpose: { kind: "specified", value: "instruction" },
+      audience: none, speechPolicy: none, musicPolicy: none, captionPolicy: none, reviewPrompts: [], inferences: [],
+      aspectRatio: "16:9", theme: "recipe", visualDirection: "clear", requiredContent: ["grind", "pour"], excludedContent: [],
+      durationSeconds: { min: 1, max: 8 }, sourceCoverage: ["grind", "pour"].map((requirement, i) => ({
+        requirement, sourceId: resource.id, sourceDigest: resource.sourceDigest, start: i * 4, end: i * 4 + 4,
+      })) };
+    const draft = await call("headless.brief.create", { ...target, brief: { ...brief, sourceCoverage: brief.sourceCoverage.slice(0, 1) } });
+    const compare = (expectedDigest: string, overrides = {}) => call("headless.brief.compare-treatments", {
+      ...target, reference, expectedDigest, ...overrides });
+    await assert.rejects(compare(draft.record.digest), /TREATMENT_UNAVAILABLE/);
+    const { record } = await call("headless.brief.revise", { ...target, expectedDigest: draft.record.digest, brief });
+    await call("headless.brief.accept", { ...target, expectedDigest: record.digest, confirmed: true });
+    if (!index) {
+      await assert.rejects(compare(record.digest, { expectedRevision: created.timeline.revision }), /STALE_CONTEXT/);
+      await assert.rejects(compare(draft.record.digest), /STALE_BRIEF/);
+      await assert.rejects(compare(record.digest, { reference: source }), /REFERENCE_OVERLAP/);
+      await assert.rejects(compare(record.digest, { reference: { ...reference, authorized: false } }));
+      await assert.rejects(compare(record.digest, { reference: { ...reference, sha256: "0".repeat(64) } }), /MEDIA_CHANGED|digest/);
+    }
+    const result = await compare(record.digest);
+    assert.deepEqual(result.binding.revision, target.expectedRevision);
+    assert.equal(result.style.medianSeconds, index < 2 ? 2 : 0.5);
+    assert.equal(result.previewToken, undefined);
+    assert.equal(JSON.stringify(result).includes(reference.path), false);
+    assert.deepEqual(result.candidates.map((c: any) => c.totalFrames), index < 2 ? [150, 90] : [38, 30]);
+    assert.deepEqual((await call("headless.project.inspect", { projectId })).timeline, project.timeline);
+    const candidate = result.candidates[index % 2];
+    assert.deepEqual(candidate.shots.map((s: any) => s.evidence), brief.sourceCoverage);
+    assert.equal(candidate.edit.clips.length, 2);
+    for (const [i, clip] of candidate.edit.clips.entries()) {
+      assert.equal(clip.mediaId, resource.id);
+      assert.equal(rationalSeconds(clip.sourceStartTime), i * 4);
+      assert.ok(rationalSeconds(clip.durationTime) <= 4);
+    }
+    const args = { ...target, edit: candidate.edit };
+    const reviewed = await call("headless.edit-json.preview", args);
+    const applied = await call("headless.edit-json.execute", { ...args, approved: true, planDigest: reviewed.planDigest });
+    const outputPath = join(directory, "result-" + index + ".mp4");
+    const expectedRevision = applied.after.timeline.revision;
+    await call("headless.render", { projectId, sequenceId, expectedRevision, parameters: { outputPath, format: "mp4",
+      width: 160, height: 90, frameRate: { value: "30", timescale: "1" } } });
+    const decode = async (...args: string[]) => (await execFileAsync(ffmpeg, ["-v", "error", "-i", outputPath, ...args, "pipe:1"],
+      { encoding: "buffer", maxBuffer: 3_000_000 })).stdout;
+    const rgb = await decode("-an", "-vf", "scale=1:1", "-pix_fmt", "rgb24", "-f", "rawvideo");
+    assert.equal(rgb.length, candidate.totalFrames * 3);
+    for (let i = 0; i < candidate.totalFrames; i++) {
+      const red = i < candidate.shots[0].frames;
+      assert.ok(rgb[i * 3 + (red ? 0 : 2)]! > 200 && rgb[i * 3 + (red ? 2 : 0)]! < 40, "frame " + i);
+    }
+    const pcm = await decode("-vn", "-ac", "1", "-ar", "48000", "-f", "f32le");
+    const audio = new Float32Array(pcm.buffer, pcm.byteOffset, pcm.length / 4);
+    assert.ok(audio.length >= candidate.totalFrames * 1600 - 1024);
+    for (let start = 0; start + 4800 <= audio.length; start += 4800) {
+      const window = audio.subarray(start, start + 4800);
+      assert.ok(toneAmplitude(window, 440) > 0.04);
+      assert.ok(toneAmplitude(window, 1760) < 0.005);
+    }
+    const undone = await call("headless.edit.undo", { projectId, sequenceId, expectedRevision, undoId: applied.undoId });
+    assert.deepEqual(undone.project.timeline.sequence, timeline.sequence);
+  }
+});
