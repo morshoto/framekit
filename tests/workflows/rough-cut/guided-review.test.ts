@@ -932,3 +932,49 @@ test("one compact index covers five registered sources with independent position
   await assert.rejects(review({ additionalMediaIds }), /indexOnly/);
   await assert.rejects(review({ indexOnly: true, additionalMediaIds: ids }), /distinct/);
 });
+
+test("guided clients can follow the compact route without losing review context", async t => {
+  const { client, preview, call } = await fresh(t);
+  const plan = (await client.listTools()).tools.find(tool => tool.name === "rough-cut.plan")!;
+  assert.match(plan.description!, /indexOnly.*positions.*observations/);
+  const { compactReview, review, nextAction } = preview.analysis[0];
+  assert.match(nextAction, /indexOnly.*positions.*observations/);
+  assert.deepEqual(compactReview.arguments, { ...review.arguments,
+    frameReview: { ...review.arguments.frameReview, indexOnly: true } });
+  const index = await call(compactReview.tool, compactReview.arguments);
+  assert.match(index.nextAction, /12.*positions.*observations/);
+  const images = await call(review.tool, { ...review.arguments, frameReview: { ...review.arguments.frameReview,
+    positions: [{ indexId: index.indexId, candidateId: index.candidates[0].id }] } });
+  assert.match(images.nextAction, /observations.*seek.targetSeconds/);
+});
+
+test("matching review retries reuse pages and continuations without merging distinct seeks", async t => {
+  const { review } = await fresh(t, "agent", false, "pour", 480);
+  const first = await review();
+  const retry = await review();
+  assert.equal(retry.pageId, first.pageId);
+  assert.equal(retry.nextCursor, first.nextCursor);
+  assert.match(retry.nextAction, /already.*nextCursor/i);
+  const index = await review({ indexOnly: true });
+  assert.equal((await review({ indexOnly: true })).nextCursor, index.nextCursor);
+  const positions = [{ targetSeconds: 1.21 }, { targetSeconds: 1.25 }];
+  const { results } = await review({ positions });
+  assert.notEqual(results[0].pageId, results[1].pageId);
+  assert.equal((await review({ positions })).results[1].pageId, results[1].pageId);
+  assert.equal((await review({ targetSeconds: 1.25 })).pageId, results[1].pageId);
+});
+
+test("non-progress in a batch stops before repeated seeks", async t => {
+  const { review } = await fresh(t);
+  await assert.rejects(review({ positions: [{ targetSeconds: 1 }, { targetSeconds: 1 }] }), /duplicate.*remove/i);
+  const result = await review({ positions: [{ targetSeconds: 1000 }] });
+  assert.match(result.results[0].nextAction, /duration/);
+  assert.match(result.nextAction, /stop/i);
+});
+
+test("recovery guidance distinguishes expired cursors and unsupported input", async t => {
+  const { review } = await fresh(t, "agent", false, "pour", 0);
+  await assert.rejects(review({ indexOnly: true, cursor: crypto.randomUUID() }), /VISUAL_EXPIRED.*omit cursor/);
+  const unavailable = await review({ positions: [{ targetSeconds: 0 }] });
+  assert.match(unavailable.results[0].nextAction, /FFmpeg.*video/);
+});
