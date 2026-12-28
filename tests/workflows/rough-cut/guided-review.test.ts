@@ -943,6 +943,7 @@ test("guided clients can follow the compact route without losing review context"
   const { client, preview, call } = await fresh(t);
   const plan = (await client.listTools()).tools.find(tool => tool.name === "rough-cut.plan")!;
   assert.match(plan.description!, /indexOnly.*positions.*observations/);
+  assert.match(plan.description!, /single observation.*multiple sources/i);
   const { compactReview, review, nextAction } = preview.analysis[0];
   assert.match(nextAction, /indexOnly.*positions.*observations/);
   assert.deepEqual(compactReview.arguments, { ...review.arguments,
