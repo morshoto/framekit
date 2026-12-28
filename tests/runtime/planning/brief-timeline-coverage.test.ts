@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { acceptCreativeBrief, type CreativeBrief } from "../../../packages/runtime/src/planning/creative-brief.js";
 import { inspectBriefTimelineCoverage } from "../../../packages/runtime/src/planning/brief-timeline-coverage.js";
+import { planBriefScenes } from "../../../packages/runtime/src/planning/scene-plan.js";
+import { planNarrationOverlays } from "../../../packages/runtime/src/planning/narration-overlays.js";
 import type { TimelineIr } from "../../../packages/runtime/src/timeline/editing-session.js";
 
 const digest = "a".repeat(64);
@@ -50,9 +52,6 @@ test("refuses uncertain source identities, unknown source coordinates and stale 
   assert.equal(inspect(unknown).checks[0]?.status, "unavailable");
   assert.throws(() => inspectBriefTimelineCoverage({ ...brief, theme: "changed" }, acceptCreativeBrief(brief), timeline), /STALE_BRIEF/);
 });
-
-import { planBriefScenes } from "../../../packages/runtime/src/planning/scene-plan.js";
-import { planNarrationOverlays } from "../../../packages/runtime/src/planning/narration-overlays.js";
 
 const speech = { occurrenceId: "a", text: "Adjust the grind", requirement: "grind", startFrame: 30, endFrame: 60 };
 function dialogue() {

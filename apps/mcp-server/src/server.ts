@@ -1809,7 +1809,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     const scenes = resolveScenes(project, {});
     if (scenes.stale.some(item => item.binding.protected)) throw new Error("SCENE_STALE: review protected scenes");
     const result = planNarrationOverlays(project.timeline, plan, input.narration, input.protectedIntervals,
-      scenes.matches.filter(scene => scene.protected));
+      scenes.matches.filter(scene => scene.protected).map(({ sceneId, start, end }) => ({ sceneId, start, end })));
     const preview = result.operations.length ? await projects.previewEdit(input.projectId, {
       schemaVersion: 1, expectedRevision: input.expectedRevision, operations: result.operations,
     }, input.sequenceId) : undefined;
