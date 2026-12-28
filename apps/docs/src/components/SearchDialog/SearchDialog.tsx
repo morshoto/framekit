@@ -1,7 +1,8 @@
 'use client';
 import Link from 'next/link';
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { Locale } from '../../lib/i18n/locales';
+import { getNavigationGroups } from '../../lib/docs/source';
 import { searchDocs } from '../../lib/search/pagefind-client';
 import type { SearchResult } from '../../lib/search/normalize-results';
 import { EmptySearchState } from '../EmptySearchState';
@@ -35,16 +36,35 @@ export function SearchDialog({ open, locale, onClose, search = searchDocs, initi
     const timer = setTimeout(() => { search(query.trim(), locale).then(items => { if (active) { setResults(items); setSelected(0); setState('ready'); } }).catch(() => { if (active) { setResults([]); setState('error'); } }); }, 150);
     return () => { active = false; clearTimeout(timer); };
   }, [open, query, locale, search]);
+  const suggestedPages = useMemo(() => {
+    const [gettingStarted] = getNavigationGroups(locale);
+    return gettingStarted.items.map(item => ({ ...item, excerpt: gettingStarted.title }));
+  }, [locale]);
+  const visibleResults = query.trim() ? results : suggestedPages;
   function navigate(event: KeyboardEvent<HTMLInputElement>) {
-    if (!results.length) return;
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); setSelected(current => (current + (event.key === 'ArrowDown' ? 1 : -1) + results.length) % results.length); }
+    if (!visibleResults.length) return;
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); setSelected(current => (current + (event.key === 'ArrowDown' ? 1 : -1) + visibleResults.length) % visibleResults.length); }
     else if (event.key === 'Enter') { event.preventDefault(); document.querySelector<HTMLAnchorElement>(`#search-result-${selected}`)?.click(); }
   }
   if (!open) return null;
-  const status = state === 'loading' ? 'Searching…' : state === 'ready' ? `${results.length} ${results.length === 1 ? 'result' : 'results'}` : state === 'error' ? '' : 'Type to search documentation';
+  const status = state === 'loading' ? 'Searching…' : state === 'ready' ? `${results.length} ${results.length === 1 ? 'result' : 'results'}` : state === 'error' ? '' : locale === 'ja' ? 'おすすめのページ' : 'Suggested pages';
   return <div className={styles.overlay} onClick={event => { if (event.target === event.currentTarget) onClose(); }}><div ref={panel} role="dialog" aria-modal="true" aria-label="Search documentation" className={styles.dialog}>
-    <div className={styles.heading}><strong>Search docs</strong><button type="button" onClick={onClose} aria-label="Close search">×</button></div>
-    <SearchInput ref={input} value={query} onChange={setQuery} onKeyDown={navigate} activeId={results.length ? `search-result-${selected}` : undefined} />
-    <div className={styles.results}>{process.env.NODE_ENV === 'development' && <p className={styles.status}>Development search covers page titles and summaries.</p>}<p role="status" className={styles.status}>{status}</p>{state === 'error' && <p className={styles.error}>Search unavailable. <Link href={`/${locale}/`} onClick={onClose}>Browse docs</Link>.</p>}{state === 'ready' && !results.length && <EmptySearchState message="No results found." />}<SearchResultList results={results} selected={selected} query={query} onSelect={onClose} /></div>
+    <div className={styles.heading}>
+      <span className={styles.lens} aria-hidden="true" />
+      <SearchInput ref={input} value={query} onChange={setQuery} onKeyDown={navigate} activeId={visibleResults.length ? `search-result-${selected}` : undefined} />
+      <button type="button" onClick={onClose} aria-label="Esc — Close search"><kbd>Esc</kbd></button>
+    </div>
+    <div className={styles.results}>
+      <p role="status" className={styles.status}>{status}</p>
+      {state === 'error' && <p className={styles.error}>Search unavailable. <Link href={`/${locale}/`} onClick={onClose}>Browse docs</Link>.</p>}
+      {state === 'ready' && !results.length && <EmptySearchState message="No results found." />}
+      <SearchResultList results={visibleResults} selected={selected} query={query} onSelect={onClose} />
+    </div>
+    {process.env.NODE_ENV === 'development' && search === searchDocs && query.trim() &&
+      <p className={styles.status}>Development search covers page titles and summaries.</p>}
+    <div className={styles.footer}>
+      <span>↑ ↓ &nbsp;{locale === 'ja' ? '選択' : 'Select'}</span>
+      <span>↵ &nbsp;{locale === 'ja' ? 'ページを開く' : 'Open page'}</span>
+    </div>
   </div></div>;
 }

@@ -1,0 +1,22 @@
+{
+  "source": {
+    "title": "Sample Flash Animation",
+    "author": "H0iadfpwijdf",
+    "url": "https://commons.wikimedia.org/wiki/File:Sample_Flash_Animation.webm",
+    "license": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "bytes": 14384,
+    "sha256": "e96efec0c3bf57836b54cbead8d195564ee4e1303a320b343b4fda6642ce5904"
+  },
+  "sample": {
+    "origin": "Framekit Your First Video, first two seconds of the CC0 source rendered to H.264/AAC",
+    "bytes": 24392,
+    "sha256": "8bb37fe0300cade6b9fc1bb6551fda9fea2e32a093c10962ff8473bb297525b8"
+  },
+  "width": 400, "height": 290, "fps": 12,
+  "audio": { "sampleRate": 48000, "silent": true },
+  "durationSeconds": 2,
+  "clips": [
+    { "id": "second-half", "sourceSeconds": 1, "offsetSeconds": 0, "durationSeconds": 1 },
+    { "id": "first-half", "sourceSeconds": 0, "offsetSeconds": 1, "durationSeconds": 1 }
+  ]
+}

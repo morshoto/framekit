@@ -1,13 +1,50 @@
-.block { min-width: 0; max-width: 100%; margin: 1.5rem 0; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-muted); overflow: hidden; }
-.bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 0 12px 0 16px; border-bottom: 1px solid var(--border); color: var(--text-muted); font-size: .8125rem; font-weight: 600; }
-.bar button { min-height: 44px; padding: 0 8px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--accent); font: inherit; cursor: pointer; }
-.bar button:hover { text-decoration: underline; }
-.bar button:focus-visible, .block pre:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.block.block pre { margin: 0; padding: 16px; border: 0; border-radius: 0; overflow-x: auto; font-size: .875rem; line-height: 1.6; }
-.status { display: block; padding: 0 16px; color: var(--text-muted); font-size: .75rem; }
-.status:not(:empty) { padding-bottom: 12px; }
+.block {
+  min-width: 0;
+  margin: 1.25rem 0;
+  overflow: hidden;
+  border: 1px solid #3e464b;
+  border-radius: var(--radius-md);
+  background: #202528;
+  color: #f1f3f0;
+  --code-keyword: #d7adff;
+  --code-string: #9fe1a9;
+  --code-property: #92c9ff;
+  --code-number: #ffbf91;
+}
+.bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 0 16px;
+  border-bottom: 1px solid #42494d;
+  background: #292f33;
+  color: #ccd3d5;
+  font: .8125rem ui-monospace, monospace;
+}
+.bar button {
+  min-height: 44px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.bar button:hover { color: white; text-decoration: underline; }
+.bar button:focus-visible, .block pre:focus-visible { outline: 2px solid #a3bbff; outline-offset: -3px; }
+.block.block pre {
+  margin: 0;
+  padding: 20px 18px;
+  border: 0;
+  background: transparent;
+  overflow-x: auto;
+  font: .875rem/1.65 ui-monospace, monospace;
+}
+.prompt { user-select: none; color: #a3bbff; }
+.status { display: block; color: #ccd3d5; font-size: .75rem; }
+.status:not(:empty) { padding: 0 18px 12px; }
 .keyword, .boolean, .null { color: var(--code-keyword); }
 .string, .attr-value { color: var(--code-string); }
 .property, .function { color: var(--code-property); }
 .number, .constant { color: var(--code-number); }
-.comment { color: var(--text-muted); font-style: italic; }
+.comment { color: #b9c1be; font-style: italic; }

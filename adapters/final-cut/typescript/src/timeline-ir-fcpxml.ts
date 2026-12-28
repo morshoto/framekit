@@ -1,3 +1,4 @@
+import { bindDestination, destinationTimelineDigest, type DestinationObservation } from "./destination-fcpxml.js";
 import { planFcpxmlDissolve } from "./fcpxml-transition-plan.js";
 import { createHash } from "node:crypto";
 import { isAbsolute } from "node:path";
@@ -7,7 +8,7 @@ import type {
   TimelineIrOccurrence,
   TimelineIrTitle,
 } from "@framekit/runtime";
-import { timelineIrDigest, validateTimelineIr } from "@framekit/runtime";
+import { isVisualOverlay, overlayRectangle, timelineIrDigest, validateTimelineIr } from "@framekit/runtime";
 
 export const FRAMEKIT_FCPXML_VERSION = "1.11" as const;
 const AUDIO_CROSSFADE_EFFECT_ID = "effect-audio-crossfade";
@@ -36,6 +37,8 @@ export interface TimelineIrToFcpxmlTarget extends FinalCutTargetIdentity {
 export interface TimelineIrToFcpxmlOptions {
   target: TimelineIrToFcpxmlTarget;
   version?: typeof FRAMEKIT_FCPXML_VERSION;
+  /** Match a companion movie while retaining each source's own format. */
+  sequenceDimensions?: { width: number; height: number };
   /** Explicit requested font; installation on the Final Cut target is not implied. */
   basicTitleFont?: { family: string; style: string; postscriptName: string; digest: string };
 }
@@ -93,6 +96,8 @@ interface RenderableElement {
   gainDb?: number;
   enabled?: boolean;
   text?: string;
+  position?: TimelineIrTitle["position"];
+  overlay?: TimelineIrOccurrence["transform"];
   frameAlignmentAdjusted?: boolean;
   sourceRangeAdjusted?: boolean;
   beforeId?: string;
@@ -107,6 +112,35 @@ interface RenderableElement {
 export function compileTimelineIrToFcpxml(
   timeline: TimelineIr,
   options: TimelineIrToFcpxmlOptions,
+): TimelineIrToFcpxmlResult {
+  return compileDocument(timeline, options);
+}
+
+/** Fresh export only. Callers allocate unused target identities before approval. */
+export function compileDestinationFcpxml(
+  timeline: TimelineIr,
+  options: TimelineIrToFcpxmlOptions & { target: TimelineIrToFcpxmlTarget & { eventName: string } },
+  observation: DestinationObservation,
+) {
+  if (options.target.materialization === "reuse-existing" || !observation.destinationUrl) {
+    throw new Error("FCPXML_NEW_DESTINATION_REQUIRED");
+  }
+  const document = compileDocument(timeline, options, observation.destinationUrl);
+  for (const resource of timeline.resources) {
+    if (resource.sourceDigest === undefined) continue;
+    const url = resource.source!.startsWith("file://") ? resource.source : pathToFileURL(resource.source!).href;
+    const observed = observation.media.find(item => item.url === url);
+    if (!observed || observed.sha256 !== resource.sourceDigest.replace(/^sha256:/, "")) {
+      throw new Error("FCPXML_MEDIA_DIGEST_MISMATCH");
+    }
+  }
+  return bindDestination(document, observation);
+}
+
+function compileDocument(
+  timeline: TimelineIr,
+  options: TimelineIrToFcpxmlOptions,
+  destinationUrl?: string,
 ): TimelineIrToFcpxmlResult {
   validateTimelineIr(timeline);
   if (timeline.sequence.timecodeStart && parseExactRational(timeline.sequence.timecodeStart).value !== 0n) {
@@ -143,12 +177,22 @@ export function compileTimelineIrToFcpxml(
   if (unsupported.length > 0) {
     throw new Error(`FCPXML_UNSUPPORTED_TIMELINE_FEATURE: ${unsupported.join(", ")}`);
   }
-  const destination = resolveDestination(timeline, options.target, explicitTitleFont);
+  const dimensions = options.sequenceDimensions;
+  if (dimensions !== undefined && (!dimensions || !Number.isSafeInteger(dimensions.width) || dimensions.width <= 0
+    || !Number.isSafeInteger(dimensions.height) || dimensions.height <= 0)) {
+    throw new Error("FCPXML_INVALID_SEQUENCE_DIMENSIONS: expected positive integer width and height");
+  }
+  const timelineDigest = destinationUrl ? destinationTimelineDigest(timeline) : timelineIrDigest(timeline);
+  const destination = resolveDestination(timeline, options.target, timelineDigest, explicitTitleFont, dimensions);
   const dissolve = timeline.sequence.transitions?.length ? planFcpxmlDissolve(timeline) : undefined;
 
-  const resourceIds = createResourceIds(timeline);
-  const resourceNames = uniqueResourceNames(timeline);
-  const resources = [...timeline.resources].sort((left, right) => left.id.localeCompare(right.id));
+  // Preserve legacy collation, but approved bytes must be portable across hosts.
+  const compareIds = destinationUrl
+    ? (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0
+    : (a: string, b: string) => a.localeCompare(b);
+  const resources = [...timeline.resources].sort((left, right) => compareIds(left.id, right.id));
+  const resourceIds = createResourceIds(resources);
+  const resourceNames = uniqueResourceNames(resources);
   const elements = alignRenderableElements(
     renderableElements(timeline, resourceIds),
     timeline.sequence.frameDuration,
@@ -190,8 +234,42 @@ export function compileTimelineIrToFcpxml(
     elementIds.add(element.id);
   }
   const formatId = "r1";
-  const projectVideo = resources.flatMap((resource) => resource.metadata?.streams.filter((stream) =>
+  const positionedTitles = titles.some((title) => title.position !== undefined);
+  const hasOverlays = elements.some(element => element.overlay);
+  if (hasOverlays && (dissolve || titles.length)) {
+    throw new Error("FCPXML_UNSUPPORTED_TIMELINE_FEATURE: overlay ordering with transitions or titles");
+  }
+  const primaryMediaIds = new Set(timeline.sequence.occurrences.filter((occurrence) => occurrence.track === 0
+    && (occurrence.role === undefined || occurrence.role === "video")).map((occurrence) => occurrence.mediaId));
+  const formatResources = positionedTitles || hasOverlays ? resources.filter((resource) => primaryMediaIds.has(resource.id))
+    : resources.filter(resource => resource.mediaKind !== "image");
+  const projectVideo = dimensions ?? formatResources.flatMap((resource) => resource.metadata?.streams.filter((stream) =>
     stream.kind === "video" && stream.width !== undefined && stream.height !== undefined) ?? [])[0];
+  if ((positionedTitles || hasOverlays) && (!projectVideo?.width || !projectVideo.height)) {
+    throw new Error("FCPXML_TITLE_POSITION_DIMENSIONS_UNAVAILABLE: positioned titles require an explicit project video format");
+  }
+  if (positionedTitles || hasOverlays) {
+    for (const mediaId of primaryMediaIds) {
+      const video = resources.find((resource) => resource.id === mediaId)?.metadata?.streams.find((stream) => stream.kind === "video");
+      if (!video?.width || !video.height) {
+        throw new Error("FCPXML_TITLE_POSITION_DIMENSIONS_UNAVAILABLE: positioned titles require dimensions for all primary video sources");
+      }
+      if (video.width !== projectVideo!.width || video.height !== projectVideo!.height) {
+        throw new Error("FCPXML_TITLE_POSITION_FORMAT_AMBIGUOUS: positioned titles require matching dimensions for all primary video sources");
+      }
+    }
+  }
+  if (hasOverlays) {
+    for (const item of timeline.sequence.occurrences.filter(isVisualOverlay)) {
+      const resource = resources.find(resource => resource.id === item.mediaId);
+      if (!resource) throw new Error("FCPXML_UNSUPPORTED_TIMELINE_FEATURE: missing overlay resource");
+      try {
+        overlayRectangle(item, resource, { width: projectVideo!.width!, height: projectVideo!.height! });
+      } catch (error) {
+        throw new Error("FCPXML_UNSUPPORTED_TIMELINE_FEATURE: invalid overlay rectangle", { cause: error });
+      }
+    }
+  }
   const projectDimensions = projectVideo?.width && projectVideo.height
     ? ` width="${projectVideo.width}" height="${projectVideo.height}"`
     : "";
@@ -202,6 +280,9 @@ export function compileTimelineIrToFcpxml(
     '<?xml version="1.0" encoding="UTF-8"?>',
     "<!DOCTYPE fcpxml>",
     `<fcpxml version="${FRAMEKIT_FCPXML_VERSION}">`,
+    ...(destinationUrl ? [
+      `  <import-options><option key="library location" value="${xmlEscape(destinationUrl)}"/></import-options>`,
+    ] : []),
     "  <resources>",
     `    <format id="${formatId}"${projectFormatName ? ` name="${projectFormatName}"` : ""} frameDuration="${formatRational(timeline.sequence.frameDuration, "sequence.frameDuration")}"${projectDimensions} />`,
     ...(resources.some((resource) => resource.mediaKind === "audio")
@@ -222,7 +303,7 @@ export function compileTimelineIrToFcpxml(
     `      <project uid="${xmlEscape(destination.projectUid)}" name="${xmlEscape(destination.projectName)}">`,
     `        <sequence format="${formatId}" duration="${formatRational(timeline.sequence.durationTime, "sequence.durationTime")}"${timeline.sequence.timecodeStart ? ` tcStart="${formatRational(timeline.sequence.timecodeStart, "sequence.timecodeStart")}"` : ""}>`,
     "          <spine>",
-    ...renderElements(elements, explicitTitleFont),
+    ...renderElements(elements, compareIds, explicitTitleFont, projectVideo?.width && projectVideo.height ? { width: projectVideo.width, height: projectVideo.height } : undefined),
     "          </spine>",
     "        </sequence>",
     "      </project>",
@@ -232,7 +313,6 @@ export function compileTimelineIrToFcpxml(
     "",
   ];
   const xml = lines.join("\n");
-  const timelineDigest = timelineIrDigest(timeline);
   return {
     format: "fcpxml",
     version: FRAMEKIT_FCPXML_VERSION,
@@ -240,7 +320,7 @@ export function compileTimelineIrToFcpxml(
     digest: createHash("sha256").update(xml).digest("hex"),
     target: structuredClone(options.target),
     destination,
-    resourceIds: Object.fromEntries([...resourceIds.entries()].sort(([left], [right]) => left.localeCompare(right))),
+    resourceIds: Object.fromEntries([...resourceIds.entries()].sort(([left], [right]) => compareIds(left, right))),
     coverage: materializationCoverage(timeline, destination.mode, elements, explicitTitleFont !== undefined),
     provenance: {
       source: "framekit-timeline-ir",
@@ -265,11 +345,11 @@ export function compileTimelineIrToFcpxml(
 
 function unsupportedFeatures(timeline: TimelineIr): string[] {
   const unsupported = new Set<string>();
-  if (timeline.sequence.titles?.some(({ style, position }) => style !== undefined || position !== undefined)) {
-    unsupported.add("styled-or-positioned-titles");
+  if (timeline.sequence.titles?.some(({ style }) => style !== undefined)) {
+    unsupported.add("styled-titles");
   }
   for (const occurrence of timeline.sequence.occurrences) {
-    if (occurrence.transform !== undefined) unsupported.add("transforms");
+    if (occurrence.transform !== undefined && !(isVisualOverlay(occurrence) && timeline.resources.some(r => r.id === occurrence.mediaId && r.sourceKind === "local-file"))) unsupported.add("transforms");
     if (occurrence.fadeIn !== undefined || occurrence.fadeOut !== undefined) unsupported.add("audio-fades");
     if (occurrence.role === "title") unsupported.add("title-occurrences");
   }
@@ -303,6 +383,8 @@ function materializationCoverage(
     exact.delete("source-ranges");
     degraded.add("transition-audio-and-roundtrip-unverified");
   }
+  const images = new Set(timeline.resources.filter(resource => resource.mediaKind === "image").map(resource => resource.id));
+  if (timeline.sequence.occurrences.some(item => item.mediaId && images.has(item.mediaId))) exact.add("image-overlays");
   if (elements.some(({ parentId }) => parentId !== undefined)) exact.add("connected-elements");
   if (timeline.sequence.occurrences.some(({ role }) => role !== undefined)) exact.add("roles");
   if (timeline.sequence.occurrences.some(({ gainDb }) => gainDb !== undefined)) exact.add("gain");
@@ -310,6 +392,10 @@ function materializationCoverage(
   if (timeline.sequence.titles?.length) {
     exact.add("editable-titles");
     if (hasExplicitTitleFont) degraded.add("native-title-font-availability-unverified");
+    if (timeline.sequence.titles.some((title) => title.position !== undefined)) {
+      degraded.add("native-title-position-unverified");
+      degraded.add("title-position-roundtrip-unverified");
+    }
   }
   if (destinationMode === "versioned") exact.add("versioned-destination");
   if (timeline.sequence.markers.length > 0) exact.add("markers");
@@ -334,20 +420,15 @@ function alignRenderableElements(
     if (compareExactTimes(element.durationTime, zero) > 0 && compareExactTimes(durationTime, zero) === 0) {
       throw new Error(`FCPXML_EDIT_BELOW_FRAME_RESOLUTION: ${element.id}`);
     }
-    const sourceStartTime = element.sourceStartTime
-      ? snapTimeToFrame(element.sourceStartTime, frameDuration)
-      : undefined;
-    const adjusted = compareExactTimes(startTime, element.startTime) !== 0
-      || compareExactTimes(durationTime, element.durationTime) !== 0
-      || sourceStartTime !== undefined && compareExactTimes(sourceStartTime, element.sourceStartTime!) !== 0;
-    const sourceRangeAdjusted = element.kind === "asset-clip"
-      && (compareExactTimes(durationTime, element.durationTime) !== 0
-        || sourceStartTime !== undefined && compareExactTimes(sourceStartTime, element.sourceStartTime!) !== 0);
+    // asset-clip.start is in the asset clock. Only its placement and
+    // exclusive end belong to the sequence frame grid.
+    const durationChanged = compareExactTimes(durationTime, element.durationTime) !== 0;
+    const adjusted = compareExactTimes(startTime, element.startTime) !== 0 || durationChanged;
+    const sourceRangeAdjusted = element.kind === "asset-clip" && durationChanged;
     return {
       ...element,
       startTime,
       durationTime,
-      ...(sourceStartTime ? { sourceStartTime } : {}),
       ...(adjusted ? { frameAlignmentAdjusted: true } : {}),
       ...(sourceRangeAdjusted ? { sourceRangeAdjusted: true } : {}),
     };
@@ -416,7 +497,9 @@ function validateTarget(target: TimelineIrToFcpxmlTarget): void {
 function resolveDestination(
   timeline: TimelineIr,
   target: TimelineIrToFcpxmlTarget,
+  timelineDigest: string,
   titleFont?: TimelineIrToFcpxmlOptions["basicTitleFont"],
+  dimensions?: TimelineIrToFcpxmlOptions["sequenceDimensions"],
 ): TimelineIrToFcpxmlResult["destination"] {
   if (target.materialization === "reuse-existing") {
     return {
@@ -431,9 +514,9 @@ function resolveDestination(
   const fontBinding = timeline.sequence.titles?.length && titleFont
     ? `:title-font:${JSON.stringify([titleFont.family, titleFont.style, titleFont.postscriptName, titleFont.digest])}:basic-title-defaults:63:center`
     : "";
-  const revisionKey = shortHash(`${timeline.project.id}:${timeline.sequence.id}:${timeline.revision.id}:${timeline.revision.sequence}:${timeline.revision.timestamp}:${timelineIrDigest(timeline)}${fontBinding}`);
-  const revisionName = `${safeId(timeline.revision.id)}-${timeline.revision.sequence}`;
-  const projectName = `${timeline.project.name} (Framekit ${revisionName}-${revisionKey})`;
+  const formatBinding = dimensions ? `:raster:${dimensions.width}x${dimensions.height}` : "";
+  const revisionKey = shortHash(`${timeline.project.id}:${timeline.sequence.id}:${timeline.revision.id}:${timeline.revision.sequence}:${timeline.revision.timestamp}:${timelineDigest}${fontBinding}${formatBinding}`);
+  const projectName = timeline.project.name;
   return {
     mode: "versioned",
     projectUid: `${safeId(target.projectUid)}-framekit-${revisionKey}`,
@@ -443,11 +526,11 @@ function resolveDestination(
   };
 }
 
-function createResourceIds(timeline: TimelineIr): Map<string, string> {
+function createResourceIds(resources: TimelineIr["resources"]): Map<string, string> {
   const ids = new Map<string, string>();
   const used = new Set<string>();
-  for (const resource of [...timeline.resources].sort((left, right) => left.id.localeCompare(right.id))) {
-    if (resource.mediaKind !== "video" && resource.mediaKind !== "audio") {
+  for (const resource of resources) {
+    if (resource.mediaKind !== "video" && resource.mediaKind !== "image" && resource.mediaKind !== "audio") {
       throw new Error(`FCPXML_UNSUPPORTED_RESOURCE_KIND: ${resource.mediaKind}`);
     }
     requireText(resource.source, `resource ${resource.id}.source`);
@@ -466,10 +549,10 @@ function createResourceIds(timeline: TimelineIr): Map<string, string> {
   return ids;
 }
 
-function uniqueResourceNames(timeline: TimelineIr): Map<string, string> {
+function uniqueResourceNames(resources: TimelineIr["resources"]): Map<string, string> {
   const counts = new Map<string, number>();
   const names = new Map<string, string>();
-  for (const resource of [...timeline.resources].sort((left, right) => left.id.localeCompare(right.id))) {
+  for (const resource of resources) {
     const count = (counts.get(resource.name) ?? 0) + 1;
     counts.set(resource.name, count);
     names.set(resource.id, count === 1 ? resource.name : `${resource.name} (${count})`);
@@ -489,16 +572,16 @@ function renderResource(
   } catch (error) {
     throw new Error(`FCPXML_RESOURCE_SOURCE_UNSUPPORTED: resource ${resource.id} has an invalid file URL: ${error instanceof Error ? error.message : String(error)}`);
   }
-  const videoAttribute = resource.mediaKind === "video" ? ' hasVideo="1"' : ' hasVideo="0"';
+  const videoAttribute = resource.mediaKind !== "audio" ? ' hasVideo="1"' : ' hasVideo="0"';
   const metadata = resource.metadata;
   const video = metadata?.streams.find((stream) => stream.kind === "video");
   const audio = metadata?.streams.find((stream) => stream.kind === "audio");
-  const timingAttributes = resource.sourceRange
+  const timingAttributes = resource.mediaKind === "image" ? ' start="0s"' : resource.sourceRange
     ? ` start="${formatRational(resource.sourceRange.start, `resource ${resource.id}.sourceRange.start`)}" duration="${formatRational(resource.sourceRange.duration, `resource ${resource.id}.sourceRange.duration`)}"`
     : metadata
       ? ` start="0s" duration="${formatRational(metadata.durationTime, `resource ${resource.id}.durationTime`)}"`
       : "";
-  const formatAttribute = video?.width && video.height && video.frameRate
+  const formatAttribute = video?.width && video.height && (video.frameRate || resource.mediaKind === "image")
     ? ` format="format-${id}"`
     : resource.mediaKind === "audio"
       ? ` format="${AUDIO_FORMAT_ID}"`
@@ -517,6 +600,9 @@ function renderResource(
 
 function renderResourceFormat(resource: TimelineIr["resources"][number], id: string): string[] {
   const video = resource.metadata?.streams.find((stream) => stream.kind === "video");
+  if (resource.mediaKind === "image" && video?.width && video.height) {
+    return [`    <format id="format-${id}" name="FFFrameRateUndefined" width="${video.width}" height="${video.height}" />`];
+  }
   if (!video?.width || !video.height || !video.frameRate) return [];
   const frameDuration = { value: video.frameRate.timescale, timescale: video.frameRate.value };
   const formatName = predefinedVideoFormatName(video.width, video.height, frameDuration);
@@ -606,6 +692,7 @@ function renderableTitle(title: TimelineIrTitle, timeline: TimelineIr): Renderab
     name: title.id,
     resourceId: BASIC_TITLE_EFFECT_ID,
     text: title.text,
+    ...(title.position ? { position: structuredClone(title.position) } : {}),
   };
 }
 
@@ -624,7 +711,7 @@ function renderOccurrence(
   const resourceDefinition = occurrence.mediaId === undefined
     ? undefined
     : timeline.resources.find(({ id }) => id === occurrence.mediaId);
-  if (resourceDefinition && (occurrence.role === "video" && resourceDefinition.mediaKind !== "video"
+  if (resourceDefinition && (occurrence.role === "video" && resourceDefinition.mediaKind !== "video" && resourceDefinition.mediaKind !== "image"
     || (occurrence.role === "audio" || occurrence.role === "music") && resourceDefinition.mediaKind !== "audio")) {
     throw new Error(`FCPXML_MEDIA_ROLE_MISMATCH: occurrence ${occurrence.id} cannot use ${resourceDefinition.mediaKind} resource as ${occurrence.role}`);
   }
@@ -632,11 +719,16 @@ function renderOccurrence(
     throw new Error(`FCPXML_ATTACHMENT_TARGET_NOT_FOUND: ${occurrence.id} -> ${occurrence.attachedTo}`);
   }
   const parentId = occurrence.attachedTo ?? musicAttachmentTarget(occurrence, timeline);
+  const visualOverlay = isVisualOverlay(occurrence) && resourceDefinition?.sourceKind === "local-file";
+  if (visualOverlay && resourceDefinition?.metadata?.streams.some(stream => stream.kind === "audio")) {
+    throw new Error("FCPXML_UNSUPPORTED_TIMELINE_FEATURE: picture-in-picture requires silent video");
+  }
   return {
     id: occurrence.id,
     kind: "asset-clip",
     startTime: occurrence.startTime,
     durationTime: occurrence.durationTime,
+    ...(visualOverlay ? { overlay: occurrence.transform ?? { scaleX: 1, scaleY: 1 } } : {}),
     ...(occurrence.track > 0 ? { lane: occurrence.track } : {}),
     ...(parentId !== undefined ? { parentId } : {}),
     name: occurrence.name,
@@ -662,7 +754,7 @@ function musicAttachmentTarget(occurrence: TimelineIrOccurrence, timeline: Timel
   return parent.id;
 }
 
-function renderElements(elements: RenderableElement[], titleFont?: TimelineIrToFcpxmlOptions["basicTitleFont"]): string[] {
+function renderElements(elements: RenderableElement[], compareIds: (a: string, b: string) => number, titleFont?: TimelineIrToFcpxmlOptions["basicTitleFont"], dimensions?: { width: number; height: number }): string[] {
   const byParent = new Map<string | undefined, RenderableElement[]>();
   const byId = new Map<string, RenderableElement>();
   for (const element of elements) {
@@ -679,7 +771,7 @@ function renderElements(elements: RenderableElement[], titleFont?: TimelineIrToF
       }
       if (left.kind === "marker" && right.kind !== "marker") return 1;
       if (right.kind === "marker" && left.kind !== "marker") return -1;
-      return compareTimedItems(left, right);
+      return compareTimedItems(left, right) || compareIds(left.id, right.id);
     });
   }
   const rendered = new Set<string>();
@@ -695,7 +787,7 @@ function renderElements(elements: RenderableElement[], titleFont?: TimelineIrToF
         : parentElement?.startTime;
       if (!parentStartTime) throw new Error(`FCPXML_ATTACHMENT_TARGET_NOT_FOUND: ${element.id} -> ${element.parentId}`);
       const sourceRelative = parentElement?.kind === "asset-clip"
-        && (element.kind === "title" || element.kind === "caption" || element.kind === "marker" || element.role === "music")
+        && (element.kind === "title" || element.kind === "caption" || element.kind === "marker" || element.role === "music" || element.overlay !== undefined)
         && parentElement.sourceStartTime !== undefined;
       const offsetTime = subtractRational(
         sourceRelative ? addExactTimes(element.startTime, parentElement.sourceStartTime!) : element.startTime,
@@ -763,6 +855,20 @@ function renderElements(elements: RenderableElement[], titleFont?: TimelineIrToF
       } else if (element.kind === "title" || element.kind === "caption") {
         lines.push(`${indent}  <text>${xmlEscape(element.text ?? "")}</text>`);
       }
+      if (element.kind === "title" && element.position) {
+        if (!dimensions) throw new Error("FCPXML_TITLE_POSITION_DIMENSIONS_UNAVAILABLE: positioned titles require an explicit project video format");
+        const formatPercent = (value: number) => String(Number(value.toFixed(6)));
+        const x = formatPercent(element.position.x * 50 * dimensions.width / dimensions.height);
+        const y = formatPercent(element.position.y * 50);
+        lines.push(`${indent}  <adjust-transform position="${x} ${y}" />`);
+      }
+      if (element.overlay) {
+        if (!dimensions) throw new Error("FCPXML_OVERLAY_DIMENSIONS_UNAVAILABLE");
+        const { positionX = 0, positionY = 0, scaleX, scaleY } = element.overlay;
+        const percent = (pixels: number) => Number((pixels * 100 / dimensions.height).toFixed(8));
+        lines.push(`${indent}  <adjust-conform type="none" />`);
+        lines.push(`${indent}  <adjust-transform position="${percent(positionX)} ${percent(positionY)}" scale="${scaleX} ${scaleY}" />`);
+      }
       if (element.gainDb !== undefined) {
         lines.push(`${indent}  <adjust-volume amount="${formatDb(element.gainDb, element.id)}" />`);
       }
@@ -790,7 +896,7 @@ function compareTimedItems(left: { id: string; startTime: { value: string; times
   const difference = compareExactTimes(left.startTime, right.startTime);
   if (difference !== 0) return difference;
   if ((left.lane ?? 0) !== (right.lane ?? 0)) return (left.lane ?? 0) - (right.lane ?? 0);
-  return left.id.localeCompare(right.id);
+  return 0;
 }
 
 function addExactTimes(

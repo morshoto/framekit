@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
 import os from "node:os";
 import test from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -33,7 +33,6 @@ test("MCP preserves omitted opaque input behavior across SDK migration", async (
     const cases = [
       { name: "session.create", field: "base", args: {}, code: "TIMELINE_IR_INVALID" },
       { name: "session.reconcile", field: "providerState", args: { sessionId: "missing", provider: { id: "test" } }, code: "SESSION_NOT_FOUND" },
-      { name: "headless.project.create", field: "timeline", args: {}, code: undefined },
     ];
     const tools = (await client.listTools()).tools;
     assert.equal(tools.find((tool) => tool.name === "headless.project.list")?.inputSchema.additionalProperties, undefined);
@@ -130,6 +129,8 @@ test("MCP presents invalid tool arguments as actionable coded errors", async () 
       { name: "headless.edit-json.execute", arguments: { approved: false }, expected: /approved: true.*preview/i },
       { name: "headless.render", arguments: { projectId: "p", sequenceId: "s", parameters: { outputPath: "out.mp4", format: "mp4", width: 0, height: 10, frameRate: { numerator: 24, denominator: 1 } } }, expected: /width.*greater than 0/i },
       { name: "headless.edit-json.execute", arguments: { planDigest: "bad" }, expected: /planDigest.*64.*hexadecimal/i },
+      { name: "editor.native.media.import", arguments: {}, expected: /path.*required/i },
+      { name: "editor.timeline.edit", arguments: {}, expected: /projectId|type/i },
     ];
     for (const example of cases) {
       const result = await client.callTool({ name: example.name, arguments: example.arguments });
@@ -139,6 +140,9 @@ test("MCP presents invalid tool arguments as actionable coded errors", async () 
       assert.match(error.message, /^INPUT_INVALID: /);
       assert.match(error.message, example.expected);
       assert.doesNotMatch(error.message, /-32602|Invalid literal|Input validation error/);
+      assert.deepEqual(result._meta?.["framekit/recovery"], {
+        outcome: "input-rejected", retry: "after-correction", requiresFreshApproval: ["headless.edit-json.execute", "editor.native.media.import", "editor.timeline.edit"].includes(example.name),
+      });
     }
   } finally {
     await client.close();
@@ -177,6 +181,7 @@ test("Phase 0 exposes read/write/diff through MCP stdio", async () => {
         "skill.inspect",
         "skill.list",
         "skill.preview",
+        "connection.delivery",
         "connection.status",
         "editor.native.handoff.readiness",
         "editor.native.recovery.evidence.inspect",
@@ -291,13 +296,29 @@ test("Phase 0 exposes read/write/diff through MCP stdio", async () => {
         "headless.project.list",
         "headless.project.open",
         "headless.project.inspect",
+        "headless.memory.inspect",
+        "headless.memory.record",
+        "headless.memory.forget",
+        "headless.memory.plan",
+        "headless.scene.query",
+        "headless.scene.preview",
         "headless.media.register",
         "headless.media.search",
         "headless.brief.create",
         "headless.brief.inspect",
+        "headless.brief.plan-scenes",
+        "headless.brief.storyboard",
+        "headless.brief.preview-b-roll",
+        "headless.brief.compare-treatments",
+        "headless.brief.inspect-timeline-coverage",
+        "headless.brief.inspect-render",
+        "headless.brief.preview-render-correction",
         "headless.brief.revise",
         "headless.brief.accept",
+        "headless.evidence.begin",
+        "headless.evidence.inspect",
         "headless.analysis.pin",
+        "headless.analysis.review-speech",
         "headless.decision.plan",
         "headless.decision.preview-cut",
         "headless.decision.approved-preview-cut",
@@ -312,12 +333,15 @@ test("Phase 0 exposes read/write/diff through MCP stdio", async () => {
         "headless.edit-json.execute",
         "headless.edit.preview",
         "headless.edit.execute",
+        "headless.feedback.preview",
         "headless.edit.approved-preview",
         "headless.edit.approved-execute",
         "headless.edit.undo",
         "headless.fcpxml.export",
         "headless.render",
         "headless.render.inspect",
+        "headless.render.reverify",
+        "headless.render.frames",
         "headless.rough-cut.execute",
         "headless.rough-cut.preview",
       ].sort(),
@@ -420,6 +444,12 @@ test("Phase 0 exposes read/write/diff through MCP stdio", async () => {
     });
     assert.equal(staleEdit.isError, true);
     assert.match(textFrom(staleEdit), /STALE_CONTEXT/);
+    assert.deepEqual(staleEdit._meta?.["framekit/recovery"], {
+      outcome: "stale-context", retry: "after-reinspection", nextReadOnlyTool: "project.inspect", requiresFreshApproval: true,
+    });
+    const reinspection = await client.callTool({ name: "project.inspect", arguments: {} });
+    assert.equal(reinspection.isError, undefined);
+    assert.notDeepEqual(JSON.parse(textFrom(reinspection)).revision, before.revision);
 
     const changes = await client.callTool({
       name: "timeline.changes",
@@ -582,5 +612,185 @@ test("Phase 0 exposes read/write/diff through MCP stdio", async () => {
     if (serverPid !== null) {
       assert.throws(() => process.kill(serverPid as number, 0), /ESRCH/);
     }
+  }
+});
+
+test("headless.project.create requires a structured timeline and rejects missing or malformed input", async () => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const stateDirectory = await mkdtemp(join(os.tmpdir(), "framekit-mcp-headless-create-"));
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: ["--import", "tsx", join(here, "../../../apps/mcp-server/src/main.ts")],
+    env: {
+      ...process.env,
+      FRAMEKIT_STATE_DIR: stateDirectory,
+      FRAMEKIT_EDITOR: "final-cut-live",
+      FRAMEKIT_FINAL_CUT_HEADLESS: "1",
+      FRAMEKIT_AUTO_CONNECT: "0",
+      FRAMEKIT_FINAL_CUT_NATIVE_WRITES: "0",
+    },
+    stderr: "pipe",
+  });
+  const client = new Client({ name: "headless-project-create-validation", version: "1" });
+  const validTimeline = {
+    schemaVersion: 1,
+    project: { id: "valid-project", name: "Valid Project" },
+    sequence: {
+      id: "seq-1",
+      name: "Master",
+      durationTime: { value: "0", timescale: "1" },
+      frameDuration: { value: "1", timescale: "30" },
+      occurrences: [],
+      storyElements: [],
+      markers: [],
+      captions: [],
+      titles: [],
+      transitions: [],
+    },
+    resources: [],
+    revision: { id: "initial", sequence: 0, timestamp: "2026-12-06T00:00:00.000Z" },
+  };
+  try {
+    await client.connect(transport);
+    const tools = (await client.listTools()).tools;
+    const createTool = tools.find((tool) => tool.name === "headless.project.create");
+    assert.ok(createTool);
+    assert.ok(createTool.inputSchema.required?.includes("timeline"));
+    const timelineSchema = createTool.inputSchema.properties?.timeline as {
+      type?: string;
+      required?: string[];
+      properties?: Record<string, { required?: string[] }>;
+    } | undefined;
+    assert.equal(timelineSchema?.type, "object");
+    for (const key of ["schemaVersion", "project", "sequence", "resources", "revision"]) {
+      assert.ok(timelineSchema?.required?.includes(key), `timeline should require ${key}`);
+    }
+    assert.deepEqual([...(timelineSchema?.properties?.project?.required ?? [])].sort(), ["id", "name"]);
+    assert.deepEqual([...(timelineSchema?.properties?.revision?.required ?? [])].sort(), ["id", "sequence", "timestamp"]);
+    for (const key of ["id", "name", "durationTime", "frameDuration", "occurrences", "storyElements", "markers", "captions"]) {
+      assert.ok(timelineSchema?.properties?.sequence?.required?.includes(key), `sequence should require ${key}`);
+    }
+
+    const emptyResult = await client.callTool({ name: "headless.project.create", arguments: {} });
+    assert.equal(emptyResult.isError, true);
+    const emptyError = JSON.parse(textFrom(emptyResult)) as { code: string; message: string };
+    assert.equal(emptyError.code, "INPUT_INVALID");
+    assert.match(emptyError.message, /^INPUT_INVALID: /);
+    assert.match(emptyError.message, /timeline is required/i);
+    assert.match(emptyError.message, /schemaVersion.*project.*sequence.*resources.*revision/i);
+    assert.doesNotMatch(emptyError.message, /Cannot read properties of undefined/);
+
+    const malformedCases = [
+      { arguments: { timeline: null }, expected: /timeline must be.*schemaVersion.*project.*sequence/i },
+      { arguments: { timeline: "invalid" }, expected: /timeline must be.*schemaVersion.*project.*sequence/i },
+      { arguments: { timeline: {} }, expected: /timeline project is required/i },
+      {
+        arguments: {
+          timeline: {
+            ...validTimeline,
+            project: { id: "   ", name: "Blank ID" },
+          },
+        },
+        expected: /timeline project id.*must not be blank/i,
+      },
+    ];
+    for (const example of malformedCases) {
+      const result = await client.callTool({ name: "headless.project.create", arguments: example.arguments });
+      assert.equal(result.isError, true);
+      const error = JSON.parse(textFrom(result)) as { code: string; message: string };
+      assert.equal(error.code, "INPUT_INVALID");
+      assert.match(error.message, example.expected);
+      assert.doesNotMatch(error.message, /Cannot read properties of/);
+    }
+
+    const zeroFrameDuration = await client.callTool({
+      name: "headless.project.create",
+      arguments: {
+        timeline: {
+          ...validTimeline,
+          sequence: { ...validTimeline.sequence, frameDuration: { value: "0", timescale: "1" } },
+        },
+      },
+    });
+    assert.equal(zeroFrameDuration.isError, true);
+    const zeroFrameError = JSON.parse(textFrom(zeroFrameDuration)) as { code: string; message: string };
+    assert.equal(zeroFrameError.code, "TIMELINE_IR_INVALID");
+    assert.match(zeroFrameError.message, /frameDuration must be positive/i);
+
+    const nullResourceEntry = await client.callTool({
+      name: "headless.project.create",
+      arguments: {
+        timeline: {
+          ...validTimeline,
+          resources: [null],
+        },
+      },
+    });
+    assert.equal(nullResourceEntry.isError, true);
+    const nullResourceError = JSON.parse(textFrom(nullResourceEntry)) as { code: string; message: string };
+    assert.equal(nullResourceError.code, "TIMELINE_IR_INVALID");
+    assert.match(nullResourceError.message, /resource entries must be objects/i);
+    assert.doesNotMatch(nullResourceError.message, /Cannot read properties of/);
+
+    const unsafeProjectId = await client.callTool({
+      name: "headless.project.create",
+      arguments: {
+        timeline: {
+          ...validTimeline,
+          project: { id: "../escape", name: "Unsafe" },
+        },
+      },
+    });
+    assert.equal(unsafeProjectId.isError, true);
+    const unsafeIdError = JSON.parse(textFrom(unsafeProjectId)) as { code: string; message: string };
+    assert.equal(unsafeIdError.code, "HEADLESS_PROJECT_INVALID");
+
+    const stateEntriesBeforeValid = await readdir(stateDirectory);
+    assert.deepEqual(stateEntriesBeforeValid, []);
+
+    const created = await client.callTool({ name: "headless.project.create", arguments: { timeline: validTimeline } });
+    assert.notEqual(created.isError, true);
+    const createdDoc = JSON.parse(textFrom(created)) as { schemaVersion: number; timeline: { project: { id: string } } };
+    assert.equal(createdDoc.schemaVersion, 1);
+    assert.equal(createdDoc.timeline.project.id, "valid-project");
+  } finally {
+    await client.close();
+    await transport.close();
+    await rm(stateDirectory, { recursive: true, force: true });
+  }
+});
+
+test("headless MCP startup leaves the bridge disconnected without explicit opt-in", async () => {
+  const state = await mkdtemp(join(os.tmpdir(), "framekit-startup-"));
+  const entrypoint = fileURLToPath(new URL("../../../apps/mcp-server/src/main.ts", import.meta.url));
+  const { createServer } = await import("node:net");
+  const socketPath = join(state, "probe.sock");
+  let connections = 0;
+  const bridge = createServer((socket) => { connections++; socket.destroy(); });
+  await new Promise<void>((resolve, reject) => bridge.once("error", reject).listen(socketPath, resolve));
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: ["--import", "tsx", entrypoint],
+    env: {
+      FRAMEKIT_STATE_DIR: state, FRAMEKIT_EDITOR: "final-cut-live", FRAMEKIT_FINAL_CUT_HEADLESS: "1",
+      FRAMEKIT_FINAL_CUT_NATIVE_WRITES: "0", FRAMEKIT_FINAL_CUT_SOCKET: socketPath,
+    },
+    stderr: "pipe",
+  });
+  const client = new Client({ name: "headless-startup", version: "1" });
+  try {
+    await client.connect(transport);
+    const projects = await client.callTool({ name: "headless.project.list", arguments: {} });
+    assert.notEqual(projects.isError, true);
+    const status = await client.callTool({ name: "connection.status", arguments: {} });
+    assert.equal(JSON.parse(textFrom(status)).state, "disconnected");
+    const editor = await client.callTool({ name: "editor.inspect", arguments: {} });
+    assert.equal(JSON.parse(textFrom(editor)).capabilities.editor.liveStateRead, false);
+    assert.equal(connections, 0);
+  } finally {
+    await client.close();
+    await transport.close();
+    await new Promise<void>((resolve) => bridge.close(() => resolve()));
+    await rm(state, { recursive: true, force: true });
   }
 });

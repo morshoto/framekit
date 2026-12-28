@@ -2,6 +2,7 @@
   "name": "@framekit/mcp-server",
   "version": "0.1.0",
   "private": true,
+  "license": "AGPL-3.0-only",
   "type": "module",
   "dependencies": {
     "@framekit/final-cut": "workspace:*",
@@ -17,7 +18,7 @@
     "start": "tsx src/main.ts"
   },
   "devDependencies": {
-    "@types/node": "24.19.2",
+    "@types/node": "24.19.4",
     "tsx": "4.23.15",
     "typescript": "7.0.2"
   }

@@ -36,6 +36,12 @@ export interface ProjectStatusClient {
 		options: Map<string, string>;
 		items: ProjectStatusItem[];
 	}>;
+	getProjectForIssues?(issueNodeIds: string[]): Promise<{
+		id: string;
+		statusField: { id: string; name: string };
+		options: Map<string, string>;
+		items: ProjectStatusItem[];
+	}>;
 	readIssue(number: number): Promise<ProjectStatusIssue>;
 	readIssue(number: number, options: { allowNotFound: true }): Promise<ProjectStatusIssue | null>;
 	setIssueStatusLabel(issue: { number: number; labels: Array<{ name: string }> }, status: ProjectStatus): Promise<void>;
@@ -51,6 +57,7 @@ export function createProjectStatusClient(options: {
 	projectNumber?: number;
 	apiUrl?: string;
 	fetchImpl?: typeof fetch;
+	sleep?: (ms: number) => Promise<void>;
 }): ProjectStatusClient;
 
 export function syncIssueEvent(options: {

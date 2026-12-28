@@ -1,3 +1,4 @@
+import { bindScenes, reconcileScenes, type SceneAnnotation } from "./scenes.js";
 import type { ContextRevision } from "../domain/primitives.js";
 import {
   EditingSession,
@@ -20,6 +21,7 @@ export interface ProjectEditCommand {
     sequenceId: string;
   };
   expectedRevision: ContextRevision;
+  annotations?: SceneAnnotation[];
   operations: TimelineIrEditOperation[];
 }
 
@@ -27,6 +29,7 @@ export interface ProjectEditDiff {
   beforeDigest: string;
   afterDigest: string;
   operations: TimelineIrEditOperation[];
+  brandKitChanged?: true;
   changedOccurrenceIds: string[];
   changedMarkerIds: string[];
   changedTitleIds: string[];
@@ -38,6 +41,7 @@ export interface ProjectEditPreview {
   before: FramekitProjectDocument;
   after: FramekitProjectDocument;
   diff: ProjectEditDiff;
+  brandKitChanged?: true;
   changedOccurrenceIds: string[];
   changedMarkerIds: string[];
   changedTitleIds: string[];
@@ -96,6 +100,9 @@ export class ProjectTransactionService {
       throw this.invalid(error);
     }
 
+    if (command.annotations) {
+      applied.after.revision = { id: `ir:${timelineIrDigest(applied.after)}`, sequence: project.timeline.revision.sequence + 1, timestamp: this.clock() };
+    }
     if (applied.after.revision.sequence !== project.timeline.revision.sequence + 1) {
       throw new ProjectTransactionError("PROJECT_EDIT_INVALID", "successful edit did not advance the project revision exactly once", {
         beforeRevision: project.timeline.revision,
@@ -103,13 +110,13 @@ export class ProjectTransactionService {
       });
     }
 
-    const next = structuredClone(project);
-    next.timeline = applied.after;
+    const preview = buildPreview(command, project, applied);
+    const next = preview.after;
     next.metadata.updatedAt = this.clock();
     try {
       const saved = await this.store.save(next, project.timeline.revision);
       return {
-        ...buildPreview(command, project, applied),
+        ...preview,
         after: saved,
         committed: true,
       };
@@ -159,10 +166,13 @@ function buildPreview(
   const after = structuredClone(project);
   before.timeline = result.before;
   after.timeline = result.after;
+  if (command.annotations) after.scenes = bindScenes(after.timeline, command.annotations);
+  else if (project.scenes) after.scenes = reconcileScenes(project, after.timeline, command.operations);
   const diff: ProjectEditDiff = {
     beforeDigest: timelineIrDigest(result.before),
     afterDigest: timelineIrDigest(result.after),
     operations: structuredClone(command.operations),
+    ...(result.brandKitChanged ? { brandKitChanged: true as const } : {}),
     changedOccurrenceIds: [...result.changedOccurrenceIds],
     changedMarkerIds: [...result.changedMarkerIds],
     changedTitleIds: [...result.changedTitleIds],
@@ -173,6 +183,7 @@ function buildPreview(
     before,
     after,
     diff,
+    ...(result.brandKitChanged ? { brandKitChanged: true as const } : {}),
     changedOccurrenceIds: [...result.changedOccurrenceIds],
     changedMarkerIds: [...result.changedMarkerIds],
     changedTitleIds: [...result.changedTitleIds],
@@ -197,6 +208,9 @@ function validateCommand(command: ProjectEditCommand): void {
   if (!Array.isArray(command.operations)) {
     throw new ProjectTransactionError("PROJECT_EDIT_INVALID", "command operations must be an array");
   }
+  if (command.annotations !== undefined && (!Array.isArray(command.annotations) || command.operations.length)) {
+    throw new ProjectTransactionError("PROJECT_EDIT_INVALID", "scene annotations require a separate metadata-only edit");
+  }
   for (const operation of command.operations as unknown[]) validateOperation(operation);
 }
 
@@ -206,6 +220,17 @@ function validateOperation(operation: unknown): asserts operation is TimelineIrE
   }
   const candidate = operation as Record<string, unknown>;
   switch (candidate.type) {
+    case "set-brand-kit":
+      if (candidate.kit !== null && (!candidate.kit || typeof candidate.kit !== "object" || Array.isArray(candidate.kit))) {
+        throw new ProjectTransactionError("PROJECT_EDIT_INVALID", "BRAND_KIT_INVALID: provide a kit or null to clear it");
+      }
+      return;
+    case "add-brand-logo":
+      requireOperationText(candidate, "id");
+      requireOperationText(candidate, "attachedTo");
+      requireRationalShape(candidate.startTime, "startTime");
+      requireRationalShape(candidate.durationTime, "durationTime");
+      return;
     case "insert-occurrence":
       if (!candidate.occurrence || typeof candidate.occurrence !== "object") {
         throw new ProjectTransactionError("PROJECT_EDIT_INVALID", "operation.occurrence is required");

@@ -386,14 +386,16 @@ test("intent binding refuses a replacement reservation", async () => fixture(asy
   const first = await new FileCanonicalRecoveryGuard(path).beginNative(operation);
   await first.markDispatchPossible();
   await rm(path);
-  const replacement = await new FileCanonicalRecoveryGuard(path).beginNative(operation);
+  await assert.rejects(new FileCanonicalRecoveryGuard(path).beginNative(operation), /RECOVERY_REQUIRED/);
+  // Simulate a nonparticipating legacy writer replacing the missing reservation.
+  const replacementId = await put(path, { ...v2(), operation });
   const before = await readFile(path, "utf8");
   await assert.rejects(first.bindRecoveryContext(v3().recoveryContext), /RECOVERY_REQUIRED/);
   assert.equal(await readFile(path, "utf8"), before);
   const observed = await new FileCanonicalRecoveryGuard(path).inspectNativeRecoveryEvidence();
-  assert.equal(observed.reservation?.reservationId, replacement.reservationId);
+  assert.equal(observed.reservation?.reservationId, replacementId);
   await assert.rejects(first.release(), /RECOVERY_REQUIRED/);
-  await replacement.release();
+  assert.equal(await readFile(path, "utf8"), before);
 }));
 
 test("concurrent intent binding permits at most one attempt", async () => fixture(async (path) => {
@@ -458,3 +460,76 @@ test("a process killed during an actual intent rewrite remains fail-closed", asy
   await assert.rejects(restarted.beginNative(operation), /RECOVERY_REQUIRED/);
   await assert.rejects(restarted.assertClear(), /RECOVERY_REQUIRED/);
 }));
+
+test("pre-dispatch release retains changed intent even when owner and version match", async () => fixture(async (path) => {
+  const reservation = await new FileCanonicalRecoveryGuard(path).beginNative(operation, v3().recoveryContext);
+  const changed = JSON.parse(await readFile(path, "utf8"));
+  changed.recoveryContext.requestedTarget.libraryPath = "/tmp/other.fcpbundle";
+  const bytes = JSON.stringify(changed) + "\n";
+  await writeFile(path, bytes);
+  await assert.rejects(reservation.release(), /RECOVERY_REQUIRED/);
+  await assert.rejects(reservation.markDispatchPossible(), /RECOVERY_REQUIRED/);
+  await assert.rejects(new FileCanonicalRecoveryGuard(path).beginNative(operation), /RECOVERY_REQUIRED/);
+  assert.equal(await readFile(path, "utf8"), bytes);
+}));
+
+for (const suffix of [".active", ".lock", ".ACTIVE", ".Dispatch-partial"]) {
+  test(`orphan ${suffix} blocks entry and acquisition even without pending bytes`, async () => fixture(async (path) => {
+    await writeFile(path + suffix, "interrupted");
+    const guard = new FileCanonicalRecoveryGuard(path);
+    assert.equal((await guard.inspectNativeRecoveryEvidence()).status, "unknown");
+    await assert.rejects(guard.assertClear(), /RECOVERY_REQUIRED/);
+    await assert.rejects(guard.beginNative(operation), /RECOVERY_REQUIRED/);
+    await assert.rejects(readFile(path), { code: "ENOENT" });
+    assert.equal(await readFile(path + suffix, "utf8"), "interrupted");
+  }));
+}
+
+test("a conflicting durable dispatch marker prevents preflight cleanup", async () => fixture(async (path) => {
+  const reservation = await new FileCanonicalRecoveryGuard(path).beginNative(operation);
+  const original = await readFile(path);
+  await writeFile(path + ".dispatch-" + reservation.reservationId, "{");
+  await assert.rejects(reservation.release(), /RECOVERY_REQUIRED/);
+  assert.deepEqual(await readFile(path), original);
+}));
+
+test("changed ownership before dispatch stops provider entry and prevents release", async () => fixture(async (path) => {
+  const reservation = await new FileCanonicalRecoveryGuard(path).beginNative(operation);
+  const changed = JSON.stringify(v2());
+  await writeFile(path, changed);
+  await assert.rejects(reservation.markDispatchPossible(), /RECOVERY_REQUIRED/);
+  await assert.rejects(reservation.release(), /RECOVERY_REQUIRED/);
+  assert.equal(await readFile(path, "utf8"), changed);
+}));
+
+for (const action of ["release", "markDispatchPossible"] as const) {
+  test(`unexpected sender settlement prevents ${action}`, async () => fixture(async (path) => {
+    const reservation = await new FileCanonicalRecoveryGuard(path).beginNative(operation);
+    const original = await readFile(path);
+    await mkdir(path + ".sender-settled");
+    await writeFile(join(path + ".sender-settled", reservation.reservationId), "partial");
+    await assert.rejects(reservation[action](), /RECOVERY_REQUIRED/);
+    assert.deepEqual(await readFile(path), original);
+  }));
+}
+
+for (const residue of ["dispatch", "settlement"] as const) {
+  test(`orphaned ${residue} evidence survives restart and prevents conflicting acquisition`, async () => fixture(async (path, directory) => {
+    const id = digest("missing reservation");
+    if (residue === "dispatch") await writeFile(path + ".dispatch-" + id, "{");
+    else {
+      await mkdir(path + ".sender-settled");
+      await writeFile(join(path + ".sender-settled", id), JSON.stringify({ reservationId: id, owner }));
+    }
+    await unchanged(directory, async () => {
+      const guard = new FileCanonicalRecoveryGuard(path);
+      assert.equal((await guard.inspectNativeRecoveryEvidence()).status, "unknown");
+      await assert.rejects(guard.inspectVersioned(), /RECOVERY_REQUIRED/);
+      await assert.rejects(guard.inspectNativeReservation(), /RECOVERY_REQUIRED/);
+      await assert.rejects(guard.assertClear(), /RECOVERY_REQUIRED/);
+      await assert.rejects(guard.beginNative(operation), /RECOVERY_REQUIRED/);
+      await assert.rejects(guard.begin({ projectId: "project", sequenceId: "sequence", baseRevision: "rev",
+        beforeDigest: id, operation: "rename-clip" }), /RECOVERY_REQUIRED/);
+    });
+  }));
+}

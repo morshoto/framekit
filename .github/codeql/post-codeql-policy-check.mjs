@@ -30,7 +30,7 @@ async function request(apiUrl, repository, path, token, method = 'GET', body) {
   return response.json();
 }
 
-export async function evaluatePullRequest({ apiUrl, repository, token, workflowRun, pullRequestNumber, expectedHeadSha }) {
+export async function evaluatePullRequest({ apiUrl, repository, token, workflowRun, pullRequestNumber, expectedHeadSha }, wait) {
   const pullRequest = await request(apiUrl, repository, `/pulls/${pullRequestNumber}`, token);
   if (pullRequest.state !== 'open' || pullRequest.draft ||
       pullRequest.head?.sha !== expectedHeadSha || workflowRun.head_sha !== expectedHeadSha) {
@@ -66,9 +66,10 @@ export async function evaluatePullRequest({ apiUrl, repository, token, workflowR
         token,
         pullRequestNumber,
         expectedHeadSha,
+        expectedBaseRef: pullRequest.base.ref,
         expectedBaseSha: pullRequest.base.sha,
         expectedMergeSha: pullRequest.merge_commit_sha,
-      });
+      }, wait);
       conclusion = result.pass ? 'success' : 'failure';
       reasons = result.reasons;
     }

@@ -36,3 +36,7 @@ runs:
     - name: Documentation structure and links
       shell: bash
       run: pnpm run check:docs
+
+    - name: Generated reference docs freshness
+      shell: bash
+      run: pnpm run check:reference-docs

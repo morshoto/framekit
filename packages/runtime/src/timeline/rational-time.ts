@@ -6,7 +6,8 @@ export interface RationalParts {
 }
 
 export function parseRational(time: RationalTime, errorCode: string): RationalParts {
-  if (!/^-?\d+$/.test(time.value) || !/^\d+$/.test(time.timescale)) {
+  if (!time || typeof time !== "object" || typeof time.value !== "string" || typeof time.timescale !== "string"
+    || !/^-?\d+$/.test(time.value) || !/^\d+$/.test(time.timescale)) {
     throw new Error(`${errorCode}: rational time requires integer value and timescale`);
   }
   const value = BigInt(time.value);
@@ -86,4 +87,13 @@ export function translateRationalRange(
     startTime: addRationalTimes(clipStartTime, sourceRange.startTime),
     durationTime: { ...sourceRange.durationTime },
   };
+}
+
+export function decimalSeconds(value: number): RationalParts {
+  const match = /^(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i.exec(String(value));
+  if (!match) throw new Error("invalid source time");
+  const digits = (match[1] ?? "") + (match[2] ?? "");
+  const exponent = Number(match[3] ?? 0) - (match[2]?.length ?? 0);
+  return exponent >= 0 ? { value: BigInt(digits) * 10n ** BigInt(exponent), timescale: 1n }
+    : { value: BigInt(digits), timescale: 10n ** BigInt(-exponent) };
 }

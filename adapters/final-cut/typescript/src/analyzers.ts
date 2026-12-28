@@ -32,6 +32,18 @@ export interface CommandAnalyzerOptions {
   environment?: Record<string, string | undefined>;
 }
 
+/** Select the complete child environment when an operator opts in. */
+export function selectAnalyzerEnvironment(keys: string, source: Record<string, string | undefined>): Record<string, string> {
+  const names = keys.split(",").map((name) => name.trim());
+  if (!names.length || names.some((name) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) || new Set(names).size !== names.length) {
+    throw new Error("ANALYZER_SETUP_REQUIRED: speech environment allowlist must contain unique valid variable names");
+  }
+  if (names.some((name) => !Object.prototype.hasOwnProperty.call(source, name) || typeof source[name] !== "string")) {
+    throw new Error("ANALYZER_SETUP_REQUIRED: every allowlisted speech environment variable must be set");
+  }
+  return Object.fromEntries(names.map((name) => [name, source[name]!]));
+}
+
 interface AnalyzerRequest extends AnalysisInput {
   range?: TimeRange;
 }
@@ -45,9 +57,13 @@ export function createCommandAnalyzers(options: {
   speechVadModelAssetPath?: string;
   speechVadModelAssetSha256?: string;
   speechRequireVad?: boolean;
+  speechEnvironment?: Record<string, string | undefined>;
   audioCommand?: string;
   audioProviderVersion?: string;
   visualCommand?: string;
+  visualProviderVersion?: string;
+  visualModelIdentity?: string;
+  visualEnvironment?: Record<string, string | undefined>;
   metadataCommand?: string;
   timeoutMs?: number;
 }): {
@@ -67,6 +83,7 @@ export function createCommandAnalyzers(options: {
       speechAnalyzer: new CommandSpeechAnalyzer({
         command: options.speechCommand,
         timeoutMs: options.timeoutMs,
+        ...(options.speechEnvironment !== undefined ? { environment: options.speechEnvironment } : {}),
         ...(options.speechProviderVersion ? { providerVersion: options.speechProviderVersion } : {}),
         ...(options.speechModelIdentity ? { modelIdentity: options.speechModelIdentity } : {}),
         ...(options.speechModelAssetPath !== undefined && options.speechModelAssetSha256 !== undefined
@@ -77,7 +94,10 @@ export function createCommandAnalyzers(options: {
       }),
     } : {}),
     ...(options.audioCommand ? { audioAnalyzer: new CommandAudioAnalyzer({ command: options.audioCommand, timeoutMs: options.timeoutMs, providerVersion: options.audioProviderVersion }) } : {}),
-    ...(options.visualCommand ? { visualAnalyzer: new CommandVisualAnalyzer({ command: options.visualCommand, timeoutMs: options.timeoutMs }) } : {}),
+    ...(options.visualCommand ? { visualAnalyzer: new CommandVisualAnalyzer({
+      command: options.visualCommand, timeoutMs: options.timeoutMs, environment: options.visualEnvironment,
+      providerVersion: options.visualProviderVersion, modelIdentity: options.visualModelIdentity,
+    }) } : {}),
     ...(options.metadataCommand ? { metadataAnalyzer: new CommandMetadataAnalyzer({ command: options.metadataCommand, timeoutMs: options.timeoutMs }) } : {}),
   };
 }
@@ -155,9 +175,17 @@ export class CommandAudioAnalyzer implements AudioAnalyzer {
 }
 
 export class CommandVisualAnalyzer implements VisualAnalyzer {
-  public readonly descriptor = { id: "command.visual", provider: "command" };
+  public readonly descriptor;
 
-  public constructor(private readonly options: CommandAnalyzerOptions) {}
+  public constructor(private readonly options: CommandAnalyzerOptions) {
+    this.options = captureCommandOptions(options);
+    // Opaque commands without a pinned model and version can run but cannot prove reuse.
+    this.descriptor = { ...commandDescriptor(this.options, "visual"), samplingPolicy: "command-default", schemaVersion: 1 };
+  }
+
+  public async validateSource(input: AnalysisInput): Promise<void> {
+    await verifyAnalyzerSource(input.media, "visual", this.options.timeoutMs ?? 120_000);
+  }
 
   public async analyze(input: AnalysisInput, range?: TimeRange): Promise<VisualAnalysis> {
     return runCommand<VisualAnalysis>(this.options, { ...input, range }, "visual");

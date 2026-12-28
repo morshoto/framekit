@@ -45,6 +45,9 @@ const provider: AnalyzerDescriptor = {
 
 test("speech binding retains an unavailable VAD reason without inventing activity", () => {
   const result = bindSpeechAnalysis({ words: [], vadUnavailableReason: "SILERO_VAD_MODEL_MISMATCH" }, { input, provider });
+  assert.equal(result.sourceTimebaseProvenance, "inferred");
+  assert.equal(bindSpeechAnalysis(result, { input, provider }).sourceTimebaseProvenance, "inferred");
+  assert.throws(() => bindSpeechAnalysis({ ...result, sourceTimebaseProvenance: "unknown" }, { input, provider }), /invalid speech clock provenance/);
   assert.equal(result.capability, "transcription-only");
   assert.equal(result.vadSegments, undefined);
   assert.equal(result.vadUnavailableReason, "SILERO_VAD_MODEL_MISMATCH");
@@ -95,6 +98,7 @@ test("speech binding attaches revision, range, identity, provider, and source ti
   assert.deepEqual(result, {
     schemaVersion: 1,
     coverageProvenance: "inferred",
+    sourceTimebaseProvenance: "provider",
     mediaId: sourceIdentity.mediaId,
     sourceIdentity,
     revision: input.project.revision,

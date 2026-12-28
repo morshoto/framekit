@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, unlink, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import os from "node:os";
 import { dirname, join, relative } from "node:path";
 import test from "node:test";
@@ -16,12 +18,14 @@ import { finalCutBrowserSearchAccessibilityFixture } from "../../fixtures/final-
 const separator = String.fromCharCode(31);
 
 // Fixture-only observer: values represent independently recorded observations.
+const sourceDigest = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
 const fixtureImportTarget = { libraryId: "fixture-library", eventId: "fixture-event", projectId: "fixture-project", sequenceId: "fixture-sequence", revision: "fixture-revision" };
 function fixtureImportSourceObserver(paths: Record<string, string> = {}) {
   const target = fixtureImportTarget;
   return {
     captureTarget: async () => target,
     observeImportedSource: async (sourceIdentity: string) => ({
+      online: true,
       sourceIdentity,
       originalSourcePath: paths[sourceIdentity] ?? "",
       target,
@@ -51,7 +55,8 @@ function boundNativeLiveState() {
 function serializeBrowserFixture(): string {
   const recordSeparator = String.fromCharCode(30);
   return finalCutBrowserAccessibilityFixture.media
-    .map((media) => [media.value, media.role, media.bounds, media.axIdentifier].join(separator) + recordSeparator)
+    .filter(media => media.value.includes("Blue Steel Guitar"))
+    .map((media, index) => [media.value, media.role, media.bounds, media.axIdentifier, ["root/1", "root/1/1", "root/2"][index]].join(separator) + recordSeparator)
     .join("");
 }
 
@@ -2466,8 +2471,8 @@ test("native Final Cut adapter searches, locates, previews, and verifies a Blade
   assert.match(searchScript, /candidateDescription contains "Browser"/);
   assert.match(searchScript, /if depth > 12 then return missing value/);
   assert.match(searchScript, /findBrowserSearchControl\(mainWindow, 0, false, missing value\)/);
-  assert.match(searchScript, /on collectBrowserMedia\(containerItem, depth, searchQuery, origin, inheritedContext, seenIdentities, browserPath\)/);
-  assert.match(searchScript, /on collectSelectedBrowserMedia\(containerItem, depth, origin, inheritedContext, seenIdentities, browserPath\)/);
+  assert.match(searchScript, /on collectBrowserMedia\(containerItem, depth, searchQuery, origin, inheritedContext, browserPath\)/);
+  assert.match(searchScript, /on collectSelectedBrowserMedia\(containerItem, depth, origin, inheritedContext, browserPath\)/);
   assert.match(searchScript, /containerText contains "Events"/);
   assert.match(searchScript, /set containerText to value of containerItem as text/);
   assert.match(searchScript, /on accessibilityMediaIdentity\(candidate, candidateName, candidateRole, mediaContext, browserPath\)/);
@@ -2475,7 +2480,7 @@ test("native Final Cut adapter searches, locates, previews, and verifies a Blade
   assert.match(searchScript, /candidateRole is "AXGroup"/);
   assert.match(searchScript, /set candidateItems to UI elements of containerItem/);
   assert.match(searchScript, /set candidatePath to browserPath & "\/" & \(candidateIndex as text\)/);
-  assert.match(searchScript, /if depth > 12 then return ""/);
+  assert.match(searchScript, /if depth > 12 then[\s\S]*incomplete Browser selection/);
   const toggleFocusGuardIndex = searchScript.indexOf("if searchButtonIsToggle then");
   const focusedCandidateIndex = searchScript.indexOf('set focusedCandidate to value of attribute "AXFocusedUIElement"');
   assert.ok(toggleFocusGuardIndex >= 0);
@@ -2672,6 +2677,15 @@ test("native Final Cut current Browser layout reveals its custom search field", 
   assert.match(searchScript, /on browserSearchToggle\(candidate\)/);
   assert.match(searchScript, /on browserSearchRootForToggle\(browserContainer\)/);
   assert.match(searchScript, /on findBrowserMediaRoot\(containerItem, depth\)/);
+  assert.match(searchScript, /if matchedRoot is not missing value then error "FINAL_CUT_NATIVE_SEARCH_UNAVAILABLE: multiple Browser results roots"/);
+  const classifier = searchScript.slice(searchScript.indexOf("on browserItemRole("), searchScript.indexOf("end browserItemRole"));
+  assert.match(classifier, /"AXGroup".*then return true/);
+  assert.match(classifier, /"AXScrollArea".*then return false/);
+  assert.doesNotMatch(classifier, /AXUnknown|AXLink|AXListItem/);
+  assert.match(classifier, /error "unsupported Browser descendant"/);
+  assert.match(searchScript, /set candidateMayBeMedia to my browserItemRole\(candidateRole\)/);
+  assert.match(searchScript, /if candidateName is "" then error "unreadable Browser item"/);
+  assert.match(searchScript, /if \(focused of searchField\) is not true then error [^\n]+\n    key code 36/);
   assert.match(searchScript, /on findBrowserSearchToggle\(containerItem, depth, inheritedBrowserContext, inheritedBrowserRoot\)/);
   assert.match(searchScript, /candidateText contains "toggle search bar"/);
   assert.match(searchScript, /set searchControlResult to my findBrowserSearchToggle\(mainWindow, 0, false, missing value\)/);
@@ -3309,15 +3323,15 @@ test("native Final Cut media targeting rejects missing and ambiguous targets", a
 
   await assert.rejects(makeAdapter("__FRAMEKIT_BROWSER_SCAN_EMPTY__").targetMedia("missing"), /FINAL_CUT_NATIVE_MEDIA_NOT_FOUND/);
   await assert.rejects(
-    makeAdapter(`Interview${separator}AXBrowserMedia${separator}browser-1${separator}media-source-1${recordSeparator}Interview copy${separator}AXBrowserMedia${separator}browser-2${separator}media-source-2${recordSeparator}`).targetMedia("ambiguous"),
+    makeAdapter(`Interview${separator}AXBrowserMedia${separator}browser-1${separator}media-source-1${recordSeparator}Interview copy${separator}AXBrowserMedia${separator}browser-2${separator}media-source-2${recordSeparator}`).targetMedia("Interview"),
     /FINAL_CUT_NATIVE_AMBIGUOUS_TARGET/,
   );
   await assert.rejects(
-    makeAdapter(`Interview${separator}AXBrowserMedia${separator}browser-1${separator}media-source-1${recordSeparator}`, `${"Interview"}${separator}AXRow${separator}media-source-1${separator}40${recordSeparator}Interview${separator}AXRow${separator}media-source-1${separator}880${recordSeparator}`).targetMedia("duplicate"),
+    makeAdapter(`Interview${separator}AXBrowserMedia${separator}browser-1${separator}media-source-1${recordSeparator}`, `${"Interview"}${separator}AXRow${separator}media-source-1${separator}40${recordSeparator}Interview${separator}AXRow${separator}media-source-1${separator}880${recordSeparator}`).targetMedia("Interview"),
     /FINAL_CUT_NATIVE_AMBIGUOUS_TARGET/,
   );
   await assert.rejects(
-    makeAdapter(`Interview${separator}AXBrowserMedia${separator}browser-1${separator}media-source-1${recordSeparator}`, `Interview${separator}AXRow${separator}media-source-1${separator}${recordSeparator}`).targetMedia("missing-position"),
+    makeAdapter(`Interview${separator}AXBrowserMedia${separator}browser-1${separator}media-source-1${recordSeparator}`, `Interview${separator}AXRow${separator}media-source-1${separator}${recordSeparator}`).targetMedia("Interview"),
     /FINAL_CUT_NATIVE_OCCURRENCE_POSITION_UNAVAILABLE/,
   );
   await assert.rejects(
@@ -3325,11 +3339,11 @@ test("native Final Cut media targeting rejects missing and ambiguous targets", a
     /FINAL_CUT_NATIVE_MEDIA_ID_UNAVAILABLE/,
   );
   await assert.rejects(
-    makeAdapter(`Interview${separator}AXBrowserMedia${separator}browser-1${separator}media-source-1${recordSeparator}`, `Interview${separator}AXRow${separator}different-source${separator}800${recordSeparator}`).targetMedia("wrong-source-id"),
+    makeAdapter(`Interview${separator}AXBrowserMedia${separator}browser-1${separator}media-source-1${recordSeparator}`, `Interview${separator}AXRow${separator}different-source${separator}800${recordSeparator}`).targetMedia("Interview"),
     /FINAL_CUT_NATIVE_OCCURRENCE_NOT_FOUND/,
   );
   await assert.rejects(
-    makeAdapter(`Interview${separator}AXBrowserMedia${separator}browser-1${separator}media-source-1${recordSeparator}`, `Interview${separator}AXRow${separator}media-source-1${separator}800${separator}0/1${separator}20/1${recordSeparator}`).targetMedia("missing-occurrence-id"),
+    makeAdapter(`Interview${separator}AXBrowserMedia${separator}browser-1${separator}media-source-1${recordSeparator}`, `Interview${separator}AXRow${separator}media-source-1${separator}800${separator}0/1${separator}20/1${recordSeparator}`).targetMedia("Interview"),
     /FINAL_CUT_NATIVE_OCCURRENCE_IDENTITY_UNAVAILABLE/,
   );
 });
@@ -3538,8 +3552,8 @@ test("native Final Cut imports local video and audio, waits for Browser availabi
     },
   });
 
-  const video = await adapter.importMedia(videoPath, { expectedImportTarget: fixtureImportTarget });
-  const audio = await adapter.importMedia(audioPath, { expectedImportTarget: fixtureImportTarget });
+  const video = await adapter.importMedia(videoPath, { expectedSourceDigest: sourceDigest(videoPath), expectedImportTarget: fixtureImportTarget });
+  const audio = await adapter.importMedia(audioPath, { expectedSourceDigest: sourceDigest(audioPath), expectedImportTarget: fixtureImportTarget });
   assert.equal(video.name, "interview.mov");
   assert.equal(video.kind, "video");
   assert.equal(video.sourceIdentity, "file:///imported/interview.mov");
@@ -3647,7 +3661,7 @@ test("native import rejects independently observed source and target mismatches"
           targetReads += 1;
           return mismatch === "active-target" && targetReads > 2 ? { ...target, projectId: "changed-project" } : target;
         },
-        observeImportedSource: async () => ({
+        observeImportedSource: async () => ({ online: true,
           sourceIdentity: mismatch === "identity" ? "different" : "browser-source",
           originalSourcePath: mismatch === "source" ? join(directory, "other.mov") : sourcePath,
           target: { ...target, ...(mismatch === "target" ? { eventId: "other-event" } : {}), ...(mismatch === "revision" ? { revision: "other-revision" } : {}) },
@@ -3667,12 +3681,14 @@ test("native import rejects independently observed source and target mismatches"
         },
       };
       const adapter = new FinalCutNativeAutomationAdapter(options);
-      await assert.rejects(adapter.importMedia(sourcePath, { expectedImportTarget: target }), (error: unknown) => {
+      await assert.rejects(adapter.importMedia(sourcePath, { expectedSourceDigest: sourceDigest(sourcePath), expectedImportTarget: target }), (error: unknown) => {
         assert.ok(error instanceof NativeFinalCutMediaImportError);
         assert.equal(error.code, "FINAL_CUT_NATIVE_MEDIA_IMPORT_SOURCE_MISMATCH");
         assert.equal(error.details.partialImportPossible, true);
         return true;
       }, mismatch);
+      const unverifiedHandle = "media-import-" + createHash("sha256").update("browser-source").digest("hex").slice(0, 24);
+      await assert.rejects(adapter.selectMedia(unverifiedHandle), /FINAL_CUT_NATIVE_MEDIA_HANDLE_STALE/);
     }
   } finally {
     await rm(directory, { recursive: true, force: true });
@@ -3690,7 +3706,7 @@ test("native import requires the independently observed target to match approval
     enabled: true,
     importSourceObserver: {
       captureTarget: async () => target,
-      observeImportedSource: async () => ({ sourceIdentity: "browser-source", originalSourcePath: sourcePath, target }),
+      observeImportedSource: async () => ({ online: true, sourceIdentity: "browser-source", originalSourcePath: sourcePath, target }),
     },
     executor: async (script: string) => {
       scripts.push(script);
@@ -3706,7 +3722,7 @@ test("native import requires the independently observed target to match approval
   try {
     const adapter = new FinalCutNativeAutomationAdapter(options);
     await assert.rejects(adapter.importMedia(sourcePath), /TARGET_MISMATCH|CAPABILITY_UNAVAILABLE/);
-    await assert.rejects(adapter.importMedia(sourcePath, { expectedImportTarget: { ...target, eventId: "wrong-event" } } as never), /TARGET_MISMATCH/);
+    await assert.rejects(adapter.importMedia(sourcePath, { expectedSourceDigest: sourceDigest(sourcePath), expectedImportTarget: { ...target, eventId: "wrong-event" } } as never), /TARGET_MISMATCH/);
     assert.equal(scripts.some((script) => script.includes("FRAMEKIT_IMPORT_MEDIA")), false);
   } finally {
     await rm(directory, { recursive: true, force: true });
@@ -3723,7 +3739,7 @@ test("native import stops before dispatch if the approved target changes during 
     enabled: true,
     importSourceObserver: {
       captureTarget: async () => discovered ? { ...fixtureImportTarget, eventId: "other-event" } : fixtureImportTarget,
-      observeImportedSource: async () => ({ sourceIdentity: "browser-source", originalSourcePath: sourcePath, target: fixtureImportTarget }),
+      observeImportedSource: async () => ({ online: true, sourceIdentity: "browser-source", originalSourcePath: sourcePath, target: fixtureImportTarget }),
     },
     executor: async (script) => {
       scripts.push(script);
@@ -3733,13 +3749,50 @@ test("native import stops before dispatch if the approved target changes during 
     },
   });
   try {
-    await assert.rejects(adapter.importMedia(sourcePath, { expectedImportTarget: fixtureImportTarget }), (error: unknown) => {
+    await assert.rejects(adapter.importMedia(sourcePath, { expectedSourceDigest: sourceDigest(sourcePath), expectedImportTarget: fixtureImportTarget }), (error: unknown) => {
       assert.ok(error instanceof NativeFinalCutMediaImportError);
       assert.equal(error.code, "TARGET_MISMATCH");
       assert.equal(error.details.partialImportPossible, false);
       return true;
     });
     assert.equal(scripts.some((script) => script.includes("FRAMEKIT_IMPORT_MEDIA")), false);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("native directory import rechecks later files against approved bytes during a batch", async () => {
+  const directory = await mkdtemp(join(os.tmpdir(), "framekit-directory-bytes-"));
+  const first = join(directory, "a.mov");
+  const next = join(directory, "b.mov");
+  try {
+    await writeFile(first, "first");
+    await writeFile(next, "approved");
+    let dispatches = 0;
+    const adapter = new FinalCutNativeAutomationAdapter({
+      enabled: true,
+      importSourceObserver: fixtureImportSourceObserver({ first }),
+      executor: async script => {
+        if (script.includes('set frontWindow to window "Final Cut Pro"')) return context(true, "Final Cut Pro", "", 0, false);
+        if (script.includes("FRAMEKIT_IMPORT_MEDIA")) {
+          dispatches++;
+          await writeFile(next, "altered!");
+          return "import-requested";
+        }
+        if (script.includes("set value of searchField to searchQuery")) {
+          return dispatches ? ["a.mov", "AXBrowserMedia", "first", "first"].join(separator) + "\x1e" : "__FRAMEKIT_BROWSER_SCAN_EMPTY__";
+        }
+        return "";
+      },
+    });
+    const preview = await adapter.previewImportMediaDirectory(directory, { expectedImportTarget: fixtureImportTarget });
+    assert.equal(preview.files[1]?.sourceDigest, sourceDigest(next));
+    preview.files[1]!.sourceDigest = createHash("sha256").update("altered!").digest("hex");
+    const result = await adapter.executeImportMediaDirectory(preview.previewToken, true);
+    assert.equal(result.importedCount, 1);
+    assert.equal(result.failedCount, 1);
+    assert.match(JSON.stringify(result), /FINAL_CUT_NATIVE_MEDIA_IMPORT_SOURCE_MISMATCH/);
+    assert.equal(dispatches, 1);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -3816,7 +3869,7 @@ test("native Final Cut expands a user-home path before validating and importing 
 
   try {
     const requestedPath = "~/home-import.mov";
-    const imported = await adapter.importMedia(requestedPath, { expectedImportTarget: fixtureImportTarget });
+    const imported = await adapter.importMedia(requestedPath, { expectedSourceDigest: sourceDigest(sourcePath), expectedImportTarget: fixtureImportTarget });
 
     assert.equal(imported.sourcePath, sourcePath);
     assert.equal(imported.name, "home-import.mov");
@@ -3854,7 +3907,7 @@ test("native Final Cut resolves relative paths from the process cwd", async () =
   });
 
   try {
-    const imported = await adapter.importMedia(relative(process.cwd(), sourcePath), { expectedImportTarget: fixtureImportTarget });
+    const imported = await adapter.importMedia(relative(process.cwd(), sourcePath), { expectedSourceDigest: sourceDigest(sourcePath), expectedImportTarget: fixtureImportTarget });
 
     assert.equal(imported.sourcePath, sourcePath);
     assert.equal(imported.name, "relative-import.mov");
@@ -3885,9 +3938,9 @@ test("native Final Cut previews top-level supported video files in deterministic
   const preview = await adapter.previewImportMediaDirectory(directory);
 
   assert.deepEqual(preview.files, [
-    { sourcePath: join(directory, "alpha.MP4"), name: "alpha.MP4", kind: "video" },
-    { sourcePath: join(directory, "middle.m4v"), name: "middle.m4v", kind: "video" },
-    { sourcePath: join(directory, "zulu.mov"), name: "zulu.mov", kind: "video" },
+    { sourcePath: join(directory, "alpha.MP4"), sourceDigest: sourceDigest(join(directory, "alpha.MP4")), name: "alpha.MP4", kind: "video" },
+    { sourcePath: join(directory, "middle.m4v"), sourceDigest: sourceDigest(join(directory, "middle.m4v")), name: "middle.m4v", kind: "video" },
+    { sourcePath: join(directory, "zulu.mov"), sourceDigest: sourceDigest(join(directory, "zulu.mov")), name: "zulu.mov", kind: "video" },
   ]);
   assert.equal(preview.directoryPath, directory);
   assert.equal(nativeExecutorCalls, 0);
@@ -3935,6 +3988,7 @@ test("native Final Cut directory import fails closed and reports partial complet
     }
     return {
       mediaHandle: "media-imported",
+      sourceDigest: sourceDigest(sourcePath),
       sourcePath,
       sourceIdentity: `file:///imported/${sourcePath.split("/").pop()}`,
       name: "a-imported.mov",
@@ -4011,6 +4065,7 @@ test("native Final Cut rejects directory imports when files change after preview
     importCalls += 1;
     return {
       mediaHandle: "media-imported",
+      sourceDigest: sourceDigest(sourcePath),
       sourcePath,
       sourceIdentity: `file:///imported/${sourcePath.split("/").pop()}`,
       name: sourcePath.split("/").pop()!,
@@ -4075,7 +4130,7 @@ test("native Final Cut keeps an imported media handle usable after an unrelated 
     },
   });
 
-  const imported = await adapter.importMedia(sourcePath, { expectedImportTarget: fixtureImportTarget });
+  const imported = await adapter.importMedia(sourcePath, { expectedSourceDigest: sourceDigest(sourcePath), expectedImportTarget: fixtureImportTarget });
   const unrelated = await adapter.searchMedia("other.mov");
   assert.equal(unrelated[0]?.name, "other.mov");
 
@@ -4113,7 +4168,7 @@ test("native Final Cut ignores a pre-existing same-name Browser item during impo
     },
   });
 
-  const imported = await adapter.importMedia(sourcePath, { expectedImportTarget: fixtureImportTarget });
+  const imported = await adapter.importMedia(sourcePath, { expectedSourceDigest: sourceDigest(sourcePath), expectedImportTarget: fixtureImportTarget });
   const matches = await adapter.searchMedia("interview.mov");
   const existing = matches.find((match) => match.sourceIdentity === existingIdentity);
   const newlyImported = matches.find((match) => match.sourceIdentity === importedIdentity);
@@ -4146,7 +4201,7 @@ test("native Final Cut rejects synthetic Browser identities during import", asyn
     },
   });
 
-  await assert.rejects(adapter.importMedia(sourcePath, { expectedImportTarget: fixtureImportTarget }), (error) => {
+  await assert.rejects(adapter.importMedia(sourcePath, { expectedSourceDigest: sourceDigest(sourcePath), expectedImportTarget: fixtureImportTarget }), (error) => {
     assert.ok(error instanceof NativeFinalCutMediaImportError);
     assert.equal(error.code, "FINAL_CUT_NATIVE_MEDIA_IMPORT_IDENTITY_UNAVAILABLE");
     assert.equal(error.details.stage, "post-import-browser-discovery");
@@ -4177,7 +4232,7 @@ test("native Final Cut import reports staged Browser discovery timeout diagnosti
     },
   });
 
-  await assert.rejects(adapter.importMedia(sourcePath, { expectedImportTarget: fixtureImportTarget }), (error) => {
+  await assert.rejects(adapter.importMedia(sourcePath, { expectedSourceDigest: sourceDigest(sourcePath), expectedImportTarget: fixtureImportTarget }), (error) => {
     assert.ok(error instanceof NativeFinalCutMediaImportError);
     assert.equal(error.details.stage, "post-import-browser-discovery");
     assert.equal(error.details.elapsedMs, 20);
@@ -4219,7 +4274,7 @@ test("native Final Cut import aborts a stalled native executor at its deadline",
     },
   });
 
-  await assert.rejects(adapter.importMedia(sourcePath, { expectedImportTarget: fixtureImportTarget }), (error) => {
+  await assert.rejects(adapter.importMedia(sourcePath, { expectedSourceDigest: sourceDigest(sourcePath), expectedImportTarget: fixtureImportTarget }), (error) => {
     const message = String(error);
     assert.match(message, /FINAL_CUT_NATIVE_MEDIA_IMPORT_TIMEOUT/);
     assert.match(message, /stage=native-import-ui/);
@@ -5257,4 +5312,90 @@ test("native placement Undo rejects an interleaved context target before dispatc
     await assert.rejects(adapter.undo(result.operationId), /FINAL_CUT_NATIVE_UNDO_TARGET_CHANGED/);
     assert.equal(undoCalls, 0, mismatch);
   }
+});
+
+function browserReceipt(role: string, path?: string, id = "shared", name = "Clip.mov"): string {
+  return [name, role, id, id, ...(path === undefined ? [] : [path])].join(separator) + String.fromCharCode(30);
+}
+
+test("native Browser search only groups direct decorations within one observed item", async () => {
+  let output = "";
+  let searchScript = "";
+  const adapter = new FinalCutNativeAutomationAdapter({
+    enabled: true,
+    executor: async script => {
+      if (script.includes("set value of searchField to searchQuery")) { searchScript = script; return output; }
+      return script.includes('set frontWindow to window "Final Cut Pro"') ? context(true, "Final Cut Pro", "", 0, true) : "";
+    },
+  });
+  output = browserReceipt("AXGroup", "root/1") + browserReceipt("AXStaticText", "root/1/1")
+    + browserReceipt("AXImage", "root/1/2") + browserReceipt("AXRow", "root/2", "distinct");
+  const matches = await adapter.searchMedia("Clip.mov");
+  assert.deepEqual(matches.map(match => match.sourceIdentity), ["shared", "distinct"]);
+  assert.equal(matches[0]!.role, "AXGroup");
+  assert.notEqual(matches[0]!.handle, matches[1]!.handle);
+  const traversal = searchScript.slice(searchScript.indexOf("on collectBrowserMedia("), searchScript.indexOf("end collectBrowserMedia"));
+  assert.doesNotMatch(traversal, /seenIdentities does not contain|perform action "AXPress"/);
+  assert.match(traversal, /candidatePath & \(ASCII character 30\)/);
+  assert.match(searchScript, /value of searchField as text/);
+  assert.match(searchScript, /unsupported Browser results layout/);
+  for (const duplicate of [
+    browserReceipt("AXGroup", "root/2"), browserReceipt("AXRow", "root/1/1"),
+    browserReceipt("AXStaticText", "root/11/1"), browserReceipt("AXStaticText", "root/1/1/1"),
+    browserReceipt("AXStaticText", "root/1/1", "shared", "Clip.mov copy"),
+    browserReceipt("AXStaticText", "root/1"), browserReceipt("AXStaticText"),
+  ]) {
+    output = browserReceipt("AXGroup", "root/1") + duplicate;
+    await assert.rejects(adapter.searchMedia("Clip.mov"), /FINAL_CUT_NATIVE_(AMBIGUOUS_TARGET|SEARCH_UNAVAILABLE)/);
+    await assert.rejects(adapter.selectMedia(matches[0]!.handle), /FINAL_CUT_NATIVE_MEDIA_HANDLE_STALE/);
+  }
+});
+
+test("native Browser search refuses repeated opaque identifiers and ambiguous empty receipts", async () => {
+  let output = "";
+  const adapter = new FinalCutNativeAutomationAdapter({
+    enabled: true,
+    executor: async script => {
+      if (script.includes("set value of searchField to searchQuery")) return output;
+      return script.includes('set frontWindow to window "Final Cut Pro"') ? context(true, "Final Cut Pro", "", 0, true) : "";
+    },
+  });
+  for (const result of [
+    browserReceipt("AXRow") + browserReceipt("AXRow"), browserReceipt("AXGroup") + browserReceipt("AXStaticText"),
+    browserReceipt("AXUnknown"), browserReceipt("AXLink"), browserReceipt("AXListItem"), browserReceipt("AXRow", "root/0"), browserReceipt("AXRow", "root/1", "missing value"),
+    browserReceipt("AXRow", "root/1", " shared "), browserReceipt("AXRow", "root/1") + browserReceipt("AXRow", "root/1", "other"),
+    browserReceipt("AXRow", "root/1", "shared", "Unrelated"),
+    "__FRAMEKIT_BROWSER_SCAN_EMPTY__" + String.fromCharCode(30) + browserReceipt("AXRow"),
+  ]) {
+    output = result;
+    await assert.rejects(adapter.searchMedia("Clip.mov"), /FINAL_CUT_NATIVE_(AMBIGUOUS_TARGET|SEARCH_UNAVAILABLE|MEDIA_ID_UNAVAILABLE)/);
+  }
+});
+
+test("selected Browser verification rejects synthetic identity, sibling aliasing and truncated reads", async () => {
+  let output = "";
+  let script = "";
+  const adapter = new FinalCutNativeAutomationAdapter({
+    enabled: true,
+    liveState: async () => boundNativeLiveState(),
+    executor: async value => {
+      if (value.includes("selectedCandidateCount")) { script = value; return output; }
+      return value.includes('set frontWindow to window "Final Cut Pro"') ? context(true, "Final Cut Pro", "", 0, true) : "";
+    },
+  });
+  for (const result of [
+    browserReceipt("AXGroup", "root/1", "fcp-ax://browser/root/1"),
+    browserReceipt("AXRow", "root/1") + browserReceipt("AXRow", "root/2"),
+    browserReceipt("AXGroup", "root/1").slice(0, -1),
+  ]) {
+    output = result;
+    await assert.rejects(adapter.previewAppendSelectedMedia(), /FINAL_CUT_NATIVE_(AMBIGUOUS_TARGET|SEARCH_UNAVAILABLE|MEDIA_ID_UNAVAILABLE)/);
+  }
+  output = browserReceipt("AXRow", "root/1") + browserReceipt("AXStaticText", "root/1/1");
+  const preview = await adapter.previewAppendSelectedMedia();
+  assert.equal(preview.media.sourceIdentity, "shared");
+  const traversal = script.slice(script.indexOf("on collectSelectedBrowserMedia("), script.indexOf("end collectSelectedBrowserMedia"));
+  assert.doesNotMatch(traversal, /seenIdentities|Ignore inaccessible descendants/);
+  assert.match(traversal, /if my browserItemRole\(candidateRole\) then\s+set candidateSelected to selected of candidate\s+if candidateSelected is not true and candidateSelected is not false then error "unreadable Browser selection"/);
+  assert.match(traversal, /on error\s+error "incomplete Browser selection"/);
 });
