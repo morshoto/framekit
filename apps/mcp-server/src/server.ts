@@ -4,7 +4,7 @@ import { deliveryGuidance, PublishPreflightError, readinessGuidance, withDeliver
 import { localCapabilities } from "./workflow-capabilities.js";
 import { inspectHandoffHost, freshProjectReadiness, passiveWorkflow, recoveryBlocked } from "./fresh-project-readiness.js";
 import { revisionValueSchema } from "./revision-schema.js";
-import { editorialPolicy, policyFrom, reviewRequest, observationDiagnosticsSchema, frameReviewSchema, FrameReviews, type ReviewHost } from "./frame-review.js";
+import { editorialPolicy, policyFrom, reviewRequest, submissionGuide, observationDiagnosticsSchema, frameReviewSchema, FrameReviews, type ReviewHost } from "./frame-review.js";
 import { renderMotionSchema, reviewMotion, sourceMotionSchema } from "./motion-review.js";
 import { guidedSchema, prepareGuidedCut, publishProgress } from "./guided-rough-cut.js";
 import { prepareCaptionOperations } from "./caption-conflict.js";
@@ -3411,7 +3411,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   });
 
   registerValidatedTool(server, "rough-cut.plan", {
-    description: "Choose indexed search, projectId with visualReview for semantic labels, or projectId with frameReview for source images and observation batches. Signal analysis does not establish semantic labels. Repeat the original targetSeconds when submitting an observation. Replan and preview reviewProposal before approval.",
+    description: "Choose indexed search, projectId with visualReview for semantic labels, or projectId with frameReview for source images. Start with indexOnly=true, request up to 12 distinct positions per source, inspect images. " + submissionGuide + " Stop paging when nextCursor is absent or repeats. Signal analysis does not establish semantic labels. Repeat the original targetSeconds when submitting an observation. Replan and preview reviewProposal before approval.",
     modeKeys: ["frameReview", "visualReview", "sourceMotion"],
     inputSchema: roughCutPlanSchema.meta({ examples: [
       { projectId: "coffee", frameReview: { mediaId: "camera-1", actions: ["grind", "pour"],
@@ -3478,7 +3478,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       const plan = await runtime.planRoughCutInProject(planRequest, projectSnapshotFromTimelineIr(project.timeline));
       if (frames && !plan.shots.length && plan.diagnostics?.readiness.visual === "unconfigured"
         && project.timeline.resources.some(item => item.mediaKind === "video" && item.sourceKind === "local-file")) {
-        return { ...plan, nextAction: "Use media.understand for local signals, then rough-cut.plan frameReview with the registered mediaId, expectedRevision and actions. Inspect frames, submit observations and replan before preview." };
+        return { ...plan, nextAction: "Use media.understand for local signals, then rough-cut.plan frameReview with indexOnly=true, the registered mediaId, expectedRevision and actions. Inspect positions. " + submissionGuide };
       }
       return plan;
     });
