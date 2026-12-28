@@ -259,3 +259,63 @@ test("qualification requires assigned independent votes on the pinned installed 
   assert.equal(scoreQualifiedReview(pin, run, { ...vote, reviewer: "other" }), null);
   assert.equal(scoreQualifiedReview(pin, { ...run, mp4: "x" }, { ...vote, mp4: "x" }), null);
 });
+
+import { measureBlindRun, measureBlindRunV2 } from "../../../scripts/benchmarks/ai-editing/blind-run.mjs";
+// Public synthetic scoring projections, #1356 issuecomment-8151487659.
+// Ordinal times are only for correlating the requests.
+import transcripts from "./blind-transcripts.json" with { type: "json" };
+
+test("both versions reproduce Team A's negative and positive receipts", () => {
+  for (const measure of [measureBlindRun, measureBlindRunV2]) {
+    for (const [trace, count] of [[transcripts.negative, 0], [transcripts.positive, 3]]) {
+      const result = measure(trace);
+      assert.equal(result.submitted, 3);
+      assert.equal(result.explained, count);
+    }
+  }
+});
+
+test("v2 includes ordinary pages and cursors in the frozen index budget", () => {
+  const trace = [{}, { cursor: "next" }, { indexOnly: true }, { positions: [] },
+    { targetSeconds: 0 }, { replan: true }, { motion: {} }].map((review, i) => call(i, review));
+  assert.equal(measureBlindRun(trace).indexCalls, 1);
+  const result = measureBlindRunV2(trace);
+  assert.equal(result.indexCalls, 3);
+  assert.equal(result.targets.index, false);
+  assert.equal(result.targets.explanations, null);
+});
+
+test("v2 retains unanswered dispatches and retries without inventing responses", () => {
+  const good = transcripts.positive[0];
+  const { name, args } = good;
+  const result = measureBlindRunV2([{ name, args, t: 0, cancelled: true }, good,
+    { name, args, t: 2 }]);
+  assert.equal(result.calls, 3);
+  assert.equal(result.cancelled, 1);
+  assert.equal(result.unanswered, 2);
+  assert.equal(result.errors, 0);
+  assert.equal(result.elapsedMs, null);
+  assert.equal(result.responseBytes, Buffer.byteLength(JSON.stringify(good.r)));
+  assert.equal(result.explainedFraction, 1 / 3);
+  assert.equal(measureBlindRunV2([{ ...good, r: {} }]).explained, 0);
+});
+
+test("v2 rejects incomplete or mismatched evidence and stale batch retries", () => {
+  const good = transcripts.positive[0];
+  const receipt = JSON.parse(good.r.content[0].text);
+  for (const key of ["id", "frameId", "validation", "mediaId", "sourceDigest", "decision", "nextAction"]) {
+    const copy = structuredClone(receipt);
+    delete copy.decisions[0][key];
+    assert.equal(measureBlindRunV2([call(0, good.args.frameReview, copy)]).explained, 0, key);
+  }
+  for (const patch of [{ mediaId: "other" }, { expectedRevision: { id: "other" } }, { targetSeconds: 0 }]) {
+    assert.equal(measureBlindRunV2([call(0, { ...good.args.frameReview, ...patch }, receipt)]).explained, 0);
+  }
+  const { mediaId, sourceDigest, ...row } = receipt.decisions[0];
+  const batch = { ...receipt, batchId: "batch", decisions: [row] };
+  const request = { mediaId, observations: [good.args.frameReview.observation] };
+  const retry = call(0, request, batch);
+  const result = measureBlindRunV2([retry, retry, call(2, { ...request, mediaId: "other" }, batch)]);
+  assert.equal(result.explainedFraction, 1 / 2);
+  assert.equal(result.replayedBatches, 2);
+});
