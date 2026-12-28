@@ -677,3 +677,41 @@ test("clean npm first edit verifies media, approval and handoff", { timeout: 180
   await copyFile(source, output);
   await assert.rejects(verify(), /frame order/);
 });
+
+test("release parity requires three installed semantic paths and separate blind QA", { timeout: 180_000 }, async t => {
+  const { archive } = await packageArtifact();
+  const cwd = await mkdtemp(join(os.tmpdir(), "semantic-parity-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  await exec("tar", ["-xzf", archive, "-C", cwd]);
+  const metadata = join(cwd, "package/package.json");
+  const pkg = JSON.parse(await readFile(metadata, "utf8"));
+  const git = async (ref: string) => (await exec("git", ["rev-parse", ref], { cwd: repository })).stdout.trim();
+  const commit = await git("HEAD");
+  await writeFile(metadata, JSON.stringify({ ...pkg, gitHead: commit }));
+  const packed = join(cwd, "candidate.tgz");
+  // Match npm pack on macOS without adding AppleDouble metadata files.
+  await exec("tar", ["-czf", packed, "-C", cwd, "package"], { env: { ...process.env, COPYFILE_DISABLE: "1" } });
+  const pin = join(cwd, "pin.json");
+  const sha256 = createHash("sha256").update(await readFile(packed)).digest("hex");
+  await writeFile(pin, JSON.stringify({ commit, tree: await git("HEAD^{tree}"), sha256,
+    platform: process.platform + "-" + process.arch, version: pkg.version,
+    modules: ["apps/mcp-server/src/main.js"], changes: [{ head: commit }] }));
+  await assert.rejects(exec(process.execPath, ["--import", "tsx", "scripts/release/check-feature-parity.mjs", pin, packed, "-"], {
+    cwd: repository, env: { ...process.env, FRAMEKIT_VISUAL_ANALYZER: "must-not-inherit", FRAMEKIT_VISUAL_REVIEW: "agent" },
+  }), (error: any) => {
+    assert.equal(error.code, 1);
+    assert.ok(!error.stdout.includes(cwd));
+    const report = JSON.parse(error.stdout);
+    assert.equal(report.semanticGate, true, error.stdout);
+    for (const name of ["providerBased", "agentBased", "noVision"]) {
+      const path = report.paths[name];
+      assert.equal(path.status, "PASS");
+      assert.equal(path.sha256, sha256);
+      assert.deepEqual(path.runtime, { commit, version: pkg.version });
+    }
+    assert.equal(report.candidate.status, "BLOCKED");
+    assert.ok(report.candidate.differences.some((d: any) => d.field === "qa.unaided"));
+    assert.ok(report.candidate.differences.every((d: any) => d.field.startsWith("qa.")));
+    return true;
+  });
+});

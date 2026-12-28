@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod/v4";
 import { revisionValueSchema } from "./revision-schema.js";
 import { isDeepStrictEqual } from "node:util";
-import { selectObservedTakes, observationActions, VisualObservationService, validateVisualDiscovery, verifyLocalMediaSource, type RoughCutPlan, type MediaSourceIdentity, type VisualDiscovery } from "@framekit/runtime";
+import { describeActionCoverage, selectObservedTakes, observationActions, VisualObservationService, validateVisualDiscovery, verifyLocalMediaSource, type VisualObservation, type ObservationDecision, type RoughCutPlan, type MediaSourceIdentity, type VisualDiscovery } from "@framekit/runtime";
 import type { HeadlessProjectWorkflow } from "@framekit/headless-application";
 import { projectSnapshotFromTimelineIr } from "./headless-project-snapshot.js";
 
@@ -32,9 +32,11 @@ const conflicts = [
   ["observations", "batchId"], ["batchId", "targetSeconds"],
 ] as const;
 const requirements = [
+  ["additionalMediaIds", ["indexOnly"]],
   ["supportsImages", ["positions"]],
   ["batchId", ["replan"]],
-  ["timing", ["batchId"]],
+  ["timing", ["batchId", "scopeMediaIds"]],
+  ["timing", ["replan"]],
   ["maxShots", ["observations", "batchId"]],
 ] as const;
 const labels = z.array(z.string().trim().min(1).max(120)).max(100);
@@ -51,15 +53,19 @@ export function policyFrom(input: z.output<typeof editorialPolicy>) {
 export const frameReviewSchema = z.object({
   expectedRevision: revisionValueSchema, mediaId: z.string().min(1),
   actions: z.array(z.string().trim().min(1).max(120)).min(1).max(100),
+  scopeMediaIds: z.array(z.string().min(1)).min(1).max(12).optional()
+    .describe("Repeat the visualReview media IDs on submission and replan to exclude unrelated reviewed sources."),
   policy: editorialPolicy.optional().describe("Repeat this cut policy when submitting or replanning. Outer targetSeconds remains a seek."),
   timing: z.array(z.strictObject({ frameId: digest, playbackId: z.uuid(), confirmed: z.literal(true) })).min(1).max(12).optional()
-    .describe("On batch replay only, confirm the label holds for the whole sourceMotion local playback after watching it. Sampled stills are insufficient."),
+    .describe("On batch replay or scoped replan of individual observations, confirm the label holds for the whole sourceMotion local playback after watching it. Sampled stills are insufficient."),
+  additionalMediaIds: z.array(z.string().min(1).max(256)).min(1).max(11).optional()
+    .describe("With indexOnly, include these distinct registered videos after mediaId. Repeat the ordered list with cursor. Use each sources entry separately for positions."),
   indexOnly: z.literal(true).optional().describe("List up to 240 candidate measurements without images. Resume with cursor."),
   supportsImages: z.literal(false).optional().describe("With positions, request local files when the client cannot inspect images."),
   positions: z.array(z.union([
     z.object({ candidateId: z.string().min(1), indexId: z.string().length(64) }).strict(),
     z.object({ targetSeconds: z.number().finite().nonnegative() }).strict(),
-  ])).min(1).max(12).optional().describe("Retrieve ordered source images by indexOnly candidate or first-video-relative seconds. No semantic analyzer or edit required."),
+  ])).min(1).max(12).meta({ uniqueItems: true }).optional().describe("Retrieve 1–12 distinct ordered source images by indexOnly candidate or first-video-relative seconds. No semantic analyzer or edit required."),
   cursor: z.uuid().optional().describe("Repeat the same request with nextCursor to continue the issued sampling within 15 minutes."),
   targetSeconds: z.number().finite().nonnegative().optional().describe("Seek in seconds relative to the first video frame. Repeat this exact value with cursor or observation, even when the decoded frame starts earlier."),
   observations: z.array(observation({ ...bounds, pageId: digest, frameId: digest, sourceDigest: z.string().regex(/^[a-f0-9]{64}$/),
@@ -80,6 +86,13 @@ export const frameReviewSchema = z.object({
     if (input[field] !== undefined && !alternatives.some(key => input[key] !== undefined)) {
       context.addIssue({ code: "custom", path: [field], message: `requires ${alternatives.join(" or ")}` });
     }
+  }
+  if (input.positions && new Set(input.positions.map(item => JSON.stringify(item))).size !== input.positions.length) {
+    context.addIssue({ code: "custom", path: ["positions"], message: "duplicate position; remove repeated seeks before retrying" });
+  }
+  if (input.scopeMediaIds && (!input.scopeMediaIds.includes(input.mediaId)
+    || input.additionalMediaIds?.some(id => !input.scopeMediaIds!.includes(id)))) {
+    context.addIssue({ code: "custom", path: ["scopeMediaIds"], message: "include every requested media ID" });
   }
   if (input.policy?.maxShots !== undefined && input.maxShots !== undefined) {
     context.addIssue({ code: "custom", path: ["maxShots"], message: "specify maxShots once" });
@@ -131,6 +144,20 @@ export type ReviewTarget = {
   expectedRevision: VisualRevision;
   targetSeconds?: number;
 };
+export const submissionGuide = "Use observations for one batch from one source. Use single observation submissions from the start for cumulative plans across batches or multiple sources, then replan with the same scopeMediaIds. Confirm timing only after checking the entire matching sourceMotion playback.";
+
+export function reviewRequest(target: ReviewTarget, actions: string[], policy?: FrameRequest["policy"], scopeMediaIds?: string[]) {
+  const { projectId, expectedRevision, mediaId } = target;
+  const parsed = frameReviewSchema.shape.actions.safeParse(actions);
+  if (!parsed.success) return { nextAction: "Specify up to 100 action labels of at most 120 characters each to request frame review." };
+  const frameReview = { expectedRevision, mediaId, actions: parsed.data,
+    ...(scopeMediaIds ? { scopeMediaIds } : {}), ...(policy ? { policy } : {}) };
+  return {
+    compactReview: { tool: "rough-cut.plan", arguments: { projectId, frameReview: { ...frameReview, indexOnly: true } } },
+    review: { tool: "rough-cut.plan", arguments: { projectId, frameReview } },
+  };
+}
+
 type VisualRevision = ReturnType<typeof projectSnapshotFromTimelineIr>["revision"];
 
 export async function registeredVideo(projects: HeadlessProjectWorkflow, target: ReviewTarget, signal: AbortSignal) {
@@ -169,6 +196,24 @@ export class FrameReviews {
   private readonly cache = new Map<string, { evidence: Evidence; expires: number; bytes: number }>();
   constructor(private readonly projects: HeadlessProjectWorkflow, private readonly host: ReviewHost) {}
 
+  /** Measured signals stay outside the semantic index and approval flow. */
+  async discovery(target: ReviewTarget, signal: AbortSignal) {
+    try {
+      const evidence = await this.evidence(target, signal);
+      const { status, sourceDigest, coverage, limitations, metadata: { timebase } } = evidence;
+      return { provider: "ffmpeg", status, sourceDigest, coverage, timebase, limitations,
+        candidates: evidence.frames.length, sharing: this.host.sharing,
+        nextAction: evidence.frames.length
+          ? "Start with rough-cut.plan frameReview indexOnly=true (compactReview when provided). Request up to 12 positions per source, inspect images and record unknown if unsure. " + submissionGuide
+          : "Check the video stream and FFmpeg, then request a specific frameReview targetSeconds." };
+    } catch (error) {
+      signal.throwIfAborted();
+      const code = error instanceof Error ? error.message.split(":")[0] : "";
+      if (!["DEPENDENCY_MISSING", "MEDIA_PROBE_FAILED", "VISUAL_TIMEOUT"].includes(code!)) throw error;
+      return { provider: "ffmpeg", status: "unavailable", code, nextAction: "Check FFmpeg and ffprobe, then retry discovery." };
+    }
+  }
+
   async evidence(target: ReviewTarget, signal: AbortSignal) {
     const source = await registeredVideo(this.projects, target, signal);
     const provider = await this.host.identity?.();
@@ -178,7 +223,8 @@ export class FrameReviews {
     if (cached && cached.expires > now) return cached.evidence;
     const evidence = await this.host.discover(source, { signal, targetSeconds: target.targetSeconds }).catch(error => {
       signal.throwIfAborted();
-      if (error instanceof Error && error.name === "TimeoutError") {
+      if (error instanceof Error && (error.name === "TimeoutError"
+        || (error.name === "AbortError" && error.cause instanceof Error && error.cause.name === "TimeoutError"))) {
         throw new Error("VISUAL_TIMEOUT: retry with a specific targetSeconds");
       }
       throw error;
@@ -197,14 +243,17 @@ export class FrameReviews {
     }
     return evidence;
   }
+  private readonly pageReceipts = new Map<string, Promise<string>>();
   private readonly pages = new Map<string, { key: string; offset: number; expires: number }>();
   private readonly proposals = new Map<string, { projectId: string; sequenceId: string; plan: RoughCutPlan; expires: number }>();
   private readonly reviewed = new Map<string, ReviewTarget[]>();
+  private readonly scopedReviews = new Map<string, ReviewTarget[]>();
+  private readonly pendingReviews = new Set<ReviewTarget>();
 
   private service(target: ReviewTarget, signal: AbortSignal, pinned?: Evidence) {
     const { directory, now } = this.host;
     return new VisualObservationService({
-      directory, now, targetSeconds: target.targetSeconds,
+      directory, now, pageReceipts: this.pageReceipts, targetSeconds: target.targetSeconds,
       load: async () => ({ projectId: target.projectId, revision: target.expectedRevision,
         source: await registeredVideo(this.projects, target, signal), access: { kind: this.host.sharing, reviewerId: "framekit-mcp" } }),
       discover: async (_source, targetSeconds) => pinned ?? this.evidence({ ...target, targetSeconds }, signal),
@@ -219,31 +268,69 @@ export class FrameReviews {
 
   private continuation(key: string, offset: number, total: number, expires: number) {
     if (offset >= total) return;
+    const now = this.host.now?.() ?? Date.now();
+    for (const [cursor, page] of this.pages) {
+      if (page.expires <= now) this.pages.delete(cursor);
+      else if (page.key === key && page.offset === offset) return cursor;
+    }
     const cursor = randomUUID();
     if (this.pages.size >= 512) this.pages.delete(this.pages.keys().next().value!);
     this.pages.set(cursor, { key, offset, expires });
     return cursor;
   }
 
-  private async index(target: ReviewTarget, evidence: Evidence, key: string, offset: number, signal: AbortSignal) {
+  private async index(target: ReviewTarget, evidence: Evidence, key: string, offset: number, signal: AbortSignal, limit = 240, budget = 128 * 1024) {
     const source = await registeredVideo(this.projects, target, signal);
     const rows = evidence.frames.length ? validateVisualDiscovery(source, evidence) : [];
-    const candidates = rows.slice(offset, offset + 240).map(({ frame, interval }) => {
+    const candidates = rows.slice(offset, offset + limit).map(({ frame, interval }) => {
       const { frameId: id, ...measurement } = interval;
       return { id, start: frame.start, end: frame.end, measurement };
     });
     const metadata = { indexId: key, mediaId: target.mediaId, sourceDigest: evidence.sourceDigest,
       ...evidence.metadata, provider: evidence.provider, coverage: evidence.coverage, status: evidence.status,
       limitations: evidence.limitations, offset, total: rows.length, candidates, sharing: this.host.sharing,
-      nextAction: rows.length ? "Use positions with candidateId and indexId or targetSeconds. Local sampling needs no semantic analyzer."
+      nextAction: rows.length ? "Choose up to 12 distinct positions with candidateId and indexId or targetSeconds. Omit indexOnly and cursor. Inspect images. Follow nextCursor only for unseen candidates. Stop at the end. " + submissionGuide
         : "No frames available. Check FFmpeg and the registered video or try targetSeconds." };
-    // Reserve room for the UUID and property name even on a full page.
-    while (Buffer.byteLength(JSON.stringify(metadata)) + 64 > 128 * 1024) {
-      if (candidates.length <= 1) throw new Error("VISUAL_LIMIT: index exceeds metadata budget");
+    while (Buffer.byteLength(JSON.stringify(metadata)) + 64 > budget) {
+      if (candidates.length <= 1) return undefined;
       candidates.pop();
     }
-    const nextCursor = this.continuation(key, offset + candidates.length, rows.length, (this.host.now?.() ?? Date.now()) + 900_000);
-    return { metadata: { ...metadata, nextCursor }, images: [] };
+    return metadata;
+  }
+
+  private async multiIndex(target: ReviewTarget, ids: string[], actions: string[], provider: string | undefined,
+    prior: { key: string; offset: number } | undefined, signal: AbortSignal) {
+    const media = [target.mediaId, ...ids];
+    if (new Set(media).size !== media.length) throw new Error("VISUAL_INVALID: use distinct media IDs");
+    const entries = [];
+    for (const mediaId of media) {
+      const item = { ...target, mediaId };
+      const evidence = await this.evidence(item, signal);
+      entries.push({ item, evidence, id: this.indexId(item, provider, actions, evidence, true) });
+    }
+    const key = createHash("sha256").update(JSON.stringify(entries.map(entry => entry.id))).digest("hex");
+    if (prior && prior.key !== key) throw new Error("VISUAL_STALE: source order or evidence changed. Restart indexOnly without cursor in the original media order.");
+    // An empty source still occupies a slot so its limitations appear exactly once.
+    const total = entries.reduce((sum, { evidence }) => sum + Math.max(1, evidence.frames.length), 0);
+    let skip = prior?.offset ?? 0, consumed = 0, remaining = 240;
+    const sources = [];
+    for (const { item, evidence, id } of entries) {
+      const slots = Math.max(1, evidence.frames.length);
+      if (skip >= slots) { skip -= slots; continue; }
+      const budget = 128 * 1024 - Buffer.byteLength(JSON.stringify({ sources })) - 1;
+      const page = await this.index(item, evidence, id, skip, signal, remaining, budget);
+      if (!page) break;
+      sources.push(page);
+      consumed += Math.max(1, page.candidates.length);
+      remaining -= page.candidates.length;
+      if (!remaining || skip + page.candidates.length < page.total) break;
+      skip = 0;
+    }
+    if (!sources.length) throw new Error("VISUAL_LIMIT: index exceeds metadata budget. Stop paging and use one targetSeconds seek.");
+    if (provider !== await this.host.identity?.()) throw new Error("VISUAL_STALE: provider changed during index");
+    signal.throwIfAborted();
+    const nextCursor = this.continuation(key, (prior?.offset ?? 0) + consumed, total, (this.host.now?.() ?? Date.now()) + 900_000);
+    return { metadata: { sources, nextCursor }, images: [] };
   }
 
   private async retrieve(target: ReviewTarget, actions: string[], positions: NonNullable<FrameRequest["positions"]>, signal: AbortSignal, supportsImages = true) {
@@ -253,12 +340,20 @@ export class FrameReviews {
     const images: { type: "image"; data: string; mimeType: "image/png" }[] = [];
     const results = [];
     let index: Evidence | undefined;
+    const deadline = AbortSignal.timeout(30_000);
+    const work = AbortSignal.any([signal, deadline]);
+    let exhausted = false;
     let delivered = 0;
     for (const seek of positions) {
       signal.throwIfAborted();
+      if (exhausted || deadline.aborted) {
+        results.push({ seek, reason: "VISUAL_LIMIT", nextAction: "Not attempted. Stop this batch and narrow the selection." });
+        continue;
+      }
       const request = "targetSeconds" in seek ? { ...target, targetSeconds: seek.targetSeconds } : target;
       try {
-        const evidence = "candidateId" in seek ? index ??= await this.evidence(target, signal) : await this.evidence(request, signal);
+        const evidence = "candidateId" in seek ? index ??= await this.evidence(target, work) : await this.evidence(request, work);
+        exhausted = evidence.limitations.some(item => item.includes("deadline"));
         let offset = 0;
         if ("candidateId" in seek) {
           offset = evidence.intervals.findIndex(item => item.frameId === seek.candidateId);
@@ -267,22 +362,25 @@ export class FrameReviews {
           }
         }
         if (!evidence.frames.length) {
-          results.push({ seek, reason: "VISUAL_UNAVAILABLE", coverage: evidence.coverage, limitations: evidence.limitations });
+          results.push({ seek, reason: "VISUAL_UNAVAILABLE", nextAction: "Check FFmpeg and register a supported video before retrying.", coverage: evidence.coverage, limitations: evidence.limitations });
           continue;
         }
-        const page = await this.service(request, signal, evidence).issuePage(offset, 1, !supportsImages);
+        const page = await this.service(request, work, evidence).issuePage(offset, 1, !supportsImages);
         const { data, ...frame } = page.frames[0]!;
         const { timebase, startPts, containerStartMicros, pageId, expiresAt, coverage, status } = page;
         const resolvedSeconds = frame.start * Number(timebase.value) / Number(timebase.timescale);
         const imageIndex = data ? images.push({ type: "image", data, mimeType: frame.mimeType }) - 1 : undefined;
-        results.push({ seek, ...frame, pageId, expiresAt, imageIndex, resolvedSeconds, timebase, startPts,
+        results.push({ seek, ...frame, pageId, reused: page.reused, expiresAt, imageIndex, resolvedSeconds, timebase, startPts,
           containerStartMicros, coverage, status, limitations: evidence.limitations });
         delivered++;
       } catch (error) {
         signal.throwIfAborted();
-        const reason = error instanceof Error && /^(INVALID_TARGET|VISUAL_TIMEOUT|VISUAL_UNAVAILABLE):/.exec(error.message)?.[1];
+        const reason = deadline.aborted ? "VISUAL_TIMEOUT" : error instanceof Error && /^(INVALID_TARGET|VISUAL_TIMEOUT|VISUAL_UNAVAILABLE):/.exec(error.message)?.[1];
         if (!reason) throw error;
-        results.push({ seek, reason });
+        exhausted = reason === "VISUAL_TIMEOUT";
+        results.push({ seek, reason, nextAction: exhausted ? "Stop this batch. Select one indexed candidate."
+          : reason === "INVALID_TARGET" ? "Choose a time within the video duration."
+          : "Check FFmpeg and register a supported video before retrying." });
       }
     }
     if (sharing !== this.host.sharing || provider !== await this.host.identity?.()
@@ -293,8 +391,10 @@ export class FrameReviews {
     const delivery = sharing === "local-review" ? "policy-denied" : supportsImages ? "mcp-images" : "vision-unsupported";
     return { metadata: { delivery, mediaId: target.mediaId, sourceDigest: source.sourceDigest!.replace(/^sha256:/, ""), sharing,
       status: delivered === positions.length ? "complete" : delivered ? "partial" : "unavailable", results,
-      nextAction: delivery === "mcp-images" ? "Use imageIndex in the image list. If vision is unsupported, use a local reviewer or record unknown."
-        : "Inspect localFile under visual-reviews in the state directory." }, images };
+      nextAction: !delivered ? "Stop. Follow each failed seek's nextAction before requesting more evidence."
+        : (delivery === "mcp-images" ? "Inspect images by imageIndex. If unsupported, use supportsImages=false."
+          : "Inspect localFile under visual-reviews in the state directory.")
+        + " " + submissionGuide + " Copy exact frame bounds and original seek.targetSeconds when present. Skip failures and already reviewed frames." }, images };
   }
 
   async review(projectId: string, input: FrameRequest, signal: AbortSignal) {
@@ -319,36 +419,83 @@ export class FrameReviews {
     if ([cursor, observation, replan].filter(Boolean).length > 1) throw new Error("VISUAL_INVALID: choose page, submission or replan");
     const now = this.host.now?.() ?? Date.now();
     const prior = cursor ? this.pages.get(cursor) : undefined;
-    if (cursor && (!prior || prior.expires <= now)) throw new Error("VISUAL_EXPIRED: request a fresh first page");
+    if (cursor && (!prior || prior.expires <= now)) throw new Error("VISUAL_EXPIRED: omit cursor and restart the same request at the current revision");
 
     const scope = JSON.stringify([projectId, expectedRevision]);
     if (observation || replan) {
-      const targets = [...(this.reviewed.get(scope) ?? [])];
-      if (!targets.some(item => isDeepStrictEqual(item, target))) targets.push(target);
-      if (targets.length > 128) throw new Error("VISUAL_LIMIT: use a smaller review set");
-      if (observation) {
-        try {
-          await this.service(target, signal).submit(observation);
-        } catch (error) {
-          if (error instanceof Error && error.message.startsWith("VISUAL_STALE:")) {
-            throw new Error("VISUAL_STALE: check the original page's targetSeconds, project revision and source. Request a fresh page if evidence changed.");
-          }
-          throw error;
+      const allowed = input.scopeMediaIds;
+      const sourceKey = (id: string) => JSON.stringify([scope, id]);
+      const history = this.reviewed.get(scope) ?? [];
+      const targets = allowed ? history.filter(item => allowed.includes(item.mediaId)) : [...history];
+      const include = (item: ReviewTarget) => {
+        if (!targets.some(other => isDeepStrictEqual(other, item))) targets.push(item);
+      };
+      if (allowed) {
+        for (const id of new Set(allowed)) {
+          for (const item of this.scopedReviews.get(sourceKey(id)) ?? []) include(item);
         }
       }
-      if (!this.reviewed.has(scope) && this.reviewed.size >= 32) this.reviewed.delete(this.reviewed.keys().next().value!);
-      this.reviewed.set(scope, targets);
-      return { metadata: await this.plan(targets, input, signal), images: [] };
+      include(target);
+      if (targets.length > 128) throw new Error("VISUAL_LIMIT: use a smaller review set");
+      const cache = allowed ? this.scopedReviews : this.reviewed;
+      const key = allowed ? sourceKey(mediaId) : scope;
+      const enroll = () => {
+        const current = cache.get(key) ?? [];
+        if (current.some(item => isDeepStrictEqual(item, target))) return;
+        if (!allowed && !cache.has(key) && cache.size >= 32) cache.delete(cache.keys().next().value!);
+        cache.set(key, [...current, target]);
+      };
+      if (observation || !allowed) {
+        // Reserve capacity before persistence, including concurrent submissions.
+        // Scoped histories share a bounded seek budget without evicting a
+        // different source merely because another media ID was requested.
+        const pending = [...this.pendingReviews].filter(item => item.projectId === projectId
+          && isDeepStrictEqual(item.expectedRevision, expectedRevision) && (!allowed || allowed.includes(item.mediaId)));
+        const seeks = new Set([...targets, ...pending].map(item => JSON.stringify([item.mediaId, item.targetSeconds])));
+        if (seeks.size > 128) throw new Error("VISUAL_LIMIT: use a smaller review set");
+        if (allowed && !cache.get(key)?.some(item => isDeepStrictEqual(item, target))) {
+          const count = [...cache.values()].reduce((sum, rows) => sum + rows.length, this.pendingReviews.size);
+          if (count >= 32 * 128) throw new Error("VISUAL_LIMIT: scoped seek history full. Resume by batchId or use a new session.");
+        }
+        this.pendingReviews.add(target);
+      }
+      try {
+        let saved: VisualObservation | undefined;
+        if (observation) {
+          try {
+            saved = await this.service(target, signal).submit(observation);
+          } catch (error) {
+            if (error instanceof Error && error.message.startsWith("VISUAL_STALE:")) {
+              throw new Error("VISUAL_STALE: check the original page's targetSeconds, project revision and source. Request a fresh page if evidence changed.");
+            }
+            throw error;
+          }
+          // Submission is durable even if the following proposal fails.
+          enroll();
+        }
+        const metadata = await this.plan(targets, input, signal, undefined, saved);
+        signal.throwIfAborted();
+        if (!allowed && !observation) enroll();
+        return { metadata, images: [] };
+      } finally {
+        this.pendingReviews.delete(target);
+      }
     }
     const provider = await this.host.identity?.();
+    if (input.additionalMediaIds) {
+      return this.multiIndex(target, input.additionalMediaIds, actions, provider, prior, signal);
+    }
     const evidence = await this.evidence(target, signal);
     const key = this.indexId(target, provider, actions, evidence, !!input.indexOnly);
-    if (prior && prior.key !== key) throw new Error("VISUAL_STALE: review parameters or evidence changed");
+    if (prior && prior.key !== key) throw new Error("VISUAL_STALE: review parameters or evidence changed. Omit cursor and refresh the index or original seek.");
     if (input.indexOnly) {
-      const result = await this.index(target, evidence, key, prior?.offset ?? 0, signal);
+      const metadata = await this.index(target, evidence, key, prior?.offset ?? 0, signal);
+      if (!metadata) throw new Error("VISUAL_LIMIT: index exceeds metadata budget. Stop paging and use one targetSeconds seek.");
       if (provider !== await this.host.identity?.()) throw new Error("VISUAL_STALE: provider changed during index");
       signal.throwIfAborted();
-      return result;
+      const nextCursor = this.continuation(key, metadata.offset + metadata.candidates.length, metadata.total,
+        (this.host.now?.() ?? Date.now()) + 900_000);
+      return { metadata: { ...metadata, nextCursor }, images: [] };
     }
     if (!evidence.frames.length) return { metadata: { status: "unavailable", total: 0, frames: [],
       coverage: evidence.coverage, limitations: evidence.limitations, missingActions: actions,
@@ -362,32 +509,40 @@ export class FrameReviews {
     const nextCursor = this.continuation(key, next, page.total, page.expiresAt);
     return { metadata: { ...page, offset, nextCursor, targetSeconds, limitations: evidence.limitations,
       frames: page.frames.map(({ data: _data, ...frame }) => frame),
-      nextAction: (images.length ? "Review these images in frame order or request targetSeconds. Submit exact frame bounds."
+      nextAction: (page.reused ? "Already issued. Use nextCursor only for unseen frames. Do not resubmit reviewed frames. " : "")
+        + (images.length ? "Review these images in frame order. Copy exact frame bounds. Use indexOnly for broader discovery. " + submissionGuide
         : "Inspect localFile under the state directory's visual-reviews folder. Record unknown when unsure.")
         + (targetSeconds === undefined ? "" : " Repeat the original targetSeconds with observation or cursor. If stale, request a fresh page.") }, images };
   }
 
   private async plan(targets: ReviewTarget[], input: FrameRequest, signal: AbortSignal,
-    batch?: Awaited<ReturnType<VisualObservationService["planBatch"]>>) {
+    batch?: Awaited<ReturnType<VisualObservationService["planBatch"]>>, saved?: VisualObservation) {
     const { actions, timing, policy } = input;
     const { projectId, expectedRevision: revision } = targets[0]!;
-    const seen = new Set<string>();
+    const seen = new Map<string, string>();
+    const redundant = new Set<VisualObservation>();
     const candidates: Awaited<ReturnType<VisualObservationService["plan"]>>["shots"] = [];
     const observations = batch?.observations ?? [];
+    const seeks = new Map<VisualObservation, number | undefined>();
     let reviewRequired = false;
     for (const target of batch ? [] : targets) {
       const result = await this.service(target, signal).plan(actions);
       reviewRequired ||= result.reviewRequired;
       observations.push(...result.observations);
+      for (const row of result.observations) seeks.set(row, target.targetSeconds);
       for (const shot of result.shots) {
         const key = JSON.stringify([target.mediaId, shot.observation.frameId]);
-        if (!seen.has(key)) candidates.push(shot);
-        seen.add(key);
+        const label = shot.observation.label.toLowerCase();
+        if (!seen.has(key)) {
+          candidates.push(shot);
+          seen.set(key, label);
+        } else if (seen.get(key) === label) redundant.add(shot.observation);
       }
     }
     const windows = (timing ?? []).map(({ playbackId, frameId }, i) => {
       const span = this.playback.get(playbackId);
-      const row = observations.find(item => item.frameId === frameId);
+      const matches = observations.filter(item => item.frameId === frameId);
+      const row = matches.length === 1 ? matches[0] : undefined;
       if (!span || span.expires <= (this.host.now?.() ?? Date.now()) || !row || row.kind !== "interpretation" || !row.confidence
         || timing!.findIndex(item => item.frameId === frameId) !== i || !isDeepStrictEqual(span.target.expectedRevision, revision)
         || span.target.projectId !== projectId || span.target.mediaId !== row.mediaId || span.digest !== row.sourceDigest
@@ -422,14 +577,46 @@ export class FrameReviews {
     if (reviewRequired) warnings.push(recovery);
     const diagnostics = batch && { batchId: batch.batchId, mediaId: batch.mediaId,
       sourceDigest: batch.sourceDigest, decisions: batch.decisions };
-    const surroundingReview = batch?.decisions.flatMap(item => {
+    // A single submission plans against accumulated history. Only its issued
+    // page and frame belong to this response. A replan can revisit all rows.
+    const current = saved && observations.find(row => row.pageId === saved.pageId && row.frameId === saved.frameId);
+    // A durable submission may outlive the sampling manifest. Report the
+    // accepted write without reintroducing stale evidence into the plan.
+    const reviewed = saved ? [current ?? saved] : observations;
+    const decisions = batch?.decisions ?? reviewed.map(row => {
+      const { pageId, frameId, mediaId, sourceDigest } = row;
+      const id = "sha256:" + createHash("sha256").update(JSON.stringify([pageId, frameId])).digest("hex");
+      let decision: ObservationDecision;
+      if (saved && !current) decision = "stale";
+      else if (row.kind === "unknown" || !row.confidence) decision = "insufficient_context";
+      else if (shots.some(shot => shot.observation === row)) decision = "selected";
+      else if (redundant.has(row)) decision = "redundant";
+      else if (!candidates.some(shot => shot.observation === row)
+        || (selected && !selected.report.alternatives.some(take => take.frameId === frameId && take.mediaId === mediaId))) {
+        decision = "excluded";
+      } else if (selected && shots.length >= selected.report.policy.maxShots!
+        && missingActions.some(action => action.toLowerCase() === row.label.toLowerCase())) decision = "budget";
+      else decision = "redundant";
+      return { id, frameId, mediaId, sourceDigest, targetSeconds: saved ? input.targetSeconds : seeks.get(row), validation: "accepted",
+        decision, nextAction: observationActions[decision], relatedCandidateIds: decision === "stale" ? [] : [frameId] };
+    });
+    const surroundingReview = decisions.flatMap((item, index) => {
       if (item.decision !== "insufficient_context" && item.decision !== "selected") return [];
-      const frame = observations.find(row => row.frameId === item.frameId)!;
+      const frame = batch ? observations.find(row => row.frameId === item.frameId)! : reviewed[index]!;
       const centerSeconds = item.targetSeconds ?? frame.start * Number(frame.timebase.value) / Number(frame.timebase.timescale);
       return [{ id: item.id, requires: "rough-cut.plan.sourceMotion", tool: "rough-cut.plan", arguments: { projectId, sourceMotion: {
         expectedRevision: revision, mediaId: frame.mediaId, centerSeconds, radiusSeconds: 0.5,
       } } }];
     });
+    const actionCoverage = selected?.report.actionCoverage ?? describeActionCoverage(actions,
+      shots.map(({ observation }) => ({ ...observation, action: observation.label, uncertain: true })),
+      (batch?.takes ?? candidates).map(({ observation }) => ({ action: observation.label })));
+    const missing = actionCoverage.filter(row => row.status === "missing" || (row.status === "ambiguous" && !row.shotOrder))
+      .map(row => row.action);
+    const reviewPolicy = input.maxShots === undefined ? policy : { ...policy, maxShots: input.maxShots };
+    const contextReview = missing.length ? { actions: missing,
+      ...reviewRequest({ projectId, expectedRevision: revision, mediaId: input.mediaId }, actions, reviewPolicy,
+        input.scopeMediaIds).compactReview } : undefined;
     const reviewProposal = shots.length ? randomUUID() : undefined;
     if (reviewProposal) {
       const plan: RoughCutPlan = { planner: { id: "framekit.rough-cut", version: 1 }, revision,
@@ -439,8 +626,9 @@ export class FrameReviews {
       if (this.proposals.size >= 32) this.proposals.delete(this.proposals.keys().next().value!);
       this.proposals.set(reviewProposal, { projectId, sequenceId: timeline.sequence.id, plan, expires: (this.host.now?.() ?? Date.now()) + 900_000 });
     }
-    return { ...selected?.report, revision, observations, missingActions, warnings, reviewedDurationSeconds, reviewProposal,
-      ...diagnostics, surroundingReview,
+    return { ...selected?.report, actionCoverage, contextReview, revision, observations, missingActions, warnings, reviewedDurationSeconds, reviewProposal,
+      ...diagnostics, decisions, surroundingReview,
+      ...(saved ? { mediaId: saved.mediaId, sourceDigest: saved.sourceDigest } : {}),
       shots: shots.map(({ range, confidence, observation }) => ({ range, confidence, observation })),
       nextAction: reviewRequired ? recovery : reviewProposal ? "Preview reviewProposal with render parameters. No edit is approved."
         : "No confident matching frame. Review further pages, resample targetSeconds or change actions." };

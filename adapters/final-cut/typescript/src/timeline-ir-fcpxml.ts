@@ -420,20 +420,15 @@ function alignRenderableElements(
     if (compareExactTimes(element.durationTime, zero) > 0 && compareExactTimes(durationTime, zero) === 0) {
       throw new Error(`FCPXML_EDIT_BELOW_FRAME_RESOLUTION: ${element.id}`);
     }
-    const sourceStartTime = element.sourceStartTime
-      ? snapTimeToFrame(element.sourceStartTime, frameDuration)
-      : undefined;
-    const adjusted = compareExactTimes(startTime, element.startTime) !== 0
-      || compareExactTimes(durationTime, element.durationTime) !== 0
-      || sourceStartTime !== undefined && compareExactTimes(sourceStartTime, element.sourceStartTime!) !== 0;
-    const sourceRangeAdjusted = element.kind === "asset-clip"
-      && (compareExactTimes(durationTime, element.durationTime) !== 0
-        || sourceStartTime !== undefined && compareExactTimes(sourceStartTime, element.sourceStartTime!) !== 0);
+    // asset-clip.start is in the asset clock. Only its placement and
+    // exclusive end belong to the sequence frame grid.
+    const durationChanged = compareExactTimes(durationTime, element.durationTime) !== 0;
+    const adjusted = compareExactTimes(startTime, element.startTime) !== 0 || durationChanged;
+    const sourceRangeAdjusted = element.kind === "asset-clip" && durationChanged;
     return {
       ...element,
       startTime,
       durationTime,
-      ...(sourceStartTime ? { sourceStartTime } : {}),
       ...(adjusted ? { frameAlignmentAdjusted: true } : {}),
       ...(sourceRangeAdjusted ? { sourceRangeAdjusted: true } : {}),
     };

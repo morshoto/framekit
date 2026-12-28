@@ -12,9 +12,9 @@ export function registered(tools) {
     && has('rough-cut.plan', ['projectId', 'visualReview', 'capabilities']);
 }
 
-// The installed client has no analyzer configuration, prior index or labels.
+// Run only in the configured provider session, without a prior index.
 // The negative query must not manufacture a candidate from the filename.
-export async function probeVisual(call, projectId, mediaId, sourceDigest) {
+export async function probeVisual(call, projectId, mediaId, sourceDigest, checkIndex = false) {
   const matches = identity => identity?.mediaId === mediaId && identity.sourceDigest === sourceDigest;
   const bounded = range => Number.isFinite(range?.start) && Number.isFinite(range.end)
     && range.start >= 0 && range.end > range.start && range.end <= 2;
@@ -45,9 +45,16 @@ export async function probeVisual(call, projectId, mediaId, sourceDigest) {
       && evidence.confidence === shot.confidence && isDeepStrictEqual(evidence.analyzer, proof.analyzer)
       && observations.some(item => item.id === evidence.id && item.label === evidence.label
         && item.confidence === evidence.confidence && bounded(item)
-        && item.start <= shot.range.start && shot.range.end <= item.end);
+        && item.start === shot.range.start && shot.range.end === item.end);
   }
+  const indexed = checkIndex && await call('rough-cut.plan', { projectId, scene: 'red' });
+  const exact = shot => supported(shot) && shot.visualEvidence.kind === 'scene'
+    && shot.visualEvidence.label === 'red' && shot.range.start === 0 && shot.range.end === 1;
   return {
+    ...(checkIndex ? { indexed: verified && proof.analyzer.provider === 'command'
+      && proof.analyzer.model === 'rgb-red-v1' && proof.analyzer.version === '1'
+      && indexed?.shots?.length === 1 && exact(indexed.shots[0])
+      && ordinary?.shots?.length === 1 && exact(ordinary.shots[0]) } : {}),
     analysis: verified,
     visualReview: source?.mediaId === mediaId && source.audio === 'absent' && source.visual === 'analyzed'
       && review.missingActions?.length === 1 && review.missingActions[0] === 'nonexistent'

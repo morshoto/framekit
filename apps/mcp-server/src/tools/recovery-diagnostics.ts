@@ -46,7 +46,8 @@ export interface RecoverySnapshot {
   attempt?: Attempt;
 }
 
-const jobObservations: Record<JobObservation, string> = {
+const jobObservations: Record<JobObservation | "identity-unbound", string> = {
+  "identity-unbound": "The publish record lacks a distinct identity matching the supplied evidence.",
   "matched-active-sequence-failure": "Saved execute response and matched source indicate ACTIVE_SEQUENCE_UNAVAILABLE before delivery. Historical simulation observed zero document opens. A stale writer could overwrite a later attempt. No overwrite was established here.",
   "independently-verified": "Independent, operation-bound readback verified historical delivery only.",
   missing: "No saved job is available.",
@@ -57,10 +58,16 @@ const jobObservations: Record<JobObservation, string> = {
   ambiguous: "The dispatch history is incomplete.",
 };
 
-function historicalRecords({ search, publish }: RecoverySnapshot) {
+function historicalRecords({ search, publish, scope }: RecoverySnapshot) {
   const retained = { reservation: "retain", clearance: "unavailable", nextAction: "inspect" } as const;
-  const preboot = search?.observation === "preboot-no-query";
-  const job = publish && typeof publish.job === "string" && Object.hasOwn(jobObservations, publish.job) ? publish.job : "ambiguous";
+  const distinct = search?.fingerprint !== publish?.fingerprint;
+  const searchBound = distinct && present(search?.fingerprint)
+    && (!scope || scope.searchV2Fingerprint === search?.fingerprint);
+  const publishBound = distinct && present(publish?.fingerprint)
+    && (!scope || scope.publishV3Fingerprint === publish?.fingerprint);
+  const preboot = searchBound && search?.observation === "preboot-no-query";
+  const job = !publishBound ? "identity-unbound"
+    : publish && typeof publish.job === "string" && Object.hasOwn(jobObservations, publish.job) ? publish.job : "ambiguous";
   const verified = job === "independently-verified";
   const matched = job === "matched-active-sequence-failure";
   return [
@@ -71,7 +78,8 @@ function historicalRecords({ search, publish }: RecoverySnapshot) {
         ? "The reservation predates boot and contains no executable query. Original volatile work cannot survive continuously across boot. Restored requests and prior focus or Return effects remain unknown."
         : "Original search stage and effects are unknown.",
       recordedInvocation: "unknown", historicalOutcome: "unknown",
-      missingEvidence: ["original-request-and-focus-trace", "receiver-terminality", "restored-writer-exclusion", "independent-target-outcome"],
+      missingEvidence: [...searchBound ? [] : ["search-record-identity"],
+        "original-request-and-focus-trace", "receiver-terminality", "restored-writer-exclusion", "independent-target-outcome"],
     } as const] : [],
     ...publish ? [{
       ...retained, record: "publish-v3", kind: "native.publish", version: 3,
@@ -79,7 +87,8 @@ function historicalRecords({ search, publish }: RecoverySnapshot) {
       code: job, observation: jobObservations[job],
       recordedInvocation: matched ? "failed-before-document-open" : "unknown",
       historicalOutcome: verified ? "verified" : "ambiguous-dispatch",
-      missingEvidence: [...verified ? [] : ["authenticated-dispatch-history", "independent-target-outcome"],
+      missingEvidence: [...publishBound ? [] : ["publish-record-identity"],
+        ...verified ? [] : ["authenticated-dispatch-history", "independent-target-outcome"],
         "receiver-terminality", "legacy-writer-exclusion"],
     } as const] : [],
   ];
@@ -93,7 +102,7 @@ const conditions = {
   "decision-missing": "Obtain a reviewed isolation decision for this exact destination and retained records.",
   "simulation-only": "Only the simulated route was evaluated. Obtain an independently reviewed native decision.",
   "decision-blocked": "The isolation owner must supply a new affirmative decision.",
-  "scope-conflict": "Obtain matching destination and distinct retained record fingerprints.",
+  "scope-conflict": "Obtain matching job, destination and distinct retained record fingerprints.",
   "epoch-changed": "Obtain a decision bound to the current enforcement epoch.",
   "decision-expired": "Obtain a fresh validity window from the isolation owner.",
   "uncovered-writers": "Independently demonstrate exclusion of queued, restored and legacy writers.",
@@ -111,6 +120,11 @@ const conditions = {
 type Condition = keyof typeof conditions;
 const present = (value?: string) => typeof value === "string" && value.trim().length > 0;
 
+function jobConflictsWithScope({ scope, jobId, attempt }: RecoverySnapshot) {
+  return !!scope && ((jobId !== undefined && jobId !== scope.job)
+    || (!!attempt && attempt.jobId !== scope.job));
+}
+
 function isolationBlockers(s: RecoverySnapshot): Condition[] {
   const d = s.eligibility;
   if (!d) return ["decision-missing"];
@@ -120,7 +134,7 @@ function isolationBlockers(s: RecoverySnapshot): Condition[] {
   if (d.version !== 1 || d.eligibility !== "eligible" || d.nativeEligible !== true || enforcement?.valid !== true) {
     if (d.eligibility !== "simulation-only") reasons.push("decision-blocked");
   }
-  if (!s.scope || !scopeKeys.every(key => present(s.scope?.[key])) || !isDeepStrictEqual(s.scope, expectedScope)
+  if (!s.scope || jobConflictsWithScope(s) || !scopeKeys.every(key => present(s.scope?.[key])) || !isDeepStrictEqual(s.scope, expectedScope)
       || s.scope.searchV2Fingerprint !== s.search?.fingerprint || s.scope.publishV3Fingerprint !== s.publish?.fingerprint
       || s.scope.searchV2Fingerprint === s.scope.publishV3Fingerprint) reasons.push("scope-conflict");
   if (!present(s.scope?.epoch) || enforcement?.epoch !== s.scope?.epoch) reasons.push("epoch-changed");
@@ -149,7 +163,7 @@ function inspectAttempt(s: RecoverySnapshot, legacy?: unknown) {
     return { outcome: "not-supplied" } as const;
   }
   const conflict = { outcome: "unknown", reason: "attempt-unbound" } as const;
-  if (!a || !present(s.attemptId) || !present(s.operationId) || !present(s.jobId)
+  if (!a || jobConflictsWithScope(s) || !present(s.attemptId) || !present(s.operationId) || !present(s.jobId)
       || a.attemptId !== s.attemptId || a.operationId !== s.operationId || a.jobId !== s.jobId) return conflict;
   if (legacy !== undefined) {
     const g = legacy as Partial<DeliveryGuidance>;

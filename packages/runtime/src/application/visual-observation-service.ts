@@ -16,6 +16,8 @@ export interface VisualObservationOptions {
   discover(source: MediaSourceIdentity, targetSeconds?: number): Promise<VisualDiscovery>;
   /** Separate deliberate resampling from replacement of the same review. */
   targetSeconds?: number;
+  /** Server-local receipt hints only. Revalidate against the current manifest and private store. */
+  pageReceipts?: Map<string, Promise<string>>;
   now?: () => number;
 }
 
@@ -94,19 +96,53 @@ export class VisualObservationService {
     const { current, manifest, discovery } = session;
     const selected = session.frames.slice(offset, offset + limit);
     if (!selected.length) throw new Error("VISUAL_INVALID: empty page");
-    const issuedAt = this.now();
-    const page: IssuedPage = { manifest, targetSeconds: this.options.targetSeconds, nonce: randomUUID(), issuedAt, expiresAt: issuedAt + ttl,
-      frameIds: selected.map(({ frame }) => frame.id) };
-    const pageId = observationDigest(page);
-    if (!await this.store.publish(pageId, page, session.recheck)) throw stale();
+    if (localOnly || current.origin.kind === "local-review") await session.recheck();
     const frames = await Promise.all(selected.map(async ({ frame, interval }) => ({
       id: frame.id, start: frame.start, end: frame.end, mimeType: frame.mimeType, measurement: interval,
       ...(current.origin.kind === "agent" && !localOnly ? { data: frame.data, localFile: undefined }
         : { localFile: await this.store.localImage(frame.data), data: undefined }),
     })));
-    if (localOnly || current.origin.kind === "local-review") await session.recheck();
-    return { ...current, pageId, expiresAt: page.expiresAt, frames,
+    const frameIds = selected.map(({ frame }) => frame.id);
+    const receipts = this.options.pageReceipts;
+    const key = observationDigest([manifest, frameIds, localOnly]);
+    const prior = receipts?.get(key);
+    // Reserve this key before awaiting storage. Each waiter rechecks its own source and access.
+    const issuance = this.receipt(session, frameIds, prior);
+    if (receipts) {
+      if (!prior && receipts.size >= 512) receipts.delete(receipts.keys().next().value!);
+      const hint = issuance.then(result => result.pageId, () => {
+        if (receipts.get(key) === hint) receipts.delete(key);
+        return "";
+      });
+      receipts.set(key, hint);
+    }
+    return { ...current, ...await issuance, frames,
       total: session.frames.length, status: discovery.status, coverage: session.coverage };
+  }
+
+  private async receipt(session: Session, frameIds: string[], prior?: Promise<string>) {
+    const { manifest, recheck } = session;
+    const id = await prior;
+    if (id) {
+      const stored = await this.store.read(id).catch(error => {
+        // A damaged hint never authorizes a submission. Leave the record intact for diagnosis.
+        if (!(error instanceof Error && error.message.startsWith("VISUAL_CORRUPT:"))) throw error;
+      }) as IssuedPage | undefined;
+      if (stored && observationDigest(stored) === id && stored.manifest === manifest
+        && isDeepStrictEqual(stored.frameIds, frameIds)) {
+        await recheck();
+        const now = this.now();
+        if (stored.issuedAt <= now && now < stored.expiresAt) {
+          return { pageId: id, reused: true, expiresAt: stored.expiresAt };
+        }
+      }
+    }
+    const issuedAt = this.now();
+    const page: IssuedPage = { manifest, targetSeconds: this.options.targetSeconds,
+      nonce: randomUUID(), issuedAt, expiresAt: issuedAt + ttl, frameIds };
+    const pageId = observationDigest(page);
+    if (!await this.store.publish(pageId, page, recheck)) throw stale();
+    return { pageId, reused: false, expiresAt: page.expiresAt };
   }
 
   private async bind(session: Session, input: VisualObservationInput, fresh: boolean, issuedPage?: IssuedPage) {

@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { delimiter, resolve } from "node:path";
 import { constants } from "node:fs";
 import { access, stat } from "node:fs/promises";
 import { promisify } from "node:util";
 import { verifyLocalMediaSource, visualFrameId, type MediaSourceIdentity } from "@framekit/runtime";
-import { scoutBytes, scoutLimit, scoutScale, selectExpression, selectRepresentatives } from "./visual-sampling.js";
+import { scoutScale, selectExpression, selectRepresentatives } from "./visual-sampling.js";
 
 const run = promisify(execFile);
 const frameLimit = 480;
@@ -130,7 +130,7 @@ export function images(bytes: Buffer, limit: number) {
 }
 
 function samples(bytes: Buffer, log: string, video: Stream, duration: number, size: number, starts: number[],
-  selection?: ReturnType<typeof selectRepresentatives>) {
+  selection?: Awaited<ReturnType<typeof selectRepresentatives>>) {
   const pngs = images(bytes, size);
   const rows = log.split(/^\[Parsed_metadata_\d+ @ [^\]]+\] frame:/m).slice(1);
   if (!pngs.length || pngs.length !== rows.length || !log.includes("config in time_base: " + video.time_base + ",")) {
@@ -287,20 +287,28 @@ export async function discoverSourceIntervals(source: MediaSourceIdentity, optio
     const ffmpeg = options.ffmpegPath ?? (process.env.FFMPEG_BIN || "ffmpeg");
     const common = ["-nostdin", "-nostats", "-xerror", "-copyts", ...input];
     const map = ["-i", path, "-map", "0:" + video.index];
-    // Bound both full decodes. Preserve the inexpensive seek path for
-    // explicit small budgets, very long sources and high-resolution media.
-    const adaptive = targetTick === undefined && maxFrames === frameLimit && starts.length > maxFrames && starts.length <= scoutLimit &&
+    // Reserve part of the deadline for bursts if either streaming pass fails.
+    const adaptive = targetTick === undefined && maxFrames === frameLimit && starts.length > maxFrames &&
       Number(video.width) * Number(video.height) <= 1920 * 1080;
     const remaining = timeout - (performance.now() - started);
     if (adaptive && remaining > 0) {
       const scanSignal = AbortSignal.any([signal, AbortSignal.timeout(Math.ceil(remaining * 0.75))]);
       const decode = ["-threads", "12", "-filter_threads", "3", ...map];
       try {
-        const scout = await run(ffmpeg, [...common, "-loglevel", "error", ...decode,
+        const scout = spawn(ffmpeg, [...common, "-loglevel", "error", ...decode,
           "-vf", "scale=" + scoutScale + ":flags=fast_bilinear,format=yuv420p",
           "-frames:v", String(starts.length + 1), "-fps_mode", "passthrough", "-threads", "1", "-f", "rawvideo", "pipe:1"],
-        { encoding: "buffer", signal: scanSignal, killSignal: "SIGKILL", maxBuffer: (starts.length + 1) * scoutBytes });
-        const selection = selectRepresentatives(scout.stdout, starts, metadata.durationTicks, maxFrames);
+        { stdio: ["ignore", "pipe", "ignore"], signal: scanSignal, killSignal: "SIGKILL" });
+        const exited = new Promise<void>((resolve, reject) => {
+          scout.once("error", reject);
+          scout.once("close", code => code === 0 ? resolve() : reject(new Error("scout failed")));
+        });
+        const [selection] = await Promise.all([
+          selectRepresentatives(scout.stdout, starts, metadata.durationTicks, maxFrames), exited,
+        ]).catch(error => {
+          scout.kill("SIGKILL");
+          throw error;
+        });
         const select = selectExpression(selection.indices);
         const output = await run(ffmpeg, [...common, "-loglevel", "info", ...decode,
           "-vf", "select='" + select + "'," + imageFilters,

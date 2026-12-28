@@ -77,6 +77,7 @@ export interface EditDecisionPlan {
   source: MediaSourceIdentity;
   revision: ContextRevision;
   acceptedBrief: AcceptedCreativeBrief;
+  direction?: PlanDirection;
   inputDigest: string;
   planDigest: string;
   reviewRequired: true;
@@ -596,6 +597,7 @@ export async function createEditDecisionPlan(request: EditDecisionPlanRequest, a
       ...(source.mediaKind !== undefined ? { mediaKind: source.mediaKind } : {}), ...(source.duration !== undefined ? { duration: source.duration } : {}) };
     const content = { projectId: request.projectId, timelineId: request.timelineId, occurrenceId: request.occurrenceId, source: sourceIdentity,
       revision: structuredClone(request.revision), acceptedBrief: structuredClone(request.accepted), inputDigest: digest(request),
+      ...(request.brief.direction ? { direction: projectDirection(request.brief, request.brief.direction) } : {}),
       reviewRequired: true as const, decisions, warnings: [...cutWarnings, ...agentWarnings, ...fillerWarnings, ...captionWarnings, ...music.warnings,
         ...(pinnedMusicSpeech ? ["Music speech overlap is derived from pinned VAD; audibility remains unverified."] : []),
         ...(request.music.context.audioEvidence === "available" && !request.audioRef ? ["Supplied audio context is unverified because no pinned audio reference was provided."] : []),
@@ -631,4 +633,27 @@ export async function assertEditDecisionPlanCurrent(request: EditDecisionPlanReq
   const current = await createEditDecisionPlan(request, artifacts, verifySource, briefStore, readMusicLevels);
   if (current.status !== "available") return { status: "stale", reason: current.reason };
   return isDeepStrictEqual(current.plan, expected) ? { status: "current" } : { status: "stale", reason: "Plan inputs, decisions or digest changed." };
+}
+
+interface PlanDirection {
+  intent: NonNullable<CreativeBrief["direction"]>;
+  audience: CreativeBrief["audience"];
+  inferences: CreativeBrief["inferences"];
+  origins: Record<string, "user" | "inferred">;
+}
+
+/** Only project accepted values. Missing preferences have no origin. */
+function projectDirection(brief: CreativeBrief, intent: PlanDirection["intent"]): PlanDirection {
+  const origins: PlanDirection["origins"] = { durationSeconds: "user", requiredContent: "user", excludedContent: "user" };
+  if (brief.audience.kind === "specified") origins.audience = "user";
+  if (intent.deliveryFormat) origins["direction.deliveryFormat"] = "user";
+  if (intent.emotionalArc) origins["direction.emotionalArc"] = "user";
+  for (const scene of intent.scenes) {
+    for (const field of ["purpose", "pacing", "requires", "minSeconds"] as const) {
+      if (scene[field] !== undefined) origins[`direction.scenes.${scene.sceneId}.${field}`] = "user";
+    }
+  }
+  const inferences = brief.inferences.filter(item => item.field === "audience" || item.field.startsWith("direction."));
+  for (const item of inferences) origins[item.field] = "inferred";
+  return structuredClone({ intent, audience: brief.audience, inferences, origins });
 }
