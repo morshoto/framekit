@@ -13,3 +13,18 @@ Each source lasts four seconds. At 24 frames per second, removing 12 frames from
 Watch the full nine seconds and listen across the two cuts. The guide includes an independent check of all 216 frames and the soundtrack against the source clips. A successful MP4 export establishes headless rendering. Final Cut import and editability require separate verification.
 
 For a shorter setup without Blender, try the separate [two-second sample](/en/docs/your-first-video/) or explore [headless editing](/en/docs/headless-editing/).
+
+## Swap two clips
+
+For a shorter exercise, follow [Try the sample with the published server](/en/docs/installation/#try-the-sample-with-the-published-server). This 40-second walkthrough uses Framekit 0.3.4 and the [first-edit example](/en/docs/examples/#try-a-first-edit-without-your-own-footage). The client runs a fixed edit. Here’s the equivalent [example prompt](/en/docs/examples/).
+
+> Preview a cut of sample.mp4 in a new headless project. Put the 1–2 second range before the 0–1 second range. Show me the timeline and wait for my approval. Only then render the MP4 and export FCPXML for the same revision. Leave Final Cut closed.
+
+### Short walkthrough transcript
+
+- **00:00 · Source** — A black stick figure waves, then its head flies off against a white background. The silent [CC0 excerpt](/images/first-video-cc0-output.mp4) lasts two seconds. Watch the two halves in their original order.
+- **00:06 · Prompt** — Ask for the second half first. Keep the project headless and wait for approval before writing either output.
+- **00:16 · Preview** — The proposed timeline puts `second-half` at zero and `first-half` at one second. Each lasts one second.
+- **00:22 · Approval** — The operator types `yes` in this disposable test. Decline if either range or destination is wrong.
+- **00:28 · Playback** — The silent `edit.mp4` plays twice. The head flies off before the wave. Its first 12 frames come from the second half of the source. Its last 12 come from the first.
+- **00:34 · Export** — The client checks the decoded frames, silence and the clip references in `edit.fcpxml`. Keep the source beside the XML. No Final Cut import was observed.
