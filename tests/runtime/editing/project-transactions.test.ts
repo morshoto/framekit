@@ -518,3 +518,61 @@ test("store stale errors are translated when a concurrent write wins after the g
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+import { resolveScenes, bindScenes, decodeFramekitProject, timelineIrDigest } from "@framekit/runtime";
+
+const time = (value: number, timescale = 1) => ({ value: String(value), timescale: String(timescale) });
+function scene(occurrenceId: string, start = time(0), end = time(1, 4)) {
+  return { sceneId: "shot-" + occurrenceId, occurrenceId, role: "extraction", origin: "explicit" as const,
+    rationale: "Show the first drops", protected: false, evidence: [{ ref: "observation-1", start, end }] };
+}
+
+test("scene queries intersect exact half-open times, roles and repeated occurrences", () => {
+  const p = project();
+  assert.equal(resolveScenes(p, {}).status, "missing");
+  const original = p.timeline.sequence.occurrences[0]!;
+  p.timeline.sequence.occurrences = [
+    { ...original, id: "C", track: 1 },
+    { ...original, id: "B", startTime: time(8, 24), durationTime: time(1, 3) },
+    { ...original, id: "A", durationTime: time(1, 3) },
+  ];
+  p.scenes = bindScenes(p.timeline, ["B","C","A"].map(id => scene(id)));
+  const result = resolveScenes(p, { role: "extraction", at: time(1, 3) });
+  assert.equal(result.status, "clarify");
+  assert.deepEqual(result.matches.map(hit => hit.occurrenceId), ["C","B"]);
+  assert.equal(resolveScenes(p, { occurrenceId: "A", at: time(1, 3) }).status, "missing");
+  assert.equal(resolveScenes(p, { occurrenceId: "B", role: "extraction" }).status, "resolved");
+  assert.throws(() => decodeFramekitProject({ ...p, scenes: { ...p.scenes, version: 2 } }));
+  assert.throws(() => bindScenes(p.timeline, [scene("A", time(0), time(1))]));
+  p.timeline.resources[0]!.source = "replacement";
+  assert.equal(resolveScenes(p, {}).stale.length, 3);
+});
+
+test("conflicting roles and unknown observations cannot select a trim", () => {
+  const p = project();
+  const shot = scene("occurrence-1");
+  p.scenes = bindScenes(p.timeline, [shot, { ...shot, sceneId: "other", role: "ending" }]);
+  assert.equal(resolveScenes(p, { role: "extraction" }).status, "clarify");
+  p.scenes = bindScenes(p.timeline, [{ ...shot, origin: "unknown", evidence: [] }]);
+  assert.equal(resolveScenes(p, {}).status, "missing");
+});
+
+test("annotation commits preserve IR and split only follows supported lineage", async t => {
+  const { directory, initial, service, path } = await createService();
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const annotations = [scene("occurrence-1", time(1), time(2)),
+    { ...scene("occurrence-1", time(1,2), time(3,2)), sceneId: "crossing" }];
+  const saved = await service.execute({ ...command(initial, "", []), annotations });
+  assert.equal(timelineIrDigest(saved.after.timeline), timelineIrDigest(initial.timeline));
+  const reopened = await new FramekitProjectStore(path).load();
+  assert.deepEqual(reopened, saved.after);
+  const split = await service.execute(command(reopened, "", [{ type: "split-occurrence", occurrenceId: "occurrence-1",
+    splitOffsetTime: time(1), newOccurrenceId: "right" }]));
+  const result = resolveScenes(split.after, {});
+  assert.deepEqual(result.matches.map(hit => hit.occurrenceId), ["right"]);
+  assert.match(result.stale[0]!.reason, /evidence/);
+  const moved = await service.execute(command(split.after, "", [{ type: "move-occurrence", occurrenceId: "right", startTime: time(3) }]));
+  assert.deepEqual(resolveScenes(moved.after, {}).matches[0]!.start, time(3));
+  const trimmed = await service.execute(command(moved.after, "", [{ type: "trim-occurrence", occurrenceId: "right", durationTime: time(1,2) }]));
+  assert.equal(resolveScenes(trimmed.after, {}).stale.length, 2);
+});
