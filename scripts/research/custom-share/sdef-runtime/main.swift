@@ -153,7 +153,9 @@ final class Receiver: NSObject {
                 fflush(stderr)
                 sleep(30) // Test-owned receiver is terminated by the harness before this returns.
             }
-            reply.setParam(descriptor, forKeyword: AEKeyword(keyDirectObject)); return
+            reply.setParam(descriptor, forKeyword: AEKeyword(keyDirectObject))
+            fputs("MOCK OPEN REPLY \(matches[0].uniqueID)\n", stderr)
+            return
         }
         let registry = NSScriptSuiteRegistry.shared()
         let loaded = registry.suiteNames.contains { $0 == "Mock Suite" || $0 == "MockSuite" }

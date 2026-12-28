@@ -10,8 +10,14 @@ const run = promisify(execFile);
 const here = new URL('./sdef-runtime/', import.meta.url).pathname;
 
 function assertRestartTrace(trace) {
-  assert.match(trace, /MOCK MAKE COMMAND INVOKED/);
-  assert.match(trace, /MOCK OPEN HANDLER INVOKED/);
+  const makes = trace.split('MOCK MAKE COMMAND INVOKED');
+  assert.equal(makes.length, 3, 'expected two recreated assets');
+  for (const id of [1, 2]) {
+    const lines = makes[id].split('\n');
+    const opened = lines.indexOf('MOCK OPEN HANDLER INVOKED');
+    assert.ok(opened >= 0, `missing open for asset-${id}`);
+    assert.ok(lines.indexOf(`MOCK OPEN REPLY asset-${id}`) > opened, `missing reply for asset-${id}`);
+  }
 }
 
 test('restart requires a separate callback reply for the recreated asset', () => {
@@ -132,7 +138,7 @@ async function exercise(t, writableName = false, useDelegate = false, fileDelega
         const restarted = spawn(binary, ['listen'], { stdio: ['ignore', 'pipe', 'pipe'], env: testEnv });
         let restartTrace = '';
         restarted.stderr.on('data', chunk => { restartTrace += chunk.toString(); });
-        const restartedExit = once(restarted, 'exit');
+        const restartedExit = once(restarted, 'close');
         try {
           let restartTimer;
           const restartedReady = await Promise.race([
