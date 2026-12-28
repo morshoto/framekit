@@ -88,3 +88,12 @@ export function translateRationalRange(
     durationTime: { ...sourceRange.durationTime },
   };
 }
+
+export function decimalSeconds(value: number): RationalParts {
+  const match = /^(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i.exec(String(value));
+  if (!match) throw new Error("invalid source time");
+  const digits = (match[1] ?? "") + (match[2] ?? "");
+  const exponent = Number(match[3] ?? 0) - (match[2]?.length ?? 0);
+  return exponent >= 0 ? { value: BigInt(digits) * 10n ** BigInt(exponent), timescale: 1n }
+    : { value: BigInt(digits), timescale: 10n ** BigInt(-exponent) };
+}
