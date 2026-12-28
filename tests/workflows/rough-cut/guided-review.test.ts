@@ -430,6 +430,24 @@ test("review cache expiry, eviction and restart explain lost evidence without tr
       return { ...evidence, limitations: [] };
     },
   });
+  for (const scoped of [false, true]) {
+    const server = open();
+    const signal = new AbortController().signal;
+    const request = { ...base, targetSeconds: scoped ? 2 : 3, ...(scoped ? { scopeMediaIds: [base.mediaId] } : {}) };
+    const issued = (await server.review(projectId, request, signal)).metadata;
+    assert.ok("pageId" in issued);
+    const { id: frameId, start, end } = issued.frames[0]!;
+    const observation = { pageId: issued.pageId, sourceDigest: issued.sourceDigest, frameId, start, end,
+      kind: "unknown" as const, confidence: null };
+    const original = server["plan"];
+    server["plan"] = async () => { throw new Error("transient planning failure"); };
+    await assert.rejects(server.review(projectId, { ...request, observation }, signal), /transient planning failure/);
+    server["plan"] = original;
+    const retry = (await server.review(projectId, { ...request, targetSeconds: undefined, replan: true }, signal)).metadata;
+    assert.ok("observations" in retry && retry.observations.some(item => item.frameId === frameId));
+    if (scoped) assert.equal(server["reviewed"].size, 0);
+  }
+  calls = 0;
   const host = open();
   const signal = new AbortController().signal;
   const page = (await host.review(projectId, base, signal)).metadata;
