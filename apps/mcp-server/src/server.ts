@@ -4,7 +4,7 @@ import { deliveryGuidance, PublishPreflightError, readinessGuidance, withDeliver
 import { localCapabilities } from "./workflow-capabilities.js";
 import { inspectHandoffHost, freshProjectReadiness, passiveWorkflow, recoveryBlocked } from "./fresh-project-readiness.js";
 import { revisionValueSchema } from "./revision-schema.js";
-import { editorialPolicy, policyFrom, reviewRequest, observationDiagnosticsSchema, frameReviewSchema, FrameReviews, type ReviewHost } from "./frame-review.js";
+import { editorialPolicy, policyFrom, reviewRequest, submissionGuide, observationDiagnosticsSchema, frameReviewSchema, FrameReviews, type ReviewHost } from "./frame-review.js";
 import { renderMotionSchema, reviewMotion, sourceMotionSchema } from "./motion-review.js";
 import { guidedSchema, prepareGuidedCut, publishProgress } from "./guided-rough-cut.js";
 import { prepareCaptionOperations } from "./caption-conflict.js";
@@ -325,7 +325,7 @@ const roughCutPlanSchema = z.union([
   }),
   z.strictObject({
     projectId: reviewProject,
-    frameReview: frameReviewSchema.describe("Use indexOnly for metadata (add additionalMediaIds for multiple sources), then positions with candidateId and indexId or targetSeconds for images. Follow nextCursor as cursor or resample targetSeconds. Submit observation or observations with issued bounds and original seeks. Resume with batchId and replan. Repeat cut constraints in policy. Confirm timing only after watching matching sourceMotion playback. Preview reviewProposal separately before approval."),
+    frameReview: frameReviewSchema.describe("Use indexOnly for metadata (add additionalMediaIds for multiple sources), then positions with candidateId and indexId or targetSeconds for images. Follow nextCursor as cursor or resample targetSeconds. Submit observation or observations with issued bounds and original seeks. Read decisions in submission order. Each id links a frameId to validation, decision, nextAction and relatedCandidateIds. Check mediaId, sourceDigest and revision. insufficient_context needs more evidence. Use replan for reviewed history or include batchId to resume a batch. Repeat cut constraints in policy. Inspect actionCoverage in brief order. Use contextReview for missing actions and surroundingReview for uncertain frames. On batch replay or replan with scopeMediaIds, confirm timing only after watching the entire matching sourceMotion playback. Preview reviewProposal separately before approval."),
   }),
   z.strictObject({
     projectId: reviewProject,
@@ -2086,7 +2086,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   }>();
   const reviews = new Map<string, { request: HeadlessRoughCutRequest; targetLibraryPath?: string }>();
   registerValidatedTool(server, "headless.rough-cut.preview", {
-    description: "Start with guided for a brief and authorized footage. Use sources={projectId,expectedRevision,queries} for indexed project footage or an array of authorized local paths. Creates a fresh local project after source selection. Check analysis and missingActions. Review all shots, warnings, storyboard pages and outputs before approval. Choose exactly one mode. Send guided, storyboardCursor alone, reviewProposal with render, or projectId, sequenceId, the complete returned plan and render. Omit fcpxml for video alone. Changes require fresh preview and approval.",
+    description: "Start with guided for a brief and authorized footage. Use sources={projectId,expectedRevision,queries} for indexed project footage or an array of authorized local paths. Creates a fresh local project after source selection. Supply actions in brief order for timed visual selection. Check analysis, missingActions and actionCoverage. Unverified whole clips do not establish action coverage. Review all shots, warnings, storyboard pages and outputs before approval. Choose exactly one mode. Send guided, storyboardCursor alone, reviewProposal with render, or projectId, sequenceId, the complete returned plan and render. Omit fcpxml for video alone. Changes require fresh preview and approval.",
     modeKeys: ["guided", "storyboardCursor", "reviewProposal", "plan"],
     inputSchema: z.union([z.object({ guided: guidedSchema.describe("Use explicit actions with targetSeconds, maxShots, optionalActions and excludedLabels to select supported visual ranges. Review durationMet and omittedActions before approval.") }).strict(), headlessRoughCutRequestSchema,
       headlessRoughCutRequestSchema.pick({ render: true, fcpxml: true }).extend({ reviewProposal: z.uuid() }).strict(),
@@ -3411,7 +3411,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   });
 
   registerValidatedTool(server, "rough-cut.plan", {
-    description: "Choose indexed search, projectId with visualReview for semantic labels, or projectId with frameReview for source images and observation batches. Signal analysis does not establish semantic labels. Repeat the original targetSeconds when submitting an observation. Replan and preview reviewProposal before approval.",
+    description: "Choose indexed search, projectId with visualReview for semantic labels, or projectId with frameReview for source images. Start with indexOnly=true, request up to 12 distinct positions per source, inspect images. " + submissionGuide + " Stop paging when nextCursor is absent or repeats. Signal analysis does not establish semantic labels. Repeat the original targetSeconds when submitting an observation. Replan and preview reviewProposal before approval.",
     modeKeys: ["frameReview", "visualReview", "sourceMotion"],
     inputSchema: roughCutPlanSchema.meta({ examples: [
       { projectId: "coffee", frameReview: { mediaId: "camera-1", actions: ["grind", "pour"],
@@ -3478,7 +3478,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       const plan = await runtime.planRoughCutInProject(planRequest, projectSnapshotFromTimelineIr(project.timeline));
       if (frames && !plan.shots.length && plan.diagnostics?.readiness.visual === "unconfigured"
         && project.timeline.resources.some(item => item.mediaKind === "video" && item.sourceKind === "local-file")) {
-        return { ...plan, nextAction: "Use media.understand for local signals, then rough-cut.plan frameReview with the registered mediaId, expectedRevision and actions. Inspect frames, submit observations and replan before preview." };
+        return { ...plan, nextAction: "Use media.understand for local signals, then rough-cut.plan frameReview with indexOnly=true, the registered mediaId, expectedRevision and actions. Inspect positions. " + submissionGuide };
       }
       return plan;
     });

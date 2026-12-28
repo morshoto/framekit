@@ -122,3 +122,40 @@ test("reserve the shot budget for required actions and explain omissions", () =>
   assert.deepEqual(result.alternatives.map(take => take.mediaId), [inputs[1]!.understanding.mediaId]);
   assert.throws(() => planVisualReview(inputs, revision, ["station"], result.candidates.slice(0, 2), policy), /maxShots/);
 });
+
+test("first proposal accounts for each occurrence and separates uncertain from absent evidence", () => {
+  const actions = ["mark", "hold", "MARK", "clear", "credit", "missing"];
+  const inputs = inputsFor({ brief: "Mark twice around a hold", actions, optional: [], target: 4,
+    sources: [[["mark", 0, 1], ["mark", 4, 5], ["hold", 1, 3], ["clear", 6, 6 + 1 / 24], ["credit", 7, 8]]] });
+  const result = planVisualReview(inputs, revision, actions, undefined, { targetSeconds: 4, excludedLabels: ["credit"] });
+  assert.deepEqual(result.plan.shots.map(row => row.range.start), [0, 1, 4, 6]);
+  assert.deepEqual(result.actionCoverage.map(row => row.action), actions);
+  assert.deepEqual(result.actionCoverage.map(row => row.status),
+    ["supported", "supported", "supported", "ambiguous", "excluded", "missing"]);
+  assert.deepEqual(result.actionCoverage.map(row => row.shotOrder), [1, 2, 3, 4, undefined, undefined]);
+  assert.equal(result.durationMet, false);
+});
+
+test("one matching take cannot support two requested occurrences", () => {
+  const result = planVisualReview(inputsFor(cases[9]!), revision, ["catch", "catch"]);
+  assert.deepEqual(result.actionCoverage.map(row => row.status), ["supported", "ambiguous"]);
+  assert.equal(result.actionCoverage[1]?.shotOrder, undefined);
+});
+
+test("omitted actions do not interrupt otherwise contiguous playback", () => {
+  const actions = ["open", "credit", "close"];
+  const inputs = inputsFor({ brief: "Skip credits", actions, target: 2, optional: [],
+    sources: [[["open", 0, 1], ["open", 4, 5], ["close", 5, 6]]] });
+  const result = planVisualReview(inputs, revision, actions, undefined, { excludedLabels: ["credit"] });
+  assert.deepEqual(result.plan.shots.map(shot => shot.range.start), [4, 5]);
+});
+
+test("mixed-case repeated plan labels replay against their original candidates", () => {
+  const actions = ["Mark", "mark"];
+  const inputs = inputsFor({ brief: "Repeat", actions, target: 2, optional: [],
+    sources: [[["mark", 0, 1], ["mark", 4, 5]]] });
+  const first = planVisualReview(inputs, revision, actions);
+  const selections = first.candidates.map((take, i) => ({ ...take, action: first.plan.shots[i]!.matchedProperties[0]! }));
+  const replay = planVisualReview(inputs, revision, actions, selections);
+  assert.deepEqual(replay.plan.shots.map(shot => shot.range), first.plan.shots.map(shot => shot.range));
+});
