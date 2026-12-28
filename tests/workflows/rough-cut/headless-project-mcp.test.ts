@@ -50,7 +50,9 @@ test("reviewed music decision previews the exact headless placement without chan
     const target = { projectId, sequenceId, expectedRevision: revision };
     payload(await client.callTool({ name: "media.understand", arguments: { projectId, mediaId: video.resource.id } }));
     const audioRef = payload(await client.callTool({ name: "headless.analysis.pin", arguments: { ...target, mediaId: video.resource.id, kind: "audio", range: { start: 0, end: 2 } } })).ref;
-    const brief = { schemaVersion: 1, id: "music-brief", version: 1, purpose: { kind: "specified", value: "interview" }, audience: { kind: "no-preference" }, durationSeconds: { min: 1, max: 2 }, aspectRatio: "9:16", theme: "natural", visualDirection: "natural", requiredContent: [], excludedContent: [], sourceCoverage: [], speechPolicy: { kind: "specified", value: "preserve" }, musicPolicy: { kind: "specified", value: "background" }, captionPolicy: { kind: "specified", value: "none" }, inferences: [], reviewPrompts: [] };
+    const direction = { schemaVersion: 1, intentId: "interview", deliveryFormat: "short",
+      scenes: [{ sceneId: "intro", purpose: "identify speaker" }] };
+    const brief = { direction, schemaVersion: 1, id: "music-brief", version: 1, purpose: { kind: "specified", value: "interview" }, audience: { kind: "no-preference" }, durationSeconds: { min: 1, max: 2 }, aspectRatio: "9:16", theme: "natural", visualDirection: "natural", requiredContent: [], excludedContent: [], sourceCoverage: [], speechPolicy: { kind: "specified", value: "preserve" }, musicPolicy: { kind: "specified", value: "background" }, captionPolicy: { kind: "specified", value: "none" }, inferences: [{ field: "direction.scenes.intro.pacing", value: "slow", reason: "reflective", accepted: true }], reviewPrompts: [] };
     const draft = payload(await client.callTool({ name: "headless.brief.create", arguments: { ...target, brief } }));
     payload(await client.callTool({ name: "headless.brief.accept", arguments: { ...target, expectedDigest: draft.record.digest, confirmed: true } }));
     const duration = music.resource.metadata.durationTime;
@@ -60,6 +62,11 @@ test("reviewed music decision previews the exact headless placement without chan
         context: { speech: "unknown", audioEvidence: "unavailable" }, capabilities: { staticMusicPreview: true, ducking: false, fades: false } } };
     const decision = payload(await client.callTool({ name: "headless.decision.plan", arguments: input }));
     assert.equal(decision.status, "available", decision.reason);
+    assert.deepEqual(draft.record.brief.direction, direction);
+    assert.deepEqual(decision.plan.direction.intent, direction);
+    assert.equal(decision.plan.direction.origins["direction.scenes.intro.purpose"], "user");
+    assert.equal(decision.plan.direction.origins["direction.scenes.intro.pacing"], "inferred");
+    assert.deepEqual(decision.plan.direction.inferences, brief.inferences);
     const before = payload(await client.callTool({ name: "headless.project.inspect", arguments: { projectId } }));
     const preview = payload(await client.callTool({ name: "headless.decision.preview-music", arguments: { ...input, planDigest: decision.plan.planDigest } }));
     assert.equal(preview.scope, "headless-preview");
@@ -82,7 +89,7 @@ test("reviewed music decision previews the exact headless placement without chan
     const approval = payload(await client.callTool({ name: "headless.decision.approved-preview-music", arguments: { ...input, planDigest: decision.plan.planDigest } }));
     assert.deepEqual(approval.preview.command.operations, preview.preview.command.operations);
     assert.deepEqual(payload(await client.callTool({ name: "headless.project.inspect", arguments: { projectId } })).timeline, before.timeline);
-    const revised = payload(await client.callTool({ name: "headless.brief.revise", arguments: { ...target, expectedDigest: draft.record.digest, brief: { ...brief, theme: "revised" } } }));
+    const revised = payload(await client.callTool({ name: "headless.brief.revise", arguments: { ...target, expectedDigest: draft.record.digest, brief: { ...brief, direction: { ...direction, deliveryFormat: "feature" } } } }));
     const rejectedApproval = await client.callTool({ name: "headless.decision.approved-execute-music", arguments: { projectId, sequenceId, previewToken: approval.previewToken, approved: true } });
     assert.equal(rejectedApproval.isError, true);
     assert.deepEqual(payload(await client.callTool({ name: "headless.project.inspect", arguments: { projectId } })).timeline, before.timeline);
@@ -91,6 +98,8 @@ test("reviewed music decision previews the exact headless placement without chan
     payload(await client.callTool({ name: "headless.brief.accept", arguments: { ...target, expectedDigest: revised.record.digest, confirmed: true } }));
     const replanned = payload(await client.callTool({ name: "headless.decision.plan", arguments: input }));
     assert.equal(replanned.status, "available", replanned.reason);
+    assert.equal(replanned.plan.direction.intent.deliveryFormat, "feature");
+    assert.notEqual(replanned.plan.planDigest, decision.plan.planDigest);
     const staleEvidence = payload(await client.callTool({ name: "headless.decision.approved-preview-music", arguments: { ...input, planDigest: replanned.plan.planDigest } }));
     const artifactPath = join(directory, "state", "analysis-artifacts", audioRef.artifactDigest.slice(7));
     const artifactBytes = await readFile(artifactPath);
