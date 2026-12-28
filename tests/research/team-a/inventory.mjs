@@ -52,8 +52,33 @@ export function inventory(label) {
       "occurrence to asset", "editor freshness", "real model and build"],
     model,
     snapshot: { consistent: true, database: digest("toy-db"), wal: digest("toy-wal"), shm: digest("toy-shm") },
-    fixtures: [fixture("micro", [24,24]), fixture("silent-680", [80,80,80,80,80,80,80,80,40])],
+    fixtures: [fixture("micro", [24, 24]), fixture("silent-680", [80, 80, 80, 80, 80, 80, 80, 80, 40])],
   };
+}
+
+const observationKeys = ["metadata", "relationships", "collections"];
+
+function completeEvidence(x, oracle) {
+  const fixedKeys = ["provenance", "baselineRevision", "evidence", "scopes",
+    "operation", "unknowns", "crossBuildStability"];
+  if (!fixedKeys.every(key => equal(x[key], oracle[key]))) return false;
+  if (![x.fcp, x.macOS].every(label => typeof label === "string" && label.trim())) return false;
+  if (!observationKeys.every(key => Array.isArray(x[key]) && x[key].length)) return false;
+
+  const schema = x.schema;
+  if (!Array.isArray(schema?.tables) || !schema.tables.length ||
+      !(schema.indexes === null || Array.isArray(schema.indexes)) ||
+      !Number.isInteger(schema.cookie) || !Number.isInteger(schema.userVersion)) return false;
+
+  return Array.isArray(x.fixtures) && x.fixtures.length === oracle.fixtures.length &&
+    x.fixtures.every((fixture, i) => {
+      const reference = oracle.fixtures[i];
+      if (!Array.isArray(fixture?.observed) || fixture.observed.length !== reference.expected.length) {
+        return false;
+      }
+      // Only the observed rows may vary. Never trust an edited answer key.
+      return equal({ ...fixture, observed: reference.observed }, reference);
+    });
 }
 
 // Compare only the closed toy corpus. Matching mocks cannot qualify a capture.
@@ -64,23 +89,11 @@ export function compare(left, right) {
     if (!x || typeof x !== "object") return "BLOCKED_EVIDENCE";
     if (!equal(x.snapshot, oracle.snapshot)) return "BLOCKED_SNAPSHOT";
     if (x.model !== model) return "BLOCKED_MODEL";
-    if (!["fcp", "macOS"].every(key => typeof x[key] === "string" && x[key].trim()) ||
-        !["provenance", "baselineRevision", "evidence", "scopes", "operation",
-          "unknowns", "crossBuildStability"].every(key => equal(x[key], oracle[key])) ||
-        !["metadata", "relationships", "collections"].every(key => Array.isArray(x[key]) && x[key].length) ||
-        !Array.isArray(x.schema?.tables) || !x.schema.tables.length ||
-        !(x.schema.indexes === null || Array.isArray(x.schema.indexes)) ||
-        !Number.isInteger(x.schema.cookie) || !Number.isInteger(x.schema.userVersion) ||
-        !Array.isArray(x.fixtures) || x.fixtures.length !== oracle.fixtures.length ||
-        !x.fixtures.every((f, i) => f && Array.isArray(f.observed) &&
-          f.observed.length === oracle.fixtures[i].expected.length &&
-          equal({ ...f, observed: oracle.fixtures[i].observed }, oracle.fixtures[i]))) {
-      return "BLOCKED_EVIDENCE";
-    }
+    if (!completeEvidence(x, oracle)) return "BLOCKED_EVIDENCE";
   }
   if (pair.some(x => !equal(x.schema, oracle.schema))) return "LAYOUT_DIFF";
   if (pair.some(x => x.fixtures.some(f => !equal(f.expected, f.observed)))) return "SEMANTIC_DIFF";
-  if (pair.some(x => ["metadata", "relationships", "collections"].some(key =>
+  if (pair.some(x => observationKeys.some(key =>
     !equal(x[key], oracle[key])))) return "OBSERVATION_DIFF";
   return left.fcp === right.fcp && left.macOS === right.macOS ? "UNCHANGED" : "LABEL_ONLY";
 }
@@ -97,8 +110,8 @@ function controls() {
     label: compare(baseline, inventory("B")),
     layout: trial(x => { x.schema.tables = x.schema.tables.filter(sql => !sql.includes("Z_MODELCACHE")); }),
     swap: trial(x => {
-      const [a,b] = x.fixtures[1].observed;
-      [a.source,b.source] = [b.source,a.source];
+      const [a, b] = x.fixtures[1].observed;
+      [a.source, b.source] = [b.source, a.source];
     }),
     trim: trial(x => {
       const last = x.fixtures[1].observed.at(-1);
