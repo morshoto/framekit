@@ -59,16 +59,29 @@ export function inventory(label) {
 // Compare only the closed toy corpus. Matching mocks cannot qualify a capture.
 export function compare(left, right) {
   const oracle = inventory("A");
-  for (const x of [left,right]) {
+  const pair = [left, right];
+  for (const x of pair) {
+    if (!x || typeof x !== "object") return "BLOCKED_EVIDENCE";
     if (!equal(x.snapshot, oracle.snapshot)) return "BLOCKED_SNAPSHOT";
     if (x.model !== model) return "BLOCKED_MODEL";
-    if (x.provenance !== "simulation" || !Array.isArray(x.fixtures) ||
-        !equal(x.fixtures.map(({ observed, ...rest }) => rest),
-          oracle.fixtures.map(({ observed, ...rest }) => rest)) ||
-        x.fixtures.some(f => f.observed?.length !== f.expected.length)) return "BLOCKED_EVIDENCE";
+    if (!["fcp", "macOS"].every(key => typeof x[key] === "string" && x[key].trim()) ||
+        !["provenance", "baselineRevision", "evidence", "scopes", "operation",
+          "unknowns", "crossBuildStability"].every(key => equal(x[key], oracle[key])) ||
+        !["metadata", "relationships", "collections"].every(key => Array.isArray(x[key]) && x[key].length) ||
+        !Array.isArray(x.schema?.tables) || !x.schema.tables.length ||
+        !(x.schema.indexes === null || Array.isArray(x.schema.indexes)) ||
+        !Number.isInteger(x.schema.cookie) || !Number.isInteger(x.schema.userVersion) ||
+        !Array.isArray(x.fixtures) || x.fixtures.length !== oracle.fixtures.length ||
+        !x.fixtures.every((f, i) => f && Array.isArray(f.observed) &&
+          f.observed.length === oracle.fixtures[i].expected.length &&
+          equal({ ...f, observed: oracle.fixtures[i].observed }, oracle.fixtures[i]))) {
+      return "BLOCKED_EVIDENCE";
+    }
   }
-  if (!equal(left.schema, right.schema)) return "LAYOUT_DIFF";
-  if ([left,right].some(x => x.fixtures.some(f => !equal(f.expected, f.observed)))) return "SEMANTIC_DIFF";
+  if (pair.some(x => !equal(x.schema, oracle.schema))) return "LAYOUT_DIFF";
+  if (pair.some(x => x.fixtures.some(f => !equal(f.expected, f.observed)))) return "SEMANTIC_DIFF";
+  if (pair.some(x => ["metadata", "relationships", "collections"].some(key =>
+    !equal(x[key], oracle[key])))) return "OBSERVATION_DIFF";
   return left.fcp === right.fcp && left.macOS === right.macOS ? "UNCHANGED" : "LABEL_ONLY";
 }
 
@@ -97,13 +110,24 @@ function controls() {
   };
 }
 
+function compareInput() {
+  let pair;
+  try {
+    pair = JSON.parse(readFileSync(0, "utf8"));
+  } catch {
+    return "BLOCKED_EVIDENCE";
+  }
+  return Array.isArray(pair) && pair.length === 2 ? compare(...pair) : "BLOCKED_EVIDENCE";
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [, , command, label, ...extra] = process.argv;
-  if (extra.length || !(command === "inventory" && ["A","B"].includes(label) ||
-      command === "diff" && label === undefined)) {
-    console.error("Usage: inventory.mjs inventory A|B OR inventory.mjs diff");
-    process.exitCode = 64;
+  if (!extra.length && command === "inventory" && ["A", "B"].includes(label)) {
+    console.log(JSON.stringify(inventory(label), null, 2));
+  } else if (!extra.length && command === "diff" && (label === undefined || label === "-")) {
+    console.log(JSON.stringify(label === "-" ? compareInput() : controls(), null, 2));
   } else {
-    console.log(JSON.stringify(command === "diff" ? controls() : inventory(label), null, 2));
+    console.error("Usage: inventory.mjs inventory A|B OR inventory.mjs diff [-]");
+    process.exitCode = 64;
   }
 }
