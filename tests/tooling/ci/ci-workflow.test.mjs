@@ -193,3 +193,9 @@ test('release dependency setup targets the selected checkout and only deploy con
     assert.equal(setup.with['registry-url'], id === 'deploy' ? 'https://registry.npmjs.org' : undefined);
   }
 });
+
+test('only the coverage merge needs more than the default Node heap', () => {
+  const steps = action('test');
+  assert.equal(command(steps, 'pnpm run coverage:report').env.NODE_OPTIONS, '--max-old-space-size=6144');
+  assert.equal(command(steps, 'pnpm run test').env.NODE_OPTIONS, undefined);
+});
