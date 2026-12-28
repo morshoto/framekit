@@ -210,3 +210,52 @@ test("frozen review scores creative and UX axes independently for matching artif
   assert.equal(scoreBlindReview(artifact, { ...vote, beats: Array(4) }).creative, null);
   assert.equal(scoreBlindReview(artifact, { ...vote, pacing: 5 }).creative, null);
 });
+
+test("a recycled receipt cannot hide a different submission", async () => {
+  const batch = (t, frameId) => call(t, { observations: [{ frameId }] }, {
+    batchId: "same", decisions: [{ frameId, decision: "selected", nextAction: "review" }],
+  });
+  const result = await measure([batch(0, "a"), batch(10, "b")]);
+  assert.equal(result.submitted, 2);
+  assert.equal(result.explained, 1);
+  assert.equal(result.targets.explanations, false);
+});
+
+test("a missing receipt body leaves observations unexplained", async () => {
+  const empty = call(0, { observation: { frameId: "a" } });
+  empty.r.content = [];
+  assert.equal((await measure([empty])).explainedFraction, 0);
+});
+
+test("elapsed time covers overlapping calls and rejects invalid clocks", async () => {
+  const slow = { ...call(0, {}, {}, 1), ms: 40000 };
+  const result = await measure([slow, call(100, {}, {}, 1)]);
+  assert.equal(result.firstImageMs, 110);
+  assert.equal(result.elapsedMs, 40000);
+  await assert.rejects(measure([call(-1, {})]), /timing/);
+  await assert.rejects(measure([call(0, {}), call(Number.MAX_SAFE_INTEGER, {})]), /timing/);
+});
+
+test("qualification requires assigned independent votes on the pinned installed run", async () => {
+  const { scoreQualifiedReview } = await import("../../../scripts/benchmarks/ai-editing/blind-run.mjs");
+  const pin = { archive: "a".repeat(64), commit: "b".repeat(40), tree: "c".repeat(40),
+    version: "0.3.5", caseId: "opaque", stage: "first", reviewer: "independent" };
+  const run = { archive: pin.archive, commit: pin.commit, tree: pin.tree, version: pin.version,
+    caseId: pin.caseId, stage: pin.stage, generators: ["editor"], installedMatch: true,
+    runtimeCommit: pin.commit, plan: "d".repeat(64), mp4: "e".repeat(64), log: "f".repeat(64) };
+  const vote = { ...pin, plan: run.plan, mp4: run.mp4, log: run.log,
+    beats: [true, true, true, true], order: true, clean: true, missing: true,
+    pacing: 4, continuity: 4, fit: 4, planning: Array(5).fill(true) };
+  assert.equal(scoreQualifiedReview(pin, run, vote).creative.score, 100);
+  for (const change of [{ archive: run.mp4 }, { commit: run.tree }, { tree: run.archive },
+    { version: "0.3.4" }, { caseId: "other" }, { stage: "revision" }, { installedMatch: false },
+    { runtimeCommit: "old" }, { generators: [] }, { generators: ["editor", pin.reviewer] },
+    { plan: run.mp4 }, { mp4: run.plan }, { log: run.plan }]) {
+    assert.equal(scoreQualifiedReview(pin, { ...run, ...change }, vote), null);
+  }
+  for (const stage of ["replay", "control"]) {
+    assert.equal(scoreQualifiedReview({ ...pin, stage }, { ...run, stage }, { ...vote, stage }), null);
+  }
+  assert.equal(scoreQualifiedReview(pin, run, { ...vote, reviewer: "other" }), null);
+  assert.equal(scoreQualifiedReview(pin, { ...run, mp4: "x" }, { ...vote, mp4: "x" }), null);
+});
