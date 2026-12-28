@@ -6238,7 +6238,7 @@ for (const [width, height, durations] of [
         `color=c=${["red", "green", "blue", "yellow"][i]}:s=320x180:r=30:d=${duration}`, "-an", path]);
       sources.push(path);
     }
-    const guided = { name: "Canvas", brief: "montage", sources, width, height, fps: 24,
+    const guided = { name: "Canvas", brief: "montage", sources, width, height,
       videoPath: join(dir, "review.mp4"), xmlPath: join(dir, "edit.fcpxml") };
     const review = payload(await client.callTool({ name: "headless.rough-cut.preview", arguments: { guided } }));
     const result = payload(await client.callTool({ name: "headless.rough-cut.execute",
@@ -6279,5 +6279,106 @@ for (const [width, height, durations] of [
       assert.deepEqual([clip.offset, clip.start, clip.duration], [`${offset}s`, "0s", `${duration}s`]);
       offset += duration;
     }
+  });
+}
+
+for (const [input, output, scale, cuts] of [
+  [30, 24, 1, [[1, 8], [15, 4], [1, 1], [3, 2]]],
+  [24, 24, 1, [[1, 8], [9, 1]]],
+  [30, 30, 1, [[1, 8], [9, 1]]],
+  [30000, 24000, 1001, [[1, 8], [11, 4]]],
+] as const) {
+  test(`source clock ${input}/${scale} to ${output}/${scale} preserves approved frame IDs`, async t => {
+    const dir = await mkdtemp(join(tmpdir(), "frame-clock-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const sourcePath = join(dir, "ids.mp4");
+    const video = join(dir, "review.mp4");
+    const xml = join(dir, "edit.fcpxml");
+    const ffmpeg = process.env.FFMPEG_BIN || "ffmpeg";
+    // Frame n is a uniform luma 24 + 6n. File PTS starts two seconds after zero.
+    await execFileAsync(ffmpeg, ["-v", "error", "-f", "lavfi", "-i",
+      `nullsrc=s=64x64:r=${input}/${scale},geq=lum='24+6*N':cb=128:cr=128`, "-frames:v", "30",
+      "-output_ts_offset", "2", "-c:v", "libx264", "-qp", "0", sourcePath]);
+    async function clock(path: string, rate: number, count: number, origin: number) {
+      const probe = await execFileAsync(process.env.FFPROBE_BIN || "ffprobe", ["-v", "error", "-select_streams", "v:0",
+        "-show_entries", "stream=time_base,duration_ts:frame=pts", "-of", "json", path]);
+      const { streams: [stream], frames } = JSON.parse(probe.stdout);
+      const [n, d] = stream.time_base.split("/").map(Number);
+      assert.equal(stream.duration_ts * n * rate, count * scale * d);
+      assert.deepEqual(frames.map(({ pts }: { pts: number }) => (pts * n - origin * d) * rate),
+        Array.from({ length: count }, (_, i) => i * scale * d));
+    }
+    await clock(sourcePath, input, 30, 2);
+    const { client } = await connectProductionClient(dirname(fileURLToPath(import.meta.url)), {
+      HOME: dir, PATH: process.env.PATH!, FRAMEKIT_STATE_DIR: join(dir, "state"),
+      FRAMEKIT_AUTO_CONNECT: "0", FRAMEKIT_FINAL_CUT_HEADLESS: "1", FRAMEKIT_FINAL_CUT_NATIVE_WRITES: "0",
+    });
+    t.after(() => client.close());
+    async function call(name: string, args: Record<string, unknown>) {
+      const result = await client.callTool({ name, arguments: args });
+      assert.ok(!result.isError, toolErrorText(result));
+      return payload(result);
+    }
+    const time = (frames: number, rate: number) => ({ value: String(frames * scale), timescale: String(rate) });
+    const timeline = emptyTimeline();
+    timeline.sequence.frameDuration = time(1, output);
+    const { project: { id: projectId }, sequence: { id: sequenceId }, revision } =
+      (await call("headless.project.create", { timeline })).timeline;
+    const { resource, project } = await call("headless.media.register", { projectId, sourcePath, expectedRevision: revision });
+    const shots = cuts.map(([first, length], i) => ({
+      order: i + 1, sourceIdentity: { mediaId: resource.id, source: resource.source, sourceDigest: resource.sourceDigest,
+        mediaKind: "video", duration: rationalSeconds(resource.metadata.durationTime) },
+      range: { start: first * scale / input, end: first * scale / input + length * scale / output,
+        startTime: time(first, input), durationTime: time(length, output) },
+      confidence: 1, matchedProperties: ["frame"], rationale: "frame identity",
+    }));
+    const request = { projectId, sequenceId, plan: { planner: { id: "framekit.rough-cut", version: 1 },
+      revision: project.timeline.revision, query: { query: "frame" }, shots, warnings: [] },
+      render: { outputPath: video, format: "mp4", width: 64, height: 64, frameRate: { value: String(output), timescale: String(scale) } },
+      fcpxml: { path: xml, target: { provider: "final-cut", libraryUid: "lib", eventUid: "event", projectUid: projectId, sequenceUid: sequenceId } } };
+    if (input !== output) {
+      const short = { ...shots[0], range: { start: 0, end: scale / input, startTime: time(0, input), durationTime: time(1, input) } };
+      const rejected = await client.callTool({ name: "headless.rough-cut.preview",
+        arguments: { ...request, plan: { ...request.plan, shots: [short] } } });
+      assert.equal(rejected.isError, true);
+      assert.match(toolErrorText(rejected), /whole sequence frames/);
+    }
+    const review = await call("headless.rough-cut.preview", request);
+    const result = await call("headless.rough-cut.execute", { ...request, planDigest: review.planDigest, approved: true });
+    assert.equal(result.fcpxmlArtifact.digest, review.fcpxml.digest);
+    const expected = cuts.flatMap(([first, length]) => Array.from({ length }, (_, j) => first + Math.floor(j * input / output)));
+    await clock(video, output, expected.length, 0);
+    const raw = await execFileAsync(ffmpeg, ["-v", "error", "-i", video, "-vf", "extractplanes=y",
+      "-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"], { encoding: "buffer" });
+    const ids = Array.from({ length: raw.stdout.length / 4096 }, (_, i) => Math.round((raw.stdout[i * 4096]! - 24) / 6));
+    const { resources, library } = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: "",
+      isArray: (name, _path, _leaf, attr) => !attr && ["asset-clip", "format"].includes(name) }).parse(await readFile(xml, "utf8")).fcpxml;
+    const sequence = library.event.project.sequence;
+    const clips = sequence.spine["asset-clip"];
+    assert.equal(fileURLToPath(resources.asset["media-rep"].src), resource.source);
+    assert.equal(clips.length, cuts.length);
+    function check(actual: string | { value: string; timescale: string }, frames: number, rate: number) {
+      const [n, d = "1"] = typeof actual === "string" ? actual.replace(/s$/, "").split("/") : [actual.value, actual.timescale];
+      assert.equal(BigInt(n!) * BigInt(rate), BigInt(frames * scale) * BigInt(d), JSON.stringify(actual));
+    }
+    check(sequence.duration, expected.length, output);
+    check(review.after.timeline.sequence.durationTime, expected.length, output);
+    let offset = 0;
+    for (const [i, [first, length]] of cuts.entries()) {
+      const occurrence = review.after.timeline.sequence.occurrences[i];
+      check(occurrence.sourceStartTime, first, input);
+      check(occurrence.startTime, offset, output);
+      check(occurrence.durationTime, length, output);
+      check(review.provenance[i].sourceRange.startTime, first, input);
+      assert.equal(clips[i].ref, resources.asset.id);
+      assert.equal(occurrence.mediaId, resource.id);
+      assert.equal(review.storyboard.samples[i].sourceSeconds.toFixed(9), (first * scale / input).toFixed(9));
+      if (input !== output) assert.equal(review.provenance[i].conform.sampling, "hold-at-output-pts");
+      check(clips[i].start, first, input);
+      check(clips[i].offset, offset, output);
+      check(clips[i].duration, length, output);
+      offset += length;
+    }
+    assert.deepEqual(ids, expected);
   });
 }
