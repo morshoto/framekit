@@ -153,13 +153,13 @@ async function runCase(root, tables, fixture, operation) {
       digestComparison: cold.observation && compareFinalCutSqliteObservations(
         baseline.observation.database, cold.observation).status,
       cold: { ...measure(expected, cold.observation, "cold", reason), status: cold.status,
-        projects, clips: count("FFAnchoredClip") },
+        digest: cold.observation?.digest, projects, clips: count("FFAnchoredClip") },
       delta: { ...measure(expected, normalized, "delta", reason),
         status: delta?.status ?? known.status, storage: delta?.storage,
         recommendation: delta?.recommendation, semanticOperation: delta?.coverage.semanticOperation,
         changedMetadata: delta?.metadata.modified.length,
         changedCollections: delta?.collections.modified.length,
-        unknowns: normalized?.unknowns },
+        normalized: normalized ?? null },
     };
   } finally {
     db.close();
