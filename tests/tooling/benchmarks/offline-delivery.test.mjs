@@ -351,3 +351,24 @@ test('a worker exiting before the claim rejects the trial', { timeout: 5000 }, a
   await assert.rejects(recoveryTrial(process.execPath, 'cli', 'disconnect', 'in-process'),
     /Worker closed before claim/);
 });
+
+test('restoring an approved sender journal cannot replay a queued effect', {
+  skip: process.platform !== 'darwin' && 'requires the macOS Swift and SQLite toolchain',
+}, async t => {
+  const worker = compileWorker(t);
+  for (const route of ['cli', 'ax']) {
+    const row = await recoveryTrial(worker, route, 'rollback');
+    t.diagnostic(JSON.stringify(row));
+    assert.deepEqual([row.observation, row.retry, row.sends], ['blocked', 'blocked', 1]);
+    assert.equal(row.effects, 1);
+    assert.equal(row.nativeEligible, false);
+    assert.equal(row.handback, 'blocked');
+
+    // Control: the same-account fixture cannot fence a writer restoring both files.
+    const control = await recoveryTrial(worker, route, 'rollback-both');
+    assert.deepEqual([control.observation, control.sends, control.effects], ['approved', 2, 2]);
+    assert.ok(control.warnings.includes('duplicate-send'));
+    assert.equal(control.nativeEligible, false);
+    assert.equal(control.handback, 'blocked');
+  }
+});
