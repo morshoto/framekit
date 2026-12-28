@@ -1,5 +1,5 @@
 {/* 出荷される MCP ツールスキーマと CLI コマンド定義から自動生成されています。更新するには `pnpm run docs:generate-reference` を実行してください。 */}
-{/* English SHA-256: 3d3cf6cb665bcfe707d365929dabb7e36f9e346dabe6b6d11c42a84ccb58fd41 */}
+{/* English SHA-256: dbf265167cc42fd24ac4bd6af67fdcbded58920ce7595c81cc74ccdc2a1b580f */}
 
 ## 利用可能な機能を調べる
 
@@ -3292,7 +3292,7 @@ Execute a reviewed rough cut. For guided previews send only planDigest and appro
 
 ### `headless.rough-cut.preview`
 
-Start with guided for a brief and authorized footage. Use sources=\{projectId,expectedRevision,queries\} for indexed project footage or an array of authorized local paths. Creates a fresh local project after source selection. Check analysis and missingActions. Review all shots, warnings, storyboard pages and outputs before approval. Choose exactly one mode. Send guided, storyboardCursor alone, reviewProposal with render, or projectId, sequenceId, the complete returned plan and render. Omit fcpxml for video alone. Changes require fresh preview and approval.
+Start with guided for a brief and authorized footage. Use sources=\{projectId,expectedRevision,queries\} for indexed project footage or an array of authorized local paths. Creates a fresh local project after source selection. Supply actions in brief order for timed visual selection. Check analysis, missingActions and actionCoverage. Unverified whole clips do not establish action coverage. Review all shots, warnings, storyboard pages and outputs before approval. Choose exactly one mode. Send guided, storyboardCursor alone, reviewProposal with render, or projectId, sequenceId, the complete returned plan and render. Omit fcpxml for video alone. Changes require fresh preview and approval.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |

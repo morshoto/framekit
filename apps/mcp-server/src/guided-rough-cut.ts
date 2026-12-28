@@ -124,7 +124,7 @@ export async function prepareGuidedCut(input: z.output<typeof guidedSchema>, pro
     const result = await runtime.understandMediaInProject(media.mediaId, snapshot, verify);
     signal.throwIfAborted();
     const resource = project.timeline.resources.find(row => row.id === media.mediaId);
-    if (constrained && resource?.metadata) inputs.push({ understanding: result, metadata: resource.metadata });
+    if ((constrained || input.actions) && resource?.metadata) inputs.push({ understanding: result, metadata: resource.metadata });
     const visual = result.analysis.find(item => item.capability === "visual");
     const outcomes = result.analysis.map(({ capability, outcome }) => ({ capability, outcome }));
     if (frames && visual?.outcome === "unconfigured") {
@@ -137,7 +137,8 @@ export async function prepareGuidedCut(input: z.output<typeof guidedSchema>, pro
     }
     await verify();
   }
-  const reviewed = constrained ? planVisualReview(inputs, snapshot.revision, actions, undefined, policy) : undefined;
+  const ordered = input.actions && inputs.some(item => item.understanding.visual);
+  const reviewed = constrained || ordered ? planVisualReview(inputs, snapshot.revision, actions, undefined, policy) : undefined;
   const plan = reviewed?.plan ?? await runtime.planRoughCutInProject({ query: input.actions?.join(" ") ?? input.brief, maxShots: 480 }, snapshot);
   signal.throwIfAborted();
   const verifiedContent = plan.shots.length > 0 && (!!reviewed || plan.shots.every(shot => shot.visualEvidence || shot.evidence));
@@ -149,11 +150,12 @@ export async function prepareGuidedCut(input: z.output<typeof guidedSchema>, pro
     rationale: reviewed.rationale } : {
     // Capture analyzed shots before any unverified whole-file fallback is added.
     actionCoverage: describeActionCoverage(actions, plan.shots.map(shot => {
-      const { mediaId, sourceDigest } = shot.sourceIdentity;
+      const mediaId = shot.sourceIdentity?.mediaId;
+      const sourceDigest = shot.sourceIdentity?.sourceDigest;
       const rate = project.timeline.resources.find(row => row.id === mediaId)?.metadata?.streams
         .find(stream => stream.kind === "video")?.frameRate;
-      return { action: shot.visualEvidence?.label, mediaId, sourceDigest,
-        uncertain: !shot.visualEvidence?.confidence || !rate
+      return { action: shot.visualEvidence?.label?.trim(), mediaId, sourceDigest,
+        uncertain: !sourceDigest || !shot.visualEvidence?.confidence || !rate
           || (shot.range.end - shot.range.start) * Number(rate.value) <= Number(rate.timescale) + 1e-8 };
     })),
   };
