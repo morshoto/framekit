@@ -371,3 +371,41 @@ test("four sparse frames stay short and confirmed reset intervals block overlapp
   assert.deepEqual(blocked.report.omittedActions, ["open", "pour"]);
   assert.equal(blocked.report.durationMet, false);
 });
+
+test("matching concurrent requests publish one receipt", async t => {
+  const { directory, target, discovery } = await setup(t);
+  const pageReceipts = new Map();
+  const issue = () => new VisualObservationService({ directory, pageReceipts,
+    load: async () => target, discover: async () => discovery }).issuePage();
+  const pages = await Promise.all([issue(), issue(), issue()]);
+  assert.equal(new Set(pages.map(page => page.pageId)).size, 1);
+  assert.equal(pages.filter(page => !page.reused).length, 1);
+});
+
+test("damaged receipt hints cannot block fresh issuance or authorize submission", async t => {
+  const { directory, target, discovery, input } = await setup(t);
+  const service = new VisualObservationService({ directory, pageReceipts: new Map(),
+    load: async () => target, discover: async () => discovery });
+  const prior = await service.issuePage();
+  await writeFile(join(directory, prior.pageId.slice(7) + ".json"), "damaged");
+  const fresh = await service.issuePage();
+  assert.notEqual(fresh.pageId, prior.pageId);
+  await assert.rejects(service.submit({ ...input, pageId: prior.pageId }), /VISUAL_CORRUPT/);
+  await service.submit({ ...input, pageId: fresh.pageId });
+});
+
+test("receipt expiry during local validation requires a fresh page", async t => {
+  const { directory, target, discovery } = await setup(t);
+  let now = 100, loads = 0, expireAt = 0;
+  const service = new VisualObservationService({ directory, pageReceipts: new Map(), now: () => now,
+    load: async () => {
+      if (++loads === 2 && expireAt) now = expireAt;
+      return target;
+    }, discover: async () => discovery });
+  const prior = await service.issuePage(0, 1, true);
+  loads = 0;
+  expireAt = prior.expiresAt;
+  const fresh = await service.issuePage(0, 1, true);
+  assert.ok(fresh.expiresAt > now);
+  assert.notEqual(fresh.pageId, prior.pageId);
+});
