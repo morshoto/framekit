@@ -6281,3 +6281,83 @@ for (const [width, height, durations] of [
     }
   });
 }
+for (const agent of [false, true]) {
+  test(`ordinary silent video reaches source review without a provider (agent=${agent})`, async t => {
+    const dir = await mkdtemp(join(tmpdir(), "ordinary-review-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const sourcePath = join(dir, "nonexistent.mp4");
+    await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-f", "lavfi", "-i",
+      "color=red:size=320x180:rate=30:duration=2", "-an", "-c:v", "libx264", sourcePath]);
+    const { client } = await connectProductionClient(dirname(fileURLToPath(import.meta.url)), {
+      HOME: dir, PATH: process.env.PATH!, FRAMEKIT_STATE_DIR: join(dir, "state"),
+      FRAMEKIT_EDITOR: "final-cut-live", FRAMEKIT_FINAL_CUT_HEADLESS: "1", FRAMEKIT_AUTO_CONNECT: "0",
+      ...(agent ? { FRAMEKIT_VISUAL_REVIEW: "agent" } : {}),
+    });
+    t.after(() => client.close());
+    const call = (name: string, args: Record<string, unknown>) => client.callTool({ name, arguments: args });
+    const created = payload(await call("headless.project.create", { timeline: emptyTimeline() }));
+    const projectId = created.timeline.project.id;
+    const { resource, project } = payload(await call("headless.media.register", {
+      projectId, sourcePath, expectedRevision: created.timeline.revision,
+    }));
+    const mediaId = resource.id;
+    const analysis = payload(await call("media.understand", { projectId, mediaId }));
+    const ordinary = payload(await call("rough-cut.plan", { projectId, capabilities: ["visual"] }));
+    const actions = ["red", "nonexistent"];
+    const review = payload(await call("rough-cut.plan", { projectId, visualReview: { mediaIds: [mediaId], actions, maxShots: 1 } }));
+    assert.equal(analysis.analysis.find((item: { capability: string }) => item.capability === "visual").outcome, "unconfigured");
+    assert.equal(analysis.visual, undefined);
+    assert.deepEqual(ordinary.shots, []);
+    assert.equal(review.sources[0].audio, "absent");
+    assert.equal(review.sources[0].visual, "unavailable");
+    assert.deepEqual(review.missingActions, actions);
+    assert.deepEqual(review.plan.shots, []);
+    assert.deepEqual(review.candidates, []);
+    assert.equal(analysis.signalDiscovery.provider, "ffmpeg");
+    assert.equal(analysis.signalDiscovery.sourceDigest, resource.sourceDigest);
+    assert.ok(analysis.signalDiscovery.coverage.length);
+    assert.match(ordinary.nextAction, /frameReview/);
+    const next = review.localReviews[0].review;
+    const base = next.arguments.frameReview;
+    assert.deepEqual(base, { expectedRevision: project.timeline.revision, mediaId, actions, policy: { maxShots: 1 } });
+    const result = await call(next.tool, next.arguments);
+    const page = payload(result);
+    assert.equal(page.sourceDigest, resource.sourceDigest);
+    const frame = page.frames[0];
+    const observation = { pageId: page.pageId, sourceDigest: page.sourceDigest, frameId: frame.id, start: frame.start, end: frame.end };
+    const submit = (fields: object) => call("rough-cut.plan", { projectId, frameReview: { ...base, ...fields } });
+    if (!agent) {
+      assert.equal(result.content.length, 1);
+      assert.ok((await stat(join(dir, "state", "visual-reviews", frame.localFile))).size > 0);
+      const unknown = payload(await submit({ observation: { ...observation, kind: "unknown", confidence: null } }));
+      assert.deepEqual(unknown.shots, []);
+      assert.deepEqual(unknown.missingActions, actions);
+      assert.equal(unknown.reviewProposal, undefined);
+      return;
+    }
+    const image = (result.content as { type: string; data: string }[])[1]!;
+    assert.equal(image.type, "image");
+    const png = join(dir, "issued.png");
+    await writeFile(png, Buffer.from(image.data, "base64"));
+    const { stdout } = await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-i", png,
+      "-vf", "scale=1:1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"], { encoding: "buffer" });
+    assert.ok(stdout[0]! > 230 && stdout[1]! < 20 && stdout[2]! < 20);
+    const interpreted = { ...observation, kind: "interpretation", label: "red", confidence: 0.95 };
+    assert.equal((await submit({ observation: { ...interpreted, end: frame.end + 1 } })).isError, true);
+    const submitted = payload(await submit({ observation: interpreted }));
+    const plan = payload(await submit({ replan: true }));
+    assert.deepEqual(plan.shots, submitted.shots);
+    assert.deepEqual(plan.missingActions, ["nonexistent"]);
+    assert.equal(plan.shots[0].observation.frameId, frame.id);
+    assert.equal(plan.shots[0].observation.label, "red");
+    const seconds = (tick: number) => tick * Number(page.timebase.value) / Number(page.timebase.timescale);
+    assert.deepEqual(plan.shots[0].range, { start: seconds(frame.start), end: seconds(frame.end) });
+    assert.ok(plan.reviewProposal);
+    assert.equal(plan.planDigest, undefined);
+    assert.equal((await call("headless.rough-cut.execute", { approved: true, planDigest: plan.reviewProposal })).isError, true);
+    assert.deepEqual(payload(await call("headless.project.inspect", { projectId })).timeline.revision, project.timeline.revision);
+    await writeFile(sourcePath, "changed");
+    assert.equal((await submit({ replan: true })).isError, true);
+  });
+}
+
