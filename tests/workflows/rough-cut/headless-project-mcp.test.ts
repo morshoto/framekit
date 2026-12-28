@@ -6805,6 +6805,16 @@ console.log(JSON.stringify({ observedRange:{start:0,end:2}, scenes:[{id:"take",l
   await counts(["B"]);
   await writeFile(join(directory,"B.mp4"), originalB);
   await reset();
+  const competing = await record({ kind: "direction", value: "tutorial" });
+  assert.equal((await inspect()).selectedTreatmentId, undefined, "conflicting directions require clarification");
+  const undecided = await plan();
+  assert.equal(undecided.direction, undefined);
+  assert.ok(undecided.conflicts.some((item: any) => item.subject === "direction"));
+  await call("headless.memory.forget", { ...scope, expectedDigest: undecided.digest, decisionId: competing.record.id });
+  await assert.rejects(call("headless.memory.forget", { ...scope, treatmentId: "T2", expectedDigest: (await inspect()).digest,
+    decisionId: preference.record.id }), /MEMORY_INVALID/);
+  await assert.rejects(record({ ...shot, occurrenceId: "B" }), /MEMORY_STALE/);
+  const replacement = await record({ kind: "preference", key: "pace", value: "slower", origin: "inferred" }, preference.record.id);
   const correction = await record({ ...shot, value: "select" }, rejection.record.id);
   assert.equal((await plan()).shots[0].occurrenceId, "A2");
   await record(shot);
@@ -6812,7 +6822,7 @@ console.log(JSON.stringify({ observedRange:{start:0,end:2}, scenes:[{id:"take",l
   assert.ok(conflict.conflicts.some((c: any) => c.ids.includes(correction.record.id)));
   assert.ok(!conflict.shots.some((s: any) => s.occurrenceId === "A2"));
   await assert.rejects(call("headless.memory.forget", { ...scope, expectedDigest: resumed.digest, decisionId: preference.record.id }), /STALE/);
-  await call("headless.memory.forget", { ...scope, expectedDigest: conflict.digest, decisionId: preference.record.id });
+  await call("headless.memory.forget", { ...scope, expectedDigest: conflict.digest, decisionId: replacement.record.id });
   for (let i = 0; i < 2; i++) {
     await restart();
     const current = await plan();
@@ -6829,9 +6839,38 @@ console.log(JSON.stringify({ observedRange:{start:0,end:2}, scenes:[{id:"take",l
   await counts(["A","B"]);
   await call("headless.brief.revise", { ...target, expectedDigest: draft.record.digest, brief: { ...brief, theme: "bold" } });
   const changed = await plan();
+  assert.ok(changed.reconsider.length > 0);
   assert.ok(changed.reconsider.every((item: any) => item.reason === "brief-changed"));
   assert.equal(changed.explicitPreferences.length, 0);
   assert.equal(changed.shots.length, 3);
   await counts([]);
+  await reset();
+  const changedProject = JSON.parse(approved);
+  changedProject.timeline.revision.sequence++;
+  await writeFile(projectPath, JSON.stringify(changedProject));
+  await assert.rejects(inspect(), /MEMORY_STALE/);
+  const newRevision = await plan({ ...scope, expectedRevision: changedProject.timeline.revision });
+  assert.equal(newRevision.reconsider.length, 5);
+  assert.ok(newRevision.reconsider.every((item: any) => item.reason === "revision-changed"));
+  await counts(["A","B"]);
+  const empty = join(directory, "empty.sh");
+  await writeFile(empty, `#!/bin/sh\ncat >/dev/null\nprintf '%s' '{"observedRange":{"start":0,"end":2},"scenes":[],"subjects":[],"keyframes":[]}'\n`, { mode: 0o755 });
+  await reset({ FRAMEKIT_VISUAL_ANALYZER: empty });
+  for (let i = 0; i < 2; i++) {
+    const noEvidence = await plan();
+    assert.equal(noEvidence.shots.length, 0);
+    assert.ok(noEvidence.evidence.every((item: any) => item.unavailable === "successful_empty" && item.reason !== "verified-reuse"));
+  }
+  await reset();
+  assert.equal((await stat(dirname(indexPath))).mode & 0o077, 0);
+  if (process.platform !== "win32") {
+    const alias = join(directory, "alias.json");
+    await rename(indexPath, alias);
+    await symlink(alias, indexPath);
+    await assert.rejects(plan(), /MEMORY_INVALID/);
+  }
+  await reset();
+  await writeFile(join(dirname(indexPath),"history.json"), "{}");
+  await assert.rejects(inspect(), /MEMORY_CORRUPT/);
   t.diagnostic("MCP requests " + requests);
 });
