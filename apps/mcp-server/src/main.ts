@@ -34,7 +34,7 @@ import {
 } from "@framekit/final-cut";
 import { FixtureAudioAnalyzer, FixtureMetadataAnalyzer, FixtureSpeechAnalyzer, FixtureVisualAnalyzer } from "@framekit/testkit";
 import { AgentVideoRuntime, createTelemetryFromEnv, FileAnalysisArtifactStore, JsonSpeechReviewStore, JsonCreativeBriefStore, JsonSemanticMediaIndexStore, verifyLocalMediaSource } from "@framekit/runtime";
-import { assertCreativeBriefProjectBinding, HeadlessCreativeBriefService, HeadlessProjectService } from "@framekit/headless-application";
+import { EditorialMemoryService, assertCreativeBriefProjectBinding, HeadlessCreativeBriefService, HeadlessProjectService } from "@framekit/headless-application";
 import { assertRequiredBuildAlignment, createMcpServer } from "./server.js";
 import { HeadlessDecisionPlanService } from "./headless-decision-plan.js";
 import { projectSnapshotFromTimelineIr } from "./headless-project-snapshot.js";
@@ -437,6 +437,14 @@ const server = createMcpServer(runtime, {
     sharing: process.env.FRAMEKIT_VISUAL_REVIEW === "agent" ? "agent" : "local-review",
     discover: discoverSourceIntervals, identity: discoveryIdentity,
   },
+  editorialMemory: new EditorialMemoryService({
+    directory: join(framekitStateDirectory, "editorial-memory"),
+    projects: headlessProjects, briefStore: briefStoreForProject, probe: new FfmpegMediaMetadataProbe(),
+    visual: analyzers.visualAnalyzer, snapshot: projectSnapshotFromTimelineIr,
+    analyze: (index, snapshot, mediaId) => new AgentVideoRuntime(editor, {
+      semanticMediaIndexStore: index, visualAnalyzer: analyzers.visualAnalyzer,
+    }).understandMediaInProject(mediaId, snapshot, () => verifyLocalMediaSource(snapshot.media.find(item => item.mediaId === mediaId)!)),
+  }),
   headlessBriefs: new HeadlessCreativeBriefService({
     openProject: (projectId) => headlessProjects.open(projectId),
     withProjectLock: (projectId, operation) => headlessProjects.withProjectLock(projectId, operation),
