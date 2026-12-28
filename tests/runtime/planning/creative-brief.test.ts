@@ -342,3 +342,14 @@ test("reference treatments reject missing events and indistinguishable locked bu
       { medianSeconds: 2, shotSeconds: [2] }), /TREATMENT_UNAVAILABLE/);
   }
 });
+
+test("fixed length treatments can vary cuts inside one multi-event scene", () => {
+  const draft = { ...launch, direction: { ...launch.direction, scenes: [
+    { sceneId: "demo", purpose: "Show the process", requires: launch.requiredContent },
+  ] } };
+  const result = planReferenceTreatments(planBriefScenes(draft, grid), 20, { medianSeconds: 2, shotSeconds: [2] });
+  const [calm, social] = result;
+  assert.equal(calm!.totalFrames, social!.totalFrames);
+  assert.ok(calm!.shots[0]!.frames > social!.shots[0]!.frames);
+  for (const treatment of result) assert.deepEqual(treatment.shots.map(shot => shot.evidence), launch.sourceCoverage);
+});
