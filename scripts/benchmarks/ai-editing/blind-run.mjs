@@ -43,6 +43,7 @@ function measure(calls, version) {
   const receipts = new Map();
   let replayedBatches = 0;
   const start = calls[0].t;
+  const unknownStart = current && start === undefined && calls[0].r == null;
   let firstImageMs = null, elapsedMs = 0, images = 0, indexCalls = 0, errors = 0;
   let requestBytes = 0, responseBytes = 0, submitted = 0, explained = 0;
   for (const { name, args, t, ms, r, cancelled: aborted } of calls) {
@@ -54,15 +55,18 @@ function measure(calls, version) {
     if (current && r == null) {
       unanswered++;
       unansweredObservations += items.length;
-      if (Number.isSafeInteger(t) && Number.isSafeInteger(start)) elapsedMs = Math.max(elapsedMs, t - start);
+      if (t !== undefined && (!Number.isSafeInteger(t) || t < 0 || t < start)) {
+        throw new Error("Invalid trace timing");
+      }
+      if (!unknownStart && t !== undefined) elapsedMs = Math.max(elapsedMs, t - start);
       continue;
     }
     if (!Number.isSafeInteger(t) || t < 0 || t < start || !Number.isSafeInteger(ms) || ms < 0) {
       throw new Error("Invalid trace timing");
     }
-    const end = t - start + ms;
-    if (!Number.isSafeInteger(end)) throw new Error("Invalid trace timing");
-    elapsedMs = Math.max(elapsedMs, end);
+    const end = unknownStart ? null : t - start + ms;
+    if (end !== null && !Number.isSafeInteger(end)) throw new Error("Invalid trace timing");
+    if (end !== null) elapsedMs = Math.max(elapsedMs, end);
     responseBytes += bytes(r);
     if (current && !Array.isArray(r.content) && !r.isError) {
       submitted += items.length;
@@ -75,7 +79,7 @@ function measure(calls, version) {
     }
     const count = r.content.filter(item => item?.type === "image" && nonempty(item.data)).length;
     images += count;
-    if (count) firstImageMs = Math.min(firstImageMs ?? end, end);
+    if (count && end !== null) firstImageMs = Math.min(firstImageMs ?? end, end);
     if (!items.length) continue;
     // Decisions follow request order, including repeated frames. Replanning
     // may echo a receipt, but must never count the same batch a second time.
@@ -99,13 +103,17 @@ function measure(calls, version) {
     }
     submitted += items.length;
     if (!Array.isArray(decisions) || decisions.length > items.length) continue;
+    const credited = new Set();
     for (const [i, row] of decisions.entries()) {
-      if (nonempty(row?.frameId) && row.frameId === items[i].frameId &&
+      if (nonempty(row?.frameId) && row.frameId === items[i]?.frameId &&
           nonempty(row.decision) && nonempty(row.nextAction) &&
-          (!current || bound(receipt, review, items[i], row))) explained++;
+          (!current || (!credited.has(row.id) && bound(receipt, review, items[i], row)))) {
+        credited.add(row.id);
+        explained++;
+      }
     }
   }
-  return { ...(current ? { version, unanswered, cancelled, unansweredObservations, elapsedLowerBoundMs: elapsedMs } : {}),
+  return { ...(current ? { version, unanswered, cancelled, unansweredObservations, elapsedLowerBoundMs: unknownStart ? null : elapsedMs } : {}),
     calls: calls.length, elapsedMs: unanswered ? null : elapsedMs, firstImageMs, images, indexCalls,
     requestBytes, responseBytes, errors, submitted, explained,
     replayedBatches, explainedFraction: submitted ? explained / submitted : null,
