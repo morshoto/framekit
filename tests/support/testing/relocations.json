@@ -3279,6 +3279,7 @@
       "\"a scoped lock reports a failed unawaited save\""
     ],
     "tests/integration/headless-project-mcp.test.ts": [
+      "\"narration B-roll previews delayed action and preserves decoded dialogue through approval\"",
       "\"storyboard maps every panel independently and leaves a missing final action blank\"",
       "\"scene planning compares treatments on identical local footage and rejects stale bindings\"",
       "\"editorial memory resumes across processes with project-local analysis and scoped decisions\"",
