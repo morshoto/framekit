@@ -35,7 +35,13 @@ const cut = {
       source: [96 * i, 96 * i + end - 80 * i], timeline: [80 * i, end] };
   }),
 };
-export const manifest = { ...cut, revision: hash(JSON.stringify(cut)) };
+for (const row of cut.occurrences) {
+  Object.freeze(row.source);
+  Object.freeze(row.timeline);
+  Object.freeze(row);
+}
+Object.freeze(cut.occurrences);
+export const manifest = Object.freeze({ ...cut, revision: hash(JSON.stringify(cut)) });
 
 // Narrow parity check for the independently authored, fixed XML fixture only.
 function matches(xml) {
@@ -71,7 +77,7 @@ const overrides = {
   drift: { replace: ['768/24s', '769/24s'] }, 'wrong-project': { replace: ['name="P"', 'name="Other"'] },
   unreleased: { released: false },
 };
-export const scenarios = Object.keys(overrides);
+export const scenarios = Object.freeze(Object.keys(overrides));
 
 // Keep exit, signal, raw output and interpreted stage separate for recovery replay.
 function processEvent(stage, command, json, override) {
@@ -169,7 +175,8 @@ export async function exercise(scenario, profile = profiles.reported) {
     unknowns: ['native contents', 'active project', 'editability', 'terminality', 'late effects'] };
   if (qualification !== 'simulation-only') return { ...run, reason: qualification };
   const root = await mkdtemp(join(tmpdir(), 'framekit-901-'));
-  try { return await replay(root, overrides[scenario], run); }
+  run.evidence.push({ fixture: 'fcptool-help-raw.txt', sha256: helpSha256 });
+  try { return await replay(root, structuredClone(overrides[scenario]), run); }
   finally { await rm(root, { recursive: true, force: true }); }
 }
 
