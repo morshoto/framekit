@@ -48,7 +48,10 @@ export function planReferenceTreatments(plan: ReturnType<typeof planBriefScenes>
     });
     const budgets = distribute(weighted, totalFrames - plan.minimumFrames);
     const shots = scenes.flatMap(scene => {
-      const sizes = distribute(scene.events, budgets.get(scene.sceneId)! - scene.events.length);
+      const events = scene.events.map((event, i) => ({
+        ...event, weight: name === "calm" ? scene.events.length - i : i + 1,
+      }));
+      const sizes = distribute(events, budgets.get(scene.sceneId)! - events.length);
       return scene.events.map(event => {
         const frames = sizes.get(event.sceneId)!;
         return { sceneId: scene.sceneId, purpose: scene.purpose, evidence: event.evidence, frames,
