@@ -39,6 +39,7 @@ export * from "./planning/narrative-cuts.js";
 export * from "./planning/analysis-evidence.js";
 export * from "./planning/creative-brief.js";
 export * from "./planning/scene-plan.js";
+export * from "./planning/storyboard.js";
 export * from "./planning/music-planning.js";
 export * from "./planning/measured-music.js";
 export * from "./planning/caption-planning.js";
