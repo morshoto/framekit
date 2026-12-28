@@ -12,7 +12,7 @@ export interface SceneConflict {
   suggestion: string;
 }
 
-function frameCounter(frameDuration: RationalTime) {
+export function frameCounter(frameDuration: RationalTime) {
   const frame = parseRational(frameDuration, "INVALID_FRAME_DURATION");
   if (frame.value <= 0n) throw new Error("INVALID_FRAME_DURATION: expected a positive frame duration");
   return (end: number, rounding: "up" | "down" | "nearest", start = 0) => {
@@ -40,7 +40,7 @@ interface Allocation {
 }
 
 /** Pin saturated scenes before applying largest remainders to the final pool. */
-function distribute(scenes: Allocation[], extra: number) {
+export function distribute(scenes: Allocation[], extra: number) {
   const budgets = new Map(scenes.map(s => [s.sceneId, s.minimumFrames]));
   let pool = scenes;
   while (extra > 0) {

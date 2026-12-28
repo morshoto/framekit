@@ -104,6 +104,7 @@ import {
   HeadlessEditUncertainError,
   reviewedCutOperations,
   verifyReviewedCutReadback,
+  compareReferenceTreatments, type ReferenceAnalyzer,
   externalEditOperations,
   externalEditPlanDigest,
   verifyExternalEditExportable,
@@ -1159,6 +1160,7 @@ export interface McpServerOptions extends DeliveryOptions {
     localSampling: "configured" | "unavailable";
     providers: Record<string, { status: string; version: string }>;
   };
+  analyzeReferenceStyle?: ReferenceAnalyzer;
   frameReview?: ReviewHost;
   decodeMotion?: Parameters<typeof reviewMotion>[2];
   headlessBriefs?: HeadlessCreativeBriefService;
@@ -1833,6 +1835,14 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     description: "Propose ordered scene budgets on the project frame grid using the current brief digest. Inspect draft constraints and missing evidence before acceptance. No timeline placement or edit approval.",
     inputSchema: { ...briefTargetSchema, expectedDigest: z.string().min(1) },
   }, async (input) => sessionResult(() => requireHeadlessBriefs().planScenes(input)));
+
+  registerValidatedTool(server, "headless.brief.compare-treatments", {
+    description: "Compare calm and social edit plans on an empty timeline using an accepted brief and an authorized local reference. Analyze timing and framing only. Review the chosen edit through headless.edit-json.preview before explicit approval.",
+    inputSchema: { ...briefTargetSchema, expectedDigest: z.string().min(1),
+      reference: z.object({ path: z.string().startsWith("/"), sha256: z.string().regex(/^[a-f0-9]{64}$/),
+        authorized: z.literal(true).describe("Confirm permission to analyze this local reference.") }).strict() },
+  }, async (input, extra) => sessionResult(() => compareReferenceTreatments(requireHeadlessBriefs(),
+    requireHeadlessProjects(), options.analyzeReferenceStyle, input, extra.mcpReq.signal)));
 
   const narrationRange = { startFrame: z.number().int().nonnegative(), endFrame: z.number().int().positive() };
   registerValidatedTool(server, "headless.brief.preview-b-roll", {

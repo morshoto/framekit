@@ -369,6 +369,35 @@ Open `localFile` under `visual-reviews` in the state directory. With
 from zero. Review the action in motion before editing. A still cannot confirm
 an action, and storyboard review grants no edit authorization.
 
+### Compare cuts against a reference
+
+On an empty timeline, register only the footage approved for the edit.
+Accept a brief with a unique, verified range for each mandatory event.
+Call `headless.brief.compare-treatments` with the same project, sequence,
+revision and brief digest as the storyboard. Supply `reference.path` as an
+absolute local path, `reference.sha256` as the lowercase file digest and
+`reference.authorized` as true only with permission to analyze that file.
+Keep the reference separate. A digest matching any registered source is
+rejected.
+
+Use a 0.2–120 second video. Local analysis samples RGB at 10 Hz and ignores
+audio. Inspect `style.shotSeconds`, the median and cuts per minute alongside
+`style.uncertainty`. Flashes can look like cuts and quick shots can disappear.
+Framing counts samples by the dominant third of horizontal edge energy.
+An unknown count indicates weak or ambiguous composition evidence.
+
+Compare the `calm` and `social` candidates’ shot lengths, event evidence and
+trade-offs. They target 125% and 75% of the median shot duration, respectively,
+within brief and media limits. The calm cut favors opening holds. The social
+cut favors earlier cuts. At fixed duration, compare the internal cut points.
+If both rhythms would be identical, review scene minima and available footage.
+
+Check that each selected range preserves the intended action and dialogue.
+Preview the chosen candidate’s `edit` with `headless.edit-json.preview` at
+the same revision. Only after approval send the exact edit and returned
+`planDigest` to `headless.edit-json.execute`. Keep the resulting `undoId`.
+Recompare after changing the project, brief or reference.
+
 ### Preview B-roll over dialogue
 
 Call `headless.brief.preview-b-roll` with the same project, sequence, revision

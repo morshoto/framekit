@@ -7,7 +7,7 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
-import { discoverSourceIntervals } from "../../../adapters/headless/typescript/src/index.js";
+import { analyzeReferenceStyle, discoverSourceIntervals } from "../../../adapters/headless/typescript/src/index.js";
 
 async function fixture(t: TestContext, input: string, ...filters: string[]) {
   const directory = await mkdtemp(join(tmpdir(), "source-discovery-"));
@@ -559,4 +559,29 @@ test("storyboard source ranges account for audio preceding video", async t => {
   await assert.rejects(sample(0, 1), /INVALID_TARGET/);
   const result = await sample(1, 1.1);
   assert.equal(result.frames[0]?.start, 0);
+});
+
+test("reference rhythm separates slow and fast cuts and reports uncertain framing", async t => {
+  const reference = (period: number) => fixture(t, "color=black:s=96x64:r=20:d=4", "-vf",
+    `drawbox=color=white:t=fill:enable='lt(mod(t,${period * 2}),${period})',drawbox=x=6:y=8:w=18:h=48:color=red:t=fill`);
+  const slow = await analyzeReferenceStyle(await reference(2));
+  const fast = await analyzeReferenceStyle(await reference(0.5));
+  assert.deepEqual(slow.shotSeconds, [2, 2]);
+  assert.deepEqual(fast.shotSeconds, Array(8).fill(0.5));
+  assert.equal(slow.medianSeconds, 2);
+  assert.equal(fast.medianSeconds, 0.5);
+  assert.ok(fast.cutsPerMinute > slow.cutsPerMinute);
+  assert.equal(slow.framing.left, 40);
+  assert.match(slow.uncertainty.join(" "), /flash/i);
+  assert.equal(JSON.stringify(fast).includes("source.mp4"), false);
+});
+
+test("reference rhythm reports an uninterrupted hold and rejects changed bytes", async t => {
+  const source = await fixture(t, hold);
+  const profile = await analyzeReferenceStyle(source);
+  assert.equal(profile.framing.unknown, 20);
+  assert.equal(profile.cutsPerMinute, 0);
+  assert.match(profile.uncertainty.join(" "), /no cut/i);
+  await writeFile(source.source, "changed");
+  await assert.rejects(analyzeReferenceStyle(source), /CHANGED|MISMATCH/i);
 });
