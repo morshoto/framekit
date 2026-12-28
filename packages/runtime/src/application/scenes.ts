@@ -147,3 +147,30 @@ export function reconcileScenes(before: FramekitProjectDocument, after: Timeline
   });
   return { version: 1, bindings };
 }
+
+/** Extend in place. Never ripple later clips or silently overwrite another shot. */
+export function planSceneExtension(project: FramekitProjectDocument, query: SceneQuery, extendBy: RationalTime) {
+  check(parseRational(extendBy, "SCENE_INVALID").value > 0n, "extension must be positive");
+  const selection = resolveScenes(project, query);
+  if (selection.status !== "resolved") return { selection };
+  const hit = selection.matches[0]!;
+  const ir = project.timeline;
+  const clip = ir.sequence.occurrences.find(item => item.id === hit.occurrenceId)!;
+  const resource = ir.resources.find(item => item.id === hit.mediaId)!;
+  check(resource.mediaKind !== "image" && (resource.metadata || resource.sourceRange), "source handles unavailable");
+  const end = addRationalTimes(hit.end, extendBy);
+  for (const b of project.scenes!.bindings) {
+    if (!b.protected) continue;
+    check(!staleReason(ir, b), "review stale protected section");
+    check(b.occurrenceId !== hit.occurrenceId && (compare(b.start, end) >= 0 || compare(b.end, hit.end) <= 0),
+      "extension affects protected section " + b.sceneId);
+  }
+  for (const other of ir.sequence.occurrences) {
+    if (other.id === clip.id || other.track !== clip.track) continue;
+    check(compare(other.startTime, end) >= 0 || compare(addRationalTimes(other.startTime, other.durationTime), hit.end) <= 0,
+      "extension overlaps " + other.id);
+  }
+  const operation: TimelineIrEditOperation = { type: "trim-occurrence", occurrenceId: hit.occurrenceId,
+    durationTime: addRationalTimes(clip.durationTime, extendBy) };
+  return { selection, operation };
+}
