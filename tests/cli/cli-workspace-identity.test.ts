@@ -45,6 +45,7 @@ test("CLI workspace identity is private and the root bin is the only public expo
   assert.deepEqual(cliManifest.dependencies, {
     "@framekit/final-cut": "workspace:*",
     "@framekit/headless-application": "workspace:*",
+    "@framekit/headless-renderer": "workspace:*",
   });
   assert.equal(cliManifest.scripts?.start, "tsx src/main.ts");
   assert.equal(cliManifest.devDependencies?.tsx, "4.23.15");

@@ -1,0 +1,1275 @@
+{
+  "version": 1,
+  "corpus": "AMI Consortium / University of Edinburgh, CC BY 4.0",
+  "mirrorRevision": "722d8891643e1e4dc62cfd0d198fa05a1646c3cc",
+  "annotationSha256": "b56e5babb2496b8795deeeda7e71178d7fbc9963f94276cf2a3f4b56ebbc9f9d",
+  "models": {
+    "turbo": {
+      "weightsSha256": "951ed3fc1203e6a62467abb2144a96ce7eafca8fa77e3704fdb8635ff3e7f8a6"
+    },
+    "tiny": {
+      "weightsSha256": "d5a3b8671ac7aab11a2c9d0f16e7da94bad5500d785856f438c6bd44c3723944"
+    }
+  },
+  "backend": "mlx-whisper 0.4.3",
+  "scoringProvenance": {
+    "scorerCommit": "1fcb20867",
+    "metricsSha256": "646dce60b598d3431e50b62d314e471cfa855bbce8970f3bb488cce2c94a17ec",
+    "cliSha256": "1521869aa75930f6a9b39347a0c35b5b34650142826cc005eaabd36534e0edf7",
+    "aggregation": "Historical per-case scorer results were manually assembled into this summary; the aggregation transformation and raw case inputs are not included, so this exact file is not directly reproducible from the repository alone. The current runner can independently rescore newly generated cases.",
+    "nonAscii": "Token inputs were ASCII-normalized for the exploratory runs. Null records that token-based non-ASCII screening was unavailable; rawTextNonAsciiLetterCount was counted separately from original model text."
+  },
+  "verbatimPrompt": "Transcribe verbatim, including spoken filler words such as um and uh.",
+  "limitations": "Exploratory selected windows in four meetings from one corpus; overlap and automatically aligned reference word times can affect scoring. Unmatched predictions and insertions are not adjudicated false positives or hallucinations. No production default is selected.",
+  "cases": [
+    {
+      "meeting": "EN2002a",
+      "startSeconds": 60,
+      "durationSeconds": 30,
+      "model": "tiny",
+      "configuration": "baseline",
+      "filler": {
+        "reference": 4,
+        "predicted": 0,
+        "matched": 0,
+        "unmatchedPredictions": 0,
+        "recall": 0,
+        "precisionProxy": null,
+        "invalidPredictedTimestamps": 0
+      },
+      "ordinary": {
+        "reference": 71,
+        "predicted": 68,
+        "errors": {
+          "substitutions": 5,
+          "deletions": 3,
+          "insertions": 0
+        },
+        "wer": 0.11267605633802817
+      },
+      "timing": {
+        "reference": "automatic-alignment",
+        "matchedWords": 61,
+        "medianStartErrorSeconds": 0.0600000000000005,
+        "medianEndErrorSeconds": 0.05000000000000249
+      },
+      "hallucinationScreening": {
+        "ordinaryInsertions": 0,
+        "longestIdenticalTokenRun": 2,
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
+      }
+    },
+    {
+      "meeting": "EN2002a",
+      "startSeconds": 60,
+      "durationSeconds": 30,
+      "model": "tiny",
+      "configuration": "verbatim",
+      "filler": {
+        "reference": 4,
+        "predicted": 2,
+        "matched": 2,
+        "unmatchedPredictions": 0,
+        "recall": 0.5,
+        "precisionProxy": 1,
+        "invalidPredictedTimestamps": 0
+      },
+      "ordinary": {
+        "reference": 71,
+        "predicted": 69,
+        "errors": {
+          "substitutions": 5,
+          "deletions": 3,
+          "insertions": 1
+        },
+        "wer": 0.1267605633802817
+      },
+      "timing": {
+        "reference": "automatic-alignment",
+        "matchedWords": 62,
+        "medianStartErrorSeconds": 0.06000000000000094,
+        "medianEndErrorSeconds": 0.05500000000000149
+      },
+      "hallucinationScreening": {
+        "ordinaryInsertions": 1,
+        "longestIdenticalTokenRun": 2,
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
+      }
+    },
+    {
+      "meeting": "EN2002a",
+      "startSeconds": 60,
+      "durationSeconds": 30,
+      "model": "turbo",
+      "configuration": "baseline",
+      "filler": {
+        "reference": 4,
+        "predicted": 0,
+        "matched": 0,
+        "unmatchedPredictions": 0,
+        "recall": 0,
+        "precisionProxy": null,
+        "invalidPredictedTimestamps": 0
+      },
+      "ordinary": {
+        "reference": 71,
+        "predicted": 68,
+        "errors": {
+          "substitutions": 3,
+          "deletions": 4,
+          "insertions": 1
+        },
+        "wer": 0.11267605633802817
+      },
+      "timing": {
+        "reference": "automatic-alignment",
+        "matchedWords": 64,
+        "medianStartErrorSeconds": 0.0550000000000046,
+        "medianEndErrorSeconds": 0.0500000000000016
+      },
+      "hallucinationScreening": {
+        "ordinaryInsertions": 1,
+        "longestIdenticalTokenRun": 1,
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
+      }
+    },
+    {
+      "meeting": "EN2002a",
+      "startSeconds": 60,
+      "durationSeconds": 30,
+      "model": "turbo",
+      "configuration": "verbatim",
+      "filler": {
+        "reference": 4,
+        "predicted": 2,
+        "matched": 2,
+        "unmatchedPredictions": 0,
+        "recall": 0.5,
+        "precisionProxy": 1,
+        "invalidPredictedTimestamps": 0
+      },
+      "ordinary": {
+        "reference": 71,
+        "predicted": 69,
+        "errors": {
+          "substitutions": 3,
+          "deletions": 3,
+          "insertions": 1
+        },
+        "wer": 0.09859154929577464
+      },
+      "timing": {
+        "reference": "automatic-alignment",
+        "matchedWords": 64,
+        "medianStartErrorSeconds": 0.05000000000000515,
+        "medianEndErrorSeconds": 0.0500000000000016
+      },
+      "hallucinationScreening": {
+        "ordinaryInsertions": 1,
+        "longestIdenticalTokenRun": 1,
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
+      }
+    },
+    {
+      "meeting": "ES2004a",
+      "startSeconds": 120,
+      "durationSeconds": 30,
+      "model": "tiny",
+      "configuration": "baseline",
+      "filler": {
+        "reference": 6,
+        "predicted": 0,
+        "matched": 0,
+        "unmatchedPredictions": 0,
+        "recall": 0,
+        "precisionProxy": null,
+        "invalidPredictedTimestamps": 0
+      },
+      "ordinary": {
+        "reference": 69,
+        "predicted": 67,
+        "errors": {
+          "substitutions": 6,
+          "deletions": 2,
+          "insertions": 0
+        },
+        "wer": 0.11594202898550725
+      },
+      "timing": {
+        "reference": "automatic-alignment",
+        "matchedWords": 60,
+        "medianStartErrorSeconds": 0.06000000000000316,
+        "medianEndErrorSeconds": 0.06000000000000694
+      },
+      "hallucinationScreening": {
+        "ordinaryInsertions": 0,
+        "longestIdenticalTokenRun": 1,
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
+      }
+    },
+    {
+      "meeting": "ES2004a",
+      "startSeconds": 120,
+      "durationSeconds": 30,
+      "model": "tiny",
+      "configuration": "verbatim",
+      "filler": {
+        "reference": 6,
+        "predicted": 3,
+        "matched": 3,
+        "unmatchedPredictions": 0,
+        "recall": 0.5,
+        "precisionProxy": 1,
+        "invalidPredictedTimestamps": 0
+      },
+      "ordinary": {
+        "reference": 69,
+        "predicted": 64,
+        "errors": {
+          "substitutions": 4,
+          "deletions": 5,
+          "insertions": 0
+        },
+        "wer": 0.13043478260869565
+      },
+      "timing": {
+        "reference": "automatic-alignment",
+        "matchedWords": 59,
+        "medianStartErrorSeconds": 0.05000000000000426,
+        "medianEndErrorSeconds": 0.0600000000000076
+      },
+      "hallucinationScreening": {
+        "ordinaryInsertions": 0,
+        "longestIdenticalTokenRun": 1,
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
+      }
+    },
+    {
+      "meeting": "ES2004a",
+      "startSeconds": 120,
+      "durationSeconds": 30,
+      "model": "turbo",
+      "configuration": "baseline",
+      "filler": {
+        "reference": 6,
+        "predicted": 0,
+        "matched": 0,
+        "unmatchedPredictions": 0,
+        "recall": 0,
+        "precisionProxy": null,
+        "invalidPredictedTimestamps": 0
+      },
+      "ordinary": {
+        "reference": 69,
+        "predicted": 68,
+        "errors": {
+          "substitutions": 2,
+          "deletions": 2,
+          "insertions": 1
+        },
+        "wer": 0.07246376811594203
+      },
+      "timing": {
+        "reference": "automatic-alignment",
+        "matchedWords": 65,
+        "medianStartErrorSeconds": 0.04999999999999316,
+        "medianEndErrorSeconds": 0.04999999999999316
+      },
+      "hallucinationScreening": {
+        "ordinaryInsertions": 1,
+        "longestIdenticalTokenRun": 1,
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
+      }
+    },
+    {
+      "meeting": "ES2004a",
+      "startSeconds": 120,
+      "durationSeconds": 30,
+      "model": "turbo",
+      "configuration": "verbatim",
+      "filler": {
+        "reference": 6,
+        "predicted": 0,
+        "matched": 0,
+        "unmatchedPredictions": 0,
+        "recall": 0,
+        "precisionProxy": null,
+        "invalidPredictedTimestamps": 0
+      },
+      "ordinary": {
+        "reference": 69,
+        "predicted": 70,
+        "errors": {
+          "substitutions": 2,
+          "deletions": 0,
+          "insertions": 1
+        },
+        "wer": 0.043478260869565216
+      },
+      "timing": {
+        "reference": "automatic-alignment",
+        "matchedWords": 67,
+        "medianStartErrorSeconds": 0.0400000000000027,
+        "medianEndErrorSeconds": 0.0400000000000027
+      },
+      "hallucinationScreening": {
+        "ordinaryInsertions": 1,
+        "longestIdenticalTokenRun": 1,
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
+      }
+    },
+    {
+      "meeting": "IS1009a",
+      "startSeconds": 90,
+      "durationSeconds": 30,
+      "model": "tiny",
+      "configuration": "baseline",
+      "filler": {
+        "reference": 7,
+        "predicted": 0,
+        "matched": 0,
+        "unmatchedPredictions": 0,
+        "recall": 0,
+        "precisionProxy": null,
+        "invalidPredictedTimestamps": 0
+      },
+      "ordinary": {
+        "reference": 66,
+        "predicted": 65,
+        "errors": {
+          "substitutions": 6,
+          "deletions": 2,
+          "insertions": 1
+        },
+        "wer": 0.13636363636363635
+      },
+      "timing": {
+        "reference": "automatic-alignment",
+        "matchedWords": 57,
+        "medianStartErrorSeconds": 0.06000000000000405,
+        "medianEndErrorSeconds": 0.049999999999993605
+      },
+      "hallucinationScreening": {
+        "ordinaryInsertions": 1,
+        "longestIdenticalTokenRun": 1,
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
+      }
+    },
+    {
+      "meeting": "IS1009a",
+      "startSeconds": 90,
+      "durationSeconds": 30,
+      "model": "tiny",
+      "configuration": "verbatim",
+      "filler": {
+        "reference": 7,
+        "predicted": 2,
+        "matched": 1,
+        "unmatchedPredictions": 1,
+        "recall": 0.14285714285714285,
+        "precisionProxy": 0.5,
+        "invalidPredictedTimestamps": 1
+      },
+      "ordinary": {
+        "reference": 66,
+        "predicted": 63,
+        "errors": {
+          "substitutions": 5,
+          "deletions": 3,
+          "insertions": 0
+        },
+        "wer": 0.12121212121212122
+      },
+      "timing": {
+        "reference": "automatic-alignment",
+        "matchedWords": 57,
+        "medianStartErrorSeconds": 0.05000000000000426,
+        "medianEndErrorSeconds": 0.03999999999999915
+      },
+      "hallucinationScreening": {
+        "ordinaryInsertions": 0,
+        "longestIdenticalTokenRun": 1,
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
+      }
+    },
+    {
+      "meeting": "IS1009a",
+      "startSeconds": 90,
+      "durationSeconds": 30,
+      "model": "turbo",
+      "configuration": "baseline",
+      "filler": {
+        "reference": 7,
+        "predicted": 0,
+        "matched": 0,
+        "unmatchedPredictions": 0,
+        "recall": 0,
+        "precisionProxy": null,
+        "invalidPredictedTimestamps": 0
+      },
+      "ordinary": {
+        "reference": 66,
+        "predicted": 62,
+        "errors": {
+          "substitutions": 4,
+          "deletions": 5,
+          "insertions": 1
+        },
+        "wer": 0.15151515151515152
+      },
+      "timing": {
+        "reference": "automatic-alignment",
+        "matchedWords": 57,
+        "medianStartErrorSeconds": 0.09999999999999432,
+        "medianEndErrorSeconds": 0.08999999999999275
+      },
+      "hallucinationScreening": {
+        "ordinaryInsertions": 1,
+        "longestIdenticalTokenRun": 1,
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
+      }
+    },
+    {
+      "meeting": "IS1009a",
+      "startSeconds": 90,
+      "durationSeconds": 30,
+      "model": "turbo",
+      "configuration": "verbatim",
+      "filler": {
+        "reference": 7,
+        "predicted": 2,
+        "matched": 2,
+        "unmatchedPredictions": 0,
+        "recall": 0.2857142857142857,
+        "precisionProxy": 1,
+        "invalidPredictedTimestamps": 0
+      },
+      "ordinary": {
+        "reference": 66,
+        "predicted": 63,
+        "errors": {
+          "substitutions": 4,
+          "deletions": 3,
+          "insertions": 0
+        },
+        "wer": 0.10606060606060606
+      },
+      "timing": {
+        "reference": "automatic-alignment",
+        "matchedWords": 59,
+        "medianStartErrorSeconds": 0.09999999999999432,
+        "medianEndErrorSeconds": 0.08999999999999986
+      },
+      "hallucinationScreening": {
+        "ordinaryInsertions": 0,
+        "longestIdenticalTokenRun": 1,
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
+      }
+    },
+    {
+      "meeting": "EN2002a",
+      "startSeconds": 30,
+      "durationSeconds": 30,
+      "model": "tiny",
+      "configuration": "baseline",
+      "filler": {
+        "reference": 3,
+        "predicted": 0,
+        "matched": 0,
+        "unmatchedPredictions": 0,
+        "recall": 0,
+        "precisionProxy": null,
+        "invalidPredictedTimestamps": 0
+      },
+      "ordinary": {
+        "reference": 57,
+        "predicted": 54,
+        "errors": {
+          "substitutions": 20,
+          "deletions": 4,
+          "insertions": 1
+        },
+        "wer": 0.43859649122807015
+      },
+      "timing": {
+        "reference": "automatic-alignment",
+        "matchedWords": 33,
+        "medianStartErrorSeconds": 0.05999999999999872,
+        "medianEndErrorSeconds": 0.03999999999999915
+      },
+      "hallucinationScreening": {
+        "ordinaryInsertions": 1,
+        "longestIdenticalTokenRun": 1,
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
+      }
+    },
+    {
+      "meeting": "EN2002a",
+      "startSeconds": 30,
+      "durationSeconds": 30,
+      "model": "tiny",
+      "configuration": "verbatim",
+      "filler": {
+        "reference": 3,
+        "predicted": 1,
+        "matched": 1,
+        "unmatchedPredictions": 0,
+        "recall": 0.3333333333333333,
+        "precisionProxy": 1,
+        "invalidPredictedTimestamps": 0
+      },
+      "ordinary": {
+        "reference": 57,
+        "predicted": 54,
+        "errors": {
+          "substitutions": 19,
+          "deletions": 3,
+          "insertions": 0
+        },
+        "wer": 0.38596491228070173
+      },
+      "timing": {
+        "reference": "automatic-alignment",
+        "matchedWords": 35,
+        "medianStartErrorSeconds": 0.0400000000000027,
+        "medianEndErrorSeconds": 0.06999999999999851
+      },
+      "hallucinationScreening": {
+        "ordinaryInsertions": 0,
+        "longestIdenticalTokenRun": 2,
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
+      }
+    },
+    {
+      "meeting": "EN2002a",
+      "startSeconds": 30,
+      "durationSeconds": 30,
+      "model": "turbo",
+      "configuration": "baseline",
+      "filler": {
+        "reference": 3,
+        "predicted": 0,
+        "matched": 0,
+        "unmatchedPredictions": 0,
+        "recall": 0,
+        "precisionProxy": null,
+        "invalidPredictedTimestamps": 0
+      },
+      "ordinary": {
+        "reference": 57,
+        "predicted": 49,
+        "errors": {
+          "substitutions": 8,
+          "deletions": 8,
+          "insertions": 0
+        },
+        "wer": 0.2807017543859649
+      },
+      "timing": {
+        "reference": "automatic-alignment",
+        "matchedWords": 41,
+        "medianStartErrorSeconds": 0.060000000000002274,
+        "medianEndErrorSeconds": 0.06999999999999851
+      },
+      "hallucinationScreening": {
+        "ordinaryInsertions": 0,
+        "longestIdenticalTokenRun": 1,
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
+      }
+    },
+    {
+      "meeting": "EN2002a",
+      "startSeconds": 30,
+      "durationSeconds": 30,
+      "model": "turbo",
+      "configuration": "verbatim",
+      "filler": {
+        "reference": 3,
+        "predicted": 0,
+        "matched": 0,
+        "unmatchedPredictions": 0,
+        "recall": 0,
+        "precisionProxy": null,
+        "invalidPredictedTimestamps": 0
+      },
+      "ordinary": {
+        "reference": 57,
+        "predicted": 48,
+        "errors": {
+          "substitutions": 4,
+          "deletions": 10,
+          "insertions": 1
+        },
+        "wer": 0.2631578947368421
+      },
+      "timing": {
+        "reference": "automatic-alignment",
+        "matchedWords": 43,
+        "medianStartErrorSeconds": 0.049999999999999156,
+        "medianEndErrorSeconds": 0.07000000000000384
+      },
+      "hallucinationScreening": {
+        "ordinaryInsertions": 1,
+        "longestIdenticalTokenRun": 1,
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
+      }
+    },
+    {
+      "meeting": "ES2004a",
+      "startSeconds": 60,
+      "durationSeconds": 30,
+      "model": "tiny",
+      "configuration": "baseline",
+      "filler": {
+        "reference": 1,
+        "predicted": 0,
+        "matched": 0,
+        "unmatchedPredictions": 0,
+        "recall": 0,
+        "precisionProxy": null,
+        "invalidPredictedTimestamps": 0
+      },
+      "ordinary": {
+        "reference": 25,
+        "predicted": 14,
+        "errors": {
+          "substitutions": 0,
+          "deletions": 11,
+          "insertions": 0
+        },
+        "wer": 0.44
+      },
+      "timing": {
+        "reference": "automatic-alignment",
+        "matchedWords": 14,
+        "medianStartErrorSeconds": 0.11000000000000121,
+        "medianEndErrorSeconds": 0.13500000000000334
+      },
+      "hallucinationScreening": {
+        "ordinaryInsertions": 0,
+        "longestIdenticalTokenRun": 1,
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
+      }
+    },
+    {
+      "meeting": "ES2004a",
+      "startSeconds": 60,
+      "durationSeconds": 30,
+      "model": "tiny",
+      "configuration": "verbatim",
+      "filler": {
+        "reference": 1,
+        "predicted": 0,
+        "matched": 0,
+        "unmatchedPredictions": 0,
+        "recall": 0,
+        "precisionProxy": null,
+        "invalidPredictedTimestamps": 0
+      },
+      "ordinary": {
+        "reference": 25,
+        "predicted": 14,
+        "errors": {
+          "substitutions": 0,
+          "deletions": 11,
+          "insertions": 0
+        },
+        "wer": 0.44
+      },
+      "timing": {
+        "reference": "automatic-alignment",
+        "matchedWords": 14,
+        "medianStartErrorSeconds": 0.1399999999999988,
+        "medianEndErrorSeconds": 0.1750000000000025
+      },
+      "hallucinationScreening": {
+        "ordinaryInsertions": 0,
+        "longestIdenticalTokenRun": 1,
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
+      }
+    },
+    {
+      "meeting": "ES2004a",
+      "startSeconds": 60,
+      "durationSeconds": 30,
+      "model": "turbo",
+      "configuration": "baseline",
+      "filler": {
+        "reference": 1,
+        "predicted": 0,
+        "matched": 0,
+        "unmatchedPredictions": 0,
+        "recall": 0,
+        "precisionProxy": null,
+        "invalidPredictedTimestamps": 0
+      },
+      "ordinary": {
+        "reference": 25,
+        "predicted": 15,
+        "errors": {
+          "substitutions": 0,
+          "deletions": 10,
+          "insertions": 0
+        },
+        "wer": 0.4
+      },
+      "timing": {
+        "reference": "automatic-alignment",
+        "matchedWords": 15,
+        "medianStartErrorSeconds": 0.13999999999999702,
+        "medianEndErrorSeconds": 0.1999999999999993
+      },
+      "hallucinationScreening": {
+        "ordinaryInsertions": 0,
+        "longestIdenticalTokenRun": 2,
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
+      }
+    },
+    {
+      "meeting": "ES2004a",
+      "startSeconds": 60,
+      "durationSeconds": 30,
+      "model": "turbo",
+      "configuration": "verbatim",
+      "filler": {
+        "reference": 1,
+        "predicted": 0,
+        "matched": 0,
+        "unmatchedPredictions": 0,
+        "recall": 0,
+        "precisionProxy": null,
+        "invalidPredictedTimestamps": 0
+      },
+      "ordinary": {
+        "reference": 25,
+        "predicted": 14,
+        "errors": {
+          "substitutions": 0,
+          "deletions": 11,
+          "insertions": 0
+        },
+        "wer": 0.44
+      },
+      "timing": {
+        "reference": "automatic-alignment",
+        "matchedWords": 14,
+        "medianStartErrorSeconds": 0.14499999999999602,
+        "medianEndErrorSeconds": 0.18499999999999694
+      },
+      "hallucinationScreening": {
+        "ordinaryInsertions": 0,
+        "longestIdenticalTokenRun": 1,
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
+      }
+    },
+    {
+      "meeting": "IS1009a",
+      "startSeconds": 60,
+      "durationSeconds": 30,
+      "model": "tiny",
+      "configuration": "baseline",
+      "filler": {
+        "reference": 6,
+        "predicted": 0,
+        "matched": 0,
+        "unmatchedPredictions": 0,
+        "recall": 0,
+        "precisionProxy": null,
+        "invalidPredictedTimestamps": 0
+      },
+      "ordinary": {
+        "reference": 75,
+        "predicted": 72,
+        "errors": {
+          "substitutions": 9,
+          "deletions": 6,
+          "insertions": 3
+        },
+        "wer": 0.24
+      },
+      "timing": {
+        "reference": "automatic-alignment",
+        "matchedWords": 58,
+        "medianStartErrorSeconds": 0.05999999999999828,
+        "medianEndErrorSeconds": 0.05499999999999794
+      },
+      "hallucinationScreening": {
+        "ordinaryInsertions": 3,
+        "longestIdenticalTokenRun": 1,
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 1
+      }
+    },
+    {
+      "meeting": "IS1009a",
+      "startSeconds": 60,
+      "durationSeconds": 30,
+      "model": "tiny",
+      "configuration": "verbatim",
+      "filler": {
+        "reference": 6,
+        "predicted": 2,
+        "matched": 1,
+        "unmatchedPredictions": 1,
+        "recall": 0.16666666666666666,
+        "precisionProxy": 0.5,
+        "invalidPredictedTimestamps": 0
+      },
+      "ordinary": {
+        "reference": 75,
+        "predicted": 67,
+        "errors": {
+          "substitutions": 8,
+          "deletions": 10,
+          "insertions": 2
+        },
+        "wer": 0.26666666666666666
+      },
+      "timing": {
+        "reference": "automatic-alignment",
+        "matchedWords": 55,
+        "medianStartErrorSeconds": 0.059999999999991616,
+        "medianEndErrorSeconds": 0.05000000000000071
+      },
+      "hallucinationScreening": {
+        "ordinaryInsertions": 2,
+        "longestIdenticalTokenRun": 1,
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
+      }
+    },
+    {
+      "meeting": "IS1009a",
+      "startSeconds": 60,
+      "durationSeconds": 30,
+      "model": "turbo",
+      "configuration": "baseline",
+      "filler": {
+        "reference": 6,
+        "predicted": 2,
+        "matched": 2,
+        "unmatchedPredictions": 0,
+        "recall": 0.3333333333333333,
+        "precisionProxy": 1,
+        "invalidPredictedTimestamps": 0
+      },
+      "ordinary": {
+        "reference": 75,
+        "predicted": 70,
+        "errors": {
+          "substitutions": 5,
+          "deletions": 6,
+          "insertions": 1
+        },
+        "wer": 0.16
+      },
+      "timing": {
+        "reference": "automatic-alignment",
+        "matchedWords": 64,
+        "medianStartErrorSeconds": 0.08500000000000263,
+        "medianEndErrorSeconds": 0.07999999999999563
+      },
+      "hallucinationScreening": {
+        "ordinaryInsertions": 1,
+        "longestIdenticalTokenRun": 1,
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
+      }
+    },
+    {
+      "meeting": "IS1009a",
+      "startSeconds": 60,
+      "durationSeconds": 30,
+      "model": "turbo",
+      "configuration": "verbatim",
+      "filler": {
+        "reference": 6,
+        "predicted": 4,
+        "matched": 2,
+        "unmatchedPredictions": 2,
+        "recall": 0.3333333333333333,
+        "precisionProxy": 0.5,
+        "invalidPredictedTimestamps": 0
+      },
+      "ordinary": {
+        "reference": 75,
+        "predicted": 72,
+        "errors": {
+          "substitutions": 7,
+          "deletions": 4,
+          "insertions": 1
+        },
+        "wer": 0.16
+      },
+      "timing": {
+        "reference": "automatic-alignment",
+        "matchedWords": 64,
+        "medianStartErrorSeconds": 0.0750000000000004,
+        "medianEndErrorSeconds": 0.06500000000000128
+      },
+      "hallucinationScreening": {
+        "ordinaryInsertions": 1,
+        "longestIdenticalTokenRun": 1,
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
+      }
+    },
+    {
+      "meeting": "TS3003a",
+      "startSeconds": 30,
+      "durationSeconds": 30,
+      "model": "tiny",
+      "configuration": "baseline",
+      "filler": {
+        "reference": 4,
+        "predicted": 0,
+        "matched": 0,
+        "unmatchedPredictions": 0,
+        "recall": 0,
+        "precisionProxy": null,
+        "invalidPredictedTimestamps": 0
+      },
+      "ordinary": {
+        "reference": 40,
+        "predicted": 32,
+        "errors": {
+          "substitutions": 3,
+          "deletions": 10,
+          "insertions": 2
+        },
+        "wer": 0.375
+      },
+      "timing": {
+        "reference": "automatic-alignment",
+        "matchedWords": 25,
+        "medianStartErrorSeconds": 0.060000000000002274,
+        "medianEndErrorSeconds": 0.07000000000000028
+      },
+      "hallucinationScreening": {
+        "ordinaryInsertions": 2,
+        "longestIdenticalTokenRun": 1,
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
+      }
+    },
+    {
+      "meeting": "TS3003a",
+      "startSeconds": 30,
+      "durationSeconds": 30,
+      "model": "tiny",
+      "configuration": "verbatim",
+      "filler": {
+        "reference": 4,
+        "predicted": 1,
+        "matched": 1,
+        "unmatchedPredictions": 0,
+        "recall": 0.25,
+        "precisionProxy": 1,
+        "invalidPredictedTimestamps": 0
+      },
+      "ordinary": {
+        "reference": 40,
+        "predicted": 30,
+        "errors": {
+          "substitutions": 3,
+          "deletions": 10,
+          "insertions": 0
+        },
+        "wer": 0.325
+      },
+      "timing": {
+        "reference": "automatic-alignment",
+        "matchedWords": 25,
+        "medianStartErrorSeconds": 0.08000000000000096,
+        "medianEndErrorSeconds": 0.10000000000000142
+      },
+      "hallucinationScreening": {
+        "ordinaryInsertions": 0,
+        "longestIdenticalTokenRun": 2,
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
+      }
+    },
+    {
+      "meeting": "TS3003a",
+      "startSeconds": 30,
+      "durationSeconds": 30,
+      "model": "turbo",
+      "configuration": "baseline",
+      "filler": {
+        "reference": 4,
+        "predicted": 0,
+        "matched": 0,
+        "unmatchedPredictions": 0,
+        "recall": 0,
+        "precisionProxy": null,
+        "invalidPredictedTimestamps": 0
+      },
+      "ordinary": {
+        "reference": 40,
+        "predicted": 41,
+        "errors": {
+          "substitutions": 2,
+          "deletions": 11,
+          "insertions": 12
+        },
+        "wer": 0.625
+      },
+      "timing": {
+        "reference": "automatic-alignment",
+        "matchedWords": 27,
+        "medianStartErrorSeconds": 0.060000000000002274,
+        "medianEndErrorSeconds": 0.059999999999996945
+      },
+      "hallucinationScreening": {
+        "ordinaryInsertions": 12,
+        "longestIdenticalTokenRun": 1,
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
+      }
+    },
+    {
+      "meeting": "TS3003a",
+      "startSeconds": 30,
+      "durationSeconds": 30,
+      "model": "turbo",
+      "configuration": "verbatim",
+      "filler": {
+        "reference": 4,
+        "predicted": 0,
+        "matched": 0,
+        "unmatchedPredictions": 0,
+        "recall": 0,
+        "precisionProxy": null,
+        "invalidPredictedTimestamps": 0
+      },
+      "ordinary": {
+        "reference": 40,
+        "predicted": 36,
+        "errors": {
+          "substitutions": 6,
+          "deletions": 4,
+          "insertions": 0
+        },
+        "wer": 0.25
+      },
+      "timing": {
+        "reference": "automatic-alignment",
+        "matchedWords": 30,
+        "medianStartErrorSeconds": 0.05999999999999961,
+        "medianEndErrorSeconds": 0.0600000000000005
+      },
+      "hallucinationScreening": {
+        "ordinaryInsertions": 0,
+        "longestIdenticalTokenRun": 2,
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
+      }
+    },
+    {
+      "meeting": "TS3003a",
+      "startSeconds": 60,
+      "durationSeconds": 30,
+      "model": "tiny",
+      "configuration": "baseline",
+      "filler": {
+        "reference": 5,
+        "predicted": 0,
+        "matched": 0,
+        "unmatchedPredictions": 0,
+        "recall": 0,
+        "precisionProxy": null,
+        "invalidPredictedTimestamps": 0
+      },
+      "ordinary": {
+        "reference": 64,
+        "predicted": 77,
+        "errors": {
+          "substitutions": 5,
+          "deletions": 5,
+          "insertions": 18
+        },
+        "wer": 0.4375
+      },
+      "timing": {
+        "reference": "automatic-alignment",
+        "matchedWords": 54,
+        "medianStartErrorSeconds": 0.04499999999999993,
+        "medianEndErrorSeconds": 0.03999999999999915
+      },
+      "hallucinationScreening": {
+        "ordinaryInsertions": 18,
+        "longestIdenticalTokenRun": 1,
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
+      }
+    },
+    {
+      "meeting": "TS3003a",
+      "startSeconds": 60,
+      "durationSeconds": 30,
+      "model": "tiny",
+      "configuration": "verbatim",
+      "filler": {
+        "reference": 5,
+        "predicted": 4,
+        "matched": 3,
+        "unmatchedPredictions": 1,
+        "recall": 0.6,
+        "precisionProxy": 0.75,
+        "invalidPredictedTimestamps": 0
+      },
+      "ordinary": {
+        "reference": 64,
+        "predicted": 60,
+        "errors": {
+          "substitutions": 6,
+          "deletions": 5,
+          "insertions": 1
+        },
+        "wer": 0.1875
+      },
+      "timing": {
+        "reference": "automatic-alignment",
+        "matchedWords": 53,
+        "medianStartErrorSeconds": 0.05000000000000426,
+        "medianEndErrorSeconds": 0.049999999999998934
+      },
+      "hallucinationScreening": {
+        "ordinaryInsertions": 1,
+        "longestIdenticalTokenRun": 1,
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
+      }
+    },
+    {
+      "meeting": "TS3003a",
+      "startSeconds": 60,
+      "durationSeconds": 30,
+      "model": "turbo",
+      "configuration": "baseline",
+      "filler": {
+        "reference": 5,
+        "predicted": 0,
+        "matched": 0,
+        "unmatchedPredictions": 0,
+        "recall": 0,
+        "precisionProxy": null,
+        "invalidPredictedTimestamps": 0
+      },
+      "ordinary": {
+        "reference": 64,
+        "predicted": 61,
+        "errors": {
+          "substitutions": 2,
+          "deletions": 4,
+          "insertions": 1
+        },
+        "wer": 0.109375
+      },
+      "timing": {
+        "reference": "automatic-alignment",
+        "matchedWords": 58,
+        "medianStartErrorSeconds": 0.05999999999999961,
+        "medianEndErrorSeconds": 0.05499999999999705
+      },
+      "hallucinationScreening": {
+        "ordinaryInsertions": 1,
+        "longestIdenticalTokenRun": 1,
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
+      }
+    },
+    {
+      "meeting": "TS3003a",
+      "startSeconds": 60,
+      "durationSeconds": 30,
+      "model": "turbo",
+      "configuration": "verbatim",
+      "filler": {
+        "reference": 5,
+        "predicted": 0,
+        "matched": 0,
+        "unmatchedPredictions": 0,
+        "recall": 0,
+        "precisionProxy": null,
+        "invalidPredictedTimestamps": 0
+      },
+      "ordinary": {
+        "reference": 64,
+        "predicted": 61,
+        "errors": {
+          "substitutions": 2,
+          "deletions": 4,
+          "insertions": 1
+        },
+        "wer": 0.109375
+      },
+      "timing": {
+        "reference": "automatic-alignment",
+        "matchedWords": 58,
+        "medianStartErrorSeconds": 0.05999999999999961,
+        "medianEndErrorSeconds": 0.05499999999999705
+      },
+      "hallucinationScreening": {
+        "ordinaryInsertions": 1,
+        "longestIdenticalTokenRun": 1,
+        "nonAsciiLetterCount": null,
+        "verification": "unavailable",
+        "rawTextNonAsciiLetterCount": 0
+      }
+    }
+  ],
+  "preprocessing": "Exploratory runs normalized per-word hypotheses to ASCII before scoring. The normalized-token non-ASCII count is unavailable; raw-text non-ASCII letters are counted separately and do not establish hallucinations."
+}

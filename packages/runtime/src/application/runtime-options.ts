@@ -13,6 +13,7 @@ export interface RuntimeOptions {
   audioAnalyzer?: AudioAnalyzer;
   noiseAnalyzer?: NoiseAnalyzer;
   visualAnalyzer?: VisualAnalyzer;
+  onVisualCacheMiss?: (reason: "identity-mismatch" | "unverified-evidence" | "provider-removed" | "source-mismatch") => void;
   metadataAnalyzer?: MetadataAnalyzer;
   semanticMediaIndexStore?: SemanticMediaIndexStore;
   verificationEngine?: VerificationEngine;

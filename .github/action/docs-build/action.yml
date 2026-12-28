@@ -1,0 +1,40 @@
+name: Build and verify Docs
+description: Export a supported Docs profile and optionally check it in Chromium.
+inputs:
+  profile:
+    description: root, project or beta
+    required: true
+  browser-test:
+    description: Run browser and accessibility checks
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Configure export
+      shell: bash
+      env:
+        PROFILE: ${{ inputs.profile }}
+      run: |
+        case "$PROFILE" in
+          root) ;;
+          project) echo "DOCS_BASE_PATH=/framekit" >> "$GITHUB_ENV" ;;
+          beta)
+            echo "DOCS_SITE_ORIGIN=https://docs-beta.example.com" >> "$GITHUB_ENV"
+            echo "DOCS_NOINDEX=1" >> "$GITHUB_ENV"
+            ;;
+          *) echo "::error::Unknown Docs profile"; exit 1 ;;
+        esac
+    - name: Build export
+      shell: bash
+      run: pnpm --filter @framekit/docs build 2>&1 | tee "$RUNNER_TEMP/docs-build.log"
+    - name: Verify export
+      shell: bash
+      run: pnpm --filter @framekit/docs test:export 2>&1 | tee "$RUNNER_TEMP/docs-export.log"
+    - name: Install Chromium for Docs browser tests
+      if: inputs.browser-test == 'true'
+      shell: bash
+      run: pnpm --filter @framekit/docs exec playwright install --with-deps chromium
+    - name: Verify Docs accessibility and browser behavior
+      if: inputs.browser-test == 'true'
+      shell: bash
+      run: pnpm --filter @framekit/docs test:e2e --project=chromium --project=mobile-chromium --workers=2

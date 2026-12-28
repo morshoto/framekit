@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { sourceInstructions } from "./build/source-instructions.mjs";
 import { createPackageBuildIdentity } from "../apps/mcp-server/src/build-identity.js";
 
 const repositoryRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
@@ -28,4 +29,5 @@ await writeFile(
 	`${JSON.stringify(identity, null, 2)}\n`,
 	"utf8",
 );
+await writeFile(resolve(repositoryRoot, "dist-package/SOURCE.txt"), sourceInstructions(commit));
 process.stderr.write(`Framekit package identity ${identity.version}@${identity.commit}\n`);

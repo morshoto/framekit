@@ -78,6 +78,23 @@
       "network": "none"
     },
     {
+      "path": "packages/runtime/test/structural-preview.test.ts",
+      "owner": "packages/runtime",
+      "tags": [
+        "unit"
+      ],
+      "requires": [],
+      "reviewed": true,
+      "evidence": "fixture",
+      "dependsOn": [
+        "packages/runtime"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/adapters/final-cut/canonical-evidence.test.ts",
       "owner": "apps/mcp-server",
       "tags": [
@@ -350,6 +367,33 @@
       "network": "none"
     },
     {
+      "path": "tests/adapters/final-cut/fcpxml-interchange-subset.test.ts",
+      "owner": "adapters/final-cut/typescript",
+      "tags": [
+        "unit",
+        "contract"
+      ],
+      "requires": [],
+      "reviewed": true,
+      "evidence": "unit",
+      "dependsOn": [
+        "adapters/final-cut/typescript"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none",
+      "expectedSkips": [
+        {
+          "name": "validates A, external, and emitted B against Final Cut Pro's FCPXML 1.11 DTD",
+          "reason": "requires installed Final Cut Pro FCPXML 1.11 DTD and xmllint; run on macOS with Final Cut Pro",
+          "platforms": [
+            "any"
+          ]
+        }
+      ]
+    },
+    {
       "path": "tests/adapters/final-cut/fcpxml-media-representation.test.ts",
       "owner": "adapters/final-cut/typescript",
       "tags": [
@@ -381,6 +425,24 @@
       "dependsOn": [
         "adapters/final-cut/typescript",
         "packages/runtime"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/adapters/final-cut/fcpxml-reconciliation.test.ts",
+      "owner": "adapters/final-cut/typescript",
+      "tags": [
+        "unit",
+        "contract"
+      ],
+      "requires": [],
+      "reviewed": true,
+      "evidence": "unit",
+      "dependsOn": [
+        "adapters/final-cut/typescript"
       ],
       "platforms": [
         "any"
@@ -951,6 +1013,24 @@
       "network": "none"
     },
     {
+      "path": "tests/adapters/final-cut/positioned-title-export.test.ts",
+      "owner": "adapters/final-cut/typescript",
+      "reviewed": true,
+      "tags": [
+        "unit"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "adapters/final-cut/typescript",
+        "packages/runtime"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/adapters/final-cut/project-catalog-reconciliation.test.ts",
       "owner": "packages/runtime",
       "tags": [
@@ -1063,6 +1143,25 @@
       "network": "none"
     },
     {
+      "path": "tests/adapters/final-cut/single-use-delivery.test.ts",
+      "owner": "adapters/final-cut/typescript",
+      "tags": [
+        "fixture-e2e",
+        "integration"
+      ],
+      "requires": [],
+      "reviewed": true,
+      "evidence": "process",
+      "dependsOn": [
+        "adapters/final-cut/typescript",
+        "packages/runtime"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/adapters/final-cut/timeline-ir-fcpxml.test.ts",
       "owner": "adapters/final-cut/typescript",
       "tags": [
@@ -1161,6 +1260,29 @@
       "network": "none"
     },
     {
+      "path": "tests/adapters/headless/source-discovery.test.ts",
+      "owner": "packages/runtime",
+      "tags": [
+        "fixture-e2e",
+        "headless",
+        "integration"
+      ],
+      "requires": [
+        "ffmpeg",
+        "ffprobe"
+      ],
+      "reviewed": true,
+      "evidence": "process",
+      "dependsOn": [
+        "packages/runtime",
+        "scripts"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/cli/cli-dev-doctor.test.ts",
       "owner": "apps/cli",
       "tags": [
@@ -1177,7 +1299,65 @@
       "platforms": [
         "any"
       ],
-      "network": "none"
+      "network": "none",
+      "expectedSkips": [
+        {
+          "name": "consumer doctor rejects dangling state links and accepts directory links",
+          "reason": "Requires POSIX shell, symlink, or signal behavior",
+          "platforms": [
+            "win32"
+          ],
+          "kind": "platform"
+        },
+        {
+          "name": "consumer doctor probes the configured render executables",
+          "reason": "Requires POSIX shell, symlink, or signal behavior",
+          "platforms": [
+            "win32"
+          ],
+          "kind": "platform"
+        },
+        {
+          "name": "consumer doctor times out a nonresponsive version probe and discards its output",
+          "reason": "Requires POSIX shell, symlink, or signal behavior",
+          "platforms": [
+            "win32"
+          ],
+          "kind": "platform"
+        },
+        {
+          "name": "interrupting the consumer doctor stops its version probes",
+          "reason": "Requires POSIX shell, symlink, or signal behavior",
+          "platforms": [
+            "win32"
+          ],
+          "kind": "platform"
+        },
+        {
+          "name": "support report refuses malformed arguments and existing files without echoing paths",
+          "reason": "Requires POSIX file modes, symlinks, or PATH behavior",
+          "platforms": [
+            "win32"
+          ],
+          "kind": "platform"
+        },
+        {
+          "name": "support report recognizes empty POSIX PATH entries without executing tools",
+          "reason": "Requires POSIX file modes, symlinks, or PATH behavior",
+          "platforms": [
+            "win32"
+          ],
+          "kind": "platform"
+        },
+        {
+          "name": "support report discovers configured media tools without running them",
+          "reason": "Requires POSIX file modes, symlinks, or PATH behavior",
+          "platforms": [
+            "win32"
+          ],
+          "kind": "platform"
+        }
+      ]
     },
     {
       "path": "tests/cli/cli-development.test.ts",
@@ -1219,6 +1399,74 @@
       "network": "none"
     },
     {
+      "path": "tests/cli/cli-star-prompt.test.ts",
+      "owner": "apps/cli",
+      "reviewed": true,
+      "tags": [
+        "fast-integration",
+        "integration"
+      ],
+      "evidence": "process",
+      "dependsOn": [
+        "apps/cli",
+        "packages/headless-application",
+        "packages/runtime"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none",
+      "conditionalRequires": [
+        {
+          "platform": "darwin",
+          "executables": [
+            "python3"
+          ]
+        },
+        {
+          "platform": "linux",
+          "executables": [
+            "python3"
+          ]
+        }
+      ],
+      "expectedSkips": [
+        {
+          "name": "interactive workflow renders normal output before a single prompt and persists each choice",
+          "reason": "Requires a POSIX pseudo-terminal",
+          "platforms": [
+            "win32"
+          ],
+          "kind": "platform"
+        },
+        {
+          "name": "a terminal timeout or Escape consumes the display and preserves success",
+          "reason": "Requires a POSIX pseudo-terminal",
+          "platforms": [
+            "win32"
+          ],
+          "kind": "platform"
+        },
+        {
+          "name": "terminal suppression preserves normal output, exit code and eligible local state",
+          "reason": "Requires a POSIX pseudo-terminal",
+          "platforms": [
+            "win32"
+          ],
+          "kind": "platform"
+        },
+        {
+          "name": "malformed local state leaves an offline terminal workflow unchanged",
+          "reason": "Requires a POSIX pseudo-terminal",
+          "platforms": [
+            "win32"
+          ],
+          "kind": "platform"
+        }
+      ]
+    },
+    {
       "path": "tests/cli/cli-workspace-identity.test.ts",
       "owner": "adapters/final-cut/typescript",
       "tags": [
@@ -1244,6 +1492,29 @@
       "network": "none"
     },
     {
+      "path": "tests/cli/project-folder.test.ts",
+      "owner": "apps/cli",
+      "tags": [
+        "fixture-e2e",
+        "headless",
+        "integration"
+      ],
+      "requires": [
+        "ffmpeg",
+        "ffprobe"
+      ],
+      "reviewed": true,
+      "evidence": "process",
+      "dependsOn": [
+        "apps/cli",
+        "packages/runtime"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/distribution/clean-mcp-clients.test.ts",
       "owner": "packages/runtime",
       "tags": [
@@ -1257,6 +1528,24 @@
       "dependsOn": [
         "packages/runtime",
         "scripts"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/distribution/mcp-registry.test.mjs",
+      "owner": "scripts/release",
+      "tags": [
+        "package",
+        "release-gate"
+      ],
+      "requires": [],
+      "reviewed": true,
+      "evidence": "fixture",
+      "dependsOn": [
+        "scripts/mcp-registry.mjs"
       ],
       "platforms": [
         "any"
@@ -1290,12 +1579,43 @@
         "package"
       ],
       "requires": [
+        "ffmpeg",
+        "ffprobe",
+        "npm",
+        "pnpm",
+        "python3"
+      ],
+      "reviewed": true,
+      "evidence": "process",
+      "dependsOn": [
+        "apps/cli",
+        "apps/mcp-server",
+        "adapters/final-cut/typescript",
+        "observability/local"
+      ],
+      "platforms": [
+        "darwin",
+        "linux"
+      ],
+      "network": "registry"
+    },
+    {
+      "path": "tests/distribution/sdk.test.ts",
+      "owner": "packages/sdk",
+      "tags": [
+        "fixture-e2e",
+        "integration",
+        "package"
+      ],
+      "requires": [
         "npm",
         "pnpm"
       ],
       "reviewed": true,
       "evidence": "process",
       "dependsOn": [
+        "packages/sdk",
+        "examples/sdk-preview",
         "apps/cli",
         "apps/mcp-server"
       ],
@@ -1385,6 +1705,24 @@
         "packages/runtime",
         "packages/testkit"
       ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/mcp/tools/caption-conflict.test.ts",
+      "owner": "apps/mcp-server",
+      "reviewed": true,
+      "tags": [
+        "unit"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "apps/mcp-server",
+        "packages/runtime"
+      ],
+      "requires": [],
       "platforms": [
         "any"
       ],
@@ -1519,6 +1857,24 @@
       "network": "none"
     },
     {
+      "path": "tests/mcp/tools/recovery-diagnostics.test.ts",
+      "owner": "apps/mcp-server",
+      "tags": [
+        "contract",
+        "unit"
+      ],
+      "requires": [],
+      "reviewed": true,
+      "evidence": "fixture",
+      "dependsOn": [
+        "apps/mcp-server"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/mcp/tools/skill-mcp-contract.test.ts",
       "owner": "apps/mcp-server",
       "tags": [
@@ -1540,6 +1896,28 @@
       "network": "none"
     },
     {
+      "path": "tests/mcp/tools/telemetry-mcp.test.ts",
+      "owner": "apps/mcp-server",
+      "tags": [
+        "contract",
+        "fixture-e2e",
+        "integration"
+      ],
+      "requires": [],
+      "reviewed": true,
+      "evidence": "fixture",
+      "dependsOn": [
+        "apps/mcp-server",
+        "packages/runtime",
+        "packages/testkit",
+        "adapters/final-cut/typescript"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/mcp/transport/fixture-mcp-smoke.test.ts",
       "owner": "scripts",
       "tags": [
@@ -1552,6 +1930,44 @@
       "dependsOn": [
         "scripts"
       ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/observability/telemetry-cloud.test.ts",
+      "owner": "apps/telemetry-ingestion",
+      "reviewed": true,
+      "tags": [
+        "integration",
+        "contract"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "apps/telemetry-ingestion",
+        "packages/runtime"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/observability/telemetry-ingestion.test.ts",
+      "owner": "apps/telemetry-ingestion",
+      "reviewed": true,
+      "tags": [
+        "integration",
+        "contract"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "apps/telemetry-ingestion",
+        "packages/runtime"
+      ],
+      "requires": [],
       "platforms": [
         "any"
       ],
@@ -2408,6 +2824,25 @@
       "network": "none"
     },
     {
+      "path": "tests/runtime/editing/transaction-recovery.test.ts",
+      "owner": "packages/runtime",
+      "tags": [
+        "fast-integration",
+        "integration"
+      ],
+      "requires": [],
+      "reviewed": true,
+      "evidence": "fixture",
+      "dependsOn": [
+        "packages/runtime",
+        "packages/testkit"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/runtime/editing/unattended-editing.test.ts",
       "owner": "adapters/final-cut/typescript",
       "tags": [
@@ -2530,6 +2965,23 @@
       "network": "none"
     },
     {
+      "path": "tests/runtime/planning/brief-timeline-coverage.test.ts",
+      "owner": "packages/runtime",
+      "tags": [
+        "unit"
+      ],
+      "requires": [],
+      "reviewed": true,
+      "evidence": "fixture",
+      "dependsOn": [
+        "packages/runtime"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/runtime/planning/caption-planning.test.ts",
       "owner": "packages/runtime",
       "tags": [
@@ -2602,6 +3054,24 @@
       "network": "none"
     },
     {
+      "path": "tests/runtime/planning/measured-music.test.ts",
+      "owner": "packages/runtime",
+      "tags": [
+        "unit",
+        "fast-integration"
+      ],
+      "requires": [],
+      "reviewed": true,
+      "evidence": "fixture",
+      "dependsOn": [
+        "packages/runtime"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/runtime/planning/music-planning.test.ts",
       "owner": "packages/runtime",
       "tags": [
@@ -2622,6 +3092,42 @@
     },
     {
       "path": "tests/runtime/planning/narrative-cuts.test.ts",
+      "owner": "packages/runtime",
+      "tags": [
+        "unit"
+      ],
+      "requires": [],
+      "reviewed": true,
+      "evidence": "unit",
+      "dependsOn": [
+        "packages/runtime"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/runtime/planning/visual-observations.test.ts",
+      "owner": "packages/runtime",
+      "tags": [
+        "unit",
+        "fast-integration"
+      ],
+      "requires": [],
+      "reviewed": true,
+      "evidence": "fixture",
+      "dependsOn": [
+        "packages/runtime",
+        "packages/testkit"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/runtime/planning/visual-review.test.ts",
       "owner": "packages/runtime",
       "tags": [
         "unit"
@@ -2694,6 +3200,23 @@
         "packages/runtime",
         "packages/testkit"
       ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/runtime/projects/interchange-revision-store.test.ts",
+      "owner": "packages/runtime",
+      "reviewed": true,
+      "tags": [
+        "unit"
+      ],
+      "evidence": "process",
+      "dependsOn": [
+        "packages/runtime"
+      ],
+      "requires": [],
       "platforms": [
         "any"
       ],
@@ -2793,6 +3316,113 @@
         "packages/runtime",
         "packages/testkit"
       ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/runtime/star-prompt/star-prompt-contract.test.ts",
+      "owner": "packages/runtime",
+      "reviewed": true,
+      "tags": [
+        "unit",
+        "contract"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "packages/runtime"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/runtime/star-prompt/star-prompt-store.test.ts",
+      "owner": "packages/runtime",
+      "reviewed": true,
+      "tags": [
+        "unit"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "packages/runtime"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/runtime/telemetry/telemetry-consent.test.ts",
+      "owner": "packages/runtime",
+      "reviewed": true,
+      "tags": [
+        "integration",
+        "contract"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "packages/runtime"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/runtime/telemetry/telemetry-contract.test.ts",
+      "owner": "packages/runtime",
+      "reviewed": true,
+      "tags": [
+        "unit",
+        "contract"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "packages/runtime"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/runtime/telemetry/telemetry-instrumentation.test.ts",
+      "owner": "packages/runtime",
+      "reviewed": true,
+      "tags": [
+        "unit",
+        "contract"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "packages/runtime"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/runtime/telemetry/telemetry-production-batch.test.ts",
+      "owner": "packages/runtime",
+      "reviewed": true,
+      "tags": [
+        "unit",
+        "contract"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "packages/runtime"
+      ],
+      "requires": [],
       "platforms": [
         "any"
       ],
@@ -3117,6 +3747,239 @@
       "network": "none"
     },
     {
+      "path": "tests/tooling/benchmarks/agent-editing.test.mjs",
+      "owner": "scripts/benchmarks",
+      "reviewed": true,
+      "tags": [
+        "unit"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "scripts/benchmarks"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/tooling/benchmarks/ai-caption-quality.test.mjs",
+      "owner": "scripts/benchmarks",
+      "reviewed": true,
+      "tags": [
+        "integration"
+      ],
+      "evidence": "process",
+      "dependsOn": [
+        "scripts/benchmarks",
+        "packages/runtime",
+        "adapters/headless"
+      ],
+      "requires": [
+        "ffmpeg",
+        "ffprobe"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/tooling/benchmarks/ai-cut-proxy.test.mjs",
+      "owner": "scripts/benchmarks",
+      "reviewed": true,
+      "tags": [
+        "unit"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "scripts/benchmarks"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/tooling/benchmarks/ai-editing-corpus.test.mjs",
+      "owner": "scripts/benchmarks",
+      "reviewed": true,
+      "tags": [
+        "unit"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "scripts/benchmarks",
+        "packages/runtime"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/tooling/benchmarks/ai-editing-evaluation.test.mjs",
+      "owner": "scripts/benchmarks",
+      "reviewed": true,
+      "tags": [
+        "unit"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "scripts/benchmarks"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/tooling/benchmarks/ai-evidence-quality.test.mjs",
+      "owner": "scripts/benchmarks",
+      "reviewed": true,
+      "tags": [
+        "unit"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "scripts/benchmarks",
+        "packages/runtime"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/tooling/benchmarks/ai-music-quality.test.mjs",
+      "owner": "scripts/benchmarks",
+      "reviewed": true,
+      "tags": [
+        "unit"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "scripts/benchmarks",
+        "packages/runtime",
+        "adapters/headless"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/tooling/benchmarks/ai-transcription-metrics.test.mjs",
+      "owner": "scripts/benchmarks",
+      "reviewed": true,
+      "tags": [
+        "unit"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "scripts/benchmarks"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/tooling/benchmarks/blind-edit.test.mjs",
+      "owner": "scripts/benchmarks",
+      "reviewed": true,
+      "tags": [
+        "unit"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "scripts/benchmarks"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/tooling/benchmarks/first-light.test.ts",
+      "owner": "scripts/benchmarks",
+      "reviewed": true,
+      "tags": [
+        "integration",
+        "fixture-e2e"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "scripts/benchmarks",
+        "adapters/final-cut/typescript",
+        "packages/runtime"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/tooling/benchmarks/offline-delivery.test.mjs",
+      "owner": "scripts/benchmarks",
+      "reviewed": true,
+      "tags": [
+        "integration",
+        "fixture-e2e"
+      ],
+      "evidence": "process",
+      "dependsOn": [
+        "scripts/benchmarks",
+        "adapters/final-cut/typescript",
+        "packages/runtime",
+        "apps/mcp-server",
+        "tests/research/same-account"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "expectedSkips": [
+        {
+          "name": "same-account Swift worker survives client loss without granting recovery",
+          "reason": "requires the macOS Swift and SQLite toolchain",
+          "platforms": [
+            "linux",
+            "win32"
+          ],
+          "kind": "platform"
+        }
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/tooling/ci/assign-efficiency.test.mjs",
+      "tags": [
+        "documentation",
+        "unit"
+      ],
+      "owner": "scripts/ci",
+      "reviewed": true,
+      "evidence": "static",
+      "dependsOn": [
+        "scripts"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none",
+      "requires": []
+    },
+    {
       "path": "tests/tooling/ci/ci-policy.test.mjs",
       "tags": [
         "documentation",
@@ -3230,7 +4093,43 @@
       "network": "none"
     },
     {
+      "path": "tests/tooling/ci/feature-parity.test.mjs",
+      "owner": "scripts",
+      "reviewed": true,
+      "tags": [
+        "unit",
+        "documentation"
+      ],
+      "evidence": "unit",
+      "dependsOn": [
+        "scripts"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/tooling/ci/filler-removal-ci.test.ts",
+      "owner": "scripts",
+      "tags": [
+        "fixture-e2e",
+        "integration"
+      ],
+      "requires": [],
+      "reviewed": true,
+      "evidence": "static",
+      "dependsOn": [
+        "scripts"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/tooling/ci/github-request-policy.test.mjs",
       "owner": "scripts",
       "tags": [
         "fixture-e2e",
@@ -3266,7 +4165,79 @@
       "network": "none"
     },
     {
-      "path": "tests/tooling/ci/pr-milestone-sync.test.ts",
+      "path": "tests/tooling/ci/mcp-sync.test.mjs",
+      "owner": "scripts",
+      "reviewed": true,
+      "tags": [
+        "unit",
+        "documentation"
+      ],
+      "evidence": "unit",
+      "dependsOn": [
+        "scripts"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/tooling/ci/npm-recovery.test.mjs",
+      "owner": "scripts",
+      "reviewed": true,
+      "tags": [
+        "unit",
+        "documentation"
+      ],
+      "evidence": "unit",
+      "dependsOn": [
+        "scripts"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/tooling/ci/pr-reconciliation-batch.test.mjs",
+      "owner": "scripts",
+      "tags": [
+        "fixture-e2e",
+        "integration"
+      ],
+      "requires": [],
+      "reviewed": true,
+      "evidence": "static",
+      "dependsOn": [
+        "scripts"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/tooling/ci/pr-reconciliation-equivalence.test.mjs",
+      "owner": "scripts",
+      "tags": [
+        "fixture-e2e",
+        "integration"
+      ],
+      "requires": [],
+      "reviewed": true,
+      "evidence": "static",
+      "dependsOn": [
+        "scripts"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/tooling/ci/pr-reconciliation-targeted.test.mjs",
       "owner": "scripts",
       "tags": [
         "fixture-e2e",
@@ -3302,12 +4273,50 @@
       "network": "none"
     },
     {
+      "path": "tests/tooling/ci/recovery-report.test.mjs",
+      "owner": "scripts",
+      "reviewed": true,
+      "tags": [
+        "fast-integration",
+        "fixture-e2e",
+        "integration"
+      ],
+      "evidence": "static",
+      "dependsOn": [
+        "scripts"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/tooling/ci/release-gate-ci.test.ts",
       "owner": "scripts",
       "tags": [
         "fixture-e2e",
         "integration",
         "release-gate"
+      ],
+      "requires": [],
+      "reviewed": true,
+      "evidence": "static",
+      "dependsOn": [
+        "scripts"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/tooling/ci/release-draft.test.ts",
+      "owner": "scripts",
+      "tags": [
+        "fast-integration",
+        "fixture-e2e",
+        "integration"
       ],
       "requires": [],
       "reviewed": true,
@@ -3430,6 +4439,26 @@
       "network": "none"
     },
     {
+      "path": "tests/tooling/docs/reference-docs-generator.test.ts",
+      "owner": "scripts/ci",
+      "tags": [
+        "documentation",
+        "unit"
+      ],
+      "requires": [],
+      "reviewed": true,
+      "evidence": "unit",
+      "dependsOn": [
+        "apps/cli",
+        "apps/mcp-server",
+        "scripts"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/tooling/docs/release-gate-docs.test.ts",
       "owner": "scripts",
       "tags": [
@@ -3541,6 +4570,23 @@
       "network": "none"
     },
     {
+      "path": "tests/tooling/native-qa/evidence-reuse.test.ts",
+      "owner": "scripts",
+      "reviewed": true,
+      "tags": [
+        "unit"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "scripts"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/tooling/native-qa/preflight.test.ts",
       "owner": "scripts",
       "reviewed": true,
@@ -3581,6 +4627,26 @@
         "linux"
       ],
       "network": "none"
+    },
+    {
+      "path": "tests/tooling/observability/local-stack.test.mjs",
+      "owner": "tooling",
+      "reviewed": true,
+      "tags": [
+        "contract"
+      ],
+      "evidence": "static",
+      "network": "none",
+      "requires": [],
+      "dependsOn": [
+        "observability/local/compose.yaml",
+        "observability/local/fixture-counts.mjs",
+        "observability/local/collector.yaml",
+        "observability/local/prometheus.yaml"
+      ],
+      "platforms": [
+        "any"
+      ]
     },
     {
       "path": "tests/tooling/skills/agents-playbooks.test.ts",
@@ -3917,6 +4983,46 @@
       "network": "none"
     },
     {
+      "path": "tests/workflows/creative-brief/brief-service.test.ts",
+      "owner": "packages/headless-application",
+      "tags": [
+        "contract",
+        "fast-integration"
+      ],
+      "requires": [],
+      "reviewed": true,
+      "evidence": "fixture",
+      "dependsOn": [
+        "apps/mcp-server",
+        "packages/headless-application",
+        "packages/runtime",
+        "packages/testkit"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/workflows/creative-brief/session-evidence.test.ts",
+      "owner": "apps/mcp-server",
+      "reviewed": true,
+      "tags": [
+        "unit"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "apps/mcp-server",
+        "packages/headless-application",
+        "packages/runtime"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/workflows/dialogue-normalization/dialogue-normalization-skill.test.ts",
       "owner": "adapters/final-cut/typescript",
       "tags": [
@@ -4071,20 +5177,46 @@
       "network": "none"
     },
     {
-      "path": "tests/workflows/creative-brief/brief-service.test.ts",
+      "path": "tests/workflows/rough-cut/headless-interchange-revision.test.ts",
       "owner": "packages/headless-application",
+      "reviewed": true,
       "tags": [
-        "contract",
+        "unit",
         "fast-integration"
       ],
-      "requires": [],
-      "reviewed": true,
       "evidence": "fixture",
       "dependsOn": [
+        "adapters/final-cut/typescript",
+        "packages/headless-application",
+        "packages/runtime"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/workflows/rough-cut/guided-review.test.ts",
+      "owner": "apps/mcp-server",
+      "tags": [
+        "fixture-e2e",
+        "headless",
+        "integration"
+      ],
+      "requires": [
+        "ffmpeg",
+        "ffprobe"
+      ],
+      "reviewed": true,
+      "evidence": "process",
+      "dependsOn": [
+        "adapters/headless/typescript",
+        "adapters/final-cut/typescript",
         "apps/mcp-server",
         "packages/headless-application",
         "packages/runtime",
-        "packages/testkit"
+        "scripts"
       ],
       "platforms": [
         "any"
@@ -4118,6 +5250,25 @@
       "network": "none"
     },
     {
+      "path": "tests/workflows/rough-cut/manual-handoff-integrity.test.ts",
+      "owner": "scripts",
+      "reviewed": true,
+      "tags": [
+        "fixture-e2e",
+        "headless",
+        "integration"
+      ],
+      "evidence": "process",
+      "dependsOn": [
+        "scripts"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/workflows/rough-cut/manual-import-qa.test.ts",
       "owner": "scripts",
       "tags": [
@@ -4136,6 +5287,31 @@
         "apps/mcp-server",
         "packages/headless-application",
         "adapters/final-cut/typescript"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/workflows/rough-cut/review-feedback.test.ts",
+      "owner": "packages/headless-application",
+      "reviewed": true,
+      "tags": [
+        "fixture-e2e",
+        "headless",
+        "integration"
+      ],
+      "evidence": "process",
+      "dependsOn": [
+        "adapters/headless/typescript",
+        "apps/mcp-server",
+        "packages/headless-application",
+        "packages/runtime"
+      ],
+      "requires": [
+        "ffmpeg",
+        "ffprobe"
       ],
       "platforms": [
         "any"

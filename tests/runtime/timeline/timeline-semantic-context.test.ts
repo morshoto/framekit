@@ -10,7 +10,7 @@ import {
   type MediaUnderstanding,
   type ProjectSnapshot,
 } from "@framekit/runtime";
-import { InMemoryEditorAdapter } from "@framekit/testkit";
+import { FixtureVisualAnalyzer, FixtureSpeechAnalyzer, FixtureMetadataAnalyzer, InMemoryEditorAdapter } from "@framekit/testkit";
 
 const sourceIdentity = {
   mediaId: "media-interview",
@@ -119,8 +119,15 @@ function adapterFor(mediaDigest = sourceIdentity.sourceDigest) {
 
 test("timeline semantic context clips repeated source occurrences to exact ranges", async () => {
   const store = new InMemorySemanticMediaIndexStore();
-  await store.save(understanding());
-  const runtime = new AgentVideoRuntime(adapterFor(), { semanticMediaIndexStore: store });
+  const adapter = adapterFor();
+  const runtime = new AgentVideoRuntime(adapter, {
+    semanticMediaIndexStore: store, visualAnalyzer: new FixtureVisualAnalyzer(),
+    speechAnalyzer: new FixtureSpeechAnalyzer(), metadataAnalyzer: new FixtureMetadataAnalyzer(),
+  });
+  const project = await adapter.readProject();
+  const { visual, speech, metadata } = understanding();
+  Object.assign(project.media[0]!, { visual, speech, metadata });
+  await runtime.understandMediaInProject(sourceIdentity.mediaId, project);
 
   const context = await runtime.inspectTimelineSemanticContext();
   assert.deepEqual(context.occurrences.map((occurrence) => ({ id: occurrence.occurrenceId, status: occurrence.status })), [
@@ -154,6 +161,11 @@ test("timeline semantic context clips repeated source occurrences to exact range
   assert.deepEqual(second.observations.filter((observation) => observation.label === "person")[0]?.range, { start: 10, end: 15 });
   assert.equal(second.analysis[0]?.provenance?.analyzer.version, "1");
   assert.equal(context.revision.id, "rev-0");
+
+  const removed = new AgentVideoRuntime(adapter, { semanticMediaIndexStore: store });
+  const filtered = await removed.inspectTimelineSemanticContext();
+  assert.ok(filtered.occurrences[0]!.observations.some(item => item.text === "first"));
+  assert.ok(filtered.occurrences.every(item => item.observations.every(obs => obs.capability !== "visual")));
 });
 
 test("timeline semantic search and source-digest mismatch remain explicit", async () => {

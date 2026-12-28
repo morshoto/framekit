@@ -5,11 +5,17 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { FcpxmlDocumentAdapter } from "../../../adapters/final-cut/typescript/src/fcpxml.js";
-import { buildPublisherEvidence, runPublishStages, verifyAcceptanceFixture, verifyBaselineTarget, verifyPublishedTarget, verifyPublisherPreflight } from "../../../scripts/final-cut-publisher-verification.mjs";
+import { buildPublisherEvidence, runPublishStages, verifyAcceptanceFixture, readPublisherBaseline, verifyBaselineTarget, verifyPublishedTarget, verifyPublisherPreflight } from "../../../scripts/final-cut-publisher-verification.mjs";
 
 const repositoryRoot = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 
-test("publisher QA binds the pre-import project, sequence and revision", () => {
+test("publisher QA binds the pre-import project, sequence and revision", async () => {
+  const empty = async () => { throw new Error("NO_ACTIVE_SEQUENCE: no active sequence"); };
+  assert.deepEqual(await readPublisherBaseline(empty, { empty: true }), { empty: true });
+  await assert.rejects(readPublisherBaseline(empty, { projectId: "project", sequenceId: "sequence", revisionId: "revision" }), /NO_ACTIVE_SEQUENCE/);
+  await assert.rejects(readPublisherBaseline(async () => { throw new Error("ACTIVE_SEQUENCE_UNAVAILABLE"); },
+    { empty: true }), /ACTIVE_SEQUENCE_UNAVAILABLE/);
+  await assert.rejects(readPublisherBaseline(async () => ({}), { empty: true }), /PUBLISH_BASELINE_MISMATCH/);
   const live = { project: { id: "project" }, sequence: { id: "sequence" }, revision: { id: "revision", sequence: 4 } };
   assert.doesNotThrow(() => verifyBaselineTarget(live, { projectId: "project", sequenceId: "sequence", revisionId: "revision" }));
   for (const baseline of [
@@ -23,6 +29,18 @@ test("publisher QA binds the pre-import project, sequence and revision", () => {
 test("publisher evidence keeps the overall gate open and excludes private paths", () => {
   const evidence = buildPublisherEvidence({ candidateCommit: "a".repeat(40), artifactDigest: "b".repeat(64), executionId: "execution", job: { jobId: "job", result: { importedDigest: "c".repeat(64), sourceTransactionId: "transaction", createdTarget: { libraryId: "library", eventId: "event", projectId: "project", sequenceId: "sequence", libraryPath: "/private/library" }, semanticReadback: { verified: true }, sourceMediaIntegrity: { unchanged: true, digests: [{ source: "/private/source", sha256: "d".repeat(64) }] } } } });
   assert.equal(evidence.issueVerdict, "NO_GO");
+  const pending = buildPublisherEvidence({
+    job: { jobId: "pending", recoveryReservation: { reservationId: "reserved" }, result: {
+      createdTarget: { projectId: "project", sequenceId: "sequence" },
+      sourceMediaIntegrity: { unchanged: true, digests: [] }, semanticReadback: { verified: true },
+    } },
+    beforeLive: { empty: true }, libraryObserved: true,
+  });
+  assert.equal(pending.issueVerdict, "NO_GO");
+  assert.equal(pending.libraryObserved, true);
+  assert.equal(pending.recoveryReservationId, "reserved");
+  assert.ok(pending.outstanding.includes("native-recovery"));
+  assert.equal(pending.afterLive, undefined);
   assert.equal(evidence.jobId, "job");
   assert.doesNotMatch(JSON.stringify(evidence), /\/private/);
   assert.ok(evidence.outstanding.includes("plugin-and-package-identities"));
@@ -162,6 +180,13 @@ test("publisher QA rejects incomplete source proof before dispatch", async () =>
     return { jobId: "job-2", state: "awaiting-confirmation", artifactDigest: "a".repeat(64), targetLibraryPath: "/tmp/new.fcpbundle", sourceProof: { sourceMediaDigests: [] } };
   }, { artifactPath: "/tmp/source.fcpxml", headlessExecutionId: "execution-1", targetLibraryPath: "/tmp/new.fcpbundle", artifactDigest: "a".repeat(64) }, () => {}), /PUBLISH_SOURCE_PROOF_INCOMPLETE/);
   assert.deepEqual(calls, ["artifact.publish.preview"]);
+  for (const invalid of [null, ["d".repeat(64)]]) {
+    const sourceMediaDigests = ["a", "b", "c", "d"].map(source => ({ source, sha256: source === "d" ? invalid : source.repeat(64) }));
+    await assert.rejects(runPublishStages(async name => {
+      assert.equal(name, "artifact.publish.preview");
+      return { jobId: "job-2", state: "awaiting-confirmation", artifactDigest: "a".repeat(64), targetLibraryPath: "/tmp/new.fcpbundle", sourceProof: { sourceMediaDigests } };
+    }, { artifactPath: "/tmp/source.fcpxml", headlessExecutionId: "execution-1", targetLibraryPath: "/tmp/new.fcpbundle", artifactDigest: "a".repeat(64) }, () => {}), /PUBLISH_SOURCE_PROOF_INCOMPLETE/);
+  }
 });
 
 test("publisher headed E2E is a separate FCPXML workflow", async () => {
@@ -284,4 +309,139 @@ test("publisher QA records readback but blocks acceptance while recovery is requ
   }, { artifactPath: "/tmp/source.fcpxml", transactionId: "txn-1", targetLibraryPath: "/tmp/new.fcpbundle", artifactDigest: "a".repeat(64) }, (stage) => stages.push(stage)), /PUBLISH_RECOVERY_REQUIRED/);
   assert.deepEqual(calls, ["artifact.publish.preview", "artifact.publish.execute", "artifact.publish.execute"]);
   assert.deepEqual(stages, ["prepared", "dispatched", "verification-recovery-required"]);
+});
+
+test("publisher waits for asynchronous stage recording before proceeding", async () => {
+  const recorded: string[] = [];
+  const calls: string[] = [];
+  const result = await runPublishStages(async (name, args) => {
+    calls.push(name);
+    if (name === "artifact.publish.preview") return { jobId: "job-1", state: "awaiting-confirmation", artifactDigest: "a".repeat(64), targetLibraryPath: "/tmp/new.fcpbundle" };
+    if (!args.confirmVerification) {
+      assert.deepEqual(recorded, ["prepared"]);
+      return { jobId: "job-1", state: "verification-pending", nextAction: "confirm-verification", delivery: { status: "dispatched" } };
+    }
+    assert.deepEqual(recorded, ["prepared", "dispatched"]);
+    return { jobId: "job-1", state: "verified", result: { verified: true } };
+  }, { artifactPath: "/tmp/source.fcpxml", transactionId: "txn-1", targetLibraryPath: "/tmp/new.fcpbundle", artifactDigest: "a".repeat(64) }, async stage => {
+    await new Promise<void>(resolve => setImmediate(resolve));
+    recorded.push(stage);
+  });
+  assert.equal(result.state, "verified");
+  assert.deepEqual(recorded, ["prepared", "dispatched", "verified"]);
+  assert.equal(calls.length, 3);
+});
+
+test("publisher never starts verification when recording dispatch fails", async () => {
+  const calls: string[] = [];
+  await assert.rejects(runPublishStages(async name => {
+    calls.push(name);
+    if (name === "artifact.publish.preview") return { jobId: "job-1", state: "awaiting-confirmation", artifactDigest: "a".repeat(64), targetLibraryPath: "/tmp/new.fcpbundle" };
+    return { jobId: "job-1", state: "verification-pending", nextAction: "confirm-verification", delivery: { status: "dispatched" } };
+  }, { artifactPath: "/tmp/source.fcpxml", transactionId: "txn-1", targetLibraryPath: "/tmp/new.fcpbundle", artifactDigest: "a".repeat(64) }, async stage => {
+    await new Promise<void>(resolve => setImmediate(resolve));
+    if (stage === "dispatched") throw new Error("QA_STAGE_PERSISTENCE_FAILED");
+  }), /PUBLISH_DISPATCH_UNCERTAIN:.*do not redispatch/);
+  assert.deepEqual(calls, ["artifact.publish.preview", "artifact.publish.execute"]);
+});
+
+
+test("publisher never treats failed verified-stage recording as permission to redispatch", async () => {
+  const calls: string[] = [];
+  await assert.rejects(runPublishStages(async (name, args) => {
+    calls.push(name);
+    if (name === "artifact.publish.preview") return { jobId: "job-1", state: "awaiting-confirmation", artifactDigest: "a".repeat(64), targetLibraryPath: "/tmp/new.fcpbundle" };
+    if (!args.confirmVerification) return { jobId: "job-1", state: "verification-pending", nextAction: "confirm-verification", delivery: { status: "dispatched" } };
+    return { jobId: "job-1", state: "verified", result: { verified: true } };
+  }, { artifactPath: "/tmp/source.fcpxml", transactionId: "txn-1", targetLibraryPath: "/tmp/new.fcpbundle", artifactDigest: "a".repeat(64) }, async stage => {
+    if (stage === "verified") throw new Error("QA_STAGE_PERSISTENCE_FAILED");
+  }), /PUBLISH_EVIDENCE_INCOMPLETE:.*do not redispatch/);
+  assert.equal(calls.filter(name => name === "artifact.publish.execute").length, 2);
+});
+
+test("publisher reports lost verification response without allowing redispatch", async () => {
+  const calls: string[] = [];
+  await assert.rejects(runPublishStages(async (name, args) => {
+    calls.push(name);
+    if (name === "artifact.publish.preview") return { jobId: "job-1", state: "awaiting-confirmation", artifactDigest: "a".repeat(64), targetLibraryPath: "/tmp/new.fcpbundle" };
+    if (!args.confirmVerification) return { jobId: "job-1", state: "verification-pending", nextAction: "confirm-verification", delivery: { status: "dispatched" } };
+    throw new Error("transport lost");
+  }, { artifactPath: "/tmp/source.fcpxml", transactionId: "txn-1", targetLibraryPath: "/tmp/new.fcpbundle", artifactDigest: "a".repeat(64) }, () => {}), /PUBLISH_VERIFICATION_INCOMPLETE:.*do not redispatch/);
+  assert.equal(calls.filter(name => name === "artifact.publish.execute").length, 2);
+});
+
+test("publisher binds inputs before asynchronous preview", async () => {
+  let release!: (value: unknown) => void;
+  const input = { artifactPath: "/tmp/source.fcpxml", transactionId: "txn-1", targetLibraryPath: "/tmp/new.fcpbundle", artifactDigest: "a".repeat(64) };
+  const calls: Array<{ name: string; args: Record<string, unknown> }> = [];
+  const pending = runPublishStages(async (name, args) => {
+    calls.push({ name, args });
+    if (name === "artifact.publish.preview") return await new Promise(resolve => { release = resolve; });
+    if (!args.confirmVerification) return { jobId: "job-1", state: "verification-pending", nextAction: "confirm-verification", delivery: { status: "dispatched" } };
+    return { jobId: "job-1", state: "verified", result: { verified: true } };
+  }, input, () => {});
+  input.targetLibraryPath = "/tmp/changed.fcpbundle";
+  release({ jobId: "job-1", state: "awaiting-confirmation", artifactDigest: "a".repeat(64), targetLibraryPath: "/tmp/new.fcpbundle" });
+  assert.equal((await pending).state, "verified");
+  assert.equal(calls[0]!.args.targetLibraryPath, "/tmp/new.fcpbundle");
+  assert.equal(calls[1]!.args.jobId, "job-1");
+});
+
+test("publisher stage recorder cannot change the prepared job identity", async () => {
+  const result = await runPublishStages(async (name, args) => {
+    if (name === "artifact.publish.preview") return { jobId: "job-1", state: "awaiting-confirmation", artifactDigest: "a".repeat(64), targetLibraryPath: "/tmp/new.fcpbundle" };
+    assert.equal(args.jobId, "job-1");
+    if (!args.confirmVerification) return { jobId: "job-1", state: "verification-pending", nextAction: "confirm-verification", delivery: { status: "dispatched" } };
+    return { jobId: "job-1", state: "verified", result: { verified: true } };
+  }, { artifactPath: "/tmp/source.fcpxml", transactionId: "txn-1", targetLibraryPath: "/tmp/new.fcpbundle", artifactDigest: "a".repeat(64) }, (_stage, snapshot) => { snapshot.jobId = "other-job"; });
+  assert.equal(result.state, "verified");
+});
+
+test("publisher stage recorder cannot erase a recovery reservation", async () => {
+  const input = { artifactPath: "/tmp/source.fcpxml", transactionId: "txn-1", targetLibraryPath: "/tmp/new.fcpbundle", artifactDigest: "a".repeat(64) };
+  const preview = { jobId: "job-1", state: "awaiting-confirmation", artifactDigest: input.artifactDigest, targetLibraryPath: input.targetLibraryPath };
+  const dispatched = { jobId: "job-1", state: "verification-pending", nextAction: "confirm-verification", delivery: { status: "dispatched" } };
+  for (const recoveryReservation of [undefined, false, 0, ""]) {
+    const recorded: unknown[] = [];
+    await assert.rejects(runPublishStages(async (name, args) => {
+      if (name === "artifact.publish.preview") return preview;
+      if (!args.confirmVerification) return { ...dispatched, recoveryReservation: { reservationId: "reservation-1" } };
+      return { jobId: "job-1", state: "verified", result: { verified: true }, recoveryReservation };
+    }, input, (stage, snapshot) => {
+      if (stage === "verification-recovery-required") recorded.push(snapshot.recoveryReservation);
+      delete snapshot.recoveryReservation;
+    }), /PUBLISH_RECOVERY_REQUIRED/);
+    assert.deepEqual(recorded, [{ reservationId: "reservation-1" }]);
+  }
+  const options = { stopAfterDispatch: true };
+  const calls: string[] = [];
+  const result = await runPublishStages(async (name, args) => {
+    calls.push(name);
+    if (name === "artifact.publish.preview") return preview;
+    if (!args.confirmVerification) return dispatched;
+    return { jobId: "job-1", state: "verified", result: { verified: true } };
+  }, input, () => { options.stopAfterDispatch = false; }, undefined, options);
+  assert.deepEqual(result, dispatched);
+  assert.deepEqual(calls, ["artifact.publish.preview", "artifact.publish.execute"]);
+});
+
+test("publisher handles a missing dispatch response without permitting retry", async () => {
+  const calls: string[] = [];
+  await assert.rejects(runPublishStages(async name => {
+    calls.push(name);
+    if (name === "artifact.publish.preview") return { jobId: "job-1", state: "awaiting-confirmation", artifactDigest: "a".repeat(64), targetLibraryPath: "/tmp/new.fcpbundle" };
+    return null;
+  }, { artifactPath: "/tmp/source.fcpxml", transactionId: "txn-1", targetLibraryPath: "/tmp/new.fcpbundle", artifactDigest: "a".repeat(64) }, () => {}), /PUBLISH_DISPATCH_INCOMPLETE:.*do not redispatch/);
+  assert.deepEqual(calls, ["artifact.publish.preview", "artifact.publish.execute"]);
+});
+
+test("publisher handles a missing verification response without permitting retry", async () => {
+  const calls: string[] = [];
+  await assert.rejects(runPublishStages(async (name, args) => {
+    calls.push(name);
+    if (name === "artifact.publish.preview") return { jobId: "job-1", state: "awaiting-confirmation", artifactDigest: "a".repeat(64), targetLibraryPath: "/tmp/new.fcpbundle" };
+    if (!args.confirmVerification) return { jobId: "job-1", state: "verification-pending", nextAction: "confirm-verification", delivery: { status: "dispatched" } };
+    return null;
+  }, { artifactPath: "/tmp/source.fcpxml", transactionId: "txn-1", targetLibraryPath: "/tmp/new.fcpbundle", artifactDigest: "a".repeat(64) }, () => {}), /PUBLISH_VERIFICATION_INCOMPLETE:.*without redispatching/);
+  assert.equal(calls.filter(name => name === "artifact.publish.execute").length, 2);
 });

@@ -1,0 +1,16 @@
+{
+  "name": "@morshoto/framekit-sdk",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "files": ["dist/index.js", "dist/index.d.ts", "NOTICE"],
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "prepack": "npm run build"
+  },
+  "devDependencies": { "typescript": "7.0.2" }
+}

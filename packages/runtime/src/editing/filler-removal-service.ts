@@ -12,7 +12,8 @@ import type {
   FillerRemovalTarget,
 } from "../speech/filler-removal.js";
 import { sameRevision } from "../context/revision.js";
-import { canonicalSnapshotDigest } from "../timeline/snapshot-digest.js";
+import { committedRevision, compensateFailedDispatch, recoveryRequired, restoreAndVerify, transactionDigest, withEditorWrite } from "./transaction-guard.js";
+import { sameDiffContent } from "./edit-service.js";
 import { planFillerRemoval } from "../speech/filler-removal.js";
 import { bindSpeechAnalysis } from "../speech/analysis.js";
 import { mapSourceRangeToSequenceRange } from "../speech/mapping.js";
@@ -91,17 +92,15 @@ export class FillerRemovalService {
     }));
     const previewToken = `filler-preview-${randomUUID()}`;
     const expiresAt = new Date(this.now() + (this.options.previewTtlMs ?? 30_000)).toISOString();
-    const expectedDiff = this.adapter.previewTransaction
-      ? diffSnapshots(before, await this.adapter.previewTransaction(operations, before.revision))
-      : undefined;
+    const expectedDiff = diffSnapshots(before, await this.adapter.previewTransaction!(structuredClone(operations), before.revision));
     const preview: FillerRemovalPreview = {
       previewToken,
       baseRevision: structuredClone(before.revision),
       range: structuredClone(selectedRange),
       candidates: structuredClone(candidates),
       operations: structuredClone(operations),
-      ...(expectedDiff ? { expectedDiff } : {}),
-      warnings: expectedDiff ? [] : ["The selected canonical editor has no non-mutating preview provider; the diff will be observed after execution."],
+      expectedDiff,
+      warnings: [],
       expiresAt,
     };
     this.prunePreviews();
@@ -113,11 +112,15 @@ export class FillerRemovalService {
       if (oldestToken === undefined) break;
       this.previews.delete(oldestToken);
     }
-    this.previews.set(previewToken, { preview, analysisRangesByClip });
+    this.previews.set(previewToken, { preview, analysisRangesByClip, baseline: transactionDigest(before) });
     return structuredClone(preview);
   }
 
   public async executeFillerRemoval(previewToken: string): Promise<EditTransaction> {
+    return withEditorWrite(this.adapter, () => this.executeGuarded(previewToken));
+  }
+
+  private async executeGuarded(previewToken: string): Promise<EditTransaction> {
     const record = this.previews.get(previewToken);
     if (!record) throw new Error(`PREVIEW_TOKEN_INVALID: unknown or already used filler preview ${previewToken}`);
     this.previews.delete(previewToken);
@@ -125,32 +128,44 @@ export class FillerRemovalService {
       throw new Error("PREVIEW_TOKEN_EXPIRED: filler removal preview has expired");
     }
     const before = await this.project.inspectProject();
-    if (!sameRevision(record.preview.baseRevision, before.revision)) {
+    if (!sameRevision(record.preview.baseRevision, before.revision) || transactionDigest(before) !== record.baseline) {
       throw new Error("STALE_CONTEXT: filler preview base revision does not match current editor state");
     }
     await this.assertCapabilities();
-    let current = before;
-    let currentRevision = before.revision;
+    const dispatchRevision = structuredClone(before.revision);
+    const operations = structuredClone(record.preview.operations);
+    let appliedRevision;
     try {
-      for (const operation of record.preview.operations) {
-        currentRevision = await this.adapter.apply(operation, currentRevision);
-        current = await this.project.inspectProject();
-        if (!sameRevision(current.revision, currentRevision)) {
-          throw new Error("READ_AFTER_WRITE_FAILED: editor returned an unexpected filler-removal revision");
-        }
+      if (operations.length === 1) appliedRevision = await this.adapter.apply(operations[0]!, dispatchRevision);
+      else appliedRevision = await this.adapter.applyTransaction!(operations, dispatchRevision);
+    } catch (error) {
+      return compensateFailedDispatch(this.adapter, this.project, before, record.preview.operations, dispatchRevision, error, "FILLER_REMOVAL_FAILED");
+    }
+    let current: ProjectSnapshot;
+    try {
+      appliedRevision = committedRevision(appliedRevision ?? this.adapter.takeTransactionRevision?.(dispatchRevision), before.revision);
+      current = await this.project.inspectProject();
+      if (current.projectId !== before.projectId || current.timeline.id !== before.timeline.id
+        || !sameRevision(current.revision, appliedRevision)
+        || !record.preview.expectedDiff || !sameDiffContent(diffSnapshots(before, current), record.preview.expectedDiff)) {
+        throw new Error("READ_AFTER_WRITE_FAILED: filler-removal readback differs from preview");
       }
-      const transaction: EditTransaction = {
-        id: `txn-${randomUUID()}`,
-        intent: "remove-filler-words",
-        planned: structuredClone(record.preview.operations),
-        applied: structuredClone(record.preview.operations),
-        baseRevision: before.revision,
-        before,
-        after: current,
-        attemptedAfter: current,
-        diff: diffSnapshots(before, current),
-        status: "APPLIED",
-      };
+    } catch (cause) {
+      throw recoveryRequired(this.adapter, cause);
+    }
+    const transaction: EditTransaction = {
+      id: `txn-${randomUUID()}`,
+      intent: "remove-filler-words",
+      planned: structuredClone(record.preview.operations),
+      applied: structuredClone(record.preview.operations),
+      baseRevision: before.revision,
+      before,
+      after: current,
+      attemptedAfter: current,
+      diff: diffSnapshots(before, current),
+      status: "APPLIED",
+    };
+    try {
       transaction.attemptedAfter = await this.reanalyzeFillerTargets(transaction, record);
       transaction.after = transaction.attemptedAfter;
       const structuralVerification = await this.verificationEngine.verify(transaction, { requireExpectedChange: true });
@@ -159,47 +174,28 @@ export class FillerRemovalService {
         passed: structuralVerification.passed && continuity.passed,
         checks: [...structuralVerification.checks, continuity],
       };
-      if (transaction.verification.passed) {
-        transaction.status = "VERIFIED";
-      } else {
-        await this.adapter.restore(before, current.revision);
-        transaction.after = await this.project.inspectProject();
-        this.assertRestored(before, transaction.after);
-        transaction.status = "ROLLED_BACK";
-      }
-      this.transactions.set(transaction);
-      return transaction;
     } catch (error) {
-      let partiallyApplied: ProjectSnapshot;
-      try {
-        partiallyApplied = await this.project.inspectProject();
-      } catch (readError) {
-        throw new Error(`FILLER_REMOVAL_FAILED: ${String(error)}; rollback failed: ${String(readError)}`);
-      }
-      if (!sameRevision(partiallyApplied.revision, before.revision)) {
-        try {
-          await this.adapter.restore(before, partiallyApplied.revision);
-          this.assertRestored(before, await this.project.inspectProject());
-        } catch (rollbackError) {
-          throw new Error(`FILLER_REMOVAL_FAILED: ${String(error)}; rollback failed: ${String(rollbackError)}`);
-        }
-      }
-      throw new Error(`FILLER_REMOVAL_FAILED: ${String(error)}`);
+      await restoreAndVerify(this.adapter, this.project, before, current.revision);
+      throw new Error(`FILLER_REMOVAL_FAILED: ${String(error)}`, { cause: error });
     }
+    if (transaction.verification.passed) {
+      transaction.status = "VERIFIED";
+    } else {
+      transaction.after = await restoreAndVerify(this.adapter, this.project, before, current.revision);
+      transaction.status = "ROLLED_BACK";
+    }
+    this.transactions.set(transaction);
+    return transaction;
   }
 
   private async assertCapabilities(): Promise<void> {
     if (!this.options.speechAnalyzer) throw new Error("CAPABILITY_UNAVAILABLE: speech analysis");
     const capabilities = (await this.adapter.getCapabilities()).editor;
     if (!capabilities.timelineSnapshotRead || !capabilities.timelineWrite
-      || !capabilities.readAfterWrite || !capabilities.rollback) {
-      throw new Error("CAPABILITY_UNAVAILABLE: filler removal requires canonical timeline write, read-after-write, and rollback");
-    }
-  }
-
-  private assertRestored(expected: ProjectSnapshot, actual: ProjectSnapshot): void {
-    if (canonicalSnapshotDigest(expected) !== canonicalSnapshotDigest(actual)) {
-      throw new Error("ROLLBACK_FAILED: restored canonical digest does not match pre-edit state");
+      || !capabilities.readAfterWrite || !capabilities.rollback || !capabilities.compositeTransactions
+      || !capabilities.semanticOperations?.["ripple-delete"]
+      || !this.adapter.previewTransaction || !this.adapter.applyTransaction) {
+      throw new Error("CAPABILITY_UNAVAILABLE: filler removal requires canonical timeline write, ripple delete, composite preview, read-after-write and rollback");
     }
   }
 
@@ -265,6 +261,7 @@ export class FillerRemovalService {
 }
 
 interface FillerRemovalPreviewRecord {
+  baseline: string;
   preview: FillerRemovalPreview;
   analysisRangesByClip: Map<string, TimeRange>;
 }

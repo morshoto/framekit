@@ -47,8 +47,8 @@ cycle checks follow runtime edges.
 | `packages/headless-application` | Runtime and FCPXML document entrypoint | Node built-ins only. |
 | `packages/testkit` | `packages/runtime` | Node built-ins only. |
 | TypeScript adapters | `packages/runtime` | `adapters/final-cut/typescript`: `fast-xml-parser`; headless adapter: Node built-ins only. |
-| `apps/mcp-server` | Runtime, headless application, and both TypeScript adapters | `@modelcontextprotocol/sdk`, `zod`, and Node built-ins. |
-| `apps/cli` | Final Cut adapter and headless application | Node built-ins only. |
+| `apps/mcp-server` | Runtime, headless application, and both TypeScript adapters | `@modelcontextprotocol/server`, `zod`, and Node built-ins. |
+| `apps/cli` | Final Cut adapter, headless application and headless renderer | Node built-ins only. |
 
 The MCP bootstrap's fixture fallback is the sole `apps/mcp-server` import of
 `packages/testkit`; keep it in `apps/mcp-server/src/main.ts`. The CLI declares
@@ -99,7 +99,15 @@ stable target or timeline revision. Read-after-write verifies a mutation
 against the same target and revision contract. Canonical native rename, trim,
 marker, ripple-delete, and gain readback reject collateral changes outside the
 supported operation projection and attempt verified recovery. Composite edit
-verification compares equivalent rational times by value. A provider advertising
+verification compares equivalent rational times by value. The canonical native
+provider advertises `singleOperationTransactions` only when its single-operation
+preview, readback, and restoration prerequisites are ready; it reports
+`compositeTransactions: false`. Native Undo currently retains only the latest
+edit, so a snapshot cannot establish recoverable multi-operation execution.
+Single-operation editor previews retain their revision, semantic-operation,
+readback, and rollback gates. Filler and dialogue Skills continue to require
+composite support and remain unavailable on this provider.
+A provider advertising
 `markerIdentityMode: "editor-assigned"` may return a different ID for a uniquely
 added marker; verification still checks its semantics and all other changes. Canonical Final Cut reads reject
 live target or revision changes during export; native edits recheck the live
@@ -115,7 +123,14 @@ and gain remain unavailable until that binding can be proven. Source-bound
 operations require an explicit source-observation capability and nonselecting
 discovery. They also require an independent selected Inspector observation
 bound to the selected identity, with source path and source range matching the
-canonical snapshot. The bundled adapter does not yet supply that observation.
+canonical snapshot. For every occurrence of that source, a provider must
+independently observe the online original, its exact source range, native
+identity, canonical occurrence ID, project, sequence and live revision. The
+selected Inspector must confirm the same binding. When a source SHA-256 is
+supplied, aliases of the same local path must agree and both observations
+must confirm it. Neither the canonical digest
+nor a matching position substitutes for the live revision. The bundled adapter
+does not yet supply these observations.
 The observed Browser source must also match the canonical snapshot's
 absolute local path or file URL; a matching basename alone is insufficient.
 Equal-named Browser items are distinguishable only when every candidate has an
@@ -262,6 +277,17 @@ Supported FCPXML dialogue subroles are retained as `nativeAudioRole` on
 canonical clips and editing-session occurrences, including during materialization
 and publish readback comparison. Unsupported roles on audio elements fail closed.
 
+Edit and filler-removal services serialize writes and Undo on each shared adapter
+instance. A concurrent caller receives `WRITE_IN_PROGRESS`. Successful mutations
+must return a new committed revision that matches the readback. A different
+revision may belong to another writer and cannot be rolled back. After a failed
+dispatch, compensation requires the provider to attest that the observed change
+is the terminal prefix of that transaction. A snapshot alone cannot establish
+ownership or completion. Uncertain outcomes and unverified restoration block
+further writes and Undo on that instance with `RECOVERY_REQUIRED`. Native
+providers still need durable exclusion across processes. Multi-cut filler
+removal requires composite transaction support and verifies the ripple result.
+
 An incremental result must match its target and revision cursor. Concurrency
 conflicts and stale-write errors, ambiguous or incomplete observations, and
 unavailable providers require a fresh canonical
@@ -293,16 +319,26 @@ If standalone Browser search automation exceeds its deadline, it reports
 If Browser traversal reports an inaccessible descendant or unscanned children
 at its depth limit, search returns `FINAL_CUT_NATIVE_SEARCH_UNAVAILABLE` rather
 than an empty or partial result. Empty results require an explicit completed-scan
-response; missing or malformed responses are unavailable. These checks do not
-prove that every native Browser layout is fully observable.
+response from a recognized results root with the requested filter still
+applied. Missing, malformed, unsupported and partial responses are unavailable.
+The adapter records traversal paths within each scan. Only direct text or image
+children of a matching item with the same name and identifier can be grouped
+with it. Other repeated identifiers are ambiguous and invalidate cached handles.
+Paths never serve as persistent media identities. These structural checks do
+not establish live Browser layout coverage or original-source provenance.
 
 The bundled native adapter cannot independently observe the original source of a
 Browser asset. It reports native media import unavailable and rejects file and
 directory execution before dispatch; directory preview remains non-mutating.
 An explicitly injected source observer must bind the Browser identity and
-original local path to the approved library, event, project, sequence, and
-revision. The import target is supplied as `expectedImportTarget`; directory
-preview binds it into the preview token. Fixture observers do not establish a
+online original local path to the approved library, event, project, sequence,
+and revision. For this adapter, `editor.native.media.import` requires
+`expectedImportTarget` and `expectedSourceDigest` (64 lowercase SHA-256 hex
+digits). Directory preview binds the target and each file's `sourceDigest` to
+the token. The adapter hashes the regular file before discovery, checks file
+identity immediately before dispatch, and verifies the original bytes and
+target again before publishing the imported handle and `sourceDigest`.
+These local checks cannot fence the receiver during application. Fixture observers do not establish a
 supported live Final Cut capability, complete timeline integrity, or native
 acceptance. Existing recovery reservations remain authoritative.
 
@@ -311,12 +347,88 @@ MCP Skills use the generic `skill.list`, `skill.inspect`, `skill.preview`, and
 the exact preview target and revision; verification and rollback status remain
 part of the result.
 
+### Skill authoring
+
+Public Skill contracts are exported from `@framekit/runtime`. A `SkillDefinition`
+pairs a versioned `SkillManifest` with a separate `SkillHandler` so manifests
+remain inspectable without executing handler code:
+
+- **Manifests and inputs**: `SkillManifest` declares `contractVersion: 1`, a
+  stable `id`, a semantic `version` pinned by preview tokens, `inputSchema`,
+  and optional version-pinned `defaults`. Inputs are validated against
+  `inputSchema` and normalized by `handler.normalize` before planning.
+- **Requirements**: `requirements` uses `allOf` and `anyOf` trees over `editor`
+  capabilities, `analyzer` capabilities, and semantic `operation` names.
+  Missing or unknown requirements fail closed with `SKILL_REQUIREMENTS_UNMET`
+  before snapshot reads or planning.
+- **Handlers and plans**: `SkillHandler.plan` receives a read-only
+  `SkillPlanningContext` (project snapshot, capabilities, base revision, and
+  optional read-only analyzers) and returns a `SkillPlan` containing semantic
+  operations, `affectedRanges`, `warnings`, and optional `verification` policy.
+  Handlers never import the MCP SDK or editor-specific adapters.
+- **Previews, execution, verification, and rollback**: `previewSkill` /
+  `skill.preview` produces a non-mutating `SkillPreview` with a short-lived,
+  single-use `previewToken` bound to the base revision. `executeSkill` /
+  `skill.execute` accepts only a valid token (rejecting unknown, expired,
+  reused, or stale tokens), runs the plan through the transaction manager,
+  applies runtime and optional `handler.verify` checks, and rolls back the
+  complete transaction on verification failure.
+
+```ts
+import type { SkillDefinition } from "@framekit/runtime";
+
+export const addMarkerSkill: SkillDefinition = {
+  manifest: {
+    contractVersion: 1,
+    id: "example.add-marker",
+    version: "1.0.0",
+    title: "Add marker",
+    description: "Add a review marker to the active timeline.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string", minLength: 1 },
+        start: { type: "number", minimum: 0 },
+      },
+      required: ["name", "start"],
+      additionalProperties: false,
+    },
+    requirements: { type: "operation", operation: "add-marker" },
+  },
+  handler: {
+    normalize: (input) => input as Record<string, unknown>,
+    plan: (context, input) => ({
+      operations: [{
+        type: "add-marker",
+        timelineId: context.project.timeline.id,
+        marker: {
+          id: `marker-${String(input.start)}`,
+          start: input.start as number,
+          duration: 0,
+          name: input.name as string,
+        },
+      }],
+      affectedRanges: [{ start: input.start as number, end: input.start as number }],
+      warnings: [],
+    }),
+  },
+};
+```
+
+The generic v0.0.2 Skill contract covers in-process registration, capability
+resolution, non-mutating previews, token-gated transaction execution, generic
+MCP tools, and the neutral `add-marker` conformance fixture. Product workflows
+(v0.0.3, such as filler removal and dialogue normalization) and observability /
+workflow history (v0.0.4) are follow-up scope built on this contract; dynamic
+third-party loading is out of scope.
+
 ## Headless and native editing
 
 The normal Framekit-owned editing path is headless. It does not require Final
 Cut Pro to be installed, open, or frontmost. It works when Final Cut Pro is
-closed or when Final Cut Pro is not installed. The bundled Workflow Extension provides metadata
-only unless a configured provider advertises more. A failed headless operation
+closed or when Final Cut Pro is not installed. Framekit v0.3.2 ships no
+Workflow Extension. In separate native builds, the extension provides
+metadata only unless a configured provider advertises more. A failed headless operation
 has no implicit headed-native fallback or foreground activation.
 
 The artifact-first workflow uses separate capability and evidence boundaries:
@@ -332,12 +444,23 @@ The artifact-first workflow uses separate capability and evidence boundaries:
 An unavailable native surface does not disable a side-effect-free headless
 operation. Evidence from one row does not establish the result of another.
 
+FFmpeg headless rendering requires primary video to cover the sequence through its
+end. A trailing primary gap is reported in edit preview and execution warnings,
+and rendering it is unavailable, including when music continues through the gap.
+
 FFmpeg headless renders normalize audio to AAC at 48 kHz mono. Verification
 checks this emitted format while preserving registered source metadata; other
 renderer backends are checked against their source audio metadata.
-When `headless.render` records a failed render or verification, its MCP result
+The FFmpeg verifier rejects a container duration more than one requested output
+frame away from the sequence duration; an explicit tolerance can only tighten
+that bound. Frame count and nominal/average frame rates are checked separately.
+When `headless.render` records a failed or unavailable render or verification, its MCP result
 sets `isError` and includes the failed record. `headless.render.inspect` can
 retrieve that record later using its `renderId`.
+`headless.render.inspect` returns historical evidence and does not recheck the
+file. `headless.render.reverify` compares the current artifact with that record
+using the configured verifier; its point-in-time result does not authenticate
+the record, editing approvals, brief conformance, or native execution.
 
 For `ripple-delete`, preview rejects ranges outside the active sequence bounds
 before issuing a preview token. The structured error reports the requested
@@ -379,14 +502,30 @@ catalog access alone does not make a project selectable.
 FCPXML editing is an explicit artifact operation. Publishing an artifact to a
 new `.fcpbundle` is a separate operation with an explicit destination and
 confirmation; a dispatch acknowledgment is not proof that Final Cut imported
-it. Verified publish jobs can be recovered after restart; handoff readiness
-revalidates the saved library, event, project, and sequence against the live
-target before reporting them as rebound. Pending publish status may include a `delivery` dispatch acknowledgment;
+it. Bridge auto-connect starts on demand. A headless handoff's `resume`
+reference binds a persisted job to the project, sequence, revision, transaction,
+artifact and destination. Passive inspection rechecks that proof against local
+state and returns historical evidence only. A pending readback requires the
+settled reservation owner, explicit approval and native checks. Restarting
+cannot acquire ownership. Only an explicit `verifyCurrentTarget` request
+with `publishJobId` revalidates the saved library, event, project, and sequence against the live
+target before reporting them as rebound. It requires the requested job ID,
+matching builds, an available publisher and binding provider, and four nonempty
+native IDs that agree across the saved job, verified result and fresh observation.
+Pending publish status may include a `delivery` dispatch acknowledgment;
 that evidence remains unverified and does not include a created target or
 verified result. An unacknowledged import attempt retains its `dispatchError`
 even if a later verification produces a different error. A pending job may
 report an `observedTarget` after matching live identity; that observation alone
-is not semantic verification. A second,
+is not semantic verification. On restart, inspect the same job with
+`artifact.publish.status`. Its `reconciliation` distinguishes local rejection
+before dispatch, ambiguous dispatch, acknowledgment and verified delivery.
+Match the dispatch and reservation IDs to the guarded attempt when available.
+A missing marker in a pending legacy record leaves the outcome uncertain.
+Retain the reservation and inspect missing evidence. Neither sender settlement
+nor verified delivery establishes receiver terminality or excludes late or
+legacy writers. There is no automatic release or recovery authorization.
+When the guard permits verification, a second,
 explicit confirmation on the same job authorizes
 headed semantic readback; direct publishing requires separate creation and
 readback confirmation fields. A reservation with an attempted or unknown
@@ -438,6 +577,14 @@ a newly pinned provider version when their contents change. Provider identity
 does not establish native source binding or acceptance.
 
 ### Local analyzer source verification
+
+Editor speech, loudness and combined media analysis require a unique media
+resource with a resolved source. Before returning or caching evidence, Framekit
+checks the editor target, canonical content, revision and source identity again.
+Drift returns `STALE_CONTEXT`. The native canonical adapter cannot independently
+identify original media, so it reports transcription, VAD and loudness unavailable
+and rejects these requests before snapshot export. Named headless projects
+continue to use their registered media without an editor read.
 
 Command analyzers stream a SHA-256 check before provider execution and compare
 any supplied source digest (hex or `sha256:`-prefixed hex) with the actual
@@ -513,3 +660,24 @@ compatible. The import-graph check restricts this entrypoint and headless
 application workflows to document modules within the Final Cut adapter,
 including transitive and type-only imports. Artifact round trips establish
 document compatibility; native acceptance still requires separate evidence.
+
+### OpenTelemetry instrumentation
+
+The shared telemetry module in `packages/runtime/src/telemetry/` implements
+registry-validated, zero-dependency OTLP/HTTP JSON metric export without
+relaxing `packages/runtime` external-dependency boundaries or enabling
+automatic host/environment resource detection. Resource attributes are
+restricted to explicit `service.name`, `service.version`,
+`deployment.environment.name`, and `framekit.telemetry.schema_version` values.
+
+`apps/mcp-server/src/telemetry.ts` instruments the MCP tool execution boundary
+using existing result contracts (distinguishing completed, rejected,
+unavailable, failed, cancelled, and uncertain native dispatch outcomes) rather
+than inferring success from MCP transport status. Default `off` mode leaves
+tool registration unwrapped and performs zero network I/O; `local` mode
+enforces loopback-only HTTP endpoints, bounded series cardinality, bounded
+export queues, bounded export/shutdown timeouts, fail-open editing semantics,
+and fail-closed export validation. Telemetry never writes to stdio, never
+modifies native recovery reservations, and does not establish native
+terminality. Production telemetry remains inactive until separate consent and
+activation gates pass.

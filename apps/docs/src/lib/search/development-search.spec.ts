@@ -10,3 +10,7 @@ describe('development search', () => {
     expect(searchDevelopmentDocs('local-first', 'ja')).toEqual([]);
   });
 });
+it('finds published editorial articles in the development search', () => {
+  expect(searchDevelopmentDocs('AI-edited video', 'en').map(result => result.href)).toContain('/en/blog/make-your-first-ai-edited-video/');
+  expect(searchDevelopmentDocs('AI-edited video', 'ja').map(result => result.href)).not.toContain('/en/blog/make-your-first-ai-edited-video/');
+});

@@ -1651,6 +1651,30 @@ test("canonical export rejects a live target from another project", async () => 
   await assert.rejects(source.readSnapshot(), /TARGET_MISMATCH/);
 });
 
+function sourceSnapshot() {
+  const project = snapshot("Original");
+  project.timeline.clips[0]!.sourceStartTime = { value: "0", timescale: "24" };
+  return project;
+}
+
+function fixtureResolver(
+  native: Parameters<typeof createFinalCutNativeTargetResolver>[0],
+  observation = originalObservation(),
+): CanonicalNativeTargetResolver {
+  const resolve = createFinalCutNativeTargetResolver({
+    capabilities: () => ({ timelineOccurrenceSourceBinding: true }) as never,
+    selectOccurrence: async () => { throw new Error("unexpected selection"); },
+    inspectSelectedOccurrenceSource: async () => structuredClone(observation),
+    ...native,
+    locateOccurrenceForCanonicalTarget: async handle => {
+      const result = await (native.locateOccurrenceForCanonicalTarget ?? native.locateOccurrence)(handle);
+      for (const occurrence of result.occurrences) occurrence.observedSource ??= structuredClone(observation);
+      return result;
+    },
+  });
+  return (clip, project) => resolve(clip, project, liveState().revision);
+}
+
 test("canonical target resolver requires one exact native occurrence", async () => {
   const native = {
     searchMedia: async () => [{
@@ -1675,12 +1699,12 @@ test("canonical target resolver requires one exact native occurrence", async () 
     }),
   };
 
-  const resolver = createFinalCutNativeTargetResolver(native);
-  await resolver(snapshot("Original").timeline.clips[0]!, snapshot("Original"));
+  const resolver = fixtureResolver(native, originalObservation("native-occurrence-1"));
+  await resolver(sourceSnapshot().timeline.clips[0]!, sourceSnapshot());
 });
 
 test("canonical target resolver searches literal source basenames outside the public wildcard contract", async () => {
-  const project = snapshot("Original");
+  const project = sourceSnapshot();
   project.media[0]!.source = "/tmp/interview?.mov";
   const seenQueries: string[] = [];
   const native = {
@@ -1707,7 +1731,7 @@ test("canonical target resolver searches literal source basenames outside the pu
     }),
   };
 
-  const resolver = createFinalCutNativeTargetResolver(native);
+  const resolver = fixtureResolver(native, { ...originalObservation("native-occurrence-1"), source: "/tmp/interview?.mov" });
   await resolver(project.timeline.clips[0]!, project);
   assert.deepEqual(seenQueries, ["interview?.mov"]);
 });
@@ -1726,6 +1750,9 @@ test("canonical target resolver selects the coordinate-matching occurrence from 
       occurrences: [
         {
           handle: "occurrence-first",
+          identity: "earlier",
+          sourceIdentity: "browser-source-1",
+          observedSource: originalObservation("earlier", "earlier-occurrence"),
           mediaHandle: "media-handle",
           name: "Original",
           start: "0/24",
@@ -1749,7 +1776,7 @@ test("canonical target resolver selects the coordinate-matching occurrence from 
       return { target: { kind: "selected-clip", identity: "native-target" } } as never;
     },
   };
-  const targetSnapshot = structuredClone(snapshot("Original"));
+  const targetSnapshot = structuredClone(sourceSnapshot());
   targetSnapshot.timeline.clips[0] = {
     ...targetSnapshot.timeline.clips[0]!,
     start: 4,
@@ -1762,7 +1789,7 @@ test("canonical target resolver selects the coordinate-matching occurrence from 
     start: 0,
     startTime: { value: "0", timescale: "24" },
   });
-  const resolver = createFinalCutNativeTargetResolver(native);
+  const resolver = fixtureResolver(native, originalObservation("native-target"));
   await resolver(targetSnapshot.timeline.clips[0]!, targetSnapshot);
   assert.deepEqual(selected, ["occurrence-target"]);
 });
@@ -1775,10 +1802,10 @@ test("canonical target resolver rejects ambiguous native media", async () => {
     ],
     locateOccurrence: async () => ({ status: "none" as const, occurrences: [] }),
   };
-  const resolver = createFinalCutNativeTargetResolver(native);
+  const resolver = fixtureResolver(native);
 
   await assert.rejects(
-    resolver(snapshot("Original").timeline.clips[0]!, snapshot("Original")),
+    resolver(sourceSnapshot().timeline.clips[0]!, sourceSnapshot()),
     /AMBIGUOUS_PROJECT_TARGET/,
   );
 });
@@ -1802,10 +1829,10 @@ test("canonical target resolver rejects native coordinate drift", async () => {
       }],
     }),
   };
-  const resolver = createFinalCutNativeTargetResolver(native);
+  const resolver = fixtureResolver(native);
 
   await assert.rejects(
-    resolver(snapshot("Original").timeline.clips[0]!, snapshot("Original")),
+    resolver(sourceSnapshot().timeline.clips[0]!, sourceSnapshot()),
     /TARGET_MISMATCH/,
   );
 });
@@ -1830,10 +1857,10 @@ test("canonical target resolver rejects coordinate-only native occurrences", asy
       }],
     }),
   };
-  const resolver = createFinalCutNativeTargetResolver(native);
+  const resolver = fixtureResolver(native);
 
   await assert.rejects(
-    resolver(snapshot("Original").timeline.clips[0]!, snapshot("Original")),
+    resolver(sourceSnapshot().timeline.clips[0]!, sourceSnapshot()),
     /TARGET_MISMATCH: native occurrence has no stable identity/,
   );
 });
@@ -2489,8 +2516,8 @@ test("canonical resolver rejects mismatched native identity before selecting an 
       }] }),
       selectOccurrence: async (handle: string) => { selected.push(handle); return {} as never; },
     };
-    const project = snapshot("Original");
-    await assert.rejects(createFinalCutNativeTargetResolver(native)(project.timeline.clips[0]!, project), /TARGET_MISMATCH/, mismatch);
+    const project = sourceSnapshot();
+    await assert.rejects(fixtureResolver(native)(project.timeline.clips[0]!, project), /TARGET_MISMATCH/, mismatch);
     assert.deepEqual(selected, [], mismatch);
   }
 });
@@ -2519,7 +2546,7 @@ test("canonical resolver rejects ambiguous or incomplete coordinates before nati
 
 test("canonical resolver ignores unrelated media coordinates", async () => {
   for (const coordinates of ["overlapping", "missing", "invalid"] as const) {
-    const project = snapshot("Original");
+    const project = sourceSnapshot();
     const target = project.timeline.clips[0]!;
     const other = { ...target, id: "other", mediaId: "other-media", track: 1 };
     project.media.push({ mediaId: "other-media", source: "/tmp/other.mov" });
@@ -2532,7 +2559,7 @@ test("canonical resolver ignores unrelated media coordinates", async () => {
       locateOccurrence: async () => ({ status: "unique" as const, occurrences: [{ handle: "occ", mediaHandle: "media", name: "Original", identity: "item", sourceIdentity: "source", start: "0/24", duration: "96/24", sequenceId: project.timeline.id }] }),
       selectOccurrence: async (handle: string) => { selected.push(handle); return { target: { kind: "selected-clip", identity: "item" } } as never; },
     };
-    await createFinalCutNativeTargetResolver(native)(target, project);
+    await fixtureResolver(native, originalObservation("item"))(target, project);
     assert.deepEqual(selected, ["occ"], coordinates);
   }
 });
@@ -2546,7 +2573,7 @@ test("canonical resolver classifies unknown capabilities before selection", asyn
     locateOccurrence: async () => ({ status: "unique" as const, occurrences: [{ handle: "occ", mediaHandle: "media", name: "Original", identity: "item", sourceIdentity: "source", start: "0/24", duration: "96/24", sequenceId: project.timeline.id }] }),
     selectOccurrence: async () => { selected = true; return {} as never; },
   };
-  await assert.rejects(createFinalCutNativeTargetResolver(native)(project.timeline.clips[0]!, project), /TARGET_MISMATCH/);
+  await assert.rejects(createFinalCutNativeTargetResolver(native)(project.timeline.clips[0]!, project), /CAPABILITY_UNAVAILABLE/);
   assert.equal(selected, false);
 });
 
@@ -2646,8 +2673,8 @@ test("canonical resolver rejects selection that changes a known native occurrenc
       return { target: { kind: "selected-clip", identity: "different-native-identity" } } as never;
     },
   };
-  const project = snapshot("Original");
-  await assert.rejects(createFinalCutNativeTargetResolver(native)(project.timeline.clips[0]!, project), /TARGET_MISMATCH.*selected.*identity/i);
+  const project = sourceSnapshot();
+  await assert.rejects(fixtureResolver(native, originalObservation("expected-native-identity"))(project.timeline.clips[0]!, project), /TARGET_MISMATCH.*selected.*identity/i);
 });
 
 test("canonical resolver uses nonselecting discovery before identity validation", async () => {
@@ -2661,22 +2688,22 @@ test("canonical resolver uses nonselecting discovery before identity validation"
     },
     selectOccurrence: async () => { calls.push("select"); return {} as never; },
   };
-  const project = snapshot("Original");
-  await assert.rejects(createFinalCutNativeTargetResolver(native)(project.timeline.clips[0]!, project), /TARGET_MISMATCH/);
+  const project = sourceSnapshot();
+  await assert.rejects(fixtureResolver(native)(project.timeline.clips[0]!, project), /TARGET_MISMATCH/);
   assert.deepEqual(calls, ["canonical-locate"]);
 });
 
 test("canonical resolver rejects incomplete discovered occurrence coordinates before selection", async () => {
   for (const coordinates of [{ duration: "96/24" }, { start: "0/24" }, { start: "invalid", duration: "96/24" }, { start: "0/24", duration: "1/0" }]) {
     const calls: string[] = [];
-    const project = snapshot("Original");
+    const project = sourceSnapshot();
     const occurrence = { handle: "occ", mediaHandle: "media", name: "Original", identity: "item", sourceIdentity: "source", start: "0/24", duration: "96/24", sequenceId: project.timeline.id };
     const native = {
       searchMedia: async () => [{ handle: "media", name: "clip.mov", sourceIdentity: "source", source: "/tmp/clip.mov" }],
       locateOccurrence: async () => ({ status: "ambiguous" as const, occurrences: [occurrence, { ...occurrence, handle: "other", start: coordinates.start, duration: coordinates.duration }] }),
       selectOccurrence: async () => { calls.push("select"); return { target: { kind: "selected-clip", identity: "item" } } as never; },
     };
-    await assert.rejects(createFinalCutNativeTargetResolver(native)(project.timeline.clips[0]!, project), /AMBIGUOUS_PROJECT_TARGET.*coordinates/i);
+    await assert.rejects(fixtureResolver(native)(project.timeline.clips[0]!, project), /AMBIGUOUS_PROJECT_TARGET.*coordinates/i);
     assert.deepEqual(calls, []);
   }
 });
@@ -2687,8 +2714,8 @@ test("canonical resolver compares the discovered occurrence identity after selec
     locateOccurrence: async () => ({ status: "unique" as const, occurrences: [{ handle: "occurrence-handle", mediaHandle: "media-handle", name: "Original", identity: "expected-native-id", sourceIdentity: "browser-source-1", start: "0/24", duration: "96/24", sequenceId: "final-cut:sequence:sequence-1" }] }),
     selectOccurrence: async () => ({ target: { kind: "selected-clip", identity: "different-native-id" } }) as never,
   };
-  const project = snapshot("Original");
-  await assert.rejects(createFinalCutNativeTargetResolver(native)(project.timeline.clips[0]!, project), /TARGET_MISMATCH.*selected.*identity/i);
+  const project = sourceSnapshot();
+  await assert.rejects(fixtureResolver(native, originalObservation("expected-native-id"))(project.timeline.clips[0]!, project), /TARGET_MISMATCH.*selected.*identity/i);
 });
 
 test("canonical resolver rejects identity-free occurrences before selecting", async () => {
@@ -2698,8 +2725,8 @@ test("canonical resolver rejects identity-free occurrences before selecting", as
     locateOccurrence: async () => ({ status: "unique" as const, occurrences: [{ handle: "occurrence-handle", mediaHandle: "media-handle", name: "Original", start: "0/24", duration: "96/24", sequenceId: "final-cut:sequence:sequence-1" }] }),
     selectOccurrence: async () => { selected = true; return {} as never; },
   };
-  const project = snapshot("Original");
-  await assert.rejects(createFinalCutNativeTargetResolver(native)(project.timeline.clips[0]!, project), /TARGET_MISMATCH.*stable identity/);
+  const project = sourceSnapshot();
+  await assert.rejects(fixtureResolver(native)(project.timeline.clips[0]!, project), /TARGET_MISMATCH.*stable identity/);
   assert.equal(selected, false);
 });
 
@@ -2710,23 +2737,23 @@ test("canonical resolver rejects a timeline occurrence without observed source i
     locateOccurrence: async () => ({ status: "unique" as const, occurrences: [{ handle: "occurrence-handle", mediaHandle: "media-handle", name: "Original", identity: "native-1", start: "0/24", duration: "96/24", sequenceId: "final-cut:sequence:sequence-1" }] }),
     selectOccurrence: async () => { selected = true; return { target: { kind: "selected-clip", identity: "native-1" } } as never; },
   };
-  const project = snapshot("Original");
-  await assert.rejects(createFinalCutNativeTargetResolver(native)(project.timeline.clips[0]!, project), /TARGET_MISMATCH.*source identity/i);
+  const project = sourceSnapshot();
+  await assert.rejects(fixtureResolver(native)(project.timeline.clips[0]!, project), /TARGET_MISMATCH.*source identity/i);
   assert.equal(selected, false);
 });
 
 test("source-capable resolver requires matching selected Inspector evidence", async () => {
   for (const mismatch of ["path", "range", "duration", "identity", "missing", "missing-path", "missing-range", "invalid-range", "missing-duration"] as const) {
-    const project = snapshot("Original");
+    const project = sourceSnapshot();
     project.timeline.clips[0]!.sourceStartTime = { value: "120", timescale: "24" };
     const native = {
       capabilities: () => ({ timelineOccurrenceSourceBinding: true }) as never,
       searchMedia: async () => [{ handle: "media", name: "clip.mov", sourceIdentity: "source", source: "/tmp/clip.mov" }],
       locateOccurrence: async () => ({ status: "unique" as const, occurrences: [{ handle: "occ", mediaHandle: "media", name: "Original", identity: "item", sourceIdentity: "source", start: "0/24", duration: "96/24", sequenceId: project.timeline.id }] }),
       selectOccurrence: async () => ({ target: { kind: "selected-clip", identity: "item" } }) as never,
-      inspectSelectedOccurrenceSource: async () => mismatch === "missing" ? undefined : ({ identity: mismatch === "identity" ? "other" : "item", source: mismatch === "missing-path" ? undefined as never : mismatch === "path" ? "/other/clip.mov" : "/tmp/clip.mov", sourceStartTime: mismatch === "missing-range" ? undefined as never : { value: mismatch === "range" ? "6" : "5", timescale: mismatch === "invalid-range" ? "0" : "1" }, durationTime: mismatch === "missing-duration" ? undefined as never : { value: mismatch === "duration" ? "3" : "4", timescale: "1" } }),
+      inspectSelectedOccurrenceSource: async () => mismatch === "missing" ? undefined : ({ ...originalObservation(), identity: mismatch === "identity" ? "other" : "item", source: mismatch === "missing-path" ? undefined as never : mismatch === "path" ? "/other/clip.mov" : "/tmp/clip.mov", sourceStartTime: mismatch === "missing-range" ? undefined as never : { value: mismatch === "range" ? "6" : "5", timescale: mismatch === "invalid-range" ? "0" : "1" }, durationTime: mismatch === "missing-duration" ? undefined as never : { value: mismatch === "duration" ? "3" : "4", timescale: "1" } }),
     };
-    await assert.rejects(createFinalCutNativeTargetResolver(native)(project.timeline.clips[0]!, project), /TARGET_MISMATCH.*Inspector/i, mismatch);
+    await assert.rejects(fixtureResolver(native, { ...originalObservation("item"), sourceStartTime: { value: "5", timescale: "1" } })(project.timeline.clips[0]!, project), /TARGET_MISMATCH.*Inspector/i, mismatch);
   }
 });
 
@@ -2740,7 +2767,7 @@ test("source-capable resolver rejects a missing canonical source range before se
     selectOccurrence: async () => { selected = true; return {} as never; },
     inspectSelectedOccurrenceSource: async () => undefined,
   };
-  await assert.rejects(createFinalCutNativeTargetResolver(native)(project.timeline.clips[0]!, project), /TARGET_MISMATCH.*Inspector/);
+  await assert.rejects(fixtureResolver(native)(project.timeline.clips[0]!, project), /TARGET_MISMATCH.*Inspector/);
   assert.equal(selected, false);
 });
 
@@ -2819,6 +2846,90 @@ test("source capability limits only source-bound operations when canonical readi
   assert.equal(unavailable.editor.semanticOperations?.["add-marker"], true);
 });
 
+test("missing native methods reject single edits before checkpoint or dispatch", async () => {
+  const calls: string[] = [];
+  const original = snapshot("Original");
+  const provider = new FinalCutCanonicalNativeProvider({
+    live: liveWithoutBackgroundCatalog(),
+    native: { undo: async () => { calls.push("undo"); return { undone: true }; } } as unknown as CanonicalNativeMutationPort,
+    readSnapshot: async () => structuredClone(original),
+    resolveTarget: Object.assign(async () => { calls.push("resolve"); }, { sourceBindingAvailable: true }),
+    recoveryGuard: {
+      assertClear: async () => {},
+      begin: async () => { calls.push("checkpoint"); },
+      complete: async () => { calls.push("release"); },
+    },
+  });
+  const before = await provider.readProject();
+  const clipId = before.timeline.clips[0]!.id;
+  const timelineId = before.timeline.id;
+  for (const operation of [
+    { type: "add-marker" as const, timelineId, marker: { id: "m", start: 1, duration: 0, name: "Review", startTime: { value: "24", timescale: "24" }, durationTime: { value: "0", timescale: "24" } } },
+    { type: "rename-clip" as const, clipId, name: "Changed" },
+    { type: "trim-clip" as const, clipId, duration: 3, durationTime: { value: "72", timescale: "24" } },
+    { type: "ripple-delete" as const, timelineId, range: { start: 2, end: 4, startTime: { value: "48", timescale: "24" }, durationTime: { value: "48", timescale: "24" } } },
+    { type: "set-gain" as const, clipId, gainDb: 3 },
+  ]) {
+    await assert.rejects(provider.previewTransaction([operation], before.revision), /CAPABILITY_UNAVAILABLE/, operation.type);
+    await assert.rejects(provider.applyTransaction([operation], before.revision), /CAPABILITY_UNAVAILABLE/, operation.type);
+    assert.deepEqual(calls, []);
+  }
+});
+
+test("canonical single-edit readiness never advertises recoverable batches through MCP", async () => {
+  const calls: string[] = [];
+  const original = snapshot("Original");
+  const active = liveState();
+  const provider = new FinalCutCanonicalNativeProvider({
+    live: {
+      ...liveWithoutBackgroundCatalog(),
+      getCapabilities: async () => ({ editor: { projectSelection: true, projectSelectionMode: "headed-only" } }) as never,
+      selectProject: async () => { throw new Error("unexpected selection"); },
+    },
+    native: {
+      renameSelectedClip: async () => { calls.push("edit"); return { operationId: "edit", undoAvailable: true }; },
+      undo: async () => { calls.push("undo"); return { undone: true, verification: { verified: true } }; },
+    },
+    readSnapshot: async () => structuredClone(original),
+    resolveTarget: Object.assign(async () => { calls.push("resolve"); }, { sourceBindingAvailable: true }),
+    backgroundCatalog: { listProjects: async () => ({ projects: [{ id: active.project!.id, name: active.project!.name, sequences: [{ id: active.sequence!.id, name: active.sequence!.name }] }], activeProjectId: active.project!.id, activeSequenceId: active.sequence!.id }) },
+  });
+  const session = new FinalCutSessionAdapter({ live: provider });
+  for (const adapter of [provider, session]) {
+    const capabilities = await adapter.getCapabilities();
+    assert.equal(capabilities.editor.timelineWrite, true, "the fixture has full single-edit readiness");
+    assert.equal(capabilities.editor.singleOperationTransactions, true);
+    assert.equal(capabilities.editor.compositeTransactions, false);
+    assert.equal(capabilities.families?.editing.compositeTransactions.available, false);
+  }
+  const runtime = new Runtime(session);
+  const server = createMcpServer(runtime, { processMode: "headed" });
+  const client = new Client({ name: "canonical-batch-capability", version: "1" });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  try {
+    await Promise.all([client.connect(clientTransport), server.connect(serverTransport)]);
+    const inspected = JSON.parse(textFrom(await client.callTool({ name: "editor.inspect", arguments: {} })));
+    assert.equal(inspected.capabilities.editor.compositeTransactions, false);
+    for (const skill of ["filler-removal", "dialogue-normalization"]) {
+      const result = JSON.parse(textFrom(await client.callTool({ name: "skill.inspect", arguments: { skill } })));
+      assert.equal(result.availability.available, false);
+      assert.ok(result.availability.missingRequirements.some((missing: { name: string }) => missing.name === "compositeTransactions"));
+    }
+    const before = await provider.readProject();
+    const operation = { type: "rename-clip" as const, clipId: before.timeline.clips[0]!.id, name: "Renamed" };
+    for (const operations of [[], [operation, { ...operation, name: "Again" }]]) {
+      await assert.rejects(provider.previewTransaction(operations, before.revision), /CAPABILITY_UNAVAILABLE/);
+      await assert.rejects(provider.applyTransaction(operations, before.revision), /CAPABILITY_UNAVAILABLE/);
+      await assert.rejects(runtime.previewEdit({ baseRevision: before.revision, operations }), operations.length ? /CAPABILITY_UNAVAILABLE/ : /INVALID_OPERATION/);
+    }
+    assert.equal(canonicalSnapshotDigest(await provider.readProject()), canonicalSnapshotDigest(before));
+    assert.deepEqual(calls, []);
+  } finally {
+    await client.close();
+    await server.close();
+  }
+});
+
 test("production canonical resolver reports source binding unavailable", () => {
   const resolver = createFinalCutNativeTargetResolver({
     searchMedia: async () => [],
@@ -2828,7 +2939,7 @@ test("production canonical resolver reports source binding unavailable", () => {
 });
 
 test("canonical source binding is enabled only for an explicitly capable nonselecting provider", async () => {
-  const occurrence = { handle: "occurrence-handle", mediaHandle: "media-handle", name: "Original", identity: "native-1", sourceIdentity: "browser-source-1", start: "0/24", duration: "96/24", sequenceId: "final-cut:sequence:sequence-1" };
+  const occurrence = { observedSource: originalObservation(), handle: "occurrence-handle", mediaHandle: "media-handle", name: "Original", identity: "native-1", sourceIdentity: "browser-source-1", start: "0/24", duration: "96/24", sequenceId: "final-cut:sequence:sequence-1" };
   const locate = async () => ({ status: "unique" as const, occurrences: [occurrence] });
   let sourceAvailable = true;
   const native = {
@@ -2837,13 +2948,13 @@ test("canonical source binding is enabled only for an explicitly capable nonsele
     locateOccurrence: locate,
     locateOccurrenceForCanonicalTarget: locate,
     selectOccurrence: async () => ({ target: { kind: "selected-clip", identity: "native-1" } }) as never,
-    inspectSelectedOccurrenceSource: async () => ({ identity: "native-1", source: "/tmp/clip.mov", sourceStartTime: { value: "0", timescale: "1" }, durationTime: { value: "4", timescale: "1" } }),
+    inspectSelectedOccurrenceSource: async () => originalObservation(),
   };
   const project = snapshot("Original");
   project.timeline.clips[0]!.sourceStartTime = { value: "0", timescale: "1" };
   const resolver = createFinalCutNativeTargetResolver(native);
   assert.equal(resolver.sourceBindingAvailable, true);
-  await resolver(project.timeline.clips[0]!, project);
+  await resolver(project.timeline.clips[0]!, project, liveState().revision);
   sourceAvailable = false;
   assert.equal(resolver.sourceBindingAvailable, false);
   sourceAvailable = true;
@@ -2852,7 +2963,7 @@ test("canonical source binding is enabled only for an explicitly capable nonsele
   const { selectOccurrence: _removedSelector, ...withoutSelector } = native;
   const unsafe = createFinalCutNativeTargetResolver(withoutSelector);
   assert.equal(unsafe.sourceBindingAvailable, false);
-  await assert.rejects(unsafe(project.timeline.clips[0]!, project), /TARGET_MISMATCH.*selection/i);
+  await assert.rejects(unsafe(project.timeline.clips[0]!, project), /CAPABILITY_UNAVAILABLE.*selection/i);
   const { inspectSelectedOccurrenceSource: _removedInspector, ...withoutInspector } = native;
   assert.equal(createFinalCutNativeTargetResolver(withoutInspector).sourceBindingAvailable, false);
   assert.equal(createFinalCutNativeTargetResolver({ ...native, capabilities: () => ({ timelineOccurrenceSourceBinding: false }) as never }).sourceBindingAvailable, false);
@@ -2881,14 +2992,14 @@ test("independently bound source evidence permits a canonical edit in a determin
   const directory = await mkdtemp(join(tmpdir(), "framekit-source-capable-provider-"));
   const guard = new FileCanonicalRecoveryGuard(join(directory, "pending.json"));
   const calls: string[] = [];
-  const occurrence = { handle: "occurrence-handle", mediaHandle: "media-handle", name: "Original", identity: "native-1", sourceIdentity: "browser-source-1", start: "0/24", duration: "96/24", sequenceId: "final-cut:sequence:sequence-1" };
+  const occurrence = { observedSource: originalObservation(), handle: "occurrence-handle", mediaHandle: "media-handle", name: "Original", identity: "native-1", sourceIdentity: "browser-source-1", start: "0/24", duration: "96/24", sequenceId: "final-cut:sequence:sequence-1" };
   const native = {
     capabilities: () => ({ timelineOccurrenceSourceBinding: true }) as never,
     searchMedia: async () => [{ handle: "media-handle", name: "clip.mov", sourceIdentity: "browser-source-1", source: "/tmp/clip.mov" }],
     locateOccurrence: async () => ({ status: "unique" as const, occurrences: [occurrence] }),
     locateOccurrenceForCanonicalTarget: async () => ({ status: "unique" as const, occurrences: [occurrence] }),
     selectOccurrence: async () => ({ target: { kind: "selected-clip", identity: "native-1" } }) as never,
-    inspectSelectedOccurrenceSource: async () => ({ identity: "native-1", source: "/tmp/clip.mov", sourceStartTime: { value: "0", timescale: "1" }, durationTime: { value: "4", timescale: "1" } }),
+    inspectSelectedOccurrenceSource: async () => originalObservation(),
   };
   const resolver = createFinalCutNativeTargetResolver(native);
   const snapshots = [snapshot("Original"), snapshot("Original"), snapshot("Renamed")];
@@ -2927,8 +3038,8 @@ test("canonical resolver binds the observed Browser source to the snapshot sourc
       },
       selectOccurrence: async () => ({ target: { kind: "selected-clip", identity: "native-1" } }) as never,
     };
-    const project = snapshot("Original");
-    const resolve = () => createFinalCutNativeTargetResolver(native)(project.timeline.clips[0]!, project);
+    const project = sourceSnapshot();
+    const resolve = () => fixtureResolver(native)(project.timeline.clips[0]!, project);
     if (source === "file:///tmp/clip.mov") {
       await resolve();
       assert.equal(locateCalls, 1);
@@ -2976,8 +3087,8 @@ test("canonical resolver distinguishes equal names only with complete exact sour
       },
       selectOccurrence: async () => ({ target: { kind: "selected-clip", identity: "native-1" } }) as never,
     };
-    const project = snapshot("Original");
-    const resolve = () => createFinalCutNativeTargetResolver(native)(project.timeline.clips[0]!, project);
+    const project = sourceSnapshot();
+    const resolve = () => fixtureResolver(native)(project.timeline.clips[0]!, project);
     if (alternate === "/other/clip.mov") {
       await resolve();
       assert.deepEqual(locatedHandles, ["expected"]);
@@ -3266,7 +3377,7 @@ test("canonical resolver rejects overlapping same-source occurrences before disc
 });
 
 test("canonical resolver permits adjacent repeated source occurrences", async () => {
-  const project = snapshot("Original");
+  const project = sourceSnapshot();
   const target = project.timeline.clips[0]!;
   project.timeline.clips.push({ ...target, id: "adjacent", startTime: { value: "192", timescale: "48" }, durationTime: { value: "96", timescale: "24" } });
   const selected: string[] = [];
@@ -3274,11 +3385,11 @@ test("canonical resolver permits adjacent repeated source occurrences", async ()
     searchMedia: async () => [{ handle: "media", name: "clip.mov", sourceIdentity: "source", source: "/tmp/clip.mov" }],
     locateOccurrence: async () => ({ status: "ambiguous" as const, occurrences: [
       { handle: "occ", mediaHandle: "media", name: "Original", identity: "item", sourceIdentity: "source", start: "0/24", duration: "96/24", sequenceId: project.timeline.id },
-      { handle: "occ-2", mediaHandle: "media", name: "Original", identity: "item-2", sourceIdentity: "source", start: "96/24", duration: "96/24", sequenceId: project.timeline.id },
+      { handle: "occ-2", observedSource: originalObservation("item-2", "adjacent"), mediaHandle: "media", name: "Original", identity: "item-2", sourceIdentity: "source", start: "96/24", duration: "96/24", sequenceId: project.timeline.id },
     ] }),
     selectOccurrence: async (handle: string) => { selected.push(handle); return { target: { kind: "selected-clip", identity: "item" } } as never; },
   };
-  await createFinalCutNativeTargetResolver(native)(target, project);
+  await fixtureResolver(native, originalObservation("item"))(target, project);
   assert.deepEqual(selected, ["occ"]);
 });
 
@@ -3330,7 +3441,7 @@ test("ripple source observation preserves checkpoint when discovery may dispatch
 });
 
 test("canonical resolver rejects unrecorded overlapping native occurrences before selection", async () => {
-  const project = snapshot("Original");
+  const project = sourceSnapshot();
   const selected: string[] = [];
   const candidate = { handle: "first", mediaHandle: "media", name: "Original", identity: "item", sourceIdentity: "source", start: "0/24", duration: "96/24", sequenceId: project.timeline.id };
   const native = {
@@ -3338,12 +3449,12 @@ test("canonical resolver rejects unrecorded overlapping native occurrences befor
     locateOccurrence: async () => ({ status: "ambiguous" as const, occurrences: [candidate, { ...candidate, handle: "second", identity: "item-2", start: "72/24", duration: "48/24" }] }),
     selectOccurrence: async (handle: string) => { selected.push(handle); return { target: { kind: "selected-clip", identity: "item" } } as never; },
   };
-  await assert.rejects(createFinalCutNativeTargetResolver(native)(project.timeline.clips[0]!, project), /AMBIGUOUS_PROJECT_TARGET.*overlap/i);
+  await assert.rejects(fixtureResolver(native)(project.timeline.clips[0]!, project), /AMBIGUOUS_PROJECT_TARGET.*overlap/i);
   assert.deepEqual(selected, []);
 });
 
 test("canonical resolver rejects a partial scan of repeated source occurrences", async () => {
-  const project = snapshot("Original");
+  const project = sourceSnapshot();
   const target = project.timeline.clips[0]!;
   project.timeline.clips.push({ ...target, id: "second", startTime: { value: "96", timescale: "24" }, durationTime: { value: "48", timescale: "24" } });
   let selected = false;
@@ -3352,13 +3463,13 @@ test("canonical resolver rejects a partial scan of repeated source occurrences",
     locateOccurrence: async () => ({ status: "unique" as const, occurrences: [{ handle: "occ", mediaHandle: "media", name: "Original", identity: "item", sourceIdentity: "source", start: "0/24", duration: "96/24", sequenceId: project.timeline.id }] }),
     selectOccurrence: async () => { selected = true; return { target: { kind: "selected-clip", identity: "item" } } as never; },
   };
-  await assert.rejects(createFinalCutNativeTargetResolver(native)(target, project), /AMBIGUOUS_PROJECT_TARGET.*(incomplete|partial)/i);
+  await assert.rejects(fixtureResolver(native)(target, project), /AMBIGUOUS_PROJECT_TARGET.*(incomplete|partial)/i);
   assert.equal(selected, false);
 });
 
 test("canonical resolver rejects unexpected or displaced repeated native occurrences", async () => {
   for (const mode of ["extra", "displaced"] as const) {
-    const project = snapshot("Original");
+    const project = sourceSnapshot();
     const target = project.timeline.clips[0]!;
     if (mode === "displaced") project.timeline.clips.push({ ...target, id: "second", startTime: { value: "96", timescale: "24" }, durationTime: { value: "48", timescale: "24" } });
     let selected = false;
@@ -3368,7 +3479,181 @@ test("canonical resolver rejects unexpected or displaced repeated native occurre
       locateOccurrence: async () => ({ status: "ambiguous" as const, occurrences: [candidate, { ...candidate, handle: "other", identity: "other", start: "144/24", duration: "48/24" }] }),
       selectOccurrence: async () => { selected = true; return { target: { kind: "selected-clip", identity: "item" } } as never; },
     };
-    await assert.rejects(createFinalCutNativeTargetResolver(native)(target, project), /AMBIGUOUS_PROJECT_TARGET.*(incomplete|inconsistent)/i, mode);
+    await assert.rejects(fixtureResolver(native)(target, project), /AMBIGUOUS_PROJECT_TARGET.*(incomplete|inconsistent)/i, mode);
     assert.equal(selected, false, mode);
+  }
+});
+
+function originalObservation(identity = "native-1", occurrenceId = "final-cut:occurrence:clip-1") {
+  return {
+    identity, occurrenceId,
+    projectId: "final-cut:project:project-1", sequenceId: "final-cut:sequence:sequence-1",
+    revision: { id: "live-revision", sequence: 1 },
+    representation: "original-media" as const, online: true,
+    source: "file:///tmp/clip.mov", sourceStartTime: { value: "0", timescale: "1" },
+    durationTime: { value: "4", timescale: "1" },
+  };
+}
+
+test("canonical discovery and Inspector require independent online original evidence for the live revision", async () => {
+  const project = snapshot("Original");
+  const clip = project.timeline.clips[0]!;
+  clip.sourceStartTime = { value: "0", timescale: "24" };
+  for (const stage of ["discovery", "Inspector"]) {
+    for (const mutation of [
+      { projectId: "other" }, { sequenceId: "other" }, { revision: { id: "source-revision", sequence: 0 } },
+      { revision: { id: "live-revision", sequence: 2 } }, { revision: undefined },
+      { source: "tmp/clip.mov" }, { source: "./tmp/clip.mov" }, { source: "/tmp//clip.mov" },
+      { source: "/other/clip.mov" }, { source: "file:tmp/clip.mov" }, { source: "/tmp/../tmp/clip.mov" },
+      { representation: "proxy-media" }, { online: false }, { online: undefined },
+      { identity: "other" }, { occurrenceId: "different" }, { occurrenceId: undefined },
+      { sourceStartTime: { value: ["0"], timescale: ["1"] } }, { durationTime: { value: 4, timescale: 1 } },
+      { sourceStartTime: { value: "", timescale: "1" } }, { durationTime: { value: "8", timescale: "1" } },
+    ]) {
+      const calls: string[] = [];
+      const observation = (where: string) => ({ ...originalObservation(), ...(stage === where ? mutation : {}) }) as ReturnType<typeof originalObservation>;
+      const native = {
+        capabilities: () => ({ timelineOccurrenceSourceBinding: true }) as never,
+        searchMedia: async () => [{ handle: "media", name: "clip.mov", sourceIdentity: "source", source: "/tmp/clip.mov" }],
+        locateOccurrence: async () => { throw new Error("must not use selecting discovery"); },
+        locateOccurrenceForCanonicalTarget: async () => ({ status: "unique" as const, occurrences: [{
+          handle: "occ", mediaHandle: "media", identity: "native-1", sourceIdentity: "source", name: "Original",
+          start: "0/24", duration: "96/24", sequenceId: project.timeline.id, observedSource: observation("discovery"),
+        }] }),
+        selectOccurrence: async () => { calls.push("select"); return { target: { kind: "selected-clip", identity: "native-1" } } as never; },
+        inspectSelectedOccurrenceSource: async () => { calls.push("inspect"); return observation("Inspector"); },
+      };
+      const resolver = createFinalCutNativeTargetResolver(native);
+      await assert.rejects(resolver(clip, project, liveState().revision), /TARGET_MISMATCH/, stage + JSON.stringify(mutation));
+      assert.deepEqual(calls, stage === "discovery" ? [] : ["select", "inspect"]);
+    }
+  }
+});
+
+test("canonical discovery rejects contradictory repeated-source observations before selection", async () => {
+  const project = snapshot("Original");
+  const clip = project.timeline.clips[0]!;
+  clip.sourceStartTime = { value: "0", timescale: "24" };
+  project.timeline.clips.push({ ...clip, id: "second", startTime: { value: "96", timescale: "24" } });
+  for (const mutation of [
+    { handle: "first" }, { identity: "native-1" }, { nativeIdentity: "native-1" }, { mediaHandle: "other" },
+    { sourceIdentity: "other" }, { sequenceId: "other" }, { revision: "stale" }, { observedSource: undefined },
+    { observedSource: originalObservation("native-2") },
+    { observedSource: { ...originalObservation("native-2", "second"), online: false } },
+  ]) {
+    const first = { handle: "first", mediaHandle: "media", name: "Original", identity: "native-1", sourceIdentity: "source",
+      start: "0/24", duration: "96/24", sequenceId: project.timeline.id, observedSource: originalObservation() };
+    const second = { ...first, handle: "second", identity: "native-2", start: "96/24", observedSource: originalObservation("native-2", "second"), ...mutation };
+    let selected = false;
+    const native = {
+      capabilities: () => ({ timelineOccurrenceSourceBinding: true }) as never,
+      searchMedia: async () => [{ handle: "media", name: "clip.mov", sourceIdentity: "source", source: "/tmp/clip.mov" }],
+      locateOccurrence: async () => { throw new Error("must not select"); },
+      locateOccurrenceForCanonicalTarget: async () => ({ status: "ambiguous" as const, occurrences: [first, second] }),
+      selectOccurrence: async () => { selected = true; return { target: { kind: "selected-clip", identity: "native-1" } } as never; },
+      inspectSelectedOccurrenceSource: async () => originalObservation(),
+    };
+    await assert.rejects(createFinalCutNativeTargetResolver(native)(clip, project, liveState().revision), /AMBIGUOUS_PROJECT_TARGET|TARGET_MISMATCH/, JSON.stringify(mutation));
+    assert.equal(selected, false);
+  }
+});
+
+test("canonical resolver refuses unavailable or selecting discovery before Browser access", async () => {
+  const project = snapshot("Original");
+  const clip = project.timeline.clips[0]!;
+  clip.sourceStartTime = { value: "0", timescale: "24" };
+  for (const missing of ["capabilities", "locateOccurrenceForCanonicalTarget", "inspectSelectedOccurrenceSource", "selectOccurrence", "disabled"]) {
+    const calls: string[] = [];
+    const native = {
+      capabilities: () => ({ timelineOccurrenceSourceBinding: missing !== "disabled" }) as never,
+      searchMedia: async () => { calls.push("search"); return []; },
+      locateOccurrence: async () => { calls.push("selecting"); throw new Error("must not select"); },
+      locateOccurrenceForCanonicalTarget: async () => { calls.push("discovery"); throw new Error("must not locate"); },
+      selectOccurrence: async () => { calls.push("select"); throw new Error("must not select"); },
+      inspectSelectedOccurrenceSource: async () => originalObservation(),
+    };
+    Reflect.deleteProperty(native, missing);
+    await assert.rejects(createFinalCutNativeTargetResolver(native)(clip, project, liveState().revision), /CAPABILITY_UNAVAILABLE/);
+    assert.deepEqual(calls, []);
+  }
+});
+
+test("canonical discovery rejects aliased Browser and snapshot identities before selection", async () => {
+  for (const kind of ["duplicate-media", "duplicate-occurrence", "wrong-occurrence", "source-alias", "handle-alias", "partial-alias"]) {
+    const project = sourceSnapshot();
+    const clip = structuredClone(project.timeline.clips[0]!);
+    if (kind === "duplicate-media") project.media.push({ ...project.media[0]!, source: "/other/clip.mov" });
+    if (kind === "duplicate-occurrence") project.timeline.clips.push({ ...clip });
+    if (kind === "wrong-occurrence") clip.id = "not-in-the-snapshot";
+    const match = { handle: "media", name: "clip.mov", sourceIdentity: "source", source: "/tmp/clip.mov" };
+    const calls: string[] = [];
+    const resolver = fixtureResolver({
+      searchMedia: async () => {
+        calls.push("search");
+        return [match, { ...match, handle: kind === "handle-alias" ? "media" : "other",
+          name: kind === "partial-alias" ? "clip.mov copy" : "clip.mov",
+          sourceIdentity: kind === "handle-alias" ? "other" : "source", source: "/other/clip.mov" }];
+      },
+      locateOccurrence: async () => { calls.push("locate"); throw new Error("unexpected discovery"); },
+    });
+    await assert.rejects(resolver(clip, project), /TARGET_MISMATCH|AMBIGUOUS_PROJECT_TARGET/, kind);
+    assert.deepEqual(calls, kind.endsWith("alias") ? ["search"] : []);
+  }
+});
+
+test("canonical discovery rejects malformed rationals and occurrences outside supplied original bounds", async () => {
+  for (const kind of ["early", "late", "alias", "malformed-bound", "malformed-start", "malformed-duration", "zero-scale"]) {
+    const project = sourceSnapshot();
+    const clip = project.timeline.clips[0]!;
+    const media = project.media[0]!;
+    media.sourceRange = { start: { value: "0", timescale: "1" }, duration: { value: "10", timescale: "1" } };
+    if (kind === "early" || kind === "late") clip.sourceStartTime = { value: kind === "early" ? "-1" : "9", timescale: "1" };
+    if (kind === "malformed-start") clip.sourceStartTime = { value: ["0"], timescale: ["1"] } as never;
+    if (kind === "malformed-duration") clip.durationTime = { value: 4, timescale: 1 } as never;
+    if (kind === "malformed-bound") media.sourceRange.duration.value = ["10"] as never;
+    if (kind === "zero-scale") media.sourceRange.start.timescale = "00";
+    if (kind === "alias") {
+      project.media.push({ ...media, mediaId: "alias" });
+      project.timeline.clips.push({ ...clip, id: "second", mediaId: "alias",
+        startTime: { value: "4", timescale: "1" }, sourceStartTime: { value: "9", timescale: "1" } });
+    }
+    const calls: string[] = [];
+    const resolver = fixtureResolver({
+      searchMedia: async () => { calls.push("search"); return []; },
+      locateOccurrence: async () => { throw new Error("unexpected discovery"); },
+    });
+    await assert.rejects(resolver(clip, project), /TARGET_MISMATCH|AMBIGUOUS_PROJECT_TARGET/, kind);
+    assert.deepEqual(calls, [], kind);
+  }
+});
+
+test("canonical original digests agree across local URL aliases, discovery and Inspector", async () => {
+  const digest = "d".repeat(64);
+  for (const stage of ["consistent", "alias", "separators", "malformed", "missing", "discovery", "Inspector"]) {
+    const project = sourceSnapshot();
+    project.media[0]!.sourceDigest = digest;
+    project.media.push({ ...project.media[0]!, source: stage === "separators" ? "/tmp//clip.mov" : "file:///tmp/clip.mov", mediaId: "alias",
+      sourceDigest: stage === "alias" || stage === "separators" ? "f".repeat(64) : stage === "malformed" ? [digest] as never : digest });
+    const observation = (where: string) => ({
+      ...originalObservation(), sourceDigest: stage === "missing" ? undefined : stage === where ? "f".repeat(64) : digest,
+    });
+    const calls: string[] = [];
+    const resolver = fixtureResolver({
+      searchMedia: async () => {
+        calls.push("search");
+        return [{ handle: "media", name: "clip.mov", sourceIdentity: "source", source: "/tmp/clip.mov" }];
+      },
+      locateOccurrence: async () => ({ status: "unique", occurrences: [{
+        handle: "occ", mediaHandle: "media", identity: "native-1", sourceIdentity: "source", name: "Original",
+        start: "0/24", duration: "96/24", sequenceId: project.timeline.id, observedSource: observation("discovery"),
+      }] }),
+      selectOccurrence: async () => { calls.push("select"); return { target: { kind: "selected-clip", identity: "native-1" } } as never; },
+      inspectSelectedOccurrenceSource: async () => { calls.push("inspect"); return observation("Inspector"); },
+    });
+    const action = resolver(project.timeline.clips[0]!, project);
+    if (stage === "consistent") await action;
+    else await assert.rejects(action, /AMBIGUOUS_PROJECT_TARGET|TARGET_MISMATCH/, stage);
+    assert.deepEqual(calls, stage === "alias" || stage === "malformed" || stage === "separators" ? []
+      : stage === "discovery" || stage === "missing" ? ["search"] : ["search", "select", "inspect"]);
   }
 });

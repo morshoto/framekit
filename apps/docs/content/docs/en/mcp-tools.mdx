@@ -1,13 +1,4546 @@
+{/* Auto-generated from shipped MCP tool schemas and CLI command definitions. Run `pnpm run docs:generate-reference` to update. */}
+
 ## Discover capabilities
 
-Use the MCP client's tool list and each tool's input schema as the current interface reference. Start with `connection.status` for diagnostics, `editor.inspect` for backend capabilities, and `editing.route` for an operation-specific route. A `CAPABILITY_UNAVAILABLE` result means the selected operation is unavailable; it is not permission to infer an alternative capability.
+The shipped Framekit MCP server exposes **171 tools** across 18 groups. Start with `connection.status` for diagnostics, `editor.inspect` for backend capabilities, and `editing.route` for an operation-specific route. A `CAPABILITY_UNAVAILABLE` result means the selected operation is unavailable; it is not permission to infer an alternative capability.
 
-## Common workflows
+See [Headless Editing](/en/docs/headless-editing/), [Final Cut Pro](/en/docs/final-cut-pro/), and [Editing Capabilities](/en/docs/editing-capabilities/) before choosing an operation.
 
-- Headless project tools create, open, inspect, and edit Framekit-owned projects. Inspect the revision and preview before executing changes.
-- Skills use `skill.list`, `skill.inspect`, `skill.preview`, and `skill.execute`. Execute against the selected candidate and exact preview target and revision.
-- Native recovery inspection reports recorded evidence without clearing a checkpoint or proving native quiescence.
+## Tool Groups
 
-Tool availability and input requirements are reported by the running server. See [Headless Editing](/en/docs/headless-editing/) and [Final Cut Pro](/en/docs/final-cut-pro/) before choosing an operation.
+| Group | Count | Tools |
+| --- | --- | --- |
+| Artifacts | 11 | [`artifact.edit`](#artifactedit), [`artifact.edit.diff`](#artifacteditdiff), [`artifact.edit.execute`](#artifacteditexecute), [`artifact.edit.preview`](#artifacteditpreview), [`artifact.edit.undo`](#artifacteditundo), [`artifact.edit.verify`](#artifacteditverify), [`artifact.inspect`](#artifactinspect), [`artifact.publish`](#artifactpublish), [`artifact.publish.execute`](#artifactpublishexecute), [`artifact.publish.preview`](#artifactpublishpreview), [`artifact.publish.status`](#artifactpublishstatus) |
+| Audio | 4 | [`audio.analyze`](#audioanalyze), [`audio.noise.analyze`](#audionoiseanalyze), [`audio.noise.reduce.execute`](#audionoisereduceexecute), [`audio.noise.reduce.preview`](#audionoisereducepreview) |
+| Color | 2 | [`color.correction.execute`](#colorcorrectionexecute), [`color.correction.preview`](#colorcorrectionpreview) |
+| Connection | 2 | [`connection.delivery`](#connectiondelivery), [`connection.status`](#connectionstatus) |
+| Context | 2 | [`context.changes`](#contextchanges), [`context.inspect`](#contextinspect) |
+| Edit | 3 | [`edit.diff`](#editdiff), [`edit.undo`](#editundo), [`edit.verify`](#editverify) |
+| Editing & Routing | 3 | [`editing.duration.plan`](#editingdurationplan), [`editing.intent.resolve`](#editingintentresolve), [`editing.route`](#editingroute) |
+| Editor & Native | 50 | [`editor.assets`](#editorassets), [`editor.inspect`](#editorinspect), [`editor.live.changes`](#editorlivechanges), [`editor.live.inspect`](#editorliveinspect), [`editor.native.blade.execute`](#editornativebladeexecute), [`editor.native.blade.preview`](#editornativebladepreview), [`editor.native.delete-range.execute`](#editornativedelete-rangeexecute), [`editor.native.delete-range.preview`](#editornativedelete-rangepreview), [`editor.native.disposable.execute`](#editornativedisposableexecute), [`editor.native.disposable.preview`](#editornativedisposablepreview), [`editor.native.disposable.undo`](#editornativedisposableundo), [`editor.native.edit`](#editornativeedit), [`editor.native.focus`](#editornativefocus), [`editor.native.handoff.readiness`](#editornativehandoffreadiness), [`editor.native.inspect`](#editornativeinspect), [`editor.native.mask.execute`](#editornativemaskexecute), [`editor.native.mask.preview`](#editornativemaskpreview), [`editor.native.media.append.execute`](#editornativemediaappendexecute), [`editor.native.media.append.preview`](#editornativemediaappendpreview), [`editor.native.media.append.selected.execute`](#editornativemediaappendselectedexecute), [`editor.native.media.append.selected.preview`](#editornativemediaappendselectedpreview), [`editor.native.media.directory.execute`](#editornativemediadirectoryexecute), [`editor.native.media.directory.preview`](#editornativemediadirectorypreview), [`editor.native.media.import`](#editornativemediaimport), [`editor.native.media.insert.execute`](#editornativemediainsertexecute), [`editor.native.media.insert.preview`](#editornativemediainsertpreview), [`editor.native.media.search`](#editornativemediasearch), [`editor.native.media.select`](#editornativemediaselect), [`editor.native.media.target`](#editornativemediatarget), [`editor.native.operation.cancel`](#editornativeoperationcancel), [`editor.native.operation.retry`](#editornativeoperationretry), [`editor.native.operation.status`](#editornativeoperationstatus), [`editor.native.operation.submit`](#editornativeoperationsubmit), [`editor.native.picture-in-picture.execute`](#editornativepicture-in-pictureexecute), [`editor.native.picture-in-picture.preview`](#editornativepicture-in-picturepreview), [`editor.native.recovery.evidence.inspect`](#editornativerecoveryevidenceinspect), [`editor.native.recovery.inspect`](#editornativerecoveryinspect), [`editor.native.recovery.preview`](#editornativerecoverypreview), [`editor.native.timeline.locate`](#editornativetimelinelocate), [`editor.native.title.add.execute`](#editornativetitleaddexecute), [`editor.native.title.add.preview`](#editornativetitleaddpreview), [`editor.native.transition.add.execute`](#editornativetransitionaddexecute), [`editor.native.transition.add.preview`](#editornativetransitionaddpreview), [`editor.native.transition.search`](#editornativetransitionsearch), [`editor.native.trim-to-duration.execute`](#editornativetrim-to-durationexecute), [`editor.native.trim-to-duration.preview`](#editornativetrim-to-durationpreview), [`editor.native.undo`](#editornativeundo), [`editor.timeline.edit`](#editortimelineedit), [`editor.timeline.edit.execute`](#editortimelineeditexecute), [`editor.timeline.edit.preview`](#editortimelineeditpreview) |
+| Headless Projects | 50 | [`headless.analysis.pin`](#headlessanalysispin), [`headless.analysis.review-speech`](#headlessanalysisreview-speech), [`headless.brief.accept`](#headlessbriefaccept), [`headless.brief.create`](#headlessbriefcreate), [`headless.brief.inspect`](#headlessbriefinspect), [`headless.brief.inspect-render`](#headlessbriefinspect-render), [`headless.brief.inspect-timeline-coverage`](#headlessbriefinspect-timeline-coverage), [`headless.brief.plan-scenes`](#headlessbriefplan-scenes), [`headless.brief.preview-render-correction`](#headlessbriefpreview-render-correction), [`headless.brief.revise`](#headlessbriefrevise), [`headless.brief.storyboard`](#headlessbriefstoryboard), [`headless.decision.approved-execute-captions`](#headlessdecisionapproved-execute-captions), [`headless.decision.approved-execute-cut`](#headlessdecisionapproved-execute-cut), [`headless.decision.approved-execute-music`](#headlessdecisionapproved-execute-music), [`headless.decision.approved-preview-captions`](#headlessdecisionapproved-preview-captions), [`headless.decision.approved-preview-cut`](#headlessdecisionapproved-preview-cut), [`headless.decision.approved-preview-music`](#headlessdecisionapproved-preview-music), [`headless.decision.plan`](#headlessdecisionplan), [`headless.decision.preview-captions`](#headlessdecisionpreview-captions), [`headless.decision.preview-cut`](#headlessdecisionpreview-cut), [`headless.decision.preview-music`](#headlessdecisionpreview-music), [`headless.edit-json.execute`](#headlessedit-jsonexecute), [`headless.edit-json.preview`](#headlessedit-jsonpreview), [`headless.edit.approved-execute`](#headlesseditapproved-execute), [`headless.edit.approved-preview`](#headlesseditapproved-preview), [`headless.edit.execute`](#headlesseditexecute), [`headless.edit.preview`](#headlesseditpreview), [`headless.edit.undo`](#headlesseditundo), [`headless.evidence.begin`](#headlessevidencebegin), [`headless.evidence.inspect`](#headlessevidenceinspect), [`headless.fcpxml.export`](#headlessfcpxmlexport), [`headless.feedback.preview`](#headlessfeedbackpreview), [`headless.media.register`](#headlessmediaregister), [`headless.media.search`](#headlessmediasearch), [`headless.memory.forget`](#headlessmemoryforget), [`headless.memory.inspect`](#headlessmemoryinspect), [`headless.memory.plan`](#headlessmemoryplan), [`headless.memory.record`](#headlessmemoryrecord), [`headless.project.create`](#headlessprojectcreate), [`headless.project.inspect`](#headlessprojectinspect), [`headless.project.list`](#headlessprojectlist), [`headless.project.open`](#headlessprojectopen), [`headless.render`](#headlessrender), [`headless.render.frames`](#headlessrenderframes), [`headless.render.inspect`](#headlessrenderinspect), [`headless.render.reverify`](#headlessrenderreverify), [`headless.rough-cut.execute`](#headlessrough-cutexecute), [`headless.rough-cut.preview`](#headlessrough-cutpreview), [`headless.scene.preview`](#headlessscenepreview), [`headless.scene.query`](#headlessscenequery) |
+| Media | 4 | [`media.index`](#mediaindex), [`media.inspect`](#mediainspect), [`media.search`](#mediasearch), [`media.understand`](#mediaunderstand) |
+| Music | 3 | [`music.add`](#musicadd), [`music.add.execute`](#musicaddexecute), [`music.add.preview`](#musicaddpreview) |
+| Project | 3 | [`project.inspect`](#projectinspect), [`project.list`](#projectlist), [`project.select`](#projectselect) |
+| Rough Cut | 3 | [`rough-cut.construction.plan`](#rough-cutconstructionplan), [`rough-cut.construction.preview`](#rough-cutconstructionpreview), [`rough-cut.plan`](#rough-cutplan) |
+| Editing Sessions | 12 | [`session.create`](#sessioncreate), [`session.edit.execute`](#sessioneditexecute), [`session.edit.preview`](#sessioneditpreview), [`session.inspect`](#sessioninspect), [`session.materialize.execute`](#sessionmaterializeexecute), [`session.materialize.preview`](#sessionmaterializepreview), [`session.materialize.resync`](#sessionmaterializeresync), [`session.materialize.retry`](#sessionmaterializeretry), [`session.materialize.status`](#sessionmaterializestatus), [`session.observe`](#sessionobserve), [`session.reconcile`](#sessionreconcile), [`session.status`](#sessionstatus) |
+| Skills | 4 | [`skill.execute`](#skillexecute), [`skill.inspect`](#skillinspect), [`skill.list`](#skilllist), [`skill.preview`](#skillpreview) |
+| Speech | 3 | [`speech.analyze`](#speechanalyze), [`speech.filler.remove.execute`](#speechfillerremoveexecute), [`speech.filler.remove.preview`](#speechfillerremovepreview) |
+| Timeline | 11 | [`timeline.changes`](#timelinechanges), [`timeline.edit`](#timelineedit), [`timeline.edit.execute`](#timelineeditexecute), [`timeline.edit.preview`](#timelineeditpreview), [`timeline.export`](#timelineexport), [`timeline.frame.capture`](#timelineframecapture), [`timeline.inspect`](#timelineinspect), [`timeline.mask.add.execute`](#timelinemaskaddexecute), [`timeline.mask.add.preview`](#timelinemaskaddpreview), [`timeline.publish.new-project`](#timelinepublishnew-project), [`timeline.semantic.inspect`](#timelinesemanticinspect) |
+| Visual Analysis | 1 | [`visual.analyze`](#visualanalyze) |
 
-Compare workflows and their evidence limits in [Editing Capabilities](/en/docs/editing-capabilities/).
+## Artifacts
+
+### `artifact.edit`
+
+Edit the identified managed FCPXML artifact in the background and return its artifact target, new revision, read-after-write, and diff.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `clipId` | `string` | no | — |
+| `name` | `string` | no | — |
+| `baseRevision` | `object` | yes | — |
+| `artifactPath` | `string` | yes | — |
+| `verification` | `object` | no | — |
+| `duration` | `number` | no | — |
+| `durationTime` | `object` | no | — |
+| `gainDb` | `number` | no | — |
+| `range` | `object` | no | — |
+| `reductionDb` | `number` | no | — |
+| `correction` | `object` | no | — |
+| `timelineId` | `string` | no | — |
+| `reason` | `string` | no | — |
+| `marker` | `object` | no | — |
+
+```json
+{
+  "tool": "artifact.edit",
+  "arguments": {
+    "type": "rename-clip",
+    "clipId": "<clipId>",
+    "name": "<name>",
+    "baseRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "artifactPath": "<artifactPath>"
+  }
+}
+```
+
+### `artifact.edit.diff`
+
+Read the deterministic diff for a background FCPXML artifact transaction.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `artifactPath` | `string` | yes | — |
+| `transactionId` | `string` | yes | — |
+
+```json
+{
+  "tool": "artifact.edit.diff",
+  "arguments": {
+    "artifactPath": "<artifactPath>",
+    "transactionId": "<transactionId>"
+  }
+}
+```
+
+### `artifact.edit.execute`
+
+Execute one short-lived background artifact edit preview token exactly once and verify the FCPXML artifact transaction.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `previewToken` | `string` | yes | — |
+
+```json
+{
+  "tool": "artifact.edit.execute",
+  "arguments": {
+    "previewToken": "<previewToken>"
+  }
+}
+```
+
+### `artifact.edit.preview`
+
+Validate and preview an ordered background FCPXML artifact edit without mutating it or the open Final Cut timeline.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `artifactPath` | `string` | yes | — |
+| `baseRevision` | `object` | yes | — |
+| `operations` | `object[]` | yes | — |
+| `verification` | `object` | no | — |
+
+```json
+{
+  "tool": "artifact.edit.preview",
+  "arguments": {
+    "artifactPath": "<artifactPath>",
+    "baseRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "operations": [
+      {
+        "type": "rename-clip",
+        "clipId": "<clipId>",
+        "name": "<name>"
+      }
+    ]
+  }
+}
+```
+
+### `artifact.edit.undo`
+
+Restore a background FCPXML artifact transaction without changing the open Final Cut timeline.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `artifactPath` | `string` | yes | — |
+| `transactionId` | `string` | yes | — |
+
+```json
+{
+  "tool": "artifact.edit.undo",
+  "arguments": {
+    "artifactPath": "<artifactPath>",
+    "transactionId": "<transactionId>"
+  }
+}
+```
+
+### `artifact.edit.verify`
+
+Read verification checks for a background FCPXML artifact transaction.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `artifactPath` | `string` | yes | — |
+| `transactionId` | `string` | yes | — |
+
+```json
+{
+  "tool": "artifact.edit.verify",
+  "arguments": {
+    "artifactPath": "<artifactPath>",
+    "transactionId": "<transactionId>"
+  }
+}
+```
+
+### `artifact.inspect`
+
+Identify the managed FCPXML artifact used by the background artifact.edit and artifact.publish workflows.
+
+No input parameters.
+
+```json
+{
+  "tool": "artifact.inspect",
+  "arguments": {}
+}
+```
+
+### `artifact.publish`
+
+Experimental direct import; explicitly confirm both creation and headed readback for this artifact. Dispatch alone does not prove project creation.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `artifactPath` | `string` | yes | — |
+| `targetLibraryPath` | `string` | yes | — |
+| `transactionId` | `string` | yes | — |
+| `confirm` | `boolean` | yes | — |
+| `confirmVerification` | `boolean` | no | — |
+
+```json
+{
+  "tool": "artifact.publish",
+  "arguments": {
+    "artifactPath": "<artifactPath>",
+    "targetLibraryPath": "<targetLibraryPath>",
+    "transactionId": "<transactionId>",
+    "confirm": false
+  }
+}
+```
+
+### `artifact.publish.execute`
+
+Dispatch a prepared native handoff with confirm=true. Dispatch does not prove project creation. With a retained reservation, never retry import. Only nextAction=confirm-verification permits separate headed readback with confirmVerification=true.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `jobId` | `string` | yes | — |
+| `confirm` | `true` | yes | — |
+| `confirmVerification` | `boolean` | no | — |
+| `resume` | `object` | no | Copy resume from the approved headless artifact.publish.preview. Inspect this exact job without connecting or importing. |
+
+```json
+{
+  "tool": "artifact.publish.execute",
+  "arguments": {
+    "jobId": "<jobId>",
+    "confirm": true
+  }
+}
+```
+
+Redacted delivery metadata examples. Recheck all prerequisites and obtain fresh approval before a corrected retry. If dispatch is unknown or acknowledged, inspect status without importing again. Only confirm-verification permits separately approved readback of the same job.
+
+```json
+[
+  {
+    "_meta": {
+      "framekit/delivery": {
+        "jobId": "publish-job-example",
+        "phase": "preflight",
+        "dispatchCertainty": "not-sent",
+        "nextAction": "correct-and-reapprove",
+        "retryScope": "same-job-after-gates",
+        "verificationRequired": false
+      }
+    }
+  },
+  {
+    "_meta": {
+      "framekit/delivery": {
+        "jobId": "publish-job-example",
+        "phase": "dialog",
+        "dispatchCertainty": "unknown",
+        "nextAction": "inspect",
+        "retryScope": "observation-only",
+        "verificationRequired": true
+      }
+    }
+  },
+  {
+    "_meta": {
+      "framekit/delivery": {
+        "jobId": "publish-job-example",
+        "phase": "opening",
+        "dispatchCertainty": "acknowledged",
+        "nextAction": "inspect",
+        "retryScope": "observation-only",
+        "verificationRequired": true
+      }
+    }
+  },
+  {
+    "_meta": {
+      "framekit/delivery": {
+        "jobId": "publish-job-example",
+        "phase": "verification",
+        "dispatchCertainty": "acknowledged",
+        "nextAction": "confirm-verification",
+        "retryScope": "observation-only",
+        "verificationRequired": true
+      }
+    }
+  }
+]
+```
+
+### `artifact.publish.preview`
+
+Prepare an experimental, opt-in native handoff from a verified artifact without opening Final Cut.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `artifactPath` | `string` | yes | — |
+| `targetLibraryPath` | `string` | yes | — |
+| `transactionId` | `string` | no | — |
+| `headlessExecutionId` | `string` | no | — |
+
+```json
+{
+  "tool": "artifact.publish.preview",
+  "arguments": {
+    "artifactPath": "<artifactPath>",
+    "targetLibraryPath": "<targetLibraryPath>"
+  }
+}
+```
+
+### `artifact.publish.status`
+
+Read publish state without opening Final Cut or retrying. For nextAction=inspect, use editor.native.recovery.evidence.inspect and retain the reservation. Restart does not transfer verification ownership.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `jobId` | `string` | yes | — |
+
+```json
+{
+  "tool": "artifact.publish.status",
+  "arguments": {
+    "jobId": "<jobId>"
+  }
+}
+```
+
+## Audio
+
+### `audio.analyze`
+
+Analyze loudness, true peak, and silence for one media item or source range in the editor or a named headless project.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `mediaId` | `string` | yes | — |
+| `range` | `object` | no | — |
+| `projectId` | `string` | no | — |
+
+```json
+{
+  "tool": "audio.analyze",
+  "arguments": {
+    "mediaId": "<mediaId>"
+  }
+}
+```
+
+### `audio.noise.analyze`
+
+Analyze unwanted background noise for one media item when a noise analyzer is configured.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `mediaId` | `string` | yes | — |
+| `range` | `object` | no | — |
+
+```json
+{
+  "tool": "audio.noise.analyze",
+  "arguments": {
+    "mediaId": "<mediaId>"
+  }
+}
+```
+
+### `audio.noise.reduce.execute`
+
+Execute one previewed noise-reduction adjustment and return post-write measurement verification and rollback state.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `previewToken` | `string` | yes | — |
+
+```json
+{
+  "tool": "audio.noise.reduce.execute",
+  "arguments": {
+    "previewToken": "<previewToken>"
+  }
+}
+```
+
+### `audio.noise.reduce.preview`
+
+Preview a bounded noise-reduction adjustment and its affected ranges without mutating the editor.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `mediaId` | `string` | yes | — |
+| `occurrenceId` | `string` | yes | — |
+| `baseRevision` | `object` | yes | — |
+| `noiseThresholdDb` | `number` | yes | — |
+| `maxReductionDb` | `number` | yes | — |
+| `minConfidence` | `number` | yes | — |
+
+```json
+{
+  "tool": "audio.noise.reduce.preview",
+  "arguments": {
+    "mediaId": "<mediaId>",
+    "occurrenceId": "<occurrenceId>",
+    "baseRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "noiseThresholdDb": 0,
+    "maxReductionDb": 1,
+    "minConfidence": 0
+  }
+}
+```
+
+## Color
+
+### `color.correction.execute`
+
+Execute one previewed basic color correction and return the target verification, diff, and rollback state.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `previewToken` | `string` | yes | — |
+
+```json
+{
+  "tool": "color.correction.execute",
+  "arguments": {
+    "previewToken": "<previewToken>"
+  }
+}
+```
+
+### `color.correction.preview`
+
+Preview a clip-scoped basic color correction with before/after values without mutating the editor.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `clipId` | `string` | yes | — |
+| `baseRevision` | `object` | yes | — |
+| `preset` | `"neutral" \| "warm" \| "cool" \| "high-contrast"` | no | — |
+| `exposure` | `number` | no | — |
+| `contrast` | `number` | no | — |
+| `saturation` | `number` | no | — |
+| `temperature` | `number` | no | — |
+| `tint` | `number` | no | — |
+
+```json
+{
+  "tool": "color.correction.preview",
+  "arguments": {
+    "clipId": "<clipId>",
+    "baseRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    }
+  }
+}
+```
+
+## Connection
+
+### `connection.delivery`
+
+Inspect delivery with \{\} before connecting. Offer automatic Final Cut opening and verification, local MP4 with FCPXML, or MP4 alone when asked to choose. Change or reset the preference only on request. Never launches, imports, grants approval or changes focus.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `action` | `"inspect" \| "change" \| "reset"` | no | — |
+| `destination` | `string \| "final-cut" \| "mp4-fcpxml" \| "mp4"` | no | — |
+| `projectDestination` | `string` | no | Pass the current project's destination setting when present. |
+| `remember` | `boolean` | no | Persist only when explicitly requested. Otherwise change this session only. |
+
+```json
+{
+  "tool": "connection.delivery",
+  "arguments": {}
+}
+```
+
+Inspect before connecting for new deliveries. Explicit requests override the supplied project setting, then session, saved preference and detection. These calls remember a choice, override it once and reset it. Launch and import require separate approval.
+
+```json
+{
+  "tool": "connection.delivery",
+  "arguments": {
+    "action": "change",
+    "destination": "final-cut",
+    "remember": true
+  }
+}
+```
+
+```json
+{
+  "tool": "connection.delivery",
+  "arguments": {
+    "destination": "mp4",
+    "projectDestination": "mp4-fcpxml"
+  }
+}
+```
+
+```json
+{
+  "tool": "connection.delivery",
+  "arguments": {
+    "action": "reset"
+  }
+}
+```
+
+### `connection.status`
+
+Use runtimeOnly:true alone for server build, renderer, signal analysis, image sharing and semantic providers without connecting. Configured services may fail on individual media. For local MP4 and optional FCPXML pass workflow:\{\}. For Final Cut check operation=createFreshProject and targetLibraryPath before separate approval. Pass resume alone for saved jobs.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `runtimeOnly` | `true` | no | — |
+| `workflow` | `object` | no | Request advisory workflowCapabilities. Pass \{\} for discovery or supply project, revision, render, FCPXML, and passive job inputs. Never grants approval. |
+| `operation` | `"createFreshProject"` | no | Check fresh project delivery before preparing an artifact. |
+| `targetLibraryPath` | `string` | no | New absolute .fcpbundle destination for createFreshProject. Omit for unknown eligibility. |
+| `confirmLaunch` | `true` | no | Only after explicit approval to open stopped Final Cut Pro. Pass createFreshProject and targetLibraryPath alone with this flag. Never authorizes import. |
+| `resume` | `object` | no | Copy resume from the approved headless artifact.publish.preview. Inspect this exact job without connecting or importing. |
+
+```json
+{
+  "tool": "connection.status",
+  "arguments": {
+    "runtimeOnly": true
+  }
+}
+```
+
+## Context
+
+### `context.changes`
+
+Read incremental timeline, live-state, and native-asset changes after a context revision.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `cursor` | `object` | no | — |
+| `revision` | `object` | no | — |
+| `sequence` | `integer` | no | — |
+| `waitMs` | `integer` | no | — |
+
+```json
+{
+  "tool": "context.changes",
+  "arguments": {}
+}
+```
+
+### `context.inspect`
+
+Read editing context passively, or explicitly confirm a headed read for the expected project and sequence.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `confirmHeadedRead` | `boolean` | no | — |
+| `expectedTarget` | `object` | no | — |
+
+```json
+{
+  "tool": "context.inspect",
+  "arguments": {}
+}
+```
+
+## Edit
+
+### `edit.diff`
+
+Read the deterministic diff for a completed edit transaction.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `transactionId` | `string` | yes | — |
+
+```json
+{
+  "tool": "edit.diff",
+  "arguments": {
+    "transactionId": "<transactionId>"
+  }
+}
+```
+
+### `edit.undo`
+
+Restore the pre-edit snapshot for a completed transaction.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `transactionId` | `string` | yes | — |
+
+```json
+{
+  "tool": "edit.undo",
+  "arguments": {
+    "transactionId": "<transactionId>"
+  }
+}
+```
+
+### `edit.verify`
+
+Read verification checks for a completed transaction.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `transactionId` | `string` | yes | — |
+
+```json
+{
+  "tool": "edit.verify",
+  "arguments": {
+    "transactionId": "<transactionId>"
+  }
+}
+```
+
+## Editing & Routing
+
+### `editing.duration.plan`
+
+Plan requested duration against unique footage and return explicit quality-preserving alternatives without editing.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `requestedDurationSeconds` | `number` | yes | — |
+| `footage` | `object[]` | yes | — |
+| `constraint` | `"hard" \| "soft"` | no | — |
+| `permissions` | `object` | no | — |
+| `actualDurationSeconds` | `number` | no | — |
+
+```json
+{
+  "tool": "editing.duration.plan",
+  "arguments": {
+    "requestedDurationSeconds": 1,
+    "footage": [
+      {
+        "id": "<id>",
+        "durationSeconds": 1
+      }
+    ]
+  }
+}
+```
+
+### `editing.intent.resolve`
+
+Map a supported natural-language editing request to one explicit operation without executing it.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `request` | `string` | yes | — |
+
+```json
+{
+  "tool": "editing.intent.resolve",
+  "arguments": {
+    "request": "<request>"
+  }
+}
+```
+
+### `editing.route`
+
+Check capability without executing an edit. For headless timeline.edit supply editType. Stop on unavailable. A headed path or external renderer requires explicit selection.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `operation` | `"project.list" \| "project.select" \| "project.inspect" \| "timeline.inspect" \| "editor.live.inspect" \| "timeline.edit" \| "artifact.edit" \| "timeline.mask.add" \| "editor.native.edit" \| "editor.native.picture-in-picture" \| "timeline.publish.new-project" \| "timeline.export"` | yes | — |
+| `fallback` | `"none" \| "external-renderer"` | no | — |
+| `path` | `"headless" \| "headed"` | no | — |
+| `editType` | `"insert-occurrence" \| "rename-occurrence" \| "trim-occurrence" \| "move-occurrence" \| "split-occurrence" \| "set-gain" \| "set-transform" \| "set-brand-kit" \| "add-brand-logo" \| "remove-occurrence" \| "add-marker" \| "add-title" \| "remove-title" \| "add-transition" \| "remove-transition" \| "rename-clip" \| "trim-clip" \| "reduce-noise" \| "set-color-correction" \| "ripple-delete"` | no | Required for headless timeline.edit. Use the concrete Timeline IR operation type. |
+
+```json
+{
+  "tool": "editing.route",
+  "arguments": {
+    "operation": "project.list"
+  }
+}
+```
+
+## Editor & Native
+
+### `editor.assets`
+
+Search installed transitions, effects, titles, generators, and templates; filesystem discovery is the default and native Browser discovery is explicit.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `query` | `string` | no | — |
+| `kind` | `"transition" \| "effect" \| "title" \| "generator" \| "audio-effect" \| "template"` | no | — |
+| `vendor` | `string` | no | — |
+| `discovery` | `"background" \| "native" \| "all"` | no | — |
+
+```json
+{
+  "tool": "editor.assets",
+  "arguments": {}
+}
+```
+
+### `editor.inspect`
+
+Read editor identity and machine-readable capabilities before selecting an editing path.
+
+No input parameters.
+
+```json
+{
+  "tool": "editor.inspect",
+  "arguments": {}
+}
+```
+
+### `editor.live.changes`
+
+Read live Final Cut timeline change events after a revision; optionally wait for new events.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `sequence` | `integer` | yes | — |
+| `waitMs` | `integer` | no | — |
+
+```json
+{
+  "tool": "editor.live.changes",
+  "arguments": {
+    "sequence": 0
+  }
+}
+```
+
+### `editor.live.inspect`
+
+Read observed live Final Cut state without requiring canonical timeline snapshot capability.
+
+No input parameters.
+
+```json
+{
+  "tool": "editor.live.inspect",
+  "arguments": {}
+}
+```
+
+### `editor.native.blade.execute`
+
+Execute a previously previewed Blade-at-playhead operation in Final Cut Pro.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `previewToken` | `string` | yes | — |
+
+```json
+{
+  "tool": "editor.native.blade.execute",
+  "arguments": {
+    "previewToken": "<previewToken>"
+  }
+}
+```
+
+### `editor.native.blade.preview`
+
+Prepare a short-lived confirmation token for a Blade-at-playhead operation.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `occurrenceHandle` | `string` | yes | — |
+
+```json
+{
+  "tool": "editor.native.blade.preview",
+  "arguments": {
+    "occurrenceHandle": "<occurrenceHandle>"
+  }
+}
+```
+
+### `editor.native.delete-range.execute`
+
+Execute a previously previewed primary-storyline ripple-delete range operation in Final Cut Pro.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `previewToken` | `string` | yes | — |
+
+```json
+{
+  "tool": "editor.native.delete-range.execute",
+  "arguments": {
+    "previewToken": "<previewToken>"
+  }
+}
+```
+
+### `editor.native.delete-range.preview`
+
+Preview a destructive ripple-delete of an explicit rational time range from the Final Cut primary storyline.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `start` | `object` | yes | — |
+| `end` | `object` | yes | — |
+
+```json
+{
+  "tool": "editor.native.delete-range.preview",
+  "arguments": {
+    "start": {
+      "value": "<value>",
+      "timescale": "<timescale>"
+    },
+    "end": {
+      "value": "<value>",
+      "timescale": "<timescale>"
+    }
+  }
+}
+```
+
+### `editor.native.disposable.execute`
+
+Execute a disposable native Final Cut edit and return canonical diff, verification, and rollback state.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `previewToken` | `string` | yes | — |
+
+```json
+{
+  "tool": "editor.native.disposable.execute",
+  "arguments": {
+    "previewToken": "<previewToken>"
+  }
+}
+```
+
+### `editor.native.disposable.preview`
+
+Preview a disposable native Final Cut rename after canonical target, revision, and native preflight checks.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `clipId` | `string` | yes | — |
+| `name` | `string` | yes | — |
+| `baseRevision` | `object` | no | — |
+
+```json
+{
+  "tool": "editor.native.disposable.preview",
+  "arguments": {
+    "clipId": "<clipId>",
+    "name": "<name>"
+  }
+}
+```
+
+### `editor.native.disposable.undo`
+
+Undo a verified disposable native Final Cut edit and verify canonical restoration.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `operationId` | `string` | yes | — |
+
+```json
+{
+  "tool": "editor.native.disposable.undo",
+  "arguments": {
+    "operationId": "<operationId>"
+  }
+}
+```
+
+### `editor.native.edit`
+
+Apply a guarded native Final Cut UI edit to the active selection or playhead.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `type` | `"rename-selected-clip" \| "trim-selected-clip-to-playhead" \| "set-selected-clip-gain" \| "add-marker-at-playhead"` | yes | — |
+| `name` | `string` | no | — |
+| `edge` | `"start" \| "end"` | no | — |
+| `gainDb` | `number` | no | — |
+| `duration` | `number` | no | — |
+
+```json
+{
+  "tool": "editor.native.edit",
+  "arguments": {
+    "type": "rename-selected-clip"
+  }
+}
+```
+
+### `editor.native.focus`
+
+Activate Final Cut Pro and focus its timeline without changing project or timeline content.
+
+No input parameters.
+
+```json
+{
+  "tool": "editor.native.focus",
+  "arguments": {}
+}
+```
+
+### `editor.native.handoff.readiness`
+
+Check createFreshProject for ready, blocked or unknown prerequisites and a next action. Omit inputs for provider readiness or pass resume for passive history. Only verifyCurrentTarget with publishJobId requests live revalidation. Does not launch, activate, import or mutate Final Cut.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `resume` | `object` | no | Copy resume from the approved headless artifact.publish.preview. Inspect this exact job without connecting or importing. |
+| `workflow` | `object` | no | Request advisory workflowCapabilities. Pass \{\} for discovery or supply project, revision, render, FCPXML, and passive job inputs. Never grants approval. |
+| `operation` | `"createFreshProject"` | no | Check fresh project delivery before preparing an artifact. |
+| `targetLibraryPath` | `string` | no | New absolute .fcpbundle destination for createFreshProject. Omit for unknown eligibility. |
+| `verifyCurrentTarget` | `true` | no | — |
+| `publishJobId` | `string` | no | — |
+
+```json
+{
+  "tool": "editor.native.handoff.readiness",
+  "arguments": {}
+}
+```
+
+Pass `workflow: {}` to either readiness tool to discover prerequisites. In `connection.status`, look inside `nativeHandoffReadiness`. These response excerpts show disconnected, partial and ready fixtures. Import covers fresh-project prerequisites. XML validation checks local readback. Approval and execution checks remain separate.
+
+```json
+{
+  "scenario": "disconnected",
+  "workflowCapabilities": {
+    "advisory": true,
+    "operations": {
+      "search": {
+        "status": "unknown",
+        "reason": "projectRequired",
+        "nextAction": "Choose a projectId from headless.project.list."
+      },
+      "planning": {
+        "status": "unknown",
+        "reason": "projectRequired",
+        "nextAction": "Choose a projectId from headless.project.list."
+      },
+      "render": {
+        "status": "unknown",
+        "reason": "projectRequired",
+        "nextAction": "Choose a projectId from headless.project.list."
+      },
+      "xmlGeneration": {
+        "status": "unknown",
+        "reason": "projectRequired",
+        "nextAction": "Choose a projectId from headless.project.list."
+      },
+      "xmlValidation": {
+        "status": "unknown",
+        "reason": "artifactRequired",
+        "nextAction": "Supply an existing .fcpxml artifactPath for local readback."
+      },
+      "import": {
+        "status": "blocked",
+        "reason": "nativeWrites",
+        "nextAction": "Use a headed server with FRAMEKIT_FINAL_CUT_NATIVE_WRITES=1 after authorization, or continue headless editing."
+      },
+      "nativeEditing": {
+        "status": "blocked",
+        "reason": "nativeWrites",
+        "nextAction": "Use a headed server with FRAMEKIT_FINAL_CUT_NATIVE_WRITES=1 after authorization, or continue headless editing."
+      },
+      "recoveryInspection": {
+        "status": "ready",
+        "reason": "passiveEvidence",
+        "nextAction": "Use editor.native.recovery.evidence.inspect."
+      },
+      "jobInspection": {
+        "status": "blocked",
+        "reason": "publisherUnavailable",
+        "nextAction": "Configure a publisher with passive job status."
+      }
+    }
+  }
+}
+```
+
+```json
+{
+  "scenario": "partial",
+  "workflowCapabilities": {
+    "advisory": true,
+    "operations": {
+      "search": {
+        "status": "ready",
+        "reason": "projectSearch",
+        "nextAction": "Use headless.media.search with this projectId and query."
+      },
+      "planning": {
+        "status": "ready",
+        "reason": "usableShots",
+        "nextAction": "Review rough-cut.plan for this project and query."
+      },
+      "render": {
+        "status": "ready",
+        "reason": "renderPreflight",
+        "nextAction": "Review the output path before headless.render."
+      },
+      "xmlGeneration": {
+        "status": "ready",
+        "reason": "compiled",
+        "nextAction": "Review the target before headless.fcpxml.export."
+      },
+      "xmlValidation": {
+        "status": "ready",
+        "reason": "localXmlReadback",
+        "nextAction": "Review the parsed artifact separately from native import."
+      },
+      "import": {
+        "status": "unknown",
+        "reason": "destination",
+        "nextAction": "Provide a new absolute .fcpbundle targetLibraryPath under an existing writable directory."
+      },
+      "nativeEditing": {
+        "status": "ready",
+        "reason": "activeSequence",
+        "nextAction": "Check editing.route for the specific edit and review its preview."
+      },
+      "recoveryInspection": {
+        "status": "ready",
+        "reason": "passiveEvidence",
+        "nextAction": "Use editor.native.recovery.evidence.inspect."
+      },
+      "jobInspection": {
+        "status": "unknown",
+        "reason": "jobIdRequired",
+        "nextAction": "Use artifact.publish.status with the existing jobId."
+      }
+    }
+  }
+}
+```
+
+```json
+{
+  "scenario": "ready",
+  "workflowCapabilities": {
+    "advisory": true,
+    "operations": {
+      "search": {
+        "status": "ready",
+        "reason": "projectSearch",
+        "nextAction": "Use headless.media.search with this projectId and query."
+      },
+      "planning": {
+        "status": "ready",
+        "reason": "usableShots",
+        "nextAction": "Review rough-cut.plan for this project and query."
+      },
+      "render": {
+        "status": "ready",
+        "reason": "renderPreflight",
+        "nextAction": "Review the output path before headless.render."
+      },
+      "xmlGeneration": {
+        "status": "ready",
+        "reason": "compiled",
+        "nextAction": "Review the target before headless.fcpxml.export."
+      },
+      "xmlValidation": {
+        "status": "ready",
+        "reason": "localXmlReadback",
+        "nextAction": "Review the parsed artifact separately from native import."
+      },
+      "import": {
+        "status": "ready",
+        "reason": "freshProjectEligible",
+        "nextAction": "Prepare the approved artifact and review the publish preview before confirmation."
+      },
+      "nativeEditing": {
+        "status": "ready",
+        "reason": "activeSequence",
+        "nextAction": "Check editing.route for the specific edit and review its preview."
+      },
+      "recoveryInspection": {
+        "status": "ready",
+        "reason": "passiveEvidence",
+        "nextAction": "Use editor.native.recovery.evidence.inspect."
+      },
+      "jobInspection": {
+        "status": "ready",
+        "reason": "knownJob",
+        "nextAction": "Read artifact.publish.status without retrying dispatch."
+      }
+    }
+  }
+}
+```
+
+### `editor.native.inspect`
+
+Inspect the active Final Cut selection/playhead before a native UI edit.
+
+No input parameters.
+
+```json
+{
+  "tool": "editor.native.inspect",
+  "arguments": {}
+}
+```
+
+### `editor.native.mask.execute`
+
+Execute a previously previewed native Draw Mask and return readback verification and native Undo state.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `previewToken` | `string` | yes | — |
+
+```json
+{
+  "tool": "editor.native.mask.execute",
+  "arguments": {
+    "previewToken": "<previewToken>"
+  }
+}
+```
+
+### `editor.native.mask.preview`
+
+Preview adding a bounded native Final Cut Draw Mask to one located occurrence without mutating the timeline.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `occurrenceHandle` | `string` | yes | — |
+| `mask` | `object` | yes | — |
+
+```json
+{
+  "tool": "editor.native.mask.preview",
+  "arguments": {
+    "occurrenceHandle": "<occurrenceHandle>",
+    "mask": {
+      "mode": "rectangle",
+      "bounds": {
+        "x": 0,
+        "y": 0,
+        "width": 1,
+        "height": 1
+      }
+    }
+  }
+}
+```
+
+### `editor.native.media.append.execute`
+
+Execute a previously previewed append of selected Final Cut Browser media.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `previewToken` | `string` | yes | — |
+
+```json
+{
+  "tool": "editor.native.media.append.execute",
+  "arguments": {
+    "previewToken": "<previewToken>"
+  }
+}
+```
+
+### `editor.native.media.append.preview`
+
+Preview appending the selected Final Cut Browser media to the end of the active timeline.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `mediaHandle` | `string` | yes | — |
+
+```json
+{
+  "tool": "editor.native.media.append.preview",
+  "arguments": {
+    "mediaHandle": "<mediaHandle>"
+  }
+}
+```
+
+### `editor.native.media.append.selected.execute`
+
+Execute a previously previewed append of the currently selected Final Cut Browser media.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `previewToken` | `string` | yes | — |
+
+```json
+{
+  "tool": "editor.native.media.append.selected.execute",
+  "arguments": {
+    "previewToken": "<previewToken>"
+  }
+}
+```
+
+### `editor.native.media.append.selected.preview`
+
+Preview appending the currently selected Final Cut Browser media to the end of the active timeline.
+
+No input parameters.
+
+```json
+{
+  "tool": "editor.native.media.append.selected.preview",
+  "arguments": {}
+}
+```
+
+### `editor.native.media.directory.execute`
+
+Import every file from a directory preview after explicit confirmation and return per-file stable media handles or failures.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `previewToken` | `string` | yes | — |
+| `confirm` | `true` | yes | — |
+
+```json
+{
+  "tool": "editor.native.media.directory.execute",
+  "arguments": {
+    "previewToken": "<previewToken>",
+    "confirm": true
+  }
+}
+```
+
+### `editor.native.media.directory.preview`
+
+Enumerate supported top-level video files in a local directory without mutating Final Cut and return an expiring import preview.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | `string` | yes | — |
+| `expectedImportTarget` | `object` | no | — |
+
+```json
+{
+  "tool": "editor.native.media.directory.preview",
+  "arguments": {
+    "path": "<path>"
+  }
+}
+```
+
+### `editor.native.media.import`
+
+Import one approved local file. Source-capable Final Cut automation requires expectedImportTarget and the lowercase SHA-256 expectedSourceDigest.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | `string` | yes | — |
+| `expectedImportTarget` | `object` | no | — |
+| `expectedSourceDigest` | `string` | no | — |
+
+```json
+{
+  "tool": "editor.native.media.import",
+  "arguments": {
+    "path": "<path>"
+  }
+}
+```
+
+### `editor.native.media.insert.execute`
+
+Execute a previously previewed insertion of selected Final Cut Browser media at the playhead.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `previewToken` | `string` | yes | — |
+
+```json
+{
+  "tool": "editor.native.media.insert.execute",
+  "arguments": {
+    "previewToken": "<previewToken>"
+  }
+}
+```
+
+### `editor.native.media.insert.preview`
+
+Preview inserting the selected Final Cut Browser media at the current playhead.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `mediaHandle` | `string` | yes | — |
+
+```json
+{
+  "tool": "editor.native.media.insert.preview",
+  "arguments": {
+    "mediaHandle": "<mediaHandle>"
+  }
+}
+```
+
+### `editor.native.media.search`
+
+Search the active Final Cut Browser by literal text and return short-lived media handles; wildcard operators are unsupported.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `query` | `string` | yes | — |
+
+```json
+{
+  "tool": "editor.native.media.search",
+  "arguments": {
+    "query": "<query>"
+  }
+}
+```
+
+### `editor.native.media.select`
+
+Select one live Final Cut Browser media result using its short-lived handle.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `mediaHandle` | `string` | yes | — |
+
+```json
+{
+  "tool": "editor.native.media.select",
+  "arguments": {
+    "mediaHandle": "<mediaHandle>"
+  }
+}
+```
+
+### `editor.native.media.target`
+
+Search Final Cut's Browser and target exactly one timeline occurrence with a deterministic live playhead.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `query` | `string` | yes | — |
+
+```json
+{
+  "tool": "editor.native.media.target",
+  "arguments": {
+    "query": "<query>"
+  }
+}
+```
+
+### `editor.native.operation.cancel`
+
+Cancel a pending native Final Cut operation or report recovery when mutation has already started.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `jobId` | `string` | yes | — |
+
+```json
+{
+  "tool": "editor.native.operation.cancel",
+  "arguments": {
+    "jobId": "<jobId>"
+  }
+}
+```
+
+### `editor.native.operation.retry`
+
+Retry a waiting native Final Cut operation after the required headed session becomes ready.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `jobId` | `string` | yes | — |
+
+```json
+{
+  "tool": "editor.native.operation.retry",
+  "arguments": {
+    "jobId": "<jobId>"
+  }
+}
+```
+
+### `editor.native.operation.status`
+
+Poll a resumable native Final Cut operation for readiness, completion, verification, and restoration evidence.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `jobId` | `string` | yes | — |
+
+```json
+{
+  "tool": "editor.native.operation.status",
+  "arguments": {
+    "jobId": "<jobId>"
+  }
+}
+```
+
+### `editor.native.operation.submit`
+
+Accept a previewed native Final Cut operation as a resumable job without waiting for headed readiness.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `operation` | `"disposable.rename-clip"` | yes | — |
+| `previewToken` | `string` | yes | — |
+| `projectId` | `string` | yes | — |
+| `sequenceId` | `string` | yes | — |
+| `targetIdentity` | `string` | yes | — |
+| `baseRevision` | `object` | yes | — |
+| `idempotencyKey` | `string` | yes | — |
+
+```json
+{
+  "tool": "editor.native.operation.submit",
+  "arguments": {
+    "operation": "disposable.rename-clip",
+    "previewToken": "<previewToken>",
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "targetIdentity": "<targetIdentity>",
+    "baseRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "idempotencyKey": "<idempotencyKey>"
+  }
+}
+```
+
+### `editor.native.picture-in-picture.execute`
+
+Execute a native Final Cut picture-in-picture preview and return transform readback, revision, and Undo verification.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `previewToken` | `string` | yes | — |
+
+```json
+{
+  "tool": "editor.native.picture-in-picture.execute",
+  "arguments": {
+    "previewToken": "<previewToken>"
+  }
+}
+```
+
+### `editor.native.picture-in-picture.preview`
+
+Preview connecting selected Final Cut Browser video to a stable timeline occurrence with verified transform properties.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `mediaHandle` | `string` | yes | — |
+| `anchorOccurrenceHandle` | `string` | yes | — |
+| `start` | `object` | yes | — |
+| `duration` | `object` | yes | — |
+| `position` | `object` | yes | — |
+| `scale` | `number` | yes | — |
+| `crop` | `object` | no | — |
+| `frame` | `object` | no | — |
+
+```json
+{
+  "tool": "editor.native.picture-in-picture.preview",
+  "arguments": {
+    "mediaHandle": "<mediaHandle>",
+    "anchorOccurrenceHandle": "<anchorOccurrenceHandle>",
+    "start": {
+      "value": "<value>",
+      "timescale": "<timescale>"
+    },
+    "duration": {
+      "value": "<value>",
+      "timescale": "<timescale>"
+    },
+    "position": {
+      "x": 0,
+      "y": 0
+    },
+    "scale": 1
+  }
+}
+```
+
+### `editor.native.recovery.evidence.inspect`
+
+Read point-in-time native reservation and sender evidence without changing state or proving receiver quiescence. Recovery eligibility is unavailable.
+
+No input parameters.
+
+```json
+{
+  "tool": "editor.native.recovery.evidence.inspect",
+  "arguments": {}
+}
+```
+
+Offline diagnostics under development. Installed tools do not emit this metadata yet. These examples show retained history and a separate job eligible for approved readback only. Neither authorizes import.
+
+```json
+{
+  "_meta": {
+    "framekit/recoveryDiagnostics": {
+      "records": [
+        {
+          "reservation": "retain",
+          "clearance": "unavailable",
+          "nextAction": "inspect",
+          "record": "search-v2",
+          "kind": "native.searchmedia",
+          "version": 2,
+          "source": "reservation-and-boot-chronology",
+          "observation": "The reservation predates boot and contains no executable query. Original volatile work cannot survive continuously across boot. Restored requests and prior focus or Return effects remain unknown.",
+          "recordedInvocation": "unknown",
+          "historicalOutcome": "unknown",
+          "missingEvidence": [
+            "original-request-and-focus-trace",
+            "receiver-terminality",
+            "restored-writer-exclusion",
+            "independent-target-outcome"
+          ]
+        },
+        {
+          "reservation": "retain",
+          "clearance": "unavailable",
+          "nextAction": "inspect",
+          "record": "publish-v3",
+          "kind": "native.publish",
+          "version": 3,
+          "source": "saved-execute-matched-source-and-simulation",
+          "code": "matched-active-sequence-failure",
+          "observation": "Saved execute response and matched source indicate ACTIVE_SEQUENCE_UNAVAILABLE before delivery. Historical simulation observed zero document opens. A stale writer could overwrite a later attempt. No overwrite was established here.",
+          "recordedInvocation": "failed-before-document-open",
+          "historicalOutcome": "ambiguous-dispatch",
+          "missingEvidence": [
+            "authenticated-dispatch-history",
+            "independent-target-outcome",
+            "receiver-terminality",
+            "legacy-writer-exclusion"
+          ]
+        }
+      ],
+      "newOperation": {
+        "status": "blocked",
+        "reasons": [
+          "console-locked",
+          "decision-missing"
+        ]
+      },
+      "attempt": {
+        "outcome": "not-supplied"
+      },
+      "availableActions": [
+        "inspect",
+        "edit",
+        "retrieve",
+        "xmlGeneration",
+        "request-operator"
+      ],
+      "blockedActions": [
+        "dispatch",
+        "repeat-import",
+        "release-reservation",
+        "confirm-verification"
+      ],
+      "recommendedNextAction": "inspect",
+      "guidance": "Inspect saved evidence and retain reservations. Use available local actions. Skip unchanged native checks.",
+      "recheckWhen": [
+        {
+          "code": "console-locked",
+          "change": "The operator must unlock the active console."
+        },
+        {
+          "code": "decision-missing",
+          "change": "Obtain a reviewed isolation decision for this exact destination and retained records."
+        }
+      ]
+    }
+  }
+}
+```
+
+```json
+{
+  "_meta": {
+    "framekit/recoveryDiagnostics": {
+      "records": [],
+      "newOperation": {
+        "status": "blocked",
+        "reasons": [
+          "decision-missing"
+        ]
+      },
+      "attempt": {
+        "outcome": "acknowledged"
+      },
+      "availableActions": [
+        "inspect",
+        "request-operator",
+        "confirm-verification"
+      ],
+      "blockedActions": [
+        "dispatch",
+        "repeat-import",
+        "release-reservation",
+        "edit",
+        "retrieve",
+        "xmlGeneration"
+      ],
+      "recommendedNextAction": "confirm-verification",
+      "guidance": "Seek approval for same-job readback only.",
+      "recheckWhen": [
+        {
+          "code": "decision-missing",
+          "change": "Obtain a reviewed isolation decision for this exact destination and retained records."
+        }
+      ]
+    }
+  }
+}
+```
+
+### `editor.native.recovery.inspect`
+
+Inspect recovery checkpoint evidence in the configured state directory without contacting Final Cut or clearing the checkpoint.
+
+No input parameters.
+
+```json
+{
+  "tool": "editor.native.recovery.inspect",
+  "arguments": {}
+}
+```
+
+### `editor.native.recovery.preview`
+
+Compare a separately authorized headed canonical read with one target-bound checkpoint. Confirmation alone does not establish authorization. Never clears the checkpoint or proves native operation quiescence.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `confirmHeadedRead` | `boolean` | no | — |
+| `expectedTarget` | `object` | no | — |
+| `expectedCheckpointId` | `string` | no | — |
+
+```json
+{
+  "tool": "editor.native.recovery.preview",
+  "arguments": {}
+}
+```
+
+### `editor.native.timeline.locate`
+
+Locate matching occurrences of a live Browser media result in the active Final Cut timeline.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `mediaHandle` | `string` | yes | — |
+
+```json
+{
+  "tool": "editor.native.timeline.locate",
+  "arguments": {
+    "mediaHandle": "<mediaHandle>"
+  }
+}
+```
+
+### `editor.native.title.add.execute`
+
+Execute a previously previewed native Final Cut title placement and return its verification and Undo handle.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `previewToken` | `string` | yes | — |
+
+```json
+{
+  "tool": "editor.native.title.add.execute",
+  "arguments": {
+    "previewToken": "<previewToken>"
+  }
+}
+```
+
+### `editor.native.title.add.preview`
+
+Preview adding an installed Final Cut title at the live playhead or an explicit timeline range.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `assetId` | `string` | yes | — |
+| `text` | `string` | yes | — |
+| `start` | `object` | no | — |
+| `duration` | `object` | yes | — |
+
+```json
+{
+  "tool": "editor.native.title.add.preview",
+  "arguments": {
+    "assetId": "<assetId>",
+    "text": "<text>",
+    "duration": {
+      "value": "<value>",
+      "timescale": "<timescale>"
+    }
+  }
+}
+```
+
+### `editor.native.transition.add.execute`
+
+Execute a previously previewed native transition placement and return verified revision and Undo state.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `previewToken` | `string` | yes | — |
+
+```json
+{
+  "tool": "editor.native.transition.add.execute",
+  "arguments": {
+    "previewToken": "<previewToken>"
+  }
+}
+```
+
+### `editor.native.transition.add.preview`
+
+Preview adding a discovered native transition between two adjacent occurrence handles at an exact duration.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `assetId` | `string` | yes | — |
+| `beforeOccurrenceHandle` | `string` | yes | — |
+| `afterOccurrenceHandle` | `string` | yes | — |
+| `duration` | `object` | yes | — |
+
+```json
+{
+  "tool": "editor.native.transition.add.preview",
+  "arguments": {
+    "assetId": "<assetId>",
+    "beforeOccurrenceHandle": "<beforeOccurrenceHandle>",
+    "afterOccurrenceHandle": "<afterOccurrenceHandle>",
+    "duration": {
+      "value": "<value>",
+      "timescale": "<timescale>"
+    }
+  }
+}
+```
+
+### `editor.native.transition.search`
+
+Search the visible Final Cut Transitions browser and return only transitions with stable native identities.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `query` | `string` | yes | — |
+
+```json
+{
+  "tool": "editor.native.transition.search",
+  "arguments": {
+    "query": "<query>"
+  }
+}
+```
+
+### `editor.native.trim-to-duration.execute`
+
+Execute a previously previewed trim-to-duration operation in Final Cut Pro.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `previewToken` | `string` | yes | — |
+
+```json
+{
+  "tool": "editor.native.trim-to-duration.execute",
+  "arguments": {
+    "previewToken": "<previewToken>"
+  }
+}
+```
+
+### `editor.native.trim-to-duration.preview`
+
+Preview a destructive operation that preserves the beginning of the Final Cut sequence and removes everything after the requested rational duration.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `duration` | `object` | yes | — |
+
+```json
+{
+  "tool": "editor.native.trim-to-duration.preview",
+  "arguments": {
+    "duration": {
+      "value": "<value>",
+      "timescale": "<timescale>"
+    }
+  }
+}
+```
+
+### `editor.native.undo`
+
+Undo a previously accepted native Final Cut UI edit using Final Cut's native Undo command.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `operationId` | `string` | yes | — |
+
+```json
+{
+  "tool": "editor.native.undo",
+  "arguments": {
+    "operationId": "<operationId>"
+  }
+}
+```
+
+### `editor.timeline.edit`
+
+Edit the active Final Cut project and sequence identified by IDs and base revision; return the live timeline target, read-after-write, and diff.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `clipId` | `string` | no | — |
+| `name` | `string` | no | — |
+| `baseRevision` | `object` | yes | — |
+| `projectId` | `string` | yes | — |
+| `sequenceId` | `string` | yes | — |
+| `path` | `"headless" \| "headed"` | no | — |
+| `verification` | `object` | no | — |
+| `duration` | `number` | no | — |
+| `durationTime` | `object` | no | — |
+| `gainDb` | `number` | no | — |
+| `range` | `object` | no | — |
+| `reductionDb` | `number` | no | — |
+| `correction` | `object` | no | — |
+| `timelineId` | `string` | no | — |
+| `reason` | `string` | no | — |
+| `marker` | `object` | no | — |
+
+```json
+{
+  "tool": "editor.timeline.edit",
+  "arguments": {
+    "type": "rename-clip",
+    "clipId": "<clipId>",
+    "name": "<name>",
+    "baseRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>"
+  }
+}
+```
+
+### `editor.timeline.edit.execute`
+
+Execute one short-lived live timeline edit preview token exactly once and verify the timeline transaction.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `previewToken` | `string` | yes | — |
+| `path` | `"headless" \| "headed"` | no | — |
+
+```json
+{
+  "tool": "editor.timeline.edit.execute",
+  "arguments": {
+    "previewToken": "<previewToken>"
+  }
+}
+```
+
+### `editor.timeline.edit.preview`
+
+Preview ordered edits or a delivered primary storyline trim on the identified active revision. For a named trim use headed operations \{request: 'shorten the Pour shot by two seconds', protectedRanges: []\}. Include all protected ranges. Review ripple timing and obtain approval before execute.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | `string` | yes | — |
+| `sequenceId` | `string` | yes | — |
+| `baseRevision` | `object` | yes | — |
+| `operations` | `object[] \| object` | yes | — |
+| `verification` | `object` | no | — |
+| `path` | `"headless" \| "headed"` | no | — |
+
+```json
+{
+  "tool": "editor.timeline.edit.preview",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "baseRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "operations": [
+      {
+        "type": "<type>",
+        "clipId": "<clipId>",
+        "name": "<name>"
+      }
+    ]
+  }
+}
+```
+
+## Headless Projects
+
+### `headless.analysis.pin`
+
+Pin registered source evidence for headless.decision.plan at the current revision. First run speech.analyze, audio.analyze or media.understand with projectId. Pinning does not authorize edits.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | `string` | yes | — |
+| `sequenceId` | `string` | yes | — |
+| `expectedRevision` | `object` | yes | — |
+| `mediaId` | `string` | yes | — |
+| `kind` | `"speech" \| "vad" \| "audio"` | yes | — |
+| `range` | `object` | yes | — |
+
+```json
+{
+  "tool": "headless.analysis.pin",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "mediaId": "<mediaId>",
+    "kind": "speech",
+    "range": {
+      "start": 0,
+      "end": 1
+    }
+  }
+}
+```
+
+### `headless.analysis.review-speech`
+
+Save explicitly reviewed words for take comparison only. Use a current takeReview plan without selection. Reviewed words may extend overlapping speech edges by up to 350 ms. Original analysis stays unchanged. Replan and approve any edit separately.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | `string` | yes | — |
+| `planRef` | `string` | no | Single-use reference to the exact planning inputs in this session. Valid for up to ten minutes. Grants no approval. |
+| `planDigest` | `string` | yes | Copy plan.planDigest unchanged. Pair it with planRef or replay all original inputs. |
+| `reviewed` | `true` | yes | Confirm review of the source audio, transcript and timing. This does not approve an edit. |
+| `words` | `object[] \| null` | yes | All reviewed words for this occurrence in source seconds, with reviewer confidence. Use null to return to provider words. |
+| `timelineId` | `string` | no | — |
+| `occurrenceId` | `string` | no | — |
+| `revision` | `object` | no | Use the entire inspected revision, never just its id. A client binding for revision already includes id, sequence and timestamp. |
+| `speechRef` | `object` | no | Include the complete pinned speech reference when supplied. |
+| `vadRef` | `object` | no | Include the complete pinned VAD reference when supplied. |
+| `audioRef` | `object` | no | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |
+| `pauseMarginSeconds` | `number` | no | — |
+| `pausePolicy` | `object` | no | Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds. |
+| `includeFillerObservations` | `boolean` | no | — |
+| `takeReview` | `object` | no | Inspect speech-evidence conflicts and compare pinned takes. Resolve missing words with headless.analysis.review-speech before selecting a removal. |
+| `cutRefinement` | `object` | no | Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval. |
+| `agentCutProposals` | `object[]` | no | — |
+| `caption` | `object` | no | Required even for music or cut requests. Reuse the supplied caption settings unchanged. Omit absent optional fields. |
+| `music` | `object` | no | Required even for caption or cut requests. Reuse the supplied music settings unchanged. Omit absent optional fields. |
+
+```json
+{
+  "tool": "headless.analysis.review-speech",
+  "arguments": {
+    "projectId": "<projectId>",
+    "planRef": "<planRef>",
+    "planDigest": "<planDigest>",
+    "reviewed": true,
+    "words": [
+      {
+        "text": "<text>",
+        "start": 0,
+        "end": 1,
+        "confidence": 0
+      }
+    ]
+  }
+}
+```
+
+### `headless.brief.accept`
+
+Record explicit user acceptance of the exact reviewed brief and source coverage. Only call after the user confirms; this does not authorize an editor operation.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | `string` | yes | — |
+| `sequenceId` | `string` | yes | — |
+| `expectedRevision` | `object` | yes | — |
+| `expectedDigest` | `string` | yes | — |
+| `confirmed` | `boolean` | yes | — |
+
+```json
+{
+  "tool": "headless.brief.accept",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "expectedDigest": "<expectedDigest>",
+    "confirmed": false
+  }
+}
+```
+
+### `headless.brief.create`
+
+Create a reviewable creative-brief draft for an exact headless project revision. This does not edit the timeline.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | `string` | yes | — |
+| `sequenceId` | `string` | yes | — |
+| `expectedRevision` | `object` | yes | — |
+| `brief` | `object` | yes | — |
+
+```json
+{
+  "tool": "headless.brief.create",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "brief": {
+      "schemaVersion": 1,
+      "id": "<id>",
+      "version": 1,
+      "purpose": {
+        "kind": "specified",
+        "value": "<value>"
+      },
+      "audience": {
+        "kind": "specified",
+        "value": "<value>"
+      },
+      "durationSeconds": {
+        "min": 0,
+        "max": 0
+      },
+      "aspectRatio": "<aspectRatio>",
+      "theme": "<theme>",
+      "visualDirection": "<visualDirection>",
+      "requiredContent": [
+        "<requiredContentItem>"
+      ],
+      "excludedContent": [
+        "<excludedContentItem>"
+      ],
+      "speechPolicy": {
+        "kind": "specified",
+        "value": "<value>"
+      },
+      "musicPolicy": {
+        "kind": "specified",
+        "value": "<value>"
+      },
+      "captionPolicy": {
+        "kind": "specified",
+        "value": "<value>"
+      },
+      "sourceCoverage": [
+        {
+          "requirement": "<requirement>",
+          "sourceId": "<sourceId>",
+          "start": 0,
+          "end": 0
+        }
+      ],
+      "inferences": [
+        {
+          "field": "<field>",
+          "value": "<value>",
+          "reason": "<reason>",
+          "accepted": false
+        }
+      ],
+      "reviewPrompts": [
+        "<reviewPromptsItem>"
+      ]
+    }
+  }
+}
+```
+
+### `headless.brief.inspect`
+
+Inspect the current brief, pending review items and registered source coverage for an exact headless project revision.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | `string` | yes | — |
+| `sequenceId` | `string` | yes | — |
+| `expectedRevision` | `object` | yes | — |
+
+```json
+{
+  "tool": "headless.brief.inspect",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    }
+  }
+}
+```
+
+### `headless.brief.inspect-render`
+
+Compare a reverified headless artifact's duration and aspect ratio with an accepted brief at the same revision. This does not authenticate the edit chain or establish complete brief or native acceptance.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | `string` | yes | — |
+| `sequenceId` | `string` | yes | — |
+| `expectedRevision` | `object` | yes | — |
+| `renderId` | `string` | yes | — |
+
+```json
+{
+  "tool": "headless.brief.inspect-render",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "renderId": "<renderId>"
+  }
+}
+```
+
+### `headless.brief.inspect-timeline-coverage`
+
+Inspect exact source-range placement in the accepted headless timeline. This does not verify rendered output, content meaning, visibility, audibility, or native edits.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | `string` | yes | — |
+| `sequenceId` | `string` | yes | — |
+| `expectedRevision` | `object` | yes | — |
+
+```json
+{
+  "tool": "headless.brief.inspect-timeline-coverage",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    }
+  }
+}
+```
+
+### `headless.brief.plan-scenes`
+
+Propose ordered scene budgets on the project frame grid using the current brief digest. Inspect draft constraints and missing evidence before acceptance. No timeline placement or edit approval.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | `string` | yes | — |
+| `sequenceId` | `string` | yes | — |
+| `expectedRevision` | `object` | yes | — |
+| `expectedDigest` | `string` | yes | — |
+
+```json
+{
+  "tool": "headless.brief.plan-scenes",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "expectedDigest": "<expectedDigest>"
+  }
+}
+```
+
+### `headless.brief.preview-render-correction`
+
+Propose review-only dimensions for an aspect-ratio mismatch on a reverified render. This may stretch footage and does not authorize a render or edit.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | `string` | yes | — |
+| `sequenceId` | `string` | yes | — |
+| `expectedRevision` | `object` | yes | — |
+| `renderId` | `string` | yes | — |
+
+```json
+{
+  "tool": "headless.brief.preview-render-correction",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "renderId": "<renderId>"
+  }
+}
+```
+
+### `headless.brief.revise`
+
+Revise a brief from its reviewed digest; this invalidates its previous acceptance and does not edit the timeline.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | `string` | yes | — |
+| `sequenceId` | `string` | yes | — |
+| `expectedRevision` | `object` | yes | — |
+| `expectedDigest` | `string` | yes | — |
+| `brief` | `object` | yes | — |
+
+```json
+{
+  "tool": "headless.brief.revise",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "expectedDigest": "<expectedDigest>",
+    "brief": {
+      "schemaVersion": 1,
+      "id": "<id>",
+      "version": 1,
+      "purpose": {
+        "kind": "specified",
+        "value": "<value>"
+      },
+      "audience": {
+        "kind": "specified",
+        "value": "<value>"
+      },
+      "durationSeconds": {
+        "min": 0,
+        "max": 0
+      },
+      "aspectRatio": "<aspectRatio>",
+      "theme": "<theme>",
+      "visualDirection": "<visualDirection>",
+      "requiredContent": [
+        "<requiredContentItem>"
+      ],
+      "excludedContent": [
+        "<excludedContentItem>"
+      ],
+      "speechPolicy": {
+        "kind": "specified",
+        "value": "<value>"
+      },
+      "musicPolicy": {
+        "kind": "specified",
+        "value": "<value>"
+      },
+      "captionPolicy": {
+        "kind": "specified",
+        "value": "<value>"
+      },
+      "sourceCoverage": [
+        {
+          "requirement": "<requirement>",
+          "sourceId": "<sourceId>",
+          "start": 0,
+          "end": 0
+        }
+      ],
+      "inferences": [
+        {
+          "field": "<field>",
+          "value": "<value>",
+          "reason": "<reason>",
+          "accepted": false
+        }
+      ],
+      "reviewPrompts": [
+        "<reviewPromptsItem>"
+      ]
+    }
+  }
+}
+```
+
+### `headless.brief.storyboard`
+
+Review actual candidate stills from the current scene plan and identify missing or uncertain shots. Use nextOffset as offset. Images stay under visual-reviews unless agent sharing is enabled. No edit approval.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | `string` | yes | — |
+| `sequenceId` | `string` | yes | — |
+| `expectedRevision` | `object` | yes | — |
+| `expectedDigest` | `string` | yes | — |
+| `offset` | `integer` | no | — |
+| `limit` | `integer` | no | — |
+
+```json
+{
+  "tool": "headless.brief.storyboard",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "expectedDigest": "<expectedDigest>"
+  }
+}
+```
+
+### `headless.decision.approved-execute-captions`
+
+Execute one separately approved, decision-bound headless caption preview; native Final Cut is not used.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | `string` | yes | — |
+| `sequenceId` | `string` | yes | — |
+| `previewToken` | `string` | yes | — |
+| `approved` | `true` | yes | — |
+
+```json
+{
+  "tool": "headless.decision.approved-execute-captions",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "previewToken": "<previewToken>",
+    "approved": true
+  }
+}
+```
+
+### `headless.decision.approved-execute-cut`
+
+Execute one separately approved, decision-bound headless cut; native Final Cut is not used.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | `string` | yes | — |
+| `sequenceId` | `string` | yes | — |
+| `previewToken` | `string` | yes | — |
+| `approved` | `true` | yes | — |
+
+```json
+{
+  "tool": "headless.decision.approved-execute-cut",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "previewToken": "<previewToken>",
+    "approved": true
+  }
+}
+```
+
+### `headless.decision.approved-execute-music`
+
+Execute one separately approved, decision-bound headless music preview; native Final Cut is not used.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | `string` | yes | — |
+| `sequenceId` | `string` | yes | — |
+| `previewToken` | `string` | yes | — |
+| `approved` | `true` | yes | — |
+
+```json
+{
+  "tool": "headless.decision.approved-execute-music",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "previewToken": "<previewToken>",
+    "approved": true
+  }
+}
+```
+
+### `headless.decision.approved-preview-captions`
+
+Prepare a single-use headless caption preview bound to the reviewed decision plan. From headless.decision.plan use projectId, planRef and planDigest plus the preview selection. Without planRef replay every original input unchanged.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | `string` | yes | — |
+| `planRef` | `string` | no | Single-use reference to the exact planning inputs in this session. Valid for up to ten minutes. Grants no approval. |
+| `planDigest` | `string` | yes | Copy plan.planDigest unchanged. Pair it with planRef or replay all original inputs. |
+| `replaceTitleIds` | `string[]` | no | — |
+| `timelineId` | `string` | no | — |
+| `occurrenceId` | `string` | no | — |
+| `revision` | `object` | no | Use the entire inspected revision, never just its id. A client binding for revision already includes id, sequence and timestamp. |
+| `speechRef` | `object` | no | Include the complete pinned speech reference when supplied. |
+| `vadRef` | `object` | no | Include the complete pinned VAD reference when supplied. |
+| `audioRef` | `object` | no | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |
+| `pauseMarginSeconds` | `number` | no | — |
+| `pausePolicy` | `object` | no | Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds. |
+| `includeFillerObservations` | `boolean` | no | — |
+| `takeReview` | `object` | no | Inspect speech-evidence conflicts and compare pinned takes. Resolve missing words with headless.analysis.review-speech before selecting a removal. |
+| `cutRefinement` | `object` | no | Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval. |
+| `agentCutProposals` | `object[]` | no | — |
+| `caption` | `object` | no | Required even for music or cut requests. Reuse the supplied caption settings unchanged. Omit absent optional fields. |
+| `music` | `object` | no | Required even for caption or cut requests. Reuse the supplied music settings unchanged. Omit absent optional fields. |
+
+```json
+{
+  "tool": "headless.decision.approved-preview-captions",
+  "arguments": {
+    "projectId": "<projectId>",
+    "planRef": "<planRef>",
+    "planDigest": "<planDigest>"
+  }
+}
+```
+
+### `headless.decision.approved-preview-cut`
+
+Prepare a single-use headless cut preview bound to the reviewed decision plan. From headless.decision.plan use projectId, planRef and planDigest plus the preview selection. Without planRef replay every original input unchanged.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | `string` | yes | — |
+| `planRef` | `string` | no | Single-use reference to the exact planning inputs in this session. Valid for up to ten minutes. Grants no approval. |
+| `planDigest` | `string` | yes | Copy plan.planDigest unchanged. Pair it with planRef or replay all original inputs. |
+| `candidateIndex` | `integer` | yes | Zero-based index of a reviewed cut or agent-cut in plan.decisions. |
+| `timelineId` | `string` | no | — |
+| `occurrenceId` | `string` | no | — |
+| `revision` | `object` | no | Use the entire inspected revision, never just its id. A client binding for revision already includes id, sequence and timestamp. |
+| `speechRef` | `object` | no | Include the complete pinned speech reference when supplied. |
+| `vadRef` | `object` | no | Include the complete pinned VAD reference when supplied. |
+| `audioRef` | `object` | no | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |
+| `pauseMarginSeconds` | `number` | no | — |
+| `pausePolicy` | `object` | no | Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds. |
+| `includeFillerObservations` | `boolean` | no | — |
+| `takeReview` | `object` | no | Inspect speech-evidence conflicts and compare pinned takes. Resolve missing words with headless.analysis.review-speech before selecting a removal. |
+| `cutRefinement` | `object` | no | Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval. |
+| `agentCutProposals` | `object[]` | no | — |
+| `caption` | `object` | no | Required even for music or cut requests. Reuse the supplied caption settings unchanged. Omit absent optional fields. |
+| `music` | `object` | no | Required even for caption or cut requests. Reuse the supplied music settings unchanged. Omit absent optional fields. |
+
+```json
+{
+  "tool": "headless.decision.approved-preview-cut",
+  "arguments": {
+    "projectId": "<projectId>",
+    "planRef": "<planRef>",
+    "planDigest": "<planDigest>",
+    "candidateIndex": 0
+  }
+}
+```
+
+### `headless.decision.approved-preview-music`
+
+Prepare a single-use headless music preview bound to the reviewed decision plan. Execution requires separate approval. From headless.decision.plan use projectId, planRef and planDigest plus the preview selection. Without planRef replay every original input unchanged.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | `string` | yes | — |
+| `planRef` | `string` | no | Single-use reference to the exact planning inputs in this session. Valid for up to ten minutes. Grants no approval. |
+| `planDigest` | `string` | yes | Copy plan.planDigest unchanged. Pair it with planRef or replay all original inputs. |
+| `timelineId` | `string` | no | — |
+| `occurrenceId` | `string` | no | — |
+| `revision` | `object` | no | Use the entire inspected revision, never just its id. A client binding for revision already includes id, sequence and timestamp. |
+| `speechRef` | `object` | no | Include the complete pinned speech reference when supplied. |
+| `vadRef` | `object` | no | Include the complete pinned VAD reference when supplied. |
+| `audioRef` | `object` | no | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |
+| `pauseMarginSeconds` | `number` | no | — |
+| `pausePolicy` | `object` | no | Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds. |
+| `includeFillerObservations` | `boolean` | no | — |
+| `takeReview` | `object` | no | Inspect speech-evidence conflicts and compare pinned takes. Resolve missing words with headless.analysis.review-speech before selecting a removal. |
+| `cutRefinement` | `object` | no | Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval. |
+| `agentCutProposals` | `object[]` | no | — |
+| `caption` | `object` | no | Required even for music or cut requests. Reuse the supplied caption settings unchanged. Omit absent optional fields. |
+| `music` | `object` | no | Required even for caption or cut requests. Reuse the supplied music settings unchanged. Omit absent optional fields. |
+
+```json
+{
+  "tool": "headless.decision.approved-preview-music",
+  "arguments": {
+    "projectId": "<projectId>",
+    "planRef": "<planRef>",
+    "planDigest": "<planDigest>"
+  }
+}
+```
+
+### `headless.decision.plan`
+
+Create a read-only plan for an existing placed occurrence using the accepted brief and pinned evidence. Always supply both caption and music, even for a single feature. Copy supplied settings exactly and omit absent optional fields. Use caption.wordCorrections for transcript fixes, music for a bed or agentCutProposals for pauses. Review planDigest before preview. Use the returned planRef for one preview when available. On an empty timeline, place media first using headless.edit.approved-preview and headless.edit.approved-execute with approval.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | `string` | yes | — |
+| `timelineId` | `string` | yes | — |
+| `occurrenceId` | `string` | yes | — |
+| `revision` | `object` | yes | Use the entire inspected revision, never just its id. A client binding for revision already includes id, sequence and timestamp. |
+| `speechRef` | `object` | no | Include the complete pinned speech reference when supplied. |
+| `vadRef` | `object` | no | Include the complete pinned VAD reference when supplied. |
+| `audioRef` | `object` | no | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |
+| `pauseMarginSeconds` | `number` | no | — |
+| `pausePolicy` | `object` | no | Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds. |
+| `includeFillerObservations` | `boolean` | no | — |
+| `takeReview` | `object` | no | Inspect speech-evidence conflicts and compare pinned takes. Resolve missing words with headless.analysis.review-speech before selecting a removal. |
+| `cutRefinement` | `object` | no | Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval. |
+| `agentCutProposals` | `object[]` | no | — |
+| `caption` | `object` | yes | Required even for music or cut requests. Reuse the supplied caption settings unchanged. Omit absent optional fields. |
+| `music` | `object` | yes | Required even for caption or cut requests. Reuse the supplied music settings unchanged. Omit absent optional fields. |
+
+```json
+{
+  "tool": "headless.decision.plan",
+  "arguments": {
+    "projectId": "<projectId>",
+    "timelineId": "<timelineId>",
+    "occurrenceId": "<occurrenceId>",
+    "revision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "caption": {
+      "style": "<style>",
+      "maxWordsPerGroup": -9007199254740991,
+      "maxCharsPerLine": -9007199254740991,
+      "maxLines": -9007199254740991
+    },
+    "music": {
+      "occurrenceId": "<occurrenceId>",
+      "placement": {
+        "start": 0,
+        "end": 1
+      },
+      "targetLane": -9007199254740991,
+      "context": {
+        "speech": "present",
+        "audioEvidence": "available"
+      },
+      "capabilities": {
+        "staticMusicPreview": false,
+        "ducking": false,
+        "fades": false
+      }
+    }
+  }
+}
+```
+
+### `headless.decision.preview-captions`
+
+Preview reviewed basic captions in a Framekit-owned headless timeline without executing edits. From headless.decision.plan use projectId, planRef and planDigest plus the preview selection. Without planRef replay every original input unchanged.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | `string` | yes | — |
+| `planRef` | `string` | no | Single-use reference to the exact planning inputs in this session. Valid for up to ten minutes. Grants no approval. |
+| `planDigest` | `string` | yes | Copy plan.planDigest unchanged. Pair it with planRef or replay all original inputs. |
+| `replaceTitleIds` | `string[]` | no | — |
+| `timelineId` | `string` | no | — |
+| `occurrenceId` | `string` | no | — |
+| `revision` | `object` | no | Use the entire inspected revision, never just its id. A client binding for revision already includes id, sequence and timestamp. |
+| `speechRef` | `object` | no | Include the complete pinned speech reference when supplied. |
+| `vadRef` | `object` | no | Include the complete pinned VAD reference when supplied. |
+| `audioRef` | `object` | no | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |
+| `pauseMarginSeconds` | `number` | no | — |
+| `pausePolicy` | `object` | no | Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds. |
+| `includeFillerObservations` | `boolean` | no | — |
+| `takeReview` | `object` | no | Inspect speech-evidence conflicts and compare pinned takes. Resolve missing words with headless.analysis.review-speech before selecting a removal. |
+| `cutRefinement` | `object` | no | Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval. |
+| `agentCutProposals` | `object[]` | no | — |
+| `caption` | `object` | no | Required even for music or cut requests. Reuse the supplied caption settings unchanged. Omit absent optional fields. |
+| `music` | `object` | no | Required even for caption or cut requests. Reuse the supplied music settings unchanged. Omit absent optional fields. |
+
+```json
+{
+  "tool": "headless.decision.preview-captions",
+  "arguments": {
+    "projectId": "<projectId>",
+    "planRef": "<planRef>",
+    "planDigest": "<planDigest>"
+  }
+}
+```
+
+### `headless.decision.preview-cut`
+
+Preview one reviewed cut in a contiguous headless primary storyline without executing it. From headless.decision.plan use projectId, planRef and planDigest plus the preview selection. Without planRef replay every original input unchanged.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | `string` | yes | — |
+| `planRef` | `string` | no | Single-use reference to the exact planning inputs in this session. Valid for up to ten minutes. Grants no approval. |
+| `planDigest` | `string` | yes | Copy plan.planDigest unchanged. Pair it with planRef or replay all original inputs. |
+| `candidateIndex` | `integer` | yes | Zero-based index of a reviewed cut or agent-cut in plan.decisions. |
+| `timelineId` | `string` | no | — |
+| `occurrenceId` | `string` | no | — |
+| `revision` | `object` | no | Use the entire inspected revision, never just its id. A client binding for revision already includes id, sequence and timestamp. |
+| `speechRef` | `object` | no | Include the complete pinned speech reference when supplied. |
+| `vadRef` | `object` | no | Include the complete pinned VAD reference when supplied. |
+| `audioRef` | `object` | no | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |
+| `pauseMarginSeconds` | `number` | no | — |
+| `pausePolicy` | `object` | no | Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds. |
+| `includeFillerObservations` | `boolean` | no | — |
+| `takeReview` | `object` | no | Inspect speech-evidence conflicts and compare pinned takes. Resolve missing words with headless.analysis.review-speech before selecting a removal. |
+| `cutRefinement` | `object` | no | Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval. |
+| `agentCutProposals` | `object[]` | no | — |
+| `caption` | `object` | no | Required even for music or cut requests. Reuse the supplied caption settings unchanged. Omit absent optional fields. |
+| `music` | `object` | no | Required even for caption or cut requests. Reuse the supplied music settings unchanged. Omit absent optional fields. |
+
+```json
+{
+  "tool": "headless.decision.preview-cut",
+  "arguments": {
+    "projectId": "<projectId>",
+    "planRef": "<planRef>",
+    "planDigest": "<planDigest>",
+    "candidateIndex": 0
+  }
+}
+```
+
+### `headless.decision.preview-music`
+
+Preview the exact reviewed music proposal in the Framekit-owned headless timeline. This does not approve or execute an edit. From headless.decision.plan use projectId, planRef and planDigest plus the preview selection. Without planRef replay every original input unchanged.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | `string` | yes | — |
+| `planRef` | `string` | no | Single-use reference to the exact planning inputs in this session. Valid for up to ten minutes. Grants no approval. |
+| `planDigest` | `string` | yes | Copy plan.planDigest unchanged. Pair it with planRef or replay all original inputs. |
+| `timelineId` | `string` | no | — |
+| `occurrenceId` | `string` | no | — |
+| `revision` | `object` | no | Use the entire inspected revision, never just its id. A client binding for revision already includes id, sequence and timestamp. |
+| `speechRef` | `object` | no | Include the complete pinned speech reference when supplied. |
+| `vadRef` | `object` | no | Include the complete pinned VAD reference when supplied. |
+| `audioRef` | `object` | no | Use only a pinned audio analysis reference. Omit if absent. Never substitute a speech or VAD reference. |
+| `pauseMarginSeconds` | `number` | no | — |
+| `pausePolicy` | `object` | no | Shorten sentence breaks to a retained target with pinned speech, VAD and decoded sound. Protect whole pauses by sequence seconds. |
+| `includeFillerObservations` | `boolean` | no | — |
+| `takeReview` | `object` | no | Inspect speech-evidence conflicts and compare pinned takes. Resolve missing words with headless.analysis.review-speech before selecting a removal. |
+| `cutRefinement` | `object` | no | Shrink proposed removals inward using pinned word and VAD evidence. Review the changed range and obtain fresh approval. |
+| `agentCutProposals` | `object[]` | no | — |
+| `caption` | `object` | no | Required even for music or cut requests. Reuse the supplied caption settings unchanged. Omit absent optional fields. |
+| `music` | `object` | no | Required even for caption or cut requests. Reuse the supplied music settings unchanged. Omit absent optional fields. |
+
+```json
+{
+  "tool": "headless.decision.preview-music",
+  "arguments": {
+    "projectId": "<projectId>",
+    "planRef": "<planRef>",
+    "planDigest": "<planDigest>"
+  }
+}
+```
+
+### `headless.edit-json.execute`
+
+Execute a versioned external edit against a Framekit project revision and record the approved transition in an active headless.evidence session.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | `string` | yes | — |
+| `sequenceId` | `string` | yes | — |
+| `expectedRevision` | `object` | yes | — |
+| `edit` | `object` | yes | — |
+| `approved` | `true` | yes | — |
+| `planDigest` | `string` | yes | — |
+
+```json
+{
+  "tool": "headless.edit-json.execute",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "edit": {
+      "schemaVersion": 1,
+      "clips": [
+        {
+          "id": "<id>",
+          "mediaId": "<mediaId>",
+          "sourceStartTime": {
+            "value": "<value>",
+            "timescale": "<timescale>"
+          },
+          "durationTime": {
+            "value": "<value>",
+            "timescale": "<timescale>"
+          }
+        }
+      ]
+    },
+    "approved": true,
+    "planDigest": "<planDigest>"
+  }
+}
+```
+
+### `headless.edit-json.preview`
+
+Preview a versioned external edit against a Framekit project without mutation.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | `string` | yes | — |
+| `sequenceId` | `string` | yes | — |
+| `expectedRevision` | `object` | yes | — |
+| `edit` | `object` | yes | — |
+
+```json
+{
+  "tool": "headless.edit-json.preview",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "edit": {
+      "schemaVersion": 1,
+      "clips": [
+        {
+          "id": "<id>",
+          "mediaId": "<mediaId>",
+          "sourceStartTime": {
+            "value": "<value>",
+            "timescale": "<timescale>"
+          },
+          "durationTime": {
+            "value": "<value>",
+            "timescale": "<timescale>"
+          }
+        }
+      ]
+    }
+  }
+}
+```
+
+### `headless.edit.approved-execute`
+
+Persist the exact headless.edit.approved-preview after explicit approval. After success call headless.project.inspect to verify the new revision and keep undoId. For decision plans use the matching decision execution tool.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | `string` | yes | — |
+| `sequenceId` | `string` | yes | — |
+| `previewToken` | `string` | yes | Single-use token from headless.edit.approved-preview in this server process. Preview again after ten minutes, restart or failure. |
+| `approved` | `true` | yes | Only after the user approves this exact preview. |
+
+```json
+{
+  "tool": "headless.edit.approved-execute",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "previewToken": "<previewToken>",
+    "approved": true
+  }
+}
+```
+
+### `headless.edit.approved-preview`
+
+Preview Timeline IR operations against the current headless revision without changing the timeline. Review warnings and changes, then ask for explicit approval before headless.edit.approved-execute.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | `string` | yes | — |
+| `sequenceId` | `string` | yes | — |
+| `expectedRevision` | `object` | yes | — |
+| `annotations` | `object[]` | no | Replace all project scene annotations with operations set to []. Use [] to clear annotations. Review provenance before approval. |
+| `operations` | `unknown[]` | yes | Ordered Timeline IR operations. Check each type with editing.route using timeline.edit and editType. |
+
+```json
+{
+  "tool": "headless.edit.approved-preview",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "operations": [
+      "<operationsItem>"
+    ]
+  }
+}
+```
+
+### `headless.edit.execute`
+
+Direct headless write that checks the revision but does not enforce approval. For reviewed edits use headless.edit.approved-preview and headless.edit.approved-execute.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | `string` | yes | — |
+| `sequenceId` | `string` | yes | — |
+| `expectedRevision` | `object` | yes | — |
+| `operations` | `unknown[]` | yes | — |
+
+```json
+{
+  "tool": "headless.edit.execute",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "operations": [
+      "<operationsItem>"
+    ]
+  }
+}
+```
+
+### `headless.edit.preview`
+
+Inspect a headless Timeline IR edit without mutation or approval token. For approval use headless.edit.approved-preview instead.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | `string` | yes | — |
+| `sequenceId` | `string` | yes | — |
+| `expectedRevision` | `object` | yes | — |
+| `operations` | `unknown[]` | yes | — |
+
+```json
+{
+  "tool": "headless.edit.preview",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "operations": [
+      "<operationsItem>"
+    ]
+  }
+}
+```
+
+### `headless.edit.undo`
+
+Restore and verify the prior headless timeline using the matching undoId and current revision. This writes a revision. Arbitrary saved-revision readback is a JavaScript API outside MCP.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | `string` | yes | — |
+| `sequenceId` | `string` | yes | — |
+| `undoId` | `string` | yes | — |
+| `expectedRevision` | `object` | yes | Copy the entire current revision with id, sequence and timestamp unchanged. If the client uses a named binding, keep "expectedRevision":"@expectedRevision" as one value. The client expands it before MCP validation. |
+
+```json
+{
+  "tool": "headless.edit.undo",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "undoId": "<undoId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    }
+  }
+}
+```
+
+### `headless.evidence.begin`
+
+Start a same-process headless evidence segment from a caller-confirmed, accepted brief and exact project revision. This does not authorize any edit.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | `string` | yes | — |
+| `sequenceId` | `string` | yes | — |
+| `expectedRevision` | `object` | yes | — |
+| `confirmed` | `true` | yes | — |
+
+```json
+{
+  "tool": "headless.evidence.begin",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "confirmed": true
+  }
+}
+```
+
+### `headless.evidence.inspect`
+
+Inspect a same-process chain of caller-approved headless edits and a captured, reverified render. This is not native acceptance or complete brief conformance.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | `string` | yes | — |
+| `sequenceId` | `string` | yes | — |
+| `expectedRevision` | `object` | yes | — |
+| `sessionId` | `string` | yes | — |
+| `renderId` | `string` | yes | — |
+
+```json
+{
+  "tool": "headless.evidence.inspect",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "sessionId": "<sessionId>",
+    "renderId": "<renderId>"
+  }
+}
+```
+
+### `headless.fcpxml.export`
+
+Export the inspected headless revision to a new FCPXML file for an explicit target. Check artifact.verified. This does not open Final Cut or create a native project.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | `string` | yes | — |
+| `sequenceId` | `string` | yes | — |
+| `expectedRevision` | `object` | yes | — |
+| `outputPath` | `string` | yes | — |
+| `target` | `object` | yes | — |
+
+```json
+{
+  "tool": "headless.fcpxml.export",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "outputPath": "<outputPath>",
+    "target": {
+      "provider": "final-cut",
+      "libraryUid": "<libraryUid>",
+      "eventUid": "<eventUid>",
+      "projectUid": "<projectUid>",
+      "sequenceUid": "<sequenceUid>"
+    }
+  }
+}
+```
+
+### `headless.feedback.preview`
+
+Review a correction against the current verified headless render. Bind one occurrence and a half-open sequence frame range. Keep or reject without editing, or adjust with an explicit change. Review the diff and downstream moves before headless.edit.approved-execute with fresh approval.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | `string` | yes | — |
+| `sequenceId` | `string` | yes | — |
+| `expectedRevision` | `object` | yes | — |
+| `renderId` | `string` | yes | — |
+| `artifactDigest` | `string` | yes | observation.fileDigest from headless.render.reverify |
+| `occurrenceId` | `string` | yes | — |
+| `mediaId` | `string` | yes | — |
+| `sourceDigest` | `string` | yes | — |
+| `startFrame` | `integer` | yes | — |
+| `endFrame` | `integer` | yes | — |
+| `decision` | `"keep" \| "reject" \| "adjust"` | yes | — |
+| `reason` | `string` | yes | — |
+| `priorFeedbackUndoId` | `string` | no | Immediate prior feedback undoId or seriesUndoId to extend a restorable series |
+| `change` | `object` | no | — |
+
+```json
+{
+  "tool": "headless.feedback.preview",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "renderId": "<renderId>",
+    "artifactDigest": "<artifactDigest>",
+    "occurrenceId": "<occurrenceId>",
+    "mediaId": "<mediaId>",
+    "sourceDigest": "<sourceDigest>",
+    "startFrame": 0,
+    "endFrame": 1,
+    "decision": "keep",
+    "reason": "<reason>"
+  }
+}
+```
+
+### `headless.media.register`
+
+Register a local file in an existing headless project. This writes a revision with digest and ffprobe metadata. Use the returned media ID for analysis or preview insert-occurrence for placement.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | `string` | yes | — |
+| `sourcePath` | `string` | yes | Local media file accessible to the server. |
+| `expectedRevision` | `object` | no | Copy the current revision from headless.project.inspect with its id, sequence and timestamp unchanged. Refresh after every write. |
+
+```json
+{
+  "tool": "headless.media.register",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sourcePath": "<sourcePath>"
+  }
+}
+```
+
+### `headless.media.search`
+
+Search one Framekit-owned project's registered media by ID, name, or source path without contacting Final Cut.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | `string` | yes | — |
+| `query` | `string` | yes | — |
+
+```json
+{
+  "tool": "headless.media.search",
+  "arguments": {
+    "projectId": "<projectId>",
+    "query": "<query>"
+  }
+}
+```
+
+### `headless.memory.forget`
+
+Erase an active decision and its superseded predecessors in one treatment. Preserves the project timeline, approved edits and source analysis.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | `string` | yes | — |
+| `sequenceId` | `string` | yes | — |
+| `expectedRevision` | `object` | yes | — |
+| `treatmentId` | `string` | yes | — |
+| `expectedDigest` | `string` | yes | Copy digest from the latest memory inspection or plan. |
+| `decisionId` | `string` | yes | — |
+
+```json
+{
+  "tool": "headless.memory.forget",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "treatmentId": "<treatmentId>",
+    "expectedDigest": "<expectedDigest>",
+    "decisionId": "<decisionId>"
+  }
+}
+```
+
+### `headless.memory.inspect`
+
+Inspect local decision history and the selected treatment without running analysis. Omit treatmentId to recover all treatments in this project. History includes superseded and stale records.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | `string` | yes | — |
+| `sequenceId` | `string` | yes | — |
+| `expectedRevision` | `object` | yes | — |
+| `treatmentId` | `string` | no | — |
+
+```json
+{
+  "tool": "headless.memory.inspect",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    }
+  }
+}
+```
+
+### `headless.memory.plan`
+
+Build an advisory shortlist of placed shots for one treatment. Reuse verified project evidence or run the configured visual analyzer. Review conflicts and invalidations. Requires separate edit preview and approval.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | `string` | yes | — |
+| `sequenceId` | `string` | yes | — |
+| `expectedRevision` | `object` | yes | — |
+| `treatmentId` | `string` | yes | — |
+
+```json
+{
+  "tool": "headless.memory.plan",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "treatmentId": "<treatmentId>"
+  }
+}
+```
+
+### `headless.memory.record`
+
+Record a treatment direction, preference or occurrence choice with rationale. Correct a decision using supersedes. Copy the occurrence and evidenceId from headless.memory.plan. No edit is authorized.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | `string` | yes | — |
+| `sequenceId` | `string` | yes | — |
+| `expectedRevision` | `object` | yes | — |
+| `treatmentId` | `string` | yes | — |
+| `decision` | `object` | yes | — |
+| `expectedDigest` | `string` | yes | Copy digest from the latest memory inspection or plan. |
+| `supersedes` | `string` | no | — |
+
+```json
+{
+  "tool": "headless.memory.record",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "treatmentId": "<treatmentId>",
+    "decision": {
+      "author": "<author>",
+      "rationale": "<rationale>",
+      "kind": "direction",
+      "value": "<value>",
+      "origin": "explicit"
+    },
+    "expectedDigest": "<expectedDigest>"
+  }
+}
+```
+
+### `headless.project.create`
+
+Create and persist a new headless project from Timeline IR. For an existing project use headless.project.open. Register local sources with headless.media.register.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `timeline` | `object` | yes | — |
+
+```json
+{
+  "tool": "headless.project.create",
+  "arguments": {
+    "timeline": {
+      "schemaVersion": 1,
+      "project": {
+        "id": "<id>",
+        "name": "<name>"
+      },
+      "sequence": {
+        "id": "<id>",
+        "name": "<name>",
+        "durationTime": {
+          "value": "<value>",
+          "timescale": "<timescale>"
+        },
+        "frameDuration": {
+          "value": "<value>",
+          "timescale": "<timescale>"
+        },
+        "occurrences": [
+          "<occurrencesItem>"
+        ],
+        "storyElements": [
+          "<storyElementsItem>"
+        ],
+        "markers": [
+          "<markersItem>"
+        ],
+        "captions": [
+          "<captionsItem>"
+        ]
+      },
+      "resources": [
+        "<resourcesItem>"
+      ],
+      "revision": {
+        "id": "<id>",
+        "sequence": 0,
+        "timestamp": "<timestamp>"
+      }
+    }
+  }
+}
+```
+
+### `headless.project.inspect`
+
+Inspect the current persisted Framekit Timeline IR, exact revision and optional timeline.project.brandKit. Use approved-preview with set-brand-kit to review project defaults.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | `string` | yes | — |
+
+```json
+{
+  "tool": "headless.project.inspect",
+  "arguments": {
+    "projectId": "<projectId>"
+  }
+}
+```
+
+### `headless.project.list`
+
+List persisted Framekit-owned projects and their stable canonical revisions.
+
+No input parameters.
+
+```json
+{
+  "tool": "headless.project.list",
+  "arguments": {}
+}
+```
+
+### `headless.project.open`
+
+Open a persisted Framekit-owned project and fail closed if registered media changed or is missing.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | `string` | yes | — |
+
+```json
+{
+  "tool": "headless.project.open",
+  "arguments": {
+    "projectId": "<projectId>"
+  }
+}
+```
+
+### `headless.render`
+
+Write and verify an MP4 or MOV from a placed headless timeline. Pin the inspected revision. Only status passed indicates success. Use headless.render.reverify before reusing an artifact.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | `string` | yes | — |
+| `sequenceId` | `string` | yes | — |
+| `expectedRevision` | `object` | no | — |
+| `parameters` | `object` | yes | — |
+
+```json
+{
+  "tool": "headless.render",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "parameters": {
+      "outputPath": "<outputPath>",
+      "format": "mp4",
+      "width": 1,
+      "height": 1,
+      "frameRate": {
+        "value": "<value>",
+        "timescale": "<timescale>"
+      }
+    }
+  }
+}
+```
+
+### `headless.render.frames`
+
+Review actual frames or a short local motion excerpt from a reverified headless render without editing the project.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `renderId` | `string` | yes | — |
+| `motion` | `object` | no | Review a cut at centerSeconds with radiusSeconds up to 1, expectedRevision and artifactDigest from reverify observation.revision and observation.fileDigest. Returns ordered stills and separate local playback availability. |
+| `times` | `number[]` | no | — |
+| `titleOffset` | `integer` | no | — |
+| `titlePhase` | `"early" \| "middle" \| "late"` | no | — |
+
+```json
+{
+  "tool": "headless.render.frames",
+  "arguments": {
+    "renderId": "<renderId>"
+  }
+}
+```
+
+### `headless.render.inspect`
+
+Inspect a persisted headless render record, provenance, and independent verification evidence.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `renderId` | `string` | yes | — |
+
+```json
+{
+  "tool": "headless.render.inspect",
+  "arguments": {
+    "renderId": "<renderId>"
+  }
+}
+```
+
+### `headless.render.reverify`
+
+Recheck current artifact bytes against a historical headless render record. This does not authenticate the record, approved edits, brief conformance, or native execution.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `renderId` | `string` | yes | — |
+
+```json
+{
+  "tool": "headless.render.reverify",
+  "arguments": {
+    "renderId": "<renderId>"
+  }
+}
+```
+
+### `headless.rough-cut.execute`
+
+Execute a reviewed rough cut. For guided previews send only planDigest and approved in the same session. False cancels. True commits after verifying the render and any requested XML. Full plan replay remains available. Execution history does not enter the headless.evidence ledger. Native handoff requires separate approval.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `approved` | `boolean` | yes | — |
+| `planDigest` | `string` | yes | — |
+| `projectId` | `string` | no | — |
+| `sequenceId` | `string` | no | — |
+| `plan` | `object` | no | Copy the entire plan including diagnostics. Omit planDigest and approval from preview. |
+| `operations` | `unknown[]` | no | Ordered Timeline IR edit operations included in the preview and bound into planDigest. |
+| `sourceAudioPolicy` | `"preserve-and-mix"` | no | Retain source audio and mix registered audio/music occurrences using their configured gain. |
+| `render` | `object` | no | Copy outputIntent.render for replay. Use outputIntent.fcpxml for optional editable XML. |
+| `fcpxml` | `object` | no | — |
+
+```json
+{
+  "tool": "headless.rough-cut.execute",
+  "arguments": {
+    "approved": false,
+    "planDigest": "<planDigest>"
+  }
+}
+```
+
+### `headless.rough-cut.preview`
+
+Start with guided for a brief and authorized footage. Use sources=\{projectId,expectedRevision,queries\} for indexed project footage or an array of authorized local paths. Creates a fresh local project after source selection. Supply actions in brief order for timed visual selection. Check analysis, missingActions and actionCoverage. Unverified whole clips do not establish action coverage. Review all shots, warnings, storyboard pages and outputs before approval. Choose exactly one mode. Send guided, storyboardCursor alone, reviewProposal with render, or projectId, sequenceId, the complete returned plan and render. Omit fcpxml for video alone. Changes require fresh preview and approval.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `guided` | `object` | no | Use explicit actions with targetSeconds, maxShots, optionalActions and excludedLabels to select supported visual ranges. Review durationMet and omittedActions before approval. |
+| `projectId` | `string` | no | — |
+| `sequenceId` | `string` | no | — |
+| `plan` | `object` | no | Copy the entire plan including diagnostics. Omit planDigest and approval from preview. |
+| `operations` | `unknown[]` | no | Ordered Timeline IR edit operations included in the preview and bound into planDigest. |
+| `sourceAudioPolicy` | `"preserve-and-mix"` | no | Retain source audio and mix registered audio/music occurrences using their configured gain. |
+| `render` | `object` | no | Copy outputIntent.render for replay. Use outputIntent.fcpxml for optional editable XML. |
+| `fcpxml` | `object` | no | — |
+| `reviewProposal` | `string` | no | — |
+| `storyboardCursor` | `string` | no | Resume the next 12 shots and titles using storyboard.nextCursor in this session within 15 minutes. |
+
+```json
+{
+  "tool": "headless.rough-cut.preview",
+  "arguments": {
+    "guided": {
+      "name": "Coffee",
+      "brief": "Show the pour",
+      "sources": [
+        "/media/pour.mov"
+      ],
+      "videoPath": "/output/edit.mp4",
+      "xmlPath": "/output/edit.fcpxml"
+    }
+  }
+}
+```
+
+### `headless.scene.preview`
+
+Preview extending one evidence-backed occurrence in place. Clarify ambiguous results first. Review the exact change and obtain approval before headless.edit.approved-execute.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | `string` | yes | — |
+| `sequenceId` | `string` | yes | — |
+| `expectedRevision` | `object` | yes | — |
+| `query` | `object` | yes | — |
+| `extendBy` | `object` | yes | Positive additional source duration in seconds. |
+
+```json
+{
+  "tool": "headless.scene.preview",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "query": {},
+    "extendBy": {
+      "value": "<value>",
+      "timescale": "<timescale>"
+    }
+  }
+}
+```
+
+### `headless.scene.query`
+
+Read narrative annotations for an exact revision. Intersect role, occurrenceId and timeline time. Review all matches, conflicts and stale evidence before choosing one occurrence.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | `string` | yes | — |
+| `sequenceId` | `string` | yes | — |
+| `expectedRevision` | `object` | yes | — |
+| `query` | `object` | yes | — |
+
+```json
+{
+  "tool": "headless.scene.query",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "query": {}
+  }
+}
+```
+
+## Media
+
+### `media.index`
+
+Query analyzed media by semantic properties, source identity, capabilities, and usable ranges.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `query` | `string` | no | — |
+| `subject` | `string` | no | — |
+| `scene` | `string` | no | — |
+| `environment` | `string` | no | — |
+| `timeOfDay` | `string` | no | — |
+| `mood` | `string` | no | — |
+| `motion` | `"static" \| "low" \| "medium" \| "high"` | no | — |
+| `range` | `object` | no | — |
+| `capabilities` | `("metadata" \| "speech" \| "audio" \| "noise" \| "visual")[]` | no | — |
+
+```json
+{
+  "tool": "media.index",
+  "arguments": {}
+}
+```
+
+### `media.inspect`
+
+Read normalized context and available analysis for one media item.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `mediaId` | `string` | yes | — |
+
+```json
+{
+  "tool": "media.inspect",
+  "arguments": {
+    "mediaId": "<mediaId>"
+  }
+}
+```
+
+### `media.search`
+
+Search normalized media references by id or source path.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `query` | `string` | yes | — |
+
+```json
+{
+  "tool": "media.search",
+  "arguments": {
+    "query": "<query>"
+  }
+}
+```
+
+### `media.understand`
+
+Return combined speech, audio, and visual understanding for one media item in the selected editor project or a named headless project.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `mediaId` | `string` | yes | — |
+| `projectId` | `string` | no | — |
+
+```json
+{
+  "tool": "media.understand",
+  "arguments": {
+    "mediaId": "<mediaId>"
+  }
+}
+```
+
+## Music
+
+### `music.add`
+
+Preview adding a searched or imported music bed with placement, gain, and fades; execute the returned token with music.add.execute.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `baseRevision` | `object` | yes | — |
+| `occurrenceId` | `string` | yes | — |
+| `duration` | `number` | no | — |
+| `targetLane` | `integer` | yes | — |
+| `gainDb` | `number` | no | — |
+| `fadeIn` | `number` | no | — |
+| `fadeOut` | `number` | no | — |
+| `ducking` | `object` | no | — |
+| `verification` | `object` | no | — |
+| `mediaId` | `string` | no | — |
+| `placement` | `"append" \| "insert"` | yes | — |
+| `import` | `object` | no | — |
+| `start` | `number` | no | — |
+
+```json
+{
+  "tool": "music.add",
+  "arguments": {
+    "baseRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "occurrenceId": "<occurrenceId>",
+    "targetLane": -9007199254740991,
+    "mediaId": "<mediaId>",
+    "placement": "append"
+  }
+}
+```
+
+### `music.add.execute`
+
+Execute a previously previewed music add and return verified placement and audio state.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `previewToken` | `string` | yes | — |
+
+```json
+{
+  "tool": "music.add.execute",
+  "arguments": {
+    "previewToken": "<previewToken>"
+  }
+}
+```
+
+### `music.add.preview`
+
+Preview adding a searched or imported music bed without mutating the timeline.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `baseRevision` | `object` | yes | — |
+| `occurrenceId` | `string` | yes | — |
+| `duration` | `number` | no | — |
+| `targetLane` | `integer` | yes | — |
+| `gainDb` | `number` | no | — |
+| `fadeIn` | `number` | no | — |
+| `fadeOut` | `number` | no | — |
+| `ducking` | `object` | no | — |
+| `verification` | `object` | no | — |
+| `mediaId` | `string` | no | — |
+| `placement` | `"append" \| "insert"` | yes | — |
+| `import` | `object` | no | — |
+| `start` | `number` | no | — |
+
+```json
+{
+  "tool": "music.add.preview",
+  "arguments": {
+    "baseRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "occurrenceId": "<occurrenceId>",
+    "targetLane": -9007199254740991,
+    "mediaId": "<mediaId>",
+    "placement": "append"
+  }
+}
+```
+
+## Project
+
+### `project.inspect`
+
+Read a bound session baseline or perform an explicit canonical project resync before editing.route selects a capability-checked path.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `sessionId` | `string` | no | — |
+| `requestedCanonical` | `boolean` | no | — |
+| `finalVerification` | `boolean` | no | — |
+| `confirmHeadedRead` | `boolean` | no | — |
+| `expectedTarget` | `object` | no | — |
+
+```json
+{
+  "tool": "project.inspect",
+  "arguments": {}
+}
+```
+
+### `project.list`
+
+List projects and their stable Final Cut sequence identities, including the active target.
+
+No input parameters.
+
+```json
+{
+  "tool": "project.list",
+  "arguments": {}
+}
+```
+
+### `project.select`
+
+Select one project and, when it has multiple sequences, one explicit sequence; ambiguous targets fail closed.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | `string` | yes | — |
+| `sequenceId` | `string` | no | — |
+
+```json
+{
+  "tool": "project.select",
+  "arguments": {
+    "projectId": "<projectId>"
+  }
+}
+```
+
+## Rough Cut
+
+### `rough-cut.construction.plan`
+
+Build a deterministic ordered rough-cut construction plan without changing the active project.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `baseRevision` | `object` | yes | — |
+| `imports` | `object[]` | no | — |
+| `shots` | `object[]` | yes | — |
+
+```json
+{
+  "tool": "rough-cut.construction.plan",
+  "arguments": {
+    "baseRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "shots": [
+      {
+        "occurrenceId": "<occurrenceId>",
+        "mediaId": "<mediaId>"
+      }
+    ]
+  }
+}
+```
+
+### `rough-cut.construction.preview`
+
+Preview a deterministic rough cut with capability and revision checks before execution.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `baseRevision` | `object` | yes | — |
+| `imports` | `object[]` | no | — |
+| `shots` | `object[]` | yes | — |
+
+```json
+{
+  "tool": "rough-cut.construction.preview",
+  "arguments": {
+    "baseRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "shots": [
+      {
+        "occurrenceId": "<occurrenceId>",
+        "mediaId": "<mediaId>"
+      }
+    ]
+  }
+}
+```
+
+### `rough-cut.plan`
+
+Choose indexed search, projectId with visualReview for semantic labels, or projectId with frameReview for source images. Start with indexOnly=true, request up to 12 distinct positions per source, inspect images. Use observations for one batch from one source. Use single observation submissions from the start for cumulative plans across batches or multiple sources, then replan with the same scopeMediaIds. Confirm timing only after checking the entire matching sourceMotion playback. Stop paging when nextCursor is absent or repeats. Signal analysis does not establish semantic labels. Repeat the original targetSeconds when submitting an observation. Replan and preview reviewProposal before approval.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | `string` | no | — |
+| `sourceMotion` | `object` | no | With projectId, review a registered mediaId at centerSeconds from first video PTS, radiusSeconds up to 1 and expectedRevision. Returns ordered stills and separate local playback availability. |
+| `frameReview` | `object` | no | Use indexOnly for metadata (add additionalMediaIds for multiple sources), then positions with candidateId and indexId or targetSeconds for images. Follow nextCursor as cursor or resample targetSeconds. Submit observation or observations with issued bounds and original seeks. Read decisions in submission order. Each id links a frameId to validation, decision, nextAction and relatedCandidateIds. Check mediaId, sourceDigest and revision. insufficient_context needs more evidence. Use replan for reviewed history or include batchId to resume a batch. Repeat cut constraints in policy. Inspect actionCoverage in brief order. Use contextReview for missing actions and surroundingReview for uncertain frames. On batch replay or replan with scopeMediaIds, confirm timing only after watching the entire matching sourceMotion playback. Preview reviewProposal separately before approval. |
+| `visualReview` | `object` | no | With projectId, rank timed visual labels on registered video using targetSeconds, optionalActions, excludedLabels and maxShots. Pass the returned plan to headless.rough-cut.preview for frames. Select source frames with an exclusive endFrame. |
+| `query` | `string` | no | — |
+| `subject` | `string` | no | — |
+| `scene` | `string` | no | — |
+| `environment` | `string` | no | — |
+| `timeOfDay` | `string` | no | — |
+| `mood` | `string` | no | — |
+| `motion` | `"static" \| "low" \| "medium" \| "high"` | no | — |
+| `range` | `object` | no | — |
+| `capabilities` | `("metadata" \| "speech" \| "audio" \| "noise" \| "visual")[]` | no | — |
+| `maxShots` | `integer` | no | — |
+
+```json
+{
+  "tool": "rough-cut.plan",
+  "arguments": {
+    "projectId": "coffee",
+    "frameReview": {
+      "mediaId": "camera-1",
+      "actions": [
+        "grind",
+        "pour"
+      ],
+      "expectedRevision": {
+        "id": "registered",
+        "sequence": 1,
+        "timestamp": "2026-01-01T00:00:00Z"
+      },
+      "indexOnly": true
+    }
+  }
+}
+```
+
+## Editing Sessions
+
+### `session.create`
+
+Create and atomically persist a provider-neutral editing session without mutating Final Cut.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `sessionId` | `string` | no | — |
+| `provider` | `object` | no | — |
+| `base` | `unknown` | no | — |
+
+```json
+{
+  "tool": "session.create",
+  "arguments": {}
+}
+```
+
+### `session.edit.execute`
+
+Apply edits only to a persisted session's desired Timeline IR.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `sessionId` | `string` | yes | — |
+| `expectedRevision` | `object` | no | — |
+| `operations` | `unknown[]` | yes | — |
+
+```json
+{
+  "tool": "session.edit.execute",
+  "arguments": {
+    "sessionId": "<sessionId>",
+    "operations": [
+      "<operationsItem>"
+    ]
+  }
+}
+```
+
+### `session.edit.preview`
+
+Preview provider-neutral session edits without persisting or mutating Final Cut.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `sessionId` | `string` | yes | — |
+| `expectedRevision` | `object` | no | — |
+| `operations` | `unknown[]` | yes | — |
+
+```json
+{
+  "tool": "session.edit.preview",
+  "arguments": {
+    "sessionId": "<sessionId>",
+    "operations": [
+      "<operationsItem>"
+    ]
+  }
+}
+```
+
+### `session.inspect`
+
+Inspect a persisted editing session and its exact base and desired Timeline IR.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `sessionId` | `string` | yes | — |
+
+```json
+{
+  "tool": "session.inspect",
+  "arguments": {
+    "sessionId": "<sessionId>"
+  }
+}
+```
+
+### `session.materialize.execute`
+
+Confirm, stage, checkpoint, and request publication of a versioned FCPXML project.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `sessionId` | `string` | yes | — |
+| `target` | `object` | yes | — |
+| `confirm` | `boolean` | yes | — |
+
+```json
+{
+  "tool": "session.materialize.execute",
+  "arguments": {
+    "sessionId": "<sessionId>",
+    "target": {
+      "provider": "final-cut",
+      "libraryUid": "<libraryUid>",
+      "eventUid": "<eventUid>",
+      "projectUid": "<projectUid>",
+      "sequenceUid": "<sequenceUid>"
+    },
+    "confirm": false
+  }
+}
+```
+
+### `session.materialize.preview`
+
+Preview deterministic versioned FCPXML materialization without staging or publishing it.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `sessionId` | `string` | yes | — |
+| `target` | `object` | yes | — |
+
+```json
+{
+  "tool": "session.materialize.preview",
+  "arguments": {
+    "sessionId": "<sessionId>",
+    "target": {
+      "provider": "final-cut",
+      "libraryUid": "<libraryUid>",
+      "eventUid": "<eventUid>",
+      "projectUid": "<projectUid>",
+      "sequenceUid": "<sequenceUid>"
+    }
+  }
+}
+```
+
+### `session.materialize.resync`
+
+Read the completed versioned handoff target and create a fresh editing-session baseline for continuation.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `jobId` | `string` | yes | — |
+| `sessionId` | `string` | yes | — |
+
+```json
+{
+  "tool": "session.materialize.resync",
+  "arguments": {
+    "jobId": "<jobId>",
+    "sessionId": "<sessionId>"
+  }
+}
+```
+
+### `session.materialize.retry`
+
+Resume a retryable persisted materialization job with its verified immutable artifact.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `jobId` | `string` | yes | — |
+
+```json
+{
+  "tool": "session.materialize.retry",
+  "arguments": {
+    "jobId": "<jobId>"
+  }
+}
+```
+
+### `session.materialize.status`
+
+Inspect a persisted materialization job after completion, blockage, or server restart.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `jobId` | `string` | yes | — |
+
+```json
+{
+  "tool": "session.materialize.status",
+  "arguments": {
+    "jobId": "<jobId>"
+  }
+}
+```
+
+### `session.observe`
+
+Bind read-only non-canonical Final Cut SQLite evidence to session freshness.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `sessionId` | `string` | yes | — |
+| `sourcePath` | `string` | yes | — |
+
+```json
+{
+  "tool": "session.observe",
+  "arguments": {
+    "sessionId": "<sessionId>",
+    "sourcePath": "<sourcePath>"
+  }
+}
+```
+
+### `session.reconcile`
+
+Reconcile a fresh provider Timeline IR with the session base and desired state.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `sessionId` | `string` | yes | — |
+| `provider` | `object` | yes | — |
+| `providerState` | `unknown` | no | — |
+
+```json
+{
+  "tool": "session.reconcile",
+  "arguments": {
+    "sessionId": "<sessionId>",
+    "provider": {
+      "id": "<id>"
+    }
+  }
+}
+```
+
+### `session.status`
+
+Read editing-session readiness, provider binding, and revisions.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `sessionId` | `string` | yes | — |
+
+```json
+{
+  "tool": "session.status",
+  "arguments": {
+    "sessionId": "<sessionId>"
+  }
+}
+```
+
+## Skills
+
+### `skill.execute`
+
+Execute only a runtime-issued Skill preview token and return verification/rollback evidence.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `previewToken` | `string` | yes | — |
+
+```json
+{
+  "tool": "skill.execute",
+  "arguments": {
+    "previewToken": "<previewToken>"
+  }
+}
+```
+
+### `skill.inspect`
+
+Inspect one registered Framekit Skill version and its current capability availability.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `skill` | `string` | yes | — |
+| `version` | `string` | no | — |
+
+```json
+{
+  "tool": "skill.inspect",
+  "arguments": {
+    "skill": "<skill>"
+  }
+}
+```
+
+### `skill.list`
+
+List registered versioned Framekit Skills with current capability availability.
+
+No input parameters.
+
+```json
+{
+  "tool": "skill.list",
+  "arguments": {}
+}
+```
+
+### `skill.preview`
+
+Validate and preview a registered Skill without mutating the editor.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `skill` | `string` | yes | — |
+| `version` | `string` | no | — |
+| `arguments` | `object` | yes | — |
+
+```json
+{
+  "tool": "skill.preview",
+  "arguments": {
+    "skill": "<skill>",
+    "arguments": {}
+  }
+}
+```
+
+## Speech
+
+### `speech.analyze`
+
+Analyze speech, fillers and optional VAD with a configured provider. For headless sources pass projectId and a registered mediaId. Check availability before headless.analysis.pin. Without projectId this targets the editor.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `mediaId` | `string` | yes | — |
+| `range` | `object` | no | — |
+| `projectId` | `string` | no | Supply the headless project that owns this media ID. Omit only for the selected editor. |
+
+```json
+{
+  "tool": "speech.analyze",
+  "arguments": {
+    "mediaId": "<mediaId>"
+  }
+}
+```
+
+### `speech.filler.remove.execute`
+
+Execute a previously previewed filler removal, re-analyze adjacent speech, and return the verified or rolled-back transaction.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `previewToken` | `string` | yes | — |
+
+```json
+{
+  "tool": "speech.filler.remove.execute",
+  "arguments": {
+    "previewToken": "<previewToken>"
+  }
+}
+```
+
+### `speech.filler.remove.preview`
+
+Analyze a selected canonical timeline range and preview removal of high-confidence filler words with safe rational delete ranges.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `baseRevision` | `object` | yes | — |
+| `range` | `object` | yes | — |
+| `confidenceThreshold` | `number` | no | — |
+| `preservePauseMs` | `number` | no | — |
+| `targetPauseMs` | `number` | no | — |
+
+```json
+{
+  "tool": "speech.filler.remove.preview",
+  "arguments": {
+    "baseRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "range": {
+      "start": 0,
+      "end": 1
+    }
+  }
+}
+```
+
+## Timeline
+
+### `timeline.changes`
+
+Return ordered canonical timeline changes for one selected project and sequence.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | `string` | no | — |
+| `sequenceId` | `string` | no | — |
+| `revision` | `object` | no | — |
+| `sequence` | `integer` | no | — |
+
+```json
+{
+  "tool": "timeline.changes",
+  "arguments": {}
+}
+```
+
+### `timeline.edit`
+
+Apply one supported edit after editing.route confirms the required capabilities; return read-after-write plus its diff.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `clipId` | `string` | no | — |
+| `name` | `string` | no | — |
+| `baseRevision` | `object` | no | — |
+| `path` | `"headless" \| "headed"` | no | — |
+| `verification` | `object` | no | — |
+| `duration` | `number` | no | — |
+| `durationTime` | `object` | no | — |
+| `gainDb` | `number` | no | — |
+| `range` | `object` | no | — |
+| `reductionDb` | `number` | no | — |
+| `correction` | `object` | no | — |
+| `timelineId` | `string` | no | — |
+| `reason` | `string` | no | — |
+| `marker` | `object` | no | — |
+
+```json
+{
+  "tool": "timeline.edit",
+  "arguments": {
+    "type": "rename-clip",
+    "clipId": "<clipId>",
+    "name": "<name>"
+  }
+}
+```
+
+### `timeline.edit.execute`
+
+Execute one short-lived composite edit preview token exactly once after editing.route capability checks, then verify the transaction.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `previewToken` | `string` | yes | — |
+| `path` | `"headless" \| "headed"` | no | — |
+
+```json
+{
+  "tool": "timeline.edit.execute",
+  "arguments": {
+    "previewToken": "<previewToken>"
+  }
+}
+```
+
+### `timeline.edit.preview`
+
+Validate and preview one ordered, atomic Basic Editing MVP workflow after editing.route confirms capabilities; do not mutate the project.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `baseRevision` | `object` | yes | — |
+| `operations` | `object[]` | yes | — |
+| `verification` | `object` | no | — |
+| `path` | `"headless" \| "headed"` | no | — |
+
+```json
+{
+  "tool": "timeline.edit.preview",
+  "arguments": {
+    "baseRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "operations": [
+      {
+        "type": "rename-clip",
+        "clipId": "<clipId>",
+        "name": "<name>"
+      }
+    ]
+  }
+}
+```
+
+### `timeline.export`
+
+Export the active Final Cut timeline to a local video file, wait for completion, verify its media metadata, and optionally bind the result to a verified edit transaction.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `outputPath` | `string` | yes | — |
+| `preset` | `"master" \| "web"` | yes | — |
+| `overwrite` | `boolean` | no | — |
+| `expected` | `object` | no | — |
+| `transactionId` | `string` | no | — |
+
+```json
+{
+  "tool": "timeline.export",
+  "arguments": {
+    "outputPath": "<outputPath>",
+    "preset": "master"
+  }
+}
+```
+
+### `timeline.frame.capture`
+
+Capture an image at an exact timeline position with project, sequence, clip, and optional visual-analysis metadata.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `position` | `object` | yes | — |
+| `analyze` | `boolean` | no | — |
+
+```json
+{
+  "tool": "timeline.frame.capture",
+  "arguments": {
+    "position": {
+      "value": "<value>",
+      "timescale": "<timescale>"
+    }
+  }
+}
+```
+
+### `timeline.inspect`
+
+Read a bound session baseline or perform an explicit canonical timeline resync after canonical capability checks.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `sessionId` | `string` | no | — |
+| `requestedCanonical` | `boolean` | no | — |
+| `finalVerification` | `boolean` | no | — |
+| `confirmHeadedRead` | `boolean` | no | — |
+| `expectedTarget` | `object` | no | — |
+
+```json
+{
+  "tool": "timeline.inspect",
+  "arguments": {}
+}
+```
+
+### `timeline.mask.add.execute`
+
+Execute one short-lived mask preview token after capability and revision checks, then verify the mask state.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `previewToken` | `string` | yes | — |
+
+```json
+{
+  "tool": "timeline.mask.add.execute",
+  "arguments": {
+    "previewToken": "<previewToken>"
+  }
+}
+```
+
+### `timeline.mask.add.preview`
+
+Preview a bounded or supplied-alpha mask against an explicit project, sequence, revision, and occurrence without mutation.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | `string` | yes | — |
+| `sequenceId` | `string` | yes | — |
+| `baseRevision` | `object` | yes | — |
+| `occurrenceId` | `string` | yes | — |
+| `mask` | `object` | yes | — |
+| `verification` | `object` | no | — |
+
+```json
+{
+  "tool": "timeline.mask.add.preview",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "baseRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "occurrenceId": "<occurrenceId>",
+    "mask": {
+      "mode": "rectangle",
+      "bounds": {
+        "x": 0,
+        "y": 0,
+        "width": 1,
+        "height": 1
+      }
+    }
+  }
+}
+```
+
+### `timeline.publish.new-project`
+
+Experimental direct import of a verified artifact; explicitly confirm creation and headed readback before verified delivery.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `transactionId` | `string` | yes | — |
+| `targetLibraryPath` | `string` | yes | — |
+| `confirm` | `true` | yes | — |
+| `confirmVerification` | `boolean` | no | — |
+
+```json
+{
+  "tool": "timeline.publish.new-project",
+  "arguments": {
+    "transactionId": "<transactionId>",
+    "targetLibraryPath": "<targetLibraryPath>",
+    "confirm": true
+  }
+}
+```
+
+### `timeline.semantic.inspect`
+
+Enrich timeline occurrences with source-range-bound semantic speech, visual, and metadata context without mutating the timeline.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `includeSpeechMappings` | `boolean` | no | — |
+| `query` | `string` | no | — |
+| `occurrenceIds` | `string[]` | no | — |
+| `confirmHeadedRead` | `boolean` | no | — |
+| `expectedTarget` | `object` | no | — |
+
+```json
+{
+  "tool": "timeline.semantic.inspect",
+  "arguments": {}
+}
+```
+
+## Visual Analysis
+
+### `visual.analyze`
+
+Analyze scenes, subjects, motion, and keyframes for one media item.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `mediaId` | `string` | yes | — |
+| `range` | `object` | no | — |
+
+```json
+{
+  "tool": "visual.analyze",
+  "arguments": {
+    "mediaId": "<mediaId>"
+  }
+}
+```

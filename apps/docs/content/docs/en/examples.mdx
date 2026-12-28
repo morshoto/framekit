@@ -1,3 +1,22 @@
+## Try a first edit without your own footage
+
+Use a Framekit npm tarball that includes `dist-package/first-edit`. The previously published 0.3.4 package predates this sample. In an empty folder with Node.js 22, npm, FFmpeg (libx264 and AAC) and ffprobe, substitute the path to your tarball below. No checkout, paid provider or Final Cut installation is required.
+
+```sh
+npm install --ignore-scripts /path/to/framekit.tgz @modelcontextprotocol/sdk@1.32.2
+sample=node_modules/@morshoto/framekit/dist-package/first-edit
+cat "$sample/manifest.json"
+node "$sample/run.mjs"
+```
+
+The manifest credits the CC0 animation and records both the original WebM and the bundled MP4 excerpt. The runner checks the excerpt before copying it into a new folder. Use this prompt with an assistant, or review the printed preview yourself.
+
+> Preview a cut of sample.mp4 in a new headless project. Put the 1–2 second range before the 0–1 second range. Show me the timeline and wait for my approval. Only then render the MP4 and export FCPXML for the same revision. Leave Final Cut closed.
+
+Check that `second-half` precedes `first-half`. Only type `yes` to approve. Any other answer leaves the copy and project state without executing the edit. Expect a silent two-second `edit.mp4` (24 frames at 12 fps) and `edit.fcpxml`. The runner checks decoded frames, silence, timing and XML references. To repeat the checks, run `node "$sample/verify.mjs" "/path/to/printed-directory"`.
+
+Keep the folder in place while using the XML. It references the local copy by absolute path. This does not test native import. After a failure, inspect the printed folder before retrying. Each run creates a fresh folder. Delete only the specific run folder once you no longer need its project, outputs or linked media.
+
 ## Inspect a connection
 
 In your MCP client, call `connection.status`, then `editor.inspect`. Read the selected backend and capabilities before deciding what to do. Use `editing.route` for your intended operation and follow its returned path and reason.

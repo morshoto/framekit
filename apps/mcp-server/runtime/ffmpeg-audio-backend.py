@@ -26,6 +26,10 @@ def run(args: list[str], code: str) -> subprocess.CompletedProcess:
     try:
         return subprocess.run(args, capture_output=True, text=True, check=True, timeout=45,
                               env={**os.environ, "LC_ALL": "C"})
+    except FileNotFoundError:
+        fail("DEPENDENCY_MISSING", "required local media tool is missing")
+    except subprocess.TimeoutExpired:
+        fail("ANALYZER_TIMEOUT", "local media tool exceeded its deadline")
     except (OSError, subprocess.SubprocessError):
         fail(code, "required local media tool failed or exceeded its deadline")
     raise AssertionError("unreachable")
@@ -66,6 +70,8 @@ def main() -> None:
     try:
         metadata = json.loads(probe.stdout)
         streams = metadata["streams"]
+        if streams == []:
+            fail("NO_AUDIO_STREAM", "source has no audio stream")
         if not isinstance(streams, list) or len(streams) != 1:
             raise ValueError("ambiguous audio streams")
         audio = streams[0]

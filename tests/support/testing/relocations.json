@@ -117,7 +117,6 @@
     "tests/integration/phase2.test.ts": "tests/runtime/projects/incremental-context.test.ts",
     "tests/integration/picture-in-picture-evidence.test.ts": "tests/runtime/editing/picture-in-picture-evidence.test.ts",
     "tests/integration/picture-in-picture.test.ts": "tests/runtime/editing/picture-in-picture.test.ts",
-    "tests/integration/pr-milestone-sync.test.ts": "tests/tooling/ci/pr-milestone-sync.test.ts",
     "tests/integration/project-catalog-reconciliation.test.ts": "tests/adapters/final-cut/project-catalog-reconciliation.test.ts",
     "tests/integration/project-finishing-objects.test.ts": "tests/runtime/projects/project-finishing-objects.test.ts",
     "tests/integration/project-inspect-capabilities.test.ts": "tests/runtime/projects/project-inspect-capabilities.test.ts",
@@ -328,7 +327,6 @@
       "tests/integration/phase2.test.ts",
       "tests/integration/picture-in-picture-evidence.test.ts",
       "tests/integration/picture-in-picture.test.ts",
-      "tests/integration/pr-milestone-sync.test.ts",
       "tests/integration/project-catalog-reconciliation.test.ts",
       "tests/integration/project-finishing-objects.test.ts",
       "tests/integration/project-inspect-capabilities.test.ts",
@@ -596,7 +594,6 @@
       "tests/integration/phase2.test.ts",
       "tests/integration/picture-in-picture-evidence.test.ts",
       "tests/integration/picture-in-picture.test.ts",
-      "tests/integration/pr-milestone-sync.test.ts",
       "tests/integration/project-catalog-reconciliation.test.ts",
       "tests/integration/project-finishing-objects.test.ts",
       "tests/integration/project-inspect-capabilities.test.ts",
@@ -746,7 +743,6 @@
       "tests/integration/phase2.test.ts",
       "tests/integration/picture-in-picture-evidence.test.ts",
       "tests/integration/picture-in-picture.test.ts",
-      "tests/integration/pr-milestone-sync.test.ts",
       "tests/integration/project-catalog-reconciliation.test.ts",
       "tests/integration/project-finishing-objects.test.ts",
       "tests/integration/project-inspect-capabilities.test.ts",
@@ -924,7 +920,7 @@
     "tests/documentation/ci-workflow.test.mjs": [
       "'aggregate always checks every job without serializing lint and tests'",
       "'the existing required test context runs the full deterministic inventory before merge'",
-      "'Docs checks run once and both export profiles remain covered'",
+      "'Docs checks run once and cover production and beta exports'",
       "'all jobs are bounded and manual runs cannot collide with PR runs'",
       "'dependency setup is shared and workflow syntax is checked'",
       "'Docs and package smoke retain failure diagnostics'",
@@ -2408,18 +2404,6 @@
       "\"FCPXML PIP preview and undo preserve canonical artifact state\"",
       "\"FCPXML transactions restore artifact state after a later operation fails\""
     ],
-    "tests/integration/pr-milestone-sync.test.ts": [
-      "'extracts unique GitHub issue references from a PR body'",
-      "'selects the single milestone shared by linked issues'",
-      "'leaves the PR unchanged when links have no milestone'",
-      "'selects the lowest milestone number regardless of issue order'",
-      "'updates the PR with the lowest linked milestone number'",
-      "'does not write when the PR already has the resolved milestone'",
-      "'updates a PR only after GitHub confirms the issue cross-reference'",
-      "'retries an initially empty timeline until GitHub publishes the cross-reference'",
-      "'ignores body references that GitHub has not linked to the PR'",
-      "'rechecks same-repository PR body edits with write permission for milestones'"
-    ],
     "tests/integration/project-catalog-reconciliation.test.ts": [
       "\"stable project and sequence IDs reconcile with observed live timing\"",
       "\"name-only matches remain unresolved and do not create active IDs\"",
@@ -2614,7 +2598,7 @@
       "'release verification allows npm validation time to complete'",
       "'release verification treats authenticated npm validation as pending'",
       "'release lifecycle status requests have a bounded timeout'",
-      "'release lifecycle status parsing falls back on malformed responses'",
+      "'release lifecycle rejects malformed responses and permits explicit registry fallback'",
       "'release retries tolerate a duplicate npm publish after a visibility race'",
       "'release workflow validates the built MCP server version before publishing'",
       "'release documentation provides the exact npm trust command'",
@@ -2634,6 +2618,7 @@
       "\"render verification measures decoded mix true peak\"",
       "\"ffprobe verifier rejects a sparse video despite its nominal frame rate\"",
       "\"ffprobe verifier requires decoded frame count despite matching rate metadata\"",
+      "\"source signal checks exact sample ranges and source identity\"",
       "\"ffprobe verifier requires AAC for FFmpeg headless renders\"",
       "\"ffprobe verifier rejects output identity or bytes changing during verification\"",
       "\"render-and-verify preserves explicit unavailable state\""
@@ -2927,7 +2912,8 @@
       "'fails closed when GitHub does not provide the PR diff'",
       "'lets code-only PRs use the template without filling a docs declaration'",
       "'does not accept declarations left inside an unfinished HTML comment'",
-      "'contributor guidance limits docs changes to the four stated triggers'"
+      "'contributor guidance limits docs changes to the four stated triggers'",
+      "'rights checklist links both review guides and keeps evidence private'"
     ],
     "tests/release-gate/mcp-skill.test.ts": [
       "\"generic Skill tools execute filler removal and dialogue normalization\""
@@ -3089,18 +3075,137 @@
   },
   "recordedAtCommit": "37a92fa1",
   "addedTestNames": {
+    "tests/integration/package-distribution.test.ts": [
+      "\"release parity requires three installed semantic paths and separate blind QA\"",
+      "\"isolated npm consumer qualifies GUI overrides and discovers silent video without optional providers\"",
+      "\"clean npm first edit verifies media, approval and handoff\"",
+      "\"package builds without excluded release tooling\"",
+      "\"the npm archive preserves the scoped grant and upstream license verbatim\"",
+      "\"English and Japanese examples distinguish source offers and editing outputs\""
+    ],
+    "tests/integration/connection.test.ts": [
+      "\"failed host launch clears suppression only when confirmed stopped\"",
+      "\"host launch during installation prevents subsequent extension setup\"",
+      "\"approved host launch keeps pending and later reconnects passive\"",
+      "\"handoff launch only opens an installed stopped host and skips extension setup\"",
+      "\"background reconnect checks recovery before probing the bridge\""
+    ],
+    "tests/integration/editor-first-routing.test.ts": [
+      "\"discovery preflights Final Cut before a video rough cut and preserves job identity\""
+    ],
+    "tests/integration/codex-plugin.test.ts": [
+      "\"coffee walkthrough separates local, blocked, pending and verified destinations\"",
+      "\"Claude Code installs the same plugin tree without a second skill or server definition\"",
+      "\"the installed workflow stops when required MCP tools are missing\"",
+      "\"full CI checks both clients' installed files against the canonical plugin\"",
+      "\"installation guidance distinguishes skill discovery from MCP registration\""
+    ],
+    "tests/integration/codeql-workflow.test.ts": [
+      "'trusted CodeQL publisher waits only for an absent matching base report and rechecks the entire policy'"
+    ],
+    "tests/evaluation/mcp-evaluation.test.ts": [
+      "\"the headless route advertises approval and separates saved revisions from undo\"",
+      "\"discovery comparison rejects incomparable runs and counts wrong choices, retries and unsafe calls\"",
+      "\"decision references are immutable, bounded, one-use and fail on restart or another session\"",
+      "\"saved discovery sessions rescore without a model, retain failed attempts and reject inconsistent evidence\"",
+      "\"headless discovery exposes actionable prerequisites and preserves approval inputs\""
+    ],
+    "tests/integration/cli-development.test.ts": [
+      "\"headless MCP startup only passes through an explicit bridge opt-in\""
+    ],
+    "tests/integration/composite-transactions.test.ts": [
+      "\"single-operation previews require an explicit provider guarantee when batches are unavailable\""
+    ],
+    "tests/integration/publisher-e2e.test.ts": [
+      "\"publisher handles a missing dispatch response without permitting retry\"",
+      "\"publisher handles a missing verification response without permitting retry\"",
+      "\"publisher binds inputs before asynchronous preview\"",
+      "\"publisher stage recorder cannot change the prepared job identity\"",
+      "\"publisher stage recorder cannot erase a recovery reservation\"",
+      "\"publisher waits for asynchronous stage recording before proceeding\"",
+      "\"publisher never starts verification when recording dispatch fails\"",
+      "\"publisher never treats failed verified-stage recording as permission to redispatch\"",
+      "\"publisher reports lost verification response without allowing redispatch\""
+    ],
+    "tests/integration/runtime-alignment.test.ts": [
+      "\"fresh handoff waits for approved launch and checks the loaded build before baseline\"",
+      "\"running host requires live capabilities and clear guards after inspection\"",
+      "\"launch reports a newly locked console or retained operation before probing the bridge\"",
+      "\"delivery discovery offers first-use choices without connecting and remembers only explicit selections\"",
+      "\"delivery probe skips non-Macs and separates installed from running\"",
+      "\"headed handoff reports a stale bridge before reservation and resumes the same job\"",
+      "\"handoff readiness rejects incomplete, substituted or mutable native identity before exposing a target\"",
+      "\"fresh project readiness explains each gate without disclosing paths or dispatching\"",
+      "\"workflow job inspection checks only cached status under retained v2 search\"",
+      "\"resume checks durable intent before any native operation\"",
+      "\"passive references never bootstrap a bridge or prepare a replacement\""
+    ],
+    "tests/integration/native-recovery-readonly.test.ts": [
+      "\"pre-dispatch release retains changed intent even when owner and version match\"",
+      "`orphan ${suffix} blocks entry and acquisition even without pending bytes`",
+      "\"a conflicting durable dispatch marker prevents preflight cleanup\"",
+      "\"changed ownership before dispatch stops provider entry and prevents release\"",
+      "`unexpected sender settlement prevents ${action}`",
+      "`orphaned ${residue} evidence survives restart and prevents conflicting acquisition`"
+    ],
+    "tests/integration/cli-headless-projects.test.ts": [
+      "\"standalone export creates and verifies a versioned file and refuses to overwrite it\""
+    ],
+    "tests/integration/cli-dev-doctor.test.ts": [
+      "\"consumer doctor reports task requirements and discovers providers without running them\"",
+      "\"consumer doctor qualifies matched media releases without disclosing version banners\"",
+      "\"Windows runtime diagnostics discovers media tools without spawning them\"",
+      "\"interrupting the consumer doctor stops its version probes\"",
+      "\"consumer doctor rejects dangling state links and accepts directory links\"",
+      "\"consumer doctor probes the configured render executables\"",
+      "\"consumer doctor reports prerequisites without creating state or exposing paths\"",
+      "\"consumer doctor times out a nonresponsive version probe and discards its output\"",
+      "\"support report allowlists local facts under network and subprocess denial\"",
+      "\"support report refuses malformed arguments and existing files without echoing paths\"",
+      "\"support report stages Windows drive-relative output beside the destination\"",
+      "\"support report recognizes empty POSIX PATH entries without executing tools\"",
+      "\"support report discovers configured media tools without running them\""
+    ],
+    "tests/documentation/check-docs.test.mjs": [
+      "\"Both READMEs and the docs index lead to the matching trademark guidance\"",
+      "\"Trademark guidance distinguishes forks and compatibility in both languages\"",
+      "\"Distribution references match the package and identify the pending Registry listing\"",
+      "\"launch links reuse the reviewed sample, release and reporting guide\"",
+      "\"each outreach log entry points to bilingual, disclosed copy\"",
+      "\"awesome-mcp-servers patch adds one local server in repository order\"",
+      "`${file} shows the source, result and approval prompt before setup`",
+      "`${file} links release evidence for its pinned headless server`",
+      "\"both README entry points lead to the verified example and onboarding\"",
+      "\"Docs component files live inside component folders\"",
+      "\"Docs component folders require separate source, index, styles, story, and test files\""
+    ],
+    "tests/integration/render-and-verify.test.ts": [
+      "\"overlay exclusion requires a verified still or video stream with no audio track\"",
+      "\"verification rejects a fully black replacement of a bright source but permits intended black\"",
+      "\"reverified artifact distinguishes total output silence from unknown music audibility\"",
+      "\"a valid 60 fps render satisfies the output-frame duration bound\"",
+      "\"ffprobe verifier rejects a container tail over one requested output frame\"",
+      "\"duration tolerance follows the output frame rate and cannot be widened\""
+    ],
     "tests/integration/headless-session-mcp.test.ts": [
+      "\"stale analysis points to the named headless project\"",
       "\"analysis pin rejects a configured provider changed while publishing evidence\"",
       "\"analysis pin rejects index changes while publishing evidence\"",
       "\"decision caption preview rejects revision-only drift after replanning\"",
-      "\"decision cut semantic mismatch retains committed Undo\""
+      "\"decision cut semantic mismatch retains committed Undo\"",
+      "\"headless.edit-json.execute tracks approved edits, preserves continuity, and invalidates on uncertain save\"",
+      "\"headless.rough-cut.execute declares non-ledger scope and invalidates active evidence sessions\""
     ],
     "tests/integration/mcp.test.ts": [
+      "\"headless MCP startup leaves the bridge disconnected without explicit opt-in\"",
       "\"MCP preserves omitted opaque input behavior across SDK migration\"",
       "\"all tools with required root inputs reject empty arguments\"",
-      "\"MCP stdio restarts after clean shutdown\""
+      "\"MCP stdio restarts after clean shutdown\"",
+      "\"headless.project.create requires a structured timeline and rejects missing or malformed input\""
     ],
     "tests/integration/clean-mcp-clients.test.ts": [
+      "\"installed audit separates runtime bytes from paginated public inputs\"",
+      "\"Glama maintainers match the GitHub owner of the published package\"",
       "\"clean client diagnostics can select the packed candidate\"",
       "\"MCP server uses the stable v2 server dependency\""
     ],
@@ -3115,9 +3220,10 @@
       "\"title font identity persists and rejects incomplete assets\""
     ],
     "tests/integration/release-notes-format.test.ts": [
+      "'CLI fetches paginated milestone descriptions and preserves manual notes'",
       "'matches exactly one nonempty milestone description by release version'",
       "'omits categories and description when no milestone matches'",
-      "'CLI fetches paginated milestone descriptions and preserves manual notes'"
+      "'release preparation formats tagpr previews and draft release notes'"
     ],
     "tests/integration/phase1.test.ts": [
       "\"post-write speech reanalysis preserves mixed VAD coverage without advertising complete VAD\"",
@@ -3145,10 +3251,21 @@
       "'milestone warnings create, update, resolve and avoid duplicate comments'",
       "'milestone warning reconciliation checks both sides and skips other repositories'",
       "'milestone warning API paginates dependencies and fails on GraphQL errors'",
-      "'assign workflow schedules and serializes milestone warnings'"
+      "'assign workflow schedules and serializes milestone warnings'",
+      "'runtime comparisons are manual and report semantics stay in PR checks'",
+      "'release dependency setup targets the selected checkout and only deploy configures npm'"
     ],
     "tests/integration/final-cut-library-inspection.test.ts": [
-      "\"read-only library inspection preserves frontmost application\""
+      "\"rejects same-name native projects with distinct project and sequence IDs\"",
+      "\"read-only library inspection preserves frontmost application\"",
+      "\"only the selected event Browser can supply a project while the Timeline Index matches\"",
+      "\"project opening requires a unique catalog name and exact event identity\"",
+      "\"opening preflight propagates denied permissions and unexpected dialogs without selection\"",
+      "\"a matching project in the wrong event cannot satisfy the approved import\"",
+      "\"the production opener binds dialog operations to the staged XML and reviewed path\"",
+      "\"scripted import dialogs fail closed before unsafe actions\"",
+      "\"fresh delivery checks permissions without prompting and queries only a running catalog\"",
+      "\"fresh delivery treats malformed permission evidence and partial catalogs as unknown\""
     ],
     "packages/runtime/test/project-store.test.ts": [
       "\"project creation cannot replace a record published after its absence check\"",
@@ -3162,6 +3279,34 @@
       "\"a scoped lock reports a failed unawaited save\""
     ],
     "tests/integration/headless-project-mcp.test.ts": [
+      "\"storyboard maps every panel independently and leaves a missing final action blank\"",
+      "\"scene planning compares treatments on identical local footage and rejects stale bindings\"",
+      "\"editorial memory resumes across processes with project-local analysis and scoped decisions\"",
+      "\"scene resolution scopes approved previews across isolated treatments and preserves output timing\"",
+      "`ordinary silent video reaches source review without a provider (agent=${agent})`",
+      "`source clock ${input}/${scale} to ${output}/${scale} preserves approved frame IDs (${cuts.length} cuts, VFR ${variable})`",
+      "`approved canvas ${width}x${height} at 24 fps maps ${durations.length} sources to editable XML`",
+      "\"visual shot review ranks repeated scenes and preserves selected frames through approval\"",
+      "\"production MCP persists reviewed take evidence and invalidates stale decisions across clients\"",
+      "\"project brand kit binds logo and typography to approval and supplies render defaults\"",
+      "\"approved JPEG overlay rechecks source bytes, persists, exports and restores\"",
+      "\"production MCP returns actionable EMPTY_TIMELINE guidance on empty timeline and succeeds after approved initial placement\"",
+      "\"production MCP preserves session evidence continuity across headless.edit-json.execute and decision edits\"",
+      "\"production MCP rejects a black replacement of a non-black source\"",
+      "\"production MCP previews and applies reviewed word omissions without altering speech evidence\"",
+      "\"production MCP keeps an independent cut reviewable when short captions cannot be grouped\"",
+      "\"production MCP rebinds source speech after split reorder and restart\"",
+      "\"HeadlessProjectService.create rejects missing or malformed timeline without throwing TypeError\"",
+
+      "\"production brief verification fails silent and absent output without guessing masked music\"",
+      "\"trimming the final primary clip warns about a trailing gap\"",
+      "\"production MCP rejects a trailing gap created by trimming over music\"",
+      "\"production MCP rejects sparse video from a same-session render\"",
+      "\"production MCP rejects a missing frame from a same-session render\"",
+      "\"production MCP rejects a render with an excessive audio tail\"",
+      "\"reviewed agent cuts can trim either occurrence edge with verified ripple\"",
+
+      "\"production MCP reports an unavailable render as an error\"",
       "\"production decision planning pins real FFmpeg source audio\"",
       "\"a lost save acknowledgement preserves recovery information for a committed headless edit\"",
       "\"reviewed music decision previews the exact headless placement without changing the project\"",
@@ -3188,20 +3333,32 @@
       "\"headless Undo reports save and independent readback failures without verified success\"",
       "\"concurrent headless Undo attempts cannot both restore the same revision\"",
       "\"artifact-first production MCP edits, restores, exports and renders fractional-frame media\"",
-      "\"storyboard rejects stale media and cleans up after cancellation\""
+      "\"storyboard rejects stale media and cleans up after cancellation\"",
+      "\"guided rough-cut carries a brief through review, cancellation, stale inputs and local delivery\"",
+      "\"guided rough-cut discovers footage, follows brief order and binds optional native preview\"",
+      "\"guided media routing keeps colliding Browser handles separate\"",
+      "\"workflow discovery checks project inputs and render dependencies during retained search\""
     ],
     "tests/integration/project-status-sync.test.ts": [
+      "'PR workflow fails visibly when the project token is missing'",
       "'draft PRs select progress and ready PRs select review'",
       "'only failed required CI, conflicts, or behind branches select Pending'",
       "'issue references include Refs and closing links but exclude other repositories'",
       "'missing reference targets are skipped without hiding real API failures'",
+      "'project reads retry transient gateway failures but do not retry writes or permanent errors'",
+      "'project GraphQL queries retry gateway failures without retrying mutations'",
       "'PR source paginates links/checks, uses current heads and test-merge results, and skips closed PRs'",
       "'PR source fails before status writes if GitHub cannot return complete state'",
       "'reconciliation uses current PR state, keeps closed issues Done, and combines related PRs'",
-      "'PR workflow reacts to lifecycle, review, CI and base changes without executing PR code'",
+      "'PR workflow supports manual sync without executing PR code'",
       "'delayed PR label events cannot move an already closed issue out of Done'"
     ],
     "tests/integration/project-transactions.test.ts": [
+      "\"scene queries intersect exact half-open times, roles and repeated occurrences\"",
+      "\"conflicting roles and unknown observations cannot select a trim\"",
+      "\"annotation commits preserve IR and split only follows supported lineage\"",
+      "\"verified split can drop the provider occurrence binding without replacing media\"",
+      "\"a disabled shot cannot support a narrative extension\"",
       "\"rejects splitting clips with fades before changing the project\"",
       "\"rejects a split when a connected occurrence cannot be safely remapped\"",
       "\"rejects splitting an occurrence referenced by a story element\"",
@@ -3213,9 +3370,28 @@
       "'selection reports do not count a name filter as a selected file'"
     ],
     "tests/integration/release-workflow.test.ts": [
-      "'release publication requires the headless artifact workflow suite'"
+      "'npm distribution binds source instructions, dependencies and CC0 sample to the checkout'",
+      "'Claude bundles require explicit full release authorization and public readback'",
+      "'preparation binds only a unique empty tagpr draft to an existing reachable release commit'",
+      "'draft binding CLI checks remote tag identity and ancestry before its only PATCH'",
+      "'checked Linux and native artifacts gate deployment in the same run'",
+      "'deployment retries attach only missing native assets and reject conflicts'",
+      "'deployment retries reuse matching npm bytes and reject a conflicting version'",
+      "'native archive validation accepts the configured certificate fingerprint or name'",
+      "'recovery selects exactly one reachable stable draft'",
+      "'release deployment starts only by dispatch from main'",
+      "'release documentation describes all three operator actions'",
+      "'stable releases default to artifact-only and reject scope escalation'",
+      "'a reviewed native exception applies only to its exact stable tag'",
+      "'preparation checks the actual tagpr plan before tag creation'",
+      "'offline release checks bind the plan, target, package and public readback to the same candidate'",
+      "'release helper requires verified run evidence on anonymous recovery'",
+      "'artifact-only publication and retries require accurate notes and zero attachments'",
+      "'artifact notes replace stale generated scope exactly once and preserve the changelog'",
+      "'artifact deploy still requires Swift policy, checked package and explicit native exclusion'"
     ],
     "tests/integration/boundary-policy.test.ts": [
+      "\"the standalone SDK cannot import private runtime types\"",
       "\"document entrypoint preserves existing compiler and parser exports without native controls\"",
       "`document import restrictions reject transitive native reachability: ${statement}`"
     ],
@@ -3223,6 +3399,47 @@
       "\"source-only post-write analysis cannot verify an occurrence gain edit\""
     ],
     "tests/integration/semantic-media.test.ts": [
+      "\"rough-cut validation and recovery follow the selected source\"",
+      "\"digestless records do not imply replacement and invalid noise stays private\"",
+      "\"empty plan diagnostics separate missing context, stale evidence, filters and ranges\"",
+      "\"MCP explains five unavailable analyzers without leaking media or requiring audio\"",
+      "\"analysis outcomes isolate provider errors, empty evidence and partial coverage\"",
+      "\"incomplete speech coverage remains distinct from complete analysis\"",
+      "\"passive headless diagnostics retain failures and identify replaced sources\"",
+      "\"overlapping supporting scenes share footage but adjacent cuts stay separate\"",
+      "\"visual clipping preserves source ticks and rejects contradictory clocks\"",
+      "\"mixed sources clamp speech before collecting words and never escape visual requests\"",
+      "\"overlapping provider coverage never repeats a shot\"",
+      "\"invalid scenes cannot support combined visual matches\"",
+      "\"targeted planning validates matching project sources only\"",
+      "\"rejected providers and failed source validation report stale matches\"",
+      "\"five adjacent static scenes survive merged coverage and persisted reload\"",
+      "\"visual intent overrides conflicting speech while ordinary dialogue stays speech-first\"",
+      "\"retrieval cues and untimed fallback cannot confirm an action\"",
+      "\"overlapping actions retain distinct boundaries and strongest exact repeat\"",
+      "\"replaced source cannot supply persisted shots\"",
+      "\"combined scene and subject require overlapping support inside provider coverage\"",
+      "\"source-relative rational intervals respect measured coverage without merging adjacent cuts\"",
+      "\"duplicate media slots reject refresh and preserve the exact document\"",
+      "\"custom stores without atomic publication cannot save refreshes\"",
+      "\"unlabeled ranges without evidence cannot become shots\"",
+      "\"fresh unpinned analysis rejects observations outside declared coverage\"",
+      "\"provider drift during source validation aborts current and persisted reads\"",
+      "\"orphaned semantic labels cannot supply shot ranges\"",
+      "\"unverified project labels cannot reach rough cuts through inactive records\"",
+      "\"failed speech retries independently while visual configuration changes\"",
+      "\"index publication recovers a dead owner without stealing a live lock\"",
+      "\"visual restart distinguishes sampling policies and retains independent metadata\"",
+      "\"visual cache rejects legacy, partial, mixed and unverifiable records\"",
+      "\"failed, empty and short visual refreshes never become warm hits\"",
+      "\"a late provider cannot overwrite a newer visual completion\"",
+      "\"command visual identity binds effective configuration without exposing it\"",
+      "\"attached visual evidence cannot survive provider drift or incomplete coverage\"",
+      "\"one command across restarts binds model, environment and physical source bytes\"",
+      "\"contradictory visual observations cannot be replayed as complete\"",
+      "\"editor analysis rejects drift before returning or caching provider evidence\"",
+      "\"ambiguous or unresolved editor sources never reach an analyzer\"",
+      "\"MCP rejects unbound native sources before inspection while named snapshots stay independent\"",
       "\"source audio analysis cannot authorize an occurrence gain edit\"",
       "\"source audio results explicitly identify the measured signal\"",
       "\"audio measurements reject a different occurrence before previewing edits\"",
@@ -3252,7 +3469,9 @@
       "\"command speech analyzer preserves explicit coverage provenance\"",
       "`persisted ${kind} cache rechecks source bytes after restart`",
       "\"command audio rejects invalid or mismatched occurrence signal provenance\"",
-      "\"command audio bounds source verification before and after the provider\""
+      "\"command audio bounds source verification before and after the provider\"",
+      "\"an explicitly selected analyzer environment binds only variables passed to the child\"",
+      "\"factory runs the analyzer with only the explicitly selected environment\""
     ],
     "tests/speech/revision-bound-analysis.test.ts": [
       "\"speech binding preserves configured model and configuration provenance\"",
@@ -3261,12 +3480,40 @@
       "\"speech binding rejects conflicting VAD availability evidence\"",
       "\"speech binding rejects malformed or misleading VAD coverage\""
     ],
+    "tests/integration/publisher.test.ts": [
+      "\"fresh library imports once from an explicitly empty Final Cut session\"",
+      "`visible handoff rechecks activation and readback for ${scenario}`",
+      "\"approved opening selects the imported project once\"",
+      "\"approved opening preserves the already active project\"",
+      "\"approved opening rejects an unrelated active project\"",
+      "\"a cancelled library save spends dispatch without opening\"",
+      "\"a delayed catalog continues observing dialogs without redispatch\"",
+      "\"dialog review rejects ambiguous or redirected product XML before dispatch\"",
+      "\"a delayed sender cannot be overwritten by a stale publisher\"",
+      "\"interruption before the marker never promotes an unrelated target\"",
+      "\"a local rejection before dispatch survives restart\"",
+      "\"interrupted readback pins the observed destination across restart\"",
+      "\"restart rejects mismatched dispatch bindings and legacy replay states\"",
+      "\"interruption at dispatch retains a spent target before the sender runs\"",
+      "\"failure to commit verified delivery cannot advertise verified status\""
+    ],
     "tests/integration/canonical-native-mcp.test.ts": [
+      "`delivered named trim handles ${scenario}`",
+      "`publish guidance survives restart after ${scenario}`",
+      "`delivery contract retains one dispatch after ${scenario}`",
+      "\"unguarded native Undo errors prohibit replay and require fresh approval\"",
+      "\"confirmed rollback only requires recovery inspection while a reservation remains\"",
+      "\"serialized partial native imports preserve uncertain recovery guidance\"",
+      "\"standalone search timeout reports a read-only retry without query metadata\"",
       "\"uncertain placement outcomes block subsequent native edits\"",
       "\"unavailable built-in media import does not create or release a reservation\"",
       "\"native import forwards the caller-approved target to file and directory preview\"",
       "\"native import preserves the exact approved target identifiers\"",
-      "\"uncertain Blade readback blocks subsequent native edits\""
+      "\"uncertain Blade readback blocks subsequent native edits\"",
+      "\"guided native progress requires matching semantic readback and never repeats dispatch\"",
+      "\"native MCP import binds approved bytes and a new exact Browser identity without retry\"",
+      "\"approved publish preflight runs before reservation and respects retained operations\"",
+      "\"publish restart correlates the guarded attempt without authorizing recovery\""
     ],
     "tests/integration/native.test.ts": [
       "\"native append Undo cannot verify same-duration wrong content\"",
@@ -3306,9 +3553,19 @@
       "\"native Blade rejects changed preview scope and playhead before dispatch\"",
       "\"native Blade rejects same-name wrong selected occurrence before dispatch\"",
       "\"native Blade never retries an uncertain dispatched command\"",
-      "\"native Blade rechecks the playhead after occurrence validation\""
+      "\"native Blade rechecks the playhead after occurrence validation\"",
+      "\"native Browser search only groups direct decorations within one observed item\"",
+      "\"native Browser search refuses repeated opaque identifiers and ambiguous empty receipts\"",
+      "\"selected Browser verification rejects synthetic identity, sibling aliasing and truncated reads\"",
+      "\"native directory import rechecks later files against approved bytes during a batch\""
+    ],
+    "tests/integration/rough-cut-headed-evidence.test.ts": [
+      "\"rough-cut import requires the exact original and one matching Browser identity\"",
+      "\"each rough-cut mutation needs fresh action approval and unchanged live target\""
     ],
     "tests/integration/canonical-native-provider.test.ts": [
+      "\"missing native methods reject single edits before checkpoint or dispatch\"",
+      "\"canonical single-edit readiness never advertises recoverable batches through MCP\"",
       "\"canonical resolver rejects nonpositive target duration before discovery\"",
       "\"canonical resolver rejects overlapping same-source occurrences before discovery\"",
       "\"canonical resolver permits adjacent repeated source occurrences\"",
@@ -3316,7 +3573,13 @@
       "\"ripple source observation preserves checkpoint when discovery may dispatch\"",
       "\"canonical resolver rejects unrecorded overlapping native occurrences before selection\"",
       "\"canonical resolver rejects a partial scan of repeated source occurrences\"",
-      "\"canonical resolver rejects unexpected or displaced repeated native occurrences\""
+      "\"canonical resolver rejects unexpected or displaced repeated native occurrences\"",
+      "\"canonical discovery and Inspector require independent online original evidence for the live revision\"",
+      "\"canonical discovery rejects contradictory repeated-source observations before selection\"",
+      "\"canonical resolver refuses unavailable or selecting discovery before Browser access\"",
+      "\"canonical discovery rejects aliased Browser and snapshot identities before selection\"",
+      "\"canonical discovery rejects malformed rationals and occurrences outside supplied original bounds\"",
+      "\"canonical original digests agree across local URL aliases, discovery and Inspector\""
     ],
     "tests/integration/final-cut-publish-readback.test.ts": [
       "\"FCPXML comparison requires explicit exports and fails on changed source content\"",
@@ -3333,12 +3596,20 @@
     "tests/integration/fcpxml-media-representation.test.ts": [
       "\"FCPXML retains an explicit exact source range without inventing a missing origin\"",
       "\"FCPXML snapshots preserve explicit sequence timecode origin without inventing one\"",
-      "\"FCPXML original representations honor the default kind and reject ambiguous sources\""
+      "\"FCPXML original representations honor the default kind and reject ambiguous sources\"",
+      "\"FCPXML does not silently normalize ambiguous file URLs into trusted local originals\""
     ],
     "tests/integration/local-media-registration.test.ts": [
       "\"dissolve metadata verification rejects mismatched probe data and changed files\""
     ],
     "tests/integration/headless-renderer.test.ts": [
+      "\"title font inspection rejects a face without name records\"",
+      "\"uncut AAC preserves the onset of a quiet voiced burst at frame 15\"",
+      "\"silent picture-in-picture follows source time, clips at canvas edges and rejects ambiguous layering\"",
+      "\"connected stills preserve alpha, pixel position, layer order and frame boundaries\"",
+      "\"FFmpeg renderer rejects a trailing primary video gap\"",
+      "\"render review selects the containing frame for one-frame titles and the final frame\"",
+      "\"FFmpeg renderer rejects a trailing gap even when music continues\"",
       "\"FFmpeg renders differently scaled occurrences across cuts and dissolves\"",
       "\"FFmpeg renderer rejects caption text wider than the output\"",
       "\"FFmpeg renderer rejects vertically clipped titles\"",
@@ -3346,10 +3617,15 @@
       "\"FFmpeg renderer refuses an unimplemented nonzero source origin\"",
       "\"FFmpeg renderer rejects an explicit nonzero sequence timecode origin\"",
       "\"media probe retains declared video color metadata\"",
+      "\"basic titles retain contrast over bright and dark footage\"",
+      "\"changed basic title rendering rejects old renderer plans\"",
       "\"basic 720p title fits the observed Final Cut bounds\"",
-      "\"BT.709 dissolve samples meet the 720p Final Cut reference bounds\""
+      "\"BT.709 dissolve samples meet the 720p Final Cut reference bounds\"",
+      "\"media probe preserves exact silent video ticks across container rounding\""
     ],
     "tests/integration/timeline-ir-fcpxml.test.ts": [
+      "\"round-trips approved names independently of revision and legacy suffixes\"",
+      "\"refuses ambiguous same-name projects instead of reading the first\"",
       "\"encodes an explicitly selected basic title font\"",
       "\"dissolve plans preserve source frames across rates and odd durations\"",
       "\"native dissolve readback preserves visible semantics without inventing stripped IDs\"",
@@ -3381,12 +3657,28 @@
       "\"speech occurrence mapping refuses unobserved source coverage\"",
       "`speech mapping rejects contradictory ${label} timing`",
       "\"source range translation rejects conflicting exact evidence coordinates\"",
+      "\"speech mapping treats exact occurrence endpoints as half-open\"",
       "\"speech mapping retains the declared source clock at fractional frame offsets\"",
       "\"speech mapping rejects evidence outside its declared source clock\"",
       "\"speech mapping uses the analysis clock independently of the editor source clock\"",
       "\"cached speech remaps rational trim reorder and split snapshots after restart\"",
       "\"speech mapping retains partial VAD coverage and only advertises fully covered occurrences\"",
       "\"clipped VAD coverage retains exact fractional occurrence duration\""
+    ],
+    "tests/release-gate/native-editing.test.ts": [
+      "\"in-progress release provenance requires successful deployment evidence for the tag SHA\"",
+      "\"release job evidence survives failed-job reruns and selects the newest execution\"",
+      "\"artifact provenance requires a skipped signing job and an empty public inventory for each approved artifact version\""
+    ],
+    "tests/integration/skill-conformance.test.ts": [
+      "\"expired, reused, unknown, and stale preview tokens are rejected for the fixture Skill\"",
+      "\"verification failure rolls back the complete transaction on in-memory and FCPXML adapters\"",
+      "\"Skill handler verification failure rolls back the complete transaction\"",
+      "\"generic MCP release gate exercises discovery, parity, token checks, rollback, and fail-closed live mode\""
+    ],
+    "tests/integration/release-gate-docs.test.ts": [
+      "\"architecture docs cover public Skill authoring without Final Cut-specific commands\"",
+      "\"testing docs record the neutral Skill conformance release gate\""
     ]
   },
   "identityDiscoveryCorrections": {
@@ -3394,6 +3686,9 @@
   },
   "baselineNotes": "The pre-migration snapshot records the existing 184 TypeScript files and seven aggregate documentation files, plus the new focused-runner contract file introduced before relocation. Suite tags are preserved; golden/filler aliases add reviewed tags. Recorded at 37a92fa1 before the migration.",
   "removedTestNames": {
+    "tests/integration/headless-renderer.test.ts": [
+      "\"FFmpeg renderer fills a trailing video gap with black while music continues\""
+    ],
     "packages/runtime/test/project-store.test.ts": [
       "\"a stale lock left by a dead process is recovered after restart\""
     ],
@@ -3403,6 +3698,19 @@
       "\"native media insertion reselects Browser media before a focus-recovery retry\"",
       "\"native media insertion rolls back when post-command verification observes duration growth without a new revision\"",
       "\"native Blade undo uses Final Cut's Undo Blade command\""
+    ],
+    "tests/integration/release-workflow.test.ts": [
+      "'native release is automatic and validates the published tag'",
+      "'native release verifies the uploaded archive from a clean download before provenance'",
+      "'published releases package native assets independently of npm publication'",
+      "'release documentation explains automatic native asset packaging'",
+      "'release retries do not republish an existing npm version'",
+      "'release retries tolerate a duplicate npm publish after a visibility race'",
+      "'release workflow can retry an exact existing tag'",
+      "'release workflow validates the package before publishing'"
+    ],
+    "tests/integration/release-notes-format.test.ts": [
+      "'format workflows target tag PR previews, draft releases, and published releases'"
     ]
   },
   "upstreamReplacements": [
@@ -3454,6 +3762,13 @@
       ]
     }
   },
+  "featureIntegrations": [
+    {
+      "pullRequest": 743,
+      "commit": "6cbe62525247336c6d7cca9f51c571e4c91a8d25",
+      "reason": "Retain the canonical capability and single-operation rollback regressions while integrating the main test relocation. Both original test identities are registered as additions; no baseline assertions are removed."
+    }
+  ],
   "upstreamIntegrations": [
     {
       "commit": "7dc138dc27aaaf103d234e86fb076444f59c761c",

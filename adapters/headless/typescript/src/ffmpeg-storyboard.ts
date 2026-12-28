@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import type { TimelineIr } from "@framekit/runtime";
-import { titleGlyphProblem } from "./title-glyphs.js";
+import { basicTitleOutlineWidth, titleGlyphProblem } from "./title-glyphs.js";
 import { escapeFilterValue, resolveFontFile } from "./ffmpeg-renderer.js";
 
 const execFileAsync = promisify(execFile);
@@ -29,7 +29,7 @@ type Sample = { kind: "shot" | "title"; id: string; occurrenceId: string; mediaI
 export class FfmpegStoryboardRenderer {
   constructor(private readonly options: { ffmpegPath?: string; temporaryDirectory?: string } = {}) {}
 
-  async render(timeline: TimelineIr, dimensions: { width: number; height: number }, signal?: AbortSignal): Promise<{ data: string; mimeType: "image/png"; samples: Sample[]; limitations: string[]; titleFontDigest?: string }> {
+  async render(timeline: TimelineIr, dimensions: { width: number; height: number }, signal?: AbortSignal, offset = 0): Promise<{ total: number; offset: number; data: string; mimeType: "image/png"; samples: Sample[]; limitations: string[]; titleFontDigest?: string }> {
     signal?.throwIfAborted();
     const sequence = timeline.sequence;
     if (sequence.transitions?.length || sequence.storyElements.length || sequence.captions.length || sequence.occurrences.some((item) => item.track === 0 && (item.transform || item.enabled === false))) {
@@ -40,7 +40,10 @@ export class FfmpegStoryboardRenderer {
     const selectedFont = resolveFontFile(process.env.FRAMEKIT_RENDER_FONT);
     const glyphProblem = titleGlyphProblem(selectedFont, titles.map((title) => title.text));
     if (glyphProblem) throw new Error(`HEADLESS_STORYBOARD_UNSUPPORTED: title font: ${glyphProblem}`);
-    if (!clips.length || clips.length + titles.length > MAX_SAMPLES) throw new Error(`HEADLESS_STORYBOARD_LIMIT: expected 1 to ${MAX_SAMPLES} total shots and titles`);
+    const total = clips.length + titles.length;
+    if (!clips.length || !Number.isSafeInteger(offset) || offset < 0 || offset >= total) {
+      throw new Error("HEADLESS_STORYBOARD_LIMIT: no shots or offset outside this storyboard");
+    }
     if (sequence.occurrences.some((item) => item.track === 0 && item.role && item.role !== "video") || clips.some((item, index) => Math.abs(seconds(item.startTime) - (index ? seconds(clips[index - 1]!.startTime) + seconds(clips[index - 1]!.durationTime) : 0)) > 1e-7)) throw new Error("HEADLESS_STORYBOARD_UNSUPPORTED: primary clips must form a contiguous storyline");
     if (sequence.occurrences.some((item) => item.track !== 0 && item.role !== "audio" && item.role !== "music")) throw new Error("HEADLESS_STORYBOARD_UNSUPPORTED: visual overlays cannot be sampled faithfully");
     const frameDuration = seconds(sequence.frameDuration);
@@ -48,12 +51,12 @@ export class FfmpegStoryboardRenderer {
     const width = Math.max(2, Math.floor(dimensions.width * scale / 2) * 2);
     const height = Math.max(2, Math.floor(dimensions.height * scale / 2) * 2);
     const resources = new Map(timeline.resources.map((resource) => [resource.id, resource]));
-    const samples: Sample[] = [];
+    const ordered: Sample[] = [];
     const add = (kind: Sample["kind"], id: string, time: number) => {
       const clip = clips.find((item) => time >= seconds(item.startTime) - 1e-8 && time < seconds(item.startTime) + seconds(item.durationTime) - 1e-8);
       const resource = clip?.mediaId ? resources.get(clip.mediaId) : undefined;
       if (!clip || !resource?.source || resource.sourceKind !== "local-file" || !resource.sourceDigest) throw new Error("HEADLESS_STORYBOARD_UNSUPPORTED: sample has no registered video source");
-      samples.push({ kind, id, occurrenceId: clip.id, mediaId: resource.id, sourceDigest: resource.sourceDigest, timelineSeconds: time, sourceSeconds: seconds(clip.sourceStartTime ?? { value: "0", timescale: "1" }) + time - seconds(clip.startTime) });
+      ordered.push({ kind, id, occurrenceId: clip.id, mediaId: resource.id, sourceDigest: resource.sourceDigest, timelineSeconds: time, sourceSeconds: seconds(clip.sourceStartTime ?? { value: "0", timescale: "1" }) + time - seconds(clip.startTime) });
     };
     for (const clip of clips) add("shot", clip.id, seconds(clip.startTime));
     for (const title of titles) {
@@ -64,9 +67,10 @@ export class FfmpegStoryboardRenderer {
       }
       add("title", title.id, sampleTime);
     }
-    samples.sort((a, b) => a.timelineSeconds - b.timelineSeconds || a.kind.localeCompare(b.kind));
+    ordered.sort((a, b) => a.timelineSeconds - b.timelineSeconds || a.kind.localeCompare(b.kind));
+    const samples = ordered.slice(offset, offset + MAX_SAMPLES);
     const identities = new Map<string, string>();
-    for (const sample of samples) {
+    for (const sample of ordered) {
       const resource = resources.get(sample.mediaId)!;
       identities.set(resolve(resource.source!), sample.sourceDigest);
     }
@@ -96,16 +100,18 @@ export class FfmpegStoryboardRenderer {
         signal?.throwIfAborted();
         const resource = resources.get(sample.mediaId)!;
         const activeTitles = titles.filter((title) => sample.timelineSeconds >= seconds(title.startTime) && sample.timelineSeconds < seconds(title.startTime) + seconds(title.durationTime));
-        const filters = [`scale=${width}:${height}:force_original_aspect_ratio=disable`];
+        // Seek to the preceding keyframe and keep preroll so fps can select
+        // the presentation covering the requested instant, even across VFR gaps.
+        const filters = [`fps=${sequence.frameDuration.timescale}/${sequence.frameDuration.value}:start_time=0:round=up`, `scale=${width}:${height}:force_original_aspect_ratio=disable`];
         for (const [titleIndex, title] of activeTitles.entries()) {
           if (title.style || title.position) throw new Error("HEADLESS_STORYBOARD_UNSUPPORTED: styled titles are not supported");
           const filename = `title-${index}-${titleIndex}.txt`;
           await writeFile(join(dir, filename), title.text, "utf8");
           const fontSize = Math.max(1, Math.round(dimensions.height * 44 / 720 * scale));
-          filters.push(`drawtext=${font ? `fontfile='${escapeFilterValue(font)}':` : ""}textfile='${filename}':expansion=none:fontcolor=white:fontsize=${fontSize}:x=(w-text_w)/2:y=h/2-text_h`);
+          filters.push(`drawtext=${font ? `fontfile='${escapeFilterValue(font)}':` : ""}textfile='${filename}':expansion=none:fontcolor=white:fontsize=${fontSize}:borderw=${Math.max(1, Math.round(basicTitleOutlineWidth(dimensions.height) * height / dimensions.height))}:bordercolor=black:x=(w-text_w)/2:y=h/2-text_h`);
         }
         const frame = join(dir, `${index}.png`);
-        await run(this.options.ffmpegPath ?? process.env.FFMPEG_BIN ?? "ffmpeg", ["-hide_banner", "-loglevel", "error", "-nostdin", "-ss", String(sample.sourceSeconds), "-i", resolve(resource.source!), "-vf", filters.join(","), "-frames:v", "1", "-threads", "1", "-y", frame], { cwd: dir, signal, timeout: 30000, maxBuffer: 1024 * 1024 });
+        await run(this.options.ffmpegPath ?? process.env.FFMPEG_BIN ?? "ffmpeg", ["-hide_banner", "-loglevel", "error", "-nostdin", "-ss", String(sample.sourceSeconds), "-noaccurate_seek", "-i", resolve(resource.source!), "-vf", filters.join(","), "-frames:v", "1", "-threads", "1", "-y", frame], { cwd: dir, signal, timeout: 30000, maxBuffer: 1024 * 1024 });
         frames.push(frame);
       }
       const columns = Math.min(3, frames.length);
@@ -119,7 +125,7 @@ export class FfmpegStoryboardRenderer {
       if (bytes.length > 8 * 1024 * 1024) throw new Error("HEADLESS_STORYBOARD_LIMIT: contact sheet exceeds 8 MiB");
       await checkSources();
       signal?.throwIfAborted();
-      return { data: bytes.toString("base64"), mimeType: "image/png", samples, ...(titleFontDigest ? { titleFontDigest } : {}), limitations: [`${width}x${height} pixels per sample; ${columns} columns and ${rows} rows in sample order`, "Only shot starts and title midpoints are sampled; motion, audio and unsampled frames are not represented.", "Source frames are sought independently; source and output frame-rate conversion can select different nearby frames."] };
+      return { total, offset, data: bytes.toString("base64"), mimeType: "image/png", samples, ...(titleFontDigest ? { titleFontDigest } : {}), limitations: [`${width}x${height} pixels per sample; ${columns} columns and ${rows} rows in sample order`, "Only shot starts and title midpoints are sampled; motion, audio and unsampled frames are not represented.", "Source frames are sought independently; source and output frame-rate conversion can select different nearby frames.", ...(titles.length ? ["The basic title outline is headless-only and is not encoded in FCPXML; native appearance is unverified."] : [])] };
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

@@ -72,6 +72,8 @@ export function bindSpeechAnalysis(
   const silenceSegments = validateOptionalSegments(record.silenceSegments, "silence", observedRange, context.input.media.duration);
   const protectedSegments = validateOptionalSegments(record.protectedSegments, "protected", observedRange, context.input.media.duration);
   const capability = validateCapability(record.capability, vadSegments);
+  if (record.sourceTimebaseProvenance !== undefined && record.sourceTimebaseProvenance !== "provider"
+    && record.sourceTimebaseProvenance !== "inferred") throw new Error("ANALYSIS_INVALID: invalid speech clock provenance");
   const sourceTimebase = record.sourceTimebase === undefined
     ? structuredClone(DEFAULT_SPEECH_SOURCE_TIMEBASE)
     : validateSourceTimebase(record.sourceTimebase);
@@ -86,6 +88,7 @@ export function bindSpeechAnalysis(
     revision: structuredClone(revision),
     provider: structuredClone(provider),
     sourceTimebase,
+    sourceTimebaseProvenance: record.sourceTimebase === undefined || record.sourceTimebaseProvenance === "inferred" ? "inferred" : "provider",
     capability,
     words,
     ...(vadSegments ? { vadSegments } : {}),
