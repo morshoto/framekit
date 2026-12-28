@@ -421,8 +421,8 @@ test("review cache expiry, eviction and restart explain lost evidence without tr
   let now = Date.now();
   let policy = "local-visual-v2";
   let calls = 0;
-  const open = () => new FrameReviews(projects, {
-    directory: join(dir, "reviews"), sharing: "agent", now: () => now,
+  const open = (folder = "reviews") => new FrameReviews(projects, {
+    directory: join(dir, folder), sharing: "agent", now: () => now,
     async discover(source) {
       calls++;
       const evidence = visualObservationFixture(source.sourceDigest);
@@ -431,7 +431,7 @@ test("review cache expiry, eviction and restart explain lost evidence without tr
     },
   });
   for (const scoped of [false, true]) {
-    const server = open();
+    const server = open(scoped ? "scoped" : "shared");
     const signal = new AbortController().signal;
     const request = { ...base, targetSeconds: scoped ? 2 : 3, ...(scoped ? { scopeMediaIds: [base.mediaId] } : {}) };
     const issued = (await server.review(projectId, request, signal)).metadata;

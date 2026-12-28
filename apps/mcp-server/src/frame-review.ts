@@ -237,6 +237,7 @@ export class FrameReviews {
   private readonly proposals = new Map<string, { projectId: string; sequenceId: string; plan: RoughCutPlan; expires: number }>();
   private readonly reviewed = new Map<string, ReviewTarget[]>();
   private readonly scopedReviews = new Map<string, ReviewTarget[]>();
+  private readonly pendingReviews = new Set<ReviewTarget>();
 
   private service(target: ReviewTarget, signal: AbortSignal, pinned?: Evidence) {
     const { directory, now } = this.host;
@@ -407,32 +408,48 @@ export class FrameReviews {
       }
       include(target);
       if (targets.length > 128) throw new Error("VISUAL_LIMIT: use a smaller review set");
-      if (observation) {
-        try {
-          await this.service(target, signal).submit(observation);
-        } catch (error) {
-          if (error instanceof Error && error.message.startsWith("VISUAL_STALE:")) {
-            throw new Error("VISUAL_STALE: check the original page's targetSeconds, project revision and source. Request a fresh page if evidence changed.");
-          }
-          throw error;
-        }
-      }
-      const metadata = await this.plan(targets, input, signal);
-      signal.throwIfAborted();
-      // A scoped replan is read-only. Remember only validated scoped submissions,
-      // separately from the legacy project-wide list. Merge after asynchronous
-      // work so concurrent submissions cannot replace one another's seeks.
-      if (!allowed || observation) {
-        const cache = allowed ? this.scopedReviews : this.reviewed;
-        const key = allowed ? sourceKey(mediaId) : scope;
+      const cache = allowed ? this.scopedReviews : this.reviewed;
+      const key = allowed ? sourceKey(mediaId) : scope;
+      const enroll = () => {
         const current = cache.get(key) ?? [];
-        if (!current.some(item => isDeepStrictEqual(item, target))) {
-          if (current.length >= 128) throw new Error("VISUAL_LIMIT: use a smaller review set");
-          if (!cache.has(key) && cache.size >= 32) cache.delete(cache.keys().next().value!);
-          cache.set(key, [...current, target]);
+        if (current.some(item => isDeepStrictEqual(item, target))) return;
+        if (!allowed && !cache.has(key) && cache.size >= 32) cache.delete(cache.keys().next().value!);
+        cache.set(key, [...current, target]);
+      };
+      if (observation || !allowed) {
+        // Reserve capacity before persistence, including concurrent submissions.
+        // Scoped histories share a bounded seek budget without evicting a
+        // different source merely because another media ID was requested.
+        const pending = [...this.pendingReviews].filter(item => item.projectId === projectId
+          && isDeepStrictEqual(item.expectedRevision, expectedRevision) && (!allowed || allowed.includes(item.mediaId)));
+        const seeks = new Set([...targets, ...pending].map(item => JSON.stringify([item.mediaId, item.targetSeconds])));
+        if (seeks.size > 128) throw new Error("VISUAL_LIMIT: use a smaller review set");
+        if (allowed && !cache.get(key)?.some(item => isDeepStrictEqual(item, target))) {
+          const count = [...cache.values()].reduce((sum, rows) => sum + rows.length, this.pendingReviews.size);
+          if (count >= 32 * 128) throw new Error("VISUAL_LIMIT: scoped seek history full. Resume by batchId or use a new session.");
         }
+        this.pendingReviews.add(target);
       }
-      return { metadata, images: [] };
+      try {
+        if (observation) {
+          try {
+            await this.service(target, signal).submit(observation);
+          } catch (error) {
+            if (error instanceof Error && error.message.startsWith("VISUAL_STALE:")) {
+              throw new Error("VISUAL_STALE: check the original page's targetSeconds, project revision and source. Request a fresh page if evidence changed.");
+            }
+            throw error;
+          }
+          // Submission is durable even if the following proposal fails.
+          enroll();
+        }
+        const metadata = await this.plan(targets, input, signal);
+        signal.throwIfAborted();
+        if (!allowed && !observation) enroll();
+        return { metadata, images: [] };
+      } finally {
+        this.pendingReviews.delete(target);
+      }
     }
     const provider = await this.host.identity?.();
     if (input.additionalMediaIds) {
