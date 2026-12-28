@@ -798,6 +798,57 @@ or overlaps that prevent rendering, and for unsupported-timeline or dissolve
 FCPXML preflight failures on timelines with transitions. Review these before
 committing; an empty list does not guarantee every render or export will succeed.
 
+### Resume editorial decisions in a fresh session
+
+Use `headless.memory.inspect` with the project ID, sequence ID and current
+`expectedRevision`. Omit `treatmentId` to recover the selected treatment and
+history across this project. Inspection does not invoke an analyzer. History
+includes superseded choices and their original brief version, author, rationale
+and evidence references. Treat history as context, not current instructions.
+
+Call `headless.memory.plan` with the same target and a `treatmentId` such as
+`luxury`. It ranks selected occurrences ahead of other eligible shots and
+withholds rejected or disputed occurrences. Check `conflicts` with the editor
+and review `reconsider` before repeating a suggestion. Explicit and inferred
+preferences are separate advisory lists. A fresh treatment shares verified
+source evidence within the project and starts with independent decisions.
+
+Use `headless.memory.record` with the target, treatment, latest memory
+`digest` as `expectedDigest`, and a `decision`. Copy the exact occurrence
+and evidence ID from the plan. For example, a rejection could look like this.
+
+```json
+{
+  "kind": "shot",
+  "occurrenceId": "pour-second-use",
+  "evidenceId": "<evidenceId from the plan>",
+  "value": "reject",
+  "origin": "explicit",
+  "author": "editor",
+  "rationale": "This repeats the close-up before the reveal.",
+  "references": ["review-note-7"]
+}
+```
+
+Use `select` to prioritize a shot. A `direction` decision names the chosen
+direction in `value` and selects its treatment. A `preference` has a `key`
+and `value` and can be `explicit` or `inferred`. To correct a choice,
+include its active record ID as `supersedes` on the request. To erase one
+choice and its correction chain, call `headless.memory.forget` with the target,
+treatment, current `expectedDigest` and active `decisionId`. Other decisions,
+source observations and approved edits remain intact. Memory never authorizes
+an edit. Preview and obtain approval separately.
+
+The history and visual cache live under `FRAMEKIT_STATE_DIR/editorial-memory`
+in separate project directories. Planning can run the configured visual
+command on registered videos, including changed files. Only identified,
+nonempty full-source observations with matching bytes, analyzer settings,
+sampling policy, schema and revision qualify for reuse. The response explains
+each cache decision. A changed source is unavailable for placement until its
+registration matches. A brief change reopens editorial choices without
+invalidating otherwise current visual evidence. Use a new project and empty
+state directory for an independent blind run.
+
 ### Resolve a scene after assembly
 
 Use the current project, sequence and revision for each call. To annotate an

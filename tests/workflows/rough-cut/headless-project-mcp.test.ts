@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { constants, existsSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { chmod, link, mkdir, open, readFile, readdir, realpath, mkdtemp, rename, rm, stat, symlink, unlink, writeFile } from "node:fs/promises";
+import { cp, chmod, link, mkdir, open, readFile, readdir, realpath, mkdtemp, rename, rm, stat, symlink, unlink, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { dirname } from "node:path";
 import { tmpdir } from "node:os";
@@ -6717,6 +6717,245 @@ test("scene planning compares treatments on identical local footage and rejects 
   assert.deepEqual(await readFile(sourcePath), original);
   await writeFile(sourcePath, "changed");
   await assert.rejects(plan(clash.digest), /source|media|digest/i);
+});
+
+test("editorial memory resumes across processes with project-local analysis and scoped decisions", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-memory-"));
+  const state = join(directory, "state");
+  const counter = join(directory, "calls");
+  const analyzer = join(directory, "provider.mjs");
+  const decoder = join(directory, "decode");
+  const ffmpeg = process.env.FFMPEG_BIN || "ffmpeg";
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter((pair): pair is [string, string] => pair[1] !== undefined)),
+    FRAMEKIT_EDITOR: "final-cut-live", FRAMEKIT_AUTO_CONNECT: "0", FRAMEKIT_FINAL_CUT_HEADLESS: "1",
+    FRAMEKIT_FINAL_CUT_NATIVE_WRITES: "0", FRAMEKIT_FINAL_CUT_SOCKET: join(directory, "missing.sock"),
+    FRAMEKIT_STATE_DIR: state, FRAMEKIT_VISUAL_ANALYZER: analyzer, FRAMEKIT_VISUAL_ANALYZER_VERSION: "v1",
+    FRAMEKIT_VISUAL_ANALYZER_MODEL_ID: "fixture", FRAMEKIT_AUDIO_ANALYZER: "", FRAMEKIT_SPEECH_ANALYZER: "",
+    FFMPEG_BIN: decoder };
+  let connection: Awaited<ReturnType<typeof connectProductionClient>> | undefined;
+  t.after(async () => { await connection?.client.close(); await rm(directory, { recursive: true, force: true }); });
+  await writeFile(decoder, `#!/bin/sh
+set -eu
+"${ffmpeg}" "$@"
+printf 'decode %s\\n' "$*" >>"${counter}"
+`, { mode: 0o755 });
+  await writeFile(analyzer, `#!/usr/bin/env node
+import { appendFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+let body = "";
+for await (const chunk of process.stdin) body += chunk;
+const {media} = JSON.parse(body);
+appendFileSync(${JSON.stringify(counter)}, "provider " + media.source + "\\n");
+const frame = execFileSync(${JSON.stringify(decoder)}, ["-v","error","-i",media.source,"-frames:v","1","-f","rawvideo","-pix_fmt","gray","-"]);
+if (frame.length !== 160*90) throw new Error("expected one decoded frame");
+console.log(JSON.stringify({ observedRange:{start:0,end:2}, scenes:[{id:"take",label:"pour",start:0,end:2}], subjects:[], keyframes:[] }));
+`, { mode: 0o755 });
+  const generate = (id: string, color: string) => execFileAsync(ffmpeg, ["-v","error","-y","-f","lavfi","-i",
+    "color=c=" + color + ":s=160x90:r=30:d=2","-an",join(directory, id + ".mp4")]);
+  await generate("A","red"); await generate("B","blue");
+  const restart = async (overrides = {}) => {
+    const pid = connection?.transport.pid;
+    await connection?.client.close();
+    if (pid) assert.throws(() => process.kill(pid, 0), /ESRCH/);
+    connection = await connectProductionClient(dirname(fileURLToPath(import.meta.url)), { ...env, ...overrides });
+    assert.ok(connection.transport.pid && pid !== connection.transport.pid);
+    await writeFile(counter, "");
+  };
+  let requests = 0;
+  async function call(name: string, args: Record<string, unknown>) {
+    requests++;
+    const result = await connection!.client.callTool({ name, arguments: args });
+    if (result.isError) throw new Error(toolErrorText(result));
+    return payload(result);
+  }
+  async function counts(expected: string[]) {
+    const rows = (await readFile(counter, "utf8")).split("\n").filter(Boolean);
+    for (const kind of ["provider", "decode"]) {
+      assert.deepEqual(rows.filter(row => row.startsWith(kind)).map(row => row.match(/([AB])\.mp4/)?.[1]).sort(), expected);
+    }
+    await writeFile(counter, "");
+  }
+  async function setup(projectId: string) {
+    const timeline = emptyTimeline(); timeline.project.id = projectId;
+    const { sequence } = timeline;
+    let revision = (await call("headless.project.create", { timeline })).timeline.revision;
+    const ids: string[] = [];
+    for (const source of ["A","B"]) {
+      const registered = await call("headless.media.register", { projectId, sourcePath: join(directory, source + ".mp4"), expectedRevision: revision });
+      ids.push(registered.resource.id);
+      revision = registered.project.timeline.revision;
+    }
+    const target = { projectId, sequenceId: sequence.id, expectedRevision: revision };
+    const operations = ["A1","A2","B"].map((id, i) => ({ type: "insert-occurrence", placement: "append",
+      occurrence: occurrence(id, ids[i === 2 ? 1 : 0]!) }));
+    const preview = await call("headless.edit.approved-preview", { ...target, operations });
+    const edit = await call("headless.edit.approved-execute", { projectId, sequenceId: sequence.id, approved: true, previewToken: preview.previewToken });
+    target.expectedRevision = edit.after.timeline.revision;
+    return { target, preview, ids };
+  }
+  await restart();
+  const { target, preview, ids } = await setup("P");
+  const brief = { schemaVersion: 1, id: "brief", version: 1, purpose: { kind: "specified", value: "coffee" }, audience: { kind: "no-preference" },
+    durationSeconds: { min: 1, max: 5 }, aspectRatio: "16:9", theme: "natural", visualDirection: "natural", requiredContent: [], excludedContent: [],
+    sourceCoverage: [], speechPolicy: { kind: "specified", value: "preserve" }, musicPolicy: { kind: "specified", value: "none" },
+    captionPolicy: { kind: "specified", value: "none" }, inferences: [], reviewPrompts: [] };
+  const draft = await call("headless.brief.create", { ...target, brief });
+  await call("headless.brief.accept", { ...target, expectedDigest: draft.record.digest, confirmed: true });
+  const projectPath = join(state, "projects", "P.json");
+  const approved = await readFile(projectPath, "utf8");
+  const scope = { ...target, treatmentId: "T1" };
+  const plan = (args = scope) => call("headless.memory.plan", args);
+  const inspect = () => call("headless.memory.inspect", target);
+  const cold = await plan();
+  assert.equal(cold.history.length, 0);
+  assert.equal(cold.evidence.length, 2);
+  assert.ok(cold.evidence.every((item: any) => item.evidenceId && item.reason === "cold"));
+  await counts(["A","B"]);
+  const record = async (choice: object, supersedes?: string) => call("headless.memory.record", {
+    ...scope, expectedDigest: (await inspect()).digest, decision: { origin: "explicit", author: "editor", rationale: "pacing", ...choice }, supersedes });
+  await record({ kind: "direction", value: "luxury" });
+  const preference = await record({ kind: "preference", key: "pace", value: "slow", origin: "inferred" });
+  await record({ kind: "preference", key: "light", value: "soft" });
+  const shot = { kind: "shot", occurrenceId: "A2", value: "reject", evidenceId: cold.evidence.find((e: any) => e.mediaId === ids[0]).evidenceId };
+  const rejection = await record(shot);
+  await record({ ...shot, occurrenceId: "B", evidenceId: cold.evidence.find((e: any) => e.mediaId === ids[1]).evidenceId });
+  await counts([]);
+  await restart();
+  const resumed = await inspect();
+  assert.equal(resumed.selectedTreatmentId, "T1");
+  assert.equal(resumed.history.length, 5);
+  const warm = await plan();
+  assert.equal(warm.direction.value, "luxury");
+  assert.equal(warm.explicitPreferences[0].value, "soft");
+  assert.equal(warm.inferredPreferences[0].value, "slow");
+  assert.equal(warm.rejected.find((r: any) => r.occurrenceId === "A2").rationale, "pacing");
+  assert.equal(warm.history[0].author, "editor");
+  assert.equal(warm.history[0].brief.version, 1);
+  assert.deepEqual(warm.shots.map((s: any) => s.occurrenceId), ["A1"]);
+  assert.deepEqual(warm.evidence.map((e: any) => e.evidenceId), cold.evidence.map((e: any) => e.evidenceId));
+  assert.ok(warm.evidence.every((e: any) => e.reason === "verified-reuse"));
+  assert.equal(warm.previewToken, undefined);
+  await assert.rejects(call("headless.edit.approved-execute", { projectId: "P", sequenceId: target.sequenceId,
+    previewToken: preview.previewToken, approved: true }), /PREVIEW_INVALID/);
+  const alternative = await plan({ ...scope, treatmentId: "T2" });
+  assert.equal(alternative.history.length, 0);
+  assert.equal(alternative.shots.length, 3);
+  await counts([]);
+  const baseline = join(directory, "baseline");
+  await connection!.client.close();
+  connection = undefined;
+  await cp(state, baseline, { recursive: true });
+  const reset = async (overrides = {}) => {
+    await connection?.client.close();
+    connection = undefined;
+    await rm(state, { recursive: true, force: true });
+    await cp(baseline, state, { recursive: true });
+    await restart(overrides);
+  };
+  const indexPath = join(state, "editorial-memory", createHash("sha256").update("P").digest("hex"), "visual.json");
+  for (const field of ["samplingPolicy","schemaVersion","configurationDigest","digest","id","sequence","timestamp"]) {
+    await reset();
+    const index = JSON.parse(await readFile(indexPath,"utf8"));
+    for (const entry of index.entries) {
+      const provenance = entry.analysis.find((a: any) => a.capability === "visual").provenance;
+      if (field === "digest") {
+        if (entry.mediaId === ids[0]) provenance.visualDigest = "0".repeat(64);
+      } else if (["id","sequence","timestamp"].includes(field)) {
+        entry.analysisRevision[field] = field === "sequence" ? 900 : "different";
+      } else provenance.analyzer[field] = field === "schemaVersion" ? 2 : "different";
+    }
+    await writeFile(indexPath, JSON.stringify(index));
+    const refreshed = await plan();
+    assert.ok(refreshed.evidence.some((e: any) => e.reason.includes(field)), field);
+    await counts(field === "digest" ? ["A"] : ["A","B"]);
+  }
+  await reset({ FRAMEKIT_VISUAL_ANALYZER_VERSION: "v2" });
+  const upgraded = await plan();
+  assert.ok(upgraded.evidence.every((e: any) => e.reason.includes("version")));
+  assert.equal(upgraded.rejected.length, 0);
+  await counts(["A","B"]);
+  await reset({ FRAMEKIT_VISUAL_ANALYZER: "" });
+  assert.equal((await plan()).shots.length, 0);
+  await counts([]);
+  await reset();
+  const originalB = await readFile(join(directory, "B.mp4"));
+  await generate("B", "green");
+  const replaced = await plan();
+  assert.equal(replaced.rejected.length, 1);
+  assert.equal(replaced.rejected[0].occurrenceId, "A2");
+  assert.ok(replaced.reconsider.some((item: any) => item.reason === "source-changed"));
+  assert.ok(!replaced.shots.some((s: any) => s.occurrenceId === "B"));
+  await counts(["B"]);
+  await writeFile(join(directory,"B.mp4"), originalB);
+  await reset();
+  const competing = await record({ kind: "direction", value: "tutorial" });
+  assert.equal((await inspect()).selectedTreatmentId, undefined, "conflicting directions require clarification");
+  const undecided = await plan();
+  assert.equal(undecided.direction, undefined);
+  assert.ok(undecided.conflicts.some((item: any) => item.subject === "direction"));
+  await call("headless.memory.forget", { ...scope, expectedDigest: undecided.digest, decisionId: competing.record.id });
+  await assert.rejects(call("headless.memory.forget", { ...scope, treatmentId: "T2", expectedDigest: (await inspect()).digest,
+    decisionId: preference.record.id }), /MEMORY_INVALID/);
+  await assert.rejects(record({ ...shot, occurrenceId: "B" }), /MEMORY_STALE/);
+  const replacement = await record({ kind: "preference", key: "pace", value: "slower", origin: "inferred" }, preference.record.id);
+  const correction = await record({ ...shot, value: "select" }, rejection.record.id);
+  assert.equal((await plan()).shots[0].occurrenceId, "A2");
+  await record(shot);
+  const conflict = await plan();
+  assert.ok(conflict.conflicts.some((c: any) => c.ids.includes(correction.record.id)));
+  assert.ok(!conflict.shots.some((s: any) => s.occurrenceId === "A2"));
+  await assert.rejects(call("headless.memory.forget", { ...scope, expectedDigest: resumed.digest, decisionId: preference.record.id }), /STALE/);
+  await call("headless.memory.forget", { ...scope, expectedDigest: conflict.digest, decisionId: replacement.record.id });
+  for (let i = 0; i < 2; i++) {
+    await restart();
+    const current = await plan();
+    assert.equal(current.inferredPreferences.length, 0);
+    assert.equal(current.explicitPreferences.length, 1);
+    assert.ok(!JSON.stringify(current).includes(preference.record.id));
+    await counts([]);
+  }
+  assert.equal(await readFile(projectPath, "utf8"), approved);
+  const q = await setup("Q");
+  const blind = await plan({ ...scope, ...q.target });
+  assert.equal(blind.history.length, 0);
+  assert.equal(blind.shots.length, 3);
+  await counts(["A","B"]);
+  await call("headless.brief.revise", { ...target, expectedDigest: draft.record.digest, brief: { ...brief, theme: "bold" } });
+  const changed = await plan();
+  assert.ok(changed.reconsider.length > 0);
+  assert.ok(changed.reconsider.every((item: any) => item.reason === "brief-changed"));
+  assert.equal(changed.explicitPreferences.length, 0);
+  assert.equal(changed.shots.length, 3);
+  await counts([]);
+  await reset();
+  const changedProject = JSON.parse(approved);
+  changedProject.timeline.revision.sequence++;
+  await writeFile(projectPath, JSON.stringify(changedProject));
+  await assert.rejects(inspect(), /MEMORY_STALE/);
+  const newRevision = await plan({ ...scope, expectedRevision: changedProject.timeline.revision });
+  assert.equal(newRevision.reconsider.length, 5);
+  assert.ok(newRevision.reconsider.every((item: any) => item.reason === "revision-changed"));
+  await counts(["A","B"]);
+  const empty = join(directory, "empty.sh");
+  await writeFile(empty, `#!/bin/sh\ncat >/dev/null\nprintf '%s' '{"observedRange":{"start":0,"end":2},"scenes":[],"subjects":[],"keyframes":[]}'\n`, { mode: 0o755 });
+  await reset({ FRAMEKIT_VISUAL_ANALYZER: empty });
+  for (let i = 0; i < 2; i++) {
+    const noEvidence = await plan();
+    assert.equal(noEvidence.shots.length, 0);
+    assert.ok(noEvidence.evidence.every((item: any) => item.unavailable === "successful_empty" && item.reason !== "verified-reuse"));
+  }
+  await reset();
+  assert.equal((await stat(dirname(indexPath))).mode & 0o077, 0);
+  if (process.platform !== "win32") {
+    const alias = join(directory, "alias.json");
+    await rename(indexPath, alias);
+    await symlink(alias, indexPath);
+    await assert.rejects(plan(), /MEMORY_INVALID/);
+  }
+  await reset();
+  await writeFile(join(dirname(indexPath),"history.json"), "{}");
+  await assert.rejects(inspect(), /MEMORY_CORRUPT/);
+  t.diagnostic("MCP requests " + requests);
 });
 
 test("storyboard maps every panel independently and leaves a missing final action blank", async t => {
