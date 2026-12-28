@@ -1,6 +1,6 @@
 import type { RationalTime } from "../domain/primitives.js";
 import { validateTimelineIr, type TimelineIr } from "../timeline/editing-session.js";
-import { addRationalTimes, parseRational, subtractRationalTimes, type RationalParts } from "../timeline/rational-time.js";
+import { decimalSeconds, addRationalTimes, parseRational, subtractRationalTimes, type RationalParts } from "../timeline/rational-time.js";
 import { assertBriefBinding, type AcceptedCreativeBrief, type CreativeBrief } from "./creative-brief.js";
 
 export interface BriefTimelineCoverageCheck {
@@ -18,14 +18,6 @@ export interface BriefTimelineCoverage {
   notice: string;
 }
 
-function decimal(value: number): RationalParts {
-  const match = /^(\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i.exec(String(value));
-  if (!match) throw new Error("invalid source time");
-  const digits = (match[1] ?? "") + (match[2] ?? "");
-  const exponent = Number(match[3] ?? 0) - (match[2]?.length ?? 0);
-  return exponent >= 0 ? { value: BigInt(digits) * 10n ** BigInt(exponent), timescale: 1n }
-    : { value: BigInt(digits), timescale: 10n ** BigInt(-exponent) };
-}
 function compare(a: RationalParts, b: RationalParts): number {
   const diff = a.value * b.timescale - b.value * a.timescale;
   return diff < 0n ? -1 : diff > 0n ? 1 : 0;
@@ -58,8 +50,8 @@ export function inspectBriefTimelineCoverage(brief: CreativeBrief, accepted: Acc
         const end = parts(addRationalTimes(item.sourceStartTime, visibleDuration));
         return [{ start, end }];
       }).sort((a, b) => compare(a.start, b.start));
-      let cursor = decimal(coverage.start);
-      const end = decimal(coverage.end);
+      let cursor = decimalSeconds(coverage.start);
+      const end = decimalSeconds(coverage.end);
       for (const range of ranges) {
         if (compare(range.end, cursor) <= 0) continue;
         if (compare(range.start, cursor) > 0) break;
