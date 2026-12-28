@@ -17,7 +17,8 @@ const sidecars = ["-wal", "-shm", "-journal"];
 export const faults = ["crash", "disk-full", "interrupted-copy", "concurrent",
   "invalid-relationship", "sibling-drift"];
 export const denials = ["alias", "hardlink", "sidecar", "stale", "missing-backup",
-  "bad-backup", "open", "uncertain", "unknown-model"];
+  "bad-backup", "open", "uncertain", "unknown-model",
+  "late-alias", "late-hardlink", "late-backup", "late-wal", "late-shm", "late-journal"];
 
 function seed(path, fixtureId) {
   const db = new DatabaseSync(path);
@@ -99,13 +100,18 @@ function dispatch(path, operation, fault) {
   return { 13: "SQLITE_FULL", 787: "SQLITE_CONSTRAINT_FOREIGNKEY" }[result.stdout] ?? "unexpected-error";
 }
 
-function preflight(original, backup, clone, operation, fault, baseline) {
+function prepare(original, backup, clone, fault) {
   if (fault === "alias") symlinkSync(original, clone);
   else if (fault === "hardlink") linkSync(original, clone);
-  else copy(original, clone);
+  else if (fault === "interrupted-copy") {
+    writeFileSync(clone, readFileSync(original).subarray(0, 128), { flag: "wx" });
+  } else copy(original, clone);
   if (fault === "sidecar") writeFileSync(clone + "-wal", "inconsistent");
   if (fault !== "missing-backup") copy(original, backup);
   if (fault === "bad-backup") truncateSync(backup, 16);
+}
+
+function preflight(original, backup, clone, operation, fault, baseline) {
   const stats = [original, clone, backup].filter(existsSync).map(path => lstatSync(path));
   return decide({
     build: "toy-A", os: "toy-os", model: fault === "unknown-model" ? "unknown" : "toy-1", operation,
@@ -134,7 +140,22 @@ export function simulate(fixtureId, operation, fault = "none") {
     const { rows: before, siblings: siblingsBefore } = inspect(original);
     const result = { fixtureId, operation, fault, baselineRevision, siblingsBefore, before,
       attempts: 0, observed: null, status: "denied" };
-    const gate = preflight(original, backup, clone, operation, fault, baselineRevision);
+    prepare(original, backup, clone, fault);
+    const check = () => preflight(original, backup, clone, operation, fault, baselineRevision);
+    let gate = check();
+    if (gate === "simulate" && fault.startsWith("late-")) {
+      if (fault === "late-alias" || fault === "late-hardlink") {
+        rmSync(clone);
+        if (fault === "late-alias") symlinkSync(original, clone);
+        else linkSync(original, clone);
+      } else if (fault === "late-backup") truncateSync(backup, 16);
+      else writeFileSync(clone + "-" + fault.slice(5), "unexpected sidecar");
+    }
+    if (gate === "simulate" && fault === "concurrent") {
+      const other = new DatabaseSync(clone);
+      try { other.exec("PRAGMA user_version=2"); } finally { other.close(); }
+    }
+    if (gate === "simulate") gate = check();
     if (gate !== "simulate") result.failure = gate;
     else {
       const expected = structuredClone(before);
@@ -144,13 +165,10 @@ export function simulate(fixtureId, operation, fault = "none") {
         expected.at(-1).endFrame--;
       }
       result.expected = expected;
-      if (fault === "interrupted-copy") truncateSync(clone, 128);
-      if (fault === "concurrent") {
-        const other = new DatabaseSync(clone);
-        try { other.exec("PRAGMA user_version=2"); } finally { other.close(); }
-      }
+      result.originalBytes = lstatSync(original).size;
+      result.copiedBytes = lstatSync(clone).size;
       if (digest(clone) !== baselineRevision) {
-        result.failure = lstatSync(clone).size !== lstatSync(original).size ? "incomplete-copy" : "changed-copy";
+        result.failure = result.copiedBytes !== result.originalBytes ? "incomplete-copy" : "changed-copy";
       } else {
         result.attempts++;
         result.failure = dispatch(clone, operation, fault);
