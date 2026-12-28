@@ -293,10 +293,14 @@ test("v2 retains unanswered dispatches and retries without inventing responses",
   assert.equal(result.calls, 3);
   assert.equal(result.cancelled, 1);
   assert.equal(result.unanswered, 2);
+  assert.equal(result.unansweredObservations, 2);
+  assert.equal(result.elapsedLowerBoundMs, 2);
+  assert.equal(result.targets.firstImage, null);
+  assert.equal(result.targets.explanations, null);
   assert.equal(result.errors, 0);
   assert.equal(result.elapsedMs, null);
   assert.equal(result.responseBytes, Buffer.byteLength(JSON.stringify(good.r)));
-  assert.equal(result.explainedFraction, 1 / 3);
+  assert.equal(result.explainedFraction, 1);
   assert.equal(measureBlindRunV2([{ ...good, r: {} }]).explained, 0);
 });
 
