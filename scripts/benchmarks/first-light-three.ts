@@ -1,0 +1,83 @@
+// Supply one brief per clean session. Keep annotations and comparisons evaluator-only.
+export const treatmentBriefs = {
+  luxury: { seconds: [30, 45], prompt: "For design-conscious coffee lovers, build anticipation through tactile detail, unhurried brewing and a lingering payoff." },
+  social: { seconds: [15, 20], prompt: "For scrolling coffee fans, lead with the payoff, then use quick, energetic highlights to sell the ritual." },
+  tutorial: { seconds: [45, 60], prompt: "For a first-time brewer, show preparation, assembly, brewing and serving in order. Hold each step long enough to follow." },
+} as const;
+
+type Treatment = keyof typeof treatmentBriefs;
+type Span = { start: number; end: number };
+type Annotations = {
+  sourceDigest: string;
+  frames: number;
+  roles: (Span & { role: string })[];
+  forbidden: Span[];
+  required: Record<Treatment, string[]>;
+};
+type Cut = { sourceDigest: string; shots: Span[] };
+type Measurement = { frames: number; runs: number; signature: [string, number, number][] };
+
+function gcd(a: number, b: number): number {
+  return b ? gcd(b, a % b) : a;
+}
+
+/**
+ * Score independently verified, contiguous 1x picture mappings at 24 fps.
+ * End frames are exclusive. Titles and planner-supplied labels carry no weight.
+ * This cannot verify an export, establish annotation provenance or grade taste.
+ */
+export function compareTreatments(key: Annotations, cuts: Record<Treatment, Cut>) {
+  const names = Object.keys(treatmentBriefs) as Treatment[];
+  const valid = ({ start, end }: Span) => Number.isSafeInteger(start) && Number.isSafeInteger(end)
+    && start >= 0 && start < end && end <= key.frames;
+  const roles = [...key.roles].sort((a, b) => a.start - b.start);
+  if (!/^[a-f0-9]{64}$/.test(key.sourceDigest) || !Number.isSafeInteger(key.frames) || key.frames <= 0
+    || !key.forbidden.every(valid) || !roles.length
+    || roles.some((span, i) => !valid(span) || !span.role.trim() || (i > 0 && roles[i - 1]!.end > span.start))
+    || names.some(name => !key.required[name]?.length || key.required[name].some(role => !roles.some(span => span.role === role)))) {
+    throw new Error("Invalid or ambiguous annotation ledger");
+  }
+
+  const failures = new Set<string>();
+  const matches: [Treatment, Treatment][] = [];
+  const measurements: Partial<Record<Treatment, Measurement>> = {};
+  for (const name of names) {
+    const cut = cuts[name];
+    if (cut?.sourceDigest !== key.sourceDigest) { failures.add(name + ":source"); continue; }
+    if (!cut.shots.length || !cut.shots.every(valid)) { failures.add(name + ":range"); continue; }
+    const runs: { role: string; frames: number }[] = [];
+    let frames = 0;
+    for (const { start, end } of cut.shots) {
+      frames += end - start;
+      if (key.forbidden.some(span => span.start < end && start < span.end)) failures.add(name + ":forbidden");
+      for (const span of roles) {
+        const dwell = Math.min(end, span.end) - Math.max(start, span.start);
+        if (dwell <= 0) continue;
+        const last = runs.at(-1);
+        if (last?.role === span.role) last.frames += dwell;
+        else runs.push({ role: span.role, frames: dwell });
+      }
+    }
+    const [min, max] = treatmentBriefs[name].seconds;
+    if (frames < min * 24 || frames > max * 24) failures.add(name + ":duration");
+    if (runs.reduce((sum, run) => sum + run.frames, 0) !== frames) {
+      failures.add(name + ":unmapped");
+      continue;
+    }
+    const required = key.required[name];
+    let next = 0;
+    for (const run of runs) if (run.role === required[next]) next++;
+    if (next < required.length) {
+      failures.add(name + (required.every(role => runs.some(run => run.role === role)) ? ":order" : ":missing"));
+    }
+    const signature = runs.map(({ role, frames: dwell }): [string, number, number] => {
+      const divisor = gcd(dwell, frames);
+      return [role, dwell / divisor, frames / divisor];
+    });
+    for (const other of names) {
+      if (JSON.stringify(measurements[other]?.signature) === JSON.stringify(signature)) matches.push([other, name]);
+    }
+    measurements[name] = { frames, runs: runs.length, signature };
+  }
+  return { measurements, matches, failures: [...failures], creativeAcceptance: "unassessed" as const };
+}
