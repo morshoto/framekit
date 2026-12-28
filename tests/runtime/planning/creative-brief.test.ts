@@ -113,3 +113,87 @@ test("accepted source coverage is pinned and rechecked against registered media"
   assert.throws(() => assertBriefSourceCoverage(accepted, brief, [{ ...media[0]!, duration: 5 }]), /COVERAGE/);
   assert.throws(() => assertBriefSourceCoverage(accepted, brief, [media[0]!, media[0]!]), /COVERAGE/);
 });
+
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { JsonCreativeBriefStore } from "../../../packages/runtime/src/application/creative-brief-store.js";
+import * as briefs from "../../../packages/runtime/src/planning/creative-brief.js";
+
+const profile = {
+  ...brief, audience: { kind: "specified" as const, value: "new viewers" },
+  direction: {
+    schemaVersion: 1 as const, intentId: "profile", deliveryFormat: "vertical-short",
+    emotionalArc: ["curiosity", "relief"],
+    scenes: [
+      { sceneId: "intro", purpose: "identify the speaker", requires: ["introduction"] },
+      { sceneId: "close", purpose: "let the answer settle", pacing: "unhurried", minSeconds: 4 },
+    ],
+  },
+  inferences: [{ field: "direction.scenes.intro.pacing", value: "brisk", reason: "short opening", accepted: true }],
+};
+
+test("legacy-v1 and three directed v1 treatments survive JSON and store reopening", async () => {
+  const explainer = { ...profile, direction: { ...profile.direction, intentId: "explainer",
+    emotionalArc: ["question", "understanding"], scenes: [profile.direction.scenes[0]!,
+      { sceneId: "demo", purpose: "show steps in order", pacing: "measured" }] } };
+  const teaser = { ...profile, direction: { ...profile.direction, intentId: "teaser",
+    emotionalArc: ["suspense", "surprise"], scenes: [
+      { sceneId: "hook", purpose: "fast reveal", pacing: "rapid" }, profile.direction.scenes[0]!] } };
+  const dir = await mkdtemp(join(tmpdir(), "direction-"));
+  try {
+    const digests = new Set<string>();
+    for (const input of [brief, profile, explainer, teaser]) {
+      const path = join(dir, digests.size + ".json");
+      const store = new JsonCreativeBriefStore(path);
+      const draft = await store.create("project", JSON.parse(JSON.stringify(input)));
+      if (input === brief) assert.equal(draft.digest, "5be2cac29cf2a2ab9176b7de53a46a68a798c7440aa48b2160f8b0329d0c2e47");
+      await store.accept("project", draft.digest);
+      const reopened = await new JsonCreativeBriefStore(path).read("project");
+      assert.deepEqual(reopened.brief, input);
+      digests.add(reopened.digest);
+    }
+    assert.equal(digests.size, 4);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test("direction rejects ambiguous IDs, unsupported schema and conflicting inference paths", () => {
+  const [intro, close] = profile.direction.scenes;
+  for (const patch of [{ schemaVersion: 2 }, { scenes: [] }, { scenes: [intro, intro] },
+    { scenes: [intro, { ...close, minSeconds: -1 }] }, { emotionalArc: [""] }, { intentId: "" }]) {
+    assert.throws(() => acceptCreativeBrief({ ...profile, direction: { ...profile.direction, ...patch } } as CreativeBrief), /INVALID_BRIEF/);
+  }
+  for (const field of ["direction.scenes.0.pacing", "direction.scenes.other.pacing", "direction.scenes.close.pacing", "direction.deliveryFormat", "direction.unknown"]) {
+    assert.throws(() => acceptCreativeBrief({ ...profile, inferences: [{ ...profile.inferences[0]!, field }] }), /INVALID_BRIEF/);
+  }
+  assert.throws(() => acceptCreativeBrief({ ...profile, inferences: [{ ...profile.inferences[0]!, accepted: false }] }), /inference/);
+});
+
+test("review identifies affected scenes and blocks duration, exclusion and coverage conflicts", () => {
+  const draft = { ...profile, durationSeconds: { min: 10, max: 20 }, direction: { ...profile.direction,
+    scenes: profile.direction.scenes.map((scene, i) => ({ ...scene, minSeconds: i ? 10 : 12, requires: i ? ["private details"] : ["introduction"] })) } };
+  assert.deepEqual(briefs.reviewCreativeBrief(draft).conflicts, [
+    { kind: "duration", sceneIds: ["intro", "close"], shortfallSeconds: 2 },
+    { kind: "excluded", sceneIds: ["close"], requirement: "private details" },
+    { kind: "uncovered", sceneIds: ["close"], requirement: "private details" },
+  ]);
+  assert.deepEqual(briefs.reviewCreativeBrief(draft).missingCoverage, ["private details"]);
+  assert.throws(() => acceptCreativeBrief({ ...draft, direction: profile.direction, durationSeconds: { min: 1, max: 3 } }), /duration/);
+  assert.throws(() => acceptCreativeBrief({ ...brief, excludedContent: ["introduction"] }), /excluded/);
+});
+
+test("revision impact separates scene dependencies, transitions and approval", () => {
+  const revised = briefs.reviseCreativeBrief(profile, { ...profile, direction: { ...profile.direction,
+    scenes: profile.direction.scenes.map(scene => scene.sceneId === "close" ? { ...scene, pacing: "fast" } : scene) } });
+  assert.throws(() => assertBriefBinding(acceptCreativeBrief(profile), revised), /STALE_BRIEF/);
+  assert.deepEqual(briefs.directionImpact(profile, revised), {
+    sceneIds: ["close"], transitions: [["intro", "close"]], recheckDuration: true,
+  });
+  const reordered = { ...profile, direction: { ...profile.direction, scenes: [...profile.direction.scenes].reverse() } };
+  assert.deepEqual(briefs.directionImpact(profile, reordered).sceneIds, []);
+  assert.deepEqual(briefs.directionImpact(profile, reordered).transitions, [["intro","close"],["close","intro"]]);
+  for (const patch of [{ audience: brief.audience }, { durationSeconds: { min: 5, max: 10 } },
+    { direction: { ...profile.direction, deliveryFormat: "story" } }, { inferences: [] }]) {
+    assert.deepEqual(briefs.directionImpact(profile, { ...profile, ...patch }).sceneIds, "inferences" in patch ? ["intro"] : ["intro", "close"]);
+  }
+});
