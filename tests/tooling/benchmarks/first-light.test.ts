@@ -254,3 +254,13 @@ test("First Light III fails closed on source drift, timing, exclusion and absent
   }
   assert.throws(() => compareTreatments({ ...key, roles: [...key.roles, key.roles[0]!] }, controls), /annotation/);
 });
+
+test("First Light III requires continuous action evidence, including across split shots", () => {
+  const annotated = { ...key, actions: { luxury: [{ start: 100, end: 200 }] } };
+  const split = cut(shot(0, 150), shot(150, 138), shot(2400, 576));
+  assert.deepEqual(compareTreatments(annotated, { ...controls, luxury: split }).failures, []);
+  for (const luxury of [cut(shot(0, 150), shot(151, 138), shot(2400, 576)),
+    cut(shot(150, 138), shot(0, 150), shot(2400, 576)), cut(shot(300, 288), shot(2400, 576))]) {
+    assert.ok(compareTreatments(annotated, { ...controls, luxury }).failures.includes("luxury:incomplete-action"));
+  }
+});
