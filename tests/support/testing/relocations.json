@@ -3282,6 +3282,7 @@
       "\"narration B-roll previews delayed action and preserves decoded dialogue through approval\"",
       "\"storyboard maps every panel independently and leaves a missing final action blank\"",
       "\"scene planning compares treatments on identical local footage and rejects stale bindings\"",
+      "\"editorial memory resumes across processes with project-local analysis and scoped decisions\"",
       "\"scene resolution scopes approved previews across isolated treatments and preserves output timing\"",
       "`ordinary silent video reaches source review without a provider (agent=${agent})`",
       "`source clock ${input}/${scale} to ${output}/${scale} preserves approved frame IDs (${cuts.length} cuts, VFR ${variable})`",
