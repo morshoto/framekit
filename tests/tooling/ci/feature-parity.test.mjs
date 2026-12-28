@@ -11,13 +11,53 @@ const identity = { version: '0.3.5', commit: 'a'.repeat(40), tree: 'b'.repeat(40
 const visual = 'apps/mcp-server/runtime/local-visual-backend.py';
 const expected = { ...identity, modules: [visual], changes: [{ head: 'd'.repeat(40) }] };
 const smoke = { isolated: true, registered: true, analysis: true, visualReview: true, planning: true };
-const observed = { ...identity, files: [visual], included: [true], smoke };
+function route(provider, sharing, checks) {
+  return { ...identity, status: 'PASS', provider, sharing, installed: '2'.repeat(64),
+    runtime: { commit: identity.commit, version: identity.version },
+    checks: Object.fromEntries(['registered', 'isolated', ...checks].map(key => [key, true])) };
+}
+const paths = {
+  providerBased: route('configured', 'local-review', ['analysis', 'visualReview', 'planning', 'indexed']),
+  agentBased: route('unconfigured', 'agent', ['discovery', 'uncertainty', 'pixels', 'timing',
+    'observation', 'missing', 'preview', 'wrongSource', 'stale']),
+  noVision: route('unconfigured', 'local-review', ['discovery', 'uncertainty', 'privateImages', 'unknown']),
+};
+const observed = { ...identity, files: [visual], included: [true], smoke, paths };
 const qa = { ...identity, issue: 1290, unaided: 'PASS', delivery: 'PASS', noVision: 'PASS' };
 const control = { expected, observed, qa };
 
 test('capability promotion requires fresh evidence for the exact candidate', () => {
   assert.deepEqual(assessParity(control), { status: 'PASS', differences: [] });
   assert.equal(assessParity({ ...control, published: { ...observed, authenticated: true } }).status, 'PASS');
+});
+
+for (const name of Object.keys(paths)) {
+  test(name + ' requires all evidence on the same installed candidate', () => {
+    const invalid = [
+      ...['FAIL', 'BLOCKED', 'SKIPPED', 'UNKNOWN', 'UNMEASURED'].map(status => ({ status })),
+      { sha256: '0'.repeat(64) }, { installed: '3'.repeat(64) }, { runtime: { commit: 'old' } },
+      { provider: 'unknown' }, { sharing: 'unknown' }, { checks: { discovery: true } },
+      ...Object.keys(paths[name].checks).map(key => ({ checks: { ...paths[name].checks, [key]: false } })),
+    ];
+    for (const change of [undefined, ...invalid]) {
+      const input = structuredClone(control);
+      if (change) Object.assign(input.observed.paths[name], change);
+      else delete input.observed.paths[name];
+      const result = assessParity(input);
+      assert.equal(result.status, 'BLOCKED', JSON.stringify(change));
+      assert.ok(result.differences.some(d => d.field === 'candidate.' + name));
+    }
+  });
+}
+
+test('negative controls cannot replace blind acceptance or published checks', () => {
+  const input = structuredClone(control);
+  delete input.qa.unaided;
+  assert.equal(assessParity(input).status, 'BLOCKED');
+  const published = structuredClone(observed);
+  published.authenticated = true;
+  delete published.paths;
+  assert.equal(assessParity({ ...control, published }).status, 'BLOCKED');
 });
 
 for (const [reason, change] of Object.entries({
@@ -147,6 +187,9 @@ test('silent smoke requires timed analysis and source-bound public results', asy
   shot.range = { start: 1, end: 2 };
   assert.equal((await run()).planning, false);
   shot.range = { start: 0, end: 2 };
+  assert.equal((await run()).planning, false);
+  shot.range.end = 1;
+  shot.range.end = 0.5;
   assert.equal((await run()).planning, false);
   shot.range.end = 1;
   shot.confidence = 0;
