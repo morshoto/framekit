@@ -52,6 +52,8 @@ export function policyFrom(input: z.output<typeof editorialPolicy>) {
 export const frameReviewSchema = z.object({
   expectedRevision: revisionValueSchema, mediaId: z.string().min(1),
   actions: z.array(z.string().trim().min(1).max(120)).min(1).max(100),
+  scopeMediaIds: z.array(z.string().min(1)).min(1).max(12).optional()
+    .describe("Repeat the visualReview media IDs on submission and replan to exclude unrelated reviewed sources."),
   policy: editorialPolicy.optional().describe("Repeat this cut policy when submitting or replanning. Outer targetSeconds remains a seek."),
   timing: z.array(z.strictObject({ frameId: digest, playbackId: z.uuid(), confirmed: z.literal(true) })).min(1).max(12).optional()
     .describe("On batch replay only, confirm the label holds for the whole sourceMotion local playback after watching it. Sampled stills are insufficient."),
@@ -83,6 +85,10 @@ export const frameReviewSchema = z.object({
     if (input[field] !== undefined && !alternatives.some(key => input[key] !== undefined)) {
       context.addIssue({ code: "custom", path: [field], message: `requires ${alternatives.join(" or ")}` });
     }
+  }
+  if (input.scopeMediaIds && (!input.scopeMediaIds.includes(input.mediaId)
+    || input.additionalMediaIds?.some(id => !input.scopeMediaIds!.includes(id)))) {
+    context.addIssue({ code: "custom", path: ["scopeMediaIds"], message: "include every requested media ID" });
   }
   if (input.policy?.maxShots !== undefined && input.maxShots !== undefined) {
     context.addIssue({ code: "custom", path: ["maxShots"], message: "specify maxShots once" });
@@ -134,6 +140,14 @@ export type ReviewTarget = {
   expectedRevision: VisualRevision;
   targetSeconds?: number;
 };
+export function reviewRequest(target: ReviewTarget, actions: string[], policy?: FrameRequest["policy"], scopeMediaIds?: string[]) {
+  const { projectId, expectedRevision, mediaId } = target;
+  const parsed = frameReviewSchema.shape.actions.safeParse(actions);
+  if (!parsed.success) return { nextAction: "Specify up to 100 action labels of at most 120 characters each to request frame review." };
+  return { review: { tool: "rough-cut.plan", arguments: { projectId,
+    frameReview: { expectedRevision, mediaId, actions: parsed.data, ...(scopeMediaIds ? { scopeMediaIds } : {}), ...(policy ? { policy } : {}) } } } };
+}
+
 type VisualRevision = ReturnType<typeof projectSnapshotFromTimelineIr>["revision"];
 
 export async function registeredVideo(projects: HeadlessProjectWorkflow, target: ReviewTarget, signal: AbortSignal) {
@@ -172,6 +186,24 @@ export class FrameReviews {
   private readonly cache = new Map<string, { evidence: Evidence; expires: number; bytes: number }>();
   constructor(private readonly projects: HeadlessProjectWorkflow, private readonly host: ReviewHost) {}
 
+  /** Measured signals stay outside the semantic index and approval flow. */
+  async discovery(target: ReviewTarget, signal: AbortSignal) {
+    try {
+      const evidence = await this.evidence(target, signal);
+      const { status, sourceDigest, coverage, limitations, metadata: { timebase } } = evidence;
+      return { provider: "ffmpeg", status, sourceDigest, coverage, timebase, limitations,
+        candidates: evidence.frames.length, sharing: this.host.sharing,
+        nextAction: evidence.frames.length
+          ? "Use rough-cut.plan frameReview with mediaId, expectedRevision and requested actions. Inspect issued frames before submitting observations. Record unknown if unsure."
+          : "Check the video stream and FFmpeg, then request a specific frameReview targetSeconds." };
+    } catch (error) {
+      signal.throwIfAborted();
+      const code = error instanceof Error ? error.message.split(":")[0] : "";
+      if (!["DEPENDENCY_MISSING", "MEDIA_PROBE_FAILED", "VISUAL_TIMEOUT"].includes(code!)) throw error;
+      return { provider: "ffmpeg", status: "unavailable", code, nextAction: "Check FFmpeg and ffprobe, then retry discovery." };
+    }
+  }
+
   async evidence(target: ReviewTarget, signal: AbortSignal) {
     const source = await registeredVideo(this.projects, target, signal);
     const provider = await this.host.identity?.();
@@ -181,7 +213,8 @@ export class FrameReviews {
     if (cached && cached.expires > now) return cached.evidence;
     const evidence = await this.host.discover(source, { signal, targetSeconds: target.targetSeconds }).catch(error => {
       signal.throwIfAborted();
-      if (error instanceof Error && error.name === "TimeoutError") {
+      if (error instanceof Error && (error.name === "TimeoutError"
+        || (error.name === "AbortError" && error.cause instanceof Error && error.cause.name === "TimeoutError"))) {
         throw new Error("VISUAL_TIMEOUT: retry with a specific targetSeconds");
       }
       throw error;
@@ -203,6 +236,8 @@ export class FrameReviews {
   private readonly pages = new Map<string, { key: string; offset: number; expires: number }>();
   private readonly proposals = new Map<string, { projectId: string; sequenceId: string; plan: RoughCutPlan; expires: number }>();
   private readonly reviewed = new Map<string, ReviewTarget[]>();
+  private readonly scopedReviews = new Map<string, ReviewTarget[]>();
+  private readonly pendingReviews = new Set<ReviewTarget>();
 
   private service(target: ReviewTarget, signal: AbortSignal, pinned?: Evidence) {
     const { directory, now } = this.host;
@@ -359,22 +394,62 @@ export class FrameReviews {
 
     const scope = JSON.stringify([projectId, expectedRevision]);
     if (observation || replan) {
-      const targets = [...(this.reviewed.get(scope) ?? [])];
-      if (!targets.some(item => isDeepStrictEqual(item, target))) targets.push(target);
-      if (targets.length > 128) throw new Error("VISUAL_LIMIT: use a smaller review set");
-      if (observation) {
-        try {
-          await this.service(target, signal).submit(observation);
-        } catch (error) {
-          if (error instanceof Error && error.message.startsWith("VISUAL_STALE:")) {
-            throw new Error("VISUAL_STALE: check the original page's targetSeconds, project revision and source. Request a fresh page if evidence changed.");
-          }
-          throw error;
+      const allowed = input.scopeMediaIds;
+      const sourceKey = (id: string) => JSON.stringify([scope, id]);
+      const history = this.reviewed.get(scope) ?? [];
+      const targets = allowed ? history.filter(item => allowed.includes(item.mediaId)) : [...history];
+      const include = (item: ReviewTarget) => {
+        if (!targets.some(other => isDeepStrictEqual(other, item))) targets.push(item);
+      };
+      if (allowed) {
+        for (const id of new Set(allowed)) {
+          for (const item of this.scopedReviews.get(sourceKey(id)) ?? []) include(item);
         }
       }
-      if (!this.reviewed.has(scope) && this.reviewed.size >= 32) this.reviewed.delete(this.reviewed.keys().next().value!);
-      this.reviewed.set(scope, targets);
-      return { metadata: await this.plan(targets, input, signal), images: [] };
+      include(target);
+      if (targets.length > 128) throw new Error("VISUAL_LIMIT: use a smaller review set");
+      const cache = allowed ? this.scopedReviews : this.reviewed;
+      const key = allowed ? sourceKey(mediaId) : scope;
+      const enroll = () => {
+        const current = cache.get(key) ?? [];
+        if (current.some(item => isDeepStrictEqual(item, target))) return;
+        if (!allowed && !cache.has(key) && cache.size >= 32) cache.delete(cache.keys().next().value!);
+        cache.set(key, [...current, target]);
+      };
+      if (observation || !allowed) {
+        // Reserve capacity before persistence, including concurrent submissions.
+        // Scoped histories share a bounded seek budget without evicting a
+        // different source merely because another media ID was requested.
+        const pending = [...this.pendingReviews].filter(item => item.projectId === projectId
+          && isDeepStrictEqual(item.expectedRevision, expectedRevision) && (!allowed || allowed.includes(item.mediaId)));
+        const seeks = new Set([...targets, ...pending].map(item => JSON.stringify([item.mediaId, item.targetSeconds])));
+        if (seeks.size > 128) throw new Error("VISUAL_LIMIT: use a smaller review set");
+        if (allowed && !cache.get(key)?.some(item => isDeepStrictEqual(item, target))) {
+          const count = [...cache.values()].reduce((sum, rows) => sum + rows.length, this.pendingReviews.size);
+          if (count >= 32 * 128) throw new Error("VISUAL_LIMIT: scoped seek history full. Resume by batchId or use a new session.");
+        }
+        this.pendingReviews.add(target);
+      }
+      try {
+        if (observation) {
+          try {
+            await this.service(target, signal).submit(observation);
+          } catch (error) {
+            if (error instanceof Error && error.message.startsWith("VISUAL_STALE:")) {
+              throw new Error("VISUAL_STALE: check the original page's targetSeconds, project revision and source. Request a fresh page if evidence changed.");
+            }
+            throw error;
+          }
+          // Submission is durable even if the following proposal fails.
+          enroll();
+        }
+        const metadata = await this.plan(targets, input, signal);
+        signal.throwIfAborted();
+        if (!allowed && !observation) enroll();
+        return { metadata, images: [] };
+      } finally {
+        this.pendingReviews.delete(target);
+      }
     }
     const provider = await this.host.identity?.();
     if (input.additionalMediaIds) {

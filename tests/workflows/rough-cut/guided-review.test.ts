@@ -271,6 +271,22 @@ test("frame pages pin sampling and expire without gaps, repeated extraction or n
   const { visualFrameId } = await import("@framekit/runtime");
   const { projectId, dir, base } = await fresh(t);
   const projects = new HeadlessProjectService({ mediaProbe: new FfmpegMediaMetadataProbe(), directory: join(dir, "state", "projects") });
+  const full = new FrameReviews(projects, { directory: dir, sharing: "agent",
+    async discover(source) { return { ...visualObservationFixture(source.sourceDigest), limitations: [] }; } });
+  const key = JSON.stringify([projectId, base.expectedRevision]);
+  full["reviewed"].set(key, Array.from({ length: 128 }, (_, targetSeconds) => ({
+    projectId, expectedRevision: base.expectedRevision, mediaId: "other", targetSeconds,
+  })));
+  await assert.rejects(full.review(projectId, { ...base, replan: true }, new AbortController().signal), /VISUAL_LIMIT/);
+  const prior = structuredClone(full["reviewed"].get(key));
+  await assert.rejects(full.review(projectId, { ...base, mediaId: "missing", scopeMediaIds: ["missing"], replan: true },
+    new AbortController().signal), /VISUAL_UNAVAILABLE/);
+  assert.deepEqual(full["reviewed"].get(key), prior);
+  const scoped = await full.review(projectId, { ...base, scopeMediaIds: [base.mediaId], replan: true }, new AbortController().signal);
+  assert.ok("shots" in scoped.metadata);
+  assert.deepEqual(scoped.metadata.shots, []);
+  assert.equal(full["reviewed"].get(key)?.length, 128);
+  assert.deepEqual(full["reviewed"].get(key), prior);
   let now = Date.now();
   let version = 1;
   for (const count of [0, 1, 12, 13, 41]) {
@@ -340,6 +356,23 @@ test("timeouts cannot issue fabricated evidence or become cached successful cove
       error => error instanceof Error && /^VISUAL_TIMEOUT:/.test(error.message) && !/private/.test(error.message));
   }
   assert.equal(calls, 2);
+  const deadline = new DOMException("private-path", "TimeoutError");
+  const wrapped = Object.assign(new Error("private-path", { cause: deadline }), { name: "AbortError" });
+  const controller = new AbortController();
+  let cancel = false;
+  const slow = new FrameReviews(projects, { directory: dir, sharing: "agent",
+    async discover() {
+      if (cancel) controller.abort(new Error("client cancelled"));
+      throw wrapped;
+    } });
+  const target = { projectId, ...base };
+  const unavailable = await slow.discovery(target, controller.signal);
+  assert.equal(unavailable.status, "unavailable");
+  assert.equal(unavailable.code, "VISUAL_TIMEOUT");
+  assert.doesNotMatch(JSON.stringify(unavailable), /private-path/);
+  await assert.rejects(slow.review(projectId, base, controller.signal), /VISUAL_TIMEOUT/);
+  cancel = true;
+  await assert.rejects(slow.discovery(target, controller.signal), /client cancelled/);
 });
 
 test("guided action coverage requires distinct exact visual labels even when speech matches", async t => {
@@ -388,8 +421,8 @@ test("review cache expiry, eviction and restart explain lost evidence without tr
   let now = Date.now();
   let policy = "local-visual-v2";
   let calls = 0;
-  const open = () => new FrameReviews(projects, {
-    directory: join(dir, "reviews"), sharing: "agent", now: () => now,
+  const open = (folder = "reviews") => new FrameReviews(projects, {
+    directory: join(dir, folder), sharing: "agent", now: () => now,
     async discover(source) {
       calls++;
       const evidence = visualObservationFixture(source.sourceDigest);
@@ -397,6 +430,24 @@ test("review cache expiry, eviction and restart explain lost evidence without tr
       return { ...evidence, limitations: [] };
     },
   });
+  for (const scoped of [false, true]) {
+    const server = open(scoped ? "scoped" : "shared");
+    const signal = new AbortController().signal;
+    const request = { ...base, targetSeconds: scoped ? 2 : 3, ...(scoped ? { scopeMediaIds: [base.mediaId] } : {}) };
+    const issued = (await server.review(projectId, request, signal)).metadata;
+    assert.ok("pageId" in issued);
+    const { id: frameId, start, end } = issued.frames[0]!;
+    const observation = { pageId: issued.pageId, sourceDigest: issued.sourceDigest, frameId, start, end,
+      kind: "unknown" as const, confidence: null };
+    const original = server["plan"];
+    server["plan"] = async () => { throw new Error("transient planning failure"); };
+    await assert.rejects(server.review(projectId, { ...request, observation }, signal), /transient planning failure/);
+    server["plan"] = original;
+    const retry = (await server.review(projectId, { ...request, targetSeconds: undefined, replan: true }, signal)).metadata;
+    assert.ok("observations" in retry && retry.observations.some(item => item.frameId === frameId));
+    if (scoped) assert.equal(server["reviewed"].size, 0);
+  }
+  calls = 0;
   const host = open();
   const signal = new AbortController().signal;
   const page = (await host.review(projectId, base, signal)).metadata;

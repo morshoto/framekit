@@ -4,7 +4,7 @@ import { deliveryGuidance, PublishPreflightError, readinessGuidance, withDeliver
 import { localCapabilities } from "./workflow-capabilities.js";
 import { inspectHandoffHost, freshProjectReadiness, passiveWorkflow, recoveryBlocked } from "./fresh-project-readiness.js";
 import { revisionValueSchema } from "./revision-schema.js";
-import { editorialPolicy, policyFrom, observationDiagnosticsSchema, frameReviewSchema, FrameReviews, type ReviewHost } from "./frame-review.js";
+import { editorialPolicy, policyFrom, reviewRequest, observationDiagnosticsSchema, frameReviewSchema, FrameReviews, type ReviewHost } from "./frame-review.js";
 import { renderMotionSchema, reviewMotion, sourceMotionSchema } from "./motion-review.js";
 import { guidedSchema, prepareGuidedCut, publishProgress } from "./guided-rough-cut.js";
 import { prepareCaptionOperations } from "./caption-conflict.js";
@@ -3389,18 +3389,24 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   registerValidatedTool(server, "media.understand", {
     description: "Return combined speech, audio, and visual understanding for one media item in the selected editor project or a named headless project.",
     inputSchema: { mediaId: z.string().min(1), projectId: z.string().min(1).optional() },
-  }, async ({ mediaId, projectId }) => {
+  }, async ({ mediaId, projectId }, extra) => {
     if (!projectId) return jsonResult(await runtime.understandMedia(mediaId));
     return sessionResult(async () => {
       const projects = requireHeadlessProjects();
       const project = await projects.open(projectId);
-      if (!project.timeline.resources.some((resource) => resource.id === mediaId && resource.sourceKind === "local-file" && resource.sourceDigest)) {
+      const resource = project.timeline.resources.find(item => item.id === mediaId);
+      if (resource?.sourceKind !== "local-file" || !resource.sourceDigest) {
         throw new Error("MEDIA_NOT_REGISTERED: analysis requires registered local media");
       }
-      return runtime.understandMediaInProject(mediaId, projectSnapshotFromTimelineIr(project.timeline), async () => {
+      const result = await runtime.understandMediaInProject(mediaId, projectSnapshotFromTimelineIr(project.timeline), async () => {
         const current = await projects.open(projectId);
         if (JSON.stringify(current.timeline.revision) !== JSON.stringify(project.timeline.revision)) throw new Error("STALE_CONTEXT: project changed during media analysis");
       });
+      if (!frames || resource.mediaKind !== "video" || resource.metadata?.stillImage
+        || !resource.metadata?.streams.some(stream => stream.kind === "video")
+        || !result.analysis.some(item => item.capability === "visual" && item.outcome === "unconfigured")) return result;
+      const signalDiscovery = await frames.discovery({ projectId, mediaId, expectedRevision: project.timeline.revision }, extra.mcpReq.signal);
+      return { ...result, signalDiscovery };
     });
   });
 
@@ -3454,13 +3460,27 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       for (const input of inputs) await verifyLocalMediaSource(input.understanding.sourceIdentity);
       const current = await projects.open(projectId);
       if (JSON.stringify(current.timeline.revision) !== JSON.stringify(timeline.revision)) throw new Error("STALE_CONTEXT: project changed during visual review");
-      return planVisualReview(inputs, timeline.revision, visualReview.actions, visualReview.selections, policyFrom(visualReview));
+      const policy = policyFrom(visualReview);
+      const result = planVisualReview(inputs, timeline.revision, visualReview.actions, visualReview.selections, policy);
+      const localReviews = frames ? inputs.flatMap(({ understanding, metadata }) => {
+        if (metadata.stillImage || !metadata.streams.some(stream => stream.kind === "video")) return [];
+        if (!understanding.analysis.some(item => item.capability === "visual" && item.outcome === "unconfigured")) return [];
+        const { mediaId } = understanding;
+        return [{ mediaId, ...reviewRequest({ projectId, mediaId, expectedRevision: timeline.revision }, visualReview.actions,
+          Object.values(policy).some(value => value !== undefined) ? policy : undefined, visualReview.mediaIds) }];
+      }) : [];
+      return localReviews.length ? { ...result, localReviews } : result;
     });
     const { projectId, ...planRequest } = request;
     if (!projectId) return jsonResult(await runtime.planRoughCut(planRequest));
     return sessionResult(async () => {
       const project = await requireHeadlessProjects().open(projectId);
-      return runtime.planRoughCutInProject(planRequest, projectSnapshotFromTimelineIr(project.timeline));
+      const plan = await runtime.planRoughCutInProject(planRequest, projectSnapshotFromTimelineIr(project.timeline));
+      if (frames && !plan.shots.length && plan.diagnostics?.readiness.visual === "unconfigured"
+        && project.timeline.resources.some(item => item.mediaKind === "video" && item.sourceKind === "local-file")) {
+        return { ...plan, nextAction: "Use media.understand for local signals, then rough-cut.plan frameReview with the registered mediaId, expectedRevision and actions. Inspect frames, submit observations and replan before preview." };
+      }
+      return plan;
     });
   });
 
