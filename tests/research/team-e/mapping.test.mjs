@@ -70,3 +70,23 @@ test("unknown extensions are preserved without filling partial storage evidence"
   assert.equal(mapped.timeline, null);
   assert.deepEqual(mapped.unmapped, partial);
 });
+
+for (const [name, change] of [
+  ["unsupported gain", t => t.sequence.occurrences[0].gainDb = -3],
+  ["lost attachment", t => delete t.sequence.occurrences.at(-1).attachedTo],
+  ["added caption", t => t.sequence.captions.push({ id: "x", text: "x",
+    startTime: { value: "0", timescale: "1" }, durationTime: { value: "1", timescale: "1" } })],
+  ["renamed project", t => t.project.name = "other"],
+]) test("reverse mapping rejects " + name, () => {
+  const mapped = toIr(observation("connected"));
+  change(mapped.timeline);
+  assert.throws(() => fromIr(mapped));
+});
+
+test("missing marker times and sparse observations remain unsupported", () => {
+  for (const change of [s => s.markers.push({ id: "m", name: "m" }), s => delete s.clips[0]]) {
+    const source = observation("micro");
+    change(source);
+    assert.equal(toIr(source).timeline, null);
+  }
+});
