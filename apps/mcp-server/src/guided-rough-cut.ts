@@ -149,13 +149,17 @@ export async function prepareGuidedCut(input: z.output<typeof guidedSchema>, pro
     omittedActions: reviewed.omittedActions, excludedActions: reviewed.excludedActions, alternatives: reviewed.alternatives,
     rationale: reviewed.rationale } : {
     // Capture analyzed shots before any unverified whole-file fallback is added.
-    actionCoverage: describeActionCoverage(actions, plan.shots.map(shot => {
+    actionCoverage: describeActionCoverage(actions, plan.shots.map((shot, index) => {
       const mediaId = shot.sourceIdentity?.mediaId;
       const sourceDigest = shot.sourceIdentity?.sourceDigest;
       const rate = project.timeline.resources.find(row => row.id === mediaId)?.metadata?.streams
         .find(stream => stream.kind === "video")?.frameRate;
-      return { action: shot.visualEvidence?.label?.trim(), mediaId, sourceDigest,
-        uncertain: !sourceDigest || !shot.visualEvidence?.confidence || !rate
+      const action = shot.visualEvidence?.label?.trim();
+      const reused = plan.shots.slice(0, index).some(previous => previous.sourceIdentity?.sourceDigest === sourceDigest
+        && previous.visualEvidence?.label?.trim().toLowerCase() === action?.toLowerCase()
+        && previous.range.start < shot.range.end && shot.range.start < previous.range.end);
+      return { action, mediaId, sourceDigest,
+        uncertain: reused || !sourceDigest || !shot.visualEvidence?.confidence || !rate
           || (shot.range.end - shot.range.start) * Number(rate.value) <= Number(rate.timescale) + 1e-8 };
     })),
   };

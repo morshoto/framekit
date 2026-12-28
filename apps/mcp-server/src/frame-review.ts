@@ -613,8 +613,9 @@ export class FrameReviews {
       (batch?.takes ?? candidates).map(({ observation }) => ({ action: observation.label })));
     const missing = actionCoverage.filter(row => row.status === "missing" || (row.status === "ambiguous" && !row.shotOrder))
       .map(row => row.action);
+    const reviewPolicy = input.maxShots === undefined ? policy : { ...policy, maxShots: input.maxShots };
     const contextReview = missing.length ? { actions: missing,
-      ...reviewRequest({ projectId, expectedRevision: revision, mediaId: input.mediaId }, actions, policy,
+      ...reviewRequest({ projectId, expectedRevision: revision, mediaId: input.mediaId }, actions, reviewPolicy,
         input.scopeMediaIds).compactReview } : undefined;
     const reviewProposal = shots.length ? randomUUID() : undefined;
     if (reviewProposal) {

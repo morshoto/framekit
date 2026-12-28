@@ -39,6 +39,8 @@ const seconds = (shot: VisualTake) => (shot.endFrame - shot.startFrame)
 const singleFrame = (shot: VisualTake) => shot.timing === "frame" || (!shot.timing && shot.endFrame - shot.startFrame === 1);
 const uncertain = (shot: VisualTake) => singleFrame(shot) || !shot.confidence;
 const digest = (shot: VisualTake) => shot.sourceDigest.replace(/^sha256:/, "");
+const joinsAtCut = (left?: VisualTake, right?: VisualTake) => left && right && left.mediaId === right.mediaId
+  && digest(left) === digest(right) && left.endFrame === right.startFrame ? 1 : 0;
 const overlaps = (a: VisualTake, b: VisualTake) => digest(a) === digest(b)
   && a.startFrame < b.endFrame && b.startFrame < a.endFrame;
 
@@ -67,24 +69,27 @@ export function chooseTakes(actions: string[], candidates: VisualTake[], policy:
     const next = [...beam];
     for (const prior of beam) {
       if (prior.shots.length >= (policy.maxShots ?? Infinity)) continue;
+      // Groups are ranked by scarcity. Insert in playback order, replacing
+      // the former neighbors' join if a later group fills their gap.
+      const after = prior.shots.findIndex(other => other.position > position);
+      const index = after < 0 ? prior.shots.length : after;
+      const left = prior.shots[index - 1];
+      const right = prior.shots[index];
       for (const take of options) {
         // Periodic pruning bounds temporary storage even for dense observations.
         if (next.length >= width * 4) next.sort(compare).length = width;
         if (prior.shots.some(other => overlaps(other, take))) continue;
-        // Groups are processed by scarcity, so either neighbor may already
-        // exist. Prefer seamless joins only when other ranking criteria tie.
-        const joins = prior.shots.reduce((count, other) => count + Number(other.mediaId === take.mediaId
-          && digest(other) === digest(take)
-          && ((other.position === position - 1 && other.endFrame === take.startFrame)
-            || (other.position === position + 1 && other.startFrame === take.endFrame))), prior.joins);
-        next.push({ joins, shots: [...prior.shots, { ...take, action: actions[position]!, position }], required: prior.required + Number(required),
+        const joins = prior.joins - joinsAtCut(left, right) + joinsAtCut(left, take) + joinsAtCut(take, right);
+        const shots = prior.shots.slice();
+        shots.splice(index, 0, { ...take, action: actions[position]!, position });
+        next.push({ joins, shots, required: prior.required + Number(required),
           uncertain: prior.uncertain + Number(uncertain(take)), duration: prior.duration + seconds(take),
           confidence: prior.confidence + (take.confidence ?? 0) });
       }
     }
     beam = next.sort(compare).slice(0, width);
   }
-  return beam[0]!.shots.sort((a, b) => a.position - b.position);
+  return beam[0]!.shots;
 }
 
 function frameTime(frame: number, rate: RationalTime): RationalTime {
@@ -161,7 +166,7 @@ export function planVisualReview(
   const missingActions = actions.filter(action => !candidates.some(c => c.action.toLowerCase() === action.toLowerCase()));
   const chosen = selections ? selections.map(selection => {
     const match = candidates.find(c => c.mediaId === selection.mediaId && c.sourceDigest === selection.sourceDigest
-      && c.action === selection.action && c.startFrame <= selection.startFrame && selection.endFrame <= c.endFrame);
+      && c.action.toLowerCase() === selection.action.toLowerCase() && c.startFrame <= selection.startFrame && selection.endFrame <= c.endFrame);
     if (!match || !Number.isSafeInteger(selection.startFrame) || !Number.isSafeInteger(selection.endFrame)
       || selection.startFrame >= selection.endFrame) throw new Error("INVALID_VISUAL_SELECTION: select a nonempty interval within a current candidate");
     return { ...match, startFrame: selection.startFrame, endFrame: selection.endFrame };
