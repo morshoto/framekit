@@ -3,35 +3,48 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 
+const text = value => typeof value === 'string' && value.trim().length > 0;
+const list = (value, valid) => Array.isArray(value) && Array.from(value).every(valid);
+const named = value => text(value?.name);
+
 function validExtension(value) {
-  const capabilities = value?.capabilities;
-  return value?.protocolVersion === 1
-    && Array.isArray(value.stateFields) && value.stateFields.every(field => typeof field === 'string')
-    && ['interfaces', 'observerCallbacks', 'mutationSelectors'].every(key => Array.isArray(value.host?.[key]))
-    && typeof capabilities?.canonicalTimelineMode === 'string'
-    && typeof capabilities.timelineWrite === 'boolean';
+  const host = value?.host;
+  return value?.protocolVersion === 1 && list(value.stateFields, text)
+    && list(host?.interfaces, item => named(item) && list(item.readOnlyProperties, text) && list(item.selectors, text))
+    && list(host.observerCallbacks, text) && list(host.mutationSelectors, text)
+    && text(value.capabilities?.canonicalTimelineMode)
+    && typeof value.capabilities.timelineWrite === 'boolean';
 }
 
 function validate(report) {
-  if (!report || report.probeVersion !== 1 || !report.finalCut || !report.supportedSurfaces
-      || !report.supportedSurfaces.appleEvents || !validExtension(report.supportedSurfaces.workflowExtension)
-      || typeof report.finalCut.build !== 'string' || !report.finalCut.build.trim()
-      || !report.classification || typeof report.classification.classification !== 'string'
-      || !(report.finalCut.version === null || typeof report.finalCut.version === 'string')
-      || !['accessGroups', 'commands', 'classes'].every(key => Array.isArray(report.supportedSurfaces.appleEvents[key]))) {
+  const app = report?.finalCut;
+  const events = report?.supportedSurfaces?.appleEvents;
+  const status = report?.classification?.classification;
+  const unknown = status === 'unsupported/unknown';
+  const missing = unknown && ['bundleIdentifier', 'version', 'build', 'proExtensionHostVersion']
+    .every(key => app?.[key] === null);
+  if (report?.probeVersion !== 1 || !app || !events
+      || !['unsupported/unknown', 'metadata-only', 'complete-direct-snapshot-candidate'].includes(status)
+      || (!missing && !(text(app.bundleIdentifier) && text(app.version) && text(app.build)))
+      || !validExtension(report.supportedSurfaces.workflowExtension)
+      || !list(events.accessGroups, group => text(group?.identifier) && text(group.access))
+      || !list(events.commands, command => named(command) && text(command.code))
+      || !list(events.classes, item => named(item) && list(item.properties, named)
+        && list(item.elements, element => text(element?.type)))
+      || (missing && (events.accessGroups.length || events.commands.length || events.classes.length))) {
     throw new Error('invalid report');
   }
+  return !unknown;
 }
 
 export function compareReports(baseline, current) {
-  validate(baseline);
-  validate(current);
+  const known = [baseline, current].map(validate).every(Boolean);
   const describe = report => ({ ...report.finalCut, classification: report.classification.classification });
   return {
     baseline: describe(baseline),
     current: describe(current),
     // Array ordering and checked-in extension source also affect this indicator.
-    surfaceChanged: JSON.stringify(baseline.supportedSurfaces) !== JSON.stringify(current.supportedSurfaces),
+    surfaceChanged: !known ? null : JSON.stringify(baseline.supportedSurfaces) !== JSON.stringify(current.supportedSurfaces),
     canonicalCapabilityPromoted: false,
   };
 }
