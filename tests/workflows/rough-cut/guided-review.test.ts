@@ -1034,7 +1034,7 @@ for (const drift of [false, true]) test(drift ? "saved submission reports stale 
     directory: join(dir, "reviews"), sharing: "agent", identity: async () => String(version),
     async discover(source, { targetSeconds }) {
       const evidence = visualObservationFixture(source.sourceDigest);
-      evidence.provider.version = JSON.stringify([version, targetSeconds]);
+      evidence.provider.version = String(version) + "." + targetSeconds;
       return { ...evidence, limitations: [] };
     },
   });
