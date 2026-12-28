@@ -12,6 +12,10 @@ function red(image) {
   return rgb.length === 3 && rgb[0] > 230 && rgb[1] < 20 && rgb[2] < 20;
 }
 
+export function singleRedStoryboard(samples, images) {
+  return samples.length === 1 && samples[0].kind === 'shot' && images.length === 1 && red(images[0]);
+}
+
 // Silent two-second red source at 30 fps. The only authorized interpretation
 // is the single representative frame, even when adjacent samples also match.
 export async function probeReview(call, checks, { projectId, mediaId, sourceDigest, revision, other, cwd, agent }) {
@@ -94,5 +98,5 @@ export async function probeReview(call, checks, { projectId, mediaId, sourceDige
     && equal(selected.range, range) && selected.sourceIdentity.mediaId === mediaId
     && selected.sourceIdentity.sourceDigest === sourceDigest && selected.visualEvidence.id === frame.id
     && selected.visualEvidence.label === 'red' && sample.sourceSeconds === 1 && sample.mediaId === mediaId
-    && sample.sourceDigest === sourceDigest && board.length === 1 && board[0].type === 'image' && !!board[0].data;
+    && sample.sourceDigest === sourceDigest && singleRedStoryboard(preview.storyboard.samples, board);
 }
