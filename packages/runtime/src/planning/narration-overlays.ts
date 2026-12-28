@@ -55,6 +55,10 @@ export function planNarrationOverlays(timeline: TimelineIr, plan: Parameters<typ
       gaps.push({ speech, reason: "occupied" });
       continue;
     }
+    if (sequence.transitions?.length) {
+      gaps.push({ speech, reason: "unsupported-transition" });
+      continue;
+    }
     const panel = panels.find(item => item.requirement === speech.requirement);
     const evidence = panel?.evidence;
     if (!evidence) {
