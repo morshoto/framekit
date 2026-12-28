@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE fcpxml>
+<fcpxml version="1.15">
+  <resources>
+    <format id="fmt" frameDuration="1/24s" width="1920" height="1080"/>
+    <asset id="S" name="toy-source-S" start="0s" duration="808/24s" hasVideo="1" format="fmt">
+      <media-rep kind="original-media" src="file:///fixtures/toy-source-S.mov"/>
+    </asset>
+  </resources>
+  <library location="file:///fixtures/Review.fcpbundle">
+    <event name="Research">
+      <project name="P">
+        <sequence format="fmt" duration="680/24s">
+          <spine>
+            <asset-clip name="o1" ref="S" offset="0/24s" start="0/24s" duration="80/24s"/>
+            <asset-clip name="o2" ref="S" offset="80/24s" start="96/24s" duration="80/24s"/>
+            <asset-clip name="o3" ref="S" offset="160/24s" start="192/24s" duration="80/24s"/>
+            <asset-clip name="o4" ref="S" offset="240/24s" start="288/24s" duration="80/24s"/>
+            <asset-clip name="o5" ref="S" offset="320/24s" start="384/24s" duration="80/24s"/>
+            <asset-clip name="o6" ref="S" offset="400/24s" start="480/24s" duration="80/24s"/>
+            <asset-clip name="o7" ref="S" offset="480/24s" start="576/24s" duration="80/24s"/>
+            <asset-clip name="o8" ref="S" offset="560/24s" start="672/24s" duration="80/24s"/>
+            <asset-clip name="o9" ref="S" offset="640/24s" start="768/24s" duration="40/24s"/>
+          </spine>
+        </sequence>
+      </project>
+    </event>
+  </library>
+</fcpxml>
