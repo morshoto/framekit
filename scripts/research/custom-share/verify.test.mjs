@@ -97,3 +97,49 @@ test('checks original UTF-8 and XML syntax independently of matching bytes', asy
     });
   }
 });
+
+test('only one UTF-8 byte-order mark is permitted', async t => {
+  const path = await fixture(t);
+  for (const count of [0, 1, 2]) {
+    const xml = '\uFEFF'.repeat(count) + '<fcpxml/>';
+    await writeFile(path, xml);
+    const result = await inspectXml(path, digest(xml));
+    assert.equal(result.digestMatches, true);
+    assert.equal(result.wellFormedFcpxml, count <= 1);
+  }
+});
+
+test('reports unsupported DTDs without evaluating declarations', async t => {
+  const path = await fixture(t);
+  for (const xml of [
+    '<!DOCTYPE fcpxml [<!ENTITY e "x">]><fcpxml>&e;</fcpxml>',
+    '<!DOCTYPE fcpxml SYSTEM "unavailable.dtd"><fcpxml/>',
+  ]) {
+    await writeFile(path, xml);
+    const result = await inspectXml(path, digest(xml));
+    assert.equal(result.digestMatches, true);
+    assert.equal(result.wellFormedFcpxml, null);
+    assert.equal(result.unsupported, 'dtd');
+  }
+  const plain = '<!DOCTYPE fcpxml><fcpxml/>';
+  await writeFile(path, plain);
+  assert.equal((await inspectXml(path, digest(plain))).wellFormedFcpxml, true);
+});
+
+test('short reads stop at the original size plus one growth byte', async () => {
+  const { readSnapshot } = await import('./verify.mjs');
+  let offset = 0;
+  const source = Buffer.from('abcd');
+  const handle = {
+    async read(buffer, start, length) {
+      assert.ok(length > 0);
+      const bytesRead = source.copy(buffer, start, offset, offset + 1);
+      offset += bytesRead;
+      return { bytesRead };
+    },
+  };
+  assert.deepEqual(await readSnapshot(handle, 4), source);
+  offset = 0;
+  await assert.rejects(readSnapshot(handle, 2), /output changed/);
+  assert.equal(offset, 3);
+});
