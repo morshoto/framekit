@@ -369,6 +369,41 @@ Open `localFile` under `visual-reviews` in the state directory. With
 from zero. Review the action in motion before editing. A still cannot confirm
 an action, and storyboard review grants no edit authorization.
 
+### Preview B-roll over dialogue
+
+Call `headless.brief.preview-b-roll` with the same project, sequence, revision
+and brief digest as the storyboard. Annotate up to 32 spoken spans on primary
+video clips with audio. Use half-open **sequence frame** ranges. For example,
+at 30 fps these fields request an insert from second one to second two and
+keep the speaker visible during the following second.
+
+```json
+{
+  "narration": [
+    { "occurrenceId": "speaker", "text": "Adjust the grind", "requirement": "grind", "startFrame": 30, "endFrame": 60 }
+  ],
+  "protectedIntervals": [
+    { "startFrame": 60, "endFrame": 90, "reason": "Show the speaker’s face" }
+  ]
+}
+```
+
+Use the exact event name from the brief. Supply all face and text protections,
+or an empty array when none apply. Framekit relies on these annotations for
+meaning. It also checks saved protected scenes, titles, captions and existing
+visual layers. Any overlap leaves the entire spoken span uncovered.
+
+Check `placements` against the source evidence and inspect `gaps`. Each insert
+starts at the first frame boundary inside a unique matching range and must
+cover the full spoken span. Use silent video at the sequence rate and avoid
+transitions. The overlay is centered at source size. Review framing and action
+timing in motion. The preview leaves the primary clip and its audio unchanged.
+Send the reviewed `operations` with the same target and revision to
+`headless.edit.approved-preview`. Obtain explicit approval of that exact edit
+before calling `headless.edit.approved-execute`. Keep the returned `undoId`.
+
+### Check brief coverage
+
 For a project-bound accepted brief, `headless.brief.inspect-timeline-coverage`
 reports whether each required source range appears in the current headless
 timeline, including across split occurrences. It checks source identity and

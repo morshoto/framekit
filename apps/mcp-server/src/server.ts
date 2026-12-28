@@ -53,7 +53,7 @@ import {
   type TimelineFrameCapture,
   type TimelineIr,
   type TimelineIrEditOperation,
-  planSceneExtension, resolveScenes,
+  planNarrationOverlays, planSceneExtension, resolveScenes,
 } from "@framekit/runtime";
 import {
   type BackgroundRenderExportProvider,
@@ -1834,6 +1834,33 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     description: "Propose ordered scene budgets on the project frame grid using the current brief digest. Inspect draft constraints and missing evidence before acceptance. No timeline placement or edit approval.",
     inputSchema: { ...briefTargetSchema, expectedDigest: z.string().min(1) },
   }, async (input) => sessionResult(() => requireHeadlessBriefs().planScenes(input)));
+
+  const narrationRange = { startFrame: z.number().int().nonnegative(), endFrame: z.number().int().positive() };
+  registerValidatedTool(server, "headless.brief.preview-b-roll", {
+    description: "Preview silent B-roll over annotated primary dialogue. Supply half-open sequence frames and exact scene event requirements. Include all protected face or text intervals. Inspect gaps and review placements in motion. No edit or approval token.",
+    inputSchema: { ...briefTargetSchema, expectedDigest: z.string().min(1),
+      narration: z.array(z.object({ ...narrationRange, occurrenceId: timelineIrTextSchema,
+        text: timelineIrTextSchema, requirement: timelineIrTextSchema }).strict()).min(1).max(32),
+      protectedIntervals: z.array(z.object({ ...narrationRange, reason: timelineIrTextSchema }).strict()).max(256) },
+  }, async input => sessionResult(async () => {
+    const projects = requireHeadlessProjects();
+    const briefs = requireHeadlessBriefs();
+    const plan = await briefs.planScenes(input);
+    const project = await projects.inspect(input.projectId);
+    const scenes = resolveScenes(project, {});
+    if (scenes.stale.some(item => item.binding.protected)) throw new Error("SCENE_STALE: review protected scenes");
+    const result = planNarrationOverlays(project.timeline, plan, input.narration, input.protectedIntervals,
+      scenes.matches.filter(scene => scene.protected).map(({ sceneId, start, end }) => ({ sceneId, start, end })));
+    const preview = result.operations.length ? await projects.previewEdit(input.projectId, {
+      schemaVersion: 1, expectedRevision: input.expectedRevision, operations: result.operations,
+    }, input.sequenceId) : undefined;
+    if ((preview && !isDeepStrictEqual(preview.before, project)) || !isDeepStrictEqual(plan, await briefs.planScenes(input))) {
+      throw new Error("STALE_CONTEXT: refresh the brief and project");
+    }
+    return { schemaVersion: 1, binding: plan.binding, planStatus: plan.status, frameDuration: plan.frameDuration,
+      ...result, warnings: preview?.warnings ?? [], reviewRequired: true,
+      notice: "Annotations supply action meaning. Check the source and gaps, then review operations with headless.edit.approved-preview before explicit approval." };
+  }));
 
   registerValidatedTool(server, "headless.brief.storyboard", {
     description: "Review actual candidate stills from the current scene plan and identify missing or uncertain shots. Use nextOffset as offset. Images stay under visual-reviews unless agent sharing is enabled. No edit approval.",
