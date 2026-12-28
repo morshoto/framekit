@@ -5,16 +5,17 @@ const nonempty = value => typeof value === "string" && value.trim().length > 0;
 // payloads without JSON-RPC envelopes. Return no media, labels or local paths.
 export function measureBlindRun(calls) {
   if (!calls.length) throw new Error("Empty production trace");
-  const receipts = new Set();
+  const receipts = new Map();
   let replayedBatches = 0;
   const start = calls[0].t;
   let firstImageMs = null, elapsedMs = 0, images = 0, indexCalls = 0, errors = 0;
   let requestBytes = 0, responseBytes = 0, submitted = 0, explained = 0;
   for (const { name, args, t, ms, r } of calls) {
-    if (!Number.isSafeInteger(t) || t < start || !Number.isSafeInteger(ms) || ms < 0) {
+    if (!Number.isSafeInteger(t) || t < 0 || t < start || !Number.isSafeInteger(ms) || ms < 0) {
       throw new Error("Invalid trace timing");
     }
     const end = t - start + ms;
+    if (!Number.isSafeInteger(end)) throw new Error("Invalid trace timing");
     elapsedMs = Math.max(elapsedMs, end);
     requestBytes += bytes({ name, arguments: args });
     responseBytes += bytes(r);
@@ -32,13 +33,22 @@ export function measureBlindRun(calls) {
     if (!items.length) continue;
     // Decisions follow request order, including repeated frames. Replanning
     // may echo a receipt, but must never count the same batch a second time.
-    const { batchId, decisions } = JSON.parse(r.content[0].text);
+    let receipt;
+    try {
+      receipt = JSON.parse(r.content.find(item => item.type === "text")?.text);
+    } catch {
+      // Missing or non-JSON responses still count toward coverage.
+    }
+    const { batchId, decisions } = receipt ?? {};
     if (nonempty(batchId)) {
+      const submission = JSON.stringify(items);
       if (receipts.has(batchId)) {
+        // A stale receipt cannot explain a different submission.
+        if (receipts.get(batchId) !== submission) submitted += items.length;
         replayedBatches++;
         continue;
       }
-      receipts.add(batchId);
+      receipts.set(batchId, submission);
     }
     submitted += items.length;
     if (!Array.isArray(decisions) || decisions.length > items.length) continue;
@@ -85,4 +95,26 @@ export function scoreBlindReview(artifact, vote) {
     creative = { score, pass: score >= 88 };
   }
   return { creative, schema: axis(vote.schema), visual: axis(vote.visual), planning: axis(vote.planning) };
+}
+
+// The evaluator pins the assignment before generation and computes the run
+// record from independent install checks and artifact bytes. Never source the
+// pin, generators or installedMatch from a ballot.
+export function scoreQualifiedReview(pin, run, vote) {
+  const digest = value => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+  const revision = value => typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
+  if (!digest(pin?.archive) || !revision(pin.commit) || !revision(pin.tree) ||
+      !nonempty(pin.version) || !nonempty(pin.caseId) || !nonempty(pin.reviewer) ||
+      !["first", "revision", "rescue"].includes(pin.stage) ||
+      run?.installedMatch !== true || run.runtimeCommit !== pin.commit ||
+      !Array.isArray(run.generators) || !run.generators.length ||
+      !run.generators.every(nonempty) || run.generators.includes(pin.reviewer) ||
+      vote?.reviewer !== pin.reviewer) return null;
+  for (const key of ["archive", "commit", "tree", "version", "caseId", "stage"]) {
+    if (pin[key] !== run[key] || pin[key] !== vote[key]) return null;
+  }
+  for (const key of ["plan", "mp4", "log"]) {
+    if (!digest(run[key]) || run[key] !== vote[key]) return null;
+  }
+  return scoreBlindReview(run, vote);
 }
