@@ -109,3 +109,12 @@ test("rejects misplaced narration and invalid protection without shifting dialog
   assert.throws(() => planNarrationOverlays(project, events(), [speech], [{ startFrame: 20, endFrame: 10, reason: "text" }]), /INVALID_NARRATION/);
   assert.equal(planNarrationOverlays(project, events(), [speech, speech], []).operations.length, 0);
 });
+
+test("a transition prevents proposing an unrenderable overlay", () => {
+  const project = dialogue();
+  project.sequence.transitions = [{ id: "fade", kind: "cross-dissolve", beforeOccurrenceId: "a",
+    afterOccurrenceId: "b", durationTime: t(50) }];
+  const result = planNarrationOverlays(project, events(), [speech], []);
+  assert.equal(result.operations.length, 0);
+  assert.equal(result.gaps[0]!.reason, "unsupported-transition");
+});
