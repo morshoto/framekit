@@ -1,3 +1,4 @@
+import { isDeepStrictEqual as equal } from "node:util";
 import { createHash } from "node:crypto";
 import { validateTimelineIr } from "@framekit/runtime";
 
@@ -47,12 +48,18 @@ export function toIr(input) {
     return reject();
   }
   const { clips, resources } = raw;
+  if ([clips, resources, raw.markers].some(rows => Array.from(rows).some(r => !r || typeof r !== "object"))) {
+    coverage.occurrences = "ambiguous";
+    return reject();
+  }
   const unique = rows => rows.every(r => label(r?.id)) && new Set(rows.map(r => r.id)).size === rows.length;
   if (!unique(clips)) coverage.occurrences = "ambiguous";
   if (!unique(resources) || resources.some(r => !/^[a-f0-9]{64}$/.test(r.digest) ||
       !["video", "audio"].includes(r.kind))) coverage.sourceIdentity = "ambiguous";
   if (raw.fps !== 24 || !integer(raw.duration)) coverage.time = "unsupported";
-  if (clips.includes(null) || resources.includes(null)) return reject();
+  if (!unique(raw.markers) || raw.markers.some(m => !label(m.name) || !integer(m.frame) || !integer(m.length))) {
+    coverage.time = "unsupported";
+  }
   for (const c of clips) {
     if (!resources.some(r => r.id === c.source)) coverage.sourceIdentity = "ambiguous";
     if (!integer(c.inFrame) || !integer(c.length) || !c.length) coverage.time = "unsupported";
@@ -77,8 +84,25 @@ export function toIr(input) {
       markers: raw.markers.map(m => ({ id: m.id, name: m.name, startTime: time(m.frame), durationTime: time(m.length) })),
     },
   };
-  validateTimelineIr(timeline);
+  try {
+    validateTimelineIr(timeline);
+  } catch {
+    coverage.structure = "unsupported";
+    return reject();
+  }
   return { timeline, coverage, raw };
+}
+
+// Express all supported time fields in frames before checking for dropped IR data.
+export function normalized(timeline) {
+  const copy = structuredClone(timeline);
+  const seq = copy.sequence;
+  for (const item of [seq, ...seq.occurrences, ...seq.markers]) {
+    for (const key of ["startTime", "sourceStartTime", "durationTime", "frameDuration"]) {
+      if (Object.hasOwn(item, key)) item[key] = time(frame(item[key]));
+    }
+  }
+  return copy;
 }
 
 export function fromIr({ timeline, raw }) {
@@ -106,6 +130,6 @@ export function fromIr({ timeline, raw }) {
   });
   result.markers = seq.markers.map(m => ({ ...result.markers.find(x => x.id === m.id),
     id: m.id, name: m.name, frame: frame(m.startTime), length: frame(m.durationTime) }));
-  if (!toIr(result).timeline) throw new Error("unsupported reverse mapping");
+  if (!equal(toIr(result).timeline, normalized(timeline))) throw new Error("unsupported reverse mapping");
   return result;
 }
