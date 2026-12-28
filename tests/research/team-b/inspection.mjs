@@ -69,12 +69,30 @@ function measure(expected, observation, mode, reason) {
     : ["target", "storylineRelationships", "occurrences", "timing", "resources"];
   const [project, order, occurrenceIds, timing, missingMedia] = hints;
   const keys = { project, order, occurrenceIds, sourceRanges: timing, offsets: timing, duration: timing, missingMedia };
-  const result = score(expected, {});
+  // Inventory hints and caller-supplied targets have no resolved values.
+  // Stop if the provider ever claims stronger evidence than this audit covers.
+  const unresolved = {};
+  for (const [key, hint] of Object.entries(keys)) {
+    if (observation && hint !== "target" && !["partial", "unknown"].includes(coverage[hint])) {
+      throw new Error("Unreviewed provider coverage for " + key);
+    }
+    unresolved[key] = null;
+  }
+  const result = score(expected, unresolved);
   for (const [key, field] of Object.entries(result.fields)) {
     const hint = keys[key];
     field.evidence = reason ?? (hint === "target" ? "target supplied by caller" : hint + ":" + coverage[hint]);
   }
   return { ...result, canonical: false, editorFreshness: "unknown", coverage };
+}
+
+function rejectionReason({ consistent, current, cold, before, latest, fcp, revision, request, projects }) {
+  if (!consistent) return "inconsistent-wal";
+  if (!current || !cold.observation) return "incomplete-store";
+  if (!isDeepStrictEqual(before, latest)) return "stale-snapshot";
+  if (fcp !== request.finalCutVersion) return "unsupported-build";
+  if (revision.id !== request.provenance.framekitRevision.id) return "stale-revision";
+  return projects === 1 ? null : "ambiguous-project";
 }
 
 async function runCase(root, tables, fixture, operation) {
@@ -141,10 +159,7 @@ async function runCase(root, tables, fixture, operation) {
     const normalized = current && normalizeFinalCutSqliteWalObservation(current);
     const count = type => cold.observation?.collectionTypes.find(row => row.type === type)?.count;
     const projects = count("FFMediaEventProject");
-    const reason = !consistent ? "inconsistent-wal" : !current || !cold.observation ? "incomplete-store"
-      : !isDeepStrictEqual(before, latest) ? "stale-snapshot"
-      : fcp !== request.finalCutVersion ? "unsupported-build" : revision.id !== provenance.framekitRevision.id
-        ? "stale-revision" : projects !== 1 ? "ambiguous-project" : null;
+    const reason = rejectionReason({ consistent, current, cold, before, latest, fcp, revision, request, projects });
     return {
       fixtureId: fixture.id, fps: fixture.fps, operation, fcp, macOS: "toy-os",
       baselineRevision: provenance.framekitRevision.id, suppliedRevision: revision.id,
