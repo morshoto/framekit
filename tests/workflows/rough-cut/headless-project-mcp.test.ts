@@ -6534,3 +6534,87 @@ for (const agent of [false, true]) {
     assert.equal((await submit({ replan: true })).isError, true);
   });
 }
+
+test("scene resolution scopes approved previews across isolated treatments and preserves output timing", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-scenes-"));
+  const here = dirname(fileURLToPath(import.meta.url));
+  const environment = { ...Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined)),
+    FRAMEKIT_EDITOR: "final-cut-live", FRAMEKIT_AUTO_CONNECT: "0", FRAMEKIT_FINAL_CUT_HEADLESS: "1",
+    FRAMEKIT_FINAL_CUT_NATIVE_WRITES: "0", FRAMEKIT_FINAL_CUT_SOCKET: join(directory, "missing.sock"),
+    FRAMEKIT_STATE_DIR: join(directory, "state") };
+  const { client } = await connectProductionClient(here, environment);
+  t.after(async () => { await client.close(); await rm(directory, { recursive: true, force: true }); });
+  const call = async (name: string, args: Record<string, unknown>) => {
+    const result = await client.callTool({ name, arguments: args });
+    if (result.isError) throw new Error(toolErrorText(result));
+    return payload(result);
+  };
+  const time = (value: number, timescale = 1) => ({ value: String(value), timescale: String(timescale) });
+  const sourcePath = join(directory, "action.mp4");
+  await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v","error","-f","lavfi","-i","testsrc2=s=320x180:r=30:d=4",
+    "-c:v","libx264","-pix_fmt","yuv420p",sourcePath]);
+  for (const [projectId, focus, length] of [["luxury", "B", 30], ["social", "A", 15], ["tutorial", "B", 45]] as const) {
+    const timeline = emptyTimeline();
+    timeline.project.id = projectId;
+    const sequenceId = timeline.sequence.id;
+    const created = await call("headless.project.create", { timeline });
+    const media = await call("headless.media.register", { projectId, sourcePath, expectedRevision: created.timeline.revision });
+    const ids = focus === "B" ? ["A", "end", "B"] : ["B", "end", "A"];
+    const edit = await call("headless.edit.execute", { projectId, sequenceId, expectedRevision: media.project.timeline.revision,
+      operations: ids.map(id => ({ type: "insert-occurrence", placement: "append", occurrence: {
+        ...occurrence(id, media.resource.id), durationTime: id === focus ? time(length,30) : time(1) } })) });
+    const target = { projectId, sequenceId, expectedRevision: edit.after.timeline.revision };
+    const query = { role: "extraction" };
+    assert.equal((await call("headless.scene.query", { ...target, query })).status, "missing");
+    async function artifacts(label: string) {
+      const outputPath = join(directory, label + ".mp4");
+      const render = await call("headless.render", { ...target, parameters: { outputPath, format: "mp4", width: 320, height: 180, frameRate: time(30) } });
+      assert.equal(render.status, "passed");
+      const frames = (await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v","error","-i",outputPath,"-map","0:v","-f","framemd5","-"])).stdout;
+      assert.equal(frames.split("\n").filter(row => row.startsWith("0,")).length, 60 + length);
+      const path = join(directory, label + ".fcpxml");
+      await call("headless.fcpxml.export", { ...target, outputPath: path, target: { provider: "final-cut", libraryUid: "library",
+        eventUid: "event", projectUid: "project", sequenceUid: "sequence", materialization: "versioned" } });
+      const xml = await readFile(path, "utf8");
+      const clips = xml.match(/<asset-clip\b[^>]*>/g);
+      assert.equal(clips?.length, 3);
+      return { frames, clips };
+    }
+    const baseline = projectId === "luxury" ? await artifacts("before") : undefined;
+    const annotations = ids.map(id => ({ sceneId: projectId + id, occurrenceId: id, role: id === "end" ? "ending" : "extraction",
+      protected: id === "end", origin: "inferred", rationale: "Show the action", evidence: [{ ref: "fixture", start: time(0), end: time(1,4) }] }));
+    async function annotate(rows: typeof annotations) {
+      const preview = await call("headless.edit.approved-preview", { ...target, operations: [], annotations: rows });
+      const result = await call("headless.edit.approved-execute", { projectId, sequenceId, previewToken: preview.previewToken, approved: true });
+      target.expectedRevision = result.after.timeline.revision;
+      return result.after;
+    }
+    const conflict = { ...annotations[2]!, role: "other", sceneId: "conflict" };
+    await annotate([...annotations, conflict]);
+    const scoped = { ...query, occurrenceId: focus };
+    assert.equal((await call("headless.scene.query", { ...target, query: scoped })).status, "clarify");
+    const saved = await annotate(annotations);
+    assert.deepEqual(await call("headless.project.open", { projectId }), saved);
+    if (baseline) assert.deepEqual(await artifacts("after"), baseline);
+    await assert.rejects(call("headless.scene.query", { ...target, expectedRevision: edit.after.timeline.revision, query }), /stale/i);
+    const hits = await call("headless.scene.query", { ...target, query });
+    assert.deepEqual(hits.matches.map((m: any) => m.occurrenceId), [ids[0], focus]);
+    assert.equal(hits.status, "clarify");
+    const preview = (filter: object, extendBy = time(1, 2)) => call("headless.scene.preview", { ...target, query: filter, extendBy });
+    assert.equal((await preview(query)).previewToken, undefined);
+    assert.equal((await preview({ role: "missing" })).status, "missing");
+    await assert.rejects(preview({ occurrenceId: ids[0] }), /protected/i);
+    await assert.rejects(preview(scoped, time(5)), /source range|handles/i);
+    const proposal = await preview(scoped);
+    assert.deepEqual(proposal.changedOccurrenceIds, [focus]);
+    assert.equal(proposal.selection.matches[0].sceneId, projectId + focus);
+    assert.deepEqual(await call("headless.project.inspect", { projectId }), saved);
+    const execute = (previewToken: string) => call("headless.edit.approved-execute", { projectId, sequenceId, previewToken, approved: true });
+    await annotate(annotations.map(row => ({ ...row, rationale: "Updated observation" })));
+    await assert.rejects(execute(proposal.previewToken), /stale|mismatch/i);
+    const applied = await execute((await preview(scoped)).previewToken);
+    assert.deepEqual(applied.changedOccurrenceIds, [focus]);
+    assert.deepEqual(applied.after.timeline.sequence.occurrences.find((o: any) => o.id === "end"),
+      saved.timeline.sequence.occurrences.find((o: any) => o.id === "end"));
+  }
+});
