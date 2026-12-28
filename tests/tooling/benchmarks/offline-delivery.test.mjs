@@ -293,3 +293,82 @@ test('malformed retained history cannot hide saved status', t => {
   assert.equal(saved.reason, 'history-unavailable');
   assert.equal(saved.diagnostics.newOperation.status, 'blocked');
 });
+
+import { compileWorker, firstLightII, recoveryTrial } from '../../research/same-account/client-loss.mjs';
+
+test('First Light II recovery scope binds ordered source ranges and repeated media', () => {
+  const { timeline } = firstLightII('cli');
+  assert.deepEqual([timeline.width, timeline.height, timeline.fps, timeline.audio], [1920, 1080, 24, false]);
+  assert.equal(timeline.clips.length, 9);
+  assert.equal(new Set(timeline.clips.map(c => c.digest)).size, 8);
+  assert.equal(timeline.clips.reduce((offset, clip) => {
+    assert.equal(clip.offset, offset);
+    assert.ok(clip.in >= 0 && clip.out > clip.in);
+    return offset + clip.out - clip.in;
+  }, 0), 680);
+});
+
+test('same-account Swift worker survives client loss without granting recovery', {
+  skip: process.platform !== 'darwin' && 'requires the macOS Swift and SQLite toolchain',
+}, async t => {
+  const worker = compileWorker(t);
+  for (const route of ['cli', 'ax']) {
+    for (const [fault, stage, sends, observed] of [
+      ['disconnect', 'acknowledged', 1, 1], ['before', 'claimed', 0, 0],
+      ['after', 'claimed', 1, 1], ['lost', 'claimed', 1, 1],
+      ['duplicate', 'acknowledged', 1, 1], ['delayed', 'claimed', 1, 1],
+      ['legacy', 'acknowledged', 1, 1], ['restart', 'acknowledged', 1, 1],
+    ]) {
+      const row = await recoveryTrial(worker, route, fault);
+      t.diagnostic(JSON.stringify(row));
+      assert.deepEqual([row.stage, row.sends, row.effects], [stage, sends, observed]);
+      assert.equal(row.beforeReconnect, fault === 'delayed' ? 0 : observed);
+      assert.equal(row.unrelatedIntact, fault !== 'legacy');
+      assert.equal(row.observation, stage);
+      assert.equal(row.retry, 'blocked');
+      assert.equal(row.foreignObservation, 'blocked');
+      assert.equal(row.focusSensitiveActions, route === 'ax' ? observed : 0);
+      assert.equal(row.warnings.includes('external-writer'), fault === 'legacy');
+      assert.deepEqual(row.trace.slice(0, 2), ['approved', 'claimed']);
+      assert.equal(row.nativeEligible, false);
+      assert.equal(row.handback, 'blocked');
+    }
+    const client = await recoveryTrial(worker, route, 'disconnect', 'in-process');
+    assert.deepEqual([client.sends, client.observation], [0, 'unknown']);
+    const journaled = await recoveryTrial(worker, route, 'disconnect', 'journaled-client');
+    t.diagnostic(JSON.stringify({ client, journaled }));
+    assert.deepEqual([journaled.sends, journaled.observation, journaled.retry], [0, 'claimed', 'blocked']);
+    for (const key of Object.keys(firstLightII(route))) {
+      const changed = await recoveryTrial(worker, route, 'mismatch', 'service', key);
+      assert.deepEqual([changed.stage, changed.sends, changed.observation], ['blocked', 0, 'blocked'], key);
+    }
+    const corrupt = await recoveryTrial(worker, route, 'corrupt');
+    assert.deepEqual([corrupt.observation, corrupt.retry, corrupt.sends], ['blocked', 'blocked', 1]);
+  }
+});
+
+test('a worker exiting before the claim rejects the trial', { timeout: 5000 }, async () => {
+  await assert.rejects(recoveryTrial(process.execPath, 'cli', 'disconnect', 'in-process'),
+    /Worker closed before claim/);
+});
+
+test('restoring an approved sender journal cannot replay a queued effect', {
+  skip: process.platform !== 'darwin' && 'requires the macOS Swift and SQLite toolchain',
+}, async t => {
+  const worker = compileWorker(t);
+  for (const route of ['cli', 'ax']) {
+    const row = await recoveryTrial(worker, route, 'rollback');
+    t.diagnostic(JSON.stringify(row));
+    assert.deepEqual([row.observation, row.retry, row.sends], ['blocked', 'blocked', 1]);
+    assert.equal(row.effects, 1);
+    assert.equal(row.nativeEligible, false);
+    assert.equal(row.handback, 'blocked');
+
+    // Control: the same-account fixture cannot fence a writer restoring both files.
+    const control = await recoveryTrial(worker, route, 'rollback-both');
+    assert.deepEqual([control.observation, control.sends, control.effects], ['approved', 2, 2]);
+    assert.ok(control.warnings.includes('duplicate-send'));
+    assert.equal(control.nativeEligible, false);
+    assert.equal(control.handback, 'blocked');
+  }
+});

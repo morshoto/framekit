@@ -8,6 +8,26 @@ const fields = {
 };
 const valid = (pattern, value) => typeof value === 'string' && pattern.test(value);
 
+export function observedIdentity(record) {
+  return Object.fromEntries(Object.entries(fields).map(([key, pattern]) =>
+    [key, valid(pattern, record?.[key]) ? record[key] : 'missing or invalid']));
+}
+
+export const semanticPaths = {
+  providerBased: ['analysis', 'visualReview', 'planning', 'indexed'],
+  agentBased: ['discovery', 'uncertainty', 'pixels', 'timing', 'observation', 'missing', 'preview', 'wrongSource', 'stale'],
+  noVision: ['discovery', 'uncertainty', 'privateImages', 'unknown'],
+};
+
+export function pathVerified(name, path, record) {
+  return path?.provider === (name === 'providerBased' ? 'configured' : 'unconfigured')
+    && path.sharing === (name === 'agentBased' ? 'agent' : 'local-review')
+    && Object.keys(fields).every(key => valid(fields[key], path[key]) && path[key] === record[key])
+    && path.runtime?.commit === record.commit && path.runtime.version === record.version
+    && valid(fields.sha256, path.installed) && path.installed === record.installed
+    && ['isolated', 'registered', ...semanticPaths[name]].every(key => path.checks?.[key] === true);
+}
+
 // Inputs are trusted evaluator records. Never echo arbitrary strings from artifacts.
 export function assessParity({ expected, observed, qa, published }) {
   const differences = [];
@@ -17,9 +37,10 @@ export function assessParity({ expected, observed, qa, published }) {
   const records = { candidate: observed, qa };
   if (published !== undefined) records.published = published;
   for (const [label, record] of Object.entries(records)) {
+    const identity = observedIdentity(record);
     for (const [field, pattern] of Object.entries(fields)) {
       compare(label + '.' + field, valid(pattern, expected?.[field]) ? expected[field] : 'invalid expectation',
-        valid(pattern, record?.[field]) ? record[field] : 'missing or invalid');
+        identity[field]);
     }
   }
   compare('qa.issue', 1290, qa?.issue === 1290 ? 1290 : 'missing or invalid');
@@ -34,6 +55,10 @@ export function assessParity({ expected, observed, qa, published }) {
     const record = records[label];
     for (const field of ['isolated', 'registered', 'analysis', 'visualReview', 'planning']) {
       compare(label + '.' + field, true, record?.smoke?.[field] === true);
+    }
+    for (const name of Object.keys(semanticPaths)) {
+      compare(label + '.' + name, true, record?.paths?.[name]?.status === 'PASS'
+        && pathVerified(name, record.paths[name], record));
     }
     if (Array.isArray(modules)) modules.forEach((path, i) => {
       compare(label + '.modules[' + i + ']', true,
@@ -59,9 +84,13 @@ export function included(cwd, release, { head, base, merge }) {
   if (ancestor(head, release)) return true;
   if (![base, merge].every(value => valid(sha, value)) || !ancestor(merge, release) || !ancestor(base, head)) return false;
   try {
-    const diff = (from, to) => git('diff', '--binary', '--no-ext-diff', '--no-textconv', from, to);
-    const patch = diff(base, head);
-    return Boolean(patch) && patch === diff(merge + '^1', merge);
+    const parent = merge + '^1';
+    if (git('merge-base', parent, head) !== base) return false;
+    const landed = git('rev-parse', merge + '^{tree}');
+    if (landed === git('rev-parse', parent + '^{tree}')) return false;
+    // An intervening edit can change blob IDs and diff context. Reconstruct
+    // the entire clean merge without touching the checkout or index.
+    return git('merge-tree', '--write-tree', parent, head) === landed;
   } catch { return false; }
 }
 

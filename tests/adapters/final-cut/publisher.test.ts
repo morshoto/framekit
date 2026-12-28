@@ -2826,7 +2826,7 @@ test("failure to commit verified delivery cannot advertise verified status", asy
   assert.equal(pending.reconciliation?.outcome, "acknowledged");
   assert.equal(f.deliveryCalls(), 1);
 });
-for (const scenario of ["active", "empty", "changed-baseline", "changed-during-foreground", "focus-after-open", "stale-build", "stale-catalog", "wrong-sequence", "lost-focus", "split-observation", "delayed"]) {
+for (const scenario of ["active", "empty", "changed-baseline", "changed-during-foreground", "focus-after-open", "stale-build", "stale-catalog", "catalog-during-foreground", "wrong-sequence", "lost-focus", "split-observation", "delayed"]) {
   test(`visible handoff rechecks activation and readback for ${scenario}`, async t => {
     const directory = await mkdtemp(join(os.tmpdir(), "framekit-visible-"));
     t.after(() => rm(directory, { recursive: true, force: true }));
@@ -2835,6 +2835,7 @@ for (const scenario of ["active", "empty", "changed-baseline", "changed-during-f
     const source = '<fcpxml version="1.11"><library><event name="Rushes"><project uid="p" name="Cut"><sequence uid="s" name="Main" /></project></event></library></fcpxml>';
     await writeFile(sourcePath, source);
     let focusRestored = false;
+    let catalogChanged = false;
     let poll = 0;
     const target = { projectId: "new", sequenceId: "timeline", eventId: "event", libraryId: "library", libraryPath: targetLibraryPath };
     const calls: string[] = [];
@@ -2853,6 +2854,7 @@ for (const scenario of ["active", "empty", "changed-baseline", "changed-during-f
           if (opens && scenario === "focus-after-open" && !focusRestored) {
             throw new Error("FINAL_CUT_PUBLISH_OPEN_BLOCKED: lost focus after open");
           }
+          if (exports && scenario === "catalog-during-foreground") catalogChanged = true;
           if (exports && scenario === "lost-focus") throw new Error("FINAL_CUT_PUBLISH_OPEN_BLOCKED: lost focus");
         },
         async completeImport() { return false; },
@@ -2871,7 +2873,7 @@ for (const scenario of ["active", "empty", "changed-baseline", "changed-during-f
       },
       targetBinding: async () => {
         if (scenario === "split-observation" && (poll === 1 || poll > 2)) throw new Error("catalog unavailable");
-        return exports && scenario === "stale-catalog" ? { ...target, eventId: "other" } : target;
+        return catalogChanged || (exports && scenario === "stale-catalog") ? { ...target, eventId: "other" } : target;
       },
       readCanonicalSnapshot: async () => {
         exports++;
@@ -2911,6 +2913,10 @@ for (const scenario of ["active", "empty", "changed-baseline", "changed-during-f
       assert.equal(result.state, "verification-pending");
       assert.deepEqual([deliveries, opens, exports], [1, 1, 0]);
       return;
+    }
+    if (scenario === "catalog-during-foreground") {
+      assert.equal(catalogChanged, true);
+      assert.equal(result.error?.code, "FINAL_CUT_PUBLISH_TARGET_MISMATCH");
     }
     const verified = ["active", "empty", "delayed", "focus-after-open"].includes(scenario);
     assert.equal(result.state, verified ? "verified" : "verification-pending", JSON.stringify(result.error));

@@ -484,3 +484,79 @@ test("motion identifies uncovered presentation time without extending a still", 
   assert.deepEqual(result.gaps, [{ start: 0.8, end: 1.2 }]);
   assert.equal(result.playback, undefined);
 });
+
+for (const [count, shift] of [[12000, 0], [12001, 0], [36000, 317]] as const) {
+  test(`distributed discovery retains isolated evidence across ${count} frames`, async t => {
+    const actions = [17 + shift, Math.floor(count / 2) + 71 + shift, count - 14 - shift];
+    const cuts = [189 + shift, 232 + shift];
+    const source = await fixture(t, "color=0x303030:s=96x64:r=24", "-frames:v", String(count),
+      "-vf", [
+        `drawbox=color=0x909090:t=fill:enable='between(n,${cuts[0]},${cuts[1]! - 1})'`,
+        `drawbox=w=16:h=16:color=white:t=fill:enable='${actions.map(n => `eq(n,${n})`).join("+")}'`,
+        ...(shift ? ["setpts=PTS+floor(N/7)"] : []),
+      ].join(","), "-fps_mode", "passthrough", "-c:v", "libx264", "-bf", "3",
+      "-output_ts_offset", "3.8", "-f", "matroska");
+    const result = await discoverSourceIntervals(source, { visualCommand: "" });
+    const pts = (n: number) => Math.round((n + (shift ? Math.floor(n / 7) : 0)) * 1000 / 24);
+    assert.equal(result.provider.policy, "local-visual-v2", result.limitations.join(" "));
+    assert.equal(result.metadata.startPts, 3800);
+    assert.equal(result.status, "partial");
+    const { frames, ranges } = result.coverage;
+    assert.ok(frames <= 480);
+    assert.equal(ranges[0]?.start, 0);
+    assert.equal(ranges.at(-1)?.end, result.metadata.durationTicks);
+    for (const n of actions) {
+      assert.equal(result.frames.find(f => f.start === pts(n))?.end, pts(n + 1), `action at ${n}`);
+    }
+    assert.deepEqual(result.intervals.filter(i => i.cut).map(i => i.start), cuts.map(pts));
+    assert.ok(ranges.every((r, i) => !i || r.start - ranges[i - 1]!.end < result.metadata.durationTicks / 200));
+    const ends = new Map(Array.from({ length: count }, (_, n) => [pts(n), n === count - 1 ? result.metadata.durationTicks : pts(n + 1)]));
+    for (const frame of result.frames) assert.equal(frame.end, ends.get(frame.start));
+  });
+}
+
+test("streaming scout bounds dense changes and rejects incomplete or excess pixels", async () => {
+  const { scoutBytes, selectRepresentatives } = await import("../../../adapters/headless/typescript/src/visual-sampling.js");
+  const starts = Array.from({ length: 24_000 }, (_, i) => i);
+  const dark = Buffer.alloc(scoutBytes, 16), light = Buffer.alloc(scoutBytes, 220);
+  async function* splitFrames() {
+    for (const i of starts) {
+      const frame = i % 2 ? dark : light;
+      yield frame.subarray(0, 17);
+      yield frame.subarray(17);
+    }
+  }
+  const selection = await selectRepresentatives(splitFrames(), starts, starts.length, 480);
+  // Frame 150 is an anchor outside the first 50 equal-strength candidates in its bin.
+  assert.ok(selection.indices.includes(150));
+  assert.ok(selection.changes.has(150), "evicted anchor retains its localized change");
+  assert.deepEqual([...selection.changes], selection.indices.slice(1));
+  assert.equal(selection.cuts.size, 0);
+  assert.ok(selection.indices.length <= 480);
+  assert.equal(selection.indices[0], 0);
+  assert.equal(selection.indices.at(-1), starts.length - 1);
+  async function* bytes(size: number) { yield Buffer.alloc(size); }
+  await assert.rejects(selectRepresentatives(bytes(2 * scoutBytes - 1), [0, 1], 2, 480), /incomplete scout/);
+  await assert.rejects(selectRepresentatives(bytes(2 * scoutBytes + 1), [0, 1], 2, 480), /excess scout/);
+});
+
+test("storyboard sampling requires a complete presentation inside the half-open source range", async t => {
+  const source = await fixture(t, "testsrc2=s=96x64:r=10:d=2", "-bf", "0", "-vf",
+    "select='lt(n,10)+not(mod(n,2))',setpts=PTS+2/TB", "-fps_mode", "vfr");
+  const sample = (start: number, end: number) => discoverSourceIntervals(source, { targetRange: { start, end }, visualCommand: "" });
+  const result = await sample(1.01, 1.4);
+  const { timebase, startPts } = result.metadata;
+  assert.ok(startPts > 0);
+  assert.deepEqual(result.frames.map(f => [f.start, f.end].map(tick => tick * Number(timebase.value) / Number(timebase.timescale))), [[1.2, 1.4]]);
+  await assert.rejects(sample(1.01, 1.3999999999999997), /INVALID_TARGET/);
+  await assert.rejects(sample(0.11, 0.19), /INVALID_TARGET/);
+  await assert.rejects(sample(2, 3), /INVALID_TARGET/);
+});
+
+test("storyboard source ranges account for audio preceding video", async t => {
+  const source = await fixture(t, hold, "-f", "lavfi", "-i", "anullsrc=d=3", "-vf", "setpts=PTS+1/TB", "-bf", "0", "-fps_mode", "vfr");
+  const sample = (start: number, end: number) => discoverSourceIntervals(source, { targetRange: { start, end }, visualCommand: "" });
+  await assert.rejects(sample(0, 1), /INVALID_TARGET/);
+  const result = await sample(1, 1.1);
+  assert.equal(result.frames[0]?.start, 0);
+});

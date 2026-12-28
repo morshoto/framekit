@@ -154,3 +154,41 @@ test("legacy status, errors and environment veto contradictory verification advi
     assert.doesNotMatch(JSON.stringify(diagnose({ ...snapshot, ...changes })), /"verificationOnly":true/);
   }
 });
+
+test("historical claims require distinct, nonempty record identities matching any supplied scope", () => {
+  const verified = { ...publish, job: "independently-verified" } as const;
+  for (const fingerprint of ["", "  ", search.fingerprint, "other-private-record"]) {
+    const result = diagnose({ publish: { ...verified, fingerprint }, eligibility });
+    assert.equal(result.records[1].historicalOutcome, "ambiguous-dispatch");
+    assert.equal(result.records[1].recordedInvocation, "unknown");
+    assert.equal(result.newOperation.status, "blocked");
+    assert.equal(JSON.stringify(result).includes("private"), false);
+  }
+  const mismatch = diagnose({ search: { ...search, fingerprint: "other" }, publish: verified });
+  assert.equal(mismatch.records[0].source, "reservation");
+  assert.equal(mismatch.records[1].historicalOutcome, "verified");
+  const collision = diagnoseRecovery({ search, publish: { ...publish, fingerprint: search.fingerprint } });
+  assert.equal(collision.records[0].source, "reservation");
+  assert.equal(collision.records[1].recordedInvocation, "unknown");
+  assert.deepEqual(diagnoseRecovery({ publish: verified }).records, [mismatch.records[1]]);
+});
+
+test("a different job cannot borrow scoped eligibility or readback", () => {
+  const other = "private-other-job";
+  for (const changes of [
+    { jobId: other, attempt: { ...attempt, jobId: other } },
+    { jobId: other, attempt },
+    { jobId: expected.jobId, attempt: { ...attempt, jobId: other } },
+  ]) {
+    const result = diagnose({ ...expected, eligibility, ...changes });
+    assert.equal(result.newOperation.status, "blocked");
+    assert.ok(result.newOperation.reasons.includes("scope-conflict"));
+    assert.equal(result.attempt.reason, "attempt-unbound");
+    assert.equal(result.recommendedNextAction, "inspect");
+    assert.deepEqual(result.records, diagnose().records);
+    assert.doesNotMatch(JSON.stringify(result), /private-/);
+  }
+  const matched = diagnose({ ...expected, eligibility, attempt });
+  assert.equal(matched.newOperation.status, "eligible");
+  assert.equal(matched.recommendedNextAction, "confirm-verification");
+});

@@ -38,6 +38,9 @@ export * from "./speech/mapping.js";
 export * from "./planning/narrative-cuts.js";
 export * from "./planning/analysis-evidence.js";
 export * from "./planning/creative-brief.js";
+export * from "./planning/scene-plan.js";
+export * from "./planning/storyboard.js";
+export * from "./planning/narration-overlays.js";
 export * from "./planning/music-planning.js";
 export * from "./planning/measured-music.js";
 export * from "./planning/caption-planning.js";
@@ -63,3 +66,5 @@ export * from "./domain/visual-observations.js";
 export * from "./application/visual-observation-service.js";
 
 export { selectObservedTakes } from "./planning/observed-actions.js";
+export * from "./application/scenes.js";
+export { visualMiss, visualDigest, identifiedVisualProvider } from "./application/visual-cache.js";

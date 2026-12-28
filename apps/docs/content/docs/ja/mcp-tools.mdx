@@ -1,9 +1,9 @@
 {/* 出荷される MCP ツールスキーマと CLI コマンド定義から自動生成されています。更新するには `pnpm run docs:generate-reference` を実行してください。 */}
-{/* English SHA-256: 3837aee7a3ad37e81059ebd11ad7659f816e8bae73808b9d0590d24709cd5937 */}
+{/* English SHA-256: 74c9aa9400429f630389a75a819e58ffbfe5296400f02e0b8f29f9237d22a8cf */}
 
 ## 利用可能な機能を調べる
 
-現在の Framekit MCP サーバーは **163 tools**（18 グループ）を公開しています。まず `connection.status` で接続を診断し、`editor.inspect` でバックエンドの機能を調べ、`editing.route` で目的の操作に使える経路を確認してください。`CAPABILITY_UNAVAILABLE` は選択した操作が利用できないことを示します。
+現在の Framekit MCP サーバーは **172 tools**（18 グループ）を公開しています。まず `connection.status` で接続を診断し、`editor.inspect` でバックエンドの機能を調べ、`editing.route` で目的の操作に使える経路を確認してください。`CAPABILITY_UNAVAILABLE` は選択した操作が利用できないことを示します。
 
 操作を選ぶ前に[ヘッドレス編集](/ja/docs/headless-editing/)と [Final Cut Pro](/ja/docs/final-cut-pro/) を参照してください。
 
@@ -19,7 +19,7 @@
 | 編集 (edit) | 3 | [`edit.diff`](#editdiff), [`edit.undo`](#editundo), [`edit.verify`](#editverify) |
 | 編集ルート (editing) | 3 | [`editing.duration.plan`](#editingdurationplan), [`editing.intent.resolve`](#editingintentresolve), [`editing.route`](#editingroute) |
 | エディタ・ネイティブ (editor) | 50 | [`editor.assets`](#editorassets), [`editor.inspect`](#editorinspect), [`editor.live.changes`](#editorlivechanges), [`editor.live.inspect`](#editorliveinspect), [`editor.native.blade.execute`](#editornativebladeexecute), [`editor.native.blade.preview`](#editornativebladepreview), [`editor.native.delete-range.execute`](#editornativedelete-rangeexecute), [`editor.native.delete-range.preview`](#editornativedelete-rangepreview), [`editor.native.disposable.execute`](#editornativedisposableexecute), [`editor.native.disposable.preview`](#editornativedisposablepreview), [`editor.native.disposable.undo`](#editornativedisposableundo), [`editor.native.edit`](#editornativeedit), [`editor.native.focus`](#editornativefocus), [`editor.native.handoff.readiness`](#editornativehandoffreadiness), [`editor.native.inspect`](#editornativeinspect), [`editor.native.mask.execute`](#editornativemaskexecute), [`editor.native.mask.preview`](#editornativemaskpreview), [`editor.native.media.append.execute`](#editornativemediaappendexecute), [`editor.native.media.append.preview`](#editornativemediaappendpreview), [`editor.native.media.append.selected.execute`](#editornativemediaappendselectedexecute), [`editor.native.media.append.selected.preview`](#editornativemediaappendselectedpreview), [`editor.native.media.directory.execute`](#editornativemediadirectoryexecute), [`editor.native.media.directory.preview`](#editornativemediadirectorypreview), [`editor.native.media.import`](#editornativemediaimport), [`editor.native.media.insert.execute`](#editornativemediainsertexecute), [`editor.native.media.insert.preview`](#editornativemediainsertpreview), [`editor.native.media.search`](#editornativemediasearch), [`editor.native.media.select`](#editornativemediaselect), [`editor.native.media.target`](#editornativemediatarget), [`editor.native.operation.cancel`](#editornativeoperationcancel), [`editor.native.operation.retry`](#editornativeoperationretry), [`editor.native.operation.status`](#editornativeoperationstatus), [`editor.native.operation.submit`](#editornativeoperationsubmit), [`editor.native.picture-in-picture.execute`](#editornativepicture-in-pictureexecute), [`editor.native.picture-in-picture.preview`](#editornativepicture-in-picturepreview), [`editor.native.recovery.evidence.inspect`](#editornativerecoveryevidenceinspect), [`editor.native.recovery.inspect`](#editornativerecoveryinspect), [`editor.native.recovery.preview`](#editornativerecoverypreview), [`editor.native.timeline.locate`](#editornativetimelinelocate), [`editor.native.title.add.execute`](#editornativetitleaddexecute), [`editor.native.title.add.preview`](#editornativetitleaddpreview), [`editor.native.transition.add.execute`](#editornativetransitionaddexecute), [`editor.native.transition.add.preview`](#editornativetransitionaddpreview), [`editor.native.transition.search`](#editornativetransitionsearch), [`editor.native.trim-to-duration.execute`](#editornativetrim-to-durationexecute), [`editor.native.trim-to-duration.preview`](#editornativetrim-to-durationpreview), [`editor.native.undo`](#editornativeundo), [`editor.timeline.edit`](#editortimelineedit), [`editor.timeline.edit.execute`](#editortimelineeditexecute), [`editor.timeline.edit.preview`](#editortimelineeditpreview) |
-| ヘッドレスプロジェクト (headless) | 42 | [`headless.analysis.pin`](#headlessanalysispin), [`headless.analysis.review-speech`](#headlessanalysisreview-speech), [`headless.brief.accept`](#headlessbriefaccept), [`headless.brief.create`](#headlessbriefcreate), [`headless.brief.inspect`](#headlessbriefinspect), [`headless.brief.inspect-render`](#headlessbriefinspect-render), [`headless.brief.inspect-timeline-coverage`](#headlessbriefinspect-timeline-coverage), [`headless.brief.preview-render-correction`](#headlessbriefpreview-render-correction), [`headless.brief.revise`](#headlessbriefrevise), [`headless.decision.approved-execute-captions`](#headlessdecisionapproved-execute-captions), [`headless.decision.approved-execute-cut`](#headlessdecisionapproved-execute-cut), [`headless.decision.approved-execute-music`](#headlessdecisionapproved-execute-music), [`headless.decision.approved-preview-captions`](#headlessdecisionapproved-preview-captions), [`headless.decision.approved-preview-cut`](#headlessdecisionapproved-preview-cut), [`headless.decision.approved-preview-music`](#headlessdecisionapproved-preview-music), [`headless.decision.plan`](#headlessdecisionplan), [`headless.decision.preview-captions`](#headlessdecisionpreview-captions), [`headless.decision.preview-cut`](#headlessdecisionpreview-cut), [`headless.decision.preview-music`](#headlessdecisionpreview-music), [`headless.edit-json.execute`](#headlessedit-jsonexecute), [`headless.edit-json.preview`](#headlessedit-jsonpreview), [`headless.edit.approved-execute`](#headlesseditapproved-execute), [`headless.edit.approved-preview`](#headlesseditapproved-preview), [`headless.edit.execute`](#headlesseditexecute), [`headless.edit.preview`](#headlesseditpreview), [`headless.edit.undo`](#headlesseditundo), [`headless.evidence.begin`](#headlessevidencebegin), [`headless.evidence.inspect`](#headlessevidenceinspect), [`headless.fcpxml.export`](#headlessfcpxmlexport), [`headless.feedback.preview`](#headlessfeedbackpreview), [`headless.media.register`](#headlessmediaregister), [`headless.media.search`](#headlessmediasearch), [`headless.project.create`](#headlessprojectcreate), [`headless.project.inspect`](#headlessprojectinspect), [`headless.project.list`](#headlessprojectlist), [`headless.project.open`](#headlessprojectopen), [`headless.render`](#headlessrender), [`headless.render.frames`](#headlessrenderframes), [`headless.render.inspect`](#headlessrenderinspect), [`headless.render.reverify`](#headlessrenderreverify), [`headless.rough-cut.execute`](#headlessrough-cutexecute), [`headless.rough-cut.preview`](#headlessrough-cutpreview) |
+| ヘッドレスプロジェクト (headless) | 51 | [`headless.analysis.pin`](#headlessanalysispin), [`headless.analysis.review-speech`](#headlessanalysisreview-speech), [`headless.brief.accept`](#headlessbriefaccept), [`headless.brief.create`](#headlessbriefcreate), [`headless.brief.inspect`](#headlessbriefinspect), [`headless.brief.inspect-render`](#headlessbriefinspect-render), [`headless.brief.inspect-timeline-coverage`](#headlessbriefinspect-timeline-coverage), [`headless.brief.plan-scenes`](#headlessbriefplan-scenes), [`headless.brief.preview-b-roll`](#headlessbriefpreview-b-roll), [`headless.brief.preview-render-correction`](#headlessbriefpreview-render-correction), [`headless.brief.revise`](#headlessbriefrevise), [`headless.brief.storyboard`](#headlessbriefstoryboard), [`headless.decision.approved-execute-captions`](#headlessdecisionapproved-execute-captions), [`headless.decision.approved-execute-cut`](#headlessdecisionapproved-execute-cut), [`headless.decision.approved-execute-music`](#headlessdecisionapproved-execute-music), [`headless.decision.approved-preview-captions`](#headlessdecisionapproved-preview-captions), [`headless.decision.approved-preview-cut`](#headlessdecisionapproved-preview-cut), [`headless.decision.approved-preview-music`](#headlessdecisionapproved-preview-music), [`headless.decision.plan`](#headlessdecisionplan), [`headless.decision.preview-captions`](#headlessdecisionpreview-captions), [`headless.decision.preview-cut`](#headlessdecisionpreview-cut), [`headless.decision.preview-music`](#headlessdecisionpreview-music), [`headless.edit-json.execute`](#headlessedit-jsonexecute), [`headless.edit-json.preview`](#headlessedit-jsonpreview), [`headless.edit.approved-execute`](#headlesseditapproved-execute), [`headless.edit.approved-preview`](#headlesseditapproved-preview), [`headless.edit.execute`](#headlesseditexecute), [`headless.edit.preview`](#headlesseditpreview), [`headless.edit.undo`](#headlesseditundo), [`headless.evidence.begin`](#headlessevidencebegin), [`headless.evidence.inspect`](#headlessevidenceinspect), [`headless.fcpxml.export`](#headlessfcpxmlexport), [`headless.feedback.preview`](#headlessfeedbackpreview), [`headless.media.register`](#headlessmediaregister), [`headless.media.search`](#headlessmediasearch), [`headless.memory.forget`](#headlessmemoryforget), [`headless.memory.inspect`](#headlessmemoryinspect), [`headless.memory.plan`](#headlessmemoryplan), [`headless.memory.record`](#headlessmemoryrecord), [`headless.project.create`](#headlessprojectcreate), [`headless.project.inspect`](#headlessprojectinspect), [`headless.project.list`](#headlessprojectlist), [`headless.project.open`](#headlessprojectopen), [`headless.render`](#headlessrender), [`headless.render.frames`](#headlessrenderframes), [`headless.render.inspect`](#headlessrenderinspect), [`headless.render.reverify`](#headlessrenderreverify), [`headless.rough-cut.execute`](#headlessrough-cutexecute), [`headless.rough-cut.preview`](#headlessrough-cutpreview), [`headless.scene.preview`](#headlessscenepreview), [`headless.scene.query`](#headlessscenequery) |
 | メディア (media) | 4 | [`media.index`](#mediaindex), [`media.inspect`](#mediainspect), [`media.search`](#mediasearch), [`media.understand`](#mediaunderstand) |
 | 音楽 (music) | 3 | [`music.add`](#musicadd), [`music.add.execute`](#musicaddexecute), [`music.add.preview`](#musicaddpreview) |
 | プロジェクト (project) | 3 | [`project.inspect`](#projectinspect), [`project.list`](#projectlist), [`project.select`](#projectselect) |
@@ -2241,6 +2241,78 @@ Inspect exact source-range placement in the accepted headless timeline. This doe
 }
 ```
 
+### `headless.brief.plan-scenes`
+
+Propose ordered scene budgets on the project frame grid using the current brief digest. Inspect draft constraints and missing evidence before acceptance. No timeline placement or edit approval.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `projectId` | `string` | はい | — |
+| `sequenceId` | `string` | はい | — |
+| `expectedRevision` | `object` | はい | — |
+| `expectedDigest` | `string` | はい | — |
+
+```json
+{
+  "tool": "headless.brief.plan-scenes",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "expectedDigest": "<expectedDigest>"
+  }
+}
+```
+
+### `headless.brief.preview-b-roll`
+
+Preview silent B-roll over annotated primary dialogue. Supply half-open sequence frames and exact scene event requirements. Include all protected face or text intervals. Inspect gaps and review placements in motion. No edit or approval token.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `projectId` | `string` | はい | — |
+| `sequenceId` | `string` | はい | — |
+| `expectedRevision` | `object` | はい | — |
+| `expectedDigest` | `string` | はい | — |
+| `narration` | `object[]` | はい | — |
+| `protectedIntervals` | `object[]` | はい | — |
+
+```json
+{
+  "tool": "headless.brief.preview-b-roll",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "expectedDigest": "<expectedDigest>",
+    "narration": [
+      {
+        "startFrame": 0,
+        "endFrame": 1,
+        "occurrenceId": "<occurrenceId>",
+        "text": "<text>",
+        "requirement": "<requirement>"
+      }
+    ],
+    "protectedIntervals": [
+      {
+        "startFrame": 0,
+        "endFrame": 1,
+        "reason": "<reason>"
+      }
+    ]
+  }
+}
+```
+
 ### `headless.brief.preview-render-correction`
 
 Propose review-only dimensions for an aspect-ratio mismatch on a reverified render. This may stretch footage and does not authorize a render or edit.
@@ -2349,6 +2421,35 @@ Revise a brief from its reviewed digest; this invalidates its previous acceptanc
         "<reviewPromptsItem>"
       ]
     }
+  }
+}
+```
+
+### `headless.brief.storyboard`
+
+Review actual candidate stills from the current scene plan and identify missing or uncertain shots. Use nextOffset as offset. Images stay under visual-reviews unless agent sharing is enabled. No edit approval.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `projectId` | `string` | はい | — |
+| `sequenceId` | `string` | はい | — |
+| `expectedRevision` | `object` | はい | — |
+| `expectedDigest` | `string` | はい | — |
+| `offset` | `integer` | いいえ | — |
+| `limit` | `integer` | いいえ | — |
+
+```json
+{
+  "tool": "headless.brief.storyboard",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "expectedDigest": "<expectedDigest>"
   }
 }
 ```
@@ -2821,6 +2922,7 @@ Preview Timeline IR operations against the current headless revision without cha
 | `projectId` | `string` | はい | — |
 | `sequenceId` | `string` | はい | — |
 | `expectedRevision` | `object` | はい | — |
+| `annotations` | `object[]` | いいえ | Replace all project scene annotations with operations set to []. Use [] to clear annotations. Review provenance before approval. |
 | `operations` | `unknown[]` | はい | Ordered Timeline IR operations. Check each type with editing.route using timeline.edit and editType. |
 
 ```json
@@ -3101,6 +3203,128 @@ Search one Framekit-owned project's registered media by ID, name, or source path
 }
 ```
 
+### `headless.memory.forget`
+
+Erase an active decision and its superseded predecessors in one treatment. Preserves the project timeline, approved edits and source analysis.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `projectId` | `string` | はい | — |
+| `sequenceId` | `string` | はい | — |
+| `expectedRevision` | `object` | はい | — |
+| `treatmentId` | `string` | はい | — |
+| `expectedDigest` | `string` | はい | Copy digest from the latest memory inspection or plan. |
+| `decisionId` | `string` | はい | — |
+
+```json
+{
+  "tool": "headless.memory.forget",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "treatmentId": "<treatmentId>",
+    "expectedDigest": "<expectedDigest>",
+    "decisionId": "<decisionId>"
+  }
+}
+```
+
+### `headless.memory.inspect`
+
+Inspect local decision history and the selected treatment without running analysis. Omit treatmentId to recover all treatments in this project. History includes superseded and stale records.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `projectId` | `string` | はい | — |
+| `sequenceId` | `string` | はい | — |
+| `expectedRevision` | `object` | はい | — |
+| `treatmentId` | `string` | いいえ | — |
+
+```json
+{
+  "tool": "headless.memory.inspect",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    }
+  }
+}
+```
+
+### `headless.memory.plan`
+
+Build an advisory shortlist of placed shots for one treatment. Reuse verified project evidence or run the configured visual analyzer. Review conflicts and invalidations. Requires separate edit preview and approval.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `projectId` | `string` | はい | — |
+| `sequenceId` | `string` | はい | — |
+| `expectedRevision` | `object` | はい | — |
+| `treatmentId` | `string` | はい | — |
+
+```json
+{
+  "tool": "headless.memory.plan",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "treatmentId": "<treatmentId>"
+  }
+}
+```
+
+### `headless.memory.record`
+
+Record a treatment direction, preference or occurrence choice with rationale. Correct a decision using supersedes. Copy the occurrence and evidenceId from headless.memory.plan. No edit is authorized.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `projectId` | `string` | はい | — |
+| `sequenceId` | `string` | はい | — |
+| `expectedRevision` | `object` | はい | — |
+| `treatmentId` | `string` | はい | — |
+| `decision` | `object` | はい | — |
+| `expectedDigest` | `string` | はい | Copy digest from the latest memory inspection or plan. |
+| `supersedes` | `string` | いいえ | — |
+
+```json
+{
+  "tool": "headless.memory.record",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "treatmentId": "<treatmentId>",
+    "decision": {
+      "author": "<author>",
+      "rationale": "<rationale>",
+      "kind": "direction",
+      "value": "<value>",
+      "origin": "explicit"
+    },
+    "expectedDigest": "<expectedDigest>"
+  }
+}
+```
+
 ### `headless.project.create`
 
 Create and persist a new headless project from Timeline IR. For an existing project use headless.project.open. Register local sources with headless.media.register.
@@ -3317,7 +3541,7 @@ Execute a reviewed rough cut. For guided previews send only planDigest and appro
 
 ### `headless.rough-cut.preview`
 
-Start with guided for a brief and authorized footage. Resolve connection.delivery before planning. Set destination to mp4, mp4-fcpxml or final-cut. Only assistance=manual requests linked files before dispatch. Review delivery.lastVerifiedStage and the exact target. Use sources=\{projectId,expectedRevision,queries\} for indexed project footage or an array of authorized local paths. Creates a fresh local project after source selection. Check analysis and missingActions. Review all shots, warnings, storyboard pages and outputs before approval. Choose exactly one mode. Send guided, storyboardCursor alone, reviewProposal with render or guidedPlanDigest, or projectId, sequenceId, the complete returned plan and render. Omit fcpxml for video alone. Changes require fresh preview and approval.
+Start with guided for a brief and authorized footage. Resolve connection.delivery before planning. Set destination to mp4, mp4-fcpxml or final-cut. Only assistance=manual requests linked files before dispatch. Review delivery.lastVerifiedStage and the exact target. Use sources=\{projectId,expectedRevision,queries\} for indexed project footage or an array of authorized local paths. Creates a fresh local project after source selection. Supply actions in brief order for timed visual selection. Check analysis, missingActions and actionCoverage. Unverified whole clips do not establish action coverage. Review all shots, warnings, storyboard pages and outputs before approval. Choose exactly one mode. Send guided, storyboardCursor alone, reviewProposal with render or guidedPlanDigest, or projectId, sequenceId, the complete returned plan and render. Omit fcpxml for video alone. Changes require fresh preview and approval.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
@@ -3346,6 +3570,65 @@ Start with guided for a brief and authorized footage. Resolve connection.deliver
       "videoPath": "/output/edit.mp4",
       "xmlPath": "/output/edit.fcpxml"
     }
+  }
+}
+```
+
+### `headless.scene.preview`
+
+Preview extending one evidence-backed occurrence in place. Clarify ambiguous results first. Review the exact change and obtain approval before headless.edit.approved-execute.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `projectId` | `string` | はい | — |
+| `sequenceId` | `string` | はい | — |
+| `expectedRevision` | `object` | はい | — |
+| `query` | `object` | はい | — |
+| `extendBy` | `object` | はい | Positive additional source duration in seconds. |
+
+```json
+{
+  "tool": "headless.scene.preview",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "query": {},
+    "extendBy": {
+      "value": "<value>",
+      "timescale": "<timescale>"
+    }
+  }
+}
+```
+
+### `headless.scene.query`
+
+Read narrative annotations for an exact revision. Intersect role, occurrenceId and timeline time. Review all matches, conflicts and stale evidence before choosing one occurrence.
+
+| パラメータ | 型 | 必須 | 説明 |
+| --- | --- | --- | --- |
+| `projectId` | `string` | はい | — |
+| `sequenceId` | `string` | はい | — |
+| `expectedRevision` | `object` | はい | — |
+| `query` | `object` | はい | — |
+
+```json
+{
+  "tool": "headless.scene.query",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "query": {}
   }
 }
 ```
@@ -3634,13 +3917,13 @@ Preview a deterministic rough cut with capability and revision checks before exe
 
 ### `rough-cut.plan`
 
-Choose indexed search, projectId with visualReview for semantic labels, or projectId with frameReview for source images and observation batches. Signal analysis does not establish semantic labels. Repeat the original targetSeconds when submitting an observation. Replan and preview reviewProposal before approval.
+Choose indexed search, projectId with visualReview for semantic labels, or projectId with frameReview for source images. Start with indexOnly=true, request up to 12 distinct positions per source, inspect images. Use observations for one batch from one source. Use single observation submissions from the start for cumulative plans across batches or multiple sources, then replan with the same scopeMediaIds. Confirm timing only after checking the entire matching sourceMotion playback. Stop paging when nextCursor is absent or repeats. Signal analysis does not establish semantic labels. Repeat the original targetSeconds when submitting an observation. Replan and preview reviewProposal before approval.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
 | `projectId` | `string` | いいえ | — |
 | `sourceMotion` | `object` | いいえ | With projectId, review a registered mediaId at centerSeconds from first video PTS, radiusSeconds up to 1 and expectedRevision. Returns ordered stills and separate local playback availability. |
-| `frameReview` | `object` | いいえ | Use indexOnly for metadata, then positions with candidateId and indexId or targetSeconds for images. Follow nextCursor as cursor or resample targetSeconds. Submit observation or observations with issued bounds and original seeks. Resume with batchId and replan. Repeat cut constraints in policy. Confirm timing only after watching matching sourceMotion playback. Preview reviewProposal separately before approval. |
+| `frameReview` | `object` | いいえ | Use indexOnly for metadata (add additionalMediaIds for multiple sources), then positions with candidateId and indexId or targetSeconds for images. Follow nextCursor as cursor or resample targetSeconds. Submit observation or observations with issued bounds and original seeks. Read decisions in submission order. Each id links a frameId to validation, decision, nextAction and relatedCandidateIds. Check mediaId, sourceDigest and revision. insufficient_context needs more evidence. Use replan for reviewed history or include batchId to resume a batch. Repeat cut constraints in policy. Inspect actionCoverage in brief order. Use contextReview for missing actions and surroundingReview for uncertain frames. On batch replay or replan with scopeMediaIds, confirm timing only after watching the entire matching sourceMotion playback. Preview reviewProposal separately before approval. |
 | `visualReview` | `object` | いいえ | With projectId, rank timed visual labels on registered video using targetSeconds, optionalActions, excludedLabels and maxShots. Pass the returned plan to headless.rough-cut.preview for frames. Select source frames with an exclusive endFrame. |
 | `query` | `string` | いいえ | — |
 | `subject` | `string` | いいえ | — |

@@ -1,7 +1,8 @@
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { assessParity, included, requireOrigin } from '../../../scripts/release/feature-parity.mjs';
@@ -10,13 +11,53 @@ const identity = { version: '0.3.5', commit: 'a'.repeat(40), tree: 'b'.repeat(40
 const visual = 'apps/mcp-server/runtime/local-visual-backend.py';
 const expected = { ...identity, modules: [visual], changes: [{ head: 'd'.repeat(40) }] };
 const smoke = { isolated: true, registered: true, analysis: true, visualReview: true, planning: true };
-const observed = { ...identity, files: [visual], included: [true], smoke };
+function route(provider, sharing, checks) {
+  return { ...identity, status: 'PASS', provider, sharing, installed: '2'.repeat(64),
+    runtime: { commit: identity.commit, version: identity.version },
+    checks: Object.fromEntries(['registered', 'isolated', ...checks].map(key => [key, true])) };
+}
+const paths = {
+  providerBased: route('configured', 'local-review', ['analysis', 'visualReview', 'planning', 'indexed']),
+  agentBased: route('unconfigured', 'agent', ['discovery', 'uncertainty', 'pixels', 'timing',
+    'observation', 'missing', 'preview', 'wrongSource', 'stale']),
+  noVision: route('unconfigured', 'local-review', ['discovery', 'uncertainty', 'privateImages', 'unknown']),
+};
+const observed = { ...identity, installed: '2'.repeat(64), files: [visual], included: [true], smoke, paths };
 const qa = { ...identity, issue: 1290, unaided: 'PASS', delivery: 'PASS', noVision: 'PASS' };
 const control = { expected, observed, qa };
 
 test('capability promotion requires fresh evidence for the exact candidate', () => {
   assert.deepEqual(assessParity(control), { status: 'PASS', differences: [] });
   assert.equal(assessParity({ ...control, published: { ...observed, authenticated: true } }).status, 'PASS');
+});
+
+for (const name of Object.keys(paths)) {
+  test(name + ' requires all evidence on the same installed candidate', () => {
+    const invalid = [
+      ...['FAIL', 'BLOCKED', 'SKIPPED', 'UNKNOWN', 'UNMEASURED'].map(status => ({ status })),
+      { sha256: '0'.repeat(64) }, { installed: '3'.repeat(64) }, { runtime: { commit: 'old' } },
+      { provider: 'unknown' }, { sharing: 'unknown' }, { checks: { discovery: true } },
+      ...Object.keys(paths[name].checks).map(key => ({ checks: { ...paths[name].checks, [key]: false } })),
+    ];
+    for (const change of [undefined, ...invalid]) {
+      const input = structuredClone(control);
+      if (change) Object.assign(input.observed.paths[name], change);
+      else delete input.observed.paths[name];
+      const result = assessParity(input);
+      assert.equal(result.status, 'BLOCKED', JSON.stringify(change));
+      assert.ok(result.differences.some(d => d.field === 'candidate.' + name));
+    }
+  });
+}
+
+test('negative controls cannot replace blind acceptance or published checks', () => {
+  const input = structuredClone(control);
+  delete input.qa.unaided;
+  assert.equal(assessParity(input).status, 'BLOCKED');
+  const published = structuredClone(observed);
+  published.authenticated = true;
+  delete published.paths;
+  assert.equal(assessParity({ ...control, published }).status, 'BLOCKED');
 });
 
 for (const [reason, change] of Object.entries({
@@ -147,6 +188,8 @@ test('silent smoke requires timed analysis and source-bound public results', asy
   assert.equal((await run()).planning, false);
   shot.range = { start: 0, end: 2 };
   assert.equal((await run()).planning, false);
+  shot.range.end = 0.5;
+  assert.equal((await run()).planning, false);
   shot.range.end = 1;
   shot.confidence = 0;
   assert.equal((await run()).planning, false);
@@ -220,4 +263,76 @@ test('verified archive claim cannot be reused across releases, files or digests'
     assert.equal(boundArchive(results, { ...target, [key]: 'other' }, identity.sha256), false);
   }
   assert.equal(boundArchive(results, target, 'f'.repeat(64)), false);
+});
+
+for (const scenario of ['digest drift', 'unknown commit', 'missing QA', 'malformed QA', 'unsafe version']) {
+  test('candidate evidence survives ' + scenario, t => {
+    const cwd = mkdtempSync(join(tmpdir(), 'parity-report-'));
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    const git = ref => execFileSync('git', ['rev-parse', ref], { encoding: 'utf8' }).trim();
+    const commit = scenario === 'unknown commit' ? '0'.repeat(40) : git('HEAD');
+    const version = scenario === 'unsafe version' ? 'redacted-secret' : identity.version;
+    const manifest = join(cwd, 'manifest.json');
+    const archive = join(cwd, 'candidate.tgz');
+    const report = join(cwd, 'qa.json');
+    writeFileSync(manifest, JSON.stringify({ ...expected, commit: git('HEAD'), tree: git('HEAD^{tree}') }));
+    mkdirSync(join(cwd, 'package'));
+    writeFileSync(join(cwd, 'package/package.json'), JSON.stringify({ name: '@morshoto/framekit', version, gitHead: commit }));
+    execFileSync('tar', ['-czf', archive, '-C', cwd, 'package']);
+    const digest = createHash('sha256').update(readFileSync(archive)).digest('hex');
+    if (scenario === 'malformed QA') writeFileSync(report, 'redacted-secret');
+    const qaPath = scenario.endsWith('QA') ? report : '-';
+    const result = spawnSync(process.execPath, ['--import', 'tsx', 'scripts/release/check-feature-parity.mjs',
+      manifest, archive, qaPath], { encoding: 'utf8' });
+    assert.equal(result.status, 1);
+    assert.doesNotMatch(result.stdout + result.stderr, /private|secret/);
+    const output = JSON.parse(result.stdout);
+    assert.equal(output.candidate?.status, 'BLOCKED');
+    assert.equal(output.identity.sha256, digest);
+    assert.equal(output.identity.commit, commit);
+    assert.equal(output.identity.tree, scenario === 'unknown commit' ? 'missing or invalid' : git('HEAD^{tree}'));
+    assert.equal(output.identity.version, scenario === 'unsafe version' ? 'missing or invalid' : identity.version);
+    assert.ok(output.candidate.differences.some(d => d.field === 'candidate.sha256' && d.observed === digest));
+    assert.ok(output.candidate.differences.some(d => d.field === 'qa.issue'));
+    assert.deepEqual(output.smoke, {});
+  });
+}
+
+test('squash replay preserves intervening edits and rejects extra or missing content', t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'parity-squash-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=QA', '-c', 'user.email=qa@example.org',
+    '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], { cwd, encoding: 'utf8' }).trim();
+  git('init', '-q');
+  const commit = (first, last) => {
+    writeFileSync(join(cwd, 'feature'), [first, ...Array.from({ length: 12 }, (_, i) => i), last].join('\n'));
+    git('add', 'feature');
+    git('commit', '-qm', first + last);
+    return git('rev-parse', 'HEAD');
+  };
+  const base = commit('before', 'original');
+  const head = commit('reviewed', 'original');
+  git('checkout', '-q', '--detach', base);
+  const parent = commit('before', 'concurrent');
+  const merge = commit('reviewed', 'concurrent');
+  assert.equal(included(cwd, merge, { base, head, merge }), true);
+  assert.equal(included(cwd, merge, { base: head, head, merge }), false);
+  git('checkout', '-q', '--detach', parent);
+  const extra = commit('reviewed', 'unreviewed');
+  assert.equal(included(cwd, extra, { base, head, merge: extra }), false);
+  git('checkout', '-q', '--detach', parent);
+  const missing = commit('before', 'other');
+  assert.equal(included(cwd, missing, { base, head, merge: missing }), false);
+});
+
+test('single-frame review rejects substituted pixels and composite storyboards', async () => {
+  const { singleRedStoryboard } = await import('../../../scripts/release/semantic-review.mjs');
+  const image = color => ({ type: 'image', mimeType: 'image/png', data: execFileSync('ffmpeg',
+    ['-v', 'error', '-f', 'lavfi', '-i', 'color=' + color + ':s=64x64', '-frames:v', '1',
+      '-threads', '1', '-f', 'image2pipe', '-vcodec', 'png', '-']).toString('base64') });
+  const red = image('red');
+  assert.equal(singleRedStoryboard([{ kind: 'shot' }], [red]), true);
+  assert.equal(singleRedStoryboard([{ kind: 'shot' }], [image('blue')]), false);
+  assert.equal(singleRedStoryboard([{ kind: 'shot' }, { kind: 'shot' }], [red]), false);
+  assert.equal(singleRedStoryboard([{ kind: 'shot' }], [red, red]), false);
 });

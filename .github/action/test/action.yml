@@ -80,6 +80,8 @@ runs:
       if: ${{ always() && inputs.validation-level != 'fast' }}
       shell: bash
       env:
+        # Merging the complete V8 trace set exceeds the default 4 GiB heap.
+        NODE_OPTIONS: --max-old-space-size=6144
         FRAMEKIT_COVERAGE_TEST_OUTCOME: ${{ steps.deterministic-tests.outcome }}
         FRAMEKIT_HEADLESS_RELEASE_GATE_CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       run: pnpm run coverage:report

@@ -1379,6 +1379,17 @@ test("resume checks durable intent before any native operation", async t => {
     await guard.beginNative("native.searchmedia");
     const bytes = await readFile(path);
     assert.equal((await read({ resume })).status, "historical");
+    record = { ...job, observedTarget: createdTarget };
+    assert.equal((await read({ resume })).status, "historical");
+    for (const key of ["libraryId", "libraryPath", "eventId", "projectId", "sequenceId"]) {
+      record = { ...job, observedTarget: { ...createdTarget, [key]: "other" } };
+      for (const tool of ["editor.native.handoff.readiness", "connection.status"]) {
+        const conflict = await read({ resume }, tool);
+        assert.equal(conflict.status, "blocked", key);
+        assert.equal(conflict.receipt, undefined);
+        assert.equal(conflict.deliveryGuidance.nextAction, "inspect");
+      }
+    }
     record = { ...job, result: { ...job.result, createdTarget: { ...createdTarget, sequenceId: "other" } } };
     assert.equal((await read({ resume })).status, "blocked");
     record = { ...source, jobId: job.jobId, artifactDigest: digest, state: "verification-pending", nextAction: "confirm-verification" };

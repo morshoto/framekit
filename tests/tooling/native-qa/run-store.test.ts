@@ -1985,8 +1985,17 @@ test("detached headless input keeps artifact paths out of output and records", a
     }
     assert.equal(evidence?.result, "candidate-mismatch");
     assert.equal(await readQaArtifactEvidence(root, manifest.qaRunId), null);
-    const files = await readdir(join(root, manifest.qaRunId));
-    for (const name of files) assert.equal((await readFile(join(root, manifest.qaRunId, name), "utf8")).includes(artifactPath), false);
+    // The final hard link becomes visible before the worker syncs the directory
+    // and unlinks its temporary name. Inspect every file after that cleanup.
+    const directory = join(root, manifest.qaRunId);
+    let files = await readdir(directory);
+    for (let i = 0; i < 100 && files.some(name => name.endsWith(".tmp")); i++) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+      files = await readdir(directory);
+    }
+    assert.ok(files.includes("headless-result.json"));
+    assert.ok(!files.some(name => name.endsWith(".tmp")), "worker left an unpublished record");
+    for (const name of files) assert.equal((await readFile(join(directory, name), "utf8")).includes(artifactPath), false);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

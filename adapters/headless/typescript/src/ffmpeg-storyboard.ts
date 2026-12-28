@@ -100,7 +100,9 @@ export class FfmpegStoryboardRenderer {
         signal?.throwIfAborted();
         const resource = resources.get(sample.mediaId)!;
         const activeTitles = titles.filter((title) => sample.timelineSeconds >= seconds(title.startTime) && sample.timelineSeconds < seconds(title.startTime) + seconds(title.durationTime));
-        const filters = [`scale=${width}:${height}:force_original_aspect_ratio=disable`];
+        // Seek to the preceding keyframe and keep preroll so fps can select
+        // the presentation covering the requested instant, even across VFR gaps.
+        const filters = [`fps=${sequence.frameDuration.timescale}/${sequence.frameDuration.value}:start_time=0:round=up`, `scale=${width}:${height}:force_original_aspect_ratio=disable`];
         for (const [titleIndex, title] of activeTitles.entries()) {
           if (title.style || title.position) throw new Error("HEADLESS_STORYBOARD_UNSUPPORTED: styled titles are not supported");
           const filename = `title-${index}-${titleIndex}.txt`;
@@ -109,7 +111,7 @@ export class FfmpegStoryboardRenderer {
           filters.push(`drawtext=${font ? `fontfile='${escapeFilterValue(font)}':` : ""}textfile='${filename}':expansion=none:fontcolor=white:fontsize=${fontSize}:borderw=${Math.max(1, Math.round(basicTitleOutlineWidth(dimensions.height) * height / dimensions.height))}:bordercolor=black:x=(w-text_w)/2:y=h/2-text_h`);
         }
         const frame = join(dir, `${index}.png`);
-        await run(this.options.ffmpegPath ?? process.env.FFMPEG_BIN ?? "ffmpeg", ["-hide_banner", "-loglevel", "error", "-nostdin", "-ss", String(sample.sourceSeconds), "-i", resolve(resource.source!), "-vf", filters.join(","), "-frames:v", "1", "-threads", "1", "-y", frame], { cwd: dir, signal, timeout: 30000, maxBuffer: 1024 * 1024 });
+        await run(this.options.ffmpegPath ?? process.env.FFMPEG_BIN ?? "ffmpeg", ["-hide_banner", "-loglevel", "error", "-nostdin", "-ss", String(sample.sourceSeconds), "-noaccurate_seek", "-i", resolve(resource.source!), "-vf", filters.join(","), "-frames:v", "1", "-threads", "1", "-y", frame], { cwd: dir, signal, timeout: 30000, maxBuffer: 1024 * 1024 });
         frames.push(frame);
       }
       const columns = Math.min(3, frames.length);
