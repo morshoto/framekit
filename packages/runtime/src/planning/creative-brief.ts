@@ -64,12 +64,14 @@ export interface BriefDirection {
     sceneId: string;
     purpose: string;
     pacing?: string;
+    position?: "first" | "last";
     minSeconds?: number;
     requires?: string[];
   }[];
 }
 
 export type BriefConflict =
+  | { kind: "order"; sceneIds: string[]; position: "first" | "last" }
   | { kind: "duration"; sceneIds: string[]; shortfallSeconds: number }
   | { kind: "excluded" | "uncovered"; sceneIds: string[]; requirement: string };
 
@@ -92,6 +94,7 @@ function validateDirection({ direction, inferences }: CreativeBrief): void {
     const ids = new Set<string>();
     for (const scene of direction.scenes) {
       if (!scene || !validId(scene.sceneId) || ids.has(scene.sceneId) || !nonempty(scene.purpose)
+        || (scene.position !== undefined && scene.position !== "first" && scene.position !== "last")
         || (scene.requires !== undefined && (!Array.isArray(scene.requires) || !scene.requires.every(nonempty)))
         || (scene.pacing !== undefined && !nonempty(scene.pacing))
         || (scene.minSeconds !== undefined && (!Number.isFinite(scene.minSeconds) || scene.minSeconds <= 0))) {
@@ -114,6 +117,10 @@ function reviewConstraints(brief: CreativeBrief) {
   validateDirection(brief);
   const scenes = brief.direction?.scenes ?? [];
   const conflicts: BriefConflict[] = [];
+  for (const position of ["first", "last"] as const) {
+    const sceneIds = scenes.filter(scene => scene.position === position).map(scene => scene.sceneId);
+    if (sceneIds.length > 1) conflicts.push({ kind: "order", sceneIds, position });
+  }
   const timed = scenes.filter(scene => scene.minSeconds !== undefined);
   const total = timed.reduce((sum, scene) => sum + scene.minSeconds!, 0);
   if (!Number.isFinite(total)) throw new Error("INVALID_BRIEF: duration overflow");
@@ -193,7 +200,7 @@ export function reviewCreativeBrief(brief: CreativeBrief): CreativeBriefReview {
 /** Acceptance is an explicit caller action, not an inference from a complete draft. */
 export function acceptCreativeBrief(brief: CreativeBrief): AcceptedCreativeBrief {
   const review = reviewCreativeBrief(brief);
-  if (review.conflicts?.length) throw new Error("INVALID_BRIEF: review duration or coverage conflicts: " + review.conflicts.map(item => item.kind).join(", "));
+  if (review.conflicts?.length) throw new Error("INVALID_BRIEF: review order, duration or coverage conflicts: " + review.conflicts.map(item => item.kind).join(", "));
   if (review.missingCoverage.length) throw new Error("INVALID_BRIEF: missing source coverage");
   if (review.pendingInferences.length) throw new Error("INVALID_BRIEF: inference requires review");
   return { id: brief.id, version: brief.version, digest: creativeBriefDigest(brief) };

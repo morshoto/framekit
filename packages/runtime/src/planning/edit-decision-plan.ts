@@ -649,7 +649,7 @@ function projectDirection(brief: CreativeBrief, intent: PlanDirection["intent"])
   if (intent.deliveryFormat) origins["direction.deliveryFormat"] = "user";
   if (intent.emotionalArc) origins["direction.emotionalArc"] = "user";
   for (const scene of intent.scenes) {
-    for (const field of ["purpose", "pacing", "requires", "minSeconds"] as const) {
+    for (const field of ["purpose", "position", "pacing", "requires", "minSeconds"] as const) {
       if (scene[field] !== undefined) origins[`direction.scenes.${scene.sceneId}.${field}`] = "user";
     }
   }

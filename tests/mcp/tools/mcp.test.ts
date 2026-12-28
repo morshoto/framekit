@@ -302,6 +302,7 @@ test("Phase 0 exposes read/write/diff through MCP stdio", async () => {
         "headless.media.search",
         "headless.brief.create",
         "headless.brief.inspect",
+        "headless.brief.plan-scenes",
         "headless.brief.inspect-timeline-coverage",
         "headless.brief.inspect-render",
         "headless.brief.preview-render-correction",

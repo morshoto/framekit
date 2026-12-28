@@ -153,6 +153,7 @@ const creativeBriefSchema = z.object({
     deliveryFormat: z.string().min(1).optional(), emotionalArc: z.array(z.string().min(1)).min(1).optional(),
     scenes: z.array(z.object({
       sceneId: z.string().min(1), purpose: z.string().min(1), pacing: z.string().min(1).optional(),
+      position: z.enum(["first", "last"]).optional(),
       minSeconds: z.number().finite().positive().optional(), requires: z.array(z.string().min(1)).optional(),
     }).strict()).min(1),
   }).strict().optional(),
@@ -1786,6 +1787,11 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     description: "Inspect the current brief, pending review items and registered source coverage for an exact headless project revision.",
     inputSchema: briefTargetSchema,
   }, async (input) => sessionResult(() => requireHeadlessBriefs().inspect(input)));
+
+  registerValidatedTool(server, "headless.brief.plan-scenes", {
+    description: "Propose ordered scene budgets on the project frame grid using the current brief digest. Inspect draft constraints and missing evidence before acceptance. No timeline placement or edit approval.",
+    inputSchema: { ...briefTargetSchema, expectedDigest: z.string().min(1) },
+  }, async (input) => sessionResult(() => requireHeadlessBriefs().planScenes(input)));
 
   registerValidatedTool(server, "headless.brief.inspect-timeline-coverage", {
     description: "Inspect exact source-range placement in the accepted headless timeline. This does not verify rendered output, content meaning, visibility, audibility, or native edits.",
