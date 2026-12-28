@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod/v4";
 import { revisionValueSchema } from "./revision-schema.js";
 import { isDeepStrictEqual } from "node:util";
-import { selectObservedTakes, observationActions, VisualObservationService, validateVisualDiscovery, verifyLocalMediaSource, type RoughCutPlan, type MediaSourceIdentity, type VisualDiscovery } from "@framekit/runtime";
+import { selectObservedTakes, observationActions, VisualObservationService, validateVisualDiscovery, verifyLocalMediaSource, type VisualObservation, type ObservationDecision, type RoughCutPlan, type MediaSourceIdentity, type VisualDiscovery } from "@framekit/runtime";
 import type { HeadlessProjectWorkflow } from "@framekit/headless-application";
 import { projectSnapshotFromTimelineIr } from "./headless-project-snapshot.js";
 
@@ -459,9 +459,10 @@ export class FrameReviews {
         this.pendingReviews.add(target);
       }
       try {
+        let saved: VisualObservation | undefined;
         if (observation) {
           try {
-            await this.service(target, signal).submit(observation);
+            saved = await this.service(target, signal).submit(observation);
           } catch (error) {
             if (error instanceof Error && error.message.startsWith("VISUAL_STALE:")) {
               throw new Error("VISUAL_STALE: check the original page's targetSeconds, project revision and source. Request a fresh page if evidence changed.");
@@ -471,7 +472,7 @@ export class FrameReviews {
           // Submission is durable even if the following proposal fails.
           enroll();
         }
-        const metadata = await this.plan(targets, input, signal);
+        const metadata = await this.plan(targets, input, signal, undefined, saved);
         signal.throwIfAborted();
         if (!allowed && !observation) enroll();
         return { metadata, images: [] };
@@ -514,21 +515,27 @@ export class FrameReviews {
   }
 
   private async plan(targets: ReviewTarget[], input: FrameRequest, signal: AbortSignal,
-    batch?: Awaited<ReturnType<VisualObservationService["planBatch"]>>) {
+    batch?: Awaited<ReturnType<VisualObservationService["planBatch"]>>, saved?: VisualObservation) {
     const { actions, timing, policy } = input;
     const { projectId, expectedRevision: revision } = targets[0]!;
-    const seen = new Set<string>();
+    const seen = new Map<string, string>();
+    const redundant = new Set<VisualObservation>();
     const candidates: Awaited<ReturnType<VisualObservationService["plan"]>>["shots"] = [];
     const observations = batch?.observations ?? [];
+    const seeks = new Map<VisualObservation, number | undefined>();
     let reviewRequired = false;
     for (const target of batch ? [] : targets) {
       const result = await this.service(target, signal).plan(actions);
       reviewRequired ||= result.reviewRequired;
       observations.push(...result.observations);
+      for (const row of result.observations) seeks.set(row, target.targetSeconds);
       for (const shot of result.shots) {
         const key = JSON.stringify([target.mediaId, shot.observation.frameId]);
-        if (!seen.has(key)) candidates.push(shot);
-        seen.add(key);
+        const label = shot.observation.label.toLowerCase();
+        if (!seen.has(key)) {
+          candidates.push(shot);
+          seen.set(key, label);
+        } else if (seen.get(key) === label) redundant.add(shot.observation);
       }
     }
     const windows = (timing ?? []).map(({ playbackId, frameId }, i) => {
@@ -568,9 +575,32 @@ export class FrameReviews {
     if (reviewRequired) warnings.push(recovery);
     const diagnostics = batch && { batchId: batch.batchId, mediaId: batch.mediaId,
       sourceDigest: batch.sourceDigest, decisions: batch.decisions };
-    const surroundingReview = batch?.decisions.flatMap(item => {
+    // A single submission plans against accumulated history. Only its issued
+    // page and frame belong to this response. A replan can revisit all rows.
+    const current = saved && observations.find(row => row.pageId === saved.pageId && row.frameId === saved.frameId);
+    // A durable submission may outlive the sampling manifest. Report the
+    // accepted write without reintroducing stale evidence into the plan.
+    const reviewed = saved ? [current ?? saved] : observations;
+    const decisions = batch?.decisions ?? reviewed.map(row => {
+      const { pageId, frameId, mediaId, sourceDigest } = row;
+      const id = "sha256:" + createHash("sha256").update(JSON.stringify([pageId, frameId])).digest("hex");
+      let decision: ObservationDecision;
+      if (saved && !current) decision = "stale";
+      else if (row.kind === "unknown" || !row.confidence) decision = "insufficient_context";
+      else if (shots.some(shot => shot.observation === row)) decision = "selected";
+      else if (redundant.has(row)) decision = "redundant";
+      else if (!candidates.some(shot => shot.observation === row)
+        || (selected && !selected.report.alternatives.some(take => take.frameId === frameId && take.mediaId === mediaId))) {
+        decision = "excluded";
+      } else if (selected && shots.length >= selected.report.policy.maxShots!
+        && missingActions.some(action => action.toLowerCase() === row.label.toLowerCase())) decision = "budget";
+      else decision = "redundant";
+      return { id, frameId, mediaId, sourceDigest, targetSeconds: saved ? input.targetSeconds : seeks.get(row), validation: "accepted",
+        decision, nextAction: observationActions[decision], relatedCandidateIds: decision === "stale" ? [] : [frameId] };
+    });
+    const surroundingReview = decisions.flatMap((item, index) => {
       if (item.decision !== "insufficient_context" && item.decision !== "selected") return [];
-      const frame = observations.find(row => row.frameId === item.frameId)!;
+      const frame = batch ? observations.find(row => row.frameId === item.frameId)! : reviewed[index]!;
       const centerSeconds = item.targetSeconds ?? frame.start * Number(frame.timebase.value) / Number(frame.timebase.timescale);
       return [{ id: item.id, requires: "rough-cut.plan.sourceMotion", tool: "rough-cut.plan", arguments: { projectId, sourceMotion: {
         expectedRevision: revision, mediaId: frame.mediaId, centerSeconds, radiusSeconds: 0.5,
@@ -586,7 +616,8 @@ export class FrameReviews {
       this.proposals.set(reviewProposal, { projectId, sequenceId: timeline.sequence.id, plan, expires: (this.host.now?.() ?? Date.now()) + 900_000 });
     }
     return { ...selected?.report, revision, observations, missingActions, warnings, reviewedDurationSeconds, reviewProposal,
-      ...diagnostics, surroundingReview,
+      ...diagnostics, decisions, surroundingReview,
+      ...(saved ? { mediaId: saved.mediaId, sourceDigest: saved.sourceDigest } : {}),
       shots: shots.map(({ range, confidence, observation }) => ({ range, confidence, observation })),
       nextAction: reviewRequired ? recovery : reviewProposal ? "Preview reviewProposal with render parameters. No edit is approved."
         : "No confident matching frame. Review further pages, resample targetSeconds or change actions." };

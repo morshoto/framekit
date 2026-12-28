@@ -985,3 +985,134 @@ test("recovery guidance distinguishes expired cursors and unsupported input", as
   const unavailable = await review({ positions: [{ targetSeconds: 0 }] });
   assert.match(unavailable.results[0].nextAction, /FFmpeg.*video/);
 });
+
+test("single submission receipts survive scoped and targeted replanning", async t => {
+  const { review, base, client, projectId } = await fresh(t);
+  const scopeMediaIds = [base.mediaId];
+  const ids = new Set<string>();
+  for (const [i, decision] of ["selected", "excluded", "insufficient_context"].entries()) {
+    const route = i === 0 ? {} : { scopeMediaIds, ...(i === 2 ? { targetSeconds: 30.05 } : {}) };
+    const { pageId, sourceDigest, frames } = await review(route);
+    const { id: frameId, start, end } = frames[i === 1 ? 1 : 0];
+    const observation = { pageId, sourceDigest, frameId, start, end, ...(i === 2
+      ? { kind: "unknown", confidence: null }
+      : { kind: "interpretation", label: i ? "other" : "pour", confidence: 0.8 }) };
+    if (!i) {
+      const signal = AbortSignal.abort();
+      await assert.rejects(client.callTool({ name: "rough-cut.plan", arguments: {
+        projectId, frameReview: { ...base, observation },
+      } }, undefined, { signal }), /abort/i);
+      await assert.rejects(review({ observation, expectedRevision: { ...base.expectedRevision, sequence: 999 } }), /VISUAL_STALE/);
+      await assert.rejects(review({ observation: { ...observation, sourceDigest: "0".repeat(64) } }), /VISUAL_STALE/);
+    }
+    const result = await review({ ...route, observation });
+    assert.deepEqual(result.revision, base.expectedRevision);
+    assert.equal(result.mediaId, base.mediaId);
+    assert.equal(result.sourceDigest, sourceDigest);
+    assert.equal(result.decisions.length, 1);
+    const [row] = result.decisions;
+    assert.match(row.id, /^sha256:[a-f0-9]{64}$/);
+    ids.add(row.id);
+    assert.equal(row.frameId, frameId);
+    assert.equal(row.validation, "accepted");
+    assert.equal(row.decision, decision);
+    assert.ok(row.nextAction.trim());
+    assert.deepEqual(row.relatedCandidateIds, [frameId]);
+    if (i === 2) {
+      assert.equal(row.targetSeconds, 30.05);
+      assert.equal(result.surroundingReview[0].id, row.id);
+    }
+    const replay = await review({ ...route, replan: true });
+    assert.deepEqual(replay.decisions.find((item: any) => item.id === row.id), row);
+    await assert.rejects(review({ ...route, observation }), /VISUAL_DUPLICATE/);
+  }
+  assert.equal(ids.size, 3);
+});
+
+test("108 batch submissions retain distinct ordered receipts across retries", async t => {
+  const { review, base } = await fresh(t, "agent", false, "pour", 120);
+  const ids = new Set<string>();
+  let page = await review();
+  assert.equal(page.decisions, undefined);
+  for (let i = 0; i < 9; i++) {
+    const { pageId, sourceDigest, frames } = page;
+    const observations = frames.map(({ id: frameId, start, end }: any) => ({
+      pageId, sourceDigest, frameId, start, end, kind: "unknown", confidence: null,
+    }));
+    assert.equal(observations.length, 12);
+    const result = await review({ observations });
+    assert.deepEqual(result.revision, base.expectedRevision);
+    assert.equal(result.mediaId, base.mediaId);
+    assert.equal(result.sourceDigest, sourceDigest);
+    assert.equal(result.decisions.length, 12);
+    for (const [index, row] of result.decisions.entries()) {
+      assert.equal(row.frameId, observations[index].frameId);
+      assert.equal(row.decision, "insufficient_context");
+      assert.ok(row.nextAction.trim());
+      ids.add(row.id);
+    }
+    if (!i) assert.deepEqual((await review({ observations })).decisions, result.decisions);
+    if (i < 8) {
+      assert.ok(page.nextCursor);
+      page = await review({ cursor: page.nextCursor });
+    }
+  }
+  assert.equal(ids.size, 108);
+});
+
+test("single receipts distinguish repeated action limits from spare takes", async t => {
+  const { review } = await fresh(t);
+  const { pageId, sourceDigest, frames } = await review();
+  for (const { id: frameId, start, end } of frames.slice(0, 2)) {
+    await review({ observation: { pageId, sourceDigest, frameId, start, end, kind: "interpretation",
+      label: "pour", confidence: 0.8 } });
+  }
+  const outcomes = async (actions: string[]) => {
+    const result = await review({ replan: true, actions, policy: { maxShots: 1 } });
+    return result.decisions.map((row: any) => row.decision).sort();
+  };
+  assert.deepEqual(await outcomes(["pour"]), ["redundant", "selected"]);
+  assert.deepEqual(await outcomes(["pour", "pour"]), ["budget", "selected"]);
+});
+
+for (const drift of [false, true]) test(drift ? "saved submission reports stale after evidence drift"
+  : "same frame accepted from distinct samplings is redundant", async t => {
+  const { FrameReviews } = await import("../../../apps/mcp-server/src/frame-review.js");
+  const { HeadlessProjectService } = await import("@framekit/headless-application");
+  const { visualObservationFixture } = await import("@framekit/testkit");
+  const { projectId, dir, base } = await fresh(t);
+  const projects = new HeadlessProjectService({ mediaProbe: new FfmpegMediaMetadataProbe(), directory: join(dir, "state", "projects") });
+  let version = 1;
+  const server = new FrameReviews(projects, {
+    directory: join(dir, "reviews"), sharing: "agent", identity: async () => String(version),
+    async discover(source, { targetSeconds }) {
+      const evidence = visualObservationFixture(source.sourceDigest);
+      evidence.provider.version = String(version) + "." + targetSeconds;
+      return { ...evidence, limitations: [] };
+    },
+  });
+  const signal = new AbortController().signal;
+  const submit = async (targetSeconds: number) => {
+    const request = { ...base, targetSeconds };
+    const page = (await server.review(projectId, request, signal)).metadata;
+    assert.ok("pageId" in page);
+    const { id: frameId, start, end } = page.frames[0]!;
+    if (drift) {
+      const plan = server["plan"].bind(server);
+      server["plan"] = (...args) => { version++; return plan(...args); };
+    }
+    const result = (await server.review(projectId, { ...request, observation: {
+      pageId: page.pageId, sourceDigest: page.sourceDigest, frameId, start, end,
+      kind: "interpretation", label: "pour", confidence: 0.8,
+    } }, signal)).metadata;
+    assert.ok("decisions" in result);
+    assert.equal(result.decisions[0]!.validation, "accepted");
+    if (drift) assert.equal(result.shots.length, 0);
+    return result.decisions[0]!.decision;
+  };
+  if (drift) assert.equal(await submit(1), "stale");
+  else {
+    assert.equal(await submit(1), "selected");
+    assert.equal(await submit(2), "redundant");
+  }
+});
