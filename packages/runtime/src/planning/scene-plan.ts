@@ -5,7 +5,7 @@ import { reviewCreativeBrief, type BriefDirection, type CreativeBrief } from "./
 
 type Scene = BriefDirection["scenes"][number];
 type Evidence = CreativeBrief["sourceCoverage"][number];
-interface SceneConflict {
+export interface SceneConflict {
   kind: "order" | "minimum" | "capacity" | "coverage" | "overlap" | "duplicate" | "ambiguous";
   sceneIds: string[];
   shortfallFrames?: number;
