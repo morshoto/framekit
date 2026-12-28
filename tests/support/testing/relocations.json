@@ -3279,6 +3279,7 @@
       "\"a scoped lock reports a failed unawaited save\""
     ],
     "tests/integration/headless-project-mcp.test.ts": [
+      "\"scene planning compares treatments on identical local footage and rejects stale bindings\"",
       "\"scene resolution scopes approved previews across isolated treatments and preserves output timing\"",
       "`ordinary silent video reaches source review without a provider (agent=${agent})`",
       "`source clock ${input}/${scale} to ${output}/${scale} preserves approved frame IDs (${cuts.length} cuts, VFR ${variable})`",
