@@ -3607,7 +3607,7 @@ Preview a deterministic rough cut with capability and revision checks before exe
 
 ### `rough-cut.plan`
 
-Choose indexed search, projectId with visualReview for semantic labels, or projectId with frameReview for source images and observation batches. Signal analysis does not establish semantic labels. Repeat the original targetSeconds when submitting an observation. Replan and preview reviewProposal before approval.
+Choose indexed search, projectId with visualReview for semantic labels, or projectId with frameReview for source images. Start with indexOnly=true, request up to 12 distinct positions per source, inspect images and submit observations together. Stop when nextCursor is absent or repeats. Signal analysis does not establish semantic labels. Repeat the original targetSeconds when submitting an observation. Replan and preview reviewProposal before approval.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |

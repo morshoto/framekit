@@ -16,6 +16,8 @@ export interface VisualObservationOptions {
   discover(source: MediaSourceIdentity, targetSeconds?: number): Promise<VisualDiscovery>;
   /** Separate deliberate resampling from replacement of the same review. */
   targetSeconds?: number;
+  /** Server-local receipt hints only. Revalidate against the current manifest and private store. */
+  pageReceipts?: Map<string, string>;
   now?: () => number;
 }
 
@@ -95,17 +97,31 @@ export class VisualObservationService {
     const selected = session.frames.slice(offset, offset + limit);
     if (!selected.length) throw new Error("VISUAL_INVALID: empty page");
     const issuedAt = this.now();
-    const page: IssuedPage = { manifest, targetSeconds: this.options.targetSeconds, nonce: randomUUID(), issuedAt, expiresAt: issuedAt + ttl,
-      frameIds: selected.map(({ frame }) => frame.id) };
+    const frameIds = selected.map(({ frame }) => frame.id);
+    const receipts = this.options.pageReceipts;
+    const key = observationDigest([manifest, frameIds, localOnly]);
+    const prior = receipts?.get(key);
+    const stored = prior ? await this.store.read(prior) as IssuedPage | undefined : undefined;
+    const reused = !!stored && observationDigest(stored) === prior && stored.manifest === manifest
+      && isDeepStrictEqual(stored.frameIds, frameIds) && stored.expiresAt > issuedAt;
+    const page: IssuedPage = reused ? stored : { manifest, targetSeconds: this.options.targetSeconds,
+      nonce: randomUUID(), issuedAt, expiresAt: issuedAt + ttl, frameIds };
     const pageId = observationDigest(page);
-    if (!await this.store.publish(pageId, page, session.recheck)) throw stale();
+    if (reused) await session.recheck();
+    else {
+      if (!await this.store.publish(pageId, page, session.recheck)) throw stale();
+      if (receipts) {
+        if (receipts.size >= 512) receipts.delete(receipts.keys().next().value!);
+        receipts.set(key, pageId);
+      }
+    }
     const frames = await Promise.all(selected.map(async ({ frame, interval }) => ({
       id: frame.id, start: frame.start, end: frame.end, mimeType: frame.mimeType, measurement: interval,
       ...(current.origin.kind === "agent" && !localOnly ? { data: frame.data, localFile: undefined }
         : { localFile: await this.store.localImage(frame.data), data: undefined }),
     })));
     if (localOnly || current.origin.kind === "local-review") await session.recheck();
-    return { ...current, pageId, expiresAt: page.expiresAt, frames,
+    return { ...current, pageId, reused, expiresAt: page.expiresAt, frames,
       total: session.frames.length, status: discovery.status, coverage: session.coverage };
   }
 
