@@ -27,6 +27,7 @@ export interface VisualReviewPolicy {
 
 interface Sequence {
   shots: (VisualTake & { position: number })[];
+  joins: number;
   required: number;
   uncertain: number;
   duration: number;
@@ -53,9 +54,10 @@ export function chooseTakes(actions: string[], candidates: VisualTake[], policy:
     || a.uncertain - b.uncertain
     || deviation(a) - deviation(b)
     || b.shots.length - a.shots.length
-    || b.confidence - a.confidence;
+    || b.confidence - a.confidence
+    || b.joins - a.joins;
   const width = 64;
-  let beam: Sequence[] = [{ shots: [], required: 0, uncertain: 0, duration: 0, confidence: 0 }];
+  let beam: Sequence[] = [{ shots: [], joins: 0, required: 0, uncertain: 0, duration: 0, confidence: 0 }];
   // Reserve required takes before considering cutaways. Start with the fewest
   // alternatives so pruning cannot discard a rare action for an abundant one.
   const groups = actions.map((action, position) => ({ position, required: !policy.optionalActions?.some(label => label.toLowerCase() === action.toLowerCase()),
@@ -69,7 +71,13 @@ export function chooseTakes(actions: string[], candidates: VisualTake[], policy:
         // Periodic pruning bounds temporary storage even for dense observations.
         if (next.length >= width * 4) next.sort(compare).length = width;
         if (prior.shots.some(other => overlaps(other, take))) continue;
-        next.push({ shots: [...prior.shots, { ...take, action: actions[position]!, position }], required: prior.required + Number(required),
+        // Groups are processed by scarcity, so either neighbor may already
+        // exist. Prefer seamless joins only when other ranking criteria tie.
+        const joins = prior.shots.reduce((count, other) => count + Number(other.mediaId === take.mediaId
+          && digest(other) === digest(take)
+          && ((other.position === position - 1 && other.endFrame === take.startFrame)
+            || (other.position === position + 1 && other.startFrame === take.endFrame))), prior.joins);
+        next.push({ joins, shots: [...prior.shots, { ...take, action: actions[position]!, position }], required: prior.required + Number(required),
           uncertain: prior.uncertain + Number(uncertain(take)), duration: prior.duration + seconds(take),
           confidence: prior.confidence + (take.confidence ?? 0) });
       }
