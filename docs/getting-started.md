@@ -301,7 +301,20 @@ ffprobe to register local sources. Start the MCP server in headless mode, then:
 
 To review a creative brief for a headless project, call `headless.brief.create`
 with `projectId`, `sequenceId`, the current `expectedRevision`, and `brief`.
-For each required content item, provide source coverage with the registered
+Optionally add `brief.direction` with `schemaVersion: 1`, an `intentId` and an
+ordered, nonempty `scenes` list. Each scene needs a unique `sceneId` and
+`purpose`. IDs use letters, numbers, underscores or hyphens. You can specify
+`deliveryFormat` and an ordered `emotionalArc` on the direction, and `pacing`,
+positive `minSeconds` and a `requires` list on each scene. Keep inferred
+preferences in `inferences`, for example `direction.scenes.intro.pacing` for
+scene `intro`. Use the ID even after reordering. Leave the corresponding
+explicit value absent. Decision plans retain the accepted intent and origins.
+Changing a scene calls for reviewing its decisions, adjacent transitions and
+timing. Changing audience, format or duration calls for reviewing all scenes.
+Resolve `review.conflicts` by revising incompatible minima, exclusions or
+missing coverage before acceptance. A revision invalidates prior approval.
+
+For each required content item, including scene requirements, provide source coverage with the registered
 resource ID, its SHA-256 `sourceDigest`, and a start and end time in seconds.
 Use `headless.brief.inspect` to review missing decisions and coverage. Once the
 user has reviewed and explicitly confirmed the brief, call `headless.brief.accept`
