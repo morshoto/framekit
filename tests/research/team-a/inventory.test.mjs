@@ -71,3 +71,36 @@ for (const [name, change, result] of [
   assert.equal(compare(a,changed), result);
   assert.equal(compare(changed,a), result);
 });
+
+function diffPair(pair) {
+  return JSON.parse(execFileSync(process.execPath,
+    [fileURLToPath(new URL("./inventory.mjs", import.meta.url)), "diff", "-"],
+    { input: JSON.stringify(pair) }));
+}
+
+test("compare a JSON pair from stdin without echoing input", () => {
+  const candidate = structuredClone(b);
+  candidate.fixtures[1].observed[0].sourceDigest = "different";
+  assert.equal(diffPair([a,candidate]), "SEMANTIC_DIFF");
+  assert.equal(diffPair([a,b]), "LABEL_ONLY");
+});
+
+for (const key of ["fcp", "macOS", "baselineRevision", "schema", "metadata", "scopes", "relationships"]) {
+  test("missing " + key + " cannot confirm a label change", () => {
+    const candidate = structuredClone(b);
+    delete candidate[key];
+    assert.equal(compare(a,candidate), "BLOCKED_EVIDENCE");
+  });
+}
+
+test("changes to sampled metadata remain separate from layout", () => {
+  const candidate = structuredClone(b);
+  candidate.metadata[0].bytes++;
+  assert.equal(compare(a,candidate), "OBSERVATION_DIFF");
+});
+
+test("missing keys and malformed pairs fail closed", () => {
+  for (const pair of [[a], [null,b], [a,{...b,fixtures:[null,null]}], [a,b,a]]) {
+    assert.equal(diffPair(pair), "BLOCKED_EVIDENCE");
+  }
+});
