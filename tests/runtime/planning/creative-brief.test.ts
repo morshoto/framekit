@@ -307,3 +307,49 @@ test("one event cannot consume another event's only output frame", () => {
   input.direction.scenes.shift();
   assert.equal(planBriefScenes(input, grid).conflicts[0]?.kind, "coverage");
 });
+
+import { planReferenceTreatments } from "../../../packages/runtime/src/planning/reference-treatments.js";
+
+test("reference treatments change rhythm at fixed duration without losing required events", () => {
+  const plan = planBriefScenes(launch, grid);
+  const result = planReferenceTreatments(plan, 20, { medianSeconds: 3, shotSeconds: [2, 4] });
+  assert.deepEqual(result.map(r => r.name), ["calm", "social"]);
+  assert.notDeepEqual(result[0]!.shots.map(s => s.frames), result[1]!.shots.map(s => s.frames));
+  for (const candidate of result) {
+    assert.equal(candidate.totalFrames, 480);
+    assert.deepEqual(candidate.shots.map(s => s.evidence), launch.sourceCoverage);
+    assert.ok(candidate.shots.every((s, i) => s.frames >= plan.scenes[i]!.minimumFrames &&
+      s.frames <= plan.scenes[i]!.capacityFrames));
+    assert.ok(candidate.tradeoff && candidate.rationale);
+  }
+});
+
+test("reference median scales both treatments within duration and source bounds", () => {
+  const plan = planBriefScenes({ ...launch, durationSeconds: { min: 11, max: 27 } }, grid);
+  const durations = (medianSeconds: number) => planReferenceTreatments(plan, 11, { medianSeconds, shotSeconds: [medianSeconds] })
+    .map(candidate => candidate.totalFrames);
+  const slow = durations(5);
+  const fast = durations(3);
+  assert.ok(slow[0]! > fast[0]! && slow[1]! > fast[1]!);
+  assert.ok(fast[0]! > fast[1]! && slow[0]! > slow[1]!);
+  assert.ok(fast[1]! >= 264 && slow[0]! <= 648);
+});
+
+test("reference treatments reject missing events and indistinguishable locked budgets", () => {
+  for (const draft of [{ ...launch, sourceCoverage: launch.sourceCoverage.slice(1) },
+    { ...launch, durationSeconds: { min: 11, max: 11 } }]) {
+    assert.throws(() => planReferenceTreatments(planBriefScenes(draft, grid), draft.durationSeconds.min,
+      { medianSeconds: 2, shotSeconds: [2] }), /TREATMENT_UNAVAILABLE/);
+  }
+});
+
+test("fixed length treatments can vary cuts inside one multi-event scene", () => {
+  const draft = { ...launch, direction: { ...launch.direction, scenes: [
+    { sceneId: "demo", purpose: "Show the process", requires: launch.requiredContent },
+  ] } };
+  const result = planReferenceTreatments(planBriefScenes(draft, grid), 20, { medianSeconds: 2, shotSeconds: [2] });
+  const [calm, social] = result;
+  assert.equal(calm!.totalFrames, social!.totalFrames);
+  assert.ok(calm!.shots[0]!.frames > social!.shots[0]!.frames);
+  for (const treatment of result) assert.deepEqual(treatment.shots.map(shot => shot.evidence), launch.sourceCoverage);
+});
