@@ -6424,6 +6424,8 @@ for (const agent of [false, true]) {
     const { client } = await connectProductionClient(dirname(fileURLToPath(import.meta.url)), {
       HOME: dir, PATH: process.env.PATH!, FRAMEKIT_STATE_DIR: join(dir, "state"),
       FRAMEKIT_EDITOR: "final-cut-live", FRAMEKIT_FINAL_CUT_HEADLESS: "1", FRAMEKIT_AUTO_CONNECT: "0",
+      ...(process.env.FFMPEG_BIN ? { FFMPEG_BIN: process.env.FFMPEG_BIN } : {}),
+      ...(process.env.FFPROBE_BIN ? { FFPROBE_BIN: process.env.FFPROBE_BIN } : {}),
       ...(agent ? { FRAMEKIT_VISUAL_REVIEW: "agent" } : {}),
     });
     t.after(() => client.close());

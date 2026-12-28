@@ -394,7 +394,14 @@ export class FrameReviews {
     if (observation || replan) {
       const targets = [...(this.reviewed.get(scope) ?? [])];
       if (!targets.some(item => isDeepStrictEqual(item, target))) targets.push(target);
-      if (targets.length > 128) throw new Error("VISUAL_LIMIT: use a smaller review set");
+      const allowed = input.scopeMediaIds;
+      if (targets.length > 128) {
+        // Only retire an out-of-scope seek from the session cache. Its bound
+        // observations remain on disk and can be reopened with the same seek.
+        const expired = allowed ? targets.findIndex(item => !allowed.includes(item.mediaId)) : -1;
+        if (expired < 0) throw new Error("VISUAL_LIMIT: use a smaller review set");
+        targets.splice(expired, 1);
+      }
       if (observation) {
         try {
           await this.service(target, signal).submit(observation);
@@ -407,7 +414,6 @@ export class FrameReviews {
       }
       if (!this.reviewed.has(scope) && this.reviewed.size >= 32) this.reviewed.delete(this.reviewed.keys().next().value!);
       this.reviewed.set(scope, targets);
-      const allowed = input.scopeMediaIds;
       const selected = allowed ? targets.filter(item => allowed.includes(item.mediaId)) : targets;
       return { metadata: await this.plan(selected, input, signal), images: [] };
     }
