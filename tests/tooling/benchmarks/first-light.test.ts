@@ -265,3 +265,32 @@ test("First Light III requires continuous action evidence, including across spli
     assert.ok(compareTreatments(annotated, { ...controls, luxury }).failures.includes("luxury:incomplete-action"));
   }
 });
+
+test("First Light rejects ambiguous resource references across element types", () => {
+  const { xml } = productXml();
+  const id = /<asset id="([^"]+)"/.exec(xml)![1];
+  assert.throws(() => compareFirstLightXml(xml.replace("</resources>", `<format id="${id}" /></resources>`), url), /resource identity/);
+});
+
+test("First Light session evidence binds the foreground target and exact product bytes", async () => {
+  const { compareFirstLightSession } = await import("../../../scripts/benchmarks/first-light.js");
+  const { xml, destination } = productXml();
+  const product = xml.replace(destination.projectName, "First Light");
+  const digest = createHash("sha256").update(product).digest("hex");
+  const target = { library: "a", event: "b", project: "c", sequence: "d" };
+  const evidence = { expected: target, active: target, foreground: true, dispatches: 1, duplicates: 0,
+    assisted: false, interventions: 0, productDigest: digest, dispatchedDigest: digest };
+  const compare = (changes = {}) => compareFirstLightSession(product, product, url, { ...evidence, ...changes });
+  assert.deepEqual(compare(), { scope: "handoff-comparison-only", frames: 636, clips: 11 });
+  for (const key of Object.keys(target)) {
+    assert.throws(() => compare({ active: { ...target, [key]: "prior" } }), /active target/);
+    const missing = { ...target, [key]: " " };
+    assert.throws(() => compare({ active: missing, expected: missing }), /active target/);
+  }
+  for (const change of [{ assisted: true }, { duplicates: 1 }, { dispatches: 2 }, { foreground: false },
+    { interventions: 1 }, { productDigest: "wrong" }, { dispatchedDigest: "wrong" }]) {
+    assert.throws(() => compare(change), /FIRST_LIGHT/);
+  }
+  assert.throws(() => compareFirstLightSession(product + " ", product, url, evidence), /product/);
+  assert.throws(() => compareFirstLightSession(product, product.replace("First Light", "First Light (Framekit edit-1-0123456789)"), url, evidence), /name/);
+});
