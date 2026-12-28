@@ -10,6 +10,7 @@ import {
   LocalMediaRegistrar,
   ProjectTransactionService,
   createFramekitRenderRequest,
+  createFramekitRenderPlan,
   renderAndVerifyFramekitProject,
   reverifyBriefArtifactObservation,
   type ContextRevision,
@@ -86,10 +87,12 @@ export interface RenderedFrameExtractor {
 }
 
 export interface StoryboardRenderer {
-  render(timeline: TimelineIr, dimensions: { width: number; height: number }, signal?: AbortSignal): Promise<StoryboardImage>;
+  render(timeline: TimelineIr, dimensions: { width: number; height: number }, signal?: AbortSignal, offset?: number): Promise<StoryboardImage>;
 }
 
 export interface StoryboardImage {
+  total?: number;
+  offset?: number;
   data: string;
   mimeType: "image/png";
   samples: Array<{ kind: "shot" | "title"; id: string; occurrenceId: string; mediaId: string; sourceDigest: string; timelineSeconds: number; sourceSeconds: number }>;
@@ -140,6 +143,8 @@ export class HeadlessEditUncertainError extends Error {
 }
 
 export interface HeadlessProjectWorkflow {
+  inspectRenderReadiness?: HeadlessProjectService["inspectRenderReadiness"];
+  inspectXmlReadiness?: HeadlessProjectService["inspectXmlReadiness"];
   create(timeline: TimelineIr): Promise<FramekitProjectDocument>;
   list(): Promise<HeadlessProjectSummary[]>;
   open(projectId: string): Promise<FramekitProjectDocument>;
@@ -167,8 +172,8 @@ export interface HeadlessProjectWorkflow {
   executeApprovedEdit(projectId: string, sequenceId: string, previewToken: string, lockedProject?: ProjectStore): Promise<ProjectEditResult & { undoId: string; seriesUndoId?: string; warnings: string[] }>;
   undoEdit(projectId: string, sequenceId: string, undoId: string, expectedRevision: ContextRevision): Promise<HeadlessUndoResult>;
   exportFcpxml(projectId: string, sequenceId: string, expectedRevision: ContextRevision, outputPath: string, target: TimelineIrToFcpxmlTarget): Promise<{ artifact: { path: string; digest: string; bytes: number; verified: true }; provenance: TimelineIrToFcpxmlResult["provenance"]; coverage: TimelineIrToFcpxmlResult["coverage"] }>;
-  previewRoughCut(request: HeadlessRoughCutRequest, signal?: AbortSignal, requireStoryboard?: boolean): Promise<HeadlessRoughCutPreview>;
-  executeRoughCut(request: HeadlessRoughCutExecutionRequest): Promise<HeadlessRoughCutExecution>;
+  previewRoughCut(request: HeadlessRoughCutRequest, signal?: AbortSignal, requireStoryboard?: boolean, page?: { planDigest: string; offset: number }): Promise<HeadlessRoughCutPreview>;
+  executeRoughCut(request: HeadlessRoughCutExecutionRequest, signal?: AbortSignal): Promise<HeadlessRoughCutExecution>;
   verifyPublishableRoughCut(
     executionId: string,
     artifactPath: string,
@@ -255,7 +260,14 @@ export interface HeadlessRoughCutExecutionRequest extends HeadlessRoughCutReques
   planDigest: string;
 }
 
+const VIDEO_SAMPLING = "hold-at-output-pts";
+
 export interface HeadlessRoughCutShotProvenance {
+  conform?: {
+    sourceRate: FramekitRenderParameters["frameRate"];
+    outputRate: FramekitRenderParameters["frameRate"];
+    sampling: typeof VIDEO_SAMPLING;
+  };
   order: number;
   occurrenceId: string;
   mediaId: string;
@@ -264,6 +276,7 @@ export interface HeadlessRoughCutShotProvenance {
   confidence: number;
   matchedProperties: string[];
   rationale: string;
+  visualEvidence?: RoughCutPlan["shots"][number]["visualEvidence"];
   evidence?: HeadlessRoughCutSpeechEvidence;
 }
 
@@ -294,6 +307,7 @@ export interface HeadlessRoughCutPreview extends ProjectEditPreview {
   storyboard?: StoryboardImage & { planDigest: string; revision: ContextRevision };
   storyboardUnavailable?: string;
   titleFont?: { renderer: { id: string; version: string }; digest: string; face: { family: string; style: string; postscriptName: string } };
+  videoSampling?: typeof VIDEO_SAMPLING;
   outputIntent: {
     sourceAudioPolicy: "preserve-and-mix";
     render: FramekitRenderParameters;
@@ -373,6 +387,7 @@ interface HeadlessRoughCutExecutionRecord {
 }
 
 interface HeadlessRoughCutApprovalRecord {
+  videoSampling?: typeof VIDEO_SAMPLING;
   schemaVersion: 1;
   planDigest: string;
   inputDigest: string;
@@ -740,7 +755,7 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
     return { project: observed, verification: { verified: true, expectedDigest: record.beforeDigest, observedDigest } };
   }
 
-  public async exportFcpxml(projectId: string, sequenceId: string, expectedRevision: ContextRevision, outputPath: string, target: TimelineIrToFcpxmlTarget) {
+  private async prepareFcpxml(projectId: string, sequenceId: string, expectedRevision: ContextRevision, outputPath: string, target: TimelineIrToFcpxmlTarget) {
     const project = await this.open(projectId);
     if (project.timeline.sequence.id !== sequenceId || !sameRevision(project.timeline.revision, expectedRevision)) {
       throw new Error("HEADLESS_FCPXML_STALE: project target or revision does not match the requested export");
@@ -760,16 +775,29 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
     }
     await this.verifyConnectedMediaMetadata(projectId, project.timeline);
     await this.verifyDissolveMetadata(project.timeline);
-    const compiled = compileTimelineIrToFcpxml(project.timeline, { target });
+    return compileTimelineIrToFcpxml(project.timeline, { target });
+  }
+
+  public async inspectXmlReadiness(...args: Parameters<HeadlessProjectService["exportFcpxml"]>) {
+    await this.prepareFcpxml(...args);
+    const exists = await lstat(args[3]).then(() => true, error => {
+      if (error.code === "ENOENT") return false;
+      throw error;
+    });
+    if (exists) throw new Error("FCPXML_OUTPUT_EXISTS");
+  }
+
+  public async exportFcpxml(projectId: string, sequenceId: string, expectedRevision: ContextRevision, outputPath: string, target: TimelineIrToFcpxmlTarget) {
+    const compiled = await this.prepareFcpxml(projectId, sequenceId, expectedRevision, outputPath, target);
     const artifact = await writeVerifiedFcpxml(resolve(outputPath), compiled.xml, compiled.digest, false);
     return { artifact, provenance: compiled.provenance, coverage: compiled.coverage };
   }
 
-  public async previewRoughCut(request: HeadlessRoughCutRequest, signal?: AbortSignal, requireStoryboard = false): Promise<HeadlessRoughCutPreview> {
+  public async previewRoughCut(request: HeadlessRoughCutRequest, signal?: AbortSignal, requireStoryboard = false, page?: { planDigest: string; offset: number }): Promise<HeadlessRoughCutPreview> {
     signal?.throwIfAborted();
     if (requireStoryboard && !this.storyboard) throw new Error("HEADLESS_STORYBOARD_UNAVAILABLE: storyboard renderer is not configured");
     const prepared = await this.prepareRoughCut(request);
-    const timestamp = this.clock();
+    const timestamp = page ? (await this.readRoughCutApproval(page.planDigest)).canonicalRevision.timestamp : this.clock();
     let { preview, fcpxml } = await this.previewPreparedRoughCut(request, prepared, timestamp);
     let titleFont: HeadlessRoughCutPreview["titleFont"];
     if (preview.after.timeline.sequence.titles?.length) {
@@ -790,10 +818,12 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
       titleFont = { renderer: capabilities.renderer, digest: capabilities.titleFontDigest!, face: capabilities.titleFontFace };
       if (request.fcpxml) fcpxml = compileTimelineIrToFcpxml(preview.after.timeline, {
         target: request.fcpxml.target,
+        sequenceDimensions: request.render,
         basicTitleFont: { ...titleFont.face, digest: titleFont.digest },
       });
     }
     const approval = createRoughCutApproval({
+      ...(!preview.after.timeline.sequence.transitions?.length ? { videoSampling: VIDEO_SAMPLING } : {}),
       inputDigest: prepared.inputDigest,
       projectId: request.projectId,
       sequenceId: request.sequenceId,
@@ -803,10 +833,11 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
       ...(titleFont ? { titleFont } : {}),
       outputIntent: prepared.outputIntent,
     });
+    if (page && page.planDigest !== approval.planDigest) throw new Error("HEADLESS_STORYBOARD_STALE: preview the current plan again");
     let storyboard: StoryboardImage | undefined;
     let storyboardUnavailable: string | undefined;
     try {
-      const sampled = await this.storyboard?.render(preview.after.timeline, request.render, signal);
+      const sampled = await this.storyboard?.render(preview.after.timeline, request.render, signal, page?.offset);
       if (sampled && titleFont && sampled.titleFontDigest !== titleFont.digest) {
         throw new Error("HEADLESS_STORYBOARD_UNSUPPORTED: storyboard font does not match the approved title font");
       }
@@ -822,11 +853,12 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
       throw new Error("HEADLESS_ROUGH_CUT_STALE_REVISION: project changed during storyboard generation");
     }
     signal?.throwIfAborted();
-    await this.saveRoughCutApproval(approval);
+    if (!page) await this.saveRoughCutApproval(approval);
     return {
       ...preview,
       plan: structuredClone(request.plan),
       planDigest: approval.planDigest,
+      ...(approval.videoSampling ? { videoSampling: approval.videoSampling } : {}),
       provenance: prepared.provenance,
       ...(titleFont ? { titleFont } : {}),
       ...(storyboard ? { storyboard: { ...storyboard, planDigest: approval.planDigest, revision: preview.after.timeline.revision } } : {}),
@@ -836,7 +868,7 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
     };
   }
 
-  public async executeRoughCut(request: HeadlessRoughCutExecutionRequest): Promise<HeadlessRoughCutExecution> {
+  public async executeRoughCut(request: HeadlessRoughCutExecutionRequest, signal?: AbortSignal): Promise<HeadlessRoughCutExecution> {
     if (request.approved !== true) {
       throw new Error("HEADLESS_ROUGH_CUT_APPROVAL_REQUIRED: set approved=true after reviewing the preview");
     }
@@ -875,10 +907,12 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
       if (!approval.titleFont?.face) throw new Error("HEADLESS_ROUGH_CUT_PLAN_MISMATCH: title font is not bound to the preview");
       if (request.fcpxml) fcpxml = compileTimelineIrToFcpxml(preview.after.timeline, {
         target: request.fcpxml.target,
+        sequenceDimensions: request.render,
         basicTitleFont: { ...approval.titleFont.face, digest: approval.titleFont.digest },
       });
     }
-    if (!sameRevision(preview.after.timeline.revision, approval.canonicalRevision)
+    if (approval.videoSampling !== (preview.after.timeline.sequence.transitions?.length ? undefined : VIDEO_SAMPLING)
+      || !sameRevision(preview.after.timeline.revision, approval.canonicalRevision)
       || fcpxml?.digest !== approval.artifactDigest) {
       throw new Error("HEADLESS_ROUGH_CUT_PLAN_MISMATCH: replayed preview differs from the approved revision or FCPXML digest");
     }
@@ -929,6 +963,7 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
     const fcpxmlArtifact = request.fcpxml && fcpxml ? await writeVerifiedFcpxml(
       request.fcpxml.path, fcpxml.xml, fcpxml.digest, request.fcpxml.overwrite === true,
     ) : undefined;
+    signal?.throwIfAborted();
     const committed = await transaction.execute(prepared.command);
     const executionId = `rough-cut-${randomUUID()}`;
     try {
@@ -961,6 +996,7 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
       after: committed.after,
       plan: structuredClone(request.plan),
       planDigest: approval.planDigest,
+      ...(approval.videoSampling ? { videoSampling: approval.videoSampling } : {}),
       provenance: prepared.provenance,
       ...(approval.titleFont ? { titleFont: approval.titleFont } : {}),
       outputIntent: prepared.outputIntent,
@@ -1190,13 +1226,12 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
     );
   }
 
-  public async render(
+  private async prepareRender(
     projectId: string,
     sequenceId: string,
     parameters: FramekitRenderParameters,
     expectedRevision?: ContextRevision,
-  ): Promise<HeadlessRenderRecord> {
-    if (!this.renderer || !this.verifier) throw new Error("HEADLESS_RENDER_UNAVAILABLE: renderer and verifier are not configured");
+  ) {
     const project = await this.open(projectId);
     await this.assertOutputSeparation(project, [parameters.outputPath]);
     const request = createFramekitRenderRequest({
@@ -1209,6 +1244,27 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
       throw new Error("HEADLESS_TITLE_FONT_UNBOUND: every title must bind an approved font before rendering");
     }
     await this.verifyConnectedMediaMetadata(projectId, project.timeline);
+    return request;
+  }
+
+  public async inspectRenderReadiness(...args: Parameters<HeadlessProjectService["render"]>) {
+    if (!this.renderer || !this.verifier) return "blocked";
+    if (!this.renderer.inspectReadiness || !this.verifier.inspectReadiness) return "unknown";
+    const request = await this.prepareRender(...args);
+    const plan = createFramekitRenderPlan(request, this.renderer.capabilities(request));
+    await this.renderer.inspectReadiness(plan);
+    await this.verifier.inspectReadiness(plan);
+    return "ready";
+  }
+
+  public async render(
+    projectId: string,
+    sequenceId: string,
+    parameters: FramekitRenderParameters,
+    expectedRevision?: ContextRevision,
+  ): Promise<HeadlessRenderRecord> {
+    if (!this.renderer || !this.verifier) throw new Error("HEADLESS_RENDER_UNAVAILABLE: renderer and verifier are not configured");
+    const request = await this.prepareRender(projectId, sequenceId, parameters, expectedRevision);
     const outcome = await renderAndVerifyFramekitProject(request, this.renderer, this.verifier);
     const renderId = `render-${randomUUID()}`;
     const record: HeadlessRenderRecord = {
@@ -1380,6 +1436,7 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
     if (!request.plan.shots.length) throw new Error("HEADLESS_ROUGH_CUT_EMPTY_PLAN: rough-cut plan must contain at least one shot");
     const operations = structuredClone(request.operations ?? []);
     const sourceAudioPolicy = request.sourceAudioPolicy ?? "preserve-and-mix";
+    const straightCuts = !project.timeline.sequence.transitions?.length && !operations.some(op => op.type === "add-transition");
     const outputIntent = {
       sourceAudioPolicy,
       render: structuredClone(request.render),
@@ -1409,10 +1466,12 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
       if (!resource) throw new Error(`HEADLESS_ROUGH_CUT_SOURCE_NOT_FOUND: ${shot.sourceIdentity.mediaId}`);
       assertSourceIdentity(resource, shot.sourceIdentity);
       assertSourceRange(resource, shot.range);
-      const sourceRange = alignInferredRoughCutRange(resource, shot.range, project.timeline.sequence.frameDuration);
+      const sourceRange = alignInferredRoughCutRange(resource, shot.range, project.timeline.sequence.frameDuration, !!shot.visualEvidence);
       assertSourceRange(resource, sourceRange);
       const sourceStartTime = sourceRange.startTime ?? secondsToRational(sourceRange.start);
       const durationTime = sourceRange.durationTime ?? secondsToRational(sourceRange.end - sourceRange.start);
+      const sourceRate = resource.metadata?.streams.find(stream => stream.kind === "video")?.frameRate;
+      const outputRate = request.render.frameRate;
       const appendToPrimaryStoryline = hasPrimaryStoryContent || planOperations.length > 0;
       planOperations.push({
         type: "insert-occurrence",
@@ -1435,9 +1494,13 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
         mediaId: resource.id,
         sourceIdentity: structuredClone(shot.sourceIdentity),
         sourceRange: structuredClone(sourceRange),
+        ...(straightCuts && sourceRate && compareRationalTimes(sourceRate, outputRate) !== 0 ? {
+          conform: { sourceRate: structuredClone(sourceRate), outputRate: structuredClone(outputRate), sampling: VIDEO_SAMPLING },
+        } : {}),
         confidence: shot.confidence,
         matchedProperties: [...shot.matchedProperties],
         rationale: shot.rationale,
+        ...(shot.visualEvidence ? { visualEvidence: structuredClone(shot.visualEvidence) } : {}),
         ...(shotWithEvidence.evidence ? { evidence: structuredClone(shotWithEvidence.evidence) } : {}),
       });
     }
@@ -1482,8 +1545,23 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
       ...rawPreview,
       after: { ...rawPreview.after, timeline: canonicalTimeline },
     };
+    // Check the final placements after append and any extra edit operations.
+    // A source in-point never has to land on either delivery grid.
+    const sequence = canonicalTimeline.sequence;
+    const rate = request.render.frameRate;
+    const outputUnit = { value: rate.timescale, timescale: rate.value };
+    for (const clip of sequence.occurrences.filter(item => item.track === 0)) {
+      for (const [clock, unit] of [["sequence", sequence.frameDuration], ["output", outputUnit]] as const) {
+        if ([clip.startTime, clip.durationTime].some(time => compareRationalTimes(time, nearestFrameTime(time, unit)) !== 0)) {
+          throw new Error(`HEADLESS_ROUGH_CUT_RANGE_INVALID: ${clip.id} must start and end on whole ${clock} frames (${unit.value}/${unit.timescale}s each). Choose a representable duration and preview again.`);
+        }
+      }
+    }
     await this.verifyDissolveMetadata(canonicalTimeline);
-    const fcpxml = request.fcpxml ? compileTimelineIrToFcpxml(canonicalTimeline, { target: request.fcpxml.target }) : undefined;
+    const fcpxml = request.fcpxml ? compileTimelineIrToFcpxml(canonicalTimeline, {
+      target: request.fcpxml.target,
+      sequenceDimensions: request.render,
+    }) : undefined;
     return { preview, fcpxml };
   }
 
@@ -1591,8 +1669,9 @@ function alignInferredRoughCutRange(
   resource: TimelineIr["resources"][number],
   range: RoughCutPlan["shots"][number]["range"],
   sequenceFrameDuration: TimelineIr["sequence"]["frameDuration"],
+  visual: boolean,
 ): RoughCutPlan["shots"][number]["range"] {
-  if (range.startTime !== undefined || range.durationTime !== undefined
+  if ((!visual && (range.startTime !== undefined || range.durationTime !== undefined))
     || !Number.isFinite(range.start) || !Number.isFinite(range.end) || range.end <= range.start) {
     return structuredClone(range);
   }
@@ -1602,15 +1681,19 @@ function alignInferredRoughCutRange(
     return structuredClone(range);
   }
   const sourceFrameDuration = { value: frameRate.timescale, timescale: frameRate.value };
-  const startTime = nearestFrameTime(secondsToRational(range.start), sourceFrameDuration);
-  const sourceEndTime = nearestFrameTime(secondsToRational(range.end), sourceFrameDuration);
-  let durationTime = nearestFrameTime(subtractRationalTimes(sourceEndTime, startTime), sequenceFrameDuration);
+  const lower = range.startTime ?? secondsToRational(range.start);
+  let startTime = nearestFrameTime(lower, sourceFrameDuration);
+  if (visual && rationalSeconds(startTime) < range.start) startTime = addRationalTimes(startTime, sourceFrameDuration);
+  const upper = range.startTime && range.durationTime
+    ? addRationalTimes(range.startTime, range.durationTime) : secondsToRational(range.end);
+  const sourceEndTime = visual ? upper : nearestFrameTime(upper, sourceFrameDuration);
+  const available = subtractRationalTimes(sourceEndTime, startTime);
+  let durationTime = nearestFrameTime(available, sequenceFrameDuration);
+  if (visual && rationalSeconds(addRationalTimes(startTime, durationTime)) > range.end) {
+    durationTime = subtractRationalTimes(durationTime, sequenceFrameDuration);
+  }
   if (resource.metadata?.durationTime !== undefined) {
-    // The FCPXML compiler rounds source starts to the sequence grid. Bound
-    // both the canonical and exported ranges when that rounding moves later.
-    const exportedStartTime = nearestFrameTime(startTime, sequenceFrameDuration);
-    const latestStartTime = compareRationalTimes(startTime, exportedStartTime) >= 0 ? startTime : exportedStartTime;
-    const available = subtractRationalTimes(resource.metadata.durationTime, latestStartTime);
+    const available = subtractRationalTimes(resource.metadata.durationTime, startTime);
     const maxDuration = floorFrameTime(available, sequenceFrameDuration);
     if (compareRationalTimes(durationTime, maxDuration) > 0) durationTime = maxDuration;
   }

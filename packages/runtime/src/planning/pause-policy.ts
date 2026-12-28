@@ -74,7 +74,7 @@ export async function planPauses(
       hold("music", "Music occupies this interval. Review the mix before changing its timing.");
       continue;
     }
-    const interior = mapping.vadSegments?.filter(item => overlaps(item.sequenceRange)) ?? [];
+    const interior = [...(mapping.vadSegments??[]),...(mapping.silenceSegments??[])].filter(item => overlaps(item.sequenceRange));
     if (interior.some(item => item.segment.kind === "breath")) {
       hold("breath", "Keep the audible breath and its surrounding pause.");
       continue;

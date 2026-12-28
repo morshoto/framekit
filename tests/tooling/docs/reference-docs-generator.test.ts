@@ -146,6 +146,7 @@ describe("reference docs generator (#801)", () => {
 
   it("renders CLI reference MDX from CLI_COMMANDS and keeps formatCliHelp aligned", () => {
     const helpText = formatCliHelp();
+    assert.match(helpText, /framekit export folder/);
     assert.match(helpText, /framekit connect finalcut/);
     assert.match(helpText, /framekit doctor runtime/);
     assert.match(helpText, /framekit support report/);
@@ -224,4 +225,71 @@ describe("reference docs generator (#801)", () => {
       assert.ok(enMcp.includes(`### \`${tool.name}\``), `missing section for tool ${tool.name}`);
     }
   });
+});
+
+it("documents guided rough-cut examples and shared approval requirements", async () => {
+  const tools = await extractMcpToolDefinitions();
+  const preview = tools.find(tool => tool.name === "headless.rough-cut.preview")!;
+  const execute = tools.find(tool => tool.name === "headless.rough-cut.execute")!;
+  assert.deepEqual(Object.keys(buildExampleCall(preview).arguments), ["guided"]);
+  const status = tools.find(tool => tool.name === "connection.status")!;
+  assert.deepEqual(buildExampleCall(status).arguments, { runtimeOnly: true });
+  for (const locale of ["en", "ja"] as const) {
+    const rendered = renderMcpToolsMdx([preview, status], locale);
+    for (const token of ["runtimeOnly", "outputIntent.render", "targetLibraryPath", "planDigest", "storyboardCursor"]) {
+      assert.ok(rendered.includes(token), token);
+    }
+  }
+  const planner = tools.find(tool => tool.name === "rough-cut.plan")!;
+  const example = buildExampleCall(planner);
+  assert.ok(example.arguments.projectId);
+  const { frameReviewSchema } = await import("../../../apps/mcp-server/src/frame-review.js");
+  assert.deepEqual(frameReviewSchema.parse(example.arguments.frameReview).actions, ["grind", "pour"]);
+  for (const locale of ["en", "ja"] as const) {
+    const page = renderMcpToolsMdx([preview, planner], locale);
+    for (const token of ["optionalActions", "excludedLabels", "maxShots", "durationMet", "sourceMotion", "indexOnly", "positions", "candidateId", "indexId", "storyboardCursor", "targetSeconds", "observation", "observations", "batchId", "reviewProposal", "frameReview", "nextCursor"]) {
+      assert.ok(page.includes(token), token);
+    }
+  }
+  assert.deepEqual(Object.keys(buildExampleCall(execute).arguments).sort(), ["approved", "planDigest"]);
+  assert.deepEqual(extractInputParameters(execute.inputSchema).filter(p => p.required).map(p => p.name).sort(), ["approved", "planDigest"]);
+});
+
+it("generates redacted delivery guidance in both locales", async () => {
+  const tools = await extractMcpToolDefinitions();
+  for (const locale of ["en", "ja"] as const) {
+    const page = renderMcpToolsMdx(tools, locale);
+    assert.match(page, /framekit\/delivery/);
+    assert.match(page, /"retryScope": "observation-only"/);
+    assert.match(page, /"retryScope": "same-job-after-gates"/);
+  }
+});
+
+it("publishes matching advisory workflow examples for disconnected, partial and ready clients", async () => {
+  const tools = await extractMcpToolDefinitions();
+  for (const locale of ["en", "ja"] as const) {
+    const content = renderMcpToolsMdx(tools, locale);
+    const examples = [...content.matchAll(/```json\n([\s\S]*?)\n```/g)]
+      .map(match => JSON.parse(match[1]!)).filter(example => example.workflowCapabilities);
+    assert.deepEqual(examples.map(example => example.scenario), ["disconnected", "partial", "ready"]);
+    assert.deepEqual(examples.map(example => example.workflowCapabilities.operations.import.status), ["blocked", "unknown", "ready"]);
+    for (const example of examples) {
+      assert.equal(example.workflowCapabilities.advisory, true);
+      assert.deepEqual(Object.keys(example.workflowCapabilities.operations).sort(),
+        ["import", "jobInspection", "nativeEditing", "planning", "recoveryInspection", "render", "search", "xmlGeneration", "xmlValidation"]);
+    }
+  }
+});
+
+it("documents installed delivery calls in both locales", async () => {
+  const tools = await extractMcpToolDefinitions();
+  for (const locale of ["en", "ja"] as const) {
+    const content = renderMcpToolsMdx(tools, locale);
+    const calls = [...content.matchAll(/```json\n([\s\S]*?)\n```/g)]
+      .map(match => JSON.parse(match[1]!)).filter(example => example.tool === "connection.delivery");
+    assert.deepEqual(calls.map(call => call.arguments), [
+      {}, { action: "change", destination: "final-cut", remember: true },
+      { destination: "mp4", projectDestination: "mp4-fcpxml" }, { action: "reset" },
+    ]);
+  }
 });

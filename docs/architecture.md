@@ -47,7 +47,7 @@ cycle checks follow runtime edges.
 | `packages/headless-application` | Runtime and FCPXML document entrypoint | Node built-ins only. |
 | `packages/testkit` | `packages/runtime` | Node built-ins only. |
 | TypeScript adapters | `packages/runtime` | `adapters/final-cut/typescript`: `fast-xml-parser`; headless adapter: Node built-ins only. |
-| `apps/mcp-server` | Runtime, headless application, and both TypeScript adapters | `@modelcontextprotocol/sdk`, `zod`, and Node built-ins. |
+| `apps/mcp-server` | Runtime, headless application, and both TypeScript adapters | `@modelcontextprotocol/server`, `zod`, and Node built-ins. |
 | `apps/cli` | Final Cut adapter, headless application and headless renderer | Node built-ins only. |
 
 The MCP bootstrap's fixture fallback is the sole `apps/mcp-server` import of
@@ -502,8 +502,13 @@ catalog access alone does not make a project selectable.
 FCPXML editing is an explicit artifact operation. Publishing an artifact to a
 new `.fcpbundle` is a separate operation with an explicit destination and
 confirmation; a dispatch acknowledgment is not proof that Final Cut imported
-it. Verified publish jobs can be recovered after restart; handoff readiness
-revalidates the saved library, event, project, and sequence against the live
+it. Bridge auto-connect starts on demand. A headless handoff's `resume`
+reference binds a persisted job to the project, sequence, revision, transaction,
+artifact and destination. Passive inspection rechecks that proof against local
+state and returns historical evidence only. A pending readback requires the
+settled reservation owner, explicit approval and native checks. Restarting
+cannot acquire ownership. Only an explicit `verifyCurrentTarget` request
+with `publishJobId` revalidates the saved library, event, project, and sequence against the live
 target before reporting them as rebound. It requires the requested job ID,
 matching builds, an available publisher and binding provider, and four nonempty
 native IDs that agree across the saved job, verified result and fresh observation.
@@ -512,7 +517,15 @@ that evidence remains unverified and does not include a created target or
 verified result. An unacknowledged import attempt retains its `dispatchError`
 even if a later verification produces a different error. A pending job may
 report an `observedTarget` after matching live identity; that observation alone
-is not semantic verification. A second,
+is not semantic verification. On restart, inspect the same job with
+`artifact.publish.status`. Its `reconciliation` distinguishes local rejection
+before dispatch, ambiguous dispatch, acknowledgment and verified delivery.
+Match the dispatch and reservation IDs to the guarded attempt when available.
+A missing marker in a pending legacy record leaves the outcome uncertain.
+Retain the reservation and inspect missing evidence. Neither sender settlement
+nor verified delivery establishes receiver terminality or excludes late or
+legacy writers. There is no automatic release or recovery authorization.
+When the guard permits verification, a second,
 explicit confirmation on the same job authorizes
 headed semantic readback; direct publishing requires separate creation and
 readback confirmation fields. A reservation with an attempted or unknown

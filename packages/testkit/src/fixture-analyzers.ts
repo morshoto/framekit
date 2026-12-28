@@ -6,6 +6,7 @@ import type {
   MetadataAnalyzer,
   VisualAnalysis,
   VisualAnalyzer,
+  VisualAnalyzerIdentity,
   SpeechAnalysis,
   SpeechAnalyzer,
   SpeechSegment,
@@ -38,13 +39,21 @@ export class FixtureAudioAnalyzer implements AudioAnalyzer {
   }
 }
 
+export const fixtureVisualIdentity: VisualAnalyzerIdentity = {
+  id: "fixture.visual", provider: "fixture", version: "1", model: "fixture",
+  configurationDigest: "fixture-v1", samplingPolicy: "whole-source", schemaVersion: 1,
+};
+
 export class FixtureVisualAnalyzer implements VisualAnalyzer {
-  public readonly descriptor = { id: "fixture.visual", provider: "fixture", version: "1" };
+  public readonly descriptor = { ...fixtureVisualIdentity };
 
   public async analyze(input: AnalysisInput, range?: TimeRange): Promise<VisualAnalysis> {
     const visual = input.media.visual;
     if (!visual) throw new Error(`ANALYSIS_FAILED: no visual fixture for ${input.media.mediaId}`);
-    if (!range) return structuredClone(visual);
+    if (!range) return {
+      ...structuredClone(visual),
+      observedRange: visual.observedRange ?? (input.media.duration ? { start: 0, end: input.media.duration } : undefined),
+    };
     return {
       scenes: visual.scenes.filter((scene) => scene.end > range.start && scene.start < range.end).map((scene) => ({ ...scene })),
       subjects: visual.subjects.filter((subject) => (subject.end ?? Number.POSITIVE_INFINITY) > range.start && (subject.start ?? 0) < range.end).map((subject) => ({ ...subject })),

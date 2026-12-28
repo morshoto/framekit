@@ -1143,6 +1143,25 @@
       "network": "none"
     },
     {
+      "path": "tests/adapters/final-cut/single-use-delivery.test.ts",
+      "owner": "adapters/final-cut/typescript",
+      "tags": [
+        "fixture-e2e",
+        "integration"
+      ],
+      "requires": [],
+      "reviewed": true,
+      "evidence": "process",
+      "dependsOn": [
+        "adapters/final-cut/typescript",
+        "packages/runtime"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/adapters/final-cut/timeline-ir-fcpxml.test.ts",
       "owner": "adapters/final-cut/typescript",
       "tags": [
@@ -1234,6 +1253,29 @@
       "evidence": "unit",
       "dependsOn": [
         "tests/support/headless"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/adapters/headless/source-discovery.test.ts",
+      "owner": "packages/runtime",
+      "tags": [
+        "fixture-e2e",
+        "headless",
+        "integration"
+      ],
+      "requires": [
+        "ffmpeg",
+        "ffprobe"
+      ],
+      "reviewed": true,
+      "evidence": "process",
+      "dependsOn": [
+        "packages/runtime",
+        "scripts"
       ],
       "platforms": [
         "any"
@@ -1450,6 +1492,29 @@
       "network": "none"
     },
     {
+      "path": "tests/cli/project-folder.test.ts",
+      "owner": "apps/cli",
+      "tags": [
+        "fixture-e2e",
+        "headless",
+        "integration"
+      ],
+      "requires": [
+        "ffmpeg",
+        "ffprobe"
+      ],
+      "reviewed": true,
+      "evidence": "process",
+      "dependsOn": [
+        "apps/cli",
+        "packages/runtime"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/distribution/clean-mcp-clients.test.ts",
       "owner": "packages/runtime",
       "tags": [
@@ -1463,6 +1528,24 @@
       "dependsOn": [
         "packages/runtime",
         "scripts"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/distribution/mcp-registry.test.mjs",
+      "owner": "scripts/release",
+      "tags": [
+        "package",
+        "release-gate"
+      ],
+      "requires": [],
+      "reviewed": true,
+      "evidence": "fixture",
+      "dependsOn": [
+        "scripts/mcp-registry.mjs"
       ],
       "platforms": [
         "any"
@@ -1509,6 +1592,32 @@
         "apps/mcp-server",
         "adapters/final-cut/typescript",
         "observability/local"
+      ],
+      "platforms": [
+        "darwin",
+        "linux"
+      ],
+      "network": "registry"
+    },
+    {
+      "path": "tests/distribution/sdk.test.ts",
+      "owner": "packages/sdk",
+      "tags": [
+        "fixture-e2e",
+        "integration",
+        "package"
+      ],
+      "requires": [
+        "npm",
+        "pnpm"
+      ],
+      "reviewed": true,
+      "evidence": "process",
+      "dependsOn": [
+        "packages/sdk",
+        "examples/sdk-preview",
+        "apps/cli",
+        "apps/mcp-server"
       ],
       "platforms": [
         "darwin",
@@ -1735,6 +1844,24 @@
         "contract",
         "fixture-e2e",
         "integration"
+      ],
+      "requires": [],
+      "reviewed": true,
+      "evidence": "fixture",
+      "dependsOn": [
+        "apps/mcp-server"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/mcp/tools/recovery-diagnostics.test.ts",
+      "owner": "apps/mcp-server",
+      "tags": [
+        "contract",
+        "unit"
       ],
       "requires": [],
       "reviewed": true,
@@ -2981,6 +3108,42 @@
       "network": "none"
     },
     {
+      "path": "tests/runtime/planning/visual-observations.test.ts",
+      "owner": "packages/runtime",
+      "tags": [
+        "unit",
+        "fast-integration"
+      ],
+      "requires": [],
+      "reviewed": true,
+      "evidence": "fixture",
+      "dependsOn": [
+        "packages/runtime",
+        "packages/testkit"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/runtime/planning/visual-review.test.ts",
+      "owner": "packages/runtime",
+      "tags": [
+        "unit"
+      ],
+      "requires": [],
+      "reviewed": true,
+      "evidence": "unit",
+      "dependsOn": [
+        "packages/runtime"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/runtime/projects/capabilities.test.ts",
       "owner": "adapters/final-cut/typescript",
       "tags": [
@@ -3584,6 +3747,23 @@
       "network": "none"
     },
     {
+      "path": "tests/tooling/benchmarks/agent-editing.test.mjs",
+      "owner": "scripts/benchmarks",
+      "reviewed": true,
+      "tags": [
+        "unit"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "scripts/benchmarks"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/tooling/benchmarks/ai-caption-quality.test.mjs",
       "owner": "scripts/benchmarks",
       "reviewed": true,
@@ -3708,6 +3888,76 @@
       "requires": [],
       "platforms": [
         "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/tooling/benchmarks/blind-edit.test.mjs",
+      "owner": "scripts/benchmarks",
+      "reviewed": true,
+      "tags": [
+        "unit"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "scripts/benchmarks"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/tooling/benchmarks/first-light.test.ts",
+      "owner": "scripts/benchmarks",
+      "reviewed": true,
+      "tags": [
+        "integration",
+        "fixture-e2e"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "scripts/benchmarks",
+        "adapters/final-cut/typescript",
+        "packages/runtime"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/tooling/benchmarks/offline-delivery.test.mjs",
+      "owner": "scripts/benchmarks",
+      "reviewed": true,
+      "tags": [
+        "integration",
+        "fixture-e2e"
+      ],
+      "evidence": "process",
+      "dependsOn": [
+        "scripts/benchmarks",
+        "adapters/final-cut/typescript",
+        "packages/runtime",
+        "apps/mcp-server",
+        "tests/research/same-account"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "expectedSkips": [
+        {
+          "name": "same-account Swift worker survives client loss without granting recovery",
+          "reason": "requires the macOS Swift and SQLite toolchain",
+          "platforms": [
+            "linux",
+            "win32"
+          ],
+          "kind": "platform"
+        }
       ],
       "network": "none"
     },
@@ -3843,6 +4093,24 @@
       "network": "none"
     },
     {
+      "path": "tests/tooling/ci/feature-parity.test.mjs",
+      "owner": "scripts",
+      "reviewed": true,
+      "tags": [
+        "unit",
+        "documentation"
+      ],
+      "evidence": "unit",
+      "dependsOn": [
+        "scripts"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/tooling/ci/filler-removal-ci.test.ts",
       "owner": "scripts",
       "tags": [
@@ -3891,6 +4159,42 @@
       "dependsOn": [
         "scripts"
       ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/tooling/ci/mcp-sync.test.mjs",
+      "owner": "scripts",
+      "reviewed": true,
+      "tags": [
+        "unit",
+        "documentation"
+      ],
+      "evidence": "unit",
+      "dependsOn": [
+        "scripts"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/tooling/ci/npm-recovery.test.mjs",
+      "owner": "scripts",
+      "reviewed": true,
+      "tags": [
+        "unit",
+        "documentation"
+      ],
+      "evidence": "unit",
+      "dependsOn": [
+        "scripts"
+      ],
+      "requires": [],
       "platforms": [
         "any"
       ],
@@ -3969,12 +4273,50 @@
       "network": "none"
     },
     {
+      "path": "tests/tooling/ci/recovery-report.test.mjs",
+      "owner": "scripts",
+      "reviewed": true,
+      "tags": [
+        "fast-integration",
+        "fixture-e2e",
+        "integration"
+      ],
+      "evidence": "static",
+      "dependsOn": [
+        "scripts"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/tooling/ci/release-gate-ci.test.ts",
       "owner": "scripts",
       "tags": [
         "fixture-e2e",
         "integration",
         "release-gate"
+      ],
+      "requires": [],
+      "reviewed": true,
+      "evidence": "static",
+      "dependsOn": [
+        "scripts"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/tooling/ci/release-draft.test.ts",
+      "owner": "scripts",
+      "tags": [
+        "fast-integration",
+        "fixture-e2e",
+        "integration"
       ],
       "requires": [],
       "reviewed": true,
@@ -4849,6 +5191,33 @@
         "packages/runtime"
       ],
       "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/workflows/rough-cut/guided-review.test.ts",
+      "owner": "apps/mcp-server",
+      "tags": [
+        "fixture-e2e",
+        "headless",
+        "integration"
+      ],
+      "requires": [
+        "ffmpeg",
+        "ffprobe"
+      ],
+      "reviewed": true,
+      "evidence": "process",
+      "dependsOn": [
+        "adapters/headless/typescript",
+        "adapters/final-cut/typescript",
+        "apps/mcp-server",
+        "packages/headless-application",
+        "packages/runtime",
+        "scripts"
+      ],
       "platforms": [
         "any"
       ],

@@ -1,7 +1,10 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite';
 import { Heading, Text, type HeadingProps } from './index';
 
+import { articleExample } from '../../../.storybook/ArticleExample';
+
 const meta = {
+  decorators: [articleExample],
   title: 'Content/Typography',
   component: Heading,
   args: { level: 2, variant: 'default', children: 'Preview an edit' },
@@ -13,17 +16,17 @@ const meta = {
     },
     variant: {
       control: 'inline-radio',
-      options: ['default', 'display'],
-      description: 'Use display for a prominent page title.',
+      options: ['default', 'title', 'display'],
+      description: 'Use title for article headings and display for the landing page.',
     },
     children: { control: 'text' },
     className: { table: { disable: true } },
   },
   parameters: {
-    layout: 'padded',
+    layout: 'fullscreen',
     docs: {
       description: {
-        component: 'Use headings to structure a page, lead text for the introduction, and body text for the details. Set the heading level independently of its visual style.',
+        component: 'Use headings to structure a page, intro for an article introduction, lead for the landing page, and body for paragraphs. Set the heading level independently of its visual style.',
       },
     },
   },
@@ -33,13 +36,13 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const DisplayAndLead: Story = {
-  name: 'Display and lead',
-  args: { level: 1, variant: 'display', children: 'Video editing with AI' },
+  name: 'Article title and introduction',
+  args: { level: 1, variant: 'title', children: 'Installation' },
   render: (args) => (
     <div style={{ display: 'grid', gap: '0.75rem', maxWidth: '48rem' }}>
       <Heading {...args} style={{ margin: 0 }} />
-      <Text variant="lead" style={{ margin: 0 }}>Preview a timeline change and verify the export.</Text>
-      <Text style={{ margin: 0 }}>Open the preview and review the proposed edit before applying it.</Text>
+      <Text variant="intro" style={{ margin: 0 }}>Connect Framekit to Codex and start editing video in a local project.</Text>
+      <Text style={{ margin: 0 }}>Open the plugin directory in Codex, install Framekit, and start a new session.</Text>
     </div>
   ),
 };

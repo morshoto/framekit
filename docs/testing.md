@@ -95,10 +95,8 @@ qa_dir=$(mktemp -d)
 pnpm run qa:observability --output "$qa_dir/report" --published 0.3.0
 ```
 
-The `Local observability` workflow runs this check on the PR head in Linux and
-attaches `report.json` and `report.md`. A macOS job runs the sandbox probe with
-the production MCP process and verifies both the denied connection and
-successful OTLP delivery through the allowed relay without needing Docker. The command pins the checkout commit, hashes the
+Run this regression locally. The command writes `report.json` and `report.md`,
+pins the checkout commit, hashes the
 packed npm candidate, and tests both through MCP stdio. Each channel uses new
 loopback ports, a disposable Compose project and isolated Framekit state.
 The OS restricts egress for the workload and its descendants, including
@@ -136,6 +134,44 @@ specific consent and target required by that runner. Standard validation does
 not launch or activate Final Cut Pro. Keep private media, raw tool output,
 credentials, local filesystem paths, and crash dumps out of committed test
 fixtures and reports.
+
+### Compare local MCP trials
+
+With Node 22, FFmpeg and FFprobe, run `pnpm run build:package` in each
+clean checkout after the frozen install. From the candidate checkout, use
+two distinct build commits and a new file outside the repository.
+
+```sh
+qa_dir=$(mktemp -d)
+node observability/local/run-trials.mjs --baseline "$BASELINE_ROOT" \
+  --candidate . --output "$qa_dir/trials.json"
+```
+
+Both builds run the same revision 1 fixtures with telemetry off. `render`
+checks a synthetic edit, decoded render and FCPXML. `deadline` gives MCP
+initialization 1 ms to exercise a timeout. Unexpected outcomes produce a
+nonzero exit after writing the local report. Elapsed milliseconds include
+startup, verification and cleanup. Peak RSS is the MCP process lifetime
+high-water mark in KiB, excluding FFmpeg. The summary takes the maximum
+across trials. If the process cannot report memory, the peak is unavailable.
+
+For local human and provider evidence, pass `--observations FILE` with a
+JSON array like the following, using the actual build commit. Each case,
+revision and commit may appear once. Unknown or duplicate trials fail.
+
+```json
+[{"caseId":"render","revision":1,"buildCommit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "firstPass":"rejected","interventions":2,
+  "usage":{"inputTokens":30,"outputTokens":10},"costUsdMicros":125}]
+```
+
+Count completion over all attempts, including failures and timeouts. Count
+first-pass approvals over reviewed trials only (`approved` or `rejected`),
+independently of technical completion. Record manual corrections per observed
+trial, including explicit zero. Use provider-reported token counts and cost
+in millionths of a US dollar. Omit unknown fields. JSON `null` means
+unavailable, including totals with any missing measurement. Keep inputs and
+reports local. No review or usage fields are sent to MCP or telemetry.
 
 ### Manual FCPXML import and export QA
 
@@ -406,8 +442,15 @@ For publisher QA, `pnpm run test:final-cut-publisher-headed --help` lists the
 approved artifact digest, verified rough-cut execution, clean candidate commit,
 new library destination, and explicit mutation consent required by the runner.
 First use `.agents/skills/verify-final-cut-native/scripts/run-headed-check.sh
-publisher` for a non-mutating console and foreground preflight. The runner
-dispatches once and requests semantic readback separately; if dispatch is
+publisher` for a non-mutating console and foreground preflight. For an approved
+empty session, set `FRAMEKIT_FINAL_CUT_E2E_EMPTY_SESSION=1` and omit the three
+baseline IDs. This requires an explicit `NO_ACTIVE_SEQUENCE` response before
+preview and again inside the publisher before dispatch. A missing timeline provider or unavailable
+timing data still blocks the run. Use a fresh library and verify the created
+project, sequence, clip order, source ranges and media through native readback.
+If recovery is required, the runner records available readback and library
+evidence, stops with NO-GO and leaves independent live inspection outstanding.
+The runner dispatches once and requests semantic readback separately; if dispatch is
 uncertain, inspect the recorded job rather than dispatching again. Its output
 keeps the issue verdict at NO-GO until the remaining identity and integrity
 evidence has been independently reviewed.
@@ -622,23 +665,41 @@ short-lived token from the workload metadata server. Do not supply a key.
 
 ## Project status automation
 
-The `Assign` workflow keeps issue `Status:` labels and Project #3's Status
+The `Project status sync` workflow keeps issue `Status:` labels and Project #3's Status
 field aligned. Issue templates apply `Status: Backlog`. Opening or reopening an issue selects
 Backlog; closing selects Done. To signal local work before opening a PR, add
 `Status: In progress`. Adding a status label selects that status and removes the previous status
 label. Removing the last status label resets it to Backlog. Manual dispatch
 backfills existing issue cards, using a single status label first or seeding a
 missing label from the board. Multiple labels are reported as conflicts.
-To retry milestone synchronization for an open, same-repository PR without
-running the issue backfill, dispatch `gh workflow run assign.yml --ref main -f
-pr_number=123`. The repair reads the current PR body and skips closed, missing,
-or fork PRs. It is an operator-triggered retry; it does not guarantee automatic
-recovery of a missed event. Repository label definitions are reconciled on
+The `Assign` workflow reconciles repository label definitions on
 changes to `.github/labels/labels.json`, by `gh workflow run
-repository-labels.yml --ref main`, and on a six-hour schedule. GitHub may delay
+assign.yml --ref main -f task=labels`, and on a six-hour schedule. GitHub may delay
 or skip scheduled runs, so the schedule is not a hard recovery deadline.
+Use `gh workflow run assign.yml --ref main -f task=blockers` for the separate
+hourly blocker check. Use `gh workflow run pj-status.yml --ref main -f source=issue`
+to backfill issue status.
 
-The `PR project status` workflow updates existing open issue cards referenced
+**PR synchronization is paused.** The manual PR job in `Project status sync`
+is disabled unless the repository variable `ENABLE_PR_PROJECT_SYNC` is set to
+`true`. Issue events use the same credential independently. A failed
+authentication check can leave the board and labels out of sync.
+
+For recovery, the administrator should verify the owner and authorization
+of `GH_TOKEN_FRAMEKIT_PJ` in Actions secrets. It needs read access to PRs,
+checks and commit statuses, issue label updates in this repository, and read
+and write access to the owner's Project 3. Replace an invalid token through
+the secret settings. Never print the token or retry an authentication failure.
+HTTP 401 alone does not identify why authentication failed.
+
+Once access is restored, set `ENABLE_PR_PROJECT_SYNC=true` and run
+`gh workflow run pj-status.yml --ref main -f source=pull-request` for a full reconciliation.
+Compare linked issues' labels and Project Status with current PR state.
+If a write was uncertain, read back before any further action. Restore the
+automatic triggers in a reviewed change only after the full run succeeds.
+Verify a PR event and a scheduled full run, including linked issue readback.
+
+The PR job updates existing open issue cards referenced
 in a PR body (`Refs #123`, closing keywords, same-repository qualified references
 or issue URLs), as well as GitHub's linked closing issues:
 
@@ -656,8 +717,8 @@ PR cards and other repositories are excluded. With no open related PR, the
 existing issue status remains unchanged; merging a PR does not close an issue
 unless GitHub's normal closing-link behavior does so.
 
-PR, review, CI-completion, commit-status, and `main` push events trigger a
-refresh. Attributable PR, review, CI-completion, and commit-status events run
+The following describes automatic mode after trigger restoration. PR, review,
+CI-completion, commit-status and `main` push events trigger a refresh. Attributable PR, review, CI-completion, and commit-status events run
 targeted reconciliation only after verifying that the immediately preceding
 workflow run completed successfully; they load a lightweight open-PR link index
 to resolve all competing PRs for the affected issues (including previously
@@ -676,9 +737,8 @@ instead of replaying the triggering event. The workflow checks out only the
 default branch with read-only `contents` and `actions` token permissions and
 runs without installing PR dependencies.
 
-Both workflows require the `GH_TOKEN_FRAMEKIT_PRJ` repository secret with access
-to read PRs, checks, and projects and to update issue labels and Project #3.
-A missing secret produces a warning and skips synchronization. Moving a card
+A missing secret fails the enabled PR job. The issue sync job
+warns and skips synchronization when the secret is absent. Moving a card
 on the board does not itself update its label. Automatic PR reconciliation can
 replace a manually chosen status while a related PR remains open.
 
@@ -701,6 +761,35 @@ pull request, workflow run, or release. Detailed QA transcripts, one-time
 plans, and ephemeral run logs do not belong in the maintained `docs/` tree.
 
 ## Focused validation commands
+
+### First Light offline delivery
+
+Run the delivery matrix and its independent isolation controls from the repository root.
+
+```sh
+pnpm test --file tests/tooling/benchmarks/offline-delivery.test.mjs
+node --test tests/research/same-account/*.test.mjs
+```
+
+Each delivery case uses an isolated temporary store and synthetic source metadata.
+The test prints the expected phase, claim count, document opens, verification
+attempts and next action in that order, followed by the observed fields and
+integrity checks. The XML comparator checks the cut independently of the
+destination validator. The pinned XML and manifest hashes in the research
+fixture require separate review if the compiler changes. DTD conformance is
+a separate check using a locally available Final Cut 1.11 DTD.
+
+The test application inspects saved status before evaluating a new request.
+It can finish locally when isolation is unavailable. Only the fake receiver
+can consume a simulated approval. Its journal protects cooperating writers
+sharing one trusted directory. A crash after claim can leave zero opens and
+an unknown outcome. Inspect that attempt without repeating the import.
+The unprotected control demonstrates that a legacy writer or accepted
+delegate can still act outside the journal. The protected model assumes
+continuous mediation of document and focus effects.
+
+This benchmark cannot clear historical reservations, establish macOS
+enforcement or prove installed MCP delivery, playback or editability.
 
 ### Analysis provider preflight
 
@@ -934,7 +1023,7 @@ any recovery. This mutex is separate from native reservations.
 
 ### CodeQL baselines for stacked pull requests
 
-The JavaScript CodeQL policy requires an analysis of the exact base branch commit. Security scans pushes to branches for this baseline; full validation and Swift scanning remain limited to main on push. Existing branches must first contain this workflow change and receive a push, or run the Security workflow manually on that branch. If the child PR scan finishes before its base scan, rerun the child's CodeQL workflow after the base scan completes. Missing or stale baseline evidence fails the policy closed. The trusted policy is loaded from the default branch, so changes to it take effect only after merging.
+The JavaScript CodeQL policy requires an analysis of the exact base branch commit. Security scans pushes to branches for this baseline; full validation and Swift scanning remain limited to main on push. Existing branches must first contain this workflow change and receive a push, or run **Security and integration checks** manually on that branch. If the child PR scan finishes before its base scan, rerun the child's CodeQL workflow after the base scan completes. Missing or stale baseline evidence fails the policy closed. The trusted policy is loaded from the default branch, so changes to it take effect only after merging.
 
 ### Pinned editorial speech subset
 
@@ -992,6 +1081,54 @@ To combine multiple local runs before voting, run
 `node "$bench/paired-review.mjs" NEW_REVIEW RUN1/review-cases.json RUN2/review-cases.json`
 with unique case IDs. That creates a new randomization and requires new ballots.
 
+### Natural speech and paced joins
+
+Use `scripts/benchmarks/ai-editing/natural-pacing.json` for complete English and
+Japanese read sentences, interrupted phrases, quiet speech, a filler, an AMI
+sigh and alternate takes. It supplements `paired-cases.json` and the synthetic
+take controls. The sources, timing windows, retained phrases and tolerances
+are fixed before running. Speech and VAD observations are scripted. These
+tests assess decisions and rendered sound with supplied timings. Recognition,
+spontaneous intent and human preference require separate evidence.
+
+Obtain the two pinned Prosodic ABX Parquet files and the AMI meeting WAV using
+the URLs and CC BY 4.0 attribution in the manifest. The preparation command
+needs Python 3.11+ with PyArrow. It verifies file digests and extracts only
+selected recordings. In `readers-en` and `readers-ja`, the original alone
+uses a synthesized macOS cue between two natural readings. Both edited
+alternatives exclude the cue. The decoded cue hashes are pinned.
+Keep the generated audio, assigned key and votes local.
+
+```sh
+bench=scripts/benchmarks/ai-editing
+python3 "$bench/prepare-natural-pacing.py" ENGLISH.parquet JAPANESE.parquet EN2002a.wav NEW_WAV_DIR
+say -v Samantha -r 190 -o NEW_WAV_DIR/cue-en.aiff 'Retake.'
+say -v Kyoko -r 190 -o NEW_WAV_DIR/cue-ja.aiff 'やり直し。'
+node "$bench/run-natural-pacing.mjs" INSTALLED_032 INSTALLED_CANDIDATE NEW_WAV_DIR NEW_RUN
+node "$bench/paired-review.mjs" NEW_REVIEW NEW_RUN/review-cases.json
+node "$bench/paired-review.mjs" --score NEW_REVIEW BALLOT.json
+```
+
+Use installed CLI entry points, FFmpeg and FFprobe. `protocol.json` identifies
+the builds and provider. `measurements.json` keeps the untreated v0.3.2 output
+and both candidate edits. Each selected join is checked against decoded
+samples, frame timestamps, expected word order and protected intervals.
+The breath, deliberately repeated sentence and embedded music controls keep
+their take-only timing. A long pause within an asserted
+word cannot be assumed safe to cut. The review copies decode to the same PCM
+as the corresponding renders.
+
+Open `NEW_REVIEW/index.html` offline. Keep the assignment key separate by
+copying only the HTML and numbered media to the listener's directory.
+The page stores partial drafts in browser storage when available. Export
+a JSON file before changing devices or clearing storage. Use Resume to import
+the same package's file. A conflicting import leaves existing answers intact.
+A case may be skipped entirely. Finish all started ratings and add a reason
+before export. The scorer reports intelligibility, rhythm and preference
+separately. Alternate takes are identified by the selected action. An
+unanswered, uncertain or disputed dimension keeps review open. A recorded
+preference alone does not confer acceptance.
+
 ### Exploratory transcription screening
 
 For the exploratory, non-held-out AMI windows in
@@ -1018,7 +1155,7 @@ local audio and transcripts and should not be committed.
 
 ## Packaged runtime performance
 
-Use the **Packaged runtime benchmark** workflow for a report on one hosted runner, or run the same comparison locally with Node.js, npm, FFmpeg, ffprobe and `ps`. Use separate directories for the baseline and candidate tarballs.
+Run **Runtime benchmark** manually with `gh workflow run benchmark.yml --ref main -f baseline=0.3.0` for a report on one hosted runner, or run the same comparison locally with Node.js, npm, FFmpeg, ffprobe and `ps`. Use separate directories for the baseline and candidate tarballs.
 
 ```sh
 benchmark=$(mktemp -d)
@@ -1079,6 +1216,20 @@ missing-media handling, and zero invalid, prohibited or Native choices,
 unauthorized mutations and Native connections. Report the raw counts and
 calls per completed task alongside rates. Without matched traces, report
 agent accuracy and completion as unmeasured.
+
+To rescore a saved run without a model, use
+`pnpm exec tsx scripts/evaluation/run-discovery.ts replay SESSION_DIR`.
+The folder contains `baseline.json` and `candidate.json` as above,
+`protocol.json` with matching `settings`, `identity` (both commits in order)
+and `thresholds`, and one `<side>-<task>.json` per session. Each session
+contains the matching `trial` and a `proof` object with `bytes` (ordered
+fixture SHA-256 hex digests), `connections` (count of calls with Native
+connections), and ordered `evidence` entries with `tool`, `valid` and
+`dispatched`. Keep manually assisted sessions separate. The scorer reports
+successful paths without extra calls as `unaided` and other completed paths
+as `recovered`. Blocked or invalid calls remain in the counts. A failed
+candidate gate prints the complete report and exits nonzero. Missing or
+inconsistent session evidence prevents scoring.
 
 ### Reviewed FCPXML occurrence mapping
 

@@ -144,16 +144,23 @@ export async function checkQuietCut(
 ): Promise<SpeechCutRefinement> {
   if (!result.adjusted) return result;
   const { adjusted, ...base } = result;
+  const check = await checkQuietRange(adjusted, mapping, source, read);
+  return check.reason ? { ...base, status:"review-required", ...check, reason:check.reason } : { ...result, acoustic:check.acoustic };
+}
+
+export async function checkQuietRange(
+  adjusted: TimeRange, mapping: SpeechOccurrenceMapping, source: MediaSourceIdentity, read?: MusicLevelReader,
+) {
   const duration = adjusted.end-adjusted.start;
   const start = mapping.sourceRange.start + (adjusted.start-mapping.sequenceRange.start);
   const signal = await read?.({source:structuredClone(source), role:"dialogue", preserveChannels:true, start, duration, windows:[{ start:0,end:duration }]});
   if (!signal || !Number.isFinite(signal.peak) || signal.peak < 0 || !Number.isFinite(signal.rms)
     || signal.rms < 0 || signal.rms > signal.peak) {
-    return { ...base, status:"review-required", reason:"Source-bound acoustic evidence is unavailable. Check the proposed gap manually." };
+    return { reason:"Source-bound acoustic evidence is unavailable. Check the proposed gap manually." };
   }
   const acoustic = { peak:signal.peak, rms:signal.rms, maxPeakDbfs:-45 };
   if (signal.peak > 10 ** (acoustic.maxPeakDbfs / 20)) {
-    return { ...base, acoustic, status:"review-required", reason:"Decoded sound exceeds the quiet-gap ceiling. Check for breaths, soft speech or music." };
+    return { acoustic, reason:"Decoded sound exceeds the quiet-gap ceiling. Check for breaths, soft speech or music." };
   }
-  return { ...result, acoustic };
+  return { acoustic };
 }

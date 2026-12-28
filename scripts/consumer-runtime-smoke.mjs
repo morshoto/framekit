@@ -139,7 +139,21 @@ const transport = new StdioClientTransport({
 const client = new Client({ name: "consumer-runtime-smoke", version: "1.0.0" });
 try {
   await client.connect(transport);
+  assert.match(client.getInstructions(), /connection\.delivery/);
   const result = await client.listTools();
+  const delivery = result.tools.find(tool => tool.name === "connection.delivery");
+  assert.ok(delivery);
+  for (const args of delivery.inputSchema.examples) {
+    const response = await client.callTool({ name: delivery.name, arguments: args });
+    assert.ok(!response.isError);
+    const decision = JSON.parse(response.content[0].text);
+    assert.equal(decision.advisory, true);
+    if (args.destination) assert.equal(decision.destination, args.destination);
+    if (args.remember) {
+      const saved = await client.callTool({ name: delivery.name, arguments: {} });
+      assert.equal(JSON.parse(saved.content[0].text).origin, "saved");
+    }
+  }
   assert.ok(result.tools.some((tool) => tool.name === "connection.status"));
 } finally {
   await client.close();

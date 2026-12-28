@@ -18,3 +18,7 @@ export declare function verifyAcceptanceFixture(snapshot: any): void;
 export declare function verifyPublisherPreflight(editor: any, expectedCommit: string): void;
 export declare function buildPublisherEvidence(input: any): any;
 export declare function verifyBaselineTarget(live: any, expected: { projectId: string; sequenceId: string; revisionId: string }): void;
+export declare function readPublisherBaseline(
+  call: (name: string) => Promise<unknown>,
+  expected: { empty: true } | { projectId: string; sequenceId: string; revisionId: string },
+): Promise<unknown>;

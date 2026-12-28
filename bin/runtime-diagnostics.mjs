@@ -65,23 +65,53 @@ function stopProbeGroup(pid) {
   }
 }
 
-async function executable(command, signal) {
+export const supportedMediaMajors = Object.freeze([8, 9]);
+
+function mediaPair(encoder, probe) {
+  const policy = { architecture: process.arch, platform: process.platform, supportedMajors: supportedMediaMajors };
+  const fail = (code, remedy) => ({ ...check("media-tool-pair", true, "fail", code, remedy), ...policy });
+  if (encoder.outcome !== "OK" || probe.outcome !== "OK") {
+    return fail("MEDIA_TOOL_PAIR_UNAVAILABLE", "Resolve the individual media tool failures and rerun this check.");
+  }
+  if (!encoder.version || !probe.version) {
+    return fail("MEDIA_TOOL_VERSION_UNKNOWN", "Use release builds that identify themselves with ffmpeg -version and ffprobe -version.");
+  }
+  if (encoder.version !== probe.version) {
+    return fail("MEDIA_TOOL_VERSION_MISMATCH", "Select ffmpeg and ffprobe from the same release. Check both overrides and the client PATH.");
+  }
+  if (!supportedMediaMajors.includes(Number(encoder.version.split(".")[0]))) {
+    return fail("MEDIA_TOOL_VERSION_UNSUPPORTED", `Use a matching FFmpeg release in ${supportedMediaMajors.map(n => n + ".x").join(" or ")}.`);
+  }
+  return { ...check("media-tool-pair", true, "pass", "MEDIA_TOOL_PAIR_OK"), ...policy };
+}
+
+async function executable(name, signal) {
+  const override = process.env[name.toUpperCase() + "_BIN"];
+  const command = override ?? name;
+  const lookup = override === undefined ? "PATH" : "override";
   // Windows cannot contain a detached wrapper's descendants with POSIX process groups.
   if (process.platform === "win32") {
     const result = await discoverExecutable(command);
-    return result === "FOUND" ? "DISCOVERED" : result;
+    return { lookup, outcome: result === "FOUND" ? "DISCOVERED" : result };
   }
   return new Promise((finish) => {
-    // Discard both streams so a faulty executable cannot expose paths or fill a buffer.
-    const child = spawn(command, ["-version"], { detached: true, stdio: "ignore", windowsHide: true });
+    // Drain stdout without retaining build options, paths or arbitrary diagnostics.
+    const child = spawn(command, ["-version"], { detached: true, stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
+    let prefix = "";
+    child.stdout.on("data", chunk => {
+      if (prefix.length < 256) prefix += chunk.subarray(0, 256 - prefix.length).toString("latin1");
+    });
     const stop = () => {
       if (!child.pid || !stopProbeGroup(child.pid)) child.kill("SIGKILL");
+      child.stdout.destroy();
       child.unref();
     };
     const complete = (outcome) => {
       clearTimeout(timer);
       signal.removeEventListener("abort", onAbort);
-      finish(outcome);
+      const match = /^(ffmpeg|ffprobe) version (\d{1,3}\.\d{1,3}(?:\.\d{1,3})?)(?:-[A-Za-z0-9.+~_-]+)?(?:\s|$)/.exec(prefix);
+      const version = outcome === "OK" && match?.[1] === name ? match[2] : undefined;
+      finish({ outcome, lookup, version });
     };
     const onAbort = () => {
       complete("UNAVAILABLE");
@@ -91,15 +121,18 @@ async function executable(command, signal) {
       complete("TIMEOUT");
       stop();
     }, 1_500);
-    child.once("error", () => complete("UNAVAILABLE"));
-    child.once("exit", (status) => {
+    child.once("error", error => complete(["EACCES", "EPERM"].includes(error.code) ? "PERMISSION_DENIED" : "UNAVAILABLE"));
+    let leftChildren = false;
+    child.once("exit", () => {
       // A successful executable must finish its work within the probe lifetime.
-      const leftChildren = child.pid && stopProbeGroup(child.pid);
+      leftChildren = child.pid && stopProbeGroup(child.pid);
+    });
+    child.once("close", status => {
       complete(status === 0 && !leftChildren ? "OK" : "UNAVAILABLE");
     });
     signal.addEventListener("abort", onAbort, { once: true });
     if (signal.aborted) onAbort();
-  }).catch(() => "UNAVAILABLE");
+  }).catch(() => ({ lookup, outcome: "UNAVAILABLE" }));
 }
 
 async function boundedJson(path, maximum) {
@@ -232,13 +265,36 @@ export async function runRuntimeDoctor(args) {
   process.once("SIGINT", interrupt);
   const { signal } = cancellation;
   const [runtime, state, ffmpeg, ffprobe, editor] = await Promise.all([
-    runtimeReady(manifest), stateDirectoryReady(), executable(process.env.FFMPEG_BIN ?? "ffmpeg", signal),
-    executable(process.env.FFPROBE_BIN ?? "ffprobe", signal), finalCutCheck(),
+    runtimeReady(manifest), stateDirectoryReady(), executable("ffmpeg", signal),
+    executable("ffprobe", signal), finalCutCheck(),
   ]).finally(() => {
     process.off("SIGTERM", terminate);
     process.off("SIGINT", interrupt);
   });
   if (signal.aborted) return signal.reason;
+  const readiness = { noise: "implementation_unavailable" };
+  const providerChecks = await Promise.all(analyzers.map(async kind => {
+    const key = kind.toLowerCase();
+    const variable = `FRAMEKIT_${kind}_ANALYZER`;
+    const command = process.env[variable];
+    if (!command) {
+      readiness[key] = "unconfigured";
+      return check(`${key}-analyzer`, false, "unavailable", "ANALYZER_NOT_CONFIGURED", `Set ${variable} if you need this optional provider.`);
+    }
+    // Discovery only. A configured executable does not prove model or stream availability.
+    const discovery = await discoverExecutable(command);
+    if (discovery === "DISCOVERY_LIMIT") {
+      readiness[key] = "discovery_limit";
+      return check(`${key}-analyzer`, false, "unavailable", "ANALYZER_DISCOVERY_LIMIT",
+        `Set ${variable} to an absolute executable path or move its directory earlier on PATH.`);
+    }
+    if (discovery !== "FOUND") {
+      readiness[key] = "dependency_missing";
+      return check(`${key}-analyzer`, false, "unavailable", "ANALYZER_DEPENDENCY_MISSING", `Check the executable configured by ${variable}.`);
+    }
+    readiness[key] = "configured";
+    return check(`${key}-analyzer`, false, "unavailable", "ANALYZER_READINESS_UNCHECKED", "Check provider readiness separately using the analyzer setup guide.");
+  }));
   const checks = [
     runtime ? check("runtime", true, "pass", "RUNTIME_OK")
       : check("runtime", true, "fail", "RUNTIME_INCOMPLETE", "Reinstall the Framekit npm package with its runtime dependencies."),
@@ -246,28 +302,32 @@ export async function runRuntimeDoctor(args) {
       : check("node", true, "fail", "NODE_UNSUPPORTED", minimum ? `Install Node.js ${minimum[1]} or newer.` : "Check the Node.js requirement for this Framekit release."),
     state ? check("state-directory", true, "pass", "STATE_DIRECTORY_OK")
       : check("state-directory", true, "fail", "STATE_DIRECTORY_UNAVAILABLE", "Set FRAMEKIT_STATE_DIR to a writable directory or a path under a writable parent."),
-    ...[["ffmpeg", ffmpeg], ["ffprobe", ffprobe]].map(([name, outcome]) => {
+    ...[["ffmpeg", ffmpeg], ["ffprobe", ffprobe]].map(([name, { outcome, lookup, version }]) => {
       const passed = outcome === "OK" || outcome === "DISCOVERED";
-      const remedy = `Install FFmpeg and check ${name} on PATH or ${name.toUpperCase()}_BIN.`;
-      return check(name, true, passed ? "pass" : outcome === "DISCOVERY_LIMIT" ? "unavailable" : "fail",
-        `${name.toUpperCase()}_${outcome}`, passed ? undefined : remedy);
+      const remedy = outcome === "PERMISSION_DENIED"
+        ? `Check execute permission for ${name} and its parent directories. Reinstall from a trusted source if blocked.`
+        : `Install FFmpeg and check ${name} on the client PATH or ${name.toUpperCase()}_BIN.`;
+      return { ...check(name, true, passed ? "pass" : outcome === "DISCOVERY_LIMIT" ? "unavailable" : "fail",
+        `${name.toUpperCase()}_${outcome}`, passed ? undefined : remedy), lookup, version };
     }),
+    ...(process.platform === "win32" ? [] : [mediaPair(ffmpeg, ffprobe)]),
     editor,
-    ...analyzers.map((kind) => {
-      const variable = `FRAMEKIT_${kind}_ANALYZER`;
-      return process.env[variable]?.trim()
-        ? check(`${kind.toLowerCase()}-analyzer`, false, "unavailable", "ANALYZER_READINESS_UNCHECKED", "Check provider readiness separately using the analyzer setup guide.")
-        : check(`${kind.toLowerCase()}-analyzer`, false, "unavailable", "ANALYZER_NOT_CONFIGURED", `Set ${variable} if you need this optional provider.`);
-    }),
+    ...providerChecks,
+    check("noise-analyzer", false, "unavailable", "ANALYZER_IMPLEMENTATION_UNAVAILABLE", "No production noise analyzer is installed."),
   ];
   const ready = checks.every(({ required, status }) => !required || status === "pass");
-  const report = { schemaVersion: 1, ready, checks, troubleshooting };
+  const requirements = {
+    silentVisual: ["visual"], transcription: ["speech"], loudness: ["audio"],
+    noiseReduction: ["noise"], semanticTags: ["metadata"],
+  };
+  const report = { schemaVersion: 1, ready, checks, troubleshooting, requirements, readiness };
   if (args[0] === "--json") {
     process.stdout.write(`${JSON.stringify(report)}\n`);
   } else {
-    const lines = checks.map(({ id, required, status, code, remedy }) =>
-      `${id} (${required ? "required" : "optional"}): ${status} [${code}]${remedy ? ` ${remedy}` : ""}`);
-    process.stdout.write([`Framekit runtime: ${ready ? "ready" : "needs attention"}`, ...lines, troubleshooting, ""].join("\n"));
+    const lines = checks.map(({ id, required, status, code, remedy, lookup, version }) =>
+      [`${id} (${required ? "required" : "optional"}): ${status} [${code}]`, lookup, version, remedy].filter(Boolean).join(" "));
+    const tasks = Object.entries(requirements).map(([task, needs]) => `${task} requires ${needs.join(", ")}`);
+    process.stdout.write([`Framekit runtime: ${ready ? "ready" : "needs attention"}`, ...lines, ...tasks, troubleshooting, ""].join("\n"));
   }
   return ready ? 0 : 1;
 }

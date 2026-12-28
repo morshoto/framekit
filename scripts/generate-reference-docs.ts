@@ -1,3 +1,5 @@
+import { diagnoseRecovery } from "../apps/mcp-server/src/tools/recovery-diagnostics.js";
+import { deliveryGuidance } from "../apps/mcp-server/src/tools/delivery-guidance.js";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -6,6 +8,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { AgentVideoRuntime } from "@framekit/runtime";
 import { InMemoryEditorAdapter } from "@framekit/testkit";
+import { jobCapability, summarizeReadiness } from "../apps/mcp-server/src/fresh-project-readiness.js";
+import { localSteps } from "../apps/mcp-server/src/workflow-capabilities.js";
 import { createMcpServer } from "../apps/mcp-server/src/server.js";
 import { CLI_CODEX_REGISTRATION, CLI_COMMANDS, type CliCommandDefinition } from "../apps/cli/src/main.js";
 
@@ -183,7 +187,35 @@ function sampleValueForSchema(name: string, schema: Record<string, unknown> | un
   }
 }
 
+/** Expand local Zod definitions for examples and include fields from every input form. */
+export function documentedInput(schema: Record<string, unknown>): Record<string, unknown> {
+  if (!schema.$defs) {
+    const choices = schema.anyOf as { required?: string[] }[] | undefined;
+    if (!choices?.length || schema.required) return schema;
+    const shared = choices[0]?.required?.filter(key => choices.every(choice => choice.required?.includes(key)));
+    return { ...schema, required: shared ?? [] };
+  }
+  const { $defs, ...body } = schema;
+  const definitions = $defs as Record<string, Record<string, unknown>>;
+  function expand(node: unknown, seen = new Set<string>()): unknown {
+    if (Array.isArray(node)) return node.map(child => expand(child, seen));
+    if (!node || typeof node !== "object") return node;
+    const { $ref, ...rest } = node as Record<string, unknown>;
+    if (typeof $ref === "string" && $ref.startsWith("#/$defs/") && !seen.has($ref)) {
+      const key = $ref.slice(8);
+      if (!Object.hasOwn(definitions, key)) throw new Error("Missing local schema definition");
+      return expand({ ...definitions[key], ...rest }, new Set([...seen, $ref]));
+    }
+    return Object.fromEntries(Object.entries(rest).map(([name, value]) => [name, expand(value, seen)]));
+  }
+  const result = expand(body) as Record<string, unknown>;
+  const choices = result.anyOf as { required?: string[]; properties?: Record<string, unknown> }[] | undefined;
+  if (choices) result.properties = Object.assign({}, ...choices.map(choice => choice.properties), result.properties);
+  return result;
+}
+
 export function extractInputParameters(inputSchema: Record<string, unknown>): InputParameterDoc[] {
+  inputSchema = documentedInput(inputSchema);
   const properties = (inputSchema?.properties ?? {}) as Record<string, Record<string, unknown>>;
   const requiredSet = new Set(
     Array.isArray(inputSchema?.required)
@@ -202,11 +234,15 @@ export function extractInputParameters(inputSchema: Record<string, unknown>): In
 }
 
 export function buildExampleCall(tool: McpToolDocDefinition): { tool: string; arguments: Record<string, unknown> } {
-  const properties = (tool.inputSchema?.properties ?? {}) as Record<string, Record<string, unknown>>;
-  const required = Array.isArray(tool.inputSchema?.required)
-    ? tool.inputSchema.required.filter((entry): entry is string => typeof entry === "string")
-    : [];
-
+  const schema = documentedInput(tool.inputSchema);
+  const example = Array.isArray(schema.examples) ? schema.examples[0] : undefined;
+  if (example && typeof example === "object" && !Array.isArray(example)) {
+    return { tool: tool.name, arguments: structuredClone(example) };
+  }
+  const preferred = (schema.anyOf as Record<string, unknown>[] | undefined)?.[0];
+  const properties = (preferred?.properties ?? schema.properties ?? {}) as Record<string, Record<string, unknown>>;
+  const fields = preferred?.required ?? schema.required;
+  const required = Array.isArray(fields) ? fields.filter((key): key is string => typeof key === "string") : [];
   const args: Record<string, unknown> = {};
   for (const key of required) {
     args[key] = sampleValueForSchema(key, properties[key], 0);
@@ -264,6 +300,30 @@ export async function extractMcpToolDefinitions(): Promise<McpToolDocDefinition[
     await client.close();
     await server.close();
   }
+}
+
+// Controlled evidence only. Documentation generation must never inspect a workstation.
+function workflowExamples() {
+  return (["disconnected", "partial", "ready"] as const).map(scenario => {
+    const connected = scenario !== "disconnected";
+    const ready = scenario === "ready";
+    const local = connected ? {
+      search: localSteps.projectSearch, planning: localSteps.usableShots,
+      render: localSteps.renderPreflight, xmlGeneration: localSteps.compiled, xmlValidation: localSteps.localXmlReadback,
+    } : {
+      search: localSteps.projectRequired, planning: localSteps.projectRequired,
+      render: localSteps.projectRequired, xmlGeneration: localSteps.projectRequired, xmlValidation: localSteps.artifactRequired,
+    };
+    const observed = connected ? "ready" : "unknown";
+    const { workflowCapabilities } = summarizeReadiness({
+      retainedOperation: "ready", console: observed, nativeWrites: connected ? "ready" : "blocked",
+      liveProvider: connected ? "ready" : "blocked", loadedBuild: observed, targetBinding: connected ? "ready" : "blocked",
+      destination: ready ? "ready" : "unknown", automation: observed, accessibility: observed, catalog: observed,
+      baseline: connected ? "active" : "unknown",
+    }, local, { editor: connected, editProbe: observed, recovery: true,
+      jobInspection: jobCapability(!connected ? "unavailable" : ready ? "cached" : "unspecified") });
+    return { scenario, workflowCapabilities };
+  });
 }
 
 export function renderMcpToolsMdx(tools: readonly McpToolDocDefinition[], locale: DocsLocale): string {
@@ -345,6 +405,55 @@ export function renderMcpToolsMdx(tools: readonly McpToolDocDefinition[], locale
       lines.push("```json");
       lines.push(JSON.stringify(example, null, 2));
       lines.push("```");
+      if (tool.name === "connection.delivery") {
+        lines.push("", isJa
+          ? "新規の納品先を接続前に確認します。明示した指定、プロジェクト設定、セッション中の選択、保存済みの設定、検出結果の順に優先します。以下は保存、一時的な変更、リセットの各例です。起動や読み込みには別途承認が必要です。"
+          : "Inspect before connecting for new deliveries. Explicit requests override the supplied project setting, then session, saved preference and detection. These calls remember a choice, override it once and reset it. Launch and import require separate approval.");
+        for (const args of (tool.inputSchema.examples as unknown[]).slice(1)) {
+          lines.push("", "```json", JSON.stringify({ tool: tool.name, arguments: args }, null, 2), "```");
+        }
+      }
+      if (tool.name === "editor.native.recovery.evidence.inspect") {
+        const historical = diagnoseRecovery({
+          search: { fingerprint: "sample-search", observation: "preboot-no-query" },
+          publish: { fingerprint: "sample-publish", job: "matched-active-sequence-failure" },
+          local: { edit: "ready", retrieve: "ready", xmlGeneration: "ready" },
+          console: "locked", build: "aligned",
+        });
+        const pending = diagnoseRecovery({
+          build: "aligned", console: "unlocked", owner: "current",
+          jobId: "job", operationId: "operation", attemptId: "attempt",
+          attempt: { jobId: "job", operationId: "operation", attemptId: "attempt", phase: "verification-pending",
+            acknowledgment: "acknowledged", dispatchCertainty: "acknowledged", verification: "pending",
+            retryScope: "observation-only", nextAction: "confirm-verification" },
+        });
+        lines.push("", isJa
+          ? "開発中の診断例です。現在のツールはこのメタデータを返しません。過去の記録と、別のジョブで承認後に読み戻しだけが可能な例を示します。どちらもインポートを許可しません。"
+          : "Offline diagnostics under development. Installed tools do not emit this metadata yet. These examples show retained history and a separate job eligible for approved readback only. Neither authorizes import.");
+        for (const report of [historical, pending]) {
+          lines.push("", "```json", JSON.stringify({ _meta: { "framekit/recoveryDiagnostics": report } }, null, 2), "```");
+        }
+      }
+      if (tool.name === "artifact.publish.execute") {
+        const jobId = "publish-job-example";
+        const examples = [
+          deliveryGuidance({ jobId, state: "awaiting-final-cut", nextAction: "retry", retryable: true,
+            reconciliation: { outcome: "pre-dispatch-rejected" } }),
+          deliveryGuidance({ jobId, state: "verification-pending", nextAction: "inspect" }, "FINAL_CUT_IMPORT_BLOCKED"),
+          deliveryGuidance({ jobId, delivery: { status: "dispatched" }, nextAction: "inspect" }, "FINAL_CUT_PUBLISH_OPEN_TIMEOUT"),
+          deliveryGuidance({ jobId, delivery: { status: "dispatched" }, state: "verification-pending", nextAction: "confirm-verification" }),
+        ];
+        lines.push("", isJa
+          ? "配信時の応答メタデータの例です。再試行には前提条件の再確認と新たな承認が必要です。送信が不明または受理済みの場合は再インポートせず、状態を確認してください。confirm-verification の場合のみ、別途承認を得て同じジョブの読み戻しを行えます。"
+          : "Redacted delivery metadata examples. Recheck all prerequisites and obtain fresh approval before a corrected retry. If dispatch is unknown or acknowledged, inspect status without importing again. Only confirm-verification permits separately approved readback of the same job.",
+          "", "```json", JSON.stringify(examples.map(value => ({ _meta: { "framekit/delivery": value } })), null, 2), "```");
+      }
+      if (tool.name === "editor.native.handoff.readiness") {
+        lines.push("", isJa
+          ? "両方のツールに `workflow: {}` を渡すと、操作ごとの見通しを確認できます。`connection.status` では `nativeHandoffReadiness` の中に結果が入ります。以下は接続なし、一部の条件が未確認、準備完了の応答例です。import は新規プロジェクトの前提条件のみを示します。XML はローカルで読み戻します。実行には別途承認が必要です。"
+          : "Pass `workflow: {}` to either readiness tool to discover prerequisites. In `connection.status`, look inside `nativeHandoffReadiness`. These response excerpts show disconnected, partial and ready fixtures. Import covers fresh-project prerequisites. XML validation checks local readback. Approval and execution checks remain separate.");
+        for (const example of workflowExamples()) lines.push("", "```json", JSON.stringify(example, null, 2), "```");
+      }
     }
   }
 

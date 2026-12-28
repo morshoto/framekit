@@ -1,8 +1,10 @@
 {
+  "mcpName": "io.github.morshoto/framekit",
   "name": "@morshoto/framekit",
-  "version": "0.3.2",
+  "version": "0.3.4",
   "packageManager": "pnpm@12.18.0",
   "private": false,
+  "license": "AGPL-3.0-only",
   "type": "module",
   "description": "Agentic video editing runtime and MCP server for Final Cut Pro",
   "repository": {
@@ -11,7 +13,8 @@
   },
   "files": [
     "bin",
-    "dist-package"
+    "dist-package",
+    "NOTICE"
   ],
   "bin": {
     "framekit": "./bin/framekit.mjs"
@@ -28,7 +31,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "build:package": "tsc -p tsconfig.package.json && tsc-alias -p tsconfig.package.json && node scripts/build/copy-package-runtime-assets.mjs && tsx scripts/write-package-build-identity.ts",
+    "build:package": "tsc -p tsconfig.package.json && tsc-alias -p tsconfig.package.json && tsx scripts/write-package-build-identity.ts && node scripts/build/copy-package-runtime-assets.mjs",
     "test": "node scripts/run-tests-with-isolated-home.mjs",
     "test:fast": "node scripts/run-tests-with-isolated-home.mjs fast",
     "test:unit": "node scripts/run-tests-with-isolated-home.mjs unit",
@@ -115,6 +118,7 @@
     "@openai/codex": "0.172.0",
     "@types/fontkit": "2.0.9",
     "@types/node": "24.19.4",
+    "ajv": "8.20.0",
     "c8": "12.0.0",
     "esbuild": "0.28.2",
     "js-yaml": "4.3.2",

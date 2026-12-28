@@ -6,7 +6,7 @@ const meta = {
   component: Text,
   args: { variant: 'body', children: 'Review the proposed edit before applying it.' },
   argTypes: {
-    variant: { control: 'inline-radio', options: ['body', 'lead'] },
+    variant: { control: 'inline-radio', options: ['body', 'intro', 'lead'] },
     children: { control: 'text' },
     className: { table: { disable: true } },
   },
@@ -14,7 +14,7 @@ const meta = {
     layout: 'padded',
     docs: {
       description: {
-        component: 'Use body text for regular paragraphs and lead text for the introduction to a page.',
+        component: 'Use body text for paragraphs, intro for an article introduction, and lead for the landing page.',
       },
     },
   },
@@ -24,6 +24,10 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Body: Story = {};
+
+export const Intro: Story = {
+  args: { variant: 'intro', children: 'Connect Framekit to Codex and start editing video in a local project.' },
+};
 
 export const Lead: Story = {
   args: { variant: 'lead', children: 'Preview a timeline change and verify the export.' },

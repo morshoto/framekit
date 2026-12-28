@@ -1,10 +1,13 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite';
 import { GitHubStarCta } from './index';
 
+import { articleExample } from '../../../.storybook/ArticleExample';
+
 const meta = {
+  decorators: [articleExample],
   title: 'Controls/GitHub star',
   component: GitHubStarCta,
-  parameters: { docs: { description: { component: 'Link readers to the Framekit repository. Use the compact placements in the site header and footer, and the explanatory placement below an article.' } } },
+  parameters: { layout: 'fullscreen', docs: { description: { component: 'Link readers to the Framekit repository. Use the compact placements in the site header and footer, and the quieter article link beneath the page navigation.' } } },
   args: {
     locale: 'en',
     placement: 'article',

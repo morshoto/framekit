@@ -18,7 +18,7 @@ const pages: Page[] = [
   } },
   { slug: 'installation', section: 'getting-started', order: 1, translations: {
     en: { title: 'Installation', description: 'Install Framekit and prepare your environment.', status: 'ready' },
-    ja: { title: 'インストール', description: '必要な環境を確認し、Framekit をインストールします。', status: 'ready', translatedFrom: '92b0cbe7a888cae6100d02afce74255c32fa92a760fa35f62c89aeaf5185f861' },
+    ja: { title: 'インストール', description: '必要な環境を確認し、Framekit をインストールします。', status: 'ready', translatedFrom: 'c099efeba2d7da99ed6f2dae563d2205f18ddd083770f8f095954563ed7154cf' },
   } },
   { slug: 'quick-start', section: 'getting-started', order: 2, translations: {
     en: { title: 'Quick Start', description: 'Connect an MCP client and inspect your editing capabilities.', status: 'ready' },
@@ -29,20 +29,20 @@ const pages: Page[] = [
     ja: { title: 'Codex 連携', description: 'Codex に Framekit プラグインを追加して接続します。', status: 'ready', translatedFrom: '00aa3b9e610644cf7107c8ba730780b00acb435635ba4df9036323a2b4f43608' },
   } },
   { slug: 'headless-editing', section: 'guides', order: 1, translations: {
-    en: { title: 'Headless Editing', description: 'Work with Framekit-owned projects without Final Cut Pro.', status: 'ready' },
-    ja: { title: 'ヘッドレス編集', description: 'Final Cut Pro を起動せずにプロジェクトを編集し、書き出します。', status: 'ready', translatedFrom: '86621b4718b356143b234fe7299ddf502dbf8192b65b75e8daca86b1c4ab1705' },
+    en: { title: 'Headless Editing', description: 'First rough cut with sample media, a reviewed timeline and a playable MP4.', status: 'ready' },
+    ja: { title: 'ヘッドレス編集', description: '初めてのラフカットで、サンプルの順序を決めて MP4 を確認します。', status: 'ready', translatedFrom: 'c96ac5e3a83092c20e3e24bcdabdd01a50659b6c53ad63452ba91854665d67fa' },
   } },
   { slug: 'final-cut-pro', section: 'guides', order: 2, translations: {
-    en: { title: 'Final Cut Pro', description: 'Check FCPXML handoff and native capability limits.', status: 'ready' },
-    ja: { title: 'Final Cut Pro', description: 'FCPXML の受け渡しとネイティブ操作の制約を確認します。', status: 'ready', translatedFrom: '54355e90d7ea6323fca6cd6219a7ea74f426a84334756237eb87e9843265b50a' },
+    en: { title: 'Final Cut Pro', description: 'Final Cut Pro handoff, manual FCPXML import and native capability limits.', status: 'ready' },
+    ja: { title: 'Final Cut Pro', description: 'Final Cut Pro への受け渡し、FCPXML の手動読み込み、ネイティブ操作の制約を確認します。', status: 'ready', translatedFrom: '7dcbd73a006cee75b3145cf3fce0a56fee57b2b0e5621865d7cebe160e1cbac2' },
   } },
   { slug: 'projects-and-timeline', section: 'concepts', order: 0, translations: {
     en: { title: 'Projects & Timeline IR', description: 'Understand projects, sequences, and Timeline IR.', status: 'ready' },
     ja: { title: 'プロジェクトとタイムライン IR', description: 'シーケンス、オカレンス、リビジョンの関係を説明します。', status: 'ready', translatedFrom: 'c83d371b83b71a621c51723ebc7afed0c22dded23c6e2a4cbd646d90b66d8949' },
   } },
   { slug: 'revisions-and-safety', section: 'concepts', order: 1, translations: {
-    en: { title: 'Revisions & Safety', description: 'Use revisions, previews, verification, and recovery safely.', status: 'ready' },
-    ja: { title: 'リビジョンと安全性', description: '編集前の確認、プレビュー、結果の検証、復旧の手順を説明します。', status: 'ready', translatedFrom: 'e06b1b2fb73560984856521b077e9622fec99297e169bb884bdd7435b4e715d2' },
+    en: { title: 'Revisions & Safety', description: 'Approved revision of a rough cut with a shorter ending and a new render.', status: 'ready' },
+    ja: { title: 'リビジョンと安全性', description: '承認後の修正でラフカットの末尾を短くし、新しい動画を確認します。', status: 'ready', translatedFrom: 'fcc75ed35ce184fccf5b53a787f1fb6c8673af5cebaf1307749a6adddf56dc2b' },
   } },
   { slug: 'cli', section: 'reference', order: 0, translations: {
     en: { title: 'CLI Reference', description: 'Find the supported Framekit command-line entry points.', status: 'ready' },
@@ -79,7 +79,7 @@ const pages: Page[] = [
   { slug: 'examples', section: 'guides', order: 3, translations: {
     en: { title: 'Examples', description: 'Explore safe, practical Framekit workflows.', status: 'ready' },
     // The added English-only tutorial link has no Japanese destination.
-    ja: { title: 'サンプル', description: '接続の診断、フィクスチャの起動、手元のメディアの編集を試します。', status: 'ready', translatedFrom: '66ff8945e7533e2c96e2ec78270e086a918abef00763e49f6165cfb446c9ffd2', acknowledgedSource: 'fec48ffdd99c306d12898dc2962edadccf03067dab3782a2cea29e58898aae7a' },
+    ja: { title: 'サンプル', description: '接続の診断、フィクスチャの起動、手元のメディアの編集を試します。', status: 'ready', translatedFrom: '91d58d5859af433b8e8e7dfb937a7d13d4dbc74998fd155b3a434c9b3232dc56' },
   } },
   { slug: 'troubleshooting', section: 'guides', order: 4, translations: {
     en: { title: 'Troubleshooting', description: 'Diagnose symptoms and recover safely.', status: 'ready' },

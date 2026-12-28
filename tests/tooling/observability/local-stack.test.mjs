@@ -128,3 +128,103 @@ test("QA checks decoded audio and video and the exported timeline independently"
   assert.throws(() => verifyArtifactFacts({ ...facts, xml: facts.xml.replace('30/30s', '31/30s') }), /clip duration/);
   assert.throws(() => verifyArtifactFacts({ ...facts, probe: { streams: facts.probe.streams.slice(0, 1) } }), /audio/);
 });
+
+test("local trials join reviews by case, revision and build and retain timeouts in totals", async () => {
+  const { compareTrials } = await import("../../../observability/local/qa-trials.mjs");
+  const baseline = "a".repeat(40);
+  const candidate = "b".repeat(40);
+  const runs = (buildCommit) => [
+    { revision: 1, caseId: "render", buildCommit, state: "completed", elapsedMs: 120, peakRssKiB: 100 },
+    { revision: 1, caseId: "deadline", buildCommit, state: "timeout", elapsedMs: 10, peakRssKiB: 50 },
+  ];
+  const review = { revision: 1, caseId: "render", buildCommit: candidate, interventions: 2, firstPass: "rejected",
+    usage: { inputTokens: 30, outputTokens: 10, prompt: "sensitive-canary" }, notes: "sensitive-canary" };
+  const reviews = [
+    review,
+    { ...review, buildCommit: baseline, interventions: 0, firstPass: "approved", costUsdMicros: 0 },
+    { revision: 1, caseId: "deadline", buildCommit: candidate, interventions: 0,
+      usage: { inputTokens: 5, outputTokens: 0 }, costUsdMicros: 10 },
+  ];
+  const result = compareTrials(runs(baseline), runs(candidate).reverse(), reviews);
+  assert.equal(result.baseline.trials[0].firstPass, "approved");
+  assert.equal(result.baseline.trials[0].costUsdMicros, 0);
+  assert.equal(result.baseline.trials[1].usage, null);
+  assert.equal(result.baseline.totals.inputTokens, null);
+  assert.equal(result.baseline.totals.interventions, null);
+  assert.equal(result.candidate.trials[0].firstPass, "rejected");
+  assert.equal(result.candidate.trials[1].firstPass, null);
+  assert.deepEqual(result.candidate.totals, {
+    attempted: 2, completed: 1, timeout: 1, failed: 0, elapsedMs: 130, peakRssKiB: 100,
+    interventions: 2, inputTokens: 35, outputTokens: 10, costUsdMicros: null,
+    reviewed: 1, firstPassApproved: 0, interventionsObserved: 2,
+  });
+  assert.doesNotMatch(JSON.stringify(result), /sensitive-canary/);
+});
+
+test("local trials reject unpaired cases, ambiguous joins and invalid measurements", async () => {
+  const { compareTrials } = await import("../../../observability/local/qa-trials.mjs");
+  const key = { revision: 1, caseId: "render", buildCommit: "a".repeat(40) };
+  const row = { ...key, state: "failed", elapsedMs: 2, peakRssKiB: null };
+  const other = { ...row, buildCommit: "b".repeat(40) };
+  assert.throws(() => compareTrials([row], [{ ...other, revision: 1, caseId: "different" }], []));
+  assert.throws(() => compareTrials([row, row], [other, other], []));
+  assert.throws(() => compareTrials([row], [other], [key, key]));
+  assert.throws(() => compareTrials([row], [other], [{ ...key, buildCommit: "c".repeat(40) }]));
+  for (const invalid of [{ revision: 2 }, { interventions: -1 }, { firstPass: "sensitive-canary" }, { costUsdMicros: NaN },
+    { usage: { inputTokens: 1, outputTokens: "sensitive-canary" } }]) {
+    assert.throws(() => compareTrials([row], [other], [{ ...key, ...invalid }]));
+  }
+  assert.equal(compareTrials([row], [other], []).baseline.totals.peakRssKiB, null);
+});
+
+test("local MCP capture keeps partial resource evidence and omits raw errors", async () => {
+  const { captureTrial } = await import("../../../observability/local/qa-capture.mjs");
+  const key = { caseId: "render", revision: 1, buildCommit: "a".repeat(40) };
+  for (const [code, state] of [[-32001, "timeout"], [1, "failed"], [0, "completed"]]) {
+    const result = await captureTrial(key, async (options) => {
+      assert.equal(options.mode, "off");
+      options.onResources({ peakRssKiB: 128, path: "sensitive-canary" });
+      if (code) throw Object.assign(new Error("sensitive-canary"), { code });
+      return { artifact: "sensitive-canary" };
+    });
+    assert.ok(result.elapsedMs >= 0);
+    assert.deepEqual(result, { ...key, elapsedMs: result.elapsedMs, peakRssKiB: 128, state });
+  }
+  const lost = await captureTrial(key, async () => { throw new Error("failed before launch"); });
+  assert.equal(lost.peakRssKiB, null);
+  assert.equal(lost.state, "failed");
+});
+
+test("MCP initialization timeout retains server peak memory with telemetry disabled", async () => {
+  const { captureTrial } = await import("../../../observability/local/qa-capture.mjs");
+  const { runWorkload } = await import("../../../observability/local/qa-workload.mjs");
+  const { tmpdir } = await import("node:os");
+  const result = await captureTrial({ caseId: "deadline", revision: 1, buildCommit: "a".repeat(40) },
+    options => runWorkload({ ...options, scratch: tmpdir(), initializeMs: 50,
+      launch: { args: ["-e", `
+        if (process.env.FRAMEKIT_TELEMETRY_MODE !== "off") process.exit(1);
+        process.stdin.resume();
+        setTimeout(() => process.exit(1), 5000).unref();
+      `] } }));
+  assert.equal(result.state, "timeout");
+  assert.ok(result.peakRssKiB > 0);
+});
+
+test("trial preload records peak memory on SDK termination", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const { mkdtemp, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const scratch = await mkdtemp(join(tmpdir(), "qa-signal-"));
+  try {
+    const path = join(scratch, "resources.json");
+    const child = spawnSync(process.execPath, ["--import", new URL("qa-mcp-preload.mjs", stack).href,
+      "-e", 'process.kill(process.pid, "SIGTERM"); setInterval(() => {}, 1000)'], {
+      env: { FRAMEKIT_QA_RESOURCES: path, FRAMEKIT_QA_TRIAL: "1" }, timeout: 5000, killSignal: "SIGKILL",
+    });
+    assert.equal(child.signal, "SIGTERM");
+    assert.ok(JSON.parse(await readFile(path, "utf8")).peakRssKiB > 0);
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+});

@@ -1,17 +1,17 @@
 # Getting started
 
-Framekit v0.3.2 runs locally without Final Cut Pro. For a stdio MCP client,
-use Node.js 20 or newer and configure this server command once the version
-is available on npm. Install FFmpeg and ffprobe for video work.
+Framekit v0.3.4 runs locally without Final Cut Pro. For a stdio MCP client,
+use Node.js 20 or newer and configure this server command.
+Install FFmpeg and ffprobe for video work.
 
 ```sh
-npx -y @morshoto/framekit@0.3.2 mcp --headless
+npx -y @morshoto/framekit@0.3.4 mcp --headless
 ```
 
 The headless server skips the automatic bridge connection by default.
 Keep `FRAMEKIT_AUTO_CONNECT=0` to explicitly disable it. Only
 `FRAMEKIT_AUTO_CONNECT=1` opts in to automatic connection in headless mode.
-The v0.3.2 package does not provide a Workflow Extension. Live Final Cut
+Framekit v0.3.4 does not include a Workflow Extension. Live Final Cut
 instructions below apply to separate development or compatible native builds.
 
 Use `headless.edit.approved-preview` and `headless.edit.approved-execute`
@@ -236,6 +236,42 @@ and the command makes no GitHub status request. Choose **Don't ask again**
 or set `FRAMEKIT_STAR_PROMPT=off` to disable the prompt. MCP, JSON output,
 redirected terminals, CI, and QA omit it.
 
+### Share a project folder
+
+From the repository root, install dependencies with `pnpm install --frozen-lockfile`
+and make sure FFmpeg and FFprobe are on your PATH. Use a saved edit that supports
+storyboard preview. Choose a new folder under an existing parent.
+Omit `--output` to use the project name in your working directory.
+
+```sh
+pnpm run framekit -- export folder --project PROJECT_ID --output ./Delivery
+# Review the external paths in Delivery/Project.json before allowing access.
+pnpm run framekit -- export folder --check ./Delivery --allow-external-media
+```
+
+The JSON summary locates the MP4, editable FCPXML, storyboard PNG and proposed
+`.fcpbundle`. Framekit does not create or open a Final Cut library. Keep any
+library, credentials, reservations and local diagnostics separate when sharing.
+The export includes `Project.json` for subsequent checks. An interrupted export
+may leave a partial folder. Choose a fresh destination to retry.
+
+By default the XML and summary reference external source paths. Add
+`--copy-media` only with permission to share the used sources. Review paths and
+media before sharing. For a copied folder, run `--check` at its new location
+without `--allow-external-media`. Only use that flag for a trusted reference
+folder after reviewing the paths. The checker rejects symbolic links in place
+of `Project.json`, `Media` or `Storyboard`.
+
+`valid` checks the digests of the sources, XML, movie and storyboard against
+`Project.json`. Missing digests fail validation. If the XML is missing,
+unreadable or changed, `xmlNeedsRelink` is `null` because the current links are
+unknown. Restore the original XML or export a fresh folder before relying on them.
+
+With intact XML, `xmlNeedsRelink` is `true` when a source is missing or changed,
+or when copied media has moved away from the absolute paths in the XML.
+Use `relink` to locate affected files in Final Cut Pro and verify playback there.
+A folder check cannot confirm native relinking.
+
 ### Create an edit from JSON
 
 An MCP client can turn an AI-authored edit into a Framekit-owned project and a
@@ -377,6 +413,36 @@ content and ambiguous repetitions can be held for review. Punctuation and
 confidence cannot verify intent. A phrase split across clips or a missing word
 can prevent detection.
 
+Inspect the `speech-evidence` decision even when there are no groups. It
+includes the original provider words and VAD intervals, source reference,
+occurrence, and exact source-second conflicts. A word outside speech, a word
+covering at least 0.5 seconds beyond or between speech regions, or at least 0.35 seconds
+of uncovered speech within a region holds take removals for review. Lower
+`takeReview.minimumCrossingSeconds` or `takeReview.minimumUncoveredSeconds`
+to as little as 0.05 for stricter review. Ordinary gaps between words and
+separate breath intervals alone do not trigger a conflict. VAD can miss quiet
+speech and transcription can miss restarts. Check `unresolvedInterruptions`
+for punctuation suggesting a break without a matching false start. These
+clues alone cannot establish a take. Listen before deciding.
+
+To correct take evidence, start from a comparison without a selection.
+Call `headless.analysis.review-speech` with `projectId`, its one-use
+`planRef`, `planDigest`, `reviewed: true`, and `words` (or replay the
+plan inputs in place of the reference). Supply all 1–500 words in this
+occurrence, ordered without overlap, as `{ text, start, end, confidence }`.
+Times use the provider's source clock in seconds. Confidence is the
+reviewer's estimate from 0 to 1. The reviewed bounds may extend overlapping
+speech edges outwards up to 350 ms without spanning another detection or
+overriding protected sound. Inspect `reviewedVadSegments`, `correction` and
+`conflicts` against the original `words`, `vadSegments` and `providerConflicts`.
+Recordings, captions, provider observations and the timeline remain unchanged.
+
+The correction persists locally for this project, occurrence, revision and
+speech evidence. Replan with the pinned references and `takeReview: {}`.
+Use `words: null` with a fresh comparison to restore the original transcript
+for take review. Each change invalidates dependent plans, previews and
+approvals, including after restoration. A correction never approves a cut.
+
 For one group at a time, send the same request with
 `takeReview: { selection: { groupId, action } }`. Use the returned ID and
 choose `keep-all`, `reject`, or an available `retain-first`, `retain-second`
@@ -384,8 +450,26 @@ or `remove-filler` action. Keeping and rejecting preserve the timeline.
 An explicit change of choice cancels the prior pending preview for this group.
 A selected removal produces at most one `agent-cut` for a fresh preview and
 separate approval. Review the surviving words and both edges before editing.
-Use a separate plan for pause or manual proposals. More than 100 comparisons
-require a smaller occurrence.
+More than 100 comparisons require a smaller occurrence.
+
+For a single take or filler removal, optionally add
+`takeReview.pacing: { minimumGapSeconds: 1, targetPauseSeconds: 0.5 }`
+beside `selection`. These example seconds apply only to the two gaps that
+join after removal. The default preserves within-sentence hesitations.
+Set `includeHesitations: true` for ordinary pauses within a thought and mark
+deliberate breaks with `protectedRanges` in original sequence seconds.
+Breaths, emphasis cues, music, uncertain speech or missing decoded evidence
+keep the take-only timing. If a protected range overlaps the take itself,
+the plan is unavailable. Read the returned `pacing` on the cut and preview.
+It shows the neighboring words, take-only removal, gap before and after
+shortening, extra silence removed and total downstream shift in seconds.
+A negative shift moves later material earlier. Review and approve the single
+combined range once. For reviewed words only, an overlapping speech detection
+can extend up to 150 ms beyond a retained word and still count toward pause
+time when the decoded margin passes the −45 dBFS peak check. Inspect
+`pacing.reviewedMargins`. The cut still protects the full detected interval
+and its guard. Do not apply the take-only range separately. Other
+pauses or manual proposals still require a separate plan.
 
 To review an agent-suggested range, provide `agentCutProposals` with exact
 sequence `startTime`, `durationTime`, a rationale and an `intent` of `silence`,
@@ -537,9 +621,28 @@ may make exact replacement unavailable.
 Music capability and speech-presence inputs are caller-supplied context, not
 independent capability discovery or verified speech detection.
 
-For a reviewed cut, call `headless.decision.preview-cut` with the same planning
-inputs, the `planDigest`, and the zero-based `candidateIndex` of the cut in
-`decisions`. The current implementation supports contiguous primary video clips with no
+After reviewing an available plan, use one of two input forms for any cut,
+caption or music preview, including an approved preview.
+
+- Send `projectId`, the top-level `planRef` and `plan.planDigest` as `planDigest`.
+  Do not add planning fields. The server keeps up to 64 immutable requests of
+  at most 64 KiB each. A matching reference is consumed before preview checks
+  and expires after ten minutes, eviction or server restart. Request a new plan
+  for another reference.
+- Alternatively, send the entire original planning input with `planDigest`.
+  Include every option you used, including `agentCutProposals`. Use this form
+  for large requests that return no `planRef`.
+
+Both forms recheck the project, revision, occurrence, source, accepted brief
+and evidence. On `STALE_DECISION_PLAN`, review a fresh plan. Neither the digest
+nor the reference authorizes execution. Client-side named bindings must be
+resolved into actual JSON values before calling MCP. For discovery, the preview
+schema shows the compact fields at the top level. Clients that inspect the
+`anyOf` branches can also discover the full replay form.
+
+For a reviewed cut, call `headless.decision.preview-cut` and add the zero-based
+`candidateIndex` of the cut in `decisions` to either input form.
+The current implementation supports contiguous primary video clips with no
 overlays, transitions, markers or other timeline content; other timelines return
 unavailable. Later clips move earlier by the selected cut duration.
 To execute it, review `headless.decision.approved-preview-cut` and pass its
@@ -552,8 +655,8 @@ Before a later approved edit, review and accept the brief against the new projec
 revision, repin any analysis references at that revision, and create a new plan
 and approval. A prior acceptance or preview token cannot authorize the next edit.
 
-For reviewed basic captions, call `headless.decision.preview-captions` with the
-same planning inputs and `planDigest`. To prepare execution, call
+For reviewed basic captions, call `headless.decision.preview-captions` with
+either input form. To prepare execution, call
 `headless.decision.approved-preview-captions`, review the exact text, timing,
 and bound font, then call `headless.decision.approved-execute-captions` with
 the project and sequence IDs, returned `previewToken`, and `approved: true`.
@@ -593,8 +696,8 @@ music, and the 3 dB sample-peak margin cannot guarantee encoded peaks.
 This option does not apply ducking.
 
 For a proposed background-music placement, call
-`headless.decision.preview-music` with the same planning inputs and returned
-`planDigest`. Supply frame-aligned rational `startTime` and `durationTime` in
+`headless.decision.preview-music` with either input form. Supply frame-aligned
+rational `startTime` and `durationTime` in
 the placement and a positive headless audio track. The server rechecks the
 accepted brief, evidence, project and music source and returns the headless
 timeline preview. This preview neither approves nor executes an edit. Native
@@ -642,12 +745,83 @@ or overlaps that prevent rendering, and for unsupported-timeline or dissolve
 FCPXML preflight failures on timelines with transitions. Review these before
 committing; an empty list does not guarantee every render or export will succeed.
 
+### From a brief to an editable cut
+
+Call `headless.rough-cut.preview` with the `guided` form shown in tool
+discovery. Supply the brief, project name, authorized local files or folders,
+and new MP4 and FCPXML paths. The server creates a fresh project and registers
+sources, refreshes analysis and reports coverage before planning. Supply
+`guided.actions` for explicit action names. Review the proposed ranges, warnings, storyboard availability and
+outputs with the user. Without matching analyzed ranges, whole clips are a
+review proposal only. Source audio is preserved.
+
+Before approving straight cuts, compare the requested ranges in `plan.shots`
+with `provenance[].sourceRange`. Both use file-relative seconds, including
+the in-point and excluding the out-point. Inferred ranges use the nearest
+source frames and a whole number of sequence frames (ties round up). Visual
+observations round inward to stay within the evidence. If an explicit duration
+or placement cannot span whole frames on both sequence and output grids,
+choose representable boundaries and preview again.
+
+For mixed rates, `provenance[].conform` shows the source and output rates.
+With `videoSampling` set to `hold-at-output-pts`, each output
+frame shows the source presentation active at the in-point plus the elapsed
+clip time. Some frames can repeat or be skipped. For example, eight frames
+at 24 fps beginning at source frame 1 of a 30 fps clip cover [1/30, 11/30)
+seconds and show frames 1, 2, 3, 4, 6, 7, 8 and 9 (zero-based). FCPXML
+retains the source start of 1/30 second. Each next sequence offset advances
+by the approved duration, here 8/24 second. This describes headless output.
+Final Cut playback requires separate verification.
+
+Follow `next.tool` with `next.arguments` in the same server session. Add
+`approved: true` only after explicit edit approval or `approved: false` to
+cancel. The server keeps the last 32 pending guided previews. A restart,
+expired review or changed input requires a fresh preview. Cancellation leaves
+the registered project at its prior revision. Inspect output files before
+retrying an interrupted render or export.
+
+Stop at `local-complete` for local work. Supplying `targetLibraryPath` offers
+a separate publish preview. Review its destination, source proof and foreground
+effects before requesting explicit dispatch approval. Follow the job ID and
+request separate approval for headed verification when prompted. Pending or
+failed jobs do not prove delivery. Never repeat an uncertain dispatch or use a
+UI fallback. Only `nativeVerified: true` reports matching native readback.
+
 For render-only rough cuts, call `headless.rough-cut.preview` with the project,
 sequence, semantic plan, and `render` parameters, omitting `fcpxml`. The preview
 reports FCPXML as `not-requested`. Execute the same request with `approved: true`
 and its `planDigest` to commit and render without an FCPXML artifact. To export,
 include `fcpxml` with a path and explicit target in both calls; adding or removing
 the target requires a new preview because the digest binds the output intent.
+
+To check motion around an action or a cut, choose one of these read-only calls.
+Both use `centerSeconds` relative to the first video presentation and a positive
+`radiusSeconds` of at most 1. For example, start with a radius of 0.25 around
+the action, then recenter on a returned sample's `seconds` to inspect it more closely.
+
+- Send `rough-cut.plan` only `projectId` and `sourceMotion`. Include the registered
+  `mediaId`, full `expectedRevision`, center and radius in `sourceMotion`.
+- Send `headless.render.frames` only `renderId` and `motion`. In `motion`, include
+  the cut center and radius, plus `expectedRevision` and `artifactDigest` from
+  `headless.render.reverify`'s `observation.revision` and `observation.fileDigest`.
+  The server rechecks the artifact and revision before and after decoding.
+
+Compare `requested`, endpoint-`clamped` and frame-aligned `decoded` bounds in
+seconds. Each sample includes its actual PTS, time in seconds and side by
+presentation start. The frame starting on the boundary belongs to `after`.
+Check `missingSides` for a side without samples. `cadenceTicks` measures spacing
+between returned stills in the video timebase. `gaps` reports time in seconds
+uncovered by the full presentation timeline, including at the window edges.
+Skipping a still during sampling creates no gap. Ordered stills cannot establish
+what happened between them.
+
+When `playback.status` is `local`, open `playback.localFile` under the state
+directory's `visual-reviews` folder. This silent MP4 is limited to two seconds,
+640 × 360 and 4 MiB. Discontinuous timing or unavailable encoding can leave
+only the ordered sequence of up to 12 PNGs at 240 × 160. These use local files
+unless `FRAMEKIT_VISUAL_REVIEW=agent` authorizes MCP image blocks in sample order.
+The clip always stays local. Narrow the window if it exceeds 240 presentations
+or the 30-second decode budget. Neither call creates an edit or approval.
 
 To visually review a completed headless render, call `headless.render.frames`
 with its `renderId` and either `times` (1–12 seconds values) or `titleOffset`
@@ -664,6 +838,169 @@ images sample the actual output, but do not show motion, audio, all frames or
 native Final Cut behavior. Extraction verifies the presentation timestamp of
 the frame containing each requested time and fails if it cannot be established.
 
+Ordinary `rough-cut.plan` uses indexed evidence. It prefers dialogue when
+available. Use `capabilities: ["visual"]`, a scene, subject or motion filter,
+or a query matching a timed visual label to find visual shots. Adjacent
+observations stay separate even when their usable coverage merges. Visual
+and speech ranges are source-relative and clipped to the requested interval. Inspect
+`shots[].visualEvidence` for the observation ID, analyzer and confidence
+(`null` when unknown). A filename can retrieve media in `media.index` but
+cannot confirm an action. A full-source fallback has zero confidence and
+no matched properties. Check `candidateDiagnostics` for rejection counts,
+the candidate count before `maxShots` and actions lacking timed support.
+
+When ordinary `rough-cut.plan` returns no shots, check `diagnostics.cause`,
+`missingEvidence` and `nextAction`. In `diagnostics.counts`, `indexed` counts
+sources with evidence and `filtered` counts those excluded by the query.
+The planner’s `candidateDiagnostics.filteredCount` counts entries that reached
+candidate selection. Check the project and registered video first. If a filter removed the indexed footage, broaden the query. For stale
+evidence or a configured provider with no observations, run `media.understand`
+with the same project and media IDs. Review uncovered footage when analysis
+succeeded but produced no usable ranges. An empty result cannot establish
+that an action never occurred.
+
+Use `framekit doctor runtime --json` to compare `requirements` with
+`readiness` before analysis. A silent visual cut needs neither speech
+transcription nor an audio track. Discovery checks for an executable without
+running the analyzer or connecting to Final Cut. A configured provider can
+still fail during analysis. Check each `media.understand` analysis record's
+`outcome` for missing streams, dependency errors, timeouts, invalid output,
+partial coverage or successful empty results. The production command factory
+has no noise analyzer.
+
+For registered headless video without a configured visual analyzer,
+`media.understand` returns local FFmpeg measurements in `signalDiscovery`.
+The visual analyzer remains unconfigured. An empty indexed visual plan can
+suggest frame review in `nextAction`. Send `rough-cut.plan` a `projectId` and
+`visualReview` with `mediaIds` and requested `actions`, then follow each
+`localReviews[].review` call to inspect the frames. Missing actions remain
+unverified until supported by observations. Repeat the returned
+`scopeMediaIds` on submission and replan to keep other reviewed sources
+out of this proposal. Use `frameReview.replan` for
+those observations, which stay separate from the provider index.
+
+For local source review, use the `analysis[].review` call from a guided preview
+or send `rough-cut.plan` a `projectId` and `frameReview` with the registered
+`mediaId`, full `expectedRevision` and requested `actions`. FFmpeg and ffprobe
+sample the source locally when no external visual analyzer is selected.
+By default, inspect the returned `localFile` names under `visual-reviews` in
+the Framekit state directory. Only if image sharing is authorized, start the
+server with `FRAMEKIT_VISUAL_REVIEW=agent` to receive PNGs in frame order.
+No image interpretation is performed by local sampling.
+
+To browse without images, add `"indexOnly": true` to that `frameReview`.
+Each page contains up to 240 candidates in 128 KiB of UTF-8 JSON and no
+pixels. The local discovery budget is 480 sampled frames per source.
+Candidate counts can be lower when adjacent similar frames share a measurement.
+Pagination covers that sample. Check coverage before drawing conclusions
+about longer sources.
+
+To see specific frames without making an edit, keep the project, revision,
+media and actions unchanged. Replace `indexOnly` and any cursor with, for example,
+`"positions": [{"candidateId":"<candidate.id>","indexId":"<index.indexId>"},{"targetSeconds":1.25}]`.
+Use the actual IDs from the index. A time-only request needs no index.
+Up to 12 positions return ordered `results` with the original `seek`, resolved
+first-video-relative seconds and frame ticks, or a failure reason. Use the
+zero-based `imageIndex` among PNGs after the text block. Each image is at most
+240 × 160 pixels and 196,608 base64 characters. Delivery status describes
+the requested positions. Each result's coverage describes sampling.
+
+A client without vision can add `"supportsImages": false` for local files
+(`vision-unsupported`). Host policy takes precedence (`policy-denied`).
+Neither case uploads images. If no position resolves, inspect the reasons
+and check the media and FFmpeg. For partial results retry missing positions.
+Refresh a stale index before reusing candidate IDs. To submit a review use
+the result's page ID and exact bounds with the response's source digest.
+
+Follow `nextCursor` as `frameReview.cursor` with the same inputs in this server
+session within 15 minutes. Check `coverage.ranges` and `limitations` on each page.
+To check a gap, omit the cursor and set `targetSeconds` relative to the first
+video frame. A partial sample cannot establish that an action never occurred.
+Submit one `frameReview.observation` with `pageId`, `sourceDigest`, `frameId`
+and the issued frame's half-open `start` and `end` ticks. Keep `targetSeconds`
+for targeted frames. The enclosing `measurement` describes a different interval.
+Use `kind: "interpretation"` with a label and confidence from 0 to 1, or
+`kind: "unknown"` with null confidence and no label.
+
+For a batch, send `frameReview.observations` with up to 12 such items from
+one registered video. For each direct seek, include that item's original
+`seek.targetSeconds` as `targetSeconds`. For indexed frames omit it. Keep
+`mediaId`, `expectedRevision` and `actions` on the enclosing `frameReview`.
+Do not mix a batch with a cursor, positions, a top-level seek or a single
+observation. Malformed requests fail before submission. Inspect each decision
+in input order for validation, related candidate IDs and a corrective action.
+An exact retry returns the same batch identity without adding evidence.
+
+To resume across pages or a restart, replace `observations` with the returned
+`batchId` and `replan: true` on the same project, revision and media. You can
+change actions or set `maxShots` to limit a batch. Check excluded, redundant
+and over-budget frames even when nothing was selected. For sparse frames,
+use the suggested `surroundingReview` arguments if tool discovery advertises
+`sourceMotion`. Otherwise inspect nearby positions. These are review requests,
+and the single frame alone establishes no longer interval.
+
+For a five-second cut, include these fields directly in `guided` or
+`rough-cut.plan.visualReview` alongside the source or media IDs.
+
+```json
+{
+  "actions": ["grind", "pour", "serve"],
+  "targetSeconds": 5,
+  "maxShots": 2,
+  "optionalActions": ["serve"],
+  "excludedLabels": ["reset"]
+}
+```
+
+Use explicit action labels. The selector reserves required actions before
+optional ones and skips takes overlapping an observed reset. Compare
+`policy`, `omittedActions`, `excludedActions`, `alternatives` and
+`durationMet` before preview. A missed target leaves supported ranges intact.
+With these constraints and no timed match, guided planning returns review
+instructions and an empty plan. No whole clip is substituted.
+
+For frame review, keep `actions` beside `mediaId` and repeat the four
+constraints inside `frameReview.policy`. Outer `frameReview.targetSeconds`
+still seeks a frame. Watch the local `sourceMotion` playback before extending
+a batch observation. Only when its label holds throughout the decoded window,
+replay the batch with `timing: [{ frameId, playbackId, confirmed: true }]`
+using the anchor frame ID and `playback.id` from the same server within
+15 minutes. Stills alone cannot support this step. Request a narrower
+window if necessary. Preview the resulting proposal separately.
+
+Use `frameReview.replan: true` without a cursor or observation. Review the
+missing actions and the proposed single-frame ranges. Compare
+`reviewedDurationSeconds` with the requested length. Six matching frames at
+24 fps cover only a quarter of a second. Send `reviewProposal`
+and `render` with optional `fcpxml` to `headless.rough-cut.preview`. Review
+all pages and request explicit approval before executing. A restart requires
+new cursors and a fresh preview. Reopen the same source and sampling targets
+to retrieve still-valid observations. If replanning reports that review evidence
+changed, request a fresh page without a cursor for the same source and sampling
+target. Review the new frames and submit their exact bounds. Earlier labels
+remain tied to the original evidence.
+
+To review visual candidates, call `rough-cut.plan` with a headless `projectId`
+and `visualReview` such as `{"mediaIds":["video-1"],"actions":["grind","pour","serve"]}`.
+Use IDs returned by registration. The configured visual analyzer must provide
+timed scene or subject labels matching the requested actions, ignoring case.
+Check `sources` for audio availability and source-wide motion, and
+`missingActions` for gaps. A missing match does not prove the action was never
+filmed. The proposed `plan` compares combinations of takes in request order.
+It prioritizes action coverage, avoids replaying overlapping ranges from the
+same source bytes and favors timed takes over single-frame or unknown-confidence
+matches. Check `plan.warnings` for actions left out of the sequence and inspect
+adjacent frames before assuming an action is complete. Use explicit selections
+for intentional repeats. Overlapping detections of the same action on identical source
+bytes are suppressed when the overlap covers at least 90% of the longer range.
+
+Pass the returned `plan` to `headless.rough-cut.preview` to inspect the frames.
+To compare another take or trim a shot, call the planner again with
+`visualReview.selections` in edit order. Copy `mediaId`, `sourceDigest`,
+`action`, `startFrame` and `endFrame` from each candidate. You can narrow
+the zero-based range within the candidate (end exclusive). Frame numbers
+use the registered video stream rate. Preview the resulting plan again.
+
 For a semantic rough-cut plan, `headless.rough-cut.preview` also returns an MCP
 PNG image and storyboard metadata alongside the existing JSON preview. The
 sheet samples each primary shot start and each title midpoint in chronological
@@ -673,8 +1010,10 @@ or operations if needed, and preview again before executing with the new
 digest and explicit approval. Preview does not change the project or source
 media. A later rough cut appends its shots to the existing primary storyline;
 it does not replace earlier edits. Use the current revision and review the new
-preview before executing. The sheet is limited to 12 samples and a maximum of 640 × 360 pixels per
-sample. It does not show motion or audio, and frame-rate conversion can select
+preview before executing. Each sheet contains up to 12 samples at up to 640 × 360 pixels
+each. Send `storyboard.nextCursor` as the sole `storyboardCursor` argument to
+`headless.rough-cut.preview` until there is no next cursor. Pages retain the
+same plan digest. Restart the preview if the 15-minute cursor expires. It does not show motion or audio, and frame-rate conversion can select
 a nearby source frame. Unsupported visual compositions or sample limits return
 JSON and a plan digest without an image; `storyboardUnavailable` explains why.
 FFmpeg and its drawtext support are required for storyboard rendering.
@@ -993,6 +1332,15 @@ standard output. `FRAMEKIT_ANALYZER_TIMEOUT_MS` changes the bounded provider
 timeout. Missing providers report unavailable analysis; they do not invent
 media descriptions.
 
+To reuse visual observations across calls, set `FRAMEKIT_VISUAL_ANALYZER_VERSION`
+and `FRAMEKIT_VISUAL_ANALYZER_MODEL_ID` to public identifiers for the backend
+and model. Update them when the implementation or weights change. Never use
+credentials as identifiers. The command must return a nonempty result with
+`observedRange` covering the source in seconds, for example
+`{"start":0,"end":12}` for a 12-second source. Only report coverage actually
+analyzed. Changes to the command or its environment invalidate reuse.
+Without both identifiers and verified coverage, request fresh visual analysis.
+
 For a Framekit-owned headless project, pass its `projectId` and a registered
 `mediaId` to `speech.analyze`, `audio.analyze`, or `media.understand`. Speech
 and audio also accept an optional source-relative `range`. The project is
@@ -1141,6 +1489,79 @@ operation's selected path. Unsupported operations return a structured
 unavailable result. The headless path does not launch, activate, or focus
 Final Cut Pro.
 
+Before editing for a fresh Final Cut project, call `editor.native.handoff.readiness`
+with `operation: "createFreshProject"` and a new absolute `targetLibraryPath`
+ending in `.fcpbundle`. Pass the same inputs to `connection.status` for the
+same assessment under `nativeHandoffReadiness`. Without inputs the tools
+report general provider readiness.
+
+If the import reason is `appStopped`, ask for approval to open Final Cut Pro.
+Only after approval, repeat the fresh-project inputs on `connection.status`
+with `confirmLaunch: true`. Launch does not authorize import. Reconnect waits
+for the extension to respond without setting it up. If the destination is
+blocked, correct it first even when `host` reports `stopped`. For
+`extensionUnavailable`, open the Workflow Extension and repeat readiness
+without the launch flag. For `hostUnknown`, check the installation and host
+state. Confirm the loaded build and baseline before proceeding.
+
+Fresh readiness reports `launch` as `already-running`, `requested-running` or
+`unconfirmed` when observed. A launch request alone cannot establish delivery.
+For a reviewed new library, Framekit brings Final Cut forward and checks the
+running build, permissions and active or empty baseline again before import.
+Headless publish responses report `handoffEvidence` for import, opening and
+XML readback separately. A dispatched request can still leave the old project
+active. A conflicting catalog or timeline marks the earlier opening as `stale`.
+If focus changes after the matching timeline opens, restore focus and follow
+the same job’s verification guidance. Do not resend the import.
+Only verified readback confirms the approved edit. Status and receipt
+observations describe past events and cannot establish current foreground focus.
+
+For an existing headless handoff, start with the exact `resume` object saved
+from `artifact.publish.preview`. Pass it alone as `{ "resume": … }` to either
+readiness tool before connecting. A `historical` receipt describes the previous
+readback. It cannot establish what is open now. To explicitly check the live
+target, use `editor.native.handoff.readiness` with the matching `publishJobId`
+and `verifyCurrentTarget: true`. An ID alone permits passive inspection only.
+For `confirm-verification`, obtain separate readback approval and copy the
+returned arguments, including `resume`, into `artifact.publish.execute` with
+`confirm: true` and `confirmVerification: true`. For `inspect`, retain the
+reservation and stop. Never recreate a missing job or infer it from a name.
+
+Follow `nextAction` for a blocked or unknown check. A missing destination or
+unavailable timeline leaves eligibility unknown. An explicitly empty session
+can qualify for a fresh library. A retained operation stops live probes.
+Headless editing remains available when native publishing is disabled.
+A ready assessment still requires the checks in `requiresPreparedArtifact`,
+confirmation, and native verification after import.
+On a headed server with a live publisher, `connection.status` can report a
+ready connection while `nativeHandoffReadiness.status` is `blocked`. A missing
+or mismatched extension fingerprint disables publishing.
+Check the loaded version and commit, install the matching extension, quit and
+reopen Final Cut Pro, then open Window → Extensions → Framekit. Check readiness
+only after inspecting the original job with `artifact.publish.status`. Follow the
+[recovery instructions](#when-a-native-operation-is-interrupted) if a reservation
+is pending. A locally rendered MP4 and FCPXML do not confirm native delivery.
+
+For a new library, review the path, event, project and foreground behavior in
+`artifact.publish.preview`. When `handoff.newLibrary` is present, confirmation
+authorizes one unchanged XML import and the New and Save actions. The
+experimental helper requires a matching English Open Library prompt and
+verifiable save folder and filename. If no dialog appears, it checks the
+catalog directly. An unfamiliar prompt, cancellation or occupied destination
+blocks automation. Never confirm a replacement or dispatch again.
+Dialog approvals use version 2 publish records. Older publishers reject a
+store containing these records. Keep the compatible publisher and store
+together across upgrades and rollbacks. Never delete a pending job to retry.
+When automatic opening is listed, approved
+`artifact.publish.execute` brings Final Cut forward after delivery and uses
+Accessibility to open the uniquely identified project if necessary. This
+requires the Swift toolchain, Automation access to Final Cut and Accessibility
+permission for the host. Ambiguous matches, unexpected sheets and changes to
+the active timeline stop opening. Never repeat an import to resolve these.
+Inspect the same job and separately approve headed XML verification with
+`confirmVerification` when requested. Only a verified result establishes
+delivery. Check playback and editability in Final Cut separately.
+
 ## Connect Codex
 
 The Codex plugin starts the published Framekit package; it does not install the
@@ -1155,9 +1576,16 @@ published MCP server runs through `npx` and needs no repository checkout or
 manual `codex mcp add` command. The plugin can also be installed from its
 marketplace with `codex plugin add framekit@framekit`.
 
+The plugin lives in the current Codex profile. Start a new session and
+invoke `$framekit`. To refresh the Git source, run
+`codex plugin marketplace upgrade framekit`, then remove and reinstall
+with `codex plugin remove framekit@framekit` and
+`codex plugin add framekit@framekit`. To uninstall, stop after removal.
+To forget the source too, run `codex plugin marketplace remove framekit`.
+
 ### Diagnostics for separate native builds
 
-Skip this section for v0.3.2. For a version that distributes a signed
+Skip this section for v0.3.2 through v0.3.4. For a version that distributes a signed
 extension, use only the assets listed for that exact [GitHub release](https://github.com/morshoto/framekit/releases).
 Check that the npm package selected by `npx` matches the extension before
 running the connection diagnostic:
@@ -1173,7 +1601,36 @@ operation's capability before use.
 
 ## Connect Claude Code
 
-Register the published package as a user-scoped stdio server:
+Install the same editing skill as [Codex](#connect-codex) for your user
+across projects. Both plugins need a client with plugin support, Git for
+the repository marketplace, Node.js 20+ with `npx` for the published server,
+and FFmpeg and ffprobe for media work. No development checkout is required.
+
+```sh
+claude plugin marketplace add morshoto/framekit --scope user
+claude plugin install framekit@framekit --scope user
+claude plugin details framekit@framekit
+```
+
+Restart Claude Code and invoke `/framekit:framekit`. Try “Show me the shots
+for a grind-then-pour coffee reel before rendering an MP4.” Review the
+exact preview and output settings before approving execution.
+
+To update, run `claude plugin marketplace update framekit` followed by
+`claude plugin update framekit@framekit --scope user`. To remove, run
+`claude plugin uninstall framekit@framekit --scope user` and optionally
+`claude plugin marketplace remove framekit`. Restart after changes.
+
+### Skill and server setup
+
+The skill guides tool selection and approval. Both plugins also register
+the headless MCP server that provides the tools. MCP registration alone does not install the skill.
+Avoid registering a second server if the plugin already supplies it.
+If a required tool is absent, stop, check `codex mcp list` or `claude mcp list`,
+restore the connection and check again in a new session. Neither plugin
+installs the Workflow Extension or grants native editing permission.
+
+For tools alone, register the published package as a user-scoped stdio server:
 
 ```sh
 claude mcp add --env FRAMEKIT_EDITOR=final-cut-live \
@@ -1255,3 +1712,37 @@ A new approval alone cannot make a pending operation safe. There is no
 supported release procedure for an uncertain reservation. You can continue
 independent headless edits, renders and artifact checks on separate outputs.
 Restoring a Framekit revision does not undo changes in Final Cut.
+
+### Reading a recovery diagnosis
+
+Start with the saved job's `artifact.publish.status` and the passive evidence
+above. Keep search and publish records separate, even when they concern the
+same workstation. Compare the original job, attempt and receipt through their
+trusted bindings. Similar names, times and absent files cannot establish a
+match. Share only redacted observations.
+
+The [offline examples](https://github.com/morshoto/framekit/issues/1264)
+describe a diagnostic mapper under development. Installed tools do not yet
+emit its metadata. When reviewing a diagnostic snapshot:
+
+1. Read each record's invocation and historical outcome separately. Retain both
+   reservations. A completed delivery counts only for that historical job.
+2. Use available local actions to continue editing, retrieve a saved artifact
+   or generate XML on a separate output. Skip unchanged native checks.
+3. Ask the operator for the listed evidence. A search needs an original
+   correlated trace covering focus and restored work. For publish, seek the
+   original dispatch journal or a bound receiver receipt and independent
+   target readback. An uncertain attempt stays inspection-only. Only the
+   existing owner with explicit same-job verification guidance and separate
+   approval may proceed to readback. Never import again to verify.
+4. Reassess a new operation only after the listed conditions change. Confirm
+   an unlocked console, matching loaded builds and a reviewed isolation
+   decision covering the exact records, destination, writers and current
+   enforcement window. Simulation and eligibility alone grant no permission.
+
+**First Light.** The local render completed and the original XML passed the
+format and cut checks. The saved publish invocation failed before document
+open, but a stale writer could have masked another attempt. The older search
+also leaves restored work unresolved. Import remains blocked. Review the
+render and XML locally and request independent evidence. Native playback and
+editability remain unverified.

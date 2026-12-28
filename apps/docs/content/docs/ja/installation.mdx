@@ -16,12 +16,125 @@ Codex で `/plugins` を開き、**Framekit** をインストールして、新�
 
 ## ヘッドレス MCP サーバーのバージョンを指定する
 
-npm での公開後に v0.3.2 を指定する場合は、stdio 対応クライアントに次の起動コマンドを設定します。メディアの読み込みと動画の書き出しには FFmpeg と ffprobe を用意してください。
+v0.3.4 を指定する場合は、stdio 対応クライアントに次の起動コマンドを設定します。メディアの読み込みと動画の書き出しには FFmpeg と ffprobe を用意してください。
 
 ```sh
-npx -y @morshoto/framekit@0.3.2 mcp --headless
+npx -y @morshoto/framekit@0.3.4 mcp --headless
 ```
 
-Framekit v0.3.2 では Workflow Extension を配布していません。Final Cut Pro がなくても動画と FCPXML を書き出せます。[ファイル交換の制約](/ja/docs/final-cut-pro/)を確認してください。
+Framekit v0.3.4 では Workflow Extension を配布していません。Final Cut Pro がなくても動画と FCPXML を書き出せます。[ファイル交換の制約](/ja/docs/final-cut-pro/)を確認してください。
 
 [クイックスタート](/ja/docs/quick-start/)で接続を確認しましょう。
+
+## npm でインストールした環境を書き出し前に確認する
+
+サンプルと同じバージョンを診断するため、npm で Framekit をインストールしたディレクトリで次のコマンドを実行します。
+
+```sh
+./node_modules/.bin/framekit doctor runtime --json
+```
+
+必須項目に失敗したら、いったん作業を止めます。`FFMPEG_UNAVAILABLE` または `FFPROBE_UNAVAILABLE` が出たら、両方のツールをクライアントの `PATH` から実行できるようにし、古い `FFMPEG_BIN` と `FFPROBE_BIN` の設定を修正または解除して診断を再実行します。`ready: true` を確認してからプレビューに進んでください。
+
+- `FINAL_CUT_CONNECTION_UNCHECKED` と表示されてもローカルで MP4 を書き出せます。Final Cut Pro への接続や読み込みは未確認です。
+- 使わない解析機能の `ANALYZER_NOT_CONFIGURED` は無視できます。素材の音声を解析する場合は、信頼できるバックエンドの実行ファイルを `FRAMEKIT_AUDIO_ANALYZER` に指定して再度診断します。`ANALYZER_READINESS_UNCHECKED` と表示されたら、結果を使う前に別途動作を確認してください。
+
+プレビューを確認してから承認します。承認後に書き出しが止まった場合は、再試行する前に保存済みのリビジョンと出力を確認してください。
+
+## FFmpeg を新しい Mac で使う
+
+現行ソースからビルドした場合は、FFmpeg と ffprobe の数値バージョンをパッチまで揃えてください（8.x または 9.x）。Mac のサポート対象は Apple シリコンのネイティブ環境（`arm64`）です。macOS 26.5.1 と FFmpeg 9.1 で、新規の npm インストールと隔離したプロセス環境を使って確認しました。Linux `x64` の CI では 8.0.1 を使用しています。Intel Mac（`x64`）、Rosetta、Windows での実行は未検証です。下記の公開版 0.3.4 にはバージョンの照合機能がありません。
+
+[Homebrew](https://formulae.brew.sh/formula/ffmpeg) を使う場合は、必要に応じて自分で `brew install ffmpeg` を実行します。信頼できるツールが揃っている場合は、その bin ディレクトリを指定してください。npm でインストールしたディレクトリで、両方のツールとクライアントに渡すパスを確認します。
+
+```sh
+tools="$(brew --prefix ffmpeg)/bin"
+"$tools/ffmpeg" -version
+"$tools/ffprobe" -version
+env FFMPEG_BIN="$tools/ffmpeg" FFPROBE_BIN="$tools/ffprobe" \
+  ./node_modules/.bin/framekit doctor runtime --json
+```
+
+ヘッドレス実行時はツールごとに環境変数の指定を優先し、未設定の場合だけクライアントの `PATH` を使います。無効な指定も優先されます。GUI アプリはシェル設定を読み込まないことがあります。両方の**絶対パス**を起動環境に渡して再起動し、同じ環境で診断してください。GUI の入力欄ではシェル式が展開されない場合があります。Framekit が Homebrew の場所を推測したり、ツールをインストールしたり、プロファイルを書き換えたりすることはありません。
+
+- ターミナルでだけ成功する場合は、各ツールの `lookup` と `version` を比較します。`MEDIA_TOOL_VERSION_MISMATCH` が出たら、同じ配布物のペアを選びます。バージョンが不明または対象外なら、サポート対象のリリース版に切り替えて再診断します。
+- `FFMPEG_PERMISSION_DENIED` または `FFPROBE_PERMISSION_DENIED` が出たら、ファイルと親ディレクトリの実行権限を確認します。macOS の保護機能を維持したまま、信頼できる配布元から再インストールするか管理者に相談してください。
+- `MEDIA_TOOL_PAIR_OK` はバージョン表示の確認結果です。長い処理の前に短い無音動画で試してください。ローカルの映像解析には signalstats、metadata、showinfo フィルターと PNG エンコーダーが必要です。MP4 の例では libx264 と AAC も使います。
+
+**システム側のツールを使う理由**は、npm パッケージに動画処理用のバイナリを追加せずに済むためです。ビルド、ライセンス情報、更新は各配布元が提供します。再現用にバージョンとチェックサムを記録してください。同梱すればビルドは固定できますが、環境ごとにバイナリとライブラリが増え、出所と[ライセンスの確認](https://ffmpeg.org/legal.html)が必要になり、セキュリティ更新ごとに再配布が必要です。検証した Nix 版 9.1 は共有ライブラリを含む依存関係全体で約 226 MiB でした。容量はビルドにより異なります。
+
+### 任意のローカル解析
+
+無音動画のフレームを調べるだけなら解析用の環境変数は未設定のままで構いません。モデルも API キーも不要です。被写体などの意味を付けるには別のプロバイダーが必要です。次の例は同梱スクリプトを 1 プロセスだけで使います。必要な機能だけ選んでください。ヘッドレス側でパスを明示した場合も、プロバイダーの `PATH` に Python 3 と動画処理ツールを含めます。
+
+```sh
+runtime="$(npm root)/@morshoto/framekit/dist-package/apps/mcp-server/runtime"
+env PATH="$tools:$PATH" FRAMEKIT_AUDIO_ANALYZER="$runtime/ffmpeg-audio-backend.py" \
+  ./node_modules/.bin/framekit mcp --headless
+```
+
+- **音声**では素材のラウドネスと無音区間を測定します。一時ファイルは 1 チャンネルの 1 サンプルあたり 4 バイトで、48 kHz ステレオなら 1 分あたり約 23 MB です。正常終了時に一時ディレクトリを削除します。
+- **文字起こし**には MLX Whisper または OpenAI Whisper を入れた専用の Python 環境とローカルモデルを用意します。`FRAMEKIT_SPEECH_ANALYZER` に `$runtime/speech-analyzer-wrapper.mjs`、`FRAMEKIT_SPEECH_BACKEND` に `$runtime/whisper-speech-backend.py`、`FRAMEKIT_WHISPER_MODEL` にモデルの絶対パスを指定します。モデル用のディスク容量とメモリ、推論時間が必要です。モデル名を指定するとダウンロードが発生する場合があります。[バージョン指定と任意の VAD 設定](https://github.com/morshoto/framekit/blob/main/docs/getting-started.md)を参照してください。
+- **映像の意味解析**には、信頼できる[JSON コマンド](/ja/docs/configuration/)を別途用意します。`FRAMEKIT_VISUAL_ANALYZER` に実行ファイル、`FRAMEKIT_VISUAL_ANALYZER_VERSION` にそのリビジョン、`FRAMEKIT_VISUAL_ANALYZER_MODEL_ID` にモデルのリビジョンを指定します。明示したコマンドがローカルのフレーム抽出より優先されます。必要なストレージ、CPU、GPU、メモリはプロバイダーによって異なります。
+
+コマンドには素材の情報が渡ります。素材の読み取り、環境変数の継承、外部との通信が可能なため、実行前に確認してください。不要になったらプロセスを停止し、クライアントから該当の環境変数を外して再起動します。使わなくなった専用環境やモデルキャッシュだけを削除してください。プロジェクトの解析結果はディスク上に残る場合があります。
+
+## 公開済みのサーバーでサンプルを試す
+
+macOS で Node.js 22、npm、curl、FFmpeg（libx264 と AAC）、ffprobe、ffplay を用意し、書き込み可能なフォルダで始めます。Framekit 0.3.4 にはサンプルが同梱されていないため、次のコマンドで特定のリビジョンから CC0 素材の抜粋とクライアントを新しいインストール先に取得します。クライアントはプレビューの前に素材をマニフェストと照合します。
+
+```sh
+mkdir framekit-first-edit && cd framekit-first-edit && (
+  set -e
+  npm install --prefix . --ignore-scripts --no-audit --no-fund --no-save --no-package-lock @morshoto/framekit@0.3.4 @modelcontextprotocol/sdk@1.32.2
+  ./node_modules/.bin/framekit doctor runtime --json
+  sample=node_modules/@morshoto/framekit/dist-package/first-edit
+  mkdir "$sample"
+  base=https://raw.githubusercontent.com/morshoto/framekit/dc0c214d144ade436fda3406eb1ae492710c85e7
+  for file in manifest.json verify.mjs run.mjs; do
+    curl -fsSL "$base/examples/first-edit/$file" -o "$sample/$file"
+  done
+  curl -fsSL "$base/apps/docs/public/images/first-video-cc0-output.mp4" -o "$sample/sample.mp4"
+  cat "$sample/manifest.json"
+  node "$sample/run.mjs"
+)
+```
+
+各クリップが 1 秒で、素材の 1〜2 秒（`second-half`）、0〜1 秒（`first-half`）の順に並ぶことを確認します。この順序と両方のファイルの書き出しを承認する場合だけ `yes` と入力します。それ以外の回答では編集前に停止します。
+
+表示された出力フォルダで `ffplay -autoexit edit.mp4` を実行し、無音の動画が 2 秒間再生されることを確認してください。クライアントはデコードした映像と音声を検査し、`edit.fcpxml` の素材参照と時間情報も個別に確認します。XML を使い終わるまで素材は同じ場所に残してください。やり直す場合は別の空のフォルダで始めます。
+
+## macOS 版 Claude Desktop
+
+カスタム拡張機能を許可し、Node.js 20 以降を利用できる Claude Desktop プロファイルが必要です。
+[Framekit のリリース](https://github.com/morshoto/framekit/releases)に
+`framekit-VERSION.mcpb` と対応する `.sha256` が両方ある場合のみ利用してください。Desktop 実機での検証は未完了です。
+ヘッドレスサーバーと JavaScript の依存関係を同梱しています。メディア処理にはアプリの PATH に
+FFmpeg と ffprobe を用意します。クローンや JSON の編集、Final Cut のインストールは不要です。
+
+1. 両方のファイルを同じフォルダに保存し、その中で VERSION を実際のバージョンに置き換えて
+   `shasum -a 256 -c framekit-VERSION.mcpb.sha256` を実行します。不一致なら中止してください。
+2. 設定 → Desktop app → Extensions → Manage の Advanced settings で検証済みファイルを選択します。
+   有効化する前に、利用者の権限でファイルを読み取り、ローカルプログラムを実行し、プロジェクトの状態や
+   書き出し先に書き込めることを確認します。ツールごとの承認を有効に保ち、想定外のパスや操作は拒否します。
+3. 新しいチャットで「Framekit のツールを一覧表示し、引数なしで connection.status だけを実行して」と依頼し、
+   その読み取りだけを承認します。ヘッドレスでは Final Cut ブリッジが未接続で正常です。
+   ツールが見つからない場合は拡張機能のログ、ランタイムのバージョン、組織のポリシーを確認します。
+   FFmpeg が見つからない場合は両方のコマンドを用意し、Claude を再起動します。[環境診断（英語）](/en/docs/troubleshooting/)も参照してください。
+
+更新時は旧版を無効にし、新版のチェックサムを検証してインストールし、同じ読み取りを確認します。
+上書きできない場合は先に旧版を削除します。アンインストール時は Extensions から Framekit を削除し、
+新しいチャットでツールが消えたことを確認します。元のメディア、書き出したファイル、`~/.framekit` は残してください。
+Workflow Extension のインストールや OS 権限の自動付与は行いません。
+
+## インストールしたリリースを検証する
+
+空のディレクトリで、サーバーの起動前に指定したバージョンを検証します。
+
+```sh
+npm install --ignore-scripts --no-audit --no-fund @morshoto/framekit@0.3.4
+npm audit signatures
+./node_modules/.bin/framekit doctor runtime --json
+```
+
+[v0.3.4 の検証記録](https://github.com/morshoto/framekit/issues/554#issuecomment-8099402124)では、npm とリリースワークフローのアーカイブが一致し、Codex プラグインのヘッドレス接続を確認できました。ネイティブ拡張の配布はありません。署名元のワークフローと機能の確認手順は[リリースガイド](https://github.com/morshoto/framekit/blob/main/docs/release.md#verify-a-proposed-visual-capability)を参照してください。

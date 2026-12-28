@@ -20,9 +20,11 @@ jobs:
         if: github.ref == 'refs/heads/main'
         runs-on: ubuntu-latest
         permissions:
-            contents: write
+            contents: read
             issues: read
             pull-requests: read
+        outputs:
+            scope: ${{ steps.policy.outputs.scope }}
         steps:
             - name: Require a published milestone release
               env:
@@ -32,29 +34,38 @@ jobs:
                   [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.0$ ]]
                   test "$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = false
 
+            - name: Check out release workflow source
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+              with:
+                  persist-credentials: false
+            - name: Resolve report distribution from trusted policy
+              id: policy
+              env:
+                  RELEASE_TAG: ${{ inputs.release_tag }}
+              run: |
+                  node --input-type=module <<'EOF' >> "$GITHUB_OUTPUT"
+                  import { verificationScope } from './.github/release/scope.mjs';
+                  const scope = verificationScope(process.env.RELEASE_TAG);
+                  if (scope) console.log('scope=' + scope);
+                  EOF
+
             - name: Check out release tag
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
               with:
                   ref: ${{ inputs.release_tag }}
+                  path: candidate
                   fetch-depth: 0
                   persist-credentials: false
 
-            - name: Set up pnpm
-              uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
-
-            - name: Set up Node.js
-              uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+            - uses: ./.github/action/setup
               with:
-                  node-version: 24.23.0
-                  cache: pnpm
+                  node-version: '24.23.0'
+                  working-directory: candidate
 
-            - name: Install dependencies
-              run: pnpm install --frozen-lockfile
+            - uses: ./.github/action/setup-ffmpeg
 
-            - name: Install FFmpeg fixture toolchain
-              run: sudo apt-get update && sudo apt-get install --no-install-recommends -y ffmpeg
-
-            - name: Generate and attach milestone report
+            - name: Generate milestone report
+              working-directory: candidate
               env:
                   GH_TOKEN: ${{ github.token }}
                   GITHUB_REPOSITORY: ${{ github.repository }}
@@ -89,6 +100,31 @@ jobs:
                     --baseline-coverage "${baseline_coverage}/coverage-summary.json" \
                     --current-coverage "${current_coverage}/coverage-summary.json" \
                     --output-dir artifacts/release-report
+
+            - name: Save milestone report in Actions
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+              with:
+                  name: milestone-report-${{ inputs.release_tag }}
+                  path: candidate/artifacts/release-report
+                  if-no-files-found: error
+                  overwrite: true
+
+    attach-report:
+        needs: milestone-report
+        if: needs.milestone-report.outputs.scope == 'full'
+        runs-on: ubuntu-latest
+        permissions:
+            contents: write
+        steps:
+            - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+              with:
+                  name: milestone-report-${{ inputs.release_tag }}
+                  path: artifacts/release-report
+            - name: Attach report to full release
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  RELEASE_TAG: ${{ inputs.release_tag }}
+              run: |
                   gh release upload "${RELEASE_TAG}" \
                     artifacts/release-report/report.json \
                     artifacts/release-report/report.md \

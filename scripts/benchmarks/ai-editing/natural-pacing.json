@@ -1,0 +1,340 @@
+{
+  "version": 1,
+  "designation": "Exploratory listening controls. Connected read sentences and AMI excerpts assembled with pauses and partial restarts. No spontaneous retake or recognizer accuracy claim.",
+  "fps": 30,
+  "sampleRate": 48000,
+  "sourceTimebase": {"value": "1", "timescale": "30000"},
+  "historicalCommit": "96ea66102fa659ad06e966489084172dea3aa5b8",
+  "provider": "fixture-vad@1",
+  "sources": {
+    "license": "CC BY 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+    "credit": "Haitong Sun, Stephen McIntosh, Kwanghee Choi, Eunjung Yeo, Daisuke Saito and Nobuaki Minematsu, Prosodic ABX",
+    "dataset": "https://huggingface.co/datasets/HaitongSUN/prosodic-abx",
+    "revision": "d607806619aba678030dac10ea086fb19347205a",
+    "en": {
+      "url": "https://huggingface.co/datasets/HaitongSUN/prosodic-abx/resolve/d607806619aba678030dac10ea086fb19347205a/english_stress/english_stress.parquet",
+      "sha256": "062bba8dac1c4c97f1206f04cb6abdb499a3bed97817dcb5dda172009923fa37",
+      "sampleIds": [
+        "EN_S001_A_004",
+        "EN_S001_A_006",
+        "EN_S001_A_011",
+        "EN_S001_A_015",
+        "EN_S002_A_006",
+        "EN_S001_A_001",
+        "EN_S002_A_001",
+        "EN_S001_A_002",
+        "EN_S001_A_003"
+      ]
+    },
+    "ja": {
+      "url": "https://huggingface.co/datasets/HaitongSUN/prosodic-abx/resolve/d607806619aba678030dac10ea086fb19347205a/japanese_pitch_accent/japanese_pitch_accent.parquet",
+      "sha256": "38f50187296269d92e374c2d624e4473678a4ea95591a71b78e84e2e03bd2490",
+      "sampleIds": ["JP_S001_04", "JP_S001_07", "JP_S001_14", "JP_S001_16", "JP_S002_14", "JP_S001_02", "JP_S002_02"]
+    },
+    "ami": {
+      "url": "https://groups.inf.ed.ac.uk/ami/AMICorpusMirror/amicorpus/EN2002a/audio/EN2002a.Mix-Headset.wav",
+      "sha256": "a15017d0d3c871866971ee178052a0ce3a7e44d6fbf89fc23dcab326511b65f5",
+      "credit": "AMI Consortium",
+      "license": "CC BY 4.0",
+      "annotations": "AMI manual 1.6.2 annotations. EN2002a.C.words146 um, EN2002a.A.words2351 sigh. Timestamps are estimates. Archive retrieved for this run has SHA-256 b56e5babb2496b8795deeeda7e71178d7fbc9963f94276cf2a3f4b56ebbc9f9d, not the historical transcription-screening archive.",
+      "annotationsUrl": "https://groups.inf.ed.ac.uk/ami/AMICorpusAnnotations/ami_public_manual_1.6.2.zip"
+    },
+    "wavSha256": {
+      "EN_S001_A_004": "dee9fdf1f323026562f7e2e4f1d3cb094908390de2f2eca16ffe67f01030adae",
+      "EN_S001_A_006": "a88477028c8d3533685ca74e19fe21f98c5c4ba783bb60649a711782e80970d0",
+      "EN_S001_A_011": "0d3da0b2a919fd802e26235447b2ecfdc2cb58be8b0aba01f45bc51dd1ee6e4b",
+      "EN_S001_A_015": "44bd411acb98b1982d46c84d708e8094b94dc1ca0d9812691c7bd3b95590e8e1",
+      "EN_S002_A_006": "7d2a60b3c3b1e28460fcf7cbf135635866d275d0b21351fe7d175da017009500",
+      "JP_S001_04": "7b586e09f15f79286807726a8af8255b5d9542327f329d91b55f2c3edd3f1cfa",
+      "JP_S001_07": "5160862ba3687402b9a27abe43b093226f70f1d6cb2dd900f4e8d4d70618fd73",
+      "JP_S001_14": "db2e1314aafc5f9b31bf3cc3f12e6f795600ffa6d090e445a1220e99003382fe",
+      "JP_S001_16": "6ec829fcf26a87c3d78a39f5ff8ba95959870b6930bde5aada7e6e007db2885b",
+      "JP_S002_14": "5ce4432e8d27a3a6941399a0308d7794a203259546d91f34197b79f20cde030a",
+      "JP_S001_02": "ef505c9f42ec5fda99fd3620513f6e2cc7686381c0a173fde08dc984aa6e5e83",
+      "JP_S002_02": "fbabd0c6f80c8134c1ce406fc722ab3d3564a0e53725175a4a0a12b583b9d5d7",
+      "EN_S001_A_001": "8b817f7f4869b27eaecf0d6a90c1b33e7a64ce208b927c31196d370d4b20b318",
+      "EN_S002_A_001": "adecd9b8bc692d4d6ede82f730ad95caa5ae357293ddee4dbea08550f5d88e45",
+      "EN_S001_A_002": "49d1d0ebe63c00b7c89db3dc74fe0d78776465dccd7bd82743fa373a3a8c2db7",
+      "EN_S001_A_003": "012fccf566d827018381500502ea3aac8522587a349ff9ae3ef5ab9637686f7f"
+    },
+    "cuePcmSha256": {
+      "cue-en": "aa6ba1ef0f4ebfa16b74d3bf0498a34f98dc517ab2fc7a5491fab8164aa7167a",
+      "cue-ja": "6cc64bb9ab654c97305a2948be51f85ec2ca442530cec9c3446a0e6841e6ca40"
+    },
+    "cueDescription": "The macOS Samantha and Kyoko retake cues are local generated controls. They are not CC BY recordings and excluded from both edited alternatives."
+  },
+  "selection": "Half-open source frames. Compare unedited installed v0.3.2 to both take-only and combined outputs of the candidate. Reference words are grouped into phrases except the restarted tokens. Inner word intervals are scripted subdivisions.",
+  "policy": {"minimumGapSeconds": 1, "targetPauseSeconds": 0.5},
+  "limits": {"peakDbfs": -45, "minimumCorrelation": 0.9, "pauseToleranceFrames": 1},
+  "cases": [
+    {
+      "id": "restart-en",
+      "brief": "英語でインタビューを紹介",
+      "questions": ["They will conduct から始まる文は、最後まで一度だけ聞こえますか。", "両方の音声で前後の言葉が欠けず、自然な間でつながりますか。"],
+      "duration": 8,
+      "clips": [
+        {"source": "EN_S001_A_004", "delayMs": 200},
+        {"source": "EN_S002_A_006", "delayMs": 3500, "fromSeconds": 0, "untilSeconds": 0.59},
+        {"source": "EN_S001_A_006", "delayMs": 5400}
+      ],
+      "words": [
+        ["We need to address the noise problem in the room.", 6, 69],
+        ["They will", 104, 110],
+        ["conduct…", 110, 124],
+        ["They will", 162, 169],
+        ["conduct", 169, 184],
+        ["a short interview this afternoon.", 184, 225]
+      ],
+      "expectedRetained": ["We need to address the noise problem in the room.", "They will", "conduct", "a short interview this afternoon."],
+      "protectedIntervals": [[6, 69], [162, 169], [169, 184], [184, 225]],
+      "takeOnly": [104, 124],
+      "combined": [76, 154],
+      "action": "retain-second"
+    },
+    {
+      "id": "restart-ja",
+      "brief": "橋と木の話",
+      "questions": ["「木が多いですね」の出だしと語尾に注目してください。", "両方の音声で前後の言葉が欠けず、自然な間でつながりますか。"],
+      "duration": 8,
+      "clips": [
+        {"source": "JP_S001_07", "delayMs": 200},
+        {"source": "JP_S002_14", "delayMs": 3500, "fromSeconds": 0, "untilSeconds": 0.51305669266361},
+        {"source": "JP_S001_14", "delayMs": 5400}
+      ],
+      "words": [["橋が長いです。", 10, 53], ["木", 104, 117], ["が…", 117, 122], ["木", 167, 174], ["が", 174, 178], ["多いですね。", 178, 222]],
+      "expectedRetained": ["橋が長いです。", "木", "が", "多いですね。"],
+      "protectedIntervals": [[10, 53], [167, 174], [174, 178], [178, 222]],
+      "takeOnly": [104, 122],
+      "combined": [60, 159],
+      "action": "retain-second"
+    },
+    {
+      "id": "weather-en",
+      "brief": "雨と交通の話",
+      "questions": ["後半の静かな声で The heavy rain という語句が一度だけ聞こえますか。", "両方の音声で前後の言葉が欠けず、自然な間でつながりますか。"],
+      "duration": 9,
+      "clips": [
+        {"source": "EN_S001_A_015", "delayMs": 200},
+        {"source": "EN_S001_A_011", "delayMs": 3400, "fromSeconds": 0, "untilSeconds": 1.54},
+        {"source": "EN_S001_A_011", "delayMs": 6000, "fromSeconds": 0, "untilSeconds": 2.1, "gainDb": -12}
+      ],
+      "words": [
+        ["The sudden increase in traffic slowed the bus down.", 6, 75],
+        ["The heavy rain had a strong", 101, 136],
+        ["impact…", 136, 149],
+        ["The heavy rain had a strong", 181, 214],
+        ["impact", 214, 226],
+        ["on our plan.", 226, 243]
+      ],
+      "expectedRetained": ["The sudden increase in traffic slowed the bus down.", "The heavy rain had a strong", "impact", "on our plan."],
+      "protectedIntervals": [[6, 75], [181, 214], [214, 226], [226, 243]],
+      "takeOnly": [101, 149],
+      "combined": [82, 173],
+      "action": "retain-second",
+      "feature": "Quiet read speech at −12 dB, same speaker restart."
+    },
+    {
+      "id": "flower-ja",
+      "brief": "雨と花の話",
+      "questions": ["「花が高いです」の最初の音と声の大きさを比べてください。", "両方の音声で前後の言葉が欠けず、自然な間でつながりますか。"],
+      "duration": 7,
+      "clips": [
+        {"source": "JP_S001_04", "delayMs": 200},
+        {"source": "JP_S001_16", "delayMs": 3200, "fromSeconds": 0, "untilSeconds": 0.61},
+        {"source": "JP_S001_16", "delayMs": 5200}
+      ],
+      "words": [["雨が好きです。", 11, 47], ["花", 95, 108], ["が…", 108, 116], ["花", 160, 169], ["が", 169, 175], ["高いです。", 175, 202]],
+      "expectedRetained": ["雨が好きです。", "花", "が", "高いです。"],
+      "protectedIntervals": [[11, 47], [160, 169], [169, 175], [175, 202]],
+      "takeOnly": [95, 116],
+      "combined": [54, 152],
+      "action": "retain-second"
+    },
+    {
+      "id": "breath-en",
+      "brief": "会話の息継ぎと話の再開",
+      "questions": ["冒頭の文の後の息遣いを保ち、続く文の言い直しだけがなくなっていますか。", "両方の音声で前後の言葉が欠けず、自然な間でつながりますか。"],
+      "duration": 9,
+      "clips": [
+        {"source": "EN_S001_A_004", "delayMs": 200},
+        {"source": "EN2002a", "delayMs": 2800, "fromSeconds": 1984.2, "untilSeconds": 1985.15},
+        {"source": "EN_S001_A_006", "delayMs": 4300, "fromSeconds": 0, "untilSeconds": 0.71},
+        {"source": "EN_S001_A_006", "delayMs": 6200}
+      ],
+      "words": [
+        ["We need to address the noise problem in the room.", 6, 69],
+        ["They will", 128, 136],
+        ["conduct…", 136, 152],
+        ["They will", 186, 193],
+        ["conduct", 193, 208],
+        ["a short interview this afternoon.", 208, 249]
+      ],
+      "expectedRetained": ["We need to address the noise problem in the room.", "They will", "conduct", "a short interview this afternoon."],
+      "protectedIntervals": [[6, 69], [186, 193], [193, 208], [208, 249], [84, 113]],
+      "takeOnly": [128, 152],
+      "combined": [128, 152],
+      "action": "retain-second",
+      "breath": [84, 113],
+      "hold": "breath",
+      "feature": "Real annotated AMI sigh. Preserve surrounding break. Compare untreated versus take-only since pacing must abstain."
+    },
+    {
+      "id": "filler-en",
+      "brief": "英文の途中のつなぎ言葉",
+      "questions": ["They will conduct と a short interview がひと続きに聞こえますか。", "両方の音声で前後の言葉が欠けず、自然な間でつながりますか。"],
+      "duration": 6,
+      "clips": [
+        {"source": "EN_S001_A_006", "delayMs": 200, "fromSeconds": 0, "untilSeconds": 0.71},
+        {"source": "EN2002a", "delayMs": 2000, "fromSeconds": 77.2, "untilSeconds": 78.08},
+        {"source": "EN_S001_A_006", "delayMs": 3900, "fromSeconds": 0.71, "untilSeconds": 2.07}
+      ],
+      "words": [["They will conduct", 6, 27], ["um", 59, 88], ["a short interview this afternoon.", 117, 158]],
+      "expectedRetained": ["They will conduct", "a short interview this afternoon."],
+      "protectedIntervals": [[6, 27], [117, 158]],
+      "takeOnly": [59, 88],
+      "combined": [34, 109],
+      "action": "remove-filler",
+      "includeHesitations": true,
+      "feature": "Natural AMI um inserted at the annotated English target offset."
+    },
+    {
+      "id": "readers-en",
+      "brief": "同じ英文を読む二人の声",
+      "questions": ["真ん中の英文が一度だけ聞こえ、前後となじむのはどちらですか。", "元音声だけに合成音声の合図があります。A・B の前後のつながりと読み方を比べてください。"],
+      "duration": 13,
+      "clips": [
+        {"source": "EN_S001_A_003", "delayMs": 200},
+        {"source": "EN_S001_A_001", "delayMs": 3000},
+        {"source": "cue-en", "delayMs": 6000},
+        {"source": "EN_S002_A_001", "delayMs": 7500},
+        {"source": "EN_S001_A_002", "delayMs": 9833}
+      ],
+      "words": [
+        ["The form includes the address in the middle section.", 7, 76],
+        ["I read the abstract before the full article.", 91, 154],
+        ["Retake.", 179, 199],
+        ["I read the abstract before the full article.", 226, 281],
+        ["It's hard to abstract the main idea from his long story.", 296, 382]
+      ],
+      "alternatives": [
+        {
+          "action": "retain-first",
+          "takeOnly": [179, 281],
+          "combined": [161, 288],
+          "expectedRetained": [
+            "The form includes the address in the middle section.",
+            "I read the abstract before the full article.",
+            "It's hard to abstract the main idea from his long story."
+          ],
+          "protectedIntervals": [[7, 76], [91, 154], [296, 382]]
+        },
+        {
+          "action": "retain-second",
+          "takeOnly": [91, 199],
+          "combined": [83, 218],
+          "expectedRetained": [
+            "The form includes the address in the middle section.",
+            "I read the abstract before the full article.",
+            "It's hard to abstract the main idea from his long story."
+          ],
+          "protectedIntervals": [[7, 76], [226, 281], [296, 382]]
+        }
+      ],
+      "feature": "Two different natural readers. Only the source includes a synthetic retake cue.",
+      "technicalOnly": false
+    },
+    {
+      "id": "readers-ja",
+      "brief": "日本語の朗読",
+      "questions": ["「虹のポスターがある」が自然に聞こえますか。", "元音声だけに合成音声の合図があります。A・B の前後のつながりと読み方を比べてください。"],
+      "duration": 11,
+      "clips": [
+        {"source": "JP_S001_04", "delayMs": 200},
+        {"source": "JP_S001_02", "delayMs": 1900},
+        {"source": "cue-ja", "delayMs": 4767},
+        {"source": "JP_S002_02", "delayMs": 6400},
+        {"source": "JP_S001_16", "delayMs": 8567}
+      ],
+      "words": [["雨が好きです。", 11, 47], ["虹のポスターがある。", 62, 117], ["やり直し。", 142, 165], ["虹のポスターがある。", 196, 246], ["花が高いです。", 261, 303]],
+      "alternatives": [
+        {
+          "action": "retain-first",
+          "takeOnly": [142, 246],
+          "combined": [124, 253],
+          "expectedRetained": ["雨が好きです。", "虹のポスターがある。", "花が高いです。"],
+          "protectedIntervals": [[11, 47], [62, 117], [261, 303]]
+        },
+        {
+          "action": "retain-second",
+          "takeOnly": [62, 165],
+          "combined": [54, 188],
+          "expectedRetained": ["雨が好きです。", "虹のポスターがある。", "花が高いです。"],
+          "protectedIntervals": [[11, 47], [196, 246], [261, 303]]
+        }
+      ],
+      "feature": "Two different natural readers. Only the source includes a synthetic retake cue.",
+      "technicalOnly": true
+    },
+    {
+      "id": "mixed-en",
+      "brief": "Preserve a music bed under natural read speech.",
+      "questions": ["Does the bed remain audible on both sides?"],
+      "duration": 8,
+      "clips": [
+        {"source": "EN_S001_A_004", "delayMs": 200},
+        {"source": "EN_S002_A_006", "delayMs": 3500, "fromSeconds": 0, "untilSeconds": 0.59},
+        {"source": "EN_S001_A_006", "delayMs": 5400}
+      ],
+      "words": [
+        ["We need to address the noise problem in the room.", 6, 69],
+        ["They will", 104, 110],
+        ["conduct…", 110, 124],
+        ["They will", 162, 169],
+        ["conduct", 169, 184],
+        ["a short interview this afternoon.", 184, 225]
+      ],
+      "expectedRetained": ["We need to address the noise problem in the room.", "They will", "conduct", "a short interview this afternoon."],
+      "protectedIntervals": [[6, 69], [162, 169], [169, 184], [184, 225]],
+      "takeOnly": [104, 124],
+      "combined": [104, 124],
+      "action": "retain-second",
+      "hold": "uncertain",
+      "technicalOnly": true,
+      "bed": {"hz": [196, 247, 294], "amplitude": 0.018},
+      "feature": "Embedded music over natural speech. No track metadata, decoded energy blocks extra shortening."
+    },
+    {
+      "id": "repeat-en",
+      "brief": "Keep both complete performances and their deliberate pause.",
+      "questions": ["Are both sentences audible?"],
+      "duration": 8,
+      "clips": [
+        {"source": "EN_S001_A_006", "delayMs": 200},
+        {"source": "EN2002a", "delayMs": 3500, "fromSeconds": 77.2, "untilSeconds": 78.08},
+        {"source": "EN_S001_A_006", "delayMs": 5400}
+      ],
+      "words": [
+        ["They will conduct a short interview this afternoon.", 6, 67],
+        ["um", 104, 133],
+        ["They will conduct a short interview this afternoon.", 162, 223]
+      ],
+      "expectedRetained": ["They will conduct a short interview this afternoon.", "They will conduct a short interview this afternoon."],
+      "protectedIntervals": [[6, 67], [75, 95], [162, 223]],
+      "protectedRanges": [{"start": 2.5, "end": 3.1}],
+      "takeOnly": [104, 133],
+      "combined": [104, 133],
+      "action": "remove-filler",
+      "hold": "protected",
+      "technicalOnly": true,
+      "feature": "Deliberate repetition of a full natural sentence, pause marked by the brief."
+    }
+  ],
+  "controls": {
+    "synthetic": "paired-cases.json",
+    "takeSelection": "run-take-review.mjs",
+    "speechOverMusic": "mixed-en",
+    "historicalOnset": "ami-open",
+    "acceptableControl": "dramatic-pause"
+  }
+}

@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { dirname, isAbsolute, resolve } from "node:path";
-import { XMLBuilder, XMLParser } from "fast-xml-parser";
+import { XMLBuilder, XMLParser, XMLValidator } from "fast-xml-parser";
 import type {
   Caption,
   Clip,
@@ -188,6 +188,16 @@ export class FcpxmlDocumentAdapter implements EditorPort {
   public async readProject(): Promise<ProjectSnapshot> {
     await this.ensureLoaded();
     return this.projectSnapshot();
+  }
+
+  /** Validate syntax and project readback against the same local bytes. */
+  public static async validateProjectFile(filePath: string): Promise<void> {
+    const bytes = await readFile(filePath);
+    const content = bytes.toString("utf8");
+    if (!bytes.equals(Buffer.from(content)) || /<!ENTITY/.test(content) || XMLValidator.validate(content) !== true) {
+      throw new Error("FCPXML_INVALID_XML: expected a well-formed UTF-8 document");
+    }
+    FcpxmlDocumentAdapter.readProjectFromContent(filePath, content);
   }
 
   /** Parse a caller-verified document while retaining this adapter's path context. */
@@ -968,7 +978,17 @@ export class FcpxmlDocumentAdapter implements EditorPort {
   }
 
   private projectNode(): XmlNode {
-    return findElement(this.xml ?? [], "project") ?? {};
+    const pending = [...(this.xml ?? [])];
+    let project: XmlNode | undefined;
+    for (const node of pending) {
+      if (Object.hasOwn(node, "project")) {
+        if (project) throw new Error("FCPXML_PROJECT_AMBIGUOUS: expected a single project in the document");
+        project = node;
+      } else if (["fcpxml", "library", "event"].some((key) => Object.hasOwn(node, key))) {
+        pending.push(...storyEntries(node).map((entry) => entry.node));
+      }
+    }
+    return project ?? {};
   }
 
   private storyElementFromXml(entry: TimelineEntry, timelineId: string): StoryElement {

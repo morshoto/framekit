@@ -1,4 +1,4 @@
-import { ContextEngine } from "../context/context-engine.js";
+import { ContextEngine, type PlanningEvidenceFilter } from "../context/context-engine.js";
 import type { AssetSearchQuery, EditorAsset, EditorPort, ManagedArtifact, MediaSearchQuery } from "../domain/ports.js";
 import type { MediaContext } from "../domain/media.js";
 import type { ProjectCatalog, ProjectSelection, ProjectSelectionResult } from "../domain/context.js";
@@ -24,12 +24,12 @@ export class ProjectService {
     return this.inspectProject();
   }
 
-  public async inspectProject(): Promise<ProjectSnapshot> {
-    const inspect = () => this.inspectProjectInScope();
+  public async inspectProject(planningFilter?: PlanningEvidenceFilter): Promise<ProjectSnapshot> {
+    const inspect = () => this.inspectProjectInScope(planningFilter);
     return this.adapter.withCanonicalReadScope?.(inspect) ?? inspect();
   }
 
-  private async inspectProjectInScope(): Promise<ProjectSnapshot> {
+  private async inspectProjectInScope(planningFilter?: PlanningEvidenceFilter): Promise<ProjectSnapshot> {
     const identity = await this.adapter.getIdentity();
     const capabilities = withCanonicalTimelineMode(withCapabilityFamilies(await this.adapter.getCapabilities(), {
       backend: identity.backend,
@@ -38,7 +38,7 @@ export class ProjectService {
     if (!projectRead.available) {
       throw new CapabilityUnavailableError("project.inspect", "canonicalDocument.read", projectRead);
     }
-    return this.context.inspectProject();
+    return this.context.inspectProject(planningFilter);
   }
 
   public async inspectTimeline(): Promise<ProjectSnapshot["timeline"]> {

@@ -189,7 +189,140 @@ test("both README entry points lead to the verified example and onboarding", asy
     assert.ok(tutorial >= 0 && setup > tutorial, `${file}: tutorial precedes contributor setup`);
     assert.match(text, /\.\/apps\/docs\/public\/images\/first-video-cc0-output\.png/);
     assert.match(text, /v0\.2\.6/);
-    assert.match(text, /https:\/\/github\.com\/morshoto\/framekit\/stargazers/);
+    assert.match(text, /\[[^\]]*Star[^\]]*\]\(https:\/\/github\.com\/morshoto\/framekit\)/);
     assert.match(text, /codex plugin marketplace add morshoto\/framekit/);
   }
+});
+
+for (const file of ["README.md", "README.ja.md"]) {
+  test(`${file} shows the source, result and approval prompt before setup`, async () => {
+    const text = await readFile(file, "utf8");
+    const intro = text.split("codex plugin marketplace add")[0];
+    assert.match(intro, /commons\.wikimedia\.org\/wiki\/File:Sample_Flash_Animation\.webm/);
+    assert.match(intro, /!\[[^\]]+\]\(\.\/apps\/docs\/public\/images\/first-video-cc0-output\.png\)/);
+    assert.match(intro, /\/images\/first-video-cc0-output\.mp4/);
+    assert.match(intro, /^> .*?(?:approv|承認).*MP4.*FCPXML/m);
+    assert.equal(text.split("https://github.com/morshoto/framekit/issues/1236").length, 2);
+  });
+
+  test(`${file} links release evidence for its pinned headless server`, async () => {
+    const text = await readFile(file, "utf8");
+    const pin = text.match(/npx -y @morshoto\/framekit@(\d+\.\d+\.\d+) mcp --headless/);
+    assert.ok(pin);
+    assert.ok(text.includes(`https://github.com/morshoto/framekit/releases/tag/v${pin[1]}`));
+    assert.match(text, /Workflow Extension/);
+    assert.match(text, /docs\/architecture\.md#headless-and-native-editing/);
+  });
+}
+
+test("awesome-mcp-servers patch adds one local server in repository order", async () => {
+  const patch = await readFile("scripts/release/awesome-mcp-servers.patch", "utf8");
+  const lines = patch.trimEnd().split("\n");
+  assert.deepEqual(lines.filter(line => line.startsWith("diff --git ")), [
+    "diff --git a/README.md b/README.md",
+  ]);
+  const entries = lines.slice(lines.findIndex(line => line.startsWith("@@ ")) + 1)
+    .filter(line => /^[+-]/.test(line));
+  assert.equal(entries.length, 1);
+  const [entry] = entries;
+  const { repository } = JSON.parse(await readFile("package.json", "utf8"));
+  const url = repository.url.replace(/^git\+|\.git$/g, "");
+  const name = new URL(url).pathname.slice(1);
+  assert.ok(entry.startsWith(`+- [${name}](${url}) 📇 🏠 - `));
+  const listing = `https://glama.ai/mcp/servers/${name}`;
+  assert.ok(entry.endsWith(`[![${name} MCP server](${listing}/badges/score.svg)](${listing})`));
+  const index = lines.indexOf(entry);
+  const neighbor = offset => lines[index + offset].match(/^ - \[([^\]]+)\]/)[1];
+  assert.ok(neighbor(-1).localeCompare(name) < 0);
+  assert.ok(neighbor(1).localeCompare(name) > 0);
+});
+
+const launchKit = ".github/growth/launch.md";
+
+test("launch links reuse the reviewed sample, release and reporting guide", async () => {
+  const kit = await readFile(launchKit, "utf8");
+  const destinations = new Set(Array.from(kit.matchAll(/\]\(([^)\s]+)\)/g), match => match[1]));
+  for (const link of [
+    "https://commons.wikimedia.org/wiki/File:Brewing_Coffee_with_Moka_Alessi_and_Peugeot_Bresil_Mill_-_ASMR_Coffee_Making.webm",
+    "https://creativecommons.org/licenses/by/3.0/",
+    "https://github.com/morshoto/framekit/releases/tag/v0.3.4",
+    "https://morshoto.github.io/framekit/en/docs/troubleshooting/",
+    "./reporting.md",
+  ]) {
+    assert.ok(destinations.has(link), link);
+  }
+  assert.match(kit, /Shokuiku Cuisine/);
+  assert.match(kit, /Framekit-V3-1-Motion-Test\.mp4/);
+  assert.doesNotMatch(kit, /stick figure|棒人間|first-video-cc0|Sample_Flash_Animation/i);
+  for (const language of ["en", "ja"]) {
+    const file = `first-light.${language}.vtt`;
+    assert.ok(destinations.has(`./${file}`));
+    const captions = await readFile(`.github/growth/${file}`, "utf8");
+    const [header, ...cues] = captions.trim().split(/\n\n/);
+    assert.equal(header, "WEBVTT");
+    const cuts = ["00.000", "02.750", "05.000", "08.250", "12.000"];
+    assert.equal(cues.length, cuts.length - 1);
+    for (const [index, cue] of cues.entries()) {
+      const [timing, ...lines] = cue.split("\n");
+      assert.equal(timing, `00:00:${cuts[index]} --> 00:00:${cuts[index + 1]}`);
+      assert.match(lines.join(""), language === "ja" ? /[一-龯ぁ-んァ-ン]/ : /[a-z]/i);
+    }
+  }
+});
+
+test("each outreach log entry points to bilingual, disclosed copy", async () => {
+  const kit = await readFile(launchKit, "utf8");
+  const rows = kit.split("\n").filter(line => line.startsWith("| ["));
+  const sections = kit.split(/^### /m);
+  for (const venue of ["X", "r/mcp", "Show HN", "r/finalcutpro"]) {
+    const row = rows.find(line => line.startsWith(`| [${venue}](#`));
+    assert.ok(row, venue);
+    const cells = row.split("|").slice(1, -1);
+    assert.equal(cells.length, 8);
+    assert.match(cells[6], /Day 7|\d{4}-\d{2}-\d{2}/);
+    assert.match(cells[7], /Day 30|\d{4}-\d{2}-\d{2}/);
+    assert.ok(cells.every(cell => cell.trim()), venue);
+    const anchor = cells[0].match(/\(#([\w-]+)\)/)?.[1];
+    const draft = sections.find(section =>
+      section.split("\n")[0].toLowerCase().replaceAll(" ", "-") === anchor);
+    assert.ok(draft, anchor);
+    assert.match(draft, /^EN: .*?(?:coffee|pour)/im);
+    assert.match(draft, /^JA: .*?コーヒー/m);
+    assert.match(draft, /^EN: .*maintain Framekit/m);
+    assert.match(draft, /^JA: .*Framekit.*開発/m);
+  }
+});
+
+test("Both READMEs and the docs index lead to the matching trademark guidance", async () => {
+  for (const [file, target] of [
+    ["README.md", "./TRADEMARKS.md#english"],
+    ["README.ja.md", "./TRADEMARKS.md#日本語"],
+    ["docs/README.md", "../TRADEMARKS.md"],
+  ]) {
+    assert.ok((await readFile(file, "utf8")).includes(`](${target})`), file);
+  }
+});
+
+test("Trademark guidance distinguishes forks and compatibility in both languages", async () => {
+  const policy = await readFile("TRADEMARKS.md", "utf8");
+  const [english, japanese] = policy.split("## 日本語");
+  assert.match(english, /^## English$/m);
+  assert.match(english, /compatible with Framekit/);
+  assert.match(english, /unofficial fork/);
+  assert.match(japanese, /Framekit と互換性/);
+  assert.match(japanese, /非公式フォーク/);
+  for (const label of ["open an issue", "新しい Issue"]) {
+    assert.ok(policy.includes(`[${label}](https://github.com/morshoto/framekit/issues/new/choose)`));
+  }
+});
+
+test("Distribution references match the package and identify the pending Registry listing", async () => {
+  const policy = await readFile("TRADEMARKS.md", "utf8");
+  const { name, mcpName, repository } = JSON.parse(await readFile("package.json", "utf8"));
+  const upstream = repository.url.replace(/\.git$/, "");
+  assert.ok(policy.includes(`](${upstream}/releases)`));
+  assert.ok(policy.includes(`](https://www.npmjs.com/package/${name})`));
+  const listing = policy.split("\n").find(line => line.includes(mcpName));
+  assert.match(listing, /pending/i);
+  assert.match(listing, /未掲載/);
 });

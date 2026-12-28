@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { cp, mkdtemp, rm, writeFile, readFile } from "node:fs/promises";
 import { dirname, relative, resolve, sep } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -113,6 +114,10 @@ test("Framekit plugin exposes a headless video workflow and separately authorize
     "headless.rough-cut.preview",
     "headless.rough-cut.execute",
     "artifact.publish.preview",
+    "handoff.newLibrary",
+    "event",
+    "foreground",
+    "New and Save",
     "artifact.publish.execute",
     "headlessExecutionId",
     "targetLibraryPath",
@@ -128,6 +133,8 @@ test("Framekit plugin exposes a headless video workflow and separately authorize
     "FRAMEKIT_SPEECH_ANALYZER",
     "Codex",
     "artifact.publish.status",
+    "handoff.newLibrary",
+    "New and Save",
     "headlessExecutionId",
     "targetLibraryPath",
     "expectedRevision",
@@ -235,7 +242,7 @@ test("tagpr releases publish the package consumed by the plugin", async () => {
     workflow,
     /check-package:[\s\S]*?actions\/checkout@(?:v7|[0-9a-f]{40}[ \t]+# v7)\s+with:\s+ref: \$\{\{ needs\.resolve\.outputs\.sha \}\}[\s\S]*?persist-credentials:\s+false/,
   );
-  assert.match(workflow, /needs: \[resolve, check-package, build-native, swift-release-gate\]/);
+  assert.match(workflow, /needs: \[resolve, check-package, build-native, swift-release-gate, attest-archives\]/);
   assert.match(workflow, /id-token:\s+write/);
   assert.match(workflow, /npm install --global npm@11\.5\.1/);
   assert.match(workflow, /npm publish --access public/);
@@ -245,4 +252,80 @@ test("tagpr releases publish the package consumed by the plugin", async () => {
     workflow.indexOf("Verify npm publication") < workflow.indexOf("Publish GitHub release"),
     "the GitHub release must be published only after npm verification",
   );
+});
+
+test("coffee walkthrough separates local, blocked, pending and verified destinations", async () => {
+  const skill = await readFile(resolve(repository, "plugins/framekit/skills/framekit/SKILL.md"), "utf8");
+  const runbook = await readFile(resolve(repository, "plugins/framekit/references/tests/codex-video-production-e2e.md"), "utf8");
+  for (const text of [skill, runbook]) {
+    assert.match(text, /nextAction=inspect[\s\S]*editor\.native\.recovery\.evidence\.inspect/);
+    assert.match(text, /nextAction=confirm-verification[\s\S]*confirmVerification: true/);
+  }
+  const guide = skill.replace(/\s+/g, " ");
+  assert.match(guide, /coffee.*editor\.native\.handoff\.readiness.*headless\.media\.register/i);
+  assert.match(guide, /FRAMEKIT_BUILD_ALIGNMENT_MISMATCH.*restart Final Cut/i);
+  assert.match(guide, /outside Framekit state/i);
+  assert.match(guide, /MP4 only.*omit .fcpxml./i);
+  assert.match(guide, /render\.status.*passed.*fcpxmlArtifact\.verified/);
+  assert.match(guide, /artifact\.publish\.status.*jobId.*publishJobId.*createdTarget/);
+  assert.match(guide, /“[^”]*MP4[^”]*FCPXML[^”]*import[^”]*”/);
+  assert.match(guide, /“[^”]*pending[^”]*”/i);
+  assert.match(guide, /“[^”]*verified[^”]*Final Cut[^”]*”/i);
+  const manifest = await readJson("plugins/framekit/.codex-plugin/plugin.json") as {
+    interface: { defaultPrompt: string[] };
+  };
+  assert.ok(manifest.interface.defaultPrompt.some(prompt => /coffee.*Final Cut/i.test(prompt)));
+});
+
+test("Claude Code installs the same plugin tree without a second skill or server definition", async () => {
+  const marketplace = await readJson(".claude-plugin/marketplace.json") as {
+    name: string;
+    plugins: Array<{ name: string; source: string }>;
+  };
+  const codex = await readJson(".agents/plugins/marketplace.json") as {
+    name: string;
+    plugins: Array<{ name: string; source: { path: string } }>;
+  };
+  assert.equal(marketplace.name, codex.name);
+  assert.equal(marketplace.plugins.length, 1);
+  const plugin = marketplace.plugins[0]!;
+  assert.equal(plugin.name, codex.plugins[0]!.name);
+  assert.equal(plugin.source, codex.plugins[0]!.source.path);
+  for (const key of ["skills", "mcpServers", "commands"]) assert.ok(!(key in plugin));
+});
+
+test("the installed workflow stops when required MCP tools are missing", async () => {
+  const skill = await readFile(resolve(repository, "plugins/framekit/skills/framekit/SKILL.md"), "utf8");
+  assert.match(skill, /required tool is missing.*connect.*MCP.*retry/i);
+});
+
+test("full CI checks both clients' installed files against the canonical plugin", async t => {
+  const { verifyInstalledPlugin } = await import("../../../scripts/verify-installed-plugin.mjs" as string);
+  const installed = await mkdtemp(resolve(tmpdir(), "framekit-plugin-source-"));
+  t.after(() => rm(installed, { recursive: true, force: true }));
+  await cp(resolve(repository, "plugins/framekit"), installed, { recursive: true });
+  await verifyInstalledPlugin(installed);
+  await writeFile(resolve(installed, ".codex-plugin/plugin.json"), "{}");
+  await assert.rejects(verifyInstalledPlugin(installed), /plugin.json.*commit/);
+  const workflow = await readFile(resolve(repository, ".github/action/test/action.yml"), "utf8");
+  assert.match(workflow, /if: \$\{\{ inputs\.validation-level == 'full' \}\}\s+shell: bash\s+run: .*claude-plugin-smoke\.mjs/);
+  for (const client of ["codex", "claude"]) {
+    const smoke = await readFile(resolve(repository, `scripts/${client}-plugin-smoke.mjs`), "utf8");
+    assert.match(smoke, /await verifyInstalledPlugin\(/);
+  }
+});
+
+test("installation guidance distinguishes skill discovery from MCP registration", async () => {
+  const guide = await readFile(resolve(repository, "docs/getting-started.md"), "utf8");
+  for (const command of [
+    "codex plugin marketplace upgrade framekit",
+    "codex plugin remove framekit@framekit",
+    "claude plugin marketplace add morshoto/framekit --scope user",
+    "claude plugin install framekit@framekit --scope user",
+    "claude plugin update framekit@framekit --scope user",
+    "claude plugin uninstall framekit@framekit --scope user",
+    "$framekit",
+    "/framekit:framekit",
+  ]) assert.ok(guide.includes(command), command);
+  assert.match(guide, /MCP registration alone does not install the skill/i);
 });

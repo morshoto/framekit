@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
 export function affectsDocs(path) {
-  return path.startsWith('apps/docs/') || path.startsWith('.github/workflows/') || path.startsWith('scripts/docs-ci-paths.') || ['scripts/generate-reference-docs.ts', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'package.json', '.npmrc', 'tsconfig.json'].includes(path);
+  return path.startsWith('apps/docs/') || path.startsWith('.github/workflows/') || path.startsWith('.github/action/docs-build/') || path.startsWith('.github/action/setup/') || path.startsWith('scripts/docs-ci-paths.') || ['scripts/generate-reference-docs.ts', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'package.json', '.npmrc', 'tsconfig.json'].includes(path);
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {

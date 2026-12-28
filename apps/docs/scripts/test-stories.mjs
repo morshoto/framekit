@@ -46,10 +46,10 @@ try {
     );
 
     await open('content-typography--display-and-lead');
-    const title = page.getByRole('heading', { level: 1, name: 'Video editing with AI' });
+    const title = page.getByRole('heading', { level: 1, name: 'Installation' });
     await title.waitFor();
     await page.waitForFunction(expected => document.documentElement.dataset.theme === expected, theme);
-    assert.equal(await title.evaluate(element => getComputedStyle(element).fontSize), '38px');
+    assert.equal(await title.evaluate(element => getComputedStyle(element).fontSize), '36px');
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 
     await open('content-typography--default-heading', '&args=level:4');
@@ -60,21 +60,21 @@ try {
       await page.getByRole('heading', { level, name: `Heading ${level}` }).waitFor();
     }
 
-    for (const variant of ['body', 'lead']) {
+    for (const variant of ['body', 'intro', 'lead']) {
       await open(`content-typography-text--${variant}`);
       const paragraph = page.locator('#storybook-root p');
       await paragraph.waitFor();
       assert.equal(await paragraph.evaluate(element => getComputedStyle(element).fontSize),
-        variant === 'lead' ? '14px' : '16px');
+        { body: '16px', intro: '18px', lead: '14px' }[variant]);
     }
     assert.deepEqual(errors, []);
     await page.close();
   }
   const typographyDocs = await browser.newPage({ viewport: { width: 1200, height: 900 } });
   await typographyDocs.goto(previewUrl('content-typography--docs', 'docs'));
-  await typographyDocs.getByRole('heading', { level: 1, name: 'Video editing with AI' }).waitFor();
+  await typographyDocs.getByRole('heading', { level: 1, name: 'Installation' }).waitFor();
   await typographyDocs.getByRole('combobox').selectOption({ label: '4' });
-  await typographyDocs.getByRole('heading', { level: 4, name: 'Video editing with AI' }).waitFor();
+  await typographyDocs.getByRole('heading', { level: 4, name: 'Installation' }).waitFor();
   await typographyDocs.close();
   const index = JSON.parse(await readFile(resolve(root, 'index.json'), 'utf8')).entries;
   assert.equal(Object.keys(index)[0], 'start-here--docs');

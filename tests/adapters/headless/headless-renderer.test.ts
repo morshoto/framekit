@@ -14,6 +14,7 @@ import {
   type TimelineIr,
 } from "@framekit/runtime";
 import { FfmpegMediaMetadataProbe, FfmpegRenderVerifier, FfmpegStoryboardRenderer, FfmpegTimelineRenderer, FfmpegRenderFrameExtractor } from "../../../adapters/headless/typescript/src/index.js";
+import { inspectTitleFont } from "../../../adapters/headless/typescript/src/title-glyphs.js";
 import { resolveFontFile } from "../../../adapters/headless/typescript/src/ffmpeg-renderer.js";
 import { compileTimelineIrToFcpxml, FcpxmlDocumentAdapter } from "@framekit/final-cut/fcpxml";
 
@@ -197,6 +198,13 @@ test("FFmpeg renderer rejects titles with unavailable glyphs", async () => {
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test("title font inspection rejects a face without name records", async () => {
+  const bytes = Buffer.from(await readFile(join(repositoryRoot, "tests/fixtures/fonts/noto-sans-jp-test.otf.base64"), "utf8"), "base64");
+  const nameTable = bytes.readUInt32BE(bytes.indexOf("name") + 8);
+  bytes.writeUInt16BE(0, nameTable + 2); // Clear the OpenType name record count.
+  assert.deepEqual(inspectTitleFont(bytes, ["A"]), { problem: "the selected title font has no identifiable family or face" });
 });
 
 test("FFmpeg renders a supported mixed-script title without tofu", async () => {
@@ -1578,4 +1586,16 @@ test("uncut AAC preserves the onset of a quiet voiced burst at frame 15", async 
   }
   const limit = Math.max(0.004, 0.35 * Math.sqrt(reference / 1600));
   assert.ok(Math.sqrt(residual / 1600) <= limit, "word-onset residual exceeds the retained-speech limit");
+});
+
+test("media probe preserves exact silent video ticks across container rounding", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-exact-ticks-"));
+  try {
+    const source = join(directory, "silent.mp4");
+    await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-f", "lavfi", "-i",
+      "color=red:s=64x64:r=24", "-an", "-frames:v", "56", "-c:v", "libx264", "-threads", "1", source]);
+    const metadata = await new FfmpegMediaMetadataProbe().probe(source);
+    assert.deepEqual(metadata.streams[0]?.sourceRange?.duration, { value: "7", timescale: "3" });
+    assert.deepEqual(metadata.durationTime, metadata.streams[0]?.sourceRange?.duration);
+  } finally { await rm(directory, { recursive: true, force: true }); }
 });

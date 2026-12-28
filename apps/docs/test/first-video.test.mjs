@@ -146,3 +146,52 @@ test('interview short walkthrough provides a bounded prompt and verified observa
   assert.match(walkthrough, /d4d3ea4e5d486b0fd7750e6e697e6dd059337e4d084bf7a4caab0619dcdf4dff/);
   assert.match(walkthrough, /2965a6f3eb0ee48ed75b98e1742b6fe8cf93cd2c9e03ab8d5581d743df261597/);
 });
+
+for (const locale of ['en', 'ja']) {
+  test(`${locale} installation explains recovery before the first headless render`, async () => {
+    const guide = await read(`../content/docs/${locale}/installation.mdx`);
+    assert.ok(guide.includes('./node_modules/.bin/framekit doctor runtime --json'));
+    assert.match(guide, /FFMPEG_UNAVAILABLE.*FFMPEG_BIN.*FFPROBE_BIN.*(?:rerun|再実行)/i);
+    assert.match(guide, /ANALYZER_NOT_CONFIGURED.*FRAMEKIT_AUDIO_ANALYZER/);
+    assert.match(guide, /ANALYZER_READINESS_UNCHECKED.*(?:separately|別途)/);
+    assert.match(guide, /FINAL_CUT_CONNECTION_UNCHECKED.*(?:MP4|動画)/);
+  });
+}
+
+test('both locales use the same pinned sample with the published server', async () => {
+  const commands = await Promise.all(['en', 'ja'].map(async locale => {
+    const guide = await read(`../content/docs/${locale}/installation.mdx`);
+    const block = guide.split('```sh\n').find(section => section.startsWith('mkdir framekit-first-edit'));
+    assert.ok(block, locale);
+    const script = block.split('```')[0];
+    assert.match(script, /@morshoto\/framekit@0\.3\.4 @modelcontextprotocol\/sdk@1\.32\.2/);
+    assert.match(script, /raw\.githubusercontent\.com\/morshoto\/framekit\/[a-f0-9]{40}/);
+    assert.match(script, /manifest\.json.*verify\.mjs.*run\.mjs/);
+    assert.match(script, /first-video-cc0-output\.mp4/);
+    assert.match(script, /doctor runtime --json/);
+    assert.match(script, /node "\$sample\/run\.mjs"/);
+    assert.doesNotMatch(script, /yes\s*\|/);
+    return script;
+  }));
+  assert.equal(commands[0], commands[1]);
+});
+
+test('installation guides share the runtime media policy and optional provider recipes', async () => {
+  const { supportedMediaMajors } = await import('../../../bin/runtime-diagnostics.mjs');
+  const commands = await Promise.all(['en', 'ja'].map(async locale => {
+    const guide = await read(`../content/docs/${locale}/installation.mdx`);
+    const setup = guide.split('## FFmpeg ')[1]?.split('\n## ')[0];
+    assert.ok(setup, locale);
+    for (const major of supportedMediaMajors) assert.ok(setup.includes(`${major}.x`));
+    for (const token of ['arm64', 'x64', 'FFMPEG_BIN', 'FFPROBE_BIN', 'MEDIA_TOOL_VERSION_MISMATCH',
+      'FFMPEG_PERMISSION_DENIED', 'FFPROBE_PERMISSION_DENIED', 'FRAMEKIT_AUDIO_ANALYZER', 'FRAMEKIT_SPEECH_ANALYZER',
+      'FRAMEKIT_VISUAL_ANALYZER', 'FRAMEKIT_WHISPER_MODEL', 'FRAMEKIT_VISUAL_ANALYZER_MODEL_ID',
+      'speech-analyzer-wrapper.mjs', 'whisper-speech-backend.py', 'ffmpeg-audio-backend.py', 'brew install ffmpeg']) {
+      assert.ok(setup.includes(token), locale + ': ' + token);
+    }
+    const snippets = [...setup.matchAll(/```sh\n([\s\S]*?)```/g)].map(match => match[1]);
+    assert.ok(snippets.length >= 2);
+    return snippets;
+  }));
+  assert.deepEqual(commands[0], commands[1]);
+});

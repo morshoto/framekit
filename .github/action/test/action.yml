@@ -15,9 +15,7 @@ runs:
       with:
         node-version: ${{ inputs.node-version }}
 
-    - name: Install FFmpeg fixture toolchain
-      shell: bash
-      run: sudo apt-get update && sudo apt-get install --no-install-recommends -y ffmpeg
+    - uses: ./.github/action/setup-ffmpeg
 
     - name: Validate test mode
       shell: bash
@@ -38,6 +36,11 @@ runs:
       if: ${{ inputs.validation-level == 'full' }}
       shell: bash
       run: pnpm run test:codex-plugin
+
+    - name: Validate clean Claude Code plugin installation
+      if: ${{ inputs.validation-level == 'full' }}
+      shell: bash
+      run: npm exec --yes --package=@anthropic-ai/claude-code@2.1.358 -- node scripts/claude-plugin-smoke.mjs
 
     - name: Run simulated-native tests
       shell: bash
@@ -77,6 +80,8 @@ runs:
       if: ${{ always() && inputs.validation-level != 'fast' }}
       shell: bash
       env:
+        # Merging the complete V8 trace set exceeds the default 4 GiB heap.
+        NODE_OPTIONS: --max-old-space-size=6144
         FRAMEKIT_COVERAGE_TEST_OUTCOME: ${{ steps.deterministic-tests.outcome }}
         FRAMEKIT_HEADLESS_RELEASE_GATE_CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       run: pnpm run coverage:report

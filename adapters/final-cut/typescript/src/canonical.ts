@@ -1780,6 +1780,12 @@ function projectCanonicalOperation(snapshot: ProjectSnapshot, operation: Canonic
     const preview = structuredClone(snapshot);
     const { clip } = canonicalTargetForOperation(preview, operation);
     const trimDuration = validateCanonicalTrim(operation, clip, preview);
+    if (operation.ripple) {
+      return projectCanonicalRippleDelete(snapshot, {
+        start: addRational(clip.startTime, trimDuration),
+        end: addRational(clip.startTime, clip.durationTime),
+      });
+    }
     const updatedClip = {
       ...clip,
       duration: rationalSeconds(trimDuration),

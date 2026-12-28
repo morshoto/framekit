@@ -3,7 +3,7 @@ import { createServer } from "node:net";
 import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, copyFile, cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import test, { after } from "node:test";
@@ -33,6 +33,26 @@ function packageArtifact() {
   })();
 }
 after(async () => { const built = await artifact?.catch(() => undefined); if (built) await rm(built.directory, { recursive: true, force: true }); });
+
+test("package builds without excluded release tooling", async t => {
+  const cwd = await mkdtemp(join(os.tmpdir(), "framekit-covered-build-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  for (const name of ["apps", "adapters", "packages", "examples", "node_modules"]) {
+    await symlink(join(repository, name), join(cwd, name), "dir");
+  }
+  await mkdir(join(cwd, "scripts"));
+  for (const name of ["package.json", "tsconfig.json", "tsconfig.base.json", "tsconfig.package.json",
+    "scripts/write-package-build-identity.ts", "scripts/build"]) {
+    await cp(join(repository, name), join(cwd, name), { recursive: true });
+  }
+  const git = async (...args: string[]) => (await exec("git", args, { cwd: repository })).stdout.trim();
+  const sha = await git("rev-parse", "HEAD");
+  await exec("npm", ["run", "build:package"], {
+    cwd, env: { ...process.env, GIT_DIR: await git("rev-parse", "--absolute-git-dir"), GIT_WORK_TREE: cwd },
+  });
+  assert.equal(await readFile(join(cwd, "dist-package/SOURCE.txt"), "utf8"),
+    `https://github.com/morshoto/framekit/tree/${sha}\npnpm install --frozen-lockfile\npnpm run build:package\n`);
+});
 
 test("development checkout launcher prefers source over a stale dist package", async t => {
   const root = await mkdtemp(join(os.tmpdir(), 'framekit-launcher-contract-'));
@@ -69,6 +89,35 @@ test("development checkout launcher prefers source over a stale dist package", a
   await assert.rejects(run(), (error: any) => error.code !== 0 && /ERR_MODULE_NOT_FOUND/.test(error.stderr));
 });
 
+test("the npm archive preserves the scoped grant and upstream license verbatim", async () => {
+  const { archive } = await packageArtifact();
+  const entry = async (path: string) => (await exec("tar", ["-xOf", archive, "package/" + path])).stdout;
+  const sha = (await exec("git", ["rev-parse", "HEAD"], { cwd: repository })).stdout.trim();
+  assert.equal(await entry("dist-package/SOURCE.txt"),
+    `https://github.com/morshoto/framekit/tree/${sha}\npnpm install --frozen-lockfile\npnpm run build:package\n`);
+  const inventory = JSON.parse(await entry("dist-package/runtime-files.json"));
+  assert.ok(inventory.files.includes("apps/mcp-server/src/build-identity.json"),
+    "even a clean package must inventory its source identity");
+  const license = await entry("LICENSE");
+  assert.equal(createHash("sha256").update(license).digest("hex"),
+    "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0");
+  const notice = await entry("NOTICE");
+  assert.equal(notice, await readFile(resolve(repository, "NOTICE"), "utf8"));
+  for (const term of ["AGPL-3.0-only", "packages/runtime", "apps/mcp-server", "CC0", "OFL", "swift-bridge"]) {
+    assert.ok(notice.includes(term), term);
+  }
+  assert.equal(JSON.parse(await entry("package.json")).license, "AGPL-3.0-only");
+});
+
+test("English and Japanese examples distinguish source offers and editing outputs", async () => {
+  for (const path of ["README.md", "README.ja.md"]) {
+    const guide = (await readFile(resolve(repository, path), "utf8")).split("AGPL-3.0-only").slice(1).join("");
+    for (const term of ["MP4", "FCPXML", "§13", "NOTICE", "serverInfo.websiteUrl"]) {
+      assert.ok(guide.includes(term), path + " missing " + term);
+    }
+  }
+});
+
 test("published package contains the runnable Framekit CLI and MCP sources", async () => {
   const manifest = JSON.parse(await readFile(resolve(repository, "package.json"), "utf8")) as {
     name?: string;
@@ -92,7 +141,7 @@ test("published package contains the runnable Framekit CLI and MCP sources", asy
     },
   });
   assert.equal(manifest.dependencies?.tsx, undefined, "published CLI must not depend on the development loader");
-  assert.deepEqual(manifest.files, ["bin", "dist-package"]);
+  assert.deepEqual(manifest.files, ["bin", "dist-package", "NOTICE"]);
   assert.equal(manifest.scripts?.prepack, "pnpm run build:package");
   assert.match(manifest.scripts?.["build:package"] ?? "", /write-package-build-identity\.ts/);
 
@@ -133,6 +182,70 @@ test("published package contains the runnable Framekit CLI and MCP sources", asy
   assert.equal(identity.version, manifest.version);
   assert.match(identity.commit ?? "", /^[0-9a-f]{40}$/);
 });
+
+test("isolated npm consumer qualifies GUI overrides and discovers silent video without optional providers",
+  { timeout: 180_000, skip: process.platform === "win32" }, async t => {
+    const directory = await mkdtemp(join(os.tmpdir(), "framekit-media-consumer-"));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const { archive, files } = await packageArtifact();
+    assert.ok(files.some(f => f.path === "dist-package/adapters/headless/typescript/src/ffmpeg-source-discovery.js"));
+    assert.ok(!files.some(f => /\/(ffmpeg|ffprobe)(\.exe)?$/.test(f.path)));
+    await exec("npm", ["install", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund", archive], { cwd: directory });
+    const root = join(directory, "node_modules/@morshoto/framekit");
+    const home = join(directory, "clean");
+    await mkdir(home);
+    const env = { HOME: home, PATH: home };
+    const doctor = async (overrides: Record<string, string>, exit: number) => {
+      const result = await exec(process.execPath, [join(root, "bin/framekit.mjs"), "doctor", "runtime", "--json"],
+        { cwd: directory, env: { ...env, ...overrides }, timeout: 8000 })
+        .then(({ stdout }) => ({ stdout, code: 0 }), error => ({ stdout: error.stdout, code: error.code }));
+      assert.equal(result.code, exit, result.stdout);
+      assert.ok(!result.stdout.includes(directory));
+      const report = JSON.parse(result.stdout);
+      assert.equal(report.ready, exit === 0);
+      return Object.fromEntries(report.checks.map((item: { id: string }) => [item.id, item]));
+    };
+    const unavailable = await doctor({}, 1);
+    assert.equal(unavailable["media-tool-pair"].code, "MEDIA_TOOL_PAIR_UNAVAILABLE");
+    assert.equal(unavailable.ffprobe.code, "FFPROBE_UNAVAILABLE");
+    const lookup = async (tool: string) => (await exec("/bin/sh", ["-c", 'command -v "$1"', "sh", tool])).stdout.trim();
+    const tools = { FFMPEG_BIN: await lookup("ffmpeg"), FFPROBE_BIN: await lookup("ffprobe") };
+    const configured = await doctor(tools, 0);
+    assert.equal(configured.ffmpeg.lookup, "override");
+    assert.equal(configured.ffmpeg.version, configured.ffprobe.version);
+    assert.equal(configured["media-tool-pair"].code, "MEDIA_TOOL_PAIR_OK");
+    const fake = join(directory, "other-probe");
+    await writeFile(fake, '#!/bin/sh\necho "ffprobe version 8.99.9"\n', { mode: 0o755 });
+    assert.equal((await doctor({ ...tools, FFPROBE_BIN: fake }, 1))["media-tool-pair"].code, "MEDIA_TOOL_VERSION_MISMATCH");
+    const analyzer = join(directory, "unused-analyzer");
+    await writeFile(analyzer, '#!/bin/sh\necho called > "$HOME/called"\nexit 1\n', { mode: 0o755 });
+    const optional = { FRAMEKIT_AUDIO_ANALYZER: analyzer, FRAMEKIT_SPEECH_ANALYZER: analyzer };
+    const selected = await doctor({ ...tools, ...optional, FRAMEKIT_VISUAL_ANALYZER: analyzer }, 0);
+    for (const id of ["visual", "audio", "speech"]) assert.equal(selected[id + "-analyzer"].required, false);
+
+    const source = join(directory, "silent.mp4");
+    await exec(tools.FFMPEG_BIN, ["-v", "error", "-f", "lavfi", "-i", "color=red:s=96x64:r=10:d=1",
+      "-threads", "1", source], { env });
+    const script = join(directory, "consumer.mjs");
+    await writeFile(script, `
+      import assert from "node:assert/strict";
+      import { discoverSourceIntervals } from "./node_modules/@morshoto/framekit/dist-package/adapters/headless/typescript/src/index.js";
+      const source = { mediaId: "silent", source: process.argv[2], sourceDigest: process.argv[3] };
+      if (process.env.FRAMEKIT_VISUAL_ANALYZER) {
+        await assert.rejects(discoverSourceIntervals(source), /EXTERNAL_PROVIDER_SELECTED/);
+      } else {
+        const result = await discoverSourceIntervals(source);
+        assert.equal(result.metadata.hasAudio, false);
+        assert.equal(result.coverage.frames, 10);
+        assert.ok(result.frames[0].data.startsWith("iVBOR"));
+      }
+    `);
+    const digest = createHash("sha256").update(await readFile(source)).digest("hex");
+    for (const providers of [{}, optional, { FRAMEKIT_VISUAL_ANALYZER: analyzer }]) {
+      await exec(process.execPath, [script, source, digest], { cwd: directory, env: { ...env, ...tools, ...providers } });
+    }
+    assert.deepEqual(await readdir(home), []);
+  });
 
 test("clean package analyzes registered headless media with configured providers", { timeout: 180_000 }, async () => {
   const directory = await mkdtemp(join(os.tmpdir(), "framekit-package-analysis-"));
@@ -425,12 +538,25 @@ test("clean local and global installs expose the supported CLI and MCP entrypoin
       command: executable,
       args: ["mcp", "--editor", "final-cut-live", "--headless"],
       cwd: directory,
-      env: { ...process.env, FRAMEKIT_STATE_DIR: join(directory, "framekit-state"), FRAMEKIT_FINAL_CUT_NATIVE_WRITES: "0" },
+      env: { ...process.env, FRAMEKIT_BUILD_COMMIT: "a".repeat(40),
+        FRAMEKIT_FINAL_CUT_SOCKET: socketPath, FRAMEKIT_VISUAL_ANALYZER: join(directory, "private"),
+        FRAMEKIT_VISUAL_ANALYZER_VERSION: join(directory, "secret"), FRAMEKIT_STATE_DIR: join(directory, "framekit-state"), FRAMEKIT_FINAL_CUT_NATIVE_WRITES: "0" },
       stderr: "pipe",
     });
     client = new Client({ name: "framekit-package-smoke", version: "0.1.0" });
     await client.connect(transport);
     assert.equal(client.getServerVersion()?.version, installedManifest.version);
+    const commit = (await exec("git", ["rev-parse", "HEAD"], { cwd: repository })).stdout.trim();
+    const source = "https://github.com/morshoto/framekit/tree/" + commit;
+    assert.equal(client.getServerVersion()?.websiteUrl, source);
+    assert.ok(client.getInstructions()?.includes(source));
+    const identity = await client.callTool({ name: "connection.status", arguments: { runtimeOnly: true } });
+    const reported = JSON.parse((identity.content as Array<{ text: string }>)[0]!.text);
+    assert.deepEqual(reported.server, { version: installedManifest.version, commit });
+    assert.equal(reported.pluginVersion, "unknown");
+    assert.equal(reported.providers.visual.version, "unknown");
+    assert.ok(!JSON.stringify(reported).includes(directory));
+    assert.equal(probes, 0);
     const tools = await client.listTools();
     assert.ok(tools.tools.some((tool) => tool.name === "connection.status"));
     assert.ok(tools.tools.some((tool) => tool.name === "editor.live.inspect"));
@@ -501,3 +627,91 @@ async function verifyInstalledSafeFailure(directory: string, archive: string, so
     assert.deepEqual(await readdir(dirname(pending)), ["pending.json"]);
   }
 }
+
+test("clean npm first edit verifies media, approval and handoff", { timeout: 180_000 }, async t => {
+  const { archive, files } = await packageArtifact();
+  const sample = "dist-package/first-edit";
+  for (const file of ["sample.mp4", "manifest.json", "run.mjs", "verify.mjs"]) {
+    assert.ok(files.some(entry => entry.path === sample + "/" + file), file);
+  }
+  const cwd = await mkdtemp(join(os.tmpdir(), "first edit-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  await exec("npm", ["install", "--ignore-scripts", "--no-audit", "--no-fund", archive, "@modelcontextprotocol/sdk@1.32.2"], { cwd });
+  const root = join(cwd, "node_modules/@morshoto/framekit", sample);
+  const source = join(root, "sample.mp4");
+  const original = await readFile(source);
+  const run = (answer?: string) => {
+    const result = exec(process.execPath, [join(root, "run.mjs")], { cwd, timeout: 30_000 });
+    result.child.stdin!.end(answer === undefined ? "" : answer + "\n");
+    return result;
+  };
+  await rm(source);
+  await assert.rejects(run("yes"), /Missing sample.mp4/);
+  await writeFile(source, Buffer.alloc(original.length));
+  await assert.rejects(run("yes"), /SHA-256 mismatch/);
+  await writeFile(source, original);
+  assert.match((await run()).stdout, /Declined/);
+  const declined = await run("no");
+  assert.match(declined.stdout, /Declined/);
+  const folder = (stdout: string) => stdout.match(/^Directory: (.+)$/m)![1]!;
+  assert.deepEqual((await readdir(folder(declined.stdout))).sort(), ["sample.mp4", "state"]);
+  assert.deepEqual(await readFile(join(folder(declined.stdout), "sample.mp4")), original);
+  assert.deepEqual(await readFile(source), original);
+  const approved = await run("yes");
+  assert.match(approved.stdout, /Verified/);
+  const directory = folder(approved.stdout);
+  const xml = join(directory, "edit.fcpxml");
+  const verify = () => exec(process.execPath, [join(root, "verify.mjs"), directory], { cwd });
+  const document = await readFile(xml, "utf8");
+  await writeFile(xml, document.replaceAll("sample.mp4", "other.mp4"));
+  await assert.rejects(verify(), /XML source/);
+  await writeFile(xml, document);
+  const output = join(directory, "edit.mp4");
+  const good = join(directory, "good.mp4");
+  await copyFile(output, good);
+  await exec("ffmpeg", ["-v", "error", "-y", "-i", good, "-f", "lavfi", "-i", "sine=duration=2",
+    "-map", "0", "-map", "1:a", "-c", "copy", "-c:a:1", "aac", output]);
+  await assert.rejects(verify(), /audio layout/);
+  await exec("ffmpeg", ["-v", "error", "-y", "-i", good, "-c:v", "copy", "-ac", "2", output]);
+  await assert.rejects(verify(), /audio layout/);
+  await copyFile(source, output);
+  await assert.rejects(verify(), /frame order/);
+});
+
+test("release parity requires three installed semantic paths and separate blind QA", { timeout: 180_000 }, async t => {
+  const { archive } = await packageArtifact();
+  const cwd = await mkdtemp(join(os.tmpdir(), "semantic-parity-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  await exec("tar", ["-xzf", archive, "-C", cwd]);
+  const metadata = join(cwd, "package/package.json");
+  const pkg = JSON.parse(await readFile(metadata, "utf8"));
+  const git = async (ref: string) => (await exec("git", ["rev-parse", ref], { cwd: repository })).stdout.trim();
+  const commit = await git("HEAD");
+  await writeFile(metadata, JSON.stringify({ ...pkg, gitHead: commit }));
+  const packed = join(cwd, "candidate.tgz");
+  // Match npm pack on macOS without adding AppleDouble metadata files.
+  await exec("tar", ["-czf", packed, "-C", cwd, "package"], { env: { ...process.env, COPYFILE_DISABLE: "1" } });
+  const pin = join(cwd, "pin.json");
+  const sha256 = createHash("sha256").update(await readFile(packed)).digest("hex");
+  await writeFile(pin, JSON.stringify({ commit, tree: await git("HEAD^{tree}"), sha256,
+    platform: process.platform + "-" + process.arch, version: pkg.version,
+    modules: ["apps/mcp-server/src/main.js"], changes: [{ head: commit }] }));
+  await assert.rejects(exec(process.execPath, ["--import", "tsx", "scripts/release/check-feature-parity.mjs", pin, packed, "-"], {
+    cwd: repository, env: { ...process.env, FRAMEKIT_VISUAL_ANALYZER: "must-not-inherit", FRAMEKIT_VISUAL_REVIEW: "agent" },
+  }), (error: any) => {
+    assert.equal(error.code, 1);
+    assert.ok(!error.stdout.includes(cwd));
+    const report = JSON.parse(error.stdout);
+    assert.equal(report.semanticGate, true, error.stdout);
+    for (const name of ["providerBased", "agentBased", "noVision"]) {
+      const path = report.paths[name];
+      assert.equal(path.status, "PASS");
+      assert.equal(path.sha256, sha256);
+      assert.deepEqual(path.runtime, { commit, version: pkg.version });
+    }
+    assert.equal(report.candidate.status, "BLOCKED");
+    assert.ok(report.candidate.differences.some((d: any) => d.field === "qa.unaided"));
+    assert.ok(report.candidate.differences.every((d: any) => d.field.startsWith("qa.")));
+    return true;
+  });
+});

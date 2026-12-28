@@ -13,7 +13,9 @@ export function SiteFooter({ locale }: { locale: Locale }) {
       <a href="https://github.com/morshoto/framekit/releases">Releases</a>
       <a href="https://github.com/sponsors/morshoto">Sponsors</a>
     </nav>
-    <p>Framekit v{packageInfo.version} · {locale === 'ja' ? 'ライセンス未指定' : 'License not specified'}</p>
+    <p>Framekit v{packageInfo.version} · <a href="https://github.com/morshoto/framekit/blob/main/NOTICE">
+      {locale === 'ja' ? 'コアコード' : 'Core code'} · {packageInfo.license}
+    </a></p>
     <GitHubStarCta placement="footer" locale={locale} />
   </footer>;
 }

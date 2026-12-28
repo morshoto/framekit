@@ -11,7 +11,7 @@ export const time = (value, timescale = 1) => ({ value: String(value), timescale
 
 /** Programmatic fixture confirmation only. The supplied observations are test
  * data, not a claim that a recognizer or a listener verified these words. */
-export async function installedFixture({ cli, directory, video, music, duration, words, vadSegments, existingGainDb, font }, run) {
+export async function installedFixture({ cli, directory, video, music, duration, words, vadSegments, existingGainDb, font, sourceTimebase=time(1,1000) }, run) {
   await mkdir(directory);
   const analyzer = join(directory, 'fixture-speech.mjs');
   await writeFile(analyzer, `#!/usr/bin/env node
@@ -21,7 +21,7 @@ const {media, revision, range = {start: 0, end: media.duration}} = JSON.parse(bo
 process.stdout.write(JSON.stringify({
   schemaVersion: 1, mediaId: media.mediaId, sourceIdentity: media, revision, requestedRange: range, observedRange: range,
   provider: { id: 'command.speech', provider: 'command', version: 'fixture-vad@1' },
-  words: ${JSON.stringify(words)}, vadSegments: ${JSON.stringify(vadSegments)}, sourceTimebase: {value: '1', timescale: '1000'},
+  words: ${JSON.stringify(words)}, vadSegments: ${JSON.stringify(vadSegments)}, sourceTimebase: ${JSON.stringify(sourceTimebase)},
 }));\n`, { mode: 0o700 });
   const env = {
     ...headlessProbeEnvironment({ PATH: process.env.PATH, HOME: directory }, directory),

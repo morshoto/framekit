@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { affectsDocs } from './docs-ci-paths.mjs';
 
 test('detects documentation and shared configuration changes', () => {
-  for (const path of ['apps/docs/src/example.ts', 'scripts/generate-reference-docs.ts', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.github/workflows/ci.yml']) assert.equal(affectsDocs(path), true, path);
+  for (const path of ['apps/docs/src/example.ts', 'scripts/generate-reference-docs.ts', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.github/workflows/ci.yml', '.github/action/docs-build/action.yml', '.github/action/setup/action.yml']) assert.equal(affectsDocs(path), true, path);
   assert.equal(affectsDocs('packages/runtime/src/index.ts'), false);
 });
 

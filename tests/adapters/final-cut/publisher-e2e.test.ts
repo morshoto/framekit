@@ -5,11 +5,17 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { FcpxmlDocumentAdapter } from "../../../adapters/final-cut/typescript/src/fcpxml.js";
-import { buildPublisherEvidence, runPublishStages, verifyAcceptanceFixture, verifyBaselineTarget, verifyPublishedTarget, verifyPublisherPreflight } from "../../../scripts/final-cut-publisher-verification.mjs";
+import { buildPublisherEvidence, runPublishStages, verifyAcceptanceFixture, readPublisherBaseline, verifyBaselineTarget, verifyPublishedTarget, verifyPublisherPreflight } from "../../../scripts/final-cut-publisher-verification.mjs";
 
 const repositoryRoot = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 
-test("publisher QA binds the pre-import project, sequence and revision", () => {
+test("publisher QA binds the pre-import project, sequence and revision", async () => {
+  const empty = async () => { throw new Error("NO_ACTIVE_SEQUENCE: no active sequence"); };
+  assert.deepEqual(await readPublisherBaseline(empty, { empty: true }), { empty: true });
+  await assert.rejects(readPublisherBaseline(empty, { projectId: "project", sequenceId: "sequence", revisionId: "revision" }), /NO_ACTIVE_SEQUENCE/);
+  await assert.rejects(readPublisherBaseline(async () => { throw new Error("ACTIVE_SEQUENCE_UNAVAILABLE"); },
+    { empty: true }), /ACTIVE_SEQUENCE_UNAVAILABLE/);
+  await assert.rejects(readPublisherBaseline(async () => ({}), { empty: true }), /PUBLISH_BASELINE_MISMATCH/);
   const live = { project: { id: "project" }, sequence: { id: "sequence" }, revision: { id: "revision", sequence: 4 } };
   assert.doesNotThrow(() => verifyBaselineTarget(live, { projectId: "project", sequenceId: "sequence", revisionId: "revision" }));
   for (const baseline of [
@@ -23,6 +29,18 @@ test("publisher QA binds the pre-import project, sequence and revision", () => {
 test("publisher evidence keeps the overall gate open and excludes private paths", () => {
   const evidence = buildPublisherEvidence({ candidateCommit: "a".repeat(40), artifactDigest: "b".repeat(64), executionId: "execution", job: { jobId: "job", result: { importedDigest: "c".repeat(64), sourceTransactionId: "transaction", createdTarget: { libraryId: "library", eventId: "event", projectId: "project", sequenceId: "sequence", libraryPath: "/private/library" }, semanticReadback: { verified: true }, sourceMediaIntegrity: { unchanged: true, digests: [{ source: "/private/source", sha256: "d".repeat(64) }] } } } });
   assert.equal(evidence.issueVerdict, "NO_GO");
+  const pending = buildPublisherEvidence({
+    job: { jobId: "pending", recoveryReservation: { reservationId: "reserved" }, result: {
+      createdTarget: { projectId: "project", sequenceId: "sequence" },
+      sourceMediaIntegrity: { unchanged: true, digests: [] }, semanticReadback: { verified: true },
+    } },
+    beforeLive: { empty: true }, libraryObserved: true,
+  });
+  assert.equal(pending.issueVerdict, "NO_GO");
+  assert.equal(pending.libraryObserved, true);
+  assert.equal(pending.recoveryReservationId, "reserved");
+  assert.ok(pending.outstanding.includes("native-recovery"));
+  assert.equal(pending.afterLive, undefined);
   assert.equal(evidence.jobId, "job");
   assert.doesNotMatch(JSON.stringify(evidence), /\/private/);
   assert.ok(evidence.outstanding.includes("plugin-and-package-identities"));

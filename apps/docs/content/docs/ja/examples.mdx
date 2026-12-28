@@ -1,3 +1,22 @@
+## 手持ちの映像なしで最初の編集を試す
+
+`dist-package/first-edit` を含む Framekit の npm アーカイブを使います。公開済みの 0.3.4 にはこのサンプルは含まれません。Node.js 22、npm、FFmpeg（libx264 と AAC）、ffprobe を用意し、空のフォルダでアーカイブのパスを置き換えて実行してください。リポジトリの取得、有料サービス、Final Cut のインストールは不要です。
+
+```sh
+npm install --ignore-scripts /path/to/framekit.tgz @modelcontextprotocol/sdk@1.32.2
+sample=node_modules/@morshoto/framekit/dist-package/first-edit
+cat "$sample/manifest.json"
+node "$sample/run.mjs"
+```
+
+マニフェストには CC0 アニメーションの作者と、元の WebM および同梱した MP4 抜粋の情報があります。実行時に抜粋を検証して新しいフォルダにコピーします。次のようにアシスタントに依頼するか、表示されたプレビューを自分で確認してください。
+
+> 新しいヘッドレスプロジェクトで sample.mp4 の後半 1 秒、前半 1 秒の順につなぎ、タイムラインを見せて承認を待ってください。承認後に同じリビジョンから MP4 と FCPXML を書き出してください。Final Cut は開かないでください。
+
+`second-half`、`first-half` の順を確認し、承認する場合だけ `yes` と入力します。それ以外の回答では編集を実行せず、コピーとプロジェクトの状態が残ります。出力は無音の 2 秒間の `edit.mp4`（12 fps、24 フレーム）と `edit.fcpxml` です。デコードした映像、無音、時間、XML の参照先を自動で検証します。再検証には `node "$sample/verify.mjs" "/表示されたフォルダのパス"` を使います。
+
+XML はコピーを絶対パスで参照するので、利用中はフォルダを移動しないでください。Final Cut への読み込みは未検証です。失敗時は出力先を確認してから再実行してください。毎回新しいフォルダができます。プロジェクト、出力、参照素材がすべて不要になったら、その回のフォルダだけを削除してください。
+
 ## 接続状態を調べる
 
 MCP クライアントから `connection.status`、`editor.inspect` の順に呼び出して、バックエンドと使える機能を確認します。実行したい操作を `editing.route` に指定し、返された経路と選択理由を確認してください。

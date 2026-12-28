@@ -40,6 +40,12 @@ export class FfmpegRenderVerifier implements FramekitRenderArtifactVerifier {
     this.environment = { ...process.env, ...options.env };
   }
 
+  public async inspectReadiness(): Promise<void> {
+    for (const binary of [this.ffprobePath, this.ffmpegPath]) {
+      await execFileAsync(binary, ["-version"], { env: this.environment, timeout: 3000 });
+    }
+  }
+
   public async verify(plan: FramekitRenderPlan, result: FramekitRenderProviderResult): Promise<FramekitRenderVerificationResult> {
     const outputPath = resolve(result.output.path);
     const checks: FramekitRenderVerificationCheck[] = [];

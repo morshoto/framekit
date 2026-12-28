@@ -1,0 +1,51 @@
+name: Sync project status
+description: Reconcile Project 3 with issue labels or linked pull requests.
+inputs:
+  source:
+    description: issue or pull-request
+    required: true
+  project-token:
+    description: Project write token
+    required: true
+  actions-token:
+    description: Read workflow runs for PR reconciliation
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Check project token
+      id: token
+      shell: bash
+      run: |
+        if [ -z "$GH_TOKEN_FRAMEKIT_PJ" ]; then
+          if [ "$SOURCE" = pull-request ]; then
+            echo "::error::Set GH_TOKEN_FRAMEKIT_PJ to enable PR sync."
+            exit 1
+          fi
+          echo "::warning::Set GH_TOKEN_FRAMEKIT_PJ to enable issue sync."
+          exit 0
+        fi
+        echo "ready=true" >> "$GITHUB_OUTPUT"
+      env:
+        GH_TOKEN_FRAMEKIT_PJ: ${{ inputs.project-token }}
+        SOURCE: ${{ inputs.source }}
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+      if: steps.token.outputs.ready == 'true'
+      with:
+        node-version: '24.23.0'
+        package-manager-cache: false
+    - name: Sync project status
+      if: steps.token.outputs.ready == 'true'
+      shell: bash
+      env:
+        SOURCE: ${{ inputs.source }}
+        FRAMEKIT_PROJECT_OWNER: morshoto
+        FRAMEKIT_PROJECT_NUMBER: '3'
+        FRAMEKIT_PROJECT_TOKEN: ${{ inputs.project-token }}
+        GITHUB_ACTIONS_TOKEN: ${{ inputs.actions-token }}
+      run: |
+        case "$SOURCE" in
+          issue) node scripts/sync-project-status.mjs ;;
+          pull-request) node scripts/sync-pr-project-status.mjs ;;
+          *) exit 1 ;;
+        esac

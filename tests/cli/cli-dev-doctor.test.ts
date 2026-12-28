@@ -3,7 +3,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { access, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { collectDevDoctorReport } from "../../apps/cli/src/dev-doctor.js";
@@ -261,6 +261,53 @@ test("consumer doctor reports prerequisites without creating state or exposing p
   } finally {
     await rm(home, { recursive: true, force: true });
   }
+});
+
+test("consumer doctor qualifies matched media releases without disclosing version banners", posixProbeFixture, async t => {
+  const { chmod, writeFile } = await import("node:fs/promises");
+  const home = await mkdtemp(join(tmpdir(), "private-doctor-release-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const tool = (name: string, banner: string) => writeFile(join(home, name),
+    `#!/bin/sh\n[ "$1" = -version ] || exit 1\nprintf '%s\\n' '${banner}' 'private-build-options'\n`, { mode: 0o755 });
+  const inspect = (expected: number, overrides: Record<string, string> = {}) => {
+    const result = spawnSync(process.execPath, ["bin/framekit.mjs", "doctor", "runtime", "--json"], {
+      cwd: repositoryRoot, env: { HOME: home, PATH: home, ...overrides }, encoding: "utf8", timeout: 8000,
+    });
+    assert.equal(result.status, expected, result.stdout);
+    assert.doesNotMatch(result.stdout + result.stderr, /private-|secret/);
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.ready, expected === 0);
+    return Object.fromEntries(report.checks.map((item: { id: string }) => [item.id, item]));
+  };
+  await tool("ffmpeg", "ffmpeg version 8.0.1-3ubuntu2 Copyright");
+  await tool("ffprobe", "ffprobe version 8.0.1-3ubuntu2 Copyright");
+  const checks = inspect(0);
+  const human = spawnSync(process.execPath, ["bin/framekit.mjs", "doctor", "runtime"], {
+    cwd: repositoryRoot, env: { HOME: home, PATH: home }, encoding: "utf8", timeout: 8000,
+  });
+  assert.equal(human.status, 0);
+  assert.match(human.stdout, /ffmpeg .*PATH 8\.0\.1/);
+  assert.match(human.stdout, /silentVisual requires visual/);
+  assert.doesNotMatch(human.stdout, /private-|secret/);
+  assert.equal(checks.ffmpeg.version, "8.0.1");
+  assert.equal(checks.ffmpeg.lookup, "PATH");
+  assert.equal(checks["media-tool-pair"].code, "MEDIA_TOOL_PAIR_OK");
+  assert.equal(checks["media-tool-pair"].architecture, process.arch);
+  assert.deepEqual(checks["media-tool-pair"].supportedMajors, [8, 9]);
+  await tool("ffprobe", "ffprobe version 8.0.2");
+  assert.equal(inspect(1)["media-tool-pair"].code, "MEDIA_TOOL_VERSION_MISMATCH");
+  await tool("ffprobe", "ffmpeg version 8.0.1");
+  assert.equal(inspect(1)["media-tool-pair"].code, "MEDIA_TOOL_VERSION_UNKNOWN");
+  await tool("ffprobe", "ffprobe version 8.0.1secret");
+  assert.equal(inspect(1)["media-tool-pair"].code, "MEDIA_TOOL_VERSION_UNKNOWN");
+  for (const name of ["ffmpeg", "ffprobe"]) await tool(name, name + " version 7.1");
+  assert.equal(inspect(1)["media-tool-pair"].code, "MEDIA_TOOL_VERSION_UNSUPPORTED");
+  await chmod(join(home, "ffmpeg"), 0o644);
+  assert.equal(inspect(1).ffmpeg.code, "FFMPEG_PERMISSION_DENIED");
+  const missing = inspect(1, { FFPROBE_BIN: join(home, "secret-missing") });
+  assert.equal(missing.ffprobe.lookup, "override");
+  assert.equal(missing.ffprobe.code, "FFPROBE_UNAVAILABLE");
+  assert.equal(missing["media-tool-pair"].code, "MEDIA_TOOL_PAIR_UNAVAILABLE");
 });
 
 test("consumer doctor times out a nonresponsive version probe and discards its output", posixProbeFixture, async () => {
@@ -530,6 +577,43 @@ test("support report discovers configured media tools without running them", pos
     const limitedChecks = JSON.parse(limited.stdout).checks;
     assert.ok(limitedChecks.some((check: { code: string }) => check.code === "FFPROBE_DISCOVERY_LIMIT"));
     assert.ok(!limited.stdout.includes(home));
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test("consumer doctor reports task requirements and discovers providers without running them", async () => {
+  const home = await mkdtemp(join(tmpdir(), "private-doctor-"));
+  try {
+    const { writeFile } = await import("node:fs/promises");
+    const file = process.platform === "win32" ? "private-command.exe" : "private-command";
+    const command = join(home, file);
+    await writeFile(command, '#!/bin/sh\necho ran > "$HOME/ran"\n', { mode: 0o755 });
+    const result = spawnSync(process.execPath, ["bin/framekit.mjs", "doctor", "runtime", "--json"], {
+      cwd: repositoryRoot, encoding: "utf8", timeout: 8000,
+      env: { HOME: home, PATH: home, FRAMEKIT_VISUAL_ANALYZER: command, FRAMEKIT_AUDIO_ANALYZER: "secret-token", FRAMEKIT_METADATA_ANALYZER: command + " " },
+    });
+    const report = JSON.parse(result.stdout);
+    const { analysisRequirements } = await import("@framekit/runtime");
+    assert.deepEqual(report.requirements, analysisRequirements);
+    assert.deepEqual(report.requirements.silentVisual, ["visual"]);
+    assert.equal(report.readiness.visual, "configured");
+    assert.equal(report.readiness.audio, "dependency_missing");
+    assert.equal(report.readiness.metadata, "dependency_missing");
+    assert.equal(report.readiness.noise, "implementation_unavailable");
+    assert.equal(report.readiness.speech, "unconfigured");
+    assert.doesNotMatch(result.stdout, /private-|secret-token/);
+    const bounded = spawnSync(process.execPath, ["bin/framekit.mjs", "doctor", "runtime", "--json"], {
+      cwd: repositoryRoot, encoding: "utf8", timeout: 8000,
+      env: { HOME: home, PATH: [...Array(128).fill(join(home, "absent")), home].join(delimiter),
+        FRAMEKIT_VISUAL_ANALYZER: "private-command", FFMPEG_BIN: join(home, "missing"), FFPROBE_BIN: join(home, "missing") },
+    });
+    const limited = JSON.parse(bounded.stdout);
+    assert.equal(limited.readiness.visual, "discovery_limit");
+    assert.ok(limited.checks.some((item: { code: string; remedy?: string }) =>
+      item.code === "ANALYZER_DISCOVERY_LIMIT" && item.remedy?.includes("absolute")));
+    assert.doesNotMatch(bounded.stdout, /private-command|private-doctor/);
+    assert.deepEqual(await readdir(home), [file]);
   } finally {
     await rm(home, { recursive: true, force: true });
   }

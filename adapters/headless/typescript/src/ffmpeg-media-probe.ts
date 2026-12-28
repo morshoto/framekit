@@ -76,6 +76,18 @@ export class FfmpegMediaMetadataProbe implements LocalMediaMetadataProbe {
         ...(stream.channels !== undefined ? { channels: stream.channels } : {}),
       } satisfies TimelineIrMediaStream];
     });
+    // A rounded-down format duration can lose a frame when bounded to the
+    // sequence grid. Prefer ticks only when a single video spans the file
+    // and the difference is within ffprobe's half-microsecond rounding.
+    const video = streams[0];
+    const range = video?.sourceRange;
+    if (parsed.streams.length === 1 && video?.kind === "video" && range?.start.value === "0") {
+      const ticks = range.duration;
+      const delta = BigInt(ticks.value) * BigInt(duration.timescale) - BigInt(duration.value) * BigInt(ticks.timescale);
+      if ((delta < 0n ? -delta : delta) * 2_000_000n <= BigInt(ticks.timescale) * BigInt(duration.timescale)) {
+        return { durationTime: ticks, streams };
+      }
+    }
     return { durationTime: duration, streams };
   }
 }

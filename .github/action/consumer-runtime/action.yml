@@ -18,6 +18,10 @@ runs:
       shell: bash
       run: pnpm run build:package
 
+    - name: Inspect and smoke test the Claude Desktop bundle
+      shell: bash
+      run: node scripts/mcpb/check.mjs
+
     - name: Pack the built package
       shell: bash
       run: npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP"

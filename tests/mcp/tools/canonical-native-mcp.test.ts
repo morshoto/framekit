@@ -9,10 +9,12 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import {
+  FcpxmlDocumentAdapter,
   FinalCutCanonicalNativeProvider,
   FinalCutNativeAutomationAdapter,
   FileCanonicalRecoveryGuard,
   FinalCutProjectPublisher,
+  FINAL_CUT_PUBLISH_READBACK_CHECKS,
   NativeFinalCutMediaImportError,
   type NativeFinalCutEditor,
   FinalCutSessionAdapter,
@@ -20,6 +22,7 @@ import {
 import {
   AgentVideoRuntime,
   canonicalSnapshotDigest,
+  createProjectSelectionResult,
   type ContextRevision,
   type EditorChange,
   type EditorIdentity,
@@ -1490,6 +1493,7 @@ test("publish reservation excludes edits and permits verification of only the sa
   const projectPublisher = {
     isAvailable: () => false,
     getPublishJob: (id: string) => ({ jobId: id, state: id === "publish-job-1" ? state : "awaiting-confirmation", artifactDigest: "a".repeat(64), targetLibraryPath: "/tmp/target.fcpbundle" }),
+    loadPublishJob: async (jobId: string) => ({ jobId, state }),
     executePublishJob: async (_id: string, _confirm: boolean, verify?: boolean) => {
       if (verify) { verifications += 1; state = "verified"; return { jobId: "publish-job-1", state }; }
       dispatches += 1;
@@ -1528,9 +1532,31 @@ test("publish reservation excludes edits and permits verification of only the sa
       await restarted.client.close();
       await restarted.server.close();
     }
-    const verified = await client.callTool({ name: "artifact.publish.execute", arguments: { jobId: "publish-job-1", confirm: true, confirmVerification: true } });
+    // Complete verification while status is waiting for recovery evidence.
+    const inspect = guard.inspectNativeReservation.bind(guard);
+    let verification: ReturnType<typeof client.callTool> | undefined;
+    guard.inspectNativeReservation = async () => {
+      guard.inspectNativeReservation = inspect;
+      const observed = await inspect();
+      verification = client.callTool({ name: "artifact.publish.execute", arguments: { jobId: "publish-job-1", confirm: true, confirmVerification: true } });
+      await verification;
+      return observed;
+    };
+    const statusResponse = await client.callTool({ name: "artifact.publish.status", arguments: { jobId: "publish-job-1" } });
+    const status = JSON.parse(textFrom(statusResponse));
+    const verified = await verification;
+    assert.ok(verified);
     assert.equal(verified.isError ?? false, false, textFrom(verified));
-    assert.equal(JSON.parse(textFrom(verified)).recoveryReservation.reason, "native-quiescence-unproven");
+    const result = JSON.parse(textFrom(verified));
+    assert.equal(deliveryMetadata(verified).verificationRequired, false);
+    assert.deepEqual(deliveryMetadata(verified), deliveryMetadata(statusResponse));
+    assert.equal(result.nextAction, "none");
+    assert.equal(result.retryable, false);
+    assert.equal(result.recoveryReservation.reason, "native-quiescence-unproven");
+    assert.equal(status.state, "verified");
+    assert.equal(status.nextAction, "none");
+    assert.equal(status.retryable, false);
+    assert.equal(status.recoveryReservation.reason, "native-quiescence-unproven");
     assert.equal(dispatches, 1);
     assert.equal(verifications, 1);
     await assert.rejects(guard.assertClear(), /FINAL_CUT_CANONICAL_RECOVERY_REQUIRED/);
@@ -1636,6 +1662,10 @@ test("disabled built-in publisher returns a safe pre-dispatch retry", async () =
     const result = JSON.parse(textFrom(response));
     assert.equal(result.state, "awaiting-final-cut");
     assert.equal(result.nextAction, "retry");
+    assert.equal(result.retryable, true);
+    const status = await client.callTool({ name: "artifact.publish.status", arguments: { jobId: job.jobId } });
+    assert.equal(deliveryMetadata(status).retryScope, "same-job-after-gates");
+    assert.deepEqual(JSON.parse(textFrom(status)), result);
     assert.equal(result.recoveryReservation, undefined);
     await guard.assertClear();
   } finally {
@@ -2521,6 +2551,10 @@ test("built-in publisher without live state returns a safe pre-dispatch retry", 
     const result = JSON.parse(textFrom(await client.callTool({ name: "artifact.publish.execute", arguments: { jobId: job.jobId, confirm: true } })));
     assert.equal(result.state, "awaiting-final-cut");
     assert.equal(result.nextAction, "retry");
+    assert.equal(result.retryable, true);
+    const status = await client.callTool({ name: "artifact.publish.status", arguments: { jobId: job.jobId } });
+    assert.equal(deliveryMetadata(status).retryScope, "same-job-after-gates");
+    assert.deepEqual(JSON.parse(textFrom(status)), result);
     assert.equal(result.error.code, "FINAL_CUT_PUBLISH_VERIFICATION_UNAVAILABLE");
     assert.equal(result.recoveryReservation, undefined);
     await guard.assertClear();
@@ -2542,6 +2576,7 @@ test("mutable live-state availability cannot establish non-dispatch", async () =
   try {
     const response = await client.callTool({ name: "artifact.publish.execute", arguments: { jobId: job.jobId, confirm: true } });
     assert.ok(calls > 0);
+    assert.doesNotMatch(JSON.parse(textFrom(response)).error.message, /retry this job/i);
     assert.equal(JSON.parse(textFrom(response)).recoveryReservation.reason, "native-quiescence-unproven");
     await assert.rejects(guard.assertClear(), /RECOVERY_REQUIRED/);
   } finally { await client.close(); await server.close(); await rm(directory, { recursive: true, force: true }); }
@@ -2712,6 +2747,138 @@ test("confirmed rollback only requires recovery inspection while a reservation r
   }
 });
 
+function deliveredTimeline(corruptReadback: boolean) {
+  const current = snapshot("Pour");
+  const time = (seconds: number) => ({ value: String(seconds), timescale: "1" });
+  function layout(length: number) {
+    const xml = `<fcpxml version="1.11"><resources>
+      <format id="f" frameDuration="1/24s" width="1280" height="720"/>
+      <asset id="a" name="takes" start="0s" duration="30s" hasVideo="1" format="f">
+        <media-rep kind="original-media" src="file:///media/takes.mov"/>
+      </asset></resources><library><event name="Delivery"><project name="Canonical MCP" uid="delivered">
+      <sequence format="f" duration="${length + 2}s"><spine>
+        <asset-clip ref="a" id="shot-1" name="Pour" offset="0s" start="3s" duration="${length}s"/>
+        <asset-clip ref="a" id="shot-2" name="Manual rename" offset="${length}s" start="17s" duration="2s"/>
+      </spine></sequence></project></event></library></fcpxml>`;
+    const parsed = FcpxmlDocumentAdapter.readProjectFromContent("/media/delivery.fcpxml", xml);
+    current.timeline = { ...parsed.timeline, id: current.timeline.id, name: current.timeline.name };
+    current.media = parsed.media;
+  }
+  layout(6);
+  const catalog = {
+    projects: [{ id: current.projectId, name: current.projectName,
+      sequences: [{ id: current.timeline.id, name: current.timeline.name }] }],
+    activeProjectId: current.projectId,
+    activeSequenceId: current.timeline.id,
+  };
+  const calls: string[] = [];
+  const provider = new FinalCutCanonicalNativeProvider({
+    live: {
+      getIdentity: async () => identity,
+      getCapabilities: async () => ({ editor: { projectSelection: true, projectSelectionMode: "headed-only" } }) as never,
+      selectProject: async target => createProjectSelectionResult(catalog, target, liveState().revision!),
+      readLiveState: async () => {
+        const live = liveState();
+        live.sequence!.duration = current.timeline.durationTime!;
+        return live;
+      },
+      liveChangesSince: async () => [],
+    },
+    native: {
+      renameSelectedClip: async () => { throw new Error("unexpected rename"); },
+      trimSelectedClipToRange: async ({ end }) => {
+        calls.push("trim");
+        assert.deepEqual(end, time(4));
+        layout(4);
+        if (corruptReadback) current.timeline.clips[1]!.sourceStartTime = time(20);
+        return { operationId: "trim", undoAvailable: true };
+      },
+      undo: async () => {
+        calls.push("undo");
+        layout(6);
+        return { undone: true, verification: { verified: true } };
+      },
+    },
+    backgroundCatalog: {
+      backend: "final-cut-background-library",
+      listProjects: async () => structuredClone(catalog),
+    },
+    readSnapshot: async () => structuredClone(current),
+    resolveTarget: Object.assign(async () => undefined, { sourceBindingAvailable: true }),
+  });
+  const runtime = new AgentVideoRuntime(new FinalCutSessionAdapter({ live: provider }));
+  return { current, calls, runtime, time };
+}
+
+for (const scenario of ["approved", "duplicate", "literal ambiguity", "protected", "stale", "unsupported", "wrong target", "off grid", "source drift", "bad readback", "missing", "overtrim", "complex"] as const) {
+  test(`delivered named trim handles ${scenario}`, async () => {
+    const { current, calls, runtime, time } = deliveredTimeline(scenario === "bad readback");
+    if (scenario === "complex") current.timeline.clips[1]!.track = 1;
+    if (scenario === "duplicate") current.timeline.clips[1]!.name = "pour";
+    if (scenario === "literal ambiguity") current.timeline.clips[1]!.name = "The Pour Shot";
+    const { client, server } = await connect(runtime);
+    try {
+      const expectedTarget = { projectId: current.projectId, sequenceId: current.timeline.id };
+      const selected = await client.callTool({ name: "project.select", arguments: expectedTarget });
+      assert.ok(!selected.isError, textFrom(selected));
+      const inspected = await client.callTool({ name: "project.inspect", arguments: { expectedTarget, confirmHeadedRead: true } });
+      assert.ok(!inspected.isError, textFrom(inspected));
+      const before: ProjectSnapshot = JSON.parse(textFrom(inspected));
+      const request = scenario === "unsupported" ? "rebuild the whole video"
+        : scenario === "approved" ? "shorten the pouring shot by two seconds"
+        : scenario === "missing" ? "shorten the Missing shot by two seconds"
+        : scenario === "overtrim" ? "shorten the Pour shot by 6 seconds"
+        : scenario === "off grid" ? "shorten Pour by 0.01 seconds" : "shorten the Pour shot by two seconds";
+      const result = await client.callTool({ name: "editor.timeline.edit.preview", arguments: {
+        path: "headed", projectId: before.projectId, sequenceId: scenario === "wrong target" ? "other" : before.timeline.id,
+        baseRevision: before.revision, operations: { request,
+          protectedRanges: scenario === "protected" ? [{ start: time(6), end: time(7) }] : [] },
+      } });
+      assert.deepEqual(calls, []);
+      const failure = { "literal ambiguity": /AMBIGUOUS.*shot-2/, missing: /TARGET_NOT_FOUND/, overtrim: /INVALID_OPERATION/, complex: /CAPABILITY_UNAVAILABLE/, duplicate: /AMBIGUOUS.*shot-2/, protected: /PROTECTED_RANGE/, unsupported: /UNSUPPORTED_REQUEST/,
+        "wrong target": /TARGET_MISMATCH/, "off grid": /FRAME_ALIGNMENT_REQUIRED/ };
+      if (scenario !== "approved" && scenario !== "stale" && scenario !== "source drift" && scenario !== "bad readback") {
+        assert.match(textFrom(result), failure[scenario]);
+        return;
+      }
+      assert.ok(!result.isError, textFrom(result));
+      const preview = JSON.parse(textFrom(result));
+      assert.equal(preview.operations[0].duration, 4);
+      assert.deepEqual(preview.ripple.duration, { before: time(8), after: time(6) });
+      assert.deepEqual(preview.ripple.neighbors, [{ id: "shot-2", name: "Manual rename", before: time(6), after: time(4) }]);
+      if (scenario === "stale") current.timeline.clips[1]!.name = "Changed after preview";
+      if (scenario === "source drift") current.timeline.clips[1]!.sourceStartTime = time(19);
+      const executed = await client.callTool({ name: "editor.timeline.edit.execute",
+        arguments: { path: "headed", previewToken: preview.previewToken } });
+      if (scenario === "bad readback") {
+        assert.equal(executed.isError, true);
+        assert.match(textFrom(executed), /READBACK_FAILED/);
+        assert.deepEqual(calls, ["trim", "undo"]);
+        assert.equal(canonicalSnapshotDigest(await runtime.inspectProject()), canonicalSnapshotDigest(before));
+        return;
+      }
+      if (scenario !== "approved") {
+        assert.match(textFrom(executed), /STALE_CONTEXT/);
+        assert.deepEqual(calls, []);
+        return;
+      }
+      assert.ok(!executed.isError, textFrom(executed));
+      const transaction = JSON.parse(textFrom(executed));
+      assert.equal(transaction.status, "VERIFIED");
+      assert.equal(transaction.after.timeline.duration, 6);
+      assert.deepEqual(transaction.after.timeline.clips.map((c: ProjectSnapshot["timeline"]["clips"][number]) =>
+        [c.name, c.start, c.duration, c.sourceStartTime]), [["Pour", 0, 4, time(3)], ["Manual rename", 4, 2, time(17)]]);
+      const undo = await client.callTool({ name: "edit.undo", arguments: { transactionId: transaction.id } });
+      assert.ok(!undo.isError, textFrom(undo));
+      const restored = JSON.parse(textFrom(undo));
+      assert.equal(canonicalSnapshotDigest(restored), canonicalSnapshotDigest(before));
+      assert.deepEqual(calls, ["trim", "undo"]);
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+}
 test("unguarded native Undo errors prohibit replay and require fresh approval", async () => {
   let errorCode = "";
   const nativeEditor = {
@@ -2736,3 +2903,309 @@ test("unguarded native Undo errors prohibit replay and require fresh approval", 
     await server.close();
   }
 });
+
+test("approved publish preflight runs before reservation and respects retained operations", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-publish-readiness-"));
+  const source = '<fcpxml version="1.11"><library><event><project uid="p" name="Project"><sequence uid="s" name="Main" /></project></event></library></fcpxml>';
+  const artifactPath = join(directory, "edit.fcpxml");
+  await writeFile(artifactPath, source);
+  const publisher = new FinalCutProjectPublisher({ enabled: true, sourcePath: artifactPath });
+  const job = await publisher.preparePublish({ sourceTransactionId: "txn", artifactPath,
+    artifactDigest: createHash("sha256").update(source).digest("hex") });
+  const guard = new FileCanonicalRecoveryGuard(join(directory, "pending.json"));
+  let checks = 0;
+  const { client, server } = await connect(createRuntime([]), {
+    canonicalRecovery: guard, projectPublisher: publisher,
+    publishPreflight: async (id: string) => {
+      checks++;
+      assert.equal(id, job.jobId);
+      await guard.assertClear();
+      throw new Error("FINAL_CUT_PUBLISH_STATE_UNAVAILABLE: no timeline provider");
+    },
+  });
+  try {
+    const execute = () => client.callTool({ name: "artifact.publish.execute", arguments: { jobId: job.jobId, confirm: true } });
+    const prepared = await client.callTool({ name: "artifact.publish.status", arguments: { jobId: job.jobId } });
+    assert.equal(JSON.parse(textFrom(prepared)).nextAction, "confirm");
+    assert.equal(prepared._meta?.["framekit/delivery"], undefined);
+    const refusal = await execute();
+    assert.match(textFrom(refusal), /FINAL_CUT_PUBLISH_STATE_UNAVAILABLE/);
+    assert.deepEqual(refusal._meta?.["framekit/delivery"], {
+      phase: "preflight", dispatchCertainty: "not-sent", nextAction: "correct-and-reapprove",
+      retryScope: "same-job-after-gates", verificationRequired: false, jobId: job.jobId,
+    });
+    assert.equal(checks, 1);
+    await guard.assertClear();
+    assert.equal(publisher.getPublishJob(job.jobId).state, "awaiting-confirmation");
+    const held = await guard.beginNative("native.publish.direct");
+    const retained = await execute();
+    assert.match(textFrom(retained), /FINAL_CUT_CANONICAL_RECOVERY_REQUIRED/);
+    assert.equal(deliveryMetadata(retained)?.nextAction, "inspect");
+    assert.equal(checks, 1);
+    await held.release();
+  } finally {
+    await client.close();
+    await server.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("guided native progress requires matching semantic readback and never repeats dispatch", async () => {
+  const target = { kind: "editor.project", projectId: "p", sequenceId: "s", projectName: "Cut" };
+  const sourceTransactionId = "headless-rough-cut:fixture";
+  const digest = "a".repeat(64);
+  const semanticReadback = { verified: true, expectedDigest: digest, observedDigest: digest, checked: FINAL_CUT_PUBLISH_READBACK_CHECKS };
+  const job = { jobId: "job-1", sourceTransactionId, state: "verification-pending", nextAction: "confirm-verification",
+    sourcePath: "/fixture.fcpxml", targetLibraryPath: "/fixture.fcpbundle", createdTarget: target,
+    result: { verified: true, sourceTransactionId, createdTarget: target, semanticReadback,
+      sourcePath: "/fixture.fcpxml", targetLibraryPath: "/fixture.fcpbundle", sourceMediaIntegrity: { unchanged: true } } };
+  let attempts = 0;
+  let imports = 0;
+  const projectPublisher = {
+    isAvailable: () => false,
+    loadPublishJob: async () => job,
+    executePublishJob: async (id: string, confirm: boolean, verify: boolean) => {
+      assert.equal(id, job.jobId);
+      assert.equal(confirm, true);
+      if (++attempts === 1) return { jobId: id, sourceTransactionId, state: "awaiting-final-cut",
+        nextAction: "retry", retryable: true, reconciliation: { outcome: "pre-dispatch-rejected" }, error: { message: "Start Final Cut Pro" } };
+      if (!verify) imports++;
+      return job;
+    },
+  } as unknown as FinalCutProjectPublisher;
+  const { client, server } = await connect(createRuntime([]), { projectPublisher });
+  const status = () => client.callTool({ name: "artifact.publish.status", arguments: { jobId: job.jobId } });
+  try {
+    const blocked = JSON.parse(textFrom(await client.callTool({ name: "artifact.publish.execute",
+      arguments: { jobId: job.jobId, confirm: true } })));
+    assert.equal(blocked.next.tool, "artifact.publish.execute");
+    assert.deepEqual(blocked.next.arguments, { jobId: job.jobId });
+    assert.match(blocked.next.instruction, /Final Cut Pro.*explicit approval/);
+    assert.equal((await client.callTool({ name: blocked.next.tool, arguments: blocked.next.arguments })).isError, true);
+    assert.equal(attempts, 1);
+    const pending = JSON.parse(textFrom(await client.callTool({ name: blocked.next.tool,
+      arguments: { ...blocked.next.arguments, confirm: true } })));
+    assert.deepEqual(JSON.parse(textFrom(await status())).next, pending.next);
+    const verification = await client.callTool({ name: pending.next.tool,
+      arguments: { ...pending.next.arguments, confirm: true, confirmVerification: true } });
+    assert.equal(verification.isError ?? false, false);
+    assert.equal(attempts, 3);
+    assert.equal(imports, 1);
+    assert.deepEqual(pending.next.arguments, { jobId: job.jobId });
+    assert.match(pending.next.instruction, /confirmVerification/);
+    assert.equal(pending.nativeVerified, false);
+    job.nextAction = "inspect";
+    const retained = JSON.parse(textFrom(await status()));
+    assert.equal(retained.nativeVerified, false);
+    assert.equal(retained.next.tool, "editor.native.recovery.evidence.inspect");
+    assert.deepEqual(retained.next.arguments, {});
+    assert.match(retained.next.instruction, /retain the reservation/i);
+    job.state = "verified";
+    job.nextAction = "none";
+    assert.equal(JSON.parse(textFrom(await status())).nativeVerified, true);
+    semanticReadback.observedDigest = "b".repeat(64);
+    assert.equal((await status()).isError, true);
+    semanticReadback.observedDigest = digest;
+    job.result.createdTarget = { ...target, projectId: "wrong" };
+    assert.equal((await status()).isError, true);
+  } finally { await client.close(); await server.close(); }
+});
+
+test("publish restart correlates the guarded attempt without authorizing recovery", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-publish-correlated-"));
+  const source = '<fcpxml version="1.11"><library><event><project uid="p" name="Project"><sequence uid="s" name="Main" /></project></event></library></fcpxml>';
+  const sourcePath = join(directory, "source.fcpxml");
+  const publishJobsDirectory = join(directory, "jobs");
+  await writeFile(sourcePath, source);
+  const guard = new FileCanonicalRecoveryGuard(join(directory, "pending.json"));
+  const publisher = new FinalCutProjectPublisher({
+    enabled: true, sourcePath, publishJobsDirectory,
+    executor: async () => "sent",
+    liveState: async () => ({ project: { id: "old-project", name: "Existing" },
+  sequence: { id: "old-sequence", name: "Existing", startTime: { value: "0", timescale: "1" },
+    duration: { value: "1", timescale: "1" }, frameDuration: { value: "1", timescale: "24" } }, revision: { id: "before", sequence: 1, timestamp: new Date(0).toISOString() } }),
+    targetBinding: async () => { throw new Error("no verification authorized"); },
+    readCanonicalSnapshot: async () => { throw new Error("no verification authorized"); },
+  });
+  // The fixture sender has no headed editor dependency.
+  publisher.executionMode = () => "background-capable";
+  const job = await publisher.preparePublish({ sourceTransactionId: "txn", artifactPath: sourcePath,
+    artifactDigest: createHash("sha256").update(source).digest("hex"), targetLibraryPath: join(directory, "New.fcpbundle") });
+  const { client, server } = await connect(createRuntime([]), { canonicalRecovery: guard, projectPublisher: publisher });
+  try {
+    const result = await client.callTool({ name: "artifact.publish.execute", arguments: { jobId: job.jobId, confirm: true } });
+    assert.equal(result.isError ?? false, false, textFrom(result));
+    const observed = await guard.inspectNativeRecoveryEvidence();
+    const stored = new FinalCutProjectPublisher({ publishJobsDirectory }).getPublishJob(job.jobId);
+    assert.ok(observed.reservation?.dispatchId);
+    assert.equal(stored.reconciliation?.dispatchId, observed.reservation.dispatchId);
+    assert.equal(stored.reconciliation?.nativeReservationId, observed.reservation.reservationId);
+    assert.equal(stored.reconciliation?.recoveryEligibility, "unavailable");
+    await assert.rejects(guard.assertClear(), /RECOVERY_REQUIRED/);
+  } finally {
+    await client.close(); await server.close(); await rm(directory, { recursive: true, force: true });
+  }
+});
+
+for (const scenario of ["unavailable", "delivered", "unopened"]) {
+  const acknowledged = scenario !== "unavailable";
+  test(`publish guidance survives restart after ${scenario}`, async (t) => {
+    const directory = await mkdtemp(join(tmpdir(), "framekit-publish-guidance-"));
+    const sourcePath = join(directory, "project.fcpxml");
+    const targetLibraryPath = join(directory, "New.fcpbundle");
+    const source = '<fcpxml version="1.11"><library><event><project uid="project" name="Project"><sequence uid="sequence" name="Main" /></project></event></library></fcpxml>';
+    await writeFile(sourcePath, source);
+    let deliveries = 0;
+    async function start() {
+      const publisher = new FinalCutProjectPublisher({
+        enabled: true, sourcePath, publishJobsDirectory: join(directory, "jobs"), verificationTimeoutMs: 0,
+        ...(scenario === "unopened" ? { projectOpener: { preflight: async () => {}, activate: async () => {}, open: async () => {} } } : {}),
+        liveState: async () => {
+          if (!acknowledged || deliveries) throw new Error("active sequence unavailable");
+          return {
+            project: { id: "before", name: "Existing" },
+            sequence: { id: "before", name: "Existing", startTime: { value: "0", timescale: "1" },
+              duration: { value: "10", timescale: "1" }, frameDuration: { value: "1", timescale: "24" } },
+            revision: { id: "before", sequence: 1, timestamp: new Date(0).toISOString() },
+          };
+        },
+        targetBinding: async () => { throw new Error("project opening failed"); },
+        readCanonicalSnapshot: async () => { throw new Error("no active project"); },
+        documentDelivery: { deliverFcpxml: async () => {
+          deliveries++;
+          return { status: "dispatched", route: "background-document-open", attempted: true, imported: false,
+            requestedActivates: false, activation: "preserved", ui: "unknown",
+            target: { requestedLibraryLocation: targetLibraryPath, guarantee: "requested-unverified" } };
+        } },
+      });
+      publisher.executionMode = () => "background-capable";
+      const { client, server } = await connect(createRuntime([]), {
+        canonicalRecovery: new FileCanonicalRecoveryGuard(join(directory, "pending.json")), projectPublisher: publisher,
+      });
+      t.after(async () => { await client.close(); await server.close(); });
+      return { client, publisher };
+    }
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const { client, publisher } = await start();
+    const { jobId } = await publisher.preparePublish({ sourceTransactionId: "txn-guidance", artifactPath: sourcePath,
+      artifactDigest: createHash("sha256").update(source).digest("hex"), targetLibraryPath });
+    const execute = (client: Client, confirmVerification = false) => client.callTool({
+      name: "artifact.publish.execute", arguments: { jobId, confirm: true, confirmVerification },
+    });
+    const first = JSON.parse(textFrom(await execute(client)));
+    if (acknowledged) assert.equal(first.delivery.status, "dispatched");
+    const result = acknowledged ? JSON.parse(textFrom(await execute(client, true))) : first;
+    assert.equal(result.state, acknowledged ? "verification-pending" : "awaiting-final-cut");
+    if (!acknowledged) assert.equal(result.error.code, "FINAL_CUT_PUBLISH_STATE_UNAVAILABLE");
+    const action = scenario === "delivered" ? "confirm-verification" : "inspect";
+    assert.equal(result.nextAction, action);
+    assert.equal(result.retryable, false);
+    for (const owner of [true, false]) {
+      const session = owner ? client : (await start()).client;
+      const observation = await session.callTool({ name: "artifact.publish.status", arguments: { jobId } });
+      const status = JSON.parse(textFrom(observation));
+      assert.equal(deliveryMetadata(observation).nextAction, owner ? action : "inspect");
+      assert.equal(deliveryMetadata(observation).retryScope, "observation-only");
+      const evidence = JSON.parse(textFrom(await session.callTool({ name: "editor.native.recovery.evidence.inspect", arguments: {} })));
+      assert.deepEqual(evidence.safeNextActions, ["inspect", "retain-reservation"]);
+      assert.equal(evidence.dispatchState, "possibly-dispatched");
+      assert.equal(evidence.reservation.reservationId, result.recoveryReservation.reservationId);
+      assert.deepEqual(status.recoveryReservation, result.recoveryReservation);
+      assert.equal(status.nextAction, owner ? action : "inspect");
+      assert.equal(status.retryable, false);
+      assert.equal((await execute(session)).isError, true);
+      if (!owner) assert.equal((await execute(session, true)).isError, true);
+      assert.equal(deliveries, acknowledged ? 1 : 0);
+    }
+  });
+}
+
+function deliveryMetadata(response: Awaited<ReturnType<Client["callTool"]>>) {
+  const value = response._meta?.["framekit/delivery"];
+  assert.ok(value && typeof value === "object", "missing delivery guidance");
+  return value as Record<string, unknown>;
+}
+
+function latch() {
+  let resolve!: () => void;
+  const promise = new Promise<void>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+for (const scenario of ["disconnect", "cancel", "delayed", "dialog", "opening", "missing"] as const) {
+  test(`delivery contract retains one dispatch after ${scenario}`, async t => {
+    const dir = await mkdtemp(join(tmpdir(), "delivery-"));
+    const jobId = "publish-job-delivery";
+    let dispatches = 0;
+    const started = latch();
+    const release = latch();
+    const settled = latch();
+    const job = { jobId, state: "verification-pending", nextAction: "retry", retryable: true,
+      sourceTransactionId: "headless-rough-cut:fixture",
+      error: { code: scenario === "dialog" ? "FINAL_CUT_IMPORT_BLOCKED" : "DISCONNECTED", message: "Inspect target" } };
+    const projectPublisher = {
+      isAvailable: () => false,
+      getPublishJob: () => ({ jobId, state: dispatches ? job.state : "awaiting-confirmation" }),
+      loadPublishJob: async () => {
+        if (scenario === "missing") throw new Error("PUBLISH_JOB_NOT_FOUND: no checkpoint");
+        return job;
+      },
+      executePublishJob: async () => {
+        dispatches++;
+        started.resolve();
+        await release.promise;
+        settled.resolve();
+        if (scenario === "disconnect") throw new Error("DISCONNECTED: sender lost");
+        if (scenario === "delayed" || scenario === "opening") Object.assign(job, {
+          delivery: { status: "dispatched" }, handoff: { automaticOpening: scenario === "opening" },
+          error: scenario === "opening" ? { code: "FINAL_CUT_PUBLISH_OPEN_TIMEOUT", message: "Inspect target" } : undefined,
+        });
+        return job;
+      },
+    } as unknown as FinalCutProjectPublisher;
+    const { client, server } = await connect(createRuntime([]), {
+      projectPublisher, canonicalRecovery: new FileCanonicalRecoveryGuard(join(dir, "guard.json")),
+    });
+    t.after(async () => { release.resolve(); await client.close(); await server.close(); await rm(dir, { recursive: true, force: true }); });
+    const controller = new AbortController();
+    const request = { name: "artifact.publish.execute", arguments: { jobId, confirm: true } };
+    const pending = client.callTool(request, undefined, { signal: controller.signal });
+    await started.promise;
+    const status = () => client.callTool({ name: "artifact.publish.status", arguments: { jobId } });
+    if (scenario === "cancel") {
+      controller.abort();
+      await assert.rejects(pending);
+    }
+    const invalidStatus = await client.callTool({ name: "artifact.publish.status", arguments: {} });
+    assert.equal((invalidStatus._meta?.["framekit/recovery"] as { retry: string }).retry, "after-correction");
+    assert.equal(deliveryMetadata(invalidStatus).retryScope, "observation-only");
+    const invalid = await client.callTool({ name: request.name, arguments: { jobId, confirm: false } });
+    assert.equal(deliveryMetadata(invalid).jobId, jobId);
+    assert.equal(deliveryMetadata(invalid).retryScope, "observation-only");
+    assert.equal((invalid._meta?.["framekit/recovery"] as { retry: string }).retry, "never");
+    const early = await status();
+    release.resolve();
+    await settled.promise;
+    const response = scenario === "cancel" ? undefined : await pending;
+    assert.equal(deliveryMetadata(early)?.retryScope, "observation-only");
+    const observed = await status();
+    const guidance = deliveryMetadata(observed);
+    assert.equal(guidance.jobId, jobId);
+    assert.equal(guidance.dispatchCertainty, ["opening", "delayed"].includes(scenario) ? "acknowledged" : "unknown");
+    assert.equal(guidance.phase, scenario === "dialog" ? "dialog" : scenario === "opening" ? "opening"
+      : scenario === "delayed" ? "verification" : "dispatch");
+    assert.equal(guidance.retryScope, "observation-only");
+    if (scenario === "missing") assert.match(textFrom(observed), /PUBLISH_JOB_NOT_FOUND/);
+    else {
+      // Text-only v1 client ignores metadata and follows the original job fields.
+      const { nextAction, retryable, next } = JSON.parse(textFrom(observed));
+      assert.equal(retryable, false);
+      assert.equal(nextAction, guidance.nextAction);
+      if (scenario === "opening") assert.equal(next.tool, "editor.native.recovery.evidence.inspect");
+      if (scenario === "delayed") assert.equal(nextAction, "confirm-verification");
+    }
+    if (response && scenario !== "missing") assert.equal(deliveryMetadata(response)?.retryScope, "observation-only");
+    assert.equal((await client.callTool(request)).isError, true);
+    assert.equal(dispatches, 1);
+  });
+}

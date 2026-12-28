@@ -7,6 +7,8 @@ These five files are the maintained documentation set:
 - [Testing](./testing.md) for reproducible checks and evidence levels.
 - [Release](./release.md) for publishing, signing, and provenance.
 
+See [Trademarks and attribution](../TRADEMARKS.md) for official channels and examples in English and Japanese.
+
 Implementation rationale belongs in issues, pull requests, reviews, and tests.
 The explicitly requested [native recovery decision](./adr/0676-native-recovery.md)
 and [telemetry architecture and privacy decision](./adr/0940-telemetry-architecture-and-privacy.md)

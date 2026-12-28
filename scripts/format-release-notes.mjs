@@ -1,4 +1,4 @@
-import { artifactNotes } from "../.github/release/scope.mjs";
+import { artifactNotesFor } from "../.github/release/scope.mjs";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
@@ -180,8 +180,9 @@ async function main() {
     return;
   }
   const version = process.env.RELEASE_VERSION || "";
-  let description;
-  if (!markdown.includes(FORMATTED_RELEASE_NOTES_MARKER) && version && process.env.GITHUB_REPOSITORY) {
+  const artifactNotes = artifactNotesFor(version);
+  let description = artifactNotes;
+  if (!artifactNotes && !markdown.includes(FORMATTED_RELEASE_NOTES_MARKER) && version && process.env.GITHUB_REPOSITORY) {
     try {
       const { stdout } = await promisify(execFile)("gh", ["api", "--paginate", "--slurp",
         `repos/${process.env.GITHUB_REPOSITORY}/milestones?state=all&per_page=100`], { maxBuffer: 10 * 1024 * 1024 });
@@ -193,9 +194,8 @@ async function main() {
   } else if (!markdown.includes(FORMATTED_RELEASE_NOTES_MARKER) && !version) {
     process.stderr.write("::warning::Release version unavailable; skipping milestone description\n");
   }
-  if (version === "v0.3.2") description = artifactNotes;
   const formatted = formatReleaseNotes(markdown, description);
-  if (version === "v0.3.2" && formatted.includes(FORMATTED_RELEASE_NOTES_MARKER)) {
+  if (artifactNotes && formatted.includes(FORMATTED_RELEASE_NOTES_MARKER)) {
     const summary = FORMATTED_RELEASE_NOTES_MARKER + "\n\n## Summary\n\n" + artifactNotes + "\n\n";
     process.stdout.write(formatted.replace(/<!-- Framekit formatted release notes -->\s*(?:## Summary\s+[\s\S]*?)?(?=^## Changelog\s*$)/m, summary));
     return;

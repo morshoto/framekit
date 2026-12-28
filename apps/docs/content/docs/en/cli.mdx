@@ -7,6 +7,7 @@
 | Command | Purpose |
 | --- | --- |
 | [`framekit help`](#framekit-help) | Show CLI usage and available commands. |
+| [`framekit export folder --project PROJECT_ID [--output NEW_FOLDER] [--copy-media]`](#framekit-export-folder---project-project_id---output-new_folder---copy-media) | Export a verified MP4, editable FCPXML and storyboard. Report JSON paths including a proposed Final Cut library location. Requires FFmpeg, FFprobe and a storyboard-compatible timeline. |
 | [`framekit export fcpxml --project PROJECT_ID --output NEW_FILE.fcpxml [--json]`](#framekit-export-fcpxml---project-project_id---output-new_filefcpxml---json) | Export the current revision of a Framekit project to a new, verified FCPXML file. |
 | [`framekit connect finalcut [--development] [--json]`](#framekit-connect-finalcut---development---json) | Check or establish the Final Cut Pro Workflow Extension connection. Passing --development builds and installs the development extension, which can reload Final Cut Pro. |
 | [`framekit doctor runtime [--json]`](#framekit-doctor-runtime---json) | Verify packaged Framekit runtime dependencies and local environment readiness. |
@@ -24,6 +25,22 @@ Show CLI usage and available commands.
 
 ```sh
 framekit help
+```
+
+### `framekit export folder --project PROJECT_ID [--output NEW_FOLDER] [--copy-media]`
+
+Export a verified MP4, editable FCPXML and storyboard. Report JSON paths including a proposed Final Cut library location. Requires FFmpeg, FFprobe and a storyboard-compatible timeline.
+
+| Option | Description |
+| --- | --- |
+| `--project PROJECT_ID` | Use a saved Framekit project. |
+| `--output NEW_FOLDER` | Create a new folder. Defaults to the project name in the working directory. |
+| `--copy-media` | Copy used sources into Media. By default the XML references external files. |
+| `--check FOLDER` | Check an exported folder and list media to relink after moving it. |
+| `--allow-external-media` | With --check, permit reading external media listed in a trusted reference folder’s Project.json. |
+
+```sh
+framekit export folder --project PROJECT_ID --output ./Delivery
 ```
 
 ### `framekit export fcpxml --project PROJECT_ID --output NEW_FILE.fcpxml [--json]`

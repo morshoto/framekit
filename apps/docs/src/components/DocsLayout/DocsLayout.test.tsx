@@ -25,7 +25,7 @@ it('renders the localized article-completion star CTA on ready docs pages with a
   );
   const englishRegion = screen.getByRole('region', { name: 'Support Framekit on GitHub' });
   expect(englishRegion).toHaveTextContent(
-    'Was this guide helpful? Support Framekit by giving it a star on GitHub.',
+    'Star on GitHub',
   );
   expect(screen.getByRole('contentinfo')).toHaveTextContent('Releases');
   expect(screen.getByRole('contentinfo')).toHaveTextContent('Sponsors');
@@ -37,7 +37,7 @@ it('renders the localized article-completion star CTA on ready docs pages with a
   );
   const japaneseRegion = screen.getByRole('region', { name: 'GitHub で Framekit を応援する' });
   expect(japaneseRegion).toHaveTextContent(
-    'このガイドは役に立ちましたか？GitHub でスターを付けて Framekit を応援できます。',
+    'GitHub でスターを付ける',
   );
 
   rerender(

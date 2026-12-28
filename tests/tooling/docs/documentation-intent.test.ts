@@ -256,3 +256,33 @@ function jsonResponse(value: unknown): Response {
 		headers: { 'content-type': 'application/json' },
 	});
 }
+
+test('rights checklist links both review guides and keeps evidence private', async () => {
+	const [template, guide] = await Promise.all([
+		readFile(resolve(repositoryRoot, '.github/pull_request_template.md'), 'utf8'),
+		readFile(resolve(repositoryRoot, 'CONTRIBUTING.md'), 'utf8'),
+	]);
+	for (const [anchor, heading] of [
+		['contribution-rights', 'Contribution rights'],
+		['contribution-rights-ja', 'Contribution rights (JA)'],
+	]) {
+		assert.ok(template.includes('/blob/main/CONTRIBUTING.md#' + anchor));
+		const section = guide.split('## ' + heading + '\n')[1]?.split('\n## ')[0];
+		assert.ok(section, heading);
+		if (anchor === 'contribution-rights') {
+			assert.match(section, /manual review without mandatory/);
+			assert.match(section, /If the approved core entry specifies AGPL-3.0-only/);
+			assert.match(section, /Apache-2.0 only if separately approved/);
+		} else {
+			assert.match(section, /必須とせず、手動で確認/);
+			assert.match(section, /承認済みのコアの条件が AGPL-3.0-only/);
+			assert.match(section, /Apache-2.0 は対象パスで別途承認/);
+		}
+		for (const reference of ['/issues/1251', '/issues/1256', 'NOTICE', 'CC0', 'DCO', 'CLA']) {
+			assert.ok(section.includes(reference), heading + ' requires ' + reference);
+		}
+	}
+	assert.match(template, /- \[ \] .*permission/);
+	assert.match(template, /- \[ \] .*attribution/);
+	assert.match(template, /Do not post private evidence/);
+});

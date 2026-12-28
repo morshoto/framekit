@@ -1,11 +1,14 @@
 import type { Meta, StoryObj } from '@storybook/nextjs-vite';
 import { CodeBlock } from './CodeBlock';
 
+import { articleExample } from '../../../.storybook/ArticleExample';
+
 const meta = {
+  decorators: [articleExample],
   title: 'Content/Code block',
   component: CodeBlock,
-  args: { code: 'pnpm --filter @framekit/docs storybook', language: 'sh' },
-  parameters: {
+  args: { code: 'codex plugin marketplace add morshoto/framekit', language: 'sh' },
+  parameters: { layout: 'fullscreen',
     docs: { description: { component: 'Show a command or source snippet with its language or filename. Readers can copy the snippet or focus it to scroll horizontally.' } },
   },
 } satisfies Meta<typeof CodeBlock>;

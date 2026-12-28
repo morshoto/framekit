@@ -28,6 +28,7 @@ import type { RuntimeOptions } from "../application/runtime-options.js";
 import type { TransactionStore } from "../application/transaction-store.js";
 import { addRationalTimes, parseRational } from "../timeline/rational-time.js";
 import { assertValidVerificationPolicy } from "../verification/verification.js";
+import { planNamedTrim, type NamedTrim } from "./named-trim.js";
 
 export class EditService {
   private readonly editPreviews = new Map<string, { preview: CompositeEditPreview; baseline: string }>();
@@ -201,6 +202,27 @@ export class EditService {
   ): Promise<CompositeEditPreview> {
     const target = this.timelineTarget(targetInput);
     return this.previewEditWithTarget(request, target);
+  }
+
+  public async previewNamedTrim(
+    targetInput: EditorTimelineEditTargetInput,
+    request: Omit<CompositeEditRequest, "operations"> & NamedTrim,
+  ) {
+    const target = this.timelineTarget(targetInput);
+    const before = await this.project.inspectProject();
+    this.assertTarget(target, before);
+    if (!sameRevision(request.baseRevision, before.revision)) throw new Error("STALE_CONTEXT: inspect the current timeline");
+    const capabilities = await this.adapter.getCapabilities();
+    const document = capabilities.families?.canonicalDocument;
+    if (document?.read.evidenceTier !== "headed-native" || !document.write.available
+      || !capabilities.editor.semanticOperations?.["trim-clip"] || !capabilities.editor.readAfterWrite) {
+      throw new Error("CAPABILITY_UNAVAILABLE: named trim requires canonical native trim and readback");
+    }
+    const { operation, ripple } = planNamedTrim(before, request);
+    const preview = await this.previewEditWithTarget({
+      baseRevision: request.baseRevision, verification: request.verification, operations: [operation],
+    }, target, before, capabilities);
+    return { ...preview, ripple };
   }
 
   private async previewEditWithTarget(

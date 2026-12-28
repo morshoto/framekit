@@ -9,7 +9,7 @@ import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { compareSelection, probes, tasks, thresholds } from "./discovery.js";
+import { compareSelection, probes, scoreSavedSessions, tasks, thresholds } from "./discovery.js";
 
 const read = async (path: string) => JSON.parse(await readFile(path, "utf8"));
 const digest = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
@@ -84,8 +84,8 @@ async function capture(root: string) {
 
 const [command, first, second] = process.argv.slice(2);
 if (command === "capture" && first) console.log(JSON.stringify(await capture(resolve(first)), null, 2));
-else if (command === "compare" && first && second) {
-  const report = compareSelection(await read(first), await read(second));
+else if (first && (command === "replay" || (command === "compare" && second))) {
+  const report = command === "replay" ? await scoreSavedSessions(first) : compareSelection(await read(first), await read(second!));
   console.log(JSON.stringify(report, null, 2));
   if (!report.candidate.passed) process.exitCode = 1;
-} else throw new Error("Use capture INSTALLED_PACKAGE_ROOT or compare BASELINE_TRACE.json CANDIDATE_TRACE.json");
+} else throw new Error("Use capture INSTALLED_PACKAGE_ROOT, compare BASELINE_TRACE.json CANDIDATE_TRACE.json or replay SESSION_DIR");

@@ -36,14 +36,21 @@ function preserveObjectConstraints(value: unknown, isToolRoot = false): void {
 export function registerValidatedTool<Schema extends ToolSchema>(
   server: McpServer,
   name: string,
-  config: { inputSchema: Schema; description?: string },
+  config: { inputSchema: Schema; description?: string; reuseDefinitions?: boolean; modeKeys?: string[] },
   callback: (input: ToolInput<Schema>, context: ServerContext) => Promise<CallToolResult>,
 ): void {
   const schema = config.inputSchema instanceof z.ZodType ? config.inputSchema : z.object(config.inputSchema);
-  const generated = z.toJSONSchema(schema, { io: "input" });
+  const generated = z.toJSONSchema(schema, { io: "input", reused: config.reuseDefinitions ? "ref" : "inline" });
   preserveObjectConstraints(generated, true);
   const { oneOf, ...rest } = generated;
   const branches = oneOf ?? generated.anyOf;
+  const definitions = generated.$defs;
+  // With referenced alternatives, advertise the concise form at the root,
+  // leaving it open to legacy inputs. The two strict branches below enforce
+  // exactly one input form. Combining the fields here encourages mixed calls.
+  const compact = config.reuseDefinitions && definitions && branches?.[0];
+  const preferred = compact && typeof compact === "object" && compact.$ref?.startsWith("#/$defs/")
+    ? definitions[compact.$ref.slice(8)] : undefined;
   const variants = new Map<string, Map<string, unknown>>();
   for (const branch of branches ?? []) {
     if (typeof branch !== "object" || !branch || !("properties" in branch)) continue;
@@ -58,17 +65,25 @@ export function registerValidatedTool<Schema extends ToolSchema>(
     const alternatives = [...schemas.values()];
     return [key, alternatives.length === 1 ? alternatives[0] : { anyOf: alternatives }];
   }));
-  const jsonSchema = branches ? { ...rest, type: "object" as const, properties, anyOf: branches } : generated;
+  const advertisedFields = preferred && typeof preferred === "object" ? preferred.properties : properties;
+  const jsonSchema = branches ? { ...rest, type: "object" as const, properties: advertisedFields, anyOf: branches } : generated;
   const passthrough: jsonSchemaValidator = {
     getValidator: (() => (data: unknown) => ({ valid: true, data, errorMessage: undefined })) as jsonSchemaValidator["getValidator"],
   };
   const advertised = fromJsonSchema<unknown>(jsonSchema as Parameters<typeof fromJsonSchema>[0], passthrough);
-  server.registerTool(name, { ...config, inputSchema: advertised }, async (input, context) => {
+  server.registerTool(name, { description: config.description, inputSchema: advertised }, async (input, context) => {
     const result = await schema.safeParseAsync(input);
     context.mcpReq.signal.throwIfAborted();
     if (!result.success) {
-      const message = formatInputError(result.error.issues, input);
-      return addRecoveryGuidance(name, { isError: true, content: [{ type: "text", text: JSON.stringify({ code: "INPUT_INVALID", message }) }] });
+      // An all-optional search branch can hide a missing field in a review request.
+      // Keep validation authoritative and narrow only the recovery message.
+      const mode = config.modeKeys?.find(key => input && typeof input === "object" && Object.hasOwn(input, key));
+      const selected = mode && schema instanceof z.ZodUnion
+        ? schema.options.find(branch => branch instanceof z.ZodObject && Object.hasOwn(branch.shape, mode))
+        : undefined;
+      const detail = selected instanceof z.ZodObject ? await selected.safeParseAsync(input) : undefined;
+      const message = formatInputError(detail?.error?.issues ?? result.error.issues, input);
+      return addRecoveryGuidance(name, { isError: true, content: [{ type: "text", text: JSON.stringify({ code: "INPUT_INVALID", message }) }] }, input);
     }
     try {
       return addRecoveryGuidance(name, await callback(result.data as ToolInput<Schema>, context), result.data);

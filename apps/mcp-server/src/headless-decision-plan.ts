@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { assertBriefSourceCoverage, assertCurrentAcceptedBrief, createEditDecisionPlan, sameAnalyzerDescriptor } from "@framekit/runtime";
+import { speechReviewKey, type JsonSpeechReviewStore, type ReviewedSpeech, assertBriefSourceCoverage, assertCurrentAcceptedBrief, createEditDecisionPlan, sameAnalyzerDescriptor } from "@framekit/runtime";
 import type { MusicLevelReader, AnalysisArtifactStore, AnalysisEvidenceContext, AnalysisRef, AnalysisSourceVerifier, CreativeBriefStore, EditDecisionPlan, EditDecisionPlanRequest, EditDecisionPlanResult, ProjectSnapshot, ProjectStore, SemanticMediaIndexStore, MediaUnderstanding, AnalyzerDescriptor } from "@framekit/runtime";
 
-export type HeadlessDecisionRequest = Omit<EditDecisionPlanRequest, "snapshot" | "brief" | "accepted" | "speechContext" | "vadContext" | "audioContext">;
+export type HeadlessDecisionRequest = Omit<EditDecisionPlanRequest, "reviewedSpeech" | "snapshot" | "brief" | "accepted" | "speechContext" | "vadContext" | "audioContext">;
 
 /** Read-only proposal; it neither approves nor executes any editor operation. */
 export class HeadlessDecisionPlanService {
@@ -11,6 +11,7 @@ export class HeadlessDecisionPlanService {
     readProject(projectId: string): Promise<ProjectSnapshot>;
     storeForProject(projectId: string): CreativeBriefStore;
     artifacts: AnalysisArtifactStore;
+    reviews?: JsonSpeechReviewStore;
     index: SemanticMediaIndexStore;
     currentProvider(kind: "speech" | "vad" | "audio"): AnalyzerDescriptor | undefined | Promise<AnalyzerDescriptor | undefined>;
     verifySource: AnalysisSourceVerifier;
@@ -18,6 +19,35 @@ export class HeadlessDecisionPlanService {
   }) {}
 
   async plan(input: HeadlessDecisionRequest): Promise<EditDecisionPlanResult> {
+    return this.buildPlan(input);
+  }
+
+  /** Validate replacements with the same mapping, protections and evidence
+   * guards as an ordinary plan before the review becomes visible. */
+  async reviewSpeech(input: HeadlessDecisionRequest, digest: string, words: ReviewedSpeech["words"]) {
+    const reviews = this.options.reviews;
+    input = structuredClone(input);
+    words = structuredClone(words);
+    if (!reviews || !input.takeReview || input.takeReview.selection || input.takeReview.pacing) {
+      throw new Error("SPEECH_REVIEW_INVALID: obtain a take comparison without a selection first");
+    }
+    return this.withAcceptedPlan(input,digest,async plan => {
+      const evidence = plan.decisions.find(d=>d.kind==="speech-evidence");
+      const key = await this.assertCurrentEvidence(input);
+      if (!key || !evidence || (!words && !evidence.correction?.words)) {
+        throw new Error("SPEECH_REVIEW_INVALID: missing take evidence or nothing to restore");
+      }
+      return reviews.save(key,{
+        originalArtifactDigest:evidence.analysisRef.artifactDigest,reviewedPlanDigest:digest,words,
+        ...(evidence.correction ? {previousReviewDigest:evidence.correction.digest} : {}),
+      },async candidate => {
+        const checked = await this.buildPlan(input,candidate);
+        if (checked.status !== "available") throw new Error("SPEECH_REVIEW_INVALID: "+checked.reason);
+      });
+    });
+  }
+
+  private async buildPlan(input: HeadlessDecisionRequest, candidate?: ReviewedSpeech): Promise<EditDecisionPlanResult> {
     try {
       input = structuredClone(input);
       const before = await this.options.readProject(input.projectId);
@@ -27,13 +57,18 @@ export class HeadlessDecisionPlanService {
       const context = (ref: AnalysisRef | undefined): AnalysisEvidenceContext | undefined => ref && ({
         kind: ref.kind, source: ref.source, provider: ref.provider, revision: input.revision, range: ref.range,
       });
-      await this.assertCurrentEvidence(input);
-      const result = await createEditDecisionPlan({ ...input, snapshot: before, brief: brief.brief, accepted: brief.accepted,
+      const key = await this.assertCurrentEvidence(input);
+      const current = key && this.options.reviews ? await this.options.reviews.read(key) : undefined;
+      const reviewedSpeech = candidate ?? current;
+      const result = await createEditDecisionPlan({ ...input, reviewedSpeech, snapshot: before, brief: brief.brief, accepted: brief.accepted,
         speechContext: context(input.speechRef), vadContext: context(input.vadRef), audioContext: context(input.audioRef),
       }, this.options.artifacts, this.options.verifySource, store, this.options.readMusicLevels);
       if (result.status !== "available" && result.code !== "EMPTY_TIMELINE") return result;
       const drift = await this.verifyPlanStability(input, before, store, brief.accepted);
       if (drift) return drift;
+      if (key && this.options.reviews && (await this.options.reviews.read(key))?.digest !== current?.digest) {
+        return {status:"unavailable",reason:"STALE_DECISION_PLAN: speech review changed during planning"};
+      }
       if (result.status !== "available") {
         return {
           status: "unavailable",
@@ -136,7 +171,8 @@ export class HeadlessDecisionPlanService {
     }
   }
 
-  private async assertCurrentEvidence(input: HeadlessDecisionRequest): Promise<void> {
+  private async assertCurrentEvidence(input: HeadlessDecisionRequest) {
+    let key: string | undefined;
     for (const ref of [input.speechRef, input.vadRef, input.audioRef]) {
       if (!ref) continue;
       const configured = await this.options.currentProvider(ref.kind);
@@ -151,6 +187,7 @@ export class HeadlessDecisionPlanService {
       }
       const pinned = JSON.parse(Buffer.from(bytes).toString("utf8")) as MediaUnderstanding;
       const capability = ref.kind === "audio" ? "audio" : "speech";
+      if (capability === "speech" && this.options.reviews && !key) key = speechReviewKey(input,pinned);
       const relevant = (record: MediaUnderstanding) => ({ mediaId: record.mediaId, source: record.source, sourceIdentity: record.sourceIdentity, analysisRevision: record.analysisRevision,
         analysis: record.analysis.filter((item) => item.capability === capability),
         payload: capability === "audio" ? record.audio : record.speech });
@@ -160,5 +197,6 @@ export class HeadlessDecisionPlanService {
       }
     }
     await this.assertCurrentProviders(input);
+    return key;
   }
 }

@@ -23,16 +23,23 @@ test('states the native extension deployment target separately from its build SD
   assert.match(guide, /macOS 15\.5 SDK/);
 });
 
-test('both installation paths pin the headless server and keep native downloads out of v0.3.2', async () => {
+test('catalog installation commands agree across both locales and the checkout', async () => {
+  const paths = ['../../../README.md', '../../../README.ja.md', '../../../docs/getting-started.md',
+    ...locales.map(locale => `../content/docs/${locale}/installation.mdx`)];
+  for (const path of paths) {
+    const commands = (await read(path)).match(/^npx -y @morshoto\/framekit@.*$/gm);
+    assert.deepEqual(commands, ['npx -y @morshoto/framekit@0.3.4 mcp --headless'], path);
+  }
+});
+
+test('installation and historical handoff pages exclude native downloads', async () => {
   for (const locale of locales) {
-    const install = await read(`../content/docs/${locale}/installation.mdx`);
-    assert.match(install, /npx -y @morshoto\/framekit@0\.3\.2 mcp --headless/);
-    const native = await read(`../content/docs/${locale}/final-cut-pro.mdx`);
-    for (const page of [install, native]) {
-      assert.match(page, locale === 'en'
-        ? /v0\.3\.2 does not ship (?:a |the )?Workflow Extension/
-        : /v0\.3\.2 では Workflow Extension を配布していません/);
-      assert.doesNotMatch(page, /releases\/(?:latest|download\/v0\.3\.2)/);
+    for (const [slug, version] of [['installation', '0.3.4'], ['final-cut-pro', '0.3.2']]) {
+      const page = await read(`../content/docs/${locale}/${slug}.mdx`);
+      assert.ok(page.includes(locale === 'en'
+        ? `v${version} does not ship a Workflow Extension`
+        : `v${version} では Workflow Extension を配布していません`));
+      assert.doesNotMatch(page, /releases\/(?:latest|download\/v0\.3\.[24])/);
     }
   }
 });

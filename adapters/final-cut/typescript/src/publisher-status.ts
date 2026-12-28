@@ -8,27 +8,68 @@ export function normalizePersistedPublishJob(value: unknown, filename: string): 
   const persisted = value as PersistedPublishJob | undefined;
   const job = persisted?.job;
   const validStates: FinalCutProjectPublishJobState[] = ["awaiting-confirmation", "awaiting-final-cut", "verification-pending", "verified", "failed"];
-  if (!persisted || persisted.version !== 1 || !job || typeof job.jobId !== "string"
+  if (!persisted || !job || typeof job.jobId !== "string"
     || !/^publish-job-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(job.jobId)
     || !validStates.includes(job.state) || filename !== `${job.jobId}.json` || !job.handoff || typeof job.handoff !== "object") {
     throw new Error("PUBLISH_JOB_STORE_INVALID: invalid publish job record");
   }
+  const approval = job.handoff.newLibrary;
+  if (persisted.version !== (approval === undefined ? 1 : 2)
+    || (approval !== undefined && (!approval || job.handoff.automaticOpening !== true
+      || typeof approval.path !== "string" || !isAbsolute(approval.path)
+      || typeof approval.eventName !== "string" || !approval.eventName.trim()
+      || typeof approval.projectName !== "string" || approval.projectName !== job.projectName))) {
+    throw new Error("PUBLISH_JOB_STORE_INVALID: incompatible library import approval");
+  }
+  if (job.handoff.automaticOpening !== undefined && job.handoff.automaticOpening !== true) throw new Error("PUBLISH_JOB_STORE_INVALID: invalid opening approval");
   if (job.state === "verification-pending" && !persisted.runtime) throw new Error("PUBLISH_JOB_STORE_INVALID: pending job is missing recovery state");
-  if (persisted.runtime?.importAttempted === true && job.state !== "verification-pending" && job.state !== "verified") throw new Error("PUBLISH_JOB_STORE_INVALID: spent import has a re-dispatchable state");
+  const runtime = persisted.runtime;
+  const dispatch = runtime?.dispatch;
+  const spent = runtime?.importAttempted || dispatch || runtime?.delivery || job.delivery || job.dispatchError
+    || job.observedTarget || job.createdTarget || job.result || job.reconciliation?.dispatchId;
+  if (spent && job.state !== "verification-pending" && job.state !== "verified") {
+    throw new Error("PUBLISH_JOB_STORE_INVALID: spent import has a re-dispatchable state");
+  }
+  if (dispatch && (!runtime.importAttempted || dispatch.jobId !== job.jobId
+    || typeof dispatch.dispatchId !== "string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(dispatch.dispatchId)
+    || dispatch.route !== job.handoff.route || dispatch.artifactDigest !== job.artifactDigest
+    || dispatch.importedDigest !== runtime.importedDigest || dispatch.targetReservationId !== runtime.reservationId
+    || dispatch.targetLibraryPath !== runtime.targetLibraryPath || dispatch.targetLibraryPath !== job.targetLibraryPath
+    || typeof dispatch.senderSettled !== "boolean" || runtime.identity?.projectName !== job.projectName
+    || runtime.identity?.sequenceName !== job.sequenceName
+    || dispatch.dispatchId !== job.reconciliation?.dispatchId
+    || dispatch.nativeReservationId !== job.reconciliation?.nativeReservationId
+    || dispatch.targetReservationId !== job.reconciliation?.targetReservationId)) {
+    throw new Error("PUBLISH_JOB_STORE_INVALID: conflicting publish dispatch evidence");
+  }
   if (job.state === "verified" && !isVerifiedPublishJob(job, job.jobId)) throw new Error("PUBLISH_JOB_STORE_INVALID: verified job is missing consistent native target proof");
   job.handoff.route ??= "background-document-open";
   if (job.handoff.route !== "background-document-open" && job.handoff.route !== "headed-apple-event") throw new Error("PUBLISH_JOB_STORE_INVALID: invalid publish route");
   if (!job.delivery && persisted.runtime?.delivery) job.delivery = structuredClone(persisted.runtime.delivery);
+  reconcilePublishJob(job, persisted.runtime, job.reconciliation?.outcome === "pre-dispatch-rejected");
   return persisted;
 }
 
 /** Read a stored job status without constructing a publisher or changing the store. */
 export async function readPersistedFinalCutPublishJobStatus(directory: string, jobId: string, signal?: AbortSignal): Promise<{ jobId: string; state: FinalCutProjectPublishJobState; artifactDigest: string }> {
+  const { state, artifactDigest } = await readPersistedPublishRecord(directory, jobId, signal);
+  return { jobId, state, artifactDigest };
+}
+
+/** Read the authoritative job without populating a publisher cache or taking ownership. */
+export async function readPersistedPublishRecord(directory: string, jobId: string, signal?: AbortSignal): Promise<FinalCutProjectPublishJob> {
   if (!isAbsolute(directory) || typeof jobId !== "string" || !/^publish-job-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(jobId)) throw new Error("PUBLISH_JOB_STORE_INVALID");
   const root = await lstat(directory);
   if (!root.isDirectory() || root.isSymbolicLink()) throw new Error("PUBLISH_JOB_STORE_INVALID");
   const modern = `${jobId}.json`;
   const legacy = `${createHash("sha256").update(jobId).digest("hex")}.json`;
+  const assertNoWriter = async () => {
+    await lstat(join(directory, modern + ".writing")).then(
+      () => { throw new Error("PUBLISH_JOB_STORE_INVALID: concurrent writer"); },
+      (error: NodeJS.ErrnoException) => { if (error.code !== "ENOENT") throw error; },
+    );
+  };
+  await assertNoWriter();
   let filename = modern;
   let initial;
   try { initial = await lstat(join(directory, filename), { bigint: true }); }
@@ -59,6 +100,7 @@ export async function readPersistedFinalCutPublishJobStatus(directory: string, j
     if (BigInt(total) !== before.size || [after, current].some(item => !item.isFile() || item.isSymbolicLink() || item.dev !== before.dev || item.ino !== before.ino || item.size !== before.size || item.mtimeNs !== before.mtimeNs || item.ctimeNs !== before.ctimeNs) || signal?.aborted) throw new Error("PUBLISH_JOB_STORE_INVALID");
     text = Buffer.concat(chunks).toString("utf8");
   } finally { await file.close(); }
+  await assertNoWriter();
   const value: unknown = JSON.parse(text);
   if (filename === legacy) {
     // A newer dispatch record may have appeared while reading the legacy proof.
@@ -67,11 +109,11 @@ export async function readPersistedFinalCutPublishJobStatus(directory: string, j
       (error: NodeJS.ErrnoException) => { if (error.code !== "ENOENT") throw error; },
     );
     if (!isVerifiedPublishJob(value, jobId) || typeof value.artifactDigest !== "string" || !/^[a-f0-9]{64}$/.test(value.artifactDigest)) throw new Error("PUBLISH_JOB_STORE_INVALID");
-    return { jobId, state: value.state, artifactDigest: value.artifactDigest };
+    return value;
   }
   const record = normalizePersistedPublishJob(value, filename);
   if (typeof record.job.artifactDigest !== "string" || !/^[a-f0-9]{64}$/.test(record.job.artifactDigest)) throw new Error("PUBLISH_JOB_STORE_INVALID");
-  return { jobId: record.job.jobId, state: record.job.state, artifactDigest: record.job.artifactDigest };
+  return record.job;
 }
 
 export function isVerifiedPublishJob(value: unknown, jobId: string): value is FinalCutProjectPublishJob {
@@ -105,4 +147,37 @@ function hasStableNativeTargetIds(
     && value.sequenceId.trim().length > 0
     && (value.libraryId === undefined || (typeof value.libraryId === "string" && value.libraryId.trim().length > 0))
     && (value.eventId === undefined || (typeof value.eventId === "string" && value.eventId.trim().length > 0));
+}
+
+/** Derive diagnostics from the checkpoint. No observation authorizes release. */
+export function reconcilePublishJob(job: FinalCutProjectPublishJob, runtime: PersistedPublishJob["runtime"], local = false): void {
+  const dispatch = runtime?.dispatch;
+  const rejected = local && !runtime?.importAttempted && (job.state === "failed" || job.state === "awaiting-final-cut");
+  if (job.state === "awaiting-confirmation") {
+    delete job.reconciliation;
+    return;
+  }
+  const verified = job.state === "verified";
+  const acknowledged = job.delivery?.status === "dispatched" && job.delivery.route === job.handoff.route;
+  const missingEvidence = missingPublishEvidence(verified);
+  job.reconciliation = {
+    outcome: verified ? "verified-delivery" : rejected ? "pre-dispatch-rejected"
+      : acknowledged ? "acknowledged" : "ambiguous-dispatch",
+    dispatchId: dispatch?.dispatchId,
+    nativeReservationId: dispatch?.nativeReservationId,
+    targetReservationId: dispatch?.targetReservationId,
+    sender: rejected ? "not-started" : !dispatch ? "unknown"
+      : dispatch.senderSettled ? "sender-settled" : "active-or-interrupted",
+    receiver: "unproven",
+    recoveryEligibility: "unavailable",
+    missingEvidence,
+    safeNextActions: ["inspect", "retain-reservation"],
+  };
+}
+
+export function missingPublishEvidence(verified: boolean): string[] {
+  const missingEvidence = ["receiver-terminal-quiescence"];
+  if (!verified) missingEvidence.push("independent-target-outcome");
+  missingEvidence.push("legacy-writer-exclusion");
+  return missingEvidence;
 }

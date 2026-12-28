@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { verificationScope } from "../../../.github/release/scope.mjs";
 
 const manifestPath = fileURLToPath(new URL("../../../tests/fixtures/release/gate/manifest.json", import.meta.url));
 const expectedTierIds = ["deterministic", "fcpxml-artifact", "metadata-only", "canonical-live", "headed-native"] as const;
@@ -206,7 +207,8 @@ export function assessReleaseProvenance(input: ReleaseProvenanceInput): ReleaseP
     const execution = deployment ?? input.workflow;
     const successful = execution.status === "completed" && execution.conclusion === "success";
     const checkedOutCommit = input.workflow.checkedOutTagSha ?? (deployment ? undefined : input.workflow.headSha);
-    const tagMatches = Boolean(input.workflow.tagSha && checkedOutCommit && input.workflow.tagSha === checkedOutCommit);
+    const tagMatches = Boolean(input.workflow.tagSha && /^[a-f0-9]{40}$/.test(input.workflow.tagSha)
+      && !/^0+$/.test(input.workflow.tagSha) && input.workflow.tagSha === checkedOutCommit);
     const subject = deployment ? "release deployment job" : "release workflow";
     checks.push(successful && tagMatches
       ? verified("release-workflow", `${subject} completed successfully`)
@@ -223,7 +225,10 @@ export function assessReleaseProvenance(input: ReleaseProvenanceInput): ReleaseP
     checks.push(unrun("npm-publication", "npm registry publication was not probed"));
   }
 
-  if (input.releaseTag === "v0.3.2" && packageVersion === "0.3.2") {
+  const scope = input.releaseTag && verificationScope(input.releaseTag);
+  if (input.releaseTag && !scope) {
+    checks.push(failed("release-scope", "release version has no approved distribution policy"));
+  } else if (scope === "artifact-only") {
     checks.push(input.nativePackagingResult === "skipped" && input.nativeAssets?.length === 0
       ? verified("native-exclusion", "native packaging skipped and release inventory empty")
       : failed("native-exclusion", "expected skipped native packaging and zero release assets"));

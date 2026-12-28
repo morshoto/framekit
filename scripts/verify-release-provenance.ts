@@ -66,7 +66,7 @@ try {
   const deploymentJob = evidenceRunId ? latestReleaseJob(jobs, "Deploy checked release assets") : undefined;
   const cleanEvidence = sanitizeEvidence(workflowEvidence.evidence);
   const pluginSourceDigest = await digestCodexPluginDirectory(join(repositoryRoot, "plugins", "framekit"));
-  if (artifactOnly) assertArtifactRelease(githubRelease, true);
+  if (artifactOnly) assertArtifactRelease(githubRelease, true, releaseTag);
   const nativeEvidence: Awaited<ReturnType<typeof downloadNativeAssets>> = artifactOnly
     ? { assets: githubRelease?.assets }
     : await downloadNativeAssets(temporaryDirectory, version);
