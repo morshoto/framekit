@@ -17,7 +17,8 @@ function before(a: RationalTime, b: RationalTime) {
 
 /** Annotated sequence frames are half-open. Never shorten speech or move a conflict elsewhere. */
 export function planNarrationOverlays(timeline: TimelineIr, plan: Parameters<typeof storyboardPanels>[0],
-  narration: SpokenInterval[], protectedIntervals: ProtectedInterval[]) {
+  narration: SpokenInterval[], protectedIntervals: ProtectedInterval[],
+  protectedScenes: { start: RationalTime; end: RationalTime; sceneId: string }[] = []) {
   const { sequence, resources } = timeline;
   const { frameDuration: grid, occurrences } = sequence;
   const time = (frames: number) => ({ value: String(BigInt(frames) * BigInt(grid.value)), timescale: grid.timescale });
@@ -30,7 +31,7 @@ export function planNarrationOverlays(timeline: TimelineIr, plan: Parameters<typ
   const panels = storyboardPanels(plan);
   const occupied = [...(sequence.titles ?? []), ...sequence.captions, ...sequence.storyElements,
     ...occurrences.filter(item => item.track > 0 && item.role !== "audio")];
-  const gaps: { speech: SpokenInterval; reason: string; protection?: ProtectedInterval }[] = [];
+  const gaps: { speech: SpokenInterval; reason: string; protection?: ProtectedInterval | typeof protectedScenes[number] }[] = [];
   const operations: { type: "insert-occurrence"; occurrence: TimelineIrOccurrence }[] = [];
   const placements: { speech: SpokenInterval; sceneId?: string; evidence: NonNullable<typeof panels[number]["evidence"]>; overlayId: string }[] = [];
   for (const [index, speech] of narration.entries()) {
@@ -43,7 +44,8 @@ export function planNarrationOverlays(timeline: TimelineIr, plan: Parameters<typ
         before(addRationalTimes(anchor.startTime, anchor.durationTime), end)) {
       throw new Error("INVALID_NARRATION: speech must lie inside its primary dialogue clip");
     }
-    const protection = protectedIntervals.find(span => overlaps(span, speech));
+    const protection = protectedIntervals.find(span => overlaps(span, speech))
+      ?? protectedScenes.find(scene => before(scene.start, end) && before(startTime, scene.end));
     if (protection) {
       gaps.push({ speech, reason: "protected", protection });
       continue;
