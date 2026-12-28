@@ -3076,6 +3076,7 @@
   "recordedAtCommit": "37a92fa1",
   "addedTestNames": {
     "tests/integration/package-distribution.test.ts": [
+      "\"release parity requires three installed semantic paths and separate blind QA\"",
       "\"isolated npm consumer qualifies GUI overrides and discovers silent video without optional providers\"",
       "\"clean npm first edit verifies media, approval and handoff\"",
       "\"package builds without excluded release tooling\"",
