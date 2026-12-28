@@ -278,10 +278,15 @@ test("frame pages pin sampling and expire without gaps, repeated extraction or n
     projectId, expectedRevision: base.expectedRevision, mediaId: "other", targetSeconds,
   })));
   await assert.rejects(full.review(projectId, { ...base, replan: true }, new AbortController().signal), /VISUAL_LIMIT/);
+  const prior = structuredClone(full["reviewed"].get(key));
+  await assert.rejects(full.review(projectId, { ...base, mediaId: "missing", scopeMediaIds: ["missing"], replan: true },
+    new AbortController().signal), /VISUAL_UNAVAILABLE/);
+  assert.deepEqual(full["reviewed"].get(key), prior);
   const scoped = await full.review(projectId, { ...base, scopeMediaIds: [base.mediaId], replan: true }, new AbortController().signal);
   assert.ok("shots" in scoped.metadata);
   assert.deepEqual(scoped.metadata.shots, []);
   assert.equal(full["reviewed"].get(key)?.length, 128);
+  assert.deepEqual(full["reviewed"].get(key), prior);
   let now = Date.now();
   let version = 1;
   for (const count of [0, 1, 12, 13, 41]) {
