@@ -59,7 +59,7 @@ export function chooseTakes(actions: string[], candidates: VisualTake[], policy:
   // Reserve required takes before considering cutaways. Start with the fewest
   // alternatives so pruning cannot discard a rare action for an abundant one.
   const groups = actions.map((action, position) => ({ position, required: !policy.optionalActions?.some(label => label.toLowerCase() === action.toLowerCase()),
-    options: candidates.filter(c => c.action === action) }));
+    options: candidates.filter(c => c.action.toLowerCase() === action.toLowerCase()) }));
   groups.sort((a, b) => Number(b.required) - Number(a.required) || a.options.length - b.options.length);
   for (const { position, required, options } of groups) {
     const next = [...beam];
@@ -69,7 +69,7 @@ export function chooseTakes(actions: string[], candidates: VisualTake[], policy:
         // Periodic pruning bounds temporary storage even for dense observations.
         if (next.length >= width * 4) next.sort(compare).length = width;
         if (prior.shots.some(other => overlaps(other, take))) continue;
-        next.push({ shots: [...prior.shots, { ...take, position }], required: prior.required + Number(required),
+        next.push({ shots: [...prior.shots, { ...take, action: actions[position]!, position }], required: prior.required + Number(required),
           uncertain: prior.uncertain + Number(uncertain(take)), duration: prior.duration + seconds(take),
           confidence: prior.confidence + (take.confidence ?? 0) });
       }
@@ -150,7 +150,7 @@ export function planVisualReview(
         >= 0.9 * Math.max(other.endFrame - other.startFrame, shot.endFrame - shot.startFrame))) continue;
     candidates.push(shot);
   }
-  const missingActions = actions.filter(action => !candidates.some(c => c.action === action));
+  const missingActions = actions.filter(action => !candidates.some(c => c.action.toLowerCase() === action.toLowerCase()));
   const chosen = selections ? selections.map(selection => {
     const match = candidates.find(c => c.mediaId === selection.mediaId && c.sourceDigest === selection.sourceDigest
       && c.action === selection.action && c.startFrame <= selection.startFrame && selection.endFrame <= c.endFrame);
@@ -161,7 +161,7 @@ export function planVisualReview(
   const warnings = missingActions.map(action => `Missing visual evidence for ${action}`);
   const remaining = chosen.map(shot => shot.action);
   for (const action of actions) {
-    const index = remaining.indexOf(action);
+    const index = remaining.findIndex(label => label.toLowerCase() === action.toLowerCase());
     if (index >= 0) remaining.splice(index, 1);
     else if (!missingActions.includes(action)) {
       warnings.push(`No selected take for ${action}. Review alternatives or request another distinct interval.`);
@@ -194,19 +194,24 @@ export function planVisualReview(
 }
 
 export function selectionReport(actions: string[], candidates: VisualTake[], chosen: VisualTake[], policy: VisualReviewPolicy) {
-  const remaining = chosen.map(shot => shot.action);
-  const omittedActions = actions.filter(action => {
-    const index = remaining.indexOf(action);
-    if (index < 0) return true;
-    remaining.splice(index, 1);
-    return false;
+  const remaining = chosen.map((shot, index) => ({ shot, shotOrder: index + 1 }));
+  const actionCoverage = actions.map(action => {
+    const matches = (label: string) => label.toLowerCase() === action.toLowerCase();
+    const index = remaining.findIndex(({ shot }) => matches(shot.action));
+    const selected = index < 0 ? undefined : remaining.splice(index, 1)[0];
+    const status = policy.excludedLabels?.some(matches) ? "excluded"
+      : selected ? uncertain(selected.shot) ? "ambiguous" : "supported"
+      : candidates.some(take => matches(take.action)) ? "ambiguous" : "missing";
+    return { action, status, shotOrder: selected?.shotOrder, mediaId: selected?.shot.mediaId,
+      sourceDigest: selected?.shot.sourceDigest, frameId: selected?.shot.frameId };
   });
-  const excludedActions = actions.filter(action => policy.excludedLabels?.some(label => label.toLowerCase() === action.toLowerCase()));
+  const omittedActions = actionCoverage.filter(row => !row.shotOrder).map(row => row.action);
+  const excludedActions = actionCoverage.filter(row => row.status === "excluded").map(row => row.action);
   const reviewedDurationSeconds = chosen.reduce((sum, shot) => sum + seconds(shot), 0);
-  const alternatives = candidates.filter(candidate => !chosen.some(shot => shot.action === candidate.action
+  const alternatives = candidates.filter(candidate => !chosen.some(shot => shot.action.toLowerCase() === candidate.action.toLowerCase()
     && shot.mediaId === candidate.mediaId && shot.startFrame === candidate.startFrame && shot.endFrame === candidate.endFrame))
     .map(candidate => ({ ...candidate, conflict: chosen.some(shot => overlaps(shot, candidate)) }));
-  return { policy, omittedActions, excludedActions, alternatives, reviewedDurationSeconds,
+  return { policy, actionCoverage, omittedActions, excludedActions, alternatives, reviewedDurationSeconds,
     durationMet: policy.targetSeconds === undefined ? null : Math.abs(reviewedDurationSeconds - policy.targetSeconds) <= 1e-8,
     rationale: "Prefer required actions, reliable timing, then proximity to the target within the shot limit. Keep distinct ranges in action order." };
 }
