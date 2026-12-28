@@ -31,6 +31,8 @@ export const HEADLESS_TIMELINE_EDIT_TYPES = [
   "split-occurrence",
   "set-gain",
   "set-transform",
+  "set-brand-kit",
+  "add-brand-logo",
   "remove-occurrence",
   "add-marker",
   "add-title",
@@ -152,8 +154,8 @@ export const HEADLESS_FIRST_WORKFLOW = [
   "connection.status",
   "editing.route",
   "headless.project.open",
-  "headless.edit.preview",
-  "headless.edit.execute",
+  "headless.edit.approved-preview",
+  "headless.edit.approved-execute",
   "headless.project.inspect",
 ];
 
@@ -178,8 +180,11 @@ export const BACKGROUND_ARTIFACT_WORKFLOW = [
   "artifact.edit.undo",
 ];
 
+const deliveryInstructions = "For new delivery requests call connection.delivery before connecting. Pass destination and projectDestination when specified. Ask only on choiceRequired. Use change for the selection and remember only on request. A blocked editor stays selected. Preferences never authorize launch, focus or import.";
+
 export const EDITOR_FIRST_MCP_INSTRUCTIONS = [
   "Framekit uses an editor-first workflow for every editing request.",
+  deliveryInstructions,
   "1. Call connection.status to establish whether the expected editor is connected.",
   "2. Call editor.inspect to read the selected editor identity and capabilities.",
   "3. Inspect the active project with project.inspect before selecting an editing path.",
@@ -194,11 +199,22 @@ export const EDITOR_FIRST_MCP_INSTRUCTIONS = [
 
 export const HEADLESS_FIRST_MCP_INSTRUCTIONS = [
   "Framekit uses the headless Framekit-owned project as the default editing path.",
+  'When a client supplies named bindings for entire inputs, copy each binding as the complete argument value. For example, preserve "expectedRevision":"@expectedRevision" without wrapping it in an object. Never invent nested fields. The client must resolve bindings before MCP validation. Otherwise provide full JSON values.',
+  deliveryInstructions,
+  "For a Final Cut destination, check editor.native.handoff.readiness first on a headed server. For an existing job pass the saved preview resume alone before connecting. Historical evidence does not show the current target. If missing or uncertain inspect the same job and stop. Only new requests use operation=createFreshProject with targetLibraryPath. Report blockers before offering local output. A ready connection alone does not prove delivery.",
+  "For authorized project footage use headless.media.search. For a new guided cut pass guided.sources with projectId, expectedRevision and queries (one confirmed media ID per video). Follow next.action on missing, ambiguous, stale or inaccessible media. Ask before indexing new files. Never widen scope or connect to Final Cut for project discovery.",
+  "Use editor.native.media.search only for explicit live Browser identity requests after native gates pass. A project media ID cannot replace a live handle.",
+  "Guided previews analyze registered footage first. Treat filename and whole-clip suggestions as unverified. For missing actions use rough-cut.plan with projectId and frameReview. Follow nextCursor as cursor, inspect partial coverage and resample gaps with targetSeconds. Submit observation only for exact issued frame bounds. Preview reviewProposal separately. Follow storyboard.nextCursor as storyboardCursor before requesting approval.",
+  "For a narrated rough cut, create or open a headless project, then use headless.media.register, media.understand, rough-cut.plan and headless.rough-cut.preview. Review shots and outputs before explicit approval for headless.rough-cut.execute. MP4 and optional FCPXML are local files.",
+  "Native import requires separate approval of artifact.publish.preview before artifact.publish.execute. Inspect artifact.publish.status with the same jobId. Require verified status and matching target readback. Never repeat an uncertain import.",
   "1. Call connection.status only for diagnostics; Final Cut availability is not required for headless editing.",
-  "2. Call editing.route for the intended operation and follow the selected path and reason.",
-  "3. For a headless route, use headless.project.open or headless.project.inspect, then preview before execute.",
-  "4. Reopen and inspect the exact project revision before rendering; independently verify the render result.",
-  "5. Headed/native execution requires an explicit path: headed selection and the native operation tools; it is never an implicit fallback.",
+  "2. For Timeline IR edits call editing.route with operation timeline.edit, path headless and a concrete editType. Stop if unavailable.",
+  "3. Use headless.project.open or headless.project.inspect. Review headless.edit.approved-preview, get explicit approval, then pass its single-use token to headless.edit.approved-execute.",
+  "4. Always follow headless.edit.approved-execute with headless.project.inspect. A success response alone cannot verify a write. Never execute the same token again.",
+  "5. Reopen and inspect the exact project revision before rendering; independently verify the render result.",
+  "6. Headed/native execution requires an explicit path: headed selection and the native operation tools; it is never an implicit fallback.",
+  "For registered media use projectId with speech.analyze or media.understand, then headless.analysis.pin. Use headless.decision.plan after placing an occurrence and accepting a brief.",
+  "Use headless.edit.undo only for the matching prior edit. Saved-revision readback by digest is a JavaScript API outside MCP.",
   "An unavailable headless capability returns structured evidence and does not launch or activate Final Cut.",
   "An external renderer is never an implicit substitute. Select fallback: external-renderer explicitly and report the structured reason.",
 ].join("\n");
@@ -581,7 +597,9 @@ function headlessUnavailableRoute(
     workflow: [...workflow],
     reason: {
       code: "HEADLESS_UNAVAILABLE",
-      message: "The requested Framekit headless SSoT capability is unavailable; no headed or native fallback was selected.",
+      message: context.headless?.available && request.operation === "timeline.edit" && !request.editType
+        ? "Headless timeline.edit needs an editType. Check the specific Timeline IR operation with editing.route before preview."
+        : "The requested Framekit headless SSoT capability is unavailable; no headed or native fallback was selected.",
       connectionState: context.connection.state,
       unavailable: {
         category: "background-api",

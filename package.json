@@ -1,8 +1,10 @@
 {
+  "mcpName": "io.github.morshoto/framekit",
   "name": "@morshoto/framekit",
-  "version": "0.2.6",
+  "version": "0.3.4",
   "packageManager": "pnpm@12.18.0",
   "private": false,
+  "license": "AGPL-3.0-only",
   "type": "module",
   "description": "Agentic video editing runtime and MCP server for Final Cut Pro",
   "repository": {
@@ -11,7 +13,8 @@
   },
   "files": [
     "bin",
-    "dist-package"
+    "dist-package",
+    "NOTICE"
   ],
   "bin": {
     "framekit": "./bin/framekit.mjs"
@@ -28,7 +31,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "build:package": "tsc -p tsconfig.package.json && tsc-alias -p tsconfig.package.json && node scripts/build/copy-package-runtime-assets.mjs && tsx scripts/write-package-build-identity.ts",
+    "build:package": "tsc -p tsconfig.package.json && tsc-alias -p tsconfig.package.json && tsx scripts/write-package-build-identity.ts && node scripts/build/copy-package-runtime-assets.mjs",
     "test": "node scripts/run-tests-with-isolated-home.mjs",
     "test:fast": "node scripts/run-tests-with-isolated-home.mjs fast",
     "test:unit": "node scripts/run-tests-with-isolated-home.mjs unit",
@@ -42,6 +45,8 @@
     "test:documentation": "node scripts/run-tests-with-isolated-home.mjs documentation",
     "check:workflows": "bash scripts/ci/check-workflows.sh",
     "check:docs": "node scripts/check-docs.mjs",
+    "docs:generate-reference": "tsx scripts/generate-reference-docs.ts",
+    "check:reference-docs": "tsx scripts/generate-reference-docs.ts --check",
     "test:coverage": "c8 --reporter=json-summary --reporter=text --reports-dir=\"${C8_REPORTS_DIR:-coverage}\" pnpm test",
     "test:filler-removal": "node scripts/run-tests-with-isolated-home.mjs filler-removal",
     "benchmark:filler-removal": "tsx scripts/run-filler-removal-benchmark.ts",
@@ -52,10 +57,12 @@
     "release-report": "tsx scripts/generate-release-report.ts",
     "verify-release-provenance": "tsx scripts/verify-release-provenance.ts",
     "test:codex-plugin": "node scripts/codex-plugin-smoke.mjs",
+    "qa:observability": "node --import tsx observability/local/qa.mjs",
     "smoke:fixture-mcp": "node scripts/fixture-mcp-smoke.mjs",
     "test:clean-mcp-clients": "node scripts/clean-mcp-client-smoke.mjs",
     "evaluate": "tsx scripts/run-mcp-evaluation.ts",
     "test:simulated-native": "node scripts/run-tests-with-isolated-home.mjs --file tests/adapters/final-cut/simulated-native-receiver.test.ts --file tests/adapters/final-cut/disposable-native.test.ts --file tests/mcp/sessions/materialization-job-mcp.test.ts --file tests/mcp/tools/canonical-native-mcp.test.ts --test-name-pattern simulated-native",
+    "test:manual-handoff-qa": "node scripts/run-tests-with-isolated-home.mjs --file tests/adapters/final-cut/simulated-native-receiver.test.ts --file tests/adapters/final-cut/native-recovery-readonly.test.ts --file tests/workflows/rough-cut/manual-handoff-integrity.test.ts",
     "test:final-cut-headless": "node scripts/run-tests-with-isolated-home.mjs --file tests/adapters/final-cut/connection.test.ts --file tests/workflows/basic-editing/finalcut-mcp.test.ts --file tests/adapters/final-cut/native.test.ts",
     "probe:final-cut-read": "node scripts/final-cut-supported-read-probe.mjs",
     "test:final-cut-overlay-headed": "node scripts/final-cut-overlay-headed-e2e.mjs",
@@ -105,15 +112,17 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@babel/parser": "7.29.14",
-    "@modelcontextprotocol/sdk": "^1.30.0",
-    "@openai/codex": "0.169.0",
-    "@types/fontkit": "^2.0.9",
-    "@types/node": "24.19.2",
+    "@actions/expressions": "0.3.62",
+    "@babel/parser": "7.29.15",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@openai/codex": "0.172.0",
+    "@types/fontkit": "2.0.9",
+    "@types/node": "24.19.4",
+    "ajv": "8.20.0",
     "c8": "12.0.0",
     "esbuild": "0.28.2",
     "js-yaml": "4.3.2",
-    "tsc-alias": "1.9.10",
+    "tsc-alias": "1.9.12",
     "tsx": "4.23.15",
     "typescript": "7.0.2"
   }

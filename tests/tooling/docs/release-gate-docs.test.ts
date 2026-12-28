@@ -68,3 +68,44 @@ test("architecture and release docs state evidence and release provenance bounda
   assert.match(release, /checksum/i);
   assert.match(readme, /\[Release\]\(\.\/release\.md\)/);
 });
+
+test("architecture docs cover public Skill authoring without Final Cut-specific commands", async () => {
+  const architecture = await readFile("docs/architecture.md", "utf8");
+  const sectionMatch = architecture.match(/### Skill authoring[\s\S]*?(?=\n## |\n### |$)/);
+  assert.ok(sectionMatch, "docs/architecture.md must include a '### Skill authoring' section");
+  const section = sectionMatch[0];
+
+  for (const concept of [
+    "@framekit/runtime",
+    "SkillManifest",
+    "inputSchema",
+    "requirements",
+    "SkillHandler",
+    "SkillPlan",
+    "preview",
+    "execution",
+    "verification",
+    "rollback",
+    "add-marker",
+    "v0.0.3",
+    "v0.0.4",
+  ]) {
+    assert.match(section, new RegExp(concept.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i"));
+  }
+
+  // Public authoring examples must remain editor-independent (no Final Cut-specific Skill commands).
+  const codeBlocks = [...section.matchAll(/```[\s\S]*?```/g)].map((match) => match[0]);
+  assert.ok(codeBlocks.length > 0, "Skill authoring section should include a neutral example");
+  for (const block of codeBlocks) {
+    assert.doesNotMatch(block, /final[\s-]?cut|fcpx|applescript|editor\.native/i);
+  }
+});
+
+test("testing docs record the neutral Skill conformance release gate", async () => {
+  const testing = await readFile("docs/testing.md", "utf8");
+
+  assert.match(testing, /skill-conformance\.test\.ts/);
+  assert.match(testing, /fixture\.add-marker/);
+  assert.match(testing, /metadata-only/i);
+  assert.match(testing, /rollback/i);
+});

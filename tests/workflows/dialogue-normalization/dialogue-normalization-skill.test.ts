@@ -430,13 +430,12 @@ class UnexpectedDiffAdapter extends InMemoryEditorAdapter {
     operations: Parameters<InMemoryEditorAdapter["applyTransaction"]>[0],
     expectedRevision: Parameters<InMemoryEditorAdapter["applyTransaction"]>[1],
   ): Promise<void> {
-    await super.applyTransaction(operations, expectedRevision);
-    const after = await this.readProject();
-    await this.apply({
+    // Model a collateral change in the same commit. A separate writer is never owned.
+    await super.applyTransaction([...operations, {
       type: "add-marker",
-      timelineId: after.timeline.id,
+      timelineId: (await this.readProject()).timeline.id,
       marker: { id: "unauthorized-marker", start: 0, duration: 0, name: "Unauthorized" },
-    }, after.revision);
+    }], expectedRevision);
   }
 }
 

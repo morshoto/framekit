@@ -47,3 +47,18 @@ it('provides a keyboard-focusable scroll region for long code', () => {
   render(<CodeBlock code={'x'.repeat(200)} language="ts" />);
   expect(screen.getByRole('region', { name: 'Code snippet' })).toHaveAttribute('tabindex', '0');
 });
+
+it('shows the prompt for an MDX shell line and copies its original newline', async () => {
+  const user = userEvent.setup();
+  const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
+  const code = 'echo hello\n';
+  render(<CodeBlock code={code} language="sh" />);
+  expect(screen.getByText('$')).toHaveAttribute('aria-hidden', 'true');
+  await user.click(screen.getByRole('button', { name: 'Copy code' }));
+  expect(writeText).toHaveBeenCalledWith(code);
+});
+
+it('omits the prompt for a multi-line shell block', () => {
+  render(<CodeBlock code={'echo one\necho two\n'} language="bash" />);
+  expect(screen.queryByText('$')).not.toBeInTheDocument();
+});

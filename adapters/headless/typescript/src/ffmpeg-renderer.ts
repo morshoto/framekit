@@ -5,10 +5,12 @@ import { access, link, lstat, mkdtemp, readFile, rename, rm, stat, unlink, write
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, extname, join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { inspectTitleFont as inspectTitleFontBytes, titleGlyphProblem, titleFitProblem } from "./title-glyphs.js";
-import { HEADLESS_AUDIO_CHANNELS, HEADLESS_AUDIO_CODEC, HEADLESS_AUDIO_SAMPLE_RATE } from "./audio-output.js";
+import { basicTitleOutlineWidth, hasBasicTitleOutline, inspectTitleFont as inspectTitleFontBytes, titleGlyphProblem, titleFitProblem } from "./title-glyphs.js";
+import { HEADLESS_AUDIO_BITRATE, HEADLESS_AUDIO_CHANNELS, HEADLESS_AUDIO_CODEC, HEADLESS_AUDIO_SAMPLE_RATE } from "./audio-output.js";
 import {
   createFramekitRenderResult,
+  isVisualOverlay,
+  overlayRectangle,
   type FramekitRenderCapabilityReport,
   type FramekitRenderFeature,
   type FramekitRenderFormat,
@@ -65,7 +67,7 @@ export class FfmpegTimelineRenderer implements FramekitRenderProvider {
 
   public constructor(options: FfmpegTimelineRendererOptions = {}) {
     this.ffmpegPath = options.ffmpegPath ?? process.env.FFMPEG_BIN ?? "ffmpeg";
-    this.version = options.version ?? "0.1.0";
+    this.version = options.version ?? "0.5.0";
     this.environment = { ...process.env, ...options.env };
     this.fontFile = resolveFontFile(options.env?.FRAMEKIT_RENDER_FONT ?? process.env.FRAMEKIT_RENDER_FONT);
   }
@@ -112,7 +114,12 @@ export class FfmpegTimelineRenderer implements FramekitRenderProvider {
     }
   }
 
-  public async render(plan: FramekitRenderPlan): Promise<FramekitRenderProviderResult> {
+  public async inspectReadiness(plan: FramekitRenderPlan): Promise<void> {
+    await this.prepareRender(plan);
+    await execFileAsync(this.ffmpegPath, ["-version"], { env: this.environment, timeout: 3000 });
+  }
+
+  private async prepareRender(plan: FramekitRenderPlan) {
     if (plan.renderer.id !== this.id || plan.renderer.version !== this.version) {
       throw new FfmpegRenderError("HEADLESS_RENDER_PLAN_MISMATCH", "render plan is bound to another renderer version");
     }
@@ -134,6 +141,11 @@ export class FfmpegTimelineRenderer implements FramekitRenderProvider {
     await access(outputDirectory).catch(() => {
       throw new FfmpegRenderError("HEADLESS_RENDER_OUTPUT_INVALID", `output directory does not exist: ${outputDirectory}`);
     });
+    return { model, outputPath, outputDirectory };
+  }
+
+  public async render(plan: FramekitRenderPlan): Promise<FramekitRenderProviderResult> {
+    const { model, outputPath, outputDirectory } = await this.prepareRender(plan);
     const stagingDirectory = await mkdtemp(join(outputDirectory, ".framekit-render-"));
     const stagingPath = join(stagingDirectory, `render.${plan.parameters.format}`);
     try {
@@ -205,10 +217,10 @@ interface RenderModel {
   timeline: TimelineIr;
   occurrences: TimelineIrOccurrence[];
   audioOccurrences: TimelineIrOccurrence[];
+  overlays: TimelineIrOccurrence[];
   resources: Map<string, TimelineIrResource>;
   sourcePaths: string[];
   duration: number;
-  tailDuration: number;
   frameRate: { value: string; timescale: string };
   width: number;
   height: number;
@@ -228,6 +240,7 @@ async function prepareRenderModel(plan: FramekitRenderPlan): Promise<RenderModel
   const audioOccurrences = sequence.occurrences
     .filter(isIndependentAudioOccurrence)
     .sort((left, right) => compareSeconds(left.startTime, right.startTime));
+  const overlays = sequence.occurrences.filter(isVisualOverlay).sort((a, b) => a.track - b.track);
   if (!supportsStructuralEdits(timeline)) {
     throw new FfmpegRenderError("HEADLESS_RENDER_UNSUPPORTED", "markers, captions, story elements, disabled clips, and non-primary tracks are not supported");
   }
@@ -235,7 +248,7 @@ async function prepareRenderModel(plan: FramekitRenderPlan): Promise<RenderModel
     throw new FfmpegRenderError("HEADLESS_RENDER_UNSUPPORTED", "Timeline IR contains unsupported renderer semantics");
   }
   if (occurrences.length === 0) throw new FfmpegRenderError("HEADLESS_RENDER_UNSUPPORTED", "at least one video occurrence is required");
-  if (occurrences.length + audioOccurrences.length !== sequence.occurrences.length) {
+  if (occurrences.length + audioOccurrences.length + overlays.length !== sequence.occurrences.length) {
     throw new FfmpegRenderError("HEADLESS_RENDER_UNSUPPORTED", "occurrence roles and lanes do not form a primary video storyline with connected audio layers");
   }
 
@@ -297,10 +310,26 @@ async function prepareRenderModel(plan: FramekitRenderPlan): Promise<RenderModel
       sourceIdentities.push(source);
     }
   }
+  for (const overlay of overlays) {
+    const resource = resources.get(overlay.mediaId!);
+    if (!resource || resource.mediaKind !== "image" && resource.mediaKind !== "video"
+        || resource.metadata?.streams.some(stream => stream.kind === "audio")
+        || sequence.transitions?.length
+        || BigInt(plan.parameters.frameRate.value) * BigInt(sequence.frameDuration.value)
+          !== BigInt(plan.parameters.frameRate.timescale) * BigInt(sequence.frameDuration.timescale)) {
+      throw new FfmpegRenderError("HEADLESS_RENDER_UNSUPPORTED", "overlays need still or silent video media, matching frame rates and no transitions");
+    }
+    const identity = await verifyResource(resource, overlay, rationalSeconds(overlay.durationTime, overlay.id));
+    sourcePaths.push(identity.path);
+    sourceIdentities.push(identity);
+  }
   if (audioAvailability.size > 1) {
     throw new FfmpegRenderError("HEADLESS_RENDER_UNSUPPORTED", "all primary occurrences must agree on audio availability");
   }
   const tailDuration = duration - previousEnd;
+  if (tailDuration > 1e-7) {
+    throw new FfmpegRenderError("HEADLESS_RENDER_UNSUPPORTED", "trailing primary video gap before sequence end");
+  }
   if (tailDuration < -1e-7) {
     throw new FfmpegRenderError("HEADLESS_RENDER_UNSUPPORTED", "primary occurrences exceed the sequence duration");
   }
@@ -323,10 +352,10 @@ async function prepareRenderModel(plan: FramekitRenderPlan): Promise<RenderModel
     timeline,
     occurrences,
     audioOccurrences,
+    overlays,
     resources,
     sourcePaths,
     duration,
-    tailDuration: Math.max(0, tailDuration),
     frameRate: structuredClone(plan.parameters.frameRate),
     width: plan.parameters.width,
     height: plan.parameters.height,
@@ -362,7 +391,7 @@ async function verifyResource(resource: TimelineIrResource, occurrence: Timeline
   }
   const sourceStart = occurrence.sourceStartTime ? rationalSeconds(occurrence.sourceStartTime, `${occurrence.id}.sourceStartTime`) : 0;
   const sourceDuration = resource.metadata ? rationalSeconds(resource.metadata.durationTime, `${resource.id}.durationTime`) : 0;
-  if (sourceStart < 0 || duration <= 0 || sourceStart + duration > sourceDuration + 1e-7) {
+  if (sourceStart < 0 || duration <= 0 || (resource.mediaKind !== "image" && sourceStart + duration > sourceDuration + 1e-7)) {
     throw new FfmpegRenderError("HEADLESS_RENDER_UNSUPPORTED", `source range exceeds registered media: ${occurrence.id}`);
   }
   return { path: sourcePath, digest: actualDigest };
@@ -428,7 +457,7 @@ function buildFfmpegArguments(
   const fps = `${model.frameRate.value}/${model.frameRate.timescale}`;
   const inputIndices = new Map<string, number>();
 
-  for (const [index, occurrence] of [...model.occurrences, ...model.audioOccurrences].entries()) {
+  for (const [index, occurrence] of [...model.occurrences, ...model.audioOccurrences, ...model.overlays].entries()) {
     const resource = model.resources.get(occurrence.mediaId!);
     const inputPath = resolve(resource!.source!);
     inputArguments.push("-i", inputPath);
@@ -448,7 +477,19 @@ function buildFfmpegArguments(
     }
     const videoInput = `[${index}:v]`;
     const videoLabel = `clipv${index}`;
-    filters.push(`${videoInput}trim=start=${formatNumber(sourceStart)}:duration=${formatNumber(duration)},setpts=PTS-STARTPTS,settb=AVTB,fps=${fps},${transformFilter(occurrence, resource!, model.width, model.height)},setsar=1[${videoLabel}]`);
+    const numerator = BigInt(occurrence.durationTime.value) * BigInt(model.frameRate.value);
+    const denominator = BigInt(occurrence.durationTime.timescale) * BigInt(model.frameRate.timescale);
+    // Round each input PTS up to the first output tick that can display it.
+    // Limit in output frames so a partial final source frame cannot leak
+    // across a cut. Keep the decoder time base through fps for exact ties.
+    // Retain the presentation spanning the in-point, including VFR holds.
+    // Trimming first and subtracting STARTPTS would advance to the next frame.
+    const start = occurrence.sourceStartTime;
+    const origin = start ? `round(${start.value}/${start.timescale}/TB)` : "0";
+    const sampling = !transition && numerator % denominator === 0n
+      ? `setpts=PTS-${origin},fps=${fps}:start_time=0:round=up,trim=end_frame=${numerator / denominator}`
+      : `trim=start=${formatNumber(sourceStart)}:duration=${formatNumber(duration)},setpts=PTS-STARTPTS,settb=AVTB,fps=${fps}`;
+    filters.push(`${videoInput}${sampling},${transformFilter(occurrence, resource!, model.width, model.height)},setsar=1[${videoLabel}]`);
     videoLabels.push(`[${videoLabel}]`);
     const hasAudio = resource!.metadata?.streams.some((stream) => stream.kind === "audio") ?? false;
     if (hasAudio) {
@@ -473,8 +514,8 @@ function buildFfmpegArguments(
 
   const transition = model.timeline.sequence.transitions?.[0];
   const videoBase = addVideoComposition(filters, videoLabels, model, transition);
-  const videoWithTail = addBlackVideoTail(filters, videoBase, model.tailDuration);
-  const videoOutput = addTitleOverlays(filters, videoWithTail, model, fontFile, titleTextFiles);
+  const composite = addVisualOverlays(filters, videoBase, model, inputIndices);
+  const videoOutput = addTitleOverlays(filters, composite, model, fontFile, titleTextFiles);
   let audioOutput: string | undefined;
   if (audioLabels.length > 0) audioOutput = addAudioComposition(filters, audioLabels, model, transition);
   if (musicLabels.length > 0) {
@@ -490,7 +531,7 @@ function buildFfmpegArguments(
   const args = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", ...inputArguments, "-filter_complex", filters.join(";")];
   args.push("-map", `[${videoOutput}]`, "-c:v", "libx264", "-preset", "ultrafast", "-threads", "1", "-pix_fmt", "yuv420p", "-r", fps);
   if (audioOutput) {
-    args.push("-map", `[${audioOutput}]`, "-c:a", HEADLESS_AUDIO_CODEC, "-b:a", "128k", "-ar", String(HEADLESS_AUDIO_SAMPLE_RATE), "-ac", String(HEADLESS_AUDIO_CHANNELS));
+    args.push("-map", `[${audioOutput}]`, "-c:a", HEADLESS_AUDIO_CODEC, "-b:a", HEADLESS_AUDIO_BITRATE, "-ar", String(HEADLESS_AUDIO_SAMPLE_RATE), "-ac", String(HEADLESS_AUDIO_CHANNELS));
   }
   args.push("-map_metadata", "-1", "-t", formatNumber(model.duration), "-movflags", "+faststart", stagingPath);
   return args;
@@ -505,11 +546,24 @@ function addAudioMix(filters: string[], labels: string[], duration: number): str
   return output;
 }
 
-function addBlackVideoTail(filters: string[], input: string, duration: number): string {
-  if (duration <= 1e-7) return input;
-  const output = "video-black-tail";
-  filters.push(`[${input}]tpad=stop_mode=add:stop_duration=${formatNumber(duration)}:color=black[${output}]`);
-  return output;
+function addVisualOverlays(filters: string[], base: string, model: RenderModel, indices: Map<string, number>): string {
+  const frame = (time: TimelineIrOccurrence["startTime"]) =>
+    BigInt(time.value) * BigInt(model.frameRate.value) / (BigInt(time.timescale) * BigInt(model.frameRate.timescale));
+  let current = base;
+  for (const item of model.overlays) {
+    const index = indices.get(item.id)!;
+    const resource = model.resources.get(item.mediaId!)!;
+    const { width, height, x, y } = overlayRectangle(item, resource, model);
+    const start = frame(item.startTime);
+    const end = start + frame(item.durationTime);
+    const offset = item.sourceStartTime ? rationalSeconds(item.sourceStartTime, item.id) : 0;
+    const trim = resource.mediaKind === "image" ? "" : `trim=start=${formatNumber(offset)},`;
+    const pts = resource.mediaKind === "image" ? "PTS-STARTPTS" : `PTS-STARTPTS+${formatNumber(rationalSeconds(item.startTime, item.id))}/TB`;
+    filters.push(`[${index}:v]${trim}setpts=${pts},format=rgba,scale=${width}:${height},setsar=1[layer${index}]`);
+    filters.push(`[${current}][layer${index}]overlay=x=${x}:y=${y}:format=rgb:repeatlast=1:enable='gte(n,${start})*lt(n,${end})'[composite${index}]`);
+    current = `composite${index}`;
+  }
+  return current;
 }
 
 function addVideoComposition(
@@ -541,7 +595,10 @@ function addVideoComposition(
     return `${output}-padded`;
   }
   const output = "video-concat";
-  filters.push(`${labels.join("")}concat=n=${labels.length}:v=1:a=0[${output}]`);
+  // concat estimates segment length from adjacent PTS. A one-frame
+  // segment has no second timestamp, so rebuild the contiguous CFR clock.
+  const { value, timescale } = model.frameRate;
+  filters.push(`${labels.join("")}concat=n=${labels.length}:v=1:a=0,settb=${timescale}/${value},setpts=N[${output}]`);
   return output;
 }
 
@@ -613,7 +670,8 @@ function addTitleOverlays(
     );
     const style = title.style;
     const color = escapeFilterValue(style?.color ?? "white");
-    const basicDefault = style === undefined && title.position === undefined;
+    const background = style?.backgroundColor ? `:box=1:boxcolor=${escapeFilterValue(style.backgroundColor)}` : "";
+    const basicDefault = style === undefined;
     const size = formatNumber(style?.fontSize ?? (basicDefault ? model.height * 44 / 720 : 32));
     const x = title.position
       ? `${formatNumber(model.width / 2 + title.position.x * model.width / 2)}-(text_w/2)`
@@ -621,11 +679,12 @@ function addTitleOverlays(
     const y = title.position
       ? `${formatNumber(model.height / 2 - title.position.y * model.height / 2)}-(text_h/2)`
       : basicDefault ? "h/2-text_h" : "(h-text_h)/2";
+    const outline = hasBasicTitleOutline(title) ? `:borderw=${basicTitleOutlineWidth(model.height)}:bordercolor=black` : "";
     const output = `title-${index}`;
     const font = fontFile ? `fontfile='${escapeFilterValue(fontFile)}':` : "";
     const textFile = titleTextFiles[index];
     if (!textFile) throw new FfmpegRenderError("HEADLESS_RENDER_FAILED", `title text file is missing: ${index}`);
-    filters.push(`[${current}]drawtext=${font}textfile='${textFile}':expansion=none:fontcolor=${color}:fontsize=${size}:x=${x}:y=${y}:enable='gte(n,${startFrame})*lt(n,${endFrame})'[${output}]`);
+    filters.push(`[${current}]drawtext=${font}textfile='${textFile}':expansion=none:fontcolor=${color}${background}:fontsize=${size}${outline}:x=${x}:y=${y}:enable='gte(n,${startFrame})*lt(n,${endFrame})'[${output}]`);
     current = output;
   }
   return current;
@@ -663,16 +722,16 @@ function supportsLocalMedia(timeline: TimelineIr): boolean {
 
 function supportsStructuralEdits(timeline: TimelineIr): boolean {
   const primaryOccurrences = timeline.sequence.occurrences.filter(isPrimaryVideoOccurrence);
+  if (timeline.sequence.transitions?.length && timeline.sequence.occurrences.some(isVisualOverlay)) return false;
   return timeline.sequence.storyElements.length === 0
     && (timeline.sequence.timecodeStart === undefined || /^-?0+$/.test(timeline.sequence.timecodeStart.value))
     && (timeline.sequence.frameGridOrigin === undefined || /^-?0+$/.test(timeline.sequence.frameGridOrigin.value))
     && timeline.sequence.markers.length === 0
     && timeline.sequence.captions.length === 0
     && primaryOccurrences.length > 0
-    && primaryOccurrences.length + timeline.sequence.occurrences.filter(isIndependentAudioOccurrence).length === timeline.sequence.occurrences.length
-    && timeline.sequence.occurrences.every((occurrence) => (isPrimaryVideoOccurrence(occurrence) || isIndependentAudioOccurrence(occurrence))
+    && timeline.sequence.occurrences.every((occurrence) => (isPrimaryVideoOccurrence(occurrence) || isIndependentAudioOccurrence(occurrence) || isVisualOverlay(occurrence))
       && occurrence.enabled !== false
-      && !occurrence.attachedTo
+      && (!occurrence.attachedTo || isVisualOverlay(occurrence))
       && occurrence.fadeIn === undefined
       && occurrence.fadeOut === undefined);
 }

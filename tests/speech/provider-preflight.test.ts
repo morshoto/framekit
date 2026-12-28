@@ -32,6 +32,7 @@ function speech(vad = false): SpeechAnalyzer {
     analyze: async ({ media }, range) => {
       const clip = spec.clips.find((value) => media.mediaId === "preflight-" + value.id)!;
       return {
+        observedRange: range, coverageProvenance: "provider",
         words: clip.expectedTokens.map((text, index) => ({ text, start: range!.start + index, end: range!.start + index + 0.5, confidence: 1 })),
         sourceTimebase: { value: "1", timescale: "1000" },
         ...(vad ? { vadSegments: [{ start: range!.start, end: range!.end, kind: "speech" as const }] } : {}),
@@ -251,4 +252,91 @@ test("provider preflight reports an independent expected-token mismatch", async 
     assert.equal(asset.speech.status, "available");
     assert.equal(asset.speech.expectedTokensMatched, false);
   }
+});
+
+test("provider readiness requires observed coverage and audio provenance for each source range", async t => {
+  const directory = await fixtures(t);
+  const complete = speech(true);
+  for (const [offset, expected] of [[0.2, "ready"], [0.5, "blocked"], [1, "blocked"]] as const) {
+    const report = await runAnalysisProviderPreflight({
+      fixtures: directory, audioAnalyzer: audio,
+      speechAnalyzer: { ...complete, analyze: async (input, range) => ({
+        ...await complete.analyze(input, range),
+        vadSegments: [{ start: range!.start + offset, end: range!.end, kind: "speech" as const }],
+      }) },
+    });
+    assert.equal(report.assets[0]!.vad.activityPresent, true);
+    assert.equal(report.status, expected);
+  }
+  for (const [firstEnd, expected] of [[8.6, "ready"], [8.59999, "blocked"]] as const) {
+    const report = await runAnalysisProviderPreflight({
+      fixtures: directory, audioAnalyzer: audio,
+      speechAnalyzer: { ...complete, analyze: async (input, range) => {
+        const value = await complete.analyze(input, range);
+        return input.media.mediaId !== "preflight-B" ? value : { ...value, vadSegments: [
+          { start: 5, end: firstEnd, kind: "speech" as const }, { start: 9.4, end: 13, kind: "speech" as const },
+        ] };
+      } },
+    });
+    assert.equal(report.status, expected);
+  }
+  const sparse = await runAnalysisProviderPreflight({
+    fixtures: directory, audioAnalyzer: audio,
+    speechAnalyzer: { ...complete, analyze: async (input, range) => ({
+      ...await complete.analyze(input, range),
+      vadSegments: [
+        { start: range!.start, end: range!.start + 1, kind: "speech" as const },
+        { start: range!.end - 1, end: range!.end, kind: "speech" as const },
+      ],
+    }) },
+  });
+  assert.equal(sparse.status, "blocked");
+  for (const fault of ["speech-clock", "speech-clock-rebound", "speech-inferred", "speech-partial", "audio-inferred", "audio-partial", "clock", "format", "wrong-rate", "wrong-channels"] as const) {
+    const report = await runAnalysisProviderPreflight({
+      fixtures: directory,
+      speechAnalyzer: { ...complete, analyze: async (input, range) => {
+        const result = await complete.analyze(input, range);
+        if (input.media.mediaId !== "preflight-B") return result;
+        if (fault === "speech-clock-rebound") return { ...result, sourceTimebaseProvenance: "inferred" };
+        if (fault === "speech-clock") return { ...result, sourceTimebase: undefined };
+        if (fault === "speech-inferred") return { ...result, coverageProvenance: "inferred" };
+        if (fault !== "speech-partial") return result;
+        const observedRange = { start: range!.start, end: range!.end - 1 };
+        return { ...result, observedRange, vadSegments: [{ ...observedRange, kind: "speech" }] };
+      } },
+      audioAnalyzer: { ...audio, analyze: async (input, range) => {
+        const result = await audio.analyze(input, range);
+        if (input.media.mediaId !== "preflight-B") return result;
+        if (fault === "audio-partial") return { ...result, measuredRange: { start: range!.start + 1, end: range!.end } };
+        if (fault === "audio-inferred") return { ...result, measuredRange: undefined };
+        if (fault === "clock") return { ...result, sourceTimebase: undefined };
+        if (fault === "format") return { ...result, signalFormat: undefined };
+        if (fault === "wrong-rate") return { ...result, signalFormat: { channels: 1, sampleRate: 44100 } };
+        if (fault === "wrong-channels") return { ...result, signalFormat: { channels: 2, sampleRate: 48000 } };
+        return result;
+      } },
+    });
+    assert.equal(report.status, "blocked", fault);
+    assert.equal(report.nativeAcceptance, "not-run");
+    assert.equal(report.assets[1]!.speech.expectedTokensMatched, true);
+    assert.equal(report.assets[1]!.vad.activityPresent, true);
+    assert.equal(report.assets[1]!.audio.status, "available");
+    assert.equal(report.assets[1]!.speech.sourceTimebaseProvenance, fault.startsWith("speech-clock") ? "inferred" : "provider");
+    assert.equal(report.assets[1]!.speech.coverageVerified, !fault.startsWith("speech"), fault);
+    assert.equal(report.assets[1]!.audio.coverageVerified, fault.startsWith("speech"), fault);
+    assert.equal(report.assets[2]!.audio.coverageVerified, true);
+  }
+});
+
+test("provider preflight rejects duplicate manifest entries before dispatch", async t => {
+  const directory = await fixtures(t);
+  const path = join(directory, "fixture-manifest.json");
+  const manifest = JSON.parse(await readFile(path, "utf8"));
+  manifest.assets.push({ ...manifest.assets[0], sha256: "a".repeat(64) });
+  await writeFile(path, JSON.stringify(manifest));
+  let calls = 0;
+  await assert.rejects(runAnalysisProviderPreflight({ fixtures: directory, speechAnalyzer: {
+    ...speech(true), analyze: async () => { calls++; throw new Error("must not run"); },
+  } }), /PREFLIGHT_SOURCE_CHANGED/);
+  assert.equal(calls, 0);
 });

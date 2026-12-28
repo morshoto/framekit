@@ -1,3 +1,4 @@
+import { locales } from '../src/lib/i18n/config.mjs';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -20,4 +21,35 @@ test('states the native extension deployment target separately from its build SD
   const guide = await read('../content/docs/en/editing-capabilities.mdx');
   assert.match(guide, /macOS 15\.0/);
   assert.match(guide, /macOS 15\.5 SDK/);
+});
+
+test('catalog installation commands agree across both locales and the checkout', async () => {
+  const paths = ['../../../README.md', '../../../README.ja.md', '../../../docs/getting-started.md',
+    ...locales.map(locale => `../content/docs/${locale}/installation.mdx`)];
+  for (const path of paths) {
+    const commands = (await read(path)).match(/^npx -y @morshoto\/framekit@.*$/gm);
+    assert.deepEqual(commands, ['npx -y @morshoto/framekit@0.3.4 mcp --headless'], path);
+  }
+});
+
+test('installation and historical handoff pages exclude native downloads', async () => {
+  for (const locale of locales) {
+    for (const [slug, version] of [['installation', '0.3.4'], ['final-cut-pro', '0.3.2']]) {
+      const page = await read(`../content/docs/${locale}/${slug}.mdx`);
+      assert.ok(page.includes(locale === 'en'
+        ? `v${version} does not ship a Workflow Extension`
+        : `v${version} では Workflow Extension を配布していません`));
+      assert.doesNotMatch(page, /releases\/(?:latest|download\/v0\.3\.[24])/);
+    }
+  }
+});
+
+test('headless guides distinguish approved MCP edits from document APIs and direct edits', async () => {
+  for (const locale of locales) {
+    const guide = await read(`../content/docs/${locale}/headless-editing.mdx`);
+    for (const name of ['headless.edit.approved-preview', 'headless.edit.approved-execute',
+      'headless.edit.execute', '@morshoto/framekit/fcpxml', 'FileInterchangeRevisionStore']) {
+      assert.ok(guide.includes(name), `${locale}: missing ${name}`);
+    }
+  }
 });

@@ -91,6 +91,7 @@ export type EditOperation =
     }
   | {
       type: "trim-clip";
+      ripple?: boolean;
       clipId: string;
       duration: number;
       durationTime?: RationalTime;

@@ -1,8 +1,10 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { classifyCodeQLAlert, extractCodeQLAlertNumbers } from './sarif-evidence.mjs';
 
 const JAVASCRIPT_CATEGORY = '/language:javascript-typescript';
+const MISSING_BASE = 'Current JavaScript CodeQL analysis is missing for the pull request base.';
 const SWIFT_CATEGORY = '/language:swift';
 
 function newestAnalysis(analyses, category, mergeSha, pullRef) {
@@ -49,7 +51,7 @@ export function evaluateCodeQLPolicy({
       .filter((analysis) => analysis.ref === baseRef && analysis.category === JAVASCRIPT_CATEGORY && analysis.tool?.name === 'CodeQL')
       .sort((left, right) => Date.parse(right.created_at ?? '') - Date.parse(left.created_at ?? ''))[0];
     if (!baseline || baseline.commit_sha !== baseSha || baseline.error || !Number.isInteger(baseline.rules_count) || baseline.rules_count <= 0) {
-      reasons.push('Current JavaScript CodeQL analysis is missing for the pull request base.');
+      reasons.push(MISSING_BASE);
     }
   }
 
@@ -111,8 +113,18 @@ async function getPages(repository, path, token) {
   throw new Error('GitHub API pagination exceeded the safety limit');
 }
 
-export async function verifyCurrentPullRequestPolicy({
-  repository, token, pullRequestNumber, expectedHeadSha, expectedBaseSha, expectedMergeSha,
+export async function verifyCurrentPullRequestPolicy(input, wait = delay) {
+  const first = await checkCurrentPolicy(input);
+  if (!first.awaitingBase) return first.result;
+
+  // A freshly pushed main scan can finish just after its PR scan. Keep both
+  // statuses pending while we wait once, then reread all evidence and identities.
+  await wait(30_000);
+  return (await checkCurrentPolicy({ ...input, expectedBaseRef: first.baseRef })).result;
+}
+
+async function checkCurrentPolicy({
+  repository, token, pullRequestNumber, expectedHeadSha, expectedBaseSha, expectedMergeSha, expectedBaseRef,
 }) {
   if (!repository || !token || !Number.isInteger(pullRequestNumber) || pullRequestNumber < 1 ||
       !expectedHeadSha || !expectedBaseSha || !expectedMergeSha) {
@@ -121,7 +133,8 @@ export async function verifyCurrentPullRequestPolicy({
   const number = String(pullRequestNumber);
   const pullRequest = await getJSON(apiURL(repository, `/pulls/${number}`), token);
   const baseRef = pullRequest.base?.ref;
-  if (!baseRef || pullRequest.head?.sha !== expectedHeadSha || pullRequest.base?.sha !== expectedBaseSha ||
+  if (pullRequest.state !== 'open' || pullRequest.draft || !baseRef ||
+      (expectedBaseRef && baseRef !== expectedBaseRef) || pullRequest.head?.sha !== expectedHeadSha || pullRequest.base?.sha !== expectedBaseSha ||
       pullRequest.merge_commit_sha !== expectedMergeSha) {
     throw new Error('Pull request head, base, or merge commit changed before policy evaluation');
   }
@@ -160,15 +173,19 @@ export async function verifyCurrentPullRequestPolicy({
     getJSON(apiURL(repository, `/pulls/${number}`), token),
     getJSON(apiURL(repository, branchPath), token),
   ]);
-  if (currentPull.head?.sha !== expectedHeadSha || currentPull.base?.sha !== expectedBaseSha ||
+  if (currentPull.state !== 'open' || currentPull.draft || currentPull.base?.ref !== baseRef ||
+      currentPull.head?.sha !== expectedHeadSha || currentPull.base?.sha !== expectedBaseSha ||
       currentPull.merge_commit_sha !== expectedMergeSha || currentBranch.commit?.sha !== expectedBaseSha) {
     throw new Error('Pull request evidence became stale during policy evaluation');
   }
-  return evaluateCodeQLPolicy({
+  const result = evaluateCodeQLPolicy({
     workflowHeadSha: expectedHeadSha, pullRequestHeadSha: currentPull.head.sha, pullRequestNumber,
     mergeSha: expectedMergeSha, analyses, pullRequestAlerts, baseAlerts,
     baseSha: expectedBaseSha, baseRef: baseRefName, baseAnalyses,
   });
+  const awaitingBase = !result.pass && result.reasons.length === 1 && result.reasons[0] === MISSING_BASE &&
+    !newestAnalysis(baseAnalyses, JAVASCRIPT_CATEGORY, expectedBaseSha, baseRefName);
+  return { result, awaitingBase, baseRef };
 }
 
 async function main() {

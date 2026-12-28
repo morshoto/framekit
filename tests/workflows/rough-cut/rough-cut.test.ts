@@ -373,22 +373,15 @@ test("media move without a lane preserves the primary storyline", async () => {
 
 test("construction verification keeps stable fields after a later move", async () => {
   const { adapter, runtime: active } = constructionRuntime();
-  const originalApplyTransaction = adapter.applyTransaction.bind(adapter);
-  adapter.applyTransaction = async (operations, expectedRevision) => {
-    await originalApplyTransaction(operations, expectedRevision);
-    const current = await adapter.read();
-    await adapter.restore({
-      ...current,
-      timeline: {
-        ...current.timeline,
-        clips: current.timeline.clips.map((clip) => clip.id === "moving-clip"
-          ? { ...clip, mediaId: "base-a-media" }
-          : clip),
-        storyElements: current.timeline.storyElements.map((element) => element.id === "moving-clip"
-          ? { ...element, mediaId: "base-a-media" }
-          : element),
-      },
-    }, current.revision);
+  // Corrupt the readback at the owned revision, without introducing a second writer.
+  const read = adapter.readProject.bind(adapter);
+  adapter.readProject = async () => {
+    const snapshot = await read();
+    const clip = snapshot.timeline.clips.find(item => item.id === "moving-clip");
+    const element = snapshot.timeline.storyElements.find(item => item.id === "moving-clip");
+    if (clip) clip.mediaId = "base-a-media";
+    if (element) element.mediaId = "base-a-media";
+    return snapshot;
   };
 
   const before = await active.inspectProject();

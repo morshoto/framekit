@@ -153,3 +153,24 @@ test("FCPXML snapshots preserve explicit sequence timecode origin without invent
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("FCPXML does not silently normalize ambiguous file URLs into trusted local originals", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-original-locator-"));
+  try {
+    const path = join(directory, "Info.fcpxml");
+    const invalid = [
+      "file:///fixtures/a.mov?version=other", "file:///fixtures/a.mov#other",
+      "file:///fixtures/%2e%2e/fixtures/a.mov", "file:///fixtures/%00a.mov",
+      "file:fixtures/a.mov", "file://remote/fixtures/a.mov", "file:///fixtures/a.mov%20",
+    ];
+    const resources = invalid.map((src, index) =>
+      '<asset id="r' + index + '" duration="1s"><media-rep kind="original-media" src="' + src + '"/></asset>').join("");
+    await writeFile(path, '<fcpxml version="1.11"><resources>' + resources + '</resources><library><event>' +
+      '<project uid="p" name="QA"><sequence uid="s" duration="1s"><spine><asset-clip ref="r0" offset="0s" duration="1s"/>' +
+      '</spine></sequence></project></event></library></fcpxml>');
+    const project = await new FcpxmlDocumentAdapter(path).readProject();
+    assert.deepEqual(project.media.map(media => media.source), invalid);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});

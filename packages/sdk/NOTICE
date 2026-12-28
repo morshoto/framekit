@@ -1,0 +1,5 @@
+Framekit TypeScript SDK
+Copyright 2026 Shoto (morshoto)
+Licensed under Apache-2.0. This distribution contains only the independent
+plugin API and client helper. The Framekit server and upstream MCP client
+are separate software under their own terms.

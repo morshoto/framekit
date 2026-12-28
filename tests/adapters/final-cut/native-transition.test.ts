@@ -78,10 +78,10 @@ test("native Final Cut adapter discovers and verifies a transition between adjac
         return ["Cross Dissolve", "fcp://transition/cross"].join(fieldSeparator) + recordSeparator;
       }
       if (script.includes("set searchQuery to \"before\"")) {
-        return ["Before", "AXClip", "before-source", "before-source"].join(fieldSeparator) + recordSeparator;
+        return ["Before", "AXBrowserMedia", "before-source", "before-source"].join(fieldSeparator) + recordSeparator;
       }
       if (script.includes("set searchQuery to \"after\"")) {
-        return ["After", "AXClip", "after-source", "after-source"].join(fieldSeparator) + recordSeparator;
+        return ["After", "AXBrowserMedia", "after-source", "after-source"].join(fieldSeparator) + recordSeparator;
       }
       if (script.includes("set sourceIdentity to \"before-source\"")) {
         return productionOccurrenceOutput("Before", "before-source", "40");
@@ -241,8 +241,8 @@ test("native transition previews fail closed for non-adjacent or stale edit poin
         playhead = script.includes('"00:00:04:00"') ? "4" : "0";
         return "";
       }
-      if (script.includes("set searchQuery to \"before\"")) return ["Before", "AXClip", "before-source", "before-source"].join(fieldSeparator) + recordSeparator;
-      if (script.includes("set searchQuery to \"after\"")) return ["After", "AXClip", "after-source", "after-source"].join(fieldSeparator) + recordSeparator;
+      if (script.includes("set searchQuery to \"before\"")) return ["Before", "AXBrowserMedia", "before-source", "before-source"].join(fieldSeparator) + recordSeparator;
+      if (script.includes("set searchQuery to \"after\"")) return ["After", "AXBrowserMedia", "after-source", "after-source"].join(fieldSeparator) + recordSeparator;
       return "";
     },
   });
@@ -310,8 +310,8 @@ test("native transition placement rolls back when native duration readback disag
     sleep: async () => {},
     executor: async (script) => {
       scripts.push(script);
-      if (script.includes("set searchQuery to \"before\"")) return ["Before", "AXClip", "before-source", "before-source"].join(fieldSeparator) + recordSeparator;
-      if (script.includes("set searchQuery to \"after\"")) return ["After", "AXClip", "after-source", "after-source"].join(fieldSeparator) + recordSeparator;
+      if (script.includes("set searchQuery to \"before\"")) return ["Before", "AXBrowserMedia", "before-source", "before-source"].join(fieldSeparator) + recordSeparator;
+      if (script.includes("set searchQuery to \"after\"")) return ["After", "AXBrowserMedia", "after-source", "after-source"].join(fieldSeparator) + recordSeparator;
       if (script.includes("set sourceIdentity to \"before-source\"")) return productionOccurrenceOutput("Before", "before-source", "40");
       if (script.includes("set sourceIdentity to \"after-source\"")) return productionOccurrenceOutput("After", "after-source", "160");
       if (script.includes("Framekit occurrence range start")) {

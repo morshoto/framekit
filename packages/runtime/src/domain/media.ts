@@ -97,13 +97,30 @@ export function sameMediaSourceIdentity(left: MediaSourceIdentity, right: MediaS
     && left.duration === right.duration;
 }
 
+/** Public provider identity. Never put credentials or raw configuration in these fields. */
+export interface VisualAnalyzerIdentity extends Required<AnalyzerDescriptor> {
+  samplingPolicy: string;
+  schemaVersion: number;
+}
+
 export interface AnalysisProvenance {
+  /** Binds visual observations to the original source, revision, coverage and provider. */
+  visualDigest?: string;
   analyzer: AnalyzerDescriptor;
   source: MediaSourceIdentity;
   ranges: TimeRange[];
 }
 
+export const analysisOutcomes = [
+  "unconfigured", "implementation_unavailable", "configured", "dependency_missing",
+  "no_relevant_stream", "timeout", "invalid_output", "failed", "successful_empty",
+  "partial", "analyzed", "stale",
+] as const;
+export type AnalysisOutcome = typeof analysisOutcomes[number];
+
 export interface MediaAnalysisStatus {
+  /** Optional for previously stored analysis records. */
+  outcome?: AnalysisOutcome;
   capability: MediaAnalysisCapability;
   status: "analyzed" | "available" | "unavailable";
   provenance?: AnalysisProvenance;
@@ -128,6 +145,7 @@ export interface MediaSemanticDescription {
 }
 
 export interface MediaIndexEntry {
+  visual?: Pick<VisualAnalysis, "scenes" | "subjects">;
   sourceIdentity: MediaSourceIdentity;
   semantic: MediaSemanticDescription;
   analysis: MediaAnalysisStatus[];
@@ -160,6 +178,13 @@ export interface RoughCutShot {
   matchedProperties: string[];
   rationale: string;
   evidence?: RoughCutSpeechEvidence;
+  visualEvidence?: {
+    kind: "scene" | "subject";
+    id: string;
+    label?: string;
+    confidence: number | null;
+    analyzer: AnalyzerDescriptor & Partial<VisualAnalyzerIdentity>;
+  };
 }
 
 export interface RoughCutSpeechEvidence {
@@ -178,7 +203,32 @@ export interface RoughCutSpeechEvidence {
   };
 }
 
+export const analysisRequirements = {
+  silentVisual: ["visual"], transcription: ["speech"], loudness: ["audio"],
+  noiseReduction: ["noise"], semanticTags: ["metadata"],
+} as const satisfies Record<string, readonly MediaAnalysisCapability[]>;
+
+export interface EmptyPlanDiagnostics {
+  counts: { input: number; indexed: number; filtered: number; candidates: number };
+  cause: "wrong_context" | "unsupported_media" | "stale_evidence" | "no_query_matches" | "no_ranges";
+  missingEvidence: ("project_media" | "video" | "current_analysis" | "matching_entries" | "usable_ranges")[];
+  nextAction: "check_project" | "import_video" | "analyze_source" | "change_query" | "configure_provider"
+    | "repair_provider" | "review_footage";
+  requirements: typeof analysisRequirements;
+  readiness: Record<MediaAnalysisCapability, AnalysisOutcome>;
+}
+
 export interface RoughCutPlan {
+  observationDiagnostics?: import("./visual-observations.js").ObservationDiagnostics;
+  diagnostics?: EmptyPlanDiagnostics;
+  candidateDiagnostics?: {
+    inputCount: number;
+    indexedCount: number;
+    filteredCount: number;
+    candidateCount: number;
+    rejected: { audioOnly: number; retrievalOnly: number; noRange: number; duplicate: number; noMatch: number; stale: number };
+    missingActions: string[];
+  };
   planner: {
     id: string;
     version: number;
@@ -275,6 +325,8 @@ export interface SpeechAnalysis {
   observedRange?: TimeRange;
   revision?: ContextRevision;
   provider?: AnalyzerDescriptor;
+  /** Preserves fallback clock provenance across repeated provider binding. */
+  sourceTimebaseProvenance?: "provider" | "inferred";
   /** Provider timestamp clock for source-relative speech evidence, not the original media sample rate. */
   sourceTimebase?: RationalTime;
   capability?: SpeechAnalysisCapability;
@@ -377,20 +429,16 @@ export interface AudioMeasurement {
   invalidReason?: string;
 }
 
-export interface VisualScene {
+export interface VisualScene extends TimeRange {
   id: string;
-  start: number;
-  end: number;
   label?: string;
   confidence?: number;
 }
 
-export interface VisualSubject {
+export interface VisualSubject extends Partial<TimeRange> {
   id: string;
   label: string;
   confidence: number;
-  start?: number;
-  end?: number;
 }
 
 export interface VisualKeyframe {
@@ -405,6 +453,8 @@ export interface VisualMotion {
 }
 
 export interface VisualAnalysis {
+  /** Explicit coverage, independent of the intervals where subjects were detected. */
+  observedRange?: TimeRange;
   scenes: VisualScene[];
   subjects: VisualSubject[];
   motion?: VisualMotion;
@@ -500,8 +550,9 @@ export interface NoiseAnalyzer {
 }
 
 export interface VisualAnalyzer {
+  validateSource?(input: AnalysisInput): Promise<void>;
   analyze(input: AnalysisInput, range?: TimeRange): Promise<VisualAnalysis>;
-  readonly descriptor?: AnalyzerDescriptor;
+  readonly descriptor?: AnalyzerDescriptor & Partial<VisualAnalyzerIdentity>;
 }
 
 export interface MetadataAnalyzer {

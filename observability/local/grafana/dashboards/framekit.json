@@ -1,0 +1,206 @@
+{
+  "uid": "framekit-local",
+  "title": "Framekit MCP observability",
+  "description": "Local Framekit metrics grouped by service version. Counters are cumulative for active streams.",
+  "schemaVersion": 39,
+  "editable": false,
+  "time": {
+    "from": "now-15m",
+    "to": "now"
+  },
+  "refresh": "10s",
+  "panels": [
+    {
+      "id": 1,
+      "title": "MCP tool executions",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "framekit-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 0
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "framekit-prometheus"
+          },
+          "expr": "sum by (tool_family, service_version) (framekit_mcp_tool_executions_total)",
+          "legendFormat": "{{tool_family}} · {{service_version}}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Tool outcomes and errors",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "framekit-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 0
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "framekit-prometheus"
+          },
+          "expr": "sum by (outcome, tool_family, service_version) (framekit_mcp_tool_executions_total)",
+          "legendFormat": "{{tool_family}} · {{outcome}} · {{service_version}}"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "MCP latency (p95)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "framekit-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "framekit-prometheus"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le, tool_family, service_version) (framekit_mcp_tool_duration_seconds_bucket))",
+          "legendFormat": "{{tool_family}} · {{service_version}}"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Render verification",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "framekit-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "framekit-prometheus"
+          },
+          "expr": "sum by (phase, outcome, backend, service_version) (framekit_render_operations_total)",
+          "legendFormat": "{{phase}} · {{outcome}} · {{backend}} · {{service_version}}"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Native uncertainty",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "framekit-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 16
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "framekit-prometheus"
+          },
+          "expr": "sum by (phase, outcome, service_version) (framekit_native_operations_total{outcome=~\"uncertain|unavailable|failed\"})",
+          "legendFormat": "{{phase}} · {{outcome}} · {{service_version}}"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Build comparison · MCP server starts",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "framekit-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 16
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "framekit-prometheus"
+          },
+          "expr": "sum by (service_version, install_channel, editor_mode) (framekit_server_starts_total)",
+          "legendFormat": "{{service_version}} · {{install_channel}} · {{editor_mode}}"
+        }
+      ]
+    }
+  ]
+}

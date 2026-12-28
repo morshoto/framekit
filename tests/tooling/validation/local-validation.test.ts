@@ -66,6 +66,16 @@ test("development extension embeds and reports the checkout fingerprint", async 
 
   assert.match(buildScript, /FRAMEKIT_BUILD_COMMIT/);
   assert.match(project, /FRAMEKIT_BUILD_VERSION/);
+  const containerPlist = await readFile(
+    resolve(repository, "adapters/final-cut/swift-bridge/FinalCutWorkflowExtension/Container/Info.plist"),
+    "utf8",
+  );
+  for (const plist of [containerPlist, infoPlist]) {
+    assert.match(plist, /<key>CFBundleShortVersionString<\/key>\s*<string>\$\(MARKETING_VERSION\)<\/string>/);
+    assert.match(plist, /<key>CFBundleVersion<\/key>\s*<string>\$\(CURRENT_PROJECT_VERSION\)<\/string>/);
+  }
+  assert.match(buildScript, /MARKETING_VERSION="\$build_version"/);
+  assert.match(buildScript, /CURRENT_PROJECT_VERSION="\$build_number"/);
   assert.match(infoPlist, /FramekitBuildCommit/);
   assert.match(extensionSource, /struct BuildFingerprint: Codable/);
   assert.match(extensionSource, /buildFingerprint: extensionBuildFingerprint\(\)/);

@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { dirname, isAbsolute, resolve } from "node:path";
-import { XMLBuilder, XMLParser } from "fast-xml-parser";
+import { XMLBuilder, XMLParser, XMLValidator } from "fast-xml-parser";
 import type {
   Caption,
   Clip,
@@ -190,6 +190,16 @@ export class FcpxmlDocumentAdapter implements EditorPort {
     return this.projectSnapshot();
   }
 
+  /** Validate syntax and project readback against the same local bytes. */
+  public static async validateProjectFile(filePath: string): Promise<void> {
+    const bytes = await readFile(filePath);
+    const content = bytes.toString("utf8");
+    if (!bytes.equals(Buffer.from(content)) || /<!ENTITY/.test(content) || XMLValidator.validate(content) !== true) {
+      throw new Error("FCPXML_INVALID_XML: expected a well-formed UTF-8 document");
+    }
+    FcpxmlDocumentAdapter.readProjectFromContent(filePath, content);
+  }
+
   /** Parse a caller-verified document while retaining this adapter's path context. */
   public static readProjectFromContent(filePath: string, content: string, options: FcpxmlDocumentAdapterOptions = {}): ProjectSnapshot {
     const adapter = new FcpxmlDocumentAdapter(filePath, undefined, options);
@@ -326,7 +336,7 @@ export class FcpxmlDocumentAdapter implements EditorPort {
   public async applyTransaction(
     operations: import("@framekit/runtime").WorkflowOperation[],
     expectedRevision: ContextRevision,
-  ): Promise<void> {
+  ): Promise<ContextRevision> {
     await this.ensureLoaded();
     if (!sameRevision(expectedRevision, this.revision())) {
       throw new Error("STALE_CONTEXT: FCPXML document changed before transaction");
@@ -342,6 +352,7 @@ export class FcpxmlDocumentAdapter implements EditorPort {
       }
       this.sequence += 1;
       await this.persist();
+      return this.revision();
     } catch (error) {
       this.xml = originalXml;
       this.sequence = originalSequence;
@@ -967,7 +978,17 @@ export class FcpxmlDocumentAdapter implements EditorPort {
   }
 
   private projectNode(): XmlNode {
-    return findElement(this.xml ?? [], "project") ?? {};
+    const pending = [...(this.xml ?? [])];
+    let project: XmlNode | undefined;
+    for (const node of pending) {
+      if (Object.hasOwn(node, "project")) {
+        if (project) throw new Error("FCPXML_PROJECT_AMBIGUOUS: expected a single project in the document");
+        project = node;
+      } else if (["fcpxml", "library", "event"].some((key) => Object.hasOwn(node, key))) {
+        pending.push(...storyEntries(node).map((entry) => entry.node));
+      }
+    }
+    return project ?? {};
   }
 
   private storyElementFromXml(entry: TimelineEntry, timelineId: string): StoryElement {
@@ -1183,13 +1204,24 @@ export class FcpxmlDocumentAdapter implements EditorPort {
   }
 }
 
+/** Do not let URL parsing erase ambiguity before comparing observed originals. */
+export function exactLocalSourcePath(source: string): string | undefined {
+  try {
+    const fileUrl = source.startsWith("file:");
+    if (fileUrl && (!/^file:\/\/(?:localhost)?\//i.test(source)
+      || /[?#\\\r\n\t]/.test(source) || source.trim() !== source)) return undefined;
+    const decoded = fileUrl ? decodeURIComponent(source) : source;
+    if (/(?:^|\/)\.{1,2}(?:\/|$)/.test(decoded) || decoded.includes("\0")) return undefined;
+    const path = fileUrl ? fileURLToPath(source) : source;
+    return isAbsolute(path) && path === path.trim() ? path : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function resolveMediaSource(source: string, documentPath: string): string {
   if (source.startsWith("file://")) {
-    try {
-      return fileURLToPath(source);
-    } catch {
-      return source;
-    }
+    return exactLocalSourcePath(source) ?? source;
   }
   if (/^[a-z][a-z0-9+.-]*:/i.test(source)) return source;
   if (isAbsolute(source)) return source;

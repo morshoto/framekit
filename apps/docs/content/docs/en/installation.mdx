@@ -14,10 +14,133 @@ codex plugin marketplace add morshoto/framekit
 
 Open `/plugins` in Codex, install **Framekit**, and start a new Codex session. A checkout is not required.
 
-## Optional: connect Final Cut Pro
+## Pin the headless MCP server
 
-The Final Cut Workflow Extension is a separate release asset. When you need a live connection, obtain it from a matching [GitHub release](https://github.com/morshoto/framekit/releases); see [Final Cut Pro](/en/docs/final-cut-pro/) for connection and capability details.
+For a stdio client, use this command to pin v0.3.4. Install FFmpeg and ffprobe for local media and rendering.
+
+```sh
+npx -y @morshoto/framekit@0.3.4 mcp --headless
+```
+
+Framekit v0.3.4 does not ship a Workflow Extension. You can render video and export FCPXML without installing Final Cut Pro. See [handoff limits](/en/docs/final-cut-pro/).
 
 Continue to [Quick Start](/en/docs/quick-start/) to check your connection.
 
 For symptom-based diagnostics and safe recovery, see [Troubleshooting](/en/docs/troubleshooting/).
+
+## Check a local npm install before rendering
+
+In the directory where you installed Framekit with npm, run the installed CLI so you check the same version the example uses:
+
+```sh
+./node_modules/.bin/framekit doctor runtime --json
+```
+
+Stop if a required check fails. For `FFMPEG_UNAVAILABLE` or `FFPROBE_UNAVAILABLE`, install both tools on the client's `PATH`, correct or unset stale `FFMPEG_BIN` and `FFPROBE_BIN` overrides, then rerun the check. Wait for `ready: true` before previewing the edit.
+
+- `FINAL_CUT_CONNECTION_UNCHECKED` allows a local MP4 render. It gives no evidence of a native connection or import.
+- `ANALYZER_NOT_CONFIGURED` is expected for an unused provider. For optional source audio analysis, set `FRAMEKIT_AUDIO_ANALYZER` to the trusted backend executable and rerun the check. If you see `ANALYZER_READINESS_UNCHECKED`, test the provider separately before relying on its results.
+
+Review the preview before approving. If rendering stops after approval, inspect the saved revision and output before retrying.
+
+## FFmpeg on a clean Mac
+
+For the current source build, use matching numeric releases of FFmpeg and ffprobe (8.x or 9.x, including the same patch). The supported Mac target is native Apple silicon (`arm64`). Qualification used macOS 26.5.1 and FFmpeg 9.1 with a fresh npm consumer and an isolated environment. Linux `x64` CI exercises 8.0.1. Intel Mac (`x64`), Rosetta and Windows execution remain unverified. The pinned 0.3.4 example below predates the pair check.
+
+With [Homebrew](https://formulae.brew.sh/formula/ffmpeg), run `brew install ffmpeg` yourself if needed. If you already have a trusted pair, use its bin directory instead. In the directory containing your local npm install, check both tools and collect the paths for your client.
+
+```sh
+tools="$(brew --prefix ffmpeg)/bin"
+"$tools/ffmpeg" -version
+"$tools/ffprobe" -version
+env FFMPEG_BIN="$tools/ffmpeg" FFPROBE_BIN="$tools/ffprobe" \
+  ./node_modules/.bin/framekit doctor runtime --json
+```
+
+Each headless tool uses its own override first, then the client process's `PATH` when unset. A broken override takes precedence. A GUI client may skip your shell profile. Pass both **absolute paths** in its launch environment, restart it and run the doctor in that same environment. Shell expressions in a GUI environment field may be literal. Framekit never searches a guessed Homebrew prefix, installs tools or edits your profile.
+
+- If Terminal succeeds but the app fails, compare `lookup` and `version` for each tool. For `MEDIA_TOOL_VERSION_MISMATCH`, choose both from one installation. For unknown or unsupported versions, use a supported release build and rerun the check.
+- For `FFMPEG_PERMISSION_DENIED` or `FFPROBE_PERMISSION_DENIED`, check execute access to the file and its parent directories. Reinstall from the trusted distributor or ask your administrator. Keep macOS security protections enabled.
+- `MEDIA_TOOL_PAIR_OK` verifies version banners only. Try a short silent clip before a long job. Local discovery needs FFmpeg's signalstats, metadata and showinfo filters and PNG encoding. The MP4 example also needs libx264 and AAC.
+
+**Why system tools?** They add no media binaries to the npm download. Your distributor supplies the build, licenses and updates. Record its version and checksum to reproduce it. Bundling would pin the build but add binaries and libraries per platform, require provenance and [license checks](https://ffmpeg.org/legal.html) for each build, and tie security updates to new packages. For scale, the tested Nix 9.1 installation and its dependencies occupy about 226 MiB, including shared libraries. Other builds vary.
+
+### Optional local analysis
+
+Leave analyzer variables unset for silent visual discovery. It measures frames locally without a model or API key. Semantic labels need a separate provider. The following examples use the packaged scripts and apply to one process. Choose only the provider you need. Put Python 3 and the media tools on the provider's `PATH` even when the headless client uses overrides.
+
+```sh
+runtime="$(npm root)/@morshoto/framekit/dist-package/apps/mcp-server/runtime"
+env PATH="$tools:$PATH" FRAMEKIT_AUDIO_ANALYZER="$runtime/ffmpeg-audio-backend.py" \
+  ./node_modules/.bin/framekit mcp --headless
+```
+
+- **Audio** measures source loudness and silence. Temporary decoded audio uses four bytes per sample per channel (about 23 MB per minute at 48 kHz stereo). The script removes its temporary directory on normal exit.
+- **Speech** requires a separate Python environment with MLX Whisper or OpenAI Whisper and a prepared local model. Set `FRAMEKIT_SPEECH_ANALYZER` to `$runtime/speech-analyzer-wrapper.mjs`, `FRAMEKIT_SPEECH_BACKEND` to `$runtime/whisper-speech-backend.py` and `FRAMEKIT_WHISPER_MODEL` to the absolute model path. Budget disk and memory for the weights and compute time for transcription. Model names can trigger downloads. See the [pinned setup and optional VAD recipe](https://github.com/morshoto/framekit/blob/main/docs/getting-started.md).
+- **Local vision** requires your own trusted [JSON command](/en/docs/configuration/). Set `FRAMEKIT_VISUAL_ANALYZER` to its executable, `FRAMEKIT_VISUAL_ANALYZER_VERSION` to its revision and `FRAMEKIT_VISUAL_ANALYZER_MODEL_ID` to the model revision. It takes precedence over local discovery. Model storage and CPU, GPU and memory use depend on that provider.
+
+Commands receive source details and may read media, inherit environment variables or contact a network. Review them before sharing footage. To remove a provider, stop the process, remove its variables from the client and restart. Delete only dedicated environments and model caches you no longer need. Existing project evidence can remain on disk.
+
+## Try the sample with the published server
+
+On macOS with Node.js 22, npm, curl, FFmpeg (libx264 and AAC), ffprobe and ffplay, start in a writable folder. Framekit 0.3.4 predates the bundled sample. These commands download the CC0 excerpt and client from a pinned Framekit revision into a fresh local installation. The client checks the sample against the manifest before preview.
+
+```sh
+mkdir framekit-first-edit && cd framekit-first-edit && (
+  set -e
+  npm install --prefix . --ignore-scripts --no-audit --no-fund --no-save --no-package-lock @morshoto/framekit@0.3.4 @modelcontextprotocol/sdk@1.32.2
+  ./node_modules/.bin/framekit doctor runtime --json
+  sample=node_modules/@morshoto/framekit/dist-package/first-edit
+  mkdir "$sample"
+  base=https://raw.githubusercontent.com/morshoto/framekit/dc0c214d144ade436fda3406eb1ae492710c85e7
+  for file in manifest.json verify.mjs run.mjs; do
+    curl -fsSL "$base/examples/first-edit/$file" -o "$sample/$file"
+  done
+  curl -fsSL "$base/apps/docs/public/images/first-video-cc0-output.mp4" -o "$sample/sample.mp4"
+  cat "$sample/manifest.json"
+  node "$sample/run.mjs"
+)
+```
+
+Review the two one-second clips. The source should play from 1–2 seconds (`second-half`), then 0–1 (`first-half`). Type `yes` only if you approve that order and both local outputs. Any other answer stops before execution.
+
+In the printed output directory, run `ffplay -autoexit edit.mp4`. Expect two seconds of silent video. The client checks decoded frames and audio, and separately checks the source references and timing in `edit.fcpxml`. Keep the sample beside the XML until you finish using it. For a fresh attempt, start in another empty folder.
+
+## Claude Desktop on macOS
+
+Use a Claude Desktop profile that allows custom extensions and provides Node.js 20 or newer.
+Only use a [Framekit release](https://github.com/morshoto/framekit/releases) that includes both
+`framekit-VERSION.mcpb` and its `.sha256` file. Desktop acceptance is pending.
+The bundle includes the headless server and JavaScript dependencies. Install FFmpeg and
+ffprobe on the app's PATH for media operations. No clone, JSON editing or Final Cut installation is required.
+
+1. Download both files into one directory. There, run `shasum -a 256 -c framekit-VERSION.mcpb.sha256`
+   with the actual version. Stop on a mismatch.
+2. In Settings → Desktop app → Extensions → Manage, open Advanced settings and select the
+   verified file to install. Review local access before enabling it. The server can read files,
+   run local programs and write project state and exports with your account's permissions.
+   Keep tool approvals enabled. Decline unexpected paths or operations.
+3. In a new chat, ask “List Framekit tools and call only connection.status with no arguments.”
+   Approve only that read. A disconnected Final Cut bridge is expected in headless mode.
+   If tools are missing, check the extension logs, runtime version and organization policy.
+   If FFmpeg is missing, install both commands and restart Claude. See [runtime diagnostics](/en/docs/troubleshooting/).
+
+To update, disable the old version, verify the new pair, install it and repeat the read.
+If replacement is unavailable, remove the old extension first. To uninstall, remove Framekit
+in Extensions and confirm its tools disappear in a new chat. Leave source media, exports and
+`~/.framekit` intact. This bundle does not install the Workflow Extension or grant OS permissions.
+
+## Verify the installed release
+
+In a fresh directory, check the pinned package before starting the server.
+
+```sh
+npm install --ignore-scripts --no-audit --no-fund @morshoto/framekit@0.3.4
+npm audit signatures
+./node_modules/.bin/framekit doctor runtime --json
+```
+
+The [v0.3.4 verification record](https://github.com/morshoto/framekit/issues/554#issuecomment-8099402124)
+confirms that the registry and release workflow archives matched and the Codex
+plugin connected in headless mode. No native archive shipped. For workflow
+identity and capability checks see the [release guide](https://github.com/morshoto/framekit/blob/main/docs/release.md#verify-a-proposed-visual-capability).

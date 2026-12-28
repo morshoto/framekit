@@ -1,6 +1,6 @@
 /** Read GitHub alert identities from the processed CodeQL analysis, failing closed on incomplete data. */
 export function extractCodeQLAlertNumbers(sarif, resultsCount) {
-  if (!Array.isArray(sarif?.runs) || !Number.isInteger(resultsCount) || resultsCount < 0) {
+  if (!Array.isArray(sarif?.runs) || !sarif.runs.length || !Number.isInteger(resultsCount) || resultsCount < 0) {
     throw new Error('CodeQL SARIF or analysis result count is unavailable');
   }
   const results = [];

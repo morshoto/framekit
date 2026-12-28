@@ -27,6 +27,7 @@ export interface ProjectEditDiff {
   beforeDigest: string;
   afterDigest: string;
   operations: TimelineIrEditOperation[];
+  brandKitChanged?: true;
   changedOccurrenceIds: string[];
   changedMarkerIds: string[];
   changedTitleIds: string[];
@@ -38,6 +39,7 @@ export interface ProjectEditPreview {
   before: FramekitProjectDocument;
   after: FramekitProjectDocument;
   diff: ProjectEditDiff;
+  brandKitChanged?: true;
   changedOccurrenceIds: string[];
   changedMarkerIds: string[];
   changedTitleIds: string[];
@@ -163,6 +165,7 @@ function buildPreview(
     beforeDigest: timelineIrDigest(result.before),
     afterDigest: timelineIrDigest(result.after),
     operations: structuredClone(command.operations),
+    ...(result.brandKitChanged ? { brandKitChanged: true as const } : {}),
     changedOccurrenceIds: [...result.changedOccurrenceIds],
     changedMarkerIds: [...result.changedMarkerIds],
     changedTitleIds: [...result.changedTitleIds],
@@ -173,6 +176,7 @@ function buildPreview(
     before,
     after,
     diff,
+    ...(result.brandKitChanged ? { brandKitChanged: true as const } : {}),
     changedOccurrenceIds: [...result.changedOccurrenceIds],
     changedMarkerIds: [...result.changedMarkerIds],
     changedTitleIds: [...result.changedTitleIds],
@@ -206,6 +210,17 @@ function validateOperation(operation: unknown): asserts operation is TimelineIrE
   }
   const candidate = operation as Record<string, unknown>;
   switch (candidate.type) {
+    case "set-brand-kit":
+      if (candidate.kit !== null && (!candidate.kit || typeof candidate.kit !== "object" || Array.isArray(candidate.kit))) {
+        throw new ProjectTransactionError("PROJECT_EDIT_INVALID", "BRAND_KIT_INVALID: provide a kit or null to clear it");
+      }
+      return;
+    case "add-brand-logo":
+      requireOperationText(candidate, "id");
+      requireOperationText(candidate, "attachedTo");
+      requireRationalShape(candidate.startTime, "startTime");
+      requireRationalShape(candidate.durationTime, "durationTime");
+      return;
     case "insert-occurrence":
       if (!candidate.occurrence || typeof candidate.occurrence !== "object") {
         throw new ProjectTransactionError("PROJECT_EDIT_INVALID", "operation.occurrence is required");

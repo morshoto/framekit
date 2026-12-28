@@ -93,7 +93,9 @@ test("fast CI and post-merge validation preserve reviewed test coverage", async 
   assert.match(workflow, /run: pnpm run test\s*$/m);
   assert.match(security, /uses: \.\/\.github\/action\/test/);
   assert.match(security, /validation-level: full/);
-  assert.match(workflow, /Install FFmpeg fixture toolchain/);
+  assert.match(workflow, /uses: \.\/\.github\/action\/setup-ffmpeg/);
+  const ffmpeg = await readFile(resolve(repository, ".github/action/setup-ffmpeg/action.yml"), "utf8");
+  assert.match(ffmpeg, /apt-get install .* ffmpeg/);
   const manifest = await loadTestSuiteManifest(repository);
   const fast = selectTestFiles(manifest, "fast");
   const deepOnly = ["tests/workflows/basic-editing/finalcut-mcp.test.ts", "tests/workflows/rough-cut/headless-project-mcp.test.ts"];

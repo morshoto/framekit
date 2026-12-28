@@ -105,8 +105,9 @@ try {
   }
   toolResults.push({ name: "project.inspect", status: "unchanged" });
 
+  const approvedName = `${target.name} [Framekit E2E]`;
   const transaction = await previewAndExecuteCanonicalRename(
-    callJson, () => readCanonicalWriteTarget(callJson, approvedTarget), before, clipId, `${target.name} [Framekit E2E]`,
+    callJson, () => readCanonicalWriteTarget(callJson, approvedTarget), before, clipId, approvedName,
   );
   toolResults.push(
     { name: "editor.timeline.edit.preview", status: "passed" },
@@ -131,7 +132,7 @@ try {
     editor: editor.identity,
     capabilities: editor.capabilities,
     project: { id: before.projectId, name: before.projectName, sequenceId: before.timeline.id },
-    target: { occurrenceId: target.id, mediaId: target.mediaId },
+    target: { occurrenceId: target.id, mediaId: target.mediaId, approvedName },
     toolResults,
     editStatus: transaction.status,
     before,

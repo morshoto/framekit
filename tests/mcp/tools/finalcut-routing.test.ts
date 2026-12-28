@@ -40,7 +40,7 @@ class TrackingFcpxmlAdapter extends FcpxmlDocumentAdapter {
   public override async applyTransaction(
     operations: WorkflowOperation[],
     expectedRevision: ContextRevision,
-  ): Promise<void> {
+  ): Promise<ContextRevision> {
     this.applyCalls += 1;
     return super.applyTransaction(operations, expectedRevision);
   }

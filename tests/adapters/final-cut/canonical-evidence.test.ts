@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import test from "node:test";
 import { join } from "node:path";
 import { buildFinalCutCanonicalExportScript } from "../../../adapters/final-cut/typescript/src/canonical.js";
+import { diffSnapshots } from "../../../packages/runtime/src/timeline/snapshot-diff.js";
 import { canonicalSnapshotDigest } from "../../../packages/runtime/src/timeline/snapshot-digest.js";
 import { canonicalEvidenceDigest, hashCanonicalSourceMedia, sanitizeCanonicalEvidence, sanitizeCanonicalReadEvidence } from "../../../scripts/final-cut-evidence.mjs";
 import { loadNativeEditingManifest, summarizeHeadedEvidence } from "../../../scripts/release/gate/native-editing.js";
@@ -149,7 +150,7 @@ test("canonical headed evidence keeps mutation proof while omitting private snap
         modifiedCount: 1,
         modifiedItemIds: ["final-cut:occurrence:one"],
         durationDelta: 0,
-        affectedRangeCount: 0,
+        affectedRangeCount: 1,
       },
     },
     restoration: {
@@ -454,7 +455,7 @@ const rawRun = {
     name: "Framekit Canonical E2E",
     sequenceId: "final-cut:sequence:disposable",
   },
-  target: { occurrenceId: "final-cut:occurrence:one", mediaId: "final-cut:media:one" },
+  target: { occurrenceId: "final-cut:occurrence:one", mediaId: "final-cut:media:one", approvedName: "Interview [Framekit E2E]" },
   toolResults: [
     { name: "editor.inspect", status: "passed" },
     { name: "project.list", status: "passed" },
@@ -475,18 +476,10 @@ const rawRun = {
   before: snapshot("Interview", baseRevision("rev-10", 10, "2026-08-26T10:00:01.000Z")),
   after: snapshot("Interview [Framekit E2E]", baseRevision("rev-11", 11, "2026-08-26T10:00:02.000Z")),
   diff: {
-    from: baseRevision("rev-10", 10, "2026-08-26T10:00:01.000Z"),
-    to: baseRevision("rev-11", 11, "2026-08-26T10:00:02.000Z"),
-    added: [],
-    removed: [],
-    modified: [{
-      type: "ITEM_MODIFIED",
-      itemId: "final-cut:occurrence:one",
-      before: { name: "Interview" },
-      after: { name: "Interview [Framekit E2E]" },
-    }],
-    durationDelta: 0,
-    affectedRanges: [],
+    ...diffSnapshots(
+      snapshot("Interview", baseRevision("rev-10", 10, "2026-08-26T10:00:01.000Z")),
+      snapshot("Interview [Framekit E2E]", baseRevision("rev-11", 11, "2026-08-26T10:00:02.000Z")),
+    ),
     rawDiagnostics: "raw crash dump",
   },
   restored: snapshot("Interview", baseRevision("rev-12", 12, "2026-08-26T10:00:03.000Z")),
@@ -600,7 +593,7 @@ function snapshot(name: string, revision: { id: string; sequence: number; timest
     media: [{
       mediaId: "final-cut:media:one",
       source: "/Users/private/secret-footage.mov",
-      mediaKind: "video",
+      mediaKind: "video" as const,
       duration: 30,
     }],
     revision,
@@ -632,8 +625,30 @@ test("canonical evidence rejects collateral edits and accepts equivalent rationa
     framekitVersion: "0.1.0", finalCutVersion: "10.7.1", gitCommit: "0123456789abcdef0123456789abcdef01234567",
     nodeVersion: "v22.15.0", platform: "darwin", architecture: "arm64", osVersion: "Darwin",
   };
+  for (const corrupt of [
+    (run: typeof rawRun) => { run.target.approvedName = "A different approved edit"; },
+    (run: typeof rawRun) => { Reflect.deleteProperty(run.target, "approvedName"); },
+    (run: typeof rawRun) => { run.diff.from.sequence--; },
+    (run: typeof rawRun) => { run.diff.provenance.sequenceId = "other"; },
+    (run: typeof rawRun) => { run.diff.modified[0]!.after!.name = "different rename"; },
+    (run: typeof rawRun) => { run.diff.modified.push({ type: "ITEM_MODIFIED", itemId: "" }); },
+    (run: typeof rawRun) => { run.diff.affectedRanges[0]!.end++; },
+    (run: typeof rawRun) => { run.diff.affectedRanges.push(structuredClone(run.diff.affectedRanges[0]!)); },
+    (run: typeof rawRun) => { run.diff.changes.length = 0; },
+    (run: typeof rawRun) => { Reflect.deleteProperty(run.diff, "removed"); },
+    (run: typeof rawRun) => { run.diff.playheadChange = { after: { value: "1", timescale: "1" } }; },
+    (run: typeof rawRun) => { run.restored.revision.id = run.before.revision.id; },
+    (run: typeof rawRun) => { run.capabilities.editor.rollback = false; },
+  ]) {
+    const run = structuredClone(rawRun);
+    corrupt(run);
+    assert.throws(() => sanitizeCanonicalEvidence(run, environment), /FINAL_CUT_E2E_EVIDENCE_INCOMPLETE/);
+  }
   const equivalent = structuredClone(rawRun);
   equivalent.after.timeline.clips[0]!.durationTime = { value: "60", timescale: "2" };
+  assert.doesNotThrow(() => sanitizeCanonicalEvidence(equivalent, environment));
+  Object.assign(equivalent.diff, diffSnapshots(equivalent.before, equivalent.after));
+  assert.equal(equivalent.diff.affectedRanges.length, 2);
   assert.doesNotThrow(() => sanitizeCanonicalEvidence(equivalent, environment));
   const trimmed = structuredClone(rawRun);
   trimmed.after.timeline.clips[0]!.duration = 29;

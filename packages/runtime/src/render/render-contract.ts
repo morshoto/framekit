@@ -75,6 +75,8 @@ export interface FramekitRenderProviderResult {
 }
 
 export interface FramekitRenderProvider {
+  /** Optional read-only checks. Absence leaves readiness unknown. */
+  inspectReadiness?(plan: FramekitRenderPlan): Promise<void>;
   readonly id: string;
   readonly version: string;
   capabilities(request: FramekitRenderRequest): FramekitRenderCapabilityReport;

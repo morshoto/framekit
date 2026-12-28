@@ -60,6 +60,12 @@ if [[ "$native_changes" == "true" && "$(uname -s)" == "Darwin" ]]; then
   total_steps=7
 fi
 
+docs_changes=false
+if ! git diff --cached --quiet -- apps/docs; then
+  docs_changes=true
+  total_steps=$((total_steps + 2))
+fi
+
 log_dir="$(mktemp -d "${TMPDIR:-/tmp}/framekit-pre-commit.XXXXXX")"
 cleanup() {
   rm -rf "$log_dir"
@@ -136,6 +142,10 @@ run_step() {
 
 run_step "git configuration" node scripts/check-git-config.mjs
 run_step "sanitize staged content" node scripts/check-staged-content.mjs
+if [[ "$docs_changes" == "true" ]]; then
+  run_step "Docs component structure" node scripts/check-docs.mjs --staged-components
+  run_step "Docs component tests" pnpm --filter @framekit/docs run test
+fi
 run_step "build" pnpm run build
 
 test_node_options="--test-reporter=dot"

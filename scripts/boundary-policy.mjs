@@ -9,6 +9,7 @@ const NODE_BUILTINS = new Set(builtinModules.flatMap((name) => [name, `node:${na
 const SOURCE_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"];
 
 export const FRAMEKIT_PACKAGES = [
+  { id: "sdk", name: "@morshoto/framekit-sdk", root: "packages/sdk", manifest: "packages/sdk/package.json" },
   { id: "runtime", name: "@framekit/runtime", root: "packages/runtime", manifest: "packages/runtime/package.json" },
   { id: "headless-application", name: "@framekit/headless-application", root: "packages/headless-application", manifest: "packages/headless-application/package.json" },
   { id: "testkit", name: "@framekit/testkit", root: "packages/testkit", manifest: "packages/testkit/package.json" },
@@ -20,15 +21,17 @@ export const FRAMEKIT_PACKAGES = [
 
 export const FRAMEKIT_BOUNDARY_POLICY = {
   allowedDependencies: {
+    sdk: [],
     runtime: [],
     "headless-application": ["runtime", "final-cut"],
     testkit: ["runtime"],
     "final-cut": ["runtime"],
     "headless-renderer": ["runtime"],
     "mcp-server": ["runtime", "final-cut", "headless-application", "headless-renderer"],
-    cli: ["final-cut", "headless-application"],
+    cli: ["final-cut", "headless-application", "headless-renderer"],
   },
   allowedExternalDependencies: {
+    sdk: [],
     runtime: [],
     "headless-application": [],
     testkit: [],
@@ -47,8 +50,12 @@ export const FRAMEKIT_BOUNDARY_POLICY = {
     allowedModules: [
       "adapters/final-cut/typescript/src/documents.ts",
       "adapters/final-cut/typescript/src/fcpxml.ts",
+      "adapters/final-cut/typescript/src/fcpxml-interchange-subset.ts",
+      "adapters/final-cut/typescript/src/fcpxml-reconciliation.ts",
       "adapters/final-cut/typescript/src/fcpxml-transition-plan.ts",
       "adapters/final-cut/typescript/src/timeline-ir-fcpxml.ts",
+      "adapters/final-cut/typescript/src/destination-fcpxml.ts",
+      "adapters/final-cut/typescript/src/destination-observation.ts",
     ],
   }],
   experimentalModules: [

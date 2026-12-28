@@ -86,7 +86,8 @@ test("read-only experiment runner records artifact and environment evidence with
   assert.match(runner, /createFinalCutLiveAdapter/);
   assert.match(runner, /FcpxmlDocumentAdapter/);
   assert.match(runner, /pgrep/);
-  assert.match(runner, /IOConsoleLocked/);
+  assert.match(runner, /inspectFinalCutConsole/);
+  assert.match(await readFile("adapters/final-cut/typescript/src/library-inspection.ts", "utf8"), /IOConsoleLocked/);
   assert.match(runner, /FRAMEKIT_FINAL_CUT_LIBRARY_PATH/);
   assert.match(runner, /FRAMEKIT_FINAL_CUT_LOG_PATH/);
   assert.doesNotMatch(runner, /\b(?:writeFile|rename|unlink)\b/);

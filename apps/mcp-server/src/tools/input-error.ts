@@ -15,6 +15,12 @@ export function formatInputError(issues: z.core.$ZodIssue[], args: unknown): str
       return "planDigest must be a 64-character lowercase hexadecimal digest";
     }
     const value = path.reduce<unknown>((current, key) => current && typeof current === "object" ? (current as Record<PropertyKey, unknown>)[key] : undefined, args);
+    if (path.length === 1 && path[0] === "timeline" && issue.code === "invalid_type") {
+      const structure = "object with schemaVersion: 1, project: { id, name }, sequence: { id, name, durationTime, frameDuration, occurrences, storyElements, markers, captions }, resources, and revision: { id, sequence, timestamp }";
+      return value === undefined
+        ? `timeline is required (${structure})`
+        : `timeline must be an ${structure}`;
+    }
     if (issue.code === "invalid_type" && value === undefined) return `${field} is required`;
     if (issue.code === "too_small" && issue.origin === "number") {
       return `${field} must be ${issue.inclusive ? "at least" : "greater than"} ${issue.minimum}`;

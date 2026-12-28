@@ -172,6 +172,7 @@ test("routing does not advertise an unsupported whole legacy timeline edit surfa
   assert.equal(route.selectedPath, "none");
   assert.equal(route.reason.code, "HEADLESS_UNAVAILABLE");
   assert.deepEqual(route.missingCapabilities, ["headless.timeline.edit"]);
+  assert.match(route.reason.message, /editType/);
 });
 
 test("routing selects native picture-in-picture only with native placement guarantees", () => {
@@ -1030,3 +1031,8 @@ function textFrom(result: unknown): string {
   if (!first || typeof first.text !== "string") throw new Error("MCP result has no text content");
   return first.text as string;
 }
+
+test("discovery preflights Final Cut before a video rough cut and preserves job identity", () => {
+  assert.match(HEADLESS_FIRST_MCP_INSTRUCTIONS, /editor\.native\.handoff\.readiness[\s\S]*rough-cut\.plan/);
+  assert.match(HEADLESS_FIRST_MCP_INSTRUCTIONS, /artifact\.publish\.status.*jobId.*verified/);
+});
