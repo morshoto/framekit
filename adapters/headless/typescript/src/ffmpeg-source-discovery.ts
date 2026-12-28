@@ -4,7 +4,7 @@ import { delimiter, resolve } from "node:path";
 import { constants } from "node:fs";
 import { access, stat } from "node:fs/promises";
 import { promisify } from "node:util";
-import { verifyLocalMediaSource, visualFrameId, type MediaSourceIdentity } from "@framekit/runtime";
+import { storyboardTickBounds, verifyLocalMediaSource, visualFrameId, type MediaSourceIdentity } from "@framekit/runtime";
 import { scoutScale, selectExpression, selectRepresentatives } from "./visual-sampling.js";
 
 const run = promisify(execFile);
@@ -16,6 +16,8 @@ const imageFilters = "scale=240:160:force_original_aspect_ratio=decrease:force_d
 interface DiscoveryOptions {
   /** First-video-relative seconds. Issue only the displayed frame containing this instant. */
   targetSeconds?: number;
+  /** One complete presentation nearest the middle of a source interval. */
+  targetRange?: Range;
   maxFrames?: number;
   timeoutMs?: number;
   signal?: AbortSignal;
@@ -281,6 +283,18 @@ export async function discoverSourceIntervals(source: MediaSourceIdentity, optio
     }
     let targetIndex = -1;
     if (target !== undefined) while (targetIndex + 1 < starts.length && starts[targetIndex + 1]! * tick <= target) targetIndex++;
+    if (options.targetRange) {
+      if (target !== undefined) throw new Error("INVALID_TARGET: choose a range or a single instant");
+      const bounds = storyboardTickBounds(options.targetRange, metadata.timebase);
+      let distance = Infinity;
+      for (const [index, start] of starts.entries()) {
+        const end = starts[index + 1] ?? metadata.durationTicks;
+        if (start < bounds.start || end > bounds.end) continue;
+        const delta = Math.abs((start - bounds.start) - (bounds.end - end));
+        if (delta < distance) { targetIndex = index; distance = delta; }
+      }
+      if (targetIndex < 0) throw new Error("INVALID_TARGET: no complete frame in source interval");
+    }
     const targetTick = starts[targetIndex];
     if (target !== undefined && targetTick === undefined) throw new Error("INVALID_TARGET: no displayed frame");
     if (targetTick !== undefined) provider.policy = `local-target-v1-${targetTick}`;
