@@ -148,6 +148,14 @@ const briefChoiceSchema = z.discriminatedUnion("kind", [
 const creativeBriefSchema = z.object({
   schemaVersion: z.literal(1), id: z.string().min(1), version: z.number().int().positive(),
   purpose: briefChoiceSchema, audience: briefChoiceSchema,
+  direction: z.object({
+    schemaVersion: z.literal(1), intentId: z.string().min(1),
+    deliveryFormat: z.string().min(1).optional(), emotionalArc: z.array(z.string().min(1)).min(1).optional(),
+    scenes: z.array(z.object({
+      sceneId: z.string().min(1), purpose: z.string().min(1), pacing: z.string().min(1).optional(),
+      minSeconds: z.number().finite().positive().optional(), requires: z.array(z.string().min(1)).optional(),
+    }).strict()).min(1),
+  }).strict().optional(),
   durationSeconds: z.object({ min: z.number().finite(), max: z.number().finite() }).strict(),
   aspectRatio: z.string().min(1), theme: z.string().min(1), visualDirection: z.string().min(1),
   requiredContent: z.array(z.string().min(1)), excludedContent: z.array(z.string().min(1)),
