@@ -324,3 +324,15 @@ test('squash replay preserves intervening edits and rejects extra or missing con
   const missing = commit('before', 'other');
   assert.equal(included(cwd, missing, { base, head, merge: missing }), false);
 });
+
+test('single-frame review rejects substituted pixels and composite storyboards', async () => {
+  const { singleRedStoryboard } = await import('../../../scripts/release/semantic-review.mjs');
+  const image = color => ({ type: 'image', mimeType: 'image/png', data: execFileSync('ffmpeg',
+    ['-v', 'error', '-f', 'lavfi', '-i', 'color=' + color + ':s=64x64', '-frames:v', '1',
+      '-threads', '1', '-f', 'image2pipe', '-vcodec', 'png', '-']).toString('base64') });
+  const red = image('red');
+  assert.equal(singleRedStoryboard([{ kind: 'shot' }], [red]), true);
+  assert.equal(singleRedStoryboard([{ kind: 'shot' }], [image('blue')]), false);
+  assert.equal(singleRedStoryboard([{ kind: 'shot' }, { kind: 'shot' }], [red]), false);
+  assert.equal(singleRedStoryboard([{ kind: 'shot' }], [red, red]), false);
+});
