@@ -52,6 +52,8 @@ export function policyFrom(input: z.output<typeof editorialPolicy>) {
 export const frameReviewSchema = z.object({
   expectedRevision: revisionValueSchema, mediaId: z.string().min(1),
   actions: z.array(z.string().trim().min(1).max(120)).min(1).max(100),
+  scopeMediaIds: z.array(z.string().min(1)).min(1).max(12).optional()
+    .describe("Repeat the visualReview media IDs on submission and replan to exclude unrelated reviewed sources."),
   policy: editorialPolicy.optional().describe("Repeat this cut policy when submitting or replanning. Outer targetSeconds remains a seek."),
   timing: z.array(z.strictObject({ frameId: digest, playbackId: z.uuid(), confirmed: z.literal(true) })).min(1).max(12).optional()
     .describe("On batch replay only, confirm the label holds for the whole sourceMotion local playback after watching it. Sampled stills are insufficient."),
@@ -83,6 +85,10 @@ export const frameReviewSchema = z.object({
     if (input[field] !== undefined && !alternatives.some(key => input[key] !== undefined)) {
       context.addIssue({ code: "custom", path: [field], message: `requires ${alternatives.join(" or ")}` });
     }
+  }
+  if (input.scopeMediaIds && (!input.scopeMediaIds.includes(input.mediaId)
+    || input.additionalMediaIds?.some(id => !input.scopeMediaIds!.includes(id)))) {
+    context.addIssue({ code: "custom", path: ["scopeMediaIds"], message: "include every requested media ID" });
   }
   if (input.policy?.maxShots !== undefined && input.maxShots !== undefined) {
     context.addIssue({ code: "custom", path: ["maxShots"], message: "specify maxShots once" });
@@ -134,12 +140,12 @@ export type ReviewTarget = {
   expectedRevision: VisualRevision;
   targetSeconds?: number;
 };
-export function reviewRequest(target: ReviewTarget, actions: string[], policy?: FrameRequest["policy"]) {
+export function reviewRequest(target: ReviewTarget, actions: string[], policy?: FrameRequest["policy"], scopeMediaIds?: string[]) {
   const { projectId, expectedRevision, mediaId } = target;
   const parsed = frameReviewSchema.shape.actions.safeParse(actions);
   if (!parsed.success) return { nextAction: "Specify up to 100 action labels of at most 120 characters each to request frame review." };
   return { review: { tool: "rough-cut.plan", arguments: { projectId,
-    frameReview: { expectedRevision, mediaId, actions: parsed.data, ...(policy ? { policy } : {}) } } } };
+    frameReview: { expectedRevision, mediaId, actions: parsed.data, ...(scopeMediaIds ? { scopeMediaIds } : {}), ...(policy ? { policy } : {}) } } } };
 }
 
 type VisualRevision = ReturnType<typeof projectSnapshotFromTimelineIr>["revision"];
@@ -207,7 +213,8 @@ export class FrameReviews {
     if (cached && cached.expires > now) return cached.evidence;
     const evidence = await this.host.discover(source, { signal, targetSeconds: target.targetSeconds }).catch(error => {
       signal.throwIfAborted();
-      if (error instanceof Error && error.name === "TimeoutError") {
+      if (error instanceof Error && (error.name === "TimeoutError"
+        || (error.name === "AbortError" && error.cause instanceof Error && error.cause.name === "TimeoutError"))) {
         throw new Error("VISUAL_TIMEOUT: retry with a specific targetSeconds");
       }
       throw error;
@@ -400,7 +407,9 @@ export class FrameReviews {
       }
       if (!this.reviewed.has(scope) && this.reviewed.size >= 32) this.reviewed.delete(this.reviewed.keys().next().value!);
       this.reviewed.set(scope, targets);
-      return { metadata: await this.plan(targets, input, signal), images: [] };
+      const allowed = input.scopeMediaIds;
+      const selected = allowed ? targets.filter(item => allowed.includes(item.mediaId)) : targets;
+      return { metadata: await this.plan(selected, input, signal), images: [] };
     }
     const provider = await this.host.identity?.();
     if (input.additionalMediaIds) {

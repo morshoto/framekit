@@ -3467,7 +3467,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
         if (!understanding.analysis.some(item => item.capability === "visual" && item.outcome === "unconfigured")) return [];
         const { mediaId } = understanding;
         return [{ mediaId, ...reviewRequest({ projectId, mediaId, expectedRevision: timeline.revision }, visualReview.actions,
-          Object.values(policy).some(value => value !== undefined) ? policy : undefined) }];
+          Object.values(policy).some(value => value !== undefined) ? policy : undefined, visualReview.mediaIds) }];
       }) : [];
       return localReviews.length ? { ...result, localReviews } : result;
     });

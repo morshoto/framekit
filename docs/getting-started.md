@@ -856,7 +856,9 @@ The visual analyzer remains unconfigured. An empty indexed visual plan can
 suggest frame review in `nextAction`. Send `rough-cut.plan` a `projectId` and
 `visualReview` with `mediaIds` and requested `actions`, then follow each
 `localReviews[].review` call to inspect the frames. Missing actions remain
-unverified until supported by observations. Use `frameReview.replan` for
+unverified until supported by observations. Repeat the returned
+`scopeMediaIds` on submission and replan to keep other reviewed sources
+out of this proposal. Use `frameReview.replan` for
 those observations, which stay separate from the provider index.
 
 For local source review, use the `analysis[].review` call from a guided preview

@@ -6327,7 +6327,7 @@ for (const agent of [false, true]) {
     assert.match(ordinary.nextAction, /frameReview/);
     const next = review.localReviews[0].review;
     const base = next.arguments.frameReview;
-    assert.deepEqual(base, { expectedRevision: project.timeline.revision, mediaId, actions, policy: { maxShots: 1 } });
+    assert.deepEqual(base, { expectedRevision: project.timeline.revision, mediaId, actions, scopeMediaIds: [mediaId], policy: { maxShots: 1 } });
     const result = await call(next.tool, next.arguments);
     const page = payload(result);
     assert.equal(page.sourceDigest, resource.sourceDigest);
@@ -6376,6 +6376,7 @@ for (const agent of [false, true]) {
       const request = scoped.localReviews[0].review.arguments.frameReview;
       return payload(await call("rough-cut.plan", { projectId, frameReview: { ...request, replan: true } }));
     };
+    assert.equal((await submit({ scopeMediaIds: [other.resource.id], replan: true })).isError, true);
     const unrelated = await scopedPlan([other.resource.id]);
     assert.deepEqual(unrelated.shots, []);
     assert.equal(unrelated.reviewProposal, undefined);
