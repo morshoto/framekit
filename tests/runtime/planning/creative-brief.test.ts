@@ -278,3 +278,32 @@ test("unassigned global events remain visible and legacy briefs derive stable sc
   assert.equal(legacy.scenes[0]?.events[0]?.requirement, "introduction");
   assert.equal(legacy.scenes[0]?.purpose, "introduction");
 });
+
+test("an excluded interval blocks overlapping aliases but allows touching boundaries", () => {
+  const excluded = { ...launch.sourceCoverage[0]!, sourceId: "alias", requirement: "private details",
+    sourceDigest: "sha256:" + "a".repeat(64), start: 26.99, end: 28 };
+  const input = { ...launch, sourceCoverage: [...launch.sourceCoverage, excluded] };
+  const plan = planBriefScenes(input, grid);
+  assert.equal(plan.totalFrames, undefined);
+  assert.equal(plan.scenes[3]!.events[0]!.status, "excluded");
+  assert.deepEqual(plan.missingEvents, ["B"]);
+  excluded.start = 27;
+  assert.equal(planBriefScenes(input, grid).totalFrames, 480);
+});
+
+test("ambiguous and repeated actions never receive reusable budgets", () => {
+  const ambiguous = planBriefScenes({ ...launch, sourceCoverage: [...launch.sourceCoverage, launch.sourceCoverage[0]!] }, grid);
+  assert.equal(ambiguous.conflicts[0]?.kind, "ambiguous");
+  assert.equal(ambiguous.totalFrames, undefined);
+  const repeated = structuredClone(launch);
+  repeated.direction.scenes[1]!.requires.push("R");
+  assert.equal(planBriefScenes(repeated, grid).conflicts[0]?.kind, "duplicate");
+});
+
+test("one event cannot consume another event's only output frame", () => {
+  const input = structuredClone(launch);
+  input.sourceCoverage[0]!.end = 0.01;
+  input.direction.scenes[1]!.requires.push("R");
+  input.direction.scenes.shift();
+  assert.equal(planBriefScenes(input, grid).conflicts[0]?.kind, "coverage");
+});
