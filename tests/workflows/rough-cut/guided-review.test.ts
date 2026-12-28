@@ -1006,3 +1006,60 @@ test("108 batch submissions retain distinct ordered receipts across retries", as
   }
   assert.equal(ids.size, 108);
 });
+
+test("single receipts distinguish repeated action limits from spare takes", async t => {
+  const { review } = await fresh(t);
+  const { pageId, sourceDigest, frames } = await review();
+  for (const { id: frameId, start, end } of frames.slice(0, 2)) {
+    await review({ observation: { pageId, sourceDigest, frameId, start, end, kind: "interpretation",
+      label: "pour", confidence: 0.8 } });
+  }
+  const outcomes = async (actions: string[]) => {
+    const result = await review({ replan: true, actions, policy: { maxShots: 1 } });
+    return result.decisions.map((row: any) => row.decision).sort();
+  };
+  assert.deepEqual(await outcomes(["pour"]), ["redundant", "selected"]);
+  assert.deepEqual(await outcomes(["pour", "pour"]), ["budget", "selected"]);
+});
+
+for (const drift of [false, true]) test(drift ? "saved submission reports stale after evidence drift"
+  : "same frame accepted from distinct samplings is redundant", async t => {
+  const { FrameReviews } = await import("../../../apps/mcp-server/src/frame-review.js");
+  const { HeadlessProjectService } = await import("@framekit/headless-application");
+  const { visualObservationFixture } = await import("@framekit/testkit");
+  const { projectId, dir, base } = await fresh(t);
+  const projects = new HeadlessProjectService({ mediaProbe: new FfmpegMediaMetadataProbe(), directory: join(dir, "state", "projects") });
+  let version = 1;
+  const server = new FrameReviews(projects, {
+    directory: join(dir, "reviews"), sharing: "agent", identity: async () => String(version),
+    async discover(source, { targetSeconds }) {
+      const evidence = visualObservationFixture(source.sourceDigest);
+      evidence.provider.version = JSON.stringify([version, targetSeconds]);
+      return { ...evidence, limitations: [] };
+    },
+  });
+  const signal = new AbortController().signal;
+  const submit = async (targetSeconds: number) => {
+    const request = { ...base, targetSeconds };
+    const page = (await server.review(projectId, request, signal)).metadata;
+    assert.ok("pageId" in page);
+    const { id: frameId, start, end } = page.frames[0]!;
+    if (drift) {
+      const plan = server["plan"].bind(server);
+      server["plan"] = (...args) => { version++; return plan(...args); };
+    }
+    const result = (await server.review(projectId, { ...request, observation: {
+      pageId: page.pageId, sourceDigest: page.sourceDigest, frameId, start, end,
+      kind: "interpretation", label: "pour", confidence: 0.8,
+    } }, signal)).metadata;
+    assert.ok("decisions" in result);
+    assert.equal(result.decisions[0]!.validation, "accepted");
+    if (drift) assert.equal(result.shots.length, 0);
+    return result.decisions[0]!.decision;
+  };
+  if (drift) assert.equal(await submit(1), "stale");
+  else {
+    assert.equal(await submit(1), "selected");
+    assert.equal(await submit(2), "redundant");
+  }
+});
