@@ -61,8 +61,21 @@ function persist(store, epoch) {
 }
 
 function normalize(raw) {
+  if (!Array.isArray(raw)) return null;
   const store = {};
-  for (const { project, rows, order } of raw) {
+  const physical = new Set();
+  for (const entry of raw) {
+    if (!entry || typeof entry !== "object") return null;
+    const { project, rows, order } = entry;
+    if (!["P", "adjacent", "unrelated"].includes(project) || Object.hasOwn(store, project) ||
+        !Array.isArray(rows) || !Array.isArray(order)) return null;
+    const logical = new Set(["order"]);
+    for (const row of rows) {
+      if (!Number.isSafeInteger(row?.rowId) || row.rowId <= 0 || physical.has(row.rowId) ||
+          typeof row.id !== "string" || !row.id || logical.has(row.id) || !row.value) return null;
+      physical.add(row.rowId);
+      logical.add(row.id);
+    }
     const ids = new Map(rows.map(row => [row.rowId, row.id]));
     if (new Set(order).size !== order.length || order.some(key => !ids.has(key))) return null;
     store[project] = { order: order.map(key => ids.get(key)),
@@ -88,15 +101,25 @@ function changes(before, after) {
 }
 
 export function replay(sample, run) {
-  const [start, end] = oracle(sample);
   const raw = { before: persist(sample.before, run * 3), after: persist(sample.after, run * 3 + 1) };
+  const restored = normalize(raw.after);
+  raw.reopened = restored && persist(restored, run * 3 + 2);
+  const fingerprints = Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, v && hash(v)]));
+  return verify(sample, { raw, fingerprints });
+}
+
+// Recompute verdicts from serialized evidence. Never trust saved summaries.
+export function verify(sample, { raw, fingerprints }) {
+  const [start, end] = oracle(sample);
+  const expected = changes(start, end);
+  const unknown = { status: "unknown", raw, fingerprints, expected, observed: null };
+  for (const phase of ["before", "after", "reopened"]) {
+    if (!raw?.[phase] || fingerprints?.[phase] !== hash(raw[phase])) return unknown;
+  }
   const before = normalize(raw.before);
   const after = normalize(raw.after);
-  raw.reopened = after && persist(after, run * 3 + 2);
-  const reopened = raw.reopened && normalize(raw.reopened);
-  const fingerprints = Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, v && hash(v)]));
-  const expected = changes(start, end);
-  if (!before || !after || !reopened) return { status: "unknown", raw, fingerprints, expected, observed: null };
+  const reopened = normalize(raw.reopened);
+  if (!before || !after || !reopened) return unknown;
   const observed = changes(before, after);
   const reopenChanges = changes(after, reopened);
   const collateral = [...new Set([...observed, ...reopenChanges].map(c => c.project).filter(p => p !== "P"))];
@@ -104,8 +127,7 @@ export function replay(sample, run) {
   return { status: match ? "match" : "mismatch", expected, observed, reopenChanges, collateral, fingerprints, raw };
 }
 
-function controls(samples) {
-  const base = samples.find(s => s.id === "E04");
+function controls(base) {
   const faults = {
     adjacent: s => { s.after.adjacent.order = []; },
     unrelated: s => { s.after.unrelated.u.source[0]++; },
@@ -117,8 +139,7 @@ function controls(samples) {
   return Object.entries(faults).map(([fault, inject]) => {
     const sample = structuredClone(base);
     inject(sample);
-    const { status, observed, collateral, fingerprints } = replay(sample, 1);
-    return { fault, fixtureId: sample.fixtureId, id: sample.id, status, observed, collateral, fingerprints };
+    return { fault, fixtureId: sample.fixtureId, id: sample.id, ...replay(sample, 1) };
   });
 }
 
@@ -135,7 +156,7 @@ export function matrix() {
     baselineRevision: "8eff9ce1e064229c6f057580ce750176e467da98",
     confounders: ["rowId", "timestamp", "cache"], canonical: false, native: "BLOCKED",
     unknowns: ["native field meanings", "editor freshness", "real Undo persistence", "transition handles"],
-    cases, controls: controls(samples),
+    cases, controls: samples.filter(s => s.id === "E04").flatMap(controls),
   };
 }
 
