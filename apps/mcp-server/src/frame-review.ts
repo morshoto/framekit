@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod/v4";
 import { revisionValueSchema } from "./revision-schema.js";
 import { isDeepStrictEqual } from "node:util";
-import { selectObservedTakes, observationActions, VisualObservationService, validateVisualDiscovery, verifyLocalMediaSource, type RoughCutPlan, type MediaSourceIdentity, type VisualDiscovery } from "@framekit/runtime";
+import { selectObservedTakes, observationActions, VisualObservationService, validateVisualDiscovery, verifyLocalMediaSource, type VisualObservation, type ObservationDecision, type RoughCutPlan, type MediaSourceIdentity, type VisualDiscovery } from "@framekit/runtime";
 import type { HeadlessProjectWorkflow } from "@framekit/headless-application";
 import { projectSnapshotFromTimelineIr } from "./headless-project-snapshot.js";
 
@@ -491,11 +491,13 @@ export class FrameReviews {
     const seen = new Set<string>();
     const candidates: Awaited<ReturnType<VisualObservationService["plan"]>>["shots"] = [];
     const observations = batch?.observations ?? [];
+    const seeks = new Map<VisualObservation, number | undefined>();
     let reviewRequired = false;
     for (const target of batch ? [] : targets) {
       const result = await this.service(target, signal).plan(actions);
       reviewRequired ||= result.reviewRequired;
       observations.push(...result.observations);
+      for (const row of result.observations) seeks.set(row, target.targetSeconds);
       for (const shot of result.shots) {
         const key = JSON.stringify([target.mediaId, shot.observation.frameId]);
         if (!seen.has(key)) candidates.push(shot);
@@ -539,9 +541,30 @@ export class FrameReviews {
     if (reviewRequired) warnings.push(recovery);
     const diagnostics = batch && { batchId: batch.batchId, mediaId: batch.mediaId,
       sourceDigest: batch.sourceDigest, decisions: batch.decisions };
-    const surroundingReview = batch?.decisions.flatMap(item => {
+    // A single submission plans against accumulated history. Only its issued
+    // page and frame belong to this response. A replan can revisit all rows.
+    const submitted = input.observation;
+    const reviewed = submitted ? observations.filter(row =>
+      row.pageId === submitted.pageId && row.frameId === submitted.frameId) : observations;
+    if (submitted && reviewed.length !== 1) throw new Error("VISUAL_STALE: review the changed evidence again");
+    const decisions = batch?.decisions ?? reviewed.map(row => {
+      const { pageId, frameId, mediaId, sourceDigest } = row;
+      const id = "sha256:" + createHash("sha256").update(JSON.stringify([pageId, frameId])).digest("hex");
+      let decision: ObservationDecision;
+      if (row.kind === "unknown" || !row.confidence) decision = "insufficient_context";
+      else if (shots.some(shot => shot.observation === row)) decision = "selected";
+      else if (!candidates.some(shot => shot.observation === row)
+        || (selected && !selected.report.alternatives.some(take => take.frameId === frameId && take.mediaId === mediaId))) {
+        decision = "excluded";
+      } else if (selected && shots.length >= selected.report.policy.maxShots!
+        && !shots.some(shot => shot.observation.label.toLowerCase() === row.label.toLowerCase())) decision = "budget";
+      else decision = "redundant";
+      return { id, frameId, mediaId, sourceDigest, targetSeconds: seeks.get(row), validation: "accepted",
+        decision, nextAction: observationActions[decision], relatedCandidateIds: [frameId] };
+    });
+    const surroundingReview = decisions.flatMap((item, index) => {
       if (item.decision !== "insufficient_context" && item.decision !== "selected") return [];
-      const frame = observations.find(row => row.frameId === item.frameId)!;
+      const frame = batch ? observations.find(row => row.frameId === item.frameId)! : reviewed[index]!;
       const centerSeconds = item.targetSeconds ?? frame.start * Number(frame.timebase.value) / Number(frame.timebase.timescale);
       return [{ id: item.id, requires: "rough-cut.plan.sourceMotion", tool: "rough-cut.plan", arguments: { projectId, sourceMotion: {
         expectedRevision: revision, mediaId: frame.mediaId, centerSeconds, radiusSeconds: 0.5,
@@ -557,7 +580,8 @@ export class FrameReviews {
       this.proposals.set(reviewProposal, { projectId, sequenceId: timeline.sequence.id, plan, expires: (this.host.now?.() ?? Date.now()) + 900_000 });
     }
     return { ...selected?.report, revision, observations, missingActions, warnings, reviewedDurationSeconds, reviewProposal,
-      ...diagnostics, surroundingReview,
+      ...diagnostics, decisions, surroundingReview,
+      ...(submitted ? { mediaId: input.mediaId, sourceDigest: submitted.sourceDigest } : {}),
       shots: shots.map(({ range, confidence, observation }) => ({ range, confidence, observation })),
       nextAction: reviewRequired ? recovery : reviewProposal ? "Preview reviewProposal with render parameters. No edit is approved."
         : "No confident matching frame. Review further pages, resample targetSeconds or change actions." };
