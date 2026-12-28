@@ -11,6 +11,18 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
 async function fresh(t: TestContext, sharing = "agent", external = false, brief = "pour", count?: number | "vfr", multiple = false) {
+  const { dir, source, call, client, restart } = await freshSession(t, sharing, external, count, multiple);
+  const guided = { name: "Silent", brief, sources: [source], fps: 10, width: 96, height: 64,
+    videoPath: join(dir, "cut.mp4"), xmlPath: join(dir, "cut.fcpxml") };
+  const preview = await call("headless.rough-cut.preview", { guided });
+  const { projectId, plan } = preview;
+  const base = { expectedRevision: plan.revision, mediaId: plan.shots[0].sourceIdentity.mediaId, actions: ["pour", "serve"] };
+  const review = (fields: Record<string, unknown> = {}) =>
+    call("rough-cut.plan", { projectId, frameReview: { ...base, ...fields } });
+  return { preview, review, source, dir, call, projectId, base, client, restart };
+}
+
+async function freshSession(t: TestContext, sharing = "agent", external = false, count?: number | "vfr", multiple = false) {
   const dir = await mkdtemp(join(tmpdir(), "guided-review-"));
   t.after(() => rm(dir, { force: true, recursive: true }));
   const source = join(dir, count === "vfr" ? "unrelated.mkv" : "unrelated.mp4");
@@ -53,14 +65,7 @@ exec "${process.env.FFMPEG_BIN || "ffmpeg"}" "$@"
     if (result.isError) throw new Error(first?.text);
     return { ...JSON.parse(first!.text!), images };
   };
-  const guided = { name: "Silent", brief, sources: [source], fps: 10, width: 96, height: 64,
-    videoPath: join(dir, "cut.mp4"), xmlPath: join(dir, "cut.fcpxml") };
-  const preview = await call("headless.rough-cut.preview", { guided });
-  const { projectId, plan } = preview;
-  const base = { expectedRevision: plan.revision, mediaId: plan.shots[0].sourceIdentity.mediaId, actions: ["pour", "serve"] };
-  const review = (fields: Record<string, unknown> = {}) =>
-    call("rough-cut.plan", { projectId, frameReview: { ...base, ...fields } });
-  return { preview, review, source, dir, call, projectId, base, client, restart };
+  return { dir, source, call, client, restart };
 }
 
 test("installed discovery separates the running build, images, signals and semantic providers", async t => {
@@ -1118,7 +1123,7 @@ for (const drift of [false, true]) test(drift ? "saved submission reports stale 
 });
 
 for (const shuffled of [false, true]) test(`grounded first proposal on ${shuffled ? "shuffled" : "continuous"} footage`, async t => {
-  const { call, dir } = await fresh(t);
+  const { call, dir } = await freshSession(t);
   // Public color events: two red pulses, a green hold and a forbidden blue tail.
   const sources: string[] = [];
   for (const colors of shuffled ? [["red", "blue"], ["red", "lime", "lime"]] : [["red", "lime", "lime", "red", "blue"]]) {
@@ -1138,7 +1143,7 @@ for (const shuffled of [false, true]) test(`grounded first proposal on ${shuffle
   const scopeMediaIds = analysis.map((item: any) => item.mediaId);
   const review = (index: number, fields: object) => call("rough-cut.plan", { projectId,
     frameReview: { ...analysis[index].review.arguments.frameReview, scopeMediaIds, ...fields } });
-  const timing = [];
+  const timing: { frameId: string; playbackId: string; confirmed: true }[] = [];
   const stages = [first.plan.shots.length];
   for (const [source, center, label, channel] of [
     [shuffled ? 1 : 0, 0.5, "pulse", 0], [shuffled ? 1 : 0, 2, "hold", 1],
@@ -1170,6 +1175,18 @@ for (const shuffled of [false, true]) test(`grounded first proposal on ${shuffle
   assert.ok(sparse.reviewedDurationSeconds < 0.31);
   const timed = await review(0, { replan: true, timing });
   assert.equal(timed.durationMet, true);
+  const spans: { mediaId: string; start: number; end: number }[] = timed.shots.map((shot: any) => ({ mediaId: shot.observation.mediaId,
+    start: shot.range.start, end: shot.range.end }));
+  const contiguous: typeof spans = [];
+  for (const span of spans) {
+    const previous = contiguous.at(-1);
+    if (previous && previous.mediaId === span.mediaId && previous.end === span.start) previous.end = span.end;
+    else contiguous.push({ ...span });
+  }
+  t.diagnostic(JSON.stringify({ raw: spans.length, contiguous: contiguous.length, seconds: timed.reviewedDurationSeconds }));
+  assert.deepEqual(contiguous, shuffled
+    ? [{ mediaId: scopeMediaIds[1], start: 0, end: 3 }, { mediaId: scopeMediaIds[0], start: 0, end: 1 }]
+    : [{ mediaId: scopeMediaIds[0], start: 0, end: 4 }]);
   assert.deepEqual(timed.shots.map((shot: any) => shot.observation.label), ["pulse", "hold", "pulse"]);
   assert.deepEqual(timed.shots.map((shot: any) => shot.range.end - shot.range.start), [1, 2, 1]);
   assert.deepEqual(timed.actionCoverage.map((row: any) => row.status), ["supported", "supported", "supported"]);
