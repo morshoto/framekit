@@ -143,6 +143,8 @@ export type ReviewTarget = {
   expectedRevision: VisualRevision;
   targetSeconds?: number;
 };
+export const submissionGuide = "Use observations for one batch from one source. Use single observation submissions from the start for cumulative plans across batches or multiple sources, then replan with the same scopeMediaIds.";
+
 export function reviewRequest(target: ReviewTarget, actions: string[], policy?: FrameRequest["policy"], scopeMediaIds?: string[]) {
   const { projectId, expectedRevision, mediaId } = target;
   const parsed = frameReviewSchema.shape.actions.safeParse(actions);
@@ -201,7 +203,7 @@ export class FrameReviews {
       return { provider: "ffmpeg", status, sourceDigest, coverage, timebase, limitations,
         candidates: evidence.frames.length, sharing: this.host.sharing,
         nextAction: evidence.frames.length
-          ? "Start with rough-cut.plan frameReview indexOnly=true (compactReview when provided). Request up to 12 positions per source, inspect images, then submit observations together. Record unknown if unsure."
+          ? "Start with rough-cut.plan frameReview indexOnly=true (compactReview when provided). Request up to 12 positions per source, inspect images and record unknown if unsure. " + submissionGuide
           : "Check the video stream and FFmpeg, then request a specific frameReview targetSeconds." };
     } catch (error) {
       signal.throwIfAborted();
@@ -240,7 +242,7 @@ export class FrameReviews {
     }
     return evidence;
   }
-  private readonly pageReceipts = new Map<string, string>();
+  private readonly pageReceipts = new Map<string, Promise<string>>();
   private readonly pages = new Map<string, { key: string; offset: number; expires: number }>();
   private readonly proposals = new Map<string, { projectId: string; sequenceId: string; plan: RoughCutPlan; expires: number }>();
   private readonly reviewed = new Map<string, ReviewTarget[]>();
@@ -286,7 +288,7 @@ export class FrameReviews {
     const metadata = { indexId: key, mediaId: target.mediaId, sourceDigest: evidence.sourceDigest,
       ...evidence.metadata, provider: evidence.provider, coverage: evidence.coverage, status: evidence.status,
       limitations: evidence.limitations, offset, total: rows.length, candidates, sharing: this.host.sharing,
-      nextAction: rows.length ? "Choose up to 12 distinct positions with candidateId and indexId or targetSeconds. Omit indexOnly and cursor. Inspect images before submitting observations together. Follow nextCursor only for unseen candidates. Stop at the end."
+      nextAction: rows.length ? "Choose up to 12 distinct positions with candidateId and indexId or targetSeconds. Omit indexOnly and cursor. Inspect images. Follow nextCursor only for unseen candidates. Stop at the end. " + submissionGuide
         : "No frames available. Check FFmpeg and the registered video or try targetSeconds." };
     while (Buffer.byteLength(JSON.stringify(metadata)) + 64 > budget) {
       if (candidates.length <= 1) return undefined;
@@ -391,7 +393,7 @@ export class FrameReviews {
       nextAction: !delivered ? "Stop. Follow each failed seek's nextAction before requesting more evidence."
         : (delivery === "mcp-images" ? "Inspect images by imageIndex. If unsupported, use supportsImages=false."
           : "Inspect localFile under visual-reviews in the state directory.")
-        + " Submit observations together with exact frame bounds and original seek.targetSeconds when present. Skip failures and already reviewed frames." }, images };
+        + " " + submissionGuide + " Copy exact frame bounds and original seek.targetSeconds when present. Skip failures and already reviewed frames." }, images };
   }
 
   async review(projectId: string, input: FrameRequest, signal: AbortSignal) {
@@ -506,7 +508,7 @@ export class FrameReviews {
     return { metadata: { ...page, offset, nextCursor, targetSeconds, limitations: evidence.limitations,
       frames: page.frames.map(({ data: _data, ...frame }) => frame),
       nextAction: (page.reused ? "Already issued. Use nextCursor only for unseen frames. Do not resubmit reviewed frames. " : "")
-        + (images.length ? "Review these images in frame order. Submit observations together with exact frame bounds. Use indexOnly for broader discovery."
+        + (images.length ? "Review these images in frame order. Copy exact frame bounds. Use indexOnly for broader discovery. " + submissionGuide
         : "Inspect localFile under the state directory's visual-reviews folder. Record unknown when unsure.")
         + (targetSeconds === undefined ? "" : " Repeat the original targetSeconds with observation or cursor. If stale, request a fresh page.") }, images };
   }
