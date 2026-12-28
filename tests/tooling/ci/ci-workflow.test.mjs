@@ -108,6 +108,8 @@ test('deterministic PR coverage reports package branches even when tests fail', 
   assert.ok(tests.env.NODE_V8_COVERAGE.endsWith('/artifacts/test-results/v8'));
   const report = command(steps, 'pnpm run coverage:report');
   assert.equal(report.if, "${{ always() && inputs.validation-level != 'fast' }}");
+  assert.equal(report.env.NODE_OPTIONS, '--max-old-space-size=6144');
+  assert.equal(tests.env.NODE_OPTIONS, undefined);
   assert.ok(report.env.FRAMEKIT_COVERAGE_TEST_OUTCOME.includes('steps.deterministic-tests.outcome'));
 });
 
@@ -192,10 +194,4 @@ test('release dependency setup targets the selected checkout and only deploy con
     assert.equal(setup.with['working-directory'] ?? '.', id === 'verify-provenance' ? '.' : 'candidate');
     assert.equal(setup.with['registry-url'], id === 'deploy' ? 'https://registry.npmjs.org' : undefined);
   }
-});
-
-test('only the coverage merge needs more than the default Node heap', () => {
-  const steps = action('test');
-  assert.equal(command(steps, 'pnpm run coverage:report').env.NODE_OPTIONS, '--max-old-space-size=6144');
-  assert.equal(command(steps, 'pnpm run test').env.NODE_OPTIONS, undefined);
 });
