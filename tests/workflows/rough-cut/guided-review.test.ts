@@ -1197,7 +1197,22 @@ test("missing actions request bounded review without recognizing excluded conten
   assert.deepEqual(result.actionCoverage.map((row: any) => row.status), ["ambiguous", "excluded", "missing"]);
   assert.equal(result.durationMet, false);
   assert.deepEqual(result.contextReview.actions, ["finish"]);
+  assert.deepEqual(result.contextReview.arguments.frameReview.actions, ["pour", "reset", "finish"]);
   const index = await call(result.contextReview.tool, result.contextReview.arguments);
   assert.ok(index.candidates.length > 0 && index.candidates.length <= 240);
   assert.equal(result.surroundingReview[0].arguments.sourceMotion.radiusSeconds, 0.5);
+});
+
+test("default frame planning keeps the entire brief when seeking missing context", async t => {
+  const { preview, review } = await fresh(t);
+  assert.equal(preview.verifiedContent, false);
+  assert.deepEqual(preview.actionCoverage, [{ action: "pour", status: "missing" }]);
+  const page = await review();
+  const { id: frameId, start, end } = page.frames[0];
+  const result = await review({ observation: { pageId: page.pageId, sourceDigest: page.sourceDigest,
+    frameId, start, end, kind: "interpretation", label: "pour", confidence: 0.8 } });
+  assert.deepEqual(result.actionCoverage.map((row: any) => row.status), ["ambiguous", "missing"]);
+  assert.deepEqual(result.contextReview.actions, ["serve"]);
+  assert.deepEqual(result.contextReview.arguments.frameReview.actions, ["pour", "serve"]);
+  assert.equal(result.contextReview.arguments.frameReview.indexOnly, true);
 });
