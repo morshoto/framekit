@@ -260,7 +260,14 @@ export interface HeadlessRoughCutExecutionRequest extends HeadlessRoughCutReques
   planDigest: string;
 }
 
+const VIDEO_SAMPLING = "hold-at-output-pts";
+
 export interface HeadlessRoughCutShotProvenance {
+  conform?: {
+    sourceRate: FramekitRenderParameters["frameRate"];
+    outputRate: FramekitRenderParameters["frameRate"];
+    sampling: typeof VIDEO_SAMPLING;
+  };
   order: number;
   occurrenceId: string;
   mediaId: string;
@@ -300,6 +307,7 @@ export interface HeadlessRoughCutPreview extends ProjectEditPreview {
   storyboard?: StoryboardImage & { planDigest: string; revision: ContextRevision };
   storyboardUnavailable?: string;
   titleFont?: { renderer: { id: string; version: string }; digest: string; face: { family: string; style: string; postscriptName: string } };
+  videoSampling?: typeof VIDEO_SAMPLING;
   outputIntent: {
     sourceAudioPolicy: "preserve-and-mix";
     render: FramekitRenderParameters;
@@ -379,6 +387,7 @@ interface HeadlessRoughCutExecutionRecord {
 }
 
 interface HeadlessRoughCutApprovalRecord {
+  videoSampling?: typeof VIDEO_SAMPLING;
   schemaVersion: 1;
   planDigest: string;
   inputDigest: string;
@@ -814,6 +823,7 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
       });
     }
     const approval = createRoughCutApproval({
+      ...(!preview.after.timeline.sequence.transitions?.length ? { videoSampling: VIDEO_SAMPLING } : {}),
       inputDigest: prepared.inputDigest,
       projectId: request.projectId,
       sequenceId: request.sequenceId,
@@ -848,6 +858,7 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
       ...preview,
       plan: structuredClone(request.plan),
       planDigest: approval.planDigest,
+      ...(approval.videoSampling ? { videoSampling: approval.videoSampling } : {}),
       provenance: prepared.provenance,
       ...(titleFont ? { titleFont } : {}),
       ...(storyboard ? { storyboard: { ...storyboard, planDigest: approval.planDigest, revision: preview.after.timeline.revision } } : {}),
@@ -900,7 +911,8 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
         basicTitleFont: { ...approval.titleFont.face, digest: approval.titleFont.digest },
       });
     }
-    if (!sameRevision(preview.after.timeline.revision, approval.canonicalRevision)
+    if (approval.videoSampling !== (preview.after.timeline.sequence.transitions?.length ? undefined : VIDEO_SAMPLING)
+      || !sameRevision(preview.after.timeline.revision, approval.canonicalRevision)
       || fcpxml?.digest !== approval.artifactDigest) {
       throw new Error("HEADLESS_ROUGH_CUT_PLAN_MISMATCH: replayed preview differs from the approved revision or FCPXML digest");
     }
@@ -984,6 +996,7 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
       after: committed.after,
       plan: structuredClone(request.plan),
       planDigest: approval.planDigest,
+      ...(approval.videoSampling ? { videoSampling: approval.videoSampling } : {}),
       provenance: prepared.provenance,
       ...(approval.titleFont ? { titleFont: approval.titleFont } : {}),
       outputIntent: prepared.outputIntent,
@@ -1423,6 +1436,7 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
     if (!request.plan.shots.length) throw new Error("HEADLESS_ROUGH_CUT_EMPTY_PLAN: rough-cut plan must contain at least one shot");
     const operations = structuredClone(request.operations ?? []);
     const sourceAudioPolicy = request.sourceAudioPolicy ?? "preserve-and-mix";
+    const straightCuts = !project.timeline.sequence.transitions?.length && !operations.some(op => op.type === "add-transition");
     const outputIntent = {
       sourceAudioPolicy,
       render: structuredClone(request.render),
@@ -1456,6 +1470,8 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
       assertSourceRange(resource, sourceRange);
       const sourceStartTime = sourceRange.startTime ?? secondsToRational(sourceRange.start);
       const durationTime = sourceRange.durationTime ?? secondsToRational(sourceRange.end - sourceRange.start);
+      const sourceRate = resource.metadata?.streams.find(stream => stream.kind === "video")?.frameRate;
+      const outputRate = request.render.frameRate;
       const appendToPrimaryStoryline = hasPrimaryStoryContent || planOperations.length > 0;
       planOperations.push({
         type: "insert-occurrence",
@@ -1478,6 +1494,9 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
         mediaId: resource.id,
         sourceIdentity: structuredClone(shot.sourceIdentity),
         sourceRange: structuredClone(sourceRange),
+        ...(straightCuts && sourceRate && compareRationalTimes(sourceRate, outputRate) !== 0 ? {
+          conform: { sourceRate: structuredClone(sourceRate), outputRate: structuredClone(outputRate), sampling: VIDEO_SAMPLING },
+        } : {}),
         confidence: shot.confidence,
         matchedProperties: [...shot.matchedProperties],
         rationale: shot.rationale,
@@ -1526,6 +1545,18 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
       ...rawPreview,
       after: { ...rawPreview.after, timeline: canonicalTimeline },
     };
+    // Check the final placements after append and any extra edit operations.
+    // A source in-point never has to land on either delivery grid.
+    const sequence = canonicalTimeline.sequence;
+    const rate = request.render.frameRate;
+    const outputUnit = { value: rate.timescale, timescale: rate.value };
+    for (const clip of sequence.occurrences.filter(item => item.track === 0)) {
+      for (const [clock, unit] of [["sequence", sequence.frameDuration], ["output", outputUnit]] as const) {
+        if ([clip.startTime, clip.durationTime].some(time => compareRationalTimes(time, nearestFrameTime(time, unit)) !== 0)) {
+          throw new Error(`HEADLESS_ROUGH_CUT_RANGE_INVALID: ${clip.id} must start and end on whole ${clock} frames (${unit.value}/${unit.timescale}s each). Choose a representable duration and preview again.`);
+        }
+      }
+    }
     await this.verifyDissolveMetadata(canonicalTimeline);
     const fcpxml = request.fcpxml ? compileTimelineIrToFcpxml(canonicalTimeline, {
       target: request.fcpxml.target,
@@ -1652,29 +1683,17 @@ function alignInferredRoughCutRange(
   const sourceFrameDuration = { value: frameRate.timescale, timescale: frameRate.value };
   const lower = range.startTime ?? secondsToRational(range.start);
   let startTime = nearestFrameTime(lower, sourceFrameDuration);
-  // Both the canonical source start and the FCPXML sequence-grid start must be inside the observation.
   if (visual && rationalSeconds(startTime) < range.start) startTime = addRationalTimes(startTime, sourceFrameDuration);
-  let exportedStartTime = nearestFrameTime(startTime, sequenceFrameDuration);
-  if (visual && rationalSeconds(exportedStartTime) < range.start) {
-    const nextExport = addRationalTimes(exportedStartTime, sequenceFrameDuration);
-    startTime = nearestFrameTime(nextExport, sourceFrameDuration);
-    if (rationalSeconds(startTime) < range.start
-      || compareRationalTimes(nearestFrameTime(startTime, sequenceFrameDuration), nextExport) < 0) {
-      startTime = addRationalTimes(startTime, sourceFrameDuration);
-    }
-    exportedStartTime = nearestFrameTime(startTime, sequenceFrameDuration);
-  }
-  const latestStartTime = compareRationalTimes(startTime, exportedStartTime) >= 0 ? startTime : exportedStartTime;
   const upper = range.startTime && range.durationTime
     ? addRationalTimes(range.startTime, range.durationTime) : secondsToRational(range.end);
   const sourceEndTime = visual ? upper : nearestFrameTime(upper, sourceFrameDuration);
-  const available = subtractRationalTimes(sourceEndTime, visual ? latestStartTime : startTime);
+  const available = subtractRationalTimes(sourceEndTime, startTime);
   let durationTime = nearestFrameTime(available, sequenceFrameDuration);
-  if (visual && rationalSeconds(addRationalTimes(latestStartTime, durationTime)) > range.end) {
+  if (visual && rationalSeconds(addRationalTimes(startTime, durationTime)) > range.end) {
     durationTime = subtractRationalTimes(durationTime, sequenceFrameDuration);
   }
   if (resource.metadata?.durationTime !== undefined) {
-    const available = subtractRationalTimes(resource.metadata.durationTime, latestStartTime);
+    const available = subtractRationalTimes(resource.metadata.durationTime, startTime);
     const maxDuration = floorFrameTime(available, sequenceFrameDuration);
     if (compareRationalTimes(durationTime, maxDuration) > 0) durationTime = maxDuration;
   }
