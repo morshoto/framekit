@@ -64,6 +64,6 @@ test("compare XML attribute characters exactly once without custom entities", ()
     .replace(fixture.sourceUrl, "file:///fixture/a&amp;b.mov");
   const compare = (input: string) => compareSecondCut(input, expected, fixture.sourceDigest);
   assert.equal(compare(xml).frames, 680);
-  assert.throws(() => compare(xml.replace("&amp;", "&amp;amp;")), /identity/);
+  assert.throws(() => compare(xml.replace("A &amp;", "A &amp;amp;")), /identity/);
   assert.throws(() => compare('<!DOCTYPE fcpxml [<!ENTITY a "A">]>' + xml), /FIRST_LIGHT/);
 });
