@@ -1,3 +1,5 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -28,7 +30,7 @@ test('checks XML syntax and independently expected digest', async t => {
 
 test('rejects malformed XML and a different root independently of digest', async t => {
   const path = await fixture(t);
-  for (const xml of ['<fcpxml><broken></fcpxml>', '<not-fcpxml/>']) {
+  for (const xml of ['<fcpxml><broken></fcpxml>', '<not-fcpxml/>', '<fcpxml/><fcpxml/>']) {
     await writeFile(path, xml);
     const result = await inspectXml(path, digest(xml));
     assert.equal(result.digestMatches, true);
@@ -59,4 +61,18 @@ test('independent inspection detects changed bytes after a mock callback', async
   await writeFile(output, expected.replace('1.11', '1.10'));
   assert.equal((await inspectXml(output, digest(expected))).digestMatches, false);
   assert.equal((await receiver.get(asset.id)).state, 'observed');
+});
+
+test('rejects a FIFO without waiting for a writer', { skip: process.platform === 'win32' }, async t => {
+  const path = await fixture(t);
+  const run = promisify(execFile);
+  await run('mkfifo', [path]);
+  const probe = `
+    import assert from 'node:assert/strict';
+    import { inspectXml } from './verify.mjs';
+    await assert.rejects(inspectXml(process.argv[1], 'a'.repeat(64)), /invalid output/);
+  `;
+  await run(process.execPath, ['--input-type=module', '-e', probe, path], {
+    cwd: new URL('.', import.meta.url), timeout: 5000, killSignal: 'SIGKILL',
+  });
 });

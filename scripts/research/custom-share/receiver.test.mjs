@@ -103,6 +103,7 @@ test('mock requires each requested output kind before recording observation', as
 
 test('mock rejects malformed requested output kind combinations', async t => {
   const receiver = await createReceiver(await fixture(t));
+  await assert.rejects(receiver.create('Example', Array(1)), /requested kinds/);
   await assert.rejects(receiver.create('Example', []), /requested kinds/);
   await assert.rejects(receiver.create('Example', ['media', 'media']), /requested kinds/);
   await assert.rejects(receiver.create('Example', ['archive']), /requested kinds/);

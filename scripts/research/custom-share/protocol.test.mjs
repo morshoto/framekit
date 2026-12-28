@@ -105,3 +105,11 @@ test('two cached mock sessions can both accept the same callback', async t => {
   assert.equal((await second.event(asset.id, 'location')).baseName, 'Example');
   assert.deepEqual(await (await createProtocol(root)).inspect(asset.id), ['make', 'location']);
 });
+
+test('sparse requests never enter the protocol journal', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'share-sparse-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const protocol = await createProtocol(root);
+  await assert.rejects(protocol.make('Example', ['xml', , 'media']), /requested kinds/);
+  await createProtocol(root);
+});
