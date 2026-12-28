@@ -58,16 +58,32 @@ export function inventory(label) {
 
 const observationKeys = ["metadata", "relationships", "collections"];
 
+const nonempty = value => typeof value === "string" && value.trim().length > 0;
+const count = value => Number.isSafeInteger(value) && value >= 0;
+const range = value => Array.isArray(value) && value.length === 2 &&
+  count(value[0]) && count(value[1]) && value[0] < value[1];
+
+function validObservation(row) {
+  return nonempty(row?.project) && nonempty(row.occurrenceId) && nonempty(row.sourceDigest) &&
+    range(row.source) && range(row.timeline);
+}
+
 function completeEvidence(x, oracle) {
   const fixedKeys = ["provenance", "baselineRevision", "evidence", "scopes",
     "operation", "unknowns", "crossBuildStability"];
   if (!fixedKeys.every(key => equal(x[key], oracle[key]))) return false;
-  if (![x.fcp, x.macOS].every(label => typeof label === "string" && label.trim())) return false;
+  if (![x.fcp, x.macOS].every(nonempty)) return false;
   if (!observationKeys.every(key => Array.isArray(x[key]) && x[key].length)) return false;
 
+  if (!x.metadata.every(row => count(row?.primaryKey) && count(row.collectionId) &&
+      count(row.bytes) && nonempty(row.archive))) return false;
+  if (!x.collections.every(row => count(row?.primaryKey) && count(row.metadataId) &&
+      nonempty(row.type))) return false;
+  if (!x.relationships.every(row => nonempty(row?.fields) && nonempty(row.confidence))) return false;
+
   const schema = x.schema;
-  if (!Array.isArray(schema?.tables) || !schema.tables.length ||
-      !(schema.indexes === null || Array.isArray(schema.indexes)) ||
+  if (!Array.isArray(schema?.tables) || !schema.tables.length || !schema.tables.every(nonempty) ||
+      !(schema.indexes === null || (Array.isArray(schema.indexes) && schema.indexes.every(nonempty))) ||
       !Number.isInteger(schema.cookie) || !Number.isInteger(schema.userVersion)) return false;
 
   return Array.isArray(x.fixtures) && x.fixtures.length === oracle.fixtures.length &&
@@ -77,7 +93,8 @@ function completeEvidence(x, oracle) {
         return false;
       }
       // Only the observed rows may vary. Never trust an edited answer key.
-      return equal({ ...fixture, observed: reference.observed }, reference);
+      return fixture.observed.every(validObservation) &&
+        equal({ ...fixture, observed: reference.observed }, reference);
     });
 }
 
