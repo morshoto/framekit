@@ -5,7 +5,7 @@ import { mkdir, readFile, writeFile, rename, lstat, realpath } from 'node:fs/pro
 import { basename, dirname, extname, join, resolve } from 'node:path';
 
 const validKinds = kinds => Array.isArray(kinds) && kinds.length > 0
-  && new Set(kinds).size === kinds.length && kinds.every(kind => kind === 'xml' || kind === 'media');
+  && new Set(kinds).size === kinds.length && Array.from(kinds).every(kind => kind === 'xml' || kind === 'media');
 
 export async function createReceiver(directory) {
   await mkdir(directory, { recursive: true });

@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
@@ -7,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 const run = promisify(execFile);
-const here = new URL('./sdef-runtime/', import.meta.url).pathname;
+const here = fileURLToPath(new URL('./sdef-runtime/', import.meta.url));
 
 function assertRestartTrace(trace) {
   const makes = trace.split('MOCK MAKE COMMAND INVOKED');
@@ -66,7 +67,7 @@ async function exercise(t, writableName = false, useDelegate = false, fileDelega
   if (writableName) assert.notEqual(selectedSource, source);
   const localSource = join(dir, 'main.swift');
   await writeFile(localSource, selectedSource);
-  await run('xcrun', ['swiftc', localSource, new URL('./SwiftOutputVerifier.swift', import.meta.url).pathname, '-o', binary]);
+  await run('xcrun', ['swiftc', localSource, fileURLToPath(new URL('./SwiftOutputVerifier.swift', import.meta.url)), '-o', binary]);
   assert.equal((await run(binary, ['conversion-control'], { timeout: 5000 })).stdout.trim(), 'unsupported-rejected:command-well-formed');
   const child = spawn(binary, ['listen'], { stdio: ['ignore', 'pipe', 'pipe'], env: testEnv });
   const exited = once(child, 'exit');

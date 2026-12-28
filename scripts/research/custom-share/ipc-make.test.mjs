@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
@@ -8,7 +9,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 
 const run = promisify(execFile);
-const here = new URL('./', import.meta.url).pathname;
+const here = fileURLToPath(new URL('./', import.meta.url));
 
 test('characterizes a synthetic make exchange between test-owned processes', { skip: process.platform !== 'darwin', timeout: 15000 }, async t => {
   const dir = await mkdtemp(join(tmpdir(), 'framekit-share-make-'));

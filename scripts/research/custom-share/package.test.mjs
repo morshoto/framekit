@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -7,7 +8,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 
 const run = promisify(execFile);
-const root = new URL('./swift-app/', import.meta.url).pathname;
+const root = fileURLToPath(new URL('./swift-app/', import.meta.url));
 
 test('research bundle describes a fail-closed scripting endpoint', { skip: process.platform !== 'darwin' }, async t => {
   const temporary = await mkdtemp(join(tmpdir(), 'framekit-share-package-'));
@@ -34,12 +35,12 @@ test('builds a temporary uninstalled bundle without launching it', { skip: proce
   const temporary = await mkdtemp(join(tmpdir(), 'framekit-share-build-'));
   t.after(() => rm(temporary, { recursive: true, force: true }));
   const bundle = join(temporary, 'ShareResearch.app');
-  await run(process.execPath, [new URL('./build-bundle.mjs', import.meta.url).pathname, bundle]);
+  await run(process.execPath, [fileURLToPath(new URL('./build-bundle.mjs', import.meta.url)), bundle]);
   const { stat } = await import('node:fs/promises');
   const binary = join(bundle, 'Contents', 'MacOS', 'ShareResearch');
   assert.ok((await stat(binary)).isFile());
   assert.match((await run('file', ['-b', binary])).stdout, /Mach-O.*executable/);
   await run('plutil', ['-lint', join(bundle, 'Contents', 'Info.plist')]);
   assert.ok((await stat(join(bundle, 'Contents', 'Resources', 'ShareResearch.sdef'))).isFile());
-  await assert.rejects(run(process.execPath, [new URL('./build-bundle.mjs', import.meta.url).pathname, bundle]));
+  await assert.rejects(run(process.execPath, [fileURLToPath(new URL('./build-bundle.mjs', import.meta.url)), bundle]));
 });

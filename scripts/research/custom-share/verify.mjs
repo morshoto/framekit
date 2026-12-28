@@ -8,7 +8,7 @@ export async function inspectXml(path, expectedDigest) {
   if (typeof expectedDigest !== 'string' || !/^[a-f0-9]{64}$/.test(expectedDigest)) throw new Error('invalid expected digest');
   const info = await lstat(path);
   if (info.isSymbolicLink()) throw new Error('symlink output');
-  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  const handle = await open(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
   try {
     const before = await handle.stat();
     if (!before.isFile() || before.size > 16 * 1024 * 1024) throw new Error('invalid output');
@@ -25,7 +25,7 @@ export async function inspectXml(path, expectedDigest) {
     return {
       sha256,
       digestMatches: sha256 === expectedDigest,
-      wellFormedFcpxml: valid && keys.length === 1 && keys[0] === 'fcpxml',
+      wellFormedFcpxml: valid && keys.length === 1 && keys[0] === 'fcpxml' && !Array.isArray(parsed.fcpxml),
       targetVerified: false,
     };
   } finally { await handle.close(); }
