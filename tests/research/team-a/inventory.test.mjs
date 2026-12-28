@@ -1,0 +1,73 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { compare, inventory } from "./inventory.mjs";
+
+const a = inventory("A");
+const b = inventory("B");
+const run = (...args) => JSON.parse(execFileSync(process.execPath,
+  [fileURLToPath(new URL("./inventory.mjs", import.meta.url)), ...args]));
+
+test("publish only fixture DDL and sanitized observations", () => {
+  assert.deepEqual(run("inventory", "A"), a);
+  assert.deepEqual(run("inventory", "B"), b);
+  assert.equal(a.schema.tables.length, 8);
+  assert.match(a.schema.tables.find(sql => sql.startsWith("CREATE TABLE ZCOLLECTION ")), /ZFLAGS INTEGER/);
+  assert.equal(a.schema.indexes, null);
+  assert.deepEqual(a.metadata.map(row => [row.collectionId, row.bytes]), [[4,19282],[3,389]]);
+  assert.deepEqual(a.collections.find(row => row.primaryKey === 65).metadataId, 25);
+  assert.equal(a.metadata.some(row => row.primaryKey === 25), false);
+  assert.deepEqual(a.scopes.map(s => s.kind), ["flexolibrary", "fcpevent", null]);
+  assert.ok(a.scopes.every(s => s.capture === null));
+  assert.equal(a.crossBuildStability, "BLOCKED");
+  assert.doesNotMatch(JSON.stringify(a), /\/Users\/|file:|payload|base64/i);
+});
+
+test("shared silent fixtures have contiguous integer frame ranges and repeated sources", () => {
+  for (const [i, length, frames] of [[0,2,48],[1,9,680]]) {
+    const fixture = a.fixtures[i];
+    assert.equal(fixture.fps, 24);
+    assert.equal(fixture.audio, false);
+    assert.equal(fixture.expected.length, length);
+    assert.deepEqual(fixture.observed, fixture.expected);
+    assert.ok(new Set(fixture.expected.map(r => r.sourceDigest)).size < length);
+    let offset = 0;
+    for (const row of fixture.expected) {
+      const [start,end] = row.source;
+      assert.ok([start,end,...row.timeline].every(Number.isSafeInteger) && end > start);
+      assert.deepEqual(row.timeline, [offset, offset += end-start]);
+    }
+    assert.equal(offset, frames);
+  }
+});
+
+test("diff separates label, layout, semantics and incomplete evidence", () => {
+  assert.deepEqual(run("diff"), {
+    recapture:"UNCHANGED", label:"LABEL_ONLY", layout:"LAYOUT_DIFF",
+    swap:"SEMANTIC_DIFF", trim:"SEMANTIC_DIFF", unknownModel:"BLOCKED_MODEL",
+    staleWal:"BLOCKED_SNAPSHOT",
+  });
+  assert.equal(compare(a,b), "LABEL_ONLY");
+});
+
+for (const [name, change, result] of [
+  ["missing WAL fingerprint", x => delete x.snapshot.wal, "BLOCKED_SNAPSHOT"],
+  ["unknown baseline model", x => x.model = null, "BLOCKED_MODEL"],
+  ["different model", x => x.model = "other", "BLOCKED_MODEL"],
+  ["index drift", x => x.schema.indexes = ["toy"], "LAYOUT_DIFF"],
+  ["missing observation", x => x.fixtures[0].observed = [], "BLOCKED_EVIDENCE"],
+  ["changed oracle and observation", x => {
+    for (const rows of [x.fixtures[1].expected,x.fixtures[1].observed]) rows[0].source = [1,81];
+  }, "BLOCKED_EVIDENCE"],
+  ["same digest range swap", x => {
+    const [p,q] = x.fixtures[0].observed;
+    [p.source,q.source] = [q.source,p.source];
+  }, "SEMANTIC_DIFF"],
+  ["project drift", x => x.fixtures[1].observed[0].project = "Q", "SEMANTIC_DIFF"],
+]) test(name, () => {
+  const changed = structuredClone(b);
+  change(changed);
+  assert.equal(compare(a,changed), result);
+  assert.equal(compare(changed,a), result);
+});
