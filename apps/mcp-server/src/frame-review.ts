@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod/v4";
 import { revisionValueSchema } from "./revision-schema.js";
 import { isDeepStrictEqual } from "node:util";
-import { selectObservedTakes, observationActions, VisualObservationService, validateVisualDiscovery, verifyLocalMediaSource, type VisualObservation, type ObservationDecision, type RoughCutPlan, type MediaSourceIdentity, type VisualDiscovery } from "@framekit/runtime";
+import { describeActionCoverage, selectObservedTakes, observationActions, VisualObservationService, validateVisualDiscovery, verifyLocalMediaSource, type VisualObservation, type ObservationDecision, type RoughCutPlan, type MediaSourceIdentity, type VisualDiscovery } from "@framekit/runtime";
 import type { HeadlessProjectWorkflow } from "@framekit/headless-application";
 import { projectSnapshotFromTimelineIr } from "./headless-project-snapshot.js";
 
@@ -35,7 +35,8 @@ const requirements = [
   ["additionalMediaIds", ["indexOnly"]],
   ["supportsImages", ["positions"]],
   ["batchId", ["replan"]],
-  ["timing", ["batchId"]],
+  ["timing", ["batchId", "scopeMediaIds"]],
+  ["timing", ["replan"]],
   ["maxShots", ["observations", "batchId"]],
 ] as const;
 const labels = z.array(z.string().trim().min(1).max(120)).max(100);
@@ -56,7 +57,7 @@ export const frameReviewSchema = z.object({
     .describe("Repeat the visualReview media IDs on submission and replan to exclude unrelated reviewed sources."),
   policy: editorialPolicy.optional().describe("Repeat this cut policy when submitting or replanning. Outer targetSeconds remains a seek."),
   timing: z.array(z.strictObject({ frameId: digest, playbackId: z.uuid(), confirmed: z.literal(true) })).min(1).max(12).optional()
-    .describe("On batch replay only, confirm the label holds for the whole sourceMotion local playback after watching it. Sampled stills are insufficient."),
+    .describe("On batch replay or scoped replan of individual observations, confirm the label holds for the whole sourceMotion local playback after watching it. Sampled stills are insufficient."),
   additionalMediaIds: z.array(z.string().min(1).max(256)).min(1).max(11).optional()
     .describe("With indexOnly, include these distinct registered videos after mediaId. Repeat the ordered list with cursor. Use each sources entry separately for positions."),
   indexOnly: z.literal(true).optional().describe("List up to 240 candidate measurements without images. Resume with cursor."),
@@ -143,7 +144,7 @@ export type ReviewTarget = {
   expectedRevision: VisualRevision;
   targetSeconds?: number;
 };
-export const submissionGuide = "Use observations for one batch from one source. Use single observation submissions from the start for cumulative plans across batches or multiple sources, then replan with the same scopeMediaIds.";
+export const submissionGuide = "Use observations for one batch from one source. Use single observation submissions from the start for cumulative plans across batches or multiple sources, then replan with the same scopeMediaIds. Confirm timing only after checking the entire matching sourceMotion playback.";
 
 export function reviewRequest(target: ReviewTarget, actions: string[], policy?: FrameRequest["policy"], scopeMediaIds?: string[]) {
   const { projectId, expectedRevision, mediaId } = target;
@@ -540,7 +541,8 @@ export class FrameReviews {
     }
     const windows = (timing ?? []).map(({ playbackId, frameId }, i) => {
       const span = this.playback.get(playbackId);
-      const row = observations.find(item => item.frameId === frameId);
+      const matches = observations.filter(item => item.frameId === frameId);
+      const row = matches.length === 1 ? matches[0] : undefined;
       if (!span || span.expires <= (this.host.now?.() ?? Date.now()) || !row || row.kind !== "interpretation" || !row.confidence
         || timing!.findIndex(item => item.frameId === frameId) !== i || !isDeepStrictEqual(span.target.expectedRevision, revision)
         || span.target.projectId !== projectId || span.target.mediaId !== row.mediaId || span.digest !== row.sourceDigest
@@ -606,6 +608,15 @@ export class FrameReviews {
         expectedRevision: revision, mediaId: frame.mediaId, centerSeconds, radiusSeconds: 0.5,
       } } }];
     });
+    const actionCoverage = selected?.report.actionCoverage ?? describeActionCoverage(actions,
+      shots.map(({ observation }) => ({ ...observation, action: observation.label, uncertain: true })),
+      (batch?.takes ?? candidates).map(({ observation }) => ({ action: observation.label })));
+    const missing = actionCoverage.filter(row => row.status === "missing" || (row.status === "ambiguous" && !row.shotOrder))
+      .map(row => row.action);
+    const reviewPolicy = input.maxShots === undefined ? policy : { ...policy, maxShots: input.maxShots };
+    const contextReview = missing.length ? { actions: missing,
+      ...reviewRequest({ projectId, expectedRevision: revision, mediaId: input.mediaId }, actions, reviewPolicy,
+        input.scopeMediaIds).compactReview } : undefined;
     const reviewProposal = shots.length ? randomUUID() : undefined;
     if (reviewProposal) {
       const plan: RoughCutPlan = { planner: { id: "framekit.rough-cut", version: 1 }, revision,
@@ -615,7 +626,7 @@ export class FrameReviews {
       if (this.proposals.size >= 32) this.proposals.delete(this.proposals.keys().next().value!);
       this.proposals.set(reviewProposal, { projectId, sequenceId: timeline.sequence.id, plan, expires: (this.host.now?.() ?? Date.now()) + 900_000 });
     }
-    return { ...selected?.report, revision, observations, missingActions, warnings, reviewedDurationSeconds, reviewProposal,
+    return { ...selected?.report, actionCoverage, contextReview, revision, observations, missingActions, warnings, reviewedDurationSeconds, reviewProposal,
       ...diagnostics, decisions, surroundingReview,
       ...(saved ? { mediaId: saved.mediaId, sourceDigest: saved.sourceDigest } : {}),
       shots: shots.map(({ range, confidence, observation }) => ({ range, confidence, observation })),
