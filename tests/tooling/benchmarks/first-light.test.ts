@@ -206,3 +206,62 @@ test("destination XML and approval are identical across host collation locales",
     { encoding: "utf8", env: { ...process.env, LANG: locale, LC_ALL: locale } });
   assert.equal(run("en_US.UTF-8"), run("sv_SE.UTF-8"));
 });
+
+import { compareTreatments, treatmentBriefs } from "../../../scripts/benchmarks/first-light-three.js";
+
+// Abstract evaluator labels only. No coffee answer key is part of the fixture.
+const key = {
+  sourceDigest: "a".repeat(64), frames: 7234,
+  roles: [{ start: 0, end: 2400, role: "X" }, { start: 2400, end: 4800, role: "Y" }],
+  forbidden: [{ start: 2000, end: 2200 }],
+  required: { luxury: ["X", "Y"], social: ["Y", "X"], tutorial: ["X", "Y"] },
+};
+const shot = (start: number, frames: number) => ({ start, end: start + frames });
+const cut = (...shots: ReturnType<typeof shot>[]) => ({ sourceDigest: key.sourceDigest, shots });
+const controls = {
+  luxury: cut(shot(0, 288), shot(2400, 576)),
+  social: cut(shot(2400, 144), shot(0, 288)),
+  tutorial: cut(shot(0, 720), shot(2400, 576)),
+};
+
+test("First Light III separates exact duration, order, emphasis and independent verdicts", () => {
+  assert.deepEqual(Object.values(treatmentBriefs).map(b => b.seconds), [[30, 45], [15, 20], [45, 60]]);
+  const report = compareTreatments(key, controls);
+  assert.deepEqual(report.failures, []);
+  assert.deepEqual(report.matches, []);
+  assert.deepEqual(report.unsupported, ["luxury:action-intervals", "social:action-intervals", "tutorial:action-intervals"]);
+  assert.deepEqual(report.measurements.luxury, { frames: 864, runs: 2, signature: [["X", 1, 3], ["Y", 2, 3]] });
+  assert.equal(report.creativeAcceptance, "unassessed");
+});
+
+test("First Light III detects scaled, split and retitled copies even inside timing limits", () => {
+  const social = { ...cut(shot(0, 48), shot(48, 96), shot(2400, 288)), title: "New title" };
+  const report = compareTreatments(key, { ...controls, social });
+  assert.deepEqual(report.matches, [["luxury", "social"]]);
+  assert.deepEqual(report.failures, ["social:order"]);
+});
+
+test("First Light III fails closed on source drift, timing, exclusion and absent actions", () => {
+  for (const [luxury, reason] of [
+    [{ ...controls.luxury, sourceDigest: "b".repeat(64) }, "source"],
+    [cut(shot(0, 143), shot(2400, 576)), "duration"],
+    [cut(shot(1800, 288), shot(2400, 576)), "forbidden"],
+    [cut(shot(0, 864)), "missing"],
+    [cut(shot(5000, 864)), "unmapped"],
+    [cut(shot(7000, 864)), "range"],
+    [cut(shot(0, 0), shot(0, 864)), "range"],
+  ] as const) {
+    assert.ok(compareTreatments(key, { ...controls, luxury }).failures.includes("luxury:" + reason), reason);
+  }
+  assert.throws(() => compareTreatments({ ...key, roles: [...key.roles, key.roles[0]!] }, controls), /annotation/);
+});
+
+test("First Light III requires continuous action evidence, including across split shots", () => {
+  const annotated = { ...key, actions: { luxury: [{ start: 100, end: 200 }] } };
+  const split = cut(shot(0, 150), shot(150, 138), shot(2400, 576));
+  assert.deepEqual(compareTreatments(annotated, { ...controls, luxury: split }).failures, []);
+  for (const luxury of [cut(shot(0, 150), shot(151, 138), shot(2400, 576)),
+    cut(shot(150, 138), shot(0, 150), shot(2400, 576)), cut(shot(300, 288), shot(2400, 576))]) {
+    assert.ok(compareTreatments(annotated, { ...controls, luxury }).failures.includes("luxury:incomplete-action"));
+  }
+});
