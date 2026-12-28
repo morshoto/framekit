@@ -1,3 +1,4 @@
+import { bindScenes, reconcileScenes, type SceneAnnotation } from "./scenes.js";
 import type { ContextRevision } from "../domain/primitives.js";
 import {
   EditingSession,
@@ -20,6 +21,7 @@ export interface ProjectEditCommand {
     sequenceId: string;
   };
   expectedRevision: ContextRevision;
+  annotations?: SceneAnnotation[];
   operations: TimelineIrEditOperation[];
 }
 
@@ -98,6 +100,9 @@ export class ProjectTransactionService {
       throw this.invalid(error);
     }
 
+    if (command.annotations) {
+      applied.after.revision = { id: `ir:${timelineIrDigest(applied.after)}`, sequence: project.timeline.revision.sequence + 1, timestamp: this.clock() };
+    }
     if (applied.after.revision.sequence !== project.timeline.revision.sequence + 1) {
       throw new ProjectTransactionError("PROJECT_EDIT_INVALID", "successful edit did not advance the project revision exactly once", {
         beforeRevision: project.timeline.revision,
@@ -105,13 +110,13 @@ export class ProjectTransactionService {
       });
     }
 
-    const next = structuredClone(project);
-    next.timeline = applied.after;
+    const preview = buildPreview(command, project, applied);
+    const next = preview.after;
     next.metadata.updatedAt = this.clock();
     try {
       const saved = await this.store.save(next, project.timeline.revision);
       return {
-        ...buildPreview(command, project, applied),
+        ...preview,
         after: saved,
         committed: true,
       };
@@ -161,6 +166,8 @@ function buildPreview(
   const after = structuredClone(project);
   before.timeline = result.before;
   after.timeline = result.after;
+  if (command.annotations) after.scenes = bindScenes(after.timeline, command.annotations);
+  else if (project.scenes) after.scenes = reconcileScenes(project, after.timeline, command.operations);
   const diff: ProjectEditDiff = {
     beforeDigest: timelineIrDigest(result.before),
     afterDigest: timelineIrDigest(result.after),
@@ -200,6 +207,9 @@ function validateCommand(command: ProjectEditCommand): void {
   }
   if (!Array.isArray(command.operations)) {
     throw new ProjectTransactionError("PROJECT_EDIT_INVALID", "command operations must be an array");
+  }
+  if (command.annotations !== undefined && (!Array.isArray(command.annotations) || command.operations.length)) {
+    throw new ProjectTransactionError("PROJECT_EDIT_INVALID", "scene annotations require a separate metadata-only edit");
   }
   for (const operation of command.operations as unknown[]) validateOperation(operation);
 }

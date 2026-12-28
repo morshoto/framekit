@@ -1,3 +1,4 @@
+import { validateScenes, type SceneMap } from "./scenes.js";
 import { link as nodeLink, mkdir as nodeMkdir, readFile as nodeReadFile, rename as nodeRename, unlink as nodeUnlink, writeFile as nodeWriteFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -16,6 +17,7 @@ export interface FramekitProjectDocument {
   schemaVersion: typeof FRAMEKIT_PROJECT_SCHEMA_VERSION;
   metadata: FramekitProjectMetadata;
   timeline: TimelineIr;
+  scenes?: SceneMap;
 }
 
 export interface ProjectStore {
@@ -282,6 +284,7 @@ export function validateFramekitProject(project: FramekitProjectDocument): void 
   requireText(project.metadata.createdAt, "metadata.createdAt");
   requireText(project.metadata.updatedAt, "metadata.updatedAt");
   validateTimelineIr(project.timeline);
+  if (project.scenes !== undefined) validateScenes(project.scenes);
 }
 
 function stableJson(value: unknown): string {

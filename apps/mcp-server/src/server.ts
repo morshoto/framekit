@@ -52,6 +52,7 @@ import {
   type TimelineFrameCapture,
   type TimelineIr,
   type TimelineIrEditOperation,
+  planSceneExtension, resolveScenes,
 } from "@framekit/runtime";
 import {
   type BackgroundRenderExportProvider,
@@ -1744,6 +1745,38 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     inputSchema: { projectId: z.string().min(1) },
   }, async ({ projectId }) => sessionResult(() => requireHeadlessProjects().inspect(projectId)));
 
+  const sceneQuery = z.object({
+    role: z.string().min(1).optional(), occurrenceId: z.string().min(1).optional(),
+    at: rationalTimeSchema.optional().describe("Exact timeline time, inclusive start and exclusive end."),
+  }).strict();
+  const sceneTarget = { ...briefTargetSchema, query: sceneQuery };
+  const inspectScenes = async ({ projectId, sequenceId, expectedRevision }: { projectId: string; sequenceId: string; expectedRevision: ContextRevision }) => {
+    const project = await requireHeadlessProjects().open(projectId);
+    if (project.timeline.sequence.id !== sequenceId || !isDeepStrictEqual(project.timeline.revision, expectedRevision)) {
+      throw new Error("SCENE_STALE: inspect the current project and sequence before resolving scenes");
+    }
+    return project;
+  };
+
+  registerValidatedTool(server, "headless.scene.query", {
+    description: "Read narrative annotations for an exact revision. Intersect role, occurrenceId and timeline time. Review all matches, conflicts and stale evidence before choosing one occurrence.",
+    inputSchema: sceneTarget,
+  }, async input => sessionResult(async () => resolveScenes(await inspectScenes(input), input.query)));
+
+  registerValidatedTool(server, "headless.scene.preview", {
+    description: "Preview extending one evidence-backed occurrence in place. Clarify ambiguous results first. Review the exact change and obtain approval before headless.edit.approved-execute.",
+    inputSchema: { ...sceneTarget, extendBy: rationalTimeSchema.describe("Positive additional source duration in seconds.") },
+  }, async input => sessionResult(async () => {
+    const project = await inspectScenes(input);
+    const { selection, operation } = planSceneExtension(project, input.query, input.extendBy);
+    if (!operation) return selection;
+    const preview = await requireHeadlessProjects().previewApprovedEdit(input.projectId, {
+      schemaVersion: 1, expectedRevision: input.expectedRevision, operations: [operation],
+    }, input.sequenceId);
+    if (!isDeepStrictEqual(preview.before, project)) throw new Error("SCENE_STALE: project changed during preview");
+    return { selection, ...preview };
+  }));
+
   registerValidatedTool(server, "headless.brief.create", {
     description: "Create a reviewable creative-brief draft for an exact headless project revision. This does not edit the timeline.",
     inputSchema: { ...briefTargetSchema, brief: creativeBriefSchema },
@@ -1932,11 +1965,19 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       projectId: z.string().min(1),
       sequenceId: z.string().min(1),
       expectedRevision: revisionValueSchema,
+      annotations: z.array(z.object({
+        sceneId: timelineIrTextSchema, occurrenceId: timelineIrTextSchema, role: timelineIrTextSchema,
+        origin: z.enum(["explicit", "inferred", "unknown"]), rationale: timelineIrTextSchema,
+        protected: z.boolean(), evidence: z.array(z.object({
+          ref: timelineIrTextSchema, start: rationalTimeSchema, end: rationalTimeSchema,
+        }).strict()).describe("Observation references and covered source intervals. Empty evidence cannot authorize a scene preview."),
+      }).strict()).optional().describe("Replace all project scene annotations with operations set to []. Use [] to clear annotations. Review provenance before approval."),
       operations: z.array(z.unknown()).describe("Ordered Timeline IR operations. Check each type with editing.route using timeline.edit and editType."),
     },
-  }, async ({ projectId, sequenceId, expectedRevision, operations }) => sessionResult(() => requireHeadlessProjects().previewApprovedEdit(projectId, {
+  }, async ({ projectId, sequenceId, expectedRevision, operations, annotations }) => sessionResult(() => requireHeadlessProjects().previewApprovedEdit(projectId, {
     schemaVersion: 1,
     expectedRevision,
+    ...(annotations ? { annotations } : {}),
     operations: operations as TimelineIrEditOperation[],
   }, sequenceId)));
 
