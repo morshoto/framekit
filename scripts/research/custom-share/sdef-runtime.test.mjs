@@ -9,6 +9,22 @@ import { promisify } from 'node:util';
 const run = promisify(execFile);
 const here = new URL('./sdef-runtime/', import.meta.url).pathname;
 
+function assertRestartTrace(trace) {
+  assert.match(trace, /MOCK MAKE COMMAND INVOKED/);
+  assert.match(trace, /MOCK OPEN HANDLER INVOKED/);
+}
+
+test('restart requires a separate callback reply for the recreated asset', () => {
+  const make = 'MOCK MAKE COMMAND INVOKED\n';
+  const open = 'MOCK OPEN HANDLER INVOKED\n';
+  const first = make + open + 'MOCK OPEN REPLY asset-1\n';
+  const named = 'MOCK OPEN REPLY asset-2\n';
+  assert.throws(() => assertRestartTrace(first + make), assert.AssertionError);
+  assert.throws(() => assertRestartTrace(first + make + open), assert.AssertionError);
+  assert.throws(() => assertRestartTrace(first + named + make + open), assert.AssertionError);
+  assertRestartTrace(first + make + open + named);
+});
+
 function skipTimeout(t, error, reason) {
   assert.match(error.stderr ?? '', /errAETimeout/);
   t.skip(reason);
@@ -136,8 +152,7 @@ async function exercise(t, writableName = false, useDelegate = false, fileDelega
 
             restarted.kill('SIGTERM');
             await restartedExit;
-            assert.match(restartTrace, /MOCK MAKE COMMAND INVOKED/);
-            assert.match(restartTrace, /MOCK OPEN HANDLER INVOKED/);
+            assertRestartTrace(restartTrace);
             t.diagnostic('restarted test app accepted an indistinguishable prior-generation callback');
             const interrupted = spawn(binary, ['listen'], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...testEnv, FRAMEKIT_TEST_PAUSE_AFTER_CLAIM: '1' } });
             const interruptedExit = once(interrupted, 'exit');
