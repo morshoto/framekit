@@ -57,3 +57,13 @@ test("missing, simulated and assisted evidence never count as unattended native 
   assert.throws(() => routeMatrix([trial, trial]), /duplicate/);
   assert.doesNotMatch(JSON.stringify(rows), /fixture|trace|target|job/);
 });
+
+test("compare XML attribute characters exactly once without custom entities", () => {
+  const expected = { ...fixture, event: "A & B", project: 'Cut "II"', sourceUrl: "file:///fixture/a&b.mov" };
+  const xml = document().replace("Fixture Event", "A &amp; B").replace("Fixture Project", "Cut &quot;II&quot;")
+    .replace(fixture.sourceUrl, "file:///fixture/a&amp;b.mov");
+  const compare = (input: string) => compareSecondCut(input, expected, fixture.sourceDigest);
+  assert.equal(compare(xml).frames, 680);
+  assert.throws(() => compare(xml.replace("&amp;", "&amp;amp;")), /identity/);
+  assert.throws(() => compare('<!DOCTYPE fcpxml [<!ENTITY a "A">]>' + xml), /FIRST_LIGHT/);
+});
