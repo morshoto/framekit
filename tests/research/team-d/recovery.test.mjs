@@ -65,3 +65,22 @@ test("unknown inputs cannot choose a path or untested operation", () => {
   assert.throws(() => simulate("micro", "marker", "typo"));
   assert.equal(simulate("micro", "delete").status, "denied");
 });
+
+for (const [fault, failure] of [
+  ["late-alias", "alias"], ["late-hardlink", "shared"], ["late-backup", "backup"],
+  ["late-wal", "sidecars"], ["late-shm", "sidecars"], ["late-journal", "sidecars"],
+]) test("recheck " + fault + " immediately before dispatch", () => {
+  const result = simulate("silent-680", "trim-one-frame", fault);
+  assert.equal(result.status, "denied");
+  assert.equal(result.failure, failure);
+  assert.equal(result.attempts, 0);
+  assert.equal(result.discarded, true);
+  assert.equal(result.originalAfter, result.baselineRevision);
+  assert.deepEqual(result.siblingsAfter, result.siblingsBefore);
+});
+
+test("interrupted copy stops before a complete database exists", () => {
+  const result = simulate("micro", "marker", "interrupted-copy");
+  assert.equal(result.copiedBytes, 128);
+  assert.ok(result.copiedBytes < result.originalBytes);
+});
