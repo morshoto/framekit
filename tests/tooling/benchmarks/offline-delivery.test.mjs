@@ -363,5 +363,12 @@ test('restoring an approved sender journal cannot replay a queued effect', {
     assert.equal(row.effects, 1);
     assert.equal(row.nativeEligible, false);
     assert.equal(row.handback, 'blocked');
+
+    // Control: the same-account fixture cannot fence a writer restoring both files.
+    const control = await recoveryTrial(worker, route, 'rollback-both');
+    assert.deepEqual([control.observation, control.sends, control.effects], ['approved', 2, 2]);
+    assert.ok(control.warnings.includes('duplicate-send'));
+    assert.equal(control.nativeEligible, false);
+    assert.equal(control.handback, 'blocked');
   }
 });
