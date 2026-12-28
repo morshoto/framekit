@@ -6299,8 +6299,14 @@ for (const agent of [false, true]) {
     const call = (name: string, args: Record<string, unknown>) => client.callTool({ name, arguments: args });
     const created = payload(await call("headless.project.create", { timeline: emptyTimeline() }));
     const projectId = created.timeline.project.id;
+    const otherPath = join(dir, "other.mp4");
+    await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-f", "lavfi", "-i",
+      "color=blue:size=320x180:rate=30:duration=2", "-an", "-c:v", "libx264", otherPath]);
+    const other = payload(await call("headless.media.register", {
+      projectId, sourcePath: otherPath, expectedRevision: created.timeline.revision,
+    }));
     const { resource, project } = payload(await call("headless.media.register", {
-      projectId, sourcePath, expectedRevision: created.timeline.revision,
+      projectId, sourcePath, expectedRevision: other.project.timeline.revision,
     }));
     const mediaId = resource.id;
     const analysis = payload(await call("media.understand", { projectId, mediaId }));
@@ -6365,8 +6371,16 @@ for (const agent of [false, true]) {
     assert.equal(preview.plan.shots[0].sourceIdentity.sourceDigest, resource.sourceDigest);
     assert.equal(payload(await call("headless.rough-cut.execute", { approved: false, planDigest: preview.planDigest })).status, "cancelled");
     assert.deepEqual(payload(await call("headless.project.inspect", { projectId })).timeline.revision, project.timeline.revision);
+    const scopedPlan = async (mediaIds: string[]) => {
+      const scoped = payload(await call("rough-cut.plan", { projectId, visualReview: { mediaIds, actions } }));
+      const request = scoped.localReviews[0].review.arguments.frameReview;
+      return payload(await call("rough-cut.plan", { projectId, frameReview: { ...request, replan: true } }));
+    };
+    const unrelated = await scopedPlan([other.resource.id]);
+    assert.deepEqual(unrelated.shots, []);
+    assert.equal(unrelated.reviewProposal, undefined);
+    assert.deepEqual((await scopedPlan([other.resource.id, mediaId])).shots, plan.shots);
     await writeFile(sourcePath, "changed");
     assert.equal((await submit({ replan: true })).isError, true);
   });
 }
-

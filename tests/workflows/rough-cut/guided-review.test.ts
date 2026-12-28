@@ -340,6 +340,23 @@ test("timeouts cannot issue fabricated evidence or become cached successful cove
       error => error instanceof Error && /^VISUAL_TIMEOUT:/.test(error.message) && !/private/.test(error.message));
   }
   assert.equal(calls, 2);
+  const deadline = new DOMException("private-path", "TimeoutError");
+  const wrapped = Object.assign(new Error("private-path", { cause: deadline }), { name: "AbortError" });
+  const controller = new AbortController();
+  let cancel = false;
+  const slow = new FrameReviews(projects, { directory: dir, sharing: "agent",
+    async discover() {
+      if (cancel) controller.abort(new Error("client cancelled"));
+      throw wrapped;
+    } });
+  const target = { projectId, ...base };
+  const unavailable = await slow.discovery(target, controller.signal);
+  assert.equal(unavailable.status, "unavailable");
+  assert.equal(unavailable.code, "VISUAL_TIMEOUT");
+  assert.doesNotMatch(JSON.stringify(unavailable), /private-path/);
+  await assert.rejects(slow.review(projectId, base, controller.signal), /VISUAL_TIMEOUT/);
+  cancel = true;
+  await assert.rejects(slow.discovery(target, controller.signal), /client cancelled/);
 });
 
 test("guided action coverage requires distinct exact visual labels even when speech matches", async t => {
