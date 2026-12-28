@@ -539,3 +539,24 @@ test("streaming scout bounds dense changes and rejects incomplete or excess pixe
   await assert.rejects(selectRepresentatives(bytes(2 * scoutBytes - 1), [0, 1], 2, 480), /incomplete scout/);
   await assert.rejects(selectRepresentatives(bytes(2 * scoutBytes + 1), [0, 1], 2, 480), /excess scout/);
 });
+
+test("storyboard sampling requires a complete presentation inside the half-open source range", async t => {
+  const source = await fixture(t, "testsrc2=s=96x64:r=10:d=2", "-bf", "0", "-vf",
+    "select='lt(n,10)+not(mod(n,2))',setpts=PTS+2/TB", "-fps_mode", "vfr");
+  const sample = (start: number, end: number) => discoverSourceIntervals(source, { targetRange: { start, end }, visualCommand: "" });
+  const result = await sample(1.01, 1.4);
+  const { timebase, startPts } = result.metadata;
+  assert.ok(startPts > 0);
+  assert.deepEqual(result.frames.map(f => [f.start, f.end].map(tick => tick * Number(timebase.value) / Number(timebase.timescale))), [[1.2, 1.4]]);
+  await assert.rejects(sample(1.01, 1.3999999999999997), /INVALID_TARGET/);
+  await assert.rejects(sample(0.11, 0.19), /INVALID_TARGET/);
+  await assert.rejects(sample(2, 3), /INVALID_TARGET/);
+});
+
+test("storyboard source ranges account for audio preceding video", async t => {
+  const source = await fixture(t, hold, "-f", "lavfi", "-i", "anullsrc=d=3", "-vf", "setpts=PTS+1/TB", "-bf", "0", "-fps_mode", "vfr");
+  const sample = (start: number, end: number) => discoverSourceIntervals(source, { targetRange: { start, end }, visualCommand: "" });
+  await assert.rejects(sample(0, 1), /INVALID_TARGET/);
+  const result = await sample(1, 1.1);
+  assert.equal(result.frames[0]?.start, 0);
+});
