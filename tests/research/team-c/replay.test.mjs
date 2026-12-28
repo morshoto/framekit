@@ -72,3 +72,51 @@ test("sanitized matrix includes confounders, negative controls and native limits
   assert.deepEqual(report.confounders, ["rowId", "timestamp", "cache"]);
   assert.doesNotMatch(JSON.stringify(report), /\/Users\/|file:|\.fcpbundle|\/tmp\//);
 });
+
+test("exported JSON can be replayed and every original hash is checked", async () => {
+  const { verify } = await import("./replay.mjs");
+  const saved = JSON.parse(JSON.stringify(replay(trim, 1)));
+  assert.equal(verify(trim, saved).status, "match");
+  for (const phase of ["before", "after", "reopened"]) {
+    const changed = structuredClone(saved);
+    changed.raw[phase][0].cache = "replaced";
+    assert.equal(verify(trim, changed).status, "unknown");
+  }
+});
+
+test("reopen-only collateral remains visible with valid evidence hashes", async () => {
+  const { verify } = await import("./replay.mjs");
+  const saved = replay(trim, 1);
+  saved.raw.reopened.find(p => p.project === "adjacent").rows[0].value.source[0]++;
+  saved.fingerprints.reopened = hash(saved.raw.reopened);
+  const result = verify(trim, saved);
+  assert.equal(result.status, "mismatch");
+  assert.deepEqual(result.collateral, ["adjacent"]);
+  assert.equal(result.reopenChanges.length, 1);
+});
+
+test("duplicate physical or logical identities cannot be collapsed by normalization", async () => {
+  const { verify } = await import("./replay.mjs");
+  for (const corrupt of [
+    raw => raw.push(raw[0]),
+    raw => raw[0].rows.push(raw[0].rows[0]),
+    raw => raw[0].rows.push({ ...raw[0].rows[0], rowId: 999 }),
+    raw => raw[0].rows.push({ ...raw[0].rows[0], id: "alias" }),
+    raw => { raw[0].rows[0].rowId = null; raw[0].order = [null]; },
+    raw => { raw[0].rows = null; },
+  ]) {
+    const saved = replay(trim, 1);
+    corrupt(saved.raw.after);
+    saved.fingerprints.after = hash(saved.raw.after);
+    assert.equal(verify(trim, saved).status, "unknown");
+  }
+});
+
+test("both fixtures have a complete fault matrix and unsupported evidence remains explicit", () => {
+  for (const id of ["micro", "silent-680"]) {
+    const faults = matrix().controls.filter(c => c.fixtureId === id);
+    assert.equal(faults.length, 6);
+    assert.deepEqual(faults.map(c => c.status), ["mismatch", "mismatch", "mismatch", "unknown", "unknown", "mismatch"]);
+    assert.ok(faults.every(c => c.raw && c.expected && c.fingerprints));
+  }
+});
