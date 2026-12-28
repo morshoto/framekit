@@ -755,6 +755,24 @@ sources, refreshes analysis and reports coverage before planning. Supply
 outputs with the user. Without matching analyzed ranges, whole clips are a
 review proposal only. Source audio is preserved.
 
+Before approving straight cuts, compare the requested ranges in `plan.shots`
+with `provenance[].sourceRange`. Both use file-relative seconds, including
+the in-point and excluding the out-point. Inferred ranges use the nearest
+source frames and a whole number of sequence frames (ties round up). Visual
+observations round inward to stay within the evidence. If an explicit duration
+or placement cannot span whole frames on both sequence and output grids,
+choose representable boundaries and preview again.
+
+For mixed rates, `provenance[].conform` shows the source and output rates.
+With `videoSampling` set to `hold-at-output-pts`, each output
+frame shows the source presentation active at the in-point plus the elapsed
+clip time. Some frames can repeat or be skipped. For example, eight frames
+at 24 fps beginning at source frame 1 of a 30 fps clip cover [1/30, 11/30)
+seconds and show frames 1, 2, 3, 4, 6, 7, 8 and 9 (zero-based). FCPXML
+retains the source start of 1/30 second. Each next sequence offset advances
+by the approved duration, here 8/24 second. This describes headless output.
+Final Cut playback requires separate verification.
+
 Follow `next.tool` with `next.arguments` in the same server session. Add
 `approved: true` only after explicit edit approval or `approved: false` to
 cancel. The server keeps the last 32 pending guided previews. A restart,

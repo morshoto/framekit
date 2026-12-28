@@ -67,7 +67,7 @@ export class FfmpegTimelineRenderer implements FramekitRenderProvider {
 
   public constructor(options: FfmpegTimelineRendererOptions = {}) {
     this.ffmpegPath = options.ffmpegPath ?? process.env.FFMPEG_BIN ?? "ffmpeg";
-    this.version = options.version ?? "0.4.0";
+    this.version = options.version ?? "0.5.0";
     this.environment = { ...process.env, ...options.env };
     this.fontFile = resolveFontFile(options.env?.FRAMEKIT_RENDER_FONT ?? process.env.FRAMEKIT_RENDER_FONT);
   }
@@ -477,7 +477,19 @@ function buildFfmpegArguments(
     }
     const videoInput = `[${index}:v]`;
     const videoLabel = `clipv${index}`;
-    filters.push(`${videoInput}trim=start=${formatNumber(sourceStart)}:duration=${formatNumber(duration)},setpts=PTS-STARTPTS,settb=AVTB,fps=${fps},${transformFilter(occurrence, resource!, model.width, model.height)},setsar=1[${videoLabel}]`);
+    const numerator = BigInt(occurrence.durationTime.value) * BigInt(model.frameRate.value);
+    const denominator = BigInt(occurrence.durationTime.timescale) * BigInt(model.frameRate.timescale);
+    // Round each input PTS up to the first output tick that can display it.
+    // Limit in output frames so a partial final source frame cannot leak
+    // across a cut. Keep the decoder time base through fps for exact ties.
+    // Retain the presentation spanning the in-point, including VFR holds.
+    // Trimming first and subtracting STARTPTS would advance to the next frame.
+    const start = occurrence.sourceStartTime;
+    const origin = start ? `round(${start.value}/${start.timescale}/TB)` : "0";
+    const sampling = !transition && numerator % denominator === 0n
+      ? `setpts=PTS-${origin},fps=${fps}:start_time=0:round=up,trim=end_frame=${numerator / denominator}`
+      : `trim=start=${formatNumber(sourceStart)}:duration=${formatNumber(duration)},setpts=PTS-STARTPTS,settb=AVTB,fps=${fps}`;
+    filters.push(`${videoInput}${sampling},${transformFilter(occurrence, resource!, model.width, model.height)},setsar=1[${videoLabel}]`);
     videoLabels.push(`[${videoLabel}]`);
     const hasAudio = resource!.metadata?.streams.some((stream) => stream.kind === "audio") ?? false;
     if (hasAudio) {
@@ -583,7 +595,10 @@ function addVideoComposition(
     return `${output}-padded`;
   }
   const output = "video-concat";
-  filters.push(`${labels.join("")}concat=n=${labels.length}:v=1:a=0[${output}]`);
+  // concat estimates segment length from adjacent PTS. A one-frame
+  // segment has no second timestamp, so rebuild the contiguous CFR clock.
+  const { value, timescale } = model.frameRate;
+  filters.push(`${labels.join("")}concat=n=${labels.length}:v=1:a=0,settb=${timescale}/${value},setpts=N[${output}]`);
   return output;
 }
 
