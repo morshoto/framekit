@@ -552,3 +552,11 @@ test("storyboard sampling requires a complete presentation inside the half-open 
   await assert.rejects(sample(0.11, 0.19), /INVALID_TARGET/);
   await assert.rejects(sample(2, 3), /INVALID_TARGET/);
 });
+
+test("storyboard source ranges account for audio preceding video", async t => {
+  const source = await fixture(t, hold, "-f", "lavfi", "-i", "anullsrc=d=3", "-vf", "setpts=PTS+1/TB", "-bf", "0", "-fps_mode", "vfr");
+  const sample = (start: number, end: number) => discoverSourceIntervals(source, { targetRange: { start, end }, visualCommand: "" });
+  await assert.rejects(sample(0, 1), /INVALID_TARGET/);
+  const result = await sample(1, 1.1);
+  assert.equal(result.frames[0]?.start, 0);
+});
