@@ -69,6 +69,11 @@ function distribute(scenes: Allocation[], extra: number) {
   return budgets;
 }
 
+function overlaps(a: Evidence, b: Evidence) {
+  return !!a.sourceDigest && a.sourceDigest.replace(/^sha256:/, "") === b.sourceDigest?.replace(/^sha256:/, "")
+    && a.start < b.end && b.start < a.end;
+}
+
 function position(scene: Scene) {
   return scene.position === "first" ? -1 : scene.position === "last" ? 1 : 0;
 }
@@ -98,6 +103,7 @@ export function planBriefScenes(brief: CreativeBrief, frameDuration: RationalTim
       purpose: event, requires: [event] }));
   const missing = new Set<string>();
   const assigned = new Map<string, string>();
+  const forbidden = brief.sourceCoverage.filter(c => brief.excludedContent.includes(c.requirement));
   const used: { sceneId: string; evidence: Evidence }[] = [];
   const rows = ordered.map((scene, index) => {
     const { sceneId, purpose } = scene;
@@ -105,8 +111,9 @@ export function planBriefScenes(brief: CreativeBrief, frameDuration: RationalTim
       const previous = assigned.get(requirement);
       if (previous) conflicts.push({ kind: "duplicate", sceneIds: [previous, sceneId], suggestion: "Assign each action once." });
       assigned.set(requirement, sceneId);
-      const excluded = brief.excludedContent.includes(requirement);
-      const candidates = brief.sourceCoverage.filter(c => c.requirement === requirement && c.sourceDigest);
+      const ranges = brief.sourceCoverage.filter(c => c.requirement === requirement && c.sourceDigest);
+      const candidates = ranges.filter(range => !forbidden.some(other => overlaps(range, other)));
+      const excluded = brief.excludedContent.includes(requirement) || (ranges.length > 0 && !candidates.length);
       if (excluded || !candidates.length) {
         missing.add(requirement);
         return { requirement, status: excluded ? "excluded" as const : "missing" as const };
@@ -116,9 +123,7 @@ export function planBriefScenes(brief: CreativeBrief, frameDuration: RationalTim
         return { requirement, status: "ambiguous" as const, candidates: structuredClone(candidates) };
       }
       const evidence = structuredClone(candidates[0]!);
-      const overlap = used.find(({ evidence: other }) =>
-        other.sourceDigest!.replace(/^sha256:/, "") === evidence.sourceDigest!.replace(/^sha256:/, "")
-        && evidence.start < other.end && other.start < evidence.end);
+      const overlap = used.find(other => overlaps(evidence, other.evidence));
       if (overlap) conflicts.push({ kind: "overlap", sceneIds: [overlap.sceneId, sceneId],
         suggestion: "Provide disjoint source ranges to avoid reuse." });
       used.push({ sceneId, evidence });
