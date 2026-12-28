@@ -1216,3 +1216,12 @@ test("default frame planning keeps the entire brief when seeking missing context
   assert.deepEqual(result.contextReview.arguments.frameReview.actions, ["pour", "serve"]);
   assert.equal(result.contextReview.arguments.frameReview.indexOnly, true);
 });
+
+test("explicit guided actions use one ordered take each without a duration policy", async t => {
+  const { call, source, dir } = await fresh(t, "agent", true, "pour", undefined, true);
+  const result = await call("headless.rough-cut.preview", { guided: { name: "Ordered", brief: "Pour then reset",
+    sources: [source], actions: ["pour", "reset"], fps: 10, width: 96, height: 64,
+    videoPath: join(dir, "ordered.mp4"), xmlPath: join(dir, "ordered.fcpxml") } });
+  assert.deepEqual(result.plan.shots.map((shot: any) => shot.range.start), [58, 20]);
+  assert.deepEqual(result.actionCoverage.map((row: any) => row.shotOrder), [1, 2]);
+});
