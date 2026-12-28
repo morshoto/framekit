@@ -323,3 +323,24 @@ test("v2 rejects incomplete or mismatched evidence and stale batch retries", () 
   assert.equal(result.explainedFraction, 1 / 2);
   assert.equal(result.replayedBatches, 2);
 });
+
+test("v2 never assigns an image latency to a missing first dispatch clock", () => {
+  const unknown = { name: "rough-cut.plan", args: {}, cancelled: true };
+  const result = measureBlindRunV2([unknown, call(15, {}, {}, 1)]);
+  assert.equal(result.images, 1);
+  assert.equal(result.firstImageMs, null);
+  assert.equal(result.targets.firstImage, null);
+  assert.equal(result.elapsedLowerBoundMs, null);
+  assert.throws(() => measureBlindRunV2([{ ...unknown, t: -1 }]), /timing/);
+});
+
+test("v2 requires distinct batch decisions even for repeated frames", () => {
+  const good = transcripts.positive[0];
+  const item = good.args.frameReview.observation;
+  const receipt = JSON.parse(good.r.content[0].text);
+  const [row] = receipt.decisions;
+  const batch = second => call(0, { observations: [item, item] },
+    { ...receipt, batchId: "batch", decisions: [row, second] });
+  assert.equal(measureBlindRunV2([batch(row)]).explained, 1);
+  assert.equal(measureBlindRunV2([batch({ ...row, id: "distinct" })]).explained, 2);
+});
