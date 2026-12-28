@@ -102,7 +102,7 @@ const conditions = {
   "decision-missing": "Obtain a reviewed isolation decision for this exact destination and retained records.",
   "simulation-only": "Only the simulated route was evaluated. Obtain an independently reviewed native decision.",
   "decision-blocked": "The isolation owner must supply a new affirmative decision.",
-  "scope-conflict": "Obtain matching destination and distinct retained record fingerprints.",
+  "scope-conflict": "Obtain matching job, destination and distinct retained record fingerprints.",
   "epoch-changed": "Obtain a decision bound to the current enforcement epoch.",
   "decision-expired": "Obtain a fresh validity window from the isolation owner.",
   "uncovered-writers": "Independently demonstrate exclusion of queued, restored and legacy writers.",
@@ -120,6 +120,11 @@ const conditions = {
 type Condition = keyof typeof conditions;
 const present = (value?: string) => typeof value === "string" && value.trim().length > 0;
 
+function jobConflictsWithScope({ scope, jobId, attempt }: RecoverySnapshot) {
+  return !!scope && ((jobId !== undefined && jobId !== scope.job)
+    || (!!attempt && attempt.jobId !== scope.job));
+}
+
 function isolationBlockers(s: RecoverySnapshot): Condition[] {
   const d = s.eligibility;
   if (!d) return ["decision-missing"];
@@ -129,7 +134,7 @@ function isolationBlockers(s: RecoverySnapshot): Condition[] {
   if (d.version !== 1 || d.eligibility !== "eligible" || d.nativeEligible !== true || enforcement?.valid !== true) {
     if (d.eligibility !== "simulation-only") reasons.push("decision-blocked");
   }
-  if (!s.scope || !scopeKeys.every(key => present(s.scope?.[key])) || !isDeepStrictEqual(s.scope, expectedScope)
+  if (!s.scope || jobConflictsWithScope(s) || !scopeKeys.every(key => present(s.scope?.[key])) || !isDeepStrictEqual(s.scope, expectedScope)
       || s.scope.searchV2Fingerprint !== s.search?.fingerprint || s.scope.publishV3Fingerprint !== s.publish?.fingerprint
       || s.scope.searchV2Fingerprint === s.scope.publishV3Fingerprint) reasons.push("scope-conflict");
   if (!present(s.scope?.epoch) || enforcement?.epoch !== s.scope?.epoch) reasons.push("epoch-changed");
@@ -158,7 +163,7 @@ function inspectAttempt(s: RecoverySnapshot, legacy?: unknown) {
     return { outcome: "not-supplied" } as const;
   }
   const conflict = { outcome: "unknown", reason: "attempt-unbound" } as const;
-  if (!a || !present(s.attemptId) || !present(s.operationId) || !present(s.jobId)
+  if (!a || jobConflictsWithScope(s) || !present(s.attemptId) || !present(s.operationId) || !present(s.jobId)
       || a.attemptId !== s.attemptId || a.operationId !== s.operationId || a.jobId !== s.jobId) return conflict;
   if (legacy !== undefined) {
     const g = legacy as Partial<DeliveryGuidance>;
