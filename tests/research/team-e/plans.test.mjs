@@ -57,3 +57,33 @@ for (const [reason, mutate] of [
 test("do not move a parent and implicitly move its connected clip", () => {
   assert.throws(() => plan(observation("connected"), { operation: "reorder", revision: "r1" }), /unsupported/);
 });
+
+test("matching raw and IR still fail against independent source and frame truth", () => {
+  for (const change of [
+    s => s.resources[0].digest = "a".repeat(64),
+    s => s.clips[0].inFrame++,
+    s => s.clips.pop(),
+    s => s.siblings.unrelated = "changed",
+  ]) {
+    const s = observation("connected");
+    change(s);
+    const candidate = toIr(s);
+    assert.ok(candidate.timeline);
+    const result = compare(expected("connected"), candidate);
+    assert.equal(result.status, "mismatch");
+    assert.ok(!result.differences.includes("observation"));
+  }
+});
+
+test("a new opaque clip field cannot be certified by the old oracle", () => {
+  const s = observation("micro");
+  s.clips[0].unclassified = 1;
+  assert.notEqual(compare(expected("micro"), toIr(s)).status, "match");
+});
+
+test("report has internally consistent fault pairs and independent detections", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const report = JSON.parse(execFileSync(process.execPath,
+    ["--import", "tsx", "tests/research/team-e/report.mjs"]));
+  assert.deepEqual(report.controls.map(c => c.differences), [["resources"], ["sequence"], ["sequence"], ["siblings"]]);
+});

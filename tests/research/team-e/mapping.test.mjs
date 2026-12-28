@@ -90,3 +90,16 @@ test("missing marker times and sparse observations remain unsupported", () => {
     assert.equal(toIr(source).timeline, null);
   }
 });
+
+test("unrepresentable frame boundaries and invalid origins stay unknown", () => {
+  for (const change of [
+    s => s.clips[0].inFrame = Number.MAX_SAFE_INTEGER,
+    s => s.clips[1].offset = 49,
+    s => s.clips.at(-1).offset = 25,
+    s => s.markers.push({ id: "m", name: "past", frame: 49, length: 1 }),
+  ]) {
+    const source = observation("connected");
+    change(source);
+    assert.equal(toIr(source).timeline, null);
+  }
+});
