@@ -64,3 +64,4 @@ export * from "./application/visual-observation-service.js";
 
 export { selectObservedTakes } from "./planning/observed-actions.js";
 export * from "./application/scenes.js";
+export { visualMiss, visualDigest, identifiedVisualProvider } from "./application/visual-cache.js";

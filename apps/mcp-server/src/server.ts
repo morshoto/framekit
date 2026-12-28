@@ -108,6 +108,7 @@ import {
   verifyExternalEditExportable,
   type HeadlessProjectWorkflow,
   type HeadlessCreativeBriefService,
+  type EditorialMemoryService,
   type HeadlessRoughCutExecutionRequest,
   type HeadlessRoughCutRequest,
 } from "@framekit/headless-application";
@@ -1159,6 +1160,7 @@ export interface McpServerOptions extends DeliveryOptions {
   frameReview?: ReviewHost;
   decodeMotion?: Parameters<typeof reviewMotion>[2];
   headlessBriefs?: HeadlessCreativeBriefService;
+  editorialMemory?: EditorialMemoryService;
   headlessDecisionPlans?: HeadlessDecisionPlanService;
   analysisEvidence?: { index: SemanticMediaIndexStore; artifacts: AnalysisArtifactStore;
     currentProvider(kind: "speech" | "vad" | "audio"): AnalyzerDescriptor | undefined | Promise<AnalyzerDescriptor | undefined> };
@@ -1744,6 +1746,44 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     description: "Inspect the current persisted Framekit Timeline IR, exact revision and optional timeline.project.brandKit. Use approved-preview with set-brand-kit to review project defaults.",
     inputSchema: { projectId: z.string().min(1) },
   }, async ({ projectId }) => sessionResult(() => requireHeadlessProjects().inspect(projectId)));
+
+  const memory = () => {
+    if (!options.editorialMemory) throw new Error("MEMORY_UNAVAILABLE: project memory is not configured");
+    return options.editorialMemory;
+  };
+  const treatmentId = z.string().trim().min(1).max(200);
+  const scope = { ...briefTargetSchema, treatmentId };
+  const expectedDigest = z.string().regex(/^[a-f0-9]{64}$/).describe("Copy digest from the latest memory inspection or plan.");
+  const details = {
+    author: z.string().trim().min(1).max(200), rationale: z.string().trim().min(1).max(2000),
+    references: z.array(z.string().trim().min(1).max(500)).max(100).optional(),
+  };
+  const decision = z.discriminatedUnion("kind", [
+    z.object({ ...details, kind: z.literal("direction"), value: timelineIrTextSchema, origin: z.literal("explicit") }).strict(),
+    z.object({ ...details, kind: z.literal("preference"), key: timelineIrTextSchema, value: timelineIrTextSchema,
+      origin: z.enum(["explicit", "inferred"]) }).strict(),
+    z.object({ ...details, kind: z.literal("shot"), occurrenceId: timelineIrTextSchema, value: z.enum(["select","reject"]),
+      evidenceId: z.string().regex(/^[a-f0-9]{64}$/), origin: z.literal("explicit") }).strict(),
+  ]);
+  registerValidatedTool(server, "headless.memory.inspect", {
+    description: "Inspect local decision history and the selected treatment without running analysis. Omit treatmentId to recover all treatments in this project. History includes superseded and stale records.",
+    inputSchema: { ...briefTargetSchema, treatmentId: treatmentId.optional() },
+  }, async input => sessionResult(() => memory().inspect(input)));
+
+  registerValidatedTool(server, "headless.memory.record", {
+    description: "Record a treatment direction, preference or occurrence choice with rationale. Correct a decision using supersedes. Copy the occurrence and evidenceId from headless.memory.plan. No edit is authorized.",
+    inputSchema: { ...scope, decision, expectedDigest, supersedes: z.string().uuid().optional() },
+  }, async input => sessionResult(() => memory().record(input)));
+
+  registerValidatedTool(server, "headless.memory.forget", {
+    description: "Erase an active decision and its superseded predecessors in one treatment. Preserves the project timeline, approved edits and source analysis.",
+    inputSchema: { ...scope, expectedDigest, decisionId: z.string().uuid() },
+  }, async input => sessionResult(() => memory().forget(input)));
+
+  registerValidatedTool(server, "headless.memory.plan", {
+    description: "Build an advisory shortlist of placed shots for one treatment. Reuse verified project evidence or run the configured visual analyzer. Review conflicts and invalidations. Requires separate edit preview and approval.",
+    inputSchema: scope,
+  }, async input => sessionResult(() => memory().plan(input)));
 
   const sceneQuery = z.object({
     role: z.string().min(1).optional(), occurrenceId: z.string().min(1).optional(),
