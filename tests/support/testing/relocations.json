@@ -3076,6 +3076,7 @@
   "recordedAtCommit": "37a92fa1",
   "addedTestNames": {
     "tests/integration/package-distribution.test.ts": [
+      "\"release parity requires three installed semantic paths and separate blind QA\"",
       "\"isolated npm consumer qualifies GUI overrides and discovers silent video without optional providers\"",
       "\"clean npm first edit verifies media, approval and handoff\"",
       "\"package builds without excluded release tooling\"",
@@ -3278,6 +3279,8 @@
       "\"a scoped lock reports a failed unawaited save\""
     ],
     "tests/integration/headless-project-mcp.test.ts": [
+      "`ordinary silent video reaches source review without a provider (agent=${agent})`",
+      "`source clock ${input}/${scale} to ${output}/${scale} preserves approved frame IDs (${cuts.length} cuts, VFR ${variable})`",
       "`approved canvas ${width}x${height} at 24 fps maps ${durations.length} sources to editable XML`",
       "\"visual shot review ranks repeated scenes and preserves selected frames through approval\"",
       "\"production MCP persists reviewed take evidence and invalidates stale decisions across clients\"",

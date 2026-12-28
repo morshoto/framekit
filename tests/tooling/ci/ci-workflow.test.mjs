@@ -108,6 +108,8 @@ test('deterministic PR coverage reports package branches even when tests fail', 
   assert.ok(tests.env.NODE_V8_COVERAGE.endsWith('/artifacts/test-results/v8'));
   const report = command(steps, 'pnpm run coverage:report');
   assert.equal(report.if, "${{ always() && inputs.validation-level != 'fast' }}");
+  assert.equal(report.env.NODE_OPTIONS, '--max-old-space-size=6144');
+  assert.equal(tests.env.NODE_OPTIONS, undefined);
   assert.ok(report.env.FRAMEKIT_COVERAGE_TEST_OUTCOME.includes('steps.deterministic-tests.outcome'));
 });
 

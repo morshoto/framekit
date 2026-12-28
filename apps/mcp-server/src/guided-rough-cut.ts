@@ -1,4 +1,4 @@
-import { editorialPolicy, policyFrom, frameReviewSchema, matchVisualActions, registeredVideo, type FrameReviews } from "./frame-review.js";
+import { editorialPolicy, policyFrom, reviewRequest, frameReviewSchema, matchVisualActions, registeredVideo, type FrameReviews } from "./frame-review.js";
 import { deliveryGuidance } from "./tools/delivery-guidance.js";
 import { isDeepStrictEqual } from "node:util";
 import { FINAL_CUT_PUBLISH_READBACK_CHECKS, type FinalCutProjectPublishJob } from "@framekit/final-cut";
@@ -7,7 +7,7 @@ import { lstat, readdir } from "node:fs/promises";
 import { basename, extname, isAbsolute, join } from "node:path";
 import { z } from "zod/v4";
 import { revisionValueSchema } from "./revision-schema.js";
-import { planVisualReview, LocalMediaError, type AgentVideoRuntime } from "@framekit/runtime";
+import { describeActionCoverage, planVisualReview, LocalMediaError, type AgentVideoRuntime } from "@framekit/runtime";
 import type { HeadlessProjectWorkflow, HeadlessRoughCutRequest } from "@framekit/headless-application";
 import { projectSnapshotFromTimelineIr } from "./headless-project-snapshot.js";
 
@@ -111,7 +111,6 @@ export async function prepareGuidedCut(input: z.output<typeof guidedSchema>, pro
   }
   const snapshot = projectSnapshotFromTimelineIr(project.timeline);
   const actions = input.actions ?? [...new Set(input.brief.toLowerCase().split(/\s+/u))];
-  const reviewActions = frameReviewSchema.shape.actions.safeParse(actions);
   const policy = policyFrom(input);
   const constrained = Object.values(policy).some(value => value !== undefined);
   const inputs = [];
@@ -125,39 +124,45 @@ export async function prepareGuidedCut(input: z.output<typeof guidedSchema>, pro
     const result = await runtime.understandMediaInProject(media.mediaId, snapshot, verify);
     signal.throwIfAborted();
     const resource = project.timeline.resources.find(row => row.id === media.mediaId);
-    if (constrained && resource?.metadata) inputs.push({ understanding: result, metadata: resource.metadata });
+    if ((constrained || input.actions) && resource?.metadata) inputs.push({ understanding: result, metadata: resource.metadata });
     const visual = result.analysis.find(item => item.capability === "visual");
     const outcomes = result.analysis.map(({ capability, outcome }) => ({ capability, outcome }));
     if (frames && visual?.outcome === "unconfigured") {
-      try {
-        const evidence = await frames.evidence(target, signal);
-        const { status, coverage, limitations, metadata: { timebase } } = evidence;
-        analysis.push({ mediaId: media.mediaId, provider: "ffmpeg", outcomes, status, coverage, timebase, limitations,
-          candidates: evidence.frames.length, ...(reviewActions.success ? { review: { tool: "rough-cut.plan", arguments: { projectId,
-            frameReview: { expectedRevision: snapshot.revision, mediaId: media.mediaId, actions: reviewActions.data, ...(constrained ? { policy } : {}) } } } }
-            : { nextAction: "Specify guided.actions with up to 100 action labels of at most 120 characters each to request frame review." }) });
-      } catch (error) {
-        signal.throwIfAborted();
-        const code = error instanceof Error ? error.message.split(":")[0] : "";
-        if (!["DEPENDENCY_MISSING", "MEDIA_PROBE_FAILED", "VISUAL_TIMEOUT"].includes(code!)) throw error;
-        analysis.push({ mediaId: media.mediaId, outcomes, status: "unavailable", code, nextAction: "Check FFmpeg and ffprobe, then retry discovery." });
-      }
+      const discovery = await frames.discovery(target, signal);
+      analysis.push({ mediaId: media.mediaId, outcomes, ...discovery,
+        ...("code" in discovery ? {} : reviewRequest(target, actions, constrained ? policy : undefined)) });
     } else {
       analysis.push({ mediaId: media.mediaId, outcomes, provider: visual?.outcome === "unconfigured" ? "unconfigured" : "configured",
         status: visual?.outcome, coverage: visual?.provenance?.ranges });
     }
     await verify();
   }
-  const reviewed = constrained ? planVisualReview(inputs, snapshot.revision, actions, undefined, policy) : undefined;
+  const ordered = input.actions && inputs.some(item => item.understanding.visual);
+  const reviewed = constrained || ordered ? planVisualReview(inputs, snapshot.revision, actions, undefined, policy) : undefined;
   const plan = reviewed?.plan ?? await runtime.planRoughCutInProject({ query: input.actions?.join(" ") ?? input.brief, maxShots: 480 }, snapshot);
   signal.throwIfAborted();
   const verifiedContent = plan.shots.length > 0 && (!!reviewed || plan.shots.every(shot => shot.visualEvidence || shot.evidence));
   const missingActions = reviewed ? reviewed.missingActions : input.actions
     ? matchVisualActions(actions, plan.shots, shot => shot.visualEvidence?.label).missingActions
     : plan.candidateDiagnostics?.missingActions ?? [];
-  const selection = reviewed && { policy, durationMet: reviewed.durationMet, reviewedDurationSeconds: reviewed.reviewedDurationSeconds,
+  const selection = reviewed ? { policy, actionCoverage: reviewed.actionCoverage, durationMet: reviewed.durationMet, reviewedDurationSeconds: reviewed.reviewedDurationSeconds,
     omittedActions: reviewed.omittedActions, excludedActions: reviewed.excludedActions, alternatives: reviewed.alternatives,
-    rationale: reviewed.rationale };
+    rationale: reviewed.rationale } : {
+    // Capture analyzed shots before any unverified whole-file fallback is added.
+    actionCoverage: describeActionCoverage(actions, plan.shots.map((shot, index) => {
+      const mediaId = shot.sourceIdentity?.mediaId;
+      const sourceDigest = shot.sourceIdentity?.sourceDigest;
+      const rate = project.timeline.resources.find(row => row.id === mediaId)?.metadata?.streams
+        .find(stream => stream.kind === "video")?.frameRate;
+      const action = shot.visualEvidence?.label?.trim();
+      const reused = plan.shots.slice(0, index).some(previous => previous.sourceIdentity?.sourceDigest === sourceDigest
+        && previous.visualEvidence?.label?.trim().toLowerCase() === action?.toLowerCase()
+        && previous.range.start < shot.range.end && shot.range.start < previous.range.end);
+      return { action, mediaId, sourceDigest,
+        uncertain: reused || !sourceDigest || !shot.visualEvidence?.confidence || !rate
+          || (shot.range.end - shot.range.start) * Number(rate.value) <= Number(rate.timescale) + 1e-8 };
+    })),
+  };
   if (reviewed && !plan.shots.length) {
     return { projectId, sequenceId, plan, analysis, verifiedContent, missingActions, ...selection,
       next: { instruction: "No supported take. Review source timing or adjust the requested actions before preview." } };
