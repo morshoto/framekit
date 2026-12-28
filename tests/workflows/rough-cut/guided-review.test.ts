@@ -271,6 +271,17 @@ test("frame pages pin sampling and expire without gaps, repeated extraction or n
   const { visualFrameId } = await import("@framekit/runtime");
   const { projectId, dir, base } = await fresh(t);
   const projects = new HeadlessProjectService({ mediaProbe: new FfmpegMediaMetadataProbe(), directory: join(dir, "state", "projects") });
+  const full = new FrameReviews(projects, { directory: dir, sharing: "agent",
+    async discover(source) { return { ...visualObservationFixture(source.sourceDigest), limitations: [] }; } });
+  const key = JSON.stringify([projectId, base.expectedRevision]);
+  full["reviewed"].set(key, Array.from({ length: 128 }, (_, targetSeconds) => ({
+    projectId, expectedRevision: base.expectedRevision, mediaId: "other", targetSeconds,
+  })));
+  await assert.rejects(full.review(projectId, { ...base, replan: true }, new AbortController().signal), /VISUAL_LIMIT/);
+  const scoped = await full.review(projectId, { ...base, scopeMediaIds: [base.mediaId], replan: true }, new AbortController().signal);
+  assert.ok("shots" in scoped.metadata);
+  assert.deepEqual(scoped.metadata.shots, []);
+  assert.equal(full["reviewed"].get(key)?.length, 128);
   let now = Date.now();
   let version = 1;
   for (const count of [0, 1, 12, 13, 41]) {
