@@ -470,6 +470,11 @@ test("FCPXML frame rounding cannot move an occurrence outside source bounds", ()
   value.resources[0]!.metadata = undefined;
   Object.assign(value.resources[0]!, { sourceRange: { start: { value: "10", timescale: "1" }, duration: { value: "2002", timescale: "24000" } } });
   value.sequence.occurrences[0]!.sourceStartTime = { value: "10", timescale: "1" };
+  assert.match(compileTimelineIrToFcpxml(value, { target }).xml, /start="10s"/);
+  // An in-bounds duration can still round beyond the asset end.
+  value.sequence.captions = [];
+  value.resources[0]!.sourceRange!.duration = { value: "8", timescale: "100" };
+  value.sequence.occurrences[0]!.durationTime = { value: "8", timescale: "100" };
   assert.throws(() => compileTimelineIrToFcpxml(value, { target }), /FCPXML_.*SOURCE.*RANGE/i);
 });
 
@@ -550,7 +555,7 @@ test("compiles Timeline IR to deterministic versioned FCPXML on the edit frame g
   assert.match(first.xml, /<format id="format-resource-media-1" name="FFVideoFormat720p24" frameDuration="1\/24s" width="1280" height="720"/);
   assert.match(first.xml, /<asset[^>]*start="0s" duration="24s"[^>]*hasAudio="1"[^>]*audioSources="1" audioChannels="2" audioRate="48000"/);
   assert.match(first.xml, /offset="1001\/24000s"/);
-  assert.match(first.xml, /start="1001\/24000s"/);
+  assert.match(first.xml, /start="1001\/48000s"/);
   assert.match(first.xml, /value="Review &amp; approve"/);
   assert.match(first.xml, /<marker[^>]*note="com\.framekit\.id:review-42"/);
   assert.match(first.xml, /<caption[^>]*>\s*<text>Hello &lt;world&gt;<\/text>\s*<note>com\.framekit\.id:subtitle-abc<\/note>\s*<\/caption>/);
@@ -562,8 +567,8 @@ test("compiles Timeline IR to deterministic versioned FCPXML on the edit frame g
   assert.deepEqual(first.target, target);
   assert.deepEqual(first.resourceIds, { "media-1": "resource-media-1" });
   assert.deepEqual(first.coverage, {
-    exact: ["artifact", "captions", "connected-elements", "gain", "markers", "primary-storyline-order", "project", "provenance", "resources", "roles", "sequence", "versioned-destination"],
-    degraded: ["video-edit-frame-rounding"],
+    exact: ["artifact", "captions", "connected-elements", "gain", "markers", "primary-storyline-order", "project", "provenance", "resources", "roles", "sequence", "source-ranges", "versioned-destination"],
+    degraded: [],
     unsupported: [],
   });
   assert.deepEqual(first.provenance, {
@@ -653,10 +658,10 @@ test("emits a named Final Cut sequence format and frame-aligned video edits", ()
   assert.match(xml, /<format id="r1" name="FFVideoFormat720p30" frameDuration="1\/30s" width="1280" height="720" \/>/);
   assert.match(xml, /<sequence format="r1" duration="3021\/100s">/);
   assert.doesNotMatch(xml, /format="format-framekit"/);
-  assert.match(xml, /name="First video" offset="0s" start="149\/30s" duration="127\/15s"/);
-  assert.match(xml, /name="Second video" offset="127\/15s" start="10s" duration="23\/2s"/);
-  assert.match(xml, /name="Third video" offset="599\/30s" start="59\/30s" duration="307\/30s"/);
-  assert.match(xml, /name="opening-title" offset="149\/30s" duration="6s" lane="1"/);
+  assert.match(xml, /name="First video" offset="0s" start="249\/50s" duration="127\/15s"/);
+  assert.match(xml, /name="Second video" offset="127\/15s" start="999\/100s" duration="23\/2s"/);
+  assert.match(xml, /name="Third video" offset="599\/30s" start="99\/50s" duration="307\/30s"/);
+  assert.match(xml, /name="opening-title" offset="249\/50s" duration="6s" lane="1"/);
 });
 
 test("compiles an opening Timeline IR title as editable Final Cut text", async () => {
@@ -780,7 +785,7 @@ test("anchors titles after a primary clip source in-point", async () => {
 
   const artifact = compileTimelineIrToFcpxml(value, { target });
 
-  assert.match(artifact.xml, /<asset-clip [^>]*name="Opening"[^>]*start="1001\/200s"[^>]*>[\s\S]*?<title [^>]*name="trimmed-opening-title"[^>]*offset="1001\/200s"/);
+  assert.match(artifact.xml, /<asset-clip [^>]*name="Opening"[^>]*start="5s"[^>]*>[\s\S]*?<title [^>]*name="trimmed-opening-title"[^>]*offset="5s"/);
 
   const directory = await mkdtemp(join(os.tmpdir(), "framekit-fcpxml-trimmed-title-"));
   const path = join(directory, "trimmed-title.fcpxml");
@@ -857,7 +862,7 @@ test("preserves embedded video audio and a separate music asset in FCPXML", asyn
   assert.match(artifact.xml, /<asset[^>]*name="opening\.mov"[^>]*hasVideo="1"[^>]*hasAudio="1"[^>]*><media-rep kind="original-media" src="file:\/\/\/media\/opening\.mov" \/><\/asset>/);
   assert.match(artifact.xml, /<asset[^>]*name="licensed-music\.wav"[^>]*hasVideo="0" format="format-audio" hasAudio="1"[^>]*><media-rep kind="original-media" src="file:\/\/\/media\/licensed-music\.wav" \/><\/asset>/);
   assert.match(artifact.xml, /<asset-clip [^>]+audioRole="music">/);
-  assert.match(artifact.xml, /<asset-clip [^>]*name="Opening"[^>]*>[\s\S]*?<asset-clip [^>]*offset="1001\/200s"[^>]*duration="30s"[^>]*lane="1"[^>]*audioRole="music">/);
+  assert.match(artifact.xml, /<asset-clip [^>]*name="Opening"[^>]*>[\s\S]*?<asset-clip [^>]*offset="5s"[^>]*duration="30s"[^>]*lane="1"[^>]*audioRole="music">/);
   assert.doesNotMatch(artifact.xml, /<spine>\s*<asset-clip [^>]*audioRole="music"/);
   assert.doesNotMatch(artifact.xml, /<asset-clip [^>]+\srole="music"/);
   assert.match(artifact.xml, /<adjust-volume amount="-12dB" \/>/);
@@ -1086,7 +1091,7 @@ test("round-trips compiled FCPXML through the existing document adapter", async 
     assert.deepEqual(snapshot.timeline.frameDuration, { value: "1001", timescale: "24000" });
     assert.deepEqual(snapshot.timeline.clips[0]?.startTime, { value: "1001", timescale: "24000" });
     assert.deepEqual(snapshot.timeline.clips[0]?.durationTime, { value: "1001", timescale: "12000" });
-    assert.deepEqual(snapshot.timeline.clips[0]?.sourceStartTime, { value: "1001", timescale: "24000" });
+    assert.deepEqual(snapshot.timeline.clips[0]?.sourceStartTime, { value: "1001", timescale: "48000" });
     assert.equal(snapshot.timeline.clips[0]?.mediaId, "resource-media-1");
     assert.equal(snapshot.timeline.clips[0]?.gainDb, -3);
     assert.equal(snapshot.timeline.markers[0]?.name, "Review & approve");
