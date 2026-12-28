@@ -285,7 +285,7 @@ export async function discoverSourceIntervals(source: MediaSourceIdentity, optio
     if (target !== undefined) while (targetIndex + 1 < starts.length && starts[targetIndex + 1]! * tick <= target) targetIndex++;
     if (options.targetRange) {
       if (target !== undefined) throw new Error("INVALID_TARGET: choose a range or a single instant");
-      const bounds = storyboardTickBounds(options.targetRange, metadata.timebase);
+      const bounds = storyboardTickBounds(options.targetRange, metadata);
       let distance = Infinity;
       for (const [index, start] of starts.entries()) {
         const end = starts[index + 1] ?? metadata.durationTicks;
