@@ -1,33 +1,79 @@
+import { isDeepStrictEqual } from "node:util";
+
 const bytes = value => Buffer.byteLength(JSON.stringify(value));
 const nonempty = value => typeof value === "string" && value.trim().length > 0;
 
 // Input is the installed client's production-only tools/call log. Count JSON
 // payloads without JSON-RPC envelopes. Return no media, labels or local paths.
 export function measureBlindRun(calls) {
+  return measure(calls, 1);
+}
+
+// Keep the historical parser available for reproducing sealed reports.
+// Include dispatch-only records with no r or ms. Cancellation is explicit.
+export function measureBlindRunV2(calls) {
+  return measure(calls, 2);
+}
+
+function page(review) {
+  return review && (review.indexOnly === true ||
+    !["targetSeconds", "position", "positions", "observation", "observations", "motion", "replan"]
+      .some(key => Object.hasOwn(review, key)));
+}
+
+function bound(receipt, review, item, row) {
+  // Batch rows inherit their identity from the envelope. Singular rows
+  // repeat it. Public scoring projections omit some request fields.
+  return nonempty(receipt.revision?.id) && nonempty(receipt.mediaId) &&
+    nonempty(receipt.sourceDigest) && nonempty(row.id) && nonempty(row.validation) &&
+    (!review.expectedRevision || isDeepStrictEqual(review.expectedRevision, receipt.revision)) &&
+    (review.mediaId === undefined || review.mediaId === receipt.mediaId) &&
+    (item.mediaId === undefined || item.mediaId === receipt.mediaId) &&
+    (item.sourceDigest === undefined || item.sourceDigest === receipt.sourceDigest) &&
+    (review.observations ? nonempty(receipt.batchId) :
+      row.mediaId === receipt.mediaId && row.sourceDigest === receipt.sourceDigest) &&
+    ((item.targetSeconds ?? review.targetSeconds) === undefined ||
+      (item.targetSeconds ?? review.targetSeconds) === row.targetSeconds);
+}
+
+function measure(calls, version) {
+  const current = version === 2;
+  let unanswered = 0, cancelled = 0, unansweredObservations = 0;
   if (!calls.length) throw new Error("Empty production trace");
   const receipts = new Map();
   let replayedBatches = 0;
   const start = calls[0].t;
   let firstImageMs = null, elapsedMs = 0, images = 0, indexCalls = 0, errors = 0;
   let requestBytes = 0, responseBytes = 0, submitted = 0, explained = 0;
-  for (const { name, args, t, ms, r } of calls) {
+  for (const { name, args, t, ms, r, cancelled: aborted } of calls) {
+    const review = args?.frameReview;
+    const items = review?.observations ?? (review?.observation ? [review.observation] : []);
+    requestBytes += bytes({ name, arguments: args });
+    if (current ? page(review) : review?.indexOnly === true) indexCalls++;
+    if (current && aborted === true) cancelled++;
+    if (current && r == null) {
+      unanswered++;
+      unansweredObservations += items.length;
+      if (Number.isSafeInteger(t) && Number.isSafeInteger(start)) elapsedMs = Math.max(elapsedMs, t - start);
+      continue;
+    }
     if (!Number.isSafeInteger(t) || t < 0 || t < start || !Number.isSafeInteger(ms) || ms < 0) {
       throw new Error("Invalid trace timing");
     }
     const end = t - start + ms;
     if (!Number.isSafeInteger(end)) throw new Error("Invalid trace timing");
     elapsedMs = Math.max(elapsedMs, end);
-    requestBytes += bytes({ name, arguments: args });
     responseBytes += bytes(r);
-    const review = args.frameReview;
-    if (review?.indexOnly === true) indexCalls++;
-    const items = review?.observations ?? (review?.observation ? [review.observation] : []);
+    if (current && !Array.isArray(r.content) && !r.isError) {
+      submitted += items.length;
+      continue;
+    }
     if (r.isError) {
       submitted += items.length;
       errors++;
       continue;
     }
-    const count = r.content.filter(item => item.type === "image" && nonempty(item.data)).length;
+    const count = r.content.filter(item => item?.type === "image" && nonempty(item.data)).length;
     images += count;
     if (count) firstImageMs = Math.min(firstImageMs ?? end, end);
     if (!items.length) continue;
@@ -35,13 +81,14 @@ export function measureBlindRun(calls) {
     // may echo a receipt, but must never count the same batch a second time.
     let receipt;
     try {
-      receipt = JSON.parse(r.content.find(item => item.type === "text")?.text);
+      receipt = JSON.parse(r.content.find(item => item?.type === "text")?.text);
     } catch {
       // Missing or non-JSON responses still count toward coverage.
     }
     const { batchId, decisions } = receipt ?? {};
     if (nonempty(batchId)) {
-      const submission = JSON.stringify(items);
+      const submission = JSON.stringify(current
+        ? [args.projectId, review.expectedRevision, review.mediaId, items] : items);
       if (receipts.has(batchId)) {
         // A stale receipt cannot explain a different submission.
         if (receipts.get(batchId) !== submission) submitted += items.length;
@@ -54,17 +101,19 @@ export function measureBlindRun(calls) {
     if (!Array.isArray(decisions) || decisions.length > items.length) continue;
     for (const [i, row] of decisions.entries()) {
       if (nonempty(row?.frameId) && row.frameId === items[i].frameId &&
-          nonempty(row.decision) && nonempty(row.nextAction)) explained++;
+          nonempty(row.decision) && nonempty(row.nextAction) &&
+          (!current || bound(receipt, review, items[i], row))) explained++;
     }
   }
-  return { calls: calls.length, elapsedMs, firstImageMs, images, indexCalls,
+  return { ...(current ? { version, unanswered, cancelled, unansweredObservations, elapsedLowerBoundMs: elapsedMs } : {}),
+    calls: calls.length, elapsedMs: unanswered ? null : elapsedMs, firstImageMs, images, indexCalls,
     requestBytes, responseBytes, errors, submitted, explained,
     replayedBatches, explainedFraction: submitted ? explained / submitted : null,
     targets: {
-      firstImage: firstImageMs !== null && firstImageMs <= 30_000,
+      firstImage: firstImageMs !== null && firstImageMs <= 30_000 ? true : unanswered ? null : false,
       index: indexCalls <= 2,
       calls: calls.length < 30,
-      explanations: submitted ? explained === submitted : null,
+      explanations: unansweredObservations ? null : submitted ? explained === submitted : null,
     } };
 }
 
