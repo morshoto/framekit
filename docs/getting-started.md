@@ -353,6 +353,22 @@ shares spare frames by pacing (`brisk` or unspecified 1, `measured` 2,
 equal fractional remainders by scene ID. For example, 20 seconds at 24 fps
 gives 480 frames. Review these budgets before proposing any timeline edit.
 
+Call `headless.brief.storyboard` with the same `projectId`, `sequenceId`,
+`expectedRevision` and `expectedDigest` as the scene plan. Request 1–8 panels
+with `limit` and pass `nextOffset` as the next `offset`. Each panel explains
+the scene purpose and suggests what to review or film. Missing, excluded or
+ambiguous evidence leaves a blank panel. Stills from incomplete plans remain
+uncertain. Refresh the plan if the project or brief changes.
+
+For a candidate, inspect the source ID and half-open evidence range in seconds.
+The sampler picks a complete video frame near the midpoint inside that range.
+Compare its rational `sourceStart` and `sourceEnd` with the range. Frame
+`start` and `end` are ticks relative to the first video presentation.
+Open `localFile` under `visual-reviews` in the state directory. With
+`FRAMEKIT_VISUAL_REVIEW=agent`, `imageIndex` instead counts MCP image blocks
+from zero. Review the action in motion before editing. A still cannot confirm
+an action, and storyboard review grants no edit authorization.
+
 For a project-bound accepted brief, `headless.brief.inspect-timeline-coverage`
 reports whether each required source range appears in the current headless
 timeline, including across split occurrences. It checks source identity and

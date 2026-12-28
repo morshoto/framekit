@@ -1,3 +1,4 @@
+import { reviewStoryboard } from "./storyboard.js";
 import { deliveryInput, deliveryResolver, type DeliveryOptions } from "./delivery-preference.js";
 import { inspectRecord, inspectResume, inspectionOnly, resumeReference, resumeSchema, sameStoredJob } from "./publish-resume.js";
 import { deliveryGuidance, PublishPreflightError, readinessGuidance, withDelivery, type DeliveryGuidance } from "./tools/delivery-guidance.js";
@@ -1832,6 +1833,19 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     description: "Propose ordered scene budgets on the project frame grid using the current brief digest. Inspect draft constraints and missing evidence before acceptance. No timeline placement or edit approval.",
     inputSchema: { ...briefTargetSchema, expectedDigest: z.string().min(1) },
   }, async (input) => sessionResult(() => requireHeadlessBriefs().planScenes(input)));
+
+  registerValidatedTool(server, "headless.brief.storyboard", {
+    description: "Review actual candidate stills from the current scene plan and identify missing or uncertain shots. Use nextOffset as offset. Images stay under visual-reviews unless agent sharing is enabled. No edit approval.",
+    inputSchema: { ...briefTargetSchema, expectedDigest: z.string().min(1),
+      offset: z.number().int().nonnegative().optional(), limit: z.number().int().min(1).max(8).optional() },
+  }, async (input, extra) => {
+    try {
+      return await reviewStoryboard(requireHeadlessBriefs(), requireHeadlessProjects(), options.frameReview, input, extra.mcpReq.signal);
+    } catch (error) {
+      extra.mcpReq.signal.throwIfAborted();
+      return sessionResult(async () => { throw error; });
+    }
+  });
 
   registerValidatedTool(server, "headless.brief.inspect-timeline-coverage", {
     description: "Inspect exact source-range placement in the accepted headless timeline. This does not verify rendered output, content meaning, visibility, audibility, or native edits.",

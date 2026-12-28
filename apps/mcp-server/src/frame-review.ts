@@ -113,7 +113,7 @@ type Evidence = VisualDiscovery & { limitations: string[] };
 export interface ReviewHost {
   directory: string;
   sharing: "agent" | "local-review";
-  discover(source: MediaSourceIdentity, options: { signal: AbortSignal; targetSeconds?: number }): Promise<Evidence>;
+  discover(source: MediaSourceIdentity, options: { signal: AbortSignal; targetSeconds?: number; targetRange?: { start: number; end: number } }): Promise<Evidence>;
   identity?(): Promise<string>;
   now?: () => number;
 }
