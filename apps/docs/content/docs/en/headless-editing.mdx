@@ -14,7 +14,9 @@ Local FFmpeg analysis samples the source. On long clips it keeps a bounded set o
 
 Without a configured visual provider, local analysis reports signal coverage and leaves actions unverified. If you authorize image sharing, the agent can inspect representative frames and submit observations tied to the source and project revision. Otherwise, review the images locally. Keep unsupported actions marked as missing.
 
-The guided workflow defaults to 24 fps. For straight cuts, each output frame uses the source frame visible at that instant. A 30 fps source can keep its original in-point on a 24 fps timeline. If a cut duration cannot fit the output frame grid, adjust it or choose a compatible rate and preview again. Check the source ranges, total duration and frame size in the MP4 and FCPXML before handoff.
+The guided workflow defaults to 24 fps. For straight cuts, each output frame uses the source frame visible at that instant. A 30 fps source can keep its original in-point on a 24 fps timeline.
+
+Before approving, compare the requested times in `plan.shots` with the preview’s `provenance[].sourceRange`. For an inferred cut, eight frames of 30 fps footage (8/30 s) can become six frames at 24 fps (6/24 s). Visual observations round inward to stay within the evidence. If an explicit duration cannot fit the frame grid, adjust it or choose a compatible rate and preview again. Compare the MP4 and FCPXML with the approved preview, checking source ranges, total duration and frame size.
 
 ## Framekit-owned projects
 
