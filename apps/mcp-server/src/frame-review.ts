@@ -236,6 +236,7 @@ export class FrameReviews {
   private readonly pages = new Map<string, { key: string; offset: number; expires: number }>();
   private readonly proposals = new Map<string, { projectId: string; sequenceId: string; plan: RoughCutPlan; expires: number }>();
   private readonly reviewed = new Map<string, ReviewTarget[]>();
+  private readonly scopedReviews = new Map<string, ReviewTarget[]>();
 
   private service(target: ReviewTarget, signal: AbortSignal, pinned?: Evidence) {
     const { directory, now } = this.host;
@@ -392,16 +393,20 @@ export class FrameReviews {
 
     const scope = JSON.stringify([projectId, expectedRevision]);
     if (observation || replan) {
-      const targets = [...(this.reviewed.get(scope) ?? [])];
-      if (!targets.some(item => isDeepStrictEqual(item, target))) targets.push(target);
       const allowed = input.scopeMediaIds;
-      if (targets.length > 128) {
-        // Only retire an out-of-scope seek from the session cache. Its bound
-        // observations remain on disk and can be reopened with the same seek.
-        const expired = allowed ? targets.findIndex(item => !allowed.includes(item.mediaId)) : -1;
-        if (expired < 0) throw new Error("VISUAL_LIMIT: use a smaller review set");
-        targets.splice(expired, 1);
+      const sourceKey = (id: string) => JSON.stringify([scope, id]);
+      const history = this.reviewed.get(scope) ?? [];
+      const targets = allowed ? history.filter(item => allowed.includes(item.mediaId)) : [...history];
+      const include = (item: ReviewTarget) => {
+        if (!targets.some(other => isDeepStrictEqual(other, item))) targets.push(item);
+      };
+      if (allowed) {
+        for (const id of new Set(allowed)) {
+          for (const item of this.scopedReviews.get(sourceKey(id)) ?? []) include(item);
+        }
       }
+      include(target);
+      if (targets.length > 128) throw new Error("VISUAL_LIMIT: use a smaller review set");
       if (observation) {
         try {
           await this.service(target, signal).submit(observation);
@@ -412,10 +417,22 @@ export class FrameReviews {
           throw error;
         }
       }
-      if (!this.reviewed.has(scope) && this.reviewed.size >= 32) this.reviewed.delete(this.reviewed.keys().next().value!);
-      this.reviewed.set(scope, targets);
-      const selected = allowed ? targets.filter(item => allowed.includes(item.mediaId)) : targets;
-      return { metadata: await this.plan(selected, input, signal), images: [] };
+      const metadata = await this.plan(targets, input, signal);
+      signal.throwIfAborted();
+      // A scoped replan is read-only. Remember only validated scoped submissions,
+      // separately from the legacy project-wide list. Merge after asynchronous
+      // work so concurrent submissions cannot replace one another's seeks.
+      if (!allowed || observation) {
+        const cache = allowed ? this.scopedReviews : this.reviewed;
+        const key = allowed ? sourceKey(mediaId) : scope;
+        const current = cache.get(key) ?? [];
+        if (!current.some(item => isDeepStrictEqual(item, target))) {
+          if (current.length >= 128) throw new Error("VISUAL_LIMIT: use a smaller review set");
+          if (!cache.has(key) && cache.size >= 32) cache.delete(cache.keys().next().value!);
+          cache.set(key, [...current, target]);
+        }
+      }
+      return { metadata, images: [] };
     }
     const provider = await this.host.identity?.();
     if (input.additionalMediaIds) {
