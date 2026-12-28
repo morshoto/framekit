@@ -104,3 +104,21 @@ test("missing keys and malformed pairs fail closed", () => {
     assert.equal(diffPair(pair), "BLOCKED_EVIDENCE");
   }
 });
+
+for (const [field, change] of [
+  ["null observation", x => x.fixtures[0].observed[0] = null],
+  ["missing binding", x => delete x.fixtures[0].observed[0].occurrenceId],
+  ["fractional frame", x => x.fixtures[0].observed[0].source[0] = 0.5],
+  ["missing endpoint", x => x.fixtures[1].observed[0].timeline.pop()],
+  ["null metadata", x => x.metadata = [null]],
+  ["missing archive size", x => delete x.metadata[0].bytes],
+  ["missing collection key", x => delete x.collections[0].primaryKey],
+  ["empty relationship", x => x.relationships[0].fields = " "],
+  ["null table", x => x.schema.tables = [null]],
+  ["invalid index", x => x.schema.indexes = [42]],
+]) test("block incomplete evidence in both interfaces: " + field, () => {
+  const candidate = structuredClone(b);
+  change(candidate);
+  assert.equal(compare(a, candidate), "BLOCKED_EVIDENCE");
+  assert.equal(diffPair([candidate, a]), "BLOCKED_EVIDENCE");
+});
