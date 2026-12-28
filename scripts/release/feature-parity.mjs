@@ -13,6 +13,21 @@ export function observedIdentity(record) {
     [key, valid(pattern, record?.[key]) ? record[key] : 'missing or invalid']));
 }
 
+export const semanticPaths = {
+  providerBased: ['analysis', 'visualReview', 'planning', 'indexed'],
+  agentBased: ['discovery', 'uncertainty', 'pixels', 'timing', 'observation', 'missing', 'preview', 'wrongSource', 'stale'],
+  noVision: ['discovery', 'uncertainty', 'privateImages', 'unknown'],
+};
+
+export function pathVerified(name, path, record) {
+  return path?.provider === (name === 'providerBased' ? 'configured' : 'unconfigured')
+    && path.sharing === (name === 'agentBased' ? 'agent' : 'local-review')
+    && Object.keys(fields).every(key => valid(fields[key], path[key]) && path[key] === record[key])
+    && path.runtime?.commit === record.commit && path.runtime.version === record.version
+    && valid(fields.sha256, path.installed) && path.installed === record.installed
+    && ['isolated', 'registered', ...semanticPaths[name]].every(key => path.checks?.[key] === true);
+}
+
 // Inputs are trusted evaluator records. Never echo arbitrary strings from artifacts.
 export function assessParity({ expected, observed, qa, published }) {
   const differences = [];
@@ -40,6 +55,10 @@ export function assessParity({ expected, observed, qa, published }) {
     const record = records[label];
     for (const field of ['isolated', 'registered', 'analysis', 'visualReview', 'planning']) {
       compare(label + '.' + field, true, record?.smoke?.[field] === true);
+    }
+    for (const name of Object.keys(semanticPaths)) {
+      compare(label + '.' + name, true, record?.paths?.[name]?.status === 'PASS'
+        && pathVerified(name, record.paths[name], record));
     }
     if (Array.isArray(modules)) modules.forEach((path, i) => {
       compare(label + '.modules[' + i + ']', true,

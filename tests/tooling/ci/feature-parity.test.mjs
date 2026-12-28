@@ -22,7 +22,7 @@ const paths = {
     'observation', 'missing', 'preview', 'wrongSource', 'stale']),
   noVision: route('unconfigured', 'local-review', ['discovery', 'uncertainty', 'privateImages', 'unknown']),
 };
-const observed = { ...identity, files: [visual], included: [true], smoke, paths };
+const observed = { ...identity, installed: '2'.repeat(64), files: [visual], included: [true], smoke, paths };
 const qa = { ...identity, issue: 1290, unaided: 'PASS', delivery: 'PASS', noVision: 'PASS' };
 const control = { expected, observed, qa };
 
@@ -188,7 +188,6 @@ test('silent smoke requires timed analysis and source-bound public results', asy
   assert.equal((await run()).planning, false);
   shot.range = { start: 0, end: 2 };
   assert.equal((await run()).planning, false);
-  shot.range.end = 1;
   shot.range.end = 0.5;
   assert.equal((await run()).planning, false);
   shot.range.end = 1;
