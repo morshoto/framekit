@@ -7,7 +7,7 @@ import { lstat, readdir } from "node:fs/promises";
 import { basename, extname, isAbsolute, join } from "node:path";
 import { z } from "zod/v4";
 import { revisionValueSchema } from "./revision-schema.js";
-import { planVisualReview, LocalMediaError, type AgentVideoRuntime } from "@framekit/runtime";
+import { describeActionCoverage, planVisualReview, LocalMediaError, type AgentVideoRuntime } from "@framekit/runtime";
 import type { HeadlessProjectWorkflow, HeadlessRoughCutRequest } from "@framekit/headless-application";
 import { projectSnapshotFromTimelineIr } from "./headless-project-snapshot.js";
 
@@ -144,9 +144,19 @@ export async function prepareGuidedCut(input: z.output<typeof guidedSchema>, pro
   const missingActions = reviewed ? reviewed.missingActions : input.actions
     ? matchVisualActions(actions, plan.shots, shot => shot.visualEvidence?.label).missingActions
     : plan.candidateDiagnostics?.missingActions ?? [];
-  const selection = reviewed && { policy, actionCoverage: reviewed.actionCoverage, durationMet: reviewed.durationMet, reviewedDurationSeconds: reviewed.reviewedDurationSeconds,
+  const selection = reviewed ? { policy, actionCoverage: reviewed.actionCoverage, durationMet: reviewed.durationMet, reviewedDurationSeconds: reviewed.reviewedDurationSeconds,
     omittedActions: reviewed.omittedActions, excludedActions: reviewed.excludedActions, alternatives: reviewed.alternatives,
-    rationale: reviewed.rationale };
+    rationale: reviewed.rationale } : {
+    // Capture analyzed shots before any unverified whole-file fallback is added.
+    actionCoverage: describeActionCoverage(actions, plan.shots.map(shot => {
+      const { mediaId, sourceDigest } = shot.sourceIdentity;
+      const rate = project.timeline.resources.find(row => row.id === mediaId)?.metadata?.streams
+        .find(stream => stream.kind === "video")?.frameRate;
+      return { action: shot.visualEvidence?.label, mediaId, sourceDigest,
+        uncertain: !shot.visualEvidence?.confidence || !rate
+          || (shot.range.end - shot.range.start) * Number(rate.value) <= Number(rate.timescale) + 1e-8 };
+    })),
+  };
   if (reviewed && !plan.shots.length) {
     return { projectId, sequenceId, plan, analysis, verifiedContent, missingActions, ...selection,
       next: { instruction: "No supported take. Review source timing or adjust the requested actions before preview." } };

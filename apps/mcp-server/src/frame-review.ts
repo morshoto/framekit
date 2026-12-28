@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod/v4";
 import { revisionValueSchema } from "./revision-schema.js";
 import { isDeepStrictEqual } from "node:util";
-import { selectObservedTakes, observationActions, VisualObservationService, validateVisualDiscovery, verifyLocalMediaSource, type VisualObservation, type ObservationDecision, type RoughCutPlan, type MediaSourceIdentity, type VisualDiscovery } from "@framekit/runtime";
+import { describeActionCoverage, selectObservedTakes, observationActions, VisualObservationService, validateVisualDiscovery, verifyLocalMediaSource, type VisualObservation, type ObservationDecision, type RoughCutPlan, type MediaSourceIdentity, type VisualDiscovery } from "@framekit/runtime";
 import type { HeadlessProjectWorkflow } from "@framekit/headless-application";
 import { projectSnapshotFromTimelineIr } from "./headless-project-snapshot.js";
 
@@ -608,10 +608,13 @@ export class FrameReviews {
         expectedRevision: revision, mediaId: frame.mediaId, centerSeconds, radiusSeconds: 0.5,
       } } }];
     });
-    const missing = selected?.report.actionCoverage.filter(row => row.status === "missing").map(row => row.action)
-      ?? missingActions;
+    const actionCoverage = selected?.report.actionCoverage ?? describeActionCoverage(actions,
+      shots.map(({ observation }) => ({ ...observation, action: observation.label, uncertain: true })),
+      (batch?.takes ?? candidates).map(({ observation }) => ({ action: observation.label })));
+    const missing = actionCoverage.filter(row => row.status === "missing" || (row.status === "ambiguous" && !row.shotOrder))
+      .map(row => row.action);
     const contextReview = missing.length ? { actions: missing,
-      ...reviewRequest({ projectId, expectedRevision: revision, mediaId: input.mediaId }, missing, policy,
+      ...reviewRequest({ projectId, expectedRevision: revision, mediaId: input.mediaId }, actions, policy,
         input.scopeMediaIds).compactReview } : undefined;
     const reviewProposal = shots.length ? randomUUID() : undefined;
     if (reviewProposal) {
@@ -622,7 +625,7 @@ export class FrameReviews {
       if (this.proposals.size >= 32) this.proposals.delete(this.proposals.keys().next().value!);
       this.proposals.set(reviewProposal, { projectId, sequenceId: timeline.sequence.id, plan, expires: (this.host.now?.() ?? Date.now()) + 900_000 });
     }
-    return { ...selected?.report, contextReview, revision, observations, missingActions, warnings, reviewedDurationSeconds, reviewProposal,
+    return { ...selected?.report, actionCoverage, contextReview, revision, observations, missingActions, warnings, reviewedDurationSeconds, reviewProposal,
       ...diagnostics, decisions, surroundingReview,
       ...(saved ? { mediaId: saved.mediaId, sourceDigest: saved.sourceDigest } : {}),
       shots: shots.map(({ range, confidence, observation }) => ({ range, confidence, observation })),

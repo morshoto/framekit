@@ -193,18 +193,32 @@ export function planVisualReview(
   return { candidates, sources, missingActions, plan, ...report };
 }
 
-export function selectionReport(actions: string[], candidates: VisualTake[], chosen: VisualTake[], policy: VisualReviewPolicy) {
+interface ActionEvidence {
+  action?: string;
+  mediaId: string;
+  sourceDigest?: string;
+  frameId?: string;
+  uncertain: boolean;
+}
+
+/** Match each occurrence once, preserving the returned shot order even for explicit trims. */
+export function describeActionCoverage(actions: string[], chosen: ActionEvidence[],
+  candidates: { action: string }[] = [], policy: VisualReviewPolicy = {}) {
   const remaining = chosen.map((shot, index) => ({ shot, shotOrder: index + 1 }));
-  const actionCoverage = actions.map(action => {
+  return actions.map(action => {
     const matches = (label: string) => label.toLowerCase() === action.toLowerCase();
-    const index = remaining.findIndex(({ shot }) => matches(shot.action));
+    const index = remaining.findIndex(({ shot }) => shot.action && matches(shot.action));
     const selected = index < 0 ? undefined : remaining.splice(index, 1)[0];
     const status = policy.excludedLabels?.some(matches) ? "excluded"
-      : selected ? uncertain(selected.shot) ? "ambiguous" : "supported"
+      : selected ? selected.shot.uncertain ? "ambiguous" : "supported"
       : candidates.some(take => matches(take.action)) ? "ambiguous" : "missing";
     return { action, status, shotOrder: selected?.shotOrder, mediaId: selected?.shot.mediaId,
       sourceDigest: selected?.shot.sourceDigest, frameId: selected?.shot.frameId };
   });
+}
+
+export function selectionReport(actions: string[], candidates: VisualTake[], chosen: VisualTake[], policy: VisualReviewPolicy) {
+  const actionCoverage = describeActionCoverage(actions, chosen.map(shot => ({ ...shot, uncertain: uncertain(shot) })), candidates, policy);
   const omittedActions = actionCoverage.filter(row => !row.shotOrder).map(row => row.action);
   const excludedActions = actionCoverage.filter(row => row.status === "excluded").map(row => row.action);
   const reviewedDurationSeconds = chosen.reduce((sum, shot) => sum + seconds(shot), 0);
