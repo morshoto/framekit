@@ -47,7 +47,7 @@ async function readJournal(path: string, target: CreativeBriefTarget): Promise<J
   const { projectId, sequenceId } = target;
   try {
     const info = await lstat(path);
-    if (!info.isFile() || info.size > 8_388_608) throw new Error();
+    if (!info.isFile() || info.nlink !== 1 || info.size > 8_388_608) throw new Error();
     const { journal, checksum } = JSON.parse(await readFile(path, "utf8"));
     if (journal.version !== 1 || journal.projectId !== projectId || journal.sequenceId !== sequenceId
       || !Array.isArray(journal.history) || checksum !== digest(journal)) throw new Error();
@@ -201,8 +201,13 @@ export class EditorialMemoryService {
       if (project.timeline.project.id !== projectId || project.timeline.sequence.id !== sequenceId
         || !isDeepStrictEqual(project.timeline.revision, target.expectedRevision)) throw new Error("MEMORY_STALE: inspect the current project revision");
       const folder = join(this.options.directory, createHash("sha256").update(projectId).digest("hex"));
-      await mkdir(folder, { recursive: true, mode: 0o700 });
-      if (!(await lstat(folder)).isDirectory()) throw new Error("MEMORY_INVALID: expected a private project directory");
+      for (const directory of [this.options.directory, folder]) {
+        await mkdir(directory, { recursive: true, mode: 0o700 });
+        const info = await lstat(directory);
+        if (!info.isDirectory() || (process.platform !== "win32" && (info.mode & 0o077) !== 0)) {
+          throw new Error("MEMORY_INVALID: expected a private project directory");
+        }
+      }
       const path = join(folder, "history.json");
       const journal = await readJournal(path, target);
       const brief = await this.brief(projectId);
@@ -211,8 +216,15 @@ export class EditorialMemoryService {
           throw new Error("MEMORY_STALE: project or brief changed");
         }
       };
-      const index = new JsonSemanticMediaIndexStore(join(folder, "visual.json"));
-      return run({ journal, brief, project, path, verify, evidence: refresh => this.evidence(project, locked, index, refresh) });
+      const evidence = async (refresh: boolean) => {
+        const file = join(folder, "visual.json");
+        const info = await lstat(file).catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== "ENOENT") throw error;
+        });
+        if (info && (!info.isFile() || info.nlink !== 1)) throw new Error("MEMORY_INVALID: unsafe evidence file");
+        return this.evidence(project, locked, new JsonSemanticMediaIndexStore(file), refresh);
+      };
+      return run({ journal, brief, project, path, verify, evidence });
     });
   }
 
@@ -222,9 +234,12 @@ export class EditorialMemoryService {
 
   private view(journal: Journal, brief: Brief, project: FramekitProjectDocument, treatmentId?: string) {
     const history = journal.history.filter(item => !treatmentId || item.treatmentId === treatmentId);
-    const selected = active(history).reverse().find(item => item.kind === "direction" && item.origin === "explicit"
+    const directions = active(history).filter(item => item.kind === "direction" && item.origin === "explicit"
       && isDeepStrictEqual(item.brief, brief) && isDeepStrictEqual(item.revision, project.timeline.revision));
-    return { digest: digest([journal, brief, project.timeline.revision]), brief, history, selectedTreatmentId: selected?.treatmentId };
+    const latest = directions.at(-1);
+    const ambiguous = directions.some(item => item.treatmentId === latest?.treatmentId && item.value !== latest.value);
+    return { digest: digest([journal, brief, project.timeline.revision]), brief, history,
+      selectedTreatmentId: ambiguous ? undefined : latest?.treatmentId };
   }
 
   plan(target: Scope) {
