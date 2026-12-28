@@ -539,13 +539,17 @@ includes a manifest. Use complete lowercase Git object IDs for `commit` and
 `platform` reported by Node as OS-architecture. List required regular files
 relative to `dist-package` in `modules`. Each entry in `changes` needs a PR
 `head`. For a squash supply the PR merge base as `base` and the landed commit
-as `merge`. If the complete diff differs, investigate and update reviewed
-expectations before rerunning.
+as `merge`. Use Git with `merge-tree --write-tree` support. The verifier
+replays the PR against the landed commit’s first parent and checks the
+entire resulting tree. Investigate conflicts, empty changes or mismatches
+before rerunning.
 
 Supply the trusted evaluator's redacted #1290 record as `qa.json` with the
 same five identity fields, numeric `issue` 1290 and independent `unaided`,
 `delivery` and `noVision` verdicts. Only three `PASS` values qualify. Use
-`-` for missing QA to collect diagnostics. A nonzero exit blocks the visual
+`-` for missing QA to collect diagnostics. Missing or unreadable reports
+leave QA unqualified. The JSON `identity` describes the observed archive,
+with unavailable or invalid fields redacted. A nonzero exit blocks the visual
 capability claim. Inspect the indexed module and change differences against
 the manifest. Requalify every changed archive, tree, revision or platform.
 Artifact availability and native acceptance have independent verdicts.

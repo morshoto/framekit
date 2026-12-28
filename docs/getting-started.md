@@ -755,6 +755,24 @@ sources, refreshes analysis and reports coverage before planning. Supply
 outputs with the user. Without matching analyzed ranges, whole clips are a
 review proposal only. Source audio is preserved.
 
+Before approving straight cuts, compare the requested ranges in `plan.shots`
+with `provenance[].sourceRange`. Both use file-relative seconds, including
+the in-point and excluding the out-point. Inferred ranges use the nearest
+source frames and a whole number of sequence frames (ties round up). Visual
+observations round inward to stay within the evidence. If an explicit duration
+or placement cannot span whole frames on both sequence and output grids,
+choose representable boundaries and preview again.
+
+For mixed rates, `provenance[].conform` shows the source and output rates.
+With `videoSampling` set to `hold-at-output-pts`, each output
+frame shows the source presentation active at the in-point plus the elapsed
+clip time. Some frames can repeat or be skipped. For example, eight frames
+at 24 fps beginning at source frame 1 of a 30 fps clip cover [1/30, 11/30)
+seconds and show frames 1, 2, 3, 4, 6, 7, 8 and 9 (zero-based). FCPXML
+retains the source start of 1/30 second. Each next sequence offset advances
+by the approved duration, here 8/24 second. This describes headless output.
+Final Cut playback requires separate verification.
+
 Follow `next.tool` with `next.arguments` in the same server session. Add
 `approved: true` only after explicit edit approval or `approved: false` to
 cancel. The server keeps the last 32 pending guided previews. A restart,
@@ -849,6 +867,17 @@ still fail during analysis. Check each `media.understand` analysis record's
 `outcome` for missing streams, dependency errors, timeouts, invalid output,
 partial coverage or successful empty results. The production command factory
 has no noise analyzer.
+
+For registered headless video without a configured visual analyzer,
+`media.understand` returns local FFmpeg measurements in `signalDiscovery`.
+The visual analyzer remains unconfigured. An empty indexed visual plan can
+suggest frame review in `nextAction`. Send `rough-cut.plan` a `projectId` and
+`visualReview` with `mediaIds` and requested `actions`, then follow each
+`localReviews[].review` call to inspect the frames. Missing actions remain
+unverified until supported by observations. Repeat the returned
+`scopeMediaIds` on submission and replan to keep other reviewed sources
+out of this proposal. Use `frameReview.replan` for
+those observations, which stay separate from the provider index.
 
 For local source review, use the `analysis[].review` call from a guided preview
 or send `rough-cut.plan` a `projectId` and `frameReview` with the registered
