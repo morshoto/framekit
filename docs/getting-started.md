@@ -745,6 +745,47 @@ or overlaps that prevent rendering, and for unsupported-timeline or dissolve
 FCPXML preflight failures on timelines with transitions. Review these before
 committing; an empty list does not guarantee every render or export will succeed.
 
+### Resolve a scene after assembly
+
+Use the current project, sequence and revision for each call. To annotate an
+existing cut, send `headless.edit.approved-preview` with `operations: []` and
+the complete replacement `annotations` array. Review it before approved execution.
+For example, one entry might describe a specific use of a shot.
+
+```json
+{
+  "sceneId": "pour",
+  "occurrenceId": "pour-second-use",
+  "role": "extraction",
+  "origin": "inferred",
+  "rationale": "The first drops show the start of extraction.",
+  "protected": false,
+  "evidence": [
+    { "ref": "observation-7", "start": { "value": "3", "timescale": "1" }, "end": { "value": "4", "timescale": "1" } }
+  ]
+}
+```
+
+Evidence spans use source seconds inside the occurrence. Framekit checks the
+placement and span, while the caller supplies the observation and its meaning.
+Choose `explicit`, `inferred` or `unknown` for the origin. Mark endings to preserve
+with `protected: true`. Saving annotations advances the project revision.
+
+Call `headless.scene.query` with `query: { "role": "extraction" }`. Add
+`occurrenceId` or rational timeline time `at` to narrow the results. The end
+time is exclusive. Ask which occurrence the editor means when several match.
+Review stale or conflicting annotations before replacing them. Unknown intent
+and missing evidence cannot authorize a scene extension.
+
+For a resolved occurrence, pass the same query to `headless.scene.preview`
+with `extendBy: { "value": "1", "timescale": "2" }` for half a second.
+This extends in place without moving later shots. It rejects insufficient
+source handles, same-track collisions and interference with protected sections.
+Only after approval, use the returned token with `headless.edit.approved-execute`.
+Protection applies to this scoped workflow. General Timeline IR edits can still
+change the cut. Query again after edits to check evidence and split lineage.
+Annotations stay in the Framekit project when exporting to FCPXML.
+
 ### From a brief to an editable cut
 
 Call `headless.rough-cut.preview` with the `guided` form shown in tool
