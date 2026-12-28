@@ -144,7 +144,7 @@ export async function prepareGuidedCut(input: z.output<typeof guidedSchema>, pro
   const missingActions = reviewed ? reviewed.missingActions : input.actions
     ? matchVisualActions(actions, plan.shots, shot => shot.visualEvidence?.label).missingActions
     : plan.candidateDiagnostics?.missingActions ?? [];
-  const selection = reviewed && { policy, durationMet: reviewed.durationMet, reviewedDurationSeconds: reviewed.reviewedDurationSeconds,
+  const selection = reviewed && { policy, actionCoverage: reviewed.actionCoverage, durationMet: reviewed.durationMet, reviewedDurationSeconds: reviewed.reviewedDurationSeconds,
     omittedActions: reviewed.omittedActions, excludedActions: reviewed.excludedActions, alternatives: reviewed.alternatives,
     rationale: reviewed.rationale };
   if (reviewed && !plan.shots.length) {
