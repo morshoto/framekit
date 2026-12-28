@@ -41,9 +41,17 @@ function seed(db, tables, rows) {
     .run(Buffer.from(JSON.stringify(rows)));
 }
 
+// Decode only our own toy JSON in the writer, never the provider projection.
+function verifyToyRows(db, expected) {
+  const row = db.prepare("SELECT ZDICTIONARYDATA FROM ZCOLLECTIONMD WHERE Z_PK=1").get();
+  if (!isDeepStrictEqual(JSON.parse(Buffer.from(row.ZDICTIONARYDATA).toString()), expected.rows)) {
+    throw new Error("Toy archive disagrees with independent frame table");
+  }
+}
+
 function expectedFor(id, operation) {
   const expected = truth(id);
-  if (operation === "trim") {
+  if (operation === "trim" || operation === "old-copy") {
     expected.duration--;
     expected.sourceRanges.at(-1)[1]--;
     expected.rows.at(-1).timeline[1]--;
@@ -77,6 +85,8 @@ async function runCase(root, tables, fixture, operation) {
   try {
     const rows = structuredClone(fixture.observed);
     seed(db, tables, rows);
+    verifyToyRows(db, truth(fixture.id));
+    const expected = expectedFor(fixture.id, operation);
     const provenance = {
       target, artifactDigest: digest(JSON.stringify(rows)),
       framekitRevision: { id: "r1", sequence: 1, timestamp: timestamp() },
@@ -88,7 +98,7 @@ async function runCase(root, tables, fixture, operation) {
       executor: async (path, query, timeout) => {
         copySet(path, scratch);
         return execFileSync("sqlite3", ["-readonly", "-batch", "-noheader", scratch, query],
-          { timeout, encoding: "utf8" });
+          { timeout, encoding: "utf8", stdio: "pipe" });
       },
     });
     const provider = new FinalCutSqliteWalObservationProvider({ inspectionProvider: inspector, timestamp });
@@ -100,7 +110,7 @@ async function runCase(root, tables, fixture, operation) {
       throw new Error("Baseline unavailable or modified");
     }
 
-    if (operation === "trim") {
+    if (operation === "trim" || operation === "old-copy") {
       rows.at(-1).source[1]--;
       rows.at(-1).timeline[1]--;
       db.prepare("UPDATE ZCOLLECTIONMD SET ZDICTIONARYDATA=? WHERE Z_PK=1").run(Buffer.from(JSON.stringify(rows)));
@@ -108,9 +118,11 @@ async function runCase(root, tables, fixture, operation) {
     if (operation === "duplicate") {
       db.exec("INSERT INTO ZCOLLECTION (Z_PK,ZTYPE,Z_OPT,ZNAME,ZIDENTIFIER) VALUES (99,'FFMediaEventProject',1,'private-name','P2')");
     }
+    verifyToyRows(db, expected);
     if (operation === "partial") db.exec("DROP TABLE ZCOLLECTIONMD");
-    copySet(writer, frozen);
-    const manifest = fingerprints(writer);
+    const latest = fingerprints(writer);
+    const manifest = operation === "old-copy" ? baselineHashes : latest;
+    if (operation !== "old-copy") copySet(writer, frozen);
     if (operation === "wal") truncateSync(frozen + "-wal", 16);
     const fcp = operation === "unsupported" ? "toy-unknown" : "toy-A";
     const revision = operation === "stale" ? { ...provenance.framekitRevision, id: "r0", sequence: 0 }
@@ -130,13 +142,13 @@ async function runCase(root, tables, fixture, operation) {
     const count = type => cold.observation?.collectionTypes.find(row => row.type === type)?.count;
     const projects = count("FFMediaEventProject");
     const reason = !consistent ? "inconsistent-wal" : !current || !cold.observation ? "incomplete-store"
+      : !isDeepStrictEqual(before, latest) ? "stale-snapshot"
       : fcp !== request.finalCutVersion ? "unsupported-build" : revision.id !== provenance.framekitRevision.id
         ? "stale-revision" : projects !== 1 ? "ambiguous-project" : null;
-    const expected = expectedFor(fixture.id, operation);
     return {
       fixtureId: fixture.id, fps: fixture.fps, operation, fcp, macOS: "toy-os",
       baselineRevision: provenance.framekitRevision.id, suppliedRevision: revision.id,
-      artifactDigest: provenance.artifactDigest, baselineHashes, before, after, reason,
+      artifactDigest: provenance.artifactDigest, baselineHashes, latest, before, after, reason, toyTruthVerified: true,
       expectedRows: expected.rows, observedRows: null,
       digestComparison: cold.observation && compareFinalCutSqliteObservations(
         baseline.observation.database, cold.observation).status,
@@ -145,6 +157,8 @@ async function runCase(root, tables, fixture, operation) {
       delta: { ...measure(expected, normalized, "delta", reason),
         status: delta?.status ?? known.status, storage: delta?.storage,
         recommendation: delta?.recommendation, semanticOperation: delta?.coverage.semanticOperation,
+        changedMetadata: delta?.metadata.modified.length,
+        changedCollections: delta?.collections.modified.length,
         unknowns: normalized?.unknowns },
     };
   } finally {
@@ -157,7 +171,7 @@ export async function audit() {
   const cases = [];
   const byBuild = {};
   for (const fixture of fixtures) {
-    for (const operation of ["recapture", "trim", "duplicate", "partial", "wal", "stale", "unsupported"]) {
+    for (const operation of ["recapture", "trim", "duplicate", "partial", "wal", "stale", "old-copy", "unsupported"]) {
       const root = mkdtempSync(join(tmpdir(), "team-b-"));
       try {
         const sample = await runCase(root, schema.tables, fixture, operation);
