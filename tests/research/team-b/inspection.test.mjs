@@ -99,3 +99,22 @@ test("independent toy payload checks verify baseline and trim without filling ob
     }
   }
 });
+
+test("Team E receives sanitized provider evidence distinct from the oracle", () => {
+  for (const c of report.cases) {
+    const evidence = c.delta.normalized;
+    if (["partial", "wal"].includes(c.operation)) {
+      assert.equal(evidence, null);
+      continue;
+    }
+    assert.equal(evidence.sourceType, "sqlite-wal");
+    assert.equal(evidence.trust, "structural");
+    assert.equal(evidence.freshness, "storage-observed");
+    assert.equal(evidence.observationDigest, c.before.database);
+    assert.equal(evidence.provenance.framekitRevision.id, c.suppliedRevision);
+    assert.equal(evidence.provenance.artifactDigest, c.artifactDigest);
+    assert.equal(evidence.timeline, undefined);
+    assert.ok(evidence.unknowns.includes("timeline.editorFreshness"));
+    assert.equal(c.cold.digest, c.before.database);
+  }
+});
