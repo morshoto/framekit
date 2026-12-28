@@ -6610,8 +6610,16 @@ test("scene resolution scopes approved previews across isolated treatments and p
     assert.equal(proposal.selection.matches[0].sceneId, projectId + focus);
     assert.deepEqual(await call("headless.project.inspect", { projectId }), saved);
     const execute = (previewToken: string) => call("headless.edit.approved-execute", { projectId, sequenceId, previewToken, approved: true });
+    const projectPath = join(environment.FRAMEKIT_STATE_DIR, "projects", projectId + ".json");
+    const original = await readFile(projectPath, "utf8");
+    const variant = JSON.parse(original);
+    variant.scenes.bindings[0].rationale = "Revised outside this session";
+    await writeFile(projectPath, JSON.stringify(variant));
+    await assert.rejects(execute(proposal.previewToken), /mismatch/i);
+    await writeFile(projectPath, original);
+    const prior = await preview(scoped);
     await annotate(annotations.map(row => ({ ...row, rationale: "Updated observation" })));
-    await assert.rejects(execute(proposal.previewToken), /stale|mismatch/i);
+    await assert.rejects(execute(prior.previewToken), /stale|mismatch/i);
     const applied = await execute((await preview(scoped)).previewToken);
     assert.deepEqual(applied.changedOccurrenceIds, [focus]);
     assert.deepEqual(applied.after.timeline.sequence.occurrences.find((o: any) => o.id === "end"),

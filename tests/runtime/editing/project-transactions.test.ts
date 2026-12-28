@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
   FRAMEKIT_PROJECT_SCHEMA_VERSION,
+  resolveScenes, bindScenes, decodeFramekitProject, timelineIrDigest, reconcileScenes,
   FramekitProjectStore,
   PROJECT_EDIT_COMMAND_SCHEMA_VERSION,
   ProjectTransactionService,
@@ -519,7 +520,6 @@ test("store stale errors are translated when a concurrent write wins after the g
   }
 });
 
-import { resolveScenes, bindScenes, decodeFramekitProject, timelineIrDigest } from "@framekit/runtime";
 
 const time = (value: number, timescale = 1) => ({ value: String(value), timescale: String(timescale) });
 function scene(occurrenceId: string, start = time(0), end = time(1, 4)) {
@@ -575,4 +575,29 @@ test("annotation commits preserve IR and split only follows supported lineage", 
   assert.deepEqual(resolveScenes(moved.after, {}).matches[0]!.start, time(3));
   const trimmed = await service.execute(command(moved.after, "", [{ type: "trim-occurrence", occurrenceId: "right", durationTime: time(1,2) }]));
   assert.equal(resolveScenes(trimmed.after, {}).stale.length, 2);
+});
+
+test("verified split can drop the provider occurrence binding without replacing media", () => {
+  const p = project();
+  const original = p.timeline.sequence.occurrences[0]!;
+  original.binding = { kind: "occurrence", provider: "fixture", identity: "original" };
+  p.scenes = bindScenes(p.timeline, [scene(original.id, time(1), time(2))]);
+  const after = structuredClone(p.timeline);
+  after.sequence.occurrences[0]!.durationTime = time(1);
+  const right = { ...original, id: "right", startTime: time(1), sourceStartTime: time(1), durationTime: time(1) };
+  delete right.binding;
+  after.sequence.occurrences.push(right);
+  const split = reconcileScenes(p, after, [{ type: "split-occurrence", occurrenceId: original.id,
+    splitOffsetTime: time(1), newOccurrenceId: right.id }]);
+  assert.equal(split.bindings[0]!.occurrenceId, "right");
+  const replaced = reconcileScenes(p, p.timeline, [{ type: "remove-occurrence", occurrenceId: original.id },
+    { type: "insert-occurrence", occurrence: original }]);
+  assert.match(replaced.bindings[0]!.staleReason!, /removed/);
+});
+
+test("a disabled shot cannot support a narrative extension", () => {
+  const p = project();
+  p.timeline.sequence.occurrences[0]!.enabled = false;
+  p.scenes = bindScenes(p.timeline, [scene("occurrence-1")]);
+  assert.equal(resolveScenes(p, {}).status, "stale");
 });
