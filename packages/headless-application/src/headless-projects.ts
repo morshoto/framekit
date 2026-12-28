@@ -5,6 +5,7 @@ import { readdir, readFile, rename, writeFile, mkdir, link, unlink, realpath, st
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
   FramekitProjectStore,
+  reconcileScenes,
   ProjectPersistenceError,
   ProjectTransactionError,
   LocalMediaRegistrar,
@@ -411,7 +412,7 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
   private readonly storyboard?: StoryboardRenderer;
   private readonly frameExtractor?: RenderedFrameExtractor;
   private readonly clock: () => string;
-  private readonly approvedEdits = new Map<string, { projectId: string; sequenceId: string; command: HeadlessProjectEditCommand; baseDigest: string; resultDigest: string; expiresAt: number; feedback?: ReviewFeedback }>();
+  private readonly approvedEdits = new Map<string, { projectId: string; sequenceId: string; command: HeadlessProjectEditCommand; baseDigest: string; resultDigest: string; sceneDigest: string; expiresAt: number; feedback?: ReviewFeedback }>();
 
   public constructor(options: HeadlessProjectServiceOptions) {
     this.directory = options.directory;
@@ -623,7 +624,7 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
     for (const [token, entry] of this.approvedEdits) if (entry.expiresAt <= now) this.approvedEdits.delete(token);
     while (this.approvedEdits.size >= 256) this.approvedEdits.delete(this.approvedEdits.keys().next().value!);
     const previewToken = `headless-edit-${randomUUID()}`;
-    this.approvedEdits.set(previewToken, { projectId, sequenceId, feedback: structuredClone(feedback), command: structuredClone(preview.command), baseDigest: timelineIrDigest(preview.before.timeline), resultDigest: timelineIrDigest(preview.after.timeline), expiresAt: now + 10 * 60 * 1000 });
+    this.approvedEdits.set(previewToken, { projectId, sequenceId, feedback: structuredClone(feedback), command: structuredClone(preview.command), sceneDigest: sceneDigest(preview.before), baseDigest: timelineIrDigest(preview.before.timeline), resultDigest: timelineIrDigest(preview.after.timeline), expiresAt: now + 10 * 60 * 1000 });
     return previewToken;
   }
 
@@ -638,12 +639,12 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
     return this.commitEdit(projectId, entry.command, sequenceId, entry, lockedProject, entry.feedback);
   }
 
-  public async executeEdit(projectId: string, command: HeadlessProjectEditCommand, sequenceId: string, approvedDigests?: { baseDigest: string; resultDigest: string }, lockedProject?: ProjectStore) {
+  public async executeEdit(projectId: string, command: HeadlessProjectEditCommand, sequenceId: string, approvedDigests?: { baseDigest: string; resultDigest: string; sceneDigest?: string }, lockedProject?: ProjectStore) {
     return this.commitEdit(projectId, command, sequenceId, approvedDigests, lockedProject);
   }
 
   private async commitEdit(projectId: string, command: HeadlessProjectEditCommand, sequenceId: string,
-    approvedDigests?: { baseDigest: string; resultDigest: string }, lockedProject?: ProjectStore, feedback?: ReviewFeedback) {
+    approvedDigests?: { baseDigest: string; resultDigest: string; sceneDigest?: string }, lockedProject?: ProjectStore, feedback?: ReviewFeedback) {
     if (lockedProject && !this.store(projectId).ownsProjectLock(lockedProject)) throw new Error("PROJECT_LOCK_INVALID: project lock is expired or belongs to another project");
     const project = await this.open(projectId);
     const timestamp = this.clock();
@@ -663,7 +664,8 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
     const preview = await transaction.preview(editCommand);
     this.verifyBrandedTitles(preview.after.timeline, command.operations);
     await this.verifyConnectedMediaMetadata(projectId, preview.after.timeline, preview.before.timeline);
-    if (approvedDigests && (timelineIrDigest(preview.before.timeline) !== approvedDigests.baseDigest
+    if (approvedDigests && (approvedDigests.sceneDigest !== undefined && sceneDigest(preview.before) !== approvedDigests.sceneDigest
+      || timelineIrDigest(preview.before.timeline) !== approvedDigests.baseDigest
       || timelineIrDigest(preview.after.timeline) !== approvedDigests.resultDigest)) {
       throw new Error("HEADLESS_EDIT_PREVIEW_MISMATCH: project or proposed edit differs from the approved preview");
     }
@@ -746,6 +748,7 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
     const timestamp = this.clock();
     restored.metadata.updatedAt = timestamp;
     restored.timeline.revision = { id: `ir:${record.beforeDigest}`, sequence: current.timeline.revision.sequence + 1, timestamp };
+    if (restored.scenes) restored.scenes = reconcileScenes(record.before, restored.timeline, []);
     await this.store(projectId).save(restored, current.timeline.revision);
     const observed = await this.open(projectId);
     const observedDigest = timelineIrDigest(observed.timeline);
@@ -1368,6 +1371,7 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
       load: async () => {
         const current = await store.load();
         if (!sameRevision(current.timeline.revision, project.timeline.revision)
+          || sceneDigest(current) !== sceneDigest(project)
           || timelineIrDigest(current.timeline) !== timelineIrDigest(project.timeline)) {
           throw new Error("HEADLESS_PROJECT_STALE: project changed after media validation");
         }
@@ -1623,6 +1627,10 @@ function digestRoughCutPlan(
   outputIntent: HeadlessRoughCutPreview["outputIntent"],
 ): string {
   return createHash("sha256").update(stableJson({ plan, operations, outputIntent })).digest("hex");
+}
+
+function sceneDigest(project: FramekitProjectDocument) {
+  return createHash("sha256").update(stableJson(project.scenes ?? null)).digest("hex");
 }
 
 function stableJson(value: unknown): string {
