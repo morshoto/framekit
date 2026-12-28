@@ -31,14 +31,30 @@ function atFrame(time: string, frame: number) {
 
 // Compare a single-project export. Never follow file URLs from the document.
 export function compareFirstLightXml(xml: string, expectedUrl: string) {
+  return compareLinkedCut(xml, expectedUrl, {
+    event: "Morning Ritual", project: "First Light", frames: 636, shots,
+    legacy: /^First Light \(Framekit [\w.-]+-[\da-f]{10}\)$/,
+  });
+}
+
+export function compareLinkedCut(xml: string, expectedUrl: string, reference: {
+  event: string; project: string; frames: number; shots: readonly (readonly [number, number])[]; legacy?: RegExp;
+}) {
+  const { shots } = reference;
   check(XMLValidator.validate(xml) === true && !/<!ENTITY/i.test(xml), "xml");
   const root = new XMLParser({ ignoreAttributes: false, processEntities: false }).parse(xml).fcpxml;
   const event = root?.library?.event;
   const project = event?.project;
   const name = project?.["@_name"];
-  check(event?.["@_name"] === "Morning Ritual" && /^First Light(?: \(Framekit [\w.-]+-[\da-f]{10}\))?$/.test(name), "identity");
+  check(event?.["@_name"] === reference.event && (name === reference.project || reference.legacy?.test(name)), "identity");
+  const ids = new Set<string>();
+  for (const resource of Object.values(root.resources ?? {}).flat() as Record<string, string>[]) {
+    const id = resource?.["@_id"];
+    check(id?.trim() && !ids.has(id), "resource identity");
+    ids.add(id);
+  }
   const sequence = project.sequence;
-  check(atFrame(sequence?.["@_duration"], 636), "duration");
+  check(atFrame(sequence?.["@_duration"], reference.frames), "duration");
   check(atFrame(sequence["@_tcStart"] ?? "0s", 0), "timecode origin");
   const formats = [root.resources?.format].flat().filter(format => format?.["@_id"] === sequence["@_format"]);
   const format = formats[0];
@@ -66,7 +82,30 @@ export function compareFirstLightXml(xml: string, expectedUrl: string) {
       && Object.keys(clip).every(key => key.startsWith("@_") || key === "metadata"), "shot " + (index + 1));
     offset += duration;
   }
-  return { scope: "xml-only", clips: clips.length, frames: offset, projectNameMatchesExactly: name === "First Light" };
+  check(offset === reference.frames, "total");
+  return { scope: "xml-only", clips: clips.length, frames: offset, projectNameMatchesExactly: name === reference.project };
+}
+
+const targetKeys = ["library", "event", "project", "sequence"] as const;
+type Target = Record<typeof targetKeys[number], string>;
+
+// Compare independently collected fields. This does not attest to their provenance,
+// candidate eligibility, playback, editability or prior-project preservation.
+export function compareFirstLightSession(product: string, readback: string, sourceUrl: string, evidence: {
+  expected: Target; active: Target; foreground: boolean; dispatches: number; duplicates: number;
+  assisted: boolean; interventions: number; productDigest: string; dispatchedDigest: string;
+}) {
+  check(evidence.foreground === true && targetKeys.every(key => {
+    const id = evidence.expected?.[key];
+    return typeof id === "string" && id.trim() && id === evidence.active?.[key];
+  }), "active target");
+  check(evidence.dispatches === 1 && evidence.duplicates === 0 && evidence.assisted === false
+    && evidence.interventions === 0, "automatic dispatch");
+  check(createHash("sha256").update(product).digest("hex") === evidence.productDigest
+    && evidence.productDigest === evidence.dispatchedDigest, "product bytes");
+  const cut = compareFirstLightXml(readback, sourceUrl);
+  check(compareFirstLightXml(product, sourceUrl).projectNameMatchesExactly && cut.projectNameMatchesExactly, "project name");
+  return { scope: "handoff-comparison-only", frames: cut.frames, clips: cut.clips };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
