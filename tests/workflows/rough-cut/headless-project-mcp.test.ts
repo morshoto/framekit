@@ -6636,6 +6636,89 @@ test("scene resolution scopes approved previews across isolated treatments and p
   }
 });
 
+test("scene planning compares treatments on identical local footage and rejects stale bindings", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-narrative-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const sourcePath = join(directory, "launch.mp4");
+  await execFileAsync(process.env.FFMPEG_BIN || "ffmpeg", ["-v", "error", "-f", "lavfi", "-i",
+    "testsrc2=s=160x90:r=24:d=27", "-c:v", "libx264", "-pix_fmt", "yuv420p", sourcePath]);
+  const original = await readFile(sourcePath);
+  const { client } = await connectProductionClient(dirname(fileURLToPath(import.meta.url)), {
+    ...Object.fromEntries(Object.entries(process.env).filter((e): e is [string, string] => e[1] !== undefined)),
+    FRAMEKIT_EDITOR: "final-cut-live", FRAMEKIT_AUTO_CONNECT: "0", FRAMEKIT_FINAL_CUT_HEADLESS: "1",
+    FRAMEKIT_FINAL_CUT_NATIVE_WRITES: "0", FRAMEKIT_FINAL_CUT_SOCKET: join(directory, "missing.sock"),
+    FRAMEKIT_STATE_DIR: join(directory, "state"),
+  });
+  t.after(() => client.close());
+  const call = async (name: string, args: Record<string, unknown>) => {
+    const result = await client.callTool({ name, arguments: args });
+    if (result.isError) throw new Error(toolErrorText(result));
+    return payload(result);
+  };
+  const timeline = emptyTimeline();
+  timeline.sequence.frameDuration = { value: "1", timescale: "24" };
+  const created = await call("headless.project.create", { timeline });
+  const projectId = created.timeline.project.id;
+  const registered = await call("headless.media.register", { projectId, sourcePath, expectedRevision: created.timeline.revision });
+  const target = { projectId, sequenceId: timeline.sequence.id, expectedRevision: registered.project.timeline.revision };
+  const actions = ["finished product", "input", "operation", "outcome"];
+  const scenes = ["reveal", "setup", "demo", "benefit"].map((sceneId, i) => ({
+    sceneId, purpose: "Show " + actions[i], requires: [actions[i]], minSeconds: [2, 3, 4, 2][i],
+    pacing: ["unhurried", "brisk", "brisk", "unhurried"][i],
+  }));
+  const none = { kind: "no-preference" };
+  const brief = { schemaVersion: 1, id: "launch", version: 1, purpose: { kind: "specified", value: "Launch film" },
+    audience: none, speechPolicy: none, musicPolicy: none, captionPolicy: none, reviewPrompts: [], inferences: [],
+    aspectRatio: "16:9", theme: "product", visualDirection: "clear", requiredContent: actions, excludedContent: [],
+    direction: { schemaVersion: 1, intentId: "promo", scenes }, durationSeconds: { min: 20, max: 20 },
+    sourceCoverage: actions.map((requirement, i) => ({ requirement, sourceId: registered.resource.id,
+      sourceDigest: registered.resource.sourceDigest, start: [0, 6, 11, 21][i], end: [6, 11, 21, 27][i] })) };
+  const create = await call("headless.brief.create", { ...target, brief });
+  const plan = (expectedDigest: string, overrides = {}) => call("headless.brief.plan-scenes", { ...target, expectedDigest, ...overrides });
+  const accept = (expectedDigest: string) => call("headless.brief.accept", { ...target, expectedDigest, confirmed: true });
+  const revise = async (record: any, patch: object) => (await call("headless.brief.revise", {
+    ...target, expectedDigest: record.digest, brief: { ...record.brief, ...patch },
+  })).record;
+  assert.equal((await plan(create.record.digest)).status, "review-required");
+  await accept(create.record.digest);
+  const promo = await plan(create.record.digest);
+  assert.equal(promo.status, "proposed");
+  assert.equal(promo.binding.briefDigest, create.record.digest);
+  assert.deepEqual(promo.binding.revision, target.expectedRevision);
+  assert.deepEqual(promo.frameDuration, timeline.sequence.frameDuration);
+  assert.deepEqual(promo.scenes.map((s: any) => s.budgetFrames), [129, 99, 123, 129]);
+  assert.equal(promo.scenes[0].events[0].evidence.sourceDigest, registered.resource.sourceDigest);
+  assert.equal(promo.previewToken, undefined);
+  assert.equal(promo.scenes[0].occurrenceId, undefined);
+  const tutorial = await revise(create.record, { direction: { ...brief.direction, intentId: "tutorial",
+    scenes: [1, 2, 0, 3].map((index, i) => ({ ...scenes[index], pacing: ["measured", "deliberate", "brisk", "brisk"][i] })) } });
+  await assert.rejects(plan(create.record.digest), /STALE_BRIEF/);
+  await assert.rejects(accept(create.record.digest), /STALE_BRIEF/);
+  await accept(tutorial.digest);
+  const next = await plan(tutorial.digest);
+  assert.equal(next.binding.intentId, "tutorial");
+  assert.deepEqual(next.scenes.map((s: any) => s.budgetFrames), [120, 208, 76, 76]);
+  assert.deepEqual(next.scenes.map((s: any) => s.sceneId), ["setup", "demo", "reveal", "benefit"]);
+  await assert.rejects(plan(tutorial.digest, { expectedRevision: created.timeline.revision }), /STALE_CONTEXT/);
+  const short = await revise(tutorial, { durationSeconds: { min: 10, max: 10 } });
+  const insufficient = await plan(short.digest);
+  assert.equal(insufficient.status, "infeasible");
+  assert.equal(insufficient.conflicts[0].shortfallFrames, 24);
+  assert.equal(insufficient.totalFrames, undefined);
+  const long = await revise(short, { durationSeconds: { min: 28, max: 28 } });
+  assert.equal((await plan(long.digest)).conflicts[0].shortfallFrames, 24);
+  const absent = await revise(long, { durationSeconds: brief.durationSeconds, sourceCoverage: brief.sourceCoverage.filter(c => c.requirement !== "operation") });
+  assert.deepEqual((await plan(absent.digest)).missingEvents, ["operation"]);
+  const clash = await revise(absent, { sourceCoverage: brief.sourceCoverage, direction: { ...brief.direction,
+    scenes: scenes.map((s, i) => i < 2 ? { ...s, position: "first" } : s) } });
+  assert.equal((await plan(clash.digest)).conflicts[0].kind, "order");
+  await assert.rejects(accept(clash.digest), /order/);
+  assert.deepEqual((await call("headless.project.inspect", { projectId })).timeline, registered.project.timeline);
+  assert.deepEqual(await readFile(sourcePath), original);
+  await writeFile(sourcePath, "changed");
+  await assert.rejects(plan(clash.digest), /source|media|digest/i);
+});
+
 test("editorial memory resumes across processes with project-local analysis and scoped decisions", async t => {
   const directory = await mkdtemp(join(tmpdir(), "framekit-memory-"));
   const state = join(directory, "state");

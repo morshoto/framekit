@@ -329,6 +329,30 @@ or bind it to an edit approval. The guard is a foundation for a downstream
 integration, not a gate on those tools. Cooperating headless project writers are
 excluded during a guarded operation; external source changes and native operations
 require their own verification and operation-specific authorization.
+To check whether the cut fits, call `headless.brief.plan-scenes` with the
+same project, sequence and revision plus the current brief digest as
+`expectedDigest`. A draft can report conflicts before acceptance. Only a
+feasible, accepted brief returns `proposed`. The response binds the proposal
+to the brief version, digest, intent (when present) and project revision.
+Replan after any change. It issues no edit token or occurrence IDs.
+
+Use `direction.scenes` order and optionally pin a scene with
+`position: "first"` or `position: "last"`. Assign each required event once
+in `requires`. Without direction, each required item becomes a scene.
+Supply one verified, non-overlapping source range per event, with the action
+at the start and trimmable footage afterward. Check `missingEvents` and
+`conflicts` for gaps, exclusions, ambiguous ranges or impossible limits.
+The planner does not recognize the action or verify that a trim preserves it.
+
+For an exact duration set both duration bounds to the same seconds. For a
+range the planner uses the longest supported target within the rounded bounds.
+On the project's frame grid, minima round up and source capacities round down.
+Each event needs at least one frame. After reserving minima, the planner
+shares spare frames by pacing (`brisk` or unspecified 1, `measured` 2,
+`unhurried` 3, `deliberate` 4), redistributing at capacity and breaking
+equal fractional remainders by scene ID. For example, 20 seconds at 24 fps
+gives 480 frames. Review these budgets before proposing any timeline edit.
+
 For a project-bound accepted brief, `headless.brief.inspect-timeline-coverage`
 reports whether each required source range appears in the current headless
 timeline, including across split occurrences. It checks source identity and

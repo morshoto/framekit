@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { acceptCreativeBrief, assertBriefSourceCoverage, inspectBriefTimelineCoverage, reviewCreativeBrief } from "@framekit/runtime";
+import { acceptCreativeBrief, assertBriefSourceCoverage, inspectBriefTimelineCoverage, planBriefScenes, reviewCreativeBrief } from "@framekit/runtime";
 import type { CreativeBrief, CreativeBriefProjectBinding, CreativeBriefReview, CreativeBriefStore, FramekitProjectDocument, MediaSourceIdentity, StoredCreativeBrief, ContextRevision, RationalTime } from "@framekit/runtime";
 import type { FramekitRenderAndVerifyResult } from "@framekit/runtime";
 import type { HeadlessRenderRecord, HeadlessRenderReverification } from "./headless-projects.js";
@@ -66,6 +66,37 @@ export class HeadlessCreativeBriefService {
   async inspect(input: CreativeBriefTarget): Promise<CreativeBriefView> {
     const project = await this.openTarget(input);
     return view(await this.options.storeForProject(input.projectId).read(input.projectId), project);
+  }
+
+  async planScenes(input: CreativeBriefTarget & { expectedDigest: string }) {
+    input = structuredClone(input);
+    const store = this.options.storeForProject(input.projectId);
+    const record = await store.read(input.projectId);
+    if (record.digest !== input.expectedDigest) throw new Error("STALE_BRIEF: reviewed brief changed");
+    const inspect = async () => {
+      const project = await this.openTarget(input);
+      const frameDuration = project.timeline.sequence.frameDuration;
+      if (!frameDuration) throw new Error("FRAME_DURATION_UNAVAILABLE: set the output grid before planning");
+      const { brief } = record;
+      const media = registeredMedia(project);
+      if (record.state === "accepted") {
+        if (!record.projectBinding) throw new Error("BRIEF_TARGET_UNVERIFIED: project binding required");
+        assertCreativeBriefProjectBinding(record.projectBinding, project);
+        assertBriefSourceCoverage(record.accepted, brief, media);
+      }
+      // Incomplete drafts can explain infeasibility, but never supply unverified candidates.
+      const sourceCoverage = brief.sourceCoverage.filter(item => matchesSource(item, media));
+      const plan = planBriefScenes({ ...brief, sourceCoverage }, frameDuration);
+      const binding = { projectId: input.projectId, ...creativeBriefProjectBinding(project),
+        briefId: brief.id, briefVersion: brief.version, briefDigest: record.digest,
+        ...(brief.direction ? { intentId: brief.direction.intentId } : {}) };
+      assertCreativeBriefProjectBinding(binding, await this.openTarget(input));
+      if (!isDeepStrictEqual(await store.read(input.projectId), record)) throw new Error("STALE_BRIEF: brief changed during planning");
+      return { schemaVersion: 1, binding, ...plan, reviewRequired: true,
+        status: plan.conflicts.length ? "infeasible" : record.state === "accepted" ? "proposed" : "review-required",
+        notice: "Proposed frame budgets only. Check action meaning and trim handles before placement. No edit is authorized." };
+    };
+    return record.state === "accepted" ? store.withAcceptedBrief(input.projectId, record.accepted, inspect) : inspect();
   }
 
   /** Point-in-time source placement inspection; this does not assess a render. */
@@ -318,15 +349,17 @@ function registeredMedia(project: FramekitProjectDocument): MediaSourceIdentity[
       ...(resource.mediaKind === "video" || resource.mediaKind === "audio" ? { mediaKind: resource.mediaKind } : {}) }];
   });
 }
+function matchesSource(coverage: CreativeBrief["sourceCoverage"][number], media: MediaSourceIdentity[]) {
+  const matches = media.filter((source) => source.mediaId === coverage.sourceId);
+  const source = matches.length === 1 ? matches[0] : undefined;
+  return !!source && !!coverage.sourceDigest && !!source.sourceDigest
+    && source.sourceDigest.replace(/^sha256:/, "") === coverage.sourceDigest.replace(/^sha256:/, "")
+    && source.duration !== undefined && source.duration >= coverage.end;
+}
+
 function view(record: StoredCreativeBrief, project: FramekitProjectDocument): CreativeBriefView {
   const review = reviewCreativeBrief(record.brief);
   const media = registeredMedia(project);
-  const sourceCoverage = review.missingCoverage.length === 0 && record.brief.sourceCoverage.every((coverage) => {
-    const matches = media.filter((source) => source.mediaId === coverage.sourceId);
-    const source = matches.length === 1 ? matches[0] : undefined;
-    return !!source && !!coverage.sourceDigest && !!source.sourceDigest
-      && source.sourceDigest.replace(/^sha256:/, "") === coverage.sourceDigest.replace(/^sha256:/, "")
-      && source.duration !== undefined && source.duration >= coverage.end;
-  }) ? "matched" : "unavailable";
+  const sourceCoverage = review.missingCoverage.length === 0 && record.brief.sourceCoverage.every(item => matchesSource(item, media)) ? "matched" : "unavailable";
   return { record, review, sourceCoverage, notice: "Source identity and range do not establish content meaning; review the content. Brief acceptance does not authorize an edit." };
 }
