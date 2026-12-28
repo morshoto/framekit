@@ -21,6 +21,7 @@ interface SceneBinding extends SceneAnnotation {
   revision: ContextRevision;
   mediaId: string;
   sourceIdentity: string;
+  occurrenceIdentity: string | null;
   sourceIn: RationalTime;
   sourceOut: RationalTime;
   start: RationalTime;
@@ -54,9 +55,10 @@ function placement(ir: TimelineIr, id: string) {
   const sourceIn = clip.sourceStartTime ?? { value: "0", timescale: "1" };
   const sourceIdentity = createHash("sha256").update(JSON.stringify([
     media.id, media.source, media.sourceDigest, media.binding?.provider, media.binding?.identity,
-    clip.binding?.provider, clip.binding?.identity,
+    media.sourceRange?.start.value, media.sourceRange?.start.timescale, media.sourceRange?.duration.value, media.sourceRange?.duration.timescale,
   ])).digest("hex");
   return { projectId: ir.project.id, sequenceId: ir.sequence.id, revision: structuredClone(ir.revision),
+    occurrenceIdentity: clip.binding ? JSON.stringify([clip.binding.provider, clip.binding.identity]) : null,
     mediaId: media.id, sourceIdentity, sourceIn, sourceOut: addRationalTimes(sourceIn, clip.durationTime),
     start: clip.startTime, end: addRationalTimes(clip.startTime, clip.durationTime), track: clip.track };
 }
@@ -71,6 +73,7 @@ export function validateScenes(map: SceneMap) {
   for (const b of map.bindings) {
     check([b.sceneId, b.occurrenceId, b.role, b.rationale, b.projectId, b.sequenceId, b.mediaId,
       b.revision.id, b.revision.timestamp].every(text) && /^[a-f0-9]{64}$/.test(b.sourceIdentity)
+      && (b.occurrenceIdentity === null || text(b.occurrenceIdentity))
       && Number.isSafeInteger(b.revision.sequence) && b.revision.sequence >= 0
       && Number.isSafeInteger(b.track) && b.track >= 0 && typeof b.protected === "boolean"
       && ["explicit", "inferred", "unknown"].includes(b.origin)
@@ -97,6 +100,7 @@ export function bindScenes(ir: TimelineIr, annotations: SceneAnnotation[]): Scen
 
 function staleReason(ir: TimelineIr, b: SceneBinding) {
   if (b.staleReason) return b.staleReason;
+  if (ir.sequence.occurrences.find(clip => clip.id === b.occurrenceId)?.enabled === false) return "occurrence disabled";
   const current = placement(ir, b.occurrenceId);
   if (!current) return "missing occurrence or media";
   for (const key of Object.keys(current) as (keyof typeof current)[]) {
@@ -139,6 +143,7 @@ export function reconcileScenes(before: FramekitProjectDocument, after: Timeline
     const children = [...ids].flatMap(occurrenceId => {
       const current = placement(after, occurrenceId);
       if (!current || current.sourceIdentity !== b.sourceIdentity) return [];
+      if (occurrenceId === b.occurrenceId && current.occurrenceIdentity !== b.occurrenceIdentity) return [];
       const next = { ...b, occurrenceId, ...current };
       return supported(next) ? [next] : [];
     });
