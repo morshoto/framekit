@@ -41,15 +41,15 @@ export function planReferenceTreatments(plan: ReturnType<typeof planBriefScenes>
   }
   const candidates = (["calm", "social"] as const).map(name => {
     const totalFrames = name === "calm" ? calm : social;
+    const emphasis = (i: number, size: number) => name === "calm" ? size - i : i + 1;
     const weighted = scenes.map((scene, i) => {
       const rhythm = style.shotSeconds[i % style.shotSeconds.length]! / style.medianSeconds;
-      const emphasis = name === "calm" ? scenes.length - i : i + 1;
-      return { ...scene, weight: scene.weight * emphasis * Math.max(1, Math.round(10 * Math.min(4, rhythm))) };
+      return { ...scene, weight: scene.weight * emphasis(i, scenes.length) * Math.max(1, Math.round(10 * Math.min(4, rhythm))) };
     });
     const budgets = distribute(weighted, totalFrames - plan.minimumFrames);
     const shots = scenes.flatMap(scene => {
       const events = scene.events.map((event, i) => ({
-        ...event, weight: name === "calm" ? scene.events.length - i : i + 1,
+        ...event, weight: emphasis(i, scene.events.length),
       }));
       const sizes = distribute(events, budgets.get(scene.sceneId)! - events.length);
       return scene.events.map(event => {
