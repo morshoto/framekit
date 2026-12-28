@@ -4,6 +4,14 @@ import { digest, fromIr, normalized, observation, toIr } from "./mapping.mjs";
 export function compare(reference, candidate) {
   if (!candidate?.timeline || !candidate.raw) return { status: "unknown" };
   const differences = [];
+  const shape = observation(candidate.raw.fixtureId);
+  const extra = (row, template) => Object.keys(row).some(k => !Object.hasOwn(template, k));
+  if (extra(candidate.raw, shape) ||
+      candidate.raw.clips.some(c => extra(c, shape.clips.find(r => r.id === c.id) ?? {})) ||
+      candidate.raw.resources.some(r => extra(r, shape.resources[0])) ||
+      candidate.raw.markers.some(m => extra(m, { id: 1, name: 1, frame: 1, length: 1 }))) {
+    return { status: "unknown", differences: ["unclassified fields"] };
+  }
   if (!equal(reference.siblings, candidate.raw.siblings)) differences.push("siblings");
   if (!equal(reference.opaque, candidate.raw.opaque)) differences.push("opaque");
   try {

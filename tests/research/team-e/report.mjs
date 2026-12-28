@@ -17,15 +17,15 @@ for (const fixtureId of ["micro", "silent-680", "connected"]) {
   }
 }
 const faults = {
-  wrongSource: x => x.timeline.resources[0].sourceDigest = "f".repeat(64),
-  oneFrame: x => x.timeline.sequence.occurrences[0].durationTime.value = "23",
-  lostConnection: x => delete x.timeline.sequence.occurrences.at(-1).attachedTo,
-  unrelatedProject: x => x.raw.siblings.unrelated = "changed",
+  wrongSource: x => x.resources[0].digest = "f".repeat(64),
+  oneFrame: x => x.clips[0].inFrame++,
+  lostConnection: x => x.clips.pop(),
+  unrelatedProject: x => x.siblings.unrelated = "changed",
 };
 const controls = Object.entries(faults).map(([fault, inject]) => {
-  const candidate = toIr(observation("connected"));
+  const candidate = observation("connected");
   inject(candidate);
-  return { fault, ...compare(expected("connected"), candidate) };
+  return { fault, ...compare(expected("connected"), toIr(candidate)) };
 });
 console.log(JSON.stringify({
   provenance: "simulation", fcp: "toy-A", macOS: "toy-os", fps: 24,

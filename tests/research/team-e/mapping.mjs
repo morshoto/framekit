@@ -57,16 +57,21 @@ export function toIr(input) {
   if (!unique(resources) || resources.some(r => !/^[a-f0-9]{64}$/.test(r.digest) ||
       !["video", "audio"].includes(r.kind))) coverage.sourceIdentity = "ambiguous";
   if (raw.fps !== 24 || !integer(raw.duration)) coverage.time = "unsupported";
-  if (!unique(raw.markers) || raw.markers.some(m => !label(m.name) || !integer(m.frame) || !integer(m.length))) {
+  if (!unique(raw.markers) || raw.markers.some(m => !label(m.name) || !integer(m.frame) || !integer(m.length) ||
+      m.frame + m.length > raw.duration)) {
     coverage.time = "unsupported";
   }
   for (const c of clips) {
     if (!resources.some(r => r.id === c.source)) coverage.sourceIdentity = "ambiguous";
     if (!integer(c.inFrame) || !integer(c.length) || !c.length) coverage.time = "unsupported";
-    if (!integer(c.offset)) coverage.offsets = "unsupported";
+    if (!integer(c.inFrame + c.length)) coverage.time = "unsupported";
+    const anchor = c.track ? clips.find(p => p.id === c.parent && p.track === 0) : null;
+    if (!integer(c.offset) || c.offset + c.length > (anchor?.length ?? raw.duration)) {
+      coverage.offsets = "unsupported";
+    }
     if (!["video", "audio", "music"].includes(c.role)) coverage.roles = c.role == null ? "unsupported" : "lossy";
     if (!integer(c.track) || (c.track === 0 ? c.parent !== undefined :
-        !clips.some(p => p.id === c.parent && p.track === 0))) coverage.connections = "ambiguous";
+        !anchor)) coverage.connections = "ambiguous";
   }
   if (Object.entries(coverage).some(([key, value]) => key !== "opaque" && value !== "exact")) return reject();
   const timeline = {
