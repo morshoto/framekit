@@ -76,3 +76,24 @@ test('rejects a FIFO without waiting for a writer', { skip: process.platform ===
     cwd: new URL('.', import.meta.url), timeout: 5000, killSignal: 'SIGKILL',
   });
 });
+
+test('checks original UTF-8 and XML syntax independently of matching bytes', async t => {
+  const path = await fixture(t);
+  const malformed = Buffer.concat([Buffer.from('<fcpxml>'), Buffer.from([0xff]), Buffer.from('</fcpxml>')]);
+  for (const [input, expected] of [
+    [malformed, false],
+    ['<fcpxml>\uFFFD</fcpxml>', true],
+    ['<fcpxml>&#0;</fcpxml>', false],
+    ['<fcpxml>&unknown;</fcpxml>', false],
+    ['<fcpxml>&amp;&#x41;</fcpxml>', true],
+    ['<?example test?><fcpxml/>', true],
+    ['<fcpxml/><?example test?>', true],
+  ]) {
+    await t.test(Buffer.isBuffer(input) ? 'invalid UTF-8' : input, async () => {
+      await writeFile(path, input);
+      const result = await inspectXml(path, digest(input));
+      assert.equal(result.digestMatches, true);
+      assert.equal(result.wellFormedFcpxml, expected);
+    });
+  }
+});
