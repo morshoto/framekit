@@ -229,6 +229,7 @@ test("First Light III separates exact duration, order, emphasis and independent 
   const report = compareTreatments(key, controls);
   assert.deepEqual(report.failures, []);
   assert.deepEqual(report.matches, []);
+  assert.deepEqual(report.unsupported, ["luxury:action-intervals", "social:action-intervals", "tutorial:action-intervals"]);
   assert.deepEqual(report.measurements.luxury, { frames: 864, runs: 2, signature: [["X", 1, 3], ["Y", 2, 3]] });
   assert.equal(report.creativeAcceptance, "unassessed");
 });

@@ -12,6 +12,7 @@ type Annotations = {
   frames: number;
   roles: (Span & { role: string })[];
   forbidden: Span[];
+  actions?: Partial<Record<Treatment, Span[]>>;
   required: Record<Treatment, string[]>;
 };
 type Cut = { sourceDigest: string; shots: Span[] };
@@ -32,6 +33,7 @@ export function compareTreatments(key: Annotations, cuts: Record<Treatment, Cut>
     && start >= 0 && start < end && end <= key.frames;
   const roles = [...key.roles].sort((a, b) => a.start - b.start);
   if (!/^[a-f0-9]{64}$/.test(key.sourceDigest) || !Number.isSafeInteger(key.frames) || key.frames <= 0
+    || names.some(name => key.actions?.[name]?.some(action => !valid(action)))
     || !key.forbidden.every(valid) || !roles.length
     || roles.some((span, i) => !valid(span) || !span.role.trim() || (i > 0 && roles[i - 1]!.end > span.start))
     || names.some(name => !key.required[name]?.length || key.required[name].some(role => !roles.some(span => span.role === role)))) {
@@ -39,12 +41,28 @@ export function compareTreatments(key: Annotations, cuts: Record<Treatment, Cut>
   }
 
   const failures = new Set<string>();
+  const unsupported: string[] = [];
   const matches: [Treatment, Treatment][] = [];
   const measurements: Partial<Record<Treatment, Measurement>> = {};
   for (const name of names) {
     const cut = cuts[name];
     if (cut?.sourceDigest !== key.sourceDigest) { failures.add(name + ":source"); continue; }
     if (!cut.shots.length || !cut.shots.every(valid)) { failures.add(name + ":range"); continue; }
+    const actions = key.actions?.[name];
+    if (!actions?.length) unsupported.push(name + ":action-intervals");
+    else {
+      // Merge only when both source and output are continuous. A single
+      // missing frame or a jump back in time interrupts a mandatory action.
+      const spans: Span[] = [];
+      for (const shot of cut.shots) {
+        const last = spans.at(-1);
+        if (last && last.end === shot.start) last.end = shot.end;
+        else spans.push({ ...shot });
+      }
+      if (actions.some(action => !spans.some(span => span.start <= action.start && action.end <= span.end))) {
+        failures.add(name + ":incomplete-action");
+      }
+    }
     const runs: { role: string; frames: number }[] = [];
     let frames = 0;
     for (const { start, end } of cut.shots) {
@@ -79,5 +97,5 @@ export function compareTreatments(key: Annotations, cuts: Record<Treatment, Cut>
     }
     measurements[name] = { frames, runs: runs.length, signature };
   }
-  return { measurements, matches, failures: [...failures], creativeAcceptance: "unassessed" as const };
+  return { measurements, matches, unsupported, failures: [...failures], creativeAcceptance: "unassessed" as const };
 }
