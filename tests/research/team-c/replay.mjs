@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual as equal } from "node:util";
@@ -160,4 +161,29 @@ export function matrix() {
   };
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) console.log(JSON.stringify(matrix()));
+// The CLI accepts exactly this pinned synthetic experiment. Rebuilding the
+// complete matrix also binds labels, controls, and run-specific volatile data.
+function verifyExport() {
+  const reference = matrix();
+  let saved;
+  try {
+    saved = JSON.parse(readFileSync(0, "utf8"));
+  } catch {
+    return null;
+  }
+  if (!equal(saved, reference) || !saved.cases.every(c => c.repeatable)) return null;
+  const runs = saved.cases.flatMap(c => c.runs);
+  const falseConfirmations = saved.controls.filter(c => c.status === "match").length;
+  if (falseConfirmations) return null;
+  return { cases: saved.cases.length, runs: runs.length, controls: saved.controls.length, falseConfirmations };
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const result = process.argv.length === 2 ? matrix()
+    : process.argv.length === 3 && process.argv[2] === "verify" ? verifyExport() : null;
+  if (result) console.log(JSON.stringify(result));
+  else {
+    console.error("Incomplete or inconsistent Team C evidence");
+    process.exitCode = 1;
+  }
+}
