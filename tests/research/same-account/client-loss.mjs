@@ -50,6 +50,9 @@ export async function recoveryTrial(worker, route, fault, mode = 'service', chan
   try {
     writeFileSync(queue, '');
     if (durable) assert.equal(command('approve', approved), 'approved');
+    // Restore a valid pre-dispatch sender image after the worker exits.
+    const journal = join(root, 'attempt.db');
+    const backup = fault === 'rollback' ? readFileSync(journal) : undefined;
     const child = spawn(worker, [mode, 'run', requested, fault], { cwd: root, timeout: 15000 });
     const done = once(child, 'close');
     let claim;
@@ -84,6 +87,7 @@ export async function recoveryTrial(worker, route, fault, mode = 'service', chan
     const effects = () => receiver.observe().trace.filter(e => e.origin === 'approved').length;
     const beforeReconnect = effects();
     if (fault === 'corrupt') writeFileSync(join(root, 'attempt.db'), 'invalid');
+    if (backup) writeFileSync(journal, backup);
     const observation = command('inspect');
     const foreignObservation = command('inspect', key({ ...original, observer: 'another-client' }));
     const retry = durable ? command('run') : 'unavailable';
