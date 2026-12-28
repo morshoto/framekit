@@ -134,6 +134,14 @@ export type ReviewTarget = {
   expectedRevision: VisualRevision;
   targetSeconds?: number;
 };
+export function reviewRequest(target: ReviewTarget, actions: string[], policy?: FrameRequest["policy"]) {
+  const { projectId, expectedRevision, mediaId } = target;
+  const parsed = frameReviewSchema.shape.actions.safeParse(actions);
+  if (!parsed.success) return { nextAction: "Specify up to 100 action labels of at most 120 characters each to request frame review." };
+  return { review: { tool: "rough-cut.plan", arguments: { projectId,
+    frameReview: { expectedRevision, mediaId, actions: parsed.data, ...(policy ? { policy } : {}) } } } };
+}
+
 type VisualRevision = ReturnType<typeof projectSnapshotFromTimelineIr>["revision"];
 
 export async function registeredVideo(projects: HeadlessProjectWorkflow, target: ReviewTarget, signal: AbortSignal) {
@@ -171,6 +179,24 @@ export class FrameReviews {
 
   private readonly cache = new Map<string, { evidence: Evidence; expires: number; bytes: number }>();
   constructor(private readonly projects: HeadlessProjectWorkflow, private readonly host: ReviewHost) {}
+
+  /** Measured signals stay outside the semantic index and approval flow. */
+  async discovery(target: ReviewTarget, signal: AbortSignal) {
+    try {
+      const evidence = await this.evidence(target, signal);
+      const { status, sourceDigest, coverage, limitations, metadata: { timebase } } = evidence;
+      return { provider: "ffmpeg", status, sourceDigest, coverage, timebase, limitations,
+        candidates: evidence.frames.length, sharing: this.host.sharing,
+        nextAction: evidence.frames.length
+          ? "Use rough-cut.plan frameReview with mediaId, expectedRevision and requested actions. Inspect issued frames before submitting observations. Record unknown if unsure."
+          : "Check the video stream and FFmpeg, then request a specific frameReview targetSeconds." };
+    } catch (error) {
+      signal.throwIfAborted();
+      const code = error instanceof Error ? error.message.split(":")[0] : "";
+      if (!["DEPENDENCY_MISSING", "MEDIA_PROBE_FAILED", "VISUAL_TIMEOUT"].includes(code!)) throw error;
+      return { provider: "ffmpeg", status: "unavailable", code, nextAction: "Check FFmpeg and ffprobe, then retry discovery." };
+    }
+  }
 
   async evidence(target: ReviewTarget, signal: AbortSignal) {
     const source = await registeredVideo(this.projects, target, signal);

@@ -6091,6 +6091,8 @@ test("visual shot review ranks repeated scenes and preserves selected frames thr
     const visualReview = { mediaIds: [mediaId], actions: ["pour", "serve"] };
     const review = payload(await call("rough-cut.plan", { projectId, visualReview }));
     assert.deepEqual(review.missingActions, ["serve"]);
+    assert.equal(review.localReviews, undefined);
+    assert.equal(payload(await call("media.understand", { projectId, mediaId })).signalDiscovery, undefined);
     const indexed = payload(await call("rough-cut.plan", { projectId, scene: "pour" }));
     assert.ok(indexed.shots.length > 0, "production MCP reuses pinned visual evidence");
     assert.deepEqual(review.candidates.map((c: any) => [c.startFrame, c.endFrame, c.confidence]), [[30, 60, 0.95], [0, 30, 0.5]]);
@@ -6315,7 +6317,7 @@ for (const agent of [false, true]) {
     assert.deepEqual(review.candidates, []);
     assert.equal(analysis.signalDiscovery.provider, "ffmpeg");
     assert.equal(analysis.signalDiscovery.sourceDigest, resource.sourceDigest);
-    assert.ok(analysis.signalDiscovery.coverage.length);
+    assert.ok(analysis.signalDiscovery.coverage.ranges.length);
     assert.match(ordinary.nextAction, /frameReview/);
     const next = review.localReviews[0].review;
     const base = next.arguments.frameReview;
@@ -6327,7 +6329,7 @@ for (const agent of [false, true]) {
     const observation = { pageId: page.pageId, sourceDigest: page.sourceDigest, frameId: frame.id, start: frame.start, end: frame.end };
     const submit = (fields: object) => call("rough-cut.plan", { projectId, frameReview: { ...base, ...fields } });
     if (!agent) {
-      assert.equal(result.content.length, 1);
+      assert.equal((result.content as unknown[]).length, 1);
       assert.ok((await stat(join(dir, "state", "visual-reviews", frame.localFile))).size > 0);
       const unknown = payload(await submit({ observation: { ...observation, kind: "unknown", confidence: null } }));
       assert.deepEqual(unknown.shots, []);
@@ -6351,10 +6353,17 @@ for (const agent of [false, true]) {
     assert.equal(plan.shots[0].observation.frameId, frame.id);
     assert.equal(plan.shots[0].observation.label, "red");
     const seconds = (tick: number) => tick * Number(page.timebase.value) / Number(page.timebase.timescale);
-    assert.deepEqual(plan.shots[0].range, { start: seconds(frame.start), end: seconds(frame.end) });
+    const time = (tick: number) => ({ value: String(tick * Number(page.timebase.value)), timescale: page.timebase.timescale });
+    assert.deepEqual(plan.shots[0].range, { start: seconds(frame.start), end: seconds(frame.end),
+      startTime: time(frame.start), durationTime: time(frame.end - frame.start) });
     assert.ok(plan.reviewProposal);
     assert.equal(plan.planDigest, undefined);
     assert.equal((await call("headless.rough-cut.execute", { approved: true, planDigest: plan.reviewProposal })).isError, true);
+    const preview = payload(await call("headless.rough-cut.preview", { reviewProposal: plan.reviewProposal,
+      render: { outputPath: join(dir, "review.mp4"), format: "mp4", width: 320, height: 180, frameRate: { value: "30", timescale: "1" } } }));
+    assert.deepEqual(preview.plan.shots[0].range, plan.shots[0].range);
+    assert.equal(preview.plan.shots[0].sourceIdentity.sourceDigest, resource.sourceDigest);
+    assert.equal(payload(await call("headless.rough-cut.execute", { approved: false, planDigest: preview.planDigest })).status, "cancelled");
     assert.deepEqual(payload(await call("headless.project.inspect", { projectId })).timeline.revision, project.timeline.revision);
     await writeFile(sourcePath, "changed");
     assert.equal((await submit({ replan: true })).isError, true);

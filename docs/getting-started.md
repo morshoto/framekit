@@ -850,6 +850,15 @@ still fail during analysis. Check each `media.understand` analysis record's
 partial coverage or successful empty results. The production command factory
 has no noise analyzer.
 
+For registered headless video without a configured visual analyzer,
+`media.understand` returns local FFmpeg measurements in `signalDiscovery`.
+The visual analyzer remains unconfigured. An empty indexed visual plan can
+suggest frame review in `nextAction`. Send `rough-cut.plan` a `projectId` and
+`visualReview` with `mediaIds` and requested `actions`, then follow each
+`localReviews[].review` call to inspect the frames. Missing actions remain
+unverified until supported by observations. Use `frameReview.replan` for
+those observations, which stay separate from the provider index.
+
 For local source review, use the `analysis[].review` call from a guided preview
 or send `rough-cut.plan` a `projectId` and `frameReview` with the registered
 `mediaId`, full `expectedRevision` and requested `actions`. FFmpeg and ffprobe
