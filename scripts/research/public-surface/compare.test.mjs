@@ -53,3 +53,31 @@ test('requires a build identity and a structured extension declaration on both s
     assert.throws(() => compareReports(base, invalid), /invalid report/);
   }
 });
+
+test('explicit missing app is unknown, never a surface change', () => {
+  const missing = structuredClone(base);
+  for (const key of Object.keys(missing.finalCut)) missing.finalCut[key] = null;
+  missing.classification.classification = 'unsupported/unknown';
+  missing.supportedSurfaces.appleEvents = { accessGroups: [], commands: [], classes: [] };
+  for (const pair of [[base, missing], [missing, base]]) {
+    const result = compareReports(...pair);
+    assert.equal(result.surfaceChanged, null);
+    assert.equal(result.canonicalCapabilityPromoted, false);
+  }
+});
+
+test('incomplete identities and malformed declarations cannot look like changes', () => {
+  for (const corrupt of [
+    r => { r.finalCut.build = null; },
+    r => { r.finalCut.version = ''; },
+    r => { r.supportedSurfaces.workflowExtension.host.interfaces = [true]; },
+    r => { r.supportedSurfaces.workflowExtension.host.observerCallbacks = [42]; },
+    r => { r.supportedSurfaces.appleEvents.classes[0].properties = [null]; },
+    r => { r.classification.classification = 'verified'; },
+  ]) {
+    const broken = structuredClone(base);
+    corrupt(broken);
+    assert.throws(() => compareReports(base, broken), /invalid report/);
+    assert.throws(() => compareReports(broken, base), /invalid report/);
+  }
+});
