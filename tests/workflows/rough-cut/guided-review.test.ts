@@ -662,7 +662,7 @@ test("batch discovery separates submission, replay and image retrieval", async t
   assert.ok(valid({ observations, maxShots: 1 }));
   assert.ok(valid({ batchId, replan: true, maxShots: 1 }));
   assert.ok(valid({ replan: true }));
-  for (const fields of [{ batchId }, { maxShots: 1 }, { observations, replan: true },
+  for (const fields of [{ positions: [{ targetSeconds: 0 }, { targetSeconds: 0 }] }, { batchId }, { maxShots: 1 }, { observations, replan: true },
     { observations, batchId }, { observations, indexOnly: true }, { observations, targetSeconds: 0 },
     { observations, positions: [{ targetSeconds: 0 }] }, { batchId, replan: true, targetSeconds: 0 },
     { observations, observation: observations[0] }, { observations, cursor: crypto.randomUUID() }]) {
