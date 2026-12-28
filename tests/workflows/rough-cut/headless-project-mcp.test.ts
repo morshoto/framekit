@@ -6286,7 +6286,9 @@ for (const [width, height, durations] of [
   });
 }
 
-for (const [input, output, scale, cuts, variable = false] of [
+for (const [input, output, scale, cuts, variable = false, inferred = false] of [
+  [30, 24, 1, [[1, 6], [12, 6], [20, 4]], false, true],
+  [30, 30, 1, [[1, 8], [12, 7], [20, 5]], false, true],
   [30, 24, 1, [[1, 8], [15, 4], [1, 1], [3, 2]]],
   [30, 24, 1, [[1, 8], [11, 4], [3, 4]], true],
   [30, 24, 1, Array.from({ length: 48 }, (_, i) => [i % 20, i % 3 + 1] as const)],
@@ -6332,10 +6334,13 @@ for (const [input, output, scale, cuts, variable = false] of [
     const { project: { id: projectId }, sequence: { id: sequenceId }, revision } =
       (await call("headless.project.create", { timeline })).timeline;
     const { resource, project } = await call("headless.media.register", { projectId, sourcePath, expectedRevision: revision });
+    // Inferred windows [1,9), [12,19), [20,25) shrink, grow and hold at 24 fps.
+    const sourceEnds = [9, 19, 25];
     const shots = cuts.map(([first, length], i) => ({
       order: i + 1, sourceIdentity: { mediaId: resource.id, source: resource.source, sourceDigest: resource.sourceDigest,
         mediaKind: "video", duration: rationalSeconds(resource.metadata.durationTime) },
-      range: { start: first * scale / input, end: first * scale / input + length * scale / output,
+      range: inferred ? { start: first / input, end: sourceEnds[i]! / input }
+        : { start: first * scale / input, end: first * scale / input + length * scale / output,
         startTime: time(first, input), durationTime: time(length, output) },
       confidence: 1, matchedProperties: ["frame"], rationale: "frame identity",
     }));
@@ -6407,6 +6412,17 @@ for (const [input, output, scale, cuts, variable = false] of [
       check(clips[i].start, first, input);
       check(clips[i].offset, offset, output);
       check(clips[i].duration, length, output);
+      if (inferred) {
+        assert.deepEqual(review.plan.shots[i].range, shots[i]!.range);
+        check(review.provenance[i].sourceRange.durationTime, length, output);
+        // Exact difference from the original request in 1/120 s ticks.
+        // At 24 fps one cut shrinks and one grows before approval.
+        const requestedTicks = (sourceEnds[i]! - first) * 4;
+        const approvedTicks = requestedTicks + (output === input ? 0 : [-2, 2, 0][i]!);
+        check(clips[i].duration, approvedTicks, 120);
+        assert.equal(review.provenance[i].sourceRange.start, first / input);
+        assert.equal(review.provenance[i].sourceRange.end, (first * 4 + approvedTicks) / 120);
+      }
       offset += length;
     }
     assert.deepEqual(ids, expected);
