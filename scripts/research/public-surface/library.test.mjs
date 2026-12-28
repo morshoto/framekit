@@ -90,3 +90,28 @@ test('the suite is replayable and keeps job identities separate', async () => {
   assert.deepEqual(runs.filter(r => r.lastConfirmed === 'open-requested').map(r => r.scenario), ['clean']);
   assert.deepEqual(await exercise('clean'), runs.find(r => r.scenario === 'clean'));
 });
+
+test('even stopped trials cite their profile', async () => {
+  for (const name of scenarios) {
+    const trial = await exercise(name);
+    assert.ok(trial.evidence.some(item => item.sha256 === profiles.reported.helpSha256));
+    assert.equal(trial.revision, manifest.revision);
+  }
+});
+
+test('the hashed manifest cannot be mutated between trials', () => {
+  assert.throws(() => { manifest.occurrences[0].source[0] = 10; }, TypeError);
+  assert.throws(() => { manifest.revision = 'new'; }, TypeError);
+});
+
+test('a caller cannot alter a later warning replay', async () => {
+  const trial = await exercise('warning');
+  trial.warnings.length = 0;
+  assert.equal((await exercise('warning')).reason, 'warning');
+});
+
+test('mutating returned drift evidence cannot change the next trial', async () => {
+  const trial = await exercise('drift');
+  trial.evidence.find(item => item.change).change[1] = '768/24s';
+  assert.equal((await exercise('drift')).reason, 'mismatch');
+});
