@@ -120,3 +120,31 @@ test("both fixtures have a complete fault matrix and unsupported evidence remain
     assert.ok(faults.every(c => c.raw && c.expected && c.fingerprints));
   }
 });
+
+test("CLI replays a complete saved matrix and rejects missing or mislabeled evidence", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const { fileURLToPath } = await import("node:url");
+  const script = fileURLToPath(new URL("./replay.mjs", import.meta.url));
+  const generated = spawnSync(process.execPath, [script], { encoding: "utf8" });
+  assert.equal(generated.status, 0);
+  const check = input => spawnSync(process.execPath, [script, "verify"], { input, encoding: "utf8" });
+  const valid = check(generated.stdout);
+  assert.equal(valid.status, 0);
+  assert.deepEqual(JSON.parse(valid.stdout), { cases: 26, runs: 52, controls: 12, falseConfirmations: 0 });
+  for (const corrupt of [
+    m => m.cases.pop(),
+    m => m.cases[0].runs.pop(),
+    m => { m.cases[0].operation = "private-name"; },
+    m => { m.cases[0].runs[0].observed = []; },
+    m => { m.cases[0].runs[1] = m.cases[0].runs[0]; },
+    m => m.controls.pop(),
+    m => { m.native = "GO"; },
+  ]) {
+    const saved = JSON.parse(generated.stdout);
+    corrupt(saved);
+    const result = check(JSON.stringify(saved));
+    assert.equal(result.status, 1);
+    assert.doesNotMatch(result.stderr, /private-name/);
+  }
+  assert.equal(check("{").status, 1);
+});
