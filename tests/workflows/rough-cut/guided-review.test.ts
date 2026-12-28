@@ -356,6 +356,12 @@ test("timeouts cannot issue fabricated evidence or become cached successful cove
       error => error instanceof Error && /^VISUAL_TIMEOUT:/.test(error.message) && !/private/.test(error.message));
   }
   assert.equal(calls, 2);
+  const stopped = (await frames.review(projectId, { ...base, positions: [{ targetSeconds: 1 }, { targetSeconds: 2 }] },
+    new AbortController().signal)).metadata;
+  assert.equal(calls, 3);
+  assert.ok("results" in stopped);
+  assert.deepEqual(stopped.results.map(row => "reason" in row && row.reason), ["VISUAL_TIMEOUT", "VISUAL_LIMIT"]);
+  assert.match(stopped.nextAction, /stop/i);
   const deadline = new DOMException("private-path", "TimeoutError");
   const wrapped = Object.assign(new Error("private-path", { cause: deadline }), { name: "AbortError" });
   const controller = new AbortController();
