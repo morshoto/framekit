@@ -57,7 +57,7 @@ for (const id of ["micro", "silent-680"]) {
 }
 
 test("all frozen databases and both sidecars survive inspection byte-for-byte", () => {
-  assert.equal(report.cases.length, 14);
+  assert.equal(report.cases.length, 16);
   for (const c of report.cases) {
     assert.deepEqual(c.after, c.before);
     for (const name of ["database", "wal", "shm"]) assert.match(c.before[name], /^[a-f0-9]{64}$/);
@@ -67,8 +67,35 @@ test("all frozen databases and both sidecars survive inspection byte-for-byte", 
 
 test("totals separate builds, modes and missing matched exports", () => {
   for (const mode of ["cold", "delta"]) {
-    assert.deepEqual(report.byBuild["toy-A"][mode], { exact: 0, mismatch: 0, unknown: 84 });
+    assert.deepEqual(report.byBuild["toy-A"][mode], { exact: 0, mismatch: 0, unknown: 98 });
     assert.deepEqual(report.byBuild["toy-unknown"][mode], { exact: 0, mismatch: 0, unknown: 14 });
   }
   assert.equal(report.matchedExports, null);
+});
+
+test("an old coherent snapshot can mask a later committed trim", () => {
+  const stale = report.cases.filter(c => c.operation === "old-copy");
+  assert.equal(stale.length, 2);
+  for (const c of stale) {
+    assert.equal(c.reason, "stale-snapshot");
+    assert.deepEqual(c.before, c.baselineHashes);
+    assert.notEqual(c.before.wal, c.latest.wal);
+    assert.equal(c.delta.status, "unchanged");
+    assert.equal(c.delta.fields.duration.observed, null);
+    assert.equal(c.delta.fields.duration.expected, c.fixtureId === "micro" ? 47 : 679);
+  }
+});
+
+test("independent toy payload checks verify baseline and trim without filling observations", () => {
+  for (const c of report.cases) {
+    assert.equal(c.toyTruthVerified, true);
+    assert.equal(c.observedRows, null);
+    assert.equal(c.cold.fields.order.status, "unknown");
+    assert.equal(c.delta.fields.sourceRanges.status, "unknown");
+    assert.ok(!JSON.stringify(c).includes("undefined"));
+    if (c.operation === "trim") {
+      assert.equal(c.delta.changedMetadata, 0);
+      assert.equal(c.delta.changedCollections, 0);
+    }
+  }
 });
