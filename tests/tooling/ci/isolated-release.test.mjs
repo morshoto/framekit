@@ -57,3 +57,24 @@ test('even a stale push cannot apply the isolated tag through plan validation', 
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /Isolated tag requires manual preparation/);
 });
+
+test('automatic selection stops on isolated validation failures before considering another draft', async t => {
+  const { default: processes } = await import('node:child_process');
+  const { syncBuiltinESMExports } = await import('node:module');
+  const { resolveRelease } = await import('../../../.github/release/target.mjs');
+  for (const status of [1, 128]) {
+    const failure = Object.assign(new Error('isolated rules unavailable'), { status });
+    const mock = t.mock.method(processes, 'execFileSync', (cmd, args) => {
+      if (cmd === 'gh') return JSON.stringify([[{ tag_name: 'v0.3.5', draft: true }, { tag_name: 'v0.3.4', draft: true }]]);
+      if (args.at(-1) === 'refs/tags/v0.3.5^{commit}') throw failure;
+      throw new Error('unexpected fallback');
+    });
+    syncBuiltinESMExports();
+    try {
+      assert.throws(() => resolveRelease(''), error => error === failure);
+    } finally {
+      mock.mock.restore();
+      syncBuiltinESMExports();
+    }
+  }
+});

@@ -43,6 +43,8 @@ export function resolveRelease(requestedTag, expectedSha = '') {
       verifyAncestry(tag, sha);
       return sha;
     } catch (error) {
+      // Never fall through to another draft when the isolated target cannot be verified.
+      if (tag === isolatedTag) throw error;
       if (error.status === 1 || error.status === 128) return undefined;
       throw error;
     }
