@@ -178,8 +178,9 @@ test('assign workflow schedules and serializes milestone warnings', () => {
   assert.equal(assign.jobs['warn-future-blockers'].concurrency['cancel-in-progress'], false);
 });
 
-test('retired runtime workflow stays removed while PRs check report semantics', () => {
+test('runtime comparisons are manual and report semantics stay in PR checks', () => {
   assert.equal(existsSync('.github/workflows/benchmark.yml'), false);
+  assert.doesNotMatch(JSON.stringify(jobs), /packaged-runtime\/run.mjs/);
   assert.ok(command(jobs.test.steps, 'node --test scripts/benchmarks/packaged-runtime/report.test.mjs'));
 });
 
