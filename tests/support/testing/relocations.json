@@ -3343,7 +3343,8 @@
       "\"guided rough-cut carries a brief through review, cancellation, stale inputs and local delivery\"",
       "\"guided rough-cut discovers footage, follows brief order and binds optional native preview\"",
       "\"guided media routing keeps colliding Browser handles separate\"",
-      "\"workflow discovery checks project inputs and render dependencies during retained search\""
+      "\"workflow discovery checks project inputs and render dependencies during retained search\"",
+      "\"headless insertion binds registered media before approval, direct writes and replay\""
     ],
     "tests/integration/project-status-sync.test.ts": [
       "'PR workflow fails visibly when the project token is missing'",

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import test, { type TestContext } from "node:test";
 import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -43,7 +43,8 @@ exec "${process.env.FFMPEG_BIN || "ffmpeg"}" "$@"
 `, { mode: 0o700 });
   const transportForReview = () => new StdioClientTransport({
     command: process.execPath, args: process.env.FRAMEKIT_TEST_MCP_ENTRYPOINT
-      ? [process.env.FRAMEKIT_TEST_MCP_ENTRYPOINT] : ["--import", "tsx", "apps/mcp-server/src/main.ts"],
+      ? [resolve(process.env.FRAMEKIT_TEST_MCP_ENTRYPOINT)] : ["--import", "tsx", "apps/mcp-server/src/main.ts"],
+    cwd: process.env.FRAMEKIT_TEST_MCP_ENTRYPOINT ? dir : undefined,
     env: { PATH: process.env.PATH!, HOME: dir, FRAMEKIT_STATE_DIR: join(dir, "state"),
       FRAMEKIT_EDITOR: "final-cut-live", FRAMEKIT_FINAL_CUT_HEADLESS: "1", FRAMEKIT_AUTO_CONNECT: "0",
       FRAMEKIT_FINAL_CUT_SOCKET: join(dir, "absent.sock"), FRAMEKIT_FINAL_CUT_NATIVE_WRITES: "0",
@@ -1271,4 +1272,59 @@ test("fallback cannot confirm two actions from overlapping source time", async t
     projects, runtime, new AbortController().signal);
   assert.ok("selection" in result);
   assert.deepEqual(result.selection.actionCoverage.map(row => row.status), ["supported", "ambiguous"]);
+});
+
+test("installed frame review replays discovery examples and rejects invalid evidence before planning", async t => {
+  const { client, call, projectId, base, preview, dir } = await fresh(t, "local-review", false, "signal", 40);
+  const tool = (await client.listTools()).tools.find(item => item.name === "rough-cut.plan")!;
+  const schema = tool.inputSchema;
+  const validate = new Ajv2020({ strict: false, validateFormats: false }).compile(schema);
+  const frame = schema.properties!.frameReview as { required: string[]; properties: Record<string, { description: string }> };
+  assert.deepEqual(frame.required, ["expectedRevision", "mediaId", "actions"]);
+  assert.match(frame.properties.expectedRevision!.description, /headless\.project\.inspect/);
+  assert.match(frame.properties.mediaId!.description, /resource\.id/);
+  assert.match(frame.properties.actions!.description, /missingActions/);
+  assert.match(tool.description!, /expectedRevision.*mediaId.*actions/);
+  const examples = (schema.examples as { frameReview?: Record<string, unknown> }[]).filter(row => row.frameReview);
+  assert.ok(examples.some(row => Object.keys(row.frameReview!).length === 3));
+  const review = (fields: Record<string, unknown>) => call(tool.name, { projectId, frameReview: fields });
+  for (const row of examples) {
+    assert.equal(validate(row), true);
+    const response = await review({ ...row.frameReview, mediaId: base.mediaId, expectedRevision: base.expectedRevision });
+    assert.equal(response.mediaId, base.mediaId);
+    assert.deepEqual(response.images, []);
+  }
+  const invalid = [
+    [{ actions: base.actions }, /expectedRevision.*headless\.project\.inspect.*mediaId.*resource\.id/],
+    [{ ...base, actions: undefined }, /actions.*array.*missingActions/],
+    [{ ...base, actions: "signal" }, /actions.*array.*missingActions/],
+    [{ ...base, targetSeconds: "0" }, /targetSeconds.*number.*seconds/],
+    [{ ...base, targetSeconds: [0, 1] }, /targetSeconds.*number.*seconds/],
+    [{ ...base, observation: { kind: "unknown" } }, /pageId.*sourceDigest.*frameId.*ticks.*confidence.*null/],
+  ] as const;
+  for (const [fields, message] of invalid) {
+    assert.equal(validate(JSON.parse(JSON.stringify({ projectId, frameReview: fields }))), false);
+    const result = await client.callTool({ name: tool.name, arguments: { projectId, frameReview: fields } });
+    assert.equal(result.isError, true);
+    const data = JSON.parse((result.content as { text: string }[])[0]!.text);
+    assert.equal(data.code, "INPUT_INVALID");
+    assert.match(data.message, message);
+    assert.equal((result._meta?.["framekit/recovery"] as { retry: string }).retry, "after-correction");
+  }
+  await assert.rejects(review({ ...base, mediaId: "unregistered" }), /VISUAL_UNAVAILABLE.*mediaId.*resource\.id/);
+  await assert.rejects(review({ ...base, expectedRevision: { ...base.expectedRevision, sequence: 0 } }),
+    /VISUAL_STALE.*headless\.project\.inspect/);
+  const page = await review(base);
+  assert.deepEqual(page.images, []);
+  const { id: frameId, start, end } = page.frames[0];
+  const unknown = { kind: "unknown", confidence: null, pageId: page.pageId, sourceDigest: page.sourceDigest, frameId, start, end };
+  await assert.rejects(review({ ...base, observation: { ...unknown, frameId: "sha256:" + "0".repeat(64) } }), /VISUAL_STALE/);
+  const result = await review({ ...base, observation: unknown });
+  assert.deepEqual(result.missingActions, base.actions);
+  assert.deepEqual(result.shots, []);
+  assert.equal(result.reviewProposal, undefined);
+  assert.deepEqual(result.observations.map((row: { kind: string }) => row.kind), ["unknown"]);
+  assert.equal(preview.verifiedContent, false);
+  assert.deepEqual((await call("headless.project.inspect", { projectId })).timeline.revision, base.expectedRevision);
+  assert.equal((await readdir(dir)).some(file => ["cut.mp4", "cut.fcpxml"].includes(file)), false);
 });
