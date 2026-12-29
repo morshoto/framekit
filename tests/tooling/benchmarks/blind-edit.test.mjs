@@ -156,6 +156,17 @@ test("observation accounting requires complete source-bound receipts per dispatc
     change(copy);
     assert.equal(auditObservationTrace([call(copy)]).explained, 0);
   }
+  assert.deepEqual(auditObservationTrace([good, good]), { explained: 1, submitted: 2, pass: false });
+  const batchId = "sha256:" + "c".repeat(64);
+  const batch = structuredClone(receipt);
+  batch.batchId = batchId;
+  batch.decisions[0].id = batch.observationTrace[0].id = "sha256:" + planDigest([batchId, 0]);
+  const retry = { ...call(batch), args: { projectId: "p",
+    frameReview: { expectedRevision: revision, mediaId, observations: [observation] } } };
+  assert.deepEqual(auditObservationTrace([retry, retry]), { explained: 1, submitted: 1, pass: true });
+  const unrelated = structuredClone(retry);
+  unrelated.args.projectId = "other";
+  assert.deepEqual(auditObservationTrace([retry, unrelated]), { explained: 1, submitted: 2, pass: false });
   assert.deepEqual(auditObservationTrace([good, { ...good, r: undefined }, { ...good, r: { isError: true } }]),
     { explained: 1, submitted: 3, pass: false });
 });
