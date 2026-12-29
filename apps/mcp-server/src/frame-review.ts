@@ -115,7 +115,9 @@ const exampleReview = {
   mediaId: "video-1", actions: ["grind", "pour"],
   expectedRevision: { id: "registered", sequence: 1, timestamp: "2026-01-01T00:00:00Z" },
 } satisfies FrameRequest;
-export const frameReviewExamples = [exampleReview, { ...exampleReview, indexOnly: true }, { ...exampleReview, targetSeconds: 0.5 }]
+export const frameReviewExamples = [
+  { ...exampleReview, positions: [{ targetSeconds: 0.5 }, { targetSeconds: 1.5 }] },
+  exampleReview, { ...exampleReview, indexOnly: true }, { ...exampleReview, targetSeconds: 0.5 }]
   .map(frameReview => ({ projectId: "example", frameReview }));
 
 type Evidence = VisualDiscovery & { limitations: string[] };
@@ -154,6 +156,20 @@ export type ReviewTarget = {
   targetSeconds?: number;
 };
 export const submissionGuide = "Every frameReview requires expectedRevision, mediaId and actions. Use observations for one batch from one source. Use single observation submissions from the start for cumulative plans across batches or multiple sources, then replan with the same scopeMediaIds. Confirm timing only after checking the entire matching sourceMotion playback.";
+
+// Keep each original request usable on its own. Never truncate a source list to fit a batch.
+export function groupedReview<T extends { mediaId: string; compactReview?: ReturnType<typeof reviewRequest>["compactReview"] }>(
+  rows: readonly T[],
+) {
+  const ready = rows.filter(row => row.compactReview);
+  const first = ready[0]?.compactReview;
+  if (!first || ready.length < 2) return {};
+  const additional = frameReviewSchema.shape.additionalMediaIds.safeParse(ready.slice(1).map(row => row.mediaId));
+  if (!additional.success) return {};
+  const { projectId, frameReview } = first.arguments;
+  return { compactReview: { tool: first.tool, arguments: { projectId,
+    frameReview: { ...frameReview, additionalMediaIds: additional.data } } } };
+}
 
 export function reviewRequest(target: ReviewTarget, actions: string[], policy?: FrameRequest["policy"], scopeMediaIds?: string[]) {
   const { projectId, expectedRevision, mediaId } = target;
@@ -298,7 +314,7 @@ export class FrameReviews {
     const metadata = { indexId: key, mediaId: target.mediaId, sourceDigest: evidence.sourceDigest,
       ...evidence.metadata, provider: evidence.provider, coverage: evidence.coverage, status: evidence.status,
       limitations: evidence.limitations, offset, total: rows.length, candidates, sharing: this.host.sharing,
-      nextAction: rows.length ? "Choose up to 12 distinct positions with candidateId and indexId or targetSeconds. Omit indexOnly and cursor. Inspect images. Follow nextCursor only for unseen candidates. Stop at the end. " + submissionGuide
+      nextAction: rows.length ? "Choose up to 12 distinct positions with candidateId and indexId or targetSeconds. Omit indexOnly, additionalMediaIds and cursor. Reuse this index for further batches. Inspect images. Follow nextCursor only for unseen candidates. Stop at the end. " + submissionGuide
         : "No frames available. Check FFmpeg and the registered video or try targetSeconds." };
     while (Buffer.byteLength(JSON.stringify(metadata)) + 64 > budget) {
       if (candidates.length <= 1) return undefined;
@@ -518,7 +534,8 @@ export class FrameReviews {
     const nextCursor = this.continuation(key, next, page.total, page.expiresAt);
     return { metadata: { ...page, offset, nextCursor, targetSeconds, limitations: evidence.limitations,
       frames: page.frames.map(({ data: _data, ...frame }) => frame),
-      nextAction: (page.reused ? "Already issued. Use nextCursor only for unseen frames. Do not resubmit reviewed frames. " : "")
+      nextAction: "For more images use positions: [{targetSeconds: 0.5}, {targetSeconds: 1.5}] with up to 12 distinct times per source. Choose unseen times within duration. Omit outer targetSeconds and cursor. "
+        + (page.reused ? "Already issued. Use nextCursor only for unseen frames. Do not resubmit reviewed frames. " : "")
         + (images.length ? "Review these images in frame order. Copy exact frame bounds. Use indexOnly for broader discovery. " + submissionGuide
         : "Inspect localFile under the state directory's visual-reviews folder. Record unknown when unsure.")
         + (targetSeconds === undefined ? "" : " Repeat the original targetSeconds with observation or cursor. If stale, request a fresh page.") }, images };
