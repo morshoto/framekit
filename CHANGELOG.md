@@ -45,6 +45,7 @@
 - fix: verify visible Final Cut handoff through readback by @morshoto in https://github.com/morshoto/framekit/pull/1327
 - feat: carry editorial constraints through visual planning by @morshoto in https://github.com/morshoto/framekit/pull/1329
 ### Bug Fixes
+- fix: validate registered media before edit approval and clarify frame review inputs by @morshoto in https://github.com/morshoto/framekit/pull/1391
 - fix: approve artifact-only distribution for v0.3.4 by @morshoto in https://github.com/morshoto/framekit/pull/1197
 - fix: accept omitted mode on automatic release dispatch by @morshoto in https://github.com/morshoto/framekit/pull/1200
 - fix: default stable releases to artifact-only distribution by @morshoto in https://github.com/morshoto/framekit/pull/1202

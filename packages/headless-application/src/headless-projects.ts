@@ -13,6 +13,7 @@ import {
   createFramekitRenderPlan,
   renderAndVerifyFramekitProject,
   reverifyBriefArtifactObservation,
+  type BrandKit,
   type ContextRevision,
   type FramekitProjectDocument,
   type FramekitRenderArtifactVerifier,
@@ -100,9 +101,46 @@ export interface StoryboardImage {
   titleFontDigest?: string;
 }
 
-export type HeadlessProjectEditCommand = Omit<ProjectEditCommand, "target"> & {
+// Callers may omit assets resolved by the headless service before IR validation.
+type Logo = NonNullable<BrandKit["logo"]>;
+type BrandKitInput = Pick<BrandKit, "titleStyle"> & {
+  font?: BrandKit["font"];
+  logo?: Omit<Logo, "sourceDigest"> & { sourceDigest?: string };
+};
+type HeadlessOperation = Exclude<TimelineIrEditOperation, { type: "set-brand-kit" }>
+  | { type: "set-brand-kit"; kit: BrandKitInput | null };
+
+export type HeadlessProjectEditCommand = Omit<ProjectEditCommand, "target" | "operations"> & {
+  operations: HeadlessOperation[];
   target?: ProjectEditCommand["target"];
 };
+
+function validateMediaReferences(operations: HeadlessOperation[], timeline: TimelineIr): Map<number, Logo> {
+  const logos = new Map<number, Logo>();
+  for (const [index, operation] of operations.entries()) {
+    if (operation?.type === "set-brand-kit" && operation.kit?.logo !== undefined) {
+      const logo = operation.kit.logo;
+      const source = timeline.resources.find(item => item.id === logo?.mediaId);
+      const field = `operations[${index}].kit.logo`;
+      if (source?.mediaKind !== "image" || source.sourceKind !== "local-file" || !source.sourceDigest || Object.hasOwn(logo, "resourceId")) {
+        throw new Error(`BRAND_LOGO_UNAVAILABLE: ${field}.mediaId requires the still image resource.id from headless.media.register in this project. Remove resourceId.`);
+      }
+      if (logo.sourceDigest !== undefined && logo.sourceDigest !== source.sourceDigest) {
+        throw new Error(`BRAND_LOGO_UNAVAILABLE: ${field}.sourceDigest must match resource.sourceDigest from headless.media.register for this still image.`);
+      }
+      logos.set(index, { ...logo, sourceDigest: source.sourceDigest });
+    }
+    if (operation?.type !== "insert-occurrence") continue;
+    const item = operation.occurrence;
+    const id = item?.mediaId;
+    if (typeof id !== "string" || !id.trim() || Object.hasOwn(item, "resourceId")
+        || !timeline.resources.some(resource => resource.id === id && resource.sourceKind === "local-file")) {
+      throw new ProjectTransactionError("PROJECT_EDIT_INVALID",
+        `operations[${index}].occurrence.mediaId requires resource.id from headless.media.register in this project. Remove resourceId.`);
+    }
+  }
+  return logos;
+}
 
 function editConsequences(timeline: TimelineIr): string[] {
   const warnings: string[] = [];
@@ -411,7 +449,7 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
   private readonly storyboard?: StoryboardRenderer;
   private readonly frameExtractor?: RenderedFrameExtractor;
   private readonly clock: () => string;
-  private readonly approvedEdits = new Map<string, { projectId: string; sequenceId: string; command: HeadlessProjectEditCommand; baseDigest: string; resultDigest: string; expiresAt: number; feedback?: ReviewFeedback }>();
+  private readonly approvedEdits = new Map<string, { projectId: string; sequenceId: string; command: ProjectEditCommand; baseDigest: string; resultDigest: string; expiresAt: number; feedback?: ReviewFeedback }>();
 
   public constructor(options: HeadlessProjectServiceOptions) {
     this.directory = options.directory;
@@ -514,29 +552,23 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
     };
   }
 
-  private resolveBrandAssets(command: HeadlessProjectEditCommand, timeline: TimelineIr): HeadlessProjectEditCommand {
-    if (!Array.isArray(command.operations)) return command;
-    return { ...command, operations: command.operations.map(operation => {
-      if (operation?.type !== "set-brand-kit" || !operation.kit) return operation;
-      if (typeof operation.kit !== "object" || Array.isArray(operation.kit)
+  private resolveEditCommand(command: HeadlessProjectEditCommand, timeline: TimelineIr): Omit<HeadlessProjectEditCommand, "operations"> & { operations: TimelineIrEditOperation[] } {
+    if (!Array.isArray(command.operations)) throw new ProjectTransactionError("PROJECT_EDIT_INVALID", "operations must be an array");
+    const logos = validateMediaReferences(command.operations, timeline);
+    return { ...command, operations: command.operations.map((operation, index) => {
+      if (operation?.type !== "set-brand-kit") return operation;
+      if (operation.kit === null) return { type: "set-brand-kit" as const, kit: null };
+      if (!operation.kit || typeof operation.kit !== "object" || Array.isArray(operation.kit)
           || Object.keys(operation).some(key => !["type", "kit"].includes(key))) {
         throw new Error("BRAND_KIT_INVALID: expected a kit object");
       }
-      const kit = structuredClone(operation.kit);
+      const { logo: _providedLogo, ...kit } = operation.kit;
       const font = this.selectTitleFont(["Aa"]);
       if (kit.font !== undefined && !isDeepStrictEqual(kit.font, font)) {
         throw new Error("BRAND_FONT_UNAVAILABLE: configured face or digest does not match the requested font");
       }
-      kit.font = font;
-      if (kit.logo) {
-        const source = timeline.resources.find(item => item.id === kit.logo!.mediaId);
-        if (source?.mediaKind !== "image" || !source.sourceDigest
-            || kit.logo.sourceDigest !== undefined && kit.logo.sourceDigest !== source.sourceDigest) {
-          throw new Error("BRAND_LOGO_UNAVAILABLE: register the requested still and check its digest");
-        }
-        kit.logo.sourceDigest = source.sourceDigest;
-      }
-      return { type: "set-brand-kit" as const, kit };
+      const logo = logos.get(index);
+      return { type: "set-brand-kit" as const, kit: structuredClone({ ...kit, font, ...(logo ? { logo } : {}) }) };
     }) };
   }
 
@@ -552,13 +584,13 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
 
   public async previewEdit(projectId: string, command: HeadlessProjectEditCommand, sequenceId: string) {
     const project = await this.open(projectId);
-    command = this.resolveBrandAssets(command, project.timeline);
+    const resolved = this.resolveEditCommand(command, project.timeline);
     const transaction = new ProjectTransactionService(this.snapshotStore(projectId, project), { clock: this.clock });
     const preview = await transaction.preview({
-      ...command,
-      target: command.target ?? { projectId, sequenceId },
+      ...resolved,
+      target: resolved.target ?? { projectId, sequenceId },
     });
-    this.verifyBrandedTitles(preview.after.timeline, command.operations);
+    this.verifyBrandedTitles(preview.after.timeline, resolved.operations);
     await this.verifyConnectedMediaMetadata(projectId, preview.after.timeline, preview.before.timeline);
     return { ...preview, warnings: editConsequences(preview.after.timeline) };
   }
@@ -653,15 +685,16 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
     if (!approvedDigests && Array.isArray(command.operations) && command.operations.some(item =>
       item?.type === "set-brand-kit" || item?.type === "add-brand-logo"
       || item?.type === "add-title" && project.timeline.project.brandKit)) {
+      validateMediaReferences(command.operations, project.timeline);
       throw new Error("BRAND_APPROVAL_REQUIRED: use approved-preview and approved-execute");
     }
-    command = this.resolveBrandAssets(command, project.timeline);
+    const resolved = this.resolveEditCommand(command, project.timeline);
     const editCommand = {
-      ...command,
-      target: command.target ?? { projectId, sequenceId },
+      ...resolved,
+      target: resolved.target ?? { projectId, sequenceId },
     };
     const preview = await transaction.preview(editCommand);
-    this.verifyBrandedTitles(preview.after.timeline, command.operations);
+    this.verifyBrandedTitles(preview.after.timeline, resolved.operations);
     await this.verifyConnectedMediaMetadata(projectId, preview.after.timeline, preview.before.timeline);
     if (approvedDigests && (timelineIrDigest(preview.before.timeline) !== approvedDigests.baseDigest
       || timelineIrDigest(preview.after.timeline) !== approvedDigests.resultDigest)) {
@@ -1435,6 +1468,7 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
     await this.assertOutputSeparation(project, [request.render.outputPath, ...(request.fcpxml ? [request.fcpxml.path] : [])]);
     if (!request.plan.shots.length) throw new Error("HEADLESS_ROUGH_CUT_EMPTY_PLAN: rough-cut plan must contain at least one shot");
     const operations = structuredClone(request.operations ?? []);
+    validateMediaReferences(operations, project.timeline);
     const sourceAudioPolicy = request.sourceAudioPolicy ?? "preserve-and-mix";
     const straightCuts = !project.timeline.sequence.transitions?.length && !operations.some(op => op.type === "add-transition");
     const outputIntent = {
