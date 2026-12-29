@@ -92,6 +92,9 @@ test("installed discovery validates exclusive preview, review and destination mo
   const { tools } = await client.listTools();
   const schema = (name: string) => tools.find(tool => tool.name === name)!.inputSchema;
   const cut = "headless.rough-cut.preview";
+  const guidance = tools.find(tool => tool.name === cut)!.description!;
+  assert.match(guidance, /next.*rough-cut\.plan.*replay.*Otherwise.*top-level compactReview.*per-source/);
+  assert.ok(guidance.indexOf("next") < guidance.indexOf("compactReview"), "prefer the scoped request before any index fallback");
   const plan = "rough-cut.plan";
   const status = "connection.status";
   const delivery = "connection.delivery";
@@ -175,6 +178,7 @@ test("fresh silent footage exposes partial coverage and unverified suggestions",
   assert.equal(preview.analysis[0].provider, "ffmpeg");
   assert.deepEqual(preview.missingActions, ["pour"]);
   assert.equal(preview.verifiedContent, false);
+  assert.match(preview.next.instruction, /compactReview.*order.*pacing.*brief.*explicit edit approval/);
   assert.equal(preview.plan.shots[0].confidence, 0);
   assert.match(preview.plan.shots[0].rationale, /unverified/i);
   assert.equal(preview.analysis[0].review.tool, "rough-cut.plan");
@@ -226,6 +230,7 @@ test("issued frames resume through late action, retarget, replan and require a n
   await assert.rejects(review({ observation: { ...late, end: late.end + 1 } }), /VISUAL_INVALID/);
   const planned = await review({ observation: late });
   assert.deepEqual(planned.missingActions, ["serve"]);
+  assert.match(planned.nextAction, /contextReview.*missing/i);
   assert.equal(planned.shots[0].range.start, 59.8);
   assert.equal(planned.planDigest, undefined);
   assert.doesNotMatch(JSON.stringify(planned), /unrelated.mp4|guided-review-/);
@@ -1012,6 +1017,7 @@ test("sparse observations require independent playback confirmation for timing",
   assert.deepEqual(sparse.decisions.map((row: any) => row.decision), ["budget", "selected", "excluded", "redundant"]);
   assert.ok(Math.abs(sparse.reviewedDurationSeconds - 0.1) < 1e-8);
   assert.equal(sparse.durationMet, false);
+  assert.match(sparse.nextAction, /sourceMotion.*batchId.*timing/);
   assert.match(sparse.warnings.join(" "), /requested 5s/);
   const motion = await call("rough-cut.plan", { projectId, sourceMotion: { mediaId: base.mediaId,
     expectedRevision: base.expectedRevision, centerSeconds: 7, radiusSeconds: 1 } });
@@ -1020,6 +1026,7 @@ test("sparse observations require independent playback confirmation for timing",
   await assert.rejects(review({ ...resume, timing: [{ ...timing, frameId: observations[1].frameId }] }), /VISUAL_INVALID/);
   const timed = await review({ ...resume, timing: [timing] });
   assert.equal(timed.reviewedDurationSeconds, 2);
+  assert.match(timed.nextAction, /duration.*alternatives/i);
   assert.equal(timed.durationMet, false);
   assert.equal(timed.decisions[3].decision, "selected");
   assert.equal(timed.shots[0].range.start, 6);
@@ -1298,7 +1305,15 @@ for (const shuffled of [false, true]) test(`grounded first proposal on ${shuffle
   assert.equal(first.verifiedContent, false);
   assert.deepEqual(first.plan.shots, []);
   const { projectId, analysis } = first;
-  const scopeMediaIds = analysis.map((item: any) => item.mediaId);
+  const { tool, arguments: discovery, instruction } = first.next;
+  assert.equal(tool, "rough-cut.plan");
+  assert.match(instruction, /positions.*scopeMediaIds/);
+  const { scopeMediaIds, policy, actions: requested } = discovery.frameReview;
+  assert.deepEqual(scopeMediaIds, analysis.map((item: any) => item.mediaId));
+  assert.deepEqual(requested, actions);
+  assert.equal(policy.targetSeconds, 4);
+  const index = await call(tool, discovery);
+  assert.deepEqual(shuffled ? index.sources.map((row: any) => row.mediaId) : [index.mediaId], scopeMediaIds);
   const review = (index: number, fields: object) => call("rough-cut.plan", { projectId,
     frameReview: { ...analysis[index].review.arguments.frameReview, scopeMediaIds, ...fields } });
   const timing: { frameId: string; playbackId: string; confirmed: true }[] = [];
@@ -1331,8 +1346,12 @@ for (const shuffled of [false, true]) test(`grounded first proposal on ${shuffle
   const sparse = await review(0, { replan: true });
   t.diagnostic(JSON.stringify({ stages, stillSeconds: sparse.reviewedDurationSeconds, missing: sparse.missingActions }));
   assert.ok(sparse.reviewedDurationSeconds < 0.31);
+  assert.match(sparse.nextAction, /sourceMotion.*scopeMediaIds.*timing/);
+  assert.doesNotMatch(sparse.nextAction, /batchId/);
   const timed = await review(0, { replan: true, timing });
   assert.equal(timed.durationMet, true);
+  assert.match(timed.nextAction, /order.*pacing.*brief.*reviewProposal.*approval/i);
+  assert.doesNotMatch(timed.nextAction, /sourceMotion|contextReview/);
   const spans: { mediaId: string; start: number; end: number }[] = timed.shots.map((shot: any) => ({ mediaId: shot.observation.mediaId,
     start: shot.range.start, end: shot.range.end }));
   const contiguous: typeof spans = [];
@@ -1587,6 +1606,8 @@ test("an empty guided cut preserves delivery through frame review without granti
   assert.equal(empty.plan.shots.length, 0);
   assert.equal(empty.planDigest, undefined);
   assert.equal(empty.pendingRequest, undefined);
+  assert.equal(empty.next.tool, "rough-cut.plan");
+  assert.equal(empty.next.arguments.projectId, empty.projectId);
   const { tool, arguments: args } = empty.analysis[0].review;
   const review = (fields: object) => call(tool, { ...args, frameReview: { ...args.frameReview, ...fields } });
   const { results: [frame], sourceDigest } = await review({ positions: [{ targetSeconds: 1 }] });
