@@ -1495,7 +1495,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     if (input.publishJobId && !retained) {
       if (input.verifyCurrentTarget && saved?.state === "verified" && saved.result?.verified && saved.createdTarget
         && saved.result.createdTarget && nativeTargetIdentityMatches(saved.createdTarget, saved.result.createdTarget)) {
-        return inspectNativeHandoffReadiness(runtime, options, input.publishJobId);
+        return inspectNativeHandoffReadiness(runtime, options, saved);
       }
       const blocked = inspectionOnly(input.publishJobId);
       return {
@@ -2223,7 +2223,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   }>();
   const reviews = new Map<string, { request: HeadlessRoughCutRequest; targetLibraryPath?: string }>();
   registerValidatedTool(server, "headless.rough-cut.preview", {
-    description: "Start with guided for a brief and authorized footage. Use sources={projectId,expectedRevision,queries} for indexed project footage or an array of authorized local paths. Creates a fresh local project after source selection. Supply actions in brief order for timed visual selection. Use the top-level compactReview once across sources when available. Check analysis, missingActions and actionCoverage. Unverified whole clips do not establish action coverage. Review all shots, warnings, storyboard pages and outputs before approval. Choose exactly one mode. Send guided, storyboardCursor alone, reviewProposal with render, or projectId, sequenceId, the complete returned plan and render. Omit fcpxml for video alone. Changes require fresh preview and approval.",
+    description: "Start with guided for a brief and authorized footage. Use sources={projectId,expectedRevision,queries} for indexed project footage or an array of authorized local paths. Creates a fresh local project after source selection. Supply actions in brief order for timed visual selection. Check analysis, missingActions and actionCoverage. Unverified whole clips do not establish action coverage. If next offers rough-cut.plan, replay its arguments. Otherwise use the top-level compactReview once across sources when available. Only if neither is available, use per-source compactReview requests in analysis. Review all shots, warnings, storyboard pages and outputs before approval. Choose exactly one mode. Send guided, storyboardCursor alone, reviewProposal with render, or projectId, sequenceId, the complete returned plan and render. Omit fcpxml for video alone. Changes require fresh preview and approval.",
     modeKeys: ["guided", "storyboardCursor", "reviewProposal", "plan"],
     inputSchema: z.union([z.object({ guided: guidedSchema.describe("Use explicit actions with targetSeconds, maxShots, optionalActions and excludedLabels to select supported visual ranges. Review durationMet and omittedActions before approval.") }).strict(), headlessRoughCutRequestSchema,
       headlessRoughCutRequestSchema.pick({ render: true, fcpxml: true }).extend({ reviewProposal: z.uuid() }).strict(),
@@ -2269,7 +2269,10 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
           ...("discovery" in prepared ? { discovery: prepared.discovery } : {}),
           progress: `Review ${preview.plan.shots.length} shots and both outputs. No edits applied.`,
           next: { tool: "headless.rough-cut.execute", arguments: { planDigest: preview.planDigest },
-            instruction: "In this server session add approved=true only after explicit edit approval, or approved=false to cancel." },
+            instruction: ("analysis" in prepared && !prepared.verifiedContent
+              ? "Content is unverified. Inspect analysis and use compactReview where available. " : "")
+              + "Check shot order, pacing and brief fit against source playback and the storyboard. "
+              + "In this server session add approved=true only after explicit edit approval, or approved=false to cancel." },
         });
       }
       if (!preview.storyboard && preview.storyboardUnavailable) return jsonResult(preview);
@@ -4301,7 +4304,7 @@ async function inspectMcpEditor(runtime: AgentVideoRuntime, options: McpServerOp
 async function inspectNativeHandoffReadiness(
   runtime: AgentVideoRuntime,
   options: McpServerOptions,
-  publishJobId?: string,
+  saved?: FinalCutProjectPublishJob,
 ): Promise<NativeHandoffReadiness> {
   const fingerprint = options.buildFingerprint ?? FRAMEKIT_BUILD_FINGERPRINT;
   let extensionFingerprint: FramekitBuildFingerprint | undefined;
@@ -4316,7 +4319,8 @@ async function inspectNativeHandoffReadiness(
     extensionFingerprint,
     options.validationCommit,
   );
-  return createNativeHandoffReadiness(options.projectPublisher, buildAlignment, publishJobId);
+  return createNativeHandoffReadiness(options.projectPublisher, buildAlignment, saved?.jobId, false,
+    saved && { saved, inspect: options.inspectPublishRecord });
 }
 
 async function createNativeHandoffReadiness(
@@ -4324,6 +4328,7 @@ async function createNativeHandoffReadiness(
   buildAlignment: BuildAlignmentReport,
   publishJobId?: string,
   retained = false,
+  receipt?: { saved: FinalCutProjectPublishJob; inspect: McpServerOptions["inspectPublishRecord"] },
 ): Promise<NativeHandoffReadiness> {
   const publisherReadiness = inspectProjectPublisherReadiness(publisher);
   const reasons = [...publisherReadiness.reasons];
@@ -4359,10 +4364,19 @@ async function createNativeHandoffReadiness(
       });
     } else {
       try {
-        const job = typeof publisher.loadPublishJob === "function"
-          ? await publisher.loadPublishJob(publishJobId)
-          : publisher.getPublishJob(publishJobId);
-        if (job.jobId !== publishJobId) throw new Error("publisher returned a different job");
+        // The publisher may cache a different receipt from the durable reader.
+        // Check both sides of live readback against the original snapshot.
+        const loadMatchingJob = async () => {
+          const job = typeof publisher.loadPublishJob === "function"
+            ? await publisher.loadPublishJob(publishJobId)
+            : publisher.getPublishJob(publishJobId);
+          if (job.jobId !== publishJobId || (receipt && (!sameStoredJob(job, receipt.saved)
+            || (receipt.inspect && !sameStoredJob(await receipt.inspect(publishJobId), receipt.saved))))) {
+            throw new Error("publisher returned a different job");
+          }
+          return job;
+        };
+        const job = await loadMatchingJob();
         // Historical verification cannot establish current target identity.
         guidance = job.state === "verified"
           ? deliveryGuidance({ jobId: publishJobId }, "FINAL_CUT_PUBLISH_READBACK_UNAVAILABLE")
@@ -4381,6 +4395,7 @@ async function createNativeHandoffReadiness(
           } else if (typeof publisher.verifyCreatedTarget === "function") {
             try {
               const reboundTarget = structuredClone(await publisher.verifyCreatedTarget(publishJobId));
+              await loadMatchingJob();
               if (!nativeTargetIdentityMatches(resultTarget, reboundTarget)) {
                 throw new Error("persisted target identity changed during live rebind");
               }
