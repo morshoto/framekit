@@ -3980,6 +3980,24 @@
       "network": "none"
     },
     {
+      "path": "tests/tooling/ci/actions-health.test.mjs",
+      "tags": [
+        "documentation",
+        "unit"
+      ],
+      "owner": "scripts/ci",
+      "reviewed": true,
+      "evidence": "fixture",
+      "dependsOn": [
+        "scripts"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none",
+      "requires": []
+    },
+    {
       "path": "tests/tooling/ci/assign-efficiency.test.mjs",
       "tags": [
         "documentation",

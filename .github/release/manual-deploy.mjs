@@ -1,3 +1,4 @@
+import { authorizeDispatch } from './target.mjs';
 import { verifyAncestry } from './ancestry.mjs';
 import { execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
@@ -47,17 +48,44 @@ export function delegate(input, ref, sha, caller, io) {
   requireState(request.confirm_publish && !request.caller_run_id && caller && sha
     && (!request.expected_sha || request.expected_sha === sha), 'INVALID_LINK');
   const inputs = validateRecoveryInputs({ ...request, expected_sha:sha, caller_run_id:caller },ref);
-  // API 2026-03-10 returns the exact run ID. Never redispatch after a lost
-  // response or select a different run by title, date or branch.
-  const id = io.dispatch({ref:'main',inputs})?.workflow_run_id;
-  requireState(Number.isSafeInteger(id) && id > 0, 'DISPATCH');
+  requireState(authorizeDispatch(inputs,ref), 'INVALID_LINK');
+  const title = 'Recovery ' + inputs.mode + ' ' + inputs.release_tag + ' caller ' + caller + ' sha ' + sha;
+  const matches = run => run?.event === 'workflow_dispatch' && run.head_branch === 'main'
+    && run.path === '.github/workflows/release.yml' && run.display_title === title
+    && Number.isSafeInteger(run.id) && run.id > 0;
+  let id;
+  // A rerun shares its caller ID and cannot prove the first POST was lost.
+  if ((io.attempt ?? 1) === 1) {
+    try { id = io.dispatch({ref:'main',inputs})?.workflow_run_id; }
+    catch (error) {
+      if (error.message === 'RECOVERY_REJECTED') throw error;
+    }
+  }
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    // A title match is diagnostic only. Never promote it to a receipt.
+    for (let i = 0; i < 4; i++) {
+      if (i) io.sleep(5000);
+      let candidates;
+      try { candidates = io.list().filter(matches); }
+      catch { break; }
+      if (!candidates.length) continue;
+      if (candidates.length === 1) io.output({linked_run_id:String(candidates[0].id)});
+      break;
+    }
+    throw new Error('RECOVERY_UNKNOWN');
+  }
   io.output({linked_run_id:String(id),outcome:'pending'});
-  const title = 'Recovery ' + inputs.mode + ' ' + inputs.release_tag + ' caller ' + caller;
+  let errors = 0;
   for (let i = 0; i < 240; i++) {
     if (i) io.sleep(15000);
-    const run = io.read(id);
-    requireState(run?.id === id && run.event === 'workflow_dispatch' && run.head_branch === 'main'
-      && run.path === '.github/workflows/release.yml' && run.display_title === title, 'RUN_LINK');
+    let run;
+    try { run = io.read(id); }
+    catch {
+      if (++errors >= 4) break;
+      continue;
+    }
+    errors = 0;
+    requireState(matches(run) && run.id === id, 'RUN_LINK');
     if (run.status !== 'completed') continue;
     requireState(run.conclusion === 'success', 'DOWNSTREAM');
     io.output({outcome:'success'});
@@ -80,7 +108,12 @@ function output(values) {
 function actions(path, body) {
   const args = ['api','-H','X-GitHub-Api-Version: 2026-03-10','repos/' + process.env.GITHUB_REPOSITORY + '/actions/' + path];
   if (body) args.push('--method','POST','--input','-');
-  return JSON.parse(execFileSync('gh',args,{ encoding:'utf8',stdio:'pipe',timeout:30000,input:JSON.stringify(body) }));
+  try {
+    return JSON.parse(execFileSync('gh',args,{ encoding:'utf8',stdio:'pipe',timeout:30000,input:JSON.stringify(body) }));
+  } catch (error) {
+    if (body && /\(HTTP (400|401|403|404|422)\)/.test(error.stderr ?? '')) throw new Error('RECOVERY_REJECTED');
+    throw new Error('RECOVERY_UNKNOWN');
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -125,8 +158,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         if (target.mode === 'verify-only' && npm !== 'published') throw new Error('RECOVERY_ABSENT');
       }
     } else if (stage === 'dispatch') {
-      failure = 'DISPATCH_FAILED';
+      failure = 'INPUT_BLOCKED';
       delegate(input,GITHUB_REF,EXPECTED_SHA,GITHUB_RUN_ID,{
+        attempt:Number(process.env.GITHUB_RUN_ATTEMPT ?? 1),
+        list: () => actions('workflows/release.yml/runs?event=workflow_dispatch&branch=main&per_page=100').workflow_runs,
         dispatch: body => actions('workflows/release.yml/dispatches',body),
         read: id => actions('runs/' + id),
         sleep: ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,ms),
@@ -139,8 +174,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       console.error(error.message);
     }
     const code = new Map([['RECOVERY_ABSENT','NPM_ABSENT'],['RECOVERY_CONFLICT','NPM_CONFLICT'],
+      ['RECOVERY_PENDING','DISPATCH_PENDING'],['RECOVERY_UNKNOWN','DISPATCH_UNKNOWN'],
+      ['RECOVERY_RUN_LINK','DISPATCH_UNKNOWN'],['RECOVERY_REJECTED','DISPATCH_REJECTED'],
       ['RECOVERY_DOWNSTREAM','DEPLOY_FAILED']]).get(error.message) ?? failure;
-    output({failure_code:code,...(stage === 'dispatch' ? {outcome:code === 'DEPLOY_FAILED' ? 'failure' : 'pending'} : {})});
+    output({failure_code:code,...(stage === 'dispatch' ? {outcome:({
+      DEPLOY_FAILED:'failure',DISPATCH_PENDING:'pending',DISPATCH_REJECTED:'rejected',DISPATCH_UNKNOWN:'unknown',
+    })[code] ?? 'blocked'} : {})});
     console.error(code);
     process.exitCode = 1;
   }
