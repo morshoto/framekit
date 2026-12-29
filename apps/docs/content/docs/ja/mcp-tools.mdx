@@ -1,5 +1,5 @@
 {/* 出荷される MCP ツールスキーマと CLI コマンド定義から自動生成されています。更新するには `pnpm run docs:generate-reference` を実行してください。 */}
-{/* English SHA-256: 7e9d00c016ca11c52af0991e1860839c6195d59d125f970075171c60880074fc */}
+{/* English SHA-256: 552b103377b84b44ce61d91631fe6d0ec12eeee1d6271debda43e0f8af5d96d2 */}
 
 ## 利用可能な機能を調べる
 
@@ -2874,7 +2874,7 @@ Inspect a headless Timeline IR edit without mutation or approval token. For appr
 | `projectId` | `string` | はい | — |
 | `sequenceId` | `string` | はい | — |
 | `expectedRevision` | `object` | はい | — |
-| `operations` | `object[]` | はい | Ordered Timeline IR operations. For each insert-occurrence use occurrence.mediaId from this project's headless.media.register result. Rational times are string value/timescale in seconds. |
+| `operations` | `unknown[]` | はい | — |
 
 ```json
 {
@@ -2888,17 +2888,7 @@ Inspect a headless Timeline IR edit without mutation or approval token. For appr
       "timestamp": "<timestamp>"
     },
     "operations": [
-      {
-        "type": "insert-occurrence",
-        "occurrence": {
-          "id": "<id>",
-          "name": "<name>",
-          "mediaId": "<mediaId>",
-          "startTime": "<startTime>",
-          "durationTime": "<durationTime>",
-          "track": "<track>"
-        }
-      }
+      "<operationsItem>"
     ]
   }
 }
@@ -3665,8 +3655,8 @@ Choose indexed search, projectId with visualReview for semantic labels, or proje
     "frameReview": {
       "mediaId": "video-1",
       "actions": [
-        "signal",
-        "finish"
+        "grind",
+        "pour"
       ],
       "expectedRevision": {
         "id": "registered",

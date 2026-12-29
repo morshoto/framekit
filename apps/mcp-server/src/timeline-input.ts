@@ -68,7 +68,7 @@ const operation = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("add-brand-logo"), id: text, attachedTo: text, track, ...timing, transform: transform.optional() }),
 ]);
 
-export const headlessOperationsSchema: z.ZodType<HeadlessProjectEditCommand["operations"]> = z.array(operation).meta({
+export const headlessOperationsSchema: z.ZodType<HeadlessProjectEditCommand["operations"], unknown[]> = z.array(operation).meta({
   description: "Ordered Timeline IR operations. For each insert-occurrence use occurrence.mediaId from this project's headless.media.register result. Rational times are string value/timescale in seconds.",
   examples: [example],
 });

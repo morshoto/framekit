@@ -1875,7 +1875,9 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       projectId: z.string().min(1),
       sequenceId: z.string().min(1),
       expectedRevision: revisionValueSchema,
-      operations: headlessOperationsSchema,
+      // SDK v1 negotiates read-only preview with unconstrained array items.
+      // Keep its discovery shape and validate every item before the callback.
+      operations: z.array(z.unknown()).pipe(headlessOperationsSchema),
     },
   }, async ({ projectId, sequenceId, expectedRevision, operations }) => sessionResult(() => requireHeadlessProjects().previewEdit(projectId, {
     schemaVersion: 1,

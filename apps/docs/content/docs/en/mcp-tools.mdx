@@ -2873,7 +2873,7 @@ Inspect a headless Timeline IR edit without mutation or approval token. For appr
 | `projectId` | `string` | yes | — |
 | `sequenceId` | `string` | yes | — |
 | `expectedRevision` | `object` | yes | — |
-| `operations` | `object[]` | yes | Ordered Timeline IR operations. For each insert-occurrence use occurrence.mediaId from this project's headless.media.register result. Rational times are string value/timescale in seconds. |
+| `operations` | `unknown[]` | yes | — |
 
 ```json
 {
@@ -2887,17 +2887,7 @@ Inspect a headless Timeline IR edit without mutation or approval token. For appr
       "timestamp": "<timestamp>"
     },
     "operations": [
-      {
-        "type": "insert-occurrence",
-        "occurrence": {
-          "id": "<id>",
-          "name": "<name>",
-          "mediaId": "<mediaId>",
-          "startTime": "<startTime>",
-          "durationTime": "<durationTime>",
-          "track": "<track>"
-        }
-      }
+      "<operationsItem>"
     ]
   }
 }
@@ -3664,8 +3654,8 @@ Choose indexed search, projectId with visualReview for semantic labels, or proje
     "frameReview": {
       "mediaId": "video-1",
       "actions": [
-        "signal",
-        "finish"
+        "grind",
+        "pour"
       ],
       "expectedRevision": {
         "id": "registered",

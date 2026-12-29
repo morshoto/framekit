@@ -112,7 +112,7 @@ export const frameReviewSchema = z.object({
 type FrameRequest = z.output<typeof frameReviewSchema>;
 
 const exampleReview = {
-  mediaId: "video-1", actions: ["signal", "finish"],
+  mediaId: "video-1", actions: ["grind", "pour"],
   expectedRevision: { id: "registered", sequence: 1, timestamp: "2026-01-01T00:00:00Z" },
 } satisfies FrameRequest;
 export const frameReviewExamples = [exampleReview, { ...exampleReview, indexOnly: true }, { ...exampleReview, targetSeconds: 0.5 }]
