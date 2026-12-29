@@ -1495,7 +1495,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     if (input.publishJobId && !retained) {
       if (input.verifyCurrentTarget && saved?.state === "verified" && saved.result?.verified && saved.createdTarget
         && saved.result.createdTarget && nativeTargetIdentityMatches(saved.createdTarget, saved.result.createdTarget)) {
-        return inspectNativeHandoffReadiness(runtime, options, input.publishJobId);
+        return inspectNativeHandoffReadiness(runtime, options, saved);
       }
       const blocked = inspectionOnly(input.publishJobId);
       return {
@@ -4301,7 +4301,7 @@ async function inspectMcpEditor(runtime: AgentVideoRuntime, options: McpServerOp
 async function inspectNativeHandoffReadiness(
   runtime: AgentVideoRuntime,
   options: McpServerOptions,
-  publishJobId?: string,
+  saved?: FinalCutProjectPublishJob,
 ): Promise<NativeHandoffReadiness> {
   const fingerprint = options.buildFingerprint ?? FRAMEKIT_BUILD_FINGERPRINT;
   let extensionFingerprint: FramekitBuildFingerprint | undefined;
@@ -4316,7 +4316,8 @@ async function inspectNativeHandoffReadiness(
     extensionFingerprint,
     options.validationCommit,
   );
-  return createNativeHandoffReadiness(options.projectPublisher, buildAlignment, publishJobId);
+  return createNativeHandoffReadiness(options.projectPublisher, buildAlignment, saved?.jobId, false,
+    saved && { saved, current: async () => sameStoredJob(await inspectRecord(options, saved.jobId), saved) });
 }
 
 async function createNativeHandoffReadiness(
@@ -4324,6 +4325,7 @@ async function createNativeHandoffReadiness(
   buildAlignment: BuildAlignmentReport,
   publishJobId?: string,
   retained = false,
+  receipt?: { saved: FinalCutProjectPublishJob; current: () => Promise<boolean> },
 ): Promise<NativeHandoffReadiness> {
   const publisherReadiness = inspectProjectPublisherReadiness(publisher);
   const reasons = [...publisherReadiness.reasons];
@@ -4362,7 +4364,10 @@ async function createNativeHandoffReadiness(
         const job = typeof publisher.loadPublishJob === "function"
           ? await publisher.loadPublishJob(publishJobId)
           : publisher.getPublishJob(publishJobId);
-        if (job.jobId !== publishJobId) throw new Error("publisher returned a different job");
+        // A cached publisher and the durable record can diverge while probing the bridge.
+        if (job.jobId !== publishJobId || (receipt && (!sameStoredJob(job, receipt.saved) || !await receipt.current()))) {
+          throw new Error("publisher returned a different job");
+        }
         // Historical verification cannot establish current target identity.
         guidance = job.state === "verified"
           ? deliveryGuidance({ jobId: publishJobId }, "FINAL_CUT_PUBLISH_READBACK_UNAVAILABLE")
@@ -4381,7 +4386,7 @@ async function createNativeHandoffReadiness(
           } else if (typeof publisher.verifyCreatedTarget === "function") {
             try {
               const reboundTarget = structuredClone(await publisher.verifyCreatedTarget(publishJobId));
-              if (!nativeTargetIdentityMatches(resultTarget, reboundTarget)) {
+              if (!nativeTargetIdentityMatches(resultTarget, reboundTarget) || (receipt && !await receipt.current())) {
                 throw new Error("persisted target identity changed during live rebind");
               }
               verifiedTarget = reboundTarget;
