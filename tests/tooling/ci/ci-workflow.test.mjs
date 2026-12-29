@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import { load } from 'js-yaml';
 import { requiredJobs, docsJobs } from '../../../scripts/ci/check-results.mjs';
@@ -178,10 +178,8 @@ test('assign workflow schedules and serializes milestone warnings', () => {
   assert.equal(assign.jobs['warn-future-blockers'].concurrency['cancel-in-progress'], false);
 });
 
-test('runtime comparisons are manual and report semantics stay in PR checks', () => {
-  const benchmark = config('.github/workflows/benchmark.yml');
-  assert.deepEqual(Object.keys(benchmark.on), ['workflow_dispatch']);
-  assert.equal(benchmark.on.workflow_dispatch.inputs.baseline.default, '0.3.0');
+test('retired runtime workflow stays removed while PRs check report semantics', () => {
+  assert.equal(existsSync('.github/workflows/benchmark.yml'), false);
   assert.ok(command(jobs.test.steps, 'node --test scripts/benchmarks/packaged-runtime/report.test.mjs'));
 });
 
