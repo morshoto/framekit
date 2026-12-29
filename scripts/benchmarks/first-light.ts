@@ -121,3 +121,44 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     process.exitCode = 1;
   }
 }
+
+const scenarios = ["empty", "otherActive", "rebuild"] as const;
+type SessionObservation = Parameters<typeof compareFirstLightSession>[3] & {
+  session: string; destinationUrl: string; product: string; readback: string; sourceUrl: string;
+  previous: Target | null; fromSource: boolean; elapsedMs: number; toolCalls: number; errors: number;
+  shellCommands: number; repositoryReads: number; xmlChanges: number; externalAutomation: number;
+};
+
+// Null means no measurement. Compare observations only, without inferring
+// native eligibility, session provenance or approval from a matching row.
+export function firstLightMatrix(observations: Record<typeof scenarios[number], SessionObservation | null>) {
+  const sessions = new Set<string>();
+  const destinations = new Set<string>();
+  const libraries = new Set<string>();
+  const rows = scenarios.map(scenario => {
+    const run = observations[scenario];
+    if (run === null) return { scenario, status: "unmeasured" as const };
+    check(run && typeof run.session === "string" && run.session.trim() && !sessions.has(run.session.trim()), "session");
+    sessions.add(run.session.trim());
+    const { previous, active, elapsedMs, toolCalls, errors, dispatches, duplicates, interventions } = run;
+    if (scenario === "empty") check(previous === null, "empty baseline");
+    if (scenario === "otherActive") check(previous, "active baseline");
+    if (scenario === "rebuild") check(run.fromSource === true, "rebuild");
+    if (previous !== null) {
+      check(targetKeys.every(key => typeof previous?.[key] === "string" && previous[key].trim())
+        && previous.project !== active.project && previous.sequence !== active.sequence, "prior target");
+    }
+    check([elapsedMs, toolCalls, errors].every(n => Number.isSafeInteger(n) && n >= 0) && toolCalls > 0, "metrics");
+    check(run.shellCommands === 0 && run.repositoryReads === 0 && run.xmlChanges === 0
+      && run.externalAutomation === 0, "MCP only");
+    compareFirstLightSession(run.product, run.readback, run.sourceUrl, run);
+    const option = new XMLParser({ ignoreAttributes: false }).parse(run.product).fcpxml["import-options"]?.option;
+    check(option?.["@_key"] === "library location" && option["@_value"] === run.destinationUrl
+      && typeof run.destinationUrl === "string" && run.destinationUrl.startsWith("file:///")
+      && !destinations.has(run.destinationUrl) && !libraries.has(active.library), "distinct destination");
+    destinations.add(run.destinationUrl);
+    libraries.add(active.library);
+    return { scenario, status: "compared" as const, elapsedMs, toolCalls, errors, dispatches, duplicates, interventions };
+  });
+  return { scope: "handoff-comparison-only" as const, rows };
+}
