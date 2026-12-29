@@ -2223,7 +2223,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   }>();
   const reviews = new Map<string, { request: HeadlessRoughCutRequest; targetLibraryPath?: string }>();
   registerValidatedTool(server, "headless.rough-cut.preview", {
-    description: "Start with guided for a brief and authorized footage. Use sources={projectId,expectedRevision,queries} for indexed project footage or an array of authorized local paths. Creates a fresh local project after source selection. Supply actions in brief order for timed visual selection. Use the top-level compactReview once across sources when available. Check analysis, missingActions and actionCoverage. Unverified whole clips do not establish action coverage. Review all shots, warnings, storyboard pages and outputs before approval. Choose exactly one mode. Send guided, storyboardCursor alone, reviewProposal with render, or projectId, sequenceId, the complete returned plan and render. Omit fcpxml for video alone. Changes require fresh preview and approval.",
+    description: "Start with guided for a brief and authorized footage. Use sources={projectId,expectedRevision,queries} for indexed project footage or an array of authorized local paths. Creates a fresh local project after source selection. Supply actions in brief order for timed visual selection. Check analysis, missingActions and actionCoverage. Unverified whole clips do not establish action coverage. If next offers rough-cut.plan, replay its arguments. Otherwise use the top-level compactReview once across sources when available. Only if neither is available, use per-source compactReview requests in analysis. Review all shots, warnings, storyboard pages and outputs before approval. Choose exactly one mode. Send guided, storyboardCursor alone, reviewProposal with render, or projectId, sequenceId, the complete returned plan and render. Omit fcpxml for video alone. Changes require fresh preview and approval.",
     modeKeys: ["guided", "storyboardCursor", "reviewProposal", "plan"],
     inputSchema: z.union([z.object({ guided: guidedSchema.describe("Use explicit actions with targetSeconds, maxShots, optionalActions and excludedLabels to select supported visual ranges. Review durationMet and omittedActions before approval.") }).strict(), headlessRoughCutRequestSchema,
       headlessRoughCutRequestSchema.pick({ render: true, fcpxml: true }).extend({ reviewProposal: z.uuid() }).strict(),
@@ -2269,7 +2269,10 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
           ...("discovery" in prepared ? { discovery: prepared.discovery } : {}),
           progress: `Review ${preview.plan.shots.length} shots and both outputs. No edits applied.`,
           next: { tool: "headless.rough-cut.execute", arguments: { planDigest: preview.planDigest },
-            instruction: "In this server session add approved=true only after explicit edit approval, or approved=false to cancel." },
+            instruction: ("analysis" in prepared && !prepared.verifiedContent
+              ? "Content is unverified. Inspect analysis and use compactReview where available. " : "")
+              + "Check shot order, pacing and brief fit against source playback and the storyboard. "
+              + "In this server session add approved=true only after explicit edit approval, or approved=false to cancel." },
         });
       }
       if (!preview.storyboard && preview.storyboardUnavailable) return jsonResult(preview);

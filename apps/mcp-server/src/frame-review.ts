@@ -688,12 +688,26 @@ export class FrameReviews {
       if (this.proposals.size >= 32) this.proposals.delete(this.proposals.keys().next().value!);
       this.proposals.set(reviewProposal, { projectId, sequenceId: timeline.sequence.id, plan, expires: (this.host.now?.() ?? Date.now()) + 900_000 });
     }
+    const guidance = [];
+    if (contextReview) guidance.push("Use contextReview to investigate missing or ambiguous actions. Report gaps and respect optional and excluded labels.");
+    if (shots.some(shot => !windows.some(window => window.frameId === shot.observation.frameId))) {
+      const scope = batch ? "batchId" : "scopeMediaIds covering the reviewed sources";
+      guidance.push("Stills do not establish pacing. Watch each matching sourceMotion interval in full. "
+        + "Use surroundingReview where available. Replan with " + scope + " and timing only for confirmed intervals.");
+    }
+    if (selected?.report.durationMet === false) {
+      guidance.push("Check reviewed duration against the target. Compare alternatives or review more footage without padding unsupported ranges.");
+    }
+    if (reviewProposal) {
+      guidance.push("Check action order, pacing and brief fit. Preview reviewProposal with render parameters for separate approval.");
+    } else {
+      guidance.push("No confident matching frame. Review further pages, resample targetSeconds or change actions.");
+    }
     return { ...selected?.report, actionCoverage, contextReview, revision, observations, missingActions, warnings, reviewedDurationSeconds, reviewProposal,
       ...diagnostics, decisions, observationTrace, agentDecisions, surroundingReview,
       ...(saved ? { mediaId: saved.mediaId, sourceDigest: saved.sourceDigest } : {}),
       shots: shots.map(({ range, confidence, observation }) => ({ range, confidence, observation })),
-      nextAction: reviewRequired ? recovery : reviewProposal ? "Preview reviewProposal with render parameters. No edit is approved."
-        : "No confident matching frame. Review further pages, resample targetSeconds or change actions." };
+      nextAction: reviewRequired ? recovery : guidance.join(" ") };
   }
 
   proposal(id: string) {

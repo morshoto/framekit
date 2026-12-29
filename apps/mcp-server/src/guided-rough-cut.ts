@@ -115,6 +115,7 @@ export async function prepareGuidedCut(input: z.output<typeof guidedSchema>, pro
   const constrained = Object.values(policy).some(value => value !== undefined);
   const inputs = [];
   const analysis = [];
+  const reviewable: string[] = [];
   for (const media of snapshot.media) {
     const target = { projectId, expectedRevision: snapshot.revision, mediaId: media.mediaId };
     const verify = async () => {
@@ -129,6 +130,7 @@ export async function prepareGuidedCut(input: z.output<typeof guidedSchema>, pro
     const outcomes = result.analysis.map(({ capability, outcome }) => ({ capability, outcome }));
     if (frames && visual?.outcome === "unconfigured") {
       const discovery = await frames.discovery(target, signal);
+      if (discovery.candidates) reviewable.push(media.mediaId);
       analysis.push({ mediaId: media.mediaId, outcomes, ...discovery,
         ...("code" in discovery ? {} : reviewRequest(target, actions, constrained ? policy : undefined)) });
     } else {
@@ -164,8 +166,17 @@ export async function prepareGuidedCut(input: z.output<typeof guidedSchema>, pro
     })),
   };
   if (reviewed && !plan.shots.length) {
+    const [mediaId, ...additionalMediaIds] = reviewable;
+    const request = mediaId && reviewable.length <= 12
+      ? reviewRequest({ projectId, expectedRevision: snapshot.revision, mediaId }, actions, policy, reviewable).compactReview
+      : undefined;
     return { projectId, sequenceId, plan, ...groupedReview(analysis), analysis, verifiedContent, missingActions, ...selection,
-      next: { instruction: "No supported take. Review source timing or adjust the requested actions before preview." } };
+      next: request ? {
+        tool: request.tool,
+        arguments: { projectId, frameReview: { ...request.arguments.frameReview,
+          ...(additionalMediaIds.length ? { additionalMediaIds } : {}) } },
+        instruction: "Inspect positions per source without indexOnly or additionalMediaIds. Keep scopeMediaIds, actions and policy for individual observations and replan. Compare takes in brief order and report gaps.",
+      } : { instruction: "No supported take. Review source timing or adjust the requested actions before preview." } };
   }
   if (!plan.shots.length) {
     plan.warnings.push("No analyzed match. Review whole clips ordered by filename cues, then source order. Content is unverified.");
