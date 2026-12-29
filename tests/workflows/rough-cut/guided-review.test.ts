@@ -219,6 +219,7 @@ test("issued frames resume through late action, retarget, replan and require a n
   await assert.rejects(review({ observation: { ...late, end: late.end + 1 } }), /VISUAL_INVALID/);
   const planned = await review({ observation: late });
   assert.deepEqual(planned.missingActions, ["serve"]);
+  assert.match(planned.nextAction, /contextReview.*missing/i);
   assert.equal(planned.shots[0].range.start, 59.8);
   assert.equal(planned.planDigest, undefined);
   assert.doesNotMatch(JSON.stringify(planned), /unrelated.mp4|guided-review-/);
@@ -872,6 +873,7 @@ test("sparse observations require independent playback confirmation for timing",
   assert.deepEqual(sparse.decisions.map((row: any) => row.decision), ["budget", "selected", "excluded", "redundant"]);
   assert.ok(Math.abs(sparse.reviewedDurationSeconds - 0.1) < 1e-8);
   assert.equal(sparse.durationMet, false);
+  assert.match(sparse.nextAction, /sourceMotion.*batchId.*timing/);
   assert.match(sparse.warnings.join(" "), /requested 5s/);
   const motion = await call("rough-cut.plan", { projectId, sourceMotion: { mediaId: base.mediaId,
     expectedRevision: base.expectedRevision, centerSeconds: 7, radiusSeconds: 1 } });
@@ -880,6 +882,7 @@ test("sparse observations require independent playback confirmation for timing",
   await assert.rejects(review({ ...resume, timing: [{ ...timing, frameId: observations[1].frameId }] }), /VISUAL_INVALID/);
   const timed = await review({ ...resume, timing: [timing] });
   assert.equal(timed.reviewedDurationSeconds, 2);
+  assert.match(timed.nextAction, /duration.*alternatives/i);
   assert.equal(timed.durationMet, false);
   assert.equal(timed.decisions[3].decision, "selected");
   assert.equal(timed.shots[0].range.start, 6);
@@ -1182,8 +1185,12 @@ for (const shuffled of [false, true]) test(`grounded first proposal on ${shuffle
   const sparse = await review(0, { replan: true });
   t.diagnostic(JSON.stringify({ stages, stillSeconds: sparse.reviewedDurationSeconds, missing: sparse.missingActions }));
   assert.ok(sparse.reviewedDurationSeconds < 0.31);
+  assert.match(sparse.nextAction, /sourceMotion.*scopeMediaIds.*timing/);
+  assert.doesNotMatch(sparse.nextAction, /batchId/);
   const timed = await review(0, { replan: true, timing });
   assert.equal(timed.durationMet, true);
+  assert.match(timed.nextAction, /order.*pacing.*brief.*reviewProposal.*approval/i);
+  assert.doesNotMatch(timed.nextAction, /sourceMotion|contextReview/);
   const spans: { mediaId: string; start: number; end: number }[] = timed.shots.map((shot: any) => ({ mediaId: shot.observation.mediaId,
     start: shot.range.start, end: shot.range.end }));
   const contiguous: typeof spans = [];
