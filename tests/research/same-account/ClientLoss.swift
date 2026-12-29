@@ -72,6 +72,15 @@ _ = statement("COMMIT")
 FileHandle.standardOutput.write(Data("claimed\n".utf8))
 if readLine() == nil && mode != "service" { _exit(71) }
 if fault == "before" { _exit(72) }
+// A paused worker may still own handles to unlinked files. This snapshot
+// rejects a replacement already visible at resume, not a later path swap.
+if !ephemeral {
+    for store in ["main", "provider"] {
+        var moved: Int32 = -1
+        guard sqlite3_file_control(db, store, SQLITE_FCNTL_HAS_MOVED, &moved) == SQLITE_OK,
+              moved == 0 else { stop("blocked") }
+    }
+}
 guard let queue = FileHandle(forWritingAtPath: "provider.queue") else { stop("blocked") }
 queue.seekToEndOfFile()
 queue.write(Data((binding + "\n").utf8))
