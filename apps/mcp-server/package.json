@@ -18,8 +18,8 @@
     "start": "tsx src/main.ts"
   },
   "devDependencies": {
-    "@types/node": "24.19.4",
-    "tsx": "4.23.15",
-    "typescript": "7.0.2"
+    "@types/node": "24.19.5",
+    "tsx": "4.23.16",
+    "typescript": "7.1.2"
   }
 }
