@@ -5,7 +5,7 @@ const cutoff = '8704300c3fb4ce4158d77b2fa1fc8f9d9fb9db6d';
 const safety = 'ed8d20d8c44f72dd5400c7a5223fa459771266c3';
 const metadata = '28c983ed3f79da2112b9eb72eef945d7aaffb8f4';
 // A separate reviewed main PR must pin the final protected squash after QA.
-const approved = null;
+const approved = { sha: '9cda3b30a1e3601a74db21a473d9d931dc264055', tree: 'ec0affe42c76002cc641ca6708a4824a719ccce4' };
 const mainRuleset = 20905528;
 
 function protectedBranch(rules) {
