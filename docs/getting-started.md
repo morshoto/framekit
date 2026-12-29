@@ -329,6 +329,110 @@ or bind it to an edit approval. The guard is a foundation for a downstream
 integration, not a gate on those tools. Cooperating headless project writers are
 excluded during a guarded operation; external source changes and native operations
 require their own verification and operation-specific authorization.
+To check whether the cut fits, call `headless.brief.plan-scenes` with the
+same project, sequence and revision plus the current brief digest as
+`expectedDigest`. A draft can report conflicts before acceptance. Only a
+feasible, accepted brief returns `proposed`. The response binds the proposal
+to the brief version, digest, intent (when present) and project revision.
+Replan after any change. It issues no edit token or occurrence IDs.
+
+Use `direction.scenes` order and optionally pin a scene with
+`position: "first"` or `position: "last"`. Assign each required event once
+in `requires`. Without direction, each required item becomes a scene.
+Supply one verified, non-overlapping source range per event, with the action
+at the start and trimmable footage afterward. Check `missingEvents` and
+`conflicts` for gaps, exclusions, ambiguous ranges or impossible limits.
+The planner does not recognize the action or verify that a trim preserves it.
+
+For an exact duration set both duration bounds to the same seconds. For a
+range the planner uses the longest supported target within the rounded bounds.
+On the project's frame grid, minima round up and source capacities round down.
+Each event needs at least one frame. After reserving minima, the planner
+shares spare frames by pacing (`brisk` or unspecified 1, `measured` 2,
+`unhurried` 3, `deliberate` 4), redistributing at capacity and breaking
+equal fractional remainders by scene ID. For example, 20 seconds at 24 fps
+gives 480 frames. Review these budgets before proposing any timeline edit.
+
+Call `headless.brief.storyboard` with the same `projectId`, `sequenceId`,
+`expectedRevision` and `expectedDigest` as the scene plan. Request 1–8 panels
+with `limit` and pass `nextOffset` as the next `offset`. Each panel explains
+the scene purpose and suggests what to review or film. Missing, excluded or
+ambiguous evidence leaves a blank panel. Stills from incomplete plans remain
+uncertain. Refresh the plan if the project or brief changes.
+
+For a candidate, inspect the source ID and half-open evidence range in seconds.
+The sampler picks a complete video frame near the midpoint inside that range.
+Compare its rational `sourceStart` and `sourceEnd` with the range. Frame
+`start` and `end` are ticks relative to the first video presentation.
+Open `localFile` under `visual-reviews` in the state directory. With
+`FRAMEKIT_VISUAL_REVIEW=agent`, `imageIndex` instead counts MCP image blocks
+from zero. Review the action in motion before editing. A still cannot confirm
+an action, and storyboard review grants no edit authorization.
+
+### Compare cuts against a reference
+
+On an empty timeline, register only the footage approved for the edit.
+Accept a brief with a unique, verified range for each mandatory event.
+Call `headless.brief.compare-treatments` with the same project, sequence,
+revision and brief digest as the storyboard. Supply `reference.path` as an
+absolute local path, `reference.sha256` as the lowercase file digest and
+`reference.authorized` as true only with permission to analyze that file.
+Keep the reference separate. A digest matching any registered source is
+rejected.
+
+Use a 0.2–120 second video. Local analysis samples RGB at 10 Hz and ignores
+audio. Inspect `style.shotSeconds`, the median and cuts per minute alongside
+`style.uncertainty`. Flashes can look like cuts and quick shots can disappear.
+Framing counts samples by the dominant third of horizontal edge energy.
+An unknown count indicates weak or ambiguous composition evidence.
+
+Compare the `calm` and `social` candidates’ shot lengths, event evidence and
+trade-offs. They target 125% and 75% of the median shot duration, respectively,
+within brief and media limits. The calm cut favors opening holds. The social
+cut favors earlier cuts. At fixed duration, compare the internal cut points.
+If both rhythms would be identical, review scene minima and available footage.
+
+Check that each selected range preserves the intended action and dialogue.
+Preview the chosen candidate’s `edit` with `headless.edit-json.preview` at
+the same revision. Only after approval send the exact edit and returned
+`planDigest` to `headless.edit-json.execute`. Keep the resulting `undoId`.
+Recompare after changing the project, brief or reference.
+
+### Preview B-roll over dialogue
+
+Call `headless.brief.preview-b-roll` with the same project, sequence, revision
+and brief digest as the storyboard. Annotate up to 32 spoken spans on primary
+video clips with audio. Use half-open **sequence frame** ranges. For example,
+at 30 fps these fields request an insert from second one to second two and
+keep the speaker visible during the following second.
+
+```json
+{
+  "narration": [
+    { "occurrenceId": "speaker", "text": "Adjust the grind", "requirement": "grind", "startFrame": 30, "endFrame": 60 }
+  ],
+  "protectedIntervals": [
+    { "startFrame": 60, "endFrame": 90, "reason": "Show the speaker’s face" }
+  ]
+}
+```
+
+Use the exact event name from the brief. Supply all face and text protections,
+or an empty array when none apply. Framekit relies on these annotations for
+meaning. It also checks saved protected scenes, titles, captions and existing
+visual layers. Any overlap leaves the entire spoken span uncovered.
+
+Check `placements` against the source evidence and inspect `gaps`. Each insert
+starts at the first frame boundary inside a unique matching range and must
+cover the full spoken span. Use silent video at the sequence rate and avoid
+transitions. The overlay is centered at source size. Review framing and action
+timing in motion. The preview leaves the primary clip and its audio unchanged.
+Send the reviewed `operations` with the same target and revision to
+`headless.edit.approved-preview`. Obtain explicit approval of that exact edit
+before calling `headless.edit.approved-execute`. Keep the returned `undoId`.
+
+### Check brief coverage
+
 For a project-bound accepted brief, `headless.brief.inspect-timeline-coverage`
 reports whether each required source range appears in the current headless
 timeline, including across split occurrences. It checks source identity and
@@ -758,6 +862,98 @@ or overlaps that prevent rendering, and for unsupported-timeline or dissolve
 FCPXML preflight failures on timelines with transitions. Review these before
 committing; an empty list does not guarantee every render or export will succeed.
 
+### Resume editorial decisions in a fresh session
+
+Use `headless.memory.inspect` with the project ID, sequence ID and current
+`expectedRevision`. Omit `treatmentId` to recover the selected treatment and
+history across this project. Inspection does not invoke an analyzer. History
+includes superseded choices and their original brief version, author, rationale
+and evidence references. Treat history as context, not current instructions.
+
+Call `headless.memory.plan` with the same target and a `treatmentId` such as
+`luxury`. It ranks selected occurrences ahead of other eligible shots and
+withholds rejected or disputed occurrences. Check `conflicts` with the editor
+and review `reconsider` before repeating a suggestion. Explicit and inferred
+preferences are separate advisory lists. A fresh treatment shares verified
+source evidence within the project and starts with independent decisions.
+
+Use `headless.memory.record` with the target, treatment, latest memory
+`digest` as `expectedDigest`, and a `decision`. Copy the exact occurrence
+and evidence ID from the plan. For example, a rejection could look like this.
+
+```json
+{
+  "kind": "shot",
+  "occurrenceId": "pour-second-use",
+  "evidenceId": "<evidenceId from the plan>",
+  "value": "reject",
+  "origin": "explicit",
+  "author": "editor",
+  "rationale": "This repeats the close-up before the reveal.",
+  "references": ["review-note-7"]
+}
+```
+
+Use `select` to prioritize a shot. A `direction` decision names the chosen
+direction in `value` and selects its treatment. A `preference` has a `key`
+and `value` and can be `explicit` or `inferred`. To correct a choice,
+include its active record ID as `supersedes` on the request. To erase one
+choice and its correction chain, call `headless.memory.forget` with the target,
+treatment, current `expectedDigest` and active `decisionId`. Other decisions,
+source observations and approved edits remain intact. Memory never authorizes
+an edit. Preview and obtain approval separately.
+
+The history and visual cache live under `FRAMEKIT_STATE_DIR/editorial-memory`
+in separate project directories. Planning can run the configured visual
+command on registered videos, including changed files. Only identified,
+nonempty full-source observations with matching bytes, analyzer settings,
+sampling policy, schema and revision qualify for reuse. The response explains
+each cache decision. A changed source is unavailable for placement until its
+registration matches. A brief change reopens editorial choices without
+invalidating otherwise current visual evidence. Use a new project and empty
+state directory for an independent blind run.
+
+### Resolve a scene after assembly
+
+Use the current project, sequence and revision for each call. To annotate an
+existing cut, send `headless.edit.approved-preview` with `operations: []` and
+the complete replacement `annotations` array. Review it before approved execution.
+For example, one entry might describe a specific use of a shot.
+
+```json
+{
+  "sceneId": "pour",
+  "occurrenceId": "pour-second-use",
+  "role": "extraction",
+  "origin": "inferred",
+  "rationale": "The first drops show the start of extraction.",
+  "protected": false,
+  "evidence": [
+    { "ref": "observation-7", "start": { "value": "3", "timescale": "1" }, "end": { "value": "4", "timescale": "1" } }
+  ]
+}
+```
+
+Evidence spans use source seconds inside the occurrence. Framekit checks the
+placement and span, while the caller supplies the observation and its meaning.
+Choose `explicit`, `inferred` or `unknown` for the origin. Mark endings to preserve
+with `protected: true`. Saving annotations advances the project revision.
+
+Call `headless.scene.query` with `query: { "role": "extraction" }`. Add
+`occurrenceId` or rational timeline time `at` to narrow the results. The end
+time is exclusive. Ask which occurrence the editor means when several match.
+Review stale or conflicting annotations before replacing them. Unknown intent
+and missing evidence cannot authorize a scene extension.
+
+For a resolved occurrence, pass the same query to `headless.scene.preview`
+with `extendBy: { "value": "1", "timescale": "2" }` for half a second.
+This extends in place without moving later shots. It rejects insufficient
+source handles, same-track collisions and interference with protected sections.
+Only after approval, use the returned token with `headless.edit.approved-execute`.
+Protection applies to this scoped workflow. General Timeline IR edits can still
+change the cut. Query again after edits to check evidence and split lineage.
+Annotations stay in the Framekit project when exporting to FCPXML.
+
 ### From a brief to an editable cut
 
 Call `headless.rough-cut.preview` with the `guided` form shown in tool
@@ -943,6 +1139,23 @@ Do not mix a batch with a cursor, positions, a top-level seek or a single
 observation. Malformed requests fail before submission. Inspect each decision
 in input order for validation, related candidate IDs and a corrective action.
 An exact retry returns the same batch identity without adding evidence.
+
+Copy each returned frame's `observationFields` and add your interpretation or
+unknown fields. For a single observation move any `targetSeconds` to the
+enclosing `frameReview`. Match `observationTrace` to `decisions` by `id`.
+Each planner recommendation gives a disposition, reason, and either the
+issued source ticks and timebase or an explicit missing source. A selected
+`shotOrder` is one-based. The frame alone cannot establish the duration of
+an action. Keep `missingActions` with the proposal. A failed submission can
+return unresolved validation IDs for diagnosis. These do not establish a
+saved observation or count as successful submissions.
+
+On replan you can send `agentDecisions` with an observation `id`, your own
+`reason`, and a `disposition` of `selected`, `rejected`, or `unresolved`.
+Use each current ID once. Selection requires a bound, positive-confidence
+interpretation. These annotations are returned separately for this call
+only. Save them with the first proposal. They do not change planner shots,
+verify a label, or approve an edit.
 
 To resume across pages or a restart, replace `observations` with the returned
 `batchId` and `replan: true` on the same project, revision and media. You can

@@ -197,3 +197,159 @@ test("revision impact separates scene dependencies, transitions and approval", (
     assert.deepEqual(briefs.directionImpact(profile, { ...profile, ...patch }).sceneIds, "inferences" in patch ? ["intro"] : ["intro", "close"]);
   }
 });
+
+import { planBriefScenes } from "../../../packages/runtime/src/planning/scene-plan.js";
+
+const grid = { value: "1", timescale: "24" };
+const launch = {
+  ...brief, durationSeconds: { min: 20, max: 20 }, requiredContent: ["R", "S", "D", "B"], inferences: [],
+  direction: { schemaVersion: 1 as const, intentId: "launch", scenes: [
+    { sceneId: "reveal", purpose: "show product", requires: ["R"], minSeconds: 2, pacing: "unhurried" },
+    { sceneId: "setup", purpose: "identify input", requires: ["S"], minSeconds: 3, pacing: "brisk" },
+    { sceneId: "demo", purpose: "show operation", requires: ["D"], minSeconds: 4, pacing: "brisk" },
+    { sceneId: "benefit", purpose: "explain outcome", requires: ["B"], minSeconds: 2, pacing: "unhurried" },
+  ] },
+  sourceCoverage: ["R", "S", "D", "B"].map((requirement, i) => ({
+    ...brief.sourceCoverage[0]!, requirement, start: [0, 6, 11, 21][i]!, end: [6, 11, 21, 27][i]!,
+  })),
+};
+
+test("launch and tutorial redistribute capped frame budgets without moving event bindings", () => {
+  const promo = planBriefScenes(launch, grid);
+  assert.deepEqual(promo.scenes.map(s => s.budgetFrames), [129, 99, 123, 129]);
+  assert.equal(promo.totalFrames, 480);
+  const scenes = [1, 2, 0, 3].map((index, i) => ({
+    ...launch.direction.scenes[index]!, pacing: ["measured", "deliberate", "brisk", "brisk"][i]!,
+  }));
+  const tutorial = planBriefScenes({ ...launch, direction: { ...launch.direction, scenes } }, grid);
+  assert.deepEqual(tutorial.scenes.map(s => s.budgetFrames), [120, 208, 76, 76]);
+  assert.deepEqual(tutorial.scenes.map(s => s.sceneId), ["setup", "demo", "reveal", "benefit"]);
+  assert.deepEqual(tutorial.scenes.map(s => s.events[0]?.evidence?.start), [6, 11, 0, 21]);
+  assert.equal(tutorial.totalFrames, 480);
+});
+
+test("impossible targets expose minimum contributions or unused source capacity without padding", () => {
+  for (const [seconds, kind] of [[10, "minimum"], [28, "capacity"]] as const) {
+    const plan = planBriefScenes({ ...launch, durationSeconds: { min: seconds, max: seconds } }, grid);
+    assert.deepEqual(plan.scenes.map(s => s.minimumFrames), [48, 72, 96, 48]);
+    assert.equal(plan.conflicts[0]?.kind, kind);
+    assert.equal(plan.conflicts[0]?.shortfallFrames, 24);
+    assert.equal(plan.totalFrames, undefined);
+    assert.ok(plan.scenes.every(s => s.budgetFrames === undefined));
+  }
+});
+
+test("a scene cannot borrow missing, excluded or overlapping evidence", () => {
+  const missing = planBriefScenes({ ...launch, sourceCoverage: launch.sourceCoverage.filter(c => c.requirement !== "D") }, grid);
+  assert.deepEqual(missing.missingEvents, ["D"]);
+  assert.equal(missing.scenes[2]!.events[0]!.status, "missing");
+  assert.equal(missing.totalFrames, undefined);
+  assert.deepEqual(planBriefScenes({ ...launch, excludedContent: ["B"] }, grid).missingEvents, ["B"]);
+  const alias = structuredClone(launch);
+  alias.sourceCoverage[1]!.start = 5;
+  alias.sourceCoverage[1]!.sourceId = "alias";
+  assert.equal(planBriefScenes(alias, grid).conflicts[0]?.kind, "overlap");
+});
+
+test("hard endpoints override preferences and contradictory first scenes require revision", () => {
+  const scenes = launch.direction.scenes.map((scene, i) => i === 1 ? { ...scene, position: "first" as const } : scene);
+  const direction = { ...launch.direction, scenes };
+  assert.equal(planBriefScenes({ ...launch, direction }, grid).scenes[0]?.sceneId, "setup");
+  scenes[0] = { ...scenes[0]!, position: "first" };
+  assert.equal(planBriefScenes({ ...launch, direction }, grid).conflicts[0]?.kind, "order");
+  assert.throws(() => acceptCreativeBrief({ ...launch, direction }), /order/);
+});
+
+test("frame rounding uses rational time and stable IDs for equal remainders", () => {
+  const equal = { ...launch, durationSeconds: { min: 11.04, max: 11.04 },
+    direction: { ...launch.direction, scenes: launch.direction.scenes.map(s => ({ ...s, pacing: "brisk" })) } };
+  assert.deepEqual(planBriefScenes(equal, grid).scenes.map(s => s.budgetFrames), [48, 72, 96, 49]);
+  const ntsc = planBriefScenes(launch, { value: "1001", timescale: "30000" });
+  assert.equal(ntsc.totalFrames, 599);
+  assert.equal(ntsc.scenes[0]?.minimumFrames, 60);
+  assert.equal(ntsc.scenes[0]?.capacityFrames, 179);
+  assert.throws(() => planBriefScenes(launch, { value: "0", timescale: "1" }), /frame/i);
+});
+
+test("unassigned global events remain visible and legacy briefs derive stable scenes", () => {
+  const draft = { ...launch, requiredContent: [...launch.requiredContent, "extra"] };
+  assert.deepEqual(planBriefScenes(draft, grid).missingEvents, ["extra"]);
+  const legacy = planBriefScenes(brief, grid);
+  assert.equal(legacy.scenes[0]?.events[0]?.requirement, "introduction");
+  assert.equal(legacy.scenes[0]?.purpose, "introduction");
+});
+
+test("an excluded interval blocks overlapping aliases but allows touching boundaries", () => {
+  const excluded = { ...launch.sourceCoverage[0]!, sourceId: "alias", requirement: "private details",
+    sourceDigest: "sha256:" + "a".repeat(64), start: 26.99, end: 28 };
+  const input = { ...launch, sourceCoverage: [...launch.sourceCoverage, excluded] };
+  const plan = planBriefScenes(input, grid);
+  assert.equal(plan.totalFrames, undefined);
+  assert.equal(plan.scenes[3]!.events[0]!.status, "excluded");
+  assert.deepEqual(plan.missingEvents, ["B"]);
+  excluded.start = 27;
+  assert.equal(planBriefScenes(input, grid).totalFrames, 480);
+});
+
+test("ambiguous and repeated actions never receive reusable budgets", () => {
+  const ambiguous = planBriefScenes({ ...launch, sourceCoverage: [...launch.sourceCoverage, launch.sourceCoverage[0]!] }, grid);
+  assert.equal(ambiguous.conflicts[0]?.kind, "ambiguous");
+  assert.equal(ambiguous.totalFrames, undefined);
+  const repeated = structuredClone(launch);
+  repeated.direction.scenes[1]!.requires.push("R");
+  assert.equal(planBriefScenes(repeated, grid).conflicts[0]?.kind, "duplicate");
+});
+
+test("one event cannot consume another event's only output frame", () => {
+  const input = structuredClone(launch);
+  input.sourceCoverage[0]!.end = 0.01;
+  input.direction.scenes[1]!.requires.push("R");
+  input.direction.scenes.shift();
+  assert.equal(planBriefScenes(input, grid).conflicts[0]?.kind, "coverage");
+});
+
+import { planReferenceTreatments } from "../../../packages/runtime/src/planning/reference-treatments.js";
+
+test("reference treatments change rhythm at fixed duration without losing required events", () => {
+  const plan = planBriefScenes(launch, grid);
+  const result = planReferenceTreatments(plan, 20, { medianSeconds: 3, shotSeconds: [2, 4] });
+  assert.deepEqual(result.map(r => r.name), ["calm", "social"]);
+  assert.notDeepEqual(result[0]!.shots.map(s => s.frames), result[1]!.shots.map(s => s.frames));
+  for (const candidate of result) {
+    assert.equal(candidate.totalFrames, 480);
+    assert.deepEqual(candidate.shots.map(s => s.evidence), launch.sourceCoverage);
+    assert.ok(candidate.shots.every((s, i) => s.frames >= plan.scenes[i]!.minimumFrames &&
+      s.frames <= plan.scenes[i]!.capacityFrames));
+    assert.ok(candidate.tradeoff && candidate.rationale);
+  }
+});
+
+test("reference median scales both treatments within duration and source bounds", () => {
+  const plan = planBriefScenes({ ...launch, durationSeconds: { min: 11, max: 27 } }, grid);
+  const durations = (medianSeconds: number) => planReferenceTreatments(plan, 11, { medianSeconds, shotSeconds: [medianSeconds] })
+    .map(candidate => candidate.totalFrames);
+  const slow = durations(5);
+  const fast = durations(3);
+  assert.ok(slow[0]! > fast[0]! && slow[1]! > fast[1]!);
+  assert.ok(fast[0]! > fast[1]! && slow[0]! > slow[1]!);
+  assert.ok(fast[1]! >= 264 && slow[0]! <= 648);
+});
+
+test("reference treatments reject missing events and indistinguishable locked budgets", () => {
+  for (const draft of [{ ...launch, sourceCoverage: launch.sourceCoverage.slice(1) },
+    { ...launch, durationSeconds: { min: 11, max: 11 } }]) {
+    assert.throws(() => planReferenceTreatments(planBriefScenes(draft, grid), draft.durationSeconds.min,
+      { medianSeconds: 2, shotSeconds: [2] }), /TREATMENT_UNAVAILABLE/);
+  }
+});
+
+test("fixed length treatments can vary cuts inside one multi-event scene", () => {
+  const draft = { ...launch, direction: { ...launch.direction, scenes: [
+    { sceneId: "demo", purpose: "Show the process", requires: launch.requiredContent },
+  ] } };
+  const result = planReferenceTreatments(planBriefScenes(draft, grid), 20, { medianSeconds: 2, shotSeconds: [2] });
+  const [calm, social] = result;
+  assert.equal(calm!.totalFrames, social!.totalFrames);
+  assert.ok(calm!.shots[0]!.frames > social!.shots[0]!.frames);
+  for (const treatment of result) assert.deepEqual(treatment.shots.map(shot => shot.evidence), launch.sourceCoverage);
+});

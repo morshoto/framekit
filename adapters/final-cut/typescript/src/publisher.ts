@@ -1180,13 +1180,17 @@ export class FinalCutProjectPublisher {
     if (!this.liveState || !this.readCanonicalSnapshot) {
       throw new Error("FINAL_CUT_PUBLISH_READBACK_UNAVAILABLE: headed canonical timeline readback is not configured");
     }
+    const assertCatalog = async (phase: string) => {
+      const current = await this.targetBinding!(targetBinding.libraryPath, identity);
+      if (!isDeepStrictEqual(current, targetBinding)) {
+        throw new Error(`FINAL_CUT_PUBLISH_TARGET_MISMATCH: catalog binding changed ${phase}`);
+      }
+    };
     const assertActiveTarget = async (phase: string): Promise<void> => {
       if (this.projectOpener?.assertForeground) {
-        const current = await this.targetBinding!(targetBinding.libraryPath, identity);
-        if (!isDeepStrictEqual(current, targetBinding)) {
-          throw new Error(`FINAL_CUT_PUBLISH_TARGET_MISMATCH: catalog binding changed ${phase}`);
-        }
+        await assertCatalog(phase);
         await this.projectOpener.assertForeground();
+        await assertCatalog(phase);
       }
       const live = await readLiveState(this.liveState!, phase);
       if (live.project?.id !== targetBinding.projectId

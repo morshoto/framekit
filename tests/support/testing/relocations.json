@@ -3169,7 +3169,7 @@
     "tests/documentation/check-docs.test.mjs": [
       "\"Both READMEs and the docs index lead to the matching trademark guidance\"",
       "\"Trademark guidance distinguishes forks and compatibility in both languages\"",
-      "\"Distribution references match the package and identify the pending Registry listing\"",
+      "\"Distribution references match the package and link to the official Registry listing\"",
       "\"launch links reuse the reviewed sample, release and reporting guide\"",
       "\"each outreach log entry points to bilingual, disclosed copy\"",
       "\"awesome-mcp-servers patch adds one local server in repository order\"",
@@ -3252,6 +3252,7 @@
       "'milestone warning reconciliation checks both sides and skips other repositories'",
       "'milestone warning API paginates dependencies and fails on GraphQL errors'",
       "'assign workflow schedules and serializes milestone warnings'",
+      "'runtime comparisons cannot be hidden in a nested local action'",
       "'runtime comparisons are manual and report semantics stay in PR checks'",
       "'release dependency setup targets the selected checkout and only deploy configures npm'"
     ],
@@ -3279,6 +3280,12 @@
       "\"a scoped lock reports a failed unawaited save\""
     ],
     "tests/integration/headless-project-mcp.test.ts": [
+      "\"reference treatments render only approved project frames and audio for slow and fast references\"",
+      "\"narration B-roll previews delayed action and preserves decoded dialogue through approval\"",
+      "\"storyboard maps every panel independently and leaves a missing final action blank\"",
+      "\"scene planning compares treatments on identical local footage and rejects stale bindings\"",
+      "\"editorial memory resumes across processes with project-local analysis and scoped decisions\"",
+      "\"scene resolution scopes approved previews across isolated treatments and preserves output timing\"",
       "`ordinary silent video reaches source review without a provider (agent=${agent})`",
       "`source clock ${input}/${scale} to ${output}/${scale} preserves approved frame IDs (${cuts.length} cuts, VFR ${variable})`",
       "`approved canvas ${width}x${height} at 24 fps maps ${durations.length} sources to editable XML`",
@@ -3333,7 +3340,8 @@
       "\"guided rough-cut carries a brief through review, cancellation, stale inputs and local delivery\"",
       "\"guided rough-cut discovers footage, follows brief order and binds optional native preview\"",
       "\"guided media routing keeps colliding Browser handles separate\"",
-      "\"workflow discovery checks project inputs and render dependencies during retained search\""
+      "\"workflow discovery checks project inputs and render dependencies during retained search\"",
+      "\"headless insertion binds registered media before approval, direct writes and replay\""
     ],
     "tests/integration/project-status-sync.test.ts": [
       "'PR workflow fails visibly when the project token is missing'",
@@ -3350,6 +3358,11 @@
       "'delayed PR label events cannot move an already closed issue out of Done'"
     ],
     "tests/integration/project-transactions.test.ts": [
+      "\"scene queries intersect exact half-open times, roles and repeated occurrences\"",
+      "\"conflicting roles and unknown observations cannot select a trim\"",
+      "\"annotation commits preserve IR and split only follows supported lineage\"",
+      "\"verified split can drop the provider occurrence binding without replacing media\"",
+      "\"a disabled shot cannot support a narrative extension\"",
       "\"rejects splitting clips with fades before changing the project\"",
       "\"rejects a split when a connected occurrence cannot be safely remapped\"",
       "\"rejects splitting an occurrence referenced by a story element\"",

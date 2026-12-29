@@ -127,6 +127,39 @@ test("agent metadata is additive, redacted and passive across repeated observati
   for (const path of paths) assert.deepEqual(await readFile(path), bytes);
 });
 
+const reference = {
+  jobId: expected.jobId, sourceTransactionId: "headless-rough-cut:private-transaction",
+  projectId: "private-project", sequenceId: "private-sequence",
+  expectedRevision: { id: "private-revision", sequence: 1, timestamp: "2026-01-01T00:00:00Z" },
+  artifactPath: "/private/edit.fcpxml", artifactDigest: "a".repeat(64), targetLibraryPath: "/private/edit.fcpbundle",
+};
+
+test("readback requires one complete resume reference across response channels", () => {
+  const snapshot = { ...both, ...expected, attempt };
+  const readiness = (resume: unknown) => ({
+    status: "verification-pending", currentTargetVerified: false, reasons: [], deliveryGuidance: pending,
+    next: { tool: "artifact.publish.execute", arguments: { jobId: expected.jobId, resume } },
+  });
+  const report = (resume: unknown, other: unknown) => diagnoseRecovery(snapshot, withDelivery({
+    content: [{ type: "text", text: JSON.stringify(readiness(resume)) }],
+    structuredContent: { state: "unavailable", nativeHandoffReadiness: readiness(other) },
+  }, pending));
+  assert.equal(report(reference, structuredClone(reference)).recommendedNextAction, "confirm-verification");
+  for (const [left, right] of [
+    [reference, { ...reference, targetLibraryPath: "/private/other.fcpbundle" }],
+    [{ ...reference, artifactDigest: "b".repeat(64) }, reference],
+    [reference, { ...reference, expectedRevision: { ...reference.expectedRevision, sequence: 2 } }],
+    [{ jobId: expected.jobId }, { jobId: expected.jobId }],
+  ]) {
+    const result = report(left, right);
+    assert.equal(result.recommendedNextAction, "inspect");
+    assert.equal(result.attempt.reason, "status-first");
+    assert.ok(result.blockedActions.includes("confirm-verification"));
+    assert.deepEqual(result.records, diagnose().records);
+    assert.doesNotMatch(JSON.stringify(result), /private|fcpbundle/);
+  }
+});
+
 test("legacy status, errors and environment veto contradictory verification advice", () => {
   const snapshot = { ...both, ...expected, attempt };
   const status = { jobId: expected.jobId, state: "verification-pending", nextAction: "confirm-verification" };
@@ -135,7 +168,7 @@ test("legacy status, errors and environment veto contradictory verification advi
   const inspect = { ...status, nextAction: "inspect" };
   const report = (result: typeof ok) => withRecoveryDiagnostics(result, snapshot)._meta!["framekit/recoveryDiagnostics"] as ReturnType<typeof diagnoseRecovery>;
   assert.equal(report(ok).recommendedNextAction, "confirm-verification");
-  const args = { jobId: expected.jobId, resume: { jobId: expected.jobId } };
+  const args = { jobId: expected.jobId, resume: reference };
   const next = { tool: "artifact.publish.execute", arguments: args };
   const resume = { status: "verification-pending", currentTargetVerified: false, reasons: [], deliveryGuidance: pending, next };
   for (const value of [resume, { state: "unavailable", nativeHandoffReadiness: resume },
@@ -171,4 +204,24 @@ test("historical claims require distinct, nonempty record identities matching an
   assert.equal(collision.records[0].source, "reservation");
   assert.equal(collision.records[1].recordedInvocation, "unknown");
   assert.deepEqual(diagnoseRecovery({ publish: verified }).records, [mismatch.records[1]]);
+});
+
+test("a different job cannot borrow scoped eligibility or readback", () => {
+  const other = "private-other-job";
+  for (const changes of [
+    { jobId: other, attempt: { ...attempt, jobId: other } },
+    { jobId: other, attempt },
+    { jobId: expected.jobId, attempt: { ...attempt, jobId: other } },
+  ]) {
+    const result = diagnose({ ...expected, eligibility, ...changes });
+    assert.equal(result.newOperation.status, "blocked");
+    assert.ok(result.newOperation.reasons.includes("scope-conflict"));
+    assert.equal(result.attempt.reason, "attempt-unbound");
+    assert.equal(result.recommendedNextAction, "inspect");
+    assert.deepEqual(result.records, diagnose().records);
+    assert.doesNotMatch(JSON.stringify(result), /private-/);
+  }
+  const matched = diagnose({ ...expected, eligibility, attempt });
+  assert.equal(matched.newOperation.status, "eligible");
+  assert.equal(matched.recommendedNextAction, "confirm-verification");
 });
