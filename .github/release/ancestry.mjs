@@ -2,6 +2,8 @@ import { execFileSync } from 'node:child_process';
 
 export const isolatedTag = 'v0.3.5';
 const cutoff = '8704300c3fb4ce4158d77b2fa1fc8f9d9fb9db6d';
+const safety = 'ed8d20d8c44f72dd5400c7a5223fa459771266c3';
+const metadata = '28c983ed3f79da2112b9eb72eef945d7aaffb8f4';
 // A separate reviewed main PR must pin the final protected squash after QA.
 const approved = null;
 const mainRuleset = 20905528;
@@ -19,10 +21,10 @@ function protectedBranch(rules) {
 }
 
 export function assertIsolated(pin, { sha, tree, base, branch, rules, main, history }) {
-  const expected = pin?.backport ? [sha + ' ' + pin.backport, pin.backport + ' ' + cutoff] : [sha + ' ' + cutoff];
+  const expected = [sha + ' ' + metadata, metadata + ' ' + safety, safety + ' ' + cutoff];
   if (!pin || !/^[a-f0-9]{40}$/.test(sha) || !/^[a-f0-9]{40}$/.test(tree)
       || sha !== pin.sha || tree !== pin.tree || branch !== sha || base !== cutoff
-      || (pin.backport && !/^[a-f0-9]{40}$/.test(pin.backport))
+      || [metadata, safety, cutoff].includes(sha)
       || history !== expected.join('\n') || !protectedBranch(main) || !protectedBranch(rules)) {
     throw new Error('Unverified isolated release');
   }
@@ -34,13 +36,14 @@ export function verifyAncestry(tag, sha) {
     git('merge-base', '--is-ancestor', sha, 'origin/main');
     return;
   }
-  if (!approved || approved.sha !== sha) throw new Error('Isolated release not authorized');
+  if (!approved || sha === metadata || approved.sha !== sha) throw new Error('Isolated release not authorized');
   const api = path => JSON.parse(execFileSync('gh', [
     'api', 'repos/' + process.env.GITHUB_REPOSITORY + '/' + path,
   ], { encoding: 'utf8', stdio: 'pipe' }));
   assertIsolated(approved, {
     sha,
-    history: git('rev-list', '--parents', '--max-count=3', cutoff + '..' + sha),
+    // Read one extra row to reject overflow as well as extra parents.
+    history: git('rev-list', '--parents', '--max-count=4', cutoff + '..' + sha),
     main: api('rules/branches/main'),
     tree: git('rev-parse', '--verify', sha + '^{tree}'),
     base: git('merge-base', '--all', sha, 'origin/main'),

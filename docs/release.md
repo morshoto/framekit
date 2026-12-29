@@ -15,17 +15,17 @@ jobs. The normal automated steps below apply only after resumption.
 1. Extend the existing main ruleset to include `release/v0.3.5` without
    removing the default branch. Require the same strict checks and squash
    policy. Preserve the branch for recovery. Keep tag protections intact.
-2. Review the safety backport separately. If accepted, squash it first,
-   update the metadata PR from the protected release base and add the two
-   fixes to its notes. Review the final three-file metadata delta, run all
-   checks and squash into the release branch. Never merge main into it.
-3. Rebuild and qualify the **actual squash SHA** including installed and
-   independent QA. Compare its tree to the reviewed result. In a separate
-   reviewed main PR replace the null approval in
-   [ancestry.mjs](../.github/release/ancestry.mjs) with
-   `{ sha, tree }` using full lowercase Git IDs, adding `backport` set to
-   the preceding safety squash SHA only if adopted. Validate on trusted
+2. Preserve the exact chain from #1361 through the #1384 safety squash
+   and #1385 metadata squash. The latter failed unaided QA. Only one
+   reviewed correction squash directly on that metadata commit is eligible.
+   Reject extra commits and merge parents. Never merge main into this branch.
+3. Rebuild and qualify the **actual correction squash SHA** including
+   installed and independent QA. Compare its tree to the reviewed result.
+   Only after acceptance, propose a separate reviewed main PR replacing
+   the null approval in [ancestry.mjs](../.github/release/ancestry.mjs)
+   with `{ sha, tree }` using full lowercase Git IDs. Validate on trusted
    main. The release tip must stay fixed and diverge exactly at #1361.
+   Supply the exact tag and SHA for every isolated recovery mode.
 4. After publication authorization, check for existing Git refs, drafts,
    published releases, npm versions and running deployments. Stop on any
    conflict or uncertain write. Have an authorized signer create the
