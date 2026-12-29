@@ -1,3 +1,4 @@
+import { isolatedTag, verifyAncestry } from './ancestry.mjs';
 import { execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -39,7 +40,7 @@ export function resolveRelease(requestedTag, expectedSha = '') {
       const sha = execFileSync('git', ['rev-parse', '--verify', `refs/tags/${tag}^{commit}`], {
         encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
       }).trim();
-      execFileSync('git', ['merge-base', '--is-ancestor', sha, 'origin/main'], { stdio: 'ignore' });
+      verifyAncestry(tag, sha);
       return sha;
     } catch (error) {
       if (error.status === 1 || error.status === 128) return undefined;
@@ -77,6 +78,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const input = JSON.parse(process.env.DISPATCH_INPUTS);
   const manual = authorizeDispatch(input, process.env.GITHUB_REF);
   const { id, tag, sha, scope, release } = resolveRelease(input.release_tag, input.expected_sha);
+  if (tag === isolatedTag && (input.release_tag !== tag || input.expected_sha !== sha)) throw new Error('Explicit isolated target required');
   appendFileSync(process.env.GITHUB_OUTPUT, 'draft=' + (release.draft ? 'VERIFIED' : 'PUBLIC') + '\n');
   if (scope === 'artifact-only') appendFileSync(process.env.GITHUB_OUTPUT, 'notes=VERIFIED\n');
   appendFileSync(process.env.GITHUB_OUTPUT, 'recovery=' + manual + '\n');

@@ -1,8 +1,7 @@
 name: Release check
 
 on:
-    push:
-        branches: [main]
+    # Restore the main push trigger only after the linear v0.3.6 release.
     pull_request:
         types: [opened, synchronize, reopened]
 
