@@ -63,6 +63,11 @@ test('all jobs are bounded and manual runs cannot collide with PR runs', () => {
   assert.ok(jobs['docs-changes'].steps.some(step => step.env?.EVENT_NAME?.includes('github.event_name')));
 });
 
+test('lint checks the PR merge against its first parent', () => {
+  assert.equal(jobs.lint.steps.find(step => step.uses?.startsWith('actions/checkout@')).with['fetch-depth'], 2);
+  assert.ok(command(jobs.lint.steps, 'pnpm run format:check HEAD^1'));
+});
+
 test('dependency setup is shared and workflow syntax is checked', () => {
   for (const id of ['lint-static', 'test', 'consumer-runtime']) {
     assert.ok(uses(action(id), './.github/action/setup'));

@@ -82,6 +82,9 @@
     "test:final-cut-rough-cut-headed": "node scripts/final-cut-rough-cut-headed-e2e.mjs",
     "test:final-cut-background-headed": "node scripts/final-cut-background-regression-headed-e2e.mjs",
     "test:final-cut-fcpxml-console-experiment": "node --import tsx scripts/final-cut-fcpxml-console-experiment.mjs",
+    "format": "prettier --write \"**/*.{ts,tsx}\"",
+    "format:check": "node scripts/check-format.mjs",
+    "format:staged": "lint-staged --config package.json",
     "hooks:install": "node scripts/install-git-hooks.mjs",
     "check:git-config": "node scripts/check-git-config.mjs",
     "mcp": "tsx apps/mcp-server/src/main.ts",
@@ -111,6 +114,9 @@
     "git-cz": "^4.9.0",
     "zod": "^4.6.7"
   },
+  "lint-staged": {
+    "*.{ts,tsx}": "prettier --write"
+  },
   "devDependencies": {
     "@actions/expressions": "0.3.62",
     "@babel/parser": "7.29.15",
@@ -122,6 +128,8 @@
     "c8": "12.0.0",
     "esbuild": "0.28.2",
     "js-yaml": "4.3.2",
+    "lint-staged": "16.2.7",
+    "prettier": "3.7.4",
     "saxes": "6.0.0",
     "tsc-alias": "1.9.12",
     "tsx": "4.23.15",

@@ -1,0 +1,6 @@
+# Scope the editor and command line to TypeScript source.
+*
+!*/
+!*.ts
+!*.tsx
+apps/docs/next-env.d.ts
