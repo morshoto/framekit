@@ -294,3 +294,69 @@ test("First Light session evidence binds the foreground target and exact product
   assert.throws(() => compareFirstLightSession(product + " ", product, url, evidence), /product/);
   assert.throws(() => compareFirstLightSession(product, product.replace("First Light", "First Light (Framekit edit-1-0123456789)"), url, evidence), /name/);
 });
+
+function matrixRun(index: number, destinationUrl = "file:///fixtures/Private-" + index + ".fcpbundle") {
+  const { xml, manifest } = reference({ ...observation, destinationUrl });
+  const target = { library: "library-" + index, event: "event", project: "project-" + index, sequence: "sequence-" + index };
+  return {
+    session: "private-session-" + index, destinationUrl, product: xml, readback: xml, sourceUrl: url,
+    previous: index === 2 ? { ...target, project: "previous", sequence: "previous" } : null,
+    fromSource: index === 3, elapsedMs: 500, toolCalls: 7, errors: 0,
+    shellCommands: 0, repositoryReads: 0, xmlChanges: 0, externalAutomation: 0,
+    expected: target, active: target, foreground: true, dispatches: 1, duplicates: 0,
+    assisted: false, interventions: 0, productDigest: manifest.xmlSha256, dispatchedDigest: manifest.xmlSha256,
+  };
+}
+
+test("First Light matrix leaves blocked preflight unmeasured and redacts observations", async () => {
+  const { firstLightMatrix } = await import("../../../scripts/benchmarks/first-light.js");
+  const rows = { empty: matrixRun(1), otherActive: matrixRun(2), rebuild: matrixRun(3) };
+  const result = firstLightMatrix(rows);
+  assert.equal(result.scope, "handoff-comparison-only");
+  assert.deepEqual(result.rows.map(row => row.status), ["compared", "compared", "compared"]);
+  assert.doesNotMatch(JSON.stringify(result), /private|fixtures|file:|library-|previous/i);
+  assert.deepEqual(firstLightMatrix({ ...rows, rebuild: null }).rows[2], { scenario: "rebuild", status: "unmeasured" });
+  assert.equal(firstLightMatrix({ empty: null, otherActive: null, rebuild: null }).rows.every(row => row.status === "unmeasured"), true);
+});
+
+test("First Light matrix rejects the same bundle with matching product evidence", async () => {
+  const { firstLightMatrix } = await import("../../../scripts/benchmarks/first-light.js");
+  const empty = matrixRun(1);
+  const otherActive = matrixRun(2, empty.destinationUrl);
+  assert.throws(() => firstLightMatrix({ empty, otherActive, rebuild: null }), /distinct destination/);
+});
+
+test("First Light matrix rejects an encoded alias even when both XML digests match", async () => {
+  const { firstLightMatrix } = await import("../../../scripts/benchmarks/first-light.js");
+  const empty = matrixRun(1), run = matrixRun(2);
+  const destinationUrl = empty.destinationUrl.replace("Private", "%50rivate");
+  const product = run.product.replace(run.destinationUrl, destinationUrl);
+  const productDigest = createHash("sha256").update(product).digest("hex");
+  const otherActive = { ...run, destinationUrl, product, readback: product, productDigest, dispatchedDigest: productDigest };
+  assert.throws(() => firstLightMatrix({ empty, otherActive, rebuild: null }), /distinct destination/);
+});
+
+test("First Light matrix rejects a reused library with a distinct bundle and project", async () => {
+  const { firstLightMatrix } = await import("../../../scripts/benchmarks/first-light.js");
+  const empty = matrixRun(1), run = matrixRun(2);
+  const active = { ...run.active, library: empty.active.library };
+  const otherActive = { ...run, active, expected: active };
+  assert.throws(() => firstLightMatrix({ empty, otherActive, rebuild: null }), /distinct destination/);
+});
+
+test("First Light matrix rejects recycled sessions, destinations and old active projects", async () => {
+  const { firstLightMatrix } = await import("../../../scripts/benchmarks/first-light.js");
+  const empty = matrixRun(1), otherActive = matrixRun(2), rebuild = matrixRun(3);
+  const compare = (change = {}) => firstLightMatrix({ empty, otherActive: { ...otherActive, ...change }, rebuild });
+  for (const change of [
+    { session: empty.session }, { session: " " }, { destinationUrl: empty.destinationUrl },
+    { destinationUrl: "file:///fixtures/Elsewhere.fcpbundle" }, { previous: null }, { previous: otherActive.active },
+    { previous: { ...otherActive.active, sequence: "different" } },
+    { dispatches: 2 }, { assisted: true },
+    { readback: otherActive.readback.replace('start="18s"', 'start="19s"') },
+    { toolCalls: 0 }, { errors: -1 }, { elapsedMs: NaN }, { shellCommands: 1 },
+    { repositoryReads: 1 }, { xmlChanges: 1 }, { externalAutomation: 1 },
+  ]) assert.throws(() => compare(change), /FIRST_LIGHT/);
+  assert.throws(() => firstLightMatrix({ empty: { ...empty, previous: otherActive.active }, otherActive, rebuild }), /baseline/);
+  assert.throws(() => firstLightMatrix({ empty, otherActive, rebuild: { ...rebuild, fromSource: false } }), /rebuild/);
+});
