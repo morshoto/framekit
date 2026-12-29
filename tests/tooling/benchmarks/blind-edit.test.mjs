@@ -121,3 +121,52 @@ test("coverage requires at least 80% even within boundary tolerance", () => {
     assert.deepEqual(result.failures, start === 15 ? [] : ["coverage"]);
   }
 });
+
+test("observation accounting requires complete source-bound receipts per dispatch", async () => {
+  const { auditObservationTrace } = await import("../../../scripts/benchmarks/ai-editing/observation-trace.mjs");
+  const revision = { id: "r", sequence: 1, timestamp: "t" };
+  const mediaId = "video";
+  const observation = { frameId: "sha256:" + source, pageId: "sha256:" + "b".repeat(64),
+    sourceDigest: source, start: 2, end: 3, kind: "unknown", confidence: null };
+  const id = "sha256:" + planDigest([observation.pageId, observation.frameId]);
+  const frameReview = { expectedRevision: revision, mediaId, observation };
+  const receipt = { revision, mediaId, sourceDigest: source, missingActions: ["move"],
+    decisions: [{ id, frameId: observation.frameId, validation: "accepted", decision: "insufficient_context",
+      mediaId, sourceDigest: source, nextAction: "Inspect motion" }],
+    observationTrace: [{ id, origin: "planner", reason: "insufficient_context", disposition: "unresolved",
+      source: { status: "bound", mediaId, sourceDigest: source, frameId: observation.frameId, start: 2, end: 3,
+        timebase: { value: "1", timescale: "30" } } }] };
+  const call = data => ({ name: "rough-cut.plan", args: { projectId: "p", frameReview },
+    r: { content: [{ type: "text", text: JSON.stringify(data) }] } });
+  const good = call(receipt);
+  assert.deepEqual(auditObservationTrace([good]), { explained: 1, submitted: 1, pass: true });
+  assert.deepEqual(auditObservationTrace([{ args: { frameReview: { supportsImages: false } } }]),
+    { explained: 0, submitted: 0, pass: null });
+  for (const change of [
+    data => { data.observationTrace[0].id = observation.frameId; },
+    data => { data.observationTrace[0].origin = "agent"; },
+    data => { data.observationTrace[0].source.end++; },
+    data => { data.revision.sequence++; },
+    data => { delete data.missingActions; },
+    data => { delete data.decisions[0].nextAction; },
+    data => { data.observationTrace.push(data.observationTrace[0]); },
+    data => { data.observationTrace[0].reason = "selected"; },
+  ]) {
+    const copy = structuredClone(receipt);
+    change(copy);
+    assert.equal(auditObservationTrace([call(copy)]).explained, 0);
+  }
+  assert.deepEqual(auditObservationTrace([good, good]), { explained: 1, submitted: 2, pass: false });
+  const batchId = "sha256:" + "c".repeat(64);
+  const batch = structuredClone(receipt);
+  batch.batchId = batchId;
+  batch.decisions[0].id = batch.observationTrace[0].id = "sha256:" + planDigest([batchId, 0]);
+  const retry = { ...call(batch), args: { projectId: "p",
+    frameReview: { expectedRevision: revision, mediaId, observations: [observation] } } };
+  assert.deepEqual(auditObservationTrace([retry, retry]), { explained: 1, submitted: 1, pass: true });
+  const unrelated = structuredClone(retry);
+  unrelated.args.projectId = "other";
+  assert.deepEqual(auditObservationTrace([retry, unrelated]), { explained: 1, submitted: 2, pass: false });
+  assert.deepEqual(auditObservationTrace([good, { ...good, r: undefined }, { ...good, r: { isError: true } }]),
+    { explained: 1, submitted: 3, pass: false });
+});

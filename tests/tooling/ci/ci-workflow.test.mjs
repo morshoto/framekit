@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import { load } from 'js-yaml';
 import { requiredJobs, docsJobs } from '../../../scripts/ci/check-results.mjs';
@@ -179,6 +179,7 @@ test('assign workflow schedules and serializes milestone warnings', () => {
 });
 
 test('runtime comparisons are manual and report semantics stay in PR checks', () => {
+  assert.equal(existsSync('.github/workflows/benchmark.yml'), false);
   const guide = readFileSync('docs/testing.md', 'utf8');
   assert.doesNotMatch(guide, /gh workflow run benchmark.yml/);
   assert.match(guide, /node scripts\/benchmarks\/packaged-runtime\/run.mjs/);
