@@ -65,6 +65,8 @@
 - fix: connect ordinary visual planning to local frame review by @morshoto in https://github.com/morshoto/framekit/pull/1353
 - fix: explain individual frame review decisions by @morshoto in https://github.com/morshoto/framekit/pull/1360
 - fix: ground first proposals in reviewed intervals by @morshoto in https://github.com/morshoto/framekit/pull/1362
+- fix: reject mismatched historical opening targets by @morshoto in https://github.com/morshoto/framekit/pull/1370
+- fix: recheck catalog after foreground waits by @morshoto in https://github.com/morshoto/framekit/pull/1371
 ### Documentation
 - perf: measure local MCP task outcomes and resources by @morshoto in https://github.com/morshoto/framekit/pull/1195
 - docs: establish SSOT and deterministic documentation policy (#1049) by @morshoto in https://github.com/morshoto/framekit/pull/1050
