@@ -1692,6 +1692,10 @@ async function waitForImportedProject(
     } catch (error) {
       // A different target is positive evidence of a mismatch, even if a later poll would match.
       if (error instanceof ImportTargetMismatch) throw error;
+      // Library inspection reports ambiguous matches without returning a binding.
+      if (error instanceof Error && error.message.startsWith("FINAL_CUT_PUBLISH_TARGET_MISMATCH:")) {
+        throw new ImportTargetMismatch(error.message, { cause: error });
+      }
       lastError = error;
     }
     // The caller validates a matched timeline. Never poll past a conflicting catalog entry.
