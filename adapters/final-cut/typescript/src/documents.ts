@@ -21,6 +21,7 @@ export {
 } from "@framekit/runtime";
 
 export {
+  canonicalFilePath,
   destinationTimelineDigest,
   validateDestinationFcpxml,
   type DestinationManifest,
