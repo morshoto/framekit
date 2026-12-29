@@ -609,6 +609,19 @@ export class FrameReviews {
       return { id, frameId, mediaId, sourceDigest, targetSeconds: saved ? input.targetSeconds : seeks.get(row), validation: "accepted",
         decision, nextAction: observationActions[decision], relatedCandidateIds: decision === "stale" ? [] : [frameId] };
     });
+    // A rejected item may reuse a real frame ID. Only attach evidence after
+    // validation, and keep the issued frame distinct from playback extensions.
+    const observationTrace = decisions.map(({ id, frameId, validation, decision }, index) => {
+      const frame = batch ? observations.find(row => row.frameId === frameId) : reviewed[index];
+      const bound = (validation === "accepted" || validation === "duplicate") && decision !== "stale" && frame;
+      const disposition = decision === "selected" ? "selected"
+        : decision === "insufficient_context" || decision === "stale" ? "unresolved" : "rejected";
+      const shot = decision === "selected" && bound ? shots.findIndex(item => item.observation === bound) : -1;
+      return { id, origin: "planner", reason: decision, disposition,
+        ...(shot >= 0 ? { shotOrder: shot + 1 } : {}),
+        source: bound ? { status: "bound", mediaId: bound.mediaId, sourceDigest: bound.sourceDigest,
+          frameId, start: bound.start, end: bound.end, timebase: bound.timebase } : { status: "missing" } };
+    });
     const surroundingReview = decisions.flatMap((item, index) => {
       if (item.decision !== "insufficient_context" && item.decision !== "selected") return [];
       const frame = batch ? observations.find(row => row.frameId === item.frameId)! : reviewed[index]!;
@@ -636,7 +649,7 @@ export class FrameReviews {
       this.proposals.set(reviewProposal, { projectId, sequenceId: timeline.sequence.id, plan, expires: (this.host.now?.() ?? Date.now()) + 900_000 });
     }
     return { ...selected?.report, actionCoverage, contextReview, revision, observations, missingActions, warnings, reviewedDurationSeconds, reviewProposal,
-      ...diagnostics, decisions, surroundingReview,
+      ...diagnostics, decisions, observationTrace, surroundingReview,
       ...(saved ? { mediaId: saved.mediaId, sourceDigest: saved.sourceDigest } : {}),
       shots: shots.map(({ range, confidence, observation }) => ({ range, confidence, observation })),
       nextAction: reviewRequired ? recovery : reviewProposal ? "Preview reviewProposal with render parameters. No edit is approved."
