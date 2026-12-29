@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, copyFile, link, mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -100,4 +100,48 @@ test("speech analyzers belong to the MCP app and ship in the clean package", asy
   assert.match(packageCopy, /apps\/mcp-server\/runtime/);
   assert.match(distributionTest, /dist-package\/apps\/mcp-server\/runtime\/speech-analyzer-wrapper\.mjs/);
   assert.match(distributionTest, /dist-package\/apps\/mcp-server\/runtime\/whisper-speech-backend\.py/);
+});
+
+test("package output modes keep the same npm archive across build masks", { skip: process.platform === "win32" }, async t => {
+  const root = await mkdtemp(join(tmpdir(), "framekit-pack-modes-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const script = "scripts/build/copy-package-runtime-assets.mjs";
+  for (const dir of ["scripts/build", "apps/mcp-server/runtime", "apps/docs/public/images",
+    "examples/first-edit", "dist-package/apps/mcp-server/src"]) {
+    await mkdir(join(root, dir), { recursive: true });
+  }
+  await copyFile(join(repository, script), join(root, script));
+  await writeFile(join(root, "package.json"), JSON.stringify({ name: "pack-modes", version: "1.0.0", files: ["dist-package"] }));
+  for (const path of ["apps/docs/public/images/first-video-cc0-output.mp4", "examples/first-edit/manifest.json",
+    "examples/first-edit/run.mjs", "examples/first-edit/verify.mjs", "apps/mcp-server/runtime/speech-analyzer-wrapper.mjs",
+    "apps/mcp-server/runtime/whisper-speech-backend.py", "apps/mcp-server/runtime/ffmpeg-audio-backend.py"]) {
+    await writeFile(join(root, path), "fixture");
+  }
+  const pack = async (mask: number) => {
+    for (const path of ["SOURCE.txt", "runtime-files.json", "apps/mcp-server/src/main.js",
+      "apps/mcp-server/src/main.d.ts", "apps/mcp-server/src/build-identity.json"]) {
+      const file = join(root, "dist-package", path);
+      await writeFile(file, "generated");
+      await chmod(file, 0o666 & ~mask);
+    }
+    const build = spawnSync(process.execPath, [script], { cwd: root, encoding: "utf8" });
+    assert.equal(build.status, 0, build.stderr);
+    assert.equal((await stat(join(root, "dist-package/apps/mcp-server/src/main.js"))).mode & 0o777, 0o644);
+    const wrapper = join(root, "dist-package/apps/mcp-server/runtime/speech-analyzer-wrapper.mjs");
+    assert.equal((await stat(wrapper)).mode & 0o777, 0o755);
+    const result = spawnSync("npm", ["pack", "--ignore-scripts", "--silent"], { cwd: root, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    return readFile(join(root, result.stdout.trim()));
+  };
+  const standard = await pack(0o022);
+  const restricted = await pack(0o077);
+  assert.ok(standard.equals(restricted), "different package bytes for identical generated files");
+
+  const outside = join(root, "outside.js");
+  await writeFile(outside, "private", { mode: 0o600 });
+  await link(outside, join(root, "dist-package/apps/mcp-server/src/linked.js"));
+  const linked = spawnSync(process.execPath, [script], { cwd: root, encoding: "utf8" });
+  assert.notEqual(linked.status, 0);
+  assert.match(linked.stderr, /hard links/);
+  assert.equal((await stat(outside)).mode & 0o777, 0o600);
 });
