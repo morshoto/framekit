@@ -122,7 +122,10 @@ export function isVerifiedPublishJob(value: unknown, jobId: string): value is Fi
   return job.jobId === jobId
     && job.state === "verified"
     && job.result?.verified === true
-    && job.result.targetLibraryPath === job.targetLibraryPath
+    // Older direct publishes retained a blank request only in the result.
+    && (job.result.targetLibraryPath === job.targetLibraryPath
+      || (job.targetLibraryPath === undefined && typeof job.result.targetLibraryPath === "string"
+        && !job.result.targetLibraryPath.trim()))
     && hasStableNativeTargetIds(job.createdTarget)
     && hasStableNativeTargetIds(job.result.createdTarget)
     && sameTargetBinding(job.createdTarget, job.result.createdTarget)
