@@ -25,6 +25,7 @@ test('the existing required test context runs the full deterministic inventory b
   assert.equal(jobs.test.name, 'Unit / integration tests');
   const invocation = jobs.test.steps.find(step => step.uses === './.github/action/test');
   assert.equal(invocation.with['validation-level'], 'deterministic');
+  assert.ok(command(jobs.test.steps, 'node --test scripts/research/prior-art/*.test.mjs'));
   assert.equal(command(action('test'), 'pnpm run test').if, "${{ inputs.validation-level != 'fast' }}");
   assert.equal(command(action('test'), 'pnpm run evaluate').if, "${{ inputs.validation-level == 'full' }}");
 });
@@ -178,9 +179,11 @@ test('assign workflow schedules and serializes milestone warnings', () => {
 });
 
 test('runtime comparisons are manual and report semantics stay in PR checks', () => {
-  const benchmark = config('.github/workflows/benchmark.yml');
-  assert.deepEqual(Object.keys(benchmark.on), ['workflow_dispatch']);
-  assert.equal(benchmark.on.workflow_dispatch.inputs.baseline.default, '0.3.0');
+  const guide = readFileSync('docs/testing.md', 'utf8');
+  assert.doesNotMatch(guide, /gh workflow run benchmark.yml/);
+  assert.match(guide, /node scripts\/benchmarks\/packaged-runtime\/run.mjs/);
+  assert.match(guide, /@morshoto\/framekit@0\.3\.0/);
+  assert.doesNotMatch(JSON.stringify(jobs), /packaged-runtime\/run.mjs/);
   assert.ok(command(jobs.test.steps, 'node --test scripts/benchmarks/packaged-runtime/report.test.mjs'));
 });
 

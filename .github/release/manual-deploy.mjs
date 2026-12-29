@@ -1,3 +1,4 @@
+import { verifyAncestry } from './ancestry.mjs';
 import { execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -68,7 +69,7 @@ export function delegate(input, ref, sha, caller, io) {
 function candidate(tag) {
   const git = (...args) => execFileSync('git', args, { encoding:'utf8',stdio:'pipe' }).trim();
   const sha = git('rev-parse','--verify','refs/tags/' + tag + '^{commit}');
-  git('merge-base','--is-ancestor',sha,'origin/main');
+  verifyAncestry(tag, sha);
   return { tag, sha, scope:inspectCandidate(tag,sha) };
 }
 

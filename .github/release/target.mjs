@@ -1,3 +1,4 @@
+import { isolatedTag, verifyAncestry } from './ancestry.mjs';
 import { execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -39,15 +40,18 @@ export function resolveRelease(requestedTag, expectedSha = '') {
       const sha = execFileSync('git', ['rev-parse', '--verify', `refs/tags/${tag}^{commit}`], {
         encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
       }).trim();
-      execFileSync('git', ['merge-base', '--is-ancestor', sha, 'origin/main'], { stdio: 'ignore' });
+      verifyAncestry(tag, sha);
       return sha;
     } catch (error) {
+      // Never fall through to another draft when the isolated target cannot be verified.
+      if (tag === isolatedTag) throw error;
       if (error.status === 1 || error.status === 128) return undefined;
       throw error;
     }
   };
   const releases = listReleases();
   const { id, tag, sha } = selectRelease(releases, requestedTag, resolveTag);
+  if (tag === isolatedTag && (requestedTag !== tag || expectedSha !== sha)) throw new Error('Explicit isolated target required');
   if (expectedSha && sha !== expectedSha) throw new Error('RECOVERY_INVALID_SHA');
   const scope = inspectCandidate(tag, sha);
   const release = releases.find((entry) => entry.id === id);

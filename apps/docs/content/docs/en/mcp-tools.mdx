@@ -2,7 +2,7 @@
 
 ## Discover capabilities
 
-The shipped Framekit MCP server exposes **172 tools** across 18 groups. Start with `connection.status` for diagnostics, `editor.inspect` for backend capabilities, and `editing.route` for an operation-specific route. A `CAPABILITY_UNAVAILABLE` result means the selected operation is unavailable; it is not permission to infer an alternative capability.
+The shipped Framekit MCP server exposes **173 tools** across 18 groups. Start with `connection.status` for diagnostics, `editor.inspect` for backend capabilities, and `editing.route` for an operation-specific route. A `CAPABILITY_UNAVAILABLE` result means the selected operation is unavailable; it is not permission to infer an alternative capability.
 
 See [Headless Editing](/en/docs/headless-editing/), [Final Cut Pro](/en/docs/final-cut-pro/), and [Editing Capabilities](/en/docs/editing-capabilities/) before choosing an operation.
 
@@ -18,7 +18,7 @@ See [Headless Editing](/en/docs/headless-editing/), [Final Cut Pro](/en/docs/fin
 | Edit | 3 | [`edit.diff`](#editdiff), [`edit.undo`](#editundo), [`edit.verify`](#editverify) |
 | Editing & Routing | 3 | [`editing.duration.plan`](#editingdurationplan), [`editing.intent.resolve`](#editingintentresolve), [`editing.route`](#editingroute) |
 | Editor & Native | 50 | [`editor.assets`](#editorassets), [`editor.inspect`](#editorinspect), [`editor.live.changes`](#editorlivechanges), [`editor.live.inspect`](#editorliveinspect), [`editor.native.blade.execute`](#editornativebladeexecute), [`editor.native.blade.preview`](#editornativebladepreview), [`editor.native.delete-range.execute`](#editornativedelete-rangeexecute), [`editor.native.delete-range.preview`](#editornativedelete-rangepreview), [`editor.native.disposable.execute`](#editornativedisposableexecute), [`editor.native.disposable.preview`](#editornativedisposablepreview), [`editor.native.disposable.undo`](#editornativedisposableundo), [`editor.native.edit`](#editornativeedit), [`editor.native.focus`](#editornativefocus), [`editor.native.handoff.readiness`](#editornativehandoffreadiness), [`editor.native.inspect`](#editornativeinspect), [`editor.native.mask.execute`](#editornativemaskexecute), [`editor.native.mask.preview`](#editornativemaskpreview), [`editor.native.media.append.execute`](#editornativemediaappendexecute), [`editor.native.media.append.preview`](#editornativemediaappendpreview), [`editor.native.media.append.selected.execute`](#editornativemediaappendselectedexecute), [`editor.native.media.append.selected.preview`](#editornativemediaappendselectedpreview), [`editor.native.media.directory.execute`](#editornativemediadirectoryexecute), [`editor.native.media.directory.preview`](#editornativemediadirectorypreview), [`editor.native.media.import`](#editornativemediaimport), [`editor.native.media.insert.execute`](#editornativemediainsertexecute), [`editor.native.media.insert.preview`](#editornativemediainsertpreview), [`editor.native.media.search`](#editornativemediasearch), [`editor.native.media.select`](#editornativemediaselect), [`editor.native.media.target`](#editornativemediatarget), [`editor.native.operation.cancel`](#editornativeoperationcancel), [`editor.native.operation.retry`](#editornativeoperationretry), [`editor.native.operation.status`](#editornativeoperationstatus), [`editor.native.operation.submit`](#editornativeoperationsubmit), [`editor.native.picture-in-picture.execute`](#editornativepicture-in-pictureexecute), [`editor.native.picture-in-picture.preview`](#editornativepicture-in-picturepreview), [`editor.native.recovery.evidence.inspect`](#editornativerecoveryevidenceinspect), [`editor.native.recovery.inspect`](#editornativerecoveryinspect), [`editor.native.recovery.preview`](#editornativerecoverypreview), [`editor.native.timeline.locate`](#editornativetimelinelocate), [`editor.native.title.add.execute`](#editornativetitleaddexecute), [`editor.native.title.add.preview`](#editornativetitleaddpreview), [`editor.native.transition.add.execute`](#editornativetransitionaddexecute), [`editor.native.transition.add.preview`](#editornativetransitionaddpreview), [`editor.native.transition.search`](#editornativetransitionsearch), [`editor.native.trim-to-duration.execute`](#editornativetrim-to-durationexecute), [`editor.native.trim-to-duration.preview`](#editornativetrim-to-durationpreview), [`editor.native.undo`](#editornativeundo), [`editor.timeline.edit`](#editortimelineedit), [`editor.timeline.edit.execute`](#editortimelineeditexecute), [`editor.timeline.edit.preview`](#editortimelineeditpreview) |
-| Headless Projects | 51 | [`headless.analysis.pin`](#headlessanalysispin), [`headless.analysis.review-speech`](#headlessanalysisreview-speech), [`headless.brief.accept`](#headlessbriefaccept), [`headless.brief.create`](#headlessbriefcreate), [`headless.brief.inspect`](#headlessbriefinspect), [`headless.brief.inspect-render`](#headlessbriefinspect-render), [`headless.brief.inspect-timeline-coverage`](#headlessbriefinspect-timeline-coverage), [`headless.brief.plan-scenes`](#headlessbriefplan-scenes), [`headless.brief.preview-b-roll`](#headlessbriefpreview-b-roll), [`headless.brief.preview-render-correction`](#headlessbriefpreview-render-correction), [`headless.brief.revise`](#headlessbriefrevise), [`headless.brief.storyboard`](#headlessbriefstoryboard), [`headless.decision.approved-execute-captions`](#headlessdecisionapproved-execute-captions), [`headless.decision.approved-execute-cut`](#headlessdecisionapproved-execute-cut), [`headless.decision.approved-execute-music`](#headlessdecisionapproved-execute-music), [`headless.decision.approved-preview-captions`](#headlessdecisionapproved-preview-captions), [`headless.decision.approved-preview-cut`](#headlessdecisionapproved-preview-cut), [`headless.decision.approved-preview-music`](#headlessdecisionapproved-preview-music), [`headless.decision.plan`](#headlessdecisionplan), [`headless.decision.preview-captions`](#headlessdecisionpreview-captions), [`headless.decision.preview-cut`](#headlessdecisionpreview-cut), [`headless.decision.preview-music`](#headlessdecisionpreview-music), [`headless.edit-json.execute`](#headlessedit-jsonexecute), [`headless.edit-json.preview`](#headlessedit-jsonpreview), [`headless.edit.approved-execute`](#headlesseditapproved-execute), [`headless.edit.approved-preview`](#headlesseditapproved-preview), [`headless.edit.execute`](#headlesseditexecute), [`headless.edit.preview`](#headlesseditpreview), [`headless.edit.undo`](#headlesseditundo), [`headless.evidence.begin`](#headlessevidencebegin), [`headless.evidence.inspect`](#headlessevidenceinspect), [`headless.fcpxml.export`](#headlessfcpxmlexport), [`headless.feedback.preview`](#headlessfeedbackpreview), [`headless.media.register`](#headlessmediaregister), [`headless.media.search`](#headlessmediasearch), [`headless.memory.forget`](#headlessmemoryforget), [`headless.memory.inspect`](#headlessmemoryinspect), [`headless.memory.plan`](#headlessmemoryplan), [`headless.memory.record`](#headlessmemoryrecord), [`headless.project.create`](#headlessprojectcreate), [`headless.project.inspect`](#headlessprojectinspect), [`headless.project.list`](#headlessprojectlist), [`headless.project.open`](#headlessprojectopen), [`headless.render`](#headlessrender), [`headless.render.frames`](#headlessrenderframes), [`headless.render.inspect`](#headlessrenderinspect), [`headless.render.reverify`](#headlessrenderreverify), [`headless.rough-cut.execute`](#headlessrough-cutexecute), [`headless.rough-cut.preview`](#headlessrough-cutpreview), [`headless.scene.preview`](#headlessscenepreview), [`headless.scene.query`](#headlessscenequery) |
+| Headless Projects | 52 | [`headless.analysis.pin`](#headlessanalysispin), [`headless.analysis.review-speech`](#headlessanalysisreview-speech), [`headless.brief.accept`](#headlessbriefaccept), [`headless.brief.compare-treatments`](#headlessbriefcompare-treatments), [`headless.brief.create`](#headlessbriefcreate), [`headless.brief.inspect`](#headlessbriefinspect), [`headless.brief.inspect-render`](#headlessbriefinspect-render), [`headless.brief.inspect-timeline-coverage`](#headlessbriefinspect-timeline-coverage), [`headless.brief.plan-scenes`](#headlessbriefplan-scenes), [`headless.brief.preview-b-roll`](#headlessbriefpreview-b-roll), [`headless.brief.preview-render-correction`](#headlessbriefpreview-render-correction), [`headless.brief.revise`](#headlessbriefrevise), [`headless.brief.storyboard`](#headlessbriefstoryboard), [`headless.decision.approved-execute-captions`](#headlessdecisionapproved-execute-captions), [`headless.decision.approved-execute-cut`](#headlessdecisionapproved-execute-cut), [`headless.decision.approved-execute-music`](#headlessdecisionapproved-execute-music), [`headless.decision.approved-preview-captions`](#headlessdecisionapproved-preview-captions), [`headless.decision.approved-preview-cut`](#headlessdecisionapproved-preview-cut), [`headless.decision.approved-preview-music`](#headlessdecisionapproved-preview-music), [`headless.decision.plan`](#headlessdecisionplan), [`headless.decision.preview-captions`](#headlessdecisionpreview-captions), [`headless.decision.preview-cut`](#headlessdecisionpreview-cut), [`headless.decision.preview-music`](#headlessdecisionpreview-music), [`headless.edit-json.execute`](#headlessedit-jsonexecute), [`headless.edit-json.preview`](#headlessedit-jsonpreview), [`headless.edit.approved-execute`](#headlesseditapproved-execute), [`headless.edit.approved-preview`](#headlesseditapproved-preview), [`headless.edit.execute`](#headlesseditexecute), [`headless.edit.preview`](#headlesseditpreview), [`headless.edit.undo`](#headlesseditundo), [`headless.evidence.begin`](#headlessevidencebegin), [`headless.evidence.inspect`](#headlessevidenceinspect), [`headless.fcpxml.export`](#headlessfcpxmlexport), [`headless.feedback.preview`](#headlessfeedbackpreview), [`headless.media.register`](#headlessmediaregister), [`headless.media.search`](#headlessmediasearch), [`headless.memory.forget`](#headlessmemoryforget), [`headless.memory.inspect`](#headlessmemoryinspect), [`headless.memory.plan`](#headlessmemoryplan), [`headless.memory.record`](#headlessmemoryrecord), [`headless.project.create`](#headlessprojectcreate), [`headless.project.inspect`](#headlessprojectinspect), [`headless.project.list`](#headlessprojectlist), [`headless.project.open`](#headlessprojectopen), [`headless.render`](#headlessrender), [`headless.render.frames`](#headlessrenderframes), [`headless.render.inspect`](#headlessrenderinspect), [`headless.render.reverify`](#headlessrenderreverify), [`headless.rough-cut.execute`](#headlessrough-cutexecute), [`headless.rough-cut.preview`](#headlessrough-cutpreview), [`headless.scene.preview`](#headlessscenepreview), [`headless.scene.query`](#headlessscenequery) |
 | Media | 4 | [`media.index`](#mediaindex), [`media.inspect`](#mediainspect), [`media.search`](#mediasearch), [`media.understand`](#mediaunderstand) |
 | Music | 3 | [`music.add`](#musicadd), [`music.add.execute`](#musicaddexecute), [`music.add.preview`](#musicaddpreview) |
 | Project | 3 | [`project.inspect`](#projectinspect), [`project.list`](#projectlist), [`project.select`](#projectselect) |
@@ -2080,6 +2080,39 @@ Record explicit user acceptance of the exact reviewed brief and source coverage.
 }
 ```
 
+### `headless.brief.compare-treatments`
+
+Compare calm and social edit plans on an empty timeline using an accepted brief and an authorized local reference. Analyze timing and framing only. Review the chosen edit through headless.edit-json.preview before explicit approval.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `projectId` | `string` | yes | — |
+| `sequenceId` | `string` | yes | — |
+| `expectedRevision` | `object` | yes | — |
+| `expectedDigest` | `string` | yes | — |
+| `reference` | `object` | yes | — |
+
+```json
+{
+  "tool": "headless.brief.compare-treatments",
+  "arguments": {
+    "projectId": "<projectId>",
+    "sequenceId": "<sequenceId>",
+    "expectedRevision": {
+      "id": "<id>",
+      "sequence": 0,
+      "timestamp": "<timestamp>"
+    },
+    "expectedDigest": "<expectedDigest>",
+    "reference": {
+      "path": "<path>",
+      "sha256": "<sha256>",
+      "authorized": true
+    }
+  }
+}
+```
+
 ### `headless.brief.create`
 
 Create a reviewable creative-brief draft for an exact headless project revision. This does not edit the timeline.
@@ -2922,7 +2955,7 @@ Preview Timeline IR operations against the current headless revision without cha
 | `sequenceId` | `string` | yes | — |
 | `expectedRevision` | `object` | yes | — |
 | `annotations` | `object[]` | no | Replace all project scene annotations with operations set to []. Use [] to clear annotations. Review provenance before approval. |
-| `operations` | `unknown[]` | yes | Ordered Timeline IR operations. Check each type with editing.route using timeline.edit and editType. |
+| `operations` | `object[]` | yes | Ordered Timeline IR operations. For each insert-occurrence use occurrence.mediaId from this project's headless.media.register result. Rational times are string value/timescale in seconds. |
 
 ```json
 {
@@ -2936,7 +2969,17 @@ Preview Timeline IR operations against the current headless revision without cha
       "timestamp": "<timestamp>"
     },
     "operations": [
-      "<operationsItem>"
+      {
+        "type": "insert-occurrence",
+        "occurrence": {
+          "id": "<id>",
+          "name": "<name>",
+          "mediaId": "<mediaId>",
+          "startTime": "<startTime>",
+          "durationTime": "<durationTime>",
+          "track": "<track>"
+        }
+      }
     ]
   }
 }
@@ -2951,7 +2994,7 @@ Direct headless write that checks the revision but does not enforce approval. Fo
 | `projectId` | `string` | yes | — |
 | `sequenceId` | `string` | yes | — |
 | `expectedRevision` | `object` | yes | — |
-| `operations` | `unknown[]` | yes | — |
+| `operations` | `object[]` | yes | Ordered Timeline IR operations. For each insert-occurrence use occurrence.mediaId from this project's headless.media.register result. Rational times are string value/timescale in seconds. |
 
 ```json
 {
@@ -2965,7 +3008,17 @@ Direct headless write that checks the revision but does not enforce approval. Fo
       "timestamp": "<timestamp>"
     },
     "operations": [
-      "<operationsItem>"
+      {
+        "type": "insert-occurrence",
+        "occurrence": {
+          "id": "<id>",
+          "name": "<name>",
+          "mediaId": "<mediaId>",
+          "startTime": "<startTime>",
+          "durationTime": "<durationTime>",
+          "track": "<track>"
+        }
+      }
     ]
   }
 }
@@ -3523,7 +3576,7 @@ Execute a reviewed rough cut. For guided previews send only planDigest and appro
 | `projectId` | `string` | no | — |
 | `sequenceId` | `string` | no | — |
 | `plan` | `object` | no | Copy the entire plan including diagnostics. Omit planDigest and approval from preview. |
-| `operations` | `unknown[]` | no | Ordered Timeline IR edit operations included in the preview and bound into planDigest. |
+| `operations` | `object[]` | no | Ordered Timeline IR operations. For each insert-occurrence use occurrence.mediaId from this project's headless.media.register result. Rational times are string value/timescale in seconds. |
 | `sourceAudioPolicy` | `"preserve-and-mix"` | no | Retain source audio and mix registered audio/music occurrences using their configured gain. |
 | `render` | `object` | no | Copy outputIntent.render for replay. Use outputIntent.fcpxml for optional editable XML. |
 | `fcpxml` | `object` | no | — |
@@ -3548,7 +3601,7 @@ Start with guided for a brief and authorized footage. Resolve connection.deliver
 | `projectId` | `string` | no | — |
 | `sequenceId` | `string` | no | — |
 | `plan` | `object` | no | Copy the entire plan including diagnostics. Omit planDigest and approval from preview. |
-| `operations` | `unknown[]` | no | Ordered Timeline IR edit operations included in the preview and bound into planDigest. |
+| `operations` | `object[]` | no | Ordered Timeline IR operations. For each insert-occurrence use occurrence.mediaId from this project's headless.media.register result. Rational times are string value/timescale in seconds. |
 | `sourceAudioPolicy` | `"preserve-and-mix"` | no | Retain source audio and mix registered audio/music occurrences using their configured gain. |
 | `render` | `object` | no | Copy outputIntent.render for replay. Use outputIntent.fcpxml for optional editable XML. |
 | `fcpxml` | `object` | no | — |
@@ -3916,7 +3969,7 @@ Preview a deterministic rough cut with capability and revision checks before exe
 
 ### `rough-cut.plan`
 
-Choose indexed search, projectId with visualReview for semantic labels, or projectId with frameReview for source images. Start with indexOnly=true, request up to 12 distinct positions per source, inspect images. Use observations for one batch from one source. Use single observation submissions from the start for cumulative plans across batches or multiple sources, then replan with the same scopeMediaIds. Confirm timing only after checking the entire matching sourceMotion playback. Stop paging when nextCursor is absent or repeats. Signal analysis does not establish semantic labels. Repeat the original targetSeconds when submitting an observation. Replan and preview reviewProposal before approval.
+Choose indexed search, projectId with visualReview for semantic labels, or projectId with frameReview for source images. Start with indexOnly=true, request up to 12 distinct positions per source, inspect images. Every frameReview requires expectedRevision, mediaId and actions. Use observations for one batch from one source. Use single observation submissions from the start for cumulative plans across batches or multiple sources, then replan with the same scopeMediaIds. Confirm timing only after checking the entire matching sourceMotion playback. Stop paging when nextCursor is absent or repeats. Signal analysis does not establish semantic labels. Repeat the original targetSeconds when submitting an observation. Replan and preview reviewProposal before approval.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -3939,9 +3992,9 @@ Choose indexed search, projectId with visualReview for semantic labels, or proje
 {
   "tool": "rough-cut.plan",
   "arguments": {
-    "projectId": "coffee",
+    "projectId": "example",
     "frameReview": {
-      "mediaId": "camera-1",
+      "mediaId": "video-1",
       "actions": [
         "grind",
         "pour"
@@ -3950,8 +4003,7 @@ Choose indexed search, projectId with visualReview for semantic labels, or proje
         "id": "registered",
         "sequence": 1,
         "timestamp": "2026-01-01T00:00:00Z"
-      },
-      "indexOnly": true
+      }
     }
   }
 }

@@ -1155,7 +1155,7 @@ local audio and transcripts and should not be committed.
 
 ## Packaged runtime performance
 
-Run **Runtime benchmark** manually with `gh workflow run benchmark.yml --ref main -f baseline=0.3.0` for a report on one hosted runner, or run the same comparison locally with Node.js, npm, FFmpeg, ffprobe and `ps`. Use separate directories for the baseline and candidate tarballs.
+Run the packaged runtime comparison locally with Node.js, npm, FFmpeg, ffprobe and `ps`. Use separate directories for the baseline and candidate tarballs.
 
 ```sh
 benchmark=$(mktemp -d)

@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod/v4";
+import { reviewFields } from "./tools/frame-review-guidance.js";
 import { revisionValueSchema } from "./revision-schema.js";
 import { isDeepStrictEqual } from "node:util";
 import { describeActionCoverage, selectObservedTakes, observationActions, VisualObservationService, validateVisualDiscovery, verifyLocalMediaSource, type VisualObservation, type ObservationDecision, type RoughCutPlan, type MediaSourceIdentity, type VisualDiscovery } from "@framekit/runtime";
@@ -51,8 +52,9 @@ export function policyFrom(input: z.output<typeof editorialPolicy>) {
   return { targetSeconds, optionalActions, excludedLabels, maxShots };
 }
 export const frameReviewSchema = z.object({
-  expectedRevision: revisionValueSchema, mediaId: z.string().min(1),
-  actions: z.array(z.string().trim().min(1).max(120)).min(1).max(100),
+  expectedRevision: revisionValueSchema.describe(reviewFields.expectedRevision),
+  mediaId: z.string().min(1).describe(reviewFields.mediaId),
+  actions: z.array(z.string().trim().min(1).max(120)).min(1).max(100).describe(reviewFields.actions),
   scopeMediaIds: z.array(z.string().min(1)).min(1).max(12).optional()
     .describe("Repeat the visualReview media IDs on submission and replan to exclude unrelated reviewed sources."),
   policy: editorialPolicy.optional().describe("Repeat this cut policy when submitting or replanning. Outer targetSeconds remains a seek."),
@@ -67,14 +69,14 @@ export const frameReviewSchema = z.object({
     z.object({ targetSeconds: z.number().finite().nonnegative() }).strict(),
   ])).min(1).max(12).meta({ uniqueItems: true }).optional().describe("Retrieve 1–12 distinct ordered source images by indexOnly candidate or first-video-relative seconds. No semantic analyzer or edit required."),
   cursor: z.uuid().optional().describe("Repeat the same request with nextCursor to continue the issued sampling within 15 minutes."),
-  targetSeconds: z.number().finite().nonnegative().optional().describe("Seek in seconds relative to the first video frame. Repeat this exact value with cursor or observation, even when the decoded frame starts earlier."),
+  targetSeconds: z.number().finite().nonnegative().optional().describe(reviewFields.targetSeconds + " Keep it with cursor even when the decoded frame starts earlier."),
   observations: z.array(observation({ ...bounds, pageId: digest, frameId: digest, sourceDigest: z.string().regex(/^[a-f0-9]{64}$/),
     mediaId: z.string().min(1).max(256).optional(),
     targetSeconds: z.number().finite().nonnegative().optional() })).min(1).max(12).optional()
     .describe("Submit 1–12 issued frames. Copy each original seek.targetSeconds for direct seeks. Returns batchId and one decision per item."),
   batchId: digest.optional().describe("With replan=true, resume this batch for the same media and revision, including after restart."),
   maxShots: z.number().int().min(1).max(12).optional().describe("Optional shot limit for batch submission or replay."),
-  observation: observation(bounds).optional().describe("Submit one issued frame with its exact half-open ticks, never the containing measurement interval."),
+  observation: observation(bounds).optional().describe(reviewFields.observation + " Do not use the containing measurement interval."),
   replan: z.literal(true).optional().describe("Review submitted labels without issuing images or editing. Pass reviewProposal to headless.rough-cut.preview."),
 }).strict().superRefine((input, context) => {
   for (const [first, second] of conflicts) {
@@ -108,6 +110,13 @@ export const frameReviewSchema = z.object({
   })),
 });
 type FrameRequest = z.output<typeof frameReviewSchema>;
+
+const exampleReview = {
+  mediaId: "video-1", actions: ["grind", "pour"],
+  expectedRevision: { id: "registered", sequence: 1, timestamp: "2026-01-01T00:00:00Z" },
+} satisfies FrameRequest;
+export const frameReviewExamples = [exampleReview, { ...exampleReview, indexOnly: true }, { ...exampleReview, targetSeconds: 0.5 }]
+  .map(frameReview => ({ projectId: "example", frameReview }));
 
 type Evidence = VisualDiscovery & { limitations: string[] };
 export interface ReviewHost {
@@ -144,7 +153,7 @@ export type ReviewTarget = {
   expectedRevision: VisualRevision;
   targetSeconds?: number;
 };
-export const submissionGuide = "Use observations for one batch from one source. Use single observation submissions from the start for cumulative plans across batches or multiple sources, then replan with the same scopeMediaIds. Confirm timing only after checking the entire matching sourceMotion playback.";
+export const submissionGuide = "Every frameReview requires expectedRevision, mediaId and actions. Use observations for one batch from one source. Use single observation submissions from the start for cumulative plans across batches or multiple sources, then replan with the same scopeMediaIds. Confirm timing only after checking the entire matching sourceMotion playback.";
 
 export function reviewRequest(target: ReviewTarget, actions: string[], policy?: FrameRequest["policy"], scopeMediaIds?: string[]) {
   const { projectId, expectedRevision, mediaId } = target;
@@ -164,14 +173,14 @@ export async function registeredVideo(projects: HeadlessProjectWorkflow, target:
   signal.throwIfAborted();
   const { timeline } = await projects.open(target.projectId);
   if (!isDeepStrictEqual(timeline.revision, target.expectedRevision) || timeline.project.id !== target.projectId) {
-    throw new Error("VISUAL_STALE: inspect the project and review the current revision");
+    throw new Error("VISUAL_STALE: refresh expectedRevision with headless.project.inspect and request new evidence");
   }
   const resources = timeline.resources.filter(r => r.id === target.mediaId);
   const resource = resources[0];
   const source = projectSnapshotFromTimelineIr(timeline).media.find(item => item.mediaId === target.mediaId);
   if (resources.length !== 1 || resource?.sourceKind !== "local-file" || !source?.sourceDigest || !source.duration
     || source.mediaKind !== "video" || resource.metadata?.stillImage || !resource.metadata?.streams.some(s => s.kind === "video")) {
-    throw new Error("VISUAL_UNAVAILABLE: register a local video with a measured video stream");
+    throw new Error("VISUAL_UNAVAILABLE: invalid mediaId. Use the resource.id of a local video registered with headless.media.register in this project");
   }
   await verifyLocalMediaSource(source, signal);
   return source;
