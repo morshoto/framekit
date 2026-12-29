@@ -246,7 +246,7 @@ export function publishProgress(job: ProgressJob, expectedJobId: string, proof?:
   if (job.jobId !== expectedJobId || (nativeVerified && (
     !result?.verified || !result.sourceMediaIntegrity?.unchanged
     || !target?.projectId?.trim() || !target.sequenceId?.trim()
-    || (proof && (target.kind !== "editor.project" || !target.libraryId?.trim() || !target.eventId?.trim()))
+    || (proof && (target.kind !== "editor.project" || !target.libraryId?.trim() || !target.libraryPath?.trim() || !target.eventId?.trim()))
     || (target.libraryPath && target.libraryPath !== job.targetLibraryPath && target.libraryPath !== job.handoff?.newLibrary?.path)
     || !isDeepStrictEqual(result.sourceTarget, job.sourceTarget)
     || (proof && !proof.sourceMediaDigests.length)
