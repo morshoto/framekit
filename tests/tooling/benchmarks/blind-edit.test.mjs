@@ -22,6 +22,38 @@ const plan = {
 const review = { digest: planDigest(plan), order: true, pacing: true, fit: true };
 const score = (p, r = review) => scoreEdit(rubric, frames, p, r);
 
+test("recheck sealed reviewer evidence without rescoring or disclosing paths", async t => {
+  const { mkdtempSync, rmSync, writeFileSync, symlinkSync, linkSync, unlinkSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { verifyReceipt } = await import("../../../scripts/benchmarks/ai-editing/verify-receipt.mjs");
+  const root = mkdtempSync(join(tmpdir(), "blind-receipt-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const identity = { commit: "a".repeat(40), tree: "b".repeat(40), sha256: "c".repeat(64) };
+  const cases = [1, 2, 3, 4].map(slot => ({ slot, votes: [{ reviewer: 1 }, { reviewer: 2 }] }));
+  const receipts = { private: planDigest("original") };
+  const record = { commit: identity.commit, tree: identity.tree, archive: identity.sha256, cases, receipts };
+  const check = (input = record, pins = {}) => verifyReceipt(root, Buffer.from(JSON.stringify(input)),
+    { ...identity, receipt: planDigest(input), ...pins });
+  writeFileSync(join(root, "private"), JSON.stringify("original"));
+  assert.deepEqual(check(), { integrity: "PASS", cases: 4, files: 1 });
+  for (const key of ["commit", "tree", "sha256", "receipt"]) {
+    assert.equal(check(record, { [key]: "0".repeat(key === "tree" || key === "commit" ? 40 : 64) }).integrity, "BLOCKED");
+  }
+  symlinkSync("private", join(root, "alias"));
+  for (const invalid of [{ cases: cases.slice(1) }, { cases: [...cases.slice(1), cases[1]] },
+    { cases: [{ slot: 1, votes: [{ reviewer: 1 }, { reviewer: 1 }] }, ...cases.slice(1)] },
+    { receipts: {} }, ...["missing", "../private", "alias"].map(key => ({ receipts: { [key]: receipts.private } }))]) {
+    assert.equal(check({ ...record, ...invalid }).integrity, "BLOCKED");
+  }
+  linkSync(join(root, "private"), join(root, "hard-link"));
+  assert.deepEqual(check(), { integrity: "BLOCKED" });
+  unlinkSync(join(root, "hard-link"));
+  assert.equal(check().integrity, "PASS");
+  writeFileSync(join(root, "private"), "changed");
+  assert.deepEqual(check(), { integrity: "BLOCKED" });
+});
+
 test("blind editorial review is bound to the exact proposal and independent of rendering", () => {
   assert.equal(score(plan).unaided, true);
   assert.equal(score(plan, null).creative, "unreviewed");
