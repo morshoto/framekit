@@ -1,3 +1,5 @@
+import { isolatedTag } from './ancestry.mjs';
+
 const fields = ['release_tag', 'mode', 'expected_sha', 'confirm_publish', 'reason', 'caller_run_id'];
 const modes = ['preflight', 'verify-only', 'repair-draft', 'publish-npm', 'resume-release'];
 function requireValue(ok, code) {
@@ -15,7 +17,7 @@ export function validateRecoveryInputs(input, ref) {
   requireValue(typeof release_tag === 'string' && release_tag.length <= 64
     && /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/.test(release_tag), 'TAG');
   requireValue(modes.includes(mode), 'MODE');
-  requireValue(expected_sha === '' || (typeof expected_sha === 'string' && /^[a-f0-9]{40}$/.test(expected_sha)), 'SHA');
+  requireValue((release_tag !== isolatedTag && expected_sha === '') || (typeof expected_sha === 'string' && /^[a-f0-9]{40}$/.test(expected_sha)), 'SHA');
   requireValue(caller_run_id === '' || (typeof caller_run_id === 'string' && /^[1-9]\d{0,19}$/.test(caller_run_id)), 'CALLER');
   requireValue([true, false, 'true', 'false'].includes(confirm_publish), 'CONFIRMATION');
   const publish = confirm_publish === true || confirm_publish === 'true';

@@ -1,4 +1,4 @@
-import { editorialPolicy, policyFrom, reviewRequest, frameReviewSchema, matchVisualActions, registeredVideo, type FrameReviews } from "./frame-review.js";
+import { editorialPolicy, policyFrom, groupedReview, reviewRequest, frameReviewSchema, matchVisualActions, registeredVideo, type FrameReviews } from "./frame-review.js";
 import { deliveryGuidance } from "./tools/delivery-guidance.js";
 import { isDeepStrictEqual } from "node:util";
 import { FINAL_CUT_PUBLISH_READBACK_CHECKS, type FinalCutProjectPublishJob } from "@framekit/final-cut";
@@ -164,7 +164,7 @@ export async function prepareGuidedCut(input: z.output<typeof guidedSchema>, pro
     })),
   };
   if (reviewed && !plan.shots.length) {
-    return { projectId, sequenceId, plan, analysis, verifiedContent, missingActions, ...selection,
+    return { projectId, sequenceId, plan, ...groupedReview(analysis), analysis, verifiedContent, missingActions, ...selection,
       next: { instruction: "No supported take. Review source timing or adjust the requested actions before preview." } };
   }
   if (!plan.shots.length) {
@@ -191,7 +191,7 @@ export async function prepareGuidedCut(input: z.output<typeof guidedSchema>, pro
     fcpxml: { path: input.xmlPath, target: { provider: "final-cut", libraryUid: randomUUID(), eventUid: randomUUID(),
       projectUid: projectId, sequenceUid: sequenceId, ...(input.eventName ? { eventName: input.eventName } : {}) } },
   };
-  return { request, analysis, verifiedContent, missingActions, selection, ...("discovery" in resolved ? { discovery: resolved.discovery } : {}) };
+  return { request, ...groupedReview(analysis), analysis, verifiedContent, missingActions, selection, ...("discovery" in resolved ? { discovery: resolved.discovery } : {}) };
 }
 
 /** Keep the publisher's job authoritative. Never infer delivery from a dispatch. */
@@ -208,17 +208,19 @@ export function publishProgress(job: Omit<FinalCutProjectPublishJob, "nextAction
   const result = job.result;
   const readback = result?.semanticReadback;
   const nativeVerified = job.state === "verified";
+  const observed = job.observedTarget;
+  const targetKeys = ["libraryId", "libraryPath", "eventId", "projectId", "sequenceId"] as const;
   if (job.jobId !== expectedJobId || (nativeVerified && (
     !result?.verified || !result.sourceMediaIntegrity?.unchanged
     || !job.createdTarget?.projectId || !job.createdTarget.sequenceId
     || !isDeepStrictEqual(job.createdTarget, result.createdTarget)
+    || (observed !== undefined && targetKeys.some(key => observed[key] !== job.createdTarget?.[key]))
     || result.sourceTransactionId !== job.sourceTransactionId || result.sourcePath !== job.sourcePath
     || result.targetLibraryPath !== job.targetLibraryPath
     || !readback?.verified || !/^[a-f0-9]{64}$/.test(readback.expectedDigest)
     || readback.expectedDigest !== readback.observedDigest
     || !FINAL_CUT_PUBLISH_READBACK_CHECKS.every(check => readback.checked?.includes(check))
   ))) throw new Error("FINAL_CUT_PUBLISH_PROOF_INVALID: job or native readback does not match. Do not redispatch.");
-  const observed = job.observedTarget;
   const opened = guidance.dispatchCertainty === "acknowledged" && observed?.projectId?.trim() && observed.sequenceId?.trim()
     && observed.libraryId?.trim() && observed.eventId?.trim()
     && observed.libraryPath && (observed.libraryPath === job.targetLibraryPath || observed.libraryPath === job.handoff?.newLibrary?.path);

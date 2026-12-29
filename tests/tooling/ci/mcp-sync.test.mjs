@@ -166,7 +166,7 @@ test('trusted checkout can run registry recovery without installing dependencies
   try {
     for (const dir of ['scripts/build', '.github/release']) mkdirSync(join(cwd, dir), { recursive: true });
     for (const file of ['package.json', 'scripts/build/source-instructions.mjs', 'scripts/mcp-registry.mjs', 'scripts/mcp-version.mjs',
-      ...['mcp-recovery', 'mcp-sync', 'manual-deploy', 'recovery-inputs', 'scope', 'target'].map(name => '.github/release/' + name + '.mjs')]) {
+      ...['mcp-recovery', 'mcp-sync', 'manual-deploy', 'recovery-inputs', 'scope', 'target', 'ancestry'].map(name => '.github/release/' + name + '.mjs')]) {
       copyFileSync(file, join(cwd, file));
     }
     const result = spawnSync(process.execPath, ['.github/release/mcp-recovery.mjs'], {

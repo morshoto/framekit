@@ -34,25 +34,57 @@ func statement(_ sql: String) -> String {
     }
 }
 
+// This second store models a cooperating provider retaining its own claim.
+// A simultaneous rollback of both stores is deliberately outside the guarantee.
+if !ephemeral {
+    _ = statement("ATTACH DATABASE 'provider.db' AS provider")
+}
 if initialize {
+    if !ephemeral {
+        _ = statement("CREATE TABLE provider.claim (id INTEGER PRIMARY KEY CHECK(id=1), binding TEXT NOT NULL, used INTEGER NOT NULL)")
+        guard statement("INSERT INTO provider.claim VALUES (1, ?, 0)") == "changed" else { stop("blocked") }
+    }
     _ = statement("CREATE TABLE approval (id INTEGER PRIMARY KEY CHECK(id=1), binding TEXT NOT NULL, stage TEXT NOT NULL)")
     guard statement("INSERT INTO approval VALUES (1, ?, 'approved')") == "changed" else { stop("blocked") }
     if command == "approve" { stop("approved") }
 }
 if command == "inspect" {
     if ephemeral { stop("unknown") }
-    let stage = statement("SELECT stage FROM approval WHERE id=1 AND binding=?")
+    let stage = statement("""
+        SELECT stage FROM main.approval a JOIN provider.claim c ON c.binding=a.binding
+        WHERE a.id=1 AND c.id=1 AND a.binding=? AND c.used=(a.stage!='approved')
+        """)
     stop(["approved", "claimed", "acknowledged"].contains(stage) ? stage : "blocked")
 }
-guard command == "run",
-      statement("UPDATE approval SET stage='claimed' WHERE binding=? AND stage='approved'") == "changed"
+guard command == "run" else { stop("blocked") }
+_ = statement("BEGIN IMMEDIATE")
+if !ephemeral {
+    guard statement("UPDATE provider.claim SET used=1 WHERE id=1 AND binding=? AND used=0") == "changed"
+    else { stop("blocked") }
+}
+guard statement("UPDATE approval SET stage='claimed' WHERE binding=? AND stage='approved'") == "changed"
 else { stop("blocked") }
+
+_ = statement("COMMIT")
 
 // The conditional update has committed before this barrier. A client closes
 // its pipe here. Only the separate service can finish already approved work.
 FileHandle.standardOutput.write(Data("claimed\n".utf8))
 if readLine() == nil && mode != "service" { _exit(71) }
 if fault == "before" { _exit(72) }
+// A paused worker may still own handles to unlinked files. This snapshot
+// rejects a replacement already visible at resume, not a later path swap.
+if !ephemeral {
+    for store in ["main", "provider"] {
+        var moved: Int32 = -1
+        guard sqlite3_file_control(db, store, SQLITE_FCNTL_HAS_MOVED, &moved) == SQLITE_OK,
+              moved == 0 else { stop("blocked") }
+    }
+}
+if fault == "swap-after-check" {
+    FileHandle.standardOutput.write(Data("checked\n".utf8))
+    guard readLine() != nil else { stop("blocked") }
+}
 guard let queue = FileHandle(forWritingAtPath: "provider.queue") else { stop("blocked") }
 queue.seekToEndOfFile()
 queue.write(Data((binding + "\n").utf8))

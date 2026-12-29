@@ -1,8 +1,7 @@
 name: Release check
 
 on:
-    push:
-        branches: [main]
+    # Restore the main push trigger only after the linear v0.3.6 release.
     pull_request:
         types: [opened, synchronize, reopened]
 
@@ -92,6 +91,9 @@ jobs:
                     echo "Release $RELEASE_TAG has already been dispatched. Retry it from its Release run."
                     exit 0
                   fi
+                  DISPATCH_INPUTS="$(jq -cn --arg tag "$RELEASE_TAG" --arg sha "$GITHUB_SHA" \
+                    '{release_tag:$tag, expected_sha:$sha, confirm_publish:true, reason:"tagpr"}')" \
+                    node .github/release/target.mjs --validate
                   receipt="$(gh workflow run release.yml --ref main -f release_tag="$RELEASE_TAG" -f confirm_publish=true -f reason=tagpr -f expected_sha="$GITHUB_SHA")"
                   if [[ "$receipt" =~ /actions/runs/([0-9]+)($|[/?]) ]]; then
                     echo "linked_run_id=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"

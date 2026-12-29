@@ -1,10 +1,12 @@
+import { reviewStoryboard } from "./storyboard.js";
+import { headlessOperationsSchema, rationalTimeSchema, timelineIrBindingSchema, timelineIrTextSchema } from "./timeline-input.js";
 import { deliveryInput, deliveryResolver, type DeliveryOptions } from "./delivery-preference.js";
 import { inspectRecord, inspectResume, inspectionOnly, resumeReference, resumeSchema, sameStoredJob } from "./publish-resume.js";
 import { deliveryGuidance, PublishPreflightError, readinessGuidance, withDelivery, type DeliveryGuidance } from "./tools/delivery-guidance.js";
 import { localCapabilities } from "./workflow-capabilities.js";
 import { inspectHandoffHost, freshProjectReadiness, passiveWorkflow, recoveryBlocked } from "./fresh-project-readiness.js";
 import { revisionValueSchema } from "./revision-schema.js";
-import { editorialPolicy, policyFrom, reviewRequest, submissionGuide, observationDiagnosticsSchema, frameReviewSchema, FrameReviews, type ReviewHost } from "./frame-review.js";
+import { editorialPolicy, policyFrom, groupedReview, reviewRequest, submissionGuide, observationDiagnosticsSchema, frameReviewSchema, frameReviewExamples, FrameReviews, type ReviewHost } from "./frame-review.js";
 import { renderMotionSchema, reviewMotion, sourceMotionSchema } from "./motion-review.js";
 import { guidedSchema, prepareGuidedCut, publishProgress } from "./guided-rough-cut.js";
 import { prepareCaptionOperations } from "./caption-conflict.js";
@@ -52,6 +54,7 @@ import {
   type TimelineFrameCapture,
   type TimelineIr,
   type TimelineIrEditOperation,
+  planNarrationOverlays, planSceneExtension, resolveScenes,
 } from "@framekit/runtime";
 import {
   type BackgroundRenderExportProvider,
@@ -102,11 +105,13 @@ import {
   HeadlessEditUncertainError,
   reviewedCutOperations,
   verifyReviewedCutReadback,
+  compareReferenceTreatments, type ReferenceAnalyzer,
   externalEditOperations,
   externalEditPlanDigest,
   verifyExternalEditExportable,
   type HeadlessProjectWorkflow,
   type HeadlessCreativeBriefService,
+  type EditorialMemoryService,
   type HeadlessRoughCutExecutionRequest,
   type HeadlessRoughCutRequest,
 } from "@framekit/headless-application";
@@ -147,6 +152,15 @@ const briefChoiceSchema = z.discriminatedUnion("kind", [
 const creativeBriefSchema = z.object({
   schemaVersion: z.literal(1), id: z.string().min(1), version: z.number().int().positive(),
   purpose: briefChoiceSchema, audience: briefChoiceSchema,
+  direction: z.object({
+    schemaVersion: z.literal(1), intentId: z.string().min(1),
+    deliveryFormat: z.string().min(1).optional(), emotionalArc: z.array(z.string().min(1)).min(1).optional(),
+    scenes: z.array(z.object({
+      sceneId: z.string().min(1), purpose: z.string().min(1), pacing: z.string().min(1).optional(),
+      position: z.enum(["first", "last"]).optional(),
+      minSeconds: z.number().finite().positive().optional(), requires: z.array(z.string().min(1)).optional(),
+    }).strict()).min(1),
+  }).strict().optional(),
   durationSeconds: z.object({ min: z.number().finite(), max: z.number().finite() }).strict(),
   aspectRatio: z.string().min(1), theme: z.string().min(1), visualDirection: z.string().min(1),
   requiredContent: z.array(z.string().min(1)), excludedContent: z.array(z.string().min(1)),
@@ -171,18 +185,6 @@ const timelineReadbackSchema = z.object({
 const contextCursorSchema = z.object({
   revision: revisionValueSchema,
   target: contextTargetSchema.optional(),
-}).strict();
-const rationalTimeSchema = z.object({
-  value: z.string().regex(/^-?\d+$/),
-  timescale: z.string().regex(/^\d+$/).refine((value) => Number(value) > 0),
-});
-const timelineIrTextSchema = z.string().min(1).refine((value) => value.trim().length > 0, {
-  message: "must not be blank",
-});
-const timelineIrBindingSchema = z.object({
-  provider: timelineIrTextSchema,
-  kind: z.enum(["project", "sequence", "resource", "occurrence", "story-element"]),
-  identity: timelineIrTextSchema,
 }).strict();
 const headlessTimelineInputSchema = z.object({
   schemaVersion: z.literal(1),
@@ -321,7 +323,7 @@ const reviewProject = z.string().min(1);
 const roughCutPlanSchema = z.union([
   z.strictObject({
     projectId: reviewProject,
-    sourceMotion: sourceMotionSchema.describe("With projectId, review a registered mediaId at centerSeconds from first video PTS, radiusSeconds up to 1 and expectedRevision. Returns ordered stills and separate local playback availability."),
+    sourceMotion: sourceMotionSchema.describe("Use frameReview positions for broad discovery. With projectId, verify motion on a registered mediaId at centerSeconds from first video PTS, radiusSeconds up to 1 and expectedRevision. Returns ordered stills and separate local playback availability."),
   }),
   z.strictObject({
     projectId: reviewProject,
@@ -1147,9 +1149,11 @@ export interface McpServerOptions extends DeliveryOptions {
     localSampling: "configured" | "unavailable";
     providers: Record<string, { status: string; version: string }>;
   };
+  analyzeReferenceStyle?: ReferenceAnalyzer;
   frameReview?: ReviewHost;
   decodeMotion?: Parameters<typeof reviewMotion>[2];
   headlessBriefs?: HeadlessCreativeBriefService;
+  editorialMemory?: EditorialMemoryService;
   headlessDecisionPlans?: HeadlessDecisionPlanService;
   analysisEvidence?: { index: SemanticMediaIndexStore; artifacts: AnalysisArtifactStore;
     currentProvider(kind: "speech" | "vad" | "audio"): AnalyzerDescriptor | undefined | Promise<AnalyzerDescriptor | undefined> };
@@ -1736,6 +1740,76 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     inputSchema: { projectId: z.string().min(1) },
   }, async ({ projectId }) => sessionResult(() => requireHeadlessProjects().inspect(projectId)));
 
+  const memory = () => {
+    if (!options.editorialMemory) throw new Error("MEMORY_UNAVAILABLE: project memory is not configured");
+    return options.editorialMemory;
+  };
+  const treatmentId = z.string().trim().min(1).max(200);
+  const scope = { ...briefTargetSchema, treatmentId };
+  const expectedDigest = z.string().regex(/^[a-f0-9]{64}$/).describe("Copy digest from the latest memory inspection or plan.");
+  const details = {
+    author: z.string().trim().min(1).max(200), rationale: z.string().trim().min(1).max(2000),
+    references: z.array(z.string().trim().min(1).max(500)).max(100).optional(),
+  };
+  const decision = z.discriminatedUnion("kind", [
+    z.object({ ...details, kind: z.literal("direction"), value: timelineIrTextSchema, origin: z.literal("explicit") }).strict(),
+    z.object({ ...details, kind: z.literal("preference"), key: timelineIrTextSchema, value: timelineIrTextSchema,
+      origin: z.enum(["explicit", "inferred"]) }).strict(),
+    z.object({ ...details, kind: z.literal("shot"), occurrenceId: timelineIrTextSchema, value: z.enum(["select","reject"]),
+      evidenceId: z.string().regex(/^[a-f0-9]{64}$/), origin: z.literal("explicit") }).strict(),
+  ]);
+  registerValidatedTool(server, "headless.memory.inspect", {
+    description: "Inspect local decision history and the selected treatment without running analysis. Omit treatmentId to recover all treatments in this project. History includes superseded and stale records.",
+    inputSchema: { ...briefTargetSchema, treatmentId: treatmentId.optional() },
+  }, async input => sessionResult(() => memory().inspect(input)));
+
+  registerValidatedTool(server, "headless.memory.record", {
+    description: "Record a treatment direction, preference or occurrence choice with rationale. Correct a decision using supersedes. Copy the occurrence and evidenceId from headless.memory.plan. No edit is authorized.",
+    inputSchema: { ...scope, decision, expectedDigest, supersedes: z.string().uuid().optional() },
+  }, async input => sessionResult(() => memory().record(input)));
+
+  registerValidatedTool(server, "headless.memory.forget", {
+    description: "Erase an active decision and its superseded predecessors in one treatment. Preserves the project timeline, approved edits and source analysis.",
+    inputSchema: { ...scope, expectedDigest, decisionId: z.string().uuid() },
+  }, async input => sessionResult(() => memory().forget(input)));
+
+  registerValidatedTool(server, "headless.memory.plan", {
+    description: "Build an advisory shortlist of placed shots for one treatment. Reuse verified project evidence or run the configured visual analyzer. Review conflicts and invalidations. Requires separate edit preview and approval.",
+    inputSchema: scope,
+  }, async input => sessionResult(() => memory().plan(input)));
+
+  const sceneQuery = z.object({
+    role: z.string().min(1).optional(), occurrenceId: z.string().min(1).optional(),
+    at: rationalTimeSchema.optional().describe("Exact timeline time, inclusive start and exclusive end."),
+  }).strict();
+  const sceneTarget = { ...briefTargetSchema, query: sceneQuery };
+  const inspectScenes = async ({ projectId, sequenceId, expectedRevision }: { projectId: string; sequenceId: string; expectedRevision: ContextRevision }) => {
+    const project = await requireHeadlessProjects().open(projectId);
+    if (project.timeline.sequence.id !== sequenceId || !isDeepStrictEqual(project.timeline.revision, expectedRevision)) {
+      throw new Error("SCENE_STALE: inspect the current project and sequence before resolving scenes");
+    }
+    return project;
+  };
+
+  registerValidatedTool(server, "headless.scene.query", {
+    description: "Read narrative annotations for an exact revision. Intersect role, occurrenceId and timeline time. Review all matches, conflicts and stale evidence before choosing one occurrence.",
+    inputSchema: sceneTarget,
+  }, async input => sessionResult(async () => resolveScenes(await inspectScenes(input), input.query)));
+
+  registerValidatedTool(server, "headless.scene.preview", {
+    description: "Preview extending one evidence-backed occurrence in place. Clarify ambiguous results first. Review the exact change and obtain approval before headless.edit.approved-execute.",
+    inputSchema: { ...sceneTarget, extendBy: rationalTimeSchema.describe("Positive additional source duration in seconds.") },
+  }, async input => sessionResult(async () => {
+    const project = await inspectScenes(input);
+    const { selection, operation } = planSceneExtension(project, input.query, input.extendBy);
+    if (!operation) return selection;
+    const preview = await requireHeadlessProjects().previewApprovedEdit(input.projectId, {
+      schemaVersion: 1, expectedRevision: input.expectedRevision, operations: [operation],
+    }, input.sequenceId);
+    if (!isDeepStrictEqual(preview.before, project)) throw new Error("SCENE_STALE: project changed during preview");
+    return { selection, ...preview };
+  }));
+
   registerValidatedTool(server, "headless.brief.create", {
     description: "Create a reviewable creative-brief draft for an exact headless project revision. This does not edit the timeline.",
     inputSchema: { ...briefTargetSchema, brief: creativeBriefSchema },
@@ -1745,6 +1819,59 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     description: "Inspect the current brief, pending review items and registered source coverage for an exact headless project revision.",
     inputSchema: briefTargetSchema,
   }, async (input) => sessionResult(() => requireHeadlessBriefs().inspect(input)));
+
+  registerValidatedTool(server, "headless.brief.plan-scenes", {
+    description: "Propose ordered scene budgets on the project frame grid using the current brief digest. Inspect draft constraints and missing evidence before acceptance. No timeline placement or edit approval.",
+    inputSchema: { ...briefTargetSchema, expectedDigest: z.string().min(1) },
+  }, async (input) => sessionResult(() => requireHeadlessBriefs().planScenes(input)));
+
+  registerValidatedTool(server, "headless.brief.compare-treatments", {
+    description: "Compare calm and social edit plans on an empty timeline using an accepted brief and an authorized local reference. Analyze timing and framing only. Review the chosen edit through headless.edit-json.preview before explicit approval.",
+    inputSchema: { ...briefTargetSchema, expectedDigest: z.string().min(1),
+      reference: z.object({ path: z.string().startsWith("/"), sha256: z.string().regex(/^[a-f0-9]{64}$/),
+        authorized: z.literal(true).describe("Confirm permission to analyze this local reference.") }).strict() },
+  }, async (input, extra) => sessionResult(() => compareReferenceTreatments(requireHeadlessBriefs(),
+    requireHeadlessProjects(), options.analyzeReferenceStyle, input, extra.mcpReq.signal)));
+
+  const narrationRange = { startFrame: z.number().int().nonnegative(), endFrame: z.number().int().positive() };
+  registerValidatedTool(server, "headless.brief.preview-b-roll", {
+    description: "Preview silent B-roll over annotated primary dialogue. Supply half-open sequence frames and exact scene event requirements. Include all protected face or text intervals. Inspect gaps and review placements in motion. No edit or approval token.",
+    inputSchema: { ...briefTargetSchema, expectedDigest: z.string().min(1),
+      narration: z.array(z.object({ ...narrationRange, occurrenceId: timelineIrTextSchema,
+        text: timelineIrTextSchema, requirement: timelineIrTextSchema }).strict()).min(1).max(32),
+      protectedIntervals: z.array(z.object({ ...narrationRange, reason: timelineIrTextSchema }).strict()).max(256) },
+  }, async input => sessionResult(async () => {
+    const projects = requireHeadlessProjects();
+    const briefs = requireHeadlessBriefs();
+    const plan = await briefs.planScenes(input);
+    const project = await projects.inspect(input.projectId);
+    const scenes = resolveScenes(project, {});
+    if (scenes.stale.some(item => item.binding.protected)) throw new Error("SCENE_STALE: review protected scenes");
+    const result = planNarrationOverlays(project.timeline, plan, input.narration, input.protectedIntervals,
+      scenes.matches.filter(scene => scene.protected).map(({ sceneId, start, end }) => ({ sceneId, start, end })));
+    const preview = result.operations.length ? await projects.previewEdit(input.projectId, {
+      schemaVersion: 1, expectedRevision: input.expectedRevision, operations: result.operations,
+    }, input.sequenceId) : undefined;
+    if ((preview && !isDeepStrictEqual(preview.before, project)) || !isDeepStrictEqual(plan, await briefs.planScenes(input))) {
+      throw new Error("STALE_CONTEXT: refresh the brief and project");
+    }
+    return { schemaVersion: 1, binding: plan.binding, planStatus: plan.status, frameDuration: plan.frameDuration,
+      ...result, warnings: preview?.warnings ?? [], reviewRequired: true,
+      notice: "Annotations supply action meaning. Check the source and gaps, then review operations with headless.edit.approved-preview before explicit approval." };
+  }));
+
+  registerValidatedTool(server, "headless.brief.storyboard", {
+    description: "Review actual candidate stills from the current scene plan and identify missing or uncertain shots. Use nextOffset as offset. Images stay under visual-reviews unless agent sharing is enabled. No edit approval.",
+    inputSchema: { ...briefTargetSchema, expectedDigest: z.string().min(1),
+      offset: z.number().int().nonnegative().optional(), limit: z.number().int().min(1).max(8).optional() },
+  }, async (input, extra) => {
+    try {
+      return await reviewStoryboard(requireHeadlessBriefs(), requireHeadlessProjects(), options.frameReview, input, extra.mcpReq.signal);
+    } catch (error) {
+      extra.mcpReq.signal.throwIfAborted();
+      return sessionResult(async () => { throw error; });
+    }
+  });
 
   registerValidatedTool(server, "headless.brief.inspect-timeline-coverage", {
     description: "Inspect exact source-range placement in the accepted headless timeline. This does not verify rendered output, content meaning, visibility, audibility, or native edits.",
@@ -1886,12 +2013,14 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       projectId: z.string().min(1),
       sequenceId: z.string().min(1),
       expectedRevision: revisionValueSchema,
-      operations: z.array(z.unknown()),
+      // SDK v1 negotiates read-only preview with unconstrained array items.
+      // Keep its discovery shape and validate every item before the callback.
+      operations: z.array(z.unknown()).pipe(headlessOperationsSchema),
     },
   }, async ({ projectId, sequenceId, expectedRevision, operations }) => sessionResult(() => requireHeadlessProjects().previewEdit(projectId, {
     schemaVersion: 1,
     expectedRevision,
-    operations: operations as TimelineIrEditOperation[],
+    operations,
   }, sequenceId)));
 
   registerValidatedTool(server, "headless.feedback.preview", {
@@ -1924,22 +2053,30 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       projectId: z.string().min(1),
       sequenceId: z.string().min(1),
       expectedRevision: revisionValueSchema,
-      operations: z.array(z.unknown()).describe("Ordered Timeline IR operations. Check each type with editing.route using timeline.edit and editType."),
+      annotations: z.array(z.object({
+        sceneId: timelineIrTextSchema, occurrenceId: timelineIrTextSchema, role: timelineIrTextSchema,
+        origin: z.enum(["explicit", "inferred", "unknown"]), rationale: timelineIrTextSchema,
+        protected: z.boolean(), evidence: z.array(z.object({
+          ref: timelineIrTextSchema, start: rationalTimeSchema, end: rationalTimeSchema,
+        }).strict()).describe("Observation references and covered source intervals. Empty evidence cannot authorize a scene preview."),
+      }).strict()).optional().describe("Replace all project scene annotations with operations set to []. Use [] to clear annotations. Review provenance before approval."),
+      operations: headlessOperationsSchema,
     },
-  }, async ({ projectId, sequenceId, expectedRevision, operations }) => sessionResult(() => requireHeadlessProjects().previewApprovedEdit(projectId, {
+  }, async ({ projectId, sequenceId, expectedRevision, operations, annotations }) => sessionResult(() => requireHeadlessProjects().previewApprovedEdit(projectId, {
     schemaVersion: 1,
     expectedRevision,
-    operations: operations as TimelineIrEditOperation[],
+    ...(annotations ? { annotations } : {}),
+    operations,
   }, sequenceId)));
 
   registerValidatedTool(server, "headless.edit.approved-execute", {
     description: "Persist the exact headless.edit.approved-preview after explicit approval. After success call headless.project.inspect to verify the new revision and keep undoId. For decision plans use the matching decision execution tool.",
-    inputSchema: {
+    inputSchema: z.strictObject({
       projectId: z.string().min(1),
       sequenceId: z.string().min(1),
       previewToken: z.string().min(1).describe("Single-use token from headless.edit.approved-preview in this server process. Preview again after ten minutes, restart or failure."),
       approved: z.literal(true).describe("Only after the user approves this exact preview."),
-    },
+    }),
   }, async ({ projectId, sequenceId, previewToken }) => sessionResult(async () => {
     try {
       const edit = await requireHeadlessProjects().executeApprovedEdit(projectId, sequenceId, previewToken);
@@ -1957,12 +2094,12 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       projectId: z.string().min(1),
       sequenceId: z.string().min(1),
       expectedRevision: revisionValueSchema,
-      operations: z.array(z.unknown()),
+      operations: headlessOperationsSchema,
     },
   }, async ({ projectId, sequenceId, expectedRevision, operations }) => sessionResult(() => requireHeadlessProjects().executeEdit(projectId, {
     schemaVersion: 1,
     expectedRevision,
-    operations: operations as TimelineIrEditOperation[],
+    operations,
   }, sequenceId)));
 
   registerValidatedTool(server, "headless.edit.undo", {
@@ -2052,7 +2189,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     projectId: z.string().min(1),
     sequenceId: z.string().min(1),
     plan: roughCutExecutionPlanSchema.describe("Copy the entire plan including diagnostics. Omit planDigest and approval from preview."),
-    operations: z.array(z.unknown()).optional().describe("Ordered Timeline IR edit operations included in the preview and bound into planDigest."),
+    operations: headlessOperationsSchema.optional(),
     sourceAudioPolicy: z.literal("preserve-and-mix").optional().describe("Retain source audio and mix registered audio/music occurrences using their configured gain."),
     render: headlessRenderParametersSchema.describe("Copy outputIntent.render for replay. Use outputIntent.fcpxml for optional editable XML."),
     fcpxml: z.object({
@@ -2086,7 +2223,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   }>();
   const reviews = new Map<string, { request: HeadlessRoughCutRequest; targetLibraryPath?: string }>();
   registerValidatedTool(server, "headless.rough-cut.preview", {
-    description: "Start with guided for a brief and authorized footage. Use sources={projectId,expectedRevision,queries} for indexed project footage or an array of authorized local paths. Creates a fresh local project after source selection. Supply actions in brief order for timed visual selection. Check analysis, missingActions and actionCoverage. Unverified whole clips do not establish action coverage. Review all shots, warnings, storyboard pages and outputs before approval. Choose exactly one mode. Send guided, storyboardCursor alone, reviewProposal with render, or projectId, sequenceId, the complete returned plan and render. Omit fcpxml for video alone. Changes require fresh preview and approval.",
+    description: "Start with guided for a brief and authorized footage. Use sources={projectId,expectedRevision,queries} for indexed project footage or an array of authorized local paths. Creates a fresh local project after source selection. Supply actions in brief order for timed visual selection. Use the top-level compactReview once across sources when available. Check analysis, missingActions and actionCoverage. Unverified whole clips do not establish action coverage. Review all shots, warnings, storyboard pages and outputs before approval. Choose exactly one mode. Send guided, storyboardCursor alone, reviewProposal with render, or projectId, sequenceId, the complete returned plan and render. Omit fcpxml for video alone. Changes require fresh preview and approval.",
     modeKeys: ["guided", "storyboardCursor", "reviewProposal", "plan"],
     inputSchema: z.union([z.object({ guided: guidedSchema.describe("Use explicit actions with targetSeconds, maxShots, optionalActions and excludedLabels to select supported visual ranges. Review durationMet and omittedActions before approval.") }).strict(), headlessRoughCutRequestSchema,
       headlessRoughCutRequestSchema.pick({ render: true, fcpxml: true }).extend({ reviewProposal: z.uuid() }).strict(),
@@ -2128,7 +2265,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
         Object.assign(preview, {
           projectId: request.projectId, sequenceId: request.sequenceId,
           ...("selection" in prepared ? prepared.selection : {}),
-          ...("analysis" in prepared ? { analysis: prepared.analysis, verifiedContent: prepared.verifiedContent, missingActions: prepared.missingActions } : {}),
+          ...("analysis" in prepared ? { compactReview: prepared.compactReview, analysis: prepared.analysis, verifiedContent: prepared.verifiedContent, missingActions: prepared.missingActions } : {}),
           ...("discovery" in prepared ? { discovery: prepared.discovery } : {}),
           progress: `Review ${preview.plan.shots.length} shots and both outputs. No edits applied.`,
           next: { tool: "headless.rough-cut.execute", arguments: { planDigest: preview.planDigest },
@@ -3411,13 +3548,10 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   });
 
   registerValidatedTool(server, "rough-cut.plan", {
-    description: "Choose indexed search, projectId with visualReview for semantic labels, or projectId with frameReview for source images. Start with indexOnly=true, request up to 12 distinct positions per source, inspect images. " + submissionGuide + " Stop paging when nextCursor is absent or repeats. Signal analysis does not establish semantic labels. Repeat the original targetSeconds when submitting an observation. Replan and preview reviewProposal before approval.",
+    description: "Choose indexed search, projectId with visualReview for semantic labels, or projectId with frameReview for source images. Use compactReview once across sources or indexOnly=true with additionalMediaIds. For known times skip the index. Batch up to 12 distinct positions per source instead of repeating targetSeconds calls. Inspect images. " + submissionGuide + " Stop paging when nextCursor is absent or repeats. Signal analysis does not establish semantic labels. Repeat the original targetSeconds when submitting an observation. Replan and preview reviewProposal before approval.",
     modeKeys: ["frameReview", "visualReview", "sourceMotion"],
     inputSchema: roughCutPlanSchema.meta({ examples: [
-      { projectId: "coffee", frameReview: { mediaId: "camera-1", actions: ["grind", "pour"],
-        expectedRevision: { id: "registered", sequence: 1, timestamp: "2026-01-01T00:00:00Z" }, indexOnly: true } },
-      { projectId: "coffee", frameReview: { mediaId: "camera-1", actions: ["grind", "pour"],
-        expectedRevision: { id: "registered", sequence: 1, timestamp: "2026-01-01T00:00:00Z" }, targetSeconds: 2.5 } },
+      ...frameReviewExamples,
       { projectId: "coffee", visualReview: { mediaIds: ["camera-1"], actions: ["pour"], targetSeconds: 5, maxShots: 1, excludedLabels: ["reset"] } },
     ] }),
   }, async (request, extra) => {
@@ -3469,7 +3603,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
         return [{ mediaId, ...reviewRequest({ projectId, mediaId, expectedRevision: timeline.revision }, visualReview.actions,
           Object.values(policy).some(value => value !== undefined) ? policy : undefined, visualReview.mediaIds) }];
       }) : [];
-      return localReviews.length ? { ...result, localReviews } : result;
+      return localReviews.length ? { ...result, ...groupedReview(localReviews), localReviews } : result;
     });
     const { projectId, ...planRequest } = request;
     if (!projectId) return jsonResult(await runtime.planRoughCut(planRequest));

@@ -3909,6 +3909,24 @@
       "network": "none"
     },
     {
+      "path": "tests/tooling/benchmarks/first-light-two.test.ts",
+      "owner": "scripts/benchmarks",
+      "reviewed": true,
+      "tags": [
+        "integration",
+        "fixture-e2e"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "scripts/benchmarks"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/tooling/benchmarks/first-light.test.ts",
       "owner": "scripts/benchmarks",
       "reviewed": true,
@@ -3960,6 +3978,24 @@
         }
       ],
       "network": "none"
+    },
+    {
+      "path": "tests/tooling/ci/actions-health.test.mjs",
+      "tags": [
+        "documentation",
+        "unit"
+      ],
+      "owner": "scripts/ci",
+      "reviewed": true,
+      "evidence": "fixture",
+      "dependsOn": [
+        "scripts"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none",
+      "requires": []
     },
     {
       "path": "tests/tooling/ci/assign-efficiency.test.mjs",
@@ -4150,6 +4186,25 @@
       "path": "tests/tooling/ci/golden-corpus-ci.test.ts",
       "owner": "scripts",
       "tags": [
+        "fixture-e2e",
+        "integration"
+      ],
+      "requires": [],
+      "reviewed": true,
+      "evidence": "static",
+      "dependsOn": [
+        "scripts"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
+      "path": "tests/tooling/ci/isolated-release.test.mjs",
+      "owner": "scripts",
+      "tags": [
+        "fast-integration",
         "fixture-e2e",
         "integration"
       ],

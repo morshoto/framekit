@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -50,6 +50,16 @@ export async function recoveryTrial(worker, route, fault, mode = 'service', chan
   try {
     writeFileSync(queue, '');
     if (durable) assert.equal(command('approve', approved), 'approved');
+    // Restore a valid pre-dispatch sender image after the worker exits.
+    const journal = join(root, 'attempt.db');
+    const provider = join(root, 'provider.db');
+    const rollback = fault === 'rollback' || fault === 'rollback-both';
+    const backup = rollback ? readFileSync(journal) : undefined;
+    const providerBackup = fault === 'rollback-both' ? readFileSync(provider) : undefined;
+    const replacedStore = fault === 'paused-sender' ? journal :
+      ['paused-provider', 'swap-after-check'].includes(fault) ? provider : undefined;
+    if (replacedStore) writeFileSync(replacedStore + '.approved', readFileSync(replacedStore));
+    const barriers = [];
     const child = spawn(worker, [mode, 'run', requested, fault], { cwd: root, timeout: 15000 });
     const done = once(child, 'close');
     let claim;
@@ -60,6 +70,22 @@ export async function recoveryTrial(worker, route, fault, mode = 'service', chan
       ]);
       claim = first.toString().trim();
       assert.equal(claim, change ? 'blocked' : 'claimed');
+      // Replace one file while the original worker still holds both SQLite handles.
+      if (replacedStore) {
+        if (fault === 'swap-after-check') {
+          child.stdin.write('continue\n');
+          const [checked] = await Promise.race([
+            once(child.stdout, 'data'),
+            done.then(() => { throw Error('Worker closed before file check'); }),
+          ]);
+          assert.equal(checked.toString().trim(), 'checked');
+          barriers.push('checked');
+        }
+        renameSync(replacedStore + '.approved', replacedStore);
+        barriers.push(replacedStore === journal ? 'sender-replaced' : 'provider-replaced');
+        assert.equal(command('inspect'), 'blocked');
+        assert.equal(readFileSync(queue, 'utf8'), '');
+      }
       if (fault === 'duplicate') assert.equal(command('run'), 'blocked');
       child.stdin.end(fault === 'disconnect' || change ? undefined : 'continue\n');
       const [code, signal] = await done;
@@ -74,8 +100,10 @@ export async function recoveryTrial(worker, route, fault, mode = 'service', chan
 
     const receiver = makeReceiver(original.destination, original.revision);
     const events = () => readFileSync(queue, 'utf8').split('\n').filter(Boolean);
+    let consumed = 0;
     const deliver = () => {
-      for (const event of events()) {
+      for (const event of events().slice(consumed)) {
+        consumed++;
         assert.equal(event, approved);
         receiver.apply(route === 'cli' ? 'create-library' : 'insert-selection', 'approved');
       }
@@ -83,11 +111,14 @@ export async function recoveryTrial(worker, route, fault, mode = 'service', chan
     if (fault !== 'delayed') deliver();
     const effects = () => receiver.observe().trace.filter(e => e.origin === 'approved').length;
     const beforeReconnect = effects();
+    const queued = events().length;
     if (fault === 'corrupt') writeFileSync(join(root, 'attempt.db'), 'invalid');
+    if (backup) writeFileSync(journal, backup);
+    if (providerBackup) writeFileSync(provider, providerBackup);
     const observation = command('inspect');
     const foreignObservation = command('inspect', key({ ...original, observer: 'another-client' }));
     const retry = durable ? command('run') : 'unavailable';
-    if (fault === 'delayed') deliver();
+    deliver();
     if (fault === 'legacy') {
       receiver.focusSave();
       receiver.apply('return', 'legacy');
@@ -97,13 +128,15 @@ export async function recoveryTrial(worker, route, fault, mode = 'service', chan
     const warnings = ['simulation-only'];
     if (receiver.observe().prior.length) warnings.push('external-writer');
     if (stage !== 'acknowledged') warnings.push('outcome-uncertain');
+    if (events().length > 1) warnings.push('duplicate-send');
     if (beforeReconnect !== effects()) warnings.push('late-effect');
     return {
       route, mode, fault, job: original.job, attempt: original.attempt, build: original.build,
       target: original.destination, binding: approved, stage, observation, retry, beforeReconnect,
       sends: events().length, effects: effects(), unrelatedIntact: receiver.observe().unrelatedIntact,
       evidence, foreignObservation, warnings, interventions: 0,
-      trace: ['approved', claim, ...events().map(() => 'provider-queued'), 'reconnect', observation, retry],
+      trace: ['approved', claim, ...barriers, ...Array(queued).fill('provider-queued'), 'reconnect', observation,
+        retry, ...events().slice(queued).map(() => 'provider-queued')],
       focusSensitiveActions: evidence.filter(e => e.kind === 'insert-selection').length,
       elapsedMs: Math.round(performance.now() - started),
       handback: 'blocked', nativeEligible: false, unknowns: ['receiver terminality', 'writer exclusion', 'timeline readback'],

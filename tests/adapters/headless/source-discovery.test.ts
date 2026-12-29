@@ -7,7 +7,7 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
-import { discoverSourceIntervals } from "../../../adapters/headless/typescript/src/index.js";
+import { analyzeReferenceStyle, discoverSourceIntervals } from "../../../adapters/headless/typescript/src/index.js";
 
 async function fixture(t: TestContext, input: string, ...filters: string[]) {
   const directory = await mkdtemp(join(tmpdir(), "source-discovery-"));
@@ -538,4 +538,50 @@ test("streaming scout bounds dense changes and rejects incomplete or excess pixe
   async function* bytes(size: number) { yield Buffer.alloc(size); }
   await assert.rejects(selectRepresentatives(bytes(2 * scoutBytes - 1), [0, 1], 2, 480), /incomplete scout/);
   await assert.rejects(selectRepresentatives(bytes(2 * scoutBytes + 1), [0, 1], 2, 480), /excess scout/);
+});
+
+test("storyboard sampling requires a complete presentation inside the half-open source range", async t => {
+  const source = await fixture(t, "testsrc2=s=96x64:r=10:d=2", "-bf", "0", "-vf",
+    "select='lt(n,10)+not(mod(n,2))',setpts=PTS+2/TB", "-fps_mode", "vfr");
+  const sample = (start: number, end: number) => discoverSourceIntervals(source, { targetRange: { start, end }, visualCommand: "" });
+  const result = await sample(1.01, 1.4);
+  const { timebase, startPts } = result.metadata;
+  assert.ok(startPts > 0);
+  assert.deepEqual(result.frames.map(f => [f.start, f.end].map(tick => tick * Number(timebase.value) / Number(timebase.timescale))), [[1.2, 1.4]]);
+  await assert.rejects(sample(1.01, 1.3999999999999997), /INVALID_TARGET/);
+  await assert.rejects(sample(0.11, 0.19), /INVALID_TARGET/);
+  await assert.rejects(sample(2, 3), /INVALID_TARGET/);
+});
+
+test("storyboard source ranges account for audio preceding video", async t => {
+  const source = await fixture(t, hold, "-f", "lavfi", "-i", "anullsrc=d=3", "-vf", "setpts=PTS+1/TB", "-bf", "0", "-fps_mode", "vfr");
+  const sample = (start: number, end: number) => discoverSourceIntervals(source, { targetRange: { start, end }, visualCommand: "" });
+  await assert.rejects(sample(0, 1), /INVALID_TARGET/);
+  const result = await sample(1, 1.1);
+  assert.equal(result.frames[0]?.start, 0);
+});
+
+test("reference rhythm separates slow and fast cuts and reports uncertain framing", async t => {
+  const reference = (period: number) => fixture(t, "color=black:s=96x64:r=20:d=4", "-vf",
+    `drawbox=color=white:t=fill:enable='lt(mod(t,${period * 2}),${period})',drawbox=x=6:y=8:w=18:h=48:color=red:t=fill`);
+  const slow = await analyzeReferenceStyle(await reference(2));
+  const fast = await analyzeReferenceStyle(await reference(0.5));
+  assert.deepEqual(slow.shotSeconds, [2, 2]);
+  assert.deepEqual(fast.shotSeconds, Array(8).fill(0.5));
+  assert.equal(slow.medianSeconds, 2);
+  assert.equal(fast.medianSeconds, 0.5);
+  assert.ok(fast.cutsPerMinute > slow.cutsPerMinute);
+  assert.equal(slow.framing.left, 40);
+  assert.match(slow.uncertainty.join(" "), /flash/i);
+  assert.equal(JSON.stringify(fast).includes("source.mp4"), false);
+});
+
+test("reference rhythm reports an uninterrupted hold and rejects changed bytes", async t => {
+  const source = await fixture(t, hold);
+  const profile = await analyzeReferenceStyle(source);
+  assert.equal(profile.framing.unknown, 20);
+  assert.equal(profile.cutsPerMinute, 0);
+  assert.match(profile.uncertainty.join(" "), /no cut/i);
+  await writeFile(source.source, "changed");
+  await assert.rejects(analyzeReferenceStyle(source), /CHANGED|MISMATCH/i);
 });
