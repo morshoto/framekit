@@ -1377,3 +1377,37 @@ test("observation trace accounts for failed attempts without echoing untrusted e
   assert.equal(result.shots.length, 0);
   await attempt({ observation });
 });
+
+test("observation trace separates explicit editor choices from recommendations", async t => {
+  const { review, base } = await fresh(t);
+  const page = await review({});
+  const frame = page.frames[0];
+  assert.deepEqual(frame.observationFields, { frameId: frame.id, pageId: page.pageId,
+    sourceDigest: page.sourceDigest, start: frame.start, end: frame.end });
+  const result = await review({ observation: { ...frame.observationFields,
+    kind: "interpretation", label: "pour", confidence: 0.7 } });
+  const [recommendation] = result.observationTrace;
+  assert.equal(recommendation.disposition, "selected");
+  assert.equal(result.agentDecisions, undefined);
+  const choice = { id: recommendation.id, disposition: "rejected", reason: "Prefer the wider take" };
+  const replan = (agentDecisions: object[]) => review({ replan: true, scopeMediaIds: [base.mediaId], agentDecisions });
+  const replay = await replan([choice]);
+  assert.deepEqual(replay.observationTrace, result.observationTrace);
+  assert.deepEqual(replay.agentDecisions, [{ ...choice, origin: "agent" }]);
+  assert.deepEqual(replay.missingActions, ["serve"]);
+  await assert.rejects(replan([choice, choice]), /INVALID/);
+  await assert.rejects(replan([{ ...choice, id: "sha256:" + "0".repeat(64) }]), /INVALID/);
+  await assert.rejects(replan([{ ...choice, reason: " " }]), /INVALID/);
+  const { results } = await review({ positions: [{ targetSeconds: 30.05 }], supportsImages: false });
+  assert.equal(results[0].observationFields.frameId, results[0].id);
+  assert.equal(results[0].observationFields.targetSeconds, 30.05);
+  const unknown = await review({ observations: [{ ...results[0].observationFields, kind: "unknown", confidence: null }] });
+  assert.equal(unknown.shots.length, 0);
+  assert.deepEqual(unknown.missingActions, base.actions);
+  await assert.rejects(review({ batchId: unknown.batchId, replan: true,
+    agentDecisions: [{ ...choice, id: unknown.decisions[0].id, disposition: "selected" }] }), /INVALID/);
+  const pending = { id: unknown.decisions[0].id, disposition: "unresolved", reason: "No images available" };
+  const report = await review({ batchId: unknown.batchId, replan: true, agentDecisions: [pending] });
+  assert.deepEqual(report.agentDecisions, [{ ...pending, origin: "agent" }]);
+  assert.equal(report.shots.length, 0);
+});
