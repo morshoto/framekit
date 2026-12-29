@@ -323,7 +323,7 @@ const reviewProject = z.string().min(1);
 const roughCutPlanSchema = z.union([
   z.strictObject({
     projectId: reviewProject,
-    sourceMotion: sourceMotionSchema.describe("With projectId, review a registered mediaId at centerSeconds from first video PTS, radiusSeconds up to 1 and expectedRevision. Returns ordered stills and separate local playback availability."),
+    sourceMotion: sourceMotionSchema.describe("Use frameReview positions for broad discovery. With projectId, verify motion on a registered mediaId at centerSeconds from first video PTS, radiusSeconds up to 1 and expectedRevision. Returns ordered stills and separate local playback availability."),
   }),
   z.strictObject({
     projectId: reviewProject,
