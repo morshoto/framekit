@@ -170,3 +170,32 @@ test("observation accounting requires complete source-bound receipts per dispatc
   assert.deepEqual(auditObservationTrace([good, { ...good, r: undefined }, { ...good, r: { isError: true } }]),
     { explained: 1, submitted: 3, pass: false });
 });
+
+test("selected traces require the submitted interpretation and source interval in the shot", async () => {
+  const { auditObservationTrace } = await import("../../../scripts/benchmarks/ai-editing/observation-trace.mjs");
+  const revision = { id: "r", sequence: 1, timestamp: "t" };
+  const mediaId = "video";
+  const observation = { frameId: "sha256:" + source, pageId: "sha256:" + "b".repeat(64),
+    sourceDigest: source, start: 2, end: 3, kind: "interpretation", label: "move", confidence: 0.8 };
+  const id = "sha256:" + planDigest([observation.pageId, observation.frameId]);
+  const evidence = { frameId: observation.frameId, mediaId, sourceDigest: source };
+  const timebase = { value: "1", timescale: "30" };
+  const shot = { ...observation, mediaId, revision, timebase };
+  const audit = (change, shotOrder = 1) => {
+    const receipt = { revision, mediaId, sourceDigest: source, missingActions: [],
+      decisions: [{ ...evidence, id, validation: "accepted", decision: "selected", nextAction: "Review timing" }],
+      observationTrace: [{ id, origin: "planner", reason: "selected", disposition: "selected", shotOrder,
+        source: { ...evidence, status: "bound", start: 2, end: 3, timebase } }],
+      shots: [{ observation: { ...shot, ...change } }] };
+    return auditObservationTrace([{ name: "rough-cut.plan",
+      args: { projectId: "p", frameReview: { expectedRevision: revision, mediaId, observation } },
+      r: { content: [{ type: "text", text: JSON.stringify(receipt) }] } }]);
+  };
+  assert.deepEqual(audit({}), { explained: 1, submitted: 1, pass: true });
+  const failed = { explained: 0, submitted: 1, pass: false };
+  for (const change of [{ end: 4 }, { start: undefined }, { label: "hold" }, { kind: "unknown" },
+    { confidence: 0 }, { timebase: { ...timebase, timescale: "60" } }, { revision: { ...revision, sequence: 2 } }]) {
+    assert.deepEqual(audit(change), failed, JSON.stringify(change));
+  }
+  assert.deepEqual(audit({}, "1"), failed);
+});
