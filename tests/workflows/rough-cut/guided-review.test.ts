@@ -763,6 +763,7 @@ test("source motion follows moving footage without edits or automatic sharing", 
   assert.deepEqual(result.revision, expectedRevision);
   assert.ok(result.sourceDigest);
   assert.equal(result.sequence, "sampled-stills");
+  assert.match(result.nextAction, /frameReview.*positions.*12.*sourceMotion.*entire.*playback/);
   assert.equal(result.playback.status, "local");
   assert.deepEqual(result.images, []);
   assert.ok(result.samples.some((item: any) => item.side === "after"));
@@ -924,7 +925,7 @@ test("one compact index covers five registered sources with independent position
     await promisify(execFile)("ffmpeg", ["-v", "error", "-i", source, "-c", "copy", "-metadata", "title=" + i, file]);
     sources.push(file);
   }
-  const { projectId, analysis, plan } = await call("headless.rough-cut.preview", { guided: {
+  const { projectId, analysis, plan, compactReview } = await call("headless.rough-cut.preview", { guided: {
     name: "Five", brief: "pour", sources, fps: 10, width: 96, height: 64,
     videoPath: join(dir, "five.mp4"), xmlPath: join(dir, "five.fcpxml"),
   } });
@@ -933,7 +934,14 @@ test("one compact index covers five registered sources with independent position
   const review = (input: Record<string, unknown>) => call("rough-cut.plan", { projectId,
     frameReview: { expectedRevision: plan.revision, actions: ["pour"], mediaId: ids[0], ...input } });
   const additionalMediaIds = ids.slice(1);
-  const result = await review({ indexOnly: true, additionalMediaIds });
+  assert.deepEqual(compactReview.arguments, { projectId, frameReview: {
+    expectedRevision: plan.revision, actions: ["pour"], mediaId: ids[0], additionalMediaIds, indexOnly: true,
+  } });
+  const registered = await call("rough-cut.plan", { projectId, visualReview: { mediaIds: ids, actions: ["pour"], maxShots: 2 } });
+  assert.deepEqual(registered.compactReview.arguments.frameReview, {
+    ...compactReview.arguments.frameReview, scopeMediaIds: ids, policy: { maxShots: 2 },
+  });
+  const result = await call(compactReview.tool, compactReview.arguments);
   assert.deepEqual(result.images, []);
   assert.ok(Buffer.byteLength(JSON.stringify(result)) <= 128 * 1024);
   assert.deepEqual(result.sources.map((row: { mediaId: string }) => row.mediaId), ids);
@@ -1414,4 +1422,23 @@ test("observation trace separates explicit editor choices from recommendations",
   const report = await review({ batchId: unknown.batchId, replan: true, agentDecisions: [pending] });
   assert.deepEqual(report.agentDecisions, [{ ...pending, origin: "agent" }]);
   assert.equal(report.shots.length, 0);
+});
+
+test("installed discovery shows how to batch exact seeks from the first image", async t => {
+  const { client, review } = await fresh(t);
+  const tool = (await client.listTools()).tools.find(item => item.name === "rough-cut.plan")!;
+  const examples = tool.inputSchema.examples as { frameReview?: { positions?: { targetSeconds: number }[] } }[];
+  const positions = examples.find(item => item.frameReview?.positions)?.frameReview?.positions;
+  assert.ok(positions && positions.length > 1);
+  const single = await review(positions[0]);
+  assert.match(single.nextAction, /positions.*targetSeconds.*12/);
+  const batch = await review({ positions });
+  assert.deepEqual(batch.results.map((row: any) => row.seek), positions);
+  assert.equal(batch.images.length, positions.length);
+  for (const [i, position] of positions.entries()) {
+    const expected = i === 0 ? single : await review(position);
+    assert.equal(batch.results[i].id, expected.frames[0].id);
+    assert.equal(batch.results[i].imageIndex, i);
+    assert.deepEqual(batch.images[i], expected.images[0]);
+  }
 });
