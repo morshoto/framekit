@@ -55,9 +55,9 @@ export FRAMEKIT_FINAL_CUT_NATIVE_WRITES=0
 export FRAMEKIT_AUTO_CONNECT=0
 
 native_changes="$(node scripts/staged-native-changes.mjs)"
-total_steps=5
+total_steps=6
 if [[ "$native_changes" == "true" && "$(uname -s)" == "Darwin" ]]; then
-  total_steps=7
+  total_steps=8
 fi
 
 docs_changes=false
@@ -141,6 +141,7 @@ run_step() {
 }
 
 run_step "git configuration" node scripts/check-git-config.mjs
+run_step "format staged TypeScript" pnpm run format:staged
 run_step "sanitize staged content" node scripts/check-staged-content.mjs
 if [[ "$docs_changes" == "true" ]]; then
   run_step "Docs component structure" node scripts/check-docs.mjs --staged-components

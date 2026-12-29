@@ -3075,6 +3075,9 @@
   },
   "recordedAtCommit": "37a92fa1",
   "addedTestNames": {
+    "tests/integration/git-hooks.test.ts": [
+      "'Prettier rejects unformatted changes and preserves unstaged edits'"
+    ],
     "tests/integration/package-distribution.test.ts": [
       "\"release parity requires three installed semantic paths and separate blind QA\"",
       "\"isolated npm consumer qualifies GUI overrides and discovers silent video without optional providers\"",
@@ -3246,6 +3249,7 @@
       "'package branch baselines retain unmeasured packages and reject invalid counters'"
     ],
     "tests/documentation/ci-workflow.test.mjs": [
+      "'lint checks the PR merge against its first parent'",
       "'deterministic PR coverage reports package branches even when tests fail'",
       "'milestone warnings compare releases numerically and ignore unknown milestones'",
       "'milestone warnings create, update, resolve and avoid duplicate comments'",

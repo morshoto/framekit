@@ -55,6 +55,14 @@ pnpm run check:boundaries
 pnpm run check:docs
 ```
 
+The hook runs Prettier on staged TypeScript and TSX files before validation.
+It formats each whole file and keeps unstaged edits out of the commit.
+Run `pnpm run format:check` to check tracked changes against HEAD, or pass a
+base revision to compare against it. GitHub checks files changed by the PR.
+Use `pnpm exec prettier --write <file>` for one file or `pnpm run format`
+for all TypeScript sources. In VS Code, select Prettier as the TypeScript
+formatter and enable Format on Save to use the same project settings.
+
 The test and native evidence levels are described in [Testing](./testing.md).
 Repository responsibilities and dependency direction are described in
 [Architecture](./architecture.md).
