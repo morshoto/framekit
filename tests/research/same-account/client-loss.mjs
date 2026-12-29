@@ -56,10 +56,10 @@ export async function recoveryTrial(worker, route, fault, mode = 'service', chan
     const rollback = fault === 'rollback' || fault === 'rollback-both';
     const backup = rollback ? readFileSync(journal) : undefined;
     const providerBackup = fault === 'rollback-both' ? readFileSync(provider) : undefined;
-    if (fault === 'paused-sender' || fault === 'paused-provider') {
-      const path = fault === 'paused-sender' ? journal : provider;
-      writeFileSync(path + '.approved', readFileSync(path));
-    }
+    const replacedStore = fault === 'paused-sender' ? journal :
+      ['paused-provider', 'swap-after-check'].includes(fault) ? provider : undefined;
+    if (replacedStore) writeFileSync(replacedStore + '.approved', readFileSync(replacedStore));
+    const barriers = [];
     const child = spawn(worker, [mode, 'run', requested, fault], { cwd: root, timeout: 15000 });
     const done = once(child, 'close');
     let claim;
@@ -71,10 +71,20 @@ export async function recoveryTrial(worker, route, fault, mode = 'service', chan
       claim = first.toString().trim();
       assert.equal(claim, change ? 'blocked' : 'claimed');
       // Replace one file while the original worker still holds both SQLite handles.
-      if (fault === 'paused-sender' || fault === 'paused-provider') {
-        const path = fault === 'paused-sender' ? journal : provider;
-        renameSync(path + '.approved', path);
+      if (replacedStore) {
+        if (fault === 'swap-after-check') {
+          child.stdin.write('continue\n');
+          const [checked] = await Promise.race([
+            once(child.stdout, 'data'),
+            done.then(() => { throw Error('Worker closed before file check'); }),
+          ]);
+          assert.equal(checked.toString().trim(), 'checked');
+          barriers.push('checked');
+        }
+        renameSync(replacedStore + '.approved', replacedStore);
+        barriers.push(replacedStore === journal ? 'sender-replaced' : 'provider-replaced');
         assert.equal(command('inspect'), 'blocked');
+        assert.equal(readFileSync(queue, 'utf8'), '');
       }
       if (fault === 'duplicate') assert.equal(command('run'), 'blocked');
       child.stdin.end(fault === 'disconnect' || change ? undefined : 'continue\n');
@@ -125,7 +135,7 @@ export async function recoveryTrial(worker, route, fault, mode = 'service', chan
       target: original.destination, binding: approved, stage, observation, retry, beforeReconnect,
       sends: events().length, effects: effects(), unrelatedIntact: receiver.observe().unrelatedIntact,
       evidence, foreignObservation, warnings, interventions: 0,
-      trace: ['approved', claim, ...Array(queued).fill('provider-queued'), 'reconnect', observation,
+      trace: ['approved', claim, ...barriers, ...Array(queued).fill('provider-queued'), 'reconnect', observation,
         retry, ...events().slice(queued).map(() => 'provider-queued')],
       focusSensitiveActions: evidence.filter(e => e.kind === 'insert-selection').length,
       elapsedMs: Math.round(performance.now() - started),

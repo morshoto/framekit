@@ -81,6 +81,10 @@ if !ephemeral {
               moved == 0 else { stop("blocked") }
     }
 }
+if fault == "swap-after-check" {
+    FileHandle.standardOutput.write(Data("checked\n".utf8))
+    guard readLine() != nil else { stop("blocked") }
+}
 guard let queue = FileHandle(forWritingAtPath: "provider.queue") else { stop("blocked") }
 queue.seekToEndOfFile()
 queue.write(Data((binding + "\n").utf8))
