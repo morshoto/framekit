@@ -1,3 +1,4 @@
+import { isolatedTag, verifyAncestry } from './ancestry.mjs';
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -150,6 +151,10 @@ function operations(tag, sha, version, state) {
       let { object } = api('git/ref/tags/' + name);
       if (object.type === 'tag') ({ object } = api('git/tags/' + object.sha));
       if (object.type !== 'commit' || object.sha !== sha) return undefined;
+      if (name === isolatedTag) {
+        verifyAncestry(name, sha);
+        return sha;
+      }
       const comparison = api('compare/' + sha + '...main?per_page=1');
       return comparison.merge_base_commit.sha === sha ? sha : undefined;
     },

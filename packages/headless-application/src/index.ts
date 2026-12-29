@@ -7,3 +7,4 @@ export { getTelemetryConsentStatus, setTelemetryPreference, TELEMETRY_CONSENT_PO
 export { reviewedCutOperations, verifyReviewedCutReadback } from "./headless-decision-cut.js";
 export { planReviewFeedback, type ReviewFeedback } from "./review-feedback.js";
 export * from "./editorial-memory.js";
+export * from "./reference-comparison.js";
