@@ -37,7 +37,7 @@ const active = { ...valid, mode:'publish-npm', confirm_publish:true, reason:'Res
 const target = { id:32, tag:valid.release_tag, sha:valid.expected_sha, scope:'artifact-only',
   release:{draft:false,assets:[]} };
 const run = {id:66, event:'workflow_dispatch', head_branch:'main', path:'.github/workflows/release.yml',
-  display_title:'Recovery publish-npm v0.3.3 caller 42',status:'completed',conclusion:'success'};
+  display_title:'Recovery publish-npm v0.3.3 caller 42 sha ' + valid.expected_sha,status:'completed',conclusion:'success'};
 function request(input, states, outputs = {}) {
   const calls = [];
   const result = delegate(input, ref, valid.expected_sha, '42', {
@@ -53,7 +53,7 @@ test('manual recovery waits for one identified run, with no replay on uncertain 
   assert.deepEqual(ok.calls,[{ref:'main',inputs:{...active,caller_run_id:'42'}}]);
   assert.deepEqual(ok.outputs,{linked_run_id:'66',outcome:'success'});
   const resume = {...active,mode:'resume-release'};
-  assert.equal(request(resume,[{...run,display_title:'Recovery resume-release v0.3.3 caller 42'}]).calls.length,1);
+  assert.equal(request(resume,[{...run,display_title:'Recovery resume-release v0.3.3 caller 42 sha ' + valid.expected_sha}]).calls.length,1);
   for (const delta of [{id:67},{display_title:'unrelated'},{event:'push'},{head_branch:'other'},
     {path:'.github/workflows/other.yml'},{conclusion:'failure'},{conclusion:'cancelled'},{conclusion:'skipped'}]) {
     const out = {};
@@ -147,7 +147,7 @@ test('CLI correlates an API receipt and redacts uncertain dispatch errors withou
   assert.match(readFileSync(join(cwd,'outputs'),'utf8'),/linked_run_id=66\noutcome=pending\noutcome=success/);
   const lost = execute({LOST:'yes'});
   assert.equal(lost.status,1);
-  assert.equal(lost.stderr.trim(),'DISPATCH_FAILED');
+  assert.equal(lost.stderr.trim(),'DISPATCH_UNKNOWN');
   const bodies = readFileSync(join(cwd,'bodies'),'utf8').trim().split('\n').map(s=>JSON.parse(s));
   assert.deepEqual(bodies,Array(2).fill({ref:'main',inputs:{...active,caller_run_id:'42'}}));
 });
@@ -167,4 +167,53 @@ test('preflight diagnoses damaged draft fields without invoking any repair', asy
     assert.equal(state.draft,temporary ? 'mismatch' : 'verified');
     assert.equal(writes,0);
   }
+});
+
+test('accepted dispatch tolerates delayed visibility without repeating the POST', () => {
+  let posts=0, reads=0;
+  const out={};
+  delegate(active,ref,valid.expected_sha,'42',{
+    dispatch(){ posts++; return {workflow_run_id:66}; },
+    read(){ if (++reads === 1) throw Error('404'); return run; },
+    sleep(){}, output(data){ Object.assign(out,data); },
+  });
+  assert.equal(posts,1);
+  assert.deepEqual(out,{linked_run_id:'66',outcome:'success'});
+  assert.throws(() => request(active,[{...run, display_title:run.display_title.replace(valid.expected_sha,'b'.repeat(40))}]),/RUN_LINK/);
+});
+
+test('lost receipts and caller reruns only link unique exact candidates and stay unresolved', () => {
+  for (const attempt of [1,2]) for (const list of [[run],[],[run,{...run,id:67}],
+    [{...run,display_title:run.display_title.replace('caller 42','caller 43')}],
+    [{...run,display_title:run.display_title.replace(valid.expected_sha,'b'.repeat(40))}]]) {
+    let posts=0;
+    const out={};
+    assert.throws(() => delegate(active,ref,valid.expected_sha,'42',{
+      attempt,dispatch(){ posts++; throw Error('lost'); },list:()=>list,
+      sleep(){},output(data){ Object.assign(out,data); },
+    }),/RECOVERY_UNKNOWN/);
+    assert.equal(posts,attempt === 1 ? 1 : 0);
+    assert.equal(out.linked_run_id,list[0] === run && list.length === 1 ? '66' : undefined);
+    assert.notEqual(out.outcome,'success');
+  }
+});
+
+test('definite rejection, exhausted reads and child failure stay distinct', () => {
+  for (const [expected,io] of [
+    ['REJECTED',{dispatch(){throw Error('RECOVERY_REJECTED');}}],
+    ['PENDING',{read(){throw Error('404');}}],
+    ['DOWNSTREAM',{read:()=>({...run,conclusion:'failure'})}],
+  ]) {
+    assert.throws(() => delegate(active,ref,valid.expected_sha,'42',{
+      dispatch:()=>({workflow_run_id:66}),sleep(){},output(){},...io,
+    }),new RegExp('RECOVERY_'+expected));
+  }
+});
+
+test('both dispatch paths share release authorization before submitting', () => {
+  const check = readFileSync('.github/workflows/release-check.yml','utf8');
+  assert.match(check,/target.mjs --validate[\s\S]*gh workflow run release.yml/);
+  const release = load(readFileSync('.github/workflows/release.yml','utf8'));
+  assert.match(release['run-name'],/caller .* sha .*inputs.expected_sha/);
+  assert.match(release.on.workflow_dispatch.inputs.mode.description,/deploy-npm-manual/);
 });
