@@ -2629,6 +2629,44 @@ test("publisher restart rejects persisted states that could replay or fake verif
   }
 });
 
+test("restart refuses conflicting verified publish destinations without redispatch", async t => {
+  const f = await createCheckpointFailureFixture("publish-receipt-");
+  t.after(() => rm(f.directory, { recursive: true, force: true }));
+  const id = f.job.jobId;
+  await f.publisher.executePublishJob(id, true);
+  const verified = await f.publisher.verifyPublishJob(id);
+  assert.equal(verified.state, "verified");
+  assert.ok(verified.observedTarget);
+  const modern = join(f.publishJobsDirectory, id + ".json");
+  const legacy = join(f.publishJobsDirectory, digest(id) + ".json");
+  const record = JSON.parse(await readFile(modern, "utf8"));
+  const inspect = () => readPersistedFinalCutPublishJobStatus(f.publishJobsDirectory, id);
+  for (const path of [modern, legacy]) {
+    const save = async (job: typeof verified) => {
+      const bytes = JSON.stringify(path === modern ? { ...record, job } : job);
+      await writeFile(path, bytes);
+      return bytes;
+    };
+    await save(verified);
+    assert.equal((await inspect()).state, "verified");
+    for (const [field, key] of [
+      ["result", "targetLibraryPath"], ["result.createdTarget", "libraryPath"],
+      ["observedTarget", "libraryPath"], ["observedTarget", "libraryId"], ["observedTarget", "eventId"],
+      ["observedTarget", "projectId"], ["observedTarget", "sequenceId"],
+    ] as const) {
+      const changed = structuredClone(verified);
+      if (field === "result") changed.result!.targetLibraryPath = join(f.directory, "other.fcpbundle");
+      else if (field === "result.createdTarget") changed.result!.createdTarget.libraryPath = join(f.directory, "other.fcpbundle");
+      else changed.observedTarget![key] = "other";
+      const bytes = await save(changed);
+      await assert.rejects(inspect(), /PUBLISH_JOB_STORE_INVALID/, field + "." + key);
+      assert.equal(await readFile(path, "utf8"), bytes);
+    }
+    await rm(path);
+  }
+  assert.equal(f.deliveryCalls(), 1);
+});
+
 test("pending dispatch wins over a verified legacy record on restart", async () => {
   const fixture = await createCheckpointFailureFixture("framekit-publisher-conflicting-stores-");
   try {

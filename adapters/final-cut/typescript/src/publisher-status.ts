@@ -122,15 +122,18 @@ export function isVerifiedPublishJob(value: unknown, jobId: string): value is Fi
   return job.jobId === jobId
     && job.state === "verified"
     && job.result?.verified === true
-    && sameNativeTargetIdentity(job.createdTarget, job.result.createdTarget);
+    && job.result.targetLibraryPath === job.targetLibraryPath
+    && hasStableNativeTargetIds(job.createdTarget)
+    && hasStableNativeTargetIds(job.result.createdTarget)
+    && sameTargetBinding(job.createdTarget, job.result.createdTarget)
+    && (job.observedTarget === undefined || sameTargetBinding(job.observedTarget, job.result.createdTarget));
 }
 
-function sameNativeTargetIdentity(
-  left: FinalCutProjectPublishResult["createdTarget"] | undefined,
-  right: FinalCutProjectPublishResult["createdTarget"] | undefined,
+function sameTargetBinding(
+  left: FinalCutProjectPublishJob["observedTarget"],
+  right: FinalCutProjectPublishResult["createdTarget"],
 ): boolean {
-  if (!hasStableNativeTargetIds(left) || !hasStableNativeTargetIds(right)) return false;
-  return left.kind === right.kind
+  return !!left && left.libraryPath === right.libraryPath
     && left.projectId === right.projectId
     && left.sequenceId === right.sequenceId
     && left.libraryId === right.libraryId

@@ -3496,6 +3496,7 @@
       "\"a delayed sender cannot be overwritten by a stale publisher\"",
       "\"interruption before the marker never promotes an unrelated target\"",
       "\"a local rejection before dispatch survives restart\"",
+      "\"restart refuses conflicting verified publish destinations without redispatch\"",
       "\"interrupted readback pins the observed destination across restart\"",
       "\"restart rejects mismatched dispatch bindings and legacy replay states\"",
       "\"interruption at dispatch retains a spent target before the sender runs\"",
