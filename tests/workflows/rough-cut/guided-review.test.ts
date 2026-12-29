@@ -1141,7 +1141,15 @@ for (const shuffled of [false, true]) test(`grounded first proposal on ${shuffle
   assert.equal(first.verifiedContent, false);
   assert.deepEqual(first.plan.shots, []);
   const { projectId, analysis } = first;
-  const scopeMediaIds = analysis.map((item: any) => item.mediaId);
+  const { tool, arguments: discovery, instruction } = first.next;
+  assert.equal(tool, "rough-cut.plan");
+  assert.match(instruction, /positions.*scopeMediaIds/);
+  const { scopeMediaIds, policy, actions: requested } = discovery.frameReview;
+  assert.deepEqual(scopeMediaIds, analysis.map((item: any) => item.mediaId));
+  assert.deepEqual(requested, actions);
+  assert.equal(policy.targetSeconds, 4);
+  const index = await call(tool, discovery);
+  assert.deepEqual(shuffled ? index.sources.map((row: any) => row.mediaId) : [index.mediaId], scopeMediaIds);
   const review = (index: number, fields: object) => call("rough-cut.plan", { projectId,
     frameReview: { ...analysis[index].review.arguments.frameReview, scopeMediaIds, ...fields } });
   const timing: { frameId: string; playbackId: string; confirmed: true }[] = [];
