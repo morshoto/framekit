@@ -51,6 +51,7 @@ export function resolveRelease(requestedTag, expectedSha = '') {
   };
   const releases = listReleases();
   const { id, tag, sha } = selectRelease(releases, requestedTag, resolveTag);
+  if (tag === isolatedTag && (requestedTag !== tag || expectedSha !== sha)) throw new Error('Explicit isolated target required');
   if (expectedSha && sha !== expectedSha) throw new Error('RECOVERY_INVALID_SHA');
   const scope = inspectCandidate(tag, sha);
   const release = releases.find((entry) => entry.id === id);
@@ -80,7 +81,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const input = JSON.parse(process.env.DISPATCH_INPUTS);
   const manual = authorizeDispatch(input, process.env.GITHUB_REF);
   const { id, tag, sha, scope, release } = resolveRelease(input.release_tag, input.expected_sha);
-  if (tag === isolatedTag && (input.release_tag !== tag || input.expected_sha !== sha)) throw new Error('Explicit isolated target required');
   appendFileSync(process.env.GITHUB_OUTPUT, 'draft=' + (release.draft ? 'VERIFIED' : 'PUBLIC') + '\n');
   if (scope === 'artifact-only') appendFileSync(process.env.GITHUB_OUTPUT, 'notes=VERIFIED\n');
   appendFileSync(process.env.GITHUB_OUTPUT, 'recovery=' + manual + '\n');
