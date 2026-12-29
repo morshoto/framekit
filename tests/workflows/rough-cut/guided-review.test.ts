@@ -754,6 +754,7 @@ test("source motion follows moving footage without edits or automatic sharing", 
   assert.deepEqual(result.revision, expectedRevision);
   assert.ok(result.sourceDigest);
   assert.equal(result.sequence, "sampled-stills");
+  assert.match(result.nextAction, /frameReview.*positions.*12.*sourceMotion.*entire.*playback/);
   assert.equal(result.playback.status, "local");
   assert.deepEqual(result.images, []);
   assert.ok(result.samples.some((item: any) => item.side === "after"));
