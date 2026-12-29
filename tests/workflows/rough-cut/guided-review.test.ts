@@ -699,6 +699,15 @@ test("batch observations from index and exact seeks explain every decision witho
   assert.deepEqual(result.decisions.map((item: any) => item.decision), [
     "selected", "redundant", "contradiction", "wrong_media", "seek_mismatch", "insufficient_context", "invalid", "selected",
   ]);
+  const trace = result.observationTrace;
+  assert.deepEqual(trace.map((row: any) => row.id), result.decisions.map((row: any) => row.id));
+  assert.deepEqual(trace.map((row: any) => row.reason), result.decisions.map((row: any) => row.decision));
+  assert.deepEqual(trace.map((row: any) => row.disposition), [
+    "selected", "rejected", "rejected", "rejected", "rejected", "unresolved", "rejected", "selected",
+  ]);
+  assert.deepEqual(trace.map((row: any) => row.source.status),
+    ["bound", "bound", "missing", "missing", "missing", "bound", "missing", "bound"]);
+  assert.deepEqual(trace.map((row: any) => row.shotOrder), [1, undefined, undefined, undefined, undefined, undefined, undefined, 2]);
   assert.deepEqual(result.decisions[7].relatedCandidateIds, [serve.frameId]);
   assert.equal(result.decisions[7].targetSeconds, 30.05);
   assert.equal(result.mediaId, base.mediaId);
@@ -1032,6 +1041,12 @@ test("single submission receipts survive scoped and targeted replanning", async 
     const [row] = result.decisions;
     assert.match(row.id, /^sha256:[a-f0-9]{64}$/);
     ids.add(row.id);
+    const [receipt] = result.observationTrace;
+    assert.equal(receipt.id, row.id);
+    assert.equal(receipt.origin, "planner");
+    assert.equal(receipt.reason, decision);
+    assert.deepEqual(receipt.source, { status: "bound", mediaId: base.mediaId, sourceDigest, frameId,
+      start, end, timebase: result.observations.find((item: any) => item.frameId === frameId).timebase });
     assert.equal(row.frameId, frameId);
     assert.equal(row.validation, "accepted");
     assert.equal(row.decision, decision);
@@ -1126,7 +1141,11 @@ for (const drift of [false, true]) test(drift ? "saved submission reports stale 
     } }, signal)).metadata;
     assert.ok("decisions" in result);
     assert.equal(result.decisions[0]!.validation, "accepted");
-    if (drift) assert.equal(result.shots.length, 0);
+    if (drift) {
+      assert.equal(result.shots.length, 0);
+      assert.equal(result.observationTrace[0]!.source.status, "missing");
+      assert.equal(result.observationTrace[0]!.disposition, "unresolved");
+    }
     return result.decisions[0]!.decision;
   };
   if (drift) assert.equal(await submit(1), "stale");
@@ -1352,6 +1371,74 @@ test("installed frame review replays discovery examples and rejects invalid evid
   assert.equal(preview.verifiedContent, false);
   assert.deepEqual((await call("headless.project.inspect", { projectId })).timeline.revision, base.expectedRevision);
   assert.equal((await readdir(dir)).some(file => ["cut.mp4", "cut.fcpxml"].includes(file)), false);
+});
+
+test("observation trace accounts for failed attempts without echoing untrusted evidence", async t => {
+  const { client, projectId, base, review } = await fresh(t);
+  const { pageId, sourceDigest, frames } = await review({});
+  const { id: frameId, start, end } = frames[0];
+  const observation = { pageId, sourceDigest, frameId, start, end, kind: "unknown", confidence: null };
+  async function attempt(fields: object) {
+    const response = await client.callTool({ name: "rough-cut.plan", arguments: {
+      projectId, frameReview: { ...base, ...fields },
+    } });
+    assert.equal(response.isError, true);
+    const data = JSON.parse((response.content as { text: string }[])[0]!.text);
+    const [row] = data.observationTrace;
+    assert.match(row.id, /^sha256:[a-f0-9]{64}$/);
+    assert.equal(row.reason, data.code);
+    assert.equal(row.origin, "validation");
+    assert.equal(row.disposition, "unresolved");
+    assert.deepEqual(row.source, { status: "missing" });
+    assert.ok(!JSON.stringify(row).includes("private"));
+    return row.id;
+  }
+  const malformed = { observation: { label: "private" }, actions: [] };
+  assert.equal(await attempt(malformed), await attempt(malformed));
+  await attempt({ observation, expectedRevision: { ...base.expectedRevision, sequence: 999 } });
+  const result = await review({ observation });
+  assert.deepEqual(result.missingActions, base.actions);
+  assert.equal(result.observationTrace[0].disposition, "unresolved");
+  assert.equal(result.shots.length, 0);
+  await attempt({ observation });
+});
+
+test("observation trace separates explicit editor choices from recommendations", async t => {
+  const { review, base } = await fresh(t);
+  const page = await review({});
+  const frame = page.frames[0];
+  assert.deepEqual(frame.observationFields, { frameId: frame.id, pageId: page.pageId,
+    sourceDigest: page.sourceDigest, start: frame.start, end: frame.end });
+  const result = await review({ observation: { ...frame.observationFields,
+    kind: "interpretation", label: "pour", confidence: 0.7 } });
+  const [recommendation] = result.observationTrace;
+  assert.equal(recommendation.disposition, "selected");
+  assert.equal(result.agentDecisions, undefined);
+  const choice = { id: recommendation.id, disposition: "rejected", reason: "Prefer the wider take" };
+  const replan = (agentDecisions: object[]) => review({ replan: true, scopeMediaIds: [base.mediaId], agentDecisions });
+  const replay = await replan([choice]);
+  assert.deepEqual(replay.observationTrace, result.observationTrace);
+  assert.deepEqual(replay.agentDecisions, [{ ...choice, origin: "agent" }]);
+  assert.deepEqual(replay.missingActions, ["serve"]);
+  await assert.rejects(replan([choice, choice]), /INVALID/);
+  await assert.rejects(replan([{ ...choice, id: "sha256:" + "0".repeat(64) }]), /INVALID/);
+  await assert.rejects(replan([{ ...choice, reason: " " }]), /INVALID/);
+  const { results } = await review({ positions: [{ targetSeconds: 30.05 }], supportsImages: false });
+  assert.equal(results[0].observationFields.frameId, results[0].id);
+  assert.equal(results[0].observationFields.targetSeconds, 30.05);
+  const unknown = await review({ observations: [{ ...results[0].observationFields, kind: "unknown", confidence: null }] });
+  assert.equal(unknown.shots.length, 0);
+  assert.deepEqual(unknown.missingActions, base.actions);
+  await assert.rejects(review({ batchId: unknown.batchId, replan: true,
+    agentDecisions: [{ ...choice, id: unknown.decisions[0].id, disposition: "selected" }] }), /INVALID/);
+  const repeated = { ...results[0].observationFields, kind: "unknown", confidence: null };
+  const duplicates = await review({ observations: [repeated, repeated] });
+  await assert.rejects(review({ batchId: duplicates.batchId, replan: true,
+    agentDecisions: [{ ...choice, id: duplicates.decisions[1].id, disposition: "selected" }] }), /INVALID/);
+  const pending = { id: unknown.decisions[0].id, disposition: "unresolved", reason: "No images available" };
+  const report = await review({ batchId: unknown.batchId, replan: true, agentDecisions: [pending] });
+  assert.deepEqual(report.agentDecisions, [{ ...pending, origin: "agent" }]);
+  assert.equal(report.shots.length, 0);
 });
 
 test("installed discovery shows how to batch exact seeks from the first image", async t => {
