@@ -1406,6 +1406,10 @@ test("observation trace separates explicit editor choices from recommendations",
   assert.deepEqual(unknown.missingActions, base.actions);
   await assert.rejects(review({ batchId: unknown.batchId, replan: true,
     agentDecisions: [{ ...choice, id: unknown.decisions[0].id, disposition: "selected" }] }), /INVALID/);
+  const repeated = { ...results[0].observationFields, kind: "unknown", confidence: null };
+  const duplicates = await review({ observations: [repeated, repeated] });
+  await assert.rejects(review({ batchId: duplicates.batchId, replan: true,
+    agentDecisions: [{ ...choice, id: duplicates.decisions[1].id, disposition: "selected" }] }), /INVALID/);
   const pending = { id: unknown.decisions[0].id, disposition: "unresolved", reason: "No images available" };
   const report = await review({ batchId: unknown.batchId, replan: true, agentDecisions: [pending] });
   assert.deepEqual(report.agentDecisions, [{ ...pending, origin: "agent" }]);
