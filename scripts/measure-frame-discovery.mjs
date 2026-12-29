@@ -1,5 +1,6 @@
 // node scripts/measure-frame-discovery.mjs <baseline framekit executable> <candidate framekit executable>
 // Public technical replay. No editor, evaluator, private media or execution permissions.
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -27,6 +28,16 @@ try {
       assert.deepEqual(result, baseline);
     }
   }
+  const sources = ["red", "green", "blue", "yellow", "purple"].map(color => {
+    const path = join(root, color + ".mp4");
+    ffmpeg(["-f", "lavfi", "-i", `color=${color}:s=96x64:r=10:d=4.8`,
+      "-vf", "drawbox=w=48:h=64:color=white:t=fill:enable='mod(n,2)'", "-threads", "1", path]);
+    return path;
+  });
+  const singles = await replay(before, "times", sources[0], "singles");
+  assert.deepEqual(await replay(after, "times", sources[0], "positions"), singles);
+  const separate = await replay(before, "five", sources, "separate");
+  assert.deepEqual(await replay(after, "five", sources, "grouped"), separate);
 } finally {
   await rm(root, { recursive: true, force: true });
 }
@@ -35,8 +46,23 @@ async function replay(executable, fixture, source, mode) {
   const home = await mkdtemp(join(root, "client-"));
   const client = new Client({ name: "public-discovery", version: "1" });
   const trace = [];
+  const requests = new Set();
   const start = performance.now();
-  let firstImageMs, firstSourceImageMs;
+  let firstImageMs, firstSourceImageMs, commit, reported = false;
+  function report(evidence) {
+    reported = true;
+    const count = kind => trace.filter(row => row.kind === kind).length;
+    const sum = key => trace.reduce((total, row) => total + (row[key] ?? 0), 0);
+    const indexPages = count("page") + count("index");
+    console.log(JSON.stringify({ fixture, mode, commit, complete: !!evidence, calls: trace.length, indexPages,
+      elapsedMs: Math.round(performance.now() - start), firstImageMs, firstSourceImageMs,
+      pages: count("page"), indexes: count("index"), seeks: count("seek"), submissions: count("submission"),
+      previews: count("preview"), retries: sum("repeated"), cancellations: sum("cancelled"),
+      unanswered: trace.filter(row => row.received === undefined).length,
+      errors: sum("error"), sent: sum("sent"), received: sum("received"), images: sum("images"), evidence, trace }));
+    if (evidence && (mode === "guided" || mode === "grouped" || mode === "positions")) assert(trace.length < 30 && indexPages <= 2 && firstSourceImageMs <= 30_000);
+  }
+
   try {
     await client.connect(new StdioClientTransport({ command: resolve(executable), cwd: home,
       args: ["mcp", "--editor", "final-cut-live", "--headless"],
@@ -47,9 +73,15 @@ async function replay(executable, fixture, source, mode) {
     async function call(kind, name, args) {
       assert(tools.some(tool => tool.name === name));
       const request = { name, arguments: args };
-      const row = { kind, sent: bytes(request) };
+      const key = JSON.stringify(request);
+      const row = { kind, sent: bytes(request), repeated: requests.has(key) };
+      requests.add(key);
       trace.push(row);
-      const response = await client.callTool(request);
+      const response = await client.callTool(request).catch(error => {
+        row.cancelled = error.name === "AbortError";
+        row.error = !row.cancelled;
+        throw error;
+      });
       const [text] = response.content;
       const images = response.content.filter(item => item.type === "image");
       Object.assign(row, { received: bytes(response), images: images.length, error: !!response.isError });
@@ -59,9 +91,20 @@ async function replay(executable, fixture, source, mode) {
       return { ...JSON.parse(text.text), images };
     }
     const runtime = await call("status", "connection.status", { runtimeOnly: true });
+    commit = runtime.server.commit;
     const preview = await call("preview", "headless.rough-cut.preview", { guided: {
-      name: "Public", brief: actions.join(" "), actions, sources: [source], fps: 10, width: 96, height: 64,
+      name: "Public", brief: actions.join(" "), actions, sources: Array.isArray(source) ? source : [source], fps: 10, width: 96, height: 64,
       videoPath: join(home, "out.mp4"), xmlPath: join(home, "out.fcpxml") } });
+    if (fixture === "times") {
+      const evidence = await exactTimes(preview.analysis[0].review, mode, call);
+      report(evidence);
+      return evidence;
+    }
+    if (fixture === "five") {
+      const evidence = await allFrames(preview, mode, call, home);
+      report(evidence);
+      return evidence;
+    }
     const { review, compactReview } = preview.analysis[0];
     const { projectId, frameReview } = review.arguments;
     const request = (kind, fields) => call(kind, review.tool, { projectId, frameReview: { ...frameReview, ...fields } });
@@ -116,14 +159,8 @@ async function replay(executable, fixture, source, mode) {
       return { start: seconds(frame.start), end: seconds(frame.end),
         startTime: time(frame.start), durationTime: time(frame.end - frame.start) };
     }));
-    const count = kind => trace.filter(row => row.kind === kind).length;
-    const sum = key => trace.reduce((total, row) => total + row[key], 0);
     const evidence = { sourceDigest, coverage, ranges, labels: observations.map(item => item.label) };
-    console.log(JSON.stringify({ fixture, mode, commit: runtime.server.commit, calls: trace.length, firstImageMs, firstSourceImageMs,
-      pages: count("page"), indexes: count("index"), seeks: count("seek"), submissions: count("submission"),
-      previews: count("preview"), retries: count("retry"), cancellations: trace.filter(row => !row.received).length,
-      errors: sum("error"), sent: sum("sent"), received: sum("received"), images: sum("images"), evidence, trace }));
-    if (mode === "guided") assert(trace.length < 30 && count("index") <= 2 && firstSourceImageMs <= 30_000);
+    report(evidence);
 
     // Run fault controls separately after freezing production counts. Never infer a server response on cancellation.
     const controls = [];
@@ -157,6 +194,80 @@ async function replay(executable, fixture, source, mode) {
     console.log(JSON.stringify({ fixture, mode, controls }));
     return evidence;
   } finally {
+    if (!reported && trace.length) report();
     await client.close();
   }
+}
+
+// Compare every indexed frame, including sources with no requested action.
+async function allFrames(preview, mode, call, home) {
+  const indexes = [];
+  for (const request of mode === "grouped" ? [preview.compactReview] : preview.analysis.map(row => row.compactReview)) {
+    assert(request, "Missing compact review request");
+    const page = await call("index", request.tool, request.arguments);
+    assert.equal(page.nextCursor, undefined);
+    indexes.push(...(page.sources ?? [page]));
+  }
+  assert.equal(indexes.length, 5);
+  const evidence = [];
+  let plan;
+  for (const [i, index] of indexes.entries()) {
+    const { tool, arguments: args } = preview.analysis[i].review;
+    assert.equal(index.mediaId, args.frameReview.mediaId);
+    assert.equal(index.candidates.length, 48);
+    const request = (kind, fields) => call(kind, tool, { ...args, frameReview: { ...args.frameReview, ...fields } });
+    const pixels = createHash("sha256");
+    let sample;
+    for (let offset = 0; offset < index.total; offset += 12) {
+      const positions = index.candidates.slice(offset, offset + 12).map(({ id }) => ({ indexId: index.indexId, candidateId: id }));
+      const batch = await request("seek", { positions });
+      assert.equal(batch.images.length, positions.length);
+      assert.deepEqual(batch.results.map(row => row.id), positions.map(row => row.candidateId));
+      for (const frame of batch.results) {
+        const image = Buffer.from(batch.images[frame.imageIndex].data, "base64");
+        pixels.update(image);
+        sample ??= { frame, image };
+      }
+    }
+    evidence.push({ digest: index.sourceDigest, coverage: index.coverage, timebase: index.timebase,
+      intervals: index.candidates.map(({ start, end }) => [start, end]), pixels: pixels.digest("hex") });
+    if (i < actions.length) {
+      const rgb = ffmpeg(["-i", "pipe:0", "-vf", "crop=24:32:64:16,scale=1:1", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"], sample.image);
+      assert(Math.max(...rgb) > 90 && rgb.filter(value => value > 50).length === 1);
+      assert.equal(rgb.indexOf(Math.max(...rgb)), i);
+      const { id, start, end, pageId } = sample.frame;
+      plan = await request("submission", { observation: { frameId: id, start, end, pageId,
+        sourceDigest: index.sourceDigest, kind: "interpretation", label: actions[i], confidence: 1 } });
+    }
+  }
+  assert.deepEqual(plan.missingActions, []);
+  const result = await call("preview", "headless.rough-cut.preview", { reviewProposal: plan.reviewProposal,
+    render: { outputPath: join(home, "preview.mp4"), format: "mp4", width: 96, height: 64,
+      frameRate: { value: "10", timescale: "1" } } });
+  assert.equal(result.plan.shots.length, actions.length);
+  return { evidence, ranges: result.plan.shots.map(shot => shot.range) };
+}
+
+// Discovery only. Keep every requested timestamp, resolved interval and image.
+async function exactTimes(review, mode, call) {
+  const evidence = [];
+  const size = mode === "singles" ? 1 : 12;
+  const times = Array.from({ length: 36 }, (_, i) => ({ targetSeconds: (i + 0.5) / 10 }));
+  for (let offset = 0; offset < times.length; offset += size) {
+    const positions = times.slice(offset, offset + size);
+    const page = await call("seek", review.tool, { ...review.arguments, frameReview: {
+      ...review.arguments.frameReview, ...(size === 1 ? positions[0] : { positions }),
+    } });
+    assert.equal(page.images.length, positions.length);
+    const frames = page.results ?? page.frames;
+    assert.equal(frames.length, positions.length);
+    for (const [i, frame] of frames.entries()) {
+      const targetSeconds = frame.seek?.targetSeconds ?? page.targetSeconds;
+      assert.equal(targetSeconds, positions[i].targetSeconds);
+      evidence.push({ targetSeconds, sourceDigest: page.sourceDigest, start: frame.start, end: frame.end,
+        timebase: frame.timebase ?? page.timebase, coverage: frame.coverage ?? page.coverage,
+        pixels: createHash("sha256").update(page.images[frame.imageIndex ?? i].data, "base64").digest("hex") });
+    }
+  }
+  return evidence;
 }
