@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import type { CallToolResult } from "@modelcontextprotocol/server";
+import { resumeSchema } from "../publish-resume.js";
 import type { Gate } from "../workflow-capabilities.js";
 import type { DeliveryGuidance } from "./delivery-guidance.js";
 
@@ -230,6 +231,7 @@ function allowsReadback(result: CallToolResult, jobId?: string) {
     if (block.type !== "text") return false;
     try { bodies.push(JSON.parse(block.text)); } catch { return false; }
   }
+  let reference: unknown;
   return bodies.length > 0 && bodies.every(body => {
     if (!body || typeof body !== "object") return false;
     const outer = body as Record<string, unknown>;
@@ -247,6 +249,11 @@ function allowsReadback(result: CallToolResult, jobId?: string) {
     const args = value.next?.arguments;
     if (value.next !== undefined && (value.next?.tool !== "artifact.publish.execute" || args?.jobId !== jobId
         || (args?.resume !== undefined && args?.resume?.jobId !== jobId))) return false;
+    if (args?.resume !== undefined) {
+      if (!resumeSchema.safeParse(args.resume).success
+          || (reference !== undefined && !isDeepStrictEqual(reference, args.resume))) return false;
+      reference = args.resume;
+    }
     if (value.status !== undefined) {
       return value.status === "verification-pending" && value.state === undefined && !!value.deliveryGuidance
         && Array.isArray(value.reasons) && !value.reasons.length && args?.resume?.jobId === jobId;
