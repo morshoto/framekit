@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import test, { type TestContext } from "node:test";
 import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -43,7 +43,8 @@ exec "${process.env.FFMPEG_BIN || "ffmpeg"}" "$@"
 `, { mode: 0o700 });
   const transportForReview = () => new StdioClientTransport({
     command: process.execPath, args: process.env.FRAMEKIT_TEST_MCP_ENTRYPOINT
-      ? [process.env.FRAMEKIT_TEST_MCP_ENTRYPOINT] : ["--import", "tsx", "apps/mcp-server/src/main.ts"],
+      ? [resolve(process.env.FRAMEKIT_TEST_MCP_ENTRYPOINT)] : ["--import", "tsx", "apps/mcp-server/src/main.ts"],
+    cwd: process.env.FRAMEKIT_TEST_MCP_ENTRYPOINT ? dir : undefined,
     env: { PATH: process.env.PATH!, HOME: dir, FRAMEKIT_STATE_DIR: join(dir, "state"),
       FRAMEKIT_EDITOR: "final-cut-live", FRAMEKIT_FINAL_CUT_HEADLESS: "1", FRAMEKIT_AUTO_CONNECT: "0",
       FRAMEKIT_FINAL_CUT_SOCKET: join(dir, "absent.sock"), FRAMEKIT_FINAL_CUT_NATIVE_WRITES: "0",
@@ -1296,7 +1297,9 @@ test("installed frame review replays discovery examples and rejects invalid evid
   const invalid = [
     [{ actions: base.actions }, /expectedRevision.*headless\.project\.inspect.*mediaId.*resource\.id/],
     [{ ...base, actions: undefined }, /actions.*array.*missingActions/],
+    [{ ...base, actions: "signal" }, /actions.*array.*missingActions/],
     [{ ...base, targetSeconds: "0" }, /targetSeconds.*number.*seconds/],
+    [{ ...base, targetSeconds: [0, 1] }, /targetSeconds.*number.*seconds/],
     [{ ...base, observation: { kind: "unknown" } }, /pageId.*sourceDigest.*frameId.*ticks.*confidence.*null/],
   ] as const;
   for (const [fields, message] of invalid) {
@@ -1320,6 +1323,7 @@ test("installed frame review replays discovery examples and rejects invalid evid
   assert.deepEqual(result.missingActions, base.actions);
   assert.deepEqual(result.shots, []);
   assert.equal(result.reviewProposal, undefined);
+  assert.deepEqual(result.observations.map((row: { kind: string }) => row.kind), ["unknown"]);
   assert.equal(preview.verifiedContent, false);
   assert.deepEqual((await call("headless.project.inspect", { projectId })).timeline.revision, base.expectedRevision);
   assert.equal((await readdir(dir)).some(file => ["cut.mp4", "cut.fcpxml"].includes(file)), false);
