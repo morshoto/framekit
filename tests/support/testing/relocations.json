@@ -3169,7 +3169,7 @@
     "tests/documentation/check-docs.test.mjs": [
       "\"Both READMEs and the docs index lead to the matching trademark guidance\"",
       "\"Trademark guidance distinguishes forks and compatibility in both languages\"",
-      "\"Distribution references match the package and identify the pending Registry listing\"",
+      "\"Distribution references match the package and link to the official Registry listing\"",
       "\"launch links reuse the reviewed sample, release and reporting guide\"",
       "\"each outreach log entry points to bilingual, disclosed copy\"",
       "\"awesome-mcp-servers patch adds one local server in repository order\"",
