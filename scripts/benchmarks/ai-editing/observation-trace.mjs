@@ -47,6 +47,7 @@ function explained(receipt, review, item, index) {
 // of the frozen blind score. Never return source data or editor annotations.
 export function auditObservationTrace(calls) {
   const batches = new Map();
+  const credited = new Set();
   let submitted = 0, count = 0;
   for (const { name, args, r } of calls) {
     const review = args?.frameReview;
@@ -69,7 +70,12 @@ export function auditObservationTrace(calls) {
         || !Array.isArray(receipt.missingActions) || !Array.isArray(receipt.decisions)
         || !Array.isArray(receipt.observationTrace) || receipt.observationTrace.length > items.length
         || receipt.decisions.length > items.length) continue;
-    count += items.filter((item, index) => explained(receipt, review, item, index)).length;
+    for (const [index, item] of items.entries()) {
+      const id = receipt.decisions[index]?.id;
+      if (credited.has(id) || !explained(receipt, review, item, index)) continue;
+      credited.add(id);
+      count++;
+    }
   }
   return { explained: count, submitted, pass: submitted ? count === submitted : null };
 }
