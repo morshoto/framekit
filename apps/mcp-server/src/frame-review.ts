@@ -35,7 +35,7 @@ const conflicts = [
 const requirements = [
   ["additionalMediaIds", ["indexOnly"]],
   ["supportsImages", ["positions"]],
-  ["batchId", ["replan"]],
+  ["batchId", ["replan"]], ["agentDecisions", ["replan"]],
   ["timing", ["batchId", "scopeMediaIds"]],
   ["timing", ["replan"]],
   ["maxShots", ["observations", "batchId"]],
@@ -77,6 +77,9 @@ export const frameReviewSchema = z.object({
   batchId: digest.optional().describe("With replan=true, resume this batch for the same media and revision, including after restart."),
   maxShots: z.number().int().min(1).max(12).optional().describe("Optional shot limit for batch submission or replay."),
   observation: observation(bounds).optional().describe(reviewFields.observation + " Do not use the containing measurement interval."),
+  agentDecisions: z.array(z.strictObject({
+    id: digest, disposition: z.enum(["selected", "rejected", "unresolved"]), reason: z.string().trim().min(1).max(500),
+  })).min(1).max(480).optional().describe("On replan, annotate current observationTrace IDs with your own reasons. Returned separately from planner recommendations for this call only. Does not change shots, verify labels or approve edits."),
   replan: z.literal(true).optional().describe("Review submitted labels without issuing images or editing. Pass reviewProposal to headless.rough-cut.preview."),
 }).strict().superRefine((input, context) => {
   for (const [first, second] of conflicts) {
@@ -115,7 +118,9 @@ const exampleReview = {
   mediaId: "video-1", actions: ["grind", "pour"],
   expectedRevision: { id: "registered", sequence: 1, timestamp: "2026-01-01T00:00:00Z" },
 } satisfies FrameRequest;
-export const frameReviewExamples = [exampleReview, { ...exampleReview, indexOnly: true }, { ...exampleReview, targetSeconds: 0.5 }]
+export const frameReviewExamples = [
+  { ...exampleReview, positions: [{ targetSeconds: 0.5 }, { targetSeconds: 1.5 }] },
+  exampleReview, { ...exampleReview, indexOnly: true }, { ...exampleReview, targetSeconds: 0.5 }]
   .map(frameReview => ({ projectId: "example", frameReview }));
 
 type Evidence = VisualDiscovery & { limitations: string[] };
@@ -153,7 +158,25 @@ export type ReviewTarget = {
   expectedRevision: VisualRevision;
   targetSeconds?: number;
 };
-export const submissionGuide = "Every frameReview requires expectedRevision, mediaId and actions. Use observations for one batch from one source. Use single observation submissions from the start for cumulative plans across batches or multiple sources, then replan with the same scopeMediaIds. Confirm timing only after checking the entire matching sourceMotion playback.";
+function observationFields(pageId: string, sourceDigest: string, frame: { id: string; start: number; end: number }) {
+  return { pageId, sourceDigest, frameId: frame.id, start: frame.start, end: frame.end };
+}
+
+export const submissionGuide = "Every frameReview requires expectedRevision, mediaId and actions. Use observations for one batch from one source. Use single observation submissions from the start for cumulative plans across batches or multiple sources, then replan with the same scopeMediaIds. Copy observationFields and add kind and confidence (plus label for interpretations). For single observation move targetSeconds to frameReview. Read observationTrace as recommendations. Confirm timing only after checking the entire matching sourceMotion playback.";
+
+// Keep each original request usable on its own. Never truncate a source list to fit a batch.
+export function groupedReview<T extends { mediaId: string; compactReview?: ReturnType<typeof reviewRequest>["compactReview"] }>(
+  rows: readonly T[],
+) {
+  const ready = rows.filter(row => row.compactReview);
+  const first = ready[0]?.compactReview;
+  if (!first || ready.length < 2) return {};
+  const additional = frameReviewSchema.shape.additionalMediaIds.safeParse(ready.slice(1).map(row => row.mediaId));
+  if (!additional.success) return {};
+  const { projectId, frameReview } = first.arguments;
+  return { compactReview: { tool: first.tool, arguments: { projectId,
+    frameReview: { ...frameReview, additionalMediaIds: additional.data } } } };
+}
 
 export function reviewRequest(target: ReviewTarget, actions: string[], policy?: FrameRequest["policy"], scopeMediaIds?: string[]) {
   const { projectId, expectedRevision, mediaId } = target;
@@ -298,7 +321,7 @@ export class FrameReviews {
     const metadata = { indexId: key, mediaId: target.mediaId, sourceDigest: evidence.sourceDigest,
       ...evidence.metadata, provider: evidence.provider, coverage: evidence.coverage, status: evidence.status,
       limitations: evidence.limitations, offset, total: rows.length, candidates, sharing: this.host.sharing,
-      nextAction: rows.length ? "Choose up to 12 distinct positions with candidateId and indexId or targetSeconds. Omit indexOnly and cursor. Inspect images. Follow nextCursor only for unseen candidates. Stop at the end. " + submissionGuide
+      nextAction: rows.length ? "Choose up to 12 distinct positions with candidateId and indexId or targetSeconds. Omit indexOnly, additionalMediaIds and cursor. Reuse this index for further batches. Inspect images. Follow nextCursor only for unseen candidates. Stop at the end. " + submissionGuide
         : "No frames available. Check FFmpeg and the registered video or try targetSeconds." };
     while (Buffer.byteLength(JSON.stringify(metadata)) + 64 > budget) {
       if (candidates.length <= 1) return undefined;
@@ -379,7 +402,10 @@ export class FrameReviews {
         const { timebase, startPts, containerStartMicros, pageId, expiresAt, coverage, status } = page;
         const resolvedSeconds = frame.start * Number(timebase.value) / Number(timebase.timescale);
         const imageIndex = data ? images.push({ type: "image", data, mimeType: frame.mimeType }) - 1 : undefined;
-        results.push({ seek, ...frame, pageId, reused: page.reused, expiresAt, imageIndex, resolvedSeconds, timebase, startPts,
+        results.push({ seek, ...frame, pageId,
+          observationFields: { ...observationFields(pageId, page.sourceDigest, frame),
+            ...("targetSeconds" in seek ? { targetSeconds: seek.targetSeconds } : {}) },
+          reused: page.reused, expiresAt, imageIndex, resolvedSeconds, timebase, startPts,
           containerStartMicros, coverage, status, limitations: evidence.limitations });
         delivered++;
       } catch (error) {
@@ -517,8 +543,10 @@ export class FrameReviews {
     const next = offset + page.frames.length;
     const nextCursor = this.continuation(key, next, page.total, page.expiresAt);
     return { metadata: { ...page, offset, nextCursor, targetSeconds, limitations: evidence.limitations,
-      frames: page.frames.map(({ data: _data, ...frame }) => frame),
-      nextAction: (page.reused ? "Already issued. Use nextCursor only for unseen frames. Do not resubmit reviewed frames. " : "")
+      frames: page.frames.map(({ data: _data, ...frame }) => ({ ...frame,
+        observationFields: { ...observationFields(page.pageId, page.sourceDigest, frame), targetSeconds } })),
+      nextAction: "For more images use positions: [{targetSeconds: 0.5}, {targetSeconds: 1.5}] with up to 12 distinct times per source. Choose unseen times within duration. Omit outer targetSeconds and cursor. "
+        + (page.reused ? "Already issued. Use nextCursor only for unseen frames. Do not resubmit reviewed frames. " : "")
         + (images.length ? "Review these images in frame order. Copy exact frame bounds. Use indexOnly for broader discovery. " + submissionGuide
         : "Inspect localFile under the state directory's visual-reviews folder. Record unknown when unsure.")
         + (targetSeconds === undefined ? "" : " Repeat the original targetSeconds with observation or cursor. If stale, request a fresh page.") }, images };
@@ -609,6 +637,31 @@ export class FrameReviews {
       return { id, frameId, mediaId, sourceDigest, targetSeconds: saved ? input.targetSeconds : seeks.get(row), validation: "accepted",
         decision, nextAction: observationActions[decision], relatedCandidateIds: decision === "stale" ? [] : [frameId] };
     });
+    // A rejected item may reuse a real frame ID. Only attach evidence after
+    // validation, and keep the issued frame distinct from playback extensions.
+    const interpreted = new Set<string>();
+    const observationTrace = decisions.map(({ id, frameId, validation, decision }, index) => {
+      const frame = batch ? observations.find(row => row.frameId === frameId) : reviewed[index];
+      const bound = (validation === "accepted" || validation === "duplicate") && decision !== "stale" && frame;
+      if (bound && bound.kind === "interpretation" && bound.confidence > 0) interpreted.add(id);
+      const disposition = decision === "selected" ? "selected"
+        : decision === "insufficient_context" || decision === "stale" ? "unresolved" : "rejected";
+      const shot = decision === "selected" && bound ? shots.findIndex(item => item.observation === bound) : -1;
+      return { id, origin: "planner", reason: decision, disposition,
+        ...(shot >= 0 ? { shotOrder: shot + 1 } : {}),
+        source: bound ? { status: "bound", mediaId: bound.mediaId, sourceDigest: bound.sourceDigest,
+          frameId, start: bound.start, end: bound.end, timebase: bound.timebase } : { status: "missing" } };
+    });
+    const annotated = new Set<string>();
+    const agentDecisions = input.agentDecisions?.map(choice => {
+      const row = observationTrace.find(item => item.id === choice.id);
+      if (!row || annotated.has(choice.id)) throw new Error("VISUAL_INVALID: use each current observationTrace id once");
+      if (choice.disposition === "selected" && !interpreted.has(choice.id)) {
+        throw new Error("VISUAL_INVALID: selection requires a current interpreted frame");
+      }
+      annotated.add(choice.id);
+      return { ...choice, origin: "agent" };
+    });
     const surroundingReview = decisions.flatMap((item, index) => {
       if (item.decision !== "insufficient_context" && item.decision !== "selected") return [];
       const frame = batch ? observations.find(row => row.frameId === item.frameId)! : reviewed[index]!;
@@ -636,7 +689,7 @@ export class FrameReviews {
       this.proposals.set(reviewProposal, { projectId, sequenceId: timeline.sequence.id, plan, expires: (this.host.now?.() ?? Date.now()) + 900_000 });
     }
     return { ...selected?.report, actionCoverage, contextReview, revision, observations, missingActions, warnings, reviewedDurationSeconds, reviewProposal,
-      ...diagnostics, decisions, surroundingReview,
+      ...diagnostics, decisions, observationTrace, agentDecisions, surroundingReview,
       ...(saved ? { mediaId: saved.mediaId, sourceDigest: saved.sourceDigest } : {}),
       shots: shots.map(({ range, confidence, observation }) => ({ range, confidence, observation })),
       nextAction: reviewRequired ? recovery : reviewProposal ? "Preview reviewProposal with render parameters. No edit is approved."

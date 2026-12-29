@@ -357,6 +357,21 @@ test('restoring an approved sender journal cannot replay a queued effect', {
 }, async t => {
   const worker = compileWorker(t);
   for (const route of ['cli', 'ax']) {
+    for (const fault of ['paused-sender', 'paused-provider']) {
+      const paused = await recoveryTrial(worker, route, fault);
+      t.diagnostic(JSON.stringify(paused));
+      assert.deepEqual([paused.observation, paused.retry, paused.stage], ['blocked', 'blocked', 'blocked']);
+      assert.deepEqual([paused.sends, paused.effects, paused.beforeReconnect], [0, 0, 0], route + '/' + fault);
+      assert.equal(paused.unrelatedIntact, true);
+      assert.equal(paused.handback, 'blocked');
+      assert.equal(paused.nativeEligible, false);
+    }
+    // A path check cannot prevent replacement between inspection and use.
+    const late = await recoveryTrial(worker, route, 'swap-after-check');
+    t.diagnostic(JSON.stringify(late));
+    assert.deepEqual([late.observation, late.retry, late.sends, late.effects], ['blocked', 'blocked', 1, 1]);
+    assert.equal(late.handback, 'blocked');
+    assert.equal(late.nativeEligible, false);
     const row = await recoveryTrial(worker, route, 'rollback');
     t.diagnostic(JSON.stringify(row));
     assert.deepEqual([row.observation, row.retry, row.sends], ['blocked', 'blocked', 1]);

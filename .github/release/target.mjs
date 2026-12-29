@@ -80,6 +80,7 @@ export function authorizeDispatch({ attach_mcpb = false, ...input }, ref) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const input = JSON.parse(process.env.DISPATCH_INPUTS);
   const manual = authorizeDispatch(input, process.env.GITHUB_REF);
+  if (process.argv[2] === '--validate') process.exit(0);
   const { id, tag, sha, scope, release } = resolveRelease(input.release_tag, input.expected_sha);
   appendFileSync(process.env.GITHUB_OUTPUT, 'draft=' + (release.draft ? 'VERIFIED' : 'PUBLIC') + '\n');
   if (scope === 'artifact-only') appendFileSync(process.env.GITHUB_OUTPUT, 'notes=VERIFIED\n');

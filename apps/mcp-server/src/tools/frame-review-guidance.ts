@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 // Shared by tools/list and input validation so fixes use the advertised field names.
 export const reviewFields = {
   expectedRevision: "Copy the full timeline.revision object (id, sequence, timestamp) from headless.project.inspect for this project.",
@@ -13,4 +15,20 @@ export function reviewFieldHint(path: PropertyKey[]): string | undefined {
   if (key === "observations") return reviewFields.observation;
   if (key === "positions" && path.at(-1) === "targetSeconds") return reviewFields.targetSeconds;
   return key !== undefined && Object.hasOwn(reviewFields, key) ? reviewFields[key as keyof typeof reviewFields] : undefined;
+}
+
+/** Failed requests have no trusted page or interval. Never reflect their payload. */
+export function failedObservationTrace(input: unknown, code: unknown) {
+  if (!input || typeof input !== "object" || !("frameReview" in input)) return;
+  const review = input.frameReview;
+  if (!review || typeof review !== "object") return;
+  const count = Number("observation" in review)
+    + ("observations" in review && Array.isArray(review.observations) ? review.observations.length : 0);
+  if (!count || count > 12) return;
+  const request = createHash("sha256").update(JSON.stringify(input)).digest("hex");
+  const reason = typeof code === "string" && /^(INPUT_INVALID|VISUAL_[A-Z_]+)$/.test(code) ? code : "request_failed";
+  return Array.from({ length: count }, (_, index) => ({
+    id: "sha256:" + createHash("sha256").update(JSON.stringify([request, index])).digest("hex"),
+    origin: "validation", disposition: "unresolved", reason, source: { status: "missing" },
+  }));
 }

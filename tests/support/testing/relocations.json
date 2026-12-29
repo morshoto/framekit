@@ -3252,6 +3252,7 @@
       "'milestone warning reconciliation checks both sides and skips other repositories'",
       "'milestone warning API paginates dependencies and fails on GraphQL errors'",
       "'assign workflow schedules and serializes milestone warnings'",
+      "'runtime comparisons cannot be hidden in a nested local action'",
       "'runtime comparisons are manual and report semantics stay in PR checks'",
       "'release dependency setup targets the selected checkout and only deploy configures npm'"
     ],
