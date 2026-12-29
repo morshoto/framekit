@@ -92,6 +92,7 @@ test("installed discovery validates exclusive preview, review and destination mo
   const { tools } = await client.listTools();
   const schema = (name: string) => tools.find(tool => tool.name === name)!.inputSchema;
   const cut = "headless.rough-cut.preview";
+  assert.match(tools.find(tool => tool.name === cut)!.description!, /next.*rough-cut.plan.*compactReview/);
   const plan = "rough-cut.plan";
   const status = "connection.status";
   const delivery = "connection.delivery";
@@ -168,6 +169,7 @@ test("fresh silent footage exposes partial coverage and unverified suggestions",
   assert.equal(preview.analysis[0].provider, "ffmpeg");
   assert.deepEqual(preview.missingActions, ["pour"]);
   assert.equal(preview.verifiedContent, false);
+  assert.match(preview.next.instruction, /compactReview.*order.*pacing.*brief.*explicit edit approval/);
   assert.equal(preview.plan.shots[0].confidence, 0);
   assert.match(preview.plan.shots[0].rationale, /unverified/i);
   assert.equal(preview.analysis[0].review.tool, "rough-cut.plan");
