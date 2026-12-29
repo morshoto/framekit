@@ -267,7 +267,7 @@ export interface PersistedPublishJob {
   runtime?: PublishJobRuntime;
 }
 
-class ImportLibraryMismatch extends Error {}
+class ImportTargetMismatch extends Error {}
 
 class ImportOwnershipLost extends Error {
   constructor() { super("FINAL_CUT_IMPORT_BLOCKED: automatic import ownership or staged artifact changed"); }
@@ -1234,6 +1234,7 @@ export class FinalCutProjectPublisher {
         this.verificationTimeoutMs,
         this.pollIntervalMs,
         checkOwnership,
+        job.handoff.newLibrary ? job.observedTarget : undefined,
       );
       await checkOwnership?.();
       const opened = job.observedTarget;
@@ -1283,7 +1284,7 @@ export class FinalCutProjectPublisher {
     } catch (error) {
       job.state = "verification-pending";
       job.error = publishError(error);
-      if (job.assisted || error instanceof ImportOwnershipLost || (job.handoff.newLibrary && error instanceof ImportLibraryMismatch)) {
+      if (job.assisted || error instanceof ImportOwnershipLost || (job.handoff.newLibrary && error instanceof ImportTargetMismatch)) {
         return this.retainInspectionOnly(job);
       }
       job.nextAction = "retry";
@@ -1655,6 +1656,7 @@ async function waitForImportedProject(
   timeoutMs: number,
   pollIntervalMs: number,
   checkOwnership?: () => Promise<void>,
+  openedTarget?: FinalCutProjectPublishTargetBinding,
 ): Promise<{ live: EditorLiveState; targetBinding: FinalCutProjectPublishTargetBinding }> {
   const deadline = Date.now() + timeoutMs;
   let latest: EditorLiveState | undefined;
@@ -1679,7 +1681,7 @@ async function waitForImportedProject(
       }
       if (targetLibraryPath) {
         if (!latestBinding.libraryPath || normalizeLibraryPath(latestBinding.libraryPath) !== normalizeLibraryPath(targetLibraryPath)) {
-          throw new ImportLibraryMismatch(`FINAL_CUT_PUBLISH_TARGET_MISMATCH: expected library ${targetLibraryPath}, observed ${latestBinding.libraryPath ?? "unavailable"}`);
+          throw new ImportTargetMismatch(`FINAL_CUT_PUBLISH_TARGET_MISMATCH: expected library ${targetLibraryPath}, observed ${latestBinding.libraryPath ?? "unavailable"}`);
         }
         if (latest && isImportedProject(latest, identity, before, latestBinding)) {
           return { live: latest, targetBinding: latestBinding };
@@ -1688,9 +1690,13 @@ async function waitForImportedProject(
         return { live: latest, targetBinding: latestBinding };
       }
     } catch (error) {
-      // A different library is positive evidence of a mismatch, even if a later poll would match.
-      if (error instanceof ImportLibraryMismatch) throw error;
+      // A different target is positive evidence of a mismatch, even if a later poll would match.
+      if (error instanceof ImportTargetMismatch) throw error;
       lastError = error;
+    }
+    // The caller validates a matched timeline. Never poll past a conflicting catalog entry.
+    if (openedTarget && latestBinding && !isDeepStrictEqual(openedTarget, latestBinding)) {
+      throw new ImportTargetMismatch("FINAL_CUT_PUBLISH_TARGET_MISMATCH: catalog identity changed after opening");
     }
     if (Date.now() >= deadline) break;
     await delay(Math.min(pollIntervalMs, Math.max(0, deadline - Date.now())));
