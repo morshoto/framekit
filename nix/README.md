@@ -43,7 +43,7 @@ machine's observed Command Line Tools state separately. Update the manifest in
 the same change as any Xcode or SDK compatibility decision.
 
 The separate `ci` profile pins hosted shim validation to Xcode 26.6 (17F113)
-with the macOS 26.5 SDK on `macos-26`. CI explicitly selects that installation
+with the macOS 26.5 SDK on `macos-26-intel` (cross-checking the arm64 target). CI explicitly selects that installation
 and runs `bash nix/check-xcode.sh --ci`. This checks project metadata and the
 Swift source against the checked-in shim; it does not build the extension or
 establish headed Final Cut compatibility. The default check continues to use

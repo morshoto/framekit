@@ -119,3 +119,16 @@ test('all three reporting paths consume verified outputs with read-only permissi
     }
   }
 });
+
+test('operator guidance separates missing packages from dispatch uncertainty', () => {
+  for (const [code,outcome,action] of [
+    ['NPM_ABSENT','blocked',/absence/i],['DISPATCH_UNKNOWN','unknown',/escalate/i],
+    ['DISPATCH_REJECTED','rejected',/permissions/i],['DISPATCH_PENDING','pending',/wait/i],
+    ['DEPLOY_FAILED','failure',/failed downstream/i],
+  ]) {
+    const r=makeReport({...base,STAGE:code === 'NPM_ABSENT' ? 'inspect':'dispatch',OUTCOME:outcome,FAILURE_CODE:code});
+    assert.equal(r.failureCode,code);
+    assert.equal(r.outcome,outcome.toUpperCase());
+    assert.match(r.next,action);
+  }
+});

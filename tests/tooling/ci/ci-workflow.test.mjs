@@ -178,6 +178,25 @@ test('assign workflow schedules and serializes milestone warnings', () => {
   assert.equal(assign.jobs['warn-future-blockers'].concurrency['cancel-in-progress'], false);
 });
 
+function checkManualBenchmark(workflowJobs, readAction = config) {
+  const visited = new Set();
+  function inspect(steps) {
+    assert.doesNotMatch(JSON.stringify(steps), /packaged-runtime\/run.mjs/);
+    for (const {uses} of steps) {
+      if (!uses?.startsWith('./') || visited.has(uses)) continue;
+      visited.add(uses);
+      inspect(readAction(uses + '/action.yml').runs.steps ?? []);
+    }
+  }
+  for (const job of Object.values(workflowJobs)) inspect(job.steps ?? []);
+}
+
+test('runtime comparisons cannot be hidden in a nested local action', () => {
+  const nested = {'./outer/action.yml': [{uses:'./inner'}], './inner/action.yml': [{run:'node scripts/benchmarks/packaged-runtime/run.mjs'}]};
+  assert.throws(() => checkManualBenchmark({test:{steps:[{uses:'./outer'}]}},
+    path => ({runs:{steps:nested[path]}})), /packaged-runtime/);
+});
+
 test('runtime comparisons are manual and report semantics stay in PR checks', () => {
   assert.equal(existsSync('.github/workflows/benchmark.yml'), false);
   const guide = readFileSync('docs/testing.md', 'utf8');
@@ -185,6 +204,7 @@ test('runtime comparisons are manual and report semantics stay in PR checks', ()
   assert.match(guide, /node scripts\/benchmarks\/packaged-runtime\/run.mjs/);
   assert.match(guide, /@morshoto\/framekit@0\.3\.0/);
   assert.doesNotMatch(JSON.stringify(jobs), /packaged-runtime\/run.mjs/);
+  checkManualBenchmark(jobs);
   assert.ok(command(jobs.test.steps, 'node --test scripts/benchmarks/packaged-runtime/report.test.mjs'));
 });
 
