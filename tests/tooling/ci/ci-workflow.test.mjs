@@ -202,6 +202,7 @@ test('runtime comparisons are manual and report semantics stay in PR checks', ()
   assert.doesNotMatch(guide, /gh workflow run benchmark.yml/);
   assert.match(guide, /node scripts\/benchmarks\/packaged-runtime\/run.mjs/);
   assert.match(guide, /@morshoto\/framekit@0\.3\.0/);
+  assert.doesNotMatch(JSON.stringify(jobs), /packaged-runtime\/run.mjs/);
   checkManualBenchmark(jobs);
   assert.ok(command(jobs.test.steps, 'node --test scripts/benchmarks/packaged-runtime/report.test.mjs'));
 });
