@@ -166,8 +166,14 @@ export async function prepareGuidedCut(input: z.output<typeof guidedSchema>, pro
           || (shot.range.end - shot.range.start) * Number(rate.value) <= Number(rate.timescale) + 1e-8 };
     })),
   };
+  const request: HeadlessRoughCutRequest = { projectId, sequenceId, plan,
+    render: { outputPath: input.videoPath, format: "mp4", width: input.width, height: input.height,
+      frameRate: { value: rate, timescale: "1" } },
+    fcpxml: input.xmlPath ? { path: input.xmlPath, target: { provider: "final-cut", libraryUid: randomUUID(), eventUid: randomUUID(),
+      projectUid: projectId, sequenceUid: sequenceId, ...(input.eventName ? { eventName: input.eventName } : {}) } } : undefined,
+  };
   if (reviewed && !plan.shots.length) {
-    return { projectId, sequenceId, plan, ...groupedReview(analysis), analysis, verifiedContent, missingActions, ...selection,
+    return { pendingRequest: request, projectId, sequenceId, plan, ...groupedReview(analysis), analysis, verifiedContent, missingActions, ...selection,
       next: { instruction: "No supported take. Review source timing or adjust the requested actions before preview." } };
   }
   if (!plan.shots.length) {
@@ -188,12 +194,6 @@ export async function prepareGuidedCut(input: z.output<typeof guidedSchema>, pro
         rationale: rank(media.source) < cues.length ? "Unverified filename cue in brief" : "Unverified registered video in source order" };
     });
   }
-  const request: HeadlessRoughCutRequest = { projectId, sequenceId, plan,
-    render: { outputPath: input.videoPath, format: "mp4", width: input.width, height: input.height,
-      frameRate: { value: rate, timescale: "1" } },
-    fcpxml: input.xmlPath ? { path: input.xmlPath, target: { provider: "final-cut", libraryUid: randomUUID(), eventUid: randomUUID(),
-      projectUid: projectId, sequenceUid: sequenceId, ...(input.eventName ? { eventName: input.eventName } : {}) } } : undefined,
-  };
   return { request, ...groupedReview(analysis), analysis, verifiedContent, missingActions, selection, ...("discovery" in resolved ? { discovery: resolved.discovery } : {}) };
 }
 

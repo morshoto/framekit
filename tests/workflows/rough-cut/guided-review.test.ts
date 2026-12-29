@@ -1586,6 +1586,7 @@ test("an empty guided cut preserves delivery through frame review without granti
   const empty = await start();
   assert.equal(empty.plan.shots.length, 0);
   assert.equal(empty.planDigest, undefined);
+  assert.equal(empty.pendingRequest, undefined);
   const { tool, arguments: args } = empty.analysis[0].review;
   const review = (fields: object) => call(tool, { ...args, frameReview: { ...args.frameReview, ...fields } });
   const { results: [frame], sourceDigest } = await review({ positions: [{ targetSeconds: 1 }] });
@@ -1612,5 +1613,5 @@ test("an empty guided cut preserves delivery through frame review without granti
   assert.equal(cancelled.status, "cancelled");
   assert.ok(!(await readdir(dir)).some(file => file.startsWith("review.")));
   await restart();
-  await assert.rejects(call(proposal.next.tool, proposal.next.arguments), /VISUAL_UNAVAILABLE|GUIDED_REVIEW_UNAVAILABLE/);
+  await assert.rejects(call(proposal.next.tool, proposal.next.arguments), /VISUAL_EXPIRED/);
 });
