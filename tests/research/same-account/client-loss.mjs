@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { digest } from '../../../adapters/final-cut/typescript/src/delivery-journal.ts';
 import { makeReceiver } from './receiver.mjs';
+import { makeReceiverStore } from './receiver-store.mjs';
 import { scope } from './decision.mjs';
 
 export function firstLightII(route) {
@@ -36,7 +37,7 @@ export function compileWorker(t) {
   return output;
 }
 
-export async function recoveryTrial(worker, route, fault, mode = 'service', change) {
+export async function recoveryTrial(worker, route, fault, mode = 'service', change, { fenced = false } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'reconnect-'));
   const original = firstLightII(route);
   const durable = mode !== 'in-process';
@@ -48,6 +49,8 @@ export async function recoveryTrial(worker, route, fault, mode = 'service', chan
   const command = (op, id = requested) => execFileSync(worker, [mode, op, id, fault],
     { cwd: root, stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', timeout: 10000 }).trim();
   try {
+    const store = fenced ? makeReceiverStore(join(root, 'receiver.db'), approved, original) : undefined;
+    const receiver = store ?? makeReceiver(original.destination, original.revision);
     writeFileSync(queue, '');
     if (durable) assert.equal(command('approve', approved), 'approved');
     // Restore a valid pre-dispatch sender image after the worker exits.
@@ -83,6 +86,10 @@ export async function recoveryTrial(worker, route, fault, mode = 'service', chan
         }
         renameSync(replacedStore + '.approved', replacedStore);
         barriers.push(replacedStore === journal ? 'sender-replaced' : 'provider-replaced');
+        if (store) {
+          store.revoke();
+          barriers.push('revoked');
+        }
         assert.equal(command('inspect'), 'blocked');
         assert.equal(readFileSync(queue, 'utf8'), '');
       }
@@ -98,14 +105,20 @@ export async function recoveryTrial(worker, route, fault, mode = 'service', chan
       await done;
     }
 
-    const receiver = makeReceiver(original.destination, original.revision);
+    // Try an unbound legacy save while the legitimate permit is still live.
+    if (store && fault === 'legacy') {
+      store.dispatch(null, 'unrelated');
+      store.dispatch(key({ ...original, attempt: 'other' }));
+      store.dispatch(approved, 'unrelated');
+    }
     const events = () => readFileSync(queue, 'utf8').split('\n').filter(Boolean);
     let consumed = 0;
     const deliver = () => {
       for (const event of events().slice(consumed)) {
         consumed++;
         assert.equal(event, approved);
-        receiver.apply(route === 'cli' ? 'create-library' : 'insert-selection', 'approved');
+        if (store) store.dispatch(event);
+        else receiver.apply(route === 'cli' ? 'create-library' : 'insert-selection', 'approved');
       }
     };
     if (fault !== 'delayed') deliver();
@@ -115,16 +128,21 @@ export async function recoveryTrial(worker, route, fault, mode = 'service', chan
     if (fault === 'corrupt') writeFileSync(join(root, 'attempt.db'), 'invalid');
     if (backup) writeFileSync(journal, backup);
     if (providerBackup) writeFileSync(provider, providerBackup);
+    const lateRevocation = store && fault === 'delayed';
+    if (lateRevocation) {
+      store.revoke();
+      store.dispatch(null, 'unrelated');
+    }
     const observation = command('inspect');
     const foreignObservation = command('inspect', key({ ...original, observer: 'another-client' }));
     const retry = durable ? command('run') : 'unavailable';
     deliver();
-    if (fault === 'legacy') {
+    if (!store && fault === 'legacy') {
       receiver.focusSave();
       receiver.apply('return', 'legacy');
     }
     const stage = command('inspect');
-    const evidence = receiver.observe().trace;
+    const { trace: evidence, targetRevision, rejected } = receiver.observe();
     const warnings = ['simulation-only'];
     if (receiver.observe().prior.length) warnings.push('external-writer');
     if (stage !== 'acknowledged') warnings.push('outcome-uncertain');
@@ -134,8 +152,9 @@ export async function recoveryTrial(worker, route, fault, mode = 'service', chan
       route, mode, fault, job: original.job, attempt: original.attempt, build: original.build,
       target: original.destination, binding: approved, stage, observation, retry, beforeReconnect,
       sends: events().length, effects: effects(), unrelatedIntact: receiver.observe().unrelatedIntact,
-      evidence, foreignObservation, warnings, interventions: 0,
-      trace: ['approved', claim, ...barriers, ...Array(queued).fill('provider-queued'), 'reconnect', observation,
+      evidence, targetRevision, rejected, foreignObservation, warnings, interventions: 0,
+      trace: ['approved', claim, ...barriers, ...Array(queued).fill('provider-queued'),
+        ...(lateRevocation ? ['revoked'] : []), 'reconnect', observation,
         retry, ...events().slice(queued).map(() => 'provider-queued')],
       focusSensitiveActions: evidence.filter(e => e.kind === 'insert-selection').length,
       elapsedMs: Math.round(performance.now() - started),
