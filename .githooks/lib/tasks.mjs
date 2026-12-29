@@ -1,4 +1,4 @@
-import { hasNativeChanges } from "../staged-native-changes.mjs";
+import { hasNativeChanges } from "./staged-native-changes.mjs";
 import { selectChanges } from "./policy.mjs";
 
 export async function plan(changes, { full, push, platform = process.platform, explain = () => {} } = {}) {
@@ -10,7 +10,7 @@ export async function plan(changes, { full, push, platform = process.platform, e
     tasks.push({ id, command, after });
   }
   add("config", ["node", "scripts/check-git-config.mjs"], []);
-  if (!push) add("sanitize", ["node", "scripts/check-staged-content.mjs"], []);
+  if (!push) add("sanitize", ["node", ".githooks/lib/check-staged-content.mjs"], []);
   if (policy.build) {
     const incremental = ["--incremental", "--tsBuildInfoFile", "dist/hooks.tsbuildinfo"];
     add("build", ["pnpm", "run", "build", ...(policy.all ? [] : incremental)]);

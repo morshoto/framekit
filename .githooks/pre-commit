@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
-source scripts/hooks/bootstrap.sh
-exec node scripts/hooks/main.mjs "$@"
+source .githooks/lib/bootstrap.sh
+exec node .githooks/lib/main.mjs "$@"

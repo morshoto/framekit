@@ -4549,7 +4549,8 @@
       "evidence": "process",
       "dependsOn": [
         "apps/mcp-server",
-        "scripts"
+        "scripts",
+        ".githooks"
       ],
       "platforms": [
         "darwin",
@@ -4576,7 +4577,8 @@
       "reviewed": true,
       "evidence": "unit",
       "dependsOn": [
-        "scripts"
+        "scripts",
+        ".githooks"
       ],
       "platforms": [
         "any"
@@ -4596,7 +4598,7 @@
       "reviewed": true,
       "evidence": "process",
       "dependsOn": [
-        "scripts"
+        ".githooks"
       ],
       "platforms": [
         "any"
@@ -4616,7 +4618,7 @@
       "reviewed": true,
       "evidence": "process",
       "dependsOn": [
-        "scripts"
+        ".githooks"
       ],
       "platforms": [
         "any"

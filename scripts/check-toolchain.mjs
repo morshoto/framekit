@@ -33,7 +33,7 @@ async function main() {
     contributing: await read('CONTRIBUTING.md'),
     gettingStarted: await read('docs/getting-started.md'),
     workflow: await read('.github/workflows/ci.yml'),
-    hook: await read('scripts/hooks/bootstrap.sh'),
+    hook: await read('.githooks/lib/bootstrap.sh'),
     consumerWorkflow: await read('.github/workflows/ci.yml'),
   };
   const errors = checkToolchain(input);

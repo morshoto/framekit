@@ -1,5 +1,5 @@
-import { isNativePath } from "../staged-native-changes.mjs";
-import { loadTestSuiteManifest, selectTestFiles } from "../test-suites.mjs";
+import { isNativePath } from "./staged-native-changes.mjs";
+import { loadTestSuiteManifest, selectTestFiles } from "../../scripts/test-suites.mjs";
 
 export async function selectChanges(changes, full) {
   const all = reason => ({ all: true, docs: true, build: true, boundaries: true, reason });
@@ -55,7 +55,7 @@ export async function selectChanges(changes, full) {
 }
 
 async function affectedTests(paths, tests) {
-  const { FRAMEKIT_PACKAGES: packages, FRAMEKIT_BOUNDARY_POLICY: policy } = await import("../boundary-policy.mjs");
+  const { FRAMEKIT_PACKAGES: packages, FRAMEKIT_BOUNDARY_POLICY: policy } = await import("../../scripts/boundary-policy.mjs");
   const affected = new Set();
   for (const path of paths) {
     const owner = packages.find(pkg => path.startsWith(pkg.root + "/src/"));

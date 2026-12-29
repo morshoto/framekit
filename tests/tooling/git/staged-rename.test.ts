@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import test from 'node:test';
-import { stagedChanges } from '../../../scripts/staged-native-changes.mjs';
-import { scanStagedContent } from '../../../scripts/check-staged-content.mjs';
+import { stagedChanges } from '../../../.githooks/lib/staged-native-changes.mjs';
+import { scanStagedContent } from '../../../.githooks/lib/check-staged-content.mjs';
 
 test('renaming an existing fixture scans added lines and retains filename safeguards', async t => {
   const root = await mkdtemp(join(tmpdir(), 'framekit-rename-scan-'));
@@ -24,7 +24,7 @@ test('renaming an existing fixture scans added lines and retains filename safegu
   execFileSync('git', ['read-tree', 'HEAD'], options);
   await writeFile(join(root, 'alternate.txt'), existing);
   execFileSync('git', ['add', 'alternate.txt'], options);
-  const scanner = fileURLToPath(new URL('../../../scripts/check-staged-content.mjs', import.meta.url));
+  const scanner = fileURLToPath(new URL('../../../.githooks/lib/check-staged-content.mjs', import.meta.url));
   assert.throws(() => execFileSync(process.execPath, [scanner], options), /alternate.txt:1: credential/);
   await rm(join(root, "alternate.txt"));
   assert.deepEqual(scanStagedContent(root), []);

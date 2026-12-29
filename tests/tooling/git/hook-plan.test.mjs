@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { plan } from "../../../scripts/hooks/tasks.mjs";
-import { schedule } from "../../../scripts/hooks/scheduler.mjs";
+import { plan } from "../../../.githooks/lib/tasks.mjs";
+import { schedule } from "../../../.githooks/lib/scheduler.mjs";
 
 const tasks = (paths, options) => plan(paths.map(path => ({ status: "M", path })), { platform: "linux", ...options });
 const ids = list => list.map(task => task.id);

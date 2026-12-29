@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { stagedChanges } from "../staged-native-changes.mjs";
+import { stagedChanges } from "./staged-native-changes.mjs";
 import { plan } from "./tasks.mjs";
 import { schedule } from "./scheduler.mjs";
 import { reporter } from "./reporter.mjs";

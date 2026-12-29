@@ -8,7 +8,7 @@ import { promisify } from "node:util";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { basename, dirname, resolve } from "node:path";
-import { hasNativeChanges, isNativePath } from "../../../scripts/staged-native-changes.mjs";
+import { hasNativeChanges, isNativePath } from "../../../.githooks/lib/staged-native-changes.mjs";
 import { installHooks } from "../../../scripts/install-git-hooks.mjs";
 import { finalCutMcpEnvironment } from "../../support/final-cut/test-environment.js";
 
@@ -92,9 +92,9 @@ test("hook installer isolates Git config for linked worktrees", async () => {
 });
 
 test("pre-commit hook is executable and shell-valid", async () => {
-  for (const path of [".githooks/pre-commit", ".githooks/pre-push", "scripts/hooks/bootstrap.sh"]) {
+  for (const path of [".githooks/pre-commit", ".githooks/pre-push", ".githooks/lib/bootstrap.sh"]) {
     const hookPath = join(repository, path);
-    if (path.startsWith(".githooks")) await access(hookPath, constants.X_OK);
+    if (path.startsWith(".githooks/pre-")) await access(hookPath, constants.X_OK);
     await exec("bash", ["-n", hookPath]);
   }
 });
@@ -102,15 +102,12 @@ test("pre-commit hook is executable and shell-valid", async () => {
 async function executeHook(t: test.TestContext, fail = '') {
   const root = await mkdtemp(join(os.tmpdir(), 'framekit-hook-execution-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  await mkdir(join(root, '.githooks'));
+  await cp(join(repository, '.githooks'), join(root, '.githooks'), { recursive: true });
   await mkdir(join(root, 'bin'));
-  await writeFile(join(root, '.githooks/pre-commit'), await readFile(join(repository, '.githooks/pre-commit')));
   await writeFile(join(root, 'package.json'), await readFile(join(repository, 'package.json')));
   await git(root, ['init', '--quiet']);
-  await cp(join(repository, 'scripts/hooks'), join(root, 'scripts/hooks'), {recursive: true});
-  for (const file of ['staged-native-changes.mjs', 'test-suites.mjs']) {
-    await cp(join(repository, 'scripts', file), join(root, 'scripts', file));
-  }
+  await mkdir(join(root, 'scripts'));
+  await cp(join(repository, 'scripts/test-suites.mjs'), join(root, 'scripts/test-suites.mjs'));
   await git(root, ['add', 'package.json']);
   const tool = `#!${process.execPath}
 import { appendFileSync, readFileSync } from 'node:fs';
@@ -119,7 +116,7 @@ const version = JSON.parse(readFileSync('package.json', 'utf8')).packageManager.
 if (args[0] === '--version') console.log(version);
 else {
   const command = process.argv[1].endsWith('/pnpm') ? 'pnpm ' + args.join(' ') :
-    'node ' + [process.argv[1].split('/').slice(-2).join('/'), ...args].join(' ');
+    'node ' + [process.argv[1].slice(process.cwd().length + 1), ...args].join(' ');
   const safety = Object.fromEntries(['FRAMEKIT_EDITOR', 'FRAMEKIT_COMMIT_VALIDATION', 'FRAMEKIT_FINAL_CUT_HEADLESS', 'FRAMEKIT_FINAL_CUT_NATIVE_WRITES', 'FRAMEKIT_AUTO_CONNECT'].map(key => [key, process.env[key]]));
   appendFileSync('commands.jsonl', JSON.stringify({command, safety}) + '\\n');
   if (command === process.env.FAIL_STEP) { console.error('CONTROLLED_FAILURE'); process.exitCode = 17; }
@@ -127,7 +124,8 @@ else {
 `;
   await symlink(process.execPath, join(root, 'bin/node'));
   await writeFile(join(root, 'bin/pnpm'), tool, { mode: 0o755 });
-  for (const name of ['check-git-config', 'check-staged-content', 'check-docs']) {
+  await writeFile(join(root, '.githooks/lib/check-staged-content.mjs'), tool);
+  for (const name of ['check-git-config', 'check-docs']) {
     await writeFile(join(root, 'scripts', name + '.mjs'), tool);
   }
   // The temporary package must use ESM for the controlled executable tools.
@@ -147,7 +145,7 @@ test("pre-commit hook presents grouped validation stages and failure diagnostics
   const { result, commands } = await executeHook(t);
   assert.equal(result.code, undefined);
   assert.deepEqual(commands.map(entry => entry.command).sort(), [
-    'node scripts/check-git-config.mjs', 'node scripts/check-staged-content.mjs',
+    'node scripts/check-git-config.mjs', 'node .githooks/lib/check-staged-content.mjs',
     'pnpm run build', 'pnpm run test', 'pnpm run check:boundaries',
     'node scripts/check-docs.mjs', 'node scripts/check-docs.mjs --staged-components',
     'pnpm --filter @framekit/docs run test',
@@ -159,7 +157,7 @@ test("pre-commit hook presents grouped validation stages and failure diagnostics
   assert.equal(failure.result.code, 17);
   assert.match(failure.result.stderr, /build failed[\s\S]*CONTROLLED_FAILURE/);
   assert.equal(failure.commands.some(entry => entry.command === 'pnpm run test'), false);
-  for (const guard of ["node scripts/check-git-config.mjs", "node scripts/check-staged-content.mjs"]) {
+  for (const guard of ["node scripts/check-git-config.mjs", "node .githooks/lib/check-staged-content.mjs"]) {
     const { result, commands } = await executeHook(t, guard);
     assert.equal(result.code, 17);
     assert.equal(commands.length, 2);
@@ -174,7 +172,7 @@ test("Git configuration guard is available as a developer command", async () => 
 });
 
 test("pre-commit hook animates only in color-capable terminals", async () => {
-  const { canAnimate } = await import("../../../scripts/hooks/reporter.mjs");
+  const { canAnimate } = await import("../../../.githooks/lib/reporter.mjs");
   assert.equal(canAnimate(true, true, {TERM: "xterm"}), true);
   assert.equal(canAnimate(true, false, {TERM: "xterm"}), false);
   assert.equal(canAnimate(true, true, {TERM: "xterm", NO_COLOR: ""}), false);
