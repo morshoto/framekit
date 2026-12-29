@@ -35,9 +35,13 @@ function explained(receipt, review, item, index) {
       || !(Number(source.timebase?.value) > 0 && Number(source.timebase?.timescale) > 0)
       || !["accepted", "duplicate"].includes(row.validation)) return false;
   if (row.decision === "selected") {
-    const shot = receipt.shots?.[trace.shotOrder - 1]?.observation;
+    if (!Array.isArray(receipt.shots) || !Number.isSafeInteger(trace.shotOrder) || trace.shotOrder < 1) return false;
+    const shot = receipt.shots[trace.shotOrder - 1]?.observation;
     return trace.disposition === "selected" && item.kind === "interpretation" && item.confidence > 0
-      && shot?.frameId === item.frameId && shot.mediaId === receipt.mediaId && shot.sourceDigest === item.sourceDigest;
+      && shot?.frameId === item.frameId && shot.mediaId === receipt.mediaId && shot.sourceDigest === item.sourceDigest
+      && shot.start === source.start && shot.end === source.end && isDeepStrictEqual(shot.timebase, source.timebase)
+      && isDeepStrictEqual(shot.revision, receipt.revision) && shot.kind === item.kind
+      && present(item.label) && shot.label === item.label && shot.confidence === item.confidence;
   }
   if (row.decision === "insufficient_context") return trace.disposition === "unresolved";
   return ["redundant", "budget", "excluded"].includes(row.decision) && trace.disposition === "rejected";
