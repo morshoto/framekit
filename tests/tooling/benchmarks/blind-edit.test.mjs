@@ -187,7 +187,7 @@ test("recheck sealed reviewer evidence without rescoring or disclosing paths", a
   writeFileSync(join(root, "private"), JSON.stringify("original"));
   assert.deepEqual(check(), { integrity: "PASS", cases: 4, files: 1 });
   for (const key of ["commit", "tree", "sha256", "receipt"]) {
-    assert.equal(check(record, { [key]: "0".repeat(key.length === 4 || key === "commit" ? 40 : 64) }).integrity, "BLOCKED");
+    assert.equal(check(record, { [key]: "0".repeat(key === "tree" || key === "commit" ? 40 : 64) }).integrity, "BLOCKED");
   }
   symlinkSync("private", join(root, "alias"));
   for (const invalid of [{ cases: cases.slice(1) }, { cases: [...cases.slice(1), cases[1]] },
