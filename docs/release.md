@@ -414,6 +414,16 @@ gh workflow run deploy-npm-manual.yml --ref main -f release_tag="$tag" -f expect
 gh workflow run deploy-npm-manual.yml --ref main -f release_tag="$tag" -f expected_sha="$sha" -f mode=resume-release -f reason="$reason" -F confirm_publish=true
 ```
 
+For regular Release dispatches leave mode and caller ID blank. Only Manual npm
+recovery supplies both, with a tag and full commit pin. If the receipt is lost,
+a matching caller, mode, tag and SHA can identify a candidate for inspection.
+Do not redispatch. Wait for a pending child, check permissions on rejection,
+and escalate unknown outcomes. Rerunning the caller only performs lookup.
+通常の Release ではモードと呼び出し元 ID を空欄にします。復旧時は Manual npm
+recovery がタグと完全な SHA を含めて指定します。応答が不明なら再送せず、
+候補を確認して管理者に相談します。実行中なら待ち、拒否なら権限を確認します。
+呼び出し元の再実行では検索のみ行います。
+
 ### Interrupted runs / 中断時の判断
 
 - **v0.3.2**. For a partial publication, inspect the original run, stable tag,
