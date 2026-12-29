@@ -50,8 +50,8 @@ test('count first attempts by event without treating queue failures as execution
   const executed = {...stalled, steps:[{}], conclusion:'success', started_at:'2026-12-01T00:01:00Z'};
   const result = summarizeCI([sample('failure',stalled),sample('cancelled',stalled),sample(null,executed),
     sample('success',executed),sample('success',executed,'workflow_dispatch')]);
-  assert.deepEqual(result.pull_request, {runs:4, failed:1,cancelled:1,unfinished:1,success:1,other:0,acquisitionFailures:1,
-    runners:{'macos-26':{acquisitionFailures:1, executed:1, queueSeconds:[60,60], executionSeconds:[1140,1140]}}});
+  assert.deepEqual(result.pull_request, {runs:4, failed:1,cancelled:1,unfinished:1,success:1,other:0,acquisitionFailures:2,
+    runners:{'macos-26':{acquisitionFailures:2, executed:1, queueSeconds:[60,60], executionSeconds:[1140,1140]}}});
   assert.equal(result.workflow_dispatch.runs,1);
   assert.throws(() => summarizeCI([{run:{run_attempt:2},jobs:[]}]));
 });

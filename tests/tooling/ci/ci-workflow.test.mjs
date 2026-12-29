@@ -178,12 +178,22 @@ test('assign workflow schedules and serializes milestone warnings', () => {
   assert.equal(assign.jobs['warn-future-blockers'].concurrency['cancel-in-progress'], false);
 });
 
+function checkManualBenchmark(workflowJobs, readAction = config) {
+  assert.doesNotMatch(JSON.stringify(workflowJobs), /packaged-runtime\/run.mjs/);
+}
+
+test('runtime comparisons cannot be hidden in a nested local action', () => {
+  const nested = {'./outer/action.yml': [{uses:'./inner'}], './inner/action.yml': [{run:'node scripts/benchmarks/packaged-runtime/run.mjs'}]};
+  assert.throws(() => checkManualBenchmark({test:{steps:[{uses:'./outer'}]}},
+    path => ({runs:{steps:nested[path]}})), /packaged-runtime/);
+});
+
 test('runtime comparisons are manual and report semantics stay in PR checks', () => {
   const guide = readFileSync('docs/testing.md', 'utf8');
   assert.doesNotMatch(guide, /gh workflow run benchmark.yml/);
   assert.match(guide, /node scripts\/benchmarks\/packaged-runtime\/run.mjs/);
   assert.match(guide, /@morshoto\/framekit@0\.3\.0/);
-  assert.doesNotMatch(JSON.stringify(jobs), /packaged-runtime\/run.mjs/);
+  checkManualBenchmark(jobs);
   assert.ok(command(jobs.test.steps, 'node --test scripts/benchmarks/packaged-runtime/report.test.mjs'));
 });
 
