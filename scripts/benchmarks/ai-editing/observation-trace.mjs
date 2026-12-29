@@ -41,7 +41,7 @@ function explained(receipt, review, item, index) {
       && shot?.frameId === item.frameId && shot.mediaId === receipt.mediaId && shot.sourceDigest === item.sourceDigest
       && shot.start === source.start && shot.end === source.end && isDeepStrictEqual(shot.timebase, source.timebase)
       && isDeepStrictEqual(shot.revision, receipt.revision) && shot.kind === item.kind
-      && present(item.label) && shot.label === item.label && shot.confidence === item.confidence;
+      && present(item.label) && shot.label === item.label.trim() && shot.confidence === item.confidence;
   }
   if (row.decision === "insufficient_context") return trace.disposition === "unresolved";
   return ["redundant", "budget", "excluded"].includes(row.decision) && trace.disposition === "rejected";
