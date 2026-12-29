@@ -48,6 +48,8 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
           validation-level: deterministic
+      - name: Verify offline prior art and assembly controls
+        run: node --test scripts/research/prior-art/*.test.mjs
       - name: Verify benchmark report semantics
         run: node --test scripts/benchmarks/packaged-runtime/report.test.mjs
 

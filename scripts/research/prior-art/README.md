@@ -59,7 +59,7 @@ The synthetic run contains 16 cases. One verified the expected model effects, 12
 | Target switch before trim | Ninth active verification | 22 | No trim |
 | Another job owns Undo | Trim verification | 23 | No Undo |
 
-The two crash controls have identical sender action histories. Only the test oracle sees the delayed second effect. Replay models loss of handles and a decision to hold from serialized state. It does not exercise process durability, a real queue, receiver cancellation or durable deduplication. The prior project is a synthetic sentinel. The fake AX tree exposes stronger identities than the inspected APIs guarantee. Real time, native focus changes, operator interventions, preserved libraries, media availability, playback and unattended success remain unmeasured.
+The two crash controls have identical sender action histories. Only the test oracle sees the delayed second effect. Replay reloads a serialized pending append, invalidates handles and always holds. This fixed policy does not infer the receiver outcome. It does not exercise process durability, a real queue, receiver cancellation or durable deduplication. The prior project is a synthetic sentinel. Its contents stayed unchanged in these trials. No trial injects a write to the sentinel, so detection of misdirected writes remains untested. The fake AX tree exposes stronger identities than the inspected APIs guarantee. Real time, native focus changes, operator interventions, preserved libraries, media availability, playback and unattended success remain unmeasured.
 
 ### Pinned implementations
 
