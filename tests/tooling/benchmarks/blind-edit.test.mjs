@@ -181,14 +181,14 @@ test("selected traces require the submitted interpretation and source interval i
   const evidence = { frameId: observation.frameId, mediaId, sourceDigest: source };
   const timebase = { value: "1", timescale: "30" };
   const shot = { ...observation, mediaId, revision, timebase };
-  const audit = (change, shotOrder = 1) => {
+  const audit = (change, shotOrder = 1, label = observation.label) => {
     const receipt = { revision, mediaId, sourceDigest: source, missingActions: [],
       decisions: [{ ...evidence, id, validation: "accepted", decision: "selected", nextAction: "Review timing" }],
       observationTrace: [{ id, origin: "planner", reason: "selected", disposition: "selected", shotOrder,
         source: { ...evidence, status: "bound", start: 2, end: 3, timebase } }],
       shots: [{ observation: { ...shot, ...change } }] };
     return auditObservationTrace([{ name: "rough-cut.plan",
-      args: { projectId: "p", frameReview: { expectedRevision: revision, mediaId, observation } },
+      args: { projectId: "p", frameReview: { expectedRevision: revision, mediaId, observation: { ...observation, label } } },
       r: { content: [{ type: "text", text: JSON.stringify(receipt) }] } }]);
   };
   assert.deepEqual(audit({}), { explained: 1, submitted: 1, pass: true });
@@ -198,4 +198,7 @@ test("selected traces require the submitted interpretation and source interval i
     assert.deepEqual(audit(change), failed, JSON.stringify(change));
   }
   assert.deepEqual(audit({}, "1"), failed);
+  assert.deepEqual(audit({}, 1, " move "), { explained: 1, submitted: 1, pass: true });
+  assert.deepEqual(audit({}, 1, "Move"), failed);
+  assert.deepEqual(audit({ label: "move now" }, 1, "move  now"), failed);
 });
