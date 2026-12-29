@@ -1,10 +1,28 @@
 import { createHash } from "node:crypto";
-import { lstatSync, readFileSync, realpathSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
 const blocked = { integrity: "BLOCKED" };
+
+// Work from a sealed directory. Node cannot lock ancestor traversal, and
+// Windows lacks O_NOFOLLOW. Compare the named file with the open descriptor.
+function matchesFile(file, hash) {
+  if (realpathSync(file) !== file) return false;
+  const named = lstatSync(file, { bigint: true });
+  if (!named.isFile() || named.nlink !== 1n) return false;
+  const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+  const fd = openSync(file, flags);
+  try {
+    const opened = fstatSync(fd, { bigint: true });
+    return opened.isFile() && opened.nlink === 1n &&
+      opened.dev === named.dev && opened.ino === named.ino &&
+      digest(readFileSync(fd)) === hash;
+  } finally {
+    closeSync(fd);
+  }
+}
 
 // The reviewer receipt pin must come from an independent record. Checking
 // integrity neither scores the edits nor transfers consent to another build.
@@ -27,8 +45,7 @@ export function verifyReceipt(directory, bytes, pins) {
       const parts = name.split("/");
       if (parts.some(part => !part || part === "." || part === ".." || /[\\:]/.test(part))) return blocked;
       const file = join(root, ...parts);
-      if (realpathSync(file) !== file || !lstatSync(file).isFile() ||
-          digest(readFileSync(file)) !== hash) return blocked;
+      if (!matchesFile(file, hash)) return blocked;
     }
     return { integrity: "PASS", cases: cases.length, files: entries.length };
   } catch {
