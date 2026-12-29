@@ -115,8 +115,21 @@ export type HeadlessProjectEditCommand = Omit<ProjectEditCommand, "target" | "op
   target?: ProjectEditCommand["target"];
 };
 
-function validateInsertions(operations: HeadlessOperation[], timeline: TimelineIr): void {
+function validateMediaReferences(operations: HeadlessOperation[], timeline: TimelineIr): Map<number, Logo> {
+  const logos = new Map<number, Logo>();
   for (const [index, operation] of operations.entries()) {
+    if (operation?.type === "set-brand-kit" && operation.kit?.logo !== undefined) {
+      const logo = operation.kit.logo;
+      const source = timeline.resources.find(item => item.id === logo?.mediaId);
+      const field = `operations[${index}].kit.logo`;
+      if (source?.mediaKind !== "image" || source.sourceKind !== "local-file" || !source.sourceDigest || Object.hasOwn(logo, "resourceId")) {
+        throw new Error(`BRAND_LOGO_UNAVAILABLE: ${field}.mediaId requires the still image resource.id from headless.media.register in this project. Remove resourceId.`);
+      }
+      if (logo.sourceDigest !== undefined && logo.sourceDigest !== source.sourceDigest) {
+        throw new Error(`BRAND_LOGO_UNAVAILABLE: ${field}.sourceDigest must match resource.sourceDigest from headless.media.register for this still image.`);
+      }
+      logos.set(index, { ...logo, sourceDigest: source.sourceDigest });
+    }
     if (operation?.type !== "insert-occurrence") continue;
     const item = operation.occurrence;
     const id = item?.mediaId;
@@ -126,6 +139,7 @@ function validateInsertions(operations: HeadlessOperation[], timeline: TimelineI
         `operations[${index}].occurrence.mediaId requires resource.id from headless.media.register in this project. Remove resourceId.`);
     }
   }
+  return logos;
 }
 
 function editConsequences(timeline: TimelineIr): string[] {
@@ -540,29 +554,21 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
 
   private resolveEditCommand(command: HeadlessProjectEditCommand, timeline: TimelineIr): Omit<HeadlessProjectEditCommand, "operations"> & { operations: TimelineIrEditOperation[] } {
     if (!Array.isArray(command.operations)) throw new ProjectTransactionError("PROJECT_EDIT_INVALID", "operations must be an array");
-    validateInsertions(command.operations, timeline);
-    return { ...command, operations: command.operations.map(operation => {
+    const logos = validateMediaReferences(command.operations, timeline);
+    return { ...command, operations: command.operations.map((operation, index) => {
       if (operation?.type !== "set-brand-kit") return operation;
       if (operation.kit === null) return { type: "set-brand-kit" as const, kit: null };
       if (!operation.kit || typeof operation.kit !== "object" || Array.isArray(operation.kit)
           || Object.keys(operation).some(key => !["type", "kit"].includes(key))) {
         throw new Error("BRAND_KIT_INVALID: expected a kit object");
       }
-      const { logo: inputLogo, ...kit } = structuredClone(operation.kit);
+      const { logo: _providedLogo, ...kit } = operation.kit;
       const font = this.selectTitleFont(["Aa"]);
       if (kit.font !== undefined && !isDeepStrictEqual(kit.font, font)) {
         throw new Error("BRAND_FONT_UNAVAILABLE: configured face or digest does not match the requested font");
       }
-      let logo: BrandKit["logo"];
-      if (inputLogo !== undefined) {
-        const source = timeline.resources.find(item => item.id === inputLogo?.mediaId);
-        if (source?.mediaKind !== "image" || !source.sourceDigest
-            || inputLogo.sourceDigest !== undefined && inputLogo.sourceDigest !== source.sourceDigest) {
-          throw new Error("BRAND_LOGO_UNAVAILABLE: register the requested still and check its digest");
-        }
-        logo = { ...inputLogo, sourceDigest: source.sourceDigest };
-      }
-      return { type: "set-brand-kit" as const, kit: { ...kit, font, ...(logo ? { logo } : {}) } };
+      const logo = logos.get(index);
+      return { type: "set-brand-kit" as const, kit: structuredClone({ ...kit, font, ...(logo ? { logo } : {}) }) };
     }) };
   }
 
@@ -679,6 +685,7 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
     if (!approvedDigests && Array.isArray(command.operations) && command.operations.some(item =>
       item?.type === "set-brand-kit" || item?.type === "add-brand-logo"
       || item?.type === "add-title" && project.timeline.project.brandKit)) {
+      validateMediaReferences(command.operations, project.timeline);
       throw new Error("BRAND_APPROVAL_REQUIRED: use approved-preview and approved-execute");
     }
     const resolved = this.resolveEditCommand(command, project.timeline);
@@ -1461,7 +1468,7 @@ export class HeadlessProjectService implements HeadlessProjectWorkflow {
     await this.assertOutputSeparation(project, [request.render.outputPath, ...(request.fcpxml ? [request.fcpxml.path] : [])]);
     if (!request.plan.shots.length) throw new Error("HEADLESS_ROUGH_CUT_EMPTY_PLAN: rough-cut plan must contain at least one shot");
     const operations = structuredClone(request.operations ?? []);
-    validateInsertions(operations, project.timeline);
+    validateMediaReferences(operations, project.timeline);
     const sourceAudioPolicy = request.sourceAudioPolicy ?? "preserve-and-mix";
     const straightCuts = !project.timeline.sequence.transitions?.length && !operations.some(op => op.type === "add-transition");
     const outputIntent = {

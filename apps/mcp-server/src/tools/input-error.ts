@@ -5,12 +5,15 @@ export function formatInputError(issues: z.core.$ZodIssue[], args: unknown): str
   const formatIssue = (issue: z.core.$ZodIssue, prefix: PropertyKey[] = []): string => {
     const path = [...prefix, ...issue.path];
     const field = path.length ? path.map(String).join(" ") : "arguments";
-    if (path.includes("operations") && path.includes("occurrence")) {
+    if (path.includes("operations") && (path.includes("occurrence") || path.includes("logo"))) {
       const location = path.map((key, i) => typeof key === "number" ? `[${key}]` : (i ? "." : "") + String(key)).join("");
-      if (path.at(-1) === "occurrence" && issue.code === "unrecognized_keys" && issue.keys.includes("resourceId")) {
+      if ((path.at(-1) === "occurrence" || path.at(-1) === "logo") && issue.code === "unrecognized_keys" && issue.keys.includes("resourceId")) {
         return `${location} contains unsupported fields: ${issue.keys.join(", ")}. Remove resourceId. Set ${location}.mediaId to the resource.id returned by headless.media.register.`;
       }
-      if (path.at(-2) === "occurrence" && path.at(-1) === "mediaId") {
+      if (path.at(-2) === "logo" && path.at(-1) === "sourceDigest") {
+        return `${location} must match resource.sourceDigest from headless.media.register for this still image.`;
+      }
+      if ((path.at(-2) === "occurrence" || path.at(-2) === "logo") && path.at(-1) === "mediaId") {
         return `${location} must be the registered resource.id returned by headless.media.register for this project. Do not use resourceId.`;
       }
     }

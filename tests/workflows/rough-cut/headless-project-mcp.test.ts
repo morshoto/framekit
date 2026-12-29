@@ -5838,6 +5838,26 @@ test("project brand kit binds logo and typography to approval and supplies rende
     { type: "add-title", title: { id: "default", text: "BRAND", lane: 2, startTime: zero, durationTime: one } },
     { type: "add-title", title: { id: "override", text: "BRAND", lane: 2, startTime: one, durationTime: one, style: { color: "#ff0000" } } },
   ];
+  const mediaHint = /operations\[1\]\.kit\.logo\.mediaId.*headless\.media\.register/;
+  const digestHint = /operations\[1\]\.kit\.logo\.sourceDigest.*headless\.media\.register/;
+  for (const [fields, hint] of [
+    [{}, mediaHint], [{ mediaId: " " }, mediaHint], [{ mediaId: "missing" }, mediaHint],
+    [{ mediaId: base.resource.id }, mediaHint], [{ resourceId: image.resource.id }, mediaHint],
+    [{ mediaId: image.resource.id, resourceId: base.resource.id }, mediaHint],
+    [{ mediaId: image.resource.id, sourceDigest: "" }, digestHint],
+    [{ mediaId: image.resource.id, sourceDigest: "0".repeat(64) }, digestHint],
+  ] as const) {
+    const invalid = [operations[1], { type: "set-brand-kit", kit: { ...kit, logo: { transform: kit.logo.transform, ...fields } } }];
+    for (const name of ["headless.edit.preview", "headless.edit.approved-preview", "headless.edit.execute"]) {
+      const result = await client.callTool({ name, arguments: { projectId, ...target, operations: invalid } });
+      assert.equal(result.isError, true);
+      assert.match(toolErrorText(result), hint);
+      assert.doesNotMatch(toolErrorText(result), /previewToken/);
+    }
+    await assert.rejects(service.previewApprovedEdit(projectId, { schemaVersion: 1, expectedRevision: target.expectedRevision,
+      operations: invalid } as any, sequenceId), hint);
+  }
+  assert.deepEqual(await inspect(), image.project.timeline);
   const logoOnly = await call("headless.edit.approved-preview", { ...target, operations: [operations[0]] });
   const stamp = await readFile(logo);
   await unlink(logo);
