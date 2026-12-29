@@ -12,6 +12,7 @@ const sensitive = new Set(['new-library', 'new-event', 'new-project', 'register'
 
 const faults = {
   'focus-switch': ax => { ax.frontmost = 'Other'; },
+  'changed-original': ax => { ax.browser.items.find(item => item.id === 'S').digest = other.digest; },
   'wrong-selection': ax => { ax.browser.selected = other.id; },
   'ambiguous-source': ax => { ax.browser.items.push({ ...original, id: 'second-handle' }); },
   'stale-revision': ax => { ax.timeline.revision++; },
@@ -19,7 +20,10 @@ const faults = {
   'wrong-project': ax => { ax.active.project = 'adjacent'; },
   'wrong-range': ax => { ax.browser.range[0]++; },
 };
-export const scenarios = Object.freeze(['clean', ...Object.keys(faults), 'append-timeout', 'drift', 'foreign-undo']);
+export const scenarios = Object.freeze([
+  'clean', 'occupied', ...Object.keys(faults), 'append-timeout', 'crash-no-effect',
+  'crash-late-effect', 'drift', 'switch-before-trim', 'foreign-undo',
+]);
 
 function identify(browser, row) {
   return browser.items.filter(item => item.url === manifest.source && item.digest === row.sourceDigest);
@@ -53,19 +57,20 @@ function append({ browser, timeline }) {
 
 function reconnect(serialized) {
   const attempt = JSON.parse(serialized);
-  return { decision: attempt.outcome === 'unknown' ? 'hold' : 'inspect',
-    job: attempt.job, attempt: attempt.id, handlesValid: false, dispatches: 0 };
+  return { ...attempt, decision: 'hold', handlesValid: false, dispatches: 0 };
 }
 
 export function simulate(scenario) {
   if (!scenarios.includes(scenario)) throw new Error('unknown scenario');
   const job = 'xml-free-' + scenario;
   const attempt = job + '-1';
-  const prior = { project: 'adjacent', revision: 7, rows: [{ id: 'existing' }] };
+  const prior = { library: scenario === 'occupied' ? target.library : 'another-library',
+    project: 'adjacent', revision: 7, rows: [{ id: 'existing' }] };
   const ax = { frontmost: null, sheet: false, active: {}, prior: structuredClone(prior),
     browser: { items: [other] }, timeline: { revision: 0, rows: [] } };
   const { browser, timeline } = ax;
   const trace = [];
+  let restart;
   let confirmed = 0;
   let lastConfirmed = null;
   let assembled = null;
@@ -84,7 +89,7 @@ export function simulate(scenario) {
       status, reason, lastConfirmed, trace, focusSensitive: trace.filter(e => e.focusSensitive && e.outcome !== 'blocked').length,
       priorPreserved: equal(prior, ax.prior), assembled, trimmed,
       observed: unknown ? null : structuredClone(timeline.rows),
-      ...(unknown ? { oracle: timeline.rows, restart: reconnect(JSON.stringify({ job, id: attempt, outcome: status })) } : {}),
+      ...(unknown ? { oracle: timeline.rows, restart } : {}),
       evidence: ['trace', 'manifest', 'priorPreserved'], warnings: reason ? [reason] : [],
       unknowns: ['native support', 'receiver terminality', 'late effects', 'native source identity'],
     };
@@ -96,13 +101,14 @@ export function simulate(scenario) {
 
   ax.frontmost = 'Editor';
   record('launch');
+  if (ax.prior.library === target.library) return block('guard-library', 'occupied');
   for (const key of ['library', 'event', 'project']) {
     ax.active[key] = target[key];
     record('new-' + key, 'confirmed', { value: target[key] });
   }
   ax.active.sequence = target.sequence;
   timeline.project = ax.active.project;
-  browser.items.push(original);
+  browser.items.push({ ...original });
   record('register', 'confirmed', { sourceDigest: original.digest });
 
   for (const [i, row] of manifest.occurrences.entries()) {
@@ -116,11 +122,18 @@ export function simulate(scenario) {
     if (i === 1) faults[scenario]?.(ax);
     const problem = guard(ax, confirmed) ?? checkSelection(browser, row);
     if (problem) return block('guard-append', problem);
-    append(ax);
-    if (i === 1 && scenario === 'append-timeout') {
+    if (i === 1 && ['append-timeout', 'crash-no-effect', 'crash-late-effect'].includes(scenario)) {
+      // Only sender-visible data crosses the restart. The receiver can still
+      // apply the original request after the sender has stopped.
+      const pending = JSON.stringify({ job, attempt, revision: manifest.revision,
+        target: target.library, lastConfirmedRevision: confirmed, pending: 'append' });
+      if (scenario === 'append-timeout') append(ax);
       record('append', 'unknown');
-      return finish('unknown', scenario);
+      restart = reconnect(pending);
+      if (scenario === 'crash-late-effect') append(ax);
+      return finish('unknown', scenario === 'append-timeout' ? scenario : 'sender-crash');
     }
+    append(ax);
     record('append', 'confirmed', { occurrence: row.occurrenceId });
     if (i === 1 && scenario === 'drift') timeline.rows[i].source[0]++;
     const mismatch = guard(ax, confirmed + 1);
@@ -132,6 +145,9 @@ export function simulate(scenario) {
   }
 
   assembled = structuredClone(timeline.rows);
+  if (scenario === 'switch-before-trim') ax.active.project = ax.prior.project;
+  const beforeTrim = guard(ax, confirmed);
+  if (beforeTrim) return block('guard-trim', beforeTrim);
   const undo = { owner: attempt, revision: confirmed + 1, before: structuredClone(timeline.rows) };
   const last = timeline.rows.at(-1);
   last.timeline[1]--;
