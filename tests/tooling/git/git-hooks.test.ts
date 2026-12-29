@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { access, constants, stat } from "node:fs/promises";
 import os from "node:os";
 import { join } from "node:path";
@@ -92,10 +92,11 @@ test("hook installer isolates Git config for linked worktrees", async () => {
 });
 
 test("pre-commit hook is executable and shell-valid", async () => {
-  const hookPath = join(repository, ".githooks", "pre-commit");
-  await access(hookPath, constants.X_OK);
-  assert.notEqual((await stat(hookPath)).mode & 0o111, 0);
-  await exec("bash", ["-n", hookPath]);
+  for (const path of [".githooks/pre-commit", ".githooks/pre-push", "scripts/hooks/bootstrap.sh"]) {
+    const hookPath = join(repository, path);
+    if (path.startsWith(".githooks")) await access(hookPath, constants.X_OK);
+    await exec("bash", ["-n", hookPath]);
+  }
 });
 
 async function executeHook(t: test.TestContext, fail = '') {
@@ -106,21 +107,29 @@ async function executeHook(t: test.TestContext, fail = '') {
   await writeFile(join(root, '.githooks/pre-commit'), await readFile(join(repository, '.githooks/pre-commit')));
   await writeFile(join(root, 'package.json'), await readFile(join(repository, 'package.json')));
   await git(root, ['init', '--quiet']);
+  await cp(join(repository, 'scripts/hooks'), join(root, 'scripts/hooks'), {recursive: true});
+  for (const file of ['staged-native-changes.mjs', 'test-suites.mjs']) {
+    await cp(join(repository, 'scripts', file), join(root, 'scripts', file));
+  }
+  await git(root, ['add', 'package.json']);
   const tool = `#!${process.execPath}
 import { appendFileSync, readFileSync } from 'node:fs';
 const args = process.argv.slice(2);
 const version = JSON.parse(readFileSync('package.json', 'utf8')).packageManager.slice(5);
-if (args[0] === '-p') console.log(args[1] === 'process.versions.node' ? process.versions.node : version);
-else if (args[0] === '--version') console.log(version);
-else if (args[0] === 'scripts/staged-native-changes.mjs') console.log('false');
+if (args[0] === '--version') console.log(version);
 else {
-  const command = (process.argv[1].endsWith('/pnpm') ? 'pnpm' : 'node') + ' ' + args.join(' ');
+  const command = process.argv[1].endsWith('/pnpm') ? 'pnpm ' + args.join(' ') :
+    'node ' + [process.argv[1].split('/').slice(-2).join('/'), ...args].join(' ');
   const safety = Object.fromEntries(['FRAMEKIT_EDITOR', 'FRAMEKIT_COMMIT_VALIDATION', 'FRAMEKIT_FINAL_CUT_HEADLESS', 'FRAMEKIT_FINAL_CUT_NATIVE_WRITES', 'FRAMEKIT_AUTO_CONNECT'].map(key => [key, process.env[key]]));
   appendFileSync('commands.jsonl', JSON.stringify({command, safety}) + '\\n');
   if (command === process.env.FAIL_STEP) { console.error('CONTROLLED_FAILURE'); process.exitCode = 17; }
 }
 `;
-  for (const name of ['node', 'pnpm']) { await writeFile(join(root, 'bin', name), tool); await chmod(join(root, 'bin', name), 0o755); }
+  await symlink(process.execPath, join(root, 'bin/node'));
+  await writeFile(join(root, 'bin/pnpm'), tool, { mode: 0o755 });
+  for (const name of ['check-git-config', 'check-staged-content', 'check-docs']) {
+    await writeFile(join(root, 'scripts', name + '.mjs'), tool);
+  }
   // The temporary package must use ESM for the controlled executable tools.
   const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
   await writeFile(join(root, 'package.json'), JSON.stringify({ ...manifest, type: 'module' }));
@@ -129,6 +138,7 @@ else {
     PATH: join(root, 'bin') + ':' + process.env.PATH, NO_COLOR: '1', TERM: 'xterm', FAIL_STEP: fail,
     FRAMEKIT_EDITOR: 'final-cut-live', FRAMEKIT_FINAL_CUT_NATIVE_WRITES: '1', FRAMEKIT_FINAL_CUT_HEADLESS: '0', FRAMEKIT_AUTO_CONNECT: '1' } }); }
   catch (error) { result = error as any; }
+  if (result.stderr && !result.stderr.includes("CONTROLLED_FAILURE")) throw new Error(result.stderr);
   const commands = (await readFile(join(root, 'commands.jsonl'), 'utf8')).trim().split('\n').map(line => JSON.parse(line));
   return { result, commands };
 }
@@ -136,14 +146,24 @@ else {
 test("pre-commit hook presents grouped validation stages and failure diagnostics", async t => {
   const { result, commands } = await executeHook(t);
   assert.equal(result.code, undefined);
-  assert.deepEqual(commands.map(entry => entry.command), ['node scripts/check-git-config.mjs', 'node scripts/check-staged-content.mjs', 'pnpm run build', 'pnpm run test', 'pnpm run check:boundaries']);
-  assert.match(result.stdout, /#1 \[1\/5\]/);
+  assert.deepEqual(commands.map(entry => entry.command).sort(), [
+    'node scripts/check-git-config.mjs', 'node scripts/check-staged-content.mjs',
+    'pnpm run build', 'pnpm run test', 'pnpm run check:boundaries',
+    'node scripts/check-docs.mjs', 'node scripts/check-docs.mjs --staged-components',
+    'pnpm --filter @framekit/docs run test',
+  ].sort());
+  assert.match(result.stdout, /#1 \[1\/8\]/);
   assert.match(result.stdout, /Framekit pre-commit checks passed/);
   assert.doesNotMatch(result.stdout + result.stderr, /\u001b\[/, "NO_COLOR disables terminal escapes");
   const failure = await executeHook(t, 'pnpm run build');
   assert.equal(failure.result.code, 17);
   assert.match(failure.result.stderr, /build failed[\s\S]*CONTROLLED_FAILURE/);
   assert.equal(failure.commands.some(entry => entry.command === 'pnpm run test'), false);
+  for (const guard of ["node scripts/check-git-config.mjs", "node scripts/check-staged-content.mjs"]) {
+    const { result, commands } = await executeHook(t, guard);
+    assert.equal(result.code, 17);
+    assert.equal(commands.length, 2);
+  }
 });
 
 test("Git configuration guard is available as a developer command", async () => {
@@ -154,13 +174,11 @@ test("Git configuration guard is available as a developer command", async () => 
 });
 
 test("pre-commit hook animates only in color-capable terminals", async () => {
-  const hook = await readFile(join(repository, ".githooks", "pre-commit"), "utf8");
-  assert.match(hook, /-t 1 && -t 2/);
-  assert.match(hook, /NO_COLOR/);
-  assert.match(hook, /spinner_frames=/);
-  assert.match(hook, /kill -0/);
-  assert.match(hook, /sleep 0\.08/);
-  assert.match(hook, /\\r\\033\[2K/);
+  const { canAnimate } = await import("../../../scripts/hooks/reporter.mjs");
+  assert.equal(canAnimate(true, true, {TERM: "xterm"}), true);
+  assert.equal(canAnimate(true, false, {TERM: "xterm"}), false);
+  assert.equal(canAnimate(true, true, {TERM: "xterm", NO_COLOR: ""}), false);
+  assert.equal(canAnimate(true, true, {TERM: "dumb"}), false);
 });
 
 test("pinned pnpm self-management is already recorded in the lockfile", async () => {

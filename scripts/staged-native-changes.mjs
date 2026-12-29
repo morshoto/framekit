@@ -16,9 +16,19 @@ export function hasNativeChanges(paths) {
   return paths.some(isNativePath);
 }
 
+export function stagedChanges(cwd = process.cwd()) {
+  // Treat renames as delete + add so both sides participate in selection.
+  const output = execFileSync("git", ["-C", cwd, "diff", "--cached", "--no-renames", "--name-status", "-z", "--"], { encoding: "utf8" });
+  const fields = output.split("\0");
+  const changes = [];
+  for (let i = 0; i < fields.length - 1; i += 2) {
+    changes.push({ status: fields[i], path: fields[i + 1] });
+  }
+  return changes;
+}
+
 export function stagedPaths(cwd = process.cwd()) {
-  const output = execFileSync("git", ["-C", cwd, "diff", "--cached", "--name-only", "--diff-filter=ACMRTUXB"], { encoding: "utf8" });
-  return output.split("\n").map((path) => path.trim()).filter(Boolean);
+  return stagedChanges(cwd).map(change => change.path);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

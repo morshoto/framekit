@@ -178,7 +178,7 @@ function runGit(cwd, args, options = {}) {
     env: {
       ...process.env,
       GIT_DIR: undefined,
-      GIT_INDEX_FILE: undefined,
+      GIT_INDEX_FILE: resolve(cwd) === process.cwd() ? process.env.GIT_INDEX_FILE : undefined,
       GIT_WORK_TREE: undefined,
       ...env,
     },
