@@ -90,3 +90,47 @@ test('handoff keeps synthetic evidence separate and deterministic', () => {
     assert.equal(run.priorPreserved, true);
   }
 });
+
+test('occupied library blocks creation before any change to the prior project', () => {
+  const run = simulate('occupied');
+  assert.equal(run.status, 'blocked');
+  assert.equal(run.lastConfirmed, 'launch');
+  assert.equal(run.trace.at(-1).reason, 'occupied');
+  assert.equal(run.trace.some(e => e.action === 'new-library'), false);
+  assert.equal(run.priorPreserved, true);
+});
+
+test('reused handle with changed bytes loses the source binding', () => {
+  const run = simulate('changed-original');
+  assert.equal(run.reason, 'ambiguous-source');
+  assert.equal(run.observed.length, 1);
+});
+
+test('target switch immediately before trim cannot edit the adjacent project', () => {
+  const run = simulate('switch-before-trim');
+  assert.equal(run.reason, 'wrong-project');
+  assert.deepEqual(run.assembled, manifest.occurrences);
+  assert.equal(run.priorPreserved, true);
+  assert.equal(run.trimmed, null);
+  assert.equal(run.trace.some(e => e.action === 'trim'), false);
+});
+
+test('sender crash cannot distinguish absent and delayed effects after restart', () => {
+  const absent = simulate('crash-no-effect');
+  const late = simulate('crash-late-effect');
+  assert.deepEqual(absent.trace, late.trace);
+  for (const run of [absent, late]) {
+    assert.equal(run.observed, null);
+    assert.equal(run.restart.decision, 'hold');
+    assert.equal(run.restart.dispatches, 0);
+    assert.equal(run.restart.handlesValid, false);
+    assert.equal(run.restart.revision, manifest.revision);
+    assert.equal(run.restart.target, manifest.destination);
+    assert.equal(run.restart.job, run.job);
+    assert.equal(run.restart.attempt, run.attempt);
+    assert.equal(run.restart.lastConfirmedRevision, 1);
+    assert.equal(run.lastConfirmed, 'select-range');
+  }
+  assert.deepEqual(absent.oracle, manifest.occurrences.slice(0, 1));
+  assert.deepEqual(late.oracle, manifest.occurrences.slice(0, 2));
+});
