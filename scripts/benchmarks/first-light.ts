@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
+import { canonicalFilePath } from "@framekit/final-cut/fcpxml";
 import { XMLParser, XMLValidator } from "fast-xml-parser";
 
 // Brewing Coffee by Shokuiku Cuisine (CC BY 3.0), silent Moka transcode.
@@ -154,9 +155,15 @@ export function firstLightMatrix(observations: Record<typeof scenarios[number], 
     compareFirstLightSession(run.product, run.readback, run.sourceUrl, run);
     const option = new XMLParser({ ignoreAttributes: false }).parse(run.product).fcpxml["import-options"]?.option;
     check(option?.["@_key"] === "library location" && option["@_value"] === run.destinationUrl
-      && typeof run.destinationUrl === "string" && run.destinationUrl.startsWith("file:///")
-      && !destinations.has(run.destinationUrl) && !libraries.has(active.library), "distinct destination");
-    destinations.add(run.destinationUrl);
+      && typeof run.destinationUrl === "string", "destination option");
+    let destination: string;
+    try {
+      destination = canonicalFilePath(run.destinationUrl, true);
+    } catch {
+      throw new Error("FIRST_LIGHT_MISMATCH: distinct destination");
+    }
+    check(!destinations.has(destination) && !libraries.has(active.library), "distinct destination");
+    destinations.add(destination);
     libraries.add(active.library);
     return { scenario, status: "compared" as const, elapsedMs, toolCalls, errors, dispatches, duplicates, interventions };
   });
