@@ -180,6 +180,10 @@ test('assign workflow schedules and serializes milestone warnings', () => {
 
 test('runtime comparisons are manual and report semantics stay in PR checks', () => {
   assert.equal(existsSync('.github/workflows/benchmark.yml'), false);
+  const guide = readFileSync('docs/testing.md', 'utf8');
+  assert.doesNotMatch(guide, /gh workflow run benchmark.yml/);
+  assert.match(guide, /node scripts\/benchmarks\/packaged-runtime\/run.mjs/);
+  assert.match(guide, /@morshoto\/framekit@0\.3\.0/);
   assert.doesNotMatch(JSON.stringify(jobs), /packaged-runtime\/run.mjs/);
   assert.ok(command(jobs.test.steps, 'node --test scripts/benchmarks/packaged-runtime/report.test.mjs'));
 });
