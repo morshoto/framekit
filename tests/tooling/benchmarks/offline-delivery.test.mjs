@@ -366,6 +366,12 @@ test('restoring an approved sender journal cannot replay a queued effect', {
       assert.equal(paused.handback, 'blocked');
       assert.equal(paused.nativeEligible, false);
     }
+    // A path check cannot prevent replacement between inspection and use.
+    const late = await recoveryTrial(worker, route, 'swap-after-check');
+    t.diagnostic(JSON.stringify(late));
+    assert.deepEqual([late.observation, late.retry, late.sends, late.effects], ['blocked', 'blocked', 1, 1]);
+    assert.equal(late.handback, 'blocked');
+    assert.equal(late.nativeEligible, false);
     const row = await recoveryTrial(worker, route, 'rollback');
     t.diagnostic(JSON.stringify(row));
     assert.deepEqual([row.observation, row.retry, row.sends], ['blocked', 'blocked', 1]);
