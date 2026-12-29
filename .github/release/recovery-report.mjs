@@ -6,11 +6,16 @@ const text = (v, pattern) => typeof v === 'string' && pattern.test(v) ? v : unkn
 const enumValue = (v, values) => values.split(' ').includes(v) ? v : unknown;
 const state = (v, values) => enumValue(typeof v === 'string' ? v.toUpperCase() : '', values);
 const number = v => typeof v === 'string' && /^(0|[1-9]\d{0,14})$/.test(v) ? Number(v) : unknown;
-const code = v => text(v, /^(?:DRAFT_(?:TAG|NOTES|TAG_AND_NOTES|TARGET|PERMISSION|AMBIGUOUS_WRITE|CONFLICT|MISSING|READ_ERROR)|NPM_(?:AUTHORIZATION|IDENTITY|JOURNAL|LIFECYCLE|MODE|REGISTRY|PENDING|ABSENT|CONFLICT|INTEGRITY|PROVENANCE|AMBIGUOUS_WRITE|BLOCKED|UNAVAILABLE|VERIFY|PUBLISH|AUTH|TIMEOUT)|PREPARATION_FAILED|DISPATCH_FAILED|TARGET_FAILED|DEPLOY_FAILED|VERIFICATION_FAILED|INPUT_BLOCKED|CHECKS_FAILED)$/);
+const code = v => text(v, /^(?:DRAFT_(?:TAG|NOTES|TAG_AND_NOTES|TARGET|PERMISSION|AMBIGUOUS_WRITE|CONFLICT|MISSING|READ_ERROR)|NPM_(?:AUTHORIZATION|IDENTITY|JOURNAL|LIFECYCLE|MODE|REGISTRY|PENDING|ABSENT|CONFLICT|INTEGRITY|PROVENANCE|AMBIGUOUS_WRITE|BLOCKED|UNAVAILABLE|VERIFY|PUBLISH|AUTH|TIMEOUT)|PREPARATION_FAILED|DISPATCH_(?:FAILED|PENDING|UNKNOWN|REJECTED)|TARGET_FAILED|DEPLOY_FAILED|VERIFICATION_FAILED|INPUT_BLOCKED|CHECKS_FAILED)$/);
 
 function advice(r) {
   if ([r.integrity, r.provenance].includes('CONFLICT') || /CONFLICT|AMBIGUOUS_WRITE|INTEGRITY|PROVENANCE/.test(r.failureCode))
     return 'Stop. Escalate to the maintainer with the checked digest and run links. Do not repeat a write.';
+  if (r.failureCode === 'NPM_ABSENT') return 'Confirm absence in read-only preflight. Check earlier reservations before considering any write.';
+  if (r.failureCode === 'DISPATCH_UNKNOWN') return 'Stop. Escalate with caller, mode, tag and SHA. Inspect dispatch history and do not redispatch.';
+  if (r.failureCode === 'DISPATCH_REJECTED') return 'Check workflow permissions and inputs with the maintainer before any new request.';
+  if (r.failureCode === 'DISPATCH_PENDING') return 'Wait for the linked downstream run. Do not redispatch.';
+  if (r.stage === 'dispatch' && r.failureCode === 'DEPLOY_FAILED') return 'Inspect the failed downstream attempt and reservations. Use verify-only before any recovery.';
   if (r.npm === 'PENDING' || r.npm === 'BLOCKED' || r.failureCode.startsWith('NPM_'))
     return 'Stop writes. Use verify-only and inspect the existing publication reservation. Escalate uncertain state.';
   if (r.stage === 'dispatch') return 'Check the downstream run and dispatch history. A dispatch receipt does not verify publication.';
@@ -36,7 +41,7 @@ export function makeReport(e) {
     scope: enumValue(e.RELEASE_SCOPE, 'artifact-only full'),
     mode: enumValue(e.MODE, 'preflight verify-only repair-draft publish-npm resume-release automatic'),
     stage: enumValue(e.STAGE, 'prepare resolve bind dispatch checks build deploy verify inspect repair complete'),
-    outcome: state(e.OUTCOME, 'SUCCESS FAILURE BLOCKED SKIPPED CANCELLED PENDING'),
+    outcome: state(e.OUTCOME, 'SUCCESS FAILURE BLOCKED SKIPPED CANCELLED PENDING UNKNOWN REJECTED'),
     failureCode: code(e.FAILURE_CODE),
     draft: state(e.DRAFT, 'VERIFIED MISMATCH MISSING PUBLIC ELIGIBLE BLOCKED'),
     notes: state(e.NOTES, 'VERIFIED MISMATCH'),
