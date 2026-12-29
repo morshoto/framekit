@@ -941,7 +941,8 @@ test("handoff readiness rejects incomplete, substituted or mutable native identi
   const target = { kind: "editor.project" as const, libraryId: "library", eventId: "event", projectId: "project", sequenceId: "sequence", projectName: "New", sequenceName: "Timeline" };
   for (const fault of [
     "wrong-job", "blank-project", "missing-event", "missing-library", "invalid-kind", "disabled", "no-binding",
-    "replaced-before-rebind", "persisted-replacement", "replaced-during-rebind", "changed-during-rebind",
+    "replaced-before-rebind", "persisted-replacement", "replaced-during-rebind",
+    "cached-during-rebind", "durable-during-rebind", "changed-during-rebind",
   ]) {
     const saved = { ...target,
       ...(fault === "blank-project" ? { projectId: " " } : {}),
@@ -957,7 +958,7 @@ test("handoff readiness rejects incomplete, substituted or mutable native identi
       inspectReadiness: () => ({ available: fault !== "disabled", targetBindingAvailable: fault !== "no-binding", reasons: [] }),
       getPublishJob: () => {
         loads++;
-        if ((fault === "replaced-before-rebind" && loads > 1) || (fault === "replaced-during-rebind" && reads)) {
+        if ((fault === "replaced-before-rebind" && loads > 1) || (["replaced-during-rebind", "cached-during-rebind"].includes(fault) && reads)) {
           return { ...job, sourceTransactionId: "replacement" };
         }
         return job;
@@ -978,9 +979,10 @@ test("handoff readiness rejects incomplete, substituted or mutable native identi
       assert.equal(reads, fault.endsWith("-during-rebind") ? 1 : 0, fault);
     }, {
       projectPublisher: publisher,
-      ...(fault === "persisted-replacement" && {
+      ...(["persisted-replacement", "cached-during-rebind", "durable-during-rebind"].includes(fault) && {
         inspectPublishRecord: async () => ({
-          ...job, ...(inspections++ > 0 && { sourceTransactionId: "replacement" }),
+          ...job, ...(((fault === "persisted-replacement" && inspections++ > 0) ||
+            (fault === "durable-during-rebind" && reads)) && { sourceTransactionId: "replacement" }),
         } as unknown as FinalCutProjectPublishJob),
       }),
     });
