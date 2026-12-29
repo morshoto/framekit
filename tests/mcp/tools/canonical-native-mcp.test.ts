@@ -3049,8 +3049,9 @@ test("publish restart correlates the guarded attempt without authorizing recover
 });
 
 const automaticImports = ["silent", "automatic-save", "still-frontmost", "lost-at-catalog", "lost-after-open", "changed-xml", "lost-native",
-  "lost-at-readback", "lost-native-during-export", "automatic-library-switch", "automatic-project-switch"];
-for (const outcome of [...automaticImports, "assisted-library-switch", "assisted-project-switch", "receipt-failure", "cleanup-failure", "resumed", "embedded", "lost-on-binding", "lost-during-export", "delayed", "wrong-library", "cancel", "lost-lock", "expired", "lost-while-polling", "changed-before-save", "unexpected"]) {
+  "lost-at-readback", "lost-native-during-export", "automatic-library-switch", "automatic-project-switch",
+  "automatic-ambiguous-switch", "automatic-event-switch"];
+for (const outcome of [...automaticImports, "assisted-ambiguous-switch", "assisted-event-switch", "assisted-library-switch", "assisted-project-switch", "receipt-failure", "cleanup-failure", "resumed", "embedded", "lost-on-binding", "lost-during-export", "delayed", "wrong-library", "cancel", "lost-lock", "expired", "lost-while-polling", "changed-before-save", "unexpected"]) {
   const automatic = automaticImports.includes(outcome);
   const identitySwitch = outcome.endsWith("-switch");
   test(`${automatic ? "automatic import" : "assisted save"} verifies one guarded dispatch after ${outcome}`, async t => {
@@ -3121,9 +3122,12 @@ for (const outcome of [...automaticImports, "assisted-library-switch", "assisted
           }
           if (outcome === "cancel" || observations < 2 && outcome === "delayed") throw new Error("FINAL_CUT_PUBLISH_TARGET_PENDING: absent");
           const switched = identitySwitch && opens && ++readbackBindings === 1;
+          if (switched && outcome.endsWith("-ambiguous-switch")) {
+            throw new Error("FINAL_CUT_PUBLISH_TARGET_MISMATCH: ambiguous or unexpected imported event or project");
+          }
           return { projectId: switched && outcome.endsWith("-project-switch") ? "other" : "new",
-            sequenceId: "new-sequence", eventId: "event", libraryId: "library",
-            libraryPath: outcome === "wrong-library" || (switched && outcome.endsWith("-library-switch"))
+            sequenceId: "new-sequence", eventId: switched && outcome.endsWith("-event-switch") ? "other" : "event",
+            libraryId: "library", libraryPath: outcome === "wrong-library" || (switched && outcome.endsWith("-library-switch"))
               ? join(directory, "Other.fcpbundle") : targetLibraryPath };
         },
         readCanonicalSnapshot: async () => {
