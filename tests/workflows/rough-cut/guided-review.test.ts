@@ -1347,6 +1347,11 @@ test("installed discovery shows how to batch exact seeks from the first image", 
   assert.match(single.nextAction, /positions.*targetSeconds.*12/);
   const batch = await review({ positions });
   assert.deepEqual(batch.results.map((row: any) => row.seek), positions);
-  assert.equal(batch.results[0].id, single.frames[0].id);
-  assert.deepEqual(batch.images[0], single.images[0]);
+  assert.equal(batch.images.length, positions.length);
+  for (const [i, position] of positions.entries()) {
+    const expected = i === 0 ? single : await review(position);
+    assert.equal(batch.results[i].id, expected.frames[0].id);
+    assert.equal(batch.results[i].imageIndex, i);
+    assert.deepEqual(batch.images[i], expected.images[0]);
+  }
 });
