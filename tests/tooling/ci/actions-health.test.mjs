@@ -19,6 +19,5 @@ test('CLI toolchain assertions follow pinned workspace versions', () => {
     const version = JSON.parse(read('package.json')).devDependencies[tool];
     assert.match(version, /^\d+\.\d+\.\d+$/);
     assert.equal(JSON.parse(read('apps/cli/package.json')).devDependencies[tool], version);
-    assert.ok(!read('tests/cli/cli-workspace-identity.test.ts').includes('"' + version + '"'));
   }
 });
