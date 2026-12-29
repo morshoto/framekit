@@ -1,7 +1,7 @@
 {
   "mcpName": "io.github.morshoto/framekit",
   "name": "@morshoto/framekit",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "packageManager": "pnpm@12.18.0",
   "private": false,
   "license": "AGPL-3.0-only",
