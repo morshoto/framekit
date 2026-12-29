@@ -6,6 +6,53 @@ description exists, automation warns and retains the changelog without a
 description. For artifact-only releases the approved version-specific summary takes precedence
 over generated milestone text.
 
+## Isolated v0.3.5 and linear history
+
+The main push trigger is suspended through v0.3.6. Even tagpr plan mode
+can update a PR. Never merge the former tagpr PR or rerun old preparation
+jobs. The normal automated steps below apply only after resumption.
+
+1. Extend the existing main ruleset to include `release/v0.3.5` without
+   removing the default branch. Require the same strict checks and squash
+   policy. Preserve the branch for recovery. Keep tag protections intact.
+2. Review the safety backport separately. If accepted, squash it first,
+   update the metadata PR from the protected release base and add the two
+   fixes to its notes. Review the final three-file metadata delta, run all
+   checks and squash into the release branch. Never merge main into it.
+3. Rebuild and qualify the **actual squash SHA** including installed and
+   independent QA. Compare its tree to the reviewed result. In a separate
+   reviewed main PR replace the null approval in
+   [ancestry.mjs](../.github/release/ancestry.mjs) with
+   `{ sha, tree }` using full lowercase Git IDs, adding `backport` set to
+   the preceding safety squash SHA only if adopted. Validate on trusted
+   main. The release tip must stay fixed and diverge exactly at #1361.
+4. After publication authorization, check for existing Git refs, drafts,
+   published releases, npm versions and running deployments. Stop on any
+   conflict or uncertain write. Have an authorized signer create the
+   protected tag once at that exact SHA. Verify the peeled remote commit.
+   Create one non-prerelease draft with that tag, full SHA target, no assets
+   and only the reviewed changes. Wrap the approved entries between
+   `## What's Changed` and `**Full Changelog**: <compare URL>` with a
+   leading `<!-- Release notes generated -->` line and a blank line.
+   Pipe this into `RELEASE_VERSION=v0.3.5 node scripts/format-release-notes.mjs`.
+   Verify every included PR and the artifact-only summary before use.
+   Check the stored target and notes. Run Manual npm recovery on main in
+   `preflight` with the exact tag and SHA. Only after successful readback
+   dispatch Release once on main with explicit `release_tag`, `expected_sha`,
+   `confirm_publish=true` and audit reason. Keep mode empty and MCPB off.
+   Verify release, npm provenance and installed behavior. Use the existing
+   recovery flow for retries. Never move or recreate a tag.
+5. Sync the version fields and changelog into main by a separate squash PR.
+   Keep newer dependencies and code. Reconcile v0.3.6 manually from
+   `8704300c3..main`, excluding metadata sync and already shipped fixes.
+   Review its notes and qualify its main squash. Use the same protected
+   tag, draft and deployment procedure with v0.3.6 and its own main SHA.
+   Restore the main push trigger and update its suspension test only after
+   v0.3.6 is published and its tag is an ancestor of main. The pinned
+   tagpr requires this ancestry for the next release.
+
+## Normal automated preparation
+
 Release preparation manages the tagpr pull request and formats release notes.
 On ordinary pushes tagpr updates the release PR. When a release PR merges,
 tagpr plans the tag. Before applying the plan, preparation checks its tag,

@@ -4183,6 +4183,25 @@
       "network": "none"
     },
     {
+      "path": "tests/tooling/ci/isolated-release.test.mjs",
+      "owner": "scripts",
+      "tags": [
+        "fast-integration",
+        "fixture-e2e",
+        "integration"
+      ],
+      "requires": [],
+      "reviewed": true,
+      "evidence": "static",
+      "dependsOn": [
+        "scripts"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/tooling/ci/mcp-sync.test.mjs",
       "owner": "scripts",
       "reviewed": true,

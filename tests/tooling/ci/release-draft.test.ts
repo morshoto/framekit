@@ -93,7 +93,7 @@ test('manual draft repair pins Git identity, protects manual notes and emits onl
 	t.after(() => rm(cwd, { recursive: true, force: true }));
 	await mkdir(join(cwd, 'scripts/build'), { recursive: true });
 	await mkdir(join(cwd, '.github/release'), { recursive: true });
-	for (const file of ['scripts/format-release-notes.mjs', 'scripts/build/source-instructions.mjs', '.github/release/scope.mjs']) {
+	for (const file of ['scripts/format-release-notes.mjs', 'scripts/build/source-instructions.mjs', '.github/release/scope.mjs', '.github/release/ancestry.mjs']) {
 		await copyFile(join(root, file), join(cwd, file));
 	}
 	await writeFile(join(cwd, 'git'), `#!/bin/sh

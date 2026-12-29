@@ -1,3 +1,4 @@
+import { isolatedTag } from './ancestry.mjs';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
@@ -161,6 +162,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const { tag, commit_sha: sha } = mode === 'plan'
       ? JSON.parse(process.env.TAGPR_PLAN) : { tag: arg, commit_sha: commit };
     if (mode === 'plan' && sha !== process.env.GITHUB_SHA) throw new Error('Unexpected tagpr commit');
+    if (mode === 'plan' && tag === isolatedTag) throw new Error('Isolated tag requires manual preparation');
     const checked = inspectCandidate(tag, sha);
     if (mode === 'plan' && process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `scope=${checked}\n`);
     console.log(`${tag} ${sha} ${checked}`);
