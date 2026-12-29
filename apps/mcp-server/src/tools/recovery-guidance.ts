@@ -1,3 +1,4 @@
+import { failedObservationTrace } from "./frame-review-guidance.js";
 import { deliveryFailure, withDelivery } from "./delivery-guidance.js";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 
@@ -146,6 +147,12 @@ export function addRecoveryGuidance(tool: string, result: CallToolResult, input?
     try { data = JSON.parse(text.text); } catch { return result; }
   }
   const code = data?.code ?? /^([A-Z][A-Z0-9_]+):/.exec(text.text)?.[1];
+  if (tool === "rough-cut.plan" && result.isError && data) {
+    const observationTrace = failedObservationTrace(input, code);
+    if (observationTrace) result = { ...result, content: [
+      { ...text, text: JSON.stringify({ ...data, observationTrace }) }, ...result.content.slice(1),
+    ] };
+  }
   const recovery = guidance(tool, code, data, input);
   const delivery = result.isError ? deliveryFailure(tool, input, code) : undefined;
   const legacy = recovery?.requiresFreshApproval && delivery?.dispatchCertainty === "unknown" && recovery.retry === "after-correction"
