@@ -183,7 +183,7 @@ jobs:
 
   swift:
     name: Swift type-check
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 5
     steps:
       - name: Check out repository
@@ -194,6 +194,10 @@ jobs:
 
   ci-passed:
     name: CI passed
+    permissions:
+      contents: read
+      actions: read
+      checks: read
     needs: [lint, test, nix-fixture, consumer-runtime, swift, docs-changes, docs-foundation, docs-export]
     if: always()
     runs-on: ubuntu-latest
@@ -208,4 +212,5 @@ jobs:
       - name: Verify every expected result
         env:
           CI_JOB_RESULTS: ${{ toJSON(needs) }}
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/ci/check-results.mjs

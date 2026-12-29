@@ -19,3 +19,8 @@ minimumReleaseAgeExclude:
   - '@next/swc-win32-x64-msvc@16.4.5'
   - next@16.4.5
   - '@next/mdx@16.4.5'
+
+# GHSA-qxr8-q827-836c. Remove when both parents accept patched glob.
+overrides:
+  'test-exclude@8.0.0>glob': 14.0.9
+  '@joshwooding/vite-plugin-react-docgen-typescript@0.7.0>glob': 14.0.9
