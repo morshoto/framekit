@@ -1572,3 +1572,45 @@ test("installed discovery shows how to batch exact seeks from the first image", 
     assert.deepEqual(batch.images[i], expected.images[0]);
   }
 });
+
+test("an empty guided cut preserves delivery through frame review without granting approval", async t => {
+  const { call, source, dir, restart } = await freshSession(t);
+  const videoPath = join(dir, "review.mp4");
+  const xmlPath = join(dir, "review.fcpxml");
+  const targetLibraryPath = join(dir, "Morning.fcpbundle");
+  const start = () => call("headless.rough-cut.preview", { guided: {
+    name: "Morning", brief: "pour", actions: ["pour"], maxShots: 1, sources: [source],
+    fps: 10, width: 96, height: 64, destination: "final-cut", assistance: "manual",
+    videoPath, xmlPath, targetLibraryPath, eventName: "Coffee",
+  } });
+  const empty = await start();
+  assert.equal(empty.plan.shots.length, 0);
+  assert.equal(empty.planDigest, undefined);
+  const { tool, arguments: args } = empty.analysis[0].review;
+  const review = (fields: object) => call(tool, { ...args, frameReview: { ...args.frameReview, ...fields } });
+  const { results: [frame], sourceDigest } = await review({ positions: [{ targetSeconds: 1 }] });
+  const proposal = await review({ observations: [{ pageId: frame.pageId, frameId: frame.id, start: frame.start,
+    end: frame.end, targetSeconds: frame.seek.targetSeconds, sourceDigest, kind: "interpretation", label: "pour", confidence: 0.9 }] });
+  assert.ok(proposal.reviewProposal);
+  assert.equal(proposal.next?.tool, "headless.rough-cut.preview");
+  const { guidedPlanDigest } = proposal.next.arguments;
+  assert.match(guidedPlanDigest, /^[a-f0-9]{64}$/);
+  await assert.rejects(call("headless.rough-cut.execute", { planDigest: guidedPlanDigest, approved: true }), /GUIDED_REVIEW_UNAVAILABLE/);
+  await call("connection.delivery", { action: "change", destination: "mp4", remember: true });
+  const preview = await call(proposal.next.tool, proposal.next.arguments);
+  assert.notEqual(preview.planDigest, guidedPlanDigest);
+  assert.equal(preview.projectId, empty.projectId);
+  assert.deepEqual(preview.plan.revision, empty.plan.revision);
+  assert.deepEqual(preview.delivery.outputs, { mp4: { path: videoPath }, fcpxml: { path: xmlPath } });
+  assert.equal(preview.delivery.targetLibraryPath, targetLibraryPath);
+  assert.equal(preview.delivery.eventName, "Coffee");
+  assert.equal(preview.delivery.mode, "manual");
+  assert.equal(preview.delivery.activate, false);
+  assert.equal(preview.delivery.nativeVerified, false);
+  assert.deepEqual(preview.next.arguments, { planDigest: preview.planDigest });
+  const cancelled = await call(preview.next.tool, { ...preview.next.arguments, approved: false });
+  assert.equal(cancelled.status, "cancelled");
+  assert.ok(!(await readdir(dir)).some(file => file.startsWith("review.")));
+  await restart();
+  await assert.rejects(call(proposal.next.tool, proposal.next.arguments), /VISUAL_UNAVAILABLE|GUIDED_REVIEW_UNAVAILABLE/);
+});
