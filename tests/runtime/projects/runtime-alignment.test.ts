@@ -1379,6 +1379,14 @@ test("resume checks durable intent before any native operation", async t => {
     await guard.beginNative("native.searchmedia");
     const bytes = await readFile(path);
     assert.equal((await read({ resume })).status, "historical");
+    const { libraryPath, ...unlocated } = createdTarget;
+    record = { ...job, createdTarget: unlocated, result: { ...job.result, createdTarget: unlocated } };
+    for (const tool of ["editor.native.handoff.readiness", "connection.status"]) {
+      const missing = await read({ resume }, tool);
+      assert.equal(missing.status, "blocked");
+      assert.equal(missing.receipt, undefined);
+      assert.equal(missing.deliveryGuidance.nextAction, "inspect");
+    }
     record = { ...job, observedTarget: createdTarget };
     assert.equal((await read({ resume })).status, "historical");
     for (const key of ["libraryId", "libraryPath", "eventId", "projectId", "sequenceId"]) {
