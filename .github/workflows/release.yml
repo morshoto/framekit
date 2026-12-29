@@ -1,5 +1,5 @@
 name: Release
-run-name: ${{ inputs.caller_run_id && format('Recovery {0} {1} caller {2}', inputs.mode, inputs.release_tag, inputs.caller_run_id) || inputs.release_tag && format('Release {0}', inputs.release_tag) || 'Resume pending release' }}
+run-name: ${{ inputs.caller_run_id && format('Recovery {0} {1} caller {2} sha {3}', inputs.mode, inputs.release_tag, inputs.caller_run_id, inputs.expected_sha) || inputs.release_tag && format('Release {0}', inputs.release_tag) || 'Resume pending release' }}
 
 on:
     workflow_dispatch:
@@ -9,11 +9,11 @@ on:
                 required: false
                 type: string
             mode:
-                description: Delegated recovery mode. Leave blank for the regular release.
+                description: Leave blank for regular release. Only deploy-npm-manual supplies mode with tag, SHA and caller ID.
                 type: string
                 default: ''
             expected_sha:
-                description: Pin target commit for delegated recovery
+                description: Target commit pin. Required for delegated recovery.
                 type: string
                 default: ''
             attach_mcpb:
@@ -29,7 +29,7 @@ on:
                 type: string
                 required: true
             caller_run_id:
-                description: Linked manual recovery workflow
+                description: Leave blank for regular release. Set only by manual recovery.
                 type: string
                 default: ''
 
