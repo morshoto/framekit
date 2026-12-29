@@ -1140,6 +1140,23 @@ observation. Malformed requests fail before submission. Inspect each decision
 in input order for validation, related candidate IDs and a corrective action.
 An exact retry returns the same batch identity without adding evidence.
 
+Copy each returned frame's `observationFields` and add your interpretation or
+unknown fields. For a single observation move any `targetSeconds` to the
+enclosing `frameReview`. Match `observationTrace` to `decisions` by `id`.
+Each planner recommendation gives a disposition, reason, and either the
+issued source ticks and timebase or an explicit missing source. A selected
+`shotOrder` is one-based. The frame alone cannot establish the duration of
+an action. Keep `missingActions` with the proposal. A failed submission can
+return unresolved validation IDs for diagnosis. These do not establish a
+saved observation or count as successful submissions.
+
+On replan you can send `agentDecisions` with an observation `id`, your own
+`reason`, and a `disposition` of `selected`, `rejected`, or `unresolved`.
+Use each current ID once. Selection requires a bound, positive-confidence
+interpretation. These annotations are returned separately for this call
+only. Save them with the first proposal. They do not change planner shots,
+verify a label, or approve an edit.
+
 To resume across pages or a restart, replace `observations` with the returned
 `batchId` and `replan: true` on the same project, revision and media. You can
 change actions or set `maxShots` to limit a batch. Check excluded, redundant
