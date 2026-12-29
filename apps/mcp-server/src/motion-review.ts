@@ -80,6 +80,9 @@ export async function reviewMotion(projects: HeadlessProjectWorkflow, host: Revi
       Object.assign(clip, { id });
     }
     const metadata = { ...before.identity, ...timing, sharing, playback: clip, sequence: "sampled-stills", samples: sequence,
+      ...("mediaId" in target ? {
+        nextAction: "For broad discovery use frameReview with positions for up to 12 distinct times per source. Use sourceMotion to verify candidate intervals. Confirm timing only after watching the entire matching local playback.",
+      } : {}),
       notice: "Ordered stills only. Do not infer activity between samples. Inspect local files under visual-reviews in the state directory." };
     return { content: [{ type: "text" as const, text: JSON.stringify(metadata) }, ...images] };
   } catch (error) {
