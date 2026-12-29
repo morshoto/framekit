@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -56,6 +56,10 @@ export async function recoveryTrial(worker, route, fault, mode = 'service', chan
     const rollback = fault === 'rollback' || fault === 'rollback-both';
     const backup = rollback ? readFileSync(journal) : undefined;
     const providerBackup = fault === 'rollback-both' ? readFileSync(provider) : undefined;
+    if (fault === 'paused-sender' || fault === 'paused-provider') {
+      const path = fault === 'paused-sender' ? journal : provider;
+      writeFileSync(path + '.approved', readFileSync(path));
+    }
     const child = spawn(worker, [mode, 'run', requested, fault], { cwd: root, timeout: 15000 });
     const done = once(child, 'close');
     let claim;
@@ -66,6 +70,12 @@ export async function recoveryTrial(worker, route, fault, mode = 'service', chan
       ]);
       claim = first.toString().trim();
       assert.equal(claim, change ? 'blocked' : 'claimed');
+      // Replace one file while the original worker still holds both SQLite handles.
+      if (fault === 'paused-sender' || fault === 'paused-provider') {
+        const path = fault === 'paused-sender' ? journal : provider;
+        renameSync(path + '.approved', path);
+        assert.equal(command('inspect'), 'blocked');
+      }
       if (fault === 'duplicate') assert.equal(command('run'), 'blocked');
       child.stdin.end(fault === 'disconnect' || change ? undefined : 'continue\n');
       const [code, signal] = await done;
