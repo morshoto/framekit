@@ -1,9 +1,22 @@
+import { reviewFieldHint } from "./frame-review-guidance.js";
 import { z } from "zod/v4";
 
 export function formatInputError(issues: z.core.$ZodIssue[], args: unknown): string {
   const formatIssue = (issue: z.core.$ZodIssue, prefix: PropertyKey[] = []): string => {
     const path = [...prefix, ...issue.path];
     const field = path.length ? path.map(String).join(" ") : "arguments";
+    if (path.includes("operations") && (path.includes("occurrence") || path.includes("logo"))) {
+      const location = path.map((key, i) => typeof key === "number" ? `[${key}]` : (i ? "." : "") + String(key)).join("");
+      if ((path.at(-1) === "occurrence" || path.at(-1) === "logo") && issue.code === "unrecognized_keys" && issue.keys.includes("resourceId")) {
+        return `${location} contains unsupported fields: ${issue.keys.join(", ")}. Remove resourceId. Set ${location}.mediaId to the resource.id returned by headless.media.register.`;
+      }
+      if (path.at(-2) === "logo" && path.at(-1) === "sourceDigest") {
+        return `${location} must match resource.sourceDigest from headless.media.register for this still image.`;
+      }
+      if ((path.at(-2) === "occurrence" || path.at(-2) === "logo") && path.at(-1) === "mediaId") {
+        return `${location} must be the registered resource.id returned by headless.media.register for this project. Do not use resourceId.`;
+      }
+    }
     if (issue.code === "invalid_union") {
       const alternatives = issue.errors.map((branch) => branch.map((nested) => formatIssue(nested, path)).join("; "));
       return `${field} must satisfy one of: ${[...new Set(alternatives)].map((alternative) => `(${alternative})`).join(" or ")}`;
@@ -34,6 +47,11 @@ export function formatInputError(issues: z.core.$ZodIssue[], args: unknown): str
     if (issue.code === "custom" && issue.message !== "Invalid input") return `${field}: ${issue.message}`;
     return `${field} is invalid; check the tool's input requirements`;
   };
-  const messages = issues.map((issue) => formatIssue(issue));
+  const messages = issues.map((issue) => {
+    const hint = reviewFieldHint(issue.path);
+    if (!hint) return formatIssue(issue);
+    const detail = issue.code === "invalid_union" ? `${issue.path.join(" ")} is invalid` : formatIssue(issue);
+    return `${detail}. ${hint}`;
+  });
   return `INPUT_INVALID: ${messages.join("; ")}`;
 }
