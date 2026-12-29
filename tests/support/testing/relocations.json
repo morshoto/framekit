@@ -2696,7 +2696,8 @@
       "\"reports missing package commands, workflow commands, links, and executables\"",
       "\"release scripts have a responsibility owner and retain old entrypoints\"",
       "\"legacy release runner reaches argument validation before running checks\"",
-      "\"speech analyzers belong to the MCP app and ship in the clean package\""
+      "\"speech analyzers belong to the MCP app and ship in the clean package\"",
+      "\"package output modes keep the same npm archive across build masks\""
     ],
     "tests/integration/semantic-media.test.ts": [
       "\"media understanding preserves source identity and analyzer provenance\"",
