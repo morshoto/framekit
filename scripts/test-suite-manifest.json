@@ -3981,18 +3981,21 @@
     },
     {
       "path": "tests/tooling/ci/actions-health.test.mjs",
-      "owner": "unreviewed",
-      "reviewed": false,
       "tags": [
-        "unreviewed"
+        "documentation",
+        "unit"
       ],
+      "owner": "scripts/ci",
+      "reviewed": true,
       "evidence": "fixture",
-      "dependsOn": [],
-      "requires": [],
+      "dependsOn": [
+        "scripts"
+      ],
       "platforms": [
         "any"
       ],
-      "network": "none"
+      "network": "none",
+      "requires": []
     },
     {
       "path": "tests/tooling/ci/assign-efficiency.test.mjs",
@@ -4344,12 +4347,12 @@
       "network": "none"
     },
     {
-      "path": "tests/tooling/ci/release-draft.test.ts",
+      "path": "tests/tooling/ci/release-gate-ci.test.ts",
       "owner": "scripts",
       "tags": [
-        "fast-integration",
         "fixture-e2e",
-        "integration"
+        "integration",
+        "release-gate"
       ],
       "requires": [],
       "reviewed": true,
@@ -4363,12 +4366,12 @@
       "network": "none"
     },
     {
-      "path": "tests/tooling/ci/release-gate-ci.test.ts",
+      "path": "tests/tooling/ci/release-draft.test.ts",
       "owner": "scripts",
       "tags": [
+        "fast-integration",
         "fixture-e2e",
-        "integration",
-        "release-gate"
+        "integration"
       ],
       "requires": [],
       "reviewed": true,
@@ -5229,6 +5232,26 @@
       "network": "none"
     },
     {
+      "path": "tests/workflows/rough-cut/headless-interchange-revision.test.ts",
+      "owner": "packages/headless-application",
+      "reviewed": true,
+      "tags": [
+        "unit",
+        "fast-integration"
+      ],
+      "evidence": "fixture",
+      "dependsOn": [
+        "adapters/final-cut/typescript",
+        "packages/headless-application",
+        "packages/runtime"
+      ],
+      "requires": [],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/workflows/rough-cut/guided-review.test.ts",
       "owner": "apps/mcp-server",
       "tags": [
@@ -5250,26 +5273,6 @@
         "packages/runtime",
         "scripts"
       ],
-      "platforms": [
-        "any"
-      ],
-      "network": "none"
-    },
-    {
-      "path": "tests/workflows/rough-cut/headless-interchange-revision.test.ts",
-      "owner": "packages/headless-application",
-      "reviewed": true,
-      "tags": [
-        "unit",
-        "fast-integration"
-      ],
-      "evidence": "fixture",
-      "dependsOn": [
-        "adapters/final-cut/typescript",
-        "packages/headless-application",
-        "packages/runtime"
-      ],
-      "requires": [],
       "platforms": [
         "any"
       ],
