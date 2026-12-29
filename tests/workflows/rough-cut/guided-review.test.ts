@@ -92,7 +92,9 @@ test("installed discovery validates exclusive preview, review and destination mo
   const { tools } = await client.listTools();
   const schema = (name: string) => tools.find(tool => tool.name === name)!.inputSchema;
   const cut = "headless.rough-cut.preview";
-  assert.match(tools.find(tool => tool.name === cut)!.description!, /next.*rough-cut.plan.*compactReview/);
+  const guidance = tools.find(tool => tool.name === cut)!.description!;
+  assert.match(guidance, /next.*rough-cut\.plan.*replay.*Otherwise.*top-level compactReview.*per-source/);
+  assert.ok(guidance.indexOf("next") < guidance.indexOf("compactReview"), "prefer the scoped request before any index fallback");
   const plan = "rough-cut.plan";
   const status = "connection.status";
   const delivery = "connection.delivery";
