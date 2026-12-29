@@ -24,7 +24,7 @@
     "recordedAt": "2026-08-15"
   },
   "ci": {
-    "runner": "macos-26",
+    "runner": "macos-26-intel",
     "xcode": {
       "version": "26.6",
       "build": "17F113"
