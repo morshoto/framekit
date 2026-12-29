@@ -3049,10 +3049,10 @@ test("publish restart correlates the guarded attempt without authorizing recover
 });
 
 const automaticImports = ["silent", "automatic-save", "still-frontmost", "lost-at-catalog", "lost-after-open", "changed-xml", "lost-native",
-  "lost-at-readback", "lost-native-during-export", "automatic-library-switch"];
-for (const outcome of [...automaticImports, "assisted-library-switch", "receipt-failure", "cleanup-failure", "resumed", "embedded", "lost-on-binding", "lost-during-export", "delayed", "wrong-library", "cancel", "lost-lock", "expired", "lost-while-polling", "changed-before-save", "unexpected"]) {
+  "lost-at-readback", "lost-native-during-export", "automatic-library-switch", "automatic-project-switch"];
+for (const outcome of [...automaticImports, "assisted-library-switch", "assisted-project-switch", "receipt-failure", "cleanup-failure", "resumed", "embedded", "lost-on-binding", "lost-during-export", "delayed", "wrong-library", "cancel", "lost-lock", "expired", "lost-while-polling", "changed-before-save", "unexpected"]) {
   const automatic = automaticImports.includes(outcome);
-  const librarySwitch = outcome.endsWith("-library-switch");
+  const identitySwitch = outcome.endsWith("-switch");
   test(`${automatic ? "automatic import" : "assisted save"} verifies one guarded dispatch after ${outcome}`, async t => {
     const directory = await mkdtemp(join(tmpdir(), "framekit-assisted-"));
     t.after(() => rm(directory, { recursive: true, force: true }));
@@ -3079,7 +3079,7 @@ for (const outcome of [...automaticImports, "assisted-library-switch", "receipt-
       const publisher = new FinalCutProjectPublisher({
         enabled: true, sourcePath, headlessSourceVerifier: async () => proof, publishJobsDirectory: join(directory, "jobs"),
         ...(receiptFailure ? { publishJobDirectory: sourcePath } : {}),
-        verificationTimeoutMs: librarySwitch || ["delayed", "lost-while-polling"].includes(outcome) ? 1000 : 0, pollIntervalMs: 1,
+        verificationTimeoutMs: identitySwitch || ["delayed", "lost-while-polling"].includes(outcome) ? 1000 : 0, pollIntervalMs: 1,
         projectOpener: {
           preflight: async () => {}, activate: async () => assert.fail("unexpected activation"),
           completeImport: async (artifact, destination, observeOnly) => {
@@ -3120,8 +3120,10 @@ for (const outcome of [...automaticImports, "assisted-library-switch", "receipt-
             throw new Error("FINAL_CUT_PUBLISH_TARGET_PENDING: delayed");
           }
           if (outcome === "cancel" || observations < 2 && outcome === "delayed") throw new Error("FINAL_CUT_PUBLISH_TARGET_PENDING: absent");
-          return { projectId: "new", sequenceId: "new-sequence", eventId: "event", libraryId: "library",
-            libraryPath: outcome === "wrong-library" || (librarySwitch && opens && ++readbackBindings === 1)
+          const switched = identitySwitch && opens && ++readbackBindings === 1;
+          return { projectId: switched && outcome.endsWith("-project-switch") ? "other" : "new",
+            sequenceId: "new-sequence", eventId: "event", libraryId: "library",
+            libraryPath: outcome === "wrong-library" || (switched && outcome.endsWith("-library-switch"))
               ? join(directory, "Other.fcpbundle") : targetLibraryPath };
         },
         readCanonicalSnapshot: async () => {
@@ -3168,7 +3170,7 @@ for (const outcome of [...automaticImports, "assisted-library-switch", "receipt-
     assert.equal(imports, 1, JSON.stringify(first));
     if (automatic) {
       const success = outcome === "silent" || outcome === "automatic-save";
-      const opened = success || librarySwitch || outcome === "lost-at-readback" || outcome === "lost-native-during-export";
+      const opened = success || identitySwitch || outcome === "lost-at-readback" || outcome === "lost-native-during-export";
       assert.equal(first.jobId, jobId);
       assert.equal(first.assisted, undefined);
       assert.equal(first.state, "verification-pending");
@@ -3193,7 +3195,7 @@ for (const outcome of [...automaticImports, "assisted-library-switch", "receipt-
       }
       await execute(client);
       assert.deepEqual([imports, dialogs, exports], [1, 1, success || outcome === "lost-native-during-export" ? 1 : 0]);
-      if (librarySwitch) assert.deepEqual([readbackBindings, exports], [1, 0]);
+      if (identitySwitch) assert.deepEqual([readbackBindings, exports], [1, 0]);
       assert.equal(openedTargets.includes("before"), false);
       return;
     }
@@ -3317,8 +3319,8 @@ for (const outcome of [...automaticImports, "assisted-library-switch", "receipt-
       assert.equal(duringExport?.assisted, true);
       assert.equal(duringExport?.observedTarget, undefined);
     }
-    if (librarySwitch) assert.deepEqual([readbackBindings, exports], [1, 0]);
-    assert.equal(opens, librarySwitch || ["delayed", "lost-on-binding", "lost-during-export"].includes(outcome) ? 1 : 0);
+    if (identitySwitch) assert.deepEqual([readbackBindings, exports], [1, 0]);
+    assert.equal(opens, identitySwitch || ["delayed", "lost-on-binding", "lost-during-export"].includes(outcome) ? 1 : 0);
     assert.equal(imports, 1);
     assert.equal(dialogs, 1);
   });
