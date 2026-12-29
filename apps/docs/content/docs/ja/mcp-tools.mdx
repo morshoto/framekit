@@ -1,5 +1,5 @@
 {/* 出荷される MCP ツールスキーマと CLI コマンド定義から自動生成されています。更新するには `pnpm run docs:generate-reference` を実行してください。 */}
-{/* English SHA-256: 246254804d96e5d65b6df495eb5a6ab4961b38329daa910ae9311773507e0b29 */}
+{/* English SHA-256: fabd32602ef2e78dab6a649e920664dbab83021321c8c048ecd59db0853ea1bb */}
 
 ## 利用可能な機能を調べる
 
@@ -3594,7 +3594,7 @@ Execute a reviewed rough cut. For guided previews send only planDigest and appro
 
 ### `headless.rough-cut.preview`
 
-Start with guided for a brief and authorized footage. Resolve connection.delivery before planning. Set destination to mp4, mp4-fcpxml or final-cut. Only assistance=manual requests linked files before dispatch. Review delivery.lastVerifiedStage and the exact target. Use sources=\{projectId,expectedRevision,queries\} for indexed project footage or an array of authorized local paths. Creates a fresh local project after source selection. Supply actions in brief order for timed visual selection. Check analysis, missingActions and actionCoverage. Unverified whole clips do not establish action coverage. Review all shots, warnings, storyboard pages and outputs before approval. Choose exactly one mode. Send guided, storyboardCursor alone, reviewProposal with render or guidedPlanDigest, or projectId, sequenceId, the complete returned plan and render. Omit fcpxml for video alone. Changes require fresh preview and approval.
+Start with guided for a brief and authorized footage. Resolve connection.delivery before planning. Set destination to mp4, mp4-fcpxml or final-cut. Only assistance=manual requests linked files before dispatch. Review delivery.lastVerifiedStage and the exact target. Use sources=\{projectId,expectedRevision,queries\} for indexed project footage or an array of authorized local paths. Creates a fresh local project after source selection. Supply actions in brief order for timed visual selection. Use the top-level compactReview once across sources when available. Check analysis, missingActions and actionCoverage. Unverified whole clips do not establish action coverage. Review all shots, warnings, storyboard pages and outputs before approval. Choose exactly one mode. Send guided, storyboardCursor alone, reviewProposal with render or guidedPlanDigest, or projectId, sequenceId, the complete returned plan and render. Omit fcpxml for video alone. Changes require fresh preview and approval.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
@@ -3970,12 +3970,12 @@ Preview a deterministic rough cut with capability and revision checks before exe
 
 ### `rough-cut.plan`
 
-Choose indexed search, projectId with visualReview for semantic labels, or projectId with frameReview for source images. Start with indexOnly=true, request up to 12 distinct positions per source, inspect images. Every frameReview requires expectedRevision, mediaId and actions. Use observations for one batch from one source. Use single observation submissions from the start for cumulative plans across batches or multiple sources, then replan with the same scopeMediaIds. Confirm timing only after checking the entire matching sourceMotion playback. Stop paging when nextCursor is absent or repeats. Signal analysis does not establish semantic labels. Repeat the original targetSeconds when submitting an observation. Replan and preview reviewProposal before approval.
+Choose indexed search, projectId with visualReview for semantic labels, or projectId with frameReview for source images. Use compactReview once across sources or indexOnly=true with additionalMediaIds. For known times skip the index. Batch up to 12 distinct positions per source instead of repeating targetSeconds calls. Inspect images. Every frameReview requires expectedRevision, mediaId and actions. Use observations for one batch from one source. Use single observation submissions from the start for cumulative plans across batches or multiple sources, then replan with the same scopeMediaIds. Copy observationFields and add kind and confidence (plus label for interpretations). For single observation move targetSeconds to frameReview. Read observationTrace as recommendations. Confirm timing only after checking the entire matching sourceMotion playback. Stop paging when nextCursor is absent or repeats. Signal analysis does not establish semantic labels. Repeat the original targetSeconds when submitting an observation. Replan and preview reviewProposal before approval.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
 | `projectId` | `string` | いいえ | — |
-| `sourceMotion` | `object` | いいえ | With projectId, review a registered mediaId at centerSeconds from first video PTS, radiusSeconds up to 1 and expectedRevision. Returns ordered stills and separate local playback availability. |
+| `sourceMotion` | `object` | いいえ | Use frameReview positions for broad discovery. With projectId, verify motion on a registered mediaId at centerSeconds from first video PTS, radiusSeconds up to 1 and expectedRevision. Returns ordered stills and separate local playback availability. |
 | `frameReview` | `object` | いいえ | Use indexOnly for metadata (add additionalMediaIds for multiple sources), then positions with candidateId and indexId or targetSeconds for images. Follow nextCursor as cursor or resample targetSeconds. Submit observation or observations with issued bounds and original seeks. Read decisions in submission order. Each id links a frameId to validation, decision, nextAction and relatedCandidateIds. Check mediaId, sourceDigest and revision. insufficient_context needs more evidence. Use replan for reviewed history or include batchId to resume a batch. Repeat cut constraints in policy. Inspect actionCoverage in brief order. Use contextReview for missing actions and surroundingReview for uncertain frames. On batch replay or replan with scopeMediaIds, confirm timing only after watching the entire matching sourceMotion playback. Preview reviewProposal separately before approval. |
 | `visualReview` | `object` | いいえ | With projectId, rank timed visual labels on registered video using targetSeconds, optionalActions, excludedLabels and maxShots. Pass the returned plan to headless.rough-cut.preview for frames. Select source frames with an exclusive endFrame. |
 | `query` | `string` | いいえ | — |
@@ -4004,7 +4004,15 @@ Choose indexed search, projectId with visualReview for semantic labels, or proje
         "id": "registered",
         "sequence": 1,
         "timestamp": "2026-01-01T00:00:00Z"
-      }
+      },
+      "positions": [
+        {
+          "targetSeconds": 0.5
+        },
+        {
+          "targetSeconds": 1.5
+        }
+      ]
     }
   }
 }

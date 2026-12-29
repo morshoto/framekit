@@ -7,7 +7,7 @@ import { deliveryGuidance, observedHandoff, PublishPreflightError, readinessGuid
 import { localCapabilities, step } from "./workflow-capabilities.js";
 import { inspectHandoffHost, freshProjectReadiness, passiveWorkflow, recoveryBlocked } from "./fresh-project-readiness.js";
 import { revisionValueSchema } from "./revision-schema.js";
-import { editorialPolicy, policyFrom, reviewRequest, submissionGuide, observationDiagnosticsSchema, frameReviewSchema, frameReviewExamples, FrameReviews, type ReviewHost } from "./frame-review.js";
+import { editorialPolicy, policyFrom, groupedReview, reviewRequest, submissionGuide, observationDiagnosticsSchema, frameReviewSchema, frameReviewExamples, FrameReviews, type ReviewHost } from "./frame-review.js";
 import { renderMotionSchema, reviewMotion, sourceMotionSchema } from "./motion-review.js";
 import { guidedSchema, prepareGuidedCut, publishProgress } from "./guided-rough-cut.js";
 import { prepareCaptionOperations } from "./caption-conflict.js";
@@ -325,7 +325,7 @@ const reviewProject = z.string().min(1);
 const roughCutPlanSchema = z.union([
   z.strictObject({
     projectId: reviewProject,
-    sourceMotion: sourceMotionSchema.describe("With projectId, review a registered mediaId at centerSeconds from first video PTS, radiusSeconds up to 1 and expectedRevision. Returns ordered stills and separate local playback availability."),
+    sourceMotion: sourceMotionSchema.describe("Use frameReview positions for broad discovery. With projectId, verify motion on a registered mediaId at centerSeconds from first video PTS, radiusSeconds up to 1 and expectedRevision. Returns ordered stills and separate local playback availability."),
   }),
   z.strictObject({
     projectId: reviewProject,
@@ -2225,7 +2225,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   }>();
   const reviews = new Map<string, { request: HeadlessRoughCutRequest; choice?: Awaited<ReturnType<typeof resolveDelivery>> }>();
   registerValidatedTool(server, "headless.rough-cut.preview", {
-    description: "Start with guided for a brief and authorized footage. Resolve connection.delivery before planning. Set destination to mp4, mp4-fcpxml or final-cut. Only assistance=manual requests linked files before dispatch. Review delivery.lastVerifiedStage and the exact target. Use sources={projectId,expectedRevision,queries} for indexed project footage or an array of authorized local paths. Creates a fresh local project after source selection. Supply actions in brief order for timed visual selection. Check analysis, missingActions and actionCoverage. Unverified whole clips do not establish action coverage. Review all shots, warnings, storyboard pages and outputs before approval. Choose exactly one mode. Send guided, storyboardCursor alone, reviewProposal with render or guidedPlanDigest, or projectId, sequenceId, the complete returned plan and render. Omit fcpxml for video alone. Changes require fresh preview and approval.",
+    description: "Start with guided for a brief and authorized footage. Resolve connection.delivery before planning. Set destination to mp4, mp4-fcpxml or final-cut. Only assistance=manual requests linked files before dispatch. Review delivery.lastVerifiedStage and the exact target. Use sources={projectId,expectedRevision,queries} for indexed project footage or an array of authorized local paths. Creates a fresh local project after source selection. Supply actions in brief order for timed visual selection. Use the top-level compactReview once across sources when available. Check analysis, missingActions and actionCoverage. Unverified whole clips do not establish action coverage. Review all shots, warnings, storyboard pages and outputs before approval. Choose exactly one mode. Send guided, storyboardCursor alone, reviewProposal with render or guidedPlanDigest, or projectId, sequenceId, the complete returned plan and render. Omit fcpxml for video alone. Changes require fresh preview and approval.",
     modeKeys: ["guided", "storyboardCursor", "guidedPlanDigest", "reviewProposal", "plan"],
     inputSchema: z.union([z.object({ guided: guidedSchema.describe("Use explicit actions with targetSeconds, maxShots, optionalActions and excludedLabels to select supported visual ranges. Review durationMet and omittedActions before approval.") }).strict(), headlessRoughCutRequestSchema,
       headlessRoughCutRequestSchema.pick({ render: true, fcpxml: true }).extend({ reviewProposal: z.uuid() }).strict(),
@@ -2296,7 +2296,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
         Object.assign(preview, {
           projectId: request.projectId, sequenceId: request.sequenceId,
           ...("selection" in prepared ? prepared.selection : {}),
-          ...("analysis" in prepared ? { analysis: prepared.analysis, verifiedContent: prepared.verifiedContent, missingActions: prepared.missingActions } : {}),
+          ...("analysis" in prepared ? { compactReview: prepared.compactReview, analysis: prepared.analysis, verifiedContent: prepared.verifiedContent, missingActions: prepared.missingActions } : {}),
           ...("discovery" in prepared ? { discovery: prepared.discovery } : {}),
           progress: `Review ${preview.plan.shots.length} shots and requested outputs. No edits applied.`,
           next: { tool: "headless.rough-cut.execute", arguments: { planDigest: preview.planDigest },
@@ -3613,7 +3613,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   });
 
   registerValidatedTool(server, "rough-cut.plan", {
-    description: "Choose indexed search, projectId with visualReview for semantic labels, or projectId with frameReview for source images. Start with indexOnly=true, request up to 12 distinct positions per source, inspect images. " + submissionGuide + " Stop paging when nextCursor is absent or repeats. Signal analysis does not establish semantic labels. Repeat the original targetSeconds when submitting an observation. Replan and preview reviewProposal before approval.",
+    description: "Choose indexed search, projectId with visualReview for semantic labels, or projectId with frameReview for source images. Use compactReview once across sources or indexOnly=true with additionalMediaIds. For known times skip the index. Batch up to 12 distinct positions per source instead of repeating targetSeconds calls. Inspect images. " + submissionGuide + " Stop paging when nextCursor is absent or repeats. Signal analysis does not establish semantic labels. Repeat the original targetSeconds when submitting an observation. Replan and preview reviewProposal before approval.",
     modeKeys: ["frameReview", "visualReview", "sourceMotion"],
     inputSchema: roughCutPlanSchema.meta({ examples: [
       ...frameReviewExamples,
@@ -3674,7 +3674,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
         return [{ mediaId, ...reviewRequest({ projectId, mediaId, expectedRevision: timeline.revision }, visualReview.actions,
           Object.values(policy).some(value => value !== undefined) ? policy : undefined, visualReview.mediaIds) }];
       }) : [];
-      return localReviews.length ? { ...result, localReviews } : result;
+      return localReviews.length ? { ...result, ...groupedReview(localReviews), localReviews } : result;
     });
     const { projectId, ...planRequest } = request;
     if (!projectId) return jsonResult(await runtime.planRoughCut(planRequest));

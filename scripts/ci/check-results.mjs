@@ -2,6 +2,21 @@ import { appendFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { acquisition, api } from './actions-timing.mjs';
+
+export function swiftDiagnostic(get, run, attempt) {
+  try {
+    const {jobs} = get('actions/runs/' + run + '/attempts/' + attempt + '/jobs?per_page=100');
+    const job = jobs.find(j => j.name === 'Swift type-check');
+    if (job && acquisition({...job, annotations:get('check-runs/' + job.id + '/annotations')})) {
+      return 'Swift type-check was not acquired by Runner of type hosted. Inspect job ' + job.id + ' before retrying failed checks.';
+    }
+  } catch {
+    return 'Swift type-check annotations unavailable.';
+  }
+  return 'Swift type-check failed or was interrupted. Check the job log and annotations.';
+}
+
 export const requiredJobs = ['lint', 'test', 'nix-fixture', 'consumer-runtime', 'swift', 'docs-changes'];
 export const docsJobs = ['docs-foundation', 'docs-export'];
 
@@ -29,6 +44,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   try {
     const jobs = JSON.parse(process.env.CI_JOB_RESULTS);
     const errors = evaluateResults(jobs);
+    if (jobs.swift?.result !== 'success' && process.env.GH_TOKEN)
+      errors.push(swiftDiagnostic(api, process.env.GITHUB_RUN_ID, process.env.GITHUB_RUN_ATTEMPT));
     const summary = ['## CI validation', '', '| Job | Result |', '| --- | --- |',
       ...[...requiredJobs, ...docsJobs].map(id => `| ${id} | ${jobs[id]?.result ?? 'missing'} |`),
       '', ...(errors.length ? errors.map(error => `- ${error}`) : ['All expected validation passed.']), ''].join('\n');

@@ -3169,7 +3169,7 @@
     "tests/documentation/check-docs.test.mjs": [
       "\"Both READMEs and the docs index lead to the matching trademark guidance\"",
       "\"Trademark guidance distinguishes forks and compatibility in both languages\"",
-      "\"Distribution references match the package and identify the pending Registry listing\"",
+      "\"Distribution references match the package and link to the official Registry listing\"",
       "\"launch links reuse the reviewed sample, release and reporting guide\"",
       "\"each outreach log entry points to bilingual, disclosed copy\"",
       "\"awesome-mcp-servers patch adds one local server in repository order\"",
@@ -3252,6 +3252,7 @@
       "'milestone warning reconciliation checks both sides and skips other repositories'",
       "'milestone warning API paginates dependencies and fails on GraphQL errors'",
       "'assign workflow schedules and serializes milestone warnings'",
+      "'runtime comparisons cannot be hidden in a nested local action'",
       "'runtime comparisons are manual and report semantics stay in PR checks'",
       "'release dependency setup targets the selected checkout and only deploy configures npm'"
     ],

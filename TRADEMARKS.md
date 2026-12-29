@@ -8,7 +8,7 @@
 | --- | --- |
 | GitHub | [morshoto/framekit](https://github.com/morshoto/framekit) · [Releases / リリース](https://github.com/morshoto/framekit/releases) |
 | npm | [@morshoto/framekit](https://www.npmjs.com/package/@morshoto/framekit) |
-| MCP Registry | `io.github.morshoto/framekit` — proposed identifier, publication pending / 掲載候補・未掲載 ([#1229](https://github.com/morshoto/framekit/issues/1229)) |
+| MCP Registry | [io.github.morshoto/framekit](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.morshoto%2Fframekit/versions/latest) |
 
 ## English
 

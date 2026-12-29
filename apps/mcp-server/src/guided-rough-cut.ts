@@ -1,4 +1,4 @@
-import { editorialPolicy, policyFrom, reviewRequest, frameReviewSchema, matchVisualActions, registeredVideo, type FrameReviews } from "./frame-review.js";
+import { editorialPolicy, policyFrom, groupedReview, reviewRequest, frameReviewSchema, matchVisualActions, registeredVideo, type FrameReviews } from "./frame-review.js";
 import { deliveryGuidance, observedHandoff } from "./tools/delivery-guidance.js";
 import { isDeepStrictEqual } from "node:util";
 import { assertSourceMediaMatchesApproval, FINAL_CUT_PUBLISH_READBACK_CHECKS, type FinalCutProjectPublishJob } from "@framekit/final-cut";
@@ -167,7 +167,7 @@ export async function prepareGuidedCut(input: z.output<typeof guidedSchema>, pro
     })),
   };
   if (reviewed && !plan.shots.length) {
-    return { projectId, sequenceId, plan, analysis, verifiedContent, missingActions, ...selection,
+    return { projectId, sequenceId, plan, ...groupedReview(analysis), analysis, verifiedContent, missingActions, ...selection,
       next: { instruction: "No supported take. Review source timing or adjust the requested actions before preview." } };
   }
   if (!plan.shots.length) {
@@ -194,7 +194,7 @@ export async function prepareGuidedCut(input: z.output<typeof guidedSchema>, pro
     fcpxml: input.xmlPath ? { path: input.xmlPath, target: { provider: "final-cut", libraryUid: randomUUID(), eventUid: randomUUID(),
       projectUid: projectId, sequenceUid: sequenceId, ...(input.eventName ? { eventName: input.eventName } : {}) } } : undefined,
   };
-  return { request, analysis, verifiedContent, missingActions, selection, ...("discovery" in resolved ? { discovery: resolved.discovery } : {}) };
+  return { request, ...groupedReview(analysis), analysis, verifiedContent, missingActions, selection, ...("discovery" in resolved ? { discovery: resolved.discovery } : {}) };
 }
 
 type ProgressJob = Omit<FinalCutProjectPublishJob, "nextAction"> & {

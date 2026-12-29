@@ -18,6 +18,7 @@ const repository = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
 test("CLI workspace identity is private and the root bin is the only public export", async () => {
   const rootManifest = JSON.parse(await readFile(join(repository, "package.json"), "utf8")) as {
+    devDependencies: Record<string, string>;
     bin?: Record<string, string>;
     exports?: Record<string, unknown>;
     main?: string;
@@ -48,8 +49,8 @@ test("CLI workspace identity is private and the root bin is the only public expo
     "@framekit/headless-renderer": "workspace:*",
   });
   assert.equal(cliManifest.scripts?.start, "tsx src/main.ts");
-  assert.equal(cliManifest.devDependencies?.tsx, "4.23.15");
-  assert.equal(cliManifest.devDependencies?.typescript, "7.0.2");
+  assert.equal(cliManifest.devDependencies?.tsx, rootManifest.devDependencies.tsx);
+  assert.equal(cliManifest.devDependencies?.typescript, rootManifest.devDependencies.typescript);
   assert.equal(rootManifest.bin?.framekit, "./bin/framekit.mjs");
   assert.deepEqual(rootManifest.exports, {
     "./bin/framekit.mjs": "./bin/framekit.mjs",
