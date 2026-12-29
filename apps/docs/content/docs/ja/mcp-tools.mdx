@@ -1,5 +1,5 @@
 {/* 出荷される MCP ツールスキーマと CLI コマンド定義から自動生成されています。更新するには `pnpm run docs:generate-reference` を実行してください。 */}
-{/* English SHA-256: dbf265167cc42fd24ac4bd6af67fdcbded58920ce7595c81cc74ccdc2a1b580f */}
+{/* English SHA-256: 7e9d00c016ca11c52af0991e1860839c6195d59d125f970075171c60880074fc */}
 
 ## 利用可能な機能を調べる
 
@@ -2796,7 +2796,7 @@ Preview Timeline IR operations against the current headless revision without cha
 | `projectId` | `string` | はい | — |
 | `sequenceId` | `string` | はい | — |
 | `expectedRevision` | `object` | はい | — |
-| `operations` | `unknown[]` | はい | Ordered Timeline IR operations. Check each type with editing.route using timeline.edit and editType. |
+| `operations` | `object[]` | はい | Ordered Timeline IR operations. For each insert-occurrence use occurrence.mediaId from this project's headless.media.register result. Rational times are string value/timescale in seconds. |
 
 ```json
 {
@@ -2810,7 +2810,17 @@ Preview Timeline IR operations against the current headless revision without cha
       "timestamp": "<timestamp>"
     },
     "operations": [
-      "<operationsItem>"
+      {
+        "type": "insert-occurrence",
+        "occurrence": {
+          "id": "<id>",
+          "name": "<name>",
+          "mediaId": "<mediaId>",
+          "startTime": "<startTime>",
+          "durationTime": "<durationTime>",
+          "track": "<track>"
+        }
+      }
     ]
   }
 }
@@ -2825,7 +2835,7 @@ Direct headless write that checks the revision but does not enforce approval. Fo
 | `projectId` | `string` | はい | — |
 | `sequenceId` | `string` | はい | — |
 | `expectedRevision` | `object` | はい | — |
-| `operations` | `unknown[]` | はい | — |
+| `operations` | `object[]` | はい | Ordered Timeline IR operations. For each insert-occurrence use occurrence.mediaId from this project's headless.media.register result. Rational times are string value/timescale in seconds. |
 
 ```json
 {
@@ -2839,7 +2849,17 @@ Direct headless write that checks the revision but does not enforce approval. Fo
       "timestamp": "<timestamp>"
     },
     "operations": [
-      "<operationsItem>"
+      {
+        "type": "insert-occurrence",
+        "occurrence": {
+          "id": "<id>",
+          "name": "<name>",
+          "mediaId": "<mediaId>",
+          "startTime": "<startTime>",
+          "durationTime": "<durationTime>",
+          "track": "<track>"
+        }
+      }
     ]
   }
 }
@@ -2854,7 +2874,7 @@ Inspect a headless Timeline IR edit without mutation or approval token. For appr
 | `projectId` | `string` | はい | — |
 | `sequenceId` | `string` | はい | — |
 | `expectedRevision` | `object` | はい | — |
-| `operations` | `unknown[]` | はい | — |
+| `operations` | `object[]` | はい | Ordered Timeline IR operations. For each insert-occurrence use occurrence.mediaId from this project's headless.media.register result. Rational times are string value/timescale in seconds. |
 
 ```json
 {
@@ -2868,7 +2888,17 @@ Inspect a headless Timeline IR edit without mutation or approval token. For appr
       "timestamp": "<timestamp>"
     },
     "operations": [
-      "<operationsItem>"
+      {
+        "type": "insert-occurrence",
+        "occurrence": {
+          "id": "<id>",
+          "name": "<name>",
+          "mediaId": "<mediaId>",
+          "startTime": "<startTime>",
+          "durationTime": "<durationTime>",
+          "track": "<track>"
+        }
+      }
     ]
   }
 }
@@ -3275,7 +3305,7 @@ Execute a reviewed rough cut. For guided previews send only planDigest and appro
 | `projectId` | `string` | いいえ | — |
 | `sequenceId` | `string` | いいえ | — |
 | `plan` | `object` | いいえ | Copy the entire plan including diagnostics. Omit planDigest and approval from preview. |
-| `operations` | `unknown[]` | いいえ | Ordered Timeline IR edit operations included in the preview and bound into planDigest. |
+| `operations` | `object[]` | いいえ | Ordered Timeline IR operations. For each insert-occurrence use occurrence.mediaId from this project's headless.media.register result. Rational times are string value/timescale in seconds. |
 | `sourceAudioPolicy` | `"preserve-and-mix"` | いいえ | Retain source audio and mix registered audio/music occurrences using their configured gain. |
 | `render` | `object` | いいえ | Copy outputIntent.render for replay. Use outputIntent.fcpxml for optional editable XML. |
 | `fcpxml` | `object` | いいえ | — |
@@ -3300,7 +3330,7 @@ Start with guided for a brief and authorized footage. Use sources=\{projectId,ex
 | `projectId` | `string` | いいえ | — |
 | `sequenceId` | `string` | いいえ | — |
 | `plan` | `object` | いいえ | Copy the entire plan including diagnostics. Omit planDigest and approval from preview. |
-| `operations` | `unknown[]` | いいえ | Ordered Timeline IR edit operations included in the preview and bound into planDigest. |
+| `operations` | `object[]` | いいえ | Ordered Timeline IR operations. For each insert-occurrence use occurrence.mediaId from this project's headless.media.register result. Rational times are string value/timescale in seconds. |
 | `sourceAudioPolicy` | `"preserve-and-mix"` | いいえ | Retain source audio and mix registered audio/music occurrences using their configured gain. |
 | `render` | `object` | いいえ | Copy outputIntent.render for replay. Use outputIntent.fcpxml for optional editable XML. |
 | `fcpxml` | `object` | いいえ | — |
@@ -3608,7 +3638,7 @@ Preview a deterministic rough cut with capability and revision checks before exe
 
 ### `rough-cut.plan`
 
-Choose indexed search, projectId with visualReview for semantic labels, or projectId with frameReview for source images. Start with indexOnly=true, request up to 12 distinct positions per source, inspect images. Use observations for one batch from one source. Use single observation submissions from the start for cumulative plans across batches or multiple sources, then replan with the same scopeMediaIds. Confirm timing only after checking the entire matching sourceMotion playback. Stop paging when nextCursor is absent or repeats. Signal analysis does not establish semantic labels. Repeat the original targetSeconds when submitting an observation. Replan and preview reviewProposal before approval.
+Choose indexed search, projectId with visualReview for semantic labels, or projectId with frameReview for source images. Start with indexOnly=true, request up to 12 distinct positions per source, inspect images. Every frameReview requires expectedRevision, mediaId and actions. Use observations for one batch from one source. Use single observation submissions from the start for cumulative plans across batches or multiple sources, then replan with the same scopeMediaIds. Confirm timing only after checking the entire matching sourceMotion playback. Stop paging when nextCursor is absent or repeats. Signal analysis does not establish semantic labels. Repeat the original targetSeconds when submitting an observation. Replan and preview reviewProposal before approval.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
@@ -3631,19 +3661,18 @@ Choose indexed search, projectId with visualReview for semantic labels, or proje
 {
   "tool": "rough-cut.plan",
   "arguments": {
-    "projectId": "coffee",
+    "projectId": "example",
     "frameReview": {
-      "mediaId": "camera-1",
+      "mediaId": "video-1",
       "actions": [
-        "grind",
-        "pour"
+        "signal",
+        "finish"
       ],
       "expectedRevision": {
         "id": "registered",
         "sequence": 1,
         "timestamp": "2026-01-01T00:00:00Z"
-      },
-      "indexOnly": true
+      }
     }
   }
 }

@@ -14,6 +14,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { AgentVideoRuntime } from "@framekit/runtime";
 import { InMemoryEditorAdapter } from "@framekit/testkit";
+import { HEADLESS_TIMELINE_EDIT_TYPES } from "../../../apps/mcp-server/src/routing.js";
 import { createMcpServer } from "../../../apps/mcp-server/src/server.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { FINAL_CUT_PUBLISH_READBACK_CHECKS, FileCanonicalRecoveryGuard, FcpxmlDocumentAdapter } from "@framekit/final-cut";
@@ -439,6 +440,15 @@ test("production MCP preserves approval for an unsampled dissolve", async () => 
     const before = payload(await client.callTool({ name: "headless.project.inspect", arguments: { projectId } }));
     assert.deepEqual(before.timeline.revision, revision);
     assert.equal(before.timeline.sequence.occurrences.length, 0);
+    const unregistered = { ...request, operations: [{ type: "insert-occurrence", occurrence: occurrence("invalid", "not-registered") }] };
+    for (const [name, args] of [
+      ["headless.rough-cut.preview", unregistered],
+      ["headless.rough-cut.execute", { ...unregistered, approved: true, planDigest: preview.planDigest }],
+    ] as const) {
+      const invalid = await client.callTool({ name, arguments: args });
+      assert.equal(invalid.isError, true);
+      assert.match(toolErrorText(invalid), /operations.*0.*occurrence.*mediaId.*headless.media.register/);
+    }
     const changed = { ...request, operations: [{ ...request.operations[0]!, transition: { ...request.operations[0]!.transition, durationTime: { value: "1", timescale: "10" } } }] };
     const rejected = await client.callTool({ name: "headless.rough-cut.execute", arguments: { ...changed, approved: true, planDigest: preview.planDigest } });
     assert.equal(rejected.isError, true);
@@ -6534,3 +6544,83 @@ for (const agent of [false, true]) {
     assert.equal((await submit({ replan: true })).isError, true);
   });
 }
+
+test("headless insertion binds registered media before approval, direct writes and replay", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "framekit-media-binding-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const service = new HeadlessProjectService({ directory: join(directory, "projects"), mediaProbe: new FfmpegMediaMetadataProbe(),
+    renderer: new FfmpegTimelineRenderer(), verifier: new FfmpegRenderVerifier() });
+  const { timeline } = await service.create(emptyTimeline());
+  const projectId = timeline.project.id, sequenceId = timeline.sequence.id;
+  const sourcePath = join(directory, "source.mp4");
+  await generateSegmentedSource(sourcePath, [{ color: "red", duration: 2 }], 440);
+  const registered = await service.registerMedia(projectId, sourcePath, timeline.revision);
+  const expectedRevision = registered.project.timeline.revision;
+  const target = { projectId, sequenceId, expectedRevision };
+  const runtime = new AgentVideoRuntime(new InMemoryEditorAdapter({ projectId, projectName: "Fixture", timelineId: sequenceId, timelineName: "Master", clips: [] }));
+  const server = createMcpServer(runtime, { headlessProjects: service });
+  const client = new Client({ name: "media-binding", version: "1.0.0" });
+  const [local, remote] = InMemoryTransport.createLinkedPair();
+  await server.connect(remote);
+  await client.connect(local);
+  t.after(async () => { await client.close(); await server.close(); });
+  const call = (name: string, args: object) => client.callTool({ name, arguments: { ...target, ...args } });
+  const { mediaId, ...unbound } = occurrence("clip", registered.resource.id);
+  const insert = (fields: object) => ({ type: "insert-occurrence" as const, occurrence: { ...unbound, ...fields } });
+  const legacy = await call("headless.edit.approved-preview", { operations: [insert({ resourceId: mediaId })] });
+  assert.equal(legacy.isError, true, "resourceId alone must never issue a preview token");
+  const tools = (await client.listTools()).tools;
+  const schema = tools.find(tool => tool.name === "headless.edit.approved-preview")!.inputSchema as any;
+  const branches = schema.properties.operations.items.oneOf;
+  assert.deepEqual(branches.map((branch: any) => branch.properties.type.const).sort(), [...HEADLESS_TIMELINE_EDIT_TYPES].sort());
+  const placement = branches.find((branch: any) => branch.properties.type.const === "insert-occurrence").properties.occurrence;
+  assert.ok(placement.required.includes("mediaId"));
+  assert.equal(placement.properties.mediaId.type, "string");
+  assert.equal(placement.properties.resourceId, undefined);
+  const example = schema.properties.operations.examples[0];
+  example[0].occurrence.mediaId = mediaId;
+  const preview = payload(await call("headless.edit.approved-preview", { operations: example }));
+  assert.ok(preview.previewToken);
+  const other = emptyTimeline();
+  other.project.id = "another-project";
+  const created = await service.create(other);
+  const otherPath = join(directory, "other.mp4");
+  await generateSegmentedSource(otherPath, [{ color: "green", duration: 2 }], 440);
+  const foreign = await service.registerMedia(other.project.id, otherPath, created.timeline.revision);
+  const marker = { type: "add-marker" as const, marker: { id: "tag", name: "Tag", startTime: unbound.startTime, durationTime: unbound.startTime } };
+  const before = await readdir(directory, { recursive: true });
+  for (const invalid of [{}, { resourceId: mediaId }, { mediaId: "" }, { mediaId: "  " }, { mediaId: "unknown" },
+    { mediaId: foreign.resource.id }, { mediaId, resourceId: foreign.resource.id }]) {
+    const operations = [marker, insert(invalid), { type: "remove-occurrence" as const, occurrenceId: "clip" }];
+    for (const name of ["headless.edit.preview", "headless.edit.approved-preview", "headless.edit.execute"]) {
+      const result = await call(name, { operations });
+      assert.equal(result.isError, true);
+      assert.match(toolErrorText(result), /operations.*1.*occurrence.*mediaId.*headless.media.register/);
+      assert.doesNotMatch(toolErrorText(result), /previewToken/);
+    }
+    const command = { schemaVersion: 1 as const, expectedRevision, operations };
+    await assert.rejects(service.previewApprovedEdit(projectId, command, sequenceId), /operations\[1\].occurrence.mediaId/);
+    await assert.rejects(service.executeEdit(projectId, command, sequenceId), /operations\[1\].occurrence.mediaId/);
+  }
+  assert.deepEqual(await service.open(projectId), registered.project);
+  assert.deepEqual(await readdir(directory, { recursive: true }), before);
+  const execute = { projectId, sequenceId, approved: true, previewToken: preview.previewToken };
+  const replay = (args: object) => client.callTool({ name: "headless.edit.approved-execute", arguments: { ...execute, ...args } });
+  assert.equal((await replay({ operations: [insert({ resourceId: mediaId })] })).isError, true);
+  const committed = payload(await replay({}));
+  assert.equal((await replay({})).isError, true);
+  const revision = committed.after.timeline.revision;
+  assert.equal(revision.sequence, expectedRevision.sequence + 1);
+  assert.equal(committed.after.timeline.sequence.occurrences[0].mediaId, mediaId);
+  const render = payload(await call("headless.render", { expectedRevision: revision, parameters: {
+    outputPath: join(directory, "video.mp4"), format: "mp4", width: 320, height: 180, frameRate: { value: "30", timescale: "1" },
+  } }));
+  assert.equal(render.status, "passed");
+  const outputPath = join(directory, "timeline.fcpxml");
+  const exported = payload(await call("headless.fcpxml.export", { expectedRevision: revision, outputPath, target: {
+    provider: "final-cut", libraryUid: "library", eventUid: "event", projectUid: projectId, sequenceUid: sequenceId, materialization: "versioned",
+  } }));
+  assert.equal(exported.artifact.verified, true);
+  const doc = await new FcpxmlDocumentAdapter(outputPath).readProject();
+  assert.equal(doc.media.find(item => item.mediaId === doc.timeline.clips[0]?.mediaId)?.source, sourcePath);
+});
