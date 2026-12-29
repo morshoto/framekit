@@ -179,7 +179,16 @@ test('assign workflow schedules and serializes milestone warnings', () => {
 });
 
 function checkManualBenchmark(workflowJobs, readAction = config) {
-  assert.doesNotMatch(JSON.stringify(workflowJobs), /packaged-runtime\/run.mjs/);
+  const visited = new Set();
+  function inspect(steps) {
+    assert.doesNotMatch(JSON.stringify(steps), /packaged-runtime\/run.mjs/);
+    for (const {uses} of steps) {
+      if (!uses?.startsWith('./') || visited.has(uses)) continue;
+      visited.add(uses);
+      inspect(readAction(uses + '/action.yml').runs.steps ?? []);
+    }
+  }
+  for (const job of Object.values(workflowJobs)) inspect(job.steps ?? []);
 }
 
 test('runtime comparisons cannot be hidden in a nested local action', () => {

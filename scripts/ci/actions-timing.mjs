@@ -31,19 +31,19 @@ export function summarizeCI(samples) {
     if (run.run_attempt !== 1) throw Error('Expected first attempt');
     const stats = events[run.event] ??= {runs:0,failed:0,cancelled:0,unfinished:0,success:0,other:0,acquisitionFailures:0,runners:{}};
     stats.runs++;
-    if (!run.conclusion) { stats.unfinished++; continue; }
-    if (run.conclusion === 'cancelled') { stats.cancelled++; continue; }
-    if (run.conclusion === 'failure') stats.failed++;
+    if (!run.conclusion) stats.unfinished++;
+    else if (run.conclusion === 'cancelled') stats.cancelled++;
+    else if (run.conclusion === 'failure') stats.failed++;
     else if (run.conclusion === 'success') stats.success++;
     else stats.other++;
     const job = jobs.find(j => j.name === 'Swift type-check');
     if (!job) continue;
     const runner = stats.runners[job.labels.join(',')] ??= {acquisitionFailures:0,executed:0,queueSeconds:[],executionSeconds:[]};
-    if (acquisition(job) && run.conclusion === 'failure') {
+    if (acquisition(job)) {
       stats.acquisitionFailures++;
       runner.acquisitionFailures++;
     }
-    if (!job.steps?.length || !job.completed_at) continue;
+    if (!run.conclusion || run.conclusion === 'cancelled' || !job.steps?.length || !job.completed_at) continue;
     runner.executed++;
     const stage = timing(job);
     runner.queueSeconds.push(stage.queueSeconds);
