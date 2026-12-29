@@ -2491,6 +2491,7 @@
       "\"headless publish preparation does not require a managed FCPXML path\"",
       "\"publish route configuration is explicit and rejects unknown routes\"",
       "\"publisher readiness requires live verification, target binding, and canonical readback\"",
+      "\"direct publish omits blank destinations and reads historical receipts\"",
       "\"FCPXML publisher imports a validated artifact as a new project\"",
       "\"native FCPXML handoff targets a new library and preserves the approved source\"",
       "\"native FCPXML preview rejects an existing library before dispatch\"",

@@ -127,8 +127,8 @@ function createPublisherForTest(options: ConstructorParameters<typeof FinalCutPr
   });
 }
 
-test("FCPXML publisher imports a validated artifact as a new project", async () => {
-  const directory = await mkdtemp(join(os.tmpdir(), "framekit-publisher-"));
+async function publishDirectFixture(directory: string, targetLibraryPath?: string) {
+  const publishJobsDirectory = join(directory, "jobs");
   const artifactDirectory = join(directory, "artifact with spaces");
   await mkdir(artifactDirectory);
   const sourcePath = join(artifactDirectory, "published project.fcpxml");
@@ -137,7 +137,7 @@ test("FCPXML publisher imports a validated artifact as a new project", async () 
   const scripts: string[] = [];
   let liveStateCalls = 0;
   const result = await createPublisherForTest({
-    enabled: true,
+    enabled: true, publishJobsDirectory,
     sourcePath,
     verificationTimeoutMs: 0,
     pollIntervalMs: 0,
@@ -161,9 +161,33 @@ test("FCPXML publisher imports a validated artifact as a new project", async () 
     sourceTransactionId: "txn-publish-1",
     artifactPath: sourcePath,
     artifactDigest: digest(source),
-    confirm: true, confirmVerification: true,
+    targetLibraryPath, confirm: true, confirmVerification: true,
   });
 
+  return { result, scripts, sourcePath, publishJobsDirectory };
+}
+
+test("direct publish omits blank destinations and reads historical receipts", async t => {
+  const directory = await mkdtemp(join(os.tmpdir(), "publish-blank-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const { result, scripts, publishJobsDirectory } = await publishDirectFixture(directory, " \t ");
+  assert.equal(result.targetLibraryPath, undefined);
+  const [file] = (await readdir(publishJobsDirectory)).filter(name => name.endsWith(".json"));
+  const path = join(publishJobsDirectory, file);
+  const record = JSON.parse(await readFile(path, "utf8"));
+  assert.equal(record.job.result.targetLibraryPath, undefined);
+  record.job.result.targetLibraryPath = " \t ";
+  const bytes = JSON.stringify(record);
+  await writeFile(path, bytes);
+  assert.equal((await readPersistedFinalCutPublishJobStatus(publishJobsDirectory, record.job.jobId)).state, "verified");
+  assert.equal(await readFile(path, "utf8"), bytes);
+  assert.equal(scripts.length, 1);
+});
+
+test("FCPXML publisher imports a validated artifact as a new project", async t => {
+  const directory = await mkdtemp(join(os.tmpdir(), "framekit-publisher-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const { result, scripts, sourcePath } = await publishDirectFixture(directory);
   assert.equal(result.verified, true);
   assert.equal(result.semanticReadback.verified, true);
   assert.equal(result.semanticReadback.expectedDigest, result.semanticReadback.observedDigest);
