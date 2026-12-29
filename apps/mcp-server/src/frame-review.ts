@@ -622,9 +622,11 @@ export class FrameReviews {
     });
     // A rejected item may reuse a real frame ID. Only attach evidence after
     // validation, and keep the issued frame distinct from playback extensions.
+    const interpreted = new Set<string>();
     const observationTrace = decisions.map(({ id, frameId, validation, decision }, index) => {
       const frame = batch ? observations.find(row => row.frameId === frameId) : reviewed[index];
       const bound = (validation === "accepted" || validation === "duplicate") && decision !== "stale" && frame;
+      if (bound && bound.kind === "interpretation" && bound.confidence > 0) interpreted.add(id);
       const disposition = decision === "selected" ? "selected"
         : decision === "insufficient_context" || decision === "stale" ? "unresolved" : "rejected";
       const shot = decision === "selected" && bound ? shots.findIndex(item => item.observation === bound) : -1;
@@ -637,7 +639,7 @@ export class FrameReviews {
     const agentDecisions = input.agentDecisions?.map(choice => {
       const row = observationTrace.find(item => item.id === choice.id);
       if (!row || annotated.has(choice.id)) throw new Error("VISUAL_INVALID: use each current observationTrace id once");
-      if (choice.disposition === "selected" && (row.source.status !== "bound" || row.reason === "insufficient_context")) {
+      if (choice.disposition === "selected" && !interpreted.has(choice.id)) {
         throw new Error("VISUAL_INVALID: selection requires a current interpreted frame");
       }
       annotated.add(choice.id);
