@@ -941,16 +941,25 @@ test("handoff readiness rejects incomplete, substituted or mutable native identi
   const target = { kind: "editor.project" as const, libraryId: "library", eventId: "event", projectId: "project", sequenceId: "sequence", projectName: "New", sequenceName: "Timeline" };
   for (const fault of [
     "wrong-job", "blank-project", "missing-event", "missing-library", "invalid-kind", "disabled", "no-binding",
+    "path-during-rebind", "result-path", "observed-event", "requested-path",
     "replaced-before-rebind", "persisted-replacement", "replaced-during-rebind",
     "cached-during-rebind", "durable-during-rebind", "changed-during-rebind",
   ]) {
-    const saved = { ...target,
+    const saved = { ...target, libraryPath: "/approved.fcpbundle",
       ...(fault === "blank-project" ? { projectId: " " } : {}),
       ...(fault === "missing-event" ? { eventId: undefined } : {}),
       ...(fault === "missing-library" ? { libraryId: undefined } : {}),
       ...(fault === "invalid-kind" ? { kind: "artifact" } : {}),
     };
-    const job = { jobId: fault === "wrong-job" ? "other" : "requested", state: "verified", createdTarget: saved, result: { verified: true, createdTarget: saved } };
+    const job = {
+      jobId: fault === "wrong-job" ? "other" : "requested", state: "verified", createdTarget: saved,
+      ...(fault === "observed-event" && { observedTarget: { ...saved, eventId: "other" } }),
+      result: {
+        verified: true,
+        createdTarget: fault === "result-path" ? { ...saved, libraryPath: "/other.fcpbundle" } : saved,
+        ...(fault === "requested-path" && { targetLibraryPath: "/other.fcpbundle" }),
+      },
+    };
     let reads = 0;
     let loads = 0;
     let inspections = 0;
@@ -965,6 +974,7 @@ test("handoff readiness rejects incomplete, substituted or mutable native identi
       },
       verifyCreatedTarget: async () => {
         reads++;
+        if (fault === "path-during-rebind") return { ...saved, libraryPath: "/other.fcpbundle" };
         if (fault === "changed-during-rebind") saved.sequenceId = "substituted";
         return saved;
       },
