@@ -10,28 +10,34 @@ export function makeReceiverStore(path, binding, { destination, revision, route 
   write(db => {
     db.exec(`
       CREATE TABLE project (name TEXT PRIMARY KEY, revision TEXT NOT NULL);
-      CREATE TABLE permit (binding TEXT PRIMARY KEY, target TEXT, revision TEXT, kind TEXT);
+      CREATE TABLE permit (binding TEXT PRIMARY KEY, target TEXT, revision TEXT);
       CREATE TABLE effect (kind TEXT, destination TEXT, revision TEXT);
       CREATE TRIGGER record AFTER UPDATE ON project BEGIN
-        INSERT INTO effect VALUES ((SELECT kind FROM permit), NEW.name, NEW.revision);
+        INSERT INTO effect VALUES (NULL, NEW.name, NEW.revision);
         DELETE FROM permit;
       END;
     `);
     db.prepare("INSERT INTO project VALUES (?, 'original'), ('unrelated', 'original')").run(destination);
-    db.prepare('INSERT INTO permit VALUES (?, ?, ?, ?)').run(binding, destination, revision,
-      route === 'cli' ? 'create-library' : 'insert-selection');
+    db.prepare('INSERT INTO permit VALUES (?, ?, ?)').run(binding, destination, revision);
   });
   let rejected = 0;
   return {
     revoke() { write(db => db.exec('DELETE FROM permit')); },
-    // Reopen at delivery, including for queued delegates. The conditional
-    // mutation and consumption of the one-use permit share one SQLite statement.
+    // The trigger invalidates the permit on every update, including outside
+    // writes. Only the dispatch transaction can attribute its own new row.
     dispatch(token, target = destination) {
-      const result = write(db => db.prepare(`
-        UPDATE project SET revision = (SELECT revision FROM permit)
-        WHERE name = ? AND EXISTS (SELECT 1 FROM permit WHERE binding = ? AND target = project.name)
-      `).run(target, token));
-      if (!result.changes) rejected++;
+      write(db => {
+        db.exec('BEGIN IMMEDIATE');
+        const result = db.prepare(`
+          UPDATE project SET revision = (SELECT revision FROM permit)
+          WHERE name = ? AND EXISTS (SELECT 1 FROM permit WHERE binding = ? AND target = project.name)
+        `).run(target, token);
+        if (result.changes) {
+          db.prepare('UPDATE effect SET kind = ? WHERE rowid = (SELECT max(rowid) FROM effect)')
+            .run(route === 'cli' ? 'create-library' : 'insert-selection');
+        } else rejected++;
+        db.exec('COMMIT');
+      });
     },
     observe() {
       const db = new DatabaseSync(path, { readOnly: true });
