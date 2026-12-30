@@ -9,7 +9,7 @@ for (const fixture of ["micro", "silent-680"]) {
     test(`${fixture} ${operation} reopened toy rows agree with the independent timeline oracle`, () => {
       const trial = simulate(fixture, operation === "trim" ? "trim-one-frame" : operation, "none");
       const oracle = expected(fixture, operation).timeline;
-      checkSilentReadback(trial, oracle);
+      checkSilentReadback(trial, oracle, fixture, operation);
       for (const corrupt of [
         t => { t.fixtureId = fixture === "micro" ? "silent-680" : "micro"; },
         t => { t.operation = operation === "marker" ? "trim-one-frame" : "marker"; },
@@ -33,7 +33,7 @@ for (const fixture of ["micro", "silent-680"]) {
       ]) {
         const copy = structuredClone(trial);
         corrupt(copy);
-        assert.throws(() => checkSilentReadback(copy, oracle), assert.AssertionError);
+        assert.throws(() => checkSilentReadback(copy, oracle, fixture, operation), assert.AssertionError);
       }
     });
   }
