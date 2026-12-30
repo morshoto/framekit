@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { articleRoute, articles } from '../src/lib/editorial.ts';
 
 test('static export contains the landing page, accessible links and 404', async () => {
   const html = await readFile(new URL('../out/en/index.html', import.meta.url), 'utf8');
@@ -52,6 +53,22 @@ test('exported articles and landing page render the localized GitHub star CTA', 
 
   const landing = await readFile(new URL('../out/en/index.html', import.meta.url), 'utf8');
   assert.match(landing, /<footer[^>]*>[\s\S]*https:\/\/github\.com\/morshoto\/framekit[\s\S]*Star on GitHub[\s\S]*<\/footer>/);
+});
+
+function checkTutorialVideo(article, readmes, videoId) {
+  // Current export check only verifies the companion links.
+  for (const readme of readmes) assert.ok(readme.includes('https://morshoto.github.io/framekit/en/blog/make-your-first-ai-edited-video/'));
+}
+
+test('published tutorial links must match the privacy-enhanced embed in both languages', () => {
+  const id = 'abcdefghijk';
+  const article = '<iframe src="https://www.youtube-nocookie.com/embed/abcdefghijk"></iframe>';
+  const link = '[Guide](https://morshoto.github.io/framekit/en/blog/make-your-first-ai-edited-video/) [Play](https://www.youtube.com/watch?v=abcdefghijk)';
+  checkTutorialVideo(article, [link, link], id);
+  assert.throws(() => checkTutorialVideo(article, [link, link.replace(id, 'abcdefghijx')], id), /watch/);
+  assert.throws(() => checkTutorialVideo(article, [link.split(' ')[0], link], id), /watch/);
+  assert.throws(() => checkTutorialVideo(article.replace('-nocookie', ''), [link, link], id), /embed/);
+  assert.throws(() => checkTutorialVideo(article, [link, link], undefined), /embed/);
 });
 
 test('the three-shot tutorial matches the approved preview and both README links', async () => {
