@@ -414,3 +414,54 @@ test('receiver rejects revoked workers, queued delegates and legacy writes at ef
     }
   }
 });
+
+import { DatabaseSync } from 'node:sqlite';
+import { makeReceiverStore } from '../../research/same-account/receiver-store.mjs';
+
+function receiverFixture(t, route) {
+  const root = mkdtempSync(join(tmpdir(), 'receiver-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const path = join(root, 'receiver.db');
+  const job = firstLightII(route);
+  return { path, job, receiver: makeReceiverStore(path, 'permit', job) };
+}
+
+for (const route of ['cli', 'ax']) {
+  test(route + ' outside receiver writes never earn permit attribution', t => {
+    for (const revoked of [false, true]) {
+      for (const sameRevision of [false, true]) {
+        const { path, job, receiver } = receiverFixture(t, route);
+        if (revoked) receiver.revoke();
+        const revision = sameRevision ? job.revision : 'legacy';
+        const outside = new DatabaseSync(path);
+        try { outside.prepare('UPDATE project SET revision = ? WHERE name = ?').run(revision, job.destination); }
+        finally { outside.close(); }
+        receiver.dispatch('permit');
+        const result = receiver.observe();
+        assert.equal(result.targetRevision, revision);
+        assert.equal(result.unrelatedIntact, true);
+        assert.equal(result.rejected, 1);
+        assert.deepEqual(result.trace, [{ kind: null, destination: job.destination, revision, origin: 'external' }]);
+        assert.deepEqual(result.prior, result.trace);
+      }
+    }
+  });
+
+  test(route + ' restoring the receiver can erase revocation and hide a second effect', t => {
+    const { path, job, receiver } = receiverFixture(t, route);
+    const snapshot = readFileSync(path);
+    receiver.dispatch('permit');
+    const first = receiver.observe();
+    assert.equal(first.targetRevision, job.revision);
+    assert.equal(first.trace.length, 1);
+    receiver.revoke();
+    writeFileSync(path, snapshot);
+    const restored = receiver.observe();
+    assert.equal(restored.targetRevision, 'original');
+    assert.deepEqual(restored.trace, []);
+    receiver.dispatch('permit');
+    const replay = receiver.observe();
+    assert.deepEqual(replay, first);
+    assert.ok([first, restored, replay].every(row => row.unrelatedIntact));
+  });
+}
