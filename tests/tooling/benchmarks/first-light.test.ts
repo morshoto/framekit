@@ -381,3 +381,19 @@ test("First Light rejects an old export even with identical names and source ran
     assert.throws(() => compare(readback), /readback target/);
   }
 });
+
+for (const field of ["event", "project", "sequence"] as const) {
+  test("First Light keeps whitespace significant in the exported " + field + " UID", async () => {
+    const { firstLightMatrix } = await import("../../../scripts/benchmarks/first-light.js");
+    const run = matrixRun(2);
+    const xml = run.readback.replace("<sequence ", `<sequence uid="${run.active.sequence}" `);
+    const compare = (readback: string) => firstLightMatrix({ empty: null, otherActive: { ...run, readback }, rebuild: null });
+    assert.equal(compare(xml).rows[1]!.status, "compared");
+    const uid = run.active[field];
+    for (const padded of [" " + uid, uid + " "]) {
+      const changed = xml.replace(`uid="${uid}"`, `uid="${padded}"`);
+      assert.notEqual(changed, xml);
+      assert.throws(() => compare(changed), /readback target/);
+    }
+  });
+}
