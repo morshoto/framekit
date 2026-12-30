@@ -9,7 +9,7 @@ const expected = {
   ...manifest, sequence: "Q", offline: false, unrelated: "prior-v1",
 };
 const envelope = { operation: "import-1", attempt: "a1", sample: 2 };
-const observe = (route, evidence = {}) => compare(expected, envelope, { route, ...envelope, ...evidence });
+const observe = (route, evidence = {}) => compare(expected, { route, ...envelope }, { route, ...envelope, ...evidence });
 
 test("closed and GUI exports expose ordered ranges independently of media and foreground evidence", () => {
   for (const route of ["closed-cli", "gui-xml"]) {
@@ -97,4 +97,39 @@ test("separate export polls expose delayed content drift even when the target la
   rows[2].route = "closed-cli";
   rows[2].closed = true;
   assert.equal(history(expected, expected, { ...envelope, route: "gui-xml" }, rows)[2].fields.sourceIn, "unknown");
+});
+
+test("direct comparisons require a known, explicitly bound observation route", () => {
+  const row = { ...envelope, ...expected, route: "synthetic-witness" };
+  for (const route of ["gui-xml", "closed-cli", "ax", "extension", "pasteboard", "share"]) {
+    const result = compare(expected, { ...envelope, route }, row);
+    assert.equal(result.freshness, "mismatch");
+    assert.equal(result.active, "unknown");
+    assert.ok(Object.values(result.fields).every(status => status === "unknown"));
+  }
+  for (const binding of [envelope, null, { ...envelope, route: "unsupported" }]) {
+    const result = compare(expected, binding, row);
+    assert.equal(result.freshness, "unknown");
+    assert.equal(result.active, "unknown");
+  }
+  const binding = { ...envelope, route: "synthetic-witness" };
+  assert.equal(compare(expected, binding, row).active, "match");
+  assert.equal(history(expected, expected, binding, [null, row])[1].active, "match");
+});
+
+test("unsupported clip ranges never earn export field matches", () => {
+  for (const route of ["closed-cli", "gui-xml"]) {
+    for (const invalid of [
+      xml.replace("808/24s", "1/24s"),
+      xml.replace("808/24s", "807/24s"),
+      xml.replace("768/24s", "769/24s"),
+      xml.replace('duration="40/24s"', 'duration="0/24s"'),
+      xml.replace("768/24s", "9007199254740991/24s"),
+    ]) {
+      const result = observe(route, { closed: true, xml: invalid });
+      assert.equal(result.fields.sourceOut, "unknown");
+      assert.equal(result.observed.sourceOut, null);
+    }
+    assert.equal(observe(route, { closed: true, xml }).fields.sourceOut, "match");
+  }
 });
