@@ -133,3 +133,14 @@ test("unsupported clip ranges never earn export field matches", () => {
     assert.equal(observe(route, { closed: true, xml }).fields.sourceOut, "match");
   }
 });
+
+test("identity normalization cannot silently erase a different project label", () => {
+  const project = " P ";
+  assert.notEqual(observe("ax", { project }).fields.project, "match");
+  assert.notEqual(observe("synthetic-witness", { ...expected, project }).active, "match");
+  assert.notEqual(observe("gui-xml", { xml: xml.replace('name="P"', 'name=" P "') }).fields.project, "match");
+  for (const binding of [null, { ...envelope, route: "gui-xml", sample: 0 }]) {
+    const rows = [{ ...envelope, route: "gui-xml", sample: 1, xml }];
+    assert.ok(history(expected, expected, binding, rows).every(r => r.freshness === "unknown"));
+  }
+});
