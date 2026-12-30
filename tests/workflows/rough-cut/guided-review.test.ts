@@ -889,6 +889,7 @@ test("sparse observations require independent playback confirmation for timing",
   assert.equal(sparse.durationMet, false);
   assert.match(sparse.nextAction, /sourceMotion.*batchId.*timing/);
   assert.match(sparse.warnings.join(" "), /requested 5s/);
+  assert.equal(sparse.surroundingReview[0].arguments.sourceMotion.radiusSeconds, 1);
   const motion = await call("rough-cut.plan", { projectId, sourceMotion: { mediaId: base.mediaId,
     expectedRevision: base.expectedRevision, centerSeconds: 7, radiusSeconds: 1 } });
   const resume = { actions, policy, batchId: sparse.batchId, replan: true };
@@ -905,6 +906,45 @@ test("sparse observations require independent playback confirmation for timing",
   const preview = await call("headless.rough-cut.preview", { reviewProposal: timed.reviewProposal, render });
   const replay = await call("headless.rough-cut.preview", { projectId, sequenceId: preview.sequenceId, plan: preview.plan, render });
   assert.deepEqual(replay.plan, preview.plan);
+});
+
+test("motion requests budget remaining duration after confirmed playback", async t => {
+  const { review, call, dir } = await fresh(t);
+  const actions = ["pour", "serve"];
+  const policy = { targetSeconds: 3 };
+  const { results, sourceDigest } = await review({ positions: [{ targetSeconds: 3 }, { targetSeconds: 7 }] });
+  const observations = results.map(({ pageId, id, start, end, seek }: any, index: number) => ({
+    pageId, frameId: id, start, end, targetSeconds: seek.targetSeconds, sourceDigest,
+    kind: "interpretation", label: actions[index], confidence: 0.9,
+  }));
+  const sparse = await review({ observations, actions, policy });
+  assert.equal(sparse.durationMet, false);
+  assert.deepEqual(sparse.surroundingReview.map((request: any) => request.arguments.sourceMotion.radiusSeconds), [0.75, 0.75]);
+  const confirm = async (request: any, frameId: string, expectedFrames: number) => {
+    const motion = await call(request.tool, request.arguments);
+    const { stdout } = await promisify(execFile)("ffmpeg", ["-v", "error", "-i",
+      join(dir, "state", "visual-reviews", motion.playback.localFile), "-vf", "scale=1:1",
+      "-pix_fmt", "gray", "-f", "rawvideo", "-"], { encoding: "buffer" });
+    assert.equal(stdout.length, expectedFrames);
+    return { playbackId: motion.playback.id, frameId, confirmed: true };
+  };
+  // Simulate a reviewer narrowing the first interval to one second.
+  const first = sparse.surroundingReview[0];
+  first.arguments.sourceMotion.radiusSeconds = 0.5;
+  const pour = await confirm(first, observations[0].frameId, 10);
+  const resume = { actions, policy, batchId: sparse.batchId, replan: true };
+  const partial = await review({ ...resume, timing: [pour] });
+  assert.equal(partial.durationMet, false);
+  assert.equal(partial.surroundingReview.length, 1);
+  assert.ok(Math.abs(partial.reviewedDurationSeconds - 1.1) < 1e-8);
+  const next = partial.surroundingReview.find((row: any) => row.id === partial.decisions[1].id);
+  assert.equal(next.arguments.sourceMotion.radiusSeconds, 1);
+  const serve = await confirm(next, observations[1].frameId, 20);
+  const timed = await review({ ...resume, timing: [pour, serve] });
+  assert.equal(timed.durationMet, true);
+  assert.equal(timed.reviewedDurationSeconds, 3);
+  assert.deepEqual(timed.surroundingReview, []);
+  assert.deepEqual(timed.shots.map(({ range }: any) => [range.start, range.end]), [[2.5, 3.5], [6, 8]]);
 });
 
 test("timing discovery requires batch replay and one shot limit", async t => {
