@@ -69,6 +69,8 @@ test('restoring all three mutable stores cannot replay against a surviving ledge
         { fenced: true, restoreReceiver: true, witnessed });
       assert.equal(row.sends, 2);
       assert.equal(row.beforeReconnect, 1);
+      assert.equal(row.effects, witnessed ? 1 : 2);
+      assert.equal(row.warnings.includes('late-effect'), !witnessed);
       assert.deepEqual(row.polls.map(p => p.writes), [0, 1, 0, witnessed ? 0 : 1]);
       assert.deepEqual(row.polls.map(p => p.revision), ['original', firstLightII(route).revision,
         'original', witnessed ? 'original' : firstLightII(route).revision]);
