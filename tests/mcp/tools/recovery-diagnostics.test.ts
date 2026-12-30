@@ -48,6 +48,9 @@ test("incomplete, conflicting or overwritten evidence cannot establish a histori
   }
   const verified = diagnose({ publish: { ...publish, job: "independently-verified" } });
   assert.equal(verified.records[1].historicalOutcome, "verified");
+  assert.ok(verified.records[1].missingEvidence.includes("authenticated-dispatch-history"));
+  assert.ok(!verified.records[1].missingEvidence.includes("independent-target-outcome"));
+  assert.equal(verified.records[1].reservation, "retain");
   assert.equal(verified.newOperation.status, "blocked");
   assert.equal(diagnoseRecovery({}).availableActions.includes("edit"), false);
 });
