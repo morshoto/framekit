@@ -26,6 +26,7 @@ test('the existing required test context runs the full deterministic inventory b
   const invocation = jobs.test.steps.find(step => step.uses === './.github/action/test');
   assert.equal(invocation.with['validation-level'], 'deterministic');
   assert.ok(command(jobs.test.steps, 'node --test scripts/research/prior-art/*.test.mjs'));
+  assert.ok(command(jobs.test.steps, 'node --test tests/research/observation/*.test.mjs'));
   assert.equal(command(action('test'), 'pnpm run test').if, "${{ inputs.validation-level != 'fast' }}");
   assert.equal(command(action('test'), 'pnpm run evaluate').if, "${{ inputs.validation-level == 'full' }}");
 });

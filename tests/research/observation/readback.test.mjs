@@ -86,3 +86,15 @@ test("independent toy witness distinguishes delayed target and unrelated changes
   assert.equal(run(records.slice(0, 2))[2].fields.revision, "unknown");
   assert.equal(run([...records, records[2]])[2].fields.revision, "unknown");
 });
+
+test("separate export polls expose delayed content drift even when the target label remains unchanged", () => {
+  const rows = [1, 2, 3].map(sample => ({
+    route: "gui-xml", ...envelope, sample, xml: sample === 3 ? xml.replace("96/24s", "97/24s") : xml,
+  }));
+  const results = history(expected, expected, envelope, rows);
+  assert.deepEqual(results.map(r => r.fields.sourceIn), ["match", "match", "mismatch"]);
+  assert.ok(results.every(r => r.fields.project === "match" && r.fields.revision === "unknown"));
+  rows[2].route = "closed-cli";
+  rows[2].closed = true;
+  assert.equal(history(expected, expected, envelope, rows)[2].fields.sourceIn, "unknown");
+});
