@@ -63,7 +63,9 @@ export async function decodeMotion(file: string, window: { centerSeconds: number
   const before = inside.filter(tick => seconds(tick) < center);
   const after = inside.slice(before.length);
   const selected = [...selectSide(before, Math.max(6, 12 - after.length)), ...selectSide(after, Math.max(6, 12 - before.length))];
-  const decoded = { start: seconds(inside[0]!), end: seconds(endOf(inside.at(-1)!)) };
+  const firstTick = inside[0]!;
+  const endTick = endOf(inside.at(-1)!);
+  const decoded = { start: seconds(firstTick), end: seconds(endTick) };
   const ffmpeg = options.ffmpegPath || process.env.FFMPEG_BIN || "ffmpeg";
   const seek = Math.max(0, seconds(startPts) - containerStartMicros / 1e6 + decoded.start - 1);
   const common = ["-nostdin", "-hide_banner", "-xerror", "-copyts", ...input, "-threads", "1", "-filter_threads", "1",
@@ -101,10 +103,12 @@ export async function decodeMotion(file: string, window: { centerSeconds: number
   const missingSides = ["before", "after"].filter(side => !samples.some(sample => sample.side === side));
   // Encode every presentation in the window independently of the still selection.
   let playback: Buffer | undefined;
-  if (continuous && decoded.end - decoded.start <= maxPlaybackSeconds) {
+  // Rounding the endpoints independently can push an exact two seconds over the limit.
+  const playbackTicks = BigInt(endTick) - BigInt(firstTick);
+  if (continuous && playbackTicks * BigInt(timebase.value) <= BigInt(maxPlaybackSeconds) * BigInt(timebase.timescale)) {
     try {
       const clip = await run(ffmpeg, [...common, "-loglevel", "info", "-map_chapters", "-1", "-vf",
-        `trim=start_pts=${pts[0]}:end_pts=${startPts + endOf(inside.at(-1)!)},showinfo,setpts=PTS-STARTPTS,scale=640:360:force_original_aspect_ratio=decrease:force_divisible_by=2`,
+        `trim=start_pts=${pts[0]}:end_pts=${startPts + endTick},showinfo,setpts=PTS-STARTPTS,scale=640:360:force_original_aspect_ratio=decrease:force_divisible_by=2`,
         "-fps_mode", "passthrough", "-frames:v", String(inside.length), "-c:v", "libx264", "-threads", "1", "-pix_fmt", "yuv420p",
         "-bf", "0", "-movflags", "frag_keyframe+empty_moov", "-f", "mp4", "pipe:1"],
       { signal, encoding: "buffer", maxBuffer: 4 * 1024 * 1024, killSignal: "SIGKILL" });
