@@ -89,7 +89,8 @@ function historicalRecords({ search, publish, scope }: RecoverySnapshot) {
       recordedInvocation: matched ? "failed-before-document-open" : "unknown",
       historicalOutcome: verified ? "verified" : "ambiguous-dispatch",
       missingEvidence: [...publishBound ? [] : ["publish-record-identity"],
-        ...verified ? [] : ["authenticated-dispatch-history", "independent-target-outcome"],
+        // Observing the delivered target cannot account for later attempts.
+        "authenticated-dispatch-history", ...verified ? [] : ["independent-target-outcome"],
         "receiver-terminality", "legacy-writer-exclusion"],
     } as const] : [],
   ];
