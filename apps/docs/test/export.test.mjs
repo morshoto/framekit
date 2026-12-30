@@ -1,6 +1,9 @@
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { JSDOM } from 'jsdom';
+import { unified } from 'unified';
+import remarkParse from 'remark-parse';
 import { articleRoute, articles } from '../src/lib/editorial.ts';
 
 test('static export contains the landing page, accessible links and 404', async () => {
@@ -56,17 +59,25 @@ test('exported articles and landing page render the localized GitHub star CTA', 
 });
 
 function checkTutorialVideo(article, readmes, videoId) {
-  // Current export check only verifies the companion links.
-  for (const readme of readmes) assert.ok(readme.includes('https://morshoto.github.io/framekit/en/blog/make-your-first-ai-edited-video/'));
+  const frames = JSDOM.fragment(article).querySelectorAll('iframe');
+  assert.deepEqual(Array.from(frames, frame => frame.getAttribute('src')),
+    videoId ? [`https://www.youtube-nocookie.com/embed/${videoId}`] : [], 'tutorial embed');
+  if (!videoId) return;
+
+  const watch = `https://www.youtube.com/watch?v=${videoId}`;
+  const hasWatchLink = node => (node.type === 'link' && node.url === watch) || node.children?.some(hasWatchLink);
+  for (const readme of readmes) {
+    assert.ok(hasWatchLink(unified().use(remarkParse).parse(readme)), `missing watch link to ${watch}`);
+  }
 }
 
 test('published tutorial links must match the privacy-enhanced embed in both languages', () => {
   const id = 'abcdefghijk';
   const article = '<iframe src="https://www.youtube-nocookie.com/embed/abcdefghijk"></iframe>';
-  const link = '[Guide](https://morshoto.github.io/framekit/en/blog/make-your-first-ai-edited-video/) [Play](https://www.youtube.com/watch?v=abcdefghijk)';
+  const link = '[Play](https://www.youtube.com/watch?v=abcdefghijk)';
   checkTutorialVideo(article, [link, link], id);
   assert.throws(() => checkTutorialVideo(article, [link, link.replace(id, 'abcdefghijx')], id), /watch/);
-  assert.throws(() => checkTutorialVideo(article, [link.split(' ')[0], link], id), /watch/);
+  assert.throws(() => checkTutorialVideo(article, ['`' + link + '`', link], id), /watch/);
   assert.throws(() => checkTutorialVideo(article.replace('-nocookie', ''), [link, link], id), /embed/);
   assert.throws(() => checkTutorialVideo(article, [link, link], undefined), /embed/);
 });
@@ -86,8 +97,13 @@ test('the three-shot tutorial matches the approved preview and both README links
     assert.ok(guide.includes('/examples/orrery/' + file), file);
     assert.ok((await page('/examples/orrery/' + file)).length > 0);
   }
+  const entry = articles.find(item => articleRoute(item) === route);
+  assert.ok(entry);
+  const readmes = [];
   for (const file of ['README.md', 'README.ja.md']) {
     const readme = await readFile(new URL('../../../' + file, import.meta.url), 'utf8');
     assert.ok(readme.includes('https://morshoto.github.io/framekit' + route));
+    readmes.push(readme);
   }
+  checkTutorialVideo(article, readmes, entry.videoId);
 });
