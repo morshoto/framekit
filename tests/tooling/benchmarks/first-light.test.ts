@@ -277,7 +277,7 @@ test("First Light session evidence binds the foreground target and exact product
   const { xml, destination } = productXml();
   const product = xml.replace(destination.projectName, "First Light");
   const digest = createHash("sha256").update(product).digest("hex");
-  const target = { library: "a", event: "b", project: "c", sequence: "d" };
+  const target = { library: "a", event: "event", project: destination.projectUid, sequence: "d" };
   const evidence = { expected: target, active: target, foreground: true, dispatches: 1, duplicates: 0,
     assisted: false, interventions: 0, productDigest: digest, dispatchedDigest: digest };
   const compare = (changes = {}) => compareFirstLightSession(product, product, url, { ...evidence, ...changes });
@@ -298,8 +298,10 @@ test("First Light session evidence binds the foreground target and exact product
 function matrixRun(index: number, destinationUrl = "file:///fixtures/Private-" + index + ".fcpbundle") {
   const { xml, manifest } = reference({ ...observation, destinationUrl });
   const target = { library: "library-" + index, event: "event", project: "project-" + index, sequence: "sequence-" + index };
+  const readback = xml.replace(/<event uid="[^"]+"/, `<event uid="${target.event}"`)
+    .replace(/<project uid="[^"]+"/, `<project uid="${target.project}"`);
   return {
-    session: "private-session-" + index, destinationUrl, product: xml, readback: xml, sourceUrl: url,
+    session: "private-session-" + index, destinationUrl, product: xml, readback, sourceUrl: url,
     previous: index === 2 ? { ...target, project: "previous", sequence: "previous" } : null,
     fromSource: index === 3, elapsedMs: 500, toolCalls: 7, errors: 0,
     shellCommands: 0, repositoryReads: 0, xmlChanges: 0, externalAutomation: 0,
@@ -332,7 +334,7 @@ test("First Light matrix rejects an encoded alias even when both XML digests mat
   const destinationUrl = empty.destinationUrl.replace("Private", "%50rivate");
   const product = run.product.replace(run.destinationUrl, destinationUrl);
   const productDigest = createHash("sha256").update(product).digest("hex");
-  const otherActive = { ...run, destinationUrl, product, readback: product, productDigest, dispatchedDigest: productDigest };
+  const otherActive = { ...run, destinationUrl, product, readback: run.readback.replace(run.destinationUrl, destinationUrl), productDigest, dispatchedDigest: productDigest };
   assert.throws(() => firstLightMatrix({ empty, otherActive, rebuild: null }), /distinct destination/);
 });
 
@@ -360,3 +362,38 @@ test("First Light matrix rejects recycled sessions, destinations and old active 
   assert.throws(() => firstLightMatrix({ empty: { ...empty, previous: otherActive.active }, otherActive, rebuild }), /baseline/);
   assert.throws(() => firstLightMatrix({ empty, otherActive, rebuild: { ...rebuild, fromSource: false } }), /rebuild/);
 });
+
+test("First Light rejects an old export even with identical names and source ranges", async () => {
+  const { firstLightMatrix } = await import("../../../scripts/benchmarks/first-light.js");
+  const run = matrixRun(2);
+  const compare = (readback: string) => firstLightMatrix({ empty: null, otherActive: { ...run, readback }, rebuild: null });
+  const withSequence = run.readback.replace("<sequence ", `<sequence uid="${run.active.sequence}" `);
+  assert.equal(compare(withSequence).rows[1]!.status, "compared");
+  for (const readback of [
+    matrixRun(1).readback,
+    run.readback.replace('uid="project-2"', 'uid="previous"'),
+    run.readback.replace('uid="event"', 'uid="other-event"'),
+    run.readback.replace('uid="project-2"', ''),
+    run.readback.replace('uid="event"', ''),
+    withSequence.replace('uid="sequence-2"', 'uid="previous"'),
+  ]) {
+    assert.equal(compareFirstLightXml(readback, url).frames, 636);
+    assert.throws(() => compare(readback), /readback target/);
+  }
+});
+
+for (const field of ["event", "project", "sequence"] as const) {
+  test("First Light keeps whitespace significant in the exported " + field + " UID", async () => {
+    const { firstLightMatrix } = await import("../../../scripts/benchmarks/first-light.js");
+    const run = matrixRun(2);
+    const xml = run.readback.replace("<sequence ", `<sequence uid="${run.active.sequence}" `);
+    const compare = (readback: string) => firstLightMatrix({ empty: null, otherActive: { ...run, readback }, rebuild: null });
+    assert.equal(compare(xml).rows[1]!.status, "compared");
+    const uid = run.active[field];
+    for (const padded of [" " + uid, uid + " "]) {
+      const changed = xml.replace(`uid="${uid}"`, `uid="${padded}"`);
+      assert.notEqual(changed, xml);
+      assert.throws(() => compare(changed), /readback target/);
+    }
+  });
+}
