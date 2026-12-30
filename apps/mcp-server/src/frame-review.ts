@@ -724,7 +724,23 @@ export class FrameReviews {
       if (this.proposals.size >= 32) this.proposals.delete(this.proposals.keys().next().value!);
       this.proposals.set(reviewProposal, { projectId, sequenceId: timeline.sequence.id, plan, expires: (this.host.now?.() ?? Date.now()) + 900_000 });
     }
+    const timingReview = selected?.report.durationMet === false && remaining > 0 && (timing?.length ?? 0) + remaining <= 12 && (batch || input.scopeMediaIds)
+      ? {
+        requests: surroundingReview.flatMap(request => {
+          const decision = decisions.find(row => row.id === request.id);
+          return decision?.decision === "selected" ? [{ ...request, frameId: decision.frameId }] : [];
+        }),
+        tool: "rough-cut.plan",
+        arguments: { projectId, frameReview: {
+          mediaId: input.mediaId, expectedRevision: revision, actions, policy, maxShots: input.maxShots,
+          ...(batch ? { batchId: batch.batchId } : { scopeMediaIds: input.scopeMediaIds }),
+          replan: true, timing,
+        } },
+      } : undefined;
     const guidance = [];
+    if (timingReview) {
+      guidance.push("Before preview, run timingReview.requests and watch each full interval. Append only confirmed matches to timingReview.arguments.frameReview.timing as {frameId, playbackId, confirmed:true}. Retain prior confirmations and replay the arguments with rough-cut.plan.");
+    }
     if (contextReview) guidance.push("Use contextReview to investigate missing or ambiguous actions. Report gaps and respect optional and excluded labels.");
     if (remaining) {
       const scope = batch ? "batchId" : "scopeMediaIds covering the reviewed sources";
@@ -734,12 +750,12 @@ export class FrameReviews {
     if (selected?.report.durationMet === false) {
       guidance.push("Check reviewed duration against the target. Compare alternatives or review more footage without padding unsupported ranges.");
     }
-    if (reviewProposal) {
+    if (reviewProposal && !timingReview) {
       guidance.push("Check action order, pacing and brief fit. Preview reviewProposal with render parameters for separate approval.");
-    } else {
+    } else if (!reviewProposal) {
       guidance.push("No confident matching frame. Review further pages, resample targetSeconds or change actions.");
     }
-    return { ...selected?.report, actionCoverage, contextReview, revision, observations, missingActions, warnings, reviewedDurationSeconds, reviewProposal,
+    return { ...selected?.report, actionCoverage, contextReview, revision, observations, missingActions, warnings, reviewedDurationSeconds, reviewProposal, timingReview,
       ...diagnostics, decisions, observationTrace, agentDecisions, surroundingReview,
       ...(saved ? { mediaId: saved.mediaId, sourceDigest: saved.sourceDigest } : {}),
       shots: shots.map(({ range, confidence, observation }) => ({ range, confidence, observation })),

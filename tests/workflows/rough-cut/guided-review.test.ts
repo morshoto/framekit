@@ -975,12 +975,17 @@ test("motion requests budget remaining duration after confirmed playback", async
     assert.equal(stdout.length, expectedFrames);
     return { playbackId: motion.playback.id, frameId, confirmed: true };
   };
+  assert.deepEqual(sparse.timingReview.requests.map((r: any) => r.frameId), observations.map((row: any) => row.frameId));
+  assert.deepEqual(sparse.timingReview.requests.map((r: any) => r.arguments), sparse.surroundingReview.map((r: any) => r.arguments));
+  assert.equal(sparse.timingReview.arguments.frameReview.batchId, sparse.batchId);
+  assert.deepEqual(sparse.timingReview.arguments.frameReview.policy, policy);
+  assert.equal(sparse.timingReview.arguments.frameReview.timing, undefined);
+  assert.doesNotMatch(sparse.nextAction, /Preview reviewProposal/);
   // Simulate a reviewer narrowing the first interval to one second.
   const first = sparse.surroundingReview[0];
   first.arguments.sourceMotion.radiusSeconds = 0.5;
   const pour = await confirm(first, observations[0].frameId, 10);
-  const resume = { actions, policy, batchId: sparse.batchId, replan: true };
-  const partial = await review({ ...resume, timing: [pour] });
+  const partial = await call(sparse.timingReview.tool, { ...sparse.timingReview.arguments, frameReview: { ...sparse.timingReview.arguments.frameReview, timing: [pour] } });
   assert.equal(partial.durationMet, false);
   assert.equal(partial.surroundingReview.length, 1);
   assert.ok(Math.abs(partial.reviewedDurationSeconds - 1.1) < 1e-8);
@@ -988,7 +993,12 @@ test("motion requests budget remaining duration after confirmed playback", async
   assert.equal(next.arguments.sourceMotion.radiusSeconds, 1);
   assert.equal(next.arguments.sourceMotion.centerSeconds, 7);
   const serve = await confirm(next, observations[1].frameId, 20);
-  const timed = await review({ ...resume, timing: [pour, serve] });
+  const replay = partial.timingReview.arguments;
+  assert.deepEqual(replay.frameReview.timing, [pour]);
+  const timed = await call(partial.timingReview.tool, { ...replay, frameReview: {
+    ...replay.frameReview, timing: [...replay.frameReview.timing, serve],
+  } });
+  assert.equal(timed.timingReview, undefined);
   assert.equal(timed.durationMet, true);
   assert.equal(timed.reviewedDurationSeconds, 3);
   assert.deepEqual(timed.surroundingReview, []);

@@ -38,6 +38,7 @@ const placement = z.strictObject({
 const example = [{
   type: "insert-occurrence", occurrence: {
     id: "shot-1", name: "Shot 1", mediaId: "registered-media-id", track: 0,
+    sourceStartTime: { value: "1", timescale: "1" },
     startTime: { value: "0", timescale: "1" }, durationTime: { value: "1", timescale: "1" },
   },
 }] satisfies TimelineIrEditOperation[];
@@ -69,6 +70,6 @@ const operation = z.discriminatedUnion("type", [
 ]);
 
 export const headlessOperationsSchema: z.ZodType<HeadlessProjectEditCommand["operations"], unknown[]> = z.array(operation).meta({
-  description: "Ordered Timeline IR operations. For each insert-occurrence use occurrence.mediaId from this project's headless.media.register result. Rational times are string value/timescale in seconds.",
+  description: "Ordered Timeline IR operations. For each insert-occurrence use occurrence.mediaId from this project's headless.media.register result. Set occurrence.sourceStartTime to the reviewed source in-point for each shot. It defaults to zero. startTime places the shot on the timeline. Rational times are string value/timescale in seconds.",
   examples: [example],
 });

@@ -8,9 +8,12 @@ over generated milestone text.
 
 ## Isolated v0.3.5 and linear history
 
-The main push trigger is suspended through v0.3.6. Even tagpr plan mode
-can update a PR. Never merge the former tagpr PR or rerun old preparation
-jobs. The normal automated steps below apply only after resumption.
+The publishing workflow stays off main pushes through v0.3.6. After the
+v0.3.5 metadata sync, prepare-v036.yml runs tagpr in plan mode on main
+to maintain the release PR only. Verify the generated version, both
+manifests and the changelog before retiring the manual draft. Never
+merge the old v0.3.5 PR or rerun old preparation jobs. The normal
+automated steps below apply only after resumption.
 
 1. Extend the existing main ruleset to include `release/v0.3.5` without
    removing the default branch. Require the same strict checks and squash
@@ -47,7 +50,8 @@ jobs. The normal automated steps below apply only after resumption.
    `8704300c3..main`, excluding metadata sync and already shipped fixes.
    Review its notes and qualify its main squash. Use the same protected
    tag, draft and deployment procedure with v0.3.6 and its own main SHA.
-   Restore the main push trigger and update its suspension test only after
+   Remove prepare-v036.yml and its test when restoring the publishing
+   workflow's main push trigger and updating its suspension test, only after
    v0.3.6 is published and its tag is an ancestor of main. The pinned
    tagpr requires this ancestry for the next release.
 
