@@ -138,3 +138,16 @@ test("unrecognized inventory claims cannot pass as unchanged toy evidence", () =
   assert.equal(compare(a, candidate), "BLOCKED_EVIDENCE");
   assert.equal(diffPair([candidate, a]), "BLOCKED_EVIDENCE");
 });
+
+test("sparse evidence cannot establish a layout, observation or semantic change", () => {
+  for (const rows of [
+    x => x.metadata, x => x.collections, x => x.relationships, x => x.schema.tables,
+    x => x.schema.indexes = ["index"], x => x.fixtures[0].observed,
+  ]) {
+    const candidate = inventory("A");
+    delete rows(candidate)[0];
+    assert.equal(compare(a, candidate), "BLOCKED_EVIDENCE");
+    assert.equal(compare(candidate, a), "BLOCKED_EVIDENCE");
+    assert.equal(diffPair([candidate, a]), "BLOCKED_EVIDENCE");
+  }
+});
