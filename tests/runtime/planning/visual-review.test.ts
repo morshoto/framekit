@@ -159,3 +159,21 @@ test("mixed-case repeated plan labels replay against their original candidates",
   const replay = planVisualReview(inputs, revision, actions, selections);
   assert.deepEqual(replay.plan.shots.map(shot => shot.range), first.plan.shots.map(shot => shot.range));
 });
+
+test("reserve playback time for later required actions during pruning", () => {
+  const actions = ["open", "finish"];
+  const inputs = inputsFor(cases[9]!);
+  const scenes = inputs[0]!.understanding.visual!;
+  scenes.scenes = [
+    ...Array.from({ length: 64 }, (_, i) => ({ id: "open-" + i, label: "open", start: i / 2, end: i / 2 + 2, confidence: .95 })),
+    { id: "short", label: "open", start: 35, end: 36, confidence: .85 },
+    ...Array.from({ length: 66 }, (_, i) => ({ id: "finish-" + i, label: "finish", start: 40 + i / 2, end: 43 + i / 2, confidence: .9 })),
+  ];
+  const plan = () => planVisualReview(inputs, revision, actions, undefined, { targetSeconds: 4 }).plan;
+  const first = plan();
+  assert.deepEqual(first.shots.map(shot => shot.range.end - shot.range.start), [1, 3]);
+  const limited = planVisualReview(inputs, revision, actions, undefined, { targetSeconds: 2, maxShots: 1 });
+  assert.deepEqual(limited.plan.shots.map(shot => shot.range.end - shot.range.start), [2]);
+  scenes.scenes.reverse();
+  assert.deepEqual(plan().shots, first.shots);
+});
