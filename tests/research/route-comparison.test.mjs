@@ -19,13 +19,15 @@ test("only the matching export or complete ordered assembly can enter the joint 
       assert.throws(() => bindProvider({ ...row, ...change }, xml));
     }
   }
+  assert.throws(() => bindProvider({ ...direct, identity: { ...direct.identity, project: "old" } }));
+  assert.throws(() => bindProvider({ ...cli, build: "unknown" }, xml));
   assert.throws(() => bindProvider(cli, xml.replace("96/24s", "97/24s")));
-  const awaitedDrift = await exercise("drift");
-  assert.throws(() => bindProvider(awaitedDrift, xml));
+  const drift = await exercise("drift");
+  assert.throws(() => bindProvider(drift, xml));
   assert.throws(() => bindProvider({ ...direct, observed: direct.observed.toReversed() }));
 });
 
-test("both providers retain the same timeline through recovery and independent readback", {
+test("both providers retain the same timeline across recovery trials and authored readback controls", {
   skip: process.platform !== "darwin" && "requires macOS Swift and SQLite",
 }, async t => {
   const worker = compileWorker(t);
@@ -39,6 +41,7 @@ test("both providers retain the same timeline through recovery and independent r
     for (const trial of trials) {
       assert.equal(trial.revision, manifest.revision);
       assert.equal(trial.target, manifest.destination);
+      assert.equal(trial.wrongTarget, false);
       assert.equal(trial.readback.terminal, false);
       assert.equal(trial.readback.active, "unknown");
       assert.equal(trial.readback.fields.sourceDigest, "unknown");
