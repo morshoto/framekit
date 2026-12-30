@@ -316,13 +316,14 @@ test("Trademark guidance distinguishes forks and compatibility in both languages
   }
 });
 
-test("Distribution references match the package and identify the pending Registry listing", async () => {
+test("Distribution references match the package and link to the official Registry listing", async () => {
   const policy = await readFile("TRADEMARKS.md", "utf8");
   const { name, mcpName, repository } = JSON.parse(await readFile("package.json", "utf8"));
   const upstream = repository.url.replace(/\.git$/, "");
   assert.ok(policy.includes(`](${upstream}/releases)`));
   assert.ok(policy.includes(`](https://www.npmjs.com/package/${name})`));
   const listing = policy.split("\n").find(line => line.includes(mcpName));
-  assert.match(listing, /pending/i);
-  assert.match(listing, /未掲載/);
+  const lookup = `https://registry.modelcontextprotocol.io/v0.1/servers/${encodeURIComponent(mcpName)}/versions/latest`;
+  assert.ok(listing?.includes(`[${mcpName}](${lookup})`));
+  assert.doesNotMatch(listing, /pending|未掲載/i);
 });

@@ -387,3 +387,106 @@ test('restoring an approved sender journal cannot replay a queued effect', {
     assert.equal(control.handback, 'blocked');
   }
 });
+
+test('receiver rejects revoked workers, queued delegates and legacy writes at effect time', {
+  skip: process.platform !== 'darwin' && 'requires the macOS Swift and SQLite toolchain',
+}, async t => {
+  const worker = compileWorker(t);
+  for (const route of ['cli', 'ax']) {
+    for (const [fault, sends, effects, rejected] of [
+      ['swap-after-check', 1, 0, 1], ['delayed', 1, 0, 2],
+      ['rollback-both', 2, 1, 1], ['legacy', 1, 1, 3],
+    ]) {
+      const row = await recoveryTrial(worker, route, fault, 'service', undefined, { fenced: true });
+      t.diagnostic(JSON.stringify(row));
+      assert.deepEqual([row.sends, row.effects, row.rejected], [sends, effects, rejected]);
+      assert.equal(row.unrelatedIntact, true);
+      assert.equal(row.targetRevision, effects ? firstLightII(route).revision : 'original');
+      assert.equal(row.evidence.length, effects);
+      assert.equal(row.nativeEligible, false);
+      assert.equal(row.handback, 'blocked');
+      if (fault === 'swap-after-check') {
+        assert.deepEqual(row.trace.slice(2, 6), ['checked', 'provider-replaced', 'revoked', 'provider-queued']);
+      }
+      if (fault === 'delayed') {
+        assert.deepEqual(row.trace.slice(2, 5), ['provider-queued', 'revoked', 'reconnect']);
+      }
+    }
+  }
+});
+
+import { DatabaseSync } from 'node:sqlite';
+import { makeReceiverStore } from '../../research/same-account/receiver-store.mjs';
+
+function receiverFixture(t, route) {
+  const root = mkdtempSync(join(tmpdir(), 'receiver-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const path = join(root, 'receiver.db');
+  const job = firstLightII(route);
+  return { path, job, receiver: makeReceiverStore(path, 'permit', job) };
+}
+
+for (const route of ['cli', 'ax']) {
+  test(route + ' outside receiver writes never earn permit attribution', t => {
+    for (const revoked of [false, true]) {
+      for (const sameRevision of [false, true]) {
+        const { path, job, receiver } = receiverFixture(t, route);
+        if (revoked) receiver.revoke();
+        const revision = sameRevision ? job.revision : 'legacy';
+        const outside = new DatabaseSync(path);
+        try { outside.prepare('UPDATE project SET revision = ? WHERE name = ?').run(revision, job.destination); }
+        finally { outside.close(); }
+        receiver.dispatch('permit');
+        const result = receiver.observe();
+        assert.equal(result.targetRevision, revision);
+        assert.equal(result.unrelatedIntact, true);
+        assert.equal(result.rejected, 1);
+        assert.deepEqual(result.trace, [{ kind: null, destination: job.destination, revision, origin: 'external' }]);
+        assert.deepEqual(result.prior, result.trace);
+      }
+    }
+  });
+
+  for (const [operation, sql, revision] of [
+    ['replace', "INSERT OR REPLACE INTO project VALUES (?, 'legacy')", 'legacy'],
+    ['delete', 'DELETE FROM project WHERE name = ?', null],
+  ]) {
+    test(route + ' receiver records outside ' + operation + ' and revokes pending dispatch', t => {
+      for (const unrelated of [false, true]) {
+        const { path, job, receiver } = receiverFixture(t, route);
+        const destination = unrelated ? 'unrelated' : job.destination;
+        const outside = new DatabaseSync(path);
+        try {
+          outside.exec('PRAGMA recursive_triggers = OFF');
+          outside.prepare(sql).run(destination);
+          assert.equal(outside.prepare('SELECT count(*) AS count FROM permit').get().count, 0);
+        } finally { outside.close(); }
+        const before = receiver.observe();
+        assert.deepEqual(before.trace, [{ kind: null, destination, revision, origin: 'external' }]);
+        assert.deepEqual(before.prior, before.trace);
+        assert.equal(before.targetRevision, unrelated ? 'original' : revision);
+        assert.equal(before.unrelatedIntact, !unrelated);
+        receiver.dispatch('permit');
+        assert.deepEqual(receiver.observe(), { ...before, rejected: 1 });
+      }
+    });
+  }
+
+  test(route + ' restoring the receiver can erase revocation and hide a second effect', t => {
+    const { path, job, receiver } = receiverFixture(t, route);
+    const snapshot = readFileSync(path);
+    receiver.dispatch('permit');
+    const first = receiver.observe();
+    assert.equal(first.targetRevision, job.revision);
+    assert.equal(first.trace.length, 1);
+    receiver.revoke();
+    writeFileSync(path, snapshot);
+    const restored = receiver.observe();
+    assert.equal(restored.targetRevision, 'original');
+    assert.deepEqual(restored.trace, []);
+    receiver.dispatch('permit');
+    const replay = receiver.observe();
+    assert.deepEqual(replay, first);
+    assert.ok([first, restored, replay].every(row => row.unrelatedIntact));
+  });
+}

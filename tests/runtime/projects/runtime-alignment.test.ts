@@ -7,6 +7,7 @@ import test from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type {
+  FinalCutProjectPublishJob,
   FinalCutVideoExporter,
   NativeOperationSession,
 } from "@framekit/final-cut";
@@ -17,6 +18,7 @@ import {
   FinalCutLiveAdapter,
   NoActiveSequenceError,
   FinalCutProjectPublisher,
+  readPersistedPublishRecord,
   FinalCutSessionAdapter,
 } from "@framekit/final-cut";
 import type { NativeFinalCutEditor } from "@framekit/final-cut";
@@ -676,7 +678,11 @@ test("serves a verified native target after the publisher restarts", async () =>
       })));
       assert.equal(restoredSession.document.base.project.id, readiness.createdTarget.projectId);
       assert.equal(restoredSession.document.base.sequence.id, readiness.createdTarget.sequenceId);
-    }, { projectPublisher: restartedPublisher, sessionDirectory: join(directory, "sessions") });
+    }, {
+      projectPublisher: restartedPublisher,
+      inspectPublishRecord: id => readPersistedPublishRecord(publisherOptions.publishJobDirectory, id),
+      sessionDirectory: join(directory, "sessions"),
+    });
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -933,20 +939,43 @@ test("metadata-only project and media operations return structured capability fa
 
 test("handoff readiness rejects incomplete, substituted or mutable native identity before exposing a target", async () => {
   const target = { kind: "editor.project" as const, libraryId: "library", eventId: "event", projectId: "project", sequenceId: "sequence", projectName: "New", sequenceName: "Timeline" };
-  for (const fault of ["wrong-job", "blank-project", "missing-event", "missing-library", "invalid-kind", "disabled", "no-binding", "changed-during-rebind"]) {
-    const saved = { ...target,
+  for (const fault of [
+    "wrong-job", "blank-project", "missing-event", "missing-library", "invalid-kind", "disabled", "no-binding",
+    "path-during-rebind", "result-path", "observed-event", "requested-path", "agreed-wrong-request",
+    "replaced-before-rebind", "persisted-replacement", "replaced-during-rebind",
+    "cached-during-rebind", "durable-during-rebind", "changed-during-rebind",
+  ]) {
+    const saved = { ...target, libraryPath: "/approved.fcpbundle",
       ...(fault === "blank-project" ? { projectId: " " } : {}),
       ...(fault === "missing-event" ? { eventId: undefined } : {}),
       ...(fault === "missing-library" ? { libraryId: undefined } : {}),
       ...(fault === "invalid-kind" ? { kind: "artifact" } : {}),
     };
-    const job = { jobId: fault === "wrong-job" ? "other" : "requested", state: "verified", createdTarget: saved, result: { verified: true, createdTarget: saved } };
+    const job = {
+      jobId: fault === "wrong-job" ? "other" : "requested", state: "verified", createdTarget: saved,
+      ...(fault === "agreed-wrong-request" && { targetLibraryPath: "/other.fcpbundle" }),
+      ...(fault === "observed-event" && { observedTarget: { ...saved, eventId: "other" } }),
+      result: {
+        verified: true,
+        createdTarget: fault === "result-path" ? { ...saved, libraryPath: "/other.fcpbundle" } : saved,
+        ...(["requested-path", "agreed-wrong-request"].includes(fault) && { targetLibraryPath: "/other.fcpbundle" }),
+      },
+    };
     let reads = 0;
+    let loads = 0;
+    let inspections = 0;
     const publisher = {
       inspectReadiness: () => ({ available: fault !== "disabled", targetBindingAvailable: fault !== "no-binding", reasons: [] }),
-      getPublishJob: () => job,
+      getPublishJob: () => {
+        loads++;
+        if ((fault === "replaced-before-rebind" && loads > 1) || (["replaced-during-rebind", "cached-during-rebind"].includes(fault) && reads)) {
+          return { ...job, sourceTransactionId: "replacement" };
+        }
+        return job;
+      },
       verifyCreatedTarget: async () => {
         reads++;
+        if (fault === "path-during-rebind") return { ...saved, libraryPath: "/other.fcpbundle" };
         if (fault === "changed-during-rebind") saved.sequenceId = "substituted";
         return saved;
       },
@@ -958,8 +987,16 @@ test("handoff readiness rejects incomplete, substituted or mutable native identi
       assert.equal(result.status, "blocked", fault);
       assert.equal("createdTarget" in result, false);
       assert.ok(result.reasons.length > 0);
-      assert.equal(reads, fault === "changed-during-rebind" ? 1 : 0, fault);
-    }, { projectPublisher: publisher });
+      assert.equal(reads, fault.endsWith("-during-rebind") ? 1 : 0, fault);
+    }, {
+      projectPublisher: publisher,
+      ...(["persisted-replacement", "cached-during-rebind", "durable-during-rebind"].includes(fault) && {
+        inspectPublishRecord: async () => ({
+          ...job, ...(((fault === "persisted-replacement" && inspections++ > 0) ||
+            (fault === "durable-during-rebind" && reads)) && { sourceTransactionId: "replacement" }),
+        } as unknown as FinalCutProjectPublishJob),
+      }),
+    });
   }
 });
 

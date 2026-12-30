@@ -23,6 +23,7 @@ test('localized navigation and search work', async ({ page, site }) => {
   await page.getByRole('link', { name: '日本語' }).click();
   await expect(page).toHaveURL(/\/ja\/docs\/introduction\/$/);
   await expect(page.locator('html')).toHaveAttribute('lang', 'ja');
+  await expect(page.getByRole('button', { name: /^Search docs/ })).toBeEnabled();
   await page.keyboard.press('ControlOrMeta+k');
   const dialog = page.getByRole('dialog', { name: 'Search documentation' });
   await expect(dialog).toBeVisible();
@@ -64,6 +65,7 @@ test('static content works with JavaScript disabled and missing routes return 40
   const context = await browser.newContext({ javaScriptEnabled: false });
   const page = await context.newPage();
   await page.goto(`${site}/en/docs/introduction/`);
+  await expect(page.getByRole('button', { name: /^Search docs/ })).toBeDisabled();
   await expect(page.getByRole('heading', { name: 'What is Framekit?' })).toBeVisible();
   await page.getByRole('main').getByRole('link', { name: 'Develop Framekit', exact: true }).click();
   await expect(page).toHaveURL(/\/en\/docs\/getting-started\/$/);
@@ -225,6 +227,7 @@ test('mobile controls meet minimum touch size and article assets load', async ({
 test('keyboard search traps focus and returns it to the trigger', async ({ page, site }) => {
   await page.goto(`${site}/en/docs/introduction/`);
   const trigger = page.getByRole('button', { name: /^Search docs/ });
+  await expect(trigger).toBeEnabled();
   await trigger.focus();
   await page.keyboard.press('ControlOrMeta+k');
   const dialog = page.getByRole('dialog', { name: 'Search documentation' });
