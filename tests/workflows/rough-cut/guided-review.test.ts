@@ -1099,6 +1099,24 @@ test("one compact index covers five registered sources with independent position
   assert.ok(Buffer.byteLength(JSON.stringify(result)) <= 128 * 1024);
   assert.deepEqual(result.sources.map((row: { mediaId: string }) => row.mediaId), ids);
   assert.deepEqual(result.sources.map((row: { candidates: unknown[] }) => row.candidates.length), [50, 50, 50, 50, 40]);
+  assert.match(result.nextAction, /12 positions across sources.*scopeMediaIds/);
+  const mixed = result.sources.map((row: any) => ({
+    mediaId: row.mediaId, indexId: row.indexId, candidateId: row.candidates[0].id,
+  })).reverse();
+  const request = { scopeMediaIds: ids, positions: mixed };
+  const frames = await review(request);
+  assert.equal(frames.images.length, 5);
+  assert.deepEqual(frames.results.map((row: any) => row.mediaId), [...ids].reverse());
+  assert.deepEqual(frames.results.map((row: any) => row.imageIndex), [0, 1, 2, 3, 4]);
+  assert.deepEqual(frames.results.map((row: any) => row.observationFields.sourceDigest),
+    result.sources.map((row: any) => row.sourceDigest).reverse());
+  assert.equal(frames.sourceDigest, undefined);
+  const { mediaId: primary, ...implicit } = mixed.at(-1)!;
+  assert.equal(primary, ids[0]);
+  await assert.rejects(review({ ...request, positions: [implicit, mixed.at(-1)] }), /duplicate position/);
+  await assert.rejects(review({ positions: mixed }), /scopeMediaIds/);
+  await assert.rejects(review({ ...request, scopeMediaIds: ids.slice(0, 4) }), /scopeMediaIds/);
+  await assert.rejects(review({ ...request, positions: [{ ...mixed[0], mediaId: ids[0] }] }), /VISUAL_STALE/);
   const cursor = result.nextCursor;
   await assert.rejects(review({ indexOnly: true, additionalMediaIds: [...additionalMediaIds].reverse(), cursor }), /VISUAL_STALE/);
   const tail = await review({ indexOnly: true, additionalMediaIds, cursor });
