@@ -20,6 +20,12 @@ for (const fixture of ["micro", "silent-680"]) {
         t => t.cloneSiblings.adjacent = "changed",
         t => t.originalAfter = "changed",
         t => t.status = "restored",
+        t => { delete t.originalAfter; delete t.baselineRevision; },
+        t => { t.originalAfter = t.baselineRevision = "unknown"; },
+        t => { delete t.siblingsAfter; delete t.siblingsBefore; delete t.cloneSiblings; },
+        ...["adjacent", "unrelated"].map(key => t => {
+          for (const siblings of [t.siblingsBefore, t.siblingsAfter, t.cloneSiblings]) delete siblings[key];
+        }),
       ]) {
         const copy = structuredClone(trial);
         corrupt(copy);
