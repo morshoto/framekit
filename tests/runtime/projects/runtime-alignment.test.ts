@@ -941,7 +941,7 @@ test("handoff readiness rejects incomplete, substituted or mutable native identi
   const target = { kind: "editor.project" as const, libraryId: "library", eventId: "event", projectId: "project", sequenceId: "sequence", projectName: "New", sequenceName: "Timeline" };
   for (const fault of [
     "wrong-job", "blank-project", "missing-event", "missing-library", "invalid-kind", "disabled", "no-binding",
-    "path-during-rebind", "result-path", "observed-event", "requested-path",
+    "path-during-rebind", "result-path", "observed-event", "requested-path", "agreed-wrong-request",
     "replaced-before-rebind", "persisted-replacement", "replaced-during-rebind",
     "cached-during-rebind", "durable-during-rebind", "changed-during-rebind",
   ]) {
@@ -953,11 +953,12 @@ test("handoff readiness rejects incomplete, substituted or mutable native identi
     };
     const job = {
       jobId: fault === "wrong-job" ? "other" : "requested", state: "verified", createdTarget: saved,
+      ...(fault === "agreed-wrong-request" && { targetLibraryPath: "/other.fcpbundle" }),
       ...(fault === "observed-event" && { observedTarget: { ...saved, eventId: "other" } }),
       result: {
         verified: true,
         createdTarget: fault === "result-path" ? { ...saved, libraryPath: "/other.fcpbundle" } : saved,
-        ...(fault === "requested-path" && { targetLibraryPath: "/other.fcpbundle" }),
+        ...(["requested-path", "agreed-wrong-request"].includes(fault) && { targetLibraryPath: "/other.fcpbundle" }),
       },
     };
     let reads = 0;

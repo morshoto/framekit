@@ -2673,6 +2673,17 @@ test("restart refuses conflicting verified publish destinations without redispat
     };
     await save(verified);
     assert.equal((await inspect()).state, "verified");
+    // The observed paths may agree with each other yet contradict the request.
+    for (const libraryPath of [pathToFileURL(verified.targetLibraryPath!).href, join(f.directory, "other.fcpbundle"), undefined]) {
+      const changed = structuredClone(verified);
+      changed.createdTarget!.libraryPath = libraryPath;
+      changed.result!.createdTarget.libraryPath = libraryPath;
+      changed.observedTarget!.libraryPath = libraryPath;
+      const bytes = await save(changed);
+      if (libraryPath?.startsWith("file:")) assert.equal((await inspect()).state, "verified");
+      else await assert.rejects(inspect(), /PUBLISH_JOB_STORE_INVALID/);
+      assert.equal(await readFile(path, "utf8"), bytes);
+    }
     for (const [field, key] of [
       ["result", "targetLibraryPath"], ["result.createdTarget", "libraryPath"],
       ["observedTarget", "libraryPath"], ["observedTarget", "libraryId"], ["observedTarget", "eventId"],
