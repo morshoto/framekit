@@ -68,6 +68,7 @@ import {
   type FinalCutProjectPublishJob,
   type FinalCutProjectPublishReadiness,
   FinalCutProjectPublisher,
+  isVerifiedPublishJob,
   FinalCutNativeAutomationAdapter,
   disabledNativeFocusContext,
   type FileCanonicalRecoveryGuard,
@@ -1493,8 +1494,8 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       return connection ? { state: "unavailable" as const, nativeHandoffReadiness: result } : result;
     }
     if (input.publishJobId && !retained) {
-      if (input.verifyCurrentTarget && saved?.state === "verified" && saved.result?.verified && saved.createdTarget
-        && saved.result.createdTarget && nativeTargetIdentityMatches(saved.createdTarget, saved.result.createdTarget)) {
+      if (input.verifyCurrentTarget && isVerifiedPublishJob(saved, input.publishJobId) && saved.createdTarget
+        && saved.result?.createdTarget && nativeTargetIdentityMatches(saved.createdTarget, saved.result.createdTarget)) {
         return inspectNativeHandoffReadiness(runtime, options, saved);
       }
       const blocked = inspectionOnly(input.publishJobId);
@@ -3551,7 +3552,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   });
 
   registerValidatedTool(server, "rough-cut.plan", {
-    description: "Choose indexed search, projectId with visualReview for semantic labels, or projectId with frameReview for source images. Use compactReview once across sources or indexOnly=true with additionalMediaIds. For known times skip the index. Batch up to 12 distinct positions per source instead of repeating targetSeconds calls. Inspect images. " + submissionGuide + " Stop paging when nextCursor is absent or repeats. Signal analysis does not establish semantic labels. Repeat the original targetSeconds when submitting an observation. Replan and preview reviewProposal before approval.",
+    description: "Choose indexed search, projectId with visualReview for semantic labels, or projectId with frameReview for source images. Use compactReview once across sources or indexOnly=true with additionalMediaIds. For known times skip the index. Batch up to 12 distinct positions per source instead of repeating targetSeconds calls. Inspect images. " + submissionGuide + " Stop paging when nextCursor is absent or repeats. Signal analysis does not establish semantic labels. Replan and preview reviewProposal before approval.",
     modeKeys: ["frameReview", "visualReview", "sourceMotion"],
     inputSchema: roughCutPlanSchema.meta({ examples: [
       ...frameReviewExamples,
@@ -4451,6 +4452,7 @@ function nativeTargetIdentityMatches(
     projectId: string;
     sequenceId: string;
     libraryId?: string;
+    libraryPath?: string;
     eventId?: string;
   },
   right: {
@@ -4458,6 +4460,7 @@ function nativeTargetIdentityMatches(
     projectId: string;
     sequenceId: string;
     libraryId?: string;
+    libraryPath?: string;
     eventId?: string;
   },
 ): boolean {
@@ -4466,6 +4469,7 @@ function nativeTargetIdentityMatches(
     && left.projectId === right.projectId
     && left.sequenceId === right.sequenceId
     && left.libraryId === right.libraryId
+    && left.libraryPath === right.libraryPath
     && left.eventId === right.eventId;
 }
 
