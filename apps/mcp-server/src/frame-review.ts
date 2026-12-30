@@ -23,6 +23,7 @@ export const observationDiagnosticsSchema = z.object({
     nextAction: z.enum(Object.values(observationActions)), relatedCandidateIds: z.array(digest).max(1),
   }).strict()).min(1).max(12),
 }).strict();
+const batchSeekGuide = "For batches, keep each original seek in observations[].targetSeconds when present and omit frameReview.targetSeconds.";
 const conflicts = [
   ["cursor", "observation"], ["cursor", "replan"], ["observation", "replan"],
   ["indexOnly", "targetSeconds"], ["indexOnly", "observation"], ["indexOnly", "replan"],
@@ -73,7 +74,7 @@ export const frameReviewSchema = z.object({
   observations: z.array(observation({ ...bounds, pageId: digest, frameId: digest, sourceDigest: z.string().regex(/^[a-f0-9]{64}$/),
     mediaId: z.string().min(1).max(256).optional(),
     targetSeconds: z.number().finite().nonnegative().optional() })).min(1).max(12).optional()
-    .describe("Submit 1–12 issued frames. Copy each original seek.targetSeconds for direct seeks. Returns batchId and one decision per item."),
+    .describe("Submit 1–12 issued frames. " + batchSeekGuide + " Returns batchId and one decision per item."),
   batchId: digest.optional().describe("With replan=true, resume this batch for the same media and revision, including after restart."),
   maxShots: z.number().int().min(1).max(12).optional().describe("Optional shot limit for batch submission or replay."),
   observation: observation(bounds).optional().describe(reviewFields.observation + " Do not use the containing measurement interval."),
@@ -84,7 +85,8 @@ export const frameReviewSchema = z.object({
 }).strict().superRefine((input, context) => {
   for (const [first, second] of conflicts) {
     if (input[first] !== undefined && input[second] !== undefined) {
-      context.addIssue({ code: "custom", path: [first], message: `omit ${second} or send it separately` });
+      context.addIssue({ code: "custom", path: [first], message: first === "observations" && second === "targetSeconds"
+        ? batchSeekGuide : `omit ${second} or send it separately` });
     }
   }
   for (const [field, alternatives] of requirements) {
@@ -162,7 +164,7 @@ function observationFields(pageId: string, sourceDigest: string, frame: { id: st
   return { pageId, sourceDigest, frameId: frame.id, start: frame.start, end: frame.end };
 }
 
-export const submissionGuide = "Every frameReview requires expectedRevision, mediaId and actions. Use observations for one batch from one source. Use single observation submissions from the start for cumulative plans across batches or multiple sources, then replan with the same scopeMediaIds. Copy observationFields and add kind and confidence (plus label for interpretations). For single observation move targetSeconds to frameReview. Read observationTrace as recommendations. Confirm timing only after checking the entire matching sourceMotion playback.";
+export const submissionGuide = "Every frameReview requires expectedRevision, mediaId and actions. Use observations for one batch from one source. " + batchSeekGuide + " Use single observation submissions from the start for cumulative plans across batches or multiple sources, then replan with the same scopeMediaIds. Copy observationFields and add kind and confidence (plus label for interpretations). For single observation move targetSeconds to frameReview. Read observationTrace as recommendations. Confirm timing only after checking the entire matching sourceMotion playback.";
 
 // Keep each original request usable on its own. Never truncate a source list to fit a batch.
 export function groupedReview<T extends { mediaId: string; compactReview?: ReturnType<typeof reviewRequest>["compactReview"] }>(

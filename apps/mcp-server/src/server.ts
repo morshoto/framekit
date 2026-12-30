@@ -3551,7 +3551,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   });
 
   registerValidatedTool(server, "rough-cut.plan", {
-    description: "Choose indexed search, projectId with visualReview for semantic labels, or projectId with frameReview for source images. Use compactReview once across sources or indexOnly=true with additionalMediaIds. For known times skip the index. Batch up to 12 distinct positions per source instead of repeating targetSeconds calls. Inspect images. " + submissionGuide + " Stop paging when nextCursor is absent or repeats. Signal analysis does not establish semantic labels. Repeat the original targetSeconds when submitting an observation. Replan and preview reviewProposal before approval.",
+    description: "Choose indexed search, projectId with visualReview for semantic labels, or projectId with frameReview for source images. Use compactReview once across sources or indexOnly=true with additionalMediaIds. For known times skip the index. Batch up to 12 distinct positions per source instead of repeating targetSeconds calls. Inspect images. " + submissionGuide + " Stop paging when nextCursor is absent or repeats. Signal analysis does not establish semantic labels. Replan and preview reviewProposal before approval.",
     modeKeys: ["frameReview", "visualReview", "sourceMotion"],
     inputSchema: roughCutPlanSchema.meta({ examples: [
       ...frameReviewExamples,
