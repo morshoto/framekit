@@ -2,7 +2,14 @@
 
 [English](./README.md) | 日本語
 
-Framekit は MCP 対応の AI エージェントと一緒にローカル動画を編集するツールです。まずはアニメの冒頭 2 秒を切り出してみましょう。
+Framekit は、MCP 対応の AI エージェントと一緒にローカル動画を編集するツールです。
+
+![「コーヒーを注ぐ場面から始めて」という指示で、青い再生ヘッドがそのカットを選び、タイムラインの先頭に移す様子](./.github/media/open-with-the-pour.webp)
+
+編集の流れを表した無音のアニメーション（10 秒）。Shokuiku Cuisine の [Brewing Coffee with Moka Alessi and Peugeot Bresil Mill](https://commons.wikimedia.org/wiki/File:Brewing_Coffee_with_Moka_Alessi_and_Peugeot_Bresil_Mill_-_ASMR_Coffee_Making.webm)（[CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)）を抜粋し、音声を除いてトリミングし、3D で再構成しました。
+
+<details>
+<summary>試してみる — サンプル動画の冒頭 2 秒を切り出す</summary>
 
 > sample.webm の冒頭 2 秒だけを使う編集案を見せて。私が承認したら、確認用の MP4 と Final Cut Pro に渡す FCPXML を書き出して。
 
@@ -11,6 +18,8 @@ Framekit は MCP 対応の AI エージェントと一緒にローカル動画�
 ![白い背景に黒い線で描いた棒人間が立っている場面](./apps/docs/public/images/first-video-cc0-output.png)
 
 [素材の取得と再現手順（英語）](./apps/docs/content/docs/en/your-first-video.mdx)では v0.2.6 で冒頭 24 フレームを MP4 に書き出しました。画像は同じ編集の出力例です。FCPXML は別途書き出します。[初回編集の所要時間の検証状況](https://github.com/morshoto/framekit/issues/1236)
+
+</details>
 
 ## クイックスタート
 
