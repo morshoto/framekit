@@ -948,6 +948,39 @@ test("motion requests budget remaining duration after confirmed playback", async
   assert.deepEqual(timed.shots.map(({ range }: any) => [range.start, range.end]), [[2.5, 3.5], [6, 8]]);
 });
 
+for (const [rate, targetSeconds] of [["30000/1001", 3], ["240", 3], ["10", 1.98]] as const) {
+  test(`motion budget fits decoded playback limits at ${rate} fps`, async t => {
+    const { call, dir } = await freshSession(t);
+    const file = join(dir, "cadence.mp4");
+    await promisify(execFile)("ffmpeg", ["-v", "error", "-f", "lavfi", "-i",
+      `color=red:s=96x64:r=${rate}:d=9`, "-an", "-threads", "1", file]);
+    const { projectId, analysis } = await call("headless.rough-cut.preview", { guided: {
+      name: "Cadence", brief: "Hold red", actions: ["red"], sources: [file], fps: 10, width: 96, height: 64,
+      targetSeconds, videoPath: join(dir, "cut.mp4"), xmlPath: join(dir, "cut.fcpxml"),
+    } });
+    const review = (fields: object) => call("rough-cut.plan", { projectId,
+      frameReview: { ...analysis[0].review.arguments.frameReview, ...fields } });
+    const { results: [frame], sourceDigest } = await review({ positions: [{ targetSeconds: 7.05 }] });
+    const sparse = await review({ observations: [{ sourceDigest, frameId: frame.id, pageId: frame.pageId,
+      targetSeconds: frame.seek.targetSeconds, start: frame.start, end: frame.end,
+      kind: "interpretation", label: "red", confidence: 0.9 }] });
+    const [request] = sparse.surroundingReview;
+    const motion = await call(request.tool, request.arguments);
+    const { start, end } = motion.decoded;
+    assert.ok(motion.playback.id, JSON.stringify({ rate, start, end, playback: motion.playback }));
+    assert.ok(end - start <= 2);
+    const { stdout } = await promisify(execFile)("ffmpeg", ["-v", "error", "-i",
+      join(dir, "state", "visual-reviews", motion.playback.localFile), "-vf", "scale=1:1",
+      "-pix_fmt", "rgb24", "-fps_mode", "passthrough", "-f", "rawvideo", "-"], { encoding: "buffer" });
+    assert.ok(stdout.length > 0 && stdout.length <= 240 * 3);
+    for (let i = 0; i < stdout.length; i += 3) assert.ok(stdout[i]! > 200);
+    const timed = await review({ batchId: sparse.batchId, replan: true,
+      timing: [{ frameId: frame.id, playbackId: motion.playback.id, confirmed: true }] });
+    assert.equal(timed.reviewedDurationSeconds, end - start);
+    assert.equal(timed.durationMet, false);
+  });
+}
+
 test("timing discovery requires batch replay and one shot limit", async t => {
   const { client, review, base, projectId } = await fresh(t);
   const schema = (await client.listTools()).tools.find(tool => tool.name === "rough-cut.plan")!.inputSchema;
