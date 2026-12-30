@@ -1,5 +1,20 @@
 # Changelog
 
+## [v0.3.6](https://github.com/morshoto/framekit/compare/8704300c3...v0.3.6) - Unreleased
+
+### Editing and review
+- Build scene plans and storyboards from reviewed briefs and source evidence, then resume editorial decisions across sessions (#1363, #1365, #1369, #1372, #1375).
+- Align B-roll with narration and compare alternative cuts against reference pacing (#1377, #1380).
+- Group first-edit discovery across sources and trace selections back to observations (#1399, #1401, #1411).
+- Guide first-cut pacing, group frame requests and allocate motion review across unconfirmed shots (#1400, #1416, #1425).
+
+### Verification and recovery
+- Reject conflicting recovery references and handoff receipts, and recheck evidence on replay (#1366, #1404, #1405, #1408, #1414, #1420).
+- Clarify seek placement, bind readback to the active project, flag partial coverage and reject substituted XML children (#1415, #1422, #1423, #1428).
+
+### Maintenance
+- Restore documentation search and improve npm archive reproducibility, diagnostics and release run selection (#1406, #1410, #1412, #1424).
+
 ## [v0.3.4](https://github.com/morshoto/framekit/compare/v0.3.3...v0.3.4) - 2026-12-24
 
 ### Bug Fixes
