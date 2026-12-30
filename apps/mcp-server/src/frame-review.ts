@@ -120,6 +120,7 @@ const exampleReview = {
 } satisfies FrameRequest;
 export const frameReviewExamples = [
   { ...exampleReview, positions: [{ targetSeconds: 0.5 }, { targetSeconds: 1.5 }] },
+  { ...exampleReview, indexOnly: true, additionalMediaIds: ["video-2"] },
   exampleReview, { ...exampleReview, indexOnly: true }, { ...exampleReview, targetSeconds: 0.5 }]
   .map(frameReview => ({ projectId: "example", frameReview }));
 

@@ -956,7 +956,9 @@ test("one compact index covers five registered sources with independent position
   assert.deepEqual(registered.compactReview.arguments.frameReview, {
     ...compactReview.arguments.frameReview, scopeMediaIds: ids, policy: { maxShots: 2 },
   });
-  const result = await review({ ...grouped, expectedRevision: plan.revision, actions: ["pour"], mediaId: ids[0], additionalMediaIds });
+  assert.deepEqual({ ...grouped, expectedRevision: plan.revision, actions: ["pour"], mediaId: ids[0], additionalMediaIds },
+    compactReview.arguments.frameReview);
+  const result = await call(compactReview.tool, compactReview.arguments);
   assert.deepEqual(result.images, []);
   assert.ok(Buffer.byteLength(JSON.stringify(result)) <= 128 * 1024);
   assert.deepEqual(result.sources.map((row: { mediaId: string }) => row.mediaId), ids);
