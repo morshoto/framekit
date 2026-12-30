@@ -1676,6 +1676,10 @@ async function waitForImportedProject(
     await checkOwnership?.();
     try {
       latestBinding = await resolveTargetBinding(targetLibraryPath, identity);
+      // Matching live project and sequence IDs do not rule out a changed library or event.
+      if (openedTarget && !isDeepStrictEqual(openedTarget, latestBinding)) {
+        throw new ImportTargetMismatch("FINAL_CUT_PUBLISH_TARGET_MISMATCH: catalog identity changed after opening");
+      }
       if (!latestBinding.projectId.trim() || !latestBinding.sequenceId.trim()) {
         throw new Error("FINAL_CUT_PUBLISH_TARGET_BINDING_UNAVAILABLE: native target binding did not return project and sequence identities");
       }
@@ -1697,10 +1701,6 @@ async function waitForImportedProject(
         throw new ImportTargetMismatch(error.message, { cause: error });
       }
       lastError = error;
-    }
-    // The caller validates a matched timeline. Never poll past a conflicting catalog entry.
-    if (openedTarget && latestBinding && !isDeepStrictEqual(openedTarget, latestBinding)) {
-      throw new ImportTargetMismatch("FINAL_CUT_PUBLISH_TARGET_MISMATCH: catalog identity changed after opening");
     }
     if (Date.now() >= deadline) break;
     await delay(Math.min(pollIntervalMs, Math.max(0, deadline - Date.now())));
