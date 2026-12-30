@@ -70,6 +70,7 @@ import {
   type FinalCutProjectPublishReadiness,
   durablePublishJob,
   FinalCutProjectPublisher,
+  isVerifiedPublishJob,
   FinalCutNativeAutomationAdapter,
   disabledNativeFocusContext,
   type FileCanonicalRecoveryGuard,
@@ -1495,9 +1496,9 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       return connection ? { state: "unavailable" as const, nativeHandoffReadiness: result } : result;
     }
     if (input.publishJobId && !retained) {
-      if (input.verifyCurrentTarget && saved?.state === "verified" && saved.result?.verified && saved.createdTarget
-        && saved.result.createdTarget && nativeTargetIdentityMatches(saved.createdTarget, saved.result.createdTarget)) {
-        return inspectNativeHandoffReadiness(runtime, options, input.publishJobId);
+      if (input.verifyCurrentTarget && isVerifiedPublishJob(saved, input.publishJobId) && saved.createdTarget
+        && saved.result?.createdTarget && nativeTargetIdentityMatches(saved.createdTarget, saved.result.createdTarget)) {
+        return inspectNativeHandoffReadiness(runtime, options, saved);
       }
       const blocked = inspectionOnly(input.publishJobId);
       return {
@@ -3632,7 +3633,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   });
 
   registerValidatedTool(server, "rough-cut.plan", {
-    description: "Choose indexed search, projectId with visualReview for semantic labels, or projectId with frameReview for source images. Use compactReview once across sources or indexOnly=true with additionalMediaIds. For known times skip the index. Batch up to 12 distinct positions per source instead of repeating targetSeconds calls. Inspect images. " + submissionGuide + " Stop paging when nextCursor is absent or repeats. Signal analysis does not establish semantic labels. Repeat the original targetSeconds when submitting an observation. Replan and preview reviewProposal before approval.",
+    description: "Choose indexed search, projectId with visualReview for semantic labels, or projectId with frameReview for source images. Use compactReview once across sources or indexOnly=true with additionalMediaIds. For known times skip the index. Batch up to 12 distinct positions per source instead of repeating targetSeconds calls. Inspect images. " + submissionGuide + " Stop paging when nextCursor is absent or repeats. Signal analysis does not establish semantic labels. Replan and preview reviewProposal before approval.",
     modeKeys: ["frameReview", "visualReview", "sourceMotion"],
     inputSchema: roughCutPlanSchema.meta({ examples: [
       ...frameReviewExamples,
@@ -4400,7 +4401,7 @@ async function inspectMcpEditor(runtime: AgentVideoRuntime, options: McpServerOp
 async function inspectNativeHandoffReadiness(
   runtime: AgentVideoRuntime,
   options: McpServerOptions,
-  publishJobId?: string,
+  saved?: FinalCutProjectPublishJob,
 ): Promise<NativeHandoffReadiness> {
   const fingerprint = options.buildFingerprint ?? FRAMEKIT_BUILD_FINGERPRINT;
   let extensionFingerprint: FramekitBuildFingerprint | undefined;
@@ -4415,7 +4416,8 @@ async function inspectNativeHandoffReadiness(
     extensionFingerprint,
     options.validationCommit,
   );
-  return createNativeHandoffReadiness(options.projectPublisher, buildAlignment, publishJobId);
+  return createNativeHandoffReadiness(options.projectPublisher, buildAlignment, saved?.jobId, false,
+    saved && { saved, inspect: options.inspectPublishRecord });
 }
 
 async function createNativeHandoffReadiness(
@@ -4423,6 +4425,7 @@ async function createNativeHandoffReadiness(
   buildAlignment: BuildAlignmentReport,
   publishJobId?: string,
   retained = false,
+  receipt?: { saved: FinalCutProjectPublishJob; inspect: McpServerOptions["inspectPublishRecord"] },
 ): Promise<NativeHandoffReadiness> {
   const publisherReadiness = inspectProjectPublisherReadiness(publisher);
   const reasons = [...publisherReadiness.reasons];
@@ -4458,10 +4461,19 @@ async function createNativeHandoffReadiness(
       });
     } else {
       try {
-        const job = typeof publisher.loadPublishJob === "function"
-          ? await publisher.loadPublishJob(publishJobId)
-          : publisher.getPublishJob(publishJobId);
-        if (job.jobId !== publishJobId) throw new Error("publisher returned a different job");
+        // The publisher may cache a different receipt from the durable reader.
+        // Check both sides of live readback against the original snapshot.
+        const loadMatchingJob = async () => {
+          const job = typeof publisher.loadPublishJob === "function"
+            ? await publisher.loadPublishJob(publishJobId)
+            : publisher.getPublishJob(publishJobId);
+          if (job.jobId !== publishJobId || (receipt && (!sameStoredJob(job, receipt.saved)
+            || (receipt.inspect && !sameStoredJob(await receipt.inspect(publishJobId), receipt.saved))))) {
+            throw new Error("publisher returned a different job");
+          }
+          return job;
+        };
+        const job = await loadMatchingJob();
         // Historical verification cannot establish current target identity.
         guidance = job.state === "verified"
           ? deliveryGuidance({ jobId: publishJobId }, "FINAL_CUT_PUBLISH_READBACK_UNAVAILABLE")
@@ -4480,6 +4492,7 @@ async function createNativeHandoffReadiness(
           } else if (typeof publisher.verifyCreatedTarget === "function") {
             try {
               const reboundTarget = structuredClone(await publisher.verifyCreatedTarget(publishJobId));
+              await loadMatchingJob();
               if (!nativeTargetIdentityMatches(resultTarget, reboundTarget)) {
                 throw new Error("persisted target identity changed during live rebind");
               }
@@ -4535,6 +4548,7 @@ function nativeTargetIdentityMatches(
     projectId: string;
     sequenceId: string;
     libraryId?: string;
+    libraryPath?: string;
     eventId?: string;
   },
   right: {
@@ -4542,6 +4556,7 @@ function nativeTargetIdentityMatches(
     projectId: string;
     sequenceId: string;
     libraryId?: string;
+    libraryPath?: string;
     eventId?: string;
   },
 ): boolean {
@@ -4550,6 +4565,7 @@ function nativeTargetIdentityMatches(
     && left.projectId === right.projectId
     && left.sequenceId === right.sequenceId
     && left.libraryId === right.libraryId
+    && left.libraryPath === right.libraryPath
     && left.eventId === right.eventId;
 }
 

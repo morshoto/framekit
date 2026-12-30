@@ -1,7 +1,8 @@
-import { constants } from "node:fs";
+import { constants, realpathSync } from "node:fs";
 import { lstat, open } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { FinalCutProjectPublishJob, FinalCutProjectPublishResult, FinalCutProjectPublishJobState, PersistedPublishJob } from "./publisher.js";
 
 export function normalizePersistedPublishJob(value: unknown, filename: string): PersistedPublishJob {
@@ -116,21 +117,45 @@ export async function readPersistedPublishRecord(directory: string, jobId: strin
   return record.job;
 }
 
+export function normalizeLibraryPath(path: string): string {
+  try {
+    const resolved = resolve(path.startsWith("file:") ? fileURLToPath(path) : path);
+    try {
+      return realpathSync(resolved);
+    } catch {
+      return resolved;
+    }
+  } catch {
+    return resolve(path);
+  }
+}
+
 export function isVerifiedPublishJob(value: unknown, jobId: string): value is FinalCutProjectPublishJob {
   if (!value || typeof value !== "object") return false;
   const job = value as FinalCutProjectPublishJob;
   return job.jobId === jobId
     && job.state === "verified"
     && job.result?.verified === true
-    && sameNativeTargetIdentity(job.createdTarget, job.result.createdTarget);
+    // Older direct publishes retained a blank request only in the result.
+    && (job.result.targetLibraryPath === job.targetLibraryPath
+      || (job.targetLibraryPath === undefined && typeof job.result.targetLibraryPath === "string"
+        && !job.result.targetLibraryPath.trim()))
+    && hasStableNativeTargetIds(job.createdTarget)
+    && hasStableNativeTargetIds(job.result.createdTarget)
+    && (job.targetLibraryPath === undefined
+      || (typeof job.targetLibraryPath === "string" && isAbsolute(job.targetLibraryPath)
+        && typeof job.createdTarget.libraryPath === "string" && !!job.createdTarget.libraryPath.trim()
+        && (job.targetLibraryPath === job.createdTarget.libraryPath
+          || normalizeLibraryPath(job.targetLibraryPath) === normalizeLibraryPath(job.createdTarget.libraryPath))))
+    && sameTargetBinding(job.createdTarget, job.result.createdTarget)
+    && (job.observedTarget === undefined || sameTargetBinding(job.observedTarget, job.result.createdTarget));
 }
 
-function sameNativeTargetIdentity(
-  left: FinalCutProjectPublishResult["createdTarget"] | undefined,
-  right: FinalCutProjectPublishResult["createdTarget"] | undefined,
+function sameTargetBinding(
+  left: FinalCutProjectPublishJob["observedTarget"],
+  right: FinalCutProjectPublishResult["createdTarget"],
 ): boolean {
-  if (!hasStableNativeTargetIds(left) || !hasStableNativeTargetIds(right)) return false;
-  return left.kind === right.kind
+  return !!left && left.libraryPath === right.libraryPath
     && left.projectId === right.projectId
     && left.sequenceId === right.sequenceId
     && left.libraryId === right.libraryId

@@ -1,0 +1,126 @@
+{
+  "negative": [
+    {
+      "name": "rough-cut.plan",
+      "args": {
+        "frameReview": {
+          "observation": {
+            "frameId": "sha256:39fd798141746d4b22dae6f6c75f9d19435d6bf5c0d851a93cbe6ec07e1a5351"
+          }
+        }
+      },
+      "t": 1,
+      "ms": 1,
+      "r": {
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"revision\":{\"id\":\"revision-f3dc3e27cc76787eca8f6c4819fdc351b83bc74e022cf277a2b1b8429b9fe74e\",\"sequence\":1,\"timestamp\":\"2026-12-28T13:08:00.504Z\"}}"
+          }
+        ]
+      }
+    },
+    {
+      "name": "rough-cut.plan",
+      "args": {
+        "frameReview": {
+          "observation": {
+            "frameId": "sha256:420d01a1fa2845ea887c96cd1dcaf1bb30de7e0ab7efa9b526c75f03b6d11199"
+          }
+        }
+      },
+      "t": 4,
+      "ms": 1,
+      "r": {
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"revision\":{\"id\":\"revision-f3dc3e27cc76787eca8f6c4819fdc351b83bc74e022cf277a2b1b8429b9fe74e\",\"sequence\":1,\"timestamp\":\"2026-12-28T13:08:00.504Z\"}}"
+          }
+        ]
+      }
+    },
+    {
+      "name": "rough-cut.plan",
+      "args": {
+        "frameReview": {
+          "observation": {
+            "frameId": "sha256:51a7b8cdce7832043ee8754e42ba53bb0d49e1228875fd708dd48df5473f42c6"
+          }
+        }
+      },
+      "t": 7,
+      "ms": 1,
+      "r": {
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"revision\":{\"id\":\"revision-f3dc3e27cc76787eca8f6c4819fdc351b83bc74e022cf277a2b1b8429b9fe74e\",\"sequence\":1,\"timestamp\":\"2026-12-28T13:08:00.504Z\"}}"
+          }
+        ]
+      }
+    }
+  ],
+  "positive": [
+    {
+      "name": "rough-cut.plan",
+      "args": {
+        "frameReview": {
+          "observation": {
+            "frameId": "sha256:39fd798141746d4b22dae6f6c75f9d19435d6bf5c0d851a93cbe6ec07e1a5351"
+          }
+        }
+      },
+      "t": 1,
+      "ms": 1,
+      "r": {
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"revision\":{\"id\":\"revision-de10f373374f5df7e5df9393a2d72d7ef8ebcd1cc9cc0bcea2699f6380d383c6\",\"sequence\":1,\"timestamp\":\"2026-12-28T13:15:17.861Z\"},\"mediaId\":\"local-media:a9975e7aa9b74fad86ac39aa14eb46804c9f5231a64bd6cb69407a638bcb7866\",\"sourceDigest\":\"8a024ee5f675b17993cb10ca22b0914af875e85ce4892ecf7db4a37054a02f19\",\"decisions\":[{\"id\":\"sha256:8622d9059ad4adf5e4233dce4eb125f43c3eb1e5d84cc8f5528ed4511e8ee30f\",\"frameId\":\"sha256:39fd798141746d4b22dae6f6c75f9d19435d6bf5c0d851a93cbe6ec07e1a5351\",\"mediaId\":\"local-media:a9975e7aa9b74fad86ac39aa14eb46804c9f5231a64bd6cb69407a638bcb7866\",\"sourceDigest\":\"8a024ee5f675b17993cb10ca22b0914af875e85ce4892ecf7db4a37054a02f19\",\"validation\":\"accepted\",\"decision\":\"selected\",\"nextAction\":\"Review the exact frame before preview. Inspect surrounding motion before extending it.\",\"relatedCandidateIds\":[\"sha256:39fd798141746d4b22dae6f6c75f9d19435d6bf5c0d851a93cbe6ec07e1a5351\"]}]}"
+          }
+        ]
+      }
+    },
+    {
+      "name": "rough-cut.plan",
+      "args": {
+        "frameReview": {
+          "observation": {
+            "frameId": "sha256:420d01a1fa2845ea887c96cd1dcaf1bb30de7e0ab7efa9b526c75f03b6d11199"
+          }
+        }
+      },
+      "t": 4,
+      "ms": 1,
+      "r": {
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"revision\":{\"id\":\"revision-de10f373374f5df7e5df9393a2d72d7ef8ebcd1cc9cc0bcea2699f6380d383c6\",\"sequence\":1,\"timestamp\":\"2026-12-28T13:15:17.861Z\"},\"mediaId\":\"local-media:a9975e7aa9b74fad86ac39aa14eb46804c9f5231a64bd6cb69407a638bcb7866\",\"sourceDigest\":\"8a024ee5f675b17993cb10ca22b0914af875e85ce4892ecf7db4a37054a02f19\",\"decisions\":[{\"id\":\"sha256:416d66685c3a4e05c189eea16b31d002101b9334947f847217af2771c80eee43\",\"frameId\":\"sha256:420d01a1fa2845ea887c96cd1dcaf1bb30de7e0ab7efa9b526c75f03b6d11199\",\"mediaId\":\"local-media:a9975e7aa9b74fad86ac39aa14eb46804c9f5231a64bd6cb69407a638bcb7866\",\"sourceDigest\":\"8a024ee5f675b17993cb10ca22b0914af875e85ce4892ecf7db4a37054a02f19\",\"validation\":\"accepted\",\"decision\":\"excluded\",\"nextAction\":\"Check the requested action labels.\",\"relatedCandidateIds\":[\"sha256:420d01a1fa2845ea887c96cd1dcaf1bb30de7e0ab7efa9b526c75f03b6d11199\"]}]}"
+          }
+        ]
+      }
+    },
+    {
+      "name": "rough-cut.plan",
+      "args": {
+        "frameReview": {
+          "observation": {
+            "frameId": "sha256:51a7b8cdce7832043ee8754e42ba53bb0d49e1228875fd708dd48df5473f42c6"
+          }
+        }
+      },
+      "t": 7,
+      "ms": 1,
+      "r": {
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"revision\":{\"id\":\"revision-de10f373374f5df7e5df9393a2d72d7ef8ebcd1cc9cc0bcea2699f6380d383c6\",\"sequence\":1,\"timestamp\":\"2026-12-28T13:15:17.861Z\"},\"mediaId\":\"local-media:a9975e7aa9b74fad86ac39aa14eb46804c9f5231a64bd6cb69407a638bcb7866\",\"sourceDigest\":\"8a024ee5f675b17993cb10ca22b0914af875e85ce4892ecf7db4a37054a02f19\",\"decisions\":[{\"id\":\"sha256:a99451a963dba067eac1b376eceb5667e76ddead17d28d229bbd7448f8f710fc\",\"frameId\":\"sha256:51a7b8cdce7832043ee8754e42ba53bb0d49e1228875fd708dd48df5473f42c6\",\"mediaId\":\"local-media:a9975e7aa9b74fad86ac39aa14eb46804c9f5231a64bd6cb69407a638bcb7866\",\"sourceDigest\":\"8a024ee5f675b17993cb10ca22b0914af875e85ce4892ecf7db4a37054a02f19\",\"targetSeconds\":30.05,\"validation\":\"accepted\",\"decision\":\"insufficient_context\",\"nextAction\":\"Review surrounding source motion before interpreting this frame.\",\"relatedCandidateIds\":[\"sha256:51a7b8cdce7832043ee8754e42ba53bb0d49e1228875fd708dd48df5473f42c6\"]}]}"
+          }
+        ]
+      }
+    }
+  ]
+}

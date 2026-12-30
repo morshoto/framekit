@@ -127,8 +127,8 @@ function createPublisherForTest(options: ConstructorParameters<typeof FinalCutPr
   });
 }
 
-test("FCPXML publisher imports a validated artifact as a new project", async () => {
-  const directory = await mkdtemp(join(os.tmpdir(), "framekit-publisher-"));
+async function publishDirectFixture(directory: string, targetLibraryPath?: string) {
+  const publishJobsDirectory = join(directory, "jobs");
   const artifactDirectory = join(directory, "artifact with spaces");
   await mkdir(artifactDirectory);
   const sourcePath = join(artifactDirectory, "published project.fcpxml");
@@ -137,7 +137,7 @@ test("FCPXML publisher imports a validated artifact as a new project", async () 
   const scripts: string[] = [];
   let liveStateCalls = 0;
   const result = await createPublisherForTest({
-    enabled: true,
+    enabled: true, publishJobsDirectory,
     sourcePath,
     verificationTimeoutMs: 0,
     pollIntervalMs: 0,
@@ -161,9 +161,33 @@ test("FCPXML publisher imports a validated artifact as a new project", async () 
     sourceTransactionId: "txn-publish-1",
     artifactPath: sourcePath,
     artifactDigest: digest(source),
-    confirm: true, confirmVerification: true,
+    targetLibraryPath, confirm: true, confirmVerification: true,
   });
 
+  return { result, scripts, sourcePath, publishJobsDirectory };
+}
+
+test("direct publish omits blank destinations and reads historical receipts", async t => {
+  const directory = await mkdtemp(join(os.tmpdir(), "publish-blank-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const { result, scripts, publishJobsDirectory } = await publishDirectFixture(directory, " \t ");
+  assert.equal(result.targetLibraryPath, undefined);
+  const [file] = (await readdir(publishJobsDirectory)).filter(name => name.endsWith(".json"));
+  const path = join(publishJobsDirectory, file);
+  const record = JSON.parse(await readFile(path, "utf8"));
+  assert.equal(record.job.result.targetLibraryPath, undefined);
+  record.job.result.targetLibraryPath = " \t ";
+  const bytes = JSON.stringify(record);
+  await writeFile(path, bytes);
+  assert.equal((await readPersistedFinalCutPublishJobStatus(publishJobsDirectory, record.job.jobId)).state, "verified");
+  assert.equal(await readFile(path, "utf8"), bytes);
+  assert.equal(scripts.length, 1);
+});
+
+test("FCPXML publisher imports a validated artifact as a new project", async t => {
+  const directory = await mkdtemp(join(os.tmpdir(), "framekit-publisher-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const { result, scripts, sourcePath } = await publishDirectFixture(directory);
   assert.equal(result.verified, true);
   assert.equal(result.semanticReadback.verified, true);
   assert.equal(result.semanticReadback.expectedDigest, result.semanticReadback.observedDigest);
@@ -1628,7 +1652,13 @@ test("approved opening rejects an unrelated active project", () => verifyRestart
 test("a cancelled library save spends dispatch without opening", () => verifyRestart(false, "cancel"));
 test("a delayed catalog continues observing dialogs without redispatch", () => verifyRestart(false, "delayed"));
 
-async function verifyRestart(empty: boolean, opening?: "active" | "inactive" | "wrong" | "cancel" | "delayed") {
+test("a contradicted opening stays inspection-only after restart even when the catalog reverts", async () => {
+  for (const opening of ["inactive", "active", "delayed"] as const) {
+    await verifyRestart(opening === "active", opening, true);
+  }
+});
+
+async function verifyRestart(empty: boolean, opening?: "active" | "inactive" | "wrong" | "cancel" | "delayed", replaceEvent = false) {
   const directory = await mkdtemp(join(os.tmpdir(), "framekit-publisher-restart-resume-"));
   const sourcePath = join(directory, "project.fcpxml");
   const targetLibraryPath = join(directory, "New Library.fcpbundle");
@@ -1816,7 +1846,7 @@ async function verifyRestart(empty: boolean, opening?: "active" | "inactive" | "
   assert.equal(pending.result, undefined);
   assert.equal(deliveryCalls, 1);
   assert.match(await readFile(deliveryPath, "utf8"), /<fcpxml/);
-  if (opening) {
+  if (replaceEvent) {
     const changed = createPublisherForTest({
       ...publisherOptions,
       targetBinding: async () => ({ ...await publisherOptions.targetBinding(), eventId: "replacement" }),
@@ -1826,8 +1856,16 @@ async function verifyRestart(empty: boolean, opening?: "active" | "inactive" | "
     const refused = await changed.executePublishJob(prepared.jobId, true, true);
     assert.equal(refused.state, "verification-pending");
     assert.match(refused.error?.message ?? "", /TARGET_MISMATCH/);
-    assert.equal(refused.observedTarget?.eventId, "event-created");
+    assert.equal(refused.observedTarget, undefined);
+    assert.equal(refused.nextAction, "status");
+    assert.equal(refused.retryable, false);
+    const restored = createPublisherForTest({ ...publisherOptions, liveState: async () => createdState });
+    const repeated = await restored.executePublishJob(prepared.jobId, true, true);
+    assert.equal(repeated.state, "verification-pending");
+    assert.equal(repeated.nextAction, "status");
+    assert.equal(repeated.result, undefined);
     assert.equal(deliveryCalls, 1);
+    return;
   }
   const disabledPublisher = createPublisherForTest({
     ...publisherOptions,
@@ -2627,6 +2665,55 @@ test("publisher restart rejects persisted states that could replay or fake verif
       await rm(fixture.directory, { recursive: true, force: true });
     }
   }
+});
+
+test("restart refuses conflicting verified publish destinations without redispatch", async t => {
+  const f = await createCheckpointFailureFixture("publish-receipt-");
+  t.after(() => rm(f.directory, { recursive: true, force: true }));
+  const id = f.job.jobId;
+  await f.publisher.executePublishJob(id, true);
+  const verified = await f.publisher.verifyPublishJob(id);
+  assert.equal(verified.state, "verified");
+  assert.ok(verified.observedTarget);
+  const modern = join(f.publishJobsDirectory, id + ".json");
+  const legacy = join(f.publishJobsDirectory, digest(id) + ".json");
+  const record = JSON.parse(await readFile(modern, "utf8"));
+  const inspect = () => readPersistedFinalCutPublishJobStatus(f.publishJobsDirectory, id);
+  for (const path of [modern, legacy]) {
+    const save = async (job: typeof verified) => {
+      const bytes = JSON.stringify(path === modern ? { ...record, job } : job);
+      await writeFile(path, bytes);
+      return bytes;
+    };
+    await save(verified);
+    assert.equal((await inspect()).state, "verified");
+    // The observed paths may agree with each other yet contradict the request.
+    for (const libraryPath of [pathToFileURL(verified.targetLibraryPath!).href, join(f.directory, "other.fcpbundle"), undefined]) {
+      const changed = structuredClone(verified);
+      changed.createdTarget!.libraryPath = libraryPath;
+      changed.result!.createdTarget.libraryPath = libraryPath;
+      changed.observedTarget!.libraryPath = libraryPath;
+      const bytes = await save(changed);
+      if (libraryPath?.startsWith("file:")) assert.equal((await inspect()).state, "verified");
+      else await assert.rejects(inspect(), /PUBLISH_JOB_STORE_INVALID/);
+      assert.equal(await readFile(path, "utf8"), bytes);
+    }
+    for (const [field, key] of [
+      ["result", "targetLibraryPath"], ["result.createdTarget", "libraryPath"],
+      ["observedTarget", "libraryPath"], ["observedTarget", "libraryId"], ["observedTarget", "eventId"],
+      ["observedTarget", "projectId"], ["observedTarget", "sequenceId"],
+    ] as const) {
+      const changed = structuredClone(verified);
+      if (field === "result") changed.result!.targetLibraryPath = join(f.directory, "other.fcpbundle");
+      else if (field === "result.createdTarget") changed.result!.createdTarget.libraryPath = join(f.directory, "other.fcpbundle");
+      else changed.observedTarget![key] = "other";
+      const bytes = await save(changed);
+      await assert.rejects(inspect(), /PUBLISH_JOB_STORE_INVALID/, field + "." + key);
+      assert.equal(await readFile(path, "utf8"), bytes);
+    }
+    await rm(path);
+  }
+  assert.equal(f.deliveryCalls(), 1);
 });
 
 test("pending dispatch wins over a verified legacy record on restart", async () => {

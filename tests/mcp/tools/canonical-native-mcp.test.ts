@@ -3050,7 +3050,7 @@ test("publish restart correlates the guarded attempt without authorizing recover
 
 const automaticImports = ["silent", "automatic-save", "still-frontmost", "lost-at-catalog", "lost-after-open", "changed-xml", "lost-native",
   "lost-at-readback", "lost-native-during-export", "automatic-library-switch", "automatic-project-switch",
-  "automatic-ambiguous-switch", "automatic-event-switch"];
+  "automatic-ambiguous-switch", "automatic-event-switch", "automatic-library-id-switch"];
 for (const outcome of [...automaticImports, "assisted-ambiguous-switch", "assisted-event-switch", "assisted-library-switch", "assisted-project-switch", "receipt-failure", "cleanup-failure", "resumed", "embedded", "lost-on-binding", "lost-during-export", "delayed", "wrong-library", "cancel", "lost-lock", "expired", "lost-while-polling", "changed-before-save", "unexpected"]) {
   const automatic = automaticImports.includes(outcome);
   const identitySwitch = outcome.endsWith("-switch");
@@ -3129,7 +3129,8 @@ for (const outcome of [...automaticImports, "assisted-ambiguous-switch", "assist
           }
           return { projectId: switched && outcome.endsWith("-project-switch") ? "other" : "new",
             sequenceId: "new-sequence", eventId: switched && outcome.endsWith("-event-switch") ? "other" : "event",
-            libraryId: "library", libraryPath: outcome === "wrong-library" || (switched && outcome.endsWith("-library-switch"))
+            libraryId: switched && outcome === "automatic-library-id-switch" ? "other" : "library",
+            libraryPath: outcome === "wrong-library" || (switched && outcome.endsWith("-library-switch"))
               ? join(directory, "Other.fcpbundle") : targetLibraryPath };
         },
         readCanonicalSnapshot: async () => {
@@ -3200,6 +3201,13 @@ for (const outcome of [...automaticImports, "assisted-ambiguous-switch", "assist
       } else {
         assert.notEqual(result.state, "verified");
         if (opened) assert.equal(result.nextAction, "inspect", JSON.stringify(result));
+      }
+      if (identitySwitch) {
+        // A later matching catalog entry must not revive a contradicted opening.
+        const repeated = JSON.parse(textFrom(await verify()));
+        assert.notEqual(repeated.state, "verified");
+        const status = JSON.parse(textFrom(await client.callTool({ name: "artifact.publish.status", arguments: { jobId } })));
+        assert.equal(status.nextAction, "inspect");
       }
       await execute(client);
       assert.deepEqual([imports, dialogs, exports], [1, 1, success || outcome === "lost-native-during-export" ? 1 : 0]);

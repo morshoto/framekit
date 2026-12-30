@@ -2491,6 +2491,7 @@
       "\"headless publish preparation does not require a managed FCPXML path\"",
       "\"publish route configuration is explicit and rejects unknown routes\"",
       "\"publisher readiness requires live verification, target binding, and canonical readback\"",
+      "\"direct publish omits blank destinations and reads historical receipts\"",
       "\"FCPXML publisher imports a validated artifact as a new project\"",
       "\"native FCPXML handoff targets a new library and preserves the approved source\"",
       "\"native FCPXML preview rejects an existing library before dispatch\"",
@@ -2696,7 +2697,8 @@
       "\"reports missing package commands, workflow commands, links, and executables\"",
       "\"release scripts have a responsibility owner and retain old entrypoints\"",
       "\"legacy release runner reaches argument validation before running checks\"",
-      "\"speech analyzers belong to the MCP app and ship in the clean package\""
+      "\"speech analyzers belong to the MCP app and ship in the clean package\"",
+      "\"package output modes keep the same npm archive across build masks\""
     ],
     "tests/integration/semantic-media.test.ts": [
       "\"media understanding preserves source identity and analyzer provenance\"",
@@ -3487,6 +3489,7 @@
     "tests/integration/publisher.test.ts": [
       "\"fresh library imports once from an explicitly empty Final Cut session\"",
       "`visible handoff rechecks activation and readback for ${scenario}`",
+      "\"a contradicted opening stays inspection-only after restart even when the catalog reverts\"",
       "\"approved opening selects the imported project once\"",
       "\"approved opening preserves the already active project\"",
       "\"approved opening rejects an unrelated active project\"",
@@ -3496,6 +3499,7 @@
       "\"a delayed sender cannot be overwritten by a stale publisher\"",
       "\"interruption before the marker never promotes an unrelated target\"",
       "\"a local rejection before dispatch survives restart\"",
+      "\"restart refuses conflicting verified publish destinations without redispatch\"",
       "\"interrupted readback pins the observed destination across restart\"",
       "\"restart rejects mismatched dispatch bindings and legacy replay states\"",
       "\"interruption at dispatch retains a spent target before the sender runs\"",
