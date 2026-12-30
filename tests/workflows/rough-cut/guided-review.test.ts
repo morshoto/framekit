@@ -632,6 +632,9 @@ test("delivery stages distinguish dispatch, observed import, opening and matchin
   const imported = status({ ...dispatch, error: { code: "FINAL_CUT_PUBLISH_OPEN_TIMEOUT" } });
   assert.equal(imported.deliveryProgress.lastVerifiedStage, "import-observed");
   for (const extra of [{ observedTarget }, { ...dispatch, observedTarget, error: { code: "PUBLISH_OBSERVED_TARGET_CHANGED" } },
+    { ...dispatch, handoff: { automaticOpening: true, newLibrary: { path: "/other.fcpbundle" } },
+      observedTarget: { ...observedTarget, libraryPath: "/other.fcpbundle" } },
+    { ...dispatch, handoff: { automaticOpening: true, newLibrary: { path: "/other.fcpbundle" } }, observedTarget },
     { ...dispatch, observedTarget: { ...observedTarget, projectId: " " } }]) {
     const unverified = status(extra);
     assert.equal(unverified.deliveryProgress.lastVerifiedStage, "mp4-fcpxml");
@@ -640,6 +643,9 @@ test("delivery stages distinguish dispatch, observed import, opening and matchin
     assert.equal(unverified.nextAction, "inspect");
     assert.notEqual(unverified.next.tool, "artifact.publish.execute");
   }
+  const url = status({ ...dispatch, targetLibraryPath: "/fresh.fcpbundle",
+    observedTarget: { ...observedTarget, libraryPath: "file:///fresh.fcpbundle" } });
+  assert.equal(url.deliveryProgress.lastVerifiedStage, "project-opened");
   const opened = status({ ...dispatch, observedTarget });
   assert.equal(opened.deliveryProgress.lastVerifiedStage, "project-opened");
   assert.equal(opened.deliveryProgress.nativeVerified, false);
@@ -1020,6 +1026,7 @@ test("guided status binds verified readback to the approved library and media", 
   };
   assert.equal((status(source.targetLibraryPath) as any).nativeVerified, true);
   assert.throws(() => status("/other.fcpbundle", media, "/other.fcpbundle"), /PROOF_INVALID/);
+  assert.throws(() => status(source.targetLibraryPath, media, "/other.fcpbundle"), /PROOF_INVALID/);
   assert.equal((status("file:///fresh.fcpbundle", media, source.targetLibraryPath) as any).nativeVerified, true);
   for (const path of [undefined, "", " ", "/other.fcpbundle"]) {
     assert.throws(() => status(path), /PROOF_INVALID/);
