@@ -68,6 +68,7 @@ import {
   type FinalCutProjectPublishJob,
   type FinalCutProjectPublishReadiness,
   FinalCutProjectPublisher,
+  isVerifiedPublishJob,
   FinalCutNativeAutomationAdapter,
   disabledNativeFocusContext,
   type FileCanonicalRecoveryGuard,
@@ -1493,8 +1494,8 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       return connection ? { state: "unavailable" as const, nativeHandoffReadiness: result } : result;
     }
     if (input.publishJobId && !retained) {
-      if (input.verifyCurrentTarget && saved?.state === "verified" && saved.result?.verified && saved.createdTarget
-        && saved.result.createdTarget && nativeTargetIdentityMatches(saved.createdTarget, saved.result.createdTarget)) {
+      if (input.verifyCurrentTarget && isVerifiedPublishJob(saved, input.publishJobId) && saved.createdTarget
+        && saved.result?.createdTarget && nativeTargetIdentityMatches(saved.createdTarget, saved.result.createdTarget)) {
         return inspectNativeHandoffReadiness(runtime, options, saved);
       }
       const blocked = inspectionOnly(input.publishJobId);
@@ -4451,6 +4452,7 @@ function nativeTargetIdentityMatches(
     projectId: string;
     sequenceId: string;
     libraryId?: string;
+    libraryPath?: string;
     eventId?: string;
   },
   right: {
@@ -4458,6 +4460,7 @@ function nativeTargetIdentityMatches(
     projectId: string;
     sequenceId: string;
     libraryId?: string;
+    libraryPath?: string;
     eventId?: string;
   },
 ): boolean {
@@ -4466,6 +4469,7 @@ function nativeTargetIdentityMatches(
     && left.projectId === right.projectId
     && left.sequenceId === right.sequenceId
     && left.libraryId === right.libraryId
+    && left.libraryPath === right.libraryPath
     && left.eventId === right.eventId;
 }
 
