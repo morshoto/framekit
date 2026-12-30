@@ -31,16 +31,16 @@ function atFrame(time: string, frame: number) {
 }
 
 // Compare a single-project export. Never follow file URLs from the document.
-export function compareFirstLightXml(xml: string, expectedUrl: string) {
+export function compareFirstLightXml(xml: string, expectedUrl: string, active?: Target) {
   return compareLinkedCut(xml, expectedUrl, {
     event: "Morning Ritual", project: "First Light", frames: 636, shots,
     legacy: /^First Light \(Framekit [\w.-]+-[\da-f]{10}\)$/,
-  });
+  }, active);
 }
 
 export function compareLinkedCut(xml: string, expectedUrl: string, reference: {
   event: string; project: string; frames: number; shots: readonly (readonly [number, number])[]; legacy?: RegExp;
-}) {
+}, active?: Target) {
   const { shots } = reference;
   check(XMLValidator.validate(xml) === true && !/<!ENTITY/i.test(xml), "xml");
   const root = new XMLParser({ ignoreAttributes: false, processEntities: true }).parse(xml).fcpxml;
@@ -48,6 +48,13 @@ export function compareLinkedCut(xml: string, expectedUrl: string, reference: {
   const project = event?.project;
   const name = project?.["@_name"];
   check(event?.["@_name"] === reference.event && (name === reference.project || reference.legacy?.test(name)), "identity");
+  // Import IDs may be remapped. Bind only the independent export to the
+  // observed foreground UIDs. Sequence UIDs may be absent in FCPXML.
+  if (active) {
+    const sequenceUid = project.sequence?.["@_uid"];
+    check(event["@_uid"] === active.event && project["@_uid"] === active.project
+      && (sequenceUid === undefined || sequenceUid === active.sequence), "readback target");
+  }
   const ids = new Set<string>();
   for (const resource of Object.values(root.resources ?? {}).flat() as Record<string, string>[]) {
     const id = resource?.["@_id"];
@@ -104,7 +111,7 @@ export function compareFirstLightSession(product: string, readback: string, sour
     && evidence.interventions === 0, "automatic dispatch");
   check(createHash("sha256").update(product).digest("hex") === evidence.productDigest
     && evidence.productDigest === evidence.dispatchedDigest, "product bytes");
-  const cut = compareFirstLightXml(readback, sourceUrl);
+  const cut = compareFirstLightXml(readback, sourceUrl, evidence.active);
   check(compareFirstLightXml(product, sourceUrl).projectNameMatchesExactly && cut.projectNameMatchesExactly, "project name");
   return { scope: "handoff-comparison-only", frames: cut.frames, clips: cut.clips };
 }
