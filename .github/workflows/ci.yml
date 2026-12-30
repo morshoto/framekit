@@ -50,6 +50,8 @@ jobs:
           validation-level: deterministic
       - name: Verify offline prior art and assembly controls
         run: node --test scripts/research/prior-art/*.test.mjs
+      - name: Compare synthetic Final Cut observations
+        run: node --test tests/research/observation/*.test.mjs
       - name: Verify benchmark report semantics
         run: node --test scripts/benchmarks/packaged-runtime/report.test.mjs
 
