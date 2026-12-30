@@ -1,4 +1,5 @@
-import type { FinalCutProjectPublishJob } from "@framekit/final-cut";
+import { basename, dirname, join } from "node:path";
+import { normalizeLibraryPath, type FinalCutProjectPublishJob } from "@framekit/final-cut";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 
 type Job = Partial<Omit<FinalCutProjectPublishJob, "nextAction" | "handoff" | "reconciliation" | "delivery">> & {
@@ -29,13 +30,25 @@ function dispatchAcknowledged(job: Job) {
   return job.delivery?.status === "dispatched" || job.reconciliation?.outcome === "acknowledged";
 }
 
+export function matchesDeliveryLibrary(job: Job, observed?: string) {
+  const requested = job.targetLibraryPath;
+  const reviewed = job.handoff?.newLibrary;
+  if (!requested?.trim() || !observed?.trim()) return false;
+  // The approved Save path resolves the parent before the bundle exists.
+  const destination = reviewed ? join(normalizeLibraryPath(dirname(requested)), basename(requested)) : requested;
+  if (reviewed && reviewed.path !== destination) return false;
+  return observed === requested || observed === destination
+    || (requested.startsWith("/") && (observed.startsWith("/") || observed.startsWith("file:"))
+      && normalizeLibraryPath(observed) === normalizeLibraryPath(requested));
+}
+
 export function observedHandoff(job: Job) {
   const acknowledged = dispatchAcknowledged(job);
   const nativeVerified = job.state === "verified";
   const observed = job.observedTarget;
   const opened = acknowledged && observed?.projectId?.trim() && observed.sequenceId?.trim()
     && observed.libraryId?.trim() && observed.eventId?.trim()
-    && observed.libraryPath && (observed.libraryPath === job.targetLibraryPath || observed.libraryPath === job.handoff?.newLibrary?.path);
+    && matchesDeliveryLibrary(job, observed.libraryPath);
   const stale = opened && ["PUBLISH_OBSERVED_TARGET_CHANGED", "FINAL_CUT_PUBLISH_TARGET_MISMATCH",
     "FINAL_CUT_PUBLISH_READBACK_TARGET_MISMATCH"].includes(job.error?.code ?? "");
   return {

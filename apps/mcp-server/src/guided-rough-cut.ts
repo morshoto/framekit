@@ -1,5 +1,5 @@
 import { editorialPolicy, policyFrom, groupedReview, reviewRequest, frameReviewSchema, matchVisualActions, registeredVideo, type FrameReviews } from "./frame-review.js";
-import { deliveryGuidance, observedHandoff } from "./tools/delivery-guidance.js";
+import { deliveryGuidance, matchesDeliveryLibrary, observedHandoff } from "./tools/delivery-guidance.js";
 import { isDeepStrictEqual } from "node:util";
 import { assertSourceMediaMatchesApproval, FINAL_CUT_PUBLISH_READBACK_CHECKS, isVerifiedPublishJob, type FinalCutProjectPublishJob } from "@framekit/final-cut";
 import { randomUUID } from "node:crypto";
@@ -258,8 +258,8 @@ export function publishProgress(job: ProgressJob, expectedJobId: string, proof?:
     !result?.verified || !result.sourceMediaIntegrity?.unchanged
     || !target?.projectId?.trim() || !target.sequenceId?.trim()
     || (proof
-      ? !job.targetLibraryPath || !isVerifiedPublishJob(job, expectedJobId) || !target.libraryId?.trim() || !target.eventId?.trim()
-      : target.libraryPath && target.libraryPath !== job.targetLibraryPath && target.libraryPath !== job.handoff?.newLibrary?.path)
+      ? !matchesDeliveryLibrary(job, target.libraryPath) || !isVerifiedPublishJob(job, expectedJobId) || !target.libraryId?.trim() || !target.eventId?.trim()
+      : target.libraryPath && !matchesDeliveryLibrary(job, target.libraryPath))
     || !isDeepStrictEqual(result.sourceTarget, job.sourceTarget)
     || (proof && !proof.sourceMediaDigests.length)
     || !isDeepStrictEqual(job.createdTarget, result.createdTarget)

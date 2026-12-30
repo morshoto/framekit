@@ -14,7 +14,7 @@ import { verifyFinalCutPublishReadback, type FinalCutPublishReadbackEvidence } f
 import { NoActiveSequenceError, type FinalCutFcpxmlDelivery } from "./live.js";
 
 import { isVerifiedPublishJob, normalizeLibraryPath, normalizePersistedPublishJob, reconcilePublishJob } from "./publisher-status.js";
-export { isVerifiedPublishJob, readPersistedFinalCutPublishJobStatus, readPersistedPublishRecord } from "./publisher-status.js";
+export { isVerifiedPublishJob, normalizeLibraryPath, readPersistedFinalCutPublishJobStatus, readPersistedPublishRecord } from "./publisher-status.js";
 
 const execFile = promisify(execFileCallback);
 
