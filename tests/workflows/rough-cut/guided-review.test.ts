@@ -580,6 +580,14 @@ test("guided delivery freezes preferences and separates MP4, manual and automati
   const cancelled = await finish(native, false);
   assert.equal(cancelled.delivery.destination, "final-cut");
   assert.equal(cancelled.delivery.lastVerifiedStage, "preview");
+  assert.equal(cancelled.delivery.state, "cancelled");
+  assert.equal(cancelled.delivery.nextAction, undefined);
+  assert.equal(cancelled.delivery.nativeVerified, false);
+  assert.equal(cancelled.next, null);
+  assert.equal(cancelled.delivery.planDigest, native.planDigest);
+  assert.equal(cancelled.delivery.targetLibraryPath, targetLibraryPath);
+  await assert.rejects(finish(native), /GUIDED_REVIEW_UNAVAILABLE/);
+  assert.ok(!(await readdir(dir)).some(file => ["First Light.mp4", "native.fcpxml", "Morning.fcpbundle"].includes(file)));
   assert.equal(cancelled.status, "cancelled");
   const video = await start("only");
   assert.equal(video.delivery.destination, "mp4");
@@ -1789,6 +1797,8 @@ test("an empty guided cut preserves delivery through frame review without granti
   assert.deepEqual(preview.next.arguments, { planDigest: preview.planDigest });
   const cancelled = await call(preview.next.tool, { ...preview.next.arguments, approved: false });
   assert.equal(cancelled.status, "cancelled");
+  assert.equal(cancelled.delivery.state, "cancelled");
+  assert.equal(cancelled.delivery.nextAction, undefined);
   assert.ok(!(await readdir(dir)).some(file => file.startsWith("review.")));
   await restart();
   await assert.rejects(call(proposal.next.tool, proposal.next.arguments), /VISUAL_EXPIRED/);
