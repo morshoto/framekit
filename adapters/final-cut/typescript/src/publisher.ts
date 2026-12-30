@@ -826,7 +826,7 @@ export class FinalCutProjectPublisher {
     };
     this.publishJobRuntime.set(job.jobId, runtime);
     try {
-      const result = await this.importAndVerify({ ...request, ...(targetLibraryPath ? { targetLibraryPath } : {}) },
+      const result = await this.importAndVerify({ ...request, targetLibraryPath },
         source, identity, beforeLive, runtime, job);
       if (!result) throw new Error("FINAL_CUT_PUBLISH_VERIFICATION_PENDING: separate verification is required");
       const verified = await this.markVerified(job, result);
