@@ -680,10 +680,13 @@ export class FrameReviews {
       if (item.decision !== "insufficient_context" && item.decision !== "selected") return [];
       if (item.decision === "selected" && confirmed.has(item.frameId)) return [];
       const frame = batch ? observations.find(row => row.frameId === item.frameId)! : reviewed[index]!;
-      const centerSeconds = item.targetSeconds ?? frame.start * Number(frame.timebase.value) / Number(frame.timebase.timescale);
+      const radiusSeconds = item.decision === "selected" && reviewRadius > 0 ? reviewRadius : 0.5;
+      // At the playback limit, a seek inside a frame can add an extra
+      // presentation when the decoder rounds both boundaries outward.
+      const anchor = frame.start * Number(frame.timebase.value) / Number(frame.timebase.timescale);
+      const centerSeconds = radiusSeconds === 1 ? anchor : item.targetSeconds ?? anchor;
       return [{ id: item.id, requires: "rough-cut.plan.sourceMotion", tool: "rough-cut.plan", arguments: { projectId, sourceMotion: {
-        expectedRevision: revision, mediaId: frame.mediaId, centerSeconds,
-        radiusSeconds: item.decision === "selected" && reviewRadius > 0 ? reviewRadius : 0.5,
+        expectedRevision: revision, mediaId: frame.mediaId, centerSeconds, radiusSeconds,
       } } }];
     });
     const reviewPolicy = input.maxShots === undefined ? policy : { ...policy, maxShots: input.maxShots };
