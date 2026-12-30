@@ -13,32 +13,34 @@ const xml = readFileSync(new URL("../../scripts/research/public-surface/silent-6
 test("only the matching export or complete ordered assembly can enter the joint replay", async () => {
   const cli = await exercise("clean");
   const direct = simulate("clean");
-  assert.equal(bindProvider(cli, xml).route, "cli");
-  assert.equal(bindProvider(direct).route, "ax");
+  assert.equal((await bindProvider(cli, xml)).route, "cli");
+  assert.equal((await bindProvider(direct)).route, "ax");
   for (const row of [cli, direct]) {
     for (const change of [{ target: "other" }, { revision: "other" }, { native: true }]) {
-      assert.throws(() => bindProvider({ ...row, ...change }, xml));
+      await assert.rejects(() => bindProvider({ ...row, ...change }, xml));
     }
   }
-  assert.throws(() => bindProvider({ ...direct, identity: { ...direct.identity, project: "old" } }));
-  assert.throws(() => bindProvider({ ...cli, build: "unknown" }, xml));
-  assert.throws(() => bindProvider(cli, xml.replace("96/24s", "97/24s")));
+  await assert.rejects(() => bindProvider({ ...direct, identity: { ...direct.identity, project: "old" } }));
+  await assert.rejects(() => bindProvider({ ...cli, build: "unknown" }, xml));
+  await assert.rejects(() => bindProvider(cli, xml.replace("96/24s", "97/24s")));
   const drift = await exercise("drift");
-  assert.throws(() => bindProvider(drift, xml));
-  assert.throws(() => bindProvider({ ...direct, observed: direct.observed.toReversed() }));
+  await assert.rejects(() => bindProvider(drift, xml));
+  await assert.rejects(() => bindProvider({ ...direct, observed: direct.observed.toReversed() }));
 });
 
 test("a substituted job, attempt or conflicting evidence cannot seed recovery", async () => {
   const cli = await exercise("clean");
   for (const row of [cli, simulate("clean")]) {
     for (const change of [{ job: "other" }, { attempt: undefined }, { warnings: ["ambiguous"] }, { evidence: [] }]) {
-      assert.throws(() => bindProvider({ ...row, ...change }, xml));
+      await assert.rejects(() => bindProvider({ ...row, ...change }, xml));
     }
   }
+  await assert.rejects(bindProvider({ ...cli, events: [], reason: "mismatch" }, xml));
+  await assert.rejects(bindProvider({ ...simulate("clean"), status: "blocked", reason: "wrong-project" }));
   const changed = xml.replace("96/24s", "97/24s");
   cli.evidence.find(item => item.fixture === "silent-680.fcpxml").sha256 =
     createHash("sha256").update(changed).digest("hex");
-  assert.throws(() => bindProvider(cli, changed));
+  await assert.rejects(() => bindProvider(cli, changed));
 });
 
 test("both providers retain the same timeline across recovery trials and authored readback controls", {

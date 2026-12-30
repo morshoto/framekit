@@ -1,19 +1,20 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { simulate } from "../../scripts/research/prior-art/assembly.mjs";
-import { manifest, profiles } from "../../scripts/research/public-surface/library.mjs";
+import { exercise, manifest, profiles } from "../../scripts/research/public-surface/library.mjs";
 import { compare } from "./observation/readback.mjs";
 import { boundRecoveryTrial } from "./same-account/client-loss.mjs";
 
 // Only the two clean, locally generated simulations share this manifest.
 // A receipt for one fixture must never seed the other fixture's recovery trial.
-export function bindProvider(run, xml) {
+export async function bindProvider(run, xml) {
   assert.equal(run.native, false);
   assert.equal(run.scenario, "clean");
   assert.equal(run.target, manifest.destination);
   assert.equal(run.revision, manifest.revision);
   const cli = run.route === "fcptool-simulation";
   if (cli) {
+    assert.deepEqual(run, await exercise("clean"));
     assert.equal(run.build, profiles.reported.build);
     assert.equal(run.qualification, "simulation-only");
     assert.equal(run.ownership, "released");
@@ -25,8 +26,7 @@ export function bindProvider(run, xml) {
   } else {
     assert.equal(run.route, "xml-free");
     const reference = simulate("clean");
-    assert.equal(run.build, reference.build);
-    assert.deepEqual(run.identity, reference.identity);
+    assert.deepEqual(run, reference);
     assert.equal(run.lastConfirmed, "verify-undo");
     assert.deepEqual(run.assembled, manifest.occurrences);
     assert.deepEqual(run.observed, manifest.occurrences);
@@ -43,7 +43,7 @@ const faults = {
 };
 
 export async function replay(worker, run, xml) {
-  const provider = bindProvider(run, xml);
+  const provider = await bindProvider(run, xml);
   const trials = [];
   for (const [fault, scenario] of Object.entries(faults)) {
     const binding = { ...provider, attempt: provider.attempt + "-" + fault };
