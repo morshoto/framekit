@@ -90,6 +90,14 @@ export function chooseTakes(actions: string[], candidates: VisualTake[], policy:
       const best = rows[0]!;
       const durations = new Set<number>();
       const keep = new Set<Sequence>();
+      // A duration variant can displace the only prefix compatible with a
+      // required ending. Protect the highest ranked prefix with a viable
+      // option for each remaining action before diversifying the shortlist.
+      const laterGroups = groups.slice(i + 1).filter(group => group.required && group.options.length);
+      const viable = rows.slice(0, width).find(row => row.required === best.required
+        && row.shots.length + remainingRequired <= (policy.maxShots ?? Infinity)
+        && laterGroups.every(group => group.options.some(take => !row.shots.some(shot => overlaps(shot, take)))));
+      if (viable) keep.add(viable);
       for (const row of rows) {
         if (row.required !== best.required || row.uncertain !== best.uncertain || keep.size >= width) break;
         const ticks = Math.round(row.duration * 1_000_000);

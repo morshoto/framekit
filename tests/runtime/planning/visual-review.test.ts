@@ -181,3 +181,23 @@ test("reserve playback time for later required actions during pruning", () => {
   scenes.scenes.reverse();
   assert.deepEqual(plan().shots, first.shots);
 });
+
+test("keep a compatible prefix for a required finish", () => {
+  const inputs = inputsFor(cases[9]!);
+  const actions = [...Array.from({ length: 7 }, (_, i) => "a" + i), "finish"];
+  let id = 0;
+  const scene = (label: string, start: number, end: number, confidence: number) =>
+    ({ id: String(id++), label, start, end, confidence });
+  inputs[0]!.understanding.visual!.scenes = [
+    ...Array.from({ length: 6 }, (_, i) => [
+      scene("a" + i, i, i + 1, .95),
+      scene("a" + i, 40 + i * 2, 41 + i * 2, .85),
+    ]).flat(),
+    scene("a6", 60, 62, .95),
+    scene("a6", 6, 7, .9),
+    ...[10, 15, 20].map(end => scene("finish", 0, end, .9)),
+  ];
+  const { plan } = planVisualReview(inputs, revision, actions, undefined, { targetSeconds: 18, maxShots: 8 });
+  assert.deepEqual(plan.shots.map(shot => shot.matchedProperties[0]), actions);
+  assert.equal(plan.shots[7]!.range.end, 10);
+});
