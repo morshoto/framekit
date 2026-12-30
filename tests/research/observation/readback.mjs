@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import { XMLParser, XMLValidator } from "fast-xml-parser";
 import { z } from "zod/v4";
 
-const text = z.string().trim().min(1);
+const text = z.string().refine(value => value.trim().length > 0);
 const integer = z.string().regex(/^[1-9]\d*$/).transform(Number).pipe(z.int().positive());
 const frame = z.string().regex(/^\d+\/24s$/).transform(t => Number(t.split("/")[0])).pipe(z.int());
 const clip = z.strictObject({ name: text, ref: text, start: frame, offset: frame, duration: frame });
@@ -32,7 +32,8 @@ function exportFields(xml) {
   if (typeof xml !== "string" || /<!ENTITY|<!DOCTYPE(?! fcpxml>)/i.test(xml)
     || XMLValidator.validate(xml) !== true) return {};
   const parser = new XMLParser({
-    ignoreAttributes: false, attributeNamePrefix: "", ignoreDeclaration: true,
+    ignoreAttributes: false, attributeNamePrefix: "", ignoreDeclaration: true, trimValues: false,
+    tagValueProcessor: (_, value) => value.trim(), // Ignore indentation while preserving attribute values.
     isArray: (_, path) => path.endsWith(".asset-clip"),
   });
   const parsed = document.safeParse(parser.parse(xml));
