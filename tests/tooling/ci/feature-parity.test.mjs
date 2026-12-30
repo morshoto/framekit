@@ -336,3 +336,20 @@ test('single-frame review rejects substituted pixels and composite storyboards',
   assert.equal(singleRedStoryboard([{ kind: 'shot' }, { kind: 'shot' }], [red]), false);
   assert.equal(singleRedStoryboard([{ kind: 'shot' }], [red, red]), false);
 });
+
+test('a separate public smoke pin never transfers candidate QA', async () => {
+  const { publicSmokeTarget } = await import('../../../scripts/release/feature-parity.mjs');
+  const sha256 = 'e'.repeat(64);
+  const manifest = { ...expected, publishedSha256: sha256 };
+  assert.deepEqual(publicSmokeTarget(expected), expected);
+  assert.throws(() => publicSmokeTarget({ ...expected, publishedSha256: 'unknown' }));
+  assert.deepEqual(publicSmokeTarget(manifest), { ...manifest, sha256 });
+  const published = structuredClone(observed);
+  published.sha256 = sha256;
+  published.authenticated = true;
+  for (const path of Object.values(published.paths)) path.sha256 = sha256;
+  const result = assessParity({ expected: manifest, observed, qa, published });
+  assert.deepEqual(result, { status: 'BLOCKED', differences: [
+    { field: 'published.sha256', expected: identity.sha256, observed: sha256 },
+  ] });
+});
