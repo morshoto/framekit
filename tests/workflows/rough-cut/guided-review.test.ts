@@ -1010,14 +1010,17 @@ test("guided status binds verified readback to the approved library and media", 
   const media = [{ source: "/clip.mov", sha256: digest }];
   const source = { sourceTransactionId: "headless-rough-cut:one", sourcePath: "/cut.fcpxml",
     sourceTarget: { kind: "artifact", artifactPath: "/cut.fcpxml" }, targetLibraryPath: "/fresh.fcpbundle" };
-  const status = (libraryPath: string | undefined, digests = media) => {
+  const status = (libraryPath: string | undefined, digests = media, reviewedPath?: string) => {
     const createdTarget = { kind: "editor.project", libraryId: "l", eventId: "e", projectId: "p", sequenceId: "s", libraryPath };
     return publishProgress({ ...source, jobId: "one", state: "verified", createdTarget, nextAction: "none",
+      ...(reviewedPath && { handoff: { automaticOpening: true, newLibrary: { path: reviewedPath } } }),
       result: { ...source, verified: true, createdTarget, sourceMediaIntegrity: { unchanged: true, digests },
         semanticReadback: { verified: true, expectedDigest: digest, observedDigest: digest, checked: FINAL_CUT_PUBLISH_READBACK_CHECKS } },
-    } as any, "one", { sourceMediaDigests: media } as any);
+    } as any, "one", { sourceMediaDigests: media, delivery: { mode: "automatic", targetLibraryPath: source.targetLibraryPath } } as any);
   };
   assert.equal((status(source.targetLibraryPath) as any).nativeVerified, true);
+  assert.throws(() => status("/other.fcpbundle", media, "/other.fcpbundle"), /PROOF_INVALID/);
+  assert.equal((status("file:///fresh.fcpbundle", media, source.targetLibraryPath) as any).nativeVerified, true);
   for (const path of [undefined, "", " ", "/other.fcpbundle"]) {
     assert.throws(() => status(path), /PROOF_INVALID/);
   }
