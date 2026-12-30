@@ -11,6 +11,10 @@ for (const fixture of ["micro", "silent-680"]) {
       const oracle = expected(fixture, operation).timeline;
       checkSilentReadback(trial, oracle);
       for (const corrupt of [
+        t => { t.fixtureId = fixture === "micro" ? "silent-680" : "micro"; },
+        t => { t.operation = operation === "marker" ? "trim-one-frame" : "marker"; },
+        t => delete t.fixtureId,
+        t => delete t.operation,
         t => t.observed.reverse(),
         t => t.observed[0].sourceIn++,
         t => t.observed.at(-1).endFrame++,
