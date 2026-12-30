@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod/v4";
+import { suggestMotionWindow } from "@framekit/headless-renderer";
 import { reviewFields } from "./tools/frame-review-guidance.js";
 import { revisionValueSchema } from "./revision-schema.js";
 import { isDeepStrictEqual } from "node:util";
@@ -680,11 +681,10 @@ export class FrameReviews {
       if (item.decision !== "insufficient_context" && item.decision !== "selected") return [];
       if (item.decision === "selected" && confirmed.has(item.frameId)) return [];
       const frame = batch ? observations.find(row => row.frameId === item.frameId)! : reviewed[index]!;
-      const radiusSeconds = item.decision === "selected" && reviewRadius > 0 ? reviewRadius : 0.5;
-      // At the playback limit, a seek inside a frame can add an extra
-      // presentation when the decoder rounds both boundaries outward.
-      const anchor = frame.start * Number(frame.timebase.value) / Number(frame.timebase.timescale);
-      const centerSeconds = radiusSeconds === 1 ? anchor : item.targetSeconds ?? anchor;
+      const tick = Number(frame.timebase.value) / Number(frame.timebase.timescale);
+      const anchor = frame.start * tick;
+      const { centerSeconds, radiusSeconds } = suggestMotionWindow(anchor, (frame.end - frame.start) * tick,
+        item.targetSeconds ?? anchor, item.decision === "selected" && reviewRadius > 0 ? reviewRadius : 0.5);
       return [{ id: item.id, requires: "rough-cut.plan.sourceMotion", tool: "rough-cut.plan", arguments: { projectId, sourceMotion: {
         expectedRevision: revision, mediaId: frame.mediaId, centerSeconds, radiusSeconds,
       } } }];

@@ -948,7 +948,7 @@ test("motion requests budget remaining duration after confirmed playback", async
   assert.deepEqual(timed.shots.map(({ range }: any) => [range.start, range.end]), [[2.5, 3.5], [6, 8]]);
 });
 
-for (const [rate, targetSeconds] of [["30000/1001", 3], ["240", 3], ["10", 1.98]] as const) {
+for (const [rate, targetSeconds, expectedFrames] of [["30000/1001", 3, 58], ["240", 3, 240], ["10", 1.98, 20]] as const) {
   test(`motion budget fits decoded playback limits at ${rate} fps`, async t => {
     const { call, dir } = await freshSession(t);
     const file = join(dir, "cadence.mp4");
@@ -972,7 +972,7 @@ for (const [rate, targetSeconds] of [["30000/1001", 3], ["240", 3], ["10", 1.98]
     const { stdout } = await promisify(execFile)("ffmpeg", ["-v", "error", "-i",
       join(dir, "state", "visual-reviews", motion.playback.localFile), "-vf", "scale=1:1",
       "-pix_fmt", "rgb24", "-fps_mode", "passthrough", "-f", "rawvideo", "-"], { encoding: "buffer" });
-    assert.ok(stdout.length > 0 && stdout.length <= 240 * 3);
+    assert.equal(stdout.length, expectedFrames * 3);
     for (let i = 0; i < stdout.length; i += 3) assert.ok(stdout[i]! > 200);
     const timed = await review({ batchId: sparse.batchId, replan: true,
       timing: [{ frameId: frame.id, playbackId: motion.playback.id, confirmed: true }] });
