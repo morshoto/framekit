@@ -174,6 +174,10 @@ test("reserve playback time for later required actions during pruning", () => {
   assert.deepEqual(first.shots.map(shot => shot.range.end - shot.range.start), [1, 3]);
   const limited = planVisualReview(inputs, revision, actions, undefined, { targetSeconds: 2, maxShots: 1 });
   assert.deepEqual(limited.plan.shots.map(shot => shot.range.end - shot.range.start), [2]);
+  // A shorter ending changes the minimum budget but cannot form a
+  // four-second cut with either available opening.
+  scenes.scenes.push({ id: "quick", label: "finish", start: 80, end: 81, confidence: .99 });
+  assert.deepEqual(plan().shots, first.shots);
   scenes.scenes.reverse();
   assert.deepEqual(plan().shots, first.shots);
 });
