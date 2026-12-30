@@ -269,6 +269,14 @@ export interface PersistedPublishJob {
 
 class ImportTargetMismatch extends Error {}
 
+// An ambiguous catalog can reject the lookup without returning a binding.
+function rethrowCatalogMismatch(error: unknown): void {
+  if (error instanceof ImportTargetMismatch) throw error;
+  if (error instanceof Error && error.message.startsWith("FINAL_CUT_PUBLISH_TARGET_MISMATCH:")) {
+    throw new ImportTargetMismatch(error.message, { cause: error });
+  }
+}
+
 class ImportOwnershipLost extends Error {
   constructor() { super("FINAL_CUT_IMPORT_BLOCKED: automatic import ownership or staged artifact changed"); }
 }
@@ -1372,9 +1380,15 @@ export class FinalCutProjectPublisher {
       throw new Error("FINAL_CUT_PUBLISH_READBACK_UNAVAILABLE: headed canonical timeline readback is not configured");
     }
     const assertCatalog = async (phase: string) => {
-      const current = await this.targetBinding!(targetBinding.libraryPath, identity);
+      let current: FinalCutProjectPublishTargetBinding;
+      try {
+        current = await this.targetBinding!(targetBinding.libraryPath, identity);
+      } catch (error) {
+        rethrowCatalogMismatch(error);
+        throw error;
+      }
       if (!isDeepStrictEqual(current, targetBinding)) {
-        throw new Error(`FINAL_CUT_PUBLISH_TARGET_MISMATCH: catalog binding changed ${phase}`);
+        throw new ImportTargetMismatch(`FINAL_CUT_PUBLISH_TARGET_MISMATCH: catalog binding changed ${phase}`);
       }
     };
     const assertActiveTarget = async (phase: string): Promise<void> => {
@@ -1695,11 +1709,7 @@ async function waitForImportedProject(
       }
     } catch (error) {
       // A different target is positive evidence of a mismatch, even if a later poll would match.
-      if (error instanceof ImportTargetMismatch) throw error;
-      // Library inspection reports ambiguous matches without returning a binding.
-      if (error instanceof Error && error.message.startsWith("FINAL_CUT_PUBLISH_TARGET_MISMATCH:")) {
-        throw new ImportTargetMismatch(error.message, { cause: error });
-      }
+      rethrowCatalogMismatch(error);
       lastError = error;
     }
     if (Date.now() >= deadline) break;
