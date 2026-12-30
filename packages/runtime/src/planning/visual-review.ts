@@ -51,13 +51,6 @@ export function chooseTakes(actions: string[], candidates: VisualTake[], policy:
     throw new Error("INVALID_VISUAL_REVIEW: expected a positive shot limit");
   }
   const target = policy.targetSeconds;
-  const deviation = (s: Sequence) => target === undefined ? 0 : Math.abs(s.duration - target);
-  const compare = (a: Sequence, b: Sequence) => b.required - a.required
-    || a.uncertain - b.uncertain
-    || deviation(a) - deviation(b)
-    || b.shots.length - a.shots.length
-    || b.confidence - a.confidence
-    || b.joins - a.joins;
   const width = 64;
   let beam: Sequence[] = [{ shots: [], joins: 0, required: 0, uncertain: 0, duration: 0, confidence: 0 }];
   // Reserve required takes before considering cutaways. Start with the fewest
@@ -65,7 +58,30 @@ export function chooseTakes(actions: string[], candidates: VisualTake[], policy:
   const groups = actions.map((action, position) => ({ position, required: !policy.optionalActions?.some(label => label.toLowerCase() === action.toLowerCase()),
     options: candidates.filter(c => c.action.toLowerCase() === action.toLowerCase()) }));
   groups.sort((a, b) => Number(b.required) - Number(a.required) || a.options.length - b.options.length);
-  for (const { position, required, options } of groups) {
+  // Reserve the shortest whole take for each later required action with
+  // evidence. This estimate only ranks partial cuts and never extends a shot.
+  const budget = groups.map(() => ({ seconds: 0, count: 0 }));
+  for (let i = groups.length - 2; i >= 0; i--) {
+    const { required, options } = groups[i + 1]!;
+    const later = budget[i + 1]!;
+    budget[i] = target !== undefined && required && options.length
+      ? { seconds: later.seconds + options.reduce((min, take) => Math.min(min, seconds(take)), Infinity),
+        count: later.count + 1 }
+      : later;
+  }
+  for (const [i, { position, required, options }] of groups.entries()) {
+    const { seconds: reservedSeconds, count: remainingRequired } = budget[i]!;
+    const deviation = (s: Sequence) => {
+      if (target === undefined) return 0;
+      const fits = s.shots.length + remainingRequired <= (policy.maxShots ?? Infinity);
+      return Math.abs(s.duration + (fits ? reservedSeconds : 0) - target);
+    };
+    const compare = (a: Sequence, b: Sequence) => b.required - a.required
+      || a.uncertain - b.uncertain
+      || deviation(a) - deviation(b)
+      || b.shots.length - a.shots.length
+      || b.confidence - a.confidence
+      || b.joins - a.joins;
     const next = [...beam];
     for (const prior of beam) {
       if (prior.shots.length >= (policy.maxShots ?? Infinity)) continue;
