@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { digest } from '../../../adapters/final-cut/typescript/src/delivery-journal.ts';
 import { makeReceiver } from './receiver.mjs';
+import { pollReceiver } from './receiver-poll.mjs';
 import { makeReceiverStore } from './receiver-store.mjs';
 import { scope } from './decision.mjs';
 
@@ -54,7 +55,11 @@ export async function boundRecoveryTrial(worker, original, fault, mode = 'servic
   const command = (op, id = requested) => execFileSync(worker, [mode, op, id, fault],
     { cwd: root, stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', timeout: 10000 }).trim();
   try {
-    const store = fenced ? makeReceiverStore(join(root, 'receiver.db'), approved, original) : undefined;
+    const receiverPath = join(root, 'receiver.db');
+    const store = fenced ? makeReceiverStore(receiverPath, approved, original) : undefined;
+    const polls = [];
+    const poll = sample => { if (store) polls.push(pollReceiver(receiverPath, original, sample)); };
+    poll(1);
     const receiver = store ?? makeReceiver(original.destination, original.revision);
     writeFileSync(queue, '');
     if (durable) assert.equal(command('approve', approved), 'approved');
@@ -138,6 +143,7 @@ export async function boundRecoveryTrial(worker, original, fault, mode = 'servic
       store.revoke();
       store.dispatch(null, 'unrelated');
     }
+    poll(2);
     const observation = command('inspect');
     const foreignObservation = command('inspect', key({ ...original, observer: 'another-client' }));
     const retry = durable ? command('run') : 'unavailable';
@@ -146,6 +152,7 @@ export async function boundRecoveryTrial(worker, original, fault, mode = 'servic
       receiver.focusSave();
       receiver.apply('return', 'legacy');
     }
+    poll(3);
     const stage = command('inspect');
     const { trace: evidence, targetRevision, rejected } = receiver.observe();
     const warnings = ['simulation-only'];
@@ -157,7 +164,7 @@ export async function boundRecoveryTrial(worker, original, fault, mode = 'servic
       route, mode, fault, job: original.job, attempt: original.attempt, build: original.build,
       target: original.destination, binding: approved, stage, observation, retry, beforeReconnect,
       sends: events().length, effects: effects(), unrelatedIntact: receiver.observe().unrelatedIntact,
-      evidence, targetRevision, rejected, foreignObservation, warnings, interventions: 0,
+      ...(store ? { polls } : {}), evidence, targetRevision, rejected, foreignObservation, warnings, interventions: 0,
       trace: ['approved', claim, ...barriers, ...Array(queued).fill('provider-queued'),
         ...(lateRevocation ? ['revoked'] : []), 'reconnect', observation,
         retry, ...events().slice(queued).map(() => 'provider-queued')],
