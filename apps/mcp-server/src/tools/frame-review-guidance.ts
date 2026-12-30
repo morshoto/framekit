@@ -5,7 +5,7 @@ export const reviewFields = {
   expectedRevision: "Copy the full timeline.revision object (id, sequence, timestamp) from headless.project.inspect for this project.",
   mediaId: "Use the registered video resource.id returned by headless.media.register in this project. For multiple sources use the first ID as mediaId, the rest as additionalMediaIds with indexOnly=true. Reuse the index for positions on one source at a time.",
   actions: "Supply a nonempty array of requested action labels in order. Report missingActions from the plan without inventing matches.",
-  targetSeconds: "Use a nonnegative number in seconds from the first video frame. Repeat the original seek on submission.",
+  targetSeconds: "Use a nonnegative number in seconds from the first video frame. For a single observation or cursor, repeat the original seek in frameReview.targetSeconds.",
   observation: "Copy pageId, sourceDigest, frameId (frame.id), start and end as issued. Bounds are half-open integer ticks, not seconds. Use kind unknown with confidence null and no label when unsure, or kind interpretation with a label and numeric confidence from 0 to 1.",
 };
 

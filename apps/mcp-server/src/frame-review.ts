@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod/v4";
+import { suggestMotionWindow } from "@framekit/headless-renderer";
 import { reviewFields } from "./tools/frame-review-guidance.js";
 import { revisionValueSchema } from "./revision-schema.js";
 import { isDeepStrictEqual } from "node:util";
@@ -23,6 +24,7 @@ export const observationDiagnosticsSchema = z.object({
     nextAction: z.enum(Object.values(observationActions)), relatedCandidateIds: z.array(digest).max(1),
   }).strict()).min(1).max(12),
 }).strict();
+const batchSeekGuide = "For batches, keep each original seek in observations[].targetSeconds when present and omit frameReview.targetSeconds.";
 const conflicts = [
   ["cursor", "observation"], ["cursor", "replan"], ["observation", "replan"],
   ["indexOnly", "targetSeconds"], ["indexOnly", "observation"], ["indexOnly", "replan"],
@@ -73,7 +75,7 @@ export const frameReviewSchema = z.object({
   observations: z.array(observation({ ...bounds, pageId: digest, frameId: digest, sourceDigest: z.string().regex(/^[a-f0-9]{64}$/),
     mediaId: z.string().min(1).max(256).optional(),
     targetSeconds: z.number().finite().nonnegative().optional() })).min(1).max(12).optional()
-    .describe("Submit 1–12 issued frames. Copy each original seek.targetSeconds for direct seeks. Returns batchId and one decision per item."),
+    .describe("Submit 1–12 issued frames. " + batchSeekGuide + " Returns batchId and one decision per item."),
   batchId: digest.optional().describe("With replan=true, resume this batch for the same media and revision, including after restart."),
   maxShots: z.number().int().min(1).max(12).optional().describe("Optional shot limit for batch submission or replay."),
   observation: observation(bounds).optional().describe(reviewFields.observation + " Do not use the containing measurement interval."),
@@ -84,7 +86,8 @@ export const frameReviewSchema = z.object({
 }).strict().superRefine((input, context) => {
   for (const [first, second] of conflicts) {
     if (input[first] !== undefined && input[second] !== undefined) {
-      context.addIssue({ code: "custom", path: [first], message: `omit ${second} or send it separately` });
+      context.addIssue({ code: "custom", path: [first], message: first === "observations" && second === "targetSeconds"
+        ? batchSeekGuide : `omit ${second} or send it separately` });
     }
   }
   for (const [field, alternatives] of requirements) {
@@ -163,7 +166,7 @@ function observationFields(pageId: string, sourceDigest: string, frame: { id: st
   return { pageId, sourceDigest, frameId: frame.id, start: frame.start, end: frame.end };
 }
 
-export const submissionGuide = "Every frameReview requires expectedRevision, mediaId and actions. Use observations for one batch from one source. Use single observation submissions from the start for cumulative plans across batches or multiple sources, then replan with the same scopeMediaIds. Copy observationFields and add kind and confidence (plus label for interpretations). For single observation move targetSeconds to frameReview. Read observationTrace as recommendations. Confirm timing only after checking the entire matching sourceMotion playback.";
+export const submissionGuide = "Every frameReview requires expectedRevision, mediaId and actions. Use observations for one batch from one source. " + batchSeekGuide + " Use single observation submissions from the start for cumulative plans across batches or multiple sources, then replan with the same scopeMediaIds. Copy observationFields and add kind and confidence (plus label for interpretations). For single observation move targetSeconds to frameReview. Read observationTrace as recommendations. Confirm timing only after checking the entire matching sourceMotion playback.";
 
 // Keep each original request usable on its own. Never truncate a source list to fit a batch.
 export function groupedReview<T extends { mediaId: string; compactReview?: ReturnType<typeof reviewRequest>["compactReview"] }>(
@@ -663,19 +666,32 @@ export class FrameReviews {
       annotated.add(choice.id);
       return { ...choice, origin: "agent" };
     });
-    const surroundingReview = decisions.flatMap((item, index) => {
-      if (item.decision !== "insufficient_context" && item.decision !== "selected") return [];
-      const frame = batch ? observations.find(row => row.frameId === item.frameId)! : reviewed[index]!;
-      const centerSeconds = item.targetSeconds ?? frame.start * Number(frame.timebase.value) / Number(frame.timebase.timescale);
-      return [{ id: item.id, requires: "rough-cut.plan.sourceMotion", tool: "rough-cut.plan", arguments: { projectId, sourceMotion: {
-        expectedRevision: revision, mediaId: frame.mediaId, centerSeconds, radiusSeconds: 0.5,
-      } } }];
-    });
     const actionCoverage = selected?.report.actionCoverage ?? describeActionCoverage(actions,
       shots.map(({ observation }) => ({ ...observation, action: observation.label, uncertain: true })),
       (batch?.takes ?? candidates).map(({ observation }) => ({ action: observation.label })));
     const missing = actionCoverage.filter(row => row.status === "missing" || (row.status === "ambiguous" && !row.shotOrder))
       .map(row => row.action);
+    // Suggested windows never extend a shot. Reserve time for missing actions
+    // until the shot limit is reached and count only confirmed selections.
+    const confirmed = new Set(windows.map(window => window.frameId));
+    const timed = shots.filter(shot => confirmed.has(shot.observation.frameId));
+    const remaining = shots.length - timed.length;
+    const confirmedSeconds = timed.reduce((sum, { range }) => sum + (range.end - range.start), 0);
+    const atLimit = shots.length === selected?.report.policy.maxShots;
+    const reviewRadius = policy?.targetSeconds && remaining && (!missing.length || atLimit)
+      ? Math.min(1, (policy.targetSeconds - confirmedSeconds) / (2 * remaining)) : 0.5;
+    const surroundingReview = decisions.flatMap((item, index) => {
+      if (item.decision !== "insufficient_context" && item.decision !== "selected") return [];
+      if (item.decision === "selected" && confirmed.has(item.frameId)) return [];
+      const frame = batch ? observations.find(row => row.frameId === item.frameId)! : reviewed[index]!;
+      const tick = Number(frame.timebase.value) / Number(frame.timebase.timescale);
+      const anchor = frame.start * tick;
+      const { centerSeconds, radiusSeconds } = suggestMotionWindow(anchor, (frame.end - frame.start) * tick,
+        item.targetSeconds ?? anchor, item.decision === "selected" && reviewRadius > 0 ? reviewRadius : 0.5);
+      return [{ id: item.id, requires: "rough-cut.plan.sourceMotion", tool: "rough-cut.plan", arguments: { projectId, sourceMotion: {
+        expectedRevision: revision, mediaId: frame.mediaId, centerSeconds, radiusSeconds,
+      } } }];
+    });
     const reviewPolicy = input.maxShots === undefined ? policy : { ...policy, maxShots: input.maxShots };
     const contextReview = missing.length ? { actions: missing,
       ...reviewRequest({ projectId, expectedRevision: revision, mediaId: input.mediaId }, actions, reviewPolicy,
@@ -691,7 +707,7 @@ export class FrameReviews {
     }
     const guidance = [];
     if (contextReview) guidance.push("Use contextReview to investigate missing or ambiguous actions. Report gaps and respect optional and excluded labels.");
-    if (shots.some(shot => !windows.some(window => window.frameId === shot.observation.frameId))) {
+    if (remaining) {
       const scope = batch ? "batchId" : "scopeMediaIds covering the reviewed sources";
       guidance.push("Stills do not establish pacing. Watch each matching sourceMotion interval in full. "
         + "Use surroundingReview where available. Replan with " + scope + " and timing only for confirmed intervals.");
