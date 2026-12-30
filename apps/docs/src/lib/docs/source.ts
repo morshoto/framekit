@@ -30,7 +30,7 @@ const pages: Page[] = [
   } },
   { slug: 'headless-editing', section: 'guides', order: 1, translations: {
     en: { title: 'Headless Editing', description: 'First rough cut with sample media, a reviewed timeline and a playable MP4.', status: 'ready' },
-    ja: { title: 'ヘッドレス編集', description: '初めてのラフカットで、サンプルの順序を決めて MP4 を確認します。', status: 'ready', translatedFrom: 'c96ac5e3a83092c20e3e24bcdabdd01a50659b6c53ad63452ba91854665d67fa' },
+    ja: { title: 'ヘッドレス編集', description: '初めてのラフカットで、サンプルの順序を決めて MP4 を確認します。', status: 'ready', translatedFrom: '5b366a3dc1dcfc7f60ddef299c53bd06df4d670aa4a7b0781530313c58690a09' },
   } },
   { slug: 'final-cut-pro', section: 'guides', order: 2, translations: {
     en: { title: 'Final Cut Pro', description: 'Final Cut Pro handoff, manual FCPXML import and native capability limits.', status: 'ready' },
