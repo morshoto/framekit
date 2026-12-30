@@ -356,6 +356,19 @@ test("v2 rejects incomplete or mismatched evidence and stale batch retries", () 
   assert.equal(result.replayedBatches, 2);
 });
 
+test("v2 retains changed seek targets on repeated batch receipts", () => {
+  const good = transcripts.positive[0];
+  const receipt = JSON.parse(good.r.content[0].text);
+  const request = { observations: [good.args.frameReview.observation] };
+  const batch = { ...receipt, batchId: "same" };
+  const first = call(0, request, batch);
+  const changed = call(1, { ...request, targetSeconds: 100 }, batch);
+  const result = measureBlindRunV2([first, first, changed]);
+  assert.equal(result.submitted, 2);
+  assert.equal(result.explained, 1);
+  assert.equal(result.targets.explanations, false);
+});
+
 test("v2 never assigns an image latency to a missing first dispatch clock", () => {
   const unknown = { name: "rough-cut.plan", args: {}, cancelled: true };
   const result = measureBlindRunV2([unknown, call(15, {}, {}, 1)]);
