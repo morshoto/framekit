@@ -122,3 +122,19 @@ for (const [field, change] of [
   assert.equal(compare(a, candidate), "BLOCKED_EVIDENCE");
   assert.equal(diffPair([candidate, a]), "BLOCKED_EVIDENCE");
 });
+
+test("missing fixture slots cannot confirm recapture or a build label change", () => {
+  for (const label of ["A", "B"]) {
+    const candidate = inventory(label);
+    delete candidate.fixtures[1];
+    assert.equal(compare(a, candidate), "BLOCKED_EVIDENCE");
+    assert.equal(compare(candidate, a), "BLOCKED_EVIDENCE");
+    assert.equal(diffPair([a, candidate]), "BLOCKED_EVIDENCE");
+  }
+});
+
+test("unrecognized inventory claims cannot pass as unchanged toy evidence", () => {
+  const candidate = { ...a, canonical: true };
+  assert.equal(compare(a, candidate), "BLOCKED_EVIDENCE");
+  assert.equal(diffPair([candidate, a]), "BLOCKED_EVIDENCE");
+});
