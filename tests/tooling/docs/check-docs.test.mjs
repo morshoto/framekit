@@ -198,6 +198,10 @@ for (const file of ["README.md", "README.ja.md"]) {
   test(`${file} shows the source, result and approval prompt before setup`, async () => {
     const text = await readFile(file, "utf8");
     const intro = text.split("codex plugin marketplace add")[0];
+    const study = intro.indexOf("](./.github/media/open-with-the-pour.webp)");
+    const example = intro.indexOf("<details>");
+    assert.ok(study >= 0 && study < example, "show the film before the expandable walkthrough");
+    assert.match(intro.slice(0, example), /Shokuiku Cuisine.*creativecommons\.org\/licenses\/by\/3\.0/);
     assert.match(intro, /commons\.wikimedia\.org\/wiki\/File:Sample_Flash_Animation\.webm/);
     assert.match(intro, /!\[[^\]]+\]\(\.\/apps\/docs\/public\/images\/first-video-cc0-output\.png\)/);
     assert.match(intro, /\/images\/first-video-cc0-output\.mp4/);
