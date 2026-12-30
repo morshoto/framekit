@@ -1,0 +1,29 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { simulate } from "./team-d/recovery.mjs";
+import { expected } from "./team-e/oracle.mjs";
+import { checkSilentReadback } from "./joint-readback.mjs";
+
+for (const fixture of ["micro", "silent-680"]) {
+  for (const operation of ["marker", "trim"]) {
+    test(`${fixture} ${operation} reopened toy rows agree with the independent timeline oracle`, () => {
+      const trial = simulate(fixture, operation === "trim" ? "trim-one-frame" : operation, "none");
+      const oracle = expected(fixture, operation).timeline;
+      checkSilentReadback(trial, oracle);
+      for (const corrupt of [
+        t => t.observed.reverse(),
+        t => t.observed[0].sourceIn++,
+        t => t.observed.at(-1).endFrame++,
+        t => t.observed[0].marker = 7,
+        t => delete t.observed[0].sourceDigest,
+        t => t.siblingsAfter.unrelated = "changed",
+        t => t.originalAfter = "changed",
+        t => t.status = "restored",
+      ]) {
+        const copy = structuredClone(trial);
+        corrupt(copy);
+        assert.throws(() => checkSilentReadback(copy, oracle), assert.AssertionError);
+      }
+    });
+  }
+}
