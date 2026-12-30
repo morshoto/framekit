@@ -1,19 +1,19 @@
 import { execFile as execFileCallback } from "node:child_process";
 import { XMLParser } from "fast-xml-parser";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { chmodSync, closeSync, constants, createReadStream, fsyncSync, ftruncateSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { chmodSync, closeSync, constants, createReadStream, fsyncSync, ftruncateSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { access, lstat, mkdir, mkdtemp, open, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { isDeepStrictEqual, promisify } from "node:util";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
 import type { EditorLiveState, ProjectSnapshot } from "@framekit/runtime";
 import { FcpxmlDocumentAdapter } from "./fcpxml.js";
 import { verifyFinalCutPublishReadback, type FinalCutPublishReadbackEvidence } from "./publish-readback.js";
 import { NoActiveSequenceError, type FinalCutFcpxmlDelivery } from "./live.js";
 
-import { isVerifiedPublishJob, normalizePersistedPublishJob, reconcilePublishJob } from "./publisher-status.js";
+import { isVerifiedPublishJob, normalizeLibraryPath, normalizePersistedPublishJob, reconcilePublishJob } from "./publisher-status.js";
 export { isVerifiedPublishJob, readPersistedFinalCutPublishJobStatus, readPersistedPublishRecord } from "./publisher-status.js";
 
 const execFile = promisify(execFileCallback);
@@ -1804,19 +1804,6 @@ function withLibraryLocationImportOption(source: string, targetLibraryPath: stri
 
 function escapeXmlAttribute(value: string): string {
   return value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-}
-
-function normalizeLibraryPath(path: string): string {
-  try {
-    const resolved = resolve(path.startsWith("file:") ? fileURLToPath(path) : path);
-    try {
-      return realpathSync(resolved);
-    } catch {
-      return resolved;
-    }
-  } catch {
-    return resolve(path);
-  }
 }
 
 function clonePublishJob(job: FinalCutProjectPublishJob): FinalCutProjectPublishJob {
