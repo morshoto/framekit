@@ -38,8 +38,13 @@ export function compileWorker(t) {
 }
 
 export async function recoveryTrial(worker, route, fault, mode = 'service', change, { fenced = false } = {}) {
+  return boundRecoveryTrial(worker, firstLightII(route), fault, mode, change, fenced);
+}
+
+export async function boundRecoveryTrial(worker, original, fault, mode = 'service', change, fenced = false) {
+  const { route } = original;
+  assert.ok(['cli', 'ax'].includes(route));
   const root = mkdtempSync(join(tmpdir(), 'reconnect-'));
-  const original = firstLightII(route);
   const durable = mode !== 'in-process';
   const key = value => digest(JSON.stringify(value));
   const approved = key(original);
