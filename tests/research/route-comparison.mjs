@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { manifest } from "../../scripts/research/public-surface/library.mjs";
+import { simulate } from "../../scripts/research/prior-art/assembly.mjs";
+import { manifest, profiles } from "../../scripts/research/public-surface/library.mjs";
 import { compare } from "./observation/readback.mjs";
 import { boundRecoveryTrial } from "./same-account/client-loss.mjs";
 
@@ -13,6 +14,8 @@ export function bindProvider(run, xml) {
   assert.equal(run.revision, manifest.revision);
   const cli = run.route === "fcptool-simulation";
   if (cli) {
+    assert.equal(run.build, profiles.reported.build);
+    assert.equal(run.qualification, "simulation-only");
     assert.equal(run.ownership, "released");
     assert.equal(run.lastConfirmed, "open-requested");
     assert.equal(run.contents, "fixture-match");
@@ -21,6 +24,9 @@ export function bindProvider(run, xml) {
     assert.equal(exports[0].sha256, createHash("sha256").update(xml).digest("hex"));
   } else {
     assert.equal(run.route, "xml-free");
+    const reference = simulate("clean");
+    assert.equal(run.build, reference.build);
+    assert.deepEqual(run.identity, reference.identity);
     assert.equal(run.lastConfirmed, "verify-undo");
     assert.deepEqual(run.assembled, manifest.occurrences);
     assert.deepEqual(run.observed, manifest.occurrences);
