@@ -43,7 +43,10 @@ export function compareLinkedCut(xml: string, expectedUrl: string, reference: {
 }, active?: Target) {
   const { shots } = reference;
   check(XMLValidator.validate(xml) === true && !/<!ENTITY/i.test(xml), "xml");
-  const root = new XMLParser({ ignoreAttributes: false, processEntities: true }).parse(xml).fcpxml;
+  const root = new XMLParser({
+    ignoreAttributes: false, processEntities: true, trimValues: false,
+    tagValueProcessor: (_, value) => value.trim(), // Ignore indentation without trimming identity attributes.
+  }).parse(xml).fcpxml;
   const event = root?.library?.event;
   const project = event?.project;
   const name = project?.["@_name"];
