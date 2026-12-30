@@ -1,7 +1,8 @@
-import { constants } from "node:fs";
+import { constants, realpathSync } from "node:fs";
 import { lstat, open } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { FinalCutProjectPublishJob, FinalCutProjectPublishResult, FinalCutProjectPublishJobState, PersistedPublishJob } from "./publisher.js";
 
 export function normalizePersistedPublishJob(value: unknown, filename: string): PersistedPublishJob {
@@ -116,6 +117,19 @@ export async function readPersistedPublishRecord(directory: string, jobId: strin
   return record.job;
 }
 
+export function normalizeLibraryPath(path: string): string {
+  try {
+    const resolved = resolve(path.startsWith("file:") ? fileURLToPath(path) : path);
+    try {
+      return realpathSync(resolved);
+    } catch {
+      return resolved;
+    }
+  } catch {
+    return resolve(path);
+  }
+}
+
 export function isVerifiedPublishJob(value: unknown, jobId: string): value is FinalCutProjectPublishJob {
   if (!value || typeof value !== "object") return false;
   const job = value as FinalCutProjectPublishJob;
@@ -128,6 +142,11 @@ export function isVerifiedPublishJob(value: unknown, jobId: string): value is Fi
         && !job.result.targetLibraryPath.trim()))
     && hasStableNativeTargetIds(job.createdTarget)
     && hasStableNativeTargetIds(job.result.createdTarget)
+    && (job.targetLibraryPath === undefined
+      || (typeof job.targetLibraryPath === "string" && isAbsolute(job.targetLibraryPath)
+        && typeof job.createdTarget.libraryPath === "string" && !!job.createdTarget.libraryPath.trim()
+        && (job.targetLibraryPath === job.createdTarget.libraryPath
+          || normalizeLibraryPath(job.targetLibraryPath) === normalizeLibraryPath(job.createdTarget.libraryPath))))
     && sameTargetBinding(job.createdTarget, job.result.createdTarget)
     && (job.observedTarget === undefined || sameTargetBinding(job.observedTarget, job.result.createdTarget));
 }
