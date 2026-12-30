@@ -6,24 +6,31 @@ import { z } from "zod/v4";
 const text = z.string().refine(value => value.trim().length > 0);
 const integer = z.string().regex(/^[1-9]\d*$/).transform(Number).pipe(z.int().positive());
 const frame = z.string().regex(/^\d+\/24s$/).transform(t => Number(t.split("/")[0])).pipe(z.int());
-const clip = z.strictObject({ name: text, ref: text, start: frame, offset: frame, duration: frame });
-const asset = z.strictObject({
+// Validate attributes and children in separate namespaces before flattening.
+// "@" cannot be an XML element name, even in an otherwise valid document.
+function element(attributes, children = {}) {
+  return z.strictObject({ "@": z.strictObject(attributes), ...children })
+    .transform(({ "@": values, ...nested }) => ({ ...values, ...nested }));
+}
+
+const clip = element({ name: text, ref: text, start: frame, offset: frame, duration: frame });
+const asset = element({
   id: text, name: text, start: z.literal("0s"), duration: frame, hasVideo: z.literal("1"),
   format: text, hasAudio: z.enum(["0", "1"]).optional(),
-  "media-rep": z.strictObject({ kind: z.literal("original-media"), src: text }),
+}, {
+  "media-rep": element({ kind: z.literal("original-media"), src: text }),
 });
-const format = z.strictObject({
+const format = element({
   id: text, width: integer, height: integer,
   frameDuration: z.string().regex(/^1\/[1-9]\d*s$/).transform(t => Number(t.slice(2, -1))).pipe(z.int()),
 });
-const sequence = z.strictObject({
-  format: text, duration: frame,
+const sequence = element({ format: text, duration: frame }, {
   spine: z.strictObject({ "asset-clip": z.array(clip).min(1) }),
 });
-const project = z.strictObject({ name: text, sequence });
-const library = z.strictObject({ location: text, event: z.strictObject({ name: text, project }) });
+const project = element({ name: text }, { sequence });
+const library = element({ location: text }, { event: element({ name: text }, { project }) });
 const document = z.strictObject({
-  fcpxml: z.strictObject({ version: z.literal("1.15"), resources: z.strictObject({ format, asset }), library }),
+  fcpxml: element({ version: z.literal("1.15") }, { resources: z.strictObject({ format, asset }), library }),
 });
 
 // Deliberately restricted to the independently authored silent-680 interchange
@@ -32,7 +39,8 @@ function exportFields(xml) {
   if (typeof xml !== "string" || /<!ENTITY|<!DOCTYPE(?! fcpxml>)/i.test(xml)
     || XMLValidator.validate(xml) !== true) return {};
   const parser = new XMLParser({
-    ignoreAttributes: false, attributeNamePrefix: "", ignoreDeclaration: true, trimValues: false,
+    ignoreAttributes: false, attributeNamePrefix: "", attributesGroupName: "@",
+    ignoreDeclaration: true, trimValues: false,
     tagValueProcessor: (_, value) => value.trim(), // Ignore indentation while preserving attribute values.
     isArray: (_, path) => path.endsWith(".asset-clip"),
   });
