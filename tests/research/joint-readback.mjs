@@ -11,6 +11,10 @@ function frames(time) {
 // records a marker's absolute frame on the owning occurrence, without its name.
 export function checkSilentReadback(trial, { project, resources, sequence }) {
   assert.equal(trial.status, "verified-toy");
+  const fingerprint = /^[a-f0-9]{64}$/;
+  assert.match(trial.baselineRevision, fingerprint);
+  assert.match(trial.siblingsBefore?.adjacent, fingerprint);
+  assert.match(trial.siblingsBefore?.unrelated, fingerprint);
   assert.equal(trial.originalAfter, trial.baselineRevision);
   assert.deepEqual(trial.siblingsAfter, trial.siblingsBefore);
   assert.deepEqual(trial.cloneSiblings, trial.siblingsBefore);
