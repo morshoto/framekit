@@ -41,7 +41,7 @@ function exportFields(xml) {
   const { project } = library.event;
   const clips = project.sequence.spine["asset-clip"];
   if (project.sequence.format !== format.id || asset.format !== format.id || asset.id === format.id
-    || clips.some(c => c.ref !== asset.id)) return {};
+    || clips.some(c => c.ref !== asset.id || c.duration === 0 || c.start > asset.duration - c.duration)) return {};
   return {
     destination: library.location, event: library.event.name, project: project.name,
     source: asset["media-rep"].src, width: format.width, height: format.height, fps: format.frameDuration,
@@ -69,6 +69,11 @@ function normalize(row) {
   }
 }
 
+const observationBinding = z.object({
+  route: z.enum(["closed-cli", "gui-xml", "extension", "ax", "share", "pasteboard", "synthetic-witness"]),
+  operation: text, attempt: text, sample: z.int().positive(),
+});
+
 export function compare(expected, binding, row) {
   const { destination, event, project, sequence, revision, source, occurrences, width, height,
     fps, frames, audio, offline, unrelated } = expected;
@@ -78,10 +83,9 @@ export function compare(expected, binding, row) {
     sourceIn: occurrences.map(c => c.source[0]), sourceOut: occurrences.map(c => c.source[1]),
     offsets: occurrences.map(c => c.timeline[0]),
   };
-  const bound = text.safeParse(binding.operation).success && text.safeParse(binding.attempt).success
-    && Number.isSafeInteger(binding.sample) && binding.sample > 0;
+  const bound = observationBinding.safeParse(binding).success;
   const freshness = !bound || !row ? "unknown"
-    : ["operation", "attempt", "sample"].every(k => row[k] === binding[k]) ? "match" : "mismatch";
+    : Object.keys(observationBinding.shape).every(k => row[k] === binding[k]) ? "match" : "mismatch";
   const values = freshness === "match" ? normalize(row) : {};
   const observed = {};
   const fields = {};
@@ -100,8 +104,11 @@ export function compare(expected, binding, row) {
 // ambiguous samples cannot demonstrate zero effects or exclude later writers.
 export function history(before, after, binding, rows) {
   return [-1, 0, 1].map(delta => {
+    if (!observationBinding.safeParse(binding).success || !Array.isArray(rows)) {
+      return compare(delta < 0 ? before : after, binding, null);
+    }
     const sample = binding.sample + delta;
-    const matches = rows.filter(row => row.route === binding.route && row.sample === sample);
+    const matches = rows.filter(row => row?.route === binding.route && row.sample === sample);
     return compare(delta < 0 ? before : after, { ...binding, sample }, matches.length === 1 ? matches[0] : null);
   });
 }
