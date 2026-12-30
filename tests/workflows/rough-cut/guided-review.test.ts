@@ -912,7 +912,7 @@ test("motion requests budget remaining duration after confirmed playback", async
   const { review, call, dir } = await fresh(t);
   const actions = ["pour", "serve"];
   const policy = { targetSeconds: 3 };
-  const { results, sourceDigest } = await review({ positions: [{ targetSeconds: 3 }, { targetSeconds: 7 }] });
+  const { results, sourceDigest } = await review({ positions: [{ targetSeconds: 3 }, { targetSeconds: 7.05 }] });
   const observations = results.map(({ pageId, id, start, end, seek }: any, index: number) => ({
     pageId, frameId: id, start, end, targetSeconds: seek.targetSeconds, sourceDigest,
     kind: "interpretation", label: actions[index], confidence: 0.9,
@@ -939,6 +939,7 @@ test("motion requests budget remaining duration after confirmed playback", async
   assert.ok(Math.abs(partial.reviewedDurationSeconds - 1.1) < 1e-8);
   const next = partial.surroundingReview.find((row: any) => row.id === partial.decisions[1].id);
   assert.equal(next.arguments.sourceMotion.radiusSeconds, 1);
+  assert.equal(next.arguments.sourceMotion.centerSeconds, 7);
   const serve = await confirm(next, observations[1].frameId, 20);
   const timed = await review({ ...resume, timing: [pour, serve] });
   assert.equal(timed.durationMet, true);
