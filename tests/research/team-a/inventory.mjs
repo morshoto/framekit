@@ -69,6 +69,7 @@ function validObservation(row) {
 }
 
 function completeEvidence(x, oracle) {
+  if (!equal(Object.keys(x).sort(), Object.keys(oracle).sort())) return false;
   const fixedKeys = ["provenance", "baselineRevision", "evidence", "scopes",
     "operation", "unknowns", "crossBuildStability"];
   if (!fixedKeys.every(key => equal(x[key], oracle[key]))) return false;
@@ -87,8 +88,8 @@ function completeEvidence(x, oracle) {
       !Number.isInteger(schema.cookie) || !Number.isInteger(schema.userVersion)) return false;
 
   return Array.isArray(x.fixtures) && x.fixtures.length === oracle.fixtures.length &&
-    x.fixtures.every((fixture, i) => {
-      const reference = oracle.fixtures[i];
+    oracle.fixtures.every((reference, i) => {
+      const fixture = x.fixtures[i];
       if (!Array.isArray(fixture?.observed) || fixture.observed.length !== reference.expected.length) {
         return false;
       }
