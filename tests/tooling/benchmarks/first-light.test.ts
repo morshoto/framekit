@@ -397,3 +397,24 @@ for (const field of ["event", "project", "sequence"] as const) {
     }
   });
 }
+
+test("First Light III retains action counts and every unmapped output frame without granting a signature", () => {
+  const annotated = { ...key, actions: { tutorial: [shot(20, 100), shot(200, 80), shot(2500, 60), shot(3000, 20)] } };
+  const tutorial = cut(shot(0, 80), shot(80, 160), shot(241, 479), shot(2400, 576), shot(4798, 12), shot(4800, 10));
+  const report = compareTreatments(annotated, { ...controls, tutorial });
+  assert.deepEqual(report.failures, ["tutorial:incomplete-action", "tutorial:unmapped"]);
+  assert.equal(report.measurements.tutorial, undefined);
+  assert.deepEqual(report.coverage.tutorial, {
+    frames: 1317, unmappedFrames: 20, actions: { complete: 2, required: 4 },
+  });
+  assert.deepEqual(report.coverage.luxury, { frames: 864, unmappedFrames: 0, actions: null });
+  assert.equal(report.creativeAcceptance, "unassessed");
+});
+
+test("First Light III withholds coverage for different footage and invalid mappings", () => {
+  const report = compareTreatments(key, { ...controls,
+    luxury: { ...controls.luxury, sourceDigest: "b".repeat(64) }, social: cut(shot(7200, 360)),
+  });
+  assert.deepEqual(report.failures, ["luxury:source", "social:range"]);
+  assert.deepEqual(Object.keys(report.coverage), ["tutorial"]);
+});
