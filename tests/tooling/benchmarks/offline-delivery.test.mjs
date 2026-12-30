@@ -447,6 +447,31 @@ for (const route of ['cli', 'ax']) {
     }
   });
 
+  for (const [operation, sql, revision] of [
+    ['replace', "INSERT OR REPLACE INTO project VALUES (?, 'legacy')", 'legacy'],
+    ['delete', 'DELETE FROM project WHERE name = ?', null],
+  ]) {
+    test(route + ' receiver records outside ' + operation + ' and revokes pending dispatch', t => {
+      for (const unrelated of [false, true]) {
+        const { path, job, receiver } = receiverFixture(t, route);
+        const destination = unrelated ? 'unrelated' : job.destination;
+        const outside = new DatabaseSync(path);
+        try {
+          outside.exec('PRAGMA recursive_triggers = OFF');
+          outside.prepare(sql).run(destination);
+          assert.equal(outside.prepare('SELECT count(*) AS count FROM permit').get().count, 0);
+        } finally { outside.close(); }
+        const before = receiver.observe();
+        assert.deepEqual(before.trace, [{ kind: null, destination, revision, origin: 'external' }]);
+        assert.deepEqual(before.prior, before.trace);
+        assert.equal(before.targetRevision, unrelated ? 'original' : revision);
+        assert.equal(before.unrelatedIntact, !unrelated);
+        receiver.dispatch('permit');
+        assert.deepEqual(receiver.observe(), { ...before, rejected: 1 });
+      }
+    });
+  }
+
   test(route + ' restoring the receiver can erase revocation and hide a second effect', t => {
     const { path, job, receiver } = receiverFixture(t, route);
     const snapshot = readFileSync(path);
