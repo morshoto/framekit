@@ -1061,7 +1061,7 @@ test("timing discovery requires batch replay and one shot limit", async t => {
 });
 
 test("one compact index covers five registered sources with independent position bindings", async t => {
-  const { source, dir, call } = await fresh(t, "agent", false, "pour", 50);
+  const { source, dir, call, client } = await fresh(t, "agent", false, "pour", 50);
   const sources = [source];
   for (let i = 1; i < 5; i++) {
     const file = join(dir, i + ".mp4");
@@ -1077,6 +1077,14 @@ test("one compact index covers five registered sources with independent position
   const review = (input: Record<string, unknown>) => call("rough-cut.plan", { projectId,
     frameReview: { expectedRevision: plan.revision, actions: ["pour"], mediaId: ids[0], ...input } });
   const additionalMediaIds = ids.slice(1);
+  const tool = (await client.listTools()).tools.find(item => item.name === "rough-cut.plan")!;
+  const examples = tool.inputSchema.examples as { frameReview?: Record<string, unknown> }[];
+  const grouped = examples.find(row => row.frameReview?.additionalMediaIds)?.frameReview;
+  assert.ok(grouped?.indexOnly);
+  assert.deepEqual([grouped.mediaId, grouped.additionalMediaIds], ["video-1", ["video-2"]]);
+  await assert.rejects(call(tool.name, { projectId, frameReview: {
+    expectedRevision: plan.revision, actions: ["pour"], mediaIds: ids,
+  } }), /INPUT_INVALID.*mediaId.*additionalMediaIds.*indexOnly=true.*positions/);
   assert.deepEqual(compactReview.arguments, { projectId, frameReview: {
     expectedRevision: plan.revision, actions: ["pour"], mediaId: ids[0], additionalMediaIds, indexOnly: true,
   } });
@@ -1084,6 +1092,8 @@ test("one compact index covers five registered sources with independent position
   assert.deepEqual(registered.compactReview.arguments.frameReview, {
     ...compactReview.arguments.frameReview, scopeMediaIds: ids, policy: { maxShots: 2 },
   });
+  assert.deepEqual({ ...grouped, expectedRevision: plan.revision, actions: ["pour"], mediaId: ids[0], additionalMediaIds },
+    compactReview.arguments.frameReview);
   const result = await call(compactReview.tool, compactReview.arguments);
   assert.deepEqual(result.images, []);
   assert.ok(Buffer.byteLength(JSON.stringify(result)) <= 128 * 1024);
@@ -1472,6 +1482,7 @@ test("installed frame review replays discovery examples and rejects invalid evid
   const review = (fields: Record<string, unknown>) => call(tool.name, { projectId, frameReview: fields });
   for (const row of examples) {
     assert.equal(validate(row), true);
+    if (row.frameReview?.additionalMediaIds) continue; // Replayed with five registered sources above.
     const response = await review({ ...row.frameReview, mediaId: base.mediaId, expectedRevision: base.expectedRevision });
     assert.equal(response.mediaId, base.mediaId);
     assert.deepEqual(response.images, []);
