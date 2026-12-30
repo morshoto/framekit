@@ -39,12 +39,13 @@ export async function selectDelivery(input: z.output<typeof guidedSchema>, resol
     eventName: intent.eventName ?? input.eventName } };
 }
 
-export function reviewedDelivery(request: HeadlessRoughCutRequest, planDigest: string, choice?: Choice) {
+export function reviewedDelivery(request: HeadlessRoughCutRequest, planDigest: string, choice: Choice | "cancelled" | undefined) {
   if (!request.delivery) return;
   return { ...request.delivery, planDigest, projectId: request.projectId, sequenceId: request.sequenceId,
-    revision: request.plan.revision, lastVerifiedStage: "preview", state: "waiting-for-input", nativeVerified: false,
+    revision: request.plan.revision, lastVerifiedStage: "preview", nativeVerified: false,
+    state: choice === "cancelled" ? "cancelled" : "waiting-for-input",
     outputs: { mp4: { path: request.render.outputPath }, ...(request.fcpxml ? { fcpxml: { path: request.fcpxml.path } } : {}) },
-    ...(choice ? { readiness: choice.readiness, reason: choice.reason, nextAction: choice.nextAction } : {}) };
+    ...(choice && choice !== "cancelled" ? { readiness: choice.readiness, reason: choice.reason, nextAction: choice.nextAction } : {}) };
 }
 
 export async function completedDelivery(executed: HeadlessRoughCutExecution, intent: Intent, choice: Choice,

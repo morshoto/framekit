@@ -986,7 +986,9 @@ Follow `next.tool` with `next.arguments` in the same server session. Add
 `approved: true` only after explicit edit approval or `approved: false` to
 cancel. The server keeps the last 32 pending guided previews. A restart,
 expired review or changed input requires a fresh preview. Cancellation leaves
-the registered project at its prior revision. Inspect output files before
+the registered project at its prior revision. Guided delivery reports
+`delivery.state` as `cancelled` and clears the next action. The listed output
+paths describe the discarded preview. Inspect output files before
 retrying an interrupted render or export.
 
 Stop at `local-complete` for local work. Supplying `targetLibraryPath` offers

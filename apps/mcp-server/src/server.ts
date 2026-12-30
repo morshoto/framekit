@@ -2350,7 +2350,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     if (review) {
       reviews.delete(input.planDigest);
       for (const [key, page] of storyboardPages) if (page.planDigest === input.planDigest) storyboardPages.delete(key);
-      if (!input.approved) return { status: "cancelled", delivery: reviewedDelivery(review.request, input.planDigest, review.choice), progress: "Review discarded. No edits applied.", next: null };
+      if (!input.approved) return { status: "cancelled", delivery: reviewedDelivery(review.request, input.planDigest, "cancelled"), progress: "Review discarded. No edits applied.", next: null };
       for (const shot of review.request.plan.shots) await verifyLocalMediaSource(shot.sourceIdentity, extra.mcpReq.signal);
     }
     const request = { ...review?.request, ...input } as unknown as HeadlessRoughCutExecutionRequest;
