@@ -878,7 +878,7 @@ case "$*" in
   api*commits*) echo "$SHA" ;;
   api*ref/tags*) echo '{}' ;;
   "release view"*) printf '%s' "$RELEASE" ;;
-  "run list"*"--commit"*) echo '[]' ;;
+  "run list"*"--commit"*) printf '%s' "$DIRECT" ;;
   # The matching recovery is on the next page after unrelated dispatches.
   "run list"*"--limit 30"*) echo 56 ;;
   "api --paginate repos/mock/project/actions/workflows/release.yml/runs?per_page=100"*"Resume pending release"*"Recovery resume-release v0.3.3 caller "*) echo 56; echo 42 ;;
@@ -892,8 +892,8 @@ esac
 	const report = { evidenceType: 'framekit-release-provenance', scope: 'artifact-only', releaseTag: 'v0.3.3',
 		target: { commit: sha }, workflowRun: { databaseId: 42, checkedOutTagSha: sha }, nativePackagingResult: 'skipped',
 		releaseReady: true, goNoGo: 'GO' };
-	const run = (change = {}, assets: unknown[] = []) => spawnSync('bash', [helper, 'mock/project', '0.3.3', '@morshoto/framekit'], {
-		cwd: directory, encoding: 'utf8', env: { PATH: directory + ':' + process.env.PATH, SHA: sha,
+	const run = (change = {}, assets: unknown[] = [], direct: unknown[] = []) => spawnSync('bash', [helper, 'mock/project', '0.3.3', '@morshoto/framekit'], {
+		cwd: directory, encoding: 'utf8', env: { PATH: directory + ':' + process.env.PATH, SHA: sha, DIRECT: JSON.stringify(direct),
 			RELEASE: JSON.stringify({ tagName: 'v0.3.3', targetCommitish: sha, isDraft: false, isPrerelease: false, assets }),
 			REPORT: JSON.stringify({ ...report, ...change }) },
 	});
@@ -903,6 +903,17 @@ esac
 	assert.notEqual(run({ nativePackagingResult: 'success' }).status, 0);
 	assert.notEqual(run({ workflowRun: { databaseId: 41, checkedOutTagSha: sha } }).status, 0);
 	assert.notEqual(run({}, [{ name: 'old.zip' }]).status, 0);
+	// A shared commit alone cannot identify a tag or a trusted dispatch.
+	const rejectRecovery = { releaseReady: false };
+	const direct = { workflowName: 'Release', status: 'completed', conclusion: 'success', headSha: sha };
+	for (const [event, headBranch, accepted] of [
+		['push', 'v0.3.3', true], ['push', 'v0.3.2', false],
+		['workflow_dispatch', 'main', true], ['workflow_dispatch', 'other', false],
+	] as const) {
+		const attempt = run(rejectRecovery, [], [{ ...direct, event, headBranch, displayTitle: 'Release v0.3.3' }]);
+		assert.equal(attempt.status, accepted ? 0 : 1, event + ' on ' + headBranch);
+		if (!accepted) assert.match(attempt.stderr, /MISSING successful_release_workflow/);
+	}
 });
 
 test('Claude bundles require explicit full release authorization and public readback', async t => {

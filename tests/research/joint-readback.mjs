@@ -9,7 +9,11 @@ function frames(time) {
 
 // Only the silent 24 fps fixtures have a shared representation. The toy store
 // records a marker's absolute frame on the owning occurrence, without its name.
-export function checkSilentReadback(trial, { project, resources, sequence }) {
+export function checkSilentReadback(trial, { project, resources, sequence }, fixture, operation) {
+  assert.ok(fixture === "micro" || fixture === "silent-680");
+  assert.ok(operation === "marker" || operation === "trim");
+  assert.equal(trial.fixtureId, fixture);
+  assert.equal(trial.operation, operation === "trim" ? "trim-one-frame" : operation);
   assert.equal(trial.status, "verified-toy");
   const fingerprint = /^[a-f0-9]{64}$/;
   assert.match(trial.baselineRevision, fingerprint);
