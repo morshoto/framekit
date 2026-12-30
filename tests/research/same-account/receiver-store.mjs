@@ -1,0 +1,50 @@
+import { DatabaseSync } from 'node:sqlite';
+
+// Synthetic receiver only. This assumes exclusive ownership of this store and
+// mandatory mediation of every writer, neither of which is established in FCP.
+export function makeReceiverStore(path, binding, { destination, revision, route }) {
+  function write(operation) {
+    const db = new DatabaseSync(path);
+    try { return operation(db); } finally { db.close(); }
+  }
+  write(db => {
+    db.exec(`
+      CREATE TABLE project (name TEXT PRIMARY KEY, revision TEXT NOT NULL);
+      CREATE TABLE permit (binding TEXT PRIMARY KEY, target TEXT, revision TEXT, kind TEXT);
+      CREATE TABLE effect (kind TEXT, destination TEXT, revision TEXT);
+      CREATE TRIGGER record AFTER UPDATE ON project BEGIN
+        INSERT INTO effect VALUES ((SELECT kind FROM permit), NEW.name, NEW.revision);
+        DELETE FROM permit;
+      END;
+    `);
+    db.prepare("INSERT INTO project VALUES (?, 'original'), ('unrelated', 'original')").run(destination);
+    db.prepare('INSERT INTO permit VALUES (?, ?, ?, ?)').run(binding, destination, revision,
+      route === 'cli' ? 'create-library' : 'insert-selection');
+  });
+  let rejected = 0;
+  return {
+    revoke() { write(db => db.exec('DELETE FROM permit')); },
+    // Reopen at delivery, including for queued delegates. The conditional
+    // mutation and consumption of the one-use permit share one SQLite statement.
+    dispatch(token, target = destination) {
+      const result = write(db => db.prepare(`
+        UPDATE project SET revision = (SELECT revision FROM permit)
+        WHERE name = ? AND EXISTS (SELECT 1 FROM permit WHERE binding = ? AND target = project.name)
+      `).run(target, token));
+      if (!result.changes) rejected++;
+    },
+    observe() {
+      const db = new DatabaseSync(path, { readOnly: true });
+      try {
+        const read = db.prepare('SELECT revision FROM project WHERE name = ?');
+        const trace = db.prepare('SELECT * FROM effect ORDER BY rowid').all()
+          .map(event => ({ ...event, origin: event.kind && event.destination === destination ? 'approved' : 'external' }));
+        return {
+          targetRevision: read.get(destination).revision, rejected, trace, prior: trace.filter(event => event.origin !== 'approved'),
+          unrelatedIntact: read.get('unrelated').revision === 'original' &&
+            trace.every(event => event.destination === destination),
+        };
+      } finally { db.close(); }
+    },
+  };
+}

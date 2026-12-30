@@ -387,3 +387,30 @@ test('restoring an approved sender journal cannot replay a queued effect', {
     assert.equal(control.handback, 'blocked');
   }
 });
+
+test('receiver rejects revoked workers, queued delegates and legacy writes at effect time', {
+  skip: process.platform !== 'darwin' && 'requires the macOS Swift and SQLite toolchain',
+}, async t => {
+  const worker = compileWorker(t);
+  for (const route of ['cli', 'ax']) {
+    for (const [fault, sends, effects, rejected] of [
+      ['swap-after-check', 1, 0, 1], ['delayed', 1, 0, 2],
+      ['rollback-both', 2, 1, 1], ['legacy', 1, 1, 3],
+    ]) {
+      const row = await recoveryTrial(worker, route, fault, 'service', undefined, { fenced: true });
+      t.diagnostic(JSON.stringify(row));
+      assert.deepEqual([row.sends, row.effects, row.rejected], [sends, effects, rejected]);
+      assert.equal(row.unrelatedIntact, true);
+      assert.equal(row.targetRevision, effects ? firstLightII(route).revision : 'original');
+      assert.equal(row.evidence.length, effects);
+      assert.equal(row.nativeEligible, false);
+      assert.equal(row.handback, 'blocked');
+      if (fault === 'swap-after-check') {
+        assert.deepEqual(row.trace.slice(2, 6), ['checked', 'provider-replaced', 'revoked', 'provider-queued']);
+      }
+      if (fault === 'delayed') {
+        assert.deepEqual(row.trace.slice(2, 5), ['provider-queued', 'revoked', 'reconnect']);
+      }
+    }
+  }
+});
