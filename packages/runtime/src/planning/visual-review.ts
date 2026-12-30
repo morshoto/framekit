@@ -82,7 +82,28 @@ export function chooseTakes(actions: string[], candidates: VisualTake[], policy:
       || b.shots.length - a.shots.length
       || b.confidence - a.confidence
       || b.joins - a.joins;
-    const next = [...beam];
+    const prune = (rows: Sequence[]) => {
+      rows.sort(compare);
+      if (!remainingRequired || rows.length <= width) return rows.slice(0, width);
+      // The shortest suffix is only an estimate. Keep the best representative
+      // of other durations among equally supported plans for a longer ending.
+      const best = rows[0]!;
+      const durations = new Set<number>();
+      const keep = new Set<Sequence>();
+      for (const row of rows) {
+        if (row.required !== best.required || row.uncertain !== best.uncertain || keep.size >= width) break;
+        const ticks = Math.round(row.duration * 1_000_000);
+        if (durations.has(ticks)) continue;
+        durations.add(ticks);
+        keep.add(row);
+      }
+      for (const row of rows) {
+        if (keep.size >= width) break;
+        keep.add(row);
+      }
+      return rows.filter(row => keep.has(row));
+    };
+    let next = [...beam];
     for (const prior of beam) {
       if (prior.shots.length >= (policy.maxShots ?? Infinity)) continue;
       // Groups are ranked by scarcity. Insert in playback order, replacing
@@ -93,7 +114,7 @@ export function chooseTakes(actions: string[], candidates: VisualTake[], policy:
       const right = prior.shots[index];
       for (const take of options) {
         // Periodic pruning bounds temporary storage even for dense observations.
-        if (next.length >= width * 4) next.sort(compare).length = width;
+        if (next.length >= width * 4) next = prune(next);
         if (prior.shots.some(other => overlaps(other, take))) continue;
         const joins = prior.joins - joinsAtCut(left, right) + joinsAtCut(left, take) + joinsAtCut(take, right);
         const shots = prior.shots.slice();
@@ -103,7 +124,7 @@ export function chooseTakes(actions: string[], candidates: VisualTake[], policy:
           confidence: prior.confidence + (take.confidence ?? 0) });
       }
     }
-    beam = next.sort(compare).slice(0, width);
+    beam = prune(next);
   }
   return beam[0]!.shots;
 }
