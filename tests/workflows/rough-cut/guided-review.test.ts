@@ -682,6 +682,53 @@ test("batch discovery separates submission, replay and image retrieval", async t
   }
 });
 
+test("batch seek correction keeps validation attempts separate from bound selections", async t => {
+  const { review, client, projectId, base } = await fresh(t);
+  const actions = ["start", "grind", "pour", "serve", "finish"];
+  const positions = actions.map((_, index) => ({ targetSeconds: index * 10 + 0.05 }));
+  const { results, nextAction } = await review({ positions, actions });
+  const observations = actions.map((label, index) => ({
+    ...results[index].observationFields, kind: "interpretation", label, confidence: 0.9,
+  }));
+  const submit = async (extra: object) => {
+    const args = { projectId, frameReview: { ...base, actions, observations, ...extra } };
+    const name = "rough-cut.plan";
+    const r = await client.callTool({ name, arguments: args });
+    return { name, args, r, data: JSON.parse((r.content as { text: string }[])[0]!.text) };
+  };
+  const failed = await submit({ targetSeconds: positions[0]!.targetSeconds });
+  assert.equal(failed.r.isError, true);
+  assert.equal(failed.data.code, "INPUT_INVALID");
+  assert.equal(failed.data.batchId, undefined);
+  assert.equal(failed.data.observationTrace.length, 5);
+  const ids = new Set<string>();
+  for (const row of failed.data.observationTrace) {
+    assert.match(row.id, /^sha256:[a-f0-9]{64}$/);
+    ids.add(row.id);
+    assert.deepEqual(row, { id: row.id, origin: "validation", disposition: "unresolved",
+      reason: "INPUT_INVALID", source: { status: "missing" } });
+  }
+  assert.equal(ids.size, 5);
+  const corrected = await submit({});
+  assert.ok(!corrected.r.isError);
+  assert.equal(corrected.data.observationTrace.length, 5);
+  for (const [index, row] of corrected.data.observationTrace.entries()) {
+    ids.add(row.id);
+    assert.equal(row.origin, "planner");
+    assert.equal(row.disposition, "selected");
+    assert.equal(row.source.frameId, observations[index].frameId);
+    assert.equal(corrected.data.decisions[index].targetSeconds, positions[index]!.targetSeconds);
+  }
+  assert.equal(ids.size, 10);
+  const { auditObservationTrace } = await import(resolve("scripts/benchmarks/ai-editing/observation-trace.mjs"));
+  assert.deepEqual(auditObservationTrace([failed, corrected]), { explained: 5, submitted: 10, pass: false });
+  const guidance = /observations\[\]\.targetSeconds.*omit frameReview\.targetSeconds/i;
+  assert.match(failed.data.message, guidance);
+  assert.match(nextAction, guidance);
+  const tool = (await client.listTools()).tools.find(item => item.name === "rough-cut.plan")!;
+  assert.match(tool.description!, guidance);
+});
+
 test("batch observations from index and exact seeks explain every decision without editing", async t => {
   const { review, call, base, projectId, source, dir, restart } = await fresh(t);
   const index = await review({ indexOnly: true });
