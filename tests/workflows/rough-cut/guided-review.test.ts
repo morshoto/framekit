@@ -936,6 +936,7 @@ test("sparse observations require independent playback confirmation for timing",
   assert.equal(sparse.durationMet, false);
   assert.match(sparse.nextAction, /sourceMotion.*batchId.*timing/);
   assert.match(sparse.warnings.join(" "), /requested 5s/);
+  assert.equal(sparse.surroundingReview[0].arguments.sourceMotion.radiusSeconds, 1);
   const motion = await call("rough-cut.plan", { projectId, sourceMotion: { mediaId: base.mediaId,
     expectedRevision: base.expectedRevision, centerSeconds: 7, radiusSeconds: 1 } });
   const resume = { actions, policy, batchId: sparse.batchId, replan: true };
@@ -953,6 +954,94 @@ test("sparse observations require independent playback confirmation for timing",
   const replay = await call("headless.rough-cut.preview", { projectId, sequenceId: preview.sequenceId, plan: preview.plan, render });
   assert.deepEqual(replay.plan, preview.plan);
 });
+
+test("motion requests budget remaining duration after confirmed playback", async t => {
+  const { review, call, dir } = await fresh(t);
+  const actions = ["pour", "serve"];
+  const policy = { targetSeconds: 3 };
+  const { results, sourceDigest } = await review({ positions: [{ targetSeconds: 3 }, { targetSeconds: 7.05 }] });
+  const observations = results.map(({ pageId, id, start, end, seek }: any, index: number) => ({
+    pageId, frameId: id, start, end, targetSeconds: seek.targetSeconds, sourceDigest,
+    kind: "interpretation", label: actions[index], confidence: 0.9,
+  }));
+  const sparse = await review({ observations, actions, policy });
+  assert.equal(sparse.durationMet, false);
+  assert.deepEqual(sparse.surroundingReview.map((request: any) => request.arguments.sourceMotion.radiusSeconds), [0.75, 0.75]);
+  const confirm = async (request: any, frameId: string, expectedFrames: number) => {
+    const motion = await call(request.tool, request.arguments);
+    const { stdout } = await promisify(execFile)("ffmpeg", ["-v", "error", "-i",
+      join(dir, "state", "visual-reviews", motion.playback.localFile), "-vf", "scale=1:1",
+      "-pix_fmt", "gray", "-f", "rawvideo", "-"], { encoding: "buffer" });
+    assert.equal(stdout.length, expectedFrames);
+    return { playbackId: motion.playback.id, frameId, confirmed: true };
+  };
+  // Simulate a reviewer narrowing the first interval to one second.
+  const first = sparse.surroundingReview[0];
+  first.arguments.sourceMotion.radiusSeconds = 0.5;
+  const pour = await confirm(first, observations[0].frameId, 10);
+  const resume = { actions, policy, batchId: sparse.batchId, replan: true };
+  const partial = await review({ ...resume, timing: [pour] });
+  assert.equal(partial.durationMet, false);
+  assert.equal(partial.surroundingReview.length, 1);
+  assert.ok(Math.abs(partial.reviewedDurationSeconds - 1.1) < 1e-8);
+  const next = partial.surroundingReview.find((row: any) => row.id === partial.decisions[1].id);
+  assert.equal(next.arguments.sourceMotion.radiusSeconds, 1);
+  assert.equal(next.arguments.sourceMotion.centerSeconds, 7);
+  const serve = await confirm(next, observations[1].frameId, 20);
+  const timed = await review({ ...resume, timing: [pour, serve] });
+  assert.equal(timed.durationMet, true);
+  assert.equal(timed.reviewedDurationSeconds, 3);
+  assert.deepEqual(timed.surroundingReview, []);
+  assert.deepEqual(timed.shots.map(({ range }: any) => [range.start, range.end]), [[2.5, 3.5], [6, 8]]);
+});
+
+for (const [rate, targetSeconds, expectedFrames, seek] of [
+  ["30000/1001", 3, 58, 7.05], ["240", 3, 240, 7.05], ["10", 1.98, 20, 7.05],
+  // Exactly two seconds in source ticks, despite rounding of the individual endpoints.
+  ["10", 2, 20, 3.401], ["24", 2, 48, 73 / 24 + 0.001], ["30", 2, 60, 94 / 30 + 0.001],
+] as const) {
+  test(`motion budget fits decoded playback limits at ${rate} fps from ${seek}s`, async t => {
+    const { call, dir } = await freshSession(t);
+    const file = join(dir, "cadence.mp4");
+    await promisify(execFile)("ffmpeg", ["-v", "error", "-f", "lavfi", "-i",
+      `color=red:s=96x64:r=${rate}:d=9`, "-an", "-threads", "1", file]);
+    const { projectId, analysis } = await call("headless.rough-cut.preview", { guided: {
+      name: "Cadence", brief: "Hold red", actions: ["red"], sources: [file], fps: 10, width: 96, height: 64,
+      targetSeconds, videoPath: join(dir, "cut.mp4"), xmlPath: join(dir, "cut.fcpxml"),
+    } });
+    const review = (fields: object) => call("rough-cut.plan", { projectId,
+      frameReview: { ...analysis[0].review.arguments.frameReview, ...fields } });
+    const { results: [frame], sourceDigest } = await review({ positions: [{ targetSeconds: seek }] });
+    const sparse = await review({ observations: [{ sourceDigest, frameId: frame.id, pageId: frame.pageId,
+      targetSeconds: frame.seek.targetSeconds, start: frame.start, end: frame.end,
+      kind: "interpretation", label: "red", confidence: 0.9 }] });
+    const [request] = sparse.surroundingReview;
+    const motion = await call(request.tool, request.arguments);
+    const { start, end } = motion.decoded;
+    assert.ok(motion.playback.id, JSON.stringify({ rate, start, end, playback: motion.playback }));
+    const [fps, denominator = 1] = rate.split("/").map(Number);
+    const expectedSeconds = expectedFrames * denominator / fps!;
+    const { stdout } = await promisify(execFile)("ffmpeg", ["-v", "error", "-i",
+      join(dir, "state", "visual-reviews", motion.playback.localFile), "-vf", "scale=1:1",
+      "-pix_fmt", "rgb24", "-fps_mode", "passthrough", "-f", "rawvideo", "-"], { encoding: "buffer" });
+    assert.equal(stdout.length, expectedFrames * 3);
+    for (let i = 0; i < stdout.length; i += 3) assert.ok(stdout[i]! > 200);
+    const timed = await review({ batchId: sparse.batchId, replan: true,
+      timing: [{ frameId: frame.id, playbackId: motion.playback.id, confirmed: true }] });
+    const { durationTime } = timed.shots[0].range;
+    assert.equal(BigInt(durationTime.value) * BigInt(fps!), BigInt(expectedFrames * denominator) * BigInt(durationTime.timescale));
+    assert.ok(BigInt(durationTime.value) <= 2n * BigInt(durationTime.timescale));
+    assert.ok(Math.abs(timed.reviewedDurationSeconds - expectedSeconds) < 1e-8);
+    assert.equal(timed.durationMet, targetSeconds === expectedSeconds);
+    if (rate === "10" && targetSeconds === 2) {
+      const wider = await call(request.tool, { ...request.arguments,
+        sourceMotion: { ...request.arguments.sourceMotion, centerSeconds: seek } });
+      assert.deepEqual(wider.decoded, { start: 2.4, end: 4.5 });
+      assert.equal(wider.playback.status, "unavailable");
+      assert.equal(wider.playback.id, undefined);
+    }
+  });
+}
 
 test("timing discovery requires batch replay and one shot limit", async t => {
   const { client, review, base, projectId } = await fresh(t);

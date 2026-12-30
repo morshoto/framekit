@@ -68,32 +68,39 @@ function validObservation(row) {
     range(row.source) && range(row.timeline);
 }
 
+// Array.every skips holes, unlike the JSON interface which receives null.
+function completeRows(rows, valid) {
+  for (const row of rows) if (!valid(row)) return false;
+  return true;
+}
+
 function completeEvidence(x, oracle) {
+  if (!equal(Object.keys(x).sort(), Object.keys(oracle).sort())) return false;
   const fixedKeys = ["provenance", "baselineRevision", "evidence", "scopes",
     "operation", "unknowns", "crossBuildStability"];
   if (!fixedKeys.every(key => equal(x[key], oracle[key]))) return false;
   if (![x.fcp, x.macOS].every(nonempty)) return false;
   if (!observationKeys.every(key => Array.isArray(x[key]) && x[key].length)) return false;
 
-  if (!x.metadata.every(row => count(row?.primaryKey) && count(row.collectionId) &&
+  if (!completeRows(x.metadata, row => count(row?.primaryKey) && count(row.collectionId) &&
       count(row.bytes) && nonempty(row.archive))) return false;
-  if (!x.collections.every(row => count(row?.primaryKey) && count(row.metadataId) &&
+  if (!completeRows(x.collections, row => count(row?.primaryKey) && count(row.metadataId) &&
       nonempty(row.type))) return false;
-  if (!x.relationships.every(row => nonempty(row?.fields) && nonempty(row.confidence))) return false;
+  if (!completeRows(x.relationships, row => nonempty(row?.fields) && nonempty(row.confidence))) return false;
 
   const schema = x.schema;
-  if (!Array.isArray(schema?.tables) || !schema.tables.length || !schema.tables.every(nonempty) ||
-      !(schema.indexes === null || (Array.isArray(schema.indexes) && schema.indexes.every(nonempty))) ||
+  if (!Array.isArray(schema?.tables) || !schema.tables.length || !completeRows(schema.tables, nonempty) ||
+      !(schema.indexes === null || (Array.isArray(schema.indexes) && completeRows(schema.indexes, nonempty))) ||
       !Number.isInteger(schema.cookie) || !Number.isInteger(schema.userVersion)) return false;
 
   return Array.isArray(x.fixtures) && x.fixtures.length === oracle.fixtures.length &&
-    x.fixtures.every((fixture, i) => {
-      const reference = oracle.fixtures[i];
+    oracle.fixtures.every((reference, i) => {
+      const fixture = x.fixtures[i];
       if (!Array.isArray(fixture?.observed) || fixture.observed.length !== reference.expected.length) {
         return false;
       }
       // Only the observed rows may vary. Never trust an edited answer key.
-      return fixture.observed.every(validObservation) &&
+      return completeRows(fixture.observed, validObservation) &&
         equal({ ...fixture, observed: reference.observed }, reference);
     });
 }
