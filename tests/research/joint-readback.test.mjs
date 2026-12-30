@@ -17,6 +17,7 @@ for (const fixture of ["micro", "silent-680"]) {
         t => t.observed[0].marker = 7,
         t => delete t.observed[0].sourceDigest,
         t => t.siblingsAfter.unrelated = "changed",
+        t => t.cloneSiblings.adjacent = "changed",
         t => t.originalAfter = "changed",
         t => t.status = "restored",
       ]) {
