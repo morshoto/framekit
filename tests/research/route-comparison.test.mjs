@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { exercise, manifest } from "../../scripts/research/public-surface/library.mjs";
@@ -25,6 +26,19 @@ test("only the matching export or complete ordered assembly can enter the joint 
   const drift = await exercise("drift");
   assert.throws(() => bindProvider(drift, xml));
   assert.throws(() => bindProvider({ ...direct, observed: direct.observed.toReversed() }));
+});
+
+test("a substituted job, attempt or conflicting evidence cannot seed recovery", async () => {
+  const cli = await exercise("clean");
+  for (const row of [cli, simulate("clean")]) {
+    for (const change of [{ job: "other" }, { attempt: undefined }, { warnings: ["ambiguous"] }, { evidence: [] }]) {
+      assert.throws(() => bindProvider({ ...row, ...change }, xml));
+    }
+  }
+  const changed = xml.replace("96/24s", "97/24s");
+  cli.evidence.find(item => item.fixture === "silent-680.fcpxml").sha256 =
+    createHash("sha256").update(changed).digest("hex");
+  assert.throws(() => bindProvider(cli, changed));
 });
 
 test("both providers retain the same timeline across recovery trials and authored readback controls", {
