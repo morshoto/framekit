@@ -662,19 +662,30 @@ export class FrameReviews {
       annotated.add(choice.id);
       return { ...choice, origin: "agent" };
     });
-    const surroundingReview = decisions.flatMap((item, index) => {
-      if (item.decision !== "insufficient_context" && item.decision !== "selected") return [];
-      const frame = batch ? observations.find(row => row.frameId === item.frameId)! : reviewed[index]!;
-      const centerSeconds = item.targetSeconds ?? frame.start * Number(frame.timebase.value) / Number(frame.timebase.timescale);
-      return [{ id: item.id, requires: "rough-cut.plan.sourceMotion", tool: "rough-cut.plan", arguments: { projectId, sourceMotion: {
-        expectedRevision: revision, mediaId: frame.mediaId, centerSeconds, radiusSeconds: 0.5,
-      } } }];
-    });
     const actionCoverage = selected?.report.actionCoverage ?? describeActionCoverage(actions,
       shots.map(({ observation }) => ({ ...observation, action: observation.label, uncertain: true })),
       (batch?.takes ?? candidates).map(({ observation }) => ({ action: observation.label })));
     const missing = actionCoverage.filter(row => row.status === "missing" || (row.status === "ambiguous" && !row.shotOrder))
       .map(row => row.action);
+    // Suggested windows never extend a shot. Reserve time for missing actions
+    // until the shot limit is reached and count only confirmed selections.
+    const confirmed = new Set(windows.map(window => window.frameId));
+    const timed = shots.filter(shot => confirmed.has(shot.observation.frameId));
+    const remaining = shots.length - timed.length;
+    const confirmedSeconds = timed.reduce((sum, { range }) => sum + (range.end - range.start), 0);
+    const atLimit = shots.length === selected?.report.policy.maxShots;
+    const reviewRadius = policy?.targetSeconds && remaining && (!missing.length || atLimit)
+      ? Math.min(1, (policy.targetSeconds - confirmedSeconds) / (2 * remaining)) : 0.5;
+    const surroundingReview = decisions.flatMap((item, index) => {
+      if (item.decision !== "insufficient_context" && item.decision !== "selected") return [];
+      if (item.decision === "selected" && confirmed.has(item.frameId)) return [];
+      const frame = batch ? observations.find(row => row.frameId === item.frameId)! : reviewed[index]!;
+      const centerSeconds = item.targetSeconds ?? frame.start * Number(frame.timebase.value) / Number(frame.timebase.timescale);
+      return [{ id: item.id, requires: "rough-cut.plan.sourceMotion", tool: "rough-cut.plan", arguments: { projectId, sourceMotion: {
+        expectedRevision: revision, mediaId: frame.mediaId, centerSeconds,
+        radiusSeconds: item.decision === "selected" && reviewRadius > 0 ? reviewRadius : 0.5,
+      } } }];
+    });
     const reviewPolicy = input.maxShots === undefined ? policy : { ...policy, maxShots: input.maxShots };
     const contextReview = missing.length ? { actions: missing,
       ...reviewRequest({ projectId, expectedRevision: revision, mediaId: input.mediaId }, actions, reviewPolicy,
@@ -690,7 +701,7 @@ export class FrameReviews {
     }
     const guidance = [];
     if (contextReview) guidance.push("Use contextReview to investigate missing or ambiguous actions. Report gaps and respect optional and excluded labels.");
-    if (shots.some(shot => !windows.some(window => window.frameId === shot.observation.frameId))) {
+    if (remaining) {
       const scope = batch ? "batchId" : "scopeMediaIds covering the reviewed sources";
       guidance.push("Stills do not establish pacing. Watch each matching sourceMotion interval in full. "
         + "Use surroundingReview where available. Replan with " + scope + " and timing only for confirmed intervals.");
