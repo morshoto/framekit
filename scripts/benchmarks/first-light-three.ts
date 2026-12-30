@@ -16,6 +16,11 @@ type Annotations = {
   required: Record<Treatment, string[]>;
 };
 type Cut = { sourceDigest: string; shots: Span[] };
+type Coverage = {
+  frames: number;
+  unmappedFrames: number;
+  actions: { complete: number; required: number } | null;
+};
 type Measurement = { frames: number; runs: number; signature: [string, number, number][] };
 
 function gcd(a: number, b: number): number {
@@ -43,12 +48,14 @@ export function compareTreatments(key: Annotations, cuts: Record<Treatment, Cut>
   const failures = new Set<string>();
   const unsupported: string[] = [];
   const matches: [Treatment, Treatment][] = [];
+  const coverage: Partial<Record<Treatment, Coverage>> = {};
   const measurements: Partial<Record<Treatment, Measurement>> = {};
   for (const name of names) {
     const cut = cuts[name];
     if (cut?.sourceDigest !== key.sourceDigest) { failures.add(name + ":source"); continue; }
     if (!cut.shots.length || !cut.shots.every(valid)) { failures.add(name + ":range"); continue; }
     const actions = key.actions?.[name];
+    let actionCoverage: Coverage["actions"] = null;
     if (!actions?.length) unsupported.push(name + ":action-intervals");
     else {
       // Merge only when both source and output are continuous. A single
@@ -59,9 +66,10 @@ export function compareTreatments(key: Annotations, cuts: Record<Treatment, Cut>
         if (last && last.end === shot.start) last.end = shot.end;
         else spans.push({ ...shot });
       }
-      if (actions.some(action => !spans.some(span => span.start <= action.start && action.end <= span.end))) {
-        failures.add(name + ":incomplete-action");
-      }
+      const complete = actions.filter(action =>
+        spans.some(span => span.start <= action.start && action.end <= span.end)).length;
+      actionCoverage = { complete, required: actions.length };
+      if (complete !== actions.length) failures.add(name + ":incomplete-action");
     }
     const runs: { role: string; frames: number }[] = [];
     let frames = 0;
@@ -78,7 +86,10 @@ export function compareTreatments(key: Annotations, cuts: Record<Treatment, Cut>
     }
     const [min, max] = treatmentBriefs[name].seconds;
     if (frames < min * 24 || frames > max * 24) failures.add(name + ":duration");
-    if (runs.reduce((sum, run) => sum + run.frames, 0) !== frames) {
+    // Count each output occurrence, including repeated uses of an unmapped source range.
+    const unmappedFrames = frames - runs.reduce((sum, run) => sum + run.frames, 0);
+    coverage[name] = { frames, unmappedFrames, actions: actionCoverage };
+    if (unmappedFrames !== 0) {
       failures.add(name + ":unmapped");
       continue;
     }
@@ -97,5 +108,5 @@ export function compareTreatments(key: Annotations, cuts: Record<Treatment, Cut>
     }
     measurements[name] = { frames, runs: runs.length, signature };
   }
-  return { measurements, matches, unsupported, failures: [...failures], creativeAcceptance: "unassessed" as const };
+  return { measurements, coverage, matches, unsupported, failures: [...failures], creativeAcceptance: "unassessed" as const };
 }

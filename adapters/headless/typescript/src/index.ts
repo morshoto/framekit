@@ -7,6 +7,6 @@ export * from "./ffmpeg-storyboard.js";
 export * from "./ffmpeg-render-frames.js";
 export * from "./ffmpeg-source-signal.js";
 export { discoveryIdentity, discoverSourceIntervals } from "./ffmpeg-source-discovery.js";
-export { decodeMotion } from "./ffmpeg-motion.js";
+export { decodeMotion, suggestMotionWindow } from "./ffmpeg-motion.js";
 export * from "./visual-observations.js";
 export { analyzeReferenceStyle } from "./reference-style.js";
