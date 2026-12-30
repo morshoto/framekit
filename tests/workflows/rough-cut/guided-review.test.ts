@@ -948,8 +948,12 @@ test("motion requests budget remaining duration after confirmed playback", async
   assert.deepEqual(timed.shots.map(({ range }: any) => [range.start, range.end]), [[2.5, 3.5], [6, 8]]);
 });
 
-for (const [rate, targetSeconds, expectedFrames] of [["30000/1001", 3, 58], ["240", 3, 240], ["10", 1.98, 20]] as const) {
-  test(`motion budget fits decoded playback limits at ${rate} fps`, async t => {
+for (const [rate, targetSeconds, expectedFrames, seek] of [
+  ["30000/1001", 3, 58, 7.05], ["240", 3, 240, 7.05], ["10", 1.98, 20, 7.05],
+  // Exactly two seconds in source ticks, despite rounding of the individual endpoints.
+  ["10", 2, 20, 3.401], ["24", 2, 48, 73 / 24 + 0.001], ["30", 2, 60, 94 / 30 + 0.001],
+] as const) {
+  test(`motion budget fits decoded playback limits at ${rate} fps from ${seek}s`, async t => {
     const { call, dir } = await freshSession(t);
     const file = join(dir, "cadence.mp4");
     await promisify(execFile)("ffmpeg", ["-v", "error", "-f", "lavfi", "-i",
@@ -960,7 +964,7 @@ for (const [rate, targetSeconds, expectedFrames] of [["30000/1001", 3, 58], ["24
     } });
     const review = (fields: object) => call("rough-cut.plan", { projectId,
       frameReview: { ...analysis[0].review.arguments.frameReview, ...fields } });
-    const { results: [frame], sourceDigest } = await review({ positions: [{ targetSeconds: 7.05 }] });
+    const { results: [frame], sourceDigest } = await review({ positions: [{ targetSeconds: seek }] });
     const sparse = await review({ observations: [{ sourceDigest, frameId: frame.id, pageId: frame.pageId,
       targetSeconds: frame.seek.targetSeconds, start: frame.start, end: frame.end,
       kind: "interpretation", label: "red", confidence: 0.9 }] });
@@ -968,7 +972,8 @@ for (const [rate, targetSeconds, expectedFrames] of [["30000/1001", 3, 58], ["24
     const motion = await call(request.tool, request.arguments);
     const { start, end } = motion.decoded;
     assert.ok(motion.playback.id, JSON.stringify({ rate, start, end, playback: motion.playback }));
-    assert.ok(end - start <= 2);
+    const [fps, denominator = 1] = rate.split("/").map(Number);
+    const expectedSeconds = expectedFrames * denominator / fps!;
     const { stdout } = await promisify(execFile)("ffmpeg", ["-v", "error", "-i",
       join(dir, "state", "visual-reviews", motion.playback.localFile), "-vf", "scale=1:1",
       "-pix_fmt", "rgb24", "-fps_mode", "passthrough", "-f", "rawvideo", "-"], { encoding: "buffer" });
@@ -976,8 +981,18 @@ for (const [rate, targetSeconds, expectedFrames] of [["30000/1001", 3, 58], ["24
     for (let i = 0; i < stdout.length; i += 3) assert.ok(stdout[i]! > 200);
     const timed = await review({ batchId: sparse.batchId, replan: true,
       timing: [{ frameId: frame.id, playbackId: motion.playback.id, confirmed: true }] });
-    assert.equal(timed.reviewedDurationSeconds, end - start);
-    assert.equal(timed.durationMet, false);
+    const { durationTime } = timed.shots[0].range;
+    assert.equal(BigInt(durationTime.value) * BigInt(fps!), BigInt(expectedFrames * denominator) * BigInt(durationTime.timescale));
+    assert.ok(BigInt(durationTime.value) <= 2n * BigInt(durationTime.timescale));
+    assert.ok(Math.abs(timed.reviewedDurationSeconds - expectedSeconds) < 1e-8);
+    assert.equal(timed.durationMet, targetSeconds === expectedSeconds);
+    if (rate === "10" && targetSeconds === 2) {
+      const wider = await call(request.tool, { ...request.arguments,
+        sourceMotion: { ...request.arguments.sourceMotion, centerSeconds: seek } });
+      assert.deepEqual(wider.decoded, { start: 2.4, end: 4.5 });
+      assert.equal(wider.playback.status, "unavailable");
+      assert.equal(wider.playback.id, undefined);
+    }
   });
 }
 
