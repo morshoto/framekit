@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { auditPackage } from '../audit-installed-package.ts';
-import { assessParity, included, observedIdentity, pathVerified, semanticPaths } from './feature-parity.mjs';
+import { assessParity, included, observedIdentity, pathVerified, publicSmokeTarget, semanticPaths } from './feature-parity.mjs';
 import { probeVisual, registered } from './visual-smoke.mjs';
 import { probeReview } from './semantic-review.mjs';
 import { authenticate } from './public-origin.mjs';
@@ -183,6 +183,7 @@ try {
       || !/^[a-f0-9]{64}$/.test(expected.sha256) || !/^\d+\.\d+\.\d+$/.test(expected.version)
       || !Array.isArray(expected.changes) || !Array.isArray(expected.modules)
       || !file || (mode && mode !== '--published')) throw new Error();
+  const publicTarget = mode && publicSmokeTarget(expected);
   root = mkdtempSync(join(tmpdir(), 'framekit-parity-'));
   reason = 'candidate';
   const observed = await inspect(root, resolve(file), expected);
@@ -196,7 +197,7 @@ try {
   if (mode) {
     try {
       const archive = await authenticate(root, expected);
-      const published = await inspect(root, archive, expected);
+      const published = await inspect(root, archive, publicTarget);
       published.authenticated = true;
       output.published = { ...assessParity({ expected, observed, qa, published }), smoke: published.smoke,
         semanticGate: published.semanticGate === true, paths: published.paths,

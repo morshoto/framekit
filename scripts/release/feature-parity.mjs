@@ -13,6 +13,14 @@ export function observedIdentity(record) {
     [key, valid(pattern, record?.[key]) ? record[key] : 'missing or invalid']));
 }
 
+// Only the authenticated download may use a separate diagnostic pin.
+// assessParity always receives the original reviewed candidate manifest.
+export function publicSmokeTarget(expected) {
+  if (!Object.hasOwn(expected, 'publishedSha256')) return expected;
+  if (!valid(fields.sha256, expected.publishedSha256)) throw new Error('Invalid published digest');
+  return { ...expected, sha256: expected.publishedSha256 };
+}
+
 export const semanticPaths = {
   providerBased: ['analysis', 'visualReview', 'planning', 'indexed'],
   agentBased: ['discovery', 'uncertainty', 'pixels', 'timing', 'observation', 'missing', 'preview', 'wrongSource', 'stale'],

@@ -590,6 +590,13 @@ binds the ZIP and any authorized MCPB to the release tag and commit. Deployment
 verifies the public downloads against that signed claim as well as the existing
 checksums. This does not establish a signed extension installation.
 
+If the authenticated registry archive differs, compare it with the download
+from the trusted release run. To diagnose matching workflow and registry
+bytes, set `publishedSha256` in the manifest to the independently verified
+workflow archive digest. Keep `sha256` pinned to the blind candidate. Only
+the public smoke uses the second pin. A digest difference still blocks
+parity and requires fresh QA before claiming the capability.
+
 The [worked comparison](https://github.com/morshoto/framekit/issues/554#issuecomment-8099402124)
 includes a manifest. Use complete lowercase Git object IDs for `commit` and
 `tree`, a stable package `version`, the exact archive `sha256` and the
