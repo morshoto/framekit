@@ -92,8 +92,10 @@ successful_run_count=$(printf '%s\n' "$workflow_json" | node -e '
   process.stdin.on("end", () => {
     const expected = process.argv[1];
     const runs = JSON.parse(input);
-    const matches = runs.filter(run => run.workflowName === "Release" && (run.event === "push" ||
-      (run.event === "workflow_dispatch" && run.displayTitle === "Release " + process.argv[2])) &&
+    const tag = process.argv[2];
+    const matches = runs.filter(run => run.workflowName === "Release" &&
+      ((run.event === "push" && run.headBranch === tag) ||
+       (run.event === "workflow_dispatch" && run.headBranch === "main" && run.displayTitle === "Release " + tag)) &&
       run.headSha === expected && run.status === "completed" && run.conclusion === "success");
     process.stdout.write(String(matches.length));
   });
