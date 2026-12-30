@@ -73,7 +73,7 @@ test("independent toy witness distinguishes delayed target and unrelated changes
     sourceDigest: manifest.occurrences[0].sourceDigest };
   const before = { ...expected, revision: "prior" };
   const records = [{ ...witness, sample: 1, revision: "prior" }, witness, { ...witness, sample: 3 }];
-  const run = rows => history(before, expected, envelope, rows);
+  const run = rows => history(before, expected, { ...envelope, route: "synthetic-witness" }, rows);
   assert.deepEqual(run(records).map(r => r.fields.revision), ["match", "match", "match"]);
   assert.equal(run(records)[1].active, "match");
   for (const key of ["destination", "event", "project", "sequence", "revision", "unrelated", "sourceDigest", "offline"]) {
@@ -91,10 +91,10 @@ test("separate export polls expose delayed content drift even when the target la
   const rows = [1, 2, 3].map(sample => ({
     route: "gui-xml", ...envelope, sample, xml: sample === 3 ? xml.replace("96/24s", "97/24s") : xml,
   }));
-  const results = history(expected, expected, envelope, rows);
+  const results = history(expected, expected, { ...envelope, route: "gui-xml" }, rows);
   assert.deepEqual(results.map(r => r.fields.sourceIn), ["match", "match", "mismatch"]);
   assert.ok(results.every(r => r.fields.project === "match" && r.fields.revision === "unknown"));
   rows[2].route = "closed-cli";
   rows[2].closed = true;
-  assert.equal(history(expected, expected, envelope, rows)[2].fields.sourceIn, "unknown");
+  assert.equal(history(expected, expected, { ...envelope, route: "gui-xml" }, rows)[2].fields.sourceIn, "unknown");
 });

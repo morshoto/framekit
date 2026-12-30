@@ -101,7 +101,7 @@ export function compare(expected, binding, row) {
 export function history(before, after, binding, rows) {
   return [-1, 0, 1].map(delta => {
     const sample = binding.sample + delta;
-    const matches = rows.filter(row => row.sample === sample);
+    const matches = rows.filter(row => row.route === binding.route && row.sample === sample);
     return compare(delta < 0 ? before : after, { ...binding, sample }, matches.length === 1 ? matches[0] : null);
   });
 }
