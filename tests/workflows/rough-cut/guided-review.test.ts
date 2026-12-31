@@ -623,6 +623,21 @@ test("guided delivery freezes preferences and separates MP4, manual and automati
   assert.equal(blocked.delivery.readinessCheck.arguments.confirmLaunch, undefined);
 });
 
+test("opening timeout cannot establish import into a conflicting Save destination", async () => {
+  const { publishProgress } = await import("../../../apps/mcp-server/src/guided-rough-cut.js");
+  const status = (path: string) => publishProgress({
+    jobId: "one", sourceTransactionId: "headless-rough-cut:one", state: "verification-pending",
+    nextAction: "confirm-verification", targetLibraryPath: "/fresh.fcpbundle",
+    handoff: { automaticOpening: true, newLibrary: { path } }, delivery: { status: "dispatched" },
+    error: { code: "FINAL_CUT_PUBLISH_OPEN_TIMEOUT" }, sourcePath: "cut.fcpxml", artifactDigest: "a".repeat(64),
+  } as any, "one") as any;
+  const conflict = status("/other.fcpbundle");
+  assert.equal(conflict.deliveryProgress.lastVerifiedStage, "mp4-fcpxml");
+  assert.equal(conflict.nextAction, "inspect");
+  assert.equal(conflict.nativeVerified, false);
+  assert.equal(status("/fresh.fcpbundle").deliveryProgress.lastVerifiedStage, "import-observed");
+});
+
 test("delivery stages distinguish dispatch, observed import, opening and matching readback", async () => {
   const { publishProgress } = await import("../../../apps/mcp-server/src/guided-rough-cut.js");
   const job = { jobId: "one", sourceTransactionId: "headless-rough-cut:one", state: "verification-pending",
