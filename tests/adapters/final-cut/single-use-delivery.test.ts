@@ -385,3 +385,41 @@ for (const restored of [0, 1]) {
     assert.equal(replay.nextAction, "inspect");
   });
 }
+
+function authorityFixture(t: TestContext, write: () => Promise<"acknowledged"> = async () => "acknowledged") {
+  const stores = [store(t), store(t)] as const;
+  for (const root of stores) provisionWitness(root, binding, attemptId);
+  return { stores, receiver: executionAuthority(stores, write) };
+}
+
+test("revocation fences an accepted delegate even after one witness rolls back", async t => {
+  let effects = 0;
+  const { stores, receiver } = authorityFixture(t, async () => { effects++; return "acknowledged"; });
+  const queued = () => receiver.open(xml, binding, attemptId);
+  assert.equal(receiver.revoke(binding, attemptId), "revoked");
+  assert.equal(await queued(), "unknown");
+  for (const survivor of stores) {
+    const restored = store(t);
+    provisionWitness(restored, binding, attemptId);
+    const restarted = executionAuthority([restored, survivor], async () => { effects++; return "acknowledged"; });
+    assert.equal(await restarted.open(xml, binding, attemptId), "unknown");
+  }
+  assert.equal(effects, 0);
+});
+
+test("a failed write cannot be revoked as unspent or retried", async t => {
+  let calls = 0;
+  const { receiver } = authorityFixture(t, async () => { calls++; throw Error("lost"); });
+  await assert.rejects(receiver.open(xml, binding, attemptId), /lost/);
+  assert.equal(receiver.revoke(binding, attemptId), "unknown");
+  assert.equal(await receiver.open(xml, binding, attemptId), "unknown");
+  assert.equal(calls, 1);
+});
+
+test("foreign revocation, stale attempts and substituted bytes cannot consume approval", async t => {
+  const { receiver } = authorityFixture(t);
+  assert.equal(receiver.revoke({ ...binding, project: "other" }, attemptId), "unknown");
+  assert.equal(await receiver.open(xml, binding, "stale"), "unknown");
+  assert.equal(await receiver.open(xml + " ", binding, attemptId), "unknown");
+  assert.equal(await receiver.open(xml, binding, attemptId), "acknowledged");
+});
