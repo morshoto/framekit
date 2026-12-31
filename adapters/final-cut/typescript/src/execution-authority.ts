@@ -20,18 +20,23 @@ export function executionAuthority(
   write: (xml: string) => Promise<"acknowledged" | "unknown">,
 ) {
   const stores = [deliveryRoot(roots[0]), deliveryRoot(roots[1])];
-  const open: DeliveryPorts["open"] = async (xml, binding, attemptId) => {
+  function decide(binding: DeliveryBinding, attemptId: string, decision: "spent" | "revoked") {
     const expected = identity(binding, attemptId);
     const key = digest(binding.operationId);
+    for (const root of stores) {
+      if (!readRegular(join(root, "grant-" + key)).equals(Buffer.from(expected))) return false;
+    }
+    return stores.every(root => publishExclusive(root, "decision-" + key, decision + ":" + expected));
+  }
+  const open: DeliveryPorts["open"] = async (xml, binding, attemptId) => {
     if (digest(xml) !== binding.xmlDigest || Date.now() >= binding.expiresAt) return "unknown";
-    for (const root of stores) {
-      if (!readRegular(join(root, "grant-" + key)).equals(Buffer.from(expected))) return "unknown";
-    }
-    for (const root of stores) {
-      if (!publishExclusive(root, "decision-" + key, expected)) return "unknown";
-    }
-    if (Date.now() >= binding.expiresAt) return "unknown";
+    if (!decide(binding, attemptId, "spent") || Date.now() >= binding.expiresAt) return "unknown";
     return write(xml);
   };
-  return { open };
+  // A successful revoke excludes only future mediated execution. A spent
+  // operation may still be in flight, even if the target currently looks intact.
+  function revoke(binding: DeliveryBinding, attemptId: string) {
+    return decide(binding, attemptId, "revoked") ? "revoked" : "unknown";
+  }
+  return { open, revoke };
 }
