@@ -93,7 +93,7 @@ function measure(calls, version) {
     const { batchId, decisions } = receipt ?? {};
     if (nonempty(batchId)) {
       const submission = JSON.stringify(current
-        ? [args.projectId, review.expectedRevision, review.mediaId, items] : items);
+        ? [args.projectId, review.expectedRevision, review.mediaId, review.targetSeconds, items] : items);
       if (receipts.has(batchId)) {
         // A stale receipt cannot explain a different submission.
         if (receipts.get(batchId) !== submission) submitted += items.length;

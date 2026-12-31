@@ -7365,6 +7365,9 @@ test("headless insertion binds registered media before approval, direct writes a
   assert.equal(placement.properties.mediaId.type, "string");
   assert.equal(placement.properties.resourceId, undefined);
   const example = schema.properties.operations.examples[0];
+  assert.deepEqual(example[0].occurrence.startTime, { value: "0", timescale: "1" });
+  assert.deepEqual(example[0].occurrence.sourceStartTime, { value: "1", timescale: "1" });
+  assert.match(schema.properties.operations.description, /sourceStartTime.*defaults to zero/);
   example[0].occurrence.mediaId = mediaId;
   const preview = payload(await call("headless.edit.approved-preview", { operations: example }));
   assert.ok(preview.previewToken);

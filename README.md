@@ -2,7 +2,14 @@
 
 English | [日本語](./README.ja.md)
 
-Edit local video with an MCP agent. Try trimming an animation to its first two seconds.
+Edit local video with an MCP agent. Describe the cut you want, review the timeline, then export.
+
+![“Open with the pour.” A blue playhead selects the coffee pour and moves it ahead of the beans and the finished cup.](./.github/media/open-with-the-pour.webp)
+
+This silent 10-second animation illustrates the edit. Adapted from Shokuiku Cuisine’s [Brewing Coffee with Moka Alessi and Peugeot Bresil Mill](https://commons.wikimedia.org/wiki/File:Brewing_Coffee_with_Moka_Alessi_and_Peugeot_Bresil_Mill_-_ASMR_Coffee_Making.webm) ([CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)) with excerpts, cropping, audio removal and 3D animation.
+
+<details>
+<summary>Try it yourself — trim a sample video to two seconds</summary>
 
 > Show me a preview using only the first two seconds of sample.webm. Once I approve it, export an MP4 for review and an FCPXML file for Final Cut Pro.
 
@@ -11,6 +18,8 @@ Edit local video with an MCP agent. Try trimming an animation to its first two s
 ![A black stick figure standing against a white background](./apps/docs/public/images/first-video-cc0-output.png)
 
 [Get the sample and reproduce the edit](./apps/docs/content/docs/en/your-first-video.mdx). The v0.2.6 walkthrough verified the first 24 frames as an MP4. The still shows the same edit. FCPXML is a separate export. [First-edit timing checks](https://github.com/morshoto/framekit/issues/1236)
+
+</details>
 
 ## Quick start
 

@@ -52,10 +52,22 @@ test('isolation requires an immutable pin, protected tip and exact divergence po
   assert.throws(() => verifyAncestry('v0.3.5', sha), /not authorized/);
 });
 
-test('isolation suspends the entire push trigger including plan writes', () => {
+test('isolation keeps the publishing workflow off push events', () => {
   const workflow = readFileSync('.github/workflows/release-check.yml', 'utf8');
   assert.doesNotMatch(workflow, /^ +push:/m);
   assert.match(workflow, /^ +pull_request:/m);
+});
+
+test('v0.3.6 preparation can only plan during the synced version window', () => {
+  const workflow = readFileSync('.github/workflows/prepare-v036.yml', 'utf8');
+  assert.match(workflow, /push:\n    branches: \[main\]/);
+  assert.match(workflow, /if: steps\.window\.outputs\.ready == 'true'/);
+  assert.match(workflow, /mode: plan/);
+  assert.doesNotMatch(workflow, /mode: apply|workflow_dispatch|release\.yml|git push/);
+  assert.equal(workflow.match(/Songmu\/tagpr@/g)?.length, 1);
+  assert.match(workflow, /plugins\/framekit\/\.codex-plugin\/plugin\.json/);
+  assert.match(workflow, /0\.3\.5 \|\| exit 0/);
+  assert.match(workflow, /9cda3b30a1e3601a74db21a473d9d931dc264055/);
 });
 
 test('even a stale push cannot apply the isolated tag through plan validation', async () => {
