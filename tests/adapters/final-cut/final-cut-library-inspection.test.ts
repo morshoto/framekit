@@ -503,8 +503,12 @@ let artifact = "/tmp/token.fcpxml", destination = "/tmp/Fresh.fcpbundle"
 let observeOnly = scenario == "repeat"
 var step = 0
 var queried = false
+var checkedDestination = false
 func stop(_ reason: String) -> Never { print("blocked",reason); exit(0) }
-func fresh() { if (scenario == "collision" && step == 2) || (queried && scenario == "late-collision") { stop("collision") } }
+func fresh() {
+    checkedDestination = true
+    if (scenario == "collision" && step == 2) || (queried && scenario == "late-collision") { stop("collision") }
+}
 func prompt() -> Element? {
     if scenario == "silent" || (scenario == "cancel" && step > 0) || step == 3 { return nil }
     return step == 0 ? "open" : "save"
@@ -514,12 +518,14 @@ func title(_ e: Element) -> String {
     return scenario == "replace" ? "Replace?" : "Save"
 }
 func texts(_ e: Element) -> [String] {
+    if checkedDestination && scenario == "changed-xml" { return ["other.fcpxml"] }
     let name = scenario == "other" ? "other.fcpxml" : scenario == "partial" ? "prefix-token.fcpxml" : "token.fcpxml"
     if scenario == "conflict" { return [name, "other.fcpxml"] }
     if scenario == "quoted" { return ["Not importing “" + name + "”"] }
     return ["Which library do you want to import " + name + " into?"]
 }
 func controls(_ e: Element, _ role: String, _ names: [String]) -> [Element] {
+    if checkedDestination && scenario == "changed-new" { return ["replacement"] }
     if queried && ((scenario == "late-button" && role == "AXButton") ||
                    (scenario == "late-field" && role == "AXTextField")) { return ["replacement"] }
     if scenario == "unrelated" && e == "save" { return [] }
@@ -551,6 +557,7 @@ func pauseUI() {}
     await execFile("/usr/bin/xcrun", ["swiftc", source, "-o", binary]);
     for (const [scenario, actions] of Object.entries({
       assisted: ["New", "Fresh", "awaiting-user"], success: ["New", "Fresh", "Save", "saved"], silent: ["idle"],
+      "changed-xml": [], "changed-new": [],
       conflict: [], quoted: [], other: [], partial: [], locale: [], repeat: [], duplicate: [], cancel: ["New"], replace: ["New"], unrelated: ["New"],
       "late-folder": ["New", "Fresh"], "late-assisted": ["New", "Fresh"], "late-name": ["New", "Fresh"],
       "late-field": ["New", "Fresh"], "late-button": ["New", "Fresh"], "late-collision": ["New", "Fresh"],
