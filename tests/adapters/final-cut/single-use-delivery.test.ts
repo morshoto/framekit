@@ -359,3 +359,28 @@ for (const record of ["owner", "intent", "destination"]) {
     assert.equal(opens(root), 0);
   });
 }
+
+for (const restored of [0, 1]) {
+  test(`restoring sender and witness ${restored} cannot replay an open`, async t => {
+    const root = store(t);
+    const witnesses = [store(t), store(t)] as const;
+    const provision = (dir: string) => provisionWitness(dir, binding, attemptId);
+    witnesses.forEach(provision);
+    let effects = 0;
+    function execute(sender: string, roots: readonly [string, string]) {
+      const receiver = executionAuthority(roots, async () => {
+        effects++;
+        return "acknowledged";
+      });
+      return fixture(sender, { open: receiver.open }).execute(binding, attemptId);
+    }
+    assert.equal((await execute(root, witnesses)).phase, "acknowledged");
+    const rollback: [string, string] = [...witnesses];
+    rollback[restored] = store(t);
+    provision(rollback[restored]);
+    const replay = await execute(store(t), rollback);
+    assert.equal(effects, 1);
+    assert.equal(replay.phase, "possibly-dispatched");
+    assert.equal(replay.nextAction, "inspect");
+  });
+}
