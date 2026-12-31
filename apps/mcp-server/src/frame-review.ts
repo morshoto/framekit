@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod/v4";
 import { suggestMotionWindow } from "@framekit/headless-renderer";
-import { reviewFields } from "./tools/frame-review-guidance.js";
+import { reviewContext, reviewFields } from "./tools/frame-review-guidance.js";
 import { revisionValueSchema } from "./revision-schema.js";
 import { isDeepStrictEqual } from "node:util";
 import { describeActionCoverage, selectObservedTakes, observationActions, VisualObservationService, validateVisualDiscovery, verifyLocalMediaSource, type VisualObservation, type ObservationDecision, type RoughCutPlan, type MediaSourceIdentity, type VisualDiscovery } from "@framekit/runtime";
@@ -174,7 +174,7 @@ function observationFields(pageId: string, sourceDigest: string, frame: { id: st
   return { pageId, sourceDigest, frameId: frame.id, start: frame.start, end: frame.end };
 }
 
-export const submissionGuide = "Every frameReview requires expectedRevision, mediaId and actions. Use observations for one batch from one source. " + batchSeekGuide + " Use single observation submissions from the start for cumulative plans across batches or multiple sources, then replan with the same scopeMediaIds. Copy observationFields and add kind and confidence (plus label for interpretations). For single observation move targetSeconds to frameReview. Read observationTrace as recommendations. Confirm timing only after checking the entire matching sourceMotion playback.";
+export const submissionGuide = reviewContext + " Use observations for one batch from one source. " + batchSeekGuide + " Use single observation submissions from the start for cumulative plans across batches or multiple sources, then replan with the same scopeMediaIds. Copy observationFields and add kind and confidence (plus label for interpretations). For single observation move targetSeconds to frameReview. Read observationTrace as recommendations. Confirm timing only after checking the entire matching sourceMotion playback.";
 
 // Keep each original request usable on its own. Never truncate a source list to fit a batch.
 export function groupedReview<T extends { mediaId: string; compactReview?: ReturnType<typeof reviewRequest>["compactReview"] }>(

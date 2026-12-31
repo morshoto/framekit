@@ -1,4 +1,4 @@
-import { reviewFieldHint } from "./frame-review-guidance.js";
+import { reviewFieldHint, reviewContextRecovery } from "./frame-review-guidance.js";
 import { z } from "zod/v4";
 
 export function formatInputError(issues: z.core.$ZodIssue[], args: unknown): string {
@@ -53,5 +53,9 @@ export function formatInputError(issues: z.core.$ZodIssue[], args: unknown): str
     const detail = issue.code === "invalid_union" ? `${issue.path.join(" ")} is invalid` : formatIssue(issue);
     return `${detail}. ${hint}`;
   });
+  if (issues.some(({ path, code }) => code === "invalid_type" && path.length === 2 && path[0] === "frameReview"
+    && ["expectedRevision", "mediaId", "actions"].includes(String(path[1])))) {
+    messages.push(reviewContextRecovery);
+  }
   return `INPUT_INVALID: ${messages.join("; ")}`;
 }

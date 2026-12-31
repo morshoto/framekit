@@ -6,6 +6,7 @@ import { deliveryGuidance, PublishPreflightError, readinessGuidance, withDeliver
 import { localCapabilities } from "./workflow-capabilities.js";
 import { inspectHandoffHost, freshProjectReadiness, passiveWorkflow, recoveryBlocked } from "./fresh-project-readiness.js";
 import { revisionValueSchema } from "./revision-schema.js";
+import { reviewDiscovery } from "./tools/frame-review-guidance.js";
 import { editorialPolicy, policyFrom, groupedReview, reviewRequest, submissionGuide, observationDiagnosticsSchema, frameReviewSchema, frameReviewExamples, FrameReviews, type ReviewHost } from "./frame-review.js";
 import { renderMotionSchema, reviewMotion, sourceMotionSchema } from "./motion-review.js";
 import { guidedSchema, prepareGuidedCut, publishProgress } from "./guided-rough-cut.js";
@@ -328,7 +329,7 @@ const roughCutPlanSchema = z.union([
   }),
   z.strictObject({
     projectId: reviewProject,
-    frameReview: frameReviewSchema.describe("Use indexOnly for metadata (add additionalMediaIds for multiple sources), then positions with candidateId and indexId or targetSeconds for images. Follow nextCursor as cursor or resample targetSeconds. Submit observation or observations with issued bounds and original seeks. Read decisions in submission order. Each id links a frameId to validation, decision, nextAction and relatedCandidateIds. Check mediaId, sourceDigest and revision. insufficient_context needs more evidence. Use replan for reviewed history or include batchId to resume a batch. Repeat cut constraints in policy. Inspect actionCoverage in brief order. Use contextReview for missing actions and surroundingReview for uncertain frames. On batch replay or replan with scopeMediaIds, confirm timing only after watching the entire matching sourceMotion playback. Preview reviewProposal separately before approval."),
+    frameReview: frameReviewSchema.describe(reviewDiscovery + " Use indexOnly for metadata (add additionalMediaIds for multiple sources), then positions with candidateId and indexId or targetSeconds for images. Resample gaps with targetSeconds. Submit observation or observations with issued bounds and original seeks. Read decisions in submission order. Each id links a frameId to validation, decision, nextAction and relatedCandidateIds. Check mediaId, sourceDigest and revision. insufficient_context needs more evidence. Use replan for reviewed history or include batchId to resume a batch. Repeat cut constraints in policy. Inspect actionCoverage in brief order. Use contextReview for missing actions and surroundingReview for uncertain frames. On batch replay or replan with scopeMediaIds, confirm timing only after watching the entire matching sourceMotion playback. Preview reviewProposal separately before approval."),
   }),
   z.strictObject({
     projectId: reviewProject,

@@ -1114,7 +1114,13 @@ test("one compact index covers five registered sources with independent position
     mediaId: row.mediaId, indexId: row.indexId, candidateId: row.candidates[0].id,
   })).reverse();
   const request = { scopeMediaIds: ids, positions: mixed };
-  const frames = await review(request);
+  // Nested media IDs describe individual candidates. They cannot replace the
+  // required review context, and correcting it must not require another page.
+  const { expectedRevision, actions, mediaId } = compactReview.arguments.frameReview;
+  const incomplete = { expectedRevision, ...request };
+  await assert.rejects(call(tool.name, { projectId, frameReview: incomplete }),
+    /INPUT_INVALID.*mediaId is required.*actions is required.*compactReview.*reuse.*positions/i);
+  const frames = await call(tool.name, { projectId, frameReview: { ...incomplete, mediaId, actions } });
   assert.equal(frames.images.length, 5);
   assert.deepEqual(frames.results.map((row: any) => row.mediaId), [...ids].reverse());
   assert.deepEqual(frames.results.map((row: any) => row.imageIndex), [0, 1, 2, 3, 4]);
@@ -1148,6 +1154,11 @@ test("guided clients can follow the compact route without losing review context"
   const plan = (await client.listTools()).tools.find(tool => tool.name === "rough-cut.plan")!;
   assert.match(plan.description!, /indexOnly.*positions.*observations/);
   assert.match(plan.description!, /single observation.*multiple sources/i);
+  const field = plan.inputSchema.properties!.frameReview as { description: string };
+  for (const text of [client.getInstructions()!, field.description]) {
+    assert.match(text, /frameReview requires expectedRevision, mediaId and actions/);
+    assert.match(text, /compactReview.*positions.*nextCursor.*absent or repeats/i);
+  }
   const { compactReview, review, nextAction } = preview.analysis[0];
   assert.match(nextAction, /indexOnly.*positions.*observations/);
   assert.deepEqual(compactReview.arguments, { ...review.arguments,
@@ -1517,7 +1528,8 @@ test("installed frame review replays discovery examples and rejects invalid evid
   }
   const invalid = [
     [{ actions: base.actions }, /expectedRevision.*headless\.project\.inspect.*mediaId.*resource\.id/],
-    [{ ...base, actions: undefined }, /actions.*array.*missingActions/],
+    [{ ...base, actions: undefined }, /actions.*array.*missingActions.*review\.arguments/],
+    [{ ...base, mediaId: undefined, indexOnly: true }, /mediaId is required.*resource\.id.*compactReview\.arguments/],
     [{ ...base, actions: "signal" }, /actions.*array.*missingActions/],
     [{ ...base, targetSeconds: "0" }, /targetSeconds.*number.*seconds/],
     [{ ...base, targetSeconds: [0, 1] }, /targetSeconds.*number.*seconds/],
