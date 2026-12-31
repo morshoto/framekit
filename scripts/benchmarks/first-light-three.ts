@@ -33,6 +33,7 @@ function gcd(a: number, b: number): number {
  * This cannot verify an export, establish annotation provenance or grade taste.
  */
 export function compareTreatments(key: Annotations, cuts: Record<Treatment, Cut>) {
+  const pacing: Partial<Record<Treatment, { shots: number; medianFrames: number }>> = {};
   const names = Object.keys(treatmentBriefs) as Treatment[];
   const valid = ({ start, end }: Span) => Number.isSafeInteger(start) && Number.isSafeInteger(end)
     && start >= 0 && start < end && end <= key.frames;
@@ -55,6 +56,11 @@ export function compareTreatments(key: Annotations, cuts: Record<Treatment, Cut>
     const cut = cuts[name];
     if (cut?.sourceDigest !== key.sourceDigest) { failures.add(name + ":source"); continue; }
     if (!cut.shots.length || !cut.shots.every(valid)) { failures.add(name + ":range"); continue; }
+    // Measure the supplied shot boundaries before collapsing repeated roles.
+    const lengths = cut.shots.map(shot => shot.end - shot.start).sort((a, b) => a - b);
+    const middle = Math.floor(lengths.length / 2);
+    const medianFrames = lengths.length % 2 ? lengths[middle]! : (lengths[middle - 1]! + lengths[middle]!) / 2;
+    pacing[name] = { shots: lengths.length, medianFrames };
     const actions = key.actions?.[name];
     let actionCoverage: Coverage["actions"] = null;
     if (!actions?.length) unsupported.push(name + ":action-intervals");
@@ -114,5 +120,5 @@ export function compareTreatments(key: Annotations, cuts: Record<Treatment, Cut>
     }
     measurements[name] = { frames, runs: runs.length, signature };
   }
-  return { measurements, coverage, actionGaps, matches, unsupported, failures: [...failures], creativeAcceptance: "unassessed" as const };
+  return { pacing, measurements, coverage, actionGaps, matches, unsupported, failures: [...failures], creativeAcceptance: "unassessed" as const };
 }
