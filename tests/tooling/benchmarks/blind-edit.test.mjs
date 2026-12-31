@@ -498,3 +498,46 @@ test("selected traces require the submitted interpretation and source interval i
   assert.deepEqual(audit({}, 1, "Move"), failed);
   assert.deepEqual(audit({ label: "move now" }, 1, "move  now"), failed);
 });
+
+test("first-attempt matrix preserves eight votes and seals each production trace", async () => {
+  const { firstAttemptMatrix } = await import("../../../scripts/benchmarks/ai-editing/blind-run.mjs");
+  const { createHash } = await import("node:crypto");
+  const freeze = { archive: "a".repeat(64), commit: "b".repeat(40), tree: "c".repeat(40), version: "0.3.6",
+    cases: ["alpha", "beta", "gamma", "delta"], reviewers: ["one", "two"] };
+  const { cases, reviewers, ...build } = freeze;
+  const inputs = cases.map((caseId, i) => {
+    const logBytes = Buffer.from(JSON.stringify([call(0, { indexOnly: true, mediaId: caseId }, {}, 1)]));
+    const run = { ...build, caseId, stage: "first", runtimeCommit: build.commit, installedMatch: true,
+      generators: ["editor-" + i], plan: String(i).repeat(64), mp4: String(i + 4).repeat(64),
+      log: createHash("sha256").update(logBytes).digest("hex") };
+    const votes = reviewers.map(reviewer => ({ ...run, reviewer, beats: [true, true, true, true],
+      order: true, clean: true, missing: true, pacing: 4, continuity: 4, fit: 4,
+      visual: Array(5).fill(true), planning: Array(5).fill(true), schema: Array(5).fill(false) }));
+    return { run, votes, logBytes };
+  });
+  inputs[1].votes[1].pacing = 0;
+  inputs[2].votes.pop();
+  inputs[3].votes.reverse();
+  const result = firstAttemptMatrix(freeze, inputs.toReversed());
+  assert.deepEqual(result.map(row => row.caseNumber), [1, 2, 3, 4]);
+  assert.equal(result[0].trace.pass, null);
+  assert.equal(result[0].metrics.calls, 1);
+  assert.equal(result[0].votes[0].schema.score, 0);
+  assert.deepEqual(result[1].votes.map(vote => vote.creative.score), [100, 80]);
+  assert.equal(result[2].votes[1], null);
+  assert.equal(result[3].votes[0].visual.score, 10);
+  assert.doesNotMatch(JSON.stringify(result), /alpha|editor-|mediaId|reviewer/);
+  const bad = changes => firstAttemptMatrix(freeze, [{ ...inputs[0], ...changes }, ...inputs.slice(1)]);
+  const firstVote = inputs[0].votes[0];
+  assert.throws(() => bad({ votes: [{ ...firstVote, mp4: inputs[1].run.mp4 }] }), /assignment/);
+  assert.throws(() => bad({ votes: [{ ...firstVote, reviewer: "unassigned" }] }), /reviewer/);
+  assert.throws(() => bad({ votes: [], run: { ...inputs[0].run, installedMatch: false } }), /assignment/);
+  assert.throws(() => bad({ logBytes: Buffer.from("[]") }), /trace/);
+  assert.throws(() => bad({ votes: Array(2).fill(inputs[0].votes[0]) }), /reviewer/);
+  for (const patch of [{ stage: "revision" }, { archive: "e".repeat(64) }, { caseId: "beta" },
+    { installedMatch: false }, { generators: ["two"] }]) {
+    assert.throws(() => bad({ run: { ...inputs[0].run, ...patch } }), /assignment/);
+  }
+  assert.throws(() => firstAttemptMatrix(freeze, inputs.slice(1)), /four/);
+  assert.throws(() => firstAttemptMatrix({ ...freeze, reviewers: ["one", "one"] }, inputs), /reviewer/);
+});
