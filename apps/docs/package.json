@@ -20,7 +20,7 @@
     "report:error-reference": "node scripts/check-error-reference.mjs"
   },
   "dependencies": {
-    "@fontsource/noto-sans-jp": "5.3.1",
+    "@fontsource/noto-sans-jp": "5.3.2",
     "@mdx-js/loader": "3.1.1",
     "@mdx-js/react": "3.1.1",
     "@next/mdx": "16.4.5",
