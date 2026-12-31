@@ -1,4 +1,4 @@
-import { executionAuthority, provisionWitness } from "../../../adapters/final-cut/typescript/src/execution-authority.js";
+import { executionAuthority } from "../../../adapters/final-cut/typescript/src/execution-authority.js";
 import { once } from "node:events";
 import { fork } from "node:child_process";
 import assert from "node:assert/strict";
@@ -361,67 +361,67 @@ for (const record of ["owner", "intent", "destination"]) {
   });
 }
 
+function authorityFixture(t: TestContext, write: () => Promise<"acknowledged"> = async () => "acknowledged") {
+  const stores = [store(t), store(t)] as const;
+  const receiver = executionAuthority(stores, write);
+  const approved = { ...binding, enforcementEpoch: receiver.epoch };
+  receiver.provision(approved, attemptId);
+  return { stores, receiver, approved };
+}
+
+function restoreDecision(root: string) {
+  rmSync(join(root, readdirSync(root).find(name => name.startsWith("decision-"))!));
+}
+
 for (const restored of [0, 1]) {
   test(`restoring sender and witness ${restored} cannot replay an open`, async t => {
-    const root = store(t);
-    const witnesses = [store(t), store(t)] as const;
-    const provision = (dir: string) => provisionWitness(dir, binding, attemptId);
-    witnesses.forEach(provision);
     let effects = 0;
-    function execute(sender: string, roots: readonly [string, string]) {
-      const receiver = executionAuthority(roots, async () => {
-        effects++;
-        return "acknowledged";
+    const { stores, receiver, approved } = authorityFixture(t, async () => { effects++; return "acknowledged"; });
+    function execute() {
+      const dir = mkdtempSync(join(tmpdir(), "restored-sender-"));
+      t.after(() => rmSync(dir, { recursive: true, force: true }));
+      const sender = fixture(dir, {
+        validate: () => ({ binding: approved, eligible: true, controlledThroughCreation: true }),
+        open: receiver.open,
       });
-      return fixture(sender, { open: receiver.open }).execute(binding, attemptId);
+      sender.prepare(approved, attemptId);
+      sender.approve(approved, attemptId);
+      return sender.execute(approved, attemptId);
     }
-    assert.equal((await execute(root, witnesses)).phase, "acknowledged");
-    const rollback: [string, string] = [...witnesses];
-    rollback[restored] = store(t);
-    provision(rollback[restored]);
-    const replay = await execute(store(t), rollback);
+    assert.equal((await execute()).phase, "acknowledged");
+    restoreDecision(stores[restored]);
+    const replay = await execute();
     assert.equal(effects, 1);
     assert.equal(replay.phase, "possibly-dispatched");
     assert.equal(replay.nextAction, "inspect");
   });
 }
 
-function authorityFixture(t: TestContext, write: () => Promise<"acknowledged"> = async () => "acknowledged") {
-  const stores = [store(t), store(t)] as const;
-  for (const root of stores) provisionWitness(root, binding, attemptId);
-  return { stores, receiver: executionAuthority(stores, write) };
-}
-
-test("revocation fences an accepted delegate even after one witness rolls back", async t => {
+test("revocation fences an accepted delegate even after both witnesses roll back", async t => {
   let effects = 0;
-  const { stores, receiver } = authorityFixture(t, async () => { effects++; return "acknowledged"; });
-  const queued = () => receiver.open(xml, binding, attemptId);
-  assert.equal(receiver.revoke(binding, attemptId), "revoked");
+  const { stores, receiver, approved } = authorityFixture(t, async () => { effects++; return "acknowledged"; });
+  const queued = () => receiver.open(xml, approved, attemptId);
+  assert.equal(receiver.revoke(approved, attemptId), "revoked");
+  stores.forEach(restoreDecision);
   assert.equal(await queued(), "unknown");
-  for (const survivor of stores) {
-    const restored = store(t);
-    provisionWitness(restored, binding, attemptId);
-    const restarted = executionAuthority([restored, survivor], async () => { effects++; return "acknowledged"; });
-    assert.equal(await restarted.open(xml, binding, attemptId), "unknown");
-  }
   assert.equal(effects, 0);
 });
 
 test("a failed write cannot be revoked as unspent or retried", async t => {
   let calls = 0;
-  const { receiver } = authorityFixture(t, async () => { calls++; throw Error("lost"); });
-  await assert.rejects(receiver.open(xml, binding, attemptId), /lost/);
-  assert.equal(receiver.revoke(binding, attemptId), "unknown");
-  assert.equal(await receiver.open(xml, binding, attemptId), "unknown");
+  const { receiver, approved } = authorityFixture(t, async () => { calls++; throw Error("lost"); });
+  await assert.rejects(receiver.open(xml, approved, attemptId), /lost/);
+  assert.equal(receiver.revoke(approved, attemptId), "unknown");
+  assert.equal(await receiver.open(xml, approved, attemptId), "unknown");
   assert.equal(calls, 1);
 });
 
 test("foreign revocation, stale attempts and substituted bytes cannot consume approval", async t => {
-  const { receiver } = authorityFixture(t);
-  assert.equal(receiver.revoke({ ...binding, project: "other" }, attemptId), "unknown");
-  assert.equal(await receiver.open(xml, binding, "stale"), "unknown");
-  assert.equal(await receiver.open(xml + " ", binding, attemptId), "unknown");
-  assert.equal(await receiver.open(xml, binding, attemptId), "acknowledged");
+  const { receiver, approved } = authorityFixture(t);
+  assert.equal(receiver.revoke({ ...approved, project: "other" }, attemptId), "unknown");
+  assert.equal(await receiver.open(xml, approved, "stale"), "unknown");
+  assert.equal(await receiver.open(xml + " ", approved, attemptId), "unknown");
+  assert.equal(await receiver.open(xml, approved, attemptId), "acknowledged");
 });
 
 test("restoring every file cannot resurrect a spent grant in this or a fresh process epoch", async t => {
@@ -432,9 +432,7 @@ test("restoring every file cannot resurrect a spent grant in this or a fresh pro
   const approved = { ...binding, enforcementEpoch: receiver.epoch };
   receiver.provision(approved, attemptId);
   assert.equal(await receiver.open(xml, approved, attemptId), "acknowledged");
-  for (const root of stores) {
-    rmSync(join(root, readdirSync(root).find(name => name.startsWith("decision-"))!));
-  }
+  stores.forEach(restoreDecision);
   assert.equal(await receiver.open(xml, approved, attemptId), "unknown");
   assert.throws(() => receiver.provision(approved, attemptId));
   const restarted = executionAuthority(stores, write);
