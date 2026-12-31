@@ -3077,6 +3077,11 @@
   },
   "recordedAtCommit": "37a92fa1",
   "addedTestNames": {
+    "tests/integration/git-hooks.test.ts": [
+      "\"commit validation forces headless fixture isolation\"",
+      "\"complete hook checks the active index without pnpm or working tree content\"",
+      "\"pre-push validates units before forwarding all ref updates to Git LFS\""
+    ],
     "tests/integration/package-distribution.test.ts": [
       "\"release parity requires three installed semantic paths and separate blind QA\"",
       "\"isolated npm consumer qualifies GUI overrides and discovers silent video without optional providers\"",
@@ -3693,6 +3698,11 @@
   },
   "baselineNotes": "The pre-migration snapshot records the existing 184 TypeScript files and seven aggregate documentation files, plus the new focused-runner contract file introduced before relocation. Suite tags are preserved; golden/filler aliases add reviewed tags. Recorded at 37a92fa1 before the migration.",
   "removedTestNames": {
+    "tests/integration/git-hooks.test.ts": [
+      "\"pre-commit hook animates only in color-capable terminals\"",
+      "\"pre-commit hook forces headless fixture validation\"",
+      "\"pre-commit hook presents grouped validation stages and failure diagnostics\""
+    ],
     "tests/integration/headless-renderer.test.ts": [
       "\"FFmpeg renderer fills a trailing video gap with black while music continues\""
     ],
