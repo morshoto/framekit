@@ -1,3 +1,4 @@
+import { executionAuthority, provisionWitness } from "../../../adapters/final-cut/typescript/src/execution-authority.js";
 import { once } from "node:events";
 import { fork } from "node:child_process";
 import assert from "node:assert/strict";
