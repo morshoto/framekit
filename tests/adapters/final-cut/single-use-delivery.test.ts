@@ -441,3 +441,28 @@ test("restoring every file cannot resurrect a spent grant in this or a fresh pro
   assert.equal(await restarted.open(xml, approved, attemptId), "unknown");
   assert.equal(effects, 1);
 });
+
+test("a conflicting second decision strands the first spend without a write", async t => {
+  let effects = 0;
+  const { stores, receiver, approved } = authorityFixture(t, async () => { effects++; return "acknowledged"; });
+  const slot = readdirSync(stores[1]).find(name => name.startsWith("grant-"))!.replace("grant-", "decision-");
+  writeFileSync(join(stores[1], slot), "conflicting");
+  assert.equal(await receiver.open(xml, approved, attemptId), "unknown");
+  assert.ok(existsSync(join(stores[0], slot)));
+  stores.forEach(restoreDecision);
+  assert.equal(await receiver.open(xml, approved, attemptId), "unknown");
+  assert.equal(effects, 0);
+});
+
+test("a pending write excludes concurrent opens and prevents positive revocation", async t => {
+  let finish!: () => void;
+  const pending = new Promise<void>(resolve => { finish = resolve; });
+  let calls = 0;
+  const { receiver, approved } = authorityFixture(t, async () => { calls++; await pending; return "acknowledged"; });
+  const first = receiver.open(xml, approved, attemptId);
+  assert.equal(receiver.revoke(approved, attemptId), "unknown");
+  assert.equal(await receiver.open(xml, approved, attemptId), "unknown");
+  finish();
+  assert.equal(await first, "acknowledged");
+  assert.equal(calls, 1);
+});
