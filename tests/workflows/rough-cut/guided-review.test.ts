@@ -1070,6 +1070,64 @@ test("timing discovery requires batch replay and one shot limit", async t => {
   }
 });
 
+test("mixed indexed seeks share project reads but revalidate every source before returning", async t => {
+  const { FrameReviews } = await import("../../../apps/mcp-server/src/frame-review.js");
+  const { HeadlessProjectService } = await import("@framekit/headless-application");
+  const { discoverSourceIntervals } = await import("@framekit/headless-renderer");
+  const { source, dir, projectId } = await fresh(t, "agent", false, "pour", 12);
+  const projects = new HeadlessProjectService({ mediaProbe: new FfmpegMediaMetadataProbe(), directory: join(dir, "state", "projects") });
+  for (let i = 1; i < 5; i++) {
+    const file = join(dir, i + ".mp4");
+    await promisify(execFile)("ffmpeg", ["-v", "error", "-i", source, "-c", "copy", "-metadata", "title=" + i, file]);
+    await projects.registerMedia(projectId, file);
+  }
+  const { timeline } = await projects.open(projectId);
+  const ids = timeline.resources.map(resource => resource.id);
+  assert.equal(ids.length, 5);
+  const base = { mediaId: ids[0]!, actions: ["pour"], expectedRevision: timeline.revision };
+  const frames = new FrameReviews(projects, {
+    directory: join(dir, "reviews"), sharing: "agent",
+    discover: (media, options) => discoverSourceIntervals(media, { ...options, visualCommand: "" }),
+  });
+  const controller = new AbortController();
+  const index = (await frames.review(projectId, { ...base, indexOnly: true, additionalMediaIds: ids.slice(1) }, controller.signal)).metadata;
+  assert.ok("sources" in index);
+  const open = projects.open.bind(projects);
+  let loads = 0;
+  let afterLoad: ((value: Awaited<ReturnType<typeof open>>) => void | Promise<void>) | undefined;
+  t.mock.method(projects, "open", async (id: string) => {
+    loads++;
+    const project = await open(id);
+    await afterLoad?.(project);
+    return project;
+  });
+  const seek = async (count: number) => {
+    loads = 0;
+    const positions = Array.from({ length: 12 }, (_, i) => {
+      const row = index.sources[i % count]!;
+      return { mediaId: row.mediaId, indexId: row.indexId, candidateId: row.candidates[Math.floor(i / count)]!.id };
+    });
+    const result = await frames.review(projectId, { ...base, scopeMediaIds: ids, positions }, controller.signal);
+    assert.ok("results" in result.metadata);
+    assert.deepEqual(result.metadata.results.map(row => "id" in row && row.id), positions.map(pos => pos.candidateId));
+    assert.equal(result.images.length, 12);
+    return loads;
+  };
+  // Two loads per page receipt, one per evidence lookup and bounded batch checks.
+  assert.equal(await seek(1), 27);
+  const mixed = await seek(5);
+  assert.ok(mixed <= 32, `five sources took ${mixed} full project loads`);
+  assert.equal(await seek(5), mixed);
+  afterLoad = project => { if (loads === mixed) project.timeline.revision.sequence++; };
+  await assert.rejects(seek(5), /VISUAL_STALE/);
+  const original = await readFile(source);
+  afterLoad = async () => { if (loads === mixed - 1) await writeFile(source, "changed after issuing pages"); };
+  await assert.rejects(seek(5), /source bytes differ/);
+  await writeFile(source, original);
+  afterLoad = () => { if (loads === mixed) controller.abort(); };
+  await assert.rejects(seek(5), { name: "AbortError" });
+});
+
 test("one compact index covers five registered sources with independent position bindings", async t => {
   const { source, dir, call, client } = await fresh(t, "agent", false, "pour", 50);
   const sources = [source];
@@ -1109,6 +1167,24 @@ test("one compact index covers five registered sources with independent position
   assert.ok(Buffer.byteLength(JSON.stringify(result)) <= 128 * 1024);
   assert.deepEqual(result.sources.map((row: { mediaId: string }) => row.mediaId), ids);
   assert.deepEqual(result.sources.map((row: { candidates: unknown[] }) => row.candidates.length), [50, 50, 50, 50, 40]);
+  assert.match(result.nextAction, /12 positions across sources.*scopeMediaIds/);
+  const mixed = result.sources.map((row: any) => ({
+    mediaId: row.mediaId, indexId: row.indexId, candidateId: row.candidates[0].id,
+  })).reverse();
+  const request = { scopeMediaIds: ids, positions: mixed };
+  const frames = await review(request);
+  assert.equal(frames.images.length, 5);
+  assert.deepEqual(frames.results.map((row: any) => row.mediaId), [...ids].reverse());
+  assert.deepEqual(frames.results.map((row: any) => row.imageIndex), [0, 1, 2, 3, 4]);
+  assert.deepEqual(frames.results.map((row: any) => row.observationFields.sourceDigest),
+    result.sources.map((row: any) => row.sourceDigest).reverse());
+  assert.equal(frames.sourceDigest, undefined);
+  const { mediaId: primary, ...implicit } = mixed.at(-1)!;
+  assert.equal(primary, ids[0]);
+  await assert.rejects(review({ ...request, positions: [implicit, mixed.at(-1)] }), /duplicate position/);
+  await assert.rejects(review({ positions: mixed }), /scopeMediaIds/);
+  await assert.rejects(review({ ...request, scopeMediaIds: ids.slice(0, 4) }), /scopeMediaIds/);
+  await assert.rejects(review({ ...request, positions: [{ ...mixed[0], mediaId: ids[0] }] }), /VISUAL_STALE/);
   const cursor = result.nextCursor;
   await assert.rejects(review({ indexOnly: true, additionalMediaIds: [...additionalMediaIds].reverse(), cursor }), /VISUAL_STALE/);
   const tail = await review({ indexOnly: true, additionalMediaIds, cursor });

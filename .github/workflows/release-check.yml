@@ -41,7 +41,7 @@ jobs:
             # merged release PR it returns the proposed tag without tagging.
             - id: plan-tagpr
               name: Prepare PR or plan release
-              uses: Songmu/tagpr@047aec4b6c0ce166f52958b5a97f5a3d927fd65b # v1
+              uses: Songmu/tagpr@73186501bab29a71f1a712b7b2268ee84ba29ed4 # v1
               with:
                   mode: plan
               env:
@@ -57,7 +57,7 @@ jobs:
             - id: run-tagpr
               if: steps.plan-tagpr.outputs.plan != ''
               name: Apply checked release plan
-              uses: Songmu/tagpr@047aec4b6c0ce166f52958b5a97f5a3d927fd65b # v1
+              uses: Songmu/tagpr@73186501bab29a71f1a712b7b2268ee84ba29ed4 # v1
               with:
                   mode: apply
                   plan: ${{ steps.plan-tagpr.outputs.plan }}
