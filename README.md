@@ -45,6 +45,8 @@ Install FFmpeg and ffprobe for local media and rendering. See [installation and 
 - Render an MP4 and export a versioned FCPXML interchange artifact from a Framekit-owned project without opening Final Cut Pro.
 - Connect supported MCP clients, including Codex and Claude Code.
 
+[Make a nine-second film from three Blender shots](https://morshoto.github.io/framekit/en/blog/make-your-first-ai-edited-video/).
+
 [Framekit v0.3.4](https://github.com/morshoto/framekit/releases/tag/v0.3.4) supports headless editing and file exchange. Use the `@morshoto/framekit/fcpxml` JavaScript API to review explicit clip mappings for [supported FCPXML revisions](./docs/testing.md#reviewed-fcpxml-occurrence-mapping) and publish to a new destination. Keep the earlier revision for restoration.
 
 This version ships no Workflow Extension. Final Cut import, playback, editability, live round trips and native Undo remain unverified. See [capability boundaries](./docs/architecture.md#headless-and-native-editing).

@@ -195,3 +195,18 @@ test('installation guides share the runtime media policy and optional provider r
   }));
   assert.deepEqual(commands[0], commands[1]);
 });
+
+test('the short tutorial links the published setup and describes the approved sample', async () => {
+  const article = await read('../content/editorial/en/make-your-first-ai-edited-video.mdx');
+  const examples = await read('../content/docs/en/examples.mdx');
+  const prompt = examples.split('\n> ')[1].split('\n')[0];
+  assert.ok(article.includes('/en/docs/installation/#try-the-sample-with-the-published-server'));
+  assert.ok(article.includes(prompt));
+  const plan = JSON.parse(await read('../../../examples/first-edit/manifest.json'));
+  const transcript = article.split('## Swap two clips')[1];
+  assert.match(transcript, /0\.3\.4/);
+  assert.match(transcript, /second-half.*first-half/);
+  for (const clip of plan.clips) assert.ok(transcript.includes(clip.id));
+  assert.match(transcript, /yes.*edit\.mp4.*edit\.fcpxml/s);
+  assert.match(transcript, /no Final Cut import/i);
+});

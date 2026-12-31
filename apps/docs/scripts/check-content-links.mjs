@@ -58,7 +58,7 @@ export async function checkContentLinks(contentRoot, publicRoot, registeredSlugs
     let target; try { target = new URL(url, `https://framekit.invalid${route}`); } catch { errors.push(`${route}: invalid URL ${url}`); continue; }
     if (target.origin !== 'https://framekit.invalid') { if (!(image ? ['https:', 'http:'] : ['https:', 'http:', 'mailto:']).includes(target.protocol)) errors.push(`${route}: unsupported URL ${url}`); continue; }
     let pathname, fragment; try { pathname = decodeURIComponent(target.pathname); fragment = decodeURIComponent(target.hash.slice(1)); } catch { errors.push(`${route}: invalid encoding ${url}`); continue; }
-    if (image || pathname.startsWith('/images/')) {
+    if (image || pathname.startsWith('/images/') || pathname.startsWith('/examples/')) {
       const file = resolve(root, `.${pathname}`);
       try { if (!file.startsWith(root + sep) || !(await stat(file)).isFile()) throw new Error(); } catch { errors.push(`${route}: missing asset ${url}`); }
       continue;

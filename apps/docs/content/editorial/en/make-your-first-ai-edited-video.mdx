@@ -1,19 +1,30 @@
-AI-assisted editing can start with a small, reviewable task. Framekit's headless workflow lets you inspect a proposed timeline and approve the edit before it runs. The result is a video rendered from a Framekit-owned project; it does not open or edit Final Cut Pro.
+A wide shot introduces a clockwork solar system. A close-up follows one planet, then an overhead view reveals the orbits. In this three-shot edit, the music continues through both changes of camera.
 
-## Start with a verified example
+## Make the cut
 
-Follow [Your First Video](/en/docs/your-first-video/) for the maintained setup, sample media, commands, checksums, and expected results. The two-second example was checked with the published Framekit 0.2.6 package and a CC0 sample. That page also documents a separate interview walkthrough tested with Framekit 0.3.0 and real speech.
+Follow [Three shots in nine seconds](/en/docs/your-first-video/#three-shots-in-nine-seconds) to generate the original Blender footage and music, install Framekit 0.3.2 and run the headless MCP client. The script specifies the order and trims. You can inspect every proposed range before committing the edit. No AI prompt or Final Cut session is needed.
 
-## Review before editing
+## Read the preview
 
-In the example, Framekit registers the sample, previews the proposed two-second timeline, and asks for confirmation. Inspect the source, timing, and output path before approving. If an operation fails or its outcome is uncertain, inspect the retained state before retrying.
+Each source lasts four seconds. At 24 frames per second, removing 12 frames from each end leaves 72 frames per shot. Look for cuts at frames 72 and 144. If the order, ranges or output look wrong, decline the preview.
 
-## Verify the result
+## Check the result
 
-Play the resulting MP4 and use the tutorial's independent `ffprobe` check. The sample's initial audio is silent; this example does not verify audible audio handling. A rendered video or generated FCPXML is not evidence that Final Cut imported the project or that its timeline is editable.
+Watch the full nine seconds and listen across the two cuts. The guide includes an independent check of all 216 frames and the soundtrack against the source clips. A successful MP4 export establishes headless rendering. Final Cut import and editability require separate verification.
 
-## Related content
+For a shorter setup without Blender, try the separate [two-second sample](/en/docs/your-first-video/) or explore [headless editing](/en/docs/headless-editing/).
 
-- [Your First Video](/en/docs/your-first-video/) — complete instructions and evidence.
-- [Headless Editing](/en/docs/headless-editing/) — how Framekit-owned projects work.
-- [Editing Capabilities](/en/docs/editing-capabilities/) — compare supported paths and their limits.
+## Swap two clips
+
+For a shorter exercise, follow [Try the sample with the published server](/en/docs/installation/#try-the-sample-with-the-published-server). This 40-second walkthrough uses Framekit 0.3.4 and the [first-edit example](/en/docs/examples/#try-a-first-edit-without-your-own-footage). The client runs a fixed edit. Here’s the equivalent [example prompt](/en/docs/examples/).
+
+> Preview a cut of sample.mp4 in a new headless project. Put the 1–2 second range before the 0–1 second range. Show me the timeline and wait for my approval. Only then render the MP4 and export FCPXML for the same revision. Leave Final Cut closed.
+
+### Short walkthrough transcript
+
+- **00:00 · Source** — A black stick figure waves, then its head flies off against a white background. The silent [CC0 excerpt](/images/first-video-cc0-output.mp4) lasts two seconds. Watch the two halves in their original order.
+- **00:06 · Prompt** — Ask for the second half first. Keep the project headless and wait for approval before writing either output.
+- **00:16 · Preview** — The proposed timeline puts `second-half` at zero and `first-half` at one second. Each lasts one second.
+- **00:22 · Approval** — The operator types `yes` in this disposable test. Decline if either range or destination is wrong.
+- **00:28 · Playback** — The silent `edit.mp4` plays twice. The head flies off before the wave. Its first 12 frames come from the second half of the source. Its last 12 come from the first.
+- **00:34 · Export** — The client checks the decoded frames, silence and the clip references in `edit.fcpxml`. Keep the source beside the XML. No Final Cut import was observed.
