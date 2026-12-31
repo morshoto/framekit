@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { auditObservationTrace } from "./observation-trace.mjs";
 import { isDeepStrictEqual } from "node:util";
 
 const bytes = value => Buffer.byteLength(JSON.stringify(value));
@@ -168,7 +170,7 @@ export function scoreBlindReview(artifact, vote) {
 // The evaluator pins the assignment before generation and computes the run
 // record from independent install checks and artifact bytes. Never source the
 // pin, generators or installedMatch from a ballot.
-export function scoreQualifiedReview(pin, run, vote) {
+function matchesAssignment(pin, run) {
   const digest = value => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
   const revision = value => typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
   if (!digest(pin?.archive) || !revision(pin.commit) || !revision(pin.tree) ||
@@ -176,13 +178,57 @@ export function scoreQualifiedReview(pin, run, vote) {
       !["first", "revision", "rescue"].includes(pin.stage) ||
       run?.installedMatch !== true || run.runtimeCommit !== pin.commit ||
       !Array.isArray(run.generators) || !run.generators.length ||
-      !run.generators.every(nonempty) || run.generators.includes(pin.reviewer) ||
-      vote?.reviewer !== pin.reviewer) return null;
+      !run.generators.every(nonempty) || run.generators.includes(pin.reviewer)) return false;
+  return ["archive", "commit", "tree", "version", "caseId", "stage"].every(key => pin[key] === run[key])
+    && ["plan", "mp4", "log"].every(key => digest(run[key]));
+}
+
+export function scoreQualifiedReview(pin, run, vote) {
+  if (!matchesAssignment(pin, run) || vote?.reviewer !== pin.reviewer) return null;
   for (const key of ["archive", "commit", "tree", "version", "caseId", "stage"]) {
-    if (pin[key] !== run[key] || pin[key] !== vote[key]) return null;
+    if (pin[key] !== vote[key]) return null;
   }
   for (const key of ["plan", "mp4", "log"]) {
-    if (!digest(run[key]) || run[key] !== vote[key]) return null;
+    if (run[key] !== vote[key]) return null;
   }
   return scoreBlindReview(run, vote);
+}
+
+// The independent evaluator supplies the frozen roster, verified artifact
+// identities and original JSON call arrays. Only ordinal rows leave the audit.
+// Playback, interval coverage and editorial sign-off remain separate evidence.
+export function firstAttemptMatrix(freeze, attempts) {
+  const { archive, commit, tree, version, cases, reviewers } = freeze;
+  if (!distinctNames(cases, 4) || !Array.isArray(attempts) || attempts.length !== 4) {
+    throw new Error("Expected four distinct first attempts");
+  }
+  if (!distinctNames(reviewers, 2)) throw new Error("Expected two independent reviewers");
+  return cases.map((caseId, index) => {
+    const matches = attempts.filter(entry => entry?.run?.caseId === caseId);
+    if (matches.length !== 1) throw new Error("Invalid case assignment");
+    const { run, logBytes, votes = [] } = matches[0];
+    const pin = { archive, commit, tree, version, caseId, stage: "first" };
+    if (!Array.isArray(votes) || new Set(votes.map(vote => vote?.reviewer)).size !== votes.length
+        || votes.some(vote => !reviewers.includes(vote?.reviewer))) throw new Error("Invalid reviewer roster");
+    if (!Buffer.isBuffer(logBytes) || createHash("sha256").update(logBytes).digest("hex") !== run.log) {
+      throw new Error("Mismatched production trace");
+    }
+    const scores = reviewers.map(reviewer => {
+      const vote = votes.find(item => item.reviewer === reviewer);
+      const assignment = { ...pin, reviewer };
+      if (!matchesAssignment(assignment, run)) throw new Error("Invalid first attempt assignment");
+      if (!vote) return null;
+      const score = scoreQualifiedReview(assignment, run, vote);
+      if (!score) throw new Error("Vote does not match assignment");
+      return score;
+    });
+    const calls = JSON.parse(logBytes.toString("utf8"));
+    return { caseNumber: index + 1, metrics: measureBlindRunV2(calls),
+      trace: auditObservationTrace(calls), votes: scores };
+  });
+}
+
+function distinctNames(values, count) {
+  return Array.isArray(values) && values.length === count && new Set(values).size === count
+    && Array.from(values).every(nonempty);
 }
