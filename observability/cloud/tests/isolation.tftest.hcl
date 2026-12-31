@@ -23,7 +23,6 @@ variables {
   billing_account = "000000-000000-000000"
   region          = "us-central1"
   budget_units    = 10
-  viewer_members  = ["group:telemetry-readers@example.org"]
 }
 
 run "production_has_no_service_or_deployment_identity" {
@@ -58,6 +57,11 @@ run "staging_is_off_without_a_candidate" {
 }
 
 run "staging_uses_authenticated_bounded_ingress" {
+  override_resource {
+    target          = google_project_iam_custom_role.reader[0]
+    override_during = plan
+    values          = { name = "projects/framekit-test/roles/framekitAggregateReader" }
+  }
   command = plan
 
   override_resource {
@@ -81,6 +85,7 @@ run "staging_uses_authenticated_bounded_ingress" {
     environment                  = "staging"
     staging_image                = "us-central1-docker.pkg.dev/framekit-test/telemetry/ingestion@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
     staging_tester               = "serviceAccount:staging-qa@framekit-test.iam.gserviceaccount.com"
+    viewer_members               = ["user:reader@example.org"]
     staging_deployment_principal = "principal://iam.googleapis.com/projects/123456789012/locations/global/workloadIdentityPools/staging-ci/subject/repo:morshoto/framekit:ref:refs/heads/main"
   }
 
@@ -102,7 +107,7 @@ run "staging_uses_authenticated_bounded_ingress" {
       google_cloud_run_v2_service_iam_member.deployer[0].member == "serviceAccount:telemetry-deploy@framekit-test.iam.gserviceaccount.com" &&
       google_cloud_run_v2_service_iam_member.deployer[0].member != google_project_iam_member.metric_writer[0].member &&
       google_cloud_run_v2_service_iam_member.tester[0].role == "roles/run.invoker" &&
-      google_project_iam_member.monitoring_viewer["group:telemetry-readers@example.org"].role == "roles/monitoring.viewer"
+      google_project_iam_member.monitoring_viewer["user:reader@example.org"].role == "projects/framekit-test/roles/framekitAggregateReader"
     )
     error_message = "Deployment, invocation, and Monitoring read access must use separate grants."
   }
@@ -186,4 +191,50 @@ run "runtime_cannot_invoke" {
     staging_tester = "serviceAccount:telemetry-ingest@framekit-test.iam.gserviceaccount.com"
   }
   expect_failures = [var.staging_tester]
+}
+
+run "only_named_metrics_readers" {
+  command = plan
+  variables {
+    environment    = "staging"
+    viewer_members = ["user:reader@example.org"]
+  }
+  assert {
+    condition = (
+      keys(google_project_iam_member.monitoring_viewer) == ["user:reader@example.org"] &&
+      toset(google_project_iam_custom_role.reader[0].permissions) == toset([
+        "monitoring.dashboards.get", "monitoring.dashboards.list", "monitoring.timeSeries.list",
+        "monitoring.metricDescriptors.get", "monitoring.metricDescriptors.list",
+        "monitoring.monitoredResourceDescriptors.get", "monitoring.monitoredResourceDescriptors.list"
+      ])
+    )
+    error_message = "No implicit contributors, logs, writes or administration."
+  }
+}
+
+run "revoke_all" {
+  command = plan
+  variables { environment = "staging" }
+  assert {
+    condition     = length(google_project_iam_member.monitoring_viewer) == 0
+    error_message = "Removing approvals must remove every reader binding."
+  }
+}
+
+run "reject_group" {
+  command = plan
+  variables {
+    environment    = "staging"
+    viewer_members = ["group:contributors@example.org"]
+  }
+  expect_failures = [var.viewer_members]
+}
+
+run "reject_production_access" {
+  command = plan
+  variables {
+    environment    = "production"
+    viewer_members = ["user:reader@example.org"]
+  }
+  expect_failures = [var.viewer_members]
 }
