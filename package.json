@@ -83,6 +83,7 @@
     "test:final-cut-background-headed": "node scripts/final-cut-background-regression-headed-e2e.mjs",
     "test:final-cut-fcpxml-console-experiment": "node --import tsx scripts/final-cut-fcpxml-console-experiment.mjs",
     "hooks:install": "node scripts/install-git-hooks.mjs",
+    "hooks:check": "bash .githooks/pre-commit",
     "check:git-config": "node scripts/check-git-config.mjs",
     "mcp": "tsx apps/mcp-server/src/main.ts",
     "mcp:skill-catalog": "tsx scripts/skill-tool-catalog.ts",

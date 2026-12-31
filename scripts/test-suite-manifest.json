@@ -4567,7 +4567,8 @@
       "evidence": "process",
       "dependsOn": [
         "apps/mcp-server",
-        "scripts"
+        "scripts",
+        ".githooks"
       ],
       "platforms": [
         "darwin",
@@ -4585,6 +4586,24 @@
       ]
     },
     {
+      "path": "tests/tooling/git/hook-plan.test.mjs",
+      "owner": "scripts/testing",
+      "tags": [
+        "unit"
+      ],
+      "requires": [],
+      "reviewed": true,
+      "evidence": "unit",
+      "dependsOn": [
+        "scripts",
+        ".githooks"
+      ],
+      "platforms": [
+        "any"
+      ],
+      "network": "none"
+    },
+    {
       "path": "tests/tooling/git/staged-content.test.ts",
       "owner": "scripts",
       "tags": [
@@ -4597,7 +4616,7 @@
       "reviewed": true,
       "evidence": "process",
       "dependsOn": [
-        "scripts"
+        ".githooks"
       ],
       "platforms": [
         "any"
@@ -4617,7 +4636,7 @@
       "reviewed": true,
       "evidence": "process",
       "dependsOn": [
-        "scripts"
+        ".githooks"
       ],
       "platforms": [
         "any"

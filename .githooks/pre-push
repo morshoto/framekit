@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# Drain all ref updates before running the suite once. Skip deletion-only pushes.
+validate=false
+while read -r local_ref local_oid remote_ref remote_oid; do
+  if [[ "$local_oid" =~ [^0] ]]; then validate=true; fi
+done
+if [[ "$validate" == true ]]; then
+  cd "$(git rev-parse --show-toplevel)"
+  source .githooks/lib/bootstrap.sh
+  exec node .githooks/lib/main.mjs --push
+fi

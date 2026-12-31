@@ -1,6 +1,6 @@
 # Contributing to Framekit
 
-For first-time setup, install the local pre-commit hook with
+For first-time setup, install the local Git hooks with
 `pnpm run hooks:install` after installing dependencies.
 
 When linked worktrees are in use, `hooks:install` also enables Git's
@@ -186,17 +186,31 @@ bash adapters/final-cut/swift-bridge/FinalCutWorkflowExtension/build.sh
 The native bridge is intentionally fail-closed when Final Cut does not expose
 complete timeline or media enumeration.
 
-## What the hook checks
+## What the hooks check
 
-Every commit runs:
+Run `pnpm hooks:check` to repeat pre-commit locally. Add `--explain` for a
+dry run showing the selection reason, dependencies and commands, `--profile`
+for total time after bootstrap, or `--full` for all checks including Xcode
+on macOS. Flags can be combined.
 
-```sh
-node scripts/check-git-config.mjs
-node scripts/check-staged-content.mjs
-pnpm run build
-pnpm run test
-pnpm run check:boundaries
-```
+Git configuration and staged-content checks must both pass before other
+checks start. Up to three checks run at once. Selection uses the Git index,
+including both sides of renames. Builds and tests use the working tree.
+
+- README, CONTRIBUTING, CHANGELOG and Markdown under `docs/` run the docs check.
+- Docs site content and components also run staged structure checks and Vitest.
+- Reviewed test changes run those files through the isolated test runner.
+  TypeScript tests and package sources use an incremental build in `dist/`.
+- Package source edits run boundaries and tests for the package and its
+  downstream consumers using the boundary policy and reviewed test inventory.
+- Native edits select the native suite. Deletions, shared configuration,
+  dependencies and unknown paths trigger the full build, boundaries, docs
+  checks and aggregate suite. The Xcode checks below follow native changes.
+
+Pre-push runs full validation on the current checkout, including Xcode on
+macOS, without rechecking staged content. Deletion-only pushes skip it.
+When pushing another ref, validate that checkout separately. CI remains
+authoritative for the pushed revision.
 
 The staged-content step inspects the staged commit payload, including staged filenames
 and added text, and fails closed for credentials, user-specific paths, private
