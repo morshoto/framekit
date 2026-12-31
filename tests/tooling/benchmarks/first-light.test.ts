@@ -302,7 +302,7 @@ function matrixRun(index: number, destinationUrl = "file:///fixtures/Private-" +
     .replace(/<project uid="[^"]+"/, `<project uid="${target.project}"`);
   return {
     session: "private-session-" + index, destinationUrl, product: xml, readback, sourceUrl: url,
-    previous: index === 2 ? { ...target, project: "previous", sequence: "previous" } : null,
+    previous: index === 2 ? { ...target, library: "prior-library", project: "previous", sequence: "previous" } : null,
     fromSource: index === 3, elapsedMs: 500, toolCalls: 7, errors: 0,
     shellCommands: 0, repositoryReads: 0, xmlChanges: 0, externalAutomation: 0,
     expected: target, active: target, foreground: true, dispatches: 1, duplicates: 0,
@@ -344,6 +344,13 @@ test("First Light matrix rejects a reused library with a distinct bundle and pro
   const active = { ...run.active, library: empty.active.library };
   const otherActive = { ...run, active, expected: active };
   assert.throws(() => firstLightMatrix({ empty, otherActive, rebuild: null }), /distinct destination/);
+});
+
+test("First Light matrix rejects a new project inside the previously active library", async () => {
+  const { firstLightMatrix } = await import("../../../scripts/benchmarks/first-light.js");
+  const run = matrixRun(2);
+  const previous = { ...run.previous!, library: run.active.library };
+  assert.throws(() => firstLightMatrix({ empty: null, otherActive: { ...run, previous }, rebuild: null }), /prior target/);
 });
 
 test("First Light matrix rejects recycled sessions, destinations and old active projects", async () => {
