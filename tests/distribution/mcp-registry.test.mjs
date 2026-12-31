@@ -50,3 +50,42 @@ test("public lookup must be active, latest and match npm and the complete invoca
     assert.throws(() => checkListing(changed, expected));
   }
 });
+
+test("published install guidance ties the canonical release to npm and the peeled tag", async () => {
+  const { publishedCommand } = await import("../../scripts/verify-published-install.mjs");
+  const sha = "a".repeat(40);
+  const tag = "v0.3.5";
+  const { artifactNotesFor } = await import("../../.github/release/scope.mjs");
+  const release = { id: 123, name: tag, tag_name: tag, draft: false, prerelease: false, target_commitish: sha, assets: [],
+    body: `<!-- Framekit formatted release notes -->\n\n## Summary\n\n${artifactNotesFor(tag)}\n\n## Changelog\n` };
+  const version = tag.slice(1);
+  const pkg = { ...published, version, gitHead: sha, dist: { integrity: "sha512-" + "a".repeat(86) + "==",
+    attestations: { provenance: { predicateType: "https://slsa.dev/provenance/v1" } } } };
+  const registry = { name: pkg.name, "dist-tags": { latest: version }, versions: { [version]: pkg } };
+  const evidence = { release, latest: release, sha, original: { ...manifest, version }, registry };
+  assert.equal(publishedCommand(evidence), `npx -y ${manifest.name}@${version} mcp --headless`);
+  for (const change of [
+    { latest: { ...release, id: 124 } }, { latest: { ...release, tag_name: "temporary" } },
+    { sha: "b".repeat(40) }, { release: { ...release, draft: true } },
+    { original: { ...manifest, version: "0.3.3" } },
+    { registry: { ...registry, "dist-tags": { latest: "0.3.3" } } },
+    { registry: { ...registry, versions: { [version]: { ...pkg, gitHead: "b".repeat(40) } } } },
+    { registry: { ...registry, versions: { [version]: { ...pkg, dist: {} } } } },
+  ]) assert.throws(() => publishedCommand({ ...evidence, ...change }));
+});
+
+test("English and Japanese install commands agree across the README, guide and portal", async () => {
+  const { checkInstallPages, readInstallPages } = await import("../../scripts/verify-published-install.mjs");
+  const pages = await readInstallPages();
+  const command = checkInstallPages(pages);
+  const stale = new Map([...pages].map(([file, source]) => [file, source.replace(command, command.replace(/@\d+\.\d+\.\d+ /, "@0.0.1 "))]));
+  assert.throws(() => checkInstallPages(stale), /install command/);
+  for (const [file, source] of pages) {
+    const wrongSummary = source.replace(/v\d+\.\d+\.\d+(?=[^`]*```sh\r?\nnpx )/, "v0.0.1");
+    assert.throws(() => checkInstallPages(new Map(pages).set(file, wrongSummary), command), /install command/);
+    for (const replacement of ["", command.replace("--headless", "--live"), command.replace(/@\d+\.\d+\.\d+ /, "@latest ")]) {
+      const changed = new Map(pages).set(file, source.replace(command, replacement));
+      assert.throws(() => checkInstallPages(changed, command), /install command/);
+    }
+  }
+});
