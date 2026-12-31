@@ -23,4 +23,4 @@ minimumReleaseAgeExclude:
 # GHSA-qxr8-q827-836c. Remove when both parents accept patched glob.
 overrides:
   'test-exclude@8.0.0>glob': 15.0.14
-  '@joshwooding/vite-plugin-react-docgen-typescript@0.7.0>glob': 14.0.9
+  '@joshwooding/vite-plugin-react-docgen-typescript@0.7.0>glob': 15.0.14

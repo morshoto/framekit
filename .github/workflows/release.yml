@@ -272,7 +272,7 @@ jobs:
                   persist-credentials: false
             - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
               with:
-                  node-version: 24.23.0
+                  node-version: 24.24.0
             - name: Build or reuse signed native archive and verify it
               env:
                   FRAMEKIT_CODESIGN_IDENTITY: ${{ secrets.FRAMEKIT_CODESIGN_IDENTITY }}
