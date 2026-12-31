@@ -37,6 +37,19 @@ test("nine linked occurrences allow repeated sources but reject flattening and t
   assert.throws(() => compareSecondCut(xml, { ...fixture, shots: fixture.shots.slice(1) }, fixture.sourceDigest));
 });
 
+test("nine-shot readback rejects a matching cut from a different foreground project", async () => {
+  const { compareSecondReadback } = await import("../../../scripts/benchmarks/first-light-two.js");
+  const active = { library: "L", event: "E", project: "P", sequence: "S" };
+  const xml = document().replace("<event ", '<event uid="E" ').replace("<project ", '<project uid="P" ');
+  const compare = (value: string, observed = active) =>
+    compareSecondReadback(value, fixture, fixture.sourceDigest, active, observed);
+  assert.equal(compare(xml).scope, "xml-only");
+  assert.equal(compare(xml.replace("<sequence ", '<sequence uid="S" ')).frames, 680);
+  for (const other of [document(), xml.replace('uid="P"', 'uid="old"'), xml.replace('uid="E"', 'uid="old"'),
+    xml.replace("<sequence ", '<sequence uid="old" ')]) assert.throws(() => compare(other), /target/);
+  for (const field of Object.keys(active)) assert.throws(() => compare(xml, { ...active, [field]: "other" }), /target/);
+});
+
 test("missing, simulated and assisted evidence never count as unattended native success", () => {
   const trial: Trial = { route: "gui-xml", scenario: "cold-launch", mode: "simulation", build: "fixture",
     job: "job", attempt: "a", revision: fixture.revision, target: "target", elapsedMs: 50,
