@@ -490,3 +490,36 @@ for (const route of ['cli', 'ax']) {
     assert.ok([first, restored, replay].every(row => row.unrelatedIntact));
   });
 }
+
+import { boundRecoveryTrial } from '../../research/same-account/client-loss.mjs';
+import { manifest } from '../../../scripts/research/public-surface/library.mjs';
+import { history } from '../../research/observation/readback.mjs';
+
+test('independent polls distinguish revoked deliveries from accepted writes', {
+  skip: process.platform !== 'darwin' && 'requires macOS Swift and SQLite',
+}, async t => {
+  const worker = compileWorker(t);
+  for (const route of ['cli', 'ax']) {
+    for (const [fault, counts] of [
+      ['swap-after-check', [0, 0, 0]], ['delayed', [0, 0, 0]],
+      ['legacy', [0, 1, 1]], ['rollback-both', [0, 1, 1]],
+    ]) {
+      const job = { ...firstLightII(route), timeline: manifest, destination: manifest.destination,
+        revision: manifest.revision, attempt: route + '-' + fault };
+      const trial = await boundRecoveryTrial(worker, job, fault, 'service', undefined, true);
+      const binding = { route: 'synthetic-witness', operation: job.job, attempt: job.attempt, sample: 2 };
+      const before = { ...manifest, revision: 'original', unrelated: 'original' };
+      const after = counts[2] ? { ...manifest, unrelated: 'original' } : before;
+      const readings = history(before, after, binding, trial.polls);
+      assert.deepEqual(readings.map(r => r.fields.revision), ['match', 'match', 'match']);
+      assert.deepEqual(trial.polls.map(p => p.writes), counts);
+      for (const r of readings) {
+        assert.equal(r.fields.unrelated, 'match');
+        assert.equal(r.fields.destination, 'match');
+        assert.equal(r.active, 'unknown');
+        assert.equal(r.terminal, false);
+      }
+      assert.equal(trial.handback, 'blocked');
+    }
+  }
+});

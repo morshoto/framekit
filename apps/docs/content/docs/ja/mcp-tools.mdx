@@ -1,5 +1,5 @@
 {/* 出荷される MCP ツールスキーマと CLI コマンド定義から自動生成されています。更新するには `pnpm run docs:generate-reference` を実行してください。 */}
-{/* English SHA-256: fcbebd7733c93295fecceb9d9d9dd67a15987ca4dd601c432f8d11c8e1af9601 */}
+{/* English SHA-256: 456d487bf406331cf41425a233ea69f5598325bdb811ce60b988f0ad07c9a129 */}
 
 ## 利用可能な機能を調べる
 
@@ -2956,7 +2956,7 @@ Preview Timeline IR operations against the current headless revision without cha
 | `sequenceId` | `string` | はい | — |
 | `expectedRevision` | `object` | はい | — |
 | `annotations` | `object[]` | いいえ | Replace all project scene annotations with operations set to []. Use [] to clear annotations. Review provenance before approval. |
-| `operations` | `object[]` | はい | Ordered Timeline IR operations. For each insert-occurrence use occurrence.mediaId from this project's headless.media.register result. Rational times are string value/timescale in seconds. |
+| `operations` | `object[]` | はい | Ordered Timeline IR operations. For each insert-occurrence use occurrence.mediaId from this project's headless.media.register result. Set occurrence.sourceStartTime to the reviewed source in-point for each shot. It defaults to zero. startTime places the shot on the timeline. Rational times are string value/timescale in seconds. |
 
 ```json
 {
@@ -2995,7 +2995,7 @@ Direct headless write that checks the revision but does not enforce approval. Fo
 | `projectId` | `string` | はい | — |
 | `sequenceId` | `string` | はい | — |
 | `expectedRevision` | `object` | はい | — |
-| `operations` | `object[]` | はい | Ordered Timeline IR operations. For each insert-occurrence use occurrence.mediaId from this project's headless.media.register result. Rational times are string value/timescale in seconds. |
+| `operations` | `object[]` | はい | Ordered Timeline IR operations. For each insert-occurrence use occurrence.mediaId from this project's headless.media.register result. Set occurrence.sourceStartTime to the reviewed source in-point for each shot. It defaults to zero. startTime places the shot on the timeline. Rational times are string value/timescale in seconds. |
 
 ```json
 {
@@ -3577,7 +3577,7 @@ Execute a reviewed rough cut. For guided previews send only planDigest and appro
 | `projectId` | `string` | いいえ | — |
 | `sequenceId` | `string` | いいえ | — |
 | `plan` | `object` | いいえ | Copy the entire plan including diagnostics. Omit planDigest and approval from preview. |
-| `operations` | `object[]` | いいえ | Ordered Timeline IR operations. For each insert-occurrence use occurrence.mediaId from this project's headless.media.register result. Rational times are string value/timescale in seconds. |
+| `operations` | `object[]` | いいえ | Ordered Timeline IR operations. For each insert-occurrence use occurrence.mediaId from this project's headless.media.register result. Set occurrence.sourceStartTime to the reviewed source in-point for each shot. It defaults to zero. startTime places the shot on the timeline. Rational times are string value/timescale in seconds. |
 | `sourceAudioPolicy` | `"preserve-and-mix"` | いいえ | Retain source audio and mix registered audio/music occurrences using their configured gain. |
 | `render` | `object` | いいえ | Copy outputIntent.render for replay. Use outputIntent.fcpxml for optional editable XML. |
 | `fcpxml` | `object` | いいえ | — |
@@ -3602,7 +3602,7 @@ Start with guided for a brief and authorized footage. Use sources=\{projectId,ex
 | `projectId` | `string` | いいえ | — |
 | `sequenceId` | `string` | いいえ | — |
 | `plan` | `object` | いいえ | Copy the entire plan including diagnostics. Omit planDigest and approval from preview. |
-| `operations` | `object[]` | いいえ | Ordered Timeline IR operations. For each insert-occurrence use occurrence.mediaId from this project's headless.media.register result. Rational times are string value/timescale in seconds. |
+| `operations` | `object[]` | いいえ | Ordered Timeline IR operations. For each insert-occurrence use occurrence.mediaId from this project's headless.media.register result. Set occurrence.sourceStartTime to the reviewed source in-point for each shot. It defaults to zero. startTime places the shot on the timeline. Rational times are string value/timescale in seconds. |
 | `sourceAudioPolicy` | `"preserve-and-mix"` | いいえ | Retain source audio and mix registered audio/music occurrences using their configured gain. |
 | `render` | `object` | いいえ | Copy outputIntent.render for replay. Use outputIntent.fcpxml for optional editable XML. |
 | `fcpxml` | `object` | いいえ | — |

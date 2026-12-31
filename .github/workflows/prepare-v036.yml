@@ -1,0 +1,44 @@
+name: Prepare v0.3.6 release PR
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    concurrency:
+      group: release
+      queue: max
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the temporary release window
+        id: window
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA" || exit 0
+          test "$(git tag --sort=-version:refname --list 'v[0-9]*' | head -n 1)" = v0.3.5 || exit 0
+          test "$(git rev-parse 'v0.3.5^{commit}')" = 9cda3b30a1e3601a74db21a473d9d931dc264055
+          for file in package.json plugins/framekit/.codex-plugin/plugin.json; do
+            test "$(jq -er .version "$file")" = 0.3.5 || exit 0
+          done
+          grep -Fq '## [v0.3.5]' CHANGELOG.md
+          echo 'ready=true' >> "$GITHUB_OUTPUT"
+
+      - name: Create or refresh the release PR only
+        if: steps.window.outputs.ready == 'true'
+        uses: Songmu/tagpr@047aec4b6c0ce166f52958b5a97f5a3d927fd65b # v1
+        with:
+          mode: plan
+        env:
+          GITHUB_TOKEN: ${{ secrets.TAGPR_TOKEN }}

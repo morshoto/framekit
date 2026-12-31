@@ -144,3 +144,23 @@ test("identity normalization cannot silently erase a different project label", (
     assert.ok(history(expected, expected, binding, rows).every(r => r.freshness === "unknown"));
   }
 });
+
+for (const route of ["closed-cli", "gui-xml"]) {
+  for (const [element, key, value] of [
+    ["project", "name", "P"],
+    ["asset-clip", "ref", "S"],
+    ["media-rep", "src", "file:///fixtures/toy-source-S.mov"],
+  ]) {
+    test(`${route} rejects a ${key} child in place of the ${element} attribute`, () => {
+      const opening = xml.match(new RegExp(`<${element} [^>]*>`))[0];
+      const child = `<${key}>${value}</${key}>`;
+      for (const tag of [opening.replace(` ${key}="${value}"`, ""), opening]) {
+        const replacement = tag.endsWith("/>")
+          ? tag.slice(0, -2) + ">" + child + `</${element}>`
+          : tag + child;
+        const result = observe(route, { closed: true, xml: xml.replace(opening, replacement) });
+        assert.ok(Object.values(result.fields).every(status => status === "unknown"));
+      }
+    });
+  }
+}
