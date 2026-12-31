@@ -133,6 +133,49 @@ test("complete hook checks the active index without pnpm or working tree content
   await assert.rejects(hook(env), /Git configuration is unsafe/);
 });
 
+test("pre-push validates units before forwarding all ref updates to Git LFS", async t => {
+  const { root, env } = await hookFixture(t);
+  await cp(join(repository, "package.json"), join(root, "package.json"));
+  await writeFile(join(root, "bin/git-lfs"), '#!/bin/sh\necho "$@" > lfs-args\ncat > lfs-input\n', { mode: 0o755 });
+  const version = JSON.parse(await readFile(join(root, "package.json"), "utf8")).packageManager.slice(5);
+  await writeFile(join(root, "bin/pnpm"), `#!/bin/sh
+if [ "$1" = "--version" ]; then echo ${version}; exit 0; fi
+echo "$FRAMEKIT_EDITOR $FRAMEKIT_COMMIT_VALIDATION $FRAMEKIT_FINAL_CUT_HEADLESS $FRAMEKIT_FINAL_CUT_NATIVE_WRITES $FRAMEKIT_AUTO_CONNECT $@" >> commands
+if [ "$2" = build ] && [ -n "$FAIL_BUILD" ]; then exit 17; fi
+`);
+  const zero = "0".repeat(40);
+  const oid = "1".repeat(40);
+  const deletion = `(delete) ${zero} refs/heads/old ${oid}\n`;
+  const updates = deletion + `refs/heads/new ${oid} refs/heads/new ${zero}\n`;
+  const push = (input: string, fail = "") => exec("bash", ["-c", 'printf "%s" "$UPDATES" | .githooks/pre-push origin local'], {
+    cwd: root, env: { ...env, UPDATES: input, FAIL_BUILD: fail, FRAMEKIT_EDITOR: "final-cut-live" },
+  });
+  await push(deletion);
+  assert.equal(await readFile(join(root, "lfs-input"), "utf8"), deletion);
+  await assert.rejects(access(join(root, "commands")));
+  await assert.rejects(push(updates, "yes"));
+  assert.equal(await readFile(join(root, "lfs-input"), "utf8"), deletion);
+  await push(updates);
+  const commands = (await readFile(join(root, "commands"), "utf8")).trim().split("\n");
+  assert.equal(commands.length, 3);
+  assert.match(commands[0]!, /^fixture 1 1 0 0 run build --incremental/);
+  assert.equal(commands[0], commands[1]);
+  assert.match(commands[2]!, /^fixture 1 1 0 0 run test unit --file /);
+  assert.doesNotMatch(commands[2]!, /package-distribution/);
+  assert.equal(await readFile(join(root, "lfs-input"), "utf8"), updates);
+  assert.equal(await readFile(join(root, "lfs-args"), "utf8"), "pre-push origin local\n");
+
+  const base = (await git(root, ["write-tree"])).stdout.trim();
+  const changed = "packages/runtime/test/reorder-preview.test.ts";
+  await mkdir(dirname(join(root, changed)), { recursive: true });
+  await writeFile(join(root, changed), "// fixture\n");
+  await git(root, ["add", changed]);
+  const tree = (await git(root, ["write-tree"])).stdout.trim();
+  await push(`refs/heads/work ${tree} refs/heads/work ${base}\n`);
+  const selected = (await readFile(join(root, "commands"), "utf8")).trim().split("\n").at(-1);
+  assert.equal(selected, `fixture 1 1 0 0 run test unit --file ${changed}`);
+});
+
 test("Git configuration guard is available as a developer command", async () => {
   const manifest = JSON.parse(await readFile(join(repository, "package.json"), "utf8")) as {
     scripts?: Record<string, string>;

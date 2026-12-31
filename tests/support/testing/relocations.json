@@ -3079,7 +3079,8 @@
   "addedTestNames": {
     "tests/integration/git-hooks.test.ts": [
       "\"commit validation forces headless fixture isolation\"",
-      "\"complete hook checks the active index without pnpm or working tree content\""
+      "\"complete hook checks the active index without pnpm or working tree content\"",
+      "\"pre-push validates units before forwarding all ref updates to Git LFS\""
     ],
     "tests/integration/package-distribution.test.ts": [
       "\"release parity requires three installed semantic paths and separate blind QA\"",

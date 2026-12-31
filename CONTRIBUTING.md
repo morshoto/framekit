@@ -195,6 +195,13 @@ dumps, binary content and oversized blobs. Diagnostics omit matched values.
 Sanitize the staged content and retry. To run the same checks manually, use
 `.githooks/pre-commit` at the repository root.
 
+Pre-push runs an incremental TypeScript build and affected unit tests for
+outgoing changes using the local checkout. Keep the pushed revision checked
+out for representative results. Markdown-only updates skip these checks.
+New branches, missing bases and unknown inputs select the whole unit suite.
+Git LFS receives the original ref updates after validation, including deletions.
+Install Git LFS before pushing. Validation uses the headless fixture environment.
+
 CI runs the full build, test suite and package boundary checks. Native checks
 remain separate macOS gates. Neither hook runs headed Final Cut tests.
 

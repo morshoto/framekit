@@ -1,3 +1,13 @@
-#!/bin/sh
-command -v git-lfs >/dev/null 2>&1 || { printf >&2 "\n%s\n\n" "This repository is configured for Git LFS but 'git-lfs' was not found on your path. If you no longer wish to use Git LFS, remove this hook by deleting the 'pre-push' file in the hooks directory (set by 'core.hookspath'; usually '.git/hooks')."; exit 2; }
-git lfs pre-push "$@"
+#!/usr/bin/env bash
+set -euo pipefail
+command -v git-lfs >/dev/null || { echo "Git LFS is required for this repository." >&2; exit 2; }
+updates="$(mktemp "${TMPDIR:-/tmp}/framekit-push.XXXXXX")"
+trap 'rm -f "$updates"' EXIT
+cat > "$updates"
+if awk '$2 !~ /^0+$/ { validate=1 } END { exit !validate }' "$updates"; then
+  (
+    source .githooks/lib/bootstrap.sh
+    exec node .githooks/lib/pre-push.mjs
+  ) < "$updates"
+fi
+git lfs pre-push "$@" < "$updates"
