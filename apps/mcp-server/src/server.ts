@@ -1,9 +1,10 @@
+import { selectDelivery, reviewedDelivery, completedDelivery } from "./guided-delivery.js";
 import { reviewStoryboard } from "./storyboard.js";
 import { headlessOperationsSchema, rationalTimeSchema, timelineIrBindingSchema, timelineIrTextSchema } from "./timeline-input.js";
 import { deliveryInput, deliveryResolver, type DeliveryOptions } from "./delivery-preference.js";
 import { inspectManagedSave, inspectRecord, inspectResume, inspectionOnly, resumeReference, resumeSchema, sameStoredJob } from "./publish-resume.js";
-import { deliveryGuidance, PublishPreflightError, readinessGuidance, withDelivery, type DeliveryGuidance } from "./tools/delivery-guidance.js";
-import { localCapabilities } from "./workflow-capabilities.js";
+import { deliveryGuidance, observedHandoff, PublishPreflightError, readinessGuidance, withDelivery, type DeliveryGuidance } from "./tools/delivery-guidance.js";
+import { localCapabilities, step } from "./workflow-capabilities.js";
 import { inspectHandoffHost, freshProjectReadiness, passiveWorkflow, recoveryBlocked } from "./fresh-project-readiness.js";
 import { revisionValueSchema } from "./revision-schema.js";
 import { editorialPolicy, policyFrom, groupedReview, reviewRequest, submissionGuide, observationDiagnosticsSchema, frameReviewSchema, frameReviewExamples, FrameReviews, type ReviewHost } from "./frame-review.js";
@@ -2223,12 +2224,17 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   const storyboardPages = new Map<string, {
     request: HeadlessRoughCutRequest; planDigest: string; offset: number; expiresAt: number;
   }>();
-  const reviews = new Map<string, { request: HeadlessRoughCutRequest; targetLibraryPath?: string }>();
+  type GuidedReview = { request: HeadlessRoughCutRequest; choice?: Awaited<ReturnType<typeof resolveDelivery>> };
+  const reviews = new Map<string, GuidedReview>();
+  // Only completed previews belong in the executable review map.
+  const pendingOutputs = new Map<string, GuidedReview>();
   registerValidatedTool(server, "headless.rough-cut.preview", {
-    description: "Start with guided for a brief and authorized footage. Use sources={projectId,expectedRevision,queries} for indexed project footage or an array of authorized local paths. Creates a fresh local project after source selection. Supply actions in brief order for timed visual selection. Check analysis, missingActions and actionCoverage. Unverified whole clips do not establish action coverage. If next offers rough-cut.plan, replay its arguments. Otherwise use the top-level compactReview once across sources when available. Only if neither is available, use per-source compactReview requests in analysis. Review all shots, warnings, storyboard pages and outputs before approval. Choose exactly one mode. Send guided, storyboardCursor alone, reviewProposal with render, or projectId, sequenceId, the complete returned plan and render. Omit fcpxml for video alone. Changes require fresh preview and approval.",
-    modeKeys: ["guided", "storyboardCursor", "reviewProposal", "plan"],
+    description: "Start with guided for a brief and authorized footage. Resolve connection.delivery before planning. Set destination to mp4, mp4-fcpxml or final-cut. Only assistance=manual requests linked files before dispatch. Review delivery.lastVerifiedStage and the exact target. Use sources={projectId,expectedRevision,queries} for indexed project footage or an array of authorized local paths. Creates a fresh local project after source selection. Supply actions in brief order for timed visual selection. Check analysis, missingActions and actionCoverage. Unverified whole clips do not establish action coverage. If next offers rough-cut.plan, replay its arguments. Otherwise use the top-level compactReview once across sources when available. Only if neither is available, use per-source compactReview requests in analysis. Review all shots, warnings, storyboard pages and outputs before approval. Choose exactly one mode. Send guided, storyboardCursor alone, reviewProposal with render or guidedPlanDigest, or projectId, sequenceId, the complete returned plan and render. Omit fcpxml for video alone. Changes require fresh preview and approval.",
+    modeKeys: ["guided", "storyboardCursor", "guidedPlanDigest", "reviewProposal", "plan"],
     inputSchema: z.union([z.object({ guided: guidedSchema.describe("Use explicit actions with targetSeconds, maxShots, optionalActions and excludedLabels to select supported visual ranges. Review durationMet and omittedActions before approval.") }).strict(), headlessRoughCutRequestSchema,
       headlessRoughCutRequestSchema.pick({ render: true, fcpxml: true }).extend({ reviewProposal: z.uuid() }).strict(),
+      z.object({ reviewProposal: z.uuid(), guidedPlanDigest: z.string().regex(/^[a-f0-9]{64}$/)
+        .describe("Carry the original guided outputs into a new preview for this reviewed project.") }).strict(),
       z.object({ storyboardCursor: z.uuid().describe("Resume the next 12 shots and titles using storyboard.nextCursor in this session within 15 minutes.") }).strict()]).meta({ examples: [
         { guided: { name: "Coffee", brief: "Show the pour", sources: ["/media/pour.mov"],
           videoPath: "/output/edit.mp4", xmlPath: "/output/edit.fcpxml" } },
@@ -2244,13 +2250,52 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       }
       const proposal = "reviewProposal" in input ? frames?.proposal(input.reviewProposal) : undefined;
       if ("reviewProposal" in input && !proposal) throw new Error("VISUAL_UNAVAILABLE: review frames first");
-      const prepared = "guided" in input
-        ? await prepareGuidedCut(input.guided, projects, runtime, extra.mcpReq.signal, frames)
+      const original = "guidedPlanDigest" in input
+        ? reviews.get(input.guidedPlanDigest) ?? pendingOutputs.get(input.guidedPlanDigest) : undefined;
+      if ("guidedPlanDigest" in input && (!original?.choice || original.request.projectId !== proposal?.projectId
+        || original.request.sequenceId !== proposal.sequenceId || !isDeepStrictEqual(original.request.plan.revision, proposal.plan.revision))) {
+        throw new Error("GUIDED_REVIEW_UNAVAILABLE: review the same project and revision before carrying outputs forward");
+      }
+      const selected = "guided" in input ? await selectDelivery(input.guided, resolveDelivery) : undefined;
+      if (selected?.pause) return jsonResult(selected.pause);
+      let preflight;
+      if (selected?.intent.mode === "automatic") {
+        if (selected.choice.resolved) {
+          const readiness = await inspectRequest({ operation: "createFreshProject",
+            targetLibraryPath: selected.intent.targetLibraryPath }, false);
+          if ("workflowCapabilities" in readiness) {
+            preflight = readiness.workflowCapabilities;
+            const gate = preflight.operations.import;
+            selected.choice = { ...selected.choice, resolved: gate.status === "ready", readiness: gate.status,
+              reason: gate.reason, nextAction: gate.nextAction };
+          }
+        } else {
+          // A stopped or incompatible editor must not bootstrap a live readiness probe.
+          const { reason, readiness, nextAction } = selected.choice;
+          preflight = { advisory: true, operations: { ...await localCapabilities(runtime, projects),
+            import: step(readiness, reason, nextAction) } };
+        }
+      }
+      const prepared = selected
+        ? await prepareGuidedCut(selected.input, projects, runtime, extra.mcpReq.signal, frames)
         : "reviewProposal" in input && proposal
-          ? { request: { ...proposal, render: input.render, fcpxml: input.fcpxml } as HeadlessRoughCutRequest }
+          ? { request: "guidedPlanDigest" in input ? { ...original!.request, ...proposal }
+            : { ...proposal, render: input.render, fcpxml: input.fcpxml } as HeadlessRoughCutRequest }
           : { request: page?.request ?? input as unknown as HeadlessRoughCutRequest };
-      if ("next" in prepared) return jsonResult(prepared);
+      if ("next" in prepared) {
+        if (!("pendingRequest" in prepared)) return jsonResult({ ...prepared, delivery: selected?.intent });
+        const { pendingRequest, ...response } = prepared;
+        if (selected && pendingRequest) {
+          extra.mcpReq.signal.throwIfAborted();
+          pendingRequest.delivery = selected.intent;
+          const digest = createHash("sha256").update(JSON.stringify(pendingRequest)).digest("hex");
+          if (pendingOutputs.size >= 32) pendingOutputs.delete(pendingOutputs.keys().next().value!);
+          pendingOutputs.set(digest, { request: pendingRequest, choice: selected.choice });
+        }
+        return jsonResult({ ...response, delivery: selected?.intent });
+      }
       const { request } = prepared;
+      if (selected) request.delivery = selected.intent;
       const preview = await projects.previewRoughCut(request, extra.mcpReq.signal, true, page);
       const sheet = preview.storyboard;
       if (sheet?.total && sheet.offset !== undefined && sheet.offset + sheet.samples.length < sheet.total) {
@@ -2263,13 +2308,14 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       if ("guided" in input || "reviewProposal" in input) {
         extra.mcpReq.signal.throwIfAborted();
         if (reviews.size >= 32) reviews.delete(reviews.keys().next().value!);
-        reviews.set(preview.planDigest, { request, targetLibraryPath: "guided" in input ? input.guided.targetLibraryPath : undefined });
+        if ("guidedPlanDigest" in input) pendingOutputs.delete(input.guidedPlanDigest);
+        reviews.set(preview.planDigest, { request, choice: selected?.choice ?? original?.choice });
         Object.assign(preview, {
           projectId: request.projectId, sequenceId: request.sequenceId,
           ...("selection" in prepared ? prepared.selection : {}),
           ...("analysis" in prepared ? { compactReview: prepared.compactReview, analysis: prepared.analysis, verifiedContent: prepared.verifiedContent, missingActions: prepared.missingActions } : {}),
           ...("discovery" in prepared ? { discovery: prepared.discovery } : {}),
-          progress: `Review ${preview.plan.shots.length} shots and both outputs. No edits applied.`,
+          progress: `Review ${preview.plan.shots.length} shots and requested outputs. No edits applied.`,
           next: { tool: "headless.rough-cut.execute", arguments: { planDigest: preview.planDigest },
             instruction: ("analysis" in prepared && !prepared.verifiedContent
               ? "Content is unverified. Inspect analysis and use compactReview where available. " : "")
@@ -2277,6 +2323,9 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
               + "In this server session add approved=true only after explicit edit approval, or approved=false to cancel." },
         });
       }
+      if (request.delivery) Object.assign(preview, {
+        delivery: { ...reviewedDelivery(request, preview.planDigest, reviews.get(preview.planDigest)?.choice), preflight },
+      });
       if (!preview.storyboard && preview.storyboardUnavailable) return jsonResult(preview);
       if (!preview.storyboard) throw new Error("HEADLESS_STORYBOARD_UNAVAILABLE: storyboard renderer returned no image");
       const { data, mimeType, ...metadata } = preview.storyboard;
@@ -2290,7 +2339,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   });
 
   registerValidatedTool(server, "headless.rough-cut.execute", {
-    description: "Execute a reviewed rough cut. For guided previews send only planDigest and approved in the same session. False cancels. True commits after verifying the render and any requested XML. Full plan replay remains available. Execution history does not enter the headless.evidence ledger. Native handoff requires separate approval.",
+    description: "Execute a reviewed rough cut. For guided previews send only planDigest and approved in the same session. Keep delivery.outputs and follow next. Local completion never proves native success. False cancels. True commits after verifying the render and any requested XML. Full plan replay remains available. Execution history does not enter the headless.evidence ledger. Native handoff requires separate approval.",
     inputSchema: z.union([
       z.object({ approved: z.boolean(), planDigest: z.string().regex(/^[a-f0-9]{64}$/) }).strict(),
       headlessRoughCutRequestSchema.extend({ approved: z.boolean(), planDigest: z.string().regex(/^[a-f0-9]{64}$/) }),
@@ -2301,7 +2350,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     if (review) {
       reviews.delete(input.planDigest);
       for (const [key, page] of storyboardPages) if (page.planDigest === input.planDigest) storyboardPages.delete(key);
-      if (!input.approved) return { status: "cancelled", progress: "Review discarded. No edits applied.", next: null };
+      if (!input.approved) return { status: "cancelled", delivery: reviewedDelivery(review.request, input.planDigest, "cancelled"), progress: "Review discarded. No edits applied.", next: null };
       for (const shot of review.request.plan.shots) await verifyLocalMediaSource(shot.sourceIdentity, extra.mcpReq.signal);
     }
     const request = { ...review?.request, ...input } as unknown as HeadlessRoughCutExecutionRequest;
@@ -2311,10 +2360,9 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       return {
         ...executed,
         ...(review ? {
-          status: "local-complete", progress: "Edit committed and local video and XML verified. No native delivery.",
-          next: review.targetLibraryPath ? { tool: "artifact.publish.preview", arguments: {
-            headlessExecutionId: executed.executionId, artifactPath: request.fcpxml!.path, targetLibraryPath: review.targetLibraryPath,
-          } } : null,
+          status: "local-complete", progress: "Edit committed and requested local outputs verified. No native delivery.",
+          ...(review.request.delivery && review.choice
+            ? await completedDelivery(executed, review.request.delivery, review.choice, options) : { next: null }),
         } : {}),
         sessionEvidence: {
           tracked: false,
@@ -2776,7 +2824,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   });
 
   registerValidatedTool(server, "artifact.publish.preview", {
-    description: "Prepare an experimental, opt-in native handoff from a verified artifact without opening Final Cut.",
+    description: "Prepare an experimental, opt-in native handoff from a verified artifact without opening Final Cut. Keep resume and deliveryProgress with this one job. Verify prerequisites before separate native approval.",
     inputSchema: z.object({
       artifactPath: z.string().trim().min(1),
       targetLibraryPath: z.string().trim().min(1),
@@ -2793,6 +2841,10 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     let sourceProof: Awaited<ReturnType<HeadlessProjectWorkflow["verifyPublishableRoughCut"]>> | undefined;
     if (headlessExecutionId) {
       sourceProof = await requireHeadlessProjects().verifyPublishableRoughCut(headlessExecutionId, artifactPath);
+      if (sourceProof.delivery && (sourceProof.delivery.mode !== "automatic"
+        || sourceProof.delivery.targetLibraryPath !== targetLibraryPath)) {
+        throw new Error("PUBLISH_TARGET_MISMATCH: use the approved automatic destination. Do not switch handoff routes.");
+      }
       sourceTransactionId = sourceProof.sourceTransactionId;
       artifactDigest = sourceProof.artifactDigest;
     } else {
@@ -2815,18 +2867,31 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       artifactDigest,
       targetLibraryPath,
     });
-    return jsonResult({ ...publishProgress(job, job.jobId), ...(sourceProof ? { sourceProof, resume: resumeReference(job, sourceProof) } : {}) });
+    return jsonResult({ ...publishProgress(job, job.jobId, sourceProof), ...(sourceProof ? { sourceProof, resume: resumeReference(job, sourceProof) } : {}) });
   });
 
-  function publishResponse(job: Parameters<typeof publishProgress>[0], jobId: string) {
+  async function publishResponse(job: Parameters<typeof publishProgress>[0], jobId: string) {
     if (job.state === "awaiting-user" && (!options.inspectPublishRecord || !verifyOwned || !options.inspectConsole || options.processMode !== "headed")) {
       const blocked = inspectionOnly(jobId);
       return withDelivery(jsonResult({ ...blocked, nextAction: "inspect" }), blocked.deliveryGuidance);
     }
-    const progress = publishProgress(job, jobId);
+    const proof = job.sourceTransactionId?.startsWith("headless-rough-cut:") && options.headlessProjects
+      ? await options.headlessProjects.verifyPublishableRoughCutTransaction({
+          sourceTransactionId: job.sourceTransactionId, artifactPath: job.sourcePath, artifactDigest: job.artifactDigest,
+        }).catch(() => undefined) : undefined;
+    if (job.sourceTransactionId?.startsWith("headless-rough-cut:") && options.headlessProjects && (!proof
+      || (proof.delivery && (proof.delivery.mode !== "automatic" || proof.delivery.targetLibraryPath !== job.targetLibraryPath)))) {
+      const blocked = inspectionOnly(jobId);
+      return withDelivery(jsonResult({ ...blocked, jobId, nativeVerified: false, retryable: false, nextAction: "inspect",
+        next: { tool: "editor.native.recovery.evidence.inspect", arguments: {},
+          instruction: "The approved execution or destination could not be revalidated. Retain this job. Do not dispatch." } }),
+        blocked.deliveryGuidance);
+    }
+    const progress = publishProgress(job, jobId, proof);
     if (options.inspectPublishRecord && job.sourceTransactionId?.startsWith("headless-rough-cut:")
       && (job.state === "verification-pending" || job.state === "awaiting-user") && deliveryGuidance(job).nextAction === "confirm-verification") {
       return withDelivery(jsonResult({ ...progress, next: { tool: "editor.native.handoff.readiness",
+        ...(proof ? { arguments: { resume: resumeReference(job, proof) } } : {}),
         instruction: "Pass the original preview resume alone before requesting readback approval. Never redispatch." } }), deliveryGuidance(job));
     }
     const prepared = progress.state === "awaiting-confirmation" && progress.nextAction === "confirm"
@@ -2893,7 +2958,7 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
   });
 
   registerValidatedTool(server, "artifact.publish.status", {
-    description: "Read publish state without opening Final Cut or retrying. For nextAction=inspect, use editor.native.recovery.evidence.inspect and retain the reservation. Restart does not transfer verification ownership.",
+    description: "Read publish state without opening Final Cut or retrying. For guided jobs compare deliveryProgress.lastVerifiedStage with the destination. For nextAction=inspect, use editor.native.recovery.evidence.inspect and retain the reservation. Restart does not transfer verification ownership.",
     inputSchema: { jobId: z.string().trim().min(1) },
   }, async ({ jobId }) => {
     if (!options.projectPublisher) throw new Error("CAPABILITY_UNAVAILABLE: Final Cut project publishing requires FRAMEKIT_FCPXML_PATH and native writes");
@@ -3589,6 +3654,12 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
       try {
         if (!frames) throw new Error("VISUAL_UNAVAILABLE: configure the headless frame review provider");
         const { metadata, images } = await frames.review(projectId, frameReview, extra.mcpReq.signal);
+        if ("reviewProposal" in metadata && metadata.reviewProposal) {
+          const guided = [...reviews, ...pendingOutputs].find(([, item]) => item.choice && item.request.projectId === projectId
+            && isDeepStrictEqual(item.request.plan.revision, frameReview.expectedRevision));
+          if (guided) Object.assign(metadata, { next: { tool: "headless.rough-cut.preview",
+            arguments: { reviewProposal: metadata.reviewProposal, guidedPlanDigest: guided[0] } } });
+        }
         return { content: [{ type: "text" as const, text: JSON.stringify(metadata) }, ...images] };
       } catch (error) {
         extra.mcpReq.signal.throwIfAborted();
@@ -3629,10 +3700,19 @@ export function createMcpServer(runtime: AgentVideoRuntime, options: McpServerOp
     if (!projectId) return jsonResult(await runtime.planRoughCut(planRequest));
     return sessionResult(async () => {
       const project = await requireHeadlessProjects().open(projectId);
-      const plan = await runtime.planRoughCutInProject(planRequest, projectSnapshotFromTimelineIr(project.timeline));
+      const snapshot = projectSnapshotFromTimelineIr(project.timeline);
+      const plan = await runtime.planRoughCutInProject(planRequest, snapshot);
+      const video = snapshot.media.find(item => item.mediaKind === "video" && item.sourceDigest);
+      const localReview = "Use media.understand for local signals, then rough-cut.plan frameReview with indexOnly=true, the registered mediaId, expectedRevision and actions. Inspect positions. " + submissionGuide;
+      if (!plan.shots.length && frames && video && plan.diagnostics?.cause === "no_ranges") {
+        const actions = frameReviewSchema.shape.actions.safeParse([...new Set(planRequest.query?.split(/\s+/u).filter(Boolean))]);
+        if (actions.success) return { ...plan, nextAction: localReview, next: { tool: "rough-cut.plan", arguments: { projectId,
+          frameReview: { mediaId: video.mediaId, expectedRevision: snapshot.revision, actions: actions.data } },
+          instruction: "Try local frame review before configuring an external provider." } };
+      }
       if (frames && !plan.shots.length && plan.diagnostics?.readiness.visual === "unconfigured"
         && project.timeline.resources.some(item => item.mediaKind === "video" && item.sourceKind === "local-file")) {
-        return { ...plan, nextAction: "Use media.understand for local signals, then rough-cut.plan frameReview with indexOnly=true, the registered mediaId, expectedRevision and actions. Inspect positions. " + submissionGuide };
+        return { ...plan, nextAction: localReview };
       }
       return plan;
     });
@@ -4543,7 +4623,7 @@ function retainedPublishGuidance(job: object, reservationId: string | undefined,
     delete result.assistance;
     result.state = "verification-pending";
   }
-  const unopened = result.handoff?.automaticOpening && result.delivery && !result.observedTarget;
+  const unopened = result.handoff?.automaticOpening && observedHandoff(result).open !== "observed";
   const nextAction = result.state === "verified" ? "none"
     : result.state === "awaiting-user" ? "confirm-verification"
     : result.state === "verification-pending" && canVerify && !unopened ? "confirm-verification" : "inspect";

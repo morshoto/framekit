@@ -287,6 +287,7 @@ export class FrameReviews {
     }
     return evidence;
   }
+  private readonly samplingTargets = new Map<string, number>();
   private readonly pageReceipts = new Map<string, Promise<string>>();
   private readonly pages = new Map<string, { key: string; offset: number; expires: number }>();
   private readonly proposals = new Map<string, { projectId: string; sequenceId: string; plan: RoughCutPlan; expires: number }>();
@@ -520,6 +521,10 @@ export class FrameReviews {
       try {
         let saved: VisualObservation | undefined;
         if (observation) {
+          const issued = this.samplingTargets.get(observation.pageId);
+          if (issued !== undefined && issued !== targetSeconds) {
+            throw new Error(`VISUAL_STALE: repeat frameReview.targetSeconds=${issued} with the original observation bounds.`);
+          }
           try {
             saved = await this.service(target, signal).submit(observation);
           } catch (error) {
@@ -565,6 +570,10 @@ export class FrameReviews {
     const images = page.frames.flatMap(frame => frame.data ? [{ type: "image" as const, data: frame.data, mimeType: frame.mimeType }] : []);
     const next = offset + page.frames.length;
     const nextCursor = this.continuation(key, next, page.total, page.expiresAt);
+    if (targetSeconds !== undefined) {
+      if (this.samplingTargets.size >= 512) this.samplingTargets.delete(this.samplingTargets.keys().next().value!);
+      this.samplingTargets.set(page.pageId, targetSeconds);
+    }
     return { metadata: { ...page, offset, nextCursor, targetSeconds, limitations: evidence.limitations,
       frames: page.frames.map(({ data: _data, ...frame }) => ({ ...frame,
         observationFields: { ...observationFields(page.pageId, page.sourceDigest, frame), targetSeconds } })),

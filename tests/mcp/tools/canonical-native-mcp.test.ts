@@ -3067,7 +3067,9 @@ for (const outcome of [...automaticImports, "assisted-ambiguous-switch", "assist
     await writeFile(media, "clip");
     const source = resumed ? `<fcpxml version="1.11"><resources><asset id="r1" name="clip.mp4" src="file://${media}" duration="1s" hasVideo="1" /></resources><library><event name="Event"><project uid="p" name="Project"><sequence uid="s" name="Main" duration="1s"><spine><asset-clip id="clip" ref="r1" name="clip.mp4" offset="0s" duration="1s" /></spine></sequence></project></event></library></fcpxml>` : '<fcpxml version="1.11"><library><event name="Event"><project uid="p" name="Project"><sequence uid="s" name="Main" /></project></event></library></fcpxml>';
     await writeFile(sourcePath, source);
-    const proof = { sourceTransactionId: resumed ? "headless-rough-cut:assisted" : "assisted-test",
+    const proof = { delivery: { mode: "automatic", destination: "final-cut", targetLibraryPath,
+      origin: "explicit", eventName: "Event", projectName: "Project", activate: true, verify: true },
+      sourceTransactionId: resumed ? "headless-rough-cut:assisted" : "assisted-test",
       artifactPath: sourcePath, artifactDigest: createHash("sha256").update(source).digest("hex"),
       projectId: "local", sequenceId: "cut", canonicalRevision: { id: "r", sequence: 1, timestamp: new Date(0).toISOString() },
       sourceMediaDigests: [{ source: media, sha256: createHash("sha256").update("clip").digest("hex") }], targetLibraryUid: "library" };
@@ -3177,6 +3179,8 @@ for (const outcome of [...automaticImports, "assisted-ambiguous-switch", "assist
       const success = outcome === "silent" || outcome === "automatic-save";
       const opened = success || identitySwitch || outcome === "lost-at-readback" || outcome === "lost-native-during-export";
       assert.equal(first.jobId, jobId);
+      assert.equal(first.deliveryProgress.mode, "automatic");
+      assert.equal(first.deliveryProgress.targetLibraryPath, targetLibraryPath);
       assert.equal(first.assisted, undefined);
       assert.equal(first.state, "verification-pending");
       assert.equal(first.nextAction, opened ? "confirm-verification" : "inspect", JSON.stringify(first));
@@ -3184,7 +3188,7 @@ for (const outcome of [...automaticImports, "assisted-ambiguous-switch", "assist
       assert.equal(first.result, undefined);
       assert.deepEqual(openedTargets, opened || outcome === "still-frontmost" || outcome === "lost-after-open" ? ["new"] : []);
       assert.equal(exports, 0);
-      const { canonicalRevision, sourceMediaDigests, targetLibraryUid, ...intent } = proof;
+      const { canonicalRevision, sourceMediaDigests, targetLibraryUid, delivery, ...intent } = proof;
       const resume = { ...intent, jobId, targetLibraryPath, expectedRevision: canonicalRevision };
       const verify = () => client.callTool({ name: "artifact.publish.execute", arguments: {
         jobId, resume, confirm: true, confirmVerification: true } });
@@ -3229,11 +3233,15 @@ for (const outcome of [...automaticImports, "assisted-ambiguous-switch", "assist
     if (resumed) assert.deepEqual(first.handoffEvidence, { import: "dispatched", open: "unverified", readback: "unverified" });
     assert.equal(first.assistance.step, "save-reviewed-library");
     if (resumed) {
-      const { canonicalRevision, sourceMediaDigests, targetLibraryUid, ...intent } = proof;
+      const { canonicalRevision, sourceMediaDigests, targetLibraryUid, delivery, ...intent } = proof;
       const resume = { ...intent, jobId, targetLibraryPath, expectedRevision: canonicalRevision };
       const check = async (c: Client) => JSON.parse(textFrom(await c.callTool({ name: "editor.native.handoff.readiness", arguments: { resume } })));
       const offer = await check(client);
       assert.equal(offer.status, "awaiting-user");
+      assert.equal(first.deliveryProgress.mode, "assisted");
+      assert.equal(offer.deliveryProgress.mode, "assisted");
+      assert.equal(offer.deliveryProgress.targetLibraryPath, targetLibraryPath);
+      assert.equal(offer.deliveryProgress.jobId, jobId);
       assert.equal(offer.deliveryGuidance.retryScope, "same-job-open-and-verify");
       assert.deepEqual(offer.next.arguments, { jobId, resume });
       const verify = (args: object) => client.callTool({ name: "artifact.publish.execute", arguments: {
@@ -3241,7 +3249,12 @@ for (const outcome of [...automaticImports, "assisted-ambiguous-switch", "assist
       await verify({});
       await execute(client, true);
       const other = (await start()).client;
-      assert.equal((await check(other)).deliveryGuidance.nextAction, "inspect");
+      const interrupted = await check(other);
+      assert.equal(interrupted.deliveryGuidance.nextAction, "inspect");
+      assert.equal(interrupted.deliveryProgress.mode, "assisted");
+      assert.equal(interrupted.deliveryProgress.state, "blocked");
+      assert.equal(interrupted.deliveryProgress.outputs.fcpxml.digest, proof.artifactDigest);
+      assert.equal(interrupted.next.arguments.jobId, jobId);
       const consent = { confirmAssistedSave: true };
       await verify({ ...consent, resume: { ...resume, projectId: "another" } });
       locked = true;
@@ -3255,6 +3268,8 @@ for (const outcome of [...automaticImports, "assisted-ambiguous-switch", "assist
         const historical = await check(session);
         assert.equal(historical.status, "historical");
         assert.equal(historical.receipt.assisted, true);
+        assert.equal(historical.deliveryProgress.mode, "assisted");
+        assert.equal(historical.deliveryProgress.jobId, jobId);
         assert.deepEqual(historical.receipt.handoffEvidence, { import: "verified", open: "observed", readback: "verified" });
         assert.equal(historical.currentTargetVerified, false);
         assert.equal(historical.assistance, undefined);

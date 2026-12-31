@@ -1,5 +1,5 @@
 {/* 出荷される MCP ツールスキーマと CLI コマンド定義から自動生成されています。更新するには `pnpm run docs:generate-reference` を実行してください。 */}
-{/* English SHA-256: 18de528005f3bde8e351e925169a9e7b88426b0afdcda1105f48baeba4b3a8e6 */}
+{/* English SHA-256: fcfcf6de8ddd4901f559ce3b407dafd9a66d7d39f3d679c6f165600f173cc45d */}
 
 ## 利用可能な機能を調べる
 
@@ -316,7 +316,7 @@ Dispatch a prepared native handoff with confirm=true. Dispatch does not prove pr
 
 ### `artifact.publish.preview`
 
-Prepare an experimental, opt-in native handoff from a verified artifact without opening Final Cut.
+Prepare an experimental, opt-in native handoff from a verified artifact without opening Final Cut. Keep resume and deliveryProgress with this one job. Verify prerequisites before separate native approval.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
@@ -337,7 +337,7 @@ Prepare an experimental, opt-in native handoff from a verified artifact without 
 
 ### `artifact.publish.status`
 
-Read publish state without opening Final Cut or retrying. For nextAction=inspect, use editor.native.recovery.evidence.inspect and retain the reservation. Restart does not transfer verification ownership.
+Read publish state without opening Final Cut or retrying. For guided jobs compare deliveryProgress.lastVerifiedStage with the destination. For nextAction=inspect, use editor.native.recovery.evidence.inspect and retain the reservation. Restart does not transfer verification ownership.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
@@ -3568,7 +3568,7 @@ Recheck current artifact bytes against a historical headless render record. This
 
 ### `headless.rough-cut.execute`
 
-Execute a reviewed rough cut. For guided previews send only planDigest and approved in the same session. False cancels. True commits after verifying the render and any requested XML. Full plan replay remains available. Execution history does not enter the headless.evidence ledger. Native handoff requires separate approval.
+Execute a reviewed rough cut. For guided previews send only planDigest and approved in the same session. Keep delivery.outputs and follow next. Local completion never proves native success. False cancels. True commits after verifying the render and any requested XML. Full plan replay remains available. Execution history does not enter the headless.evidence ledger. Native handoff requires separate approval.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
@@ -3594,7 +3594,7 @@ Execute a reviewed rough cut. For guided previews send only planDigest and appro
 
 ### `headless.rough-cut.preview`
 
-Start with guided for a brief and authorized footage. Use sources=\{projectId,expectedRevision,queries\} for indexed project footage or an array of authorized local paths. Creates a fresh local project after source selection. Supply actions in brief order for timed visual selection. Check analysis, missingActions and actionCoverage. Unverified whole clips do not establish action coverage. If next offers rough-cut.plan, replay its arguments. Otherwise use the top-level compactReview once across sources when available. Only if neither is available, use per-source compactReview requests in analysis. Review all shots, warnings, storyboard pages and outputs before approval. Choose exactly one mode. Send guided, storyboardCursor alone, reviewProposal with render, or projectId, sequenceId, the complete returned plan and render. Omit fcpxml for video alone. Changes require fresh preview and approval.
+Start with guided for a brief and authorized footage. Resolve connection.delivery before planning. Set destination to mp4, mp4-fcpxml or final-cut. Only assistance=manual requests linked files before dispatch. Review delivery.lastVerifiedStage and the exact target. Use sources=\{projectId,expectedRevision,queries\} for indexed project footage or an array of authorized local paths. Creates a fresh local project after source selection. Supply actions in brief order for timed visual selection. Check analysis, missingActions and actionCoverage. Unverified whole clips do not establish action coverage. If next offers rough-cut.plan, replay its arguments. Otherwise use the top-level compactReview once across sources when available. Only if neither is available, use per-source compactReview requests in analysis. Review all shots, warnings, storyboard pages and outputs before approval. Choose exactly one mode. Send guided, storyboardCursor alone, reviewProposal with render or guidedPlanDigest, or projectId, sequenceId, the complete returned plan and render. Omit fcpxml for video alone. Changes require fresh preview and approval.
 
 | パラメータ | 型 | 必須 | 説明 |
 | --- | --- | --- | --- |
@@ -3607,6 +3607,7 @@ Start with guided for a brief and authorized footage. Use sources=\{projectId,ex
 | `render` | `object` | いいえ | Copy outputIntent.render for replay. Use outputIntent.fcpxml for optional editable XML. |
 | `fcpxml` | `object` | いいえ | — |
 | `reviewProposal` | `string` | いいえ | — |
+| `guidedPlanDigest` | `string` | いいえ | Carry the original guided outputs into a new preview for this reviewed project. |
 | `storyboardCursor` | `string` | いいえ | Resume the next 12 shots and titles using storyboard.nextCursor in this session within 15 minutes. |
 
 ```json

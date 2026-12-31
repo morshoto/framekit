@@ -6033,7 +6033,26 @@ test("guided rough-cut discovers footage, follows brief order and binds optional
     assert.equal(local.status, "local-complete");
     assert.equal(local.next.tool, "artifact.publish.preview");
     const prepare = () => client.callTool({ name: local.next.tool, arguments: local.next.arguments });
+    const wrong = await client.callTool({ name: local.next.tool, arguments: {
+      ...local.next.arguments, targetLibraryPath: join(directory, "Other.fcpbundle"),
+    } });
+    assert.equal(wrong.isError, true);
     const prepared = payload(await prepare());
+    assert.equal(review.delivery.preflight.operations.import.status, "blocked");
+    assert.equal(prepared.deliveryProgress.lastVerifiedStage, "mp4-fcpxml");
+    assert.equal(prepared.deliveryProgress.jobId, prepared.jobId);
+    assert.deepEqual(prepared.deliveryProgress.outputs, local.delivery.outputs);
+    assert.deepEqual(prepared.deliveryProgress.revision, local.delivery.revision);
+    const status = payload(await client.callTool({ name: "artifact.publish.status", arguments: { jobId: prepared.jobId } }));
+    assert.deepEqual(status.deliveryProgress, prepared.deliveryProgress);
+    const originalXml = await readFile(guided.xmlPath);
+    await writeFile(guided.xmlPath, "changed after approval");
+    const stale = payload(await client.callTool({ name: "artifact.publish.status", arguments: { jobId: prepared.jobId } }));
+    assert.equal(stale.jobId, prepared.jobId);
+    assert.equal(stale.nextAction, "inspect");
+    assert.equal(stale.nativeVerified, false);
+    assert.notEqual(stale.next?.tool, "artifact.publish.execute");
+    await writeFile(guided.xmlPath, originalXml);
     assert.equal(prepared.sourceProof.planDigest, review.planDigest);
     assert.equal(prepared.sourceProof.renderId, local.render.renderId);
     assert.equal(prepared.nativeVerified, false);
@@ -6062,7 +6081,30 @@ test("guided rough-cut discovers footage, follows brief order and binds optional
     try {
       const inspect = async () => payload(await restarted.client.callTool({ name: "editor.native.handoff.readiness",
         arguments: { resume: prepared.resume } }));
-      assert.equal((await inspect()).status, "historical");
+      const verifiedJob = structuredClone(stored.job);
+      stored.runtime = { importAttempted: true, targetLibraryPath: stored.job.targetLibraryPath };
+      delete stored.job.result;
+      delete stored.job.createdTarget;
+      Object.assign(stored.job, { state: "verification-pending", nextAction: "status",
+        error: { code: "PUBLISH_EVIDENCE_UNAVAILABLE", message: "Unknown dispatch" } });
+      await writeFile(path, JSON.stringify(stored));
+      const uncertain = await inspect();
+      assert.equal(uncertain.status, "blocked");
+      assert.equal(uncertain.deliveryProgress.jobId, prepared.jobId);
+      assert.deepEqual(uncertain.deliveryProgress.outputs, local.delivery.outputs);
+      assert.equal(uncertain.deliveryProgress.nativeVerified, false);
+      assert.equal(uncertain.next.tool, "artifact.publish.status");
+      assert.deepEqual(uncertain.next.arguments, { jobId: prepared.jobId });
+      stored.job = verifiedJob;
+      delete stored.runtime;
+      await writeFile(path, JSON.stringify(stored));
+      const historical = await inspect();
+      assert.equal(historical.status, "historical");
+      assert.equal(historical.deliveryProgress.lastVerifiedStage, "verified");
+      assert.equal(historical.currentTargetVerified, false);
+      assert.deepEqual(historical.deliveryProgress.outputs, local.delivery.outputs);
+      assert.equal(historical.deliveryProgress.destination, "final-cut");
+      assert.equal(historical.deliveryProgress.jobId, prepared.jobId);
       await writeFile(path + ".writing", "another writer");
       assert.equal((await inspect()).deliveryGuidance.nextAction, "inspect");
       await unlink(path + ".writing");

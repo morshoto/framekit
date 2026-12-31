@@ -1416,6 +1416,14 @@ test("resume checks durable intent before any native operation", async t => {
     await guard.beginNative("native.searchmedia");
     const bytes = await readFile(path);
     assert.equal((await read({ resume })).status, "historical");
+    const { libraryPath, ...unlocated } = createdTarget;
+    record = { ...job, createdTarget: unlocated, result: { ...job.result, createdTarget: unlocated } };
+    for (const tool of ["editor.native.handoff.readiness", "connection.status"]) {
+      const missing = await read({ resume }, tool);
+      assert.equal(missing.status, "blocked");
+      assert.equal(missing.receipt, undefined);
+      assert.equal(missing.deliveryGuidance.nextAction, "inspect");
+    }
     record = { ...job, observedTarget: createdTarget };
     assert.equal((await read({ resume })).status, "historical");
     for (const key of ["libraryId", "libraryPath", "eventId", "projectId", "sequenceId"]) {
@@ -1474,6 +1482,14 @@ test("resume checks durable intent before any native operation", async t => {
     await execute({});
     assert.equal(dispatches, 1);
     const before = await readFile(ownerPath);
+    current = { ...pending, ...dispatched, observedTarget: createdTarget, nextAction: "confirm-verification",
+      error: { code: "FINAL_CUT_PUBLISH_READBACK_TARGET_MISMATCH", message: "changed" } };
+    const stale = await inspect(client);
+    assert.equal(stale.deliveryGuidance.nextAction, "inspect");
+    assert.equal(stale.deliveryProgress.lastVerifiedStage, "mp4-fcpxml");
+    assert.equal(stale.deliveryProgress.outputs.fcpxml.digest, digest);
+    assert.equal(stale.next.arguments.jobId, job.jobId);
+    current = pending;
     assert.equal((await inspect(client)).deliveryGuidance.nextAction, "confirm-verification");
     await withClient(metadataOnlyRuntime(), async restarted => {
       assert.equal((await inspect(restarted)).deliveryGuidance.nextAction, "inspect");

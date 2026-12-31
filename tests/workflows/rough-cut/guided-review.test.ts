@@ -100,13 +100,16 @@ test("installed discovery validates exclusive preview, review and destination mo
   const delivery = "connection.delivery";
   const valid = (name: string) => validator.getValidator(schema(name));
   assert.deepEqual((schema(cut).anyOf as { required: string[] }[]).map(mode => mode.required), [
-    ["guided"], ["projectId", "sequenceId", "plan", "render"], ["render", "reviewProposal"], ["storyboardCursor"],
+    ["guided"], ["projectId", "sequenceId", "plan", "render"], ["render", "reviewProposal"],
+    ["reviewProposal", "guidedPlanDigest"], ["storyboardCursor"],
   ]);
   const before = await call("headless.project.list", {});
   const guided = { name: "Edit", brief: "pour", sources: [join(dir, "unrelated.mp4")],
     videoPath: join(dir, "new.mp4"), xmlPath: join(dir, "new.fcpxml") };
+  assert.ok(valid(cut)({ guided: { ...guided, destination: "mp4", xmlPath: undefined } }).valid);
   const invalid: [string, Record<string, unknown>, RegExp][] = [
-    [cut, { guided: { ...guided, xmlPath: undefined } }, /guided xmlPath/],
+    [cut, { guided: { ...guided, xmlPath: "relative.fcpxml" } }, /guided xmlPath/],
+    [cut, { reviewProposal: crypto.randomUUID(), guidedPlanDigest: "invalid" }, /guidedPlanDigest/],
     [cut, { guided: { ...guided, videoPath: "relative.mp4" } }, /guided videoPath/],
     [cut, { guided, projectId }, /projectId/],
     [plan, { projectId, visualReview: { actions: ["pour"] } }, /mediaIds/],
@@ -144,7 +147,8 @@ test("installed discovery validates exclusive preview, review and destination mo
   assert.equal(local.imageRetrieval, "configured");
   assert.equal(local.signalAnalysis, "configured");
   assert.equal(local.imageSharing, "agent");
-  const full = { projectId, sequenceId: preview.sequenceId, plan: preview.plan, ...preview.outputIntent };
+  const { render, fcpxml, sourceAudioPolicy } = preview.outputIntent;
+  const full = { projectId, sequenceId: preview.sequenceId, plan: preview.plan, render, fcpxml, sourceAudioPolicy };
   const result = valid(cut)(full);
   assert.ok(result.valid, result.errorMessage);
   assert.deepEqual((await call(cut, full)).plan, preview.plan);
@@ -165,7 +169,10 @@ test("fresh guided analysis uses configured evidence before proposing a cut", as
 });
 
 test("fresh silent footage exposes partial coverage and unverified suggestions", async t => {
-  const { preview, dir } = await fresh(t);
+  const { preview, dir, call, projectId } = await fresh(t);
+  const empty = await call("rough-cut.plan", { projectId, query: "pour" });
+  assert.equal(empty.next.tool, "rough-cut.plan");
+  assert.ok((await call(empty.next.tool, empty.next.arguments)).frames.length);
   assert.equal(preview.analysis[0].status, "partial");
   assert.ok(preview.analysis[0].coverage.ranges.length > 1);
   assert.equal(preview.analysis[0].provider, "ffmpeg");
@@ -238,7 +245,7 @@ test("issued frames resume through late action, retarget, replan and require a n
     pageId: target.pageId, sourceDigest: target.sourceDigest, frameId: frame.id, start: frame.start, end: frame.end,
     kind: "interpretation", label: "serve", confidence: 0.6,
   };
-  await assert.rejects(review({ observation: targetedObservation }), /VISUAL_STALE.*targetSeconds/);
+  await assert.rejects(review({ observation: targetedObservation }), /VISUAL_STALE.*targetSeconds.*30.05/);
   const combined = await review({ targetSeconds: target.targetSeconds, observation: targetedObservation });
   assert.deepEqual(combined.shots.map((s: any) => s.observation.label), ["pour", "serve"]);
   assert.deepEqual(combined.missingActions, []);
@@ -247,6 +254,12 @@ test("issued frames resume through late action, retarget, replan and require a n
   const replanned = await review({ replan: true });
   assert.deepEqual(replanned.shots, combined.shots);
   await assert.rejects(call("headless.rough-cut.execute", { approved: true, planDigest: combined.reviewProposal }));
+  assert.equal(replanned.next.tool, "headless.rough-cut.preview");
+  const carried = await call(replanned.next.tool, replanned.next.arguments);
+  assert.equal(carried.delivery.destination, "mp4-fcpxml");
+  assert.equal(carried.delivery.outputs.mp4.path, join(dir, "cut.mp4"));
+  assert.equal(carried.delivery.outputs.fcpxml.path, join(dir, "cut.fcpxml"));
+  assert.equal(carried.plan.shots.length, 2);
   const preview = await call("headless.rough-cut.preview", { reviewProposal: replanned.reviewProposal,
     render: { outputPath: join(dir, "review.mp4"), format: "mp4", width: 96, height: 64, frameRate: { value: "10", timescale: "1" } } });
   assert.equal(preview.storyboard.samples.length, 2);
@@ -538,6 +551,131 @@ exec "${process.env.FFMPEG_BIN || "ffmpeg"}" "$@"
     assert.ok("shots" in restored);
     assert.deepEqual(restored.shots, accepted.shots);
   }
+});
+
+test("guided delivery freezes preferences and separates MP4, manual and automatic approval", async t => {
+  const { call, source, dir } = await fresh(t);
+  const select = (destination: string) => call("connection.delivery", { action: "change", destination, remember: true });
+  const start = (name: string, extra = {}) => call("headless.rough-cut.preview", { guided: {
+    name, brief: "pour", sources: [source], fps: 10, width: 96, height: 64,
+    videoPath: join(dir, name + ".mp4"), ...extra,
+  } });
+  const finish = (review: any, approved = true) => call(review.next.tool, { ...review.next.arguments, approved });
+  await select("final-cut");
+  const missing = await start("missing", { sources: [join(dir, "absent.mov")] });
+  assert.equal(missing.delivery.destination, "final-cut");
+  assert.equal(missing.next.action, "provide-destination");
+  assert.equal(missing.projectId, undefined);
+  const targetLibraryPath = join(dir, "Morning.fcpbundle");
+  const target = { targetLibraryPath, eventName: "Morning Ritual", xmlPath: join(dir, "native.fcpxml") };
+  const native = await start("First Light", target);
+  assert.equal(native.delivery.origin, "saved");
+  assert.equal(native.delivery.lastVerifiedStage, "preview");
+  assert.equal(native.delivery.activate, true);
+  assert.equal(native.delivery.verify, true);
+  assert.equal(native.delivery.eventName, target.eventName);
+  assert.equal(native.delivery.projectName, native.fcpxml.destination.projectName);
+  assert.equal(native.outputIntent.delivery.targetLibraryPath, targetLibraryPath);
+  await select("mp4");
+  const cancelled = await finish(native, false);
+  assert.equal(cancelled.delivery.destination, "final-cut");
+  assert.equal(cancelled.delivery.lastVerifiedStage, "preview");
+  assert.equal(cancelled.delivery.state, "cancelled");
+  assert.equal(cancelled.delivery.nextAction, undefined);
+  assert.equal(cancelled.delivery.nativeVerified, false);
+  assert.equal(cancelled.next, null);
+  assert.equal(cancelled.delivery.planDigest, native.planDigest);
+  assert.equal(cancelled.delivery.targetLibraryPath, targetLibraryPath);
+  await assert.rejects(finish(native), /GUIDED_REVIEW_UNAVAILABLE/);
+  assert.ok(!(await readdir(dir)).some(file => ["First Light.mp4", "native.fcpxml", "Morning.fcpbundle"].includes(file)));
+  assert.equal(cancelled.status, "cancelled");
+  const video = await start("only");
+  assert.equal(video.delivery.destination, "mp4");
+  assert.equal(video.delivery.activate, false);
+  await select("final-cut");
+  const local = await finish(video);
+  assert.equal(local.delivery.lastVerifiedStage, "mp4");
+  assert.equal(local.delivery.destination, "mp4");
+  assert.equal(local.fcpxmlArtifact.status, "not-requested");
+  assert.equal(local.next, null);
+  assert.match(local.delivery.outputs.mp4.digest, /^[a-f0-9]{64}$/);
+  const manual = await start("assisted", { ...target, assistance: "manual" });
+  assert.equal(manual.delivery.activate, false);
+  const result = await finish(manual);
+  assert.equal(result.delivery.lastVerifiedStage, "package-ready");
+  assert.equal(result.delivery.destination, "final-cut");
+  assert.equal(result.delivery.nativeVerified, false);
+  assert.equal(result.delivery.mode, "manual");
+  assert.equal(result.delivery.outputs.fcpxml.digest, result.fcpxmlArtifact.digest);
+  assert.equal(result.next.action, "manual-handoff");
+  assert.equal(result.next.tool, undefined);
+  const declined = await start("declined", { ...target, xmlPath: join(dir, "declined.fcpxml"), assistance: "declined" });
+  const blocked = await finish(declined);
+  assert.equal(blocked.delivery.lastVerifiedStage, "mp4-fcpxml");
+  assert.equal(blocked.delivery.nativeVerified, false);
+  assert.equal(blocked.delivery.state, "blocked");
+  assert.equal(blocked.delivery.mode, "automatic");
+  assert.notEqual(blocked.next.action, "manual-handoff");
+  assert.ok(blocked.next.instruction);
+  assert.equal(blocked.delivery.readinessCheck.tool, "connection.status");
+  assert.deepEqual(blocked.delivery.readinessCheck.arguments, { operation: "createFreshProject", targetLibraryPath });
+  assert.match(blocked.delivery.readinessCheck.instruction, /approval/);
+  assert.equal(blocked.delivery.readinessCheck.arguments.confirmLaunch, undefined);
+});
+
+test("opening timeout cannot establish import into a conflicting Save destination", async () => {
+  const { publishProgress } = await import("../../../apps/mcp-server/src/guided-rough-cut.js");
+  const status = (path: string) => publishProgress({
+    jobId: "one", sourceTransactionId: "headless-rough-cut:one", state: "verification-pending",
+    nextAction: "confirm-verification", targetLibraryPath: "/fresh.fcpbundle",
+    handoff: { automaticOpening: true, newLibrary: { path } }, delivery: { status: "dispatched" },
+    error: { code: "FINAL_CUT_PUBLISH_OPEN_TIMEOUT" }, sourcePath: "cut.fcpxml", artifactDigest: "a".repeat(64),
+  } as any, "one") as any;
+  const conflict = status("/other.fcpbundle");
+  assert.equal(conflict.deliveryProgress.lastVerifiedStage, "mp4-fcpxml");
+  assert.equal(conflict.nextAction, "inspect");
+  assert.equal(conflict.nativeVerified, false);
+  assert.equal(status("/fresh.fcpbundle").deliveryProgress.lastVerifiedStage, "import-observed");
+});
+
+test("delivery stages distinguish dispatch, observed import, opening and matching readback", async () => {
+  const { publishProgress } = await import("../../../apps/mcp-server/src/guided-rough-cut.js");
+  const job = { jobId: "one", sourceTransactionId: "headless-rough-cut:one", state: "verification-pending",
+    nextAction: "confirm-verification", handoff: { automaticOpening: true }, targetLibraryPath: "fresh.fcpbundle",
+    sourcePath: "cut.fcpxml", artifactDigest: "a".repeat(64) };
+  const status = (extra: object) => publishProgress({ ...job, ...extra } as any, "one") as any;
+  const dispatch = { delivery: { status: "dispatched" } };
+  const observedTarget = { libraryPath: job.targetLibraryPath, libraryId: "l", eventId: "e", projectId: "p", sequenceId: "s" };
+  for (const extra of [{}, dispatch, { dispatchError: { code: "unknown" } }]) {
+    const result = status(extra);
+    assert.equal(result.deliveryProgress.lastVerifiedStage, "mp4-fcpxml");
+    assert.equal(result.deliveryProgress.nativeVerified, false);
+    assert.notEqual(result.next?.tool, "artifact.publish.execute");
+  }
+  const imported = status({ ...dispatch, error: { code: "FINAL_CUT_PUBLISH_OPEN_TIMEOUT" } });
+  assert.equal(imported.deliveryProgress.lastVerifiedStage, "import-observed");
+  for (const extra of [{ observedTarget }, { ...dispatch, observedTarget, error: { code: "PUBLISH_OBSERVED_TARGET_CHANGED" } },
+    { ...dispatch, handoff: { automaticOpening: true, newLibrary: { path: "/other.fcpbundle" } },
+      observedTarget: { ...observedTarget, libraryPath: "/other.fcpbundle" } },
+    { ...dispatch, handoff: { automaticOpening: true, newLibrary: { path: "/other.fcpbundle" } }, observedTarget },
+    { ...dispatch, observedTarget: { ...observedTarget, projectId: " " } }]) {
+    const unverified = status(extra);
+    assert.equal(unverified.deliveryProgress.lastVerifiedStage, "mp4-fcpxml");
+    assert.notEqual(unverified.handoffEvidence.open, "observed");
+    assert.equal(unverified.deliveryProgress.state, "blocked");
+    assert.equal(unverified.nextAction, "inspect");
+    assert.notEqual(unverified.next.tool, "artifact.publish.execute");
+  }
+  const url = status({ ...dispatch, targetLibraryPath: "/fresh.fcpbundle",
+    observedTarget: { ...observedTarget, libraryPath: "file:///fresh.fcpbundle" } });
+  assert.equal(url.deliveryProgress.lastVerifiedStage, "project-opened");
+  const opened = status({ ...dispatch, observedTarget });
+  assert.equal(opened.deliveryProgress.lastVerifiedStage, "project-opened");
+  assert.equal(opened.deliveryProgress.nativeVerified, false);
+  assert.equal(opened.next.arguments.jobId, "one");
+  assert.equal(opened.nextAction, "confirm-verification");
+  assert.equal(opened.next.tool, "artifact.publish.execute");
+  assert.throws(() => status({ ...dispatch, state: "verified", result: { verified: true } }), /PROOF_INVALID/);
 });
 
 for (const count of [1, 12, 13, 478, 480]) {
@@ -892,6 +1030,31 @@ test("guided diagnostics survive full preview and revised cuts need fresh approv
   await writeFile(source, "replaced");
   await assert.rejects(replay({}), /SOURCE|MEDIA/);
   assert.ok(!(await readdir(dir)).includes("review.mp4"));
+});
+
+test("guided status binds verified readback to the approved library and media", async () => {
+  const { publishProgress } = await import("../../../apps/mcp-server/src/guided-rough-cut.js");
+  const { FINAL_CUT_PUBLISH_READBACK_CHECKS } = await import("@framekit/final-cut");
+  const digest = "a".repeat(64);
+  const media = [{ source: "/clip.mov", sha256: digest }];
+  const source = { sourceTransactionId: "headless-rough-cut:one", sourcePath: "/cut.fcpxml",
+    sourceTarget: { kind: "artifact", artifactPath: "/cut.fcpxml" }, targetLibraryPath: "/fresh.fcpbundle" };
+  const status = (libraryPath: string | undefined, digests = media, reviewedPath?: string) => {
+    const createdTarget = { kind: "editor.project", libraryId: "l", eventId: "e", projectId: "p", sequenceId: "s", libraryPath };
+    return publishProgress({ ...source, jobId: "one", state: "verified", createdTarget, nextAction: "none",
+      ...(reviewedPath && { handoff: { automaticOpening: true, newLibrary: { path: reviewedPath } } }),
+      result: { ...source, verified: true, createdTarget, sourceMediaIntegrity: { unchanged: true, digests },
+        semanticReadback: { verified: true, expectedDigest: digest, observedDigest: digest, checked: FINAL_CUT_PUBLISH_READBACK_CHECKS } },
+    } as any, "one", { sourceMediaDigests: media, delivery: { mode: "automatic", targetLibraryPath: source.targetLibraryPath } } as any);
+  };
+  assert.equal((status(source.targetLibraryPath) as any).nativeVerified, true);
+  assert.throws(() => status("/other.fcpbundle", media, "/other.fcpbundle"), /PROOF_INVALID/);
+  assert.throws(() => status(source.targetLibraryPath, media, "/other.fcpbundle"), /PROOF_INVALID/);
+  assert.equal((status("file:///fresh.fcpbundle", media, source.targetLibraryPath) as any).nativeVerified, true);
+  for (const path of [undefined, "", " ", "/other.fcpbundle"]) {
+    assert.throws(() => status(path), /PROOF_INVALID/);
+  }
+  assert.throws(() => status(source.targetLibraryPath, []), /SOURCE_MEDIA_CHANGED/);
 });
 
 test("five-second policy selects supported takes and replays the complete plan", async t => {
@@ -1635,4 +1798,51 @@ test("installed discovery shows how to batch exact seeks from the first image", 
     assert.equal(batch.results[i].imageIndex, i);
     assert.deepEqual(batch.images[i], expected.images[0]);
   }
+});
+
+test("an empty guided cut preserves delivery through frame review without granting approval", async t => {
+  const { call, source, dir, restart } = await freshSession(t);
+  const videoPath = join(dir, "review.mp4");
+  const xmlPath = join(dir, "review.fcpxml");
+  const targetLibraryPath = join(dir, "Morning.fcpbundle");
+  const start = () => call("headless.rough-cut.preview", { guided: {
+    name: "Morning", brief: "pour", actions: ["pour"], maxShots: 1, sources: [source],
+    fps: 10, width: 96, height: 64, destination: "final-cut", assistance: "manual",
+    videoPath, xmlPath, targetLibraryPath, eventName: "Coffee",
+  } });
+  const empty = await start();
+  assert.equal(empty.plan.shots.length, 0);
+  assert.equal(empty.planDigest, undefined);
+  assert.equal(empty.pendingRequest, undefined);
+  assert.equal(empty.next.tool, "rough-cut.plan");
+  assert.equal(empty.next.arguments.projectId, empty.projectId);
+  const { tool, arguments: args } = empty.analysis[0].review;
+  const review = (fields: object) => call(tool, { ...args, frameReview: { ...args.frameReview, ...fields } });
+  const { results: [frame], sourceDigest } = await review({ positions: [{ targetSeconds: 1 }] });
+  const proposal = await review({ observations: [{ pageId: frame.pageId, frameId: frame.id, start: frame.start,
+    end: frame.end, targetSeconds: frame.seek.targetSeconds, sourceDigest, kind: "interpretation", label: "pour", confidence: 0.9 }] });
+  assert.ok(proposal.reviewProposal);
+  assert.equal(proposal.next?.tool, "headless.rough-cut.preview");
+  const { guidedPlanDigest } = proposal.next.arguments;
+  assert.match(guidedPlanDigest, /^[a-f0-9]{64}$/);
+  await assert.rejects(call("headless.rough-cut.execute", { planDigest: guidedPlanDigest, approved: true }), /GUIDED_REVIEW_UNAVAILABLE/);
+  await call("connection.delivery", { action: "change", destination: "mp4", remember: true });
+  const preview = await call(proposal.next.tool, proposal.next.arguments);
+  assert.notEqual(preview.planDigest, guidedPlanDigest);
+  assert.equal(preview.projectId, empty.projectId);
+  assert.deepEqual(preview.plan.revision, empty.plan.revision);
+  assert.deepEqual(preview.delivery.outputs, { mp4: { path: videoPath }, fcpxml: { path: xmlPath } });
+  assert.equal(preview.delivery.targetLibraryPath, targetLibraryPath);
+  assert.equal(preview.delivery.eventName, "Coffee");
+  assert.equal(preview.delivery.mode, "manual");
+  assert.equal(preview.delivery.activate, false);
+  assert.equal(preview.delivery.nativeVerified, false);
+  assert.deepEqual(preview.next.arguments, { planDigest: preview.planDigest });
+  const cancelled = await call(preview.next.tool, { ...preview.next.arguments, approved: false });
+  assert.equal(cancelled.status, "cancelled");
+  assert.equal(cancelled.delivery.state, "cancelled");
+  assert.equal(cancelled.delivery.nextAction, undefined);
+  assert.ok(!(await readdir(dir)).some(file => file.startsWith("review.")));
+  await restart();
+  await assert.rejects(call(proposal.next.tool, proposal.next.arguments), /VISUAL_EXPIRED/);
 });

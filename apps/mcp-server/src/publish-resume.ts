@@ -2,9 +2,9 @@ import { realpath } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod/v4";
-import { assertSourceMediaMatchesApproval, durablePublishJob, type FinalCutProjectPublishJob } from "@framekit/final-cut";
+import { durablePublishJob, type FinalCutProjectPublishJob } from "@framekit/final-cut";
 import type { HeadlessRoughCutPublishProof } from "@framekit/headless-application";
-import { publishProgress } from "./guided-rough-cut.js";
+import { deliveryProgress, publishProgress } from "./guided-rough-cut.js";
 import { revisionValueSchema } from "./revision-schema.js";
 import type { McpServerOptions } from "./server.js";
 import { deliveryGuidance, readinessGuidance } from "./tools/delivery-guidance.js";
@@ -22,7 +22,7 @@ export const resumeSchema = z.object({
 
 type Resume = z.infer<typeof resumeSchema>;
 
-export function resumeReference(job: FinalCutProjectPublishJob, proof: HeadlessRoughCutPublishProof) {
+export function resumeReference(job: Pick<FinalCutProjectPublishJob, "jobId" | "targetLibraryPath">, proof: HeadlessRoughCutPublishProof) {
   return resumeSchema.parse({
     jobId: job.jobId, sourceTransactionId: proof.sourceTransactionId,
     projectId: proof.projectId, sequenceId: proof.sequenceId, expectedRevision: proof.canonicalRevision,
@@ -84,57 +84,58 @@ export async function inspectResume(options: McpServerOptions, resume: Resume, o
     if (!proof || !isDeepStrictEqual(resumeReference(job, proof), resume)) return blocked;
     // Proof verification can outlive a concurrent writer. Never act on an earlier snapshot.
     if (!isDeepStrictEqual(job, await inspectRecord(options, jobId))) return blocked;
+    if (proof.delivery && (proof.delivery.mode !== "automatic" || proof.delivery.targetLibraryPath !== targetLibraryPath)) return blocked;
     if (job.state === "verified") {
-      const progress = publishProgress(job, jobId);
-      const target = job.createdTarget;
-      if (!target || target.kind !== "editor.project" || ![target.libraryId, target.eventId, target.projectId, target.sequenceId].every(id => id?.trim())
-        || (target.libraryPath && target.libraryPath !== targetLibraryPath && target.libraryPath !== reviewed?.path)
-        || !isDeepStrictEqual(job.result?.sourceTarget, job.sourceTarget)
-        || !proof.sourceMediaDigests.length || !job.result?.sourceMediaIntegrity.unchanged) return blocked;
-      assertSourceMediaMatchesApproval(job.result.sourceMediaIntegrity.digests, proof.sourceMediaDigests);
+      const progress = publishProgress(job, jobId, proof);
+      const target = job.createdTarget!;
       return {
-        status: "historical" as const, currentTargetVerified: false, reasons: [],
+        deliveryProgress: deliveryProgress(job, proof), status: "historical" as const, currentTargetVerified: false, reasons: [],
         receipt: { ...resume, handoffEvidence: "handoffEvidence" in progress ? progress.handoffEvidence : undefined, createdTarget: target, semanticReadback: job.result!.semanticReadback,
           ...(job.assisted === true ? { assisted: true } : {}) },
         deliveryGuidance: deliveryGuidance(job),
       };
     }
+    const pendingInspection = {
+      ...blocked, deliveryProgress: { ...deliveryProgress(job, proof), state: "blocked" },
+      next: { tool: "artifact.publish.status", arguments: { jobId },
+        instruction: "Inspect only the existing job. Do not prepare another import or switch routes." },
+    };
     if (job.state === "awaiting-confirmation" && job.nextAction === "confirm" && !job.delivery && !job.dispatchError
       && !job.reconciliation && !job.error && !job.result && !job.observedTarget && !job.createdTarget
       && options.canonicalRecovery && options.projectPublisher) {
       await options.canonicalRecovery.assertClear();
-      if (!sameStoredJob(options.projectPublisher.getPublishJob(jobId), job)) return blocked;
+      if (!sameStoredJob(options.projectPublisher.getPublishJob(jobId), job)) return pendingInspection;
       return {
-        status: "awaiting-confirmation" as const, jobId, currentTargetVerified: false, reasons: [],
+        deliveryProgress: deliveryProgress(job, proof), status: "awaiting-confirmation" as const, jobId, currentTargetVerified: false, reasons: [],
         deliveryGuidance: { ...readinessGuidance(false), jobId },
         next: { tool: "editor.native.handoff.readiness", arguments: { operation: "createFreshProject", targetLibraryPath },
           instruction: "Check prerequisites, then obtain explicit approval for this same job. Do not prepare another import." },
       };
     }
     if (job.state !== "verification-pending" || job.reconciliation?.sender === "active-or-interrupted"
-      || job.error?.code === "PUBLISH_EVIDENCE_UNAVAILABLE" || !options.canonicalRecovery || !options.projectPublisher) return blocked;
+      || job.error?.code === "PUBLISH_EVIDENCE_UNAVAILABLE" || !options.canonicalRecovery || !options.projectPublisher) return pendingInspection;
     const active = options.projectPublisher.getPublishJob(jobId);
-    if (!sameStoredJob(durablePublishJob(active), job)) return blocked;
+    if (!sameStoredJob(durablePublishJob(active), job)) return pendingInspection;
     const local = await options.projectPublisher.loadPublishJob(jobId);
     if (active.state === "awaiting-user") {
       if (!job.assisted || !reviewed || !active.assistance || !isDeepStrictEqual(active.assistance.destination, reviewed)
         || job.reconciliation?.sender !== "sender-settled" || local.state !== "awaiting-user"
-        || !("recoveryReservation" in local) || deliveryGuidance(local).retryScope !== "same-job-open-and-verify") return blocked;
+        || !("recoveryReservation" in local) || deliveryGuidance(local).retryScope !== "same-job-open-and-verify") return pendingInspection;
       onPending?.(active);
       return {
-        status: "awaiting-user" as const, currentTargetVerified: false, reasons: [],
+        deliveryProgress: deliveryProgress(active, proof), status: "awaiting-user" as const, currentTargetVerified: false, reasons: [],
         assistance: active.assistance, deliveryGuidance: deliveryGuidance(local),
         next: { tool: "artifact.publish.execute", arguments: { jobId, resume },
           instruction: "After the reviewed Save, obtain separate approval to open and verify. Add confirm, confirmVerification and confirmAssistedSave set to true. Never reopen the XML." },
       };
     }
-    if (job.assisted) return blocked;
+    if (job.assisted) return pendingInspection;
     if (local.jobId !== jobId || local.state !== job.state || local.sourceTransactionId !== sourceTransactionId
       || local.artifactDigest !== artifactDigest || local.targetLibraryPath !== targetLibraryPath || local.sourcePath !== artifactPath
-      || !("recoveryReservation" in local) || deliveryGuidance(local).nextAction !== "confirm-verification") return blocked;
+      || !("recoveryReservation" in local) || deliveryGuidance(local).nextAction !== "confirm-verification") return pendingInspection;
     onPending?.(job);
     return {
-      status: "verification-pending" as const, currentTargetVerified: false,
+      deliveryProgress: deliveryProgress(job, proof), status: "verification-pending" as const, currentTargetVerified: false,
       reasons: [], deliveryGuidance: deliveryGuidance(local),
       next: { tool: "artifact.publish.execute", arguments: { jobId, resume },
         instruction: "Obtain explicit approval for readback only, then add confirm=true and confirmVerification=true." },
