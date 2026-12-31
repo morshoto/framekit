@@ -1,3 +1,4 @@
+import { executionAuthority } from "../../../adapters/final-cut/typescript/src/execution-authority.js";
 import { once } from "node:events";
 import { fork } from "node:child_process";
 import assert from "node:assert/strict";
@@ -359,3 +360,109 @@ for (const record of ["owner", "intent", "destination"]) {
     assert.equal(opens(root), 0);
   });
 }
+
+function authorityFixture(t: TestContext, write: () => Promise<"acknowledged"> = async () => "acknowledged") {
+  const stores = [store(t), store(t)] as const;
+  const receiver = executionAuthority(stores, write);
+  const approved = { ...binding, enforcementEpoch: receiver.epoch };
+  receiver.provision(approved, attemptId);
+  return { stores, receiver, approved };
+}
+
+function restoreDecision(root: string) {
+  rmSync(join(root, readdirSync(root).find(name => name.startsWith("decision-"))!));
+}
+
+for (const restored of [0, 1]) {
+  test(`restoring sender and witness ${restored} cannot replay an open`, async t => {
+    let effects = 0;
+    const { stores, receiver, approved } = authorityFixture(t, async () => { effects++; return "acknowledged"; });
+    function execute() {
+      const dir = mkdtempSync(join(tmpdir(), "restored-sender-"));
+      t.after(() => rmSync(dir, { recursive: true, force: true }));
+      const sender = fixture(dir, {
+        validate: () => ({ binding: approved, eligible: true, controlledThroughCreation: true }),
+        open: receiver.open,
+      });
+      sender.prepare(approved, attemptId);
+      sender.approve(approved, attemptId);
+      return sender.execute(approved, attemptId);
+    }
+    assert.equal((await execute()).phase, "acknowledged");
+    restoreDecision(stores[restored]);
+    const replay = await execute();
+    assert.equal(effects, 1);
+    assert.equal(replay.phase, "possibly-dispatched");
+    assert.equal(replay.nextAction, "inspect");
+  });
+}
+
+test("revocation fences an accepted delegate even after both witnesses roll back", async t => {
+  let effects = 0;
+  const { stores, receiver, approved } = authorityFixture(t, async () => { effects++; return "acknowledged"; });
+  const queued = () => receiver.open(xml, approved, attemptId);
+  assert.equal(receiver.revoke(approved, attemptId), "revoked");
+  stores.forEach(restoreDecision);
+  assert.equal(await queued(), "unknown");
+  assert.equal(effects, 0);
+});
+
+test("a failed write cannot be revoked as unspent or retried", async t => {
+  let calls = 0;
+  const { receiver, approved } = authorityFixture(t, async () => { calls++; throw Error("lost"); });
+  await assert.rejects(receiver.open(xml, approved, attemptId), /lost/);
+  assert.equal(receiver.revoke(approved, attemptId), "unknown");
+  assert.equal(await receiver.open(xml, approved, attemptId), "unknown");
+  assert.equal(calls, 1);
+});
+
+test("foreign revocation, stale attempts and substituted bytes cannot consume approval", async t => {
+  const { receiver, approved } = authorityFixture(t);
+  assert.equal(receiver.revoke({ ...approved, project: "other" }, attemptId), "unknown");
+  assert.equal(await receiver.open(xml, approved, "stale"), "unknown");
+  assert.equal(await receiver.open(xml + " ", approved, attemptId), "unknown");
+  assert.equal(await receiver.open(xml, approved, attemptId), "acknowledged");
+});
+
+test("restoring every file cannot resurrect a spent grant in this or a fresh process epoch", async t => {
+  const stores = [store(t), store(t)] as const;
+  let effects = 0;
+  const write = async () => { effects++; return "acknowledged" as const; };
+  const receiver = executionAuthority(stores, write);
+  const approved = { ...binding, enforcementEpoch: receiver.epoch };
+  receiver.provision(approved, attemptId);
+  assert.equal(await receiver.open(xml, approved, attemptId), "acknowledged");
+  stores.forEach(restoreDecision);
+  assert.equal(await receiver.open(xml, approved, attemptId), "unknown");
+  assert.throws(() => receiver.provision(approved, attemptId));
+  const restarted = executionAuthority(stores, write);
+  assert.notEqual(restarted.epoch, receiver.epoch);
+  assert.throws(() => restarted.provision(approved, attemptId));
+  assert.equal(await restarted.open(xml, approved, attemptId), "unknown");
+  assert.equal(effects, 1);
+});
+
+test("a conflicting second decision strands the first spend without a write", async t => {
+  let effects = 0;
+  const { stores, receiver, approved } = authorityFixture(t, async () => { effects++; return "acknowledged"; });
+  const slot = readdirSync(stores[1]).find(name => name.startsWith("grant-"))!.replace("grant-", "decision-");
+  writeFileSync(join(stores[1], slot), "conflicting");
+  assert.equal(await receiver.open(xml, approved, attemptId), "unknown");
+  assert.ok(existsSync(join(stores[0], slot)));
+  stores.forEach(restoreDecision);
+  assert.equal(await receiver.open(xml, approved, attemptId), "unknown");
+  assert.equal(effects, 0);
+});
+
+test("a pending write excludes concurrent opens and prevents positive revocation", async t => {
+  let finish!: () => void;
+  const pending = new Promise<void>(resolve => { finish = resolve; });
+  let calls = 0;
+  const { receiver, approved } = authorityFixture(t, async () => { calls++; await pending; return "acknowledged"; });
+  const first = receiver.open(xml, approved, attemptId);
+  assert.equal(receiver.revoke(approved, attemptId), "unknown");
+  assert.equal(await receiver.open(xml, approved, attemptId), "unknown");
+  finish();
+  assert.equal(await first, "acknowledged");
+  assert.equal(calls, 1);
+});

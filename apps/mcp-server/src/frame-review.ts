@@ -53,6 +53,10 @@ export function policyFrom(input: z.output<typeof editorialPolicy>) {
   const { targetSeconds, optionalActions, excludedLabels, maxShots } = input;
   return { targetSeconds, optionalActions, excludedLabels, maxShots };
 }
+function positionMediaId(position: { candidateId: string; mediaId?: string } | { targetSeconds: number }, fallback: string) {
+  return "candidateId" in position ? position.mediaId ?? fallback : fallback;
+}
+
 export const frameReviewSchema = z.object({
   expectedRevision: revisionValueSchema.describe(reviewFields.expectedRevision),
   mediaId: z.string().min(1).describe(reviewFields.mediaId),
@@ -63,13 +67,13 @@ export const frameReviewSchema = z.object({
   timing: z.array(z.strictObject({ frameId: digest, playbackId: z.uuid(), confirmed: z.literal(true) })).min(1).max(12).optional()
     .describe("On batch replay or scoped replan of individual observations, confirm the label holds for the whole sourceMotion local playback after watching it. Sampled stills are insufficient."),
   additionalMediaIds: z.array(z.string().min(1).max(256)).min(1).max(11).optional()
-    .describe("With indexOnly, include these distinct registered videos after mediaId. Repeat the ordered list with cursor. Use each sources entry separately for positions."),
+    .describe("With indexOnly, include these distinct registered videos after mediaId. Repeat the ordered list with cursor. Use positions with each candidate’s mediaId and scopeMediaIds across sources."),
   indexOnly: z.literal(true).optional().describe("List up to 240 candidate measurements without images. Resume with cursor."),
   supportsImages: z.literal(false).optional().describe("With positions, request local files when the client cannot inspect images."),
   positions: z.array(z.union([
-    z.object({ candidateId: z.string().min(1), indexId: z.string().length(64) }).strict(),
+    z.object({ candidateId: z.string().min(1), indexId: z.string().length(64), mediaId: z.string().min(1).max(256).optional() }).strict(),
     z.object({ targetSeconds: z.number().finite().nonnegative() }).strict(),
-  ])).min(1).max(12).meta({ uniqueItems: true }).optional().describe("Retrieve 1–12 distinct ordered source images by indexOnly candidate or first-video-relative seconds. No semantic analyzer or edit required."),
+  ])).min(1).max(12).meta({ uniqueItems: true }).optional().describe("Retrieve 1–12 distinct ordered source images by indexOnly candidate or first-video-relative seconds. For multiple sources, include scopeMediaIds and copy mediaId, indexId and candidateId per indexed position."),
   cursor: z.uuid().optional().describe("Repeat the same request with nextCursor to continue the issued sampling within 15 minutes."),
   targetSeconds: z.number().finite().nonnegative().optional().describe(reviewFields.targetSeconds + " Keep it with cursor even when the decoded frame starts earlier."),
   observations: z.array(observation({ ...bounds, pageId: digest, frameId: digest, sourceDigest: z.string().regex(/^[a-f0-9]{64}$/),
@@ -95,8 +99,12 @@ export const frameReviewSchema = z.object({
       context.addIssue({ code: "custom", path: [field], message: `requires ${alternatives.join(" or ")}` });
     }
   }
-  if (input.positions && new Set(input.positions.map(item => JSON.stringify(item))).size !== input.positions.length) {
+  if (input.positions && new Set(input.positions.map(item => JSON.stringify({ ...item, mediaId: positionMediaId(item, input.mediaId) }))).size !== input.positions.length) {
     context.addIssue({ code: "custom", path: ["positions"], message: "duplicate position; remove repeated seeks before retrying" });
+  }
+  if (input.positions?.some(item => positionMediaId(item, input.mediaId) !== input.mediaId
+    && !input.scopeMediaIds?.includes(positionMediaId(item, input.mediaId)))) {
+    context.addIssue({ code: "custom", path: ["scopeMediaIds"], message: "include every requested media ID" });
   }
   if (input.scopeMediaIds && (!input.scopeMediaIds.includes(input.mediaId)
     || input.additionalMediaIds?.some(id => !input.scopeMediaIds!.includes(id)))) {
@@ -240,7 +248,7 @@ export class FrameReviews {
       return { provider: "ffmpeg", status, sourceDigest, coverage, timebase, limitations,
         candidates: evidence.frames.length, sharing: this.host.sharing,
         nextAction: evidence.frames.length
-          ? "Start with rough-cut.plan frameReview indexOnly=true (compactReview when provided). Request up to 12 positions per source, inspect images and record unknown if unsure. " + submissionGuide
+          ? "Start with rough-cut.plan frameReview indexOnly=true (compactReview when provided). Request up to 12 indexed positions across sources using scopeMediaIds and per-position mediaId, inspect images and record unknown if unsure. " + submissionGuide
           : "Check the video stream and FFmpeg, then request a specific frameReview targetSeconds." };
     } catch (error) {
       signal.throwIfAborted();
@@ -350,10 +358,11 @@ export class FrameReviews {
     const total = entries.reduce((sum, { evidence }) => sum + Math.max(1, evidence.frames.length), 0);
     let skip = prior?.offset ?? 0, consumed = 0, remaining = 240;
     const sources = [];
+    const nextAction = "Use up to 12 positions across sources in one call. Copy mediaId, indexId and candidateId per position. Include scopeMediaIds, omit additionalMediaIds and indexOnly. Reuse the index for further batches.";
     for (const { item, evidence, id } of entries) {
       const slots = Math.max(1, evidence.frames.length);
       if (skip >= slots) { skip -= slots; continue; }
-      const budget = 128 * 1024 - Buffer.byteLength(JSON.stringify({ sources })) - 1;
+      const budget = 128 * 1024 - Buffer.byteLength(JSON.stringify({ sources, nextAction })) - 1;
       const page = await this.index(item, evidence, id, skip, signal, remaining, budget);
       if (!page) break;
       sources.push(page);
@@ -366,16 +375,19 @@ export class FrameReviews {
     if (provider !== await this.host.identity?.()) throw new Error("VISUAL_STALE: provider changed during index");
     signal.throwIfAborted();
     const nextCursor = this.continuation(key, (prior?.offset ?? 0) + consumed, total, (this.host.now?.() ?? Date.now()) + 900_000);
-    return { metadata: { sources, nextCursor }, images: [] };
+    return { metadata: { sources, nextCursor, nextAction }, images: [] };
   }
 
   private async retrieve(target: ReviewTarget, actions: string[], positions: NonNullable<FrameRequest["positions"]>, signal: AbortSignal, supportsImages = true) {
     const provider = await this.host.identity?.();
-    const source = await registeredVideo(this.projects, target, signal);
+    const sources = new Map<string, Awaited<ReturnType<typeof registeredVideo>>>();
+    for (const mediaId of new Set([target.mediaId, ...positions.map(item => positionMediaId(item, target.mediaId))])) {
+      sources.set(mediaId, await registeredVideo(this.projects, { ...target, mediaId }, signal));
+    }
     const sharing = this.host.sharing;
     const images: { type: "image"; data: string; mimeType: "image/png" }[] = [];
     const results = [];
-    let index: Evidence | undefined;
+    const indexes = new Map<string, Evidence>();
     const deadline = AbortSignal.timeout(30_000);
     const work = AbortSignal.any([signal, deadline]);
     let exhausted = false;
@@ -386,14 +398,17 @@ export class FrameReviews {
         results.push({ seek, reason: "VISUAL_LIMIT", nextAction: "Not attempted. Stop this batch and narrow the selection." });
         continue;
       }
-      const request = "targetSeconds" in seek ? { ...target, targetSeconds: seek.targetSeconds } : target;
+      const sourceTarget = { ...target, mediaId: positionMediaId(seek, target.mediaId) };
+      const request = "targetSeconds" in seek ? { ...sourceTarget, targetSeconds: seek.targetSeconds } : sourceTarget;
       try {
-        const evidence = "candidateId" in seek ? index ??= await this.evidence(target, work) : await this.evidence(request, work);
+        const cached = "candidateId" in seek ? indexes.get(request.mediaId) : undefined;
+        const evidence = cached ?? await this.evidence(request, work);
+        if ("candidateId" in seek) indexes.set(request.mediaId, evidence);
         exhausted = evidence.limitations.some(item => item.includes("deadline"));
         let offset = 0;
         if ("candidateId" in seek) {
           offset = evidence.intervals.findIndex(item => item.frameId === seek.candidateId);
-          if (offset < 0 || seek.indexId !== this.indexId(target, provider, actions, evidence, true)) {
+          if (offset < 0 || seek.indexId !== this.indexId(sourceTarget, provider, actions, evidence, true)) {
             throw new Error("VISUAL_STALE: refresh the candidate index");
           }
         }
@@ -406,7 +421,7 @@ export class FrameReviews {
         const { timebase, startPts, containerStartMicros, pageId, expiresAt, coverage, status } = page;
         const resolvedSeconds = frame.start * Number(timebase.value) / Number(timebase.timescale);
         const imageIndex = data ? images.push({ type: "image", data, mimeType: frame.mimeType }) - 1 : undefined;
-        results.push({ seek, ...frame, pageId,
+        results.push({ seek, ...frame, pageId, ...(sources.size > 1 ? { mediaId: request.mediaId } : {}),
           observationFields: { ...observationFields(pageId, page.sourceDigest, frame),
             ...("targetSeconds" in seek ? { targetSeconds: seek.targetSeconds } : {}) },
           reused: page.reused, expiresAt, imageIndex, resolvedSeconds, timebase, startPts,
@@ -422,13 +437,17 @@ export class FrameReviews {
           : "Check FFmpeg and register a supported video before retrying." });
       }
     }
-    if (sharing !== this.host.sharing || provider !== await this.host.identity?.()
-      || !isDeepStrictEqual(source, await registeredVideo(this.projects, target, signal))) {
+    for (const [mediaId, source] of sources) {
+      if (!isDeepStrictEqual(source, await registeredVideo(this.projects, { ...target, mediaId }, signal))) {
+        throw new Error("VISUAL_STALE: review source changed");
+      }
+    }
+    if (sharing !== this.host.sharing || provider !== await this.host.identity?.()) {
       throw new Error("VISUAL_STALE: review context changed");
     }
     signal.throwIfAborted();
     const delivery = sharing === "local-review" ? "policy-denied" : supportsImages ? "mcp-images" : "vision-unsupported";
-    return { metadata: { delivery, mediaId: target.mediaId, sourceDigest: source.sourceDigest!.replace(/^sha256:/, ""), sharing,
+    return { metadata: { delivery, ...(sources.size === 1 ? { mediaId: target.mediaId, sourceDigest: sources.get(target.mediaId)!.sourceDigest!.replace(/^sha256:/, "") } : {}), sharing,
       status: delivered === positions.length ? "complete" : delivered ? "partial" : "unavailable", results,
       nextAction: !delivered ? "Stop. Follow each failed seek's nextAction before requesting more evidence."
         : (delivery === "mcp-images" ? "Inspect images by imageIndex. If unsupported, use supportsImages=false."
