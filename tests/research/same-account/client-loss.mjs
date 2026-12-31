@@ -38,13 +38,15 @@ export function compileWorker(t) {
   return output;
 }
 
-export async function recoveryTrial(worker, route, fault, mode = 'service', change, { fenced = false } = {}) {
-  return boundRecoveryTrial(worker, firstLightII(route), fault, mode, change, fenced);
+export async function recoveryTrial(worker, route, fault, mode = 'service', change, { fenced = false, ...options } = {}) {
+  return boundRecoveryTrial(worker, firstLightII(route), fault, mode, change, fenced, options);
 }
 
-export async function boundRecoveryTrial(worker, original, fault, mode = 'service', change, fenced = false) {
+export async function boundRecoveryTrial(worker, original, fault, mode = 'service', change, fenced = false,
+  { restoreReceiver = false, witnessed = false } = {}) {
   const { route } = original;
   assert.ok(['cli', 'ax'].includes(route));
+  assert.ok(fenced || (!restoreReceiver && !witnessed));
   const root = mkdtempSync(join(tmpdir(), 'reconnect-'));
   const durable = mode !== 'in-process';
   const key = value => digest(JSON.stringify(value));
@@ -56,10 +58,12 @@ export async function boundRecoveryTrial(worker, original, fault, mode = 'servic
     { cwd: root, stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', timeout: 10000 }).trim();
   try {
     const receiverPath = join(root, 'receiver.db');
-    const store = fenced ? makeReceiverStore(receiverPath, approved, original) : undefined;
+    const ledger = witnessed ? join(root, 'ledger.db') : undefined;
+    const store = fenced ? makeReceiverStore(receiverPath, approved, original, ledger) : undefined;
+    const receiverBackup = restoreReceiver ? readFileSync(receiverPath) : undefined;
     const polls = [];
-    const poll = sample => { if (store) polls.push(pollReceiver(receiverPath, original, sample)); };
-    poll(1);
+    const poll = () => { if (store) polls.push(pollReceiver(receiverPath, original, polls.length + 1)); };
+    poll();
     const receiver = store ?? makeReceiver(original.destination, original.revision);
     writeFileSync(queue, '');
     if (durable) assert.equal(command('approve', approved), 'approved');
@@ -132,10 +136,17 @@ export async function boundRecoveryTrial(worker, original, fault, mode = 'servic
       }
     };
     if (fault !== 'delayed') deliver();
-    const effects = () => receiver.observe().trace.filter(e => e.origin === 'approved').length;
+    const archived = [];
+    const history = () => [...archived, ...receiver.observe().trace];
+    const effects = () => history().filter(e => e.origin === 'approved').length;
     const beforeReconnect = effects();
     const queued = events().length;
     if (fault === 'corrupt') writeFileSync(join(root, 'attempt.db'), 'invalid');
+    if (receiverBackup) {
+      poll();
+      archived.push(...receiver.observe().trace);
+      writeFileSync(receiverPath, receiverBackup);
+    }
     if (backup) writeFileSync(journal, backup);
     if (providerBackup) writeFileSync(provider, providerBackup);
     const lateRevocation = store && fault === 'delayed';
@@ -143,7 +154,7 @@ export async function boundRecoveryTrial(worker, original, fault, mode = 'servic
       store.revoke();
       store.dispatch(null, 'unrelated');
     }
-    poll(2);
+    poll();
     const observation = command('inspect');
     const foreignObservation = command('inspect', key({ ...original, observer: 'another-client' }));
     const retry = durable ? command('run') : 'unavailable';
@@ -152,18 +163,21 @@ export async function boundRecoveryTrial(worker, original, fault, mode = 'servic
       receiver.focusSave();
       receiver.apply('return', 'legacy');
     }
-    poll(3);
+    poll();
     const stage = command('inspect');
-    const { trace: evidence, targetRevision, rejected } = receiver.observe();
+    const { targetRevision, rejected } = receiver.observe();
+    const evidence = history();
     const warnings = ['simulation-only'];
-    if (receiver.observe().prior.length) warnings.push('external-writer');
+    if (receiverBackup) warnings.push('receiver-restored');
+    if (evidence.some(event => event.origin !== 'approved')) warnings.push('external-writer');
     if (stage !== 'acknowledged') warnings.push('outcome-uncertain');
     if (events().length > 1) warnings.push('duplicate-send');
     if (beforeReconnect !== effects()) warnings.push('late-effect');
     return {
       route, mode, fault, job: original.job, attempt: original.attempt, build: original.build,
       target: original.destination, binding: approved, stage, observation, retry, beforeReconnect,
-      sends: events().length, effects: effects(), unrelatedIntact: receiver.observe().unrelatedIntact,
+      sends: events().length, effects: effects(), unrelatedIntact: receiver.observe().unrelatedIntact &&
+        archived.every(event => event.destination === original.destination),
       ...(store ? { polls } : {}), evidence, targetRevision, rejected, foreignObservation, warnings, interventions: 0,
       trace: ['approved', claim, ...barriers, ...Array(queued).fill('provider-queued'),
         ...(lateRevocation ? ['revoked'] : []), 'reconnect', observation,
