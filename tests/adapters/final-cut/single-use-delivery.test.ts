@@ -423,3 +423,23 @@ test("foreign revocation, stale attempts and substituted bytes cannot consume ap
   assert.equal(await receiver.open(xml + " ", binding, attemptId), "unknown");
   assert.equal(await receiver.open(xml, binding, attemptId), "acknowledged");
 });
+
+test("restoring every file cannot resurrect a spent grant in this or a fresh process epoch", async t => {
+  const stores = [store(t), store(t)] as const;
+  let effects = 0;
+  const write = async () => { effects++; return "acknowledged" as const; };
+  const receiver = executionAuthority(stores, write);
+  const approved = { ...binding, enforcementEpoch: receiver.epoch };
+  receiver.provision(approved, attemptId);
+  assert.equal(await receiver.open(xml, approved, attemptId), "acknowledged");
+  for (const root of stores) {
+    rmSync(join(root, readdirSync(root).find(name => name.startsWith("decision-"))!));
+  }
+  assert.equal(await receiver.open(xml, approved, attemptId), "unknown");
+  assert.throws(() => receiver.provision(approved, attemptId));
+  const restarted = executionAuthority(stores, write);
+  assert.notEqual(restarted.epoch, receiver.epoch);
+  assert.throws(() => restarted.provision(approved, attemptId));
+  assert.equal(await restarted.open(xml, approved, attemptId), "unknown");
+  assert.equal(effects, 1);
+});
