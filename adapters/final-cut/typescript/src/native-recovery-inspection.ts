@@ -179,7 +179,9 @@ async function conflictingSenderRecords(path: string, id: string, evidence: {
     if (validBoundary && file === name + ".dispatch-" + id) continue;
     // bindRecoveryContext keeps the original v2 boundary alongside the new v3 one.
     if (predecessor && file === name + ".dispatch-" + predecessor.id) {
-      const raw = await readStable(join(dirname(path), file));
+      // An unreadable predecessor cannot authenticate the old boundary,
+      // but it does not invalidate the separately checked current reservation.
+      const raw = await readStable(join(dirname(path), file)).catch(() => undefined);
       if (raw && matchesBoundary(raw, predecessor.id, predecessor.owner)) continue;
     }
     return true;

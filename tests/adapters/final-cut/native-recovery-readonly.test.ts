@@ -327,7 +327,7 @@ test("sender killed during simulated dispatch leaves a retained reservation", as
   }
 }));
 
-test("uncertain reservation can durably bind a requested publish intent", async () => fixture(async (path) => {
+test("uncertain reservation can durably bind a requested publish intent", async () => fixture(async (path, directory) => {
   const guard = new FileCanonicalRecoveryGuard(path);
   const reservation = await guard.beginNative(operation);
   const initialId = reservation.reservationId;
@@ -340,16 +340,28 @@ test("uncertain reservation can durably bind a requested publish intent", async 
   assert.equal(observed.reservation?.reservationId, reservation.reservationId);
   assert.equal(observed.reservation?.jobId, jobId);
   assert.equal(observed.sender.status, "untracked");
-  await writeFile(path + ".dispatch-" + digest("unrelated"), "{");
-  const conflict = await restarted.inspectNativeRecoveryEvidence();
-  assert.equal(conflict.sender.status, "unknown");
-  assert.equal(conflict.boundaryEvidence, "dispatch-possible-recorded");
   assert.equal(observed.intent?.artifactDigest, "a".repeat(64));
   assert.equal(observed.boundaryEvidence, "dispatch-possible-recorded");
   assert.equal(observed.dispatchState, "possibly-dispatched");
   assert.equal(observed.recoveryEligibility, "unavailable");
   await assert.rejects(reservation.release(), /RECOVERY_REQUIRED/);
   await assert.rejects(reservation.bindRecoveryContext(v3().recoveryContext), /RECOVERY_REQUIRED/);
+
+  const unrelated = path + ".dispatch-" + digest("unrelated");
+  await writeFile(unrelated, "{");
+  const conflict = await unchanged(directory, () => restarted.inspectNativeRecoveryEvidence());
+  assert.equal(conflict.sender.status, "unknown");
+  assert.equal(conflict.boundaryEvidence, "dispatch-possible-recorded");
+  await rm(unrelated);
+
+  const previous = path + ".dispatch-" + initialId;
+  await rm(previous);
+  await mkdir(previous);
+  const damaged = await unchanged(directory, () => restarted.inspectNativeRecoveryEvidence());
+  assert.equal(damaged.status, "recovery-required");
+  assert.equal(damaged.reservation?.reservationId, reservation.reservationId);
+  assert.equal(damaged.sender.status, "unknown");
+  assert.equal(damaged.boundaryEvidence, "dispatch-possible-recorded");
 }));
 
 test("intent cannot be bound before the uncertainty boundary", async () => fixture(async (path) => {
