@@ -98,7 +98,9 @@ test("watch reruns the selected test and cleans isolated state on termination", 
       await new Promise(resolve => setTimeout(resolve, 25));
     }
   }
-  await until(() => output.includes('WANTED'));
+  // The child prints WANTED while it is still running. Wait for the parent
+  // runner to finish the first cycle before triggering the watched edit.
+  await until(() => output.includes('WANTED') && output.includes('duration_ms'));
   const { env } = JSON.parse(await readFile(join(root, 'observed.json'), 'utf8'));
   await writeFile(join(root, files[0]!), (await readFile(join(root, files[0]!), 'utf8')).replace('WANTED', 'RERUN'));
   await until(() => output.includes('RERUN'));
