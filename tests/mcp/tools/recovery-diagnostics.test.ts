@@ -134,7 +134,7 @@ const reference = {
   jobId: expected.jobId, sourceTransactionId: "headless-rough-cut:private-transaction",
   projectId: "private-project", sequenceId: "private-sequence",
   expectedRevision: { id: "private-revision", sequence: 1, timestamp: "2026-01-01T00:00:00Z" },
-  artifactPath: "/private/edit.fcpxml", artifactDigest: "a".repeat(64), targetLibraryPath: "/private/edit.fcpbundle",
+  artifactPath: "/fixtures/private-edit.fcpxml", artifactDigest: "a".repeat(64), targetLibraryPath: "/fixtures/private-edit.fcpbundle",
 };
 
 test("readback requires one complete resume reference across response channels", () => {
@@ -149,7 +149,7 @@ test("readback requires one complete resume reference across response channels",
   }, pending));
   assert.equal(report(reference, structuredClone(reference)).recommendedNextAction, "confirm-verification");
   for (const [left, right] of [
-    [reference, { ...reference, targetLibraryPath: "/private/other.fcpbundle" }],
+    [reference, { ...reference, targetLibraryPath: "/fixtures/private-other.fcpbundle" }],
     [{ ...reference, artifactDigest: "b".repeat(64) }, reference],
     [reference, { ...reference, expectedRevision: { ...reference.expectedRevision, sequence: 2 } }],
     [{ jobId: expected.jobId }, { jobId: expected.jobId }],

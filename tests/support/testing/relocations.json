@@ -3494,6 +3494,7 @@
     "tests/integration/publisher.test.ts": [
       "\"fresh library imports once from an explicitly empty Final Cut session\"",
       "`visible handoff rechecks activation and readback for ${scenario}`",
+      "\"a contradicted opening stays inspection-only after restart even when the catalog reverts\"",
       "\"approved opening selects the imported project once\"",
       "\"approved opening preserves the already active project\"",
       "\"approved opening rejects an unrelated active project\"",
@@ -3511,6 +3512,7 @@
     ],
     "tests/integration/canonical-native-mcp.test.ts": [
       "`delivered named trim handles ${scenario}`",
+      "`${automatic ? \"automatic import\" : \"assisted save\"} verifies one guarded dispatch after ${outcome}`",
       "`publish guidance survives restart after ${scenario}`",
       "`delivery contract retains one dispatch after ${scenario}`",
       "\"unguarded native Undo errors prohibit replay and require fresh approval\"",

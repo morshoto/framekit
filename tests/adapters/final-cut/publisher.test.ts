@@ -1652,7 +1652,13 @@ test("approved opening rejects an unrelated active project", () => verifyRestart
 test("a cancelled library save spends dispatch without opening", () => verifyRestart(false, "cancel"));
 test("a delayed catalog continues observing dialogs without redispatch", () => verifyRestart(false, "delayed"));
 
-async function verifyRestart(empty: boolean, opening?: "active" | "inactive" | "wrong" | "cancel" | "delayed") {
+test("a contradicted opening stays inspection-only after restart even when the catalog reverts", async () => {
+  for (const opening of ["inactive", "active", "delayed"] as const) {
+    await verifyRestart(opening === "active", opening, true);
+  }
+});
+
+async function verifyRestart(empty: boolean, opening?: "active" | "inactive" | "wrong" | "cancel" | "delayed", replaceEvent = false) {
   const directory = await mkdtemp(join(os.tmpdir(), "framekit-publisher-restart-resume-"));
   const sourcePath = join(directory, "project.fcpxml");
   const targetLibraryPath = join(directory, "New Library.fcpbundle");
@@ -1840,7 +1846,7 @@ async function verifyRestart(empty: boolean, opening?: "active" | "inactive" | "
   assert.equal(pending.result, undefined);
   assert.equal(deliveryCalls, 1);
   assert.match(await readFile(deliveryPath, "utf8"), /<fcpxml/);
-  if (opening) {
+  if (replaceEvent) {
     const changed = createPublisherForTest({
       ...publisherOptions,
       targetBinding: async () => ({ ...await publisherOptions.targetBinding(), eventId: "replacement" }),
@@ -1850,8 +1856,16 @@ async function verifyRestart(empty: boolean, opening?: "active" | "inactive" | "
     const refused = await changed.executePublishJob(prepared.jobId, true, true);
     assert.equal(refused.state, "verification-pending");
     assert.match(refused.error?.message ?? "", /TARGET_MISMATCH/);
-    assert.equal(refused.observedTarget?.eventId, "event-created");
+    assert.equal(refused.observedTarget, undefined);
+    assert.equal(refused.nextAction, "status");
+    assert.equal(refused.retryable, false);
+    const restored = createPublisherForTest({ ...publisherOptions, liveState: async () => createdState });
+    const repeated = await restored.executePublishJob(prepared.jobId, true, true);
+    assert.equal(repeated.state, "verification-pending");
+    assert.equal(repeated.nextAction, "status");
+    assert.equal(repeated.result, undefined);
     assert.equal(deliveryCalls, 1);
+    return;
   }
   const disabledPublisher = createPublisherForTest({
     ...publisherOptions,
@@ -2899,7 +2913,7 @@ test("failure to commit verified delivery cannot advertise verified status", asy
   assert.equal(pending.reconciliation?.outcome, "acknowledged");
   assert.equal(f.deliveryCalls(), 1);
 });
-for (const scenario of ["active", "empty", "changed-baseline", "changed-during-foreground", "focus-after-open", "stale-build", "stale-catalog", "catalog-during-foreground", "wrong-sequence", "lost-focus", "split-observation", "delayed"]) {
+for (const scenario of ["active", "empty", "changed-baseline", "changed-during-foreground", "focus-after-open", "stale-build", "stale-catalog", "catalog-during-foreground", "ambiguous-catalog", "transient-catalog", "wrong-sequence", "lost-focus", "split-observation", "delayed"]) {
   test(`visible handoff rechecks activation and readback for ${scenario}`, async t => {
     const directory = await mkdtemp(join(os.tmpdir(), "framekit-visible-"));
     t.after(() => rm(directory, { recursive: true, force: true }));
@@ -2909,6 +2923,7 @@ for (const scenario of ["active", "empty", "changed-baseline", "changed-during-f
     await writeFile(sourcePath, source);
     let focusRestored = false;
     let catalogChanged = false;
+    let catalogRestored = false;
     let poll = 0;
     const target = { projectId: "new", sequenceId: "timeline", eventId: "event", libraryId: "library", libraryPath: targetLibraryPath };
     const calls: string[] = [];
@@ -2946,7 +2961,12 @@ for (const scenario of ["active", "empty", "changed-baseline", "changed-during-f
       },
       targetBinding: async () => {
         if (scenario === "split-observation" && (poll === 1 || poll > 2)) throw new Error("catalog unavailable");
-        return catalogChanged || (exports && scenario === "stale-catalog") ? { ...target, eventId: "other" } : target;
+        if (exports && !catalogRestored) {
+          if (scenario === "ambiguous-catalog") throw new Error("FINAL_CUT_PUBLISH_TARGET_MISMATCH: ambiguous catalog");
+          if (scenario === "transient-catalog") throw new Error("FINAL_CUT_PUBLISH_TARGET_PENDING: wait");
+          if (catalogChanged || scenario === "stale-catalog") return { ...target, eventId: "other" };
+        }
+        return target;
       },
       readCanonicalSnapshot: async () => {
         exports++;
@@ -2990,6 +3010,26 @@ for (const scenario of ["active", "empty", "changed-baseline", "changed-during-f
     if (scenario === "catalog-during-foreground") {
       assert.equal(catalogChanged, true);
       assert.equal(result.error?.code, "FINAL_CUT_PUBLISH_TARGET_MISMATCH");
+    }
+    if (["stale-catalog", "catalog-during-foreground", "ambiguous-catalog", "transient-catalog"].includes(scenario)) {
+      assert.equal(result.state, "verification-pending");
+      assert.equal(exports, 1);
+      catalogRestored = true;
+      const repeated = await publisher.executePublishJob(jobId, true, true);
+      if (scenario === "transient-catalog") {
+        assert.equal(result.retryable, true);
+        assert.equal(repeated.state, "verified");
+        assert.deepEqual([deliveries, opens, exports], [1, 1, 2]);
+        return;
+      }
+      assert.equal(repeated.state, "verification-pending");
+      assert.equal(result.error?.code, "FINAL_CUT_PUBLISH_TARGET_MISMATCH");
+      for (const blocked of [result, repeated, await publisher.loadPublishJob(jobId)]) {
+        assert.equal(blocked.nextAction, "status");
+        assert.equal(blocked.retryable, false);
+        assert.equal(blocked.observedTarget, undefined);
+        assert.equal(blocked.result, undefined);
+      }
     }
     const verified = ["active", "empty", "delayed", "focus-after-open"].includes(scenario);
     assert.equal(result.state, verified ? "verified" : "verification-pending", JSON.stringify(result.error));

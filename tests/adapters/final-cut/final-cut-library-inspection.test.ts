@@ -456,6 +456,18 @@ test("opening preflight propagates denied permissions and unexpected dialogs wit
   await assert.rejects(denied.completeImport!("/tmp/token.fcpxml", "/tmp/Fresh.fcpbundle", false), /no longer eligible/);
   await assert.rejects(denied.open({ libraryPath: "/tmp/Library.fcpbundle", libraryId: "library-1", eventId: "event-1",
     projectName: "Project", projectId: "project-1", sequenceId: "sequence-1" }), /no longer eligible/);
+  const before = calls.length;
+  let owned = true;
+  const resolve = provider.resolveOpeningNames.bind(provider);
+  provider.resolveOpeningNames = async target => {
+    const names = await resolve(target);
+    owned = false;
+    return names;
+  };
+  await assert.rejects(opener.open({ libraryPath: "/tmp/Library.fcpbundle", libraryId: "library-1", eventId: "event-1",
+    projectName: "Project", projectId: "project-1", sequenceId: "sequence-1" },
+    async () => { if (!owned) throw new Error("ownership lost during name resolution"); }), /ownership lost/);
+  assert.equal(calls.length, before);
 });
 
 test("a matching project in the wrong event cannot satisfy the approved import", async () => {
@@ -490,8 +502,13 @@ let scenario = CommandLine.arguments[1]
 let artifact = "/tmp/token.fcpxml", destination = "/tmp/Fresh.fcpbundle"
 let observeOnly = scenario == "repeat"
 var step = 0
+var queried = false
+var checkedDestination = false
 func stop(_ reason: String) -> Never { print("blocked",reason); exit(0) }
-func fresh() { if scenario == "collision" && step == 2 { stop("collision") } }
+func fresh() {
+    checkedDestination = true
+    if (scenario == "collision" && step == 2) || (queried && scenario == "late-collision") { stop("collision") }
+}
 func prompt() -> Element? {
     if scenario == "silent" || (scenario == "cancel" && step > 0) || step == 3 { return nil }
     return step == 0 ? "open" : "save"
@@ -501,19 +518,31 @@ func title(_ e: Element) -> String {
     return scenario == "replace" ? "Replace?" : "Save"
 }
 func texts(_ e: Element) -> [String] {
+    if checkedDestination && scenario == "changed-xml" { return ["other.fcpxml"] }
     let name = scenario == "other" ? "other.fcpxml" : scenario == "partial" ? "prefix-token.fcpxml" : "token.fcpxml"
+    if scenario == "conflict" { return [name, "other.fcpxml"] }
+    if scenario == "quoted" { return ["Not importing “" + name + "”"] }
     return ["Which library do you want to import " + name + " into?"]
 }
 func controls(_ e: Element, _ role: String, _ names: [String]) -> [Element] {
+    if checkedDestination && scenario == "changed-new" { return ["replacement"] }
+    if queried && ((scenario == "late-button" && role == "AXButton") ||
+                   (scenario == "late-field" && role == "AXTextField")) { return ["replacement"] }
     if scenario == "unrelated" && e == "save" { return [] }
     if scenario == "duplicate" { return ["New","New"] }
     return [names[0]]
 }
+func enabled(_ e: Element) -> Bool { scenario != "disabled" }
+func saveActions(_ e: Element) -> [String]? {
+    queried = true
+    if scenario == "unknown-actions" { return nil }
+    return ["assisted","disabled","late-assisted"].contains(scenario) ? ["AXShowMenu"] : ["AXShowMenu", "AXPress"]
+}
 func press(_ e: Element) { print(e); step += 1 }
-func folder(_ e: Element) -> String? { ["folder","unrelated"].contains(scenario) ? "/wrong" : "/tmp" }
+func folder(_ e: Element) -> String? { ["folder","unrelated"].contains(scenario) || (queried && ["late-folder","late-assisted"].contains(scenario)) ? "/wrong" : "/tmp" }
 func navigate(_ e: Element, _ path: String) { print("navigate") }
 func fill(_ e: Element, _ name: String) { print(name); step += 1 }
-func fieldValue(_ e: Element) -> String { scenario == "rename" ? "Other" : "Fresh" }
+func fieldValue(_ e: Element) -> String { scenario == "rename" || (queried && scenario == "late-name") ? "Other" : "Fresh" }
 func pauseUI() {}
 `;
   const { mkdtemp, writeFile, rm } = await import("node:fs/promises");
@@ -527,12 +556,15 @@ func pauseUI() {}
     await writeFile(source, fixture + dialogPolicy);
     await execFile("/usr/bin/xcrun", ["swiftc", source, "-o", binary]);
     for (const [scenario, actions] of Object.entries({
-      success: ["New", "Fresh", "Save", "saved"], silent: ["idle"],
-      other: [], partial: [], locale: [], repeat: [], duplicate: [], cancel: ["New"], replace: ["New"], unrelated: ["New"],
-      collision: ["New", "Fresh"], rename: ["New", "Fresh"], folder: ["New", "navigate"],
+      assisted: ["New", "Fresh", "awaiting-user"], success: ["New", "Fresh", "Save", "saved"], silent: ["idle"],
+      "changed-xml": [], "changed-new": [],
+      conflict: [], quoted: [], other: [], partial: [], locale: [], repeat: [], duplicate: [], cancel: ["New"], replace: ["New"], unrelated: ["New"],
+      "late-folder": ["New", "Fresh"], "late-assisted": ["New", "Fresh"], "late-name": ["New", "Fresh"],
+      "late-field": ["New", "Fresh"], "late-button": ["New", "Fresh"], "late-collision": ["New", "Fresh"],
+      disabled: ["New", "Fresh"], "unknown-actions": ["New", "Fresh"], collision: ["New", "Fresh"], rename: ["New", "Fresh"], folder: ["New", "navigate"],
     })) {
       const lines = (await execFile(binary, [scenario])).stdout.trim().split("\n");
-      if (!["success", "silent"].includes(scenario)) assert.match(lines.pop()!, /^blocked /, scenario);
+      if (!["success", "silent", "assisted"].includes(scenario)) assert.match(lines.pop()!, /^blocked /, scenario);
       assert.deepEqual(lines, actions, scenario);
     }
   } finally {

@@ -214,7 +214,7 @@ Experimental direct import; explicitly confirm both creation and headed readback
 
 ### `artifact.publish.execute`
 
-Dispatch a prepared native handoff with confirm=true. Dispatch does not prove project creation. With a retained reservation, never retry import. Only nextAction=confirm-verification permits separate headed readback with confirmVerification=true.
+Dispatch a prepared native handoff with confirm=true. Dispatch does not prove project creation. With a retained reservation, never retry import. For awaiting-user, check the reviewed Save panel and record assistance separately. Only nextAction=confirm-verification permits same-job opening and headed readback with separate approval and confirmVerification=true.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -222,6 +222,7 @@ Dispatch a prepared native handoff with confirm=true. Dispatch does not prove pr
 | `confirm` | `true` | yes | — |
 | `confirmVerification` | `boolean` | no | — |
 | `resume` | `object` | no | Copy resume from the approved headless artifact.publish.preview. Inspect this exact job without connecting or importing. |
+| `confirmAssistedSave` | `true` | no | Only after the reviewed Save and separate approval for opening and readback. Requires confirmVerification and, for headless projects, the original resume. |
 
 ```json
 {
@@ -233,7 +234,7 @@ Dispatch a prepared native handoff with confirm=true. Dispatch does not prove pr
 }
 ```
 
-Redacted delivery metadata examples. Recheck all prerequisites and obtain fresh approval before a corrected retry. If dispatch is unknown or acknowledged, inspect status without importing again. Only confirm-verification permits separately approved readback of the same job.
+Redacted delivery metadata examples. Recheck all prerequisites and obtain fresh approval before a corrected retry. If dispatch is unknown or acknowledged, inspect status without importing again. Only confirm-verification permits separately approved readback of the same job. For same-job-open-and-verify, also approve opening the reviewed project after Save. Example 2 shows an active Save request. Example 3 shows inspection only after expiry.
 
 ```json
 [
@@ -246,6 +247,30 @@ Redacted delivery metadata examples. Recheck all prerequisites and obtain fresh 
         "nextAction": "correct-and-reapprove",
         "retryScope": "same-job-after-gates",
         "verificationRequired": false
+      }
+    }
+  },
+  {
+    "_meta": {
+      "framekit/delivery": {
+        "jobId": "publish-job-example",
+        "phase": "dialog",
+        "dispatchCertainty": "acknowledged",
+        "nextAction": "confirm-verification",
+        "retryScope": "same-job-open-and-verify",
+        "verificationRequired": true
+      }
+    }
+  },
+  {
+    "_meta": {
+      "framekit/delivery": {
+        "jobId": "publish-job-example",
+        "phase": "opening",
+        "dispatchCertainty": "acknowledged",
+        "nextAction": "inspect",
+        "retryScope": "observation-only",
+        "verificationRequired": true
       }
     }
   },
