@@ -120,3 +120,31 @@ test('selection reports do not count a name filter as a selected file', async t 
   const metadata = JSON.parse(await readFile(join(reports, 'all-metadata.json'), 'utf8'));
   assert.deepEqual(metadata.selectedFiles, [files[0]]);
 });
+
+test("bounded test concurrency runs every selected file and rejects invalid limits", async t => {
+  const { root, files } = await checkout(t);
+  const selected = [files[0]!, files[2]!];
+  for (const file of selected) {
+    await writeFile(join(root, file), `import test from 'node:test';
+      import { writeFileSync, unlinkSync } from 'node:fs';
+      test('${file}', async () => {
+        writeFileSync('worker.lock', '', { flag: 'wx' });
+        await new Promise(resolve => setTimeout(resolve, 250));
+        unlinkSync('worker.lock');
+      });`);
+  }
+  const reports = join(root, "reports");
+  const run = (limit: string) => exec(process.execPath, ["scripts/run-tests-with-isolated-home.mjs", ...selected], {
+    cwd: root, env: { ...childEnvironment, HOME: process.env.FRAMEKIT_TEST_ORIGINAL_HOME ?? process.env.HOME,
+      FRAMEKIT_TEST_REPORT_DIR: reports, FRAMEKIT_TEST_CONCURRENCY: limit },
+  });
+  for (const invalid of ["0", "-1", "1.5", "2x", "9007199254740992"]) {
+    await assert.rejects(run(invalid), /FRAMEKIT_TEST_CONCURRENCY/);
+  }
+  await run("1");
+  const metadata = JSON.parse(await readFile(join(reports, "all-metadata.json"), "utf8"));
+  assert.deepEqual(metadata.selectedFiles, selected.sort());
+  assert.equal(metadata.concurrency, 1);
+  const summary = JSON.parse(await readFile(join(reports, "all.json"), "utf8"));
+  assert.equal(summary.counts.passed, 2);
+});

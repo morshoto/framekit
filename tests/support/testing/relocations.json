@@ -3381,6 +3381,7 @@
       "\"split preview uses an explicit nonzero fractional frame grid without rounding\""
     ],
     "tests/integration/focused-runner.test.ts": [
+      "\"bounded test concurrency runs every selected file and rejects invalid limits\"",
       "'selection reports do not count a name filter as a selected file'"
     ],
     "tests/integration/release-workflow.test.ts": [
