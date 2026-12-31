@@ -217,7 +217,8 @@ export function deliveryProgress(job: ProgressJob, proof?: HeadlessRoughCutPubli
   const verified = job.state === "verified";
   // The opener can time out only after binding the new catalog entry. Acknowledgement alone is insufficient.
   const imported = job.delivery?.status === "dispatched" && job.handoff?.automaticOpening
-    && job.error?.code === "FINAL_CUT_PUBLISH_OPEN_TIMEOUT";
+    && job.error?.code === "FINAL_CUT_PUBLISH_OPEN_TIMEOUT"
+    && matchesDeliveryLibrary(job, job.handoff.newLibrary?.path ?? job.targetLibraryPath);
   const lastVerifiedStage = verified ? "verified" : opened ? "project-opened" : imported ? "import-observed" : "mp4-fcpxml";
   const waiting = job.state === "awaiting-confirmation" || deliveryGuidance(job).nextAction === "confirm-verification";
   return {
