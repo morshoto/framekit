@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+command -v git-lfs >/dev/null || { echo "Git LFS is required for this repository." >&2; exit 2; }
+updates="$(mktemp "${TMPDIR:-/tmp}/framekit-push.XXXXXX")"
+trap 'rm -f "$updates"' EXIT
+cat > "$updates"
+if awk '$2 !~ /^0+$/ { validate=1 } END { exit !validate }' "$updates"; then
+  (
+    source .githooks/lib/bootstrap.sh
+    exec node .githooks/lib/pre-push.mjs
+  ) < "$updates"
+fi
+git lfs pre-push "$@" < "$updates"
