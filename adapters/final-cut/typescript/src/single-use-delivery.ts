@@ -29,14 +29,14 @@ export interface DeliveryBinding {
 export interface DeliveryPorts {
   preflight(): Promise<string>;
   validate(xml: string): { binding: DeliveryBinding; eligible: boolean; controlledThroughCreation: boolean };
-  open(xml: string): Promise<"acknowledged" | "unknown">;
+  open(xml: string, binding: DeliveryBinding, attemptId: string): Promise<"acknowledged" | "unknown">;
   // Side-effect-free authority lookup. Observations must be independent, read-only
   // and idempotent: concurrent verification may repeat them, never an open.
   readbackAuthority(): { binding: DeliveryBinding; eligible: boolean };
   observe(scope: readonly string[]): Promise<{ binding: DeliveryBinding; attemptId: string; independentlyVerified: boolean }>;
 }
 
-function identity(input: DeliveryBinding, attemptId: string) {
+export function identity(input: DeliveryBinding, attemptId: string) {
   const b = structuredClone(input);
   const text = (s: string) => typeof s === "string" && s.trim().length > 0;
   const sha = (s: string) => typeof s === "string" && /^[a-f0-9]{64}$/.test(s);
@@ -157,7 +157,7 @@ export class SingleUseDelivery {
       checkOwner();
       pinIntent(this.root, b, intentScope(b), false);
       validate(xml); // Recheck after the storage barrier, with no await before open.
-      acknowledged = await this.ports.open(xml) === "acknowledged";
+      acknowledged = await this.ports.open(xml, b, attemptId) === "acknowledged";
     } catch { /* The receiver may already have accepted the document. */ }
     journal.append(claim, acknowledged ? "acknowledged" : "possibly-dispatched");
     return status();
