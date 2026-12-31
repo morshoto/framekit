@@ -186,49 +186,17 @@ bash adapters/final-cut/swift-bridge/FinalCutWorkflowExtension/build.sh
 The native bridge is intentionally fail-closed when Final Cut does not expose
 complete timeline or media enumeration.
 
-## What the hook checks
+## What the hooks check
 
-Every commit runs:
+Pre-commit checks Git configuration and scans the active Git index in one
+Node.js process. It checks staged filenames and added text, including partial
+commits, and rejects credentials, user-specific paths, private media, diagnostic
+dumps, binary content and oversized blobs. Diagnostics omit matched values.
+Sanitize the staged content and retry. To run the same checks manually, use
+`.githooks/pre-commit` at the repository root.
 
-```sh
-node scripts/check-git-config.mjs
-node scripts/check-staged-content.mjs
-pnpm run build
-pnpm run test
-pnpm run check:boundaries
-```
-
-The staged-content step inspects the staged commit payload, including staged filenames
-and added text, and fails closed for credentials, user-specific paths, private
-media files, diagnostic dump files, and binary content. It reports only the
-affected repository path, line, and category; matched values are never printed.
-Sanitize or remove the affected content from the index, then stage the safe
-replacement before retrying the commit.
-
-When staged files include the Swift Workflow Extension, Xcode project, or
-native toolchain configuration, macOS contributors also run:
-
-```sh
-pnpm run xcode:check
-xcodebuild -project adapters/final-cut/swift-bridge/FinalCutWorkflowExtension/FramekitFinalCutWorkflow.xcodeproj -list
-```
-
-The hook does not run headed Final Cut Pro tests. Those require a local Final
-Cut installation, an active library, Accessibility permissions, and private
-media/project state. On non-macOS systems, native checks are reported as a CI
-requirement instead of blocking the commit.
-
-The hook also forces `FRAMEKIT_EDITOR=fixture`,
-`FRAMEKIT_COMMIT_VALIDATION=1`,
-`FRAMEKIT_FINAL_CUT_HEADLESS=1`, `FRAMEKIT_FINAL_CUT_NATIVE_WRITES=0`, and
-`FRAMEKIT_AUTO_CONNECT=0` while running validation. This prevents inherited
-shell configuration from launching or activating Final Cut Pro during a
-commit.
-
-When attached to an interactive terminal, the hook displays colored stages and
-an animated spinner while each check runs. Set `NO_COLOR=1` to disable both
-colors and animation.
-
+CI runs the full build, test suite and package boundary checks. Native checks
+remain separate macOS gates. Neither hook runs headed Final Cut tests.
 
 ## Pull requests
 
