@@ -205,6 +205,12 @@ Install Git LFS before pushing. Validation uses the headless fixture environment
 CI runs the full build, test suite and package boundary checks. Native checks
 remain separate macOS gates. Neither hook runs headed Final Cut tests.
 
+To benchmark locally, run `node .githooks/lib/benchmark.mjs`. It creates
+temporary indexes and objects, records the first invocation separately, then
+times 100 complete hook invocations each for 1, 5, 30 and 150 modified source
+files. The p90 budgets are 300, 500, 750 and 1,500 ms respectively. The first
+invocation uses a fresh index and does not flush operating system caches.
+
 ## Pull requests
 
 Start PRs as Draft, including agent-created PRs. Mark Ready for review once
