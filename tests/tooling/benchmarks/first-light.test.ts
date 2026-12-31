@@ -234,6 +234,20 @@ test("First Light III separates exact duration, order, emphasis and independent 
   assert.equal(report.creativeAcceptance, "unassessed");
 });
 
+test("First Light III measures shot pacing independently of incomplete role signatures", () => {
+  const tutorial = cut(shot(4800, 480), shot(100, 200), shot(2400, 400));
+  const social = cut(shot(0, 100), shot(100, 101), shot(300, 120), shot(400, 111));
+  const report = compareTreatments(key, { ...controls, tutorial, social });
+  assert.deepEqual(report.pacing, {
+    luxury: { shots: 2, medianFrames: 432 },
+    social: { shots: 4, medianFrames: 106 },
+    tutorial: { shots: 3, medianFrames: 400 },
+  });
+  assert.equal(report.measurements.tutorial, undefined);
+  assert.equal(report.creativeAcceptance, "unassessed");
+  assert.equal(compareTreatments(key, { ...controls, tutorial: cut(shot(-1, 1200)) }).pacing.tutorial, undefined);
+});
+
 test("First Light III detects scaled, split and retitled copies even inside timing limits", () => {
   const social = { ...cut(shot(0, 48), shot(48, 96), shot(2400, 288)), title: "New title" };
   const report = compareTreatments(key, { ...controls, social });
