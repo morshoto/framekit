@@ -110,9 +110,12 @@ guard prompt() == save, folder(save) == parent, fieldValue(field) == name,
 else { stop("Save folder or filename changed") }
 fresh()
 guard enabled(submit), let actions = saveActions(submit) else { stop("cannot verify Save actions") }
+// AX action discovery can yield while the user changes the Save sheet.
+guard prompt() == save, unique(save,"AXButton",["Save"]) == submit, enabled(submit),
+      unique(save,"AXTextField",["saveAsNameTextField","Save As:","Save As"]) == field,
+      folder(save) == parent, fieldValue(field) == name else { stop("Save selection changed") }
+fresh()
 if !actions.contains("AXPress") {
-    guard prompt() == save, folder(save) == parent, fieldValue(field) == name,
-          unique(save,"AXButton",["Save"]) == submit else { stop("Save selection changed") }
     print("awaiting-user")
     exit(0)
 }

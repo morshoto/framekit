@@ -502,8 +502,9 @@ let scenario = CommandLine.arguments[1]
 let artifact = "/tmp/token.fcpxml", destination = "/tmp/Fresh.fcpbundle"
 let observeOnly = scenario == "repeat"
 var step = 0
+var queried = false
 func stop(_ reason: String) -> Never { print("blocked",reason); exit(0) }
-func fresh() { if scenario == "collision" && step == 2 { stop("collision") } }
+func fresh() { if (scenario == "collision" && step == 2) || (queried && scenario == "late-collision") { stop("collision") } }
 func prompt() -> Element? {
     if scenario == "silent" || (scenario == "cancel" && step > 0) || step == 3 { return nil }
     return step == 0 ? "open" : "save"
@@ -519,20 +520,23 @@ func texts(_ e: Element) -> [String] {
     return ["Which library do you want to import " + name + " into?"]
 }
 func controls(_ e: Element, _ role: String, _ names: [String]) -> [Element] {
+    if queried && ((scenario == "late-button" && role == "AXButton") ||
+                   (scenario == "late-field" && role == "AXTextField")) { return ["replacement"] }
     if scenario == "unrelated" && e == "save" { return [] }
     if scenario == "duplicate" { return ["New","New"] }
     return [names[0]]
 }
 func enabled(_ e: Element) -> Bool { scenario != "disabled" }
 func saveActions(_ e: Element) -> [String]? {
+    queried = true
     if scenario == "unknown-actions" { return nil }
-    return ["assisted","disabled"].contains(scenario) ? ["AXShowMenu"] : ["AXShowMenu", "AXPress"]
+    return ["assisted","disabled","late-assisted"].contains(scenario) ? ["AXShowMenu"] : ["AXShowMenu", "AXPress"]
 }
 func press(_ e: Element) { print(e); step += 1 }
-func folder(_ e: Element) -> String? { ["folder","unrelated"].contains(scenario) ? "/wrong" : "/tmp" }
+func folder(_ e: Element) -> String? { ["folder","unrelated"].contains(scenario) || (queried && ["late-folder","late-assisted"].contains(scenario)) ? "/wrong" : "/tmp" }
 func navigate(_ e: Element, _ path: String) { print("navigate") }
 func fill(_ e: Element, _ name: String) { print(name); step += 1 }
-func fieldValue(_ e: Element) -> String { scenario == "rename" ? "Other" : "Fresh" }
+func fieldValue(_ e: Element) -> String { scenario == "rename" || (queried && scenario == "late-name") ? "Other" : "Fresh" }
 func pauseUI() {}
 `;
   const { mkdtemp, writeFile, rm } = await import("node:fs/promises");
@@ -548,6 +552,8 @@ func pauseUI() {}
     for (const [scenario, actions] of Object.entries({
       assisted: ["New", "Fresh", "awaiting-user"], success: ["New", "Fresh", "Save", "saved"], silent: ["idle"],
       conflict: [], quoted: [], other: [], partial: [], locale: [], repeat: [], duplicate: [], cancel: ["New"], replace: ["New"], unrelated: ["New"],
+      "late-folder": ["New", "Fresh"], "late-assisted": ["New", "Fresh"], "late-name": ["New", "Fresh"],
+      "late-field": ["New", "Fresh"], "late-button": ["New", "Fresh"], "late-collision": ["New", "Fresh"],
       disabled: ["New", "Fresh"], "unknown-actions": ["New", "Fresh"], collision: ["New", "Fresh"], rename: ["New", "Fresh"], folder: ["New", "navigate"],
     })) {
       const lines = (await execFile(binary, [scenario])).stdout.trim().split("\n");

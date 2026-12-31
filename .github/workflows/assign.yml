@@ -99,7 +99,7 @@ jobs:
                   persist-credentials: false
             - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
               with:
-                  node-version: '24.23.0'
+                  node-version: '24.24.0'
             - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
             - name: Reconcile repository label definitions
               run: pnpm dlx --yes @azu/github-label-setup --token "$GITHUB_TOKEN" --labels .github/labels/labels.json --allow-added-labels
