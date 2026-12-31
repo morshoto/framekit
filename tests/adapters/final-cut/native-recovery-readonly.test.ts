@@ -339,6 +339,11 @@ test("uncertain reservation can durably bind a requested publish intent", async 
   assert.equal(observed.reservation?.version, 3);
   assert.equal(observed.reservation?.reservationId, reservation.reservationId);
   assert.equal(observed.reservation?.jobId, jobId);
+  assert.equal(observed.sender.status, "untracked");
+  await writeFile(path + ".dispatch-" + digest("unrelated"), "{");
+  const conflict = await restarted.inspectNativeRecoveryEvidence();
+  assert.equal(conflict.sender.status, "unknown");
+  assert.equal(conflict.boundaryEvidence, "dispatch-possible-recorded");
   assert.equal(observed.intent?.artifactDigest, "a".repeat(64));
   assert.equal(observed.boundaryEvidence, "dispatch-possible-recorded");
   assert.equal(observed.dispatchState, "possibly-dispatched");
@@ -533,3 +538,44 @@ for (const residue of ["dispatch", "settlement"] as const) {
     });
   }));
 }
+
+for (const suffix of [".ACTIVE", ".Dispatch-partial", ".dispatch-" + digest("other"), ".SENDER-SETTLED", ".sender-settled"]) {
+  test(`conflicting sender evidence ${suffix} preserves the pending identity and blocks retry`, async () => fixture(async (path, directory) => {
+    const guard = new FileCanonicalRecoveryGuard(path);
+    const reservation = await guard.beginNative("native.searchmedia");
+    if (suffix.toLowerCase() === ".sender-settled") {
+      await mkdir(path + suffix);
+      await writeFile(join(path + suffix, digest("other")), "{");
+    } else await writeFile(path + suffix, "{");
+    await unchanged(directory, async () => {
+      const observed = await guard.inspectNativeRecoveryEvidence();
+      assert.equal(observed.status, "recovery-required");
+      assert.equal(observed.reservation?.reservationId, reservation.reservationId);
+      assert.equal(observed.sender.status, "unknown");
+      assert.equal(observed.nativeQuiescence, "unproven");
+      assert.equal(observed.recoveryEligibility, "unavailable");
+      assert.deepEqual(observed.safeNextActions, ["inspect", "retain-reservation"]);
+      await assert.rejects(guard.beginNative("native.searchmedia"), /RECOVERY_REQUIRED/);
+      await assert.rejects(reservation.markDispatchPossible(), /RECOVERY_REQUIRED/);
+      await assert.rejects(reservation.release(), /RECOVERY_REQUIRED/);
+    });
+  }));
+}
+
+test("a matching settlement cannot mask a second sender identity", async () => fixture(async (path, directory) => {
+  const id = await put(path, v3());
+  await mkdir(path + ".sender-settled");
+  await put(join(path + ".sender-settled", id), { reservationId: id, owner });
+  await put(join(path + ".sender-settled", digest("other")), { reservationId: digest("other"), owner });
+  const observed = await unchanged(directory, () => inspectNativeRecoveryReadOnly(path));
+  assert.equal(observed.sender.status, "unknown");
+  assert.equal(observed.reservation?.reservationId, id);
+}));
+
+test("case variants cannot authenticate an otherwise matching tracked sender", async () => fixture(async (path, directory) => {
+  const id = await put(path, v3());
+  await put(path + ".ACTIVE", { reservationId: id, owner });
+  const observed = await unchanged(directory, () => inspectNativeRecoveryReadOnly(path));
+  assert.equal(observed.sender.status, "unknown");
+  assert.equal(observed.reservation?.reservationId, id);
+}));

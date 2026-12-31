@@ -131,20 +131,58 @@ async function exists(path: string): Promise<boolean> {
 
 /** A missing pending file cannot disprove dispatch if sender records survived. */
 export async function hasNativeSenderRecords(path: string): Promise<boolean> {
+  for await (const _name of senderRecordNames(path)) return true;
+  return false;
+}
+
+async function* senderRecordNames(path: string) {
   // Directory listings preserve spelling even when the volume aliases case.
   const name = basename(path).normalize("NFC").toLowerCase();
   let directory;
   try {
     directory = await opendir(dirname(path));
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
     throw error;
   }
   // Inspect names only. Even an unreadable or truncated marker blocks entry.
   for await (const entry of directory) {
     const file = entry.name.normalize("NFC").toLowerCase();
     if (file.startsWith(name + ".dispatch-") || file === name + ".sender-settled"
-      || file === name + ".lock" || file === name + ".active") return true;
+      || file === name + ".lock" || file === name + ".active") yield entry.name;
+  }
+}
+
+function matchesBoundary(raw: string, id: string, owner: string): boolean {
+  try {
+    const marker = JSON.parse(raw);
+    return marker?.version === 1 && marker.reservationId === id && marker.owner === owner;
+  } catch { return false; }
+}
+
+async function conflictingSenderRecords(path: string, id: string, evidence: {
+  active: string | undefined;
+  settled: string | undefined;
+  validBoundary: boolean;
+  predecessor: { id: string; owner: string } | undefined;
+}): Promise<boolean> {
+  const { active, settled, validBoundary, predecessor } = evidence;
+  const name = basename(path);
+  for await (const file of senderRecordNames(path)) {
+    if (active !== undefined && file === name + ".active") continue;
+    if (settled !== undefined && file === name + ".sender-settled") {
+      for await (const entry of await opendir(path + ".sender-settled")) {
+        if (entry.name !== id) return true;
+      }
+      continue;
+    }
+    if (validBoundary && file === name + ".dispatch-" + id) continue;
+    // bindRecoveryContext keeps the original v2 boundary alongside the new v3 one.
+    if (predecessor && file === name + ".dispatch-" + predecessor.id) {
+      const raw = await readStable(join(dirname(path), file));
+      if (raw && matchesBoundary(raw, predecessor.id, predecessor.owner)) continue;
+    }
+    return true;
   }
   return false;
 }
@@ -190,21 +228,20 @@ export async function inspectNativeRecoveryReadOnly(path: string): Promise<Nativ
     if (record.senderTracked !== undefined && typeof record.senderTracked !== "boolean") return unknown();
     const reservationId = createHash("sha256").update(contents).digest("hex");
     const boundary = await readStable(`${path}.dispatch-${reservationId}`);
-    let boundaryEvidence: "dispatch-possible-recorded" | "unknown" = "unknown";
-    if (boundary !== undefined) {
-      try {
-        const marker = JSON.parse(boundary) as Record<string, unknown>;
-        if (marker.version === 1 && marker.reservationId === reservationId && marker.owner === record.owner) boundaryEvidence = "dispatch-possible-recorded";
-      } catch { /* A damaged marker provides no proof. */ }
-    }
+    const validBoundary = boundary !== undefined && matchesBoundary(boundary, reservationId, record.owner);
+    const boundaryEvidence = validBoundary ? "dispatch-possible-recorded" : "unknown";
+    const predecessor = validBoundary && record.version === 3 && record.senderTracked === undefined
+      ? { id: createHash("sha256").update(JSON.stringify({ version: 2, kind: record.kind, owner: record.owner, operation: record.operation }) + "\n").digest("hex"), owner: record.owner }
+      : undefined;
     const settled = await readSettlement(path, reservationId);
+    const conflict = await conflictingSenderRecords(path, reservationId, { active, settled, validBoundary, predecessor });
     const sender = record.senderTracked !== true ? (active !== undefined || settled !== undefined ? "unknown" : "untracked")
       : active !== undefined ? (settled === undefined && markerMatches(active, reservationId) ? "active-or-interrupted" : "unknown")
         : settled !== undefined && markerMatches(settled, reservationId) ? "sender-settled" : "unknown";
     if (await exists(`${path}.lock`) || await readStable(path) !== contents || await readStable(`${path}.active`) !== active
       || await readSettlement(path, reservationId) !== settled || await readStable(`${path}.dispatch-${reservationId}`) !== boundary) return unknown();
     const context = record.version === 3 || record.version === 4 ? record.recoveryContext as NativeRecoveryContext : undefined;
-    return { status: "recovery-required", nativeQuiescence: "unproven", recoveryEligibility: "unavailable", sender: { status: sender },
+    return { status: "recovery-required", nativeQuiescence: "unproven", recoveryEligibility: "unavailable", sender: { status: conflict ? "unknown" : sender },
       dispatchState: "possibly-dispatched", boundaryEvidence, missingEvidence: ["receiver-terminal-quiescence", "independent-target-outcome", "legacy-writer-exclusion"],
       safeNextActions: ["inspect", "retain-reservation"],
       ...(context ? { intent: { requestedTarget: context.requestedTarget, artifactDigest: context.artifactDigest,
