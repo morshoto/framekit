@@ -134,11 +134,13 @@ export async function withRelay({ endpoint, canary, fault }, run) {
 export async function queryEvidence(query, channel, version, samples, canaries) {
   const expected = [
     [`framekit_server_starts_total{editor_mode="headless",install_channel="${channel}",transport="stdio"}`, samples],
-    ['framekit_mcp_tool_executions_total{editor_mode="headless",tool_family="headless",outcome="ok"}', 5 * samples],
+    ['framekit_mcp_tool_executions_total{editor_mode="headless",tool_family="headless",outcome="ok"}', 7 * samples],
     ['framekit_mcp_tool_executions_total{editor_mode="headless",tool_family="speech",outcome="invalid_input"}', samples],
-    ["sum(framekit_mcp_tool_executions_total)", 6 * samples],
-    ['framekit_mcp_tool_duration_seconds_count{tool_family="headless",outcome="ok"}', 5 * samples],
+    ['framekit_mcp_tool_executions_total{editor_mode="headless",tool_family="headless",outcome="invalid_input"}', samples],
+    ["sum(framekit_mcp_tool_executions_total)", 9 * samples],
+    ['framekit_mcp_tool_duration_seconds_count{tool_family="headless",outcome="ok"}', 7 * samples],
     ['framekit_mcp_tool_duration_seconds_count{tool_family="speech",outcome="invalid_input"}', samples],
+    ['framekit_mcp_tool_duration_seconds_count{tool_family="headless",outcome="invalid_input"}', samples],
     ['framekit_plan_lifecycle_total{stage="executed",outcome="ok"}', samples],
     ...["attempted", "completed", "verified"].flatMap((phase) => [
       [`framekit_render_operations_total{phase="${phase}",outcome="ok",backend="headless"}`, samples],

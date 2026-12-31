@@ -21,7 +21,8 @@ try {
   `, String(options.forbiddenPort)], { timeout: 3000 });
   const blockedCode = probe.stdout.trim();
   assert.match(blockedCode, /^(?:EPERM|EACCES|ECONNREFUSED)$/);
-  const result = await runWorkload(options);
+  // Keep the additional inspection and malformed edit out of timed package trials.
+  const result = await runWorkload({ ...options, checkRejection: true });
   console.log(JSON.stringify({ ...result, subprocessEgressBlocked: blockedCode }));
 } finally {
   await relay?.close();
