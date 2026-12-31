@@ -204,21 +204,30 @@ export function reviewRequest(target: ReviewTarget, actions: string[], policy?: 
 
 type VisualRevision = ReturnType<typeof projectSnapshotFromTimelineIr>["revision"];
 
-export async function registeredVideo(projects: HeadlessProjectWorkflow, target: ReviewTarget, signal: AbortSignal) {
+async function openReview(projects: HeadlessProjectWorkflow, target: ReviewTarget, signal: AbortSignal) {
   signal.throwIfAborted();
   const { timeline } = await projects.open(target.projectId);
   if (!isDeepStrictEqual(timeline.revision, target.expectedRevision) || timeline.project.id !== target.projectId) {
     throw new Error("VISUAL_STALE: refresh expectedRevision with headless.project.inspect and request new evidence");
   }
-  const resources = timeline.resources.filter(r => r.id === target.mediaId);
+  return { timeline, media: projectSnapshotFromTimelineIr(timeline).media };
+}
+
+async function verifyVideo({ timeline, media }: Awaited<ReturnType<typeof openReview>>, mediaId: string, signal: AbortSignal) {
+  signal.throwIfAborted();
+  const resources = timeline.resources.filter(r => r.id === mediaId);
   const resource = resources[0];
-  const source = projectSnapshotFromTimelineIr(timeline).media.find(item => item.mediaId === target.mediaId);
+  const source = media.find(item => item.mediaId === mediaId);
   if (resources.length !== 1 || resource?.sourceKind !== "local-file" || !source?.sourceDigest || !source.duration
     || source.mediaKind !== "video" || resource.metadata?.stillImage || !resource.metadata?.streams.some(s => s.kind === "video")) {
     throw new Error("VISUAL_UNAVAILABLE: invalid mediaId. Use the resource.id of a local video registered with headless.media.register in this project");
   }
   await verifyLocalMediaSource(source, signal);
   return source;
+}
+
+export async function registeredVideo(projects: HeadlessProjectWorkflow, target: ReviewTarget, signal: AbortSignal) {
+  return verifyVideo(await openReview(projects, target, signal), target.mediaId, signal);
 }
 
 /** Private, bounded to this server and its discovery provider. Never cache approval or edits. */
@@ -380,9 +389,12 @@ export class FrameReviews {
 
   private async retrieve(target: ReviewTarget, actions: string[], positions: NonNullable<FrameRequest["positions"]>, signal: AbortSignal, supportsImages = true) {
     const provider = await this.host.identity?.();
-    const sources = new Map<string, Awaited<ReturnType<typeof registeredVideo>>>();
+    // Opening a headless project already checks every registered file. Share only
+    // this boundary snapshot, never the per-page receipt or final source checks.
+    const initial = await openReview(this.projects, target, signal);
+    const sources = new Map<string, MediaSourceIdentity>();
     for (const mediaId of new Set([target.mediaId, ...positions.map(item => positionMediaId(item, target.mediaId))])) {
-      sources.set(mediaId, await registeredVideo(this.projects, { ...target, mediaId }, signal));
+      sources.set(mediaId, await verifyVideo(initial, mediaId, signal));
     }
     const sharing = this.host.sharing;
     const images: { type: "image"; data: string; mimeType: "image/png" }[] = [];
@@ -437,10 +449,15 @@ export class FrameReviews {
           : "Check FFmpeg and register a supported video before retrying." });
       }
     }
+    const current = await openReview(this.projects, target, signal);
     for (const [mediaId, source] of sources) {
-      if (!isDeepStrictEqual(source, await registeredVideo(this.projects, { ...target, mediaId }, signal))) {
+      if (!isDeepStrictEqual(source, await verifyVideo(current, mediaId, signal))) {
         throw new Error("VISUAL_STALE: review source changed");
       }
+    }
+    // A previous source or the revision can change while checking the remaining files.
+    if (sources.size > 1 && !isDeepStrictEqual(current.timeline, (await this.projects.open(target.projectId)).timeline)) {
+      throw new Error("VISUAL_STALE: project changed during mixed review");
     }
     if (sharing !== this.host.sharing || provider !== await this.host.identity?.()) {
       throw new Error("VISUAL_STALE: review context changed");
