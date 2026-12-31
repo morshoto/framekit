@@ -411,6 +411,17 @@ test("First Light III retains action counts and every unmapped output frame with
   assert.equal(report.creativeAcceptance, "unassessed");
 });
 
+test("First Light III distinguishes absent actions from interrupted or repeated fragments", () => {
+  const annotated = { ...key, actions: { tutorial: [shot(0, 24), shot(30, 24), shot(60, 24), shot(90, 24)] } };
+  const tutorial = cut(shot(0, 12), shot(12, 12), shot(30, 12), shot(30, 12), shot(72, 12), shot(60, 12),
+    shot(114, 600), shot(4800, 480));
+  const report = compareTreatments(annotated, { ...controls, tutorial });
+  assert.deepEqual(report.actionGaps.tutorial, { absent: 1, interrupted: 2 });
+  assert.deepEqual(report.coverage.tutorial?.actions, { complete: 1, required: 4 });
+  assert.equal(report.actionGaps.social, undefined);
+  assert.deepEqual(report.failures, ["tutorial:incomplete-action", "tutorial:unmapped"]);
+});
+
 test("First Light III withholds coverage for different footage and invalid mappings", () => {
   const report = compareTreatments(key, { ...controls,
     luxury: { ...controls.luxury, sourceDigest: "b".repeat(64) }, social: cut(shot(7200, 360)),
