@@ -68,15 +68,19 @@ func unique(_ e: Element, _ role: String, _ names: [String]) -> Element {
 }
 guard let chooser = prompt() else { print("idle"); exit(0) }
 let filename = (artifact as NSString).lastPathComponent
-let identities = Set(texts(chooser).filter { $0.lowercased().contains(".fcpxml") })
 let supported = [artifact, filename, "Which library do you want to import " + filename + " into?",
                  "Which library do you want to import “" + filename + "” into?",
                  "Which library do you want to import \"" + filename + "\" into?"]
-guard !observeOnly, title(chooser) == "Open Library", identities.count == 1,
-      let identity = identities.first, supported.contains(identity)
-else { stop("unexpected dialog or XML identity mismatch") }
-let create = unique(chooser,"AXButton",["New","New…","New..."])
+func reviewedNewButton(_ panel: Element) -> Element {
+    let identities = Set(texts(panel).filter { $0.lowercased().contains(".fcpxml") })
+    guard !observeOnly, title(panel) == "Open Library", identities.count == 1,
+          let identity = identities.first, supported.contains(identity)
+    else { stop("unexpected dialog or XML identity mismatch") }
+    return unique(panel,"AXButton",["New","New…","New..."])
+}
+let create = reviewedNewButton(chooser)
 fresh()
+guard prompt() == chooser, reviewedNewButton(chooser) == create else { stop("Open Library selection changed") }
 press(create)
 var panel: Element?
 for _ in 0..<40 {
